@@ -1,0 +1,359 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "Bootstrap Read-Only Probes"
+# DocType: "Code"
+# CodeType: "Module"
+# System: "Gepetto"
+# Component: "Gepetto.EC.Bootstrap.Probes"
+# FilePath: "Gepetto/EC/bootstrap/probes.py"
+# Layer: "Execution"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: >
+#   The impure edge: read-only collectors that turn machine state into the
+#   frozen observations the pure core consumes. Reads only - no spawn, no
+#   mutation, no lifecycle authority. The TIME_WAIT usability proof binds and
+#   releases immediately so it never holds the target port at spawn time.
+# DocID: "ec-bootstrap-probes-001"
+# Visibility: "Visible"
+# Calls:
+#   - "Gepetto.Config.Loader"
+# DependsOn: []
+# ---
+
+"""
+Read-only probes — everything in this package that touches the real machine.
+
+Kept deliberately thin and separate so the decision core stays a pure function
+of injected values (AC7). Nothing here starts, stops or signals a process; the
+strongest thing it does is open and immediately close a listening socket to
+measure bindability.
+"""
+
+from __future__ import annotations
+
+import functools
+import shutil
+import socket
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+from Gepetto.config.loader import (
+    load_config,
+    resolve_bundle_root,
+    spark_defaulted_warning,
+)
+
+from .observations import (
+    EnvironmentObservation,
+    PersistenceDryRun,
+    PortObservation,
+    PortUsabilityProof,
+    ProcessObservation,
+)
+from .spawn import NO_WINDOW
+
+_MARKER = Path("config") / "runtime.json"
+
+
+def load_config_safely() -> tuple[Mapping[str, Any] | None, str]:
+    """Load merged config through the canonical loader (AC8).
+
+    Returns `(config, error)` rather than raising: an unreadable config is a
+    preflight verdict, not a traceback. Imported as `Gepetto.config.loader` --
+    never as `config.loader`, which is the dual module identity the legacy
+    launcher created (U-4).
+    """
+    try:
+        return load_config(), ""
+    except Exception as exc:  # noqa: BLE001 - any loader fault is one verdict
+        return None, f"{type(exc).__name__}: {exc}"
+
+
+def spark_warning() -> str | None:
+    """The loader's degraded-provisioning signal, or None. Pure in the loader."""
+    try:
+        return spark_defaulted_warning()
+    except Exception:  # noqa: BLE001 - absence of a warning must not fail preflight
+        return None
+
+
+def observe_environment(
+    config: Mapping[str, Any] | None,
+    *,
+    interpreter: str | None = None,
+) -> EnvironmentObservation:
+    """Collect the machine facts preflight needs. Read-only."""
+    interpreter_path = interpreter or sys.executable
+    try:
+        bundle_root = Path(resolve_bundle_root())
+    except Exception:  # noqa: BLE001 - an unresolvable root is a failed check
+        bundle_root = None
+
+    caddy_bin = _config_path(config, "caddy_bin")
+    caddyfile = _config_path(config, "caddyfile")
+
+    return EnvironmentObservation(
+        bundle_marker_present=bool(bundle_root and (bundle_root / _MARKER).is_file()),
+        interpreter_path=interpreter_path,
+        interpreter_present=bool(interpreter_path) and Path(interpreter_path).is_file(),
+        interpreter_version=sys.version.split()[0] if interpreter is None else "",
+        caddy_bin_present=bool(caddy_bin and Path(caddy_bin).is_file()),
+        caddyfile_present=bool(caddyfile and Path(caddyfile).is_file()),
+        windows_terminal_present=shutil.which("wt.exe") is not None,
+        repo_root=str(bundle_root.parent) if bundle_root else "",
+        bundle_root=str(bundle_root) if bundle_root else "",
+    )
+
+
+def _config_path(config: Mapping[str, Any] | None, key: str) -> str:
+    if not config:
+        return ""
+    paths = config.get("paths")
+    if not isinstance(paths, Mapping):
+        return ""
+    value = paths.get(key)
+    return str(value) if value else ""
+
+
+def collect_persistence_dry_run(
+    interpreter: str | None = None, *, timeout: float = 120.0
+) -> PersistenceDryRun:
+    """Run `Gepetto.persistence preflight --dry-run` and capture it (F3).
+
+    The dry-run mutates nothing -- that is the entire reason the bootstrap
+    consumes it in the fact phase. The mutating run belongs to apply and is
+    never invoked from this package.
+    """
+    argv = [
+        interpreter or sys.executable,
+        "-m",
+        "Gepetto.persistence",
+        "preflight",
+        "--dry-run",
+    ]
+    try:
+        completed = subprocess.run(  # noqa: S603 - fixed argv, no shell
+            argv,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+            creationflags=NO_WINDOW,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return PersistenceDryRun(
+            exit_code=-1, report=(f"{type(exc).__name__}: {exc}",), executed=False
+        )
+    report = tuple(
+        line for line in (completed.stdout + completed.stderr).splitlines() if line.strip()
+    )
+    return PersistenceDryRun(exit_code=completed.returncode, report=report)
+
+
+def prove_port_usable(
+    port: int, host: str = "127.0.0.1", *, attempts: int = 3, timeout: float = 0.25
+) -> PortUsabilityProof:
+    """Bounded usability proof for a TIME_WAIT candidate (AC4).
+
+    Binds a listening socket and closes it again immediately. Two properties
+    make this safe to run before a spawn:
+
+      * the socket is released before the function returns, so the proof never
+        holds the target port at spawn time;
+      * no connection is ever accepted, so the proof cannot itself create the
+        TIME_WAIT state it is measuring.
+
+    `SO_REUSEADDR` is deliberately NOT set. On Windows it permits binding over
+    an existing socket, which would make the proof answer a different question
+    than the one the service's own bind will ask.
+    """
+    detail = ""
+    for attempt in range(1, max(1, attempts) + 1):
+        probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            probe.settimeout(timeout)
+            probe.bind((host, port))
+            probe.listen(1)
+            return PortUsabilityProof(
+                port=port,
+                usable=True,
+                attempts=attempt,
+                detail="bind succeeded and was released immediately",
+            )
+        except OSError as exc:
+            detail = f"{type(exc).__name__}: {exc}"
+        finally:
+            probe.close()
+    return PortUsabilityProof(
+        port=port, usable=False, attempts=max(1, attempts), detail=detail
+    )
+
+
+def probe_startup_evidence(
+    fact, context: Mapping[str, Any], *, timeout: float = 2.0
+) -> tuple[bool, str]:
+    """Ask one service's declared startup evidence whether it answers yet.
+
+    Read-only: an HTTP GET against a health endpoint, or a listen check for a
+    `PORT_LISTEN` service. The bootstrap consumes the evidence each service
+    already publishes and defines no readiness contract of its own (D3 fence) --
+    notably S2's 200, which is process liveness and not a backend verdict.
+    """
+    from .facts import EvidenceKind, resolve_placeholders
+
+    evidence = fact.startup_evidence
+    if evidence.kind is EvidenceKind.PORT_LISTEN:
+        port = int(resolve_placeholders("{" + fact.port + "}", dict(context)))
+        proof = prove_port_usable(port, attempts=1)
+        # A port that can still be bound is a port nothing is listening on.
+        return (not proof.usable), (
+            f"port {port} listening" if not proof.usable else f"port {port} still free"
+        )
+
+    url = resolve_placeholders(evidence.target, dict(context))
+    request = urllib.request.Request(url, method="GET")
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            status = response.status
+            body = response.read(400).decode("utf-8", errors="replace").strip()
+    except urllib.error.HTTPError as exc:
+        return False, f"{url} -> HTTP {exc.code}"
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        return False, f"{url} -> {type(exc).__name__}: {exc}"
+    return status == 200, f"{url} -> {status} {body[:160]}"
+
+
+# Windows `netstat` prints the listening state as `LISTENING`. This matched
+# `LISTEN` only, so no listener was ever recognised: every managed port looked
+# unoccupied, `OWNED_BY_EXPECTED` / `ALREADY_RUNNING` / `FOREIGN_CONFLICT` were
+# all unreachable, and a convergence run planned START against the live stack --
+# which then tried to truncate a running service's own log. Both spellings are
+# accepted because the classifier must not depend on one tool's vocabulary.
+_LISTEN_STATES = frozenset({"LISTENING", "LISTEN"})
+
+
+def observe_ports(ports: Sequence[int]) -> dict[int, PortObservation]:
+    """Observe listeners and server-side TIME_WAIT for each port. Read-only.
+
+    Listener ownership is resolved tree-aware (F4): the uv trampoline means the
+    process holding the socket is the spawn's grandchild, so each listener
+    carries its ancestor command lines and the classifier matches against the
+    whole chain rather than one pid.
+    """
+    wanted = {int(port) for port in ports}
+    listeners: dict[int, list[ProcessObservation]] = {port: [] for port in wanted}
+    time_wait: dict[int, int] = dict.fromkeys(wanted, 0)
+
+    for local_port, state, pid in _tcp_rows():
+        if local_port not in wanted:
+            continue
+        if state in _LISTEN_STATES and pid:
+            listeners[local_port].append(_process_observation(pid))
+        elif state == "TIME_WAIT":
+            time_wait[local_port] += 1
+
+    return {
+        port: PortObservation(
+            port=port,
+            listeners=tuple(listeners[port]),
+            time_wait=time_wait[port],
+        )
+        for port in sorted(wanted)
+    }
+
+
+def _tcp_rows() -> list[tuple[int, str, int]]:
+    """(local_port, state, pid) for every IPv4/IPv6 TCP row `netstat` reports."""
+    try:
+        completed = subprocess.run(  # noqa: S603 - fixed argv, no shell
+            ["netstat", "-ano", "-p", "TCP"],
+            capture_output=True, text=True, timeout=30.0, check=False,
+            creationflags=NO_WINDOW,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    rows: list[tuple[int, str, int]] = []
+    for line in completed.stdout.splitlines():
+        parts = line.split()
+        if len(parts) < 4 or not parts[0].upper().startswith("TCP"):
+            continue
+        local, state = parts[1], parts[3].upper()
+        pid = int(parts[4]) if len(parts) > 4 and parts[4].isdigit() else 0
+        _, _, port_text = local.rpartition(":")
+        if not port_text.isdigit():
+            continue
+        rows.append((int(port_text), state, pid))
+    return rows
+
+
+def _process_observation(pid: int) -> ProcessObservation:
+    command_lines = _command_lines()
+    parents = _parent_map()
+    chain: list[str] = []
+    seen: set[int] = set()
+    current = parents.get(pid, 0)
+    while current and current not in seen:
+        seen.add(current)
+        chain.append(command_lines.get(current, ""))
+        current = parents.get(current, 0)
+    return ProcessObservation(
+        pid=pid,
+        command_line=command_lines.get(pid, ""),
+        ancestor_command_lines=tuple(line for line in chain if line),
+    )
+
+
+@functools.lru_cache(maxsize=1)
+def _process_table() -> tuple[dict[int, str], dict[int, int]]:
+    """One CIM query for every process: command line and parent pid."""
+    # The separator is a REAL tab, written as `\t` in this Python literal and
+    # therefore already a tab byte by the time PowerShell sees it. It used to be
+    # written as a PowerShell escape inside a SINGLE-quoted string, where `t is
+    # not an escape at all: every row came back as a literal "123`t456`t..." ,
+    # nothing ever split on a tab, every pid failed `isdigit`, and this table was
+    # silently empty for every caller. An empty table means no command line and
+    # no ancestry, which makes owner matching impossible and turns every live
+    # managed port into a FOREIGN_CONFLICT.
+    script = (
+        "Get-CimInstance Win32_Process | "
+        "ForEach-Object { '{0}\t{1}\t{2}' -f $_.ProcessId, $_.ParentProcessId, $_.CommandLine }"
+    )
+    command_lines: dict[int, str] = {}
+    parents: dict[int, int] = {}
+    shell = shutil.which("pwsh") or shutil.which("powershell")
+    if shell is None:
+        return command_lines, parents
+    try:
+        completed = subprocess.run(  # noqa: S603 - fixed argv, no shell
+            [shell, "-NoProfile", "-NonInteractive", "-Command", script],
+            capture_output=True, text=True, timeout=60.0, check=False,
+            creationflags=NO_WINDOW,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return command_lines, parents
+    for line in completed.stdout.splitlines():
+        pid_text, _, rest = line.partition("\t")
+        parent_text, _, cmdline = rest.partition("\t")
+        if not pid_text.strip().isdigit():
+            continue
+        pid = int(pid_text.strip())
+        command_lines[pid] = cmdline.strip()
+        if parent_text.strip().isdigit():
+            parents[pid] = int(parent_text.strip())
+    return command_lines, parents
+
+
+def _command_lines() -> dict[int, str]:
+    return _process_table()[0]
+
+
+def _parent_map() -> dict[int, int]:
+    return _process_table()[1]

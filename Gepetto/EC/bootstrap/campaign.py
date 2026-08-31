@@ -1,0 +1,756 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "Bootstrap Campaign Apply"
+# DocType: "Code"
+# CodeType: "Module"
+# System: "Gepetto"
+# Component: "Gepetto.EC.Bootstrap.Campaign"
+# FilePath: "Gepetto/EC/bootstrap/campaign.py"
+# Layer: "Execution"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: >
+#   apply(plan): lock -> mutating persistence preflight -> ENV export -> pane
+#   spawns -> bounded startup-evidence waits -> final report -> release. One
+#   generic loop over service facts, no per-service branch, no teardown, no
+#   monitor, and no interactive read anywhere in this process.
+# DocID: "ec-bootstrap-campaign-001"
+# Visibility: "Visible"
+# Calls: []
+# DependsOn: []
+# ---
+
+"""Apply — the half of the pipeline that is allowed to change things.
+
+    facts + preflight + observations -> plan()   -> StartPlan     (pure, AP-1)
+    StartPlan                        -> apply()  -> CampaignReport (here)
+
+Fixed order, and every step of it is a constraint rather than a preference:
+
+1. **acquire lock** — before anything mutates, so a second invocation refuses
+   instead of racing (L1).
+2. **mutating persistence preflight** — today's pre-spawn DB step, semantics
+   unchanged and merely relocated out of the fact phase into apply where a
+   mutation belongs (F3). Its `--dry-run` twin already informed the plan.
+3. **ENV export** — from the plan's L3 map only. This module invents no key and
+   no value; it copies what preflight derived from loader output.
+4. **spawns** — P5 requires ENV before Caddy starts, which is why 3 precedes 4
+   for every service rather than per service.
+5. **bounded evidence waits** — no unbounded poll, no monitor loop.
+6. **final report**, then **release**, then return.
+
+What apply deliberately does NOT do: stop anything, tear anything down, retry a
+spawn, or keep running after the campaign. On a failed campaign the services it
+already started stay up (D2); the report names them and the operator closes
+their windows.
+
+Genericity is the Cap-B claim under test: this module reads `SERVICE_FACTS` and
+a `StartPlan` and contains no service name. Everything that would otherwise be
+a branch -- which services need ENV, which evidence is proxied, what proves a
+start -- is data in `facts.py`.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import time
+import traceback
+import uuid
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from typing import Any
+
+from .capture import CaptureStore, Progress, TransitionRecord
+from .facts import (
+    SERVICE_FACTS,
+    CwdAnchor,
+    EvidenceKind,
+    ServiceFact,
+    resolve_placeholders,
+)
+from .lock import LOCK_FILENAME, CampaignLock
+from .planning import CampaignCause, CampaignVerdict, PlanAction, StartPlan
+from .ports import launch_argv
+from .report import CampaignReport, living_from, render
+from .spawn import (
+    NO_WINDOW,
+    ServiceLaunch,
+    Spawner,
+    SpawnResult,
+    WindowsTerminalSpawner,
+)
+
+# Per-service startup-evidence budget. 15s matches the legacy launcher's own
+# wait, so a start that was fast enough before stays fast enough now.
+DEFAULT_EVIDENCE_TIMEOUT = 15.0
+DEFAULT_POLL_INTERVAL = 0.5
+
+# Outcome vocabulary for one service inside a campaign. Frame §9 service-state
+# concepts, not campaign outcomes and not plan actions -- the three stay apart.
+OUTCOME_READY = "READY"
+OUTCOME_ALREADY_RUNNING = "ALREADY_RUNNING"
+OUTCOME_STARTUP_FAILURE = "STARTUP_FAILURE"
+OUTCOME_BLOCKED = "BLOCKED"
+OUTCOME_CONFLICT = "CONFLICT"
+OUTCOME_NOT_STARTED = "NOT_STARTED"
+
+_RUNNING_OUTCOMES = frozenset({OUTCOME_READY, OUTCOME_ALREADY_RUNNING})
+_STARTED_HERE = frozenset({OUTCOME_READY})
+
+# Plan actions that mean "this service is not being started in this campaign".
+_ACTION_OUTCOME: Mapping[PlanAction, str] = {
+    PlanAction.ALREADY_RUNNING: OUTCOME_ALREADY_RUNNING,
+    PlanAction.BLOCKED: OUTCOME_BLOCKED,
+    PlanAction.CONFLICT: OUTCOME_CONFLICT,
+    PlanAction.WAIT_PORT: OUTCOME_NOT_STARTED,
+}
+
+
+@dataclass
+class Runtime:
+    """Every seam apply touches the outside world through.
+
+    One object rather than a dozen keyword arguments so a test constructs a
+    whole fake world in a few lines, and so the list of things apply can
+    actually do stays readable and short.
+    """
+
+    logs_dir: Path
+    spawner: Spawner
+    evidence_probe: Callable[[ServiceFact, dict[str, Any]], tuple[bool, str]]
+    persistence: Callable[[], tuple[int, tuple[str, ...]]]
+    environ: dict[str, str] = field(default_factory=lambda: os.environ)  # type: ignore[arg-type]
+    clock: Callable[[], float] = time.monotonic
+    sleep: Callable[[float], None] = time.sleep
+    lock: CampaignLock | None = None
+    evidence_timeout: float = DEFAULT_EVIDENCE_TIMEOUT
+    poll_interval: float = DEFAULT_POLL_INTERVAL
+    interpreter: str = ""
+    run_id: str = ""
+    # Phase announcements and timing. Default is silent and records marks
+    # anyway, so every existing caller and every test stays quiet while the
+    # campaign record still carries a timeline. The operator entry passes one
+    # that also writes to the console.
+    progress: Progress = field(default_factory=Progress)
+
+    def __post_init__(self) -> None:
+        self.logs_dir = Path(self.logs_dir)
+        if not self.run_id:
+            self.run_id = "campaign:" + uuid.uuid4().hex
+        if self.lock is None:
+            self.lock = CampaignLock(
+                self.logs_dir / LOCK_FILENAME, interpreter=self.interpreter
+            )
+
+
+def apply(
+    plan: StartPlan,
+    runtime: Runtime,
+    *,
+    facts: Sequence[ServiceFact] | None = None,
+) -> CampaignReport:
+    """Execute ``plan``. Returns a terminal report; never raises, for anything.
+
+    The boundary is the point: an operator entry that answers an unhandled
+    exception with a raw traceback has produced no verdict, no classified
+    cause and no report -- which is exactly what the AP-4 convergence run did.
+    Whatever goes wrong below, this returns a `CampaignReport`.
+    """
+    try:
+        return _apply(plan, runtime, facts=facts)
+    except Exception as exc:  # noqa: BLE001 - the boundary is the whole point
+        return internal_failure(exc, runtime=runtime)
+
+
+def internal_failure(
+    exc: BaseException,
+    *,
+    runtime: Runtime | None = None,
+    stage: str = "campaign",
+) -> CampaignReport:
+    """Turn an unclassified exception into a classified terminal.
+
+    Best-effort about everything it touches: the lock release and the traceback
+    write are each allowed to fail without displacing the report, because this
+    function runs precisely when the normal paths have already proven unsafe.
+    """
+    summary = f"{type(exc).__name__}: {exc}"
+    lock_path = ""
+    warnings: list[str] = []
+
+    if runtime is not None and runtime.lock is not None:
+        lock_path = str(runtime.lock.path)
+        try:
+            runtime.lock.release()
+        except Exception:  # noqa: BLE001 - never displace the real failure
+            warnings.append(f"the campaign lock at {lock_path} could not be released")
+
+    # The full traceback belongs in the log, not on the operator's console.
+    if runtime is not None:
+        try:
+            CaptureStore(runtime.logs_dir).note(
+                "campaign", "internal failure:\n" + "".join(
+                    traceback.format_exception(type(exc), exc, exc.__traceback__)
+                ),
+            )
+        except Exception:  # noqa: BLE001 - diagnostics never fail a campaign
+            pass
+
+    return CampaignReport(
+        verdict=CampaignVerdict.FAILED,
+        cause=CampaignCause.INTERNAL,
+        detail=(
+            f"the {stage} failed with an unhandled error and was stopped: {summary}. "
+            "Nothing further was started. The full traceback is in the bootstrap "
+            "transition log; this is a defect, so please report it with that log."
+        ),
+        lock_detail=summary,
+        lock_path=lock_path,
+        warnings=tuple(warnings),
+    )
+
+
+def _apply(
+    plan: StartPlan,
+    runtime: Runtime,
+    *,
+    facts: Sequence[ServiceFact] | None = None,
+) -> CampaignReport:
+    """Execute ``plan``. Returns a terminal report; never raises for a verdict."""
+    slice_ = tuple(SERVICE_FACTS if facts is None else facts)
+    capture = CaptureStore(runtime.logs_dir)
+    warnings: list[str] = []
+    by_identity = {fact.identity: fact for fact in slice_}
+
+    # --- L1 (v1.4): a terminally-failed plan is answered BEFORE the lock -----
+    # The lock exists to guard mutation, and a plan that already failed will
+    # mutate nothing -- so taking it buys no safety and costs the truth. When
+    # acquisition ran first, a lock problem reported FAILED(cause=CONFLICT) over
+    # the top of the real PREFLIGHT_FAILED, and the operator was sent looking
+    # for a rival campaign that did not exist (smoke, 2026-08-29).
+    if plan.verdict is CampaignVerdict.FAILED:
+        return _finish(
+            capture,
+            CampaignReport(
+                verdict=CampaignVerdict.FAILED,
+                cause=plan.cause,
+                detail=plan.detail,
+                transitions=tuple(
+                    _from_plan(by_identity.get(item.identity), item)
+                    for item in plan.services
+                ),
+                living=_living(plan, ()),
+            ),
+            runtime.progress,
+        )
+
+    assert runtime.lock is not None  # established in Runtime.__post_init__
+    runtime.progress("acquiring the campaign lock")
+    outcome = runtime.lock.acquire(runtime.run_id)
+    if not outcome.acquired:
+        # A live foreign campaign. Refuse and change nothing: no ENV write, no
+        # persistence run, no spawn, and above all no release of their lock.
+        return _finish(
+            capture,
+            CampaignReport(
+                verdict=CampaignVerdict.FAILED,
+                cause=CampaignCause.CONFLICT,
+                detail=outcome.detail,
+                transitions=tuple(
+                    _not_started(fact, "another campaign holds the lock")
+                    for fact in slice_
+                ),
+                lock_detail=outcome.detail,
+                lock_path=outcome.path,
+            ),
+            runtime.progress,
+        )
+    if outcome.cleared_stale is not None:
+        warnings.append(
+            f"cleared a stale campaign lock from pid {outcome.cleared_stale.pid} "
+            f"(run {outcome.cleared_stale.run_id})"
+        )
+
+    try:
+        report = _run(plan, runtime, slice_, capture, warnings, outcome.detail, outcome.path)
+    finally:
+        # Release on EVERY terminal outcome (L1), including the ones reported
+        # rather than raised. A lock that outlives its campaign is the failure
+        # mode that makes the next start refuse for no reason.
+        runtime.lock.release()
+    return _finish(capture, report, runtime.progress)
+
+
+def _run(
+    plan: StartPlan,
+    runtime: Runtime,
+    slice_: tuple[ServiceFact, ...],
+    capture: CaptureStore,
+    warnings: list[str],
+    lock_detail: str,
+    lock_path: str,
+) -> CampaignReport:
+    by_identity = {fact.identity: fact for fact in slice_}
+    context = dict(plan.preflight.context) if plan.preflight is not None else {}
+
+    # A terminally-failed plan never reaches here: `_apply` answers it before
+    # the lock is taken (L1, v1.4).
+
+    # --- mutating DB preflight (F3) --------------------------------------
+    runtime.progress("checking the databases")
+    code, report_lines = runtime.persistence()
+    if code != 0:
+        detail = f"database preflight failed (exit {code}); nothing was spawned"
+        if report_lines:
+            detail += " | " + " | ".join(report_lines[-3:])
+        return CampaignReport(
+            verdict=CampaignVerdict.FAILED,
+            cause=CampaignCause.PREFLIGHT_FAILED,
+            detail=detail,
+            transitions=tuple(
+                _not_started(by_identity[item.identity], "database preflight failed")
+                for item in plan.services
+                if item.identity in by_identity
+            ),
+            living=_living(plan, ()),
+            lock_detail=lock_detail,
+            lock_path=lock_path,
+            warnings=tuple(warnings),
+        )
+
+    # --- ENV export (L3 map only) ----------------------------------------
+    exported = export_env(plan.env_map, runtime.environ)
+
+    # --- spawns -----------------------------------------------------------
+    to_start = [item for item in plan.services if item.action is PlanAction.START]
+    runtime.progress(
+        f"starting {len(to_start)} service(s)" if to_start
+        else "nothing to start; every service is already accounted for"
+    )
+    launches: list[ServiceLaunch] = []
+    blocked_by_capture: dict[str, str] = {}
+    for item in to_start:
+        fact = by_identity[item.identity]
+        try:
+            log_path = capture.begin(fact.identity)
+        except OSError as exc:
+            # The log is held by someone else -- on Windows, by a live child of
+            # a previous campaign. Truncating it is impossible AND wrong, so
+            # this is a classified refusal to start rather than a crash. Reached
+            # only if a service was planned START while already running, which
+            # the port classifier is supposed to prevent; keeping it survivable
+            # is what stops the next classifier bug from ending in a traceback.
+            blocked_by_capture[fact.identity] = (
+                f"cannot claim the transition log ({type(exc).__name__}: {exc}); "
+                "it is held by a live process, so this service was not started"
+            )
+            continue
+        try:
+            argv = launch_argv(fact, context, runtime.interpreter)
+            cwd = _cwd_for(fact, context)
+        except (KeyError, ValueError) as exc:
+            capture.note(fact.identity, f"launch facts do not resolve: {exc}")
+            continue
+        capture.note(fact.identity, f"argv: {' '.join(argv)}")
+        launches.append(
+            ServiceLaunch(
+                identity=fact.identity,
+                display_name=fact.display_name or fact.identity,
+                argv=argv,
+                cwd=cwd,
+                env=dict(exported),
+                log_path=str(log_path),
+            )
+        )
+
+    spawned: dict[str, SpawnResult] = {}
+    if launches:
+        for result in runtime.spawner.spawn(launches):
+            spawned[result.identity] = result
+            capture.note(result.identity, f"spawn: {result.detail}")
+
+    # --- bounded startup-evidence waits ----------------------------------
+    satisfied: dict[str, bool] = {
+        item.identity: True
+        for item in plan.services
+        if item.action is PlanAction.ALREADY_RUNNING
+    }
+    evidence_detail: dict[str, str] = {}
+    if to_start:
+        runtime.progress(
+            f"waiting for startup evidence (up to {runtime.evidence_timeout:.0f}s each)"
+        )
+    launch_by_identity = {item.identity: item for item in launches}
+
+    for item in to_start:
+        fact = by_identity[item.identity]
+        spawn_result = spawned.get(fact.identity)
+        if fact.identity in blocked_by_capture:
+            satisfied[fact.identity] = False
+            evidence_detail[fact.identity] = blocked_by_capture[fact.identity]
+            continue
+        if fact.identity not in launch_by_identity:
+            satisfied[fact.identity] = False
+            evidence_detail[fact.identity] = "launch facts did not resolve; not spawned"
+            continue
+        if spawn_result is None or not spawn_result.started:
+            satisfied[fact.identity] = False
+            evidence_detail[fact.identity] = (
+                spawn_result.detail if spawn_result else "spawn produced no result"
+            )
+            continue
+
+        blockers = [
+            name
+            for name in fact.startup_evidence.evidence_requires
+            if not satisfied.get(name, False)
+        ]
+        if blockers:
+            # evidence_requires is a data relation, not a branch: proxied
+            # evidence is only meaningful once what it travels through answers.
+            satisfied[fact.identity] = False
+            evidence_detail[fact.identity] = (
+                "startup evidence not evaluable; prerequisite(s) unavailable: "
+                + ", ".join(sorted(blockers))
+            )
+            capture.note(fact.identity, evidence_detail[fact.identity])
+            continue
+
+        ok, detail = _await_evidence(fact, context, runtime)
+        if not ok:
+            detail = _explain_missing_pane(capture, fact, detail)
+        satisfied[fact.identity] = ok
+        evidence_detail[fact.identity] = detail
+        capture.note(fact.identity, f"evidence: {detail}")
+
+    # --- outcomes ---------------------------------------------------------
+    transitions: list[TransitionRecord] = []
+    for item in plan.services:
+        fact = by_identity.get(item.identity)
+        if fact is None:
+            continue
+        if item.action is not PlanAction.START:
+            transitions.append(_from_plan(fact, item))
+            continue
+        ok = satisfied.get(fact.identity, False)
+        spawn_result = spawned.get(fact.identity)
+        transitions.append(
+            TransitionRecord(
+                identity=fact.identity,
+                display_name=fact.display_name or fact.identity,
+                outcome=OUTCOME_READY if ok else OUTCOME_STARTUP_FAILURE,
+                detail=evidence_detail.get(fact.identity, ""),
+                argv=launch_by_identity[fact.identity].argv
+                if fact.identity in launch_by_identity
+                else (),
+                cause="" if ok else OUTCOME_STARTUP_FAILURE,
+                exit_code=spawn_result.exit_code if spawn_result else None,
+                port=item.port,
+                log_path=str(capture.log_path(fact.identity)),
+                output_tail=() if ok else capture.tail(fact.identity),
+            )
+        )
+
+    verdict, cause, detail = campaign_outcome(transitions)
+    return CampaignReport(
+        verdict=verdict,
+        cause=cause,
+        detail=detail,
+        transitions=tuple(transitions),
+        living=living_from(transitions, _RUNNING_OUTCOMES, _STARTED_HERE),
+        lock_detail=lock_detail,
+        lock_path=lock_path,
+        warnings=tuple(warnings),
+    )
+
+
+def campaign_outcome(
+    transitions: Sequence[TransitionRecord],
+    facts: Sequence[ServiceFact] | None = None,
+) -> tuple[CampaignVerdict, CampaignCause, str]:
+    """Aggregate per-service outcomes into the campaign terminal (amended L4).
+
+    Terminals are exactly READY | DEGRADED_USABLE | FAILED(cause). Requiredness
+    comes from the facts slice, so this stays free of service names.
+    """
+    required_ids = {
+        fact.identity
+        for fact in (SERVICE_FACTS if facts is None else facts)
+        if fact.bootstrap_required
+    }
+    required = [item for item in transitions if item.identity in required_ids]
+    optional = [item for item in transitions if item.identity not in required_ids]
+
+    conflicted = [item.identity for item in required if item.outcome == OUTCOME_CONFLICT]
+    if conflicted:
+        return (
+            CampaignVerdict.FAILED,
+            CampaignCause.CONFLICT,
+            f"required service(s) in conflict: {', '.join(conflicted)}",
+        )
+
+    failed = [item.identity for item in required if item.outcome == OUTCOME_STARTUP_FAILURE]
+    if failed:
+        return (
+            CampaignVerdict.FAILED,
+            CampaignCause.STARTUP_FAILURE,
+            f"required service(s) did not reach startup evidence: {', '.join(failed)}",
+        )
+
+    blocked = [
+        item.identity
+        for item in required
+        if item.outcome in (OUTCOME_BLOCKED, OUTCOME_NOT_STARTED)
+    ]
+    if blocked:
+        return (
+            CampaignVerdict.FAILED,
+            CampaignCause.BLOCKED,
+            f"required service(s) blocked: {', '.join(blocked)}",
+        )
+
+    degraded = [item.identity for item in optional if item.outcome not in _RUNNING_OUTCOMES]
+    if degraded:
+        return (
+            CampaignVerdict.DEGRADED_USABLE,
+            CampaignCause.NONE,
+            (
+                "all required services are up; non-required service(s) "
+                f"unavailable: {', '.join(degraded)}"
+            ),
+        )
+
+    return (
+        CampaignVerdict.READY,
+        CampaignCause.NONE,
+        "all managed services are up with satisfied startup evidence",
+    )
+
+
+def export_env(env_map: Mapping[str, str], environ: dict[str, str]) -> dict[str, str]:
+    """Write the plan's L3 map into ``environ``. Invents nothing.
+
+    Returns what it wrote, so the same values can be handed to the pane scripts
+    rather than re-derived -- a second derivation is how the launcher ended up
+    with two ENV authorities.
+    """
+    exported: dict[str, str] = {}
+    for key in sorted(env_map):
+        value = str(env_map[key])
+        environ[key] = value
+        exported[key] = value
+    return exported
+
+
+# The prefix `CaptureStore.note` stamps on every bootstrap-authored line. Named
+# here so "did the SERVICE write anything" stays a real question.
+_BOOTSTRAP_LINE = "[bootstrap]"
+
+
+def _explain_missing_pane(capture: CaptureStore, fact: ServiceFact, detail: str) -> str:
+    """Name the likelier cause when a pane never produced a byte.
+
+    "pane started" is a dispatch claim, not a truth: the seam reports what
+    `wt.exe` was asked to do, and `wt.exe` returns as soon as it has accepted
+    the request. A pane that then fails to start its own shell leaves every
+    service failing its evidence wait, and the operator holding five probe
+    timeouts that describe a symptom two steps downstream of the cause.
+
+    The signal is the transition log -- but only the part the *service* wrote.
+    The campaign has already noted its own `[bootstrap] spawn: …` line into
+    that file by this point, so "the file is non-empty" is always true and
+    would never fire. Service-authored output is what distinguishes the two
+    cases: the pane script writes a banner before it runs anything, so its
+    absence means the script never ran. A log carrying real output plus a
+    failed probe is an ordinary startup failure and is left to say so.
+    """
+    if any(not line.startswith(_BOOTSTRAP_LINE) for line in capture.tail(fact.identity)):
+        return detail
+    return (
+        f"{detail} — and the service wrote nothing to its transition log, so the "
+        "pane never ran its script. The service itself was never reached. The "
+        "known cause is a pane shell or terminal that resolves to an App "
+        "Execution Alias instead of a real executable: alias activation is "
+        "refused from an Explorer or Run-box parent while succeeding from a "
+        "console, which is why this can appear only on a double-click start."
+    )
+
+
+def _await_evidence(
+    fact: ServiceFact, context: Mapping[str, Any], runtime: Runtime
+) -> tuple[bool, str]:
+    """Poll one service's declared startup evidence until it answers or time is up."""
+    deadline = runtime.clock() + runtime.evidence_timeout
+    attempts = 0
+    detail = "no probe result"
+    while True:
+        attempts += 1
+        try:
+            ok, detail = runtime.evidence_probe(fact, dict(context))
+        except Exception as exc:  # noqa: BLE001 - a probe fault is a failed wait
+            ok, detail = False, f"{type(exc).__name__}: {exc}"
+        if ok:
+            return True, f"satisfied after {attempts} attempt(s): {detail}"
+        if runtime.clock() >= deadline:
+            return False, (
+                f"not satisfied within {runtime.evidence_timeout:g}s "
+                f"({attempts} attempt(s)); last: {detail}"
+            )
+        runtime.sleep(runtime.poll_interval)
+
+
+def _cwd_for(fact: ServiceFact, context: Mapping[str, Any]) -> str:
+    """Resolve a service's working directory from its declared anchor."""
+    if fact.cwd is CwdAnchor.REPO_ROOT:
+        root = context.get("_repo_root")
+        if not root:
+            raise KeyError("_repo_root")
+        return str(root)
+    target = resolve_placeholders(fact.launch.target, dict(context))
+    return str(Path(target).parent)
+
+
+def _from_plan(fact: ServiceFact | None, item) -> TransitionRecord:
+    """A service the campaign did not start: the plan already explained why."""
+    outcome = _ACTION_OUTCOME.get(item.action, OUTCOME_NOT_STARTED)
+    return TransitionRecord(
+        identity=item.identity,
+        display_name=(fact.display_name if fact else "") or item.identity,
+        outcome=outcome,
+        detail=item.detail,
+        cause="" if outcome == OUTCOME_ALREADY_RUNNING else item.reason.value,
+        port=item.port,
+    )
+
+
+def _not_started(fact: ServiceFact, reason: str) -> TransitionRecord:
+    return TransitionRecord(
+        identity=fact.identity,
+        display_name=fact.display_name or fact.identity,
+        outcome=OUTCOME_NOT_STARTED,
+        detail=reason,
+        cause=OUTCOME_BLOCKED,
+    )
+
+
+def _living(plan: StartPlan, transitions: Sequence[TransitionRecord]):
+    if transitions:
+        return living_from(transitions, _RUNNING_OUTCOMES, _STARTED_HERE)
+    return living_from(
+        tuple(
+            TransitionRecord(
+                identity=item.identity,
+                display_name=item.identity,
+                outcome=OUTCOME_ALREADY_RUNNING,
+                detail=item.detail,
+                port=item.port,
+            )
+            for item in plan.services
+            if item.action is PlanAction.ALREADY_RUNNING
+        ),
+        _RUNNING_OUTCOMES,
+        _STARTED_HERE,
+    )
+
+
+def _finish(
+    capture: CaptureStore,
+    report: CampaignReport,
+    progress: Progress | None = None,
+) -> CampaignReport:
+    """Persist the campaign record and hand back the report with its path."""
+    if progress is not None and progress.marks:
+        report = replace(report, phases=tuple(progress.marks))
+        for mark in progress.marks:
+            capture.note("campaign", f"phase {mark.elapsed:8.3f}s {mark.at} {mark.name}")
+    path = capture.write_campaign(report.to_dict())
+    if path is None:
+        return report
+    return CampaignReport(
+        verdict=report.verdict,
+        cause=report.cause,
+        detail=report.detail,
+        transitions=report.transitions,
+        living=report.living,
+        lock_detail=report.lock_detail,
+        lock_path=report.lock_path,
+        campaign_path=str(path),
+        warnings=report.warnings,
+        phases=report.phases,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Productive seam builders
+# ---------------------------------------------------------------------------
+
+
+def default_persistence(interpreter: str, *, timeout: float = 300.0):
+    """The mutating DB preflight (F3): same command, same semantics, new place."""
+
+    def run() -> tuple[int, tuple[str, ...]]:
+        try:
+            completed = subprocess.run(  # noqa: S603 - fixed argv, no shell
+                [interpreter, "-m", "Gepetto.persistence", "preflight"],
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                check=False,
+                creationflags=NO_WINDOW,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            return -1, (f"{type(exc).__name__}: {exc}",)
+        lines = tuple(
+            line for line in (completed.stdout + completed.stderr).splitlines() if line.strip()
+        )
+        return completed.returncode, lines
+
+    return run
+
+
+def default_runtime(
+    *,
+    logs_dir: Path | str,
+    interpreter: str,
+    evidence_probe: Callable[[ServiceFact, dict[str, Any]], tuple[bool, str]],
+    spawner: Spawner | None = None,
+) -> Runtime:
+    """Wire the productive seams: WT panes, real DB preflight, real clock."""
+    logs = Path(logs_dir)
+    return Runtime(
+        logs_dir=logs,
+        spawner=spawner or WindowsTerminalSpawner(logs / "bootstrap" / "panes"),
+        evidence_probe=evidence_probe,
+        persistence=default_persistence(interpreter),
+        interpreter=interpreter,
+    )
+
+
+def evidence_kind_is_http(fact: ServiceFact) -> bool:
+    """Whether a service's declared evidence is an HTTP request of any shape."""
+    return fact.startup_evidence.kind in (EvidenceKind.URL, EvidenceKind.PROXIED_URL)
+
+
+__all__ = [
+    "DEFAULT_EVIDENCE_TIMEOUT",
+    "DEFAULT_POLL_INTERVAL",
+    "OUTCOME_ALREADY_RUNNING",
+    "OUTCOME_BLOCKED",
+    "OUTCOME_CONFLICT",
+    "OUTCOME_NOT_STARTED",
+    "OUTCOME_READY",
+    "OUTCOME_STARTUP_FAILURE",
+    "Runtime",
+    "apply",
+    "internal_failure",
+    "campaign_outcome",
+    "default_persistence",
+    "default_runtime",
+    "evidence_kind_is_http",
+    "export_env",
+    "render",
+]

@@ -143,7 +143,7 @@ async def lifespan(app: FastAPI):
     registry_store = None
     runtimes_config = None
 
-    # Registry DB existence is preflight-checked by Start_Gepetto_Workbench.ps1
+    # Registry DB existence is preflight-checked by the bootstrap campaign
     # via `python -m Gepetto.persistence status`. Router does not duplicate the
     # check — if the DB is missing at runtime, RegistryStore() below will fail
     # with a clear exception.

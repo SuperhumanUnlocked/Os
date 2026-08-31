@@ -39,11 +39,12 @@ UNKNOWN = "unknown"
 # --- path criteria -------------------------------------------------------
 #
 # BOOT PATH: files that run to bring the Workbench up on this host. Criterion:
-#   the dependency is referenced by setup.ps1 (bootstrap) or by
-#   Start_Gepetto_Workbench.ps1 (service launch).
+#   the dependency is referenced by setup.ps1 (bootstrap) or by the
+#   operator entry and the campaign behind it (service launch).
 BOOT_PATH_FILES = (
     "Gepetto/setup.ps1",
-    "Gepetto/Start_Gepetto_Workbench.ps1",
+    "Gepetto/bin/gepetto.cmd",
+    "Gepetto/EC/bootstrap/__main__.py",
 )
 
 # DEPLOY PATH: files that ship or activate a bundle on a device target.

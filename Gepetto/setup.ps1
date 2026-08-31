@@ -938,13 +938,13 @@ if ($script:BlockingWarns.Count -eq 0 -and $script:Warns.Count -eq 0) {
     Write-Host ""
     Write-Host "  Next steps:" -ForegroundColor Gray
     Write-Host "  1. Edit config\runtime.local.json (Spark address, etc.)" -ForegroundColor Gray
-    Write-Host "  2. Run .\Start_Gepetto_Workbench.ps1" -ForegroundColor Gray
+    Write-Host "  2. Run Gepetto\bin\gepetto.cmd start" -ForegroundColor Gray
 } elseif ($script:BlockingWarns.Count -gt 0) {
     Write-Host ""
     Write-Host "  Next steps:" -ForegroundColor Gray
     Write-Host "  1. Fix BLOCKING warnings above first — Workbench will not fully function!" -ForegroundColor Red
     Write-Host "  2. Re-run setup.ps1 to verify fixes" -ForegroundColor Gray
-    Write-Host "  3. Then: .\Start_Gepetto_Workbench.ps1" -ForegroundColor Gray
+    Write-Host "  3. Then: Gepetto\bin\gepetto.cmd start" -ForegroundColor Gray
 }
 
 Write-Host ""

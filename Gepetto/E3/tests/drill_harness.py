@@ -97,6 +97,7 @@ MIRRORED_MODULES: tuple[str, ...] = (
     "Gepetto/E3/devtools/provenance.py",
     "Gepetto/E3/quality/__init__.py",
     "Gepetto/E3/quality/catalog.py",
+    "Gepetto/E3/quality/catalog_bootstrap.py",
     "Gepetto/E3/quality/catalog_devinfra.py",
     "Gepetto/E3/quality/catalog_scoped.py",
     "Gepetto/E3/quality/catalog_shared.py",

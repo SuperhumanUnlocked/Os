@@ -273,7 +273,7 @@ class TestPrintResolvedConfig:
 
 
 class TestServiceEnvOverrides:
-    """The ENV keys Start_Gepetto_Workbench.ps1 exports must all land in config."""
+    """The ENV keys the bootstrap campaign exports must all land in config."""
 
     def test_m2_host_and_port(self, bundle_root, clean_env):
         os.environ["GEPETTO_M2_HOST"] = "10.1.1.1"

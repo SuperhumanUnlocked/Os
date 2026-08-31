@@ -478,7 +478,7 @@ async def lifespan(app: FastAPI):
     logger.info("S2 URL: %s", s2_url)
     logger.info("Agent URL: %s", agent_url or "(not configured)")
 
-    # Registry DB existence is preflight-checked by Start_Gepetto_Workbench.ps1;
+    # Registry DB existence is preflight-checked by the bootstrap campaign;
     # M² does not duplicate it — RegistryStore() below fails clearly if DB missing.
     try:
         with RegistryStore() as startup_store:

@@ -52,7 +52,26 @@ if (-not (Test-Path $MarkerFile)) {
 }
 
 $RepoRoot = Split-Path $BundleRoot -Parent   # repo root — uv project root holds .venv
-$VenvPython = Join-Path (Join-Path (Join-Path $RepoRoot ".venv") "Scripts") "python.exe"
+
+# The interpreter path is declared ONCE, in the tracked entry wrappers, and read
+# from there rather than spelled again here (AC2/G2). This file used to hold a
+# third copy of `.venv\Scripts\python.exe`; a venv that moved would then have
+# broken the smoke test in a way the wrappers' own AC6(a) check could not catch.
+$EntryWrapper = Join-Path (Join-Path $BundleRoot "bin") "gepetto.cmd"
+if (-not (Test-Path $EntryWrapper)) {
+    Write-Host "[FATAL] Entry wrapper not found: $EntryWrapper" -ForegroundColor Red
+    Write-Host "        It is the single declaration of the interpreter path." -ForegroundColor Red
+    exit 1
+}
+$Declaration = Select-String -Path $EntryWrapper -Pattern '^\s*set\s+"GEPETTO_PYTHON=(.+)"\s*$' |
+    Select-Object -First 1
+if (-not $Declaration) {
+    Write-Host "[FATAL] $EntryWrapper declares no GEPETTO_PYTHON path." -ForegroundColor Red
+    exit 1
+}
+# The wrapper writes it relative to its own resolved repo root; substitute ours.
+$VenvPython = $Declaration.Matches[0].Groups[1].Value -replace '%GEPETTO_REPO%', $RepoRoot
+
 if (-not (Test-Path $VenvPython)) {
     Write-Host "[FATAL] Python venv not found: $VenvPython" -ForegroundColor Red
     Write-Host "        Run setup.ps1 first." -ForegroundColor Red

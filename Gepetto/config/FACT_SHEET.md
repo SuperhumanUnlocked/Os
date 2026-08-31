@@ -48,7 +48,7 @@ runtime.json (defaults) → runtime.local.json (overrides) → ENV (highest prio
 
 1. `runtime.json` — committed defaults (safe for all machines)
 2. `runtime.local.json` — gitignored, machine-specific overrides
-3. `GEPETTO_*` ENV variables — highest priority, set by `Start_Gepetto_Workbench.ps1`
+3. `GEPETTO_*` ENV variables — highest priority, set by the bootstrap campaign
 
 ### runtime.json Keys
 
@@ -83,9 +83,14 @@ runtime.json (defaults) → runtime.local.json (overrides) → ENV (highest prio
 | `GEPETTO_ROUTER_PORT` | `services.router.port` | int | |
 | `GEPETTO_CADDY_HOST` | `services.caddy.host` | str | |
 | `GEPETTO_CADDY_PORT` | `services.caddy.port` | int | |
+| `GEPETTO_M2_HOST` | `services.m2.host` | str | |
+| `GEPETTO_M2_PORT` | `services.m2.port` | int | |
+| `GEPETTO_WORKERBEE_HOST` | `services.workerbee.host` | str | |
+| `GEPETTO_WORKERBEE_PORT` | `services.workerbee.port` | int | |
 | `GEPETTO_SPARK_ENDPOINT` | `spark.endpoint` | str | |
+| `GEPETTO_SPARK_HOST` | `spark.host` | str | Read directly from `os.environ` by the Router in three places; see the duplication note below |
 | `GEPETTO_UI_ROOT` | `paths.ui_root` | str | **Must be absolute** (`ENV_ABSOLUTE_ONLY` guard) |
-| `GEPETTO_ROOT` | BundleRoot resolution | path | Bypass marker-file walk; must point at a dir containing `config/runtime.json` |
+| `GEPETTO_ROOT` | BundleRoot resolution | path | Bypass marker-file walk; must point at a dir containing `config/runtime.json` — this is the **BundleRoot** (`<repo>\Gepetto`), **not** the repository root. Pointing it at the repo root makes `load_config()` raise. |
 
 ---
 
@@ -102,11 +107,11 @@ runtime.json (defaults) → runtime.local.json (overrides) → ENV (highest prio
 
 **Requires:** Python stdlib only (`json`, `os`, `pathlib`, `copy`).
 **Used By:**
-- `Gepetto/Start_Gepetto_Workbench.ps1` (ENV export to child services)
+- `Gepetto/EC/bootstrap/` (L3 ENV export to child services)
 - `Gepetto/smoke_test.ps1` (ENV export for smoke runs)
 - `Gepetto/EC/router/config/runtimes_loader.py` (Spark endpoint resolution)
 
-S1 Access, M², S5 Worker, Caddy receive config values via ENV exported by the start script — they do not import `Gepetto.config.loader` directly.
+S1 Access, M², S5 Worker, Caddy receive config values via ENV exported by the bootstrap campaign (`Gepetto/EC/bootstrap/`) and inherited by their panes — they do not import `Gepetto.config.loader` directly. The campaign exports **only** the keys each service declares as an `env_requirement` (currently Caddy's nine plus the Router's `GEPETTO_SPARK_HOST`), resolved through `ENV_OVERRIDES` with no defaulting and no derivation.
 
 ---
 
@@ -114,8 +119,9 @@ S1 Access, M², S5 Worker, Caddy receive config values via ENV exported by the s
 
 - **`runtime.local.json` gitignored** — must be created per machine from `runtime.local.template.json`.
 - **Safe default `127.0.0.1`** — without Spark connectivity, services run in degraded mode.
-- **ENV wins** — `Start_Gepetto_Workbench.ps1` exports ENV from config; ENV overrides everything.
+- **ENV wins** — the bootstrap campaign exports ENV from config; ENV overrides everything.
 - **`GEPETTO_UI_ROOT` must be absolute** — relative path raises `ValueError` at load time.
+- **`spark.host` and `spark.endpoint` are two spellings of one fact, and nothing keeps them in agreement.** Overriding only `spark.endpoint` in `runtime.local.json` leaves `spark.host` on its base default, so `GEPETTO_SPARK_HOST` exports a stale host. The deleted PowerShell launcher masked this for its entire life by re-parsing the host out of the endpoint URL — a second ENV-semantics authority that no longer exists, and is deliberately not reproduced in the bootstrap campaign. Open defect (Coding_Invariants §2.1); repair belongs in this layer, either by deriving `spark.host` from `spark.endpoint` or by retiring it as independent truth.
 
 ---
 

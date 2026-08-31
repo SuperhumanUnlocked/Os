@@ -153,7 +153,7 @@ class TestDevInfraFamilies:
         assert DEV_INFRA_FAMILY_IDS == EXPECTED_IDS
         assert len(DEV_INFRA_FAMILY_IDS) == len(set(DEV_INFRA_FAMILY_IDS)) == 12
         assert all(catalog.family(family_id).owner == "E3" for family_id in EXPECTED_IDS)
-        assert {family.owner for family in catalog.families} == {"S1", "M2", "E3"}
+        assert {family.owner for family in catalog.families} == {"S1", "M2", "E3", "EC.Bootstrap"}
 
     def test_every_required_member_resolves_to_current_evidence(self, catalog):
         for family_id in DEV_INFRA_FAMILY_IDS:

@@ -184,7 +184,7 @@ class TestFrozenFamilies:
             EXPECTED_OWNERS
         )
         assert {family.owner for family in catalog.families} == {
-            "S1", "M2", "E3"
+            "S1", "M2", "E3", "EC.Bootstrap"
         }
         assert catalog.family("m2.identity_binding").owner == "M2"
         assert catalog.family("shared.input_bound_parity").owner == "S1"
