@@ -27,8 +27,9 @@ Phase: "2.9.6.4"
 
 import logging
 import os
+import re
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, List, Tuple
 
 import yaml
 
@@ -45,6 +46,50 @@ SPECS_DIR = (
     if os.environ.get("GEPETTO_SPECS_DIR")
     else _DEV_DEFAULT_SPECS_DIR
 )
+
+
+# ---------------------------------------------------------------------------
+# argv projection — the single reading of exec_template.argv
+#
+# The Device Spec's `exec_template.argv` is authority for BOTH which launch
+# facts reach the script and in which order. Two consumers need that reading:
+# the resolver (to build argv at launch) and failure reporting (to name the
+# values back when no run manifest survived). One projection serves both, so
+# the two can never drift into disagreeing about the same spec.
+# ---------------------------------------------------------------------------
+
+_PLACEHOLDER = re.compile(r"\{(\w+)\}")
+
+
+def placeholder_key(arg_template: str) -> str | None:
+    """The launch fact one argv entry names, or None if it is a literal."""
+    match = _PLACEHOLDER.fullmatch(arg_template)
+    return match.group(1) if match else None
+
+
+def argv_placeholder_positions(
+    exec_template: Dict[str, Any],
+) -> List[Tuple[int, str]]:
+    """`(argv index, launch fact)` for every templated argv position.
+
+    Indexed, not enumerated: a literal occupies an argv position but names no
+    fact, so the fact list and the argv list are NOT parallel once a spec mixes
+    the two. Reconstructing values from a positional argv therefore has to know
+    which slot each fact actually landed in.
+    """
+    positions: List[Tuple[int, str]] = []
+    for index, arg_template in enumerate(exec_template.get("argv", []) or []):
+        if not isinstance(arg_template, str):
+            continue
+        key = placeholder_key(arg_template)
+        if key is not None:
+            positions.append((index, key))
+    return positions
+
+
+def argv_placeholder_order(exec_template: Dict[str, Any]) -> List[str]:
+    """The launch facts an exec template carries, in argv order."""
+    return [key for _index, key in argv_placeholder_positions(exec_template)]
 
 
 class SpecsDirNotFoundError(Exception):

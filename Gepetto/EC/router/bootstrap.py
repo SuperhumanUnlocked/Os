@@ -14,8 +14,9 @@
 # Summary: >
 #   Bootstrap-time stale-state cleanup for runtime_instances.
 #   Probes Spark-Agent for live containers on profiles claiming
-#   LOADING/RUNNING, demotes orphans to OFF via RuntimeLifecycleStore.
-#   Conservative: only confirmed-dead containers are demoted; probe
+#   LOADING/RUNNING and asks RuntimeLifecycleStore to reconcile confirmed-dead
+#   ones to OFF over existing lifecycle edges.
+#   Conservative: only confirmed-dead containers are reconciled; probe
 #   failures, missing container_name, and exceptions leave the row
 #   untouched. Best-effort — never blocks bootstrap beyond the
 #   configured per-probe timeout budget.
@@ -23,7 +24,7 @@
 # Visibility: "Visible"
 # Calls:
 #   - "Gepetto.EC.Registry.RegistryStore.list_instances"
-#   - "Gepetto.EC.Registry.RuntimeLifecycleStore.mark_runtime_off"
+#   - "Gepetto.EC.Registry.RuntimeLifecycleStore.mark_dead_runtime_off"
 #   - "Gepetto.EC.Router.Core.Health.is_container_running"
 # DependsOn:
 #   - "Gepetto.EC.Registry"
@@ -79,18 +80,23 @@ async def cleanup_stale_runtime_state(
 
     Returns a counter dict where
         checked == marked_off + left_running + probe_failed +
-                   missing_container_name
+                   reconcile_failed + missing_container_name
     and checked + skipped_status == total rows.
 
+    `probe_failed` means the liveness question went unanswered.
+    `reconcile_failed` means it WAS answered "dead" and the lifecycle write then
+    failed — a different fault, in a different component, and folding it into
+    probe_failed reported a deterministic contract violation as a flaky agent.
+
     Best-effort contract: never raises. Any per-instance failure is logged,
-    counted as probe_failed, and the loop continues so one bad row cannot
-    block bootstrap.
+    counted, and the loop continues so one bad row cannot block bootstrap.
     """
     counters = {
         "checked": 0,
         "marked_off": 0,
         "left_running": 0,
         "probe_failed": 0,
+        "reconcile_failed": 0,
         "missing_container_name": 0,
         "skipped_status": 0,
     }
@@ -140,17 +146,19 @@ async def cleanup_stale_runtime_state(
                 inst.runtime_status,
             )
             try:
-                lifecycle_store.mark_runtime_off(inst.runtime_profile_id)
+                lifecycle_store.mark_dead_runtime_off(inst.runtime_profile_id)
                 counters["marked_off"] += 1
             except Exception as exc:  # noqa: BLE001
                 logger.warning(
-                    "stale_state_cleanup: profile=%s mark_runtime_off "
-                    "raised %s: %s; counting as probe_failed",
+                    "stale_state_cleanup: profile=%s status=%s probe said "
+                    "container is dead but reconciliation raised %s: %s; "
+                    "leaving as-is (best-effort)",
                     inst.runtime_profile_id,
+                    inst.runtime_status,
                     type(exc).__name__,
                     exc,
                 )
-                counters["probe_failed"] += 1
+                counters["reconcile_failed"] += 1
         elif running is True:
             counters["left_running"] += 1
         else:  # None — probe completed but result was indeterminate

@@ -3,7 +3,7 @@
 # Component: "Gepetto.EC.DeviceAgents"
 # FilePath: "Gepetto/EC/device_agents/FACT_SHEET.md"
 # Title: "Device Agent — Fact Sheet & Deploy Guide"
-# Version: "1.0.4"
+# Version: "1.0.5"
 # Status: "Production (live on spark-509a)"
 # Summary: >
 #   Authoritative component doc for the device agent: structure, API, deploy
@@ -33,6 +33,13 @@ Each of the six shipped Device Specs owns its model/runtime/image facts and a
 container, dtype, quantization, parser, and fixed runtime flags. Only
 `defaults.kv_cache_budget` is operator-defaulted and only `kv_cache_budget` is
 listed in `overridables`; every other override returns `UNSUPPORTED_OVERRIDE`.
+Which launch fact sits at which argv position is read from
+`exec_template.argv` by one projection in `app/core/spec_loader.py`
+(`placeholder_key` / `argv_placeholder_positions`), shared by the resolver and by
+failure reporting — so a post-mortem names the values the launch actually ran
+with. Literals occupy an argv slot but name no fact, so positions are indexed,
+never enumerated. No `argv_order` is stored in a Spec or on the wire.
+
 `/resolve` returns the complete three-value argv contract; its execution block
 contains ABI/order metadata plus script name and argv, with no environment
 transport. Device Specs cannot declare `exec_template.env`. Start scripts are

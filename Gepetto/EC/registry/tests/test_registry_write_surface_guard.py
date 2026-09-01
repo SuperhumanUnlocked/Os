@@ -90,6 +90,7 @@ _SANCTIONED_WRITE_ORIGINS: dict[str, set[Path]] = {
     "delete_instance": {_TOOLING, _CLI},
     # Facade-backed: S2 lifecycle via RuntimeLifecycleStore.
     "update_status": {_LIFECYCLE},
+    "reconcile_dead_runtime_to_off": {_LIFECYCLE},
     # Self-validating direct writer: Assessment-Center-owned bounds. No live
     # production writer yet; the empty set is a tripwire -- the first one must
     # be classified here deliberately.

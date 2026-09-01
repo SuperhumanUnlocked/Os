@@ -58,6 +58,14 @@ VALID_TRANSITIONS = {
     "ERROR":   {"OFF"},
 }
 
+# Which existing edges a confirmed-dead runtime walks back to OFF, per current
+# status. This adds no edge to VALID_TRANSITIONS — it only names which of them a
+# reconciliation traverses, so the walk cannot drift from the graph above.
+DEAD_RUNTIME_RECONCILE_PATH: dict[str, tuple[str, ...]] = {
+    "LOADING": ("ERROR", "OFF"),
+    "RUNNING": ("OFF",),
+}
+
 # Runtimes considered always-on. The endpoint invariant in update_status()
 # skips always-on runtimes (Ollama has no endpoint).
 ALWAYS_ON_RUNTIMES = {"ollama"}
@@ -155,12 +163,14 @@ _BOUNDS_FIELDS = {
 #   add/update/delete_instance, update_runtime_bounds
 #       -> durable-curated state (snapshot-worthy; written by their sanctioned
 #          owner, see the write-surface guard's per-method origins)
-#   update_status -> runtime-lifecycle / transient (never a snapshot trigger)
+#   update_status, reconcile_dead_runtime_to_off
+#       -> runtime-lifecycle / transient (never a snapshot trigger)
 RAW_WRITE_METHODS = frozenset({
     "add_instance",
     "update_instance",
     "delete_instance",
     "update_status",
+    "reconcile_dead_runtime_to_off",
     "update_runtime_bounds",
 })
 
@@ -477,18 +487,91 @@ class RegistryStore:
         the requested state).
         Raises ValueError for invalid status or transition.
         """
+        now = _now_iso()
+        since = status_since if status_since is not None else now
+
+        with self._conn:
+            return self._apply_edge(runtime_profile_id, status, since=since, now=now)
+
+    def _apply_edge(
+        self, runtime_profile_id: str, status: str, *, since: str, now: str,
+    ) -> bool:
+        """One validated lifecycle edge, WITHOUT owning a transaction.
+
+        The caller owns the transaction. A compound traversal must not nest
+        `with self._conn:` — sqlite3 commits at the inner exit, which would
+        publish an intermediate state and defeat atomicity. Every enforcement
+        of update_status lives here, so no traversal can bypass a validation.
+        """
         if status not in VALID_STATUSES:
             raise ValueError(
                 f"Invalid status '{status}'. Must be one of: {VALID_STATUSES}"
             )
 
-        now = _now_iso()
-        since = status_since if status_since is not None else now
+        cur = self._conn.execute(
+            "SELECT * FROM runtime_instances WHERE runtime_profile_id = ?",
+            (runtime_profile_id,),
+        )
+        row = cur.fetchone()
+        if not row:
+            return False
 
+        current_status = row["runtime_status"] or "OFF"
+        runtime = row["runtime"]
+        endpoint = row["endpoint"]
+
+        # Idempotency: same status → no write, timestamp preserved.
+        if status == current_status:
+            return True
+
+        # Validate transition
+        allowed = VALID_TRANSITIONS.get(current_status, set())
+        if status not in allowed:
+            raise ValueError(
+                f"Invalid transition: '{current_status}' → '{status}'. "
+                f"Allowed from '{current_status}': {allowed}"
+            )
+
+        # Endpoint invariant: running Heavy must have endpoint
+        if status == "RUNNING" and runtime not in ALWAYS_ON_RUNTIMES:
+            if not endpoint:
+                raise ValueError(
+                    f"Cannot set '{runtime_profile_id}' to 'RUNNING': "
+                    "endpoint is empty. Running Heavy requires a non-empty endpoint."
+                )
+
+        # Update the target instance (incl. lifecycle timestamp).
+        self._conn.execute(
+            "UPDATE runtime_instances "
+            "SET runtime_status = ?, "
+            "    runtime_status_since = ?, "
+            "    last_updated = ? "
+            "WHERE runtime_profile_id = ?",
+            (status, since, now, runtime_profile_id),
+        )
+        return True
+
+    def reconcile_dead_runtime_to_off(self, runtime_profile_id: str) -> bool:
+        """Converge a runtime whose container is confirmed absent to OFF.
+
+        Adds no edge. VALID_TRANSITIONS has no LOADING→OFF, because a load that
+        never reached RUNNING did not stop cleanly — it failed. So a stale
+        LOADING row walks the existing LOADING→ERROR→OFF path, and RUNNING keeps
+        its existing direct RUNNING→OFF edge.
+
+        The whole walk is ONE transaction: the row ends at OFF or, if any step
+        fails, rolls back to exactly the status it had. It never comes to rest in
+        the intermediate ERROR — which matters, because ERROR has no edge back to
+        LOADING or RUNNING and no probe would revisit it (F139-06 / BL-143).
+
+        Returns True if the instance existed, False if it did not.
+        Raises ValueError if the current status has no defined dead-runtime path.
+        """
+        now = _now_iso()
         with self._conn:
-            # Fetch current instance
             cur = self._conn.execute(
-                "SELECT * FROM runtime_instances WHERE runtime_profile_id = ?",
+                "SELECT runtime_status FROM runtime_instances "
+                "WHERE runtime_profile_id = ?",
                 (runtime_profile_id,),
             )
             row = cur.fetchone()
@@ -496,38 +579,19 @@ class RegistryStore:
                 return False
 
             current_status = row["runtime_status"] or "OFF"
-            runtime = row["runtime"]
-            endpoint = row["endpoint"]
-
-            # Idempotency: same status → no write, timestamp preserved.
-            if status == current_status:
+            if current_status == "OFF":
                 return True
 
-            # Validate transition
-            allowed = VALID_TRANSITIONS.get(current_status, set())
-            if status not in allowed:
+            path = DEAD_RUNTIME_RECONCILE_PATH.get(current_status)
+            if path is None:
                 raise ValueError(
-                    f"Invalid transition: '{current_status}' → '{status}'. "
-                    f"Allowed from '{current_status}': {allowed}"
+                    f"No dead-runtime reconciliation path from '{current_status}' "
+                    f"for '{runtime_profile_id}'. "
+                    f"Defined from: {sorted(DEAD_RUNTIME_RECONCILE_PATH)}"
                 )
 
-            # Endpoint invariant: running Heavy must have endpoint
-            if status == "RUNNING" and runtime not in ALWAYS_ON_RUNTIMES:
-                if not endpoint:
-                    raise ValueError(
-                        f"Cannot set '{runtime_profile_id}' to 'RUNNING': "
-                        "endpoint is empty. Running Heavy requires a non-empty endpoint."
-                    )
-
-            # Update the target instance (incl. lifecycle timestamp).
-            self._conn.execute(
-                "UPDATE runtime_instances "
-                "SET runtime_status = ?, "
-                "    runtime_status_since = ?, "
-                "    last_updated = ? "
-                "WHERE runtime_profile_id = ?",
-                (status, since, now, runtime_profile_id),
-            )
+            for step in path:
+                self._apply_edge(runtime_profile_id, step, since=now, now=now)
 
         return True
 

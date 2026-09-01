@@ -28,7 +28,6 @@ Phase: "2.9.6.4"
 """
 
 import logging
-import re
 from typing import List
 
 from ..platform.linux.container_inspector import DockerInspector
@@ -44,7 +43,12 @@ from .models import (
     UiSchema,
     Warning,
 )
-from .spec_loader import SpecNotFoundError, SpecParseError, load_spec
+from .spec_loader import (
+    SpecNotFoundError,
+    SpecParseError,
+    load_spec,
+    placeholder_key,
+)
 
 logger = logging.getLogger("spark-agent.resolver")
 
@@ -219,9 +223,8 @@ def resolve(request: ResolveRequest) -> ResolveResponse:
     argv = []
     argv_order = []
     for arg_template in exec_template.get("argv", []):
-        match = re.fullmatch(r"\{(\w+)\}", arg_template)
-        if match:
-            key = match.group(1)
+        key = placeholder_key(arg_template)
+        if key is not None:
             argv_order.append(key)
             if key in effective:
                 value = effective[key]

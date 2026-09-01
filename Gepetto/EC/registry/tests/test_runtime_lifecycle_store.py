@@ -214,6 +214,7 @@ class TestPublicSurface:
     EXPECTED_METHODS = {
         "update_runtime_lifecycle",
         "mark_runtime_off",
+        "mark_dead_runtime_off",
         "read_lifecycle_for_client",
     }
 

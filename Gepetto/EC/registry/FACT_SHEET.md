@@ -39,9 +39,9 @@ Choosing the right class matters — using `RegistryStore` directly for writes b
 
 | Class | File | Purpose | Who uses it |
 |-------|------|---------|-------------|
-| `RegistryStore` | `store.py` | Low-level SQLite CRUD. No validation. Lifecycle SQL writer (`update_status`). | Reads everywhere; writes only via the wrappers below |
+| `RegistryStore` | `store.py` | Low-level SQLite CRUD. No validation. Lifecycle SQL writers (`update_status`, `reconcile_dead_runtime_to_off`). | Reads everywhere; writes only via the wrappers below |
 | `RegistryTooling` | `tooling.py` | Validated write surface: Pydantic invariants + cross-DB FK to `governance.db.clients`. Reduced auto-backup (pre-import + pre-delete only). | Currently only `cli.py`. Other validated writers should also go through here |
-| `RuntimeLifecycleStore` | `runtime_lifecycle_store.py` | Lifecycle write/read surface for S2 (Single-Writer). Delegates to `RegistryStore.update_status`. | S2 router (cutover in progress) |
+| `RuntimeLifecycleStore` | `runtime_lifecycle_store.py` | Lifecycle write/read surface for S2 (Single-Writer). Delegates to `RegistryStore.update_status` / `reconcile_dead_runtime_to_off`. | S2 router (cutover in progress) |
 
 Cross-DB import isolation enforced by `tests/test_import_guard.py`:
 - `Gepetto.MK.**` must NOT import `RuntimeLifecycleStore`
@@ -129,6 +129,20 @@ OFF → LOADING → RUNNING → OFF
 - `runtime_status_since` written from caller-supplied `since` or store's UTC clock
 
 Status writes target only the named instance; no cross-instance side-effects. Single-active per device is a UI-state-machine concern, not a DB invariant.
+
+### Dead-runtime reconciliation
+
+`reconcile_dead_runtime_to_off()` converges a runtime whose container is
+confirmed absent (S2 bootstrap probe) to `OFF`. It adds **no** edge: a stale
+`LOADING` walks the existing `LOADING → ERROR → OFF` — a load that never reached
+`RUNNING` did not stop cleanly, it failed — while `RUNNING` keeps its direct
+`RUNNING → OFF`. `DEAD_RUNTIME_RECONCILE_PATH` names which existing edges are
+walked, so the walk cannot drift from `VALID_TRANSITIONS`.
+
+The walk is **one transaction**: the row reaches `OFF`, or rolls back to exactly
+the status it had. It never comes to rest in the intermediate `ERROR`, which
+matters because `ERROR` has no edge back to `LOADING`/`RUNNING` and the bootstrap
+probe never revisits it.
 
 ---
 
