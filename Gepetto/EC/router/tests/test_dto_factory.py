@@ -89,6 +89,7 @@ class TestFullMapping:
             "model_id": "qwen3-8b",
             "model_display_name": "Qwen3 8B",
             "worker_capable": True,
+            "kv_cache_budget_ui_max": 0.95,
             "runtime_status": "RUNNING",
             "runtime_status_since": "2026-05-03T12:14:08+00:00",
         }
@@ -103,9 +104,13 @@ class TestFullMapping:
         )
         assert set(runtime_instance_to_profile_dto(inst).model_dump()) == {
             "profile_id", "client_id", "runtime", "model_id",
-            "model_display_name", "worker_capable", "runtime_status",
+            "model_display_name", "worker_capable", "kv_cache_budget_ui_max", "runtime_status",
             "runtime_status_since",
         }
+
+    def test_projects_assessment_owned_kv_operator_ceiling_read_only(self):
+        inst = _make_instance(kv_cache_budget_ui_max=0.85)
+        assert runtime_instance_to_profile_dto(inst).kv_cache_budget_ui_max == 0.85
 
 class TestStatusSince:
     """runtime_status_since defaults to empty string when DB row is NULL."""

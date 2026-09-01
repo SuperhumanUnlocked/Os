@@ -18,6 +18,7 @@ def test_runtime_specs_expose_exactly_one_heavy_parameter():
         if runtime["id"] in {"vllm", "tensorrt"}:
             params = [p["id"] for group in runtime["groups"] for p in group["params"]]
             assert params == ["kv_cache_budget"]
+            assert [p["type"] for group in runtime["groups"] for p in group["params"]] == ["select"]
     encoded = json.dumps(specs)
     for retired in ("runtime_templates", "max_context", "kv_cache_dtype", "worker_context"):
         assert retired not in encoded
@@ -34,9 +35,19 @@ def test_start_and_preview_transport_only_canonical_override():
 
 def test_retired_effective_launch_presentation_is_absent():
     renderer = _read("js/panels/runtime-launch-renderer.js")
+    overrides = _read("js/panels/runtime-launch-overrides.js")
+    panel = _read("js/panels/runtime-launch-panel.js")
     css = _read("css/runtime-launch.css")
-    assert "effective-launch" not in renderer.lower()
+    operator_surface = (renderer + overrides + panel).lower()
+    for spelling in ("effective-launch", "effective_launch", "effective launch"):
+        assert spelling not in operator_surface
     assert "effective-launch" not in css.lower()
+
+
+def test_kv_control_is_a_selector_not_numeric_input():
+    renderer = _read("js/panels/runtime-launch-renderer.js")
+    assert '<select id="${inputId}"' in renderer
+    assert 'type="number"' not in renderer
 
 
 def test_runtime_client_has_no_profile_update_transport():

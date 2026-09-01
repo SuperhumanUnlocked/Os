@@ -288,26 +288,14 @@ const RuntimeLaunchRenderer = {
     const overrideState = this.overrideState[slot]?.[runtimeId];
     const overrideValue = overrideState?.[param.id];
     const result = overrideState?.lastResolved;
-    const allowed = result?.ui_schema?.constraints?.kv_cache_budget?.allowed;
-    const numeric = Array.isArray(allowed)
-      ? allowed.map(Number).filter(Number.isFinite).sort((a, b) => a - b)
-      : [];
+    const choices = this.getKvCacheBudgetChoices(slot, runtimeId, result);
     const disabled = !(result?.status === 'ok' && result?.validated === true
-      && numeric.length > 0);
-    const resolvedValue = result?.effective_launch?.preview?.effective?.kv_cache_budget;
-    const displayValue = (overrideValue !== null && overrideValue !== undefined)
-      ? overrideValue
-      : resolvedValue;
-    const min = numeric.length ? numeric[0] : '';
-    const max = numeric.length ? numeric[numeric.length - 1] : '';
-    const step = numeric.length > 1 ? numeric[1] - numeric[0] : 'any';
-    const control = `<input type="number" id="${inputId}"
-      value="${displayValue ?? ''}"
-      min="${min}"
-      max="${max}"
-      step="${step}"
+      && choices.length > 0);
+    const control = `<select id="${inputId}"
       data-param-id="${param.id}"
-      ${disabled ? 'disabled' : ''}>`;
+      ${disabled ? 'disabled' : ''}>
+        ${this.renderKvCacheBudgetOptions(choices, overrideValue)}
+      </select>`;
 
     const tooltipData = param.tooltip
       ? encodeURIComponent(JSON.stringify(param.tooltip))

@@ -129,6 +129,11 @@ class RuntimeLaunchPanel {
     }
     this.restorePersistedState();
     this._initProfileSelections();
+    for (const { slot_id: slot } of this._clientSlots) {
+      for (const rt of ['vllm', 'tensorrt']) {
+        this.sanitizeOverrideForProfileCeiling(slot, rt);
+      }
+    }
     this.renderContent();
     this.attachTooltipHandlers();
     this.attachButtonHandlers();

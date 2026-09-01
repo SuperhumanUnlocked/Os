@@ -31,6 +31,7 @@ def _make_instance(**overrides) -> RuntimeInstance:
         "client_id": "internal_2",
         "model_display_name": "Qwen3 8B",
         "worker_capable": True,
+        "kv_cache_budget_ui_max": 0.85,
         "runtime_status": "RUNNING",
         "runtime_status_since": "2026-05-03T12:14:08+00:00",
     }
@@ -62,12 +63,13 @@ def test_get_projects_only_productive_profile_and_status_facts():
         "model_id": "qwen3-8b",
         "model_display_name": "Qwen3 8B",
         "worker_capable": True,
+        "kv_cache_budget_ui_max": 0.85,
         "runtime_status": "RUNNING",
         "runtime_status_since": "2026-05-03T12:14:08+00:00",
     }]
 
 
-def test_legacy_registry_ui_values_do_not_affect_get_projection():
+def test_only_read_only_ceiling_survives_legacy_registry_ui_values():
     instance = _make_instance(
         max_context_ui_value=16384,
         kv_cache_budget_ui_value=0.85,
@@ -84,6 +86,7 @@ def test_legacy_registry_ui_values_do_not_affect_get_projection():
         "kv_cache_dtype_ui_value", "worker_context_ui_value",
     }
     assert retired.isdisjoint(response.json()[0])
+    assert response.json()[0]["kv_cache_budget_ui_max"] == 0.85
 
 
 def test_get_excludes_ollama_profiles():

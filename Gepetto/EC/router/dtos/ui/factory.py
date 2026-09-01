@@ -70,6 +70,7 @@ def runtime_instance_to_profile_dto(
         model_display_name=inst.model_display_name,
 
         worker_capable=inst.worker_capable,
+        kv_cache_budget_ui_max=inst.kv_cache_budget_ui_max,
 
         runtime_status=inst.runtime_status,
         runtime_status_since=status_since,

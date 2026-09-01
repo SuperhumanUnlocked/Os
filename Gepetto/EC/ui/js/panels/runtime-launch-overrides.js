@@ -36,6 +36,64 @@ const CANONICAL_OVERRIDE_KEYS = ['kv_cache_budget'];
 const RuntimeLaunchOverrides = {
 
   /**
+   * Registry supplies the read-only operator ceiling; Agent ui_schema supplies
+   * the profile minimum. Values are the ceiling, ceiling-0.1, ... while still
+   * within the Agent range. Integer hundredths avoid floating-point drift.
+   */
+  buildKvCacheBudgetChoices(ceiling, agentAllowed) {
+    const cap = Number(ceiling);
+    const allowed = Array.isArray(agentAllowed)
+      ? agentAllowed.map(Number).filter(Number.isFinite)
+      : [];
+    if (!Number.isFinite(cap) || cap <= 0 || allowed.length === 0) return [];
+
+    const start = Math.round(cap * 100);
+    const floor = Math.ceil(Math.min(...allowed) * 100 - 1e-9);
+    const choices = [];
+    for (let value = start; value >= floor; value -= 10) {
+      choices.push(value / 100);
+    }
+    return choices;
+  },
+
+  getKvCacheBudgetChoices(slot, runtimeId, result) {
+    const profileId = this.selectedProfiles[slot]?.[runtimeId];
+    const profile = (this.profiles || []).find(p => p.profile_id === profileId);
+    const allowed = result?.ui_schema?.constraints?.kv_cache_budget?.allowed;
+    return this.buildKvCacheBudgetChoices(
+      profile?.kv_cache_budget_ui_max,
+      allowed,
+    );
+  },
+
+  renderKvCacheBudgetOptions(choices, selectedValue) {
+    const selected = Number(selectedValue);
+    const hasSelected = Number.isFinite(selected)
+      && choices.some(value => Math.abs(value - selected) < 1e-9);
+    const numeric = choices.map(value => {
+      const encoded = value.toFixed(2);
+      const isSelected = hasSelected && Math.abs(value - selected) < 1e-9;
+      return `<option value="${encoded}" ${isSelected ? 'selected' : ''}>${encoded}</option>`;
+    }).join('');
+    // Kept last so the first option is always the Registry ceiling. It remains
+    // operator-selectable to clear a remembered override and use Spec default.
+    return numeric
+      + `<option value="" ${hasSelected ? '' : 'selected'}>Device Spec default</option>`;
+  },
+
+  sanitizeOverrideForProfileCeiling(slot, runtimeId) {
+    const state = this.overrideState[slot]?.[runtimeId];
+    const profileId = this.selectedProfiles[slot]?.[runtimeId];
+    const profile = (this.profiles || []).find(p => p.profile_id === profileId);
+    const ceiling = Number(profile?.kv_cache_budget_ui_max);
+    if (!state || state.kv_cache_budget === null || state.kv_cache_budget === undefined) return;
+    if (!Number.isFinite(ceiling) || state.kv_cache_budget > ceiling) {
+      state.kv_cache_budget = null;
+      this.persistOverrides(slot, runtimeId);
+    }
+  },
+
+  /**
    * Build API-ready overrides object from current state for one slot+runtime.
    * Used by handleStart() and the resolve-preview path.
    */
@@ -110,6 +168,7 @@ const RuntimeLaunchOverrides = {
     console.log(`[RuntimeLaunchPanel] Profile selected for ${slot}/${runtimeId}:`, newValue);
 
     if (this.overrideState[slot]?.[runtimeId]) {
+      this.sanitizeOverrideForProfileCeiling(slot, runtimeId);
       this.overrideState[slot][runtimeId].lastResolved = null;
       this.executeResolvePreview(slot, runtimeId);
     }
@@ -197,21 +256,29 @@ const RuntimeLaunchOverrides = {
 
     const state = this.overrideState[slot]?.[runtimeId];
     const result = state?.lastResolved;
-    const resolved = result?.effective_launch?.preview?.effective;
     const input = document.getElementById(`${slot}-${runtimeId}-kv_cache_budget`);
-    const allowed = result?.ui_schema?.constraints?.kv_cache_budget?.allowed;
     if (input) {
+      const choices = this.getKvCacheBudgetChoices(slot, runtimeId, result);
       const valid = result?.status === 'ok' && result?.validated === true
-        && Array.isArray(allowed) && allowed.length > 0;
+        && choices.length > 0;
+      const hasOverride = state.kv_cache_budget !== null
+        && state.kv_cache_budget !== undefined;
+      const invalidSelection = result?.status === 'ok' && hasOverride
+        && (result?.validated !== true
+          || !choices.some(value => Math.abs(value - state.kv_cache_budget) < 1e-9));
+      if (invalidSelection) {
+        state.kv_cache_budget = null;
+        this.persistOverrides(slot, runtimeId);
+      }
+      input.innerHTML = this.renderKvCacheBudgetOptions(
+        choices, state.kv_cache_budget,
+      );
       input.disabled = !valid;
-      if (valid) {
-        const numeric = allowed.map(Number).filter(Number.isFinite).sort((a, b) => a - b);
-        if (numeric.length > 0) {
-          input.min = numeric[0];
-          input.max = numeric[numeric.length - 1];
-          input.step = numeric.length > 1 ? numeric[1] - numeric[0] : 'any';
-        }
-        input.value = state.kv_cache_budget ?? resolved?.kv_cache_budget ?? '';
+      if (invalidSelection) {
+        // Re-resolve once without the rejected/stale preference so the selector
+        // receives the Agent range and Start reflects the Spec default.
+        state.lastResolved = null;
+        this.triggerResolvePreview(slot, runtimeId, 0);
       }
     }
 

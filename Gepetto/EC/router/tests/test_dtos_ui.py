@@ -106,6 +106,7 @@ class TestRuntimeProfileDTO:
         "model_id",
         "model_display_name",
         "worker_capable",
+        "kv_cache_budget_ui_max",
         "runtime_status",
         "runtime_status_since",
     }
@@ -148,6 +149,7 @@ class TestRuntimeProfileDTO:
             model_id="qwen3-8b",
             model_display_name="Qwen3 8B",
             worker_capable=True,
+            kv_cache_budget_ui_max=0.85,
             runtime_status="RUNNING",
             runtime_status_since="2026-05-03T12:14:08+00:00",
         )

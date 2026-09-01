@@ -3,7 +3,7 @@
   "_doc": {
     "scope": "RuntimeLaunch labels and layout only; no launch defaults, bounds, flags, environment, volumes, or executable truth.",
     "profile_truth_source": "RuntimeProfileDTO via /router/api/profiles.",
-    "override_truth_source": "Device Agent /resolve ui_schema and effective launch.",
+    "override_truth_source": "Registry kv_cache_budget_ui_max ceiling plus Device Agent /resolve validation.",
     "editable_heavy_parameter": "kv_cache_budget"
   },
   "runtimes": [
@@ -27,7 +27,7 @@
             {
               "id": "kv_cache_budget",
               "label": "KV Cache Budget",
-              "type": "number",
+              "type": "select",
               "tooltip": {
                 "what": "Optional remembered preference for this profile start.",
                 "tradeoff": "Device Spec resolution supplies and validates the admitted values.",
@@ -51,7 +51,7 @@
             {
               "id": "kv_cache_budget",
               "label": "KV Cache Budget",
-              "type": "number",
+              "type": "select",
               "tooltip": {
                 "what": "Optional remembered preference for this profile start.",
                 "tradeoff": "Device Spec resolution supplies and validates the admitted values.",

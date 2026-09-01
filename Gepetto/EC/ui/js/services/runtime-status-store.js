@@ -560,15 +560,6 @@ class RuntimeStatusStore {
     }
   }
 
-  /** Owning slot for a running profile id, via the profiles cache; else n=1 fallback. */
-  _owningSlotForProfile(profileId) {
-    if (profileId) {
-      const dto = this._profiles.find(p => p.profile_id === profileId);
-      if (dto && dto.client_id) return dto.client_id;
-    }
-    return this._slots.length === 1 ? this._slots[0].slot_id : null;
-  }
-
   /**
    * Apply the Heavy lane (global single slot). Clears any prior heavy runtime
    * state, then, if active, writes the owning slot+runtime as the live truth.
@@ -619,9 +610,21 @@ class RuntimeStatusStore {
       return;
     }
 
-    // Heavy is ACTIVE. Resolve it to a (slot, heavy-runtime).
+    // Only identifiers supplied by Heavy prove an active runtime. ERROR with
+    // neither active_runtime nor active_profile_id is a failed/idle launch, not
+    // an unattributable running process.
+    const hasActiveEvidence = !!(status.active_runtime || activeProfileId);
+    if (!hasActiveEvidence) return;
+
+    // Resolve the active profile through the typed profile lane. The former
+    // single-slot fallback guessed attribution from topology and converted
+    // ERROR/no-profile into false UNKNOWN_RUNNING_PROFILE recovery.
+    const profileDto = activeProfileId
+      ? this._profiles.find(p => p.profile_id === activeProfileId)
+      : null;
+    if (!activeRuntime && profileDto) activeRuntime = profileDto.runtime || null;
     const runtimeOk = activeRuntime && RSS_HEAVY_RUNTIMES.includes(activeRuntime);
-    const slot = runtimeOk ? this._owningSlotForProfile(activeProfileId) : null;
+    const slot = profileDto?.client_id || null;
 
     if (!runtimeOk || !slot || !this._runtimeStates[slot]) {
       // Backend reports a running heavy runtime we cannot attribute to a

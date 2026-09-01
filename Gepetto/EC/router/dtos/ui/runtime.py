@@ -89,6 +89,7 @@ class RuntimeProfileDTO(BaseModel):
                     "model_id": "qwen3-8b",
                     "model_display_name": "Qwen3 8B",
                     "worker_capable": True,
+                    "kv_cache_budget_ui_max": 0.85,
                     "runtime_status": "RUNNING",
                     "runtime_status_since": "2026-05-03T12:14:08+00:00",
                 },
@@ -99,6 +100,7 @@ class RuntimeProfileDTO(BaseModel):
                     "model_id": "llama-3.1-70b",
                     "model_display_name": "Llama 3.1 70B",
                     "worker_capable": False,
+                    "kv_cache_budget_ui_max": 0.25,
                     "runtime_status": "OFF",
                     "runtime_status_since": "2026-05-03T09:02:11+00:00",
                 },
@@ -120,6 +122,11 @@ class RuntimeProfileDTO(BaseModel):
 
     # Worker capability flag (whether this profile can serve worker traffic)
     worker_capable: bool
+
+    # Assessment-owned, read-only operator ceiling. This is not a stored UI
+    # preference or a launch default; RuntimeLaunch uses it only to bound the
+    # optional PROCESS_START selector and Agent /resolve remains final validator.
+    kv_cache_budget_ui_max: float
 
     # Lifecycle
     runtime_status: RuntimeStatusLiteral
@@ -286,11 +293,11 @@ class HeavyResolvePreviewResponse(BaseModel):
     One shape for all three agent states (ok / agent_down / agent_error),
     disambiguated by `status`. The envelope fields (validated, agent_down,
     errors, warnings, status) are S2-owned. `effective_launch` and `ui_schema`
-    are Spark-Agent third-party payloads passed through opaquely: the UI
-    reaches into them (effective_launch.preview.effective.*,
-    ui_schema.constraints.<key>.allowed). S2 deliberately does NOT model the
-    Spark-Agent schema here (third-party contract) — hence `dict`,
-    not a nested DTO, and no extra="allow".
+    are Device-Agent payloads passed through opaquely. RuntimeLaunch consumes
+    only `ui_schema.constraints.kv_cache_budget.allowed` as final validation
+    context; `effective_launch` remains internal data and has no operator
+    presentation. S2 deliberately does NOT model the Device-Agent schema here
+    (third-party contract) — hence `dict`, not a nested DTO.
     """
 
     validated: bool

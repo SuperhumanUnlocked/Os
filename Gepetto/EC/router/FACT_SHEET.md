@@ -1,8 +1,8 @@
 # Router vNext - Fact Sheet
 
 **Component:** Gepetto.EC.Router  
-**Fact Sheet Version:** v2.1.0
-**Describes Code Version:** v1.3.0
+**Fact Sheet Version:** v2.1.1
+**Describes Code Version:** BL-139 AP-6 WO-2
 **Last Updated:** 2026-08-31
 **Maintainer:** Mirko Kubin
 **Status:** Stable
@@ -37,8 +37,9 @@
 | `/api/clients/{slot_id}/status` | GET | Per-slot active profile/status projection | `ClientRuntimeStatusDTO` |
 
 There is no `/api/profiles/{profile_id}` write route. `RuntimeProfileDTO`
-contains identity, display, `worker_capable`, and lifecycle status only; it
-does not project Registry launch/UI-value columns.
+contains identity, display, `worker_capable`, lifecycle status, and the
+Assessment-owned read-only `kv_cache_budget_ui_max` operator ceiling. It does
+not project writable `*_ui_value` fields or other launch/UI-value columns.
 
 ### Ollama Endpoints (`/api/ollama/*`)
 
@@ -166,6 +167,9 @@ context; Registry Heavy port/path/health facts remain unchanged.
 - Status write-back to S0 MUST be fire-and-forget
 - RuntimeLaunch profile metadata is read-only; Router MUST NOT persist UI launch
   preferences into Registry profile rows
+- Heavy status with no active runtime/profile identifiers MUST NOT be presented
+  as an unknown running profile; STARTING remains attributable to its requested
+  typed profile
 
 ---
 

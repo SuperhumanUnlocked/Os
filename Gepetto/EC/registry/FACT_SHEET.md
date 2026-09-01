@@ -63,7 +63,7 @@ Field groups, condensed:
 | Network | `endpoint`, `health_url`, `port` | Endpoint required when `runtime_status = RUNNING` (invariant, see lifecycle below) |
 | Lifecycle scripts | `start_script`, `stop_script` | Today hand-maintained; BL-050 will generate them |
 | Capabilities | `max_seq_len`, `capabilities` (JSON), `worker_capable`, `fc_parser` | `fc_parser` is 22/22 NULL pending BL-050 reactivation |
-| KV-cache + Profile-Start | `*_max_technical`, `*_ui_max`, retained legacy `*_ui_value`/`*_ui_min` columns; `kv_cache_dtype`, `kv_cache_dtype_allowed` (JSON array), retained `kv_cache_dtype_ui_value` | Bounds remain Registry data. Legacy UI-value columns remain in the 55-column schema for compatibility/round-trip only; RuntimeLaunch neither reads nor writes them. |
+| KV-cache + Profile-Start | `*_max_technical`, `*_ui_max`, retained legacy `*_ui_value`/`*_ui_min` columns; `kv_cache_dtype`, `kv_cache_dtype_allowed` (JSON array), retained `kv_cache_dtype_ui_value` | `kv_cache_budget_ui_max` is the Assessment-owned read-only RuntimeLaunch operator ceiling. Legacy UI-value columns remain in the 55-column schema for compatibility/round-trip only; RuntimeLaunch does not read or write them. |
 | Worker Governance | `worker_status` (enum), `default_max_tokens`, `default_temperature`, `worker_context_limit`, retained `worker_context_ui_value` | The UI-value column is not RuntimeLaunch authority or transport. |
 | Runtime extras | `cli_flags` (JSON object), `quirks` (JSON object) | Pydantic-validated in Tooling |
 | Sedcard (denormalised) | `model_display_name`, `model_family`, `parameter_count`, `quantization`, `training_language`, `strengths`, `reasoning_depth`, `notes`, `work_quality`, `response_time_avg` | |
@@ -96,12 +96,15 @@ existing JSON-string owner default lives.
 
 ### AP-6 RuntimeLaunch boundary
 
-- `/api/profiles` is read-only and projects no launch/UI-value columns.
+- `/api/profiles` is read-only and projects `kv_cache_budget_ui_max` as the
+  sole Registry launch-bound fact needed by RuntimeLaunch. It projects no
+  writable `*_ui_value`, profile preference, or Device-Spec launch fact.
 - `RegistryStore.update_runtime_ui_values()` is retired; no productive Router/UI
   writer persists RuntimeLaunch preferences into Registry.
 - The sole editable Heavy value, `kv_cache_budget`, is browser-local preference
-  plus optional process-start transport and is validated by Device Agent
-  resolve. It is not Registry profile authority.
+  plus optional process-start transport. Registry supplies its operator ceiling;
+  Device Agent resolve owns final launch validation. The selection itself is
+  not Registry profile authority.
 - The legacy schema columns and baseline values are intentionally retained;
   AP-6 performs no migration or drop-column work. RegistryTooling accepts them
   only so complete backup/import round-trips remain possible.
