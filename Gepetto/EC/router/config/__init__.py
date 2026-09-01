@@ -13,9 +13,9 @@ Owner: "Mirko Kubin"
 Maturity: "3 - Stable"
 Status: "Active"
 Summary: >
-  Configuration management for Router service. Handles YAML loading,
-  Registry-based loading, environment variable override, and validation.
-  Spark transport: Agent2 HTTP (no SSH).
+  Configuration management for Router service. Router-owned router.yaml plus
+  Registry-based runtime loading and validation; MainHost topology comes from
+  typed Gepetto config. Spark transport: Agent2 HTTP (no SSH).
 DocID: "b2c3d4e5f67890abcdef1234567890a1"
 Visibility: "Visible"
 Calls: []
@@ -36,18 +36,16 @@ from .runtimes_schema import (
     OllamaConfig,
     ProfileConfig,
     RuntimesConfig,
-    SparkConfig,
 )
 from .schema import RouterConfig
 
 __all__ = [
-    # Legacy (router.yaml)
+    # Router-owned YAML (backends, engines, health)
     "RouterConfig",
     "load_config",
-    # New (runtimes.yaml / Registry)
+    # Registry-sourced runtime profiles
     "RuntimesConfig",
     "HeavyState",
-    "SparkConfig",
     "OllamaConfig",
     "HeavyConfig",
     "ProfileConfig",

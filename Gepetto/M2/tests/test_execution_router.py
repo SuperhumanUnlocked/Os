@@ -136,6 +136,7 @@ def client():
     mock_store.list_instances_for_model.side_effect = (
         lambda mid, **kw: [_ri_worker()] if mid == "nvidia/Qwen3-8B-NVFP4" else []
     )
+    mock_store.get_running_heavy_instance.return_value = _ri_worker()
     with patch("Gepetto.M2.service._get_fresh_store", return_value=mock_store):
         yield TestClient(app)
 

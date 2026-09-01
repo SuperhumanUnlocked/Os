@@ -12,7 +12,7 @@ C4_Level: "Component"
 Owner: "Mirko Kubin"
 Maturity: "4 - Mature"
 Status: "Active"
-Summary: "Per-slot override state management, resolve preview cycle and PUT plumbing for RuntimeLaunch. Mixed into RuntimeLaunchPanel prototype."
+Summary: "Per-slot kv_cache_budget preference and Device-Spec resolve validation for RuntimeLaunch. Mixed into RuntimeLaunchPanel prototype."
 DocID: "c3d4e5f6a7b8901203040506070809c3"
 Visibility: "Visible"
 Calls: []
@@ -21,44 +21,77 @@ DependsOn: []
 */
 // GUARDRAILS: Override state lives on the panel instance
 // (`this.overrideState[slot][runtime]`). This module reads/writes that
-// state and manages the resolve preview cycle plus the PUT path against
-// /router/api/profiles/{profile_id}. No direct DOM rendering — delegates
+// state and manages the Device-Spec resolve cycle. No direct DOM rendering — delegates
 // to panel's render/update methods.
 //
 // Per-slot restructure: all public methods take `slot` as the first
 // argument. DOM ids carry a `${slot}-` prefix. LocalStorage keys carry
 // `${slot}.` segments.
 //
-//  - Canonical override keys (kv_cache_budget, kv_cache_dtype, max_context,
-//    worker_context). batch_size retired — no DTO field, no PUT contract.
-//  - Identical key list for vllm + tensorrt; runtime-specific spec ids retired.
-//  - User input triggers a single shared debounced action that runs both
-//    executeResolvePreview() and executeProfilePut() against the same
-//    snapshot. One timer, one rhythm, no PUT/Preview drift.
+//  - Exactly one PROCESS_START override: kv_cache_budget.
+//  - User input persists a local preference and triggers Device-Spec resolve.
 
-// Canonical override keys handled by both runtimes for the
-// /heavy/load and /heavy/resolve-preview backend contract.
-// `worker_context` is intentionally absent here: backend rejects it as
-// an override (it's a DB-persisted profile property, mutated via
-// PUT /api/profiles/{id}, not a container-start argument). A separate
-// list `PERSISTABLE_OVERRIDE_KEYS` carries the four-key set that the
-// PUT path uses, so worker_context still round-trips through PUT/DTO.
-const CANONICAL_OVERRIDE_KEYS = [
-  'kv_cache_budget',
-  'kv_cache_dtype',
-  'max_context',
-];
-
-// Keys that map to PUT /api/profiles/{id} body fields. Includes
-// worker_context (worker_context_ui_value is a real DB column).
-const PERSISTABLE_OVERRIDE_KEYS = [
-  'kv_cache_budget',
-  'kv_cache_dtype',
-  'max_context',
-  'worker_context',
-];
+const CANONICAL_OVERRIDE_KEYS = ['kv_cache_budget'];
 
 const RuntimeLaunchOverrides = {
+
+  /**
+   * Registry supplies the read-only operator ceiling; Agent ui_schema supplies
+   * the profile minimum. Values are the ceiling, ceiling-0.1, ... while still
+   * within the Agent range. Integer hundredths avoid floating-point drift.
+   */
+  buildKvCacheBudgetChoices(ceiling, agentAllowed) {
+    const cap = Number(ceiling);
+    const allowed = Array.isArray(agentAllowed)
+      ? agentAllowed.map(Number).filter(Number.isFinite)
+      : [];
+    if (!Number.isFinite(cap) || cap <= 0 || allowed.length === 0) return [];
+
+    const start = Math.round(cap * 100);
+    const floor = Math.ceil(Math.min(...allowed) * 100 - 1e-9);
+    const choices = [];
+    for (let value = start; value >= floor; value -= 10) {
+      choices.push(value / 100);
+    }
+    return choices;
+  },
+
+  getKvCacheBudgetChoices(slot, runtimeId, result) {
+    const profileId = this.selectedProfiles[slot]?.[runtimeId];
+    const profile = (this.profiles || []).find(p => p.profile_id === profileId);
+    const allowed = result?.ui_schema?.constraints?.kv_cache_budget?.allowed;
+    return this.buildKvCacheBudgetChoices(
+      profile?.kv_cache_budget_ui_max,
+      allowed,
+    );
+  },
+
+  renderKvCacheBudgetOptions(choices, selectedValue) {
+    const selected = Number(selectedValue);
+    const hasSelected = Number.isFinite(selected)
+      && choices.some(value => Math.abs(value - selected) < 1e-9);
+    const numeric = choices.map(value => {
+      const encoded = value.toFixed(2);
+      const isSelected = hasSelected && Math.abs(value - selected) < 1e-9;
+      return `<option value="${encoded}" ${isSelected ? 'selected' : ''}>${encoded}</option>`;
+    }).join('');
+    // Kept last so the first option is always the Registry ceiling. It remains
+    // operator-selectable to clear a remembered override and use Spec default.
+    return numeric
+      + `<option value="" ${hasSelected ? '' : 'selected'}>Device Spec default</option>`;
+  },
+
+  sanitizeOverrideForProfileCeiling(slot, runtimeId) {
+    const state = this.overrideState[slot]?.[runtimeId];
+    const profileId = this.selectedProfiles[slot]?.[runtimeId];
+    const profile = (this.profiles || []).find(p => p.profile_id === profileId);
+    const ceiling = Number(profile?.kv_cache_budget_ui_max);
+    if (!state || state.kv_cache_budget === null || state.kv_cache_budget === undefined) return;
+    if (!Number.isFinite(ceiling) || state.kv_cache_budget > ceiling) {
+      state.kv_cache_budget = null;
+      this.persistOverrides(slot, runtimeId);
+    }
+  },
 
   /**
    * Build API-ready overrides object from current state for one slot+runtime.
@@ -85,7 +118,7 @@ const RuntimeLaunchOverrides = {
   attachOverrideHandlers() {
     for (const { slot_id: slot } of this._clientSlots) {
       for (const rt of ['vllm', 'tensorrt']) {
-        for (const paramId of PERSISTABLE_OVERRIDE_KEYS) {
+        for (const paramId of CANONICAL_OVERRIDE_KEYS) {
           const inputId = `${slot}-${rt}-${paramId}`;
           const input = document.getElementById(inputId);
           if (input && !input.disabled) {
@@ -119,16 +152,13 @@ const RuntimeLaunchOverrides = {
     } else if (target.type === 'checkbox') {
       value = target.checked;
     } else {
-      value = target.value !== '' ? target.value : null;
-      if (paramId !== 'kv_cache_dtype' && value !== null) {
-        value = parseFloat(value);
-      }
+      value = target.value !== '' ? parseFloat(target.value) : null;
     }
 
     console.log(`[RuntimeLaunchPanel] Override changed: ${slot}/${runtimeId}/${paramId} =`, value);
     this.overrideState[slot][runtimeId][paramId] = value;
     this.persistOverrides(slot, runtimeId);
-    this.triggerResolveAndPut(slot, runtimeId, 300);
+    this.triggerResolvePreview(slot, runtimeId, 300);
   },
 
   handleProfileChange(slot, runtimeId, event) {
@@ -138,6 +168,7 @@ const RuntimeLaunchOverrides = {
     console.log(`[RuntimeLaunchPanel] Profile selected for ${slot}/${runtimeId}:`, newValue);
 
     if (this.overrideState[slot]?.[runtimeId]) {
+      this.sanitizeOverrideForProfileCeiling(slot, runtimeId);
       this.overrideState[slot][runtimeId].lastResolved = null;
       this.executeResolvePreview(slot, runtimeId);
     }
@@ -147,31 +178,11 @@ const RuntimeLaunchOverrides = {
     const state = this.overrideState[slot]?.[runtimeId];
     if (!state) return;
     const toSave = {};
-    for (const k of PERSISTABLE_OVERRIDE_KEYS) {
+    for (const k of CANONICAL_OVERRIDE_KEYS) {
       if (state[k] !== null && state[k] !== undefined) toSave[k] = state[k];
     }
     // Store owns persistence: setOverrides writes on non-empty, removes on empty.
     if (this.store) this.store.setOverrides(slot, runtimeId, toSave);
-  },
-
-  /**
-   * Shared debounced action. One UI change — one timer — runs both
-   * Resolve-Preview and PUT against the same state snapshot. Prevents
-   * PUT/Preview drift.
-   */
-  triggerResolveAndPut(slot, runtimeId, debounceMs) {
-    if (this.resolveDebounceTimer) {
-      clearTimeout(this.resolveDebounceTimer);
-    }
-    const fire = () => {
-      this.executeResolvePreview(slot, runtimeId);
-      this.executeProfilePut(slot, runtimeId);
-    };
-    if (debounceMs === 0) {
-      fire();
-    } else {
-      this.resolveDebounceTimer = setTimeout(fire, debounceMs);
-    }
   },
 
   /**
@@ -210,10 +221,6 @@ const RuntimeLaunchOverrides = {
       const result = await this.heavyClient.resolvePreview(profileId, overrides);
       state.lastResolved = result;
 
-      if (result.ui_schema) {
-        state.cachedUiSchema = result.ui_schema;
-      }
-
       console.log(`[RuntimeLaunchPanel] Resolve result:`, result);
       this.updateResolvedUI(slot, runtimeId);
 
@@ -236,44 +243,6 @@ const RuntimeLaunchOverrides = {
     }
   },
 
-  /**
-   * PUT current overrides to /router/api/profiles/{profile_id}.
-   * Body carries only fields the user actually set.
-   */
-  async executeProfilePut(slot, runtimeId) {
-    if (runtimeId === 'ollama') return;
-
-    const state = this.overrideState[slot]?.[runtimeId];
-    const profileId = this.selectedProfiles[slot]?.[runtimeId];
-    if (!profileId || !state) return;
-
-    const body = {};
-    if (state.kv_cache_budget !== null && state.kv_cache_budget !== undefined) {
-      body.kv_cache_budget_ui_value = state.kv_cache_budget;
-    }
-    if (state.kv_cache_dtype !== null && state.kv_cache_dtype !== undefined) {
-      body.kv_cache_dtype_ui_value = state.kv_cache_dtype;
-    }
-    if (state.max_context !== null && state.max_context !== undefined) {
-      body.max_context_ui_value = state.max_context;
-    }
-    if (state.worker_context !== null && state.worker_context !== undefined) {
-      body.worker_context_ui_value = state.worker_context;
-    }
-    if (Object.keys(body).length === 0) return;
-
-    try {
-      const updated = await this.runtimeClient.updateProfile(profileId, body);
-      // Store is the single source of profile truth — patch it and let the
-      // snapshot fully reflect into this.profiles.
-      if (this.store) this.store.patchProfile(updated);
-      console.log(`[RuntimeLaunchPanel] PUT ok: ${profileId}`);
-    } catch (e) {
-      console.warn(`[RuntimeLaunchPanel] PUT failed for ${profileId} (req=${e.requestId}):`, e.message, e.detail);
-      this.showFeedback(slot, runtimeId, 'error', `Save failed: ${e.message}`);
-    }
-  },
-
   updateResolvingUI(slot, runtimeId, isResolving) {
     const group = document.getElementById(`param-group-${slot}-${runtimeId}`);
     if (group) {
@@ -285,48 +254,31 @@ const RuntimeLaunchOverrides = {
     const accordion = document.getElementById(`rtl-accordion-${slot}`);
     if (!accordion) return;
 
-    const runtimeSpec = this.specs.runtimes.find(r => r.id === runtimeId);
-    if (!runtimeSpec) return;
-
     const state = this.overrideState[slot]?.[runtimeId];
-    const resolved = state?.lastResolved?.effective_launch?.preview?.effective;
-
-    if (resolved) {
-      for (const key of PERSISTABLE_OVERRIDE_KEYS) {
-        const inputId = `${slot}-${runtimeId}-${key}`;
-        const input = document.getElementById(inputId);
-        if (!input) continue;
-
-        const overrideValue = state?.[key];
-        if (overrideValue !== null && overrideValue !== undefined) continue;
-
-        const resolvedValue = resolved[key];
-        if (resolvedValue !== undefined) {
-          if (input.tagName === 'SELECT') {
-            input.value = resolvedValue;
-          } else if (input.type === 'checkbox') {
-            input.checked = !!resolvedValue;
-          } else {
-            input.value = resolvedValue;
-          }
-        }
+    const result = state?.lastResolved;
+    const input = document.getElementById(`${slot}-${runtimeId}-kv_cache_budget`);
+    if (input) {
+      const choices = this.getKvCacheBudgetChoices(slot, runtimeId, result);
+      const valid = result?.status === 'ok' && result?.validated === true
+        && choices.length > 0;
+      const hasOverride = state.kv_cache_budget !== null
+        && state.kv_cache_budget !== undefined;
+      const invalidSelection = result?.status === 'ok' && hasOverride
+        && (result?.validated !== true
+          || !choices.some(value => Math.abs(value - state.kv_cache_budget) < 1e-9));
+      if (invalidSelection) {
+        state.kv_cache_budget = null;
+        this.persistOverrides(slot, runtimeId);
       }
-    }
-
-    const uiSchema = state?.lastResolved?.ui_schema;
-    if (uiSchema) {
-      for (const key of PERSISTABLE_OVERRIDE_KEYS) {
-        const inputId = `${slot}-${runtimeId}-${key}`;
-        const input = document.getElementById(inputId);
-        if (!input || input.tagName !== 'SELECT') continue;
-
-        const constraint = uiSchema.constraints?.[key];
-        if (!constraint?.allowed) continue;
-
-        const currentVal = state?.[key] ?? resolved?.[key] ?? input.value;
-        input.innerHTML = constraint.allowed.map(o =>
-          `<option value="${o}" ${String(o) === String(currentVal) ? 'selected' : ''}>${o}</option>`
-        ).join('');
+      input.innerHTML = this.renderKvCacheBudgetOptions(
+        choices, state.kv_cache_budget,
+      );
+      input.disabled = !valid;
+      if (invalidSelection) {
+        // Re-resolve once without the rejected/stale preference so the selector
+        // receives the Agent range and Start reflects the Spec default.
+        state.lastResolved = null;
+        this.triggerResolvePreview(slot, runtimeId, 0);
       }
     }
 
@@ -346,27 +298,5 @@ const RuntimeLaunchOverrides = {
       }
     }
 
-    const elId = `effective-launch-${slot}-${runtimeId}`;
-    const existingEffective = document.getElementById(elId);
-    const newEffectiveHtml = this.renderEffectiveLaunch(slot, runtimeId, runtimeSpec);
-    if (existingEffective) {
-      const wasOpen = existingEffective.open;
-      existingEffective.outerHTML = newEffectiveHtml;
-
-      const newEl = document.getElementById(elId);
-      if (newEl) {
-        newEl.open = wasOpen;
-        const handlerKey = `el-${slot}-${runtimeId}`;
-        if (this.boundCollapseHandlers?.[handlerKey]) {
-          delete this.boundCollapseHandlers[handlerKey];
-        }
-        const elHandler = () => {
-          if (this.store) this.store.setEffectiveLaunchOpen(slot, runtimeId, newEl.open);
-        };
-        newEl.addEventListener('toggle', elHandler);
-        if (!this.boundCollapseHandlers) this.boundCollapseHandlers = {};
-        this.boundCollapseHandlers[handlerKey] = { el: newEl, handler: elHandler };
-      }
-    }
   }
 };

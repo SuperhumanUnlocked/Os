@@ -128,9 +128,10 @@ can be in the state "the entry could not be used".
 
 **AC8 — loader only.** Config is read exclusively through
 `Gepetto.config.loader` (import identity `Gepetto.config.loader`, never
-`config.loader`). This package owns no ENV precedence, no defaulting and no
-config semantics. `probes.load_config_safely()` is `load_config()` that returns
-`(config, error)` instead of raising.
+`config.loader`). This package owns no ENV precedence, defaulting, or config
+semantics. `probes.load_config_safely()` returns typed `RuntimeConfig` or a
+named config error; unexpected incidental exceptions cross to the campaign
+internal-failure boundary instead of being mislabeled as config verdicts.
 
 ### `GEPETTO_ROOT` is the BundleRoot, not the repo root
 
@@ -159,20 +160,25 @@ The required key set is the union of the declared `env_requirements` across
 | Owner | Keys |
 |---|---|
 | `caddy` (`facts._CADDY_ENV`, 9) | `GEPETTO_ACCESS_HOST` · `GEPETTO_ACCESS_PORT` · `GEPETTO_CADDY_HOST` · `GEPETTO_CADDY_PORT` · `GEPETTO_M2_HOST` · `GEPETTO_M2_PORT` · `GEPETTO_ROUTER_HOST` · `GEPETTO_ROUTER_PORT` · `GEPETTO_UI_ROOT` |
-| `router` (`facts._ROUTER_ENV`, 1) | `GEPETTO_SPARK_HOST` |
+| `router` (`facts._ROUTER_ENV`, 0) | none; connectivity travels in the fingerprinted typed config |
 
 Each key resolves via `Gepetto.config.loader.ENV_OVERRIDES[key] -> dotted path
--> config value`. **No defaulting, no precedence logic, no derivation.**
-`campaign.export_env` writes only the keys in `plan.env_map`, values unchanged;
+-> typed config projection`. **No defaulting, no precedence logic, no derivation.**
+Preflight also adds `GEPETTO_CONFIG_FINGERPRINT`, the SHA-256 identity of the
+deterministically normalized static config. `campaign.export_env` writes only
+the keys in `plan.env_map`, values unchanged;
 it invents nothing. The legacy launcher's habit of re-parsing a host out of an
 endpoint URL was a *second ENV-semantics authority* and is not reproduced here.
 
-> **Known open defect, not this module's to fix:** `spark.host` and
-> `spark.endpoint` are two independently editable spellings of one fact
-> (Coding_Invariants §2.1). `GEPETTO_SPARK_HOST` exports whatever `spark.host`
-> says, which a local override of `spark.endpoint` alone leaves stale. The
-> legacy launcher masked this for its whole life by re-parsing the endpoint.
-> Repair belongs in the config domain — escalated, not patched here.
+Every Python child independently hydrates the same sources and verifies the
+campaign fingerprint before productive config use. Caddy does not rehydrate;
+it consumes values derived from that same typed snapshot. A mismatch is a
+named startup failure; there is no snapshot store, lock, IPC authority, or
+persistent copy.
+
+Runtime-target connectivity is part of the same fingerprinted static config
+hydrated by every campaign participant. Bootstrap exports no Router
+connectivity ENV and introduces no endpoint parsing or alternate authority.
 
 ---
 

@@ -91,7 +91,6 @@ def _mock_worker_result(**overrides) -> WorkerResult:
 @pytest.fixture
 def client():
     """FastAPI TestClient with mocked startup state."""
-    app.state.execution_profiles = {}
     app.state.s1_base_url = "http://127.0.0.1:8100"
     app.state.vllm_base_url = "http://192.168.50.151:8001/v1"
     return TestClient(app)
@@ -107,12 +106,7 @@ class TestHealth:
         assert resp.status_code == 200
         data = resp.json()
         assert data["status"] == "healthy"
-        assert "profiles_loaded" in data
-
-    def test_health_shows_profile_count(self, client):
-        app.state.execution_profiles = {"a": None, "b": None}
-        resp = client.get("/health")
-        assert resp.json()["profiles_loaded"] == 2
+        assert "profiles_loaded" not in data
 
 
 # Test #16: POST /run returns valid WorkerResult JSON
@@ -131,6 +125,22 @@ class TestRunEndpoint:
         assert data["correlation_id"] == "corr-http-test"
         assert data["total_turns"] == 2
         assert data["total_tool_calls"] == 3
+
+    @patch("Gepetto.EC.workerbee.http_adapter.run_worker_task")
+    def test_per_request_llm_endpoint_wins_over_startup_projection(
+        self, mock_run, client
+    ):
+        mock_run.return_value = _mock_worker_result()
+        payload = _run_payload()
+        payload["llm_endpoint"] = "http://runtime-target.test:8002/v1"
+
+        response = client.post("/run", json=payload)
+
+        assert response.status_code == 200
+        assert (
+            mock_run.call_args.kwargs["vllm_base_url"]
+            == "http://runtime-target.test:8002/v1"
+        )
 
     @patch("Gepetto.EC.workerbee.http_adapter.run_worker_task")
     def test_run_preflight_failed(self, mock_run, client):

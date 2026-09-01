@@ -26,9 +26,15 @@ DependsOn:
 from __future__ import annotations
 
 import json
+import sqlite3
 from typing import List
 
+import pytest
+
 from Gepetto.EC.registry.models import RuntimeInstance
+from Gepetto.EC.registry.runtime_lifecycle_store import RuntimeLifecycleStore
+from Gepetto.EC.registry.store import RegistryStore
+from Gepetto.EC.registry.test_support import apply_registry_migrations
 from Gepetto.EC.router import bootstrap as bootstrap_module
 
 # ---------------------------------------------------------------------------
@@ -46,13 +52,18 @@ class _FakeRegistryStore:
 
 
 class _FakeLifecycleStore:
-    """Stand-in for RuntimeLifecycleStore capturing mark_runtime_off calls."""
+    """Stand-in for RuntimeLifecycleStore capturing reconciliation calls.
+
+    Deliberately NOT transition-aware: it records intent. The real graph is
+    exercised by TestRealLifecycleWriter below, because a recorder that accepts
+    every demote is exactly what let a lifecycle-invalid LOADING->OFF ship green.
+    """
 
     def __init__(self, *, raise_on_mark: Exception | None = None) -> None:
         self.mark_calls: list[str] = []
         self.raise_on_mark = raise_on_mark
 
-    def mark_runtime_off(self, runtime_profile_id: str) -> bool:
+    def mark_dead_runtime_off(self, runtime_profile_id: str) -> bool:
         if self.raise_on_mark is not None:
             raise self.raise_on_mark
         self.mark_calls.append(runtime_profile_id)
@@ -148,6 +159,7 @@ class TestCleanupStaleRuntimeState:
             "marked_off": 0,
             "left_running": 0,
             "probe_failed": 0,
+            "reconcile_failed": 0,
             "missing_container_name": 0,
             "skipped_status": 0,
         }
@@ -305,9 +317,9 @@ class TestCleanupStaleRuntimeState:
         assert counters["missing_container_name"] == 1
         assert lifecycle.mark_calls == []
 
-    async def test_mark_off_failure_counts_as_probe_failed(self, monkeypatch):
-        """If mark_runtime_off raises, the row is counted as probe_failed,
-        not marked_off, and the loop continues."""
+    async def test_reconcile_failure_is_not_reported_as_a_probe_failure(self, monkeypatch):
+        """A probe that answered "dead" and a lifecycle write that then failed
+        are two different faults; the counters must not merge them."""
         inst_a = _make_instance(
             runtime_profile_id="vllm-a", runtime_status="RUNNING",
         )
@@ -328,7 +340,7 @@ class TestCleanupStaleRuntimeState:
             return True
 
         lifecycle = _FakeLifecycleStore()
-        lifecycle.mark_runtime_off = mark_off  # type: ignore[assignment]
+        lifecycle.mark_dead_runtime_off = mark_off  # type: ignore[assignment]
 
         _patch_probe(monkeypatch, returns=False)
 
@@ -338,7 +350,10 @@ class TestCleanupStaleRuntimeState:
 
         assert counters["checked"] == 2
         assert counters["marked_off"] == 1
-        assert counters["probe_failed"] == 1
+        assert counters["reconcile_failed"] == 1
+        assert counters["probe_failed"] == 0, (
+            "the probe answered; only the lifecycle write failed"
+        )
         assert marks == ["vllm-b"]
 
     async def test_mixed_population_counters_are_accurate(self, monkeypatch):
@@ -383,6 +398,7 @@ class TestCleanupStaleRuntimeState:
             "marked_off": 1,
             "left_running": 1,
             "probe_failed": 1,
+            "reconcile_failed": 0,
             "missing_container_name": 1,
             "skipped_status": 2,
         }
@@ -433,3 +449,150 @@ class TestCleanupStaleRuntimeState:
 
         assert captured["timeout"] == bootstrap_module.BOOTSTRAP_PROBE_TIMEOUT_SECONDS
         assert captured["timeout"] == 3.0
+
+
+# ---------------------------------------------------------------------------
+# Real lifecycle writer
+#
+# The fakes above prove the cleanup loop's control flow. They cannot prove the
+# lifecycle contract, because they enforce no transitions -- which is precisely
+# how a LOADING->OFF demote the Registry graph forbids shipped green (F139-04).
+# These cases drive the REAL RegistryStore + RuntimeLifecycleStore against a
+# temporary SQLite database.
+# ---------------------------------------------------------------------------
+
+
+def _real_store(tmp_path, *, status: str, profile_id: str = "vllm-real"):
+    """A migrated temp-DB store with one row parked in `status`.
+
+    The row is walked in through valid edges only; there is no back door that
+    could seed a state the graph would refuse.
+    """
+    db = tmp_path / "bootstrap_lifecycle.db"
+    apply_registry_migrations(db)
+    store = RegistryStore(db)
+    store.add_instance(RuntimeInstance(
+        runtime_profile_id=profile_id,
+        model_id="nvidia/Test",
+        runtime="vllm",
+        device="spark",
+        last_updated="2026-09-01T00:00:00Z",
+        registered_at="2026-09-01T00:00:00Z",
+        client_id="internal_2",
+        endpoint="http://127.0.0.1:8001",
+        container_name="vllm_real",
+        max_seq_len=32768,
+        capabilities="{}",
+        runtime_status="OFF",
+    ))
+    for step in {"OFF": (), "LOADING": ("LOADING",),
+                 "RUNNING": ("LOADING", "RUNNING")}[status]:
+        store.update_status(profile_id, step)
+    assert store.get_instance(profile_id).runtime_status == status
+    return store
+
+
+class TestRealLifecycleWriter:
+    """Cleanup against the real transition-enforcing lifecycle surface."""
+
+    @pytest.mark.parametrize("status", ["LOADING", "RUNNING"])
+    async def test_confirmed_dead_row_converges_to_off(
+        self, tmp_path, monkeypatch, status
+    ):
+        """Both stale states reach OFF. Pre-fix, LOADING did not: the graph has
+        no LOADING->OFF edge, so the write raised and the row stayed LOADING."""
+        store = _real_store(tmp_path, status=status)
+        lifecycle = RuntimeLifecycleStore(store)
+        _patch_probe(monkeypatch, returns=False)
+
+        counters = await bootstrap_module.cleanup_stale_runtime_state(
+            store, lifecycle, "http://agent:8000",
+        )
+
+        assert store.get_instance("vllm-real").runtime_status == "OFF"
+        assert counters["marked_off"] == 1
+        assert counters["reconcile_failed"] == 0
+        assert counters["probe_failed"] == 0
+        store.close()
+
+    async def test_traversal_never_comes_to_rest_in_error(self, tmp_path, monkeypatch):
+        """The LOADING walk passes through ERROR but must not be observable
+        there: ERROR has no edge back to LOADING or RUNNING, and no probe
+        revisits it, so a row resting there would be stuck (F139-06)."""
+        store = _real_store(tmp_path, status="LOADING")
+        lifecycle = RuntimeLifecycleStore(store)
+        seen: list[str] = []
+
+        real_apply = RegistryStore._apply_edge
+
+        def spy(self, profile_id, status, *, since, now):
+            result = real_apply(self, profile_id, status, since=since, now=now)
+            # Read through a SEPARATE connection: an uncommitted intermediate
+            # must be invisible outside the transaction that wrote it.
+            with sqlite3.connect(str(store.db_path)) as observer:
+                observer.row_factory = sqlite3.Row
+                row = observer.execute(
+                    "SELECT runtime_status FROM runtime_instances "
+                    "WHERE runtime_profile_id = ?", (profile_id,),
+                ).fetchone()
+                seen.append(row["runtime_status"])
+            return result
+
+        monkeypatch.setattr(RegistryStore, "_apply_edge", spy)
+        _patch_probe(monkeypatch, returns=False)
+
+        await bootstrap_module.cleanup_stale_runtime_state(
+            store, lifecycle, "http://agent:8000",
+        )
+
+        assert "ERROR" not in seen, (
+            f"intermediate ERROR was externally observable: {seen}"
+        )
+        assert store.get_instance("vllm-real").runtime_status == "OFF"
+        store.close()
+
+    async def test_failure_mid_traversal_rolls_back_to_loading(
+        self, tmp_path, monkeypatch
+    ):
+        """Atomicity: if the second edge fails, the first must not survive.
+        A row left resting in ERROR would be worse than the stale LOADING it
+        replaced, because LOADING still self-heals on the next successful load.
+        """
+        store = _real_store(tmp_path, status="LOADING")
+        lifecycle = RuntimeLifecycleStore(store)
+
+        real_apply = RegistryStore._apply_edge
+
+        def fail_on_off(self, profile_id, status, *, since, now):
+            if status == "OFF":
+                raise sqlite3.OperationalError("injected mid-traversal failure")
+            return real_apply(self, profile_id, status, since=since, now=now)
+
+        monkeypatch.setattr(RegistryStore, "_apply_edge", fail_on_off)
+        _patch_probe(monkeypatch, returns=False)
+
+        counters = await bootstrap_module.cleanup_stale_runtime_state(
+            store, lifecycle, "http://agent:8000",
+        )
+
+        assert store.get_instance("vllm-real").runtime_status == "LOADING", (
+            "rolled back to the original status, not left in ERROR"
+        )
+        assert counters["marked_off"] == 0
+        assert counters["reconcile_failed"] == 1
+        assert counters["probe_failed"] == 0
+        store.close()
+
+    async def test_live_container_is_left_alone(self, tmp_path, monkeypatch):
+        """A row whose container answers True is never touched."""
+        store = _real_store(tmp_path, status="RUNNING")
+        lifecycle = RuntimeLifecycleStore(store)
+        _patch_probe(monkeypatch, returns=True)
+
+        counters = await bootstrap_module.cleanup_stale_runtime_state(
+            store, lifecycle, "http://agent:8000",
+        )
+
+        assert store.get_instance("vllm-real").runtime_status == "RUNNING"
+        assert counters["left_running"] == 1
+        store.close()

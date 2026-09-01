@@ -29,6 +29,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from Gepetto.config.models import RuntimeTargetConfig
+
 
 class HeavyState(str, Enum):
     """
@@ -50,15 +52,6 @@ class HeavyState(str, Enum):
     ERROR = "ERROR"
 
 
-class SparkConfig(BaseModel):
-    """Spark host configuration. Agent2 is the sole execution adapter."""
-    host: str = Field(..., description="Spark hostname or IP")
-    agent_port: int = Field(default=8000, description="Spark-Agent HTTP port")
-
-    def get_agent_url(self) -> str:
-        return f"http://{self.host}:{self.agent_port}"
-
-
 class OllamaModelConfig(BaseModel):
     id: str = Field(..., description="Model ID (e.g., 'qwen2.5:32b')")
     display: str = Field(..., description="Display name for UI")
@@ -72,16 +65,26 @@ class OllamaConfig(BaseModel):
 
 
 class WarmupConfig(BaseModel):
-    prompt: str = Field(default="Hi", description="Warmup prompt")
-    max_tokens: int = Field(default=8, description="Max tokens for warmup")
-    timeout_sec: int = Field(default=30, description="Warmup timeout")
+    prompt: str = Field(
+        ..., min_length=1, description="Registry-owned warmup prompt"
+    )
+    max_tokens: int = Field(
+        ..., strict=True, ge=1, description="Registry-owned max tokens for warmup"
+    )
+    timeout_sec: int = Field(
+        ..., strict=True, ge=1, description="Registry-owned warmup timeout"
+    )
 
 
 class CapabilitiesConfig(BaseModel):
-    openai_chat: bool = Field(default=True, description="Supports /v1/chat/completions")
-    openai_models: bool = Field(default=True, description="Supports /v1/models")
-    tools: bool = Field(default=False, description="Supports tool calling")
-    json_mode: bool = Field(default=False, description="Supports JSON mode")
+    openai_chat: bool = Field(
+        ..., strict=True, description="Supports /v1/chat/completions"
+    )
+    openai_models: bool = Field(
+        ..., strict=True, description="Supports /v1/models"
+    )
+    tools: bool = Field(..., strict=True, description="Supports tool calling")
+    json_mode: bool = Field(..., strict=True, description="Supports JSON mode")
 
 
 class HealthConfig(BaseModel):
@@ -102,9 +105,14 @@ class ProfileConfig(BaseModel):
     container_name: str = Field(..., description="Docker container name")
     start_script: str = Field(..., description="Start script filename")
     stop_script: str = Field(..., description="Stop script filename")
-    max_seq_len: int = Field(default=8192, description="Max sequence length (context window) for truncation budget")
-    warmup: WarmupConfig = Field(default_factory=WarmupConfig, description="Warmup settings")
-    capabilities: CapabilitiesConfig = Field(default_factory=CapabilitiesConfig, description="Capability flags")
+    max_seq_len: int = Field(
+        ..., strict=True, ge=1,
+        description="Registry-owned max sequence length for truncation budget",
+    )
+    warmup: WarmupConfig = Field(..., description="Registry-owned warmup settings")
+    capabilities: CapabilitiesConfig = Field(
+        ..., description="Registry-owned capability flags"
+    )
 
 
 class HeavyConfig(BaseModel):
@@ -119,9 +127,15 @@ class RuntimesContainerConfig(BaseModel):
 
 
 class RuntimesConfig(BaseModel):
-    """Root config for runtimes.yaml (primary Multi-Runtime config)."""
+    """Root of the Multi-Runtime config, built by ``load_from_registry``.
+
+    The ``runtimes.yaml`` source this once described is retired; Registry rows
+    plus typed static config are the only producers.
+    """
     version: int = Field(default=1, description="Config schema version")
-    spark: SparkConfig = Field(..., description="Spark host configuration")
+    runtime_target: RuntimeTargetConfig = Field(
+        ..., description="Device-neutral runtime-target connectivity"
+    )
     runtimes: RuntimesContainerConfig = Field(..., description="Runtime configurations")
 
 

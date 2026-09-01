@@ -32,7 +32,6 @@ DependsOn:
 
 import asyncio
 import logging
-import os
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Optional
 
@@ -62,6 +61,31 @@ if TYPE_CHECKING:
     from Gepetto.EC.registry.store import RegistryStore
 
 logger = logging.getLogger(__name__)
+
+
+def _agent_refusal_codes(payload: object) -> str:
+    """The Agent's own error codes/fields, appended to a refusal — never its text.
+
+    The Agent already names exactly why it refused (e.g. UNSUPPORTED_OVERRIDE on
+    `max_context` from a stale client). Reporting only "did not validate" tells
+    the operator nothing they can act on, which is how one rejected request gets
+    retried unchanged. Codes and field names are contract vocabulary and safe to
+    surface; the Agent's message may quote submitted values, so it stays out.
+    """
+    if not isinstance(payload, dict):
+        return ""
+    codes: list[str] = []
+    for error in payload.get("errors") or []:
+        if not isinstance(error, dict):
+            continue
+        code = error.get("code")
+        if not isinstance(code, str) or not code:
+            continue
+        field = error.get("field")
+        codes.append(
+            f"{code}({field})" if isinstance(field, str) and field else code
+        )
+    return f" [{', '.join(codes)}]" if codes else ""
 
 
 class RuntimeManager:
@@ -220,7 +244,7 @@ class RuntimeManager:
         """
         from Gepetto.EC.registry.store import RegistryStore
 
-        env_spark_host = os.environ.get("GEPETTO_SPARK_HOST")
+        runtime_target = self.config.runtime_target
         try:
             with RegistryStore() as store:
                 all_instances = store.list_instances()
@@ -232,7 +256,7 @@ class RuntimeManager:
         for inst in all_instances:
             if inst.runtime == "ollama":
                 continue
-            profile = _instance_to_profile(inst, env_spark_host)
+            profile = _instance_to_profile(inst, runtime_target)
             if profile is not None:
                 profiles.append(profile)
         return profiles
@@ -252,12 +276,11 @@ class RuntimeManager:
         """
         Return effective max_seq_len for truncation budget.
 
-        Priority: Override from last agent resolve > YAML profile default.
-        Returns None if no profile is active.
+        Returns the conformance-checked resolved ceiling only while READY.
         """
-        if not self._active_profile:
+        if not self._active_profile or self._state != HeavyState.READY:
             return None
-        return self._effective_max_seq_len or self._active_profile.max_seq_len
+        return self._effective_max_seq_len
 
     # =========================================================================
     # Spark-Agent Integration (public API for heavy.py)
@@ -327,7 +350,7 @@ class RuntimeManager:
 
         async with self._operation_lock:
             try:
-                exec_config = await self._resolve_phase(profile_id, overrides)
+                exec_config = await self._resolve_phase(profile, overrides)
                 if exec_config is self._ABORT:
                     return
 
@@ -361,48 +384,76 @@ class RuntimeManager:
 
     # -- Phase methods --------------------------------------------------------
 
-    async def _resolve_phase(self, profile_id: str, overrides: dict):
+    async def _resolve_phase(self, profile: ProfileConfig, overrides: dict):
         """
         Phase 1: Resolve via Spark-Agent.
 
-        Handles fallback rules (agent down + overrides → abort).
-        Caches effective max_seq_len from resolve result.
+        Requires a complete Agent resolve and enforces Registry↔Spec context
+        conformance before any script can execute.
 
         Returns:
-            exec_config dict (or None for legacy) on success, _ABORT on failure.
+            complete exec_config on success, _ABORT on failure.
         """
+        profile_id = profile.id
         result = await _resolve_via_agent(self._agent_url, profile_id, overrides)
 
         if result.agent_down:
-            if overrides:
-                self._set_error("Agent unreachable. Overrides cannot be applied.")
-                return self._ABORT
-            logger.warning("Agent unreachable. Starting with safe defaults.")
-            self._warnings.append({
-                "code": "AGENT_DEGRADED",
-                "message": "Agent unreachable. Started with safe defaults.",
-            })
-            return None  # Legacy start (no argv)
+            self._set_error("AGENT_RESOLVE_UNAVAILABLE: qualified launch could not be resolved")
+            return self._ABORT
 
         if not result.ok:
-            self._set_error(result.error)
+            self._set_error("AGENT_RESOLVE_FAILED: qualified launch was rejected")
             return self._ABORT
 
         payload = result.payload
-        if not payload["validated"]:
-            error_msg = payload["errors"][0]["message"] if payload.get("errors") else "Validation failed"
-            self._set_error(error_msg)
+        if not isinstance(payload, dict) or payload.get("validated") is not True:
+            self._set_error(
+                "AGENT_RESOLVE_INVALID: qualified launch did not validate"
+                + _agent_refusal_codes(payload)
+            )
             return self._ABORT
 
         self._warnings = payload.get("warnings", [])
-        exec_config = payload["effective_launch"]["exec"]
+        launch = payload.get("effective_launch")
+        if not isinstance(launch, dict):
+            self._set_error("AGENT_RESOLVE_INCOMPLETE: effective launch is missing")
+            return self._ABORT
+        exec_config = launch.get("exec")
+        preview = launch.get("preview")
+        eff_params = preview.get("effective", {}) if isinstance(preview, dict) else {}
+        if (
+            not isinstance(preview, dict)
+            or preview.get("profile_id") != profile.id
+            or preview.get("runtime") != profile.runtime
+            or eff_params.get("container_name") != profile.container_name
+        ):
+            self._set_error("LAUNCH_PROFILE_MISMATCH: Registry and Device Spec profile facts disagree")
+            return self._ABORT
+        resolved_context = eff_params.get("max_context") if isinstance(eff_params, dict) else None
+        if (
+            not isinstance(resolved_context, int)
+            or isinstance(resolved_context, bool)
+            or resolved_context < 1
+        ):
+            self._set_error("AGENT_RESOLVE_INCOMPLETE: resolved max_context is missing or invalid")
+            return self._ABORT
+        if resolved_context != profile.max_seq_len:
+            self._set_error("LAUNCH_CONTEXT_MISMATCH: Registry and Device Spec context disagree")
+            return self._ABORT
+        if (
+            not isinstance(exec_config, dict)
+            or not isinstance(exec_config.get("script_name"), str)
+            or not exec_config["script_name"]
+            or exec_config["script_name"] != profile.start_script
+            or not isinstance(exec_config.get("argv"), list)
+            or not exec_config["argv"]
+            or not all(isinstance(arg, str) and arg for arg in exec_config["argv"])
+        ):
+            self._set_error("AGENT_RESOLVE_INCOMPLETE: executable launch data is missing or invalid")
+            return self._ABORT
 
-        eff_params = payload.get("effective_launch", {}).get("preview", {}).get("effective", {})
-        if "max_context" in eff_params:
-            self._effective_max_seq_len = int(eff_params["max_context"])
-            logger.info("Cached effective max_seq_len=%d from agent resolve", self._effective_max_seq_len)
-        else:
-            logger.warning("No max_context in agent resolve — falling back to YAML default")
+        self._effective_max_seq_len = resolved_context
+        logger.info("Qualified launch context=%d passed Registry conformance", resolved_context)
 
         return exec_config
 
@@ -433,27 +484,20 @@ class RuntimeManager:
         self._set_state(HeavyState.STARTING, "Starting container...")
         self._registry_write_status(profile_id, "LOADING")
 
-        if exec_config:
-            script_name = exec_config["script_name"]
-            argv = exec_config.get("argv", [])
-        else:
-            script_name = profile.start_script
-            argv = []
+        script_name = exec_config["script_name"]
+        argv = exec_config["argv"]
 
         if self._cancel_requested:
             logger.info("Load cancelled before script execution")
             self._set_state(HeavyState.STOPPED)
             return self._ABORT
 
-        if argv:
-            logger.info("Starting profile %s with argv=%s", profile_id, argv)
-        else:
-            logger.info("Starting profile %s (legacy, no argv)", profile_id)
+        logger.info("Starting qualified profile %s with %d argv values", profile_id, len(argv))
 
         agent_result = await agent_post(
             self._agent_url,
             "/runtime/exec-script",
-            {"script": script_name, "argv": argv if argv else []},
+            {"script": script_name, "argv": argv},
             timeout=60.0,
         )
 

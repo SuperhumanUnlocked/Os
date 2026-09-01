@@ -131,7 +131,9 @@ class TestWrapperExportsBundleRoot:
 
 class TestLogsDirIsNeverRelative:
     def test_config_supplied_path_is_absolute(self):
-        result = cli._logs_dir({"paths": {"logs_dir": r"D:\Gepetto_Os\Gepetto\var\log"}}, "")
+        from Gepetto.EC.bootstrap.tests.support import make_config
+
+        result = cli._logs_dir(make_config(), "")
         assert result.is_absolute()
 
     def test_the_failed_config_fallback_is_absolute(self):
@@ -152,10 +154,6 @@ class TestLogsDirIsNeverRelative:
         monkeypatch.chdir(Path(os.environ.get("SystemRoot", "C:\\Windows")) / "System32")
         from_system32 = cli._logs_dir(None, "")
         assert from_tmp == from_system32 == BUNDLE_ROOT / "var" / "log"
-
-    @pytest.mark.parametrize("config", [None, {}, {"paths": {}}, {"paths": {"logs_dir": ""}}])
-    def test_every_degenerate_config_still_yields_an_absolute_path(self, config):
-        assert cli._logs_dir(config, "").is_absolute()
 
     def test_a_relative_bundle_root_is_still_resolved(self):
         assert cli._logs_dir(None, "Gepetto").is_absolute()

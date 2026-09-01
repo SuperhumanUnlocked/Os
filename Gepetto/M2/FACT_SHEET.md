@@ -1,9 +1,9 @@
 # M² Governance - Fact Sheet
 
 **Component:** Gepetto.M2  
-**Fact Sheet Version:** v1.0.0  
+**Fact Sheet Version:** v1.0.1
 **Describes Code Version:** v1.0.0  
-**Last Updated:** 2026-05-12  
+**Last Updated:** 2026-08-31
 **Maintainer:** Mirko Kubin  
 **Status:** Production-Ready
 
@@ -46,7 +46,6 @@ POST /execute {message, runtime, model_id, ...}
 | Flow | `flow/` | ExecutionRouter (routing decision + forwards), ConfirmationHub (S1 pending writes) |
 | Identity | `identity/` | SessionManager, session stores (SQLite + in-memory), SessionRequestStore |
 | Policy | `policy/` | WorkerPolicy evaluation, GovernanceBundle assembly |
-| Clients | `clients/` | S2ProfilesClient (HTTP client to S2) |
 | Boundary | `boundary/` | Reserved (no current components) |
 
 ### Key Components
@@ -61,7 +60,6 @@ POST /execute {message, runtime, model_id, ...}
 | `policy.WorkerPolicy` | Loads `worker_policy.yaml`, evaluates permissions and limits per client |
 | `identity.SessionManager` | External client session lifecycle (create, validate, expire) |
 | `identity.stores.*` | SQLite + in-memory backends for sessions and session requests |
-| `clients.S2ProfilesClient` | HTTP client to S2 for profile data (legacy path, kept for fallback) |
 | `dtos.ui.*` | `UnifiedProfileDTO`, `WorkerModelDTO` — wire contract for `/api/profiles` and `/api/worker/models` |
 
 ---
@@ -77,15 +75,28 @@ POST /execute {message, runtime, model_id, ...}
 
 Worker-governance fields (`worker_status`, `default_max_tokens`, `default_temperature`, `worker_context_limit`, `worker_capable`) live on `runtime_instances` columns in `EC/registry/data/registry.db` — read at request time.
 
+`runtime_context_ceiling` is a derived launch-conformance projection:
+M² emits the Registry-owned `max_seq_len` only when that same row is `RUNNING`.
+For OFF/LOADING/ERROR rows it emits `None`. Router records RUNNING only after
+validated Agent resolve, successful exec, health, and warmup.
+
 ### Runtime Service URLs (`Gepetto/config/runtime.json`)
+
+M² consumes immutable typed projections from `Gepetto.config.loader.load_config()`.
+Missing/invalid source or typed data fails explicitly; M² no longer converts a
+config failure to `{}` or local loopback service defaults. A Bootstrap child
+also verifies `GEPETTO_CONFIG_FINGERPRINT` during hydration.
 
 | Key | Used For |
 |-----|----------|
 | `services.workerbee.{host,port}` | S5 base URL (forward target for worker execution) |
-| `services.router.{host,port}` | S2 base URL (forward target for chat + S2ProfilesClient) |
-| `spark.endpoint` | Agent URL for live Ollama discovery (`/runtime/ollama/models`) |
+| `services.router.{host,port}` | S2 base URL (forward target for chat passthrough) |
+| Typed runtime-target Agent projection | Agent URL for live Ollama discovery (`/runtime/ollama/models`) |
+| Typed Heavy projection + Registry row | MainHost-routable Heavy endpoint; Registry retains port/path authority |
 
-ENV overrides: `GEPETTO_SPARK_HOST` (Spark IP for endpoint host-substitution; consistent with S2 runtimes_loader and S5).
+There is no direct runtime-target ENV read. A missing Registry/running target
+returns unavailable; malformed static or Registry endpoint data raises a named
+configuration failure.
 
 ---
 
@@ -95,7 +106,7 @@ ENV overrides: `GEPETTO_SPARK_HOST` (Spark IP for endpoint host-substitution; co
 |------------|---------|--------------|
 | S0 Registry DB (local SQLite) | Profile lookup, endpoint resolution | FATAL at startup |
 | S5 Worker (localhost:8300) | Worker execution (`/run`) | Degraded (worker_ready=false; chat-only) |
-| S2 Router (localhost:8000) | Chat passthrough + S2ProfilesClient | Chat execution fails |
+| S2 Router (localhost:8000) | Chat passthrough | Chat execution fails |
 | Agent (Spark) | Live Ollama model list | Best-effort (Ollama profiles empty if unreachable) |
 
 **Used By:**
@@ -186,4 +197,3 @@ curl http://127.0.0.1:8200/api/profiles
 curl http://127.0.0.1:8200/api/worker/models
 ```
 Basetemp authority is master.md §3 (lane-private names); the value above is the lane-1 example.
-

@@ -21,7 +21,6 @@
 # Visibility: "Visible"
 # Calls:
 #   - "Gepetto.EC.WorkerBee.Preflight"
-#   - "Gepetto.EC.WorkerBee.ExecutionProfiles"
 #   - "Gepetto.EC.WorkerBee.LlmClient"
 #   - "Gepetto.EC.WorkerBee.ToolExecutor"
 #   - "Gepetto.EC.WorkerBee.ToolResult"
@@ -59,7 +58,6 @@ from typing import Any
 
 from Gepetto.EC.contracts.tool_failure_contract import FailureClass
 
-from .execution_profiles import ExecutionProfile
 from .llm_client import call_llm
 from .loop_control import LoopControlState
 from .preflight import check_bootstrap_budget, run_preflight
@@ -333,7 +331,6 @@ def run_worker_task(
     request: WorkerTaskRequest,
     s1_base_url: str,
     vllm_base_url: str,
-    execution_profiles: dict[str, ExecutionProfile] | None = None,
     debug_think_blocks: bool = False,
 ) -> WorkerResult:
     """Execute a worker task end-to-end. Returns a WorkerResult always, even on
@@ -347,8 +344,6 @@ def run_worker_task(
         bundle=bundle,
         s1_base_url=s1_base_url,
         vllm_base_url=vllm_base_url,
-        execution_profiles=execution_profiles,
-        model_id=request.model_id,
     )
     if not preflight_result.passed:
         logger.warning("Preflight failed: %s", preflight_result.failure_summary)

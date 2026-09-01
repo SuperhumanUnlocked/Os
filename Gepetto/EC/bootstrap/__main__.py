@@ -69,6 +69,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable, TextIO
 
+from Gepetto.config.models import RuntimeConfig
+
 from . import probes
 from .campaign import apply, default_runtime, internal_failure
 from .capture import Progress
@@ -215,7 +217,7 @@ def run_campaign(progress: Progress | None = None) -> CampaignReport:
 _BUNDLE_ROOT = Path(__file__).resolve().parents[2]
 
 
-def _logs_dir(config: Mapping[str, Any] | None, bundle_root: str) -> Path:
+def _logs_dir(config: RuntimeConfig | None, bundle_root: str) -> Path:
     """Where the campaign writes its transition log, lock and pane capture.
 
     Config owns the answer; the fallbacks exist so a campaign that is already
@@ -229,9 +231,7 @@ def _logs_dir(config: Mapping[str, Any] | None, bundle_root: str) -> Path:
     conflict. `resolve()` is what makes the answer independent of the CWD.
     """
     if config:
-        paths = config.get("paths")
-        if isinstance(paths, Mapping) and paths.get("logs_dir"):
-            return Path(str(paths["logs_dir"])).resolve()
+        return config.paths.logs_dir.resolve()
     return (Path(bundle_root).resolve() if bundle_root else _BUNDLE_ROOT) / "var" / "log"
 
 
@@ -256,12 +256,12 @@ def _should_open_ui(report: CampaignReport) -> bool:
     return any(service.started_by_this_campaign for service in report.living)
 
 
-def workbench_url(config: Mapping[str, Any] | None) -> str:
+def workbench_url(config: RuntimeConfig | None) -> str:
     """The Workbench UI address, derived from config. Empty if underivable."""
     if not config:
         return ""
     try:
-        return resolve_placeholders(WORKBENCH_UI, dict(config))
+        return resolve_placeholders(WORKBENCH_UI, config.as_context())
     except (KeyError, ValueError):
         return ""
 
@@ -279,8 +279,7 @@ def open_workbench_ui() -> str:
     `-NoBrowser` switch, and it stays the operator's setting, not ours.
     """
     config, _ = probes.load_config_safely()
-    ui = (config or {}).get("ui")
-    if isinstance(ui, Mapping) and ui.get("open_browser") is False:
+    if config is not None and config.ui.open_browser is False:
         return ""
 
     url = workbench_url(config)

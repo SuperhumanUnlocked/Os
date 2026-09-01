@@ -28,7 +28,7 @@ Phase: "2.9.6.4"
 """
 
 import logging
-import re
+import math
 from typing import List
 
 from ..platform.linux.container_inspector import DockerInspector
@@ -44,9 +44,40 @@ from .models import (
     UiSchema,
     Warning,
 )
-from .spec_loader import SpecNotFoundError, SpecParseError, load_spec
+from .spec_loader import (
+    SpecNotFoundError,
+    SpecParseError,
+    load_spec,
+    placeholder_key,
+)
 
 logger = logging.getLogger("spark-agent.resolver")
+
+
+def _numeric_value_error(param: str, value: object) -> Error | None:
+    """Reject a value that cannot carry numeric meaning, before any comparison.
+
+    `bool` is excluded despite subclassing `int`: True would otherwise compare as
+    1.0 and clamp into a real budget. NaN/inf are excluded because every
+    comparison against them is False, so such a value would slip past both the
+    minimum abort and the maximum clamp and reach argv unaltered.
+
+    Returns the failure, or None when the value is a usable number. Strings are
+    never coerced -- "0.8" is a malformed request, not a budget.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return Error(
+            code="INVALID_NUMERIC_VALUE",
+            field=param,
+            message=f"{param} must be a number, got {type(value).__name__}",
+        )
+    if not math.isfinite(value):
+        return Error(
+            code="INVALID_NUMERIC_VALUE",
+            field=param,
+            message=f"{param} must be a finite number",
+        )
+    return None
 
 
 def resolve(request: ResolveRequest) -> ResolveResponse:
@@ -56,8 +87,8 @@ def resolve(request: ResolveRequest) -> ResolveResponse:
     Pipeline (fixed order):
     1. load_spec(profile_id)
     2. validate_override_keys(overrides, overridables) → unknown = ABORT
-    3. effective = copy(defaults)
-    4. apply_overrides(overrides) for all overridables
+    3. effective = qualified facts + operator default
+    4. apply the sole admitted kv_cache_budget override
     5. validate_each_constraint:
        a) numeric → clamp + CLAMPED warning
        b) values  → not in list? ABORT with INVALID_VALUE
@@ -89,8 +120,9 @@ def resolve(request: ResolveRequest) -> ResolveResponse:
     
     profile = spec["profile"]
     defaults = spec["defaults"]
+    qualified = spec["qualified"]
     constraints = spec.get("constraints", {})
-    overridables = spec.get("overridables", list(defaults.keys()))  # Fallback: all defaults
+    overridables = spec["overridables"]
     exec_template = spec["exec_template"]
     # Runtime normalization: tolerate "trt" as alias for "tensorrt" (legacy specs)
     runtime = {"trt": "tensorrt"}.get(profile["runtime"], profile["runtime"])
@@ -108,7 +140,7 @@ def resolve(request: ResolveRequest) -> ResolveResponse:
             )
     
     # === Step 3: Start with defaults ===
-    effective = dict(defaults)
+    effective = {**qualified, **defaults}
     requested = {}
     
     # === Step 4: Apply explicit overrides ===
@@ -121,6 +153,15 @@ def resolve(request: ResolveRequest) -> ResolveResponse:
     
     # === Step 5: Validate each constraint ===
     for param, constraint in constraints.items():
+        if param not in overridables:
+            return ResolveResponse(
+                validated=False,
+                errors=[Error(
+                    code="SPEC_INVALID",
+                    field=param,
+                    message="Constraint targets a non-overridable qualified launch fact",
+                )],
+            )
         if param not in effective:
             continue
             
@@ -128,6 +169,10 @@ def resolve(request: ResolveRequest) -> ResolveResponse:
         constraint_type = constraint.get("type", "numeric")
         
         if constraint_type == "numeric":
+            numeric_error = _numeric_value_error(param, value)
+            if numeric_error is not None:
+                return ResolveResponse(validated=False, errors=[numeric_error])
+
             # Get effective range (runtime_overrides take precedence)
             base_range = constraint.get("base_range", {"min": 0.0, "max": 1.0})
             runtime_overrides = constraint.get("runtime_overrides", {}).get(runtime, {})
@@ -209,9 +254,8 @@ def resolve(request: ResolveRequest) -> ResolveResponse:
     argv = []
     argv_order = []
     for arg_template in exec_template.get("argv", []):
-        match = re.fullmatch(r"\{(\w+)\}", arg_template)
-        if match:
-            key = match.group(1)
+        key = placeholder_key(arg_template)
+        if key is not None:
             argv_order.append(key)
             if key in effective:
                 value = effective[key]
@@ -221,9 +265,14 @@ def resolve(request: ResolveRequest) -> ResolveResponse:
                 else:
                     argv.append(str(value))
             else:
-                # Guardrail 3: placeholder references unknown param — log, don't crash
-                logger.warning("argv placeholder {%s} not found in effective params — passing literal", key)
-                argv.append(arg_template)
+                return ResolveResponse(
+                    validated=False,
+                    errors=[Error(
+                        code="SPEC_INVALID",
+                        field=key,
+                        message="Exec template references an unknown launch fact",
+                    )],
+                )
         else:
             # Guardrail 2: not a {key} template — pass literal
             argv.append(arg_template)
@@ -258,19 +307,16 @@ def resolve(request: ResolveRequest) -> ResolveResponse:
         notes=notes
     )
     
-    # Get script name
-    if "script_name" in exec_template:
-        script_name = exec_template["script_name"]
-    else:
-        script_path = exec_template.get("script", "")
-        script_name = script_path.split("/")[-1] if script_path else "unknown.sh"
+    # Script name is a mandatory qualified Device-Spec launch fact: _validate_spec
+    # rejects a spec without it, so there is no retired `script:` path form to
+    # derive from and no invented stand-in to fall back to.
+    script_name = exec_template["script_name"]
     
     exec_block = ExecBlock(
         abi_version="argv_v1",
         argv_order=argv_order,
         script_name=script_name,
         argv=argv,
-        env=exec_template.get("env", {"HF_TOKEN": "${HF_TOKEN}"})
     )
     
     effective_launch = EffectiveLaunch(preview=preview, exec=exec_block)
@@ -278,6 +324,8 @@ def resolve(request: ResolveRequest) -> ResolveResponse:
     # === Step 8: Build ui_schema (UI projection of spec) ===
     ui_constraints = {}
     for param, constraint in constraints.items():
+        if param not in overridables:
+            continue
         c_type = constraint.get("type", "numeric")
         
         if c_type == "numeric":

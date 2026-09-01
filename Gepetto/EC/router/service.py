@@ -30,9 +30,9 @@ DependsOn:
   - "pip:uvicorn"
 ---
 
-Run: python -m uvicorn Gepetto.EC.router.service:app --host 127.0.0.1 --port 8000
+Run standalone: python -m Gepetto.EC.router.service
 Dependencies: FastAPI, uvicorn, pydantic, pyyaml, httpx2
-Environment: Optional ROUTER_* env vars override router.yaml config
+Configuration: Router-owned YAML plus typed MainHost topology projection
 """
 
 import logging
@@ -176,7 +176,7 @@ async def lifespan(app: FastAPI):
     lifecycle_store = RuntimeLifecycleStore(registry_store)
 
     # RuntimeManager over Agent2 HTTP (SSH eliminated)
-    agent_url = runtimes_config.spark.get_agent_url()
+    agent_url = runtimes_config.runtime_target.agent.endpoint
     _runtime_manager = RuntimeManager(
         runtimes_config, agent_url,
         registry_store=registry_store,

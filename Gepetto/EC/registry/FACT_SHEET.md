@@ -21,7 +21,7 @@
 
 **Component:** `Gepetto.EC.Registry`
 **Path:** `Gepetto/EC/registry/`
-**Last refreshed:** 2026-05-11
+**Last refreshed:** 2026-08-31
 
 ---
 
@@ -39,9 +39,9 @@ Choosing the right class matters — using `RegistryStore` directly for writes b
 
 | Class | File | Purpose | Who uses it |
 |-------|------|---------|-------------|
-| `RegistryStore` | `store.py` | Low-level SQLite CRUD. No validation. Lifecycle SQL writer (`update_status`). | Reads everywhere; writes only via the wrappers below |
+| `RegistryStore` | `store.py` | Low-level SQLite CRUD. No validation. Lifecycle SQL writers (`update_status`, `reconcile_dead_runtime_to_off`). | Reads everywhere; writes only via the wrappers below |
 | `RegistryTooling` | `tooling.py` | Validated write surface: Pydantic invariants + cross-DB FK to `governance.db.clients`. Reduced auto-backup (pre-import + pre-delete only). | Currently only `cli.py`. Other validated writers should also go through here |
-| `RuntimeLifecycleStore` | `runtime_lifecycle_store.py` | Lifecycle write/read surface for S2 (Single-Writer). Delegates to `RegistryStore.update_status`. | S2 router (cutover in progress) |
+| `RuntimeLifecycleStore` | `runtime_lifecycle_store.py` | Lifecycle write/read surface for S2 (Single-Writer). Delegates to `RegistryStore.update_status` / `reconcile_dead_runtime_to_off`. | S2 router (cutover in progress) |
 
 Cross-DB import isolation enforced by `tests/test_import_guard.py`:
 - `Gepetto.MK.**` must NOT import `RuntimeLifecycleStore`
@@ -49,7 +49,7 @@ Cross-DB import isolation enforced by `tests/test_import_guard.py`:
 
 ---
 
-## Data model — `runtime_instances` (49 columns)
+## Data model — `runtime_instances` (55 columns)
 
 PK = `runtime_profile_id` (e.g. `vllm-qwen32b-fp4`). Dataclass: `RuntimeInstance` in `models.py`, frozen + kw_only.
 
@@ -63,15 +63,51 @@ Field groups, condensed:
 | Network | `endpoint`, `health_url`, `port` | Endpoint required when `runtime_status = RUNNING` (invariant, see lifecycle below) |
 | Lifecycle scripts | `start_script`, `stop_script` | Today hand-maintained; BL-050 will generate them |
 | Capabilities | `max_seq_len`, `capabilities` (JSON), `worker_capable`, `fc_parser` | `fc_parser` is 22/22 NULL pending BL-050 reactivation |
-| KV-cache + Profile-Start | `*_max_technical`, `*_ui_max`, `*_ui_value`, `*_ui_min` for context and kv_cache_budget; `kv_cache_dtype`, `kv_cache_dtype_allowed` (JSON array), `kv_cache_dtype_ui_value` | Cap relation: `*_ui_min ≤ *_ui_value ≤ *_ui_max ≤ *_max_technical`. Bounds Assessment-written; UI-values Operator-written via S2 |
-| Worker Governance | `worker_status` (enum), `default_max_tokens`, `default_temperature`, `worker_context_limit`, `worker_context_ui_value` | `worker_context_ui_value ≤ worker_context_limit ≤ context_ui_max` |
+| KV-cache + Profile-Start | `*_max_technical`, `*_ui_max`, retained legacy `*_ui_value`/`*_ui_min` columns; `kv_cache_dtype`, `kv_cache_dtype_allowed` (JSON array), retained `kv_cache_dtype_ui_value` | `kv_cache_budget_ui_max` is the Assessment-owned read-only RuntimeLaunch operator ceiling. Legacy UI-value columns remain in the 55-column schema for compatibility/round-trip only; RuntimeLaunch does not read or write them. |
+| Worker Governance | `worker_status` (enum), `default_max_tokens`, `default_temperature`, `worker_context_limit`, retained `worker_context_ui_value` | The UI-value column is not RuntimeLaunch authority or transport. |
 | Runtime extras | `cli_flags` (JSON object), `quirks` (JSON object) | Pydantic-validated in Tooling |
 | Sedcard (denormalised) | `model_display_name`, `model_family`, `parameter_count`, `quantization`, `training_language`, `strengths`, `reasoning_depth`, `notes`, `work_quality`, `response_time_avg` | |
 | Warmup | `warmup_prompt`, `warmup_max_tokens`, `warmup_timeout_sec` | |
 | State | `runtime_status`, `runtime_status_since` | See lifecycle below |
 | Provenance | `created_via` (enum), `created_by`, `created_at` | `created_via ∈ {assessment, admin_bootstrap, admin_hotfix, migration}` |
 
-`RuntimeInstance` exposes parsed dicts via properties: `capabilities_dict`, `cli_flags_dict`, `quirks_dict`, `kv_cache_dtype_allowed_list`.
+`RuntimeInstance` exposes parsed values via `capabilities_dict`,
+`cli_flags_dict`, `quirks_dict`, and `kv_cache_dtype_allowed_list`.
+`capabilities_dict` is the Registry semantic boundary: non-empty capability
+data must be a JSON object whose keys are strings and whose flags are booleans.
+Malformed or wrongly shaped data raises the named, sanitized
+`RegistrySemanticError`; it is not converted to consumer defaults. Empty
+storage values still become `{}` at the Registry read boundary, where the
+existing JSON-string owner default lives.
+
+### AP-4 profile authority boundary
+
+- Registry owns `max_seq_len`, capability flags, and warmup values.
+- Router validates and projects those facts without inventing a sequence
+  length, capability flags, or warmup defaults.
+- Router's known-capability model requires all four current flags
+  (`openai_chat`, `openai_models`, `tools`, `json_mode`); missing or
+  invalid profile facts fail as sanitized
+  `RegistryProfileProjectionError`.
+- Registry read-boundary warmup defaults remain `Hi`, `8`, and `30`;
+  downstream projections carry the resulting values directly.
+- `container_name`, start/stop scripts, effective launch, and runtime ceilings
+  remain Device-Spec launch facts.
+
+### AP-6 RuntimeLaunch boundary
+
+- `/api/profiles` is read-only and projects `kv_cache_budget_ui_max` as the
+  sole Registry launch-bound fact needed by RuntimeLaunch. It projects no
+  writable `*_ui_value`, profile preference, or Device-Spec launch fact.
+- `RegistryStore.update_runtime_ui_values()` is retired; no productive Router/UI
+  writer persists RuntimeLaunch preferences into Registry.
+- The sole editable Heavy value, `kv_cache_budget`, is browser-local preference
+  plus optional process-start transport. Registry supplies its operator ceiling;
+  Device Agent resolve owns final launch validation. The selection itself is
+  not Registry profile authority.
+- The legacy schema columns and baseline values are intentionally retained;
+  AP-6 performs no migration or drop-column work. RegistryTooling accepts them
+  only so complete backup/import round-trips remain possible.
 
 ---
 
@@ -93,6 +129,20 @@ OFF → LOADING → RUNNING → OFF
 - `runtime_status_since` written from caller-supplied `since` or store's UTC clock
 
 Status writes target only the named instance; no cross-instance side-effects. Single-active per device is a UI-state-machine concern, not a DB invariant.
+
+### Dead-runtime reconciliation
+
+`reconcile_dead_runtime_to_off()` converges a runtime whose container is
+confirmed absent (S2 bootstrap probe) to `OFF`. It adds **no** edge: a stale
+`LOADING` walks the existing `LOADING → ERROR → OFF` — a load that never reached
+`RUNNING` did not stop cleanly, it failed — while `RUNNING` keeps its direct
+`RUNNING → OFF`. `DEAD_RUNTIME_RECONCILE_PATH` names which existing edges are
+walked, so the walk cannot drift from `VALID_TRANSITIONS`.
+
+The walk is **one transaction**: the row reaches `OFF`, or rolls back to exactly
+the status it had. It never comes to rest in the intermediate `ERROR`, which
+matters because `ERROR` has no edge back to `LOADING`/`RUNNING` and the bootstrap
+probe never revisits it.
 
 ---
 
@@ -128,8 +178,9 @@ External imports of registry classes (all read-only or status-write):
 | `EC/router/bootstrap.py` | `RegistryStore` | Boot-time reads |
 | `EC/router/service.py` | `RegistryStore` | Per-request reads |
 | `EC/router/api/clients.py` | `RegistryStore` | DTO composition |
-| `EC/router/api/profiles.py` | `RegistryStore` | DTO composition |
+| `EC/router/api/profiles.py` | `RegistryStore` | Read-only productive profile/status DTO composition |
 | `EC/router/config/runtimes_loader.py` | `RegistryStore` | Runtime config materialisation |
+| `M2/policy/governance_bundle.py` | `RuntimeInstance` | Read-only semantic capability and worker-governance projection |
 | `EC/router/*` (cutover pending) | `RuntimeLifecycleStore` | Lifecycle writes via facade |
 
 `RegistryTooling` is currently used only by `cli.py`. No production write path beyond CLI exists today.
@@ -160,4 +211,3 @@ Test path: `Gepetto/EC/registry/tests/`. Run from `D:\Gepetto_Os`:
 uv run --locked python -m pytest Gepetto/EC/registry -v --basetemp=D:\Temp\pytest-exec-lane-1
 ```
 Basetemp authority is master.md §3 (lane-private names); the value above is the lane-1 example.
-

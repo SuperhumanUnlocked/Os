@@ -37,12 +37,9 @@ from Gepetto.EC.registry.store import RUNNING_STATUS
 
 from .worker_policy import evaluate_limits, evaluate_loop_policy, evaluate_permissions
 
-# Canonical runtime status, imported from the registry layer that owns the
-# value set. Previously declared here as a second spelling, because policy sits
-# below service and importing upwards is circular
-# (service -> flow.execution_router -> policy.governance_bundle). Promoting the
-# constant to EC.registry.store removed the duplicate without the cycle: the
-# registry sits below both.
+# Canonical runtime status comes from EC.registry.store, which owns the value
+# set and sits below both service and policy — policy cannot import upwards
+# (service -> flow.execution_router -> policy.governance_bundle is a cycle).
 
 
 def resolve_context_limit(s0_instance: RuntimeInstance) -> int | None:
@@ -105,10 +102,13 @@ def assemble_governance_bundle(
         # Identity of the row this bundle was built from. Without it a
         # diagnostics record cannot name its own source.
         "runtime_profile_id": s0_instance.runtime_profile_id,
-        # Socket for a ceiling bound to the actually launched runtime (BL-052
-        # fills it, AP-4 consumes it). Ships empty on purpose: a value invented
-        # here would be the fabricated ceiling again under a new name.
-        "runtime_context_ceiling": None,
+        # Registry max_seq_len is launch-conformant only after the lifecycle
+        # owner records RUNNING (resolve + exec + health + warmup succeeded).
+        "runtime_context_ceiling": (
+            s0_instance.max_seq_len
+            if s0_instance.runtime_status == RUNNING_STATUS
+            else None
+        ),
         # Whether the row is running. Since BL-077 AP-2 M2 deliberately returns
         # best-available when nothing is RUNNING, so the bundle must state which
         # of the two it is rather than leaving the consumer to assume.

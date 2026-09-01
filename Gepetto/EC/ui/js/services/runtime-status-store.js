@@ -206,7 +206,7 @@ class RuntimeStatusStore {
   }
 
   // ==========================================================================
-  // Preference bundle — sole owner of gepetto.rtl.* (schema unchanged)
+  // Preference bundle — sole owner and legacy sanitizer of gepetto.rtl.*
   // ==========================================================================
 
   _lsGet(key) {
@@ -258,12 +258,23 @@ class RuntimeStatusStore {
     else this._lsRemove(`${slot}.selected.${runtime}`);
   }
 
-  /** Parsed override bundle for a slot+runtime, or null (corrupt → cleared). */
+  /** Sanitized kv_cache_budget preference, or null (legacy/corrupt → pruned). */
   getOverrides(slot, runtime) {
     const raw = this._lsGet(`${slot}.overrides.${runtime}`);
     if (!raw) return null;
     try {
-      return JSON.parse(raw);
+      const parsed = JSON.parse(raw);
+      const value = parsed && Number.isFinite(parsed.kv_cache_budget)
+        ? parsed.kv_cache_budget
+        : null;
+      if (value === null) {
+        this._lsRemove(`${slot}.overrides.${runtime}`);
+        return null;
+      }
+      const sanitized = { kv_cache_budget: value };
+      const encoded = JSON.stringify(sanitized);
+      if (encoded !== raw) this._lsSet(`${slot}.overrides.${runtime}`, encoded);
+      return sanitized;
     } catch (e) {
       this._lsRemove(`${slot}.overrides.${runtime}`);
       return null;
@@ -271,26 +282,44 @@ class RuntimeStatusStore {
   }
 
   setOverrides(slot, runtime, overrides) {
-    if (overrides && Object.keys(overrides).length > 0) {
-      this._lsSet(`${slot}.overrides.${runtime}`, JSON.stringify(overrides));
+    if (overrides && Number.isFinite(overrides.kv_cache_budget)) {
+      this._lsSet(`${slot}.overrides.${runtime}`, JSON.stringify({
+        kv_cache_budget: overrides.kv_cache_budget,
+      }));
     } else {
       this._lsRemove(`${slot}.overrides.${runtime}`);
     }
   }
 
-  /** Parsed last-success bundle {profileId, overrides, timestamp} or null. */
+  /** Sanitized last-success profile history; launch overrides never belong here. */
   getLastSuccess(slot, runtime) {
     const raw = this._lsGet(`${slot}.lastSuccess.${runtime}`);
     if (!raw) return null;
     try {
-      return JSON.parse(raw);
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed.profileId !== 'string' || !parsed.profileId) {
+        this._lsRemove(`${slot}.lastSuccess.${runtime}`);
+        return null;
+      }
+      const sanitized = {
+        profileId: parsed.profileId,
+        timestamp: Number.isFinite(parsed.timestamp) ? parsed.timestamp : null,
+      };
+      const encoded = JSON.stringify(sanitized);
+      if (encoded !== raw) this._lsSet(`${slot}.lastSuccess.${runtime}`, encoded);
+      return sanitized;
     } catch (e) {
+      this._lsRemove(`${slot}.lastSuccess.${runtime}`);
       return null;
     }
   }
 
   setLastSuccess(slot, runtime, bundle) {
-    this._lsSet(`${slot}.lastSuccess.${runtime}`, JSON.stringify(bundle));
+    if (!bundle || typeof bundle.profileId !== 'string' || !bundle.profileId) return;
+    this._lsSet(`${slot}.lastSuccess.${runtime}`, JSON.stringify({
+      profileId: bundle.profileId,
+      timestamp: Number.isFinite(bundle.timestamp) ? bundle.timestamp : null,
+    }));
   }
 
   /** Accordion open-state ('open' default unless explicitly 'closed'). */
@@ -309,15 +338,6 @@ class RuntimeStatusStore {
 
   setParamGroupOpen(slot, runtime, isOpen) {
     this._lsSet(`${slot}.paramgroup.${runtime}`, isOpen ? 'open' : 'closed');
-  }
-
-  /** Effective-launch open-state, or null when never set. */
-  getEffectiveLaunchOpen(slot, runtime) {
-    return this._lsGet(`${slot}.effectivelaunch.${runtime}`);
-  }
-
-  setEffectiveLaunchOpen(slot, runtime, isOpen) {
-    this._lsSet(`${slot}.effectivelaunch.${runtime}`, isOpen ? 'open' : 'closed');
   }
 
   // ==========================================================================
@@ -524,21 +544,6 @@ class RuntimeStatusStore {
     }
   }
 
-  /**
-   * Replace one profile in the metadata lane by profile_id — e.g. after a PUT
-   * to /api/profiles/{id}. The store is the single source of profile truth, so
-   * consumers reflect the update on the resulting notify. No-op
-   * if the id is absent (never inserts a phantom).
-   */
-  patchProfile(dto) {
-    if (!dto || !dto.profile_id) return;
-    const idx = this._profiles.findIndex(p => p.profile_id === dto.profile_id);
-    if (idx < 0) return;
-    this._profiles = this._profiles.slice();
-    this._profiles[idx] = dto;
-    this._notify();
-  }
-
   // ==========================================================================
   // Internal — snapshot construction
   // ==========================================================================
@@ -553,15 +558,6 @@ class RuntimeStatusStore {
         };
       }
     }
-  }
-
-  /** Owning slot for a running profile id, via the profiles cache; else n=1 fallback. */
-  _owningSlotForProfile(profileId) {
-    if (profileId) {
-      const dto = this._profiles.find(p => p.profile_id === profileId);
-      if (dto && dto.client_id) return dto.client_id;
-    }
-    return this._slots.length === 1 ? this._slots[0].slot_id : null;
   }
 
   /**
@@ -614,9 +610,21 @@ class RuntimeStatusStore {
       return;
     }
 
-    // Heavy is ACTIVE. Resolve it to a (slot, heavy-runtime).
+    // Only identifiers supplied by Heavy prove an active runtime. ERROR with
+    // neither active_runtime nor active_profile_id is a failed/idle launch, not
+    // an unattributable running process.
+    const hasActiveEvidence = !!(status.active_runtime || activeProfileId);
+    if (!hasActiveEvidence) return;
+
+    // Resolve the active profile through the typed profile lane. The former
+    // single-slot fallback guessed attribution from topology and converted
+    // ERROR/no-profile into false UNKNOWN_RUNNING_PROFILE recovery.
+    const profileDto = activeProfileId
+      ? this._profiles.find(p => p.profile_id === activeProfileId)
+      : null;
+    if (!activeRuntime && profileDto) activeRuntime = profileDto.runtime || null;
     const runtimeOk = activeRuntime && RSS_HEAVY_RUNTIMES.includes(activeRuntime);
-    const slot = runtimeOk ? this._owningSlotForProfile(activeProfileId) : null;
+    const slot = profileDto?.client_id || null;
 
     if (!runtimeOk || !slot || !this._runtimeStates[slot]) {
       // Backend reports a running heavy runtime we cannot attribute to a

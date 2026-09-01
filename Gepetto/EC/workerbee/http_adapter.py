@@ -22,7 +22,6 @@
 # Calls:
 #   - "Gepetto.EC.WorkerBee.WorkerLoop"
 #   - "Gepetto.EC.WorkerBee.ResultEnvelope"
-#   - "Gepetto.EC.WorkerBee.ExecutionProfiles"
 # DependsOn:
 #   - "pip:fastapi"
 #   - "pip:uvicorn"
@@ -47,7 +46,6 @@ import dataclasses
 import logging
 from contextlib import asynccontextmanager
 from typing import Any
-from urllib.parse import urlsplit
 
 import uvicorn
 from fastapi import FastAPI
@@ -56,8 +54,8 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from Gepetto.config.loader import load_config
+from Gepetto.config.models import RuntimeCapability, RuntimeConfig
 
-from .execution_profiles import load_execution_profiles
 from .result_envelope import (
     BootstrapSlots,
     GovernanceBundle,
@@ -78,43 +76,27 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
-DEFAULT_S1_URL = "http://127.0.0.1:8100"
-DEFAULT_VLLM_URL = "http://127.0.0.1:8001/v1"
-DEFAULT_PORT = 8300
-DEFAULT_HOST = "127.0.0.1"
 VLLM_PORT = 8001
 
 
-def _resolved_config() -> dict:
-    """Merged runtime config (runtime.json -> runtime.local.json -> ENV).
-
-    The single config surface for this service; an unreadable bundle yields {}
-    so every caller falls back to its module default rather than failing start.
-    """
-    try:
-        return load_config()
-    except Exception as e:
-        logger.warning("Could not load runtime config, using defaults: %s", e)
-        return {}
+def _resolved_config() -> RuntimeConfig:
+    """Hydrate the canonical typed runtime contract or fail startup/use."""
+    return load_config()
 
 
-def _listen_port() -> int:
+def _listen_port(config: RuntimeConfig | None = None) -> int:
     """S5's own listen port from ``services.workerbee.port``."""
-    port = (_resolved_config().get("services", {}).get("workerbee") or {}).get("port")
-    return int(port) if port else DEFAULT_PORT
+    return (config or _resolved_config()).services.workerbee.port
 
 
-def _load_urls_from_config() -> tuple[str, str]:
-    cfg = _resolved_config()
-    s1_url = DEFAULT_S1_URL
-    vllm_url = DEFAULT_VLLM_URL
-    access = cfg.get("services", {}).get("access") or {}
-    if access.get("host") and access.get("port"):
-        s1_url = f"http://{access['host']}:{access['port']}"
-    # Spark endpoint is the agent; vLLM sits on its own port on the same host.
-    spark_host = (urlsplit(cfg.get("spark", {}).get("endpoint") or "").hostname or "")
-    if spark_host:
-        vllm_url = f"http://{spark_host}:{VLLM_PORT}/v1"
+def _load_urls_from_config(config: RuntimeConfig | None = None) -> tuple[str, str]:
+    cfg = config or _resolved_config()
+    s1_url = cfg.services.access.http_url
+    # Startup-only fallback; M2's per-request Registry endpoint remains primary.
+    fallback = f"http://127.0.0.1:{VLLM_PORT}/v1"
+    vllm_url = cfg.runtime_target.project(
+        RuntimeCapability.HEAVY_INFERENCE, fallback
+    ).endpoint
     return s1_url, vllm_url
 
 
@@ -245,23 +227,14 @@ def _result_to_dict(result) -> dict[str, Any]:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("S5 Worker Bee starting...")
-    try:
-        app.state.execution_profiles = load_execution_profiles()
-        logger.info(
-            "Loaded %d execution profiles: %s",
-            len(app.state.execution_profiles),
-            sorted(app.state.execution_profiles.keys()),
-        )
-    except Exception as e:
-        logger.error("Failed to load execution profiles: %s", e)
-        app.state.execution_profiles = {}
-
-    s1_url, vllm_url = _load_urls_from_config()
+    runtime_config = _resolved_config()
+    app.state.runtime_config = runtime_config
+    s1_url, vllm_url = _load_urls_from_config(runtime_config)
     app.state.s1_base_url = s1_url
     app.state.vllm_base_url = vllm_url
     logger.info("S1 URL: %s", s1_url)
     logger.info("vLLM URL: %s (default, overridable per-request via llm_endpoint)", vllm_url)
-    logger.info("S5 Worker Bee ready on port %d", _listen_port())
+    logger.info("S5 Worker Bee ready on port %d", _listen_port(runtime_config))
 
     yield
 
@@ -317,8 +290,7 @@ async def _request_validation_handler(request, exc: RequestValidationError):
 
 @app.get("/health")
 async def health():
-    profile_count = len(getattr(app.state, "execution_profiles", {}))
-    return {"status": "healthy", "profiles_loaded": profile_count}
+    return {"status": "healthy"}
 
 
 @app.post("/run")
@@ -350,7 +322,6 @@ async def run_task(req: RunRequest):
             request=domain_request,
             s1_base_url=app.state.s1_base_url,
             vllm_base_url=effective_vllm_url,
-            execution_profiles=app.state.execution_profiles,
             debug_think_blocks=req.debug_think_blocks,
         )
     except Exception as e:
@@ -373,7 +344,7 @@ if __name__ == "__main__":
     _cfg = _resolved_config()
     uvicorn.run(
         "Gepetto.EC.workerbee.http_adapter:app",
-        host=(_cfg.get("services", {}).get("workerbee") or {}).get("host") or DEFAULT_HOST,
-        port=_listen_port(),
+        host=_cfg.services.workerbee.host,
+        port=_listen_port(_cfg),
         log_level="info",
     )

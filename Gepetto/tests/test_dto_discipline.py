@@ -231,13 +231,6 @@ UI_STABLE_ENDPOINTS = {
         "function": "get_profiles",
         "expected": "RuntimeProfileDTO",
     },
-    "EC.router PUT /api/profiles/{profile_id}": {
-        "method": "PUT",
-        "path": "/api/profiles/{profile_id}",
-        "file": "Gepetto/EC/router/api/profiles.py",
-        "function": "update_profile",
-        "expected": "RuntimeProfileDTO",
-    },
     "EC.router GET /api/models": {
         "method": "GET",
         "path": "/api/models",
@@ -266,7 +259,7 @@ UI_STABLE_ENDPOINTS = {
 }
 
 
-EXPECTED_CLASS_A_ENDPOINT_COUNT = 27
+EXPECTED_CLASS_A_ENDPOINT_COUNT = 26
 
 
 # =============================================================================

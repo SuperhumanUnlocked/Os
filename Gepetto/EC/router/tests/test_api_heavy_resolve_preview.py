@@ -15,9 +15,10 @@ Summary: >
   Endpoint contract test for POST /api/heavy/resolve-preview (BL-064 AP-4).
   Pins the typed HeavyResolvePreviewResponse across all three agent states
   (ok / agent_down / agent_error), all HTTP 200, disambiguated by `status`.
-  Includes a UI-regression guard: the opaque third-party blocks
-  (effective_launch.preview.effective, ui_schema.constraints.<key>.allowed)
-  survive the projection untouched, so the override panel keeps working.
+  Includes a pass-through guard: the two opaque Device-Agent blocks survive
+  the S2 projection untouched. Only ui_schema.constraints.kv_cache_budget.allowed
+  reaches the operator (as the selector's allowed list); effective_launch is
+  internal data with no operator presentation.
 DocID: "bl064-ap4-test-resolve-preview-001"
 Visibility: "Visible"
 DependsOn:
@@ -36,9 +37,9 @@ from Gepetto.EC.router.api import heavy as heavy_module
 from Gepetto.EC.router.core._agent_helpers import AgentResolveResult
 from Gepetto.EC.router.dtos.ui import HeavyResolvePreviewResponse
 
-# Realistic Spark-Agent /resolve ok-payload (wire shape). The UI reaches into
-# effective_launch.preview.effective.* and ui_schema.constraints.<key>.allowed,
-# so both must survive the projection unchanged.
+# Realistic Spark-Agent /resolve ok-payload (wire shape). S2 passes both
+# third-party blocks through opaquely, so both must survive the projection
+# unchanged: ui_schema feeds the UI selector, effective_launch stays internal.
 _OK_PAYLOAD = {
     "validated": True,
     "errors": [],
@@ -57,12 +58,12 @@ _OK_PAYLOAD = {
             "notes": [],
         },
         "exec": {"abi_version": "argv_v1", "argv_order": [],
-                 "script_name": "launch.sh", "argv": [], "env": {}},
+                 "script_name": "launch.sh", "argv": []},
     },
     "ui_schema": {
-        "overridables": ["kv_cache_dtype"],
+        "overridables": ["kv_cache_budget"],
         "constraints": {
-            "kv_cache_dtype": {"type": "values", "allowed": ["auto", "fp8"]},
+            "kv_cache_budget": {"type": "numeric", "allowed": [0.8, 0.85]},
         },
     },
 }
@@ -114,12 +115,14 @@ class TestResolvePreviewContract:
         assert set(body.keys()) == set(HeavyResolvePreviewResponse.model_fields.keys())
 
     def test_ok_passes_through_third_party_blocks(self):
-        """UI-regression guard: the deep paths the override panel reads survive."""
+        """Both opaque Agent blocks survive the projection byte-for-byte."""
         resp = _post(AgentResolveResult(ok=True, payload=_OK_PAYLOAD))
         body = resp.json()
-        # ui_schema.constraints.<key>.allowed drives the dropdown options.
-        assert body["ui_schema"]["constraints"]["kv_cache_dtype"]["allowed"] == ["auto", "fp8"]
-        # effective_launch.preview.effective.* drives the resolved-value display.
+        # The sole operator-facing path: allowed values for the kv_cache_budget
+        # selector. RuntimeLaunch reads nothing else out of this response.
+        assert body["ui_schema"]["constraints"]["kv_cache_budget"]["allowed"] == [0.8, 0.85]
+        # effective_launch travels intact for RuntimeManager's Registry/Spec
+        # conformance check. It is internal data, never operator presentation.
         effective = body["effective_launch"]["preview"]["effective"]
         assert effective["kv_cache_budget"] == 0.85
         assert effective["max_context"] == 32768

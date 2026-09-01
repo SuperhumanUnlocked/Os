@@ -12,7 +12,7 @@ C4_Level: "Component"
 Owner: "Mirko Kubin"
 Maturity: "4 - Mature"
 Status: "Active"
-Summary: "Pure render methods for RuntimeLaunch per-client accordions, runtime selectors, profile dropdowns, params, effective launch. Mixed into RuntimeLaunchPanel prototype."
+Summary: "Pure render methods for RuntimeLaunch per-client accordions, runtime selectors, profile dropdowns, and Device-Spec-owned kv_cache_budget control. Mixed into RuntimeLaunchPanel prototype."
 DocID: "b2c3d4e5f6a7890102030405060708b2"
 Visibility: "Visible"
 Calls: []
@@ -125,7 +125,7 @@ const RuntimeLaunchRenderer = {
 
   /**
    * Body of a slot's accordion: profile dropdown, params (vllm/tensorrt
-   * only), Ollama info (ollama only), effective-launch preview, buttons.
+   * only), Ollama info (ollama only), and buttons.
    * The DOM is rebuilt whenever the runtime selector changes — the
    * accordion's open/closed state is preserved by the surrounding
    * <details> element.
@@ -153,7 +153,6 @@ const RuntimeLaunchRenderer = {
       .map(g => this.renderParamGroup(slot, runtimeId, g))
       .join('');
     const warningsSection = this.renderWarnings(slot, runtimeId);
-    const effectiveLaunch = isOllama ? '' : this.renderEffectiveLaunch(slot, runtimeId, runtimeSpec);
 
     return `
       <div class="runtime-body" data-runtime="${runtimeId}">
@@ -169,7 +168,6 @@ const RuntimeLaunchRenderer = {
           ${groups}
           ${warningsSection}
         </div>
-        ${effectiveLaunch}
       </div>
     `;
   },
@@ -268,11 +266,7 @@ const RuntimeLaunchRenderer = {
   },
 
   renderParamGroup(slot, runtimeId, group) {
-    const selectedProfileId = this.selectedProfiles[slot]?.[runtimeId];
-    const profileDto = selectedProfileId
-      ? this.profiles.find(p => p.profile_id === selectedProfileId)
-      : null;
-    const params = group.params.map(p => this.renderParam(slot, runtimeId, p, profileDto)).join('');
+    const params = group.params.map(p => this.renderParam(slot, runtimeId, p)).join('');
     const resolvingClass = this.overrideState[slot]?.[runtimeId]?.resolving ? 'resolving' : '';
 
     const groupId = `param-group-${slot}-${runtimeId}`;
@@ -289,114 +283,26 @@ const RuntimeLaunchRenderer = {
     `;
   },
 
-  /**
-   * Resolve DTO-bound values for a canonical param id. DTO wins for
-   * value/min/max-or-limit/step/allowed; spec fallback_* fields are
-   * used only when the DTO field is absent.
-   */
-  resolveDtoBounds(paramId, dto) {
-    if (!dto) return {};
-    if (paramId === 'kv_cache_budget') {
-      return {
-        min: dto.kv_cache_budget_min,
-        max: dto.kv_cache_budget_max,
-        step: dto.kv_cache_budget_step,
-        value: dto.kv_cache_budget_ui_value,
-      };
-    }
-    if (paramId === 'max_context') {
-      return {
-        min: dto.max_context_min,
-        max: dto.max_context_max,
-        step: dto.max_context_step,
-        value: dto.max_context_ui_value,
-      };
-    }
-    if (paramId === 'worker_context') {
-      return {
-        min: 0,
-        max: dto.worker_context_limit,
-        step: dto.worker_context_step,
-        value: dto.worker_context_ui_value,
-      };
-    }
-    if (paramId === 'kv_cache_dtype') {
-      return {
-        value: dto.kv_cache_dtype_ui_value,
-        allowed: dto.kv_cache_dtype_allowed,
-      };
-    }
-    return {};
-  },
-
-  renderParam(slot, runtimeId, param, profileDto = null) {
+  renderParam(slot, runtimeId, param) {
     const inputId = `${slot}-${runtimeId}-${param.id}`;
-
-    const bounds = this.resolveDtoBounds(param.id, profileDto);
     const overrideState = this.overrideState[slot]?.[runtimeId];
     const overrideValue = overrideState?.[param.id];
-
-    let disabled = !overrideState;
-    let disabledTooltip = null;
-    if (param.disabled_when === 'not_worker_capable') {
-      if (!profileDto || profileDto.worker_capable !== true) {
-        disabled = true;
-        disabledTooltip = param.disabled_tooltip || null;
-      }
-    }
-    if (param.id === 'kv_cache_dtype') {
-      const allowed = bounds.allowed || param.fallback_allowed || [];
-      if (allowed.length <= 1) disabled = true;
-    }
-
-    const displayValue = (overrideValue !== null && overrideValue !== undefined)
-      ? overrideValue
-      : (bounds.value ?? param.fallback_value);
-
-    let control = '';
-
-    switch (param.type) {
-      case 'number': {
-        const min = bounds.min ?? param.fallback_min ?? '';
-        const max = bounds.max ?? param.fallback_max ?? '';
-        const step = bounds.step ?? param.fallback_step ?? 1;
-        control = `<input type="number" id="${inputId}"
-          value="${displayValue ?? ''}"
-          min="${min}"
-          max="${max}"
-          step="${step}"
-          data-param-id="${param.id}"
-          ${disabled ? 'disabled' : ''}>`;
-        break;
-      }
-      case 'select': {
-        const allowed = bounds.allowed || param.fallback_allowed || [];
-        const opts = allowed.map(o =>
-          `<option value="${o}" ${String(o) === String(displayValue) ? 'selected' : ''}>${o}</option>`
-        ).join('');
-        control = `<select id="${inputId}" data-param-id="${param.id}" ${disabled ? 'disabled' : ''}>${opts}</select>`;
-        break;
-      }
-      case 'checkbox':
-        control = `<input type="checkbox" id="${inputId}"
-          ${displayValue ? 'checked' : ''}
-          data-param-id="${param.id}"
-          ${disabled ? 'disabled' : ''}>`;
-        break;
-      default:
-        control = `<span>${displayValue ?? ''}</span>`;
-    }
+    const result = overrideState?.lastResolved;
+    const choices = this.getKvCacheBudgetChoices(slot, runtimeId, result);
+    const disabled = !(result?.status === 'ok' && result?.validated === true
+      && choices.length > 0);
+    const control = `<select id="${inputId}"
+      data-param-id="${param.id}"
+      ${disabled ? 'disabled' : ''}>
+        ${this.renderKvCacheBudgetOptions(choices, overrideValue)}
+      </select>`;
 
     const tooltipData = param.tooltip
       ? encodeURIComponent(JSON.stringify(param.tooltip))
       : '';
 
-    const rowTitle = (disabled && disabledTooltip)
-      ? ` title="${this.escapeHtml(disabledTooltip)}"`
-      : '';
-
     return `
-      <div class="param-row"${rowTitle}>
+      <div class="param-row">
         <label for="${inputId}">${this.escapeHtml(param.label)}</label>
         ${control}
         ${tooltipData ? `<span class="param-info" data-tooltip="${tooltipData}">ⓘ</span>` : ''}
@@ -424,136 +330,5 @@ const RuntimeLaunchRenderer = {
     }).join('');
 
     return `<div class="warnings-container" id="warnings-${slot}-${runtimeId}">${warnings}</div>`;
-  },
-
-  renderEffectiveLaunch(slot, runtimeId, runtimeSpec) {
-    const state = this.overrideState[slot]?.[runtimeId];
-    const lastResolved = state?.lastResolved;
-    const preview = lastResolved?.effective_launch?.preview;
-    const runtimeState = this.store ? this.store.getRuntimeState(slot, runtimeId) : { state: 'OFF' };
-    const templateId = runtimeSpec.template;
-    const template = this.specs.runtime_templates?.[templateId];
-
-    const previewOk = lastResolved?.validated === true;
-    const isRunning = runtimeState?.state === 'READY';
-    const agentDown = lastResolved?.agent_down === true;
-
-    const previewBadge = agentDown
-      ? '<span class="el-badge el-badge-degraded">⚠️ Agent Down</span>'
-      : (previewOk ? '<span class="el-badge el-badge-ok">✓ Preview</span>' : '');
-    const runningBadge = isRunning
-      ? '<span class="el-badge el-badge-ok">✓ Running</span>'
-      : '';
-
-    let block1 = '';
-    if (preview && preview.effective) {
-      const requested = preview.requested || {};
-      const effective = preview.effective;
-
-      const paramKeys = ['kv_cache_budget', 'max_context', 'worker_context', 'kv_cache_dtype'];
-      const paramRows = paramKeys.map(k => this.renderParamDiff(k, requested, effective)).join('');
-
-      const resolvedFlagsHtml = (preview.flags_human || []).map(f =>
-        `<div class="el-flag"><code>${this.escapeHtml(f)}</code></div>`
-      ).join('');
-
-      const notesHtml = (preview.notes || []).map(n =>
-        `<div class="el-note">${this.escapeHtml(n)}</div>`
-      ).join('');
-
-      block1 = `
-        <div class="el-block">
-          <div class="el-block-header">Resolved by Agent</div>
-          ${paramRows}
-          ${resolvedFlagsHtml || ''}
-          ${notesHtml}
-        </div>
-      `;
-    } else {
-      block1 = `
-        <div class="el-block">
-          <div class="el-block-header">Resolved by Agent</div>
-          <p class="preview-placeholder">Select profile and adjust parameters for preview</p>
-        </div>
-      `;
-    }
-
-    let block2 = '';
-    if (template?.cli_flags?.length) {
-      const flagsHtml = template.cli_flags.map(f =>
-        `<div class="el-flag"><code>${this.escapeHtml(f)}</code></div>`
-      ).join('');
-
-      block2 = `
-        <div class="el-block">
-          <div class="el-block-header">Fixed CLI Flags <span class="el-source">(from runtime_specs.v0.json)</span></div>
-          ${flagsHtml}
-        </div>
-      `;
-    }
-
-    let block3 = '';
-    const hasDockerContent = template?.docker_flags?.length || template?.docker_env?.length || template?.docker_volumes?.length;
-    if (hasDockerContent) {
-      let dockerSections = '';
-
-      if (template.docker_flags?.length) {
-        dockerSections += `<div class="el-subsection"><span class="el-label">Docker Flags:</span></div>`;
-        template.docker_flags.forEach(f => {
-          dockerSections += `<div class="el-flag"><code>${this.escapeHtml(f)}</code></div>`;
-        });
-      }
-
-      if (template.docker_env?.length) {
-        dockerSections += `<div class="el-subsection"><span class="el-label">Environment:</span></div>`;
-        template.docker_env.forEach(e => {
-          dockerSections += `<div class="el-flag"><code>${this.escapeHtml(e)}</code></div>`;
-        });
-      }
-
-      if (template.docker_volumes?.length) {
-        dockerSections += `<div class="el-subsection"><span class="el-label">Volumes:</span></div>`;
-        template.docker_volumes.forEach(v => {
-          dockerSections += `<div class="el-flag"><code>${this.escapeHtml(v)}</code></div>`;
-        });
-      }
-
-      block3 = `
-        <div class="el-block">
-          <div class="el-block-header">Container context <span class="el-source">(from runtime_specs.v0.json)</span></div>
-          ${dockerSections}
-        </div>
-      `;
-    }
-
-    const elId = `effective-launch-${slot}-${runtimeId}`;
-    const savedEL = this.store ? this.store.getEffectiveLaunchOpen(slot, runtimeId) : null;
-    const elOpen = savedEL !== null ? savedEL !== 'closed' : true;
-
-    return `
-      <details class="effective-launch${previewOk ? ' resolved' : ''}" id="${elId}" ${elOpen ? 'open' : ''}>
-        <summary>Effective Launch ${previewBadge} ${runningBadge}</summary>
-        <div class="effective-launch-content">
-          ${block1}
-          ${block2}
-          ${block3}
-        </div>
-      </details>
-    `;
-  },
-
-  renderParamDiff(key, requested, effective) {
-    const reqVal = requested[key];
-    const effVal = effective[key];
-
-    if (reqVal === undefined || reqVal === null) {
-      return `<div class="el-row"><span class="el-key">${key}:</span> <strong>${effVal}</strong> <span class="el-default">(default)</span></div>`;
-    }
-
-    if (reqVal === effVal) {
-      return `<div class="el-row"><span class="el-key">${key}:</span> <strong>${effVal}</strong></div>`;
-    }
-
-    return `<div class="el-row el-clamped"><span class="el-key">${key}:</span> <span class="el-requested">${reqVal}</span> → <strong>${effVal}</strong></div>`;
   }
 };

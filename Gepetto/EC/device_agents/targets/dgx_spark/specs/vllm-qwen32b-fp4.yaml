@@ -33,12 +33,20 @@ profile:
   port: 8001
 defaults:
   kv_cache_budget: 0.85
+qualified:
   max_context: 32768
   kv_cache_dtype: fp8
+  container_name: vllm_qwen32b
+  dtype: bfloat16
+  quantization: modelopt
+  parser: hermes
+  fixed_flags:
+  - --host=0.0.0.0
+  - --port=8001
+  - --trust-remote-code
+  - --enable-auto-tool-choice
 overridables:
 - kv_cache_budget
-- max_context
-- kv_cache_dtype
 constraints:
   kv_cache_budget:
     type: numeric
@@ -50,30 +58,11 @@ constraints:
       vllm:
         max: 0.85
         warning_above: 0.75
-  max_context:
-    type: values
-    allowed:
-    - 2048
-    - 4096
-    - 8192
-    - 16384
-    - 32768
-  kv_cache_dtype:
-    type: enum
-    allowed:
-    - auto
-    - bfloat16
-    - fp8
-    - fp8_e4m3
-    - fp8_e5m2
-    - fp8_inc
 exec_template:
   argv:
   - '{kv_cache_budget}'
   - '{max_context}'
   - '{kv_cache_dtype}'
-  env:
-    HF_TOKEN: ${HF_TOKEN}
   script_name: vllm_qwen32b_start.sh
 expansion:
   vllm:

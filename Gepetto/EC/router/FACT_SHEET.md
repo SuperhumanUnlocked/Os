@@ -1,10 +1,10 @@
 # Router vNext - Fact Sheet
 
 **Component:** Gepetto.EC.Router  
-**Fact Sheet Version:** v2.0.0  
-**Describes Code Version:** v1.2.0  
-**Last Updated:** 2026-05-12  
-**Maintainer:** Mirko Kubin  
+**Fact Sheet Version:** v2.1.1
+**Describes Code Version:** BL-139 AP-6 WO-2
+**Last Updated:** 2026-08-31
+**Maintainer:** Mirko Kubin
 **Status:** Stable
 
 ---
@@ -28,6 +28,18 @@
 | `/api/heavy/stop` | POST | Stop profile (idempotent) | `{"ok": true, "was_running", "was_cancelled"}` |
 | `/api/heavy/resolve-preview` | POST | Preview parameter resolution | `HeavyResolvePreviewResponse` (ok/agent_down/agent_error via `status`, all 200; `effective_launch`/`ui_schema` opaque pass-through) |
 | `/api/heavy/chat` | POST | Chat with Heavy runtime | `{"content", "model", "tokens", "context_trimmed", "messages_dropped"}` |
+
+### RuntimeLaunch projection endpoints
+
+| Endpoint | Method | Purpose | Response |
+|----------|--------|---------|----------|
+| `/api/profiles` | GET | Read-only productive profile/status projection | `RuntimeProfileDTO[]` |
+| `/api/clients/{slot_id}/status` | GET | Per-slot active profile/status projection | `ClientRuntimeStatusDTO` |
+
+There is no `/api/profiles/{profile_id}` write route. `RuntimeProfileDTO`
+contains identity, display, `worker_capable`, lifecycle status, and the
+Assessment-owned read-only `kv_cache_budget_ui_max` operator ceiling. It does
+not project writable `*_ui_value` fields or other launch/UI-value columns.
 
 ### Ollama Endpoints (`/api/ollama/*`)
 
@@ -78,22 +90,40 @@ curl http://127.0.0.1:8000/api/ollama/status
 
 ## Config
 
-### router.yaml (Legacy — Ollama engines)
+### router.yaml (Router-owned: backends, engines, health)
 
 | Key | Purpose |
 |-----|---------|
 | `backends[]` | Backend definitions (id, base_url, health_endpoint, required, lifecycle, runtime_id) |
 | `engines[]` | Engine definitions (id, backend, model) |
+| `runtime.cors_origins[]` | Additive Router-owned CORS origins; Access origin is derived first |
+| `runtime.log_level` | Router logging level |
 | `health.*` | cache_ttl_s, http_timeout_s, retry_backoff_s |
 
 ### Registry DB (Heavy + Ollama — primary source)
 
-Heavy profiles and Ollama models from S0 Registry DB (`EC/registry/data/registry.db`). RuntimeManager reads per-request via fresh `RegistryStore`. Status write-back fire-and-forget.
+Heavy profiles and Ollama models come from S0 Registry DB
+(`EC/registry/data/registry.db`). RuntimeManager reads per-request via a fresh
+`RegistryStore`. Registry owns Heavy `max_seq_len`, all four known capability
+flags, and warmup values. Router validates those facts and projects them
+directly: missing/invalid sequence length or capability data raises sanitized
+`RegistryProfileProjectionError`; malformed capability JSON first fails the
+Registry semantic boundary. Router supplies no `8192`, capability, or warmup
+fallback. Status write-back remains fire-and-forget.
 
 | ENV Variable | Overrides | Purpose |
 |---|---|---|
-| `GEPETTO_SPARK_HOST` | Registry spark.host | Spark IP portability |
-| `GEPETTO_SPARK_ENDPOINT` | Agent URL | Full Agent2 URL |
+| `GEPETTO_SPARK_ENDPOINT` | Transitional runtime-target supplier | Full Agent URL and MainHost-routable address |
+
+Router bind host and port are projected exclusively from typed
+`services.router.*`; the Access origin is derived from typed
+`services.access.*`. `router.yaml` cannot declare bind host/port and carries
+only Router-owned backend, engine, health, logging, and additive CORS facts.
+Any legacy `ROUTER_*` variable causes a sanitized `RouterConfigError`; the
+retired namespace is never interpreted or silently ignored. Runtime
+connectivity is projected through the typed neutral contract. Agent, Ollama,
+and Registry Heavy consumers carry semantic capability plus `mainhost` network
+context; Registry Heavy port/path/health facts remain unchanged.
 
 ---
 
@@ -113,10 +143,14 @@ Heavy profiles and Ollama models from S0 Registry DB (`EC/registry/data/registry
 ## Key Concepts
 
 - **Heavy Slot:** Exclusive GPU slot — only one vLLM/TRT container at a time
-- **ProfileConfig:** Pydantic model with typed fields (WarmupConfig, CapabilitiesConfig, Literal runtime)
+- **ProfileConfig:** strict projection model; Registry-owned `max_seq_len`,
+  `WarmupConfig`, and all known `CapabilitiesConfig` flags are required
 - **Alive-Guard:** Agent2 container liveness check (`/runtime/container/{name}/running`); aborts health poll early if container exited
 - **Context Truncation:** Drops oldest messages (keeps system + last) to fit `max_seq_len`
-- **Agent Resolve:** Agent2 validates/clamps overrides before launch; safe defaults if agent down
+- **Agent Resolve:** Agent2 must return a complete validated launch; only
+  `kv_cache_budget` may be overridden. Agent unavailability, invalid/incomplete
+  resolve data, or Registry↔Spec profile/runtime/container/script/context
+  disagreement aborts before execution with a named sanitized error.
 - **Live Registry Reads:** Profiles from fresh RegistryStore per-request (no stale cache)
 
 ---
@@ -126,16 +160,23 @@ Heavy profiles and Ollama models from S0 Registry DB (`EC/registry/data/registry
 - Registry DB MUST exist at startup (fail-fast, no YAML fallback)
 - Max 1 Heavy profile active at a time (exclusive slot, S0-enforced)
 - Profile list MUST reflect current Registry state (no stale cache)
+- Registry-owned profile facts MUST fail projection when missing or invalid;
+  Router MUST NOT substitute `max_seq_len`, capabilities, or warmup values
 - Agent2 MUST be sole execution adapter (no SSH, AD-3.18)
 - Ollama lifecycle endpoints MUST NOT update S0 status (thin proxy only)
 - Status write-back to S0 MUST be fire-and-forget
+- RuntimeLaunch profile metadata is read-only; Router MUST NOT persist UI launch
+  preferences into Registry profile rows
+- Heavy status with no active runtime/profile identifiers MUST NOT be presented
+  as an unknown running profile; STARTING remains attributable to its requested
+  typed profile
 
 ---
 
 ## Gotchas
 
 - **Ollama VRAM:** Ollama models stay in VRAM → Heavy start can OOM. Unload first.
-- **Agent Down + Overrides:** Agent2 unreachable + overrides specified → load ABORTED. Without overrides → safe defaults.
+- **Agent Down:** every Heavy load aborts; there is no no-override/empty-argv fallback.
 - **Container Names:** Registry container_name MUST match start script output. Mismatch breaks alive-guard.
 - **Health Cold Start:** `/api/health` returns `"starting"` until first probe. UI must handle.
 
@@ -189,5 +230,5 @@ Gepetto\bin\gepetto.cmd start
 # Standalone
 cd D:\Gepetto_Os\Gepetto
 $env:PYTHONPATH = "D:\Gepetto_Os"
-uv run --locked python -m uvicorn Gepetto.EC.router.service:app --host 127.0.0.1 --port 8000
+uv run --locked python -m Gepetto.EC.router.service
 ```

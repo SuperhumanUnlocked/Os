@@ -27,8 +27,9 @@ Phase: "2.9.6.4"
 
 import logging
 import os
+import re
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, List, Tuple
 
 import yaml
 
@@ -45,6 +46,50 @@ SPECS_DIR = (
     if os.environ.get("GEPETTO_SPECS_DIR")
     else _DEV_DEFAULT_SPECS_DIR
 )
+
+
+# ---------------------------------------------------------------------------
+# argv projection — the single reading of exec_template.argv
+#
+# The Device Spec's `exec_template.argv` is authority for BOTH which launch
+# facts reach the script and in which order. Two consumers need that reading:
+# the resolver (to build argv at launch) and failure reporting (to name the
+# values back when no run manifest survived). One projection serves both, so
+# the two can never drift into disagreeing about the same spec.
+# ---------------------------------------------------------------------------
+
+_PLACEHOLDER = re.compile(r"\{(\w+)\}")
+
+
+def placeholder_key(arg_template: str) -> str | None:
+    """The launch fact one argv entry names, or None if it is a literal."""
+    match = _PLACEHOLDER.fullmatch(arg_template)
+    return match.group(1) if match else None
+
+
+def argv_placeholder_positions(
+    exec_template: Dict[str, Any],
+) -> List[Tuple[int, str]]:
+    """`(argv index, launch fact)` for every templated argv position.
+
+    Indexed, not enumerated: a literal occupies an argv position but names no
+    fact, so the fact list and the argv list are NOT parallel once a spec mixes
+    the two. Reconstructing values from a positional argv therefore has to know
+    which slot each fact actually landed in.
+    """
+    positions: List[Tuple[int, str]] = []
+    for index, arg_template in enumerate(exec_template.get("argv", []) or []):
+        if not isinstance(arg_template, str):
+            continue
+        key = placeholder_key(arg_template)
+        if key is not None:
+            positions.append((index, key))
+    return positions
+
+
+def argv_placeholder_order(exec_template: Dict[str, Any]) -> List[str]:
+    """The launch facts an exec template carries, in argv order."""
+    return [key for _index, key in argv_placeholder_positions(exec_template)]
 
 
 class SpecsDirNotFoundError(Exception):
@@ -135,7 +180,7 @@ def _load_and_validate(spec_path: Path, profile_id: str) -> Dict[str, Any]:
 
 
 def _validate_spec(spec: Dict[str, Any], profile_id: str) -> Dict[str, Any]:
-    """Validate spec has required sections."""
+    """Validate the qualified launch contract before resolution."""
     if not spec:
         raise SpecParseError(f"Empty spec file: {profile_id}")
         
@@ -143,8 +188,39 @@ def _validate_spec(spec: Dict[str, Any], profile_id: str) -> Dict[str, Any]:
         raise SpecParseError(f"Missing 'profile' section in spec: {profile_id}")
     if "defaults" not in spec:
         raise SpecParseError(f"Missing 'defaults' section in spec: {profile_id}")
+    if "qualified" not in spec:
+        raise SpecParseError(f"Missing 'qualified' section in spec: {profile_id}")
+    if spec.get("overridables") != ["kv_cache_budget"]:
+        raise SpecParseError(
+            f"Spec must admit only kv_cache_budget overrides: {profile_id}"
+        )
     if "exec_template" not in spec:
         raise SpecParseError(f"Missing 'exec_template' section in spec: {profile_id}")
+
+    profile = spec["profile"]
+    defaults = spec["defaults"]
+    qualified = spec["qualified"]
+    exec_template = spec["exec_template"]
+    if not all(isinstance(section, dict) for section in (profile, defaults, qualified, exec_template)):
+        raise SpecParseError(f"Invalid launch section shape in spec: {profile_id}")
+    if set(defaults) != {"kv_cache_budget"}:
+        raise SpecParseError(f"Only kv_cache_budget may be defaulted: {profile_id}")
+    required = {"max_context", "container_name", "dtype", "quantization", "parser"}
+    runtime = profile.get("runtime")
+    required.add("kv_cache_dtype" if runtime == "vllm" else "batch_size")
+    missing = sorted(required - set(qualified))
+    if missing:
+        raise SpecParseError(
+            f"Missing qualified launch facts in spec {profile_id}: {', '.join(missing)}"
+        )
+    if not isinstance(qualified.get("max_context"), int) or isinstance(qualified.get("max_context"), bool) or qualified["max_context"] < 1:
+        raise SpecParseError(f"Invalid qualified max_context in spec: {profile_id}")
+    if not exec_template.get("script_name") or not exec_template.get("argv"):
+        raise SpecParseError(f"Incomplete exec template in spec: {profile_id}")
+    if "env" in exec_template:
+        raise SpecParseError(
+            f"Exec template environment transport is not supported: {profile_id}"
+        )
         
     logger.debug(f"Loaded spec: {profile_id} (schema_version={spec.get('schema_version', 'unknown')})")
     return spec

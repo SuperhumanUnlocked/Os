@@ -55,7 +55,12 @@ from pydantic import BaseModel, Field
 
 from ..core.capability_store import CapabilityStore, RuntimeIdentity
 from ..core.classifier import classify_failure
-from ..core.spec_loader import SpecNotFoundError, SpecParseError, load_spec
+from ..core.spec_loader import (
+    SpecNotFoundError,
+    SpecParseError,
+    argv_placeholder_positions,
+    load_spec,
+)
 from ..platform.linux.container_inspector import DockerInspector
 
 logger = logging.getLogger("spark-agent.api.failure")
@@ -135,22 +140,20 @@ def _build_effective_params_from_argv(
     Fallback: Build effective_params from argv + spec defaults.
 
     LIMITATION: This does NOT include hardcoded script values (dtype, quantization).
-    The run manifest is the preferred source. This fallback exists for scripts
-    that haven't been updated with manifest support yet.
+    The run manifest is the preferred source; this reconstructs what the argv
+    positions carried when no manifest survived the failure.
 
-    argv order (from spec exec_template.argv_order):
-      typically [gpu_memory_utilization, max_model_len, kv_cache_dtype]
+    Which fact sits at which argv index comes from the same spec projection the
+    resolver launched with, so the names here cannot drift from the values there.
     """
     params: Dict[str, Any] = {}
     defaults = spec.get("defaults", {})
 
-    # Map argv to parameter names using spec's argv_order
     exec_template = spec.get("exec_template", {})
-    argv_order = exec_template.get("argv_order", [])
 
-    for i, param_name in enumerate(argv_order):
-        if i < len(effective_argv):
-            val = effective_argv[i]
+    for index, param_name in argv_placeholder_positions(exec_template):
+        if index < len(effective_argv):
+            val = effective_argv[index]
             # Try numeric conversion
             try:
                 params[param_name] = float(val) if "." in val else int(val)

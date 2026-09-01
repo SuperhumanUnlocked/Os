@@ -53,7 +53,6 @@ import logging
 import sqlite3
 from contextlib import asynccontextmanager
 from pathlib import Path
-from urllib.parse import urlsplit, urlunsplit
 
 import httpx2
 import uvicorn
@@ -62,7 +61,14 @@ from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+from Gepetto.config.errors import RuntimeConfigError
 from Gepetto.config.loader import load_config
+from Gepetto.config.models import (
+    RuntimeCapability,
+    RuntimeConfig,
+    RuntimeTargetConfig,
+    ServiceEndpoint,
+)
 
 # Registry import (AD-3.8 amended — shared infra OK). Same package deployment
 # as M²; a missing module breaks imports elsewhere first, so no optional-import.
@@ -97,6 +103,7 @@ from .flow.execution_router import (
     forward_to_s5,
     normalize_s2_response,
 )
+from .policy.governance_bundle import resolve_context_limit
 
 logging.basicConfig(
     level=logging.INFO,
@@ -110,10 +117,6 @@ logger = logging.getLogger(__name__)
 # Configuration
 # ============================================================================
 
-DEFAULT_PORT = 8200
-DEFAULT_HOST = "127.0.0.1"
-DEFAULT_S5_URL = "http://127.0.0.1:8300"
-DEFAULT_S2_URL = "http://127.0.0.1:8000"
 
 MK_POLICIES_DIR = Path(__file__).parent.parent / "MK" / "policies"
 
@@ -145,40 +148,27 @@ def load_worker_instructions(policies_dir: Path | None = None) -> dict:
     return raw.get("worker_instructions", {})
 
 
-def _resolved_config() -> dict:
-    """Merged runtime config (runtime.json -> runtime.local.json -> ENV).
-
-    The single config surface for this service; an unreadable bundle yields {}
-    so every caller falls back to its module default rather than failing start.
-    """
-    try:
-        return load_config()
-    except Exception as e:
-        logger.warning("Could not load runtime config, using defaults: %s", e)
-        return {}
+def _resolved_config() -> RuntimeConfig:
+    """Hydrate the canonical typed runtime contract or fail startup/use."""
+    return load_config()
 
 
-def _service_url(cfg: dict, name: str, default: str) -> str:
-    """``http://host:port`` for ``services.<name>``, or ``default`` if absent."""
-    svc = cfg.get("services", {}).get(name) or {}
-    if svc.get("host") and svc.get("port"):
-        return f"http://{svc['host']}:{svc['port']}"
-    return default
+def _service_url(service: ServiceEndpoint) -> str:
+    return service.http_url
 
 
-def _listen_port() -> int:
+def _listen_port(config: RuntimeConfig | None = None) -> int:
     """M²'s own listen port from ``services.m2.port``."""
-    port = (_resolved_config().get("services", {}).get("m2") or {}).get("port")
-    return int(port) if port else DEFAULT_PORT
+    return (config or _resolved_config()).services.m2.port
 
 
-def _load_service_urls() -> tuple[str, str, str | None]:
-    """Resolve (s5_url, s2_url, agent_url); agent_url is spark.endpoint or None."""
-    cfg = _resolved_config()
-    agent_url = (cfg.get("spark", {}).get("endpoint") or "").rstrip("/") or None
+def _load_service_urls(config: RuntimeConfig | None = None) -> tuple[str, str, str]:
+    """Resolve WorkerBee, Router, and neutral Agent-control endpoints."""
+    cfg = config or _resolved_config()
+    agent_url = cfg.runtime_target.agent.endpoint.rstrip("/")
     return (
-        _service_url(cfg, "workerbee", DEFAULT_S5_URL),
-        _service_url(cfg, "router", DEFAULT_S2_URL),
+        _service_url(cfg.services.workerbee),
+        _service_url(cfg.services.router),
         agent_url,
     )
 
@@ -187,33 +177,17 @@ def _load_service_urls() -> tuple[str, str, str | None]:
 # Dynamic LLM Endpoint Resolution
 # ============================================================================
 
-_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
-
-
-def _get_spark_host() -> str | None:
-    """Spark host from resolved config: ``spark.host`` (GEPETTO_SPARK_HOST lands
-    here via the ENV layer) or the ``spark.endpoint`` host.
-
-    A loopback value carries no substitution information — Registry already
-    stores 127.0.0.1 — so a real host from either key wins over it.
-    """
-    spark = _resolved_config().get("spark", {})
-    host = (spark.get("host") or "").strip()
-    endpoint_host = (urlsplit(spark.get("endpoint") or "").hostname or "").lower()
-    for candidate in (host, endpoint_host):
-        if candidate and candidate not in _LOOPBACK_HOSTS:
-            return candidate
-    return host or endpoint_host or None
-
-
-def _resolve_llm_endpoint(store: "RegistryStore | None") -> str | None:
+def _resolve_llm_endpoint(
+    store: "RegistryStore | None",
+    runtime_target: RuntimeTargetConfig | None = None,
+) -> str | None:
     """
     Resolve the LLM endpoint (with /v1 suffix, OpenAI-compat) for a RUNNING Heavy on Spark.
 
     Multiple RUNNING Heavies are permitted; get_running_heavy_instance returns the
     deterministic first by runtime_profile_id (M² is interim single-Heavy routing).
-    Host substitution: Registry stores 127.0.0.1; consumers need the Spark network IP,
-    replaced via GEPETTO_SPARK_HOST or runtime.json spark.endpoint.
+    Address projection uses the typed runtime-target network context while
+    preserving Registry-owned port and path.
     Fire-and-forget: Registry unavailable or no running Heavy → None (S5 uses its default).
     """
     if store is None:
@@ -222,15 +196,13 @@ def _resolve_llm_endpoint(store: "RegistryStore | None") -> str | None:
         running = store.get_running_heavy_instance("spark")
         if running and running.endpoint:
             ep = running.endpoint.rstrip("/")
-            spark_host = _get_spark_host()
-            if spark_host:
-                parsed = urlsplit(ep)
-                new_netloc = (
-                    f"{spark_host}:{parsed.port}" if parsed.port else spark_host
-                )
-                ep = urlunsplit(parsed._replace(netloc=new_netloc))
+            ep = (runtime_target or _resolved_config().runtime_target).project(
+                RuntimeCapability.HEAVY_INFERENCE, ep
+            ).endpoint
             return f"{ep}/v1"
         return None
+    except RuntimeConfigError:
+        raise
     except Exception as e:
         logger.warning("LLM endpoint resolution failed (non-fatal): %s", e)
         return None
@@ -469,7 +441,9 @@ async def lifespan(app: FastAPI):
     else:
         logger.warning("No worker instructions loaded — S5 will use defaults")
 
-    s5_url, s2_url, agent_url = _load_service_urls()
+    runtime_config = _resolved_config()
+    app.state.runtime_config = runtime_config
+    s5_url, s2_url, agent_url = _load_service_urls(runtime_config)
     app.state.s5_base_url = s5_url
     app.state.s2_base_url = s2_url
     # Agent URL for live Ollama sync on /api/profiles
@@ -495,7 +469,7 @@ async def lifespan(app: FastAPI):
         logger.error("FATAL: Registry DB init failed: %s", e)
         raise RuntimeError(f"Registry DB init failed: {e}") from e
 
-    logger.info("M2 Service ready on port %d", _listen_port())
+    logger.info("M2 Service ready on port %d", _listen_port(runtime_config))
     yield
     logger.info("M2 Service shutting down...")
 
@@ -871,7 +845,7 @@ async def worker_models_endpoint() -> list[WorkerModelDTO]:
     Ollama is excluded (never a worker target).
     Returns WorkerModelDTO instances.
     """
-    s5_url = getattr(app.state, "s5_base_url", DEFAULT_S5_URL)
+    s5_url = app.state.s5_base_url
     s5_online = await check_s5_available(s5_url)
 
     result: list[WorkerModelDTO] = []
@@ -929,7 +903,11 @@ def _build_profiles_from_registry(
             max_seq_len=inst.max_seq_len,
             capabilities=semantic_caps,
             governance_status=inst.worker_status,
-            context_limit=inst.worker_context_limit or inst.context_ui_max,
+            # One ceiling rule, one owner: resolve_context_limit is the canonical
+            # read of the two Registry columns (min() when both are present).
+            # A second local spelling here would report a ceiling above the true
+            # one whenever worker_context_limit exceeds context_ui_max.
+            context_limit=resolve_context_limit(inst),
             max_tokens=inst.default_max_tokens,
             worker_ready=bool(inst.worker_capable) and s5_online,
         ))
@@ -972,7 +950,7 @@ async def get_profiles() -> list[UnifiedProfileDTO]:
     Registry DB is mandatory.
     Returns UnifiedProfileDTO instances.
     """
-    s5_url = getattr(app.state, "s5_base_url", DEFAULT_S5_URL)
+    s5_url = app.state.s5_base_url
 
     store = _get_fresh_store()
     if store is None:
@@ -1014,7 +992,7 @@ if __name__ == "__main__":
     _cfg = _resolved_config()
     uvicorn.run(
         "Gepetto.M2.service:app",
-        host=(_cfg.get("services", {}).get("m2") or {}).get("host") or DEFAULT_HOST,
-        port=_listen_port(),
+        host=_cfg.services.m2.host,
+        port=_listen_port(_cfg),
         log_level="info",
     )

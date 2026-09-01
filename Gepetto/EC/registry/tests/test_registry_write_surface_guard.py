@@ -24,7 +24,7 @@
 
 """Write-surface guard for RegistryStore raw mutators.
 
-Static AST drift-sensor with *per-method* sanctioned origins, because the six
+Static AST drift-sensor with *per-method* sanctioned origins, because the raw
 raw write methods do not share one write contract:
 
   - Facade-backed CRUD/status (add/update/delete_instance, update_status) carry
@@ -32,11 +32,8 @@ raw write methods do not share one write contract:
     FK, auto-backup) or the lifecycle transition rules. A direct call elsewhere
     bypasses that validation -> only RegistryTooling / RuntimeLifecycleStore (and
     the operator CLI, which drives them) may originate these.
-  - Self-validating direct writers (update_runtime_ui_values,
-    update_runtime_bounds) validate inside the store method itself (forbidden
-    fields, dtype-allowed list, worker-context cap). They have no facade by
-    design and are called directly by their owner: the S2 profiles API writes
-    UI values; the Assessment Center writes bounds (no live writer yet).
+  - The self-validating update_runtime_bounds writer has no facade. The
+    Assessment Center owns those bounds, with no live writer yet.
 
 The guard flags any call to a raw method from a file outside that method's
 origin set. It is a drift sensor over a small, enumerable surface, not a formal
@@ -69,7 +66,6 @@ from Gepetto.EC.registry.store import RAW_WRITE_METHODS
 # Repo root: tests/ -> registry/ -> EC/ -> Gepetto/ -> repo root.
 _REPO_ROOT = Path(__file__).resolve().parent.parent.parent.parent.parent
 _REGISTRY = _REPO_ROOT / "Gepetto" / "EC" / "registry"
-_ROUTER_API = _REPO_ROOT / "Gepetto" / "EC" / "router" / "api"
 
 # Scan the registry's consumers: the EC tree (incl. router/S2), M2, and MK.
 _SCAN_ROOTS = [
@@ -86,7 +82,6 @@ _DEFINITION_HOME = _REGISTRY / "store.py"
 _TOOLING = _REGISTRY / "tooling.py"
 _CLI = _REGISTRY / "cli.py"
 _LIFECYCLE = _REGISTRY / "runtime_lifecycle_store.py"
-_PROFILES_API = _ROUTER_API / "profiles.py"
 
 _SANCTIONED_WRITE_ORIGINS: dict[str, set[Path]] = {
     # Facade-backed: validated CRUD via RegistryTooling (the CLI drives it).
@@ -95,8 +90,7 @@ _SANCTIONED_WRITE_ORIGINS: dict[str, set[Path]] = {
     "delete_instance": {_TOOLING, _CLI},
     # Facade-backed: S2 lifecycle via RuntimeLifecycleStore.
     "update_status": {_LIFECYCLE},
-    # Self-validating direct writer: the S2 profiles API patches UI values.
-    "update_runtime_ui_values": {_PROFILES_API},
+    "reconcile_dead_runtime_to_off": {_LIFECYCLE},
     # Self-validating direct writer: Assessment-Center-owned bounds. No live
     # production writer yet; the empty set is a tripwire -- the first one must
     # be classified here deliberately.
@@ -192,7 +186,7 @@ class TestNoRawWriteOutsideOrigins:
             "Raw RegistryStore write(s) outside their sanctioned origin. "
             "Facade-backed writes (add/update/delete_instance, update_status) "
             "must go through RegistryTooling / RuntimeLifecycleStore; "
-            "self-validating writers (ui_values, bounds) only from their owner. "
+            "the self-validating bounds writer only from its owner. "
             "Route the write correctly, or — if this is a deliberately new "
             "sanctioned origin — add it to _SANCTIONED_WRITE_ORIGINS with a "
             "comment. Offenders:\n" + "\n".join(f"  {v}" for v in violations)

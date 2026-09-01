@@ -252,9 +252,9 @@ class InstanceWriteModel(BaseModel):
 
     # --- KV-cache + Profile-Start -------------------------------------
     # *_ui_max bounds are tooling-authored. The *_ui_value / *_ui_min are
-    # S2/operator-authored runtime state; tooling does not author them but
-    # MUST accept them so a full backup round-trips (extra="forbid"). No
-    # bounds here by design — restored as-is.
+    # retained legacy columns whose S2/operator writer is retired; tooling never
+    # authors them but MUST accept them so a full backup round-trips
+    # (extra="forbid"). No bounds here by design — restored as-is.
     context_max_technical: Optional[int] = Field(default=None, ge=1)
     context_ui_max: Optional[int] = Field(default=None, ge=1)
     max_context_ui_value: Optional[int] = None

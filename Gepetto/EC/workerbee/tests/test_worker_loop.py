@@ -34,7 +34,6 @@ Coverage:
 import json
 from unittest.mock import patch
 
-from Gepetto.EC.workerbee.execution_profiles import ExecutionProfile
 from Gepetto.EC.workerbee.preflight import PreflightCheck, PreflightResult
 from Gepetto.EC.workerbee.result_envelope import (
     GovernanceBundle,
@@ -57,14 +56,6 @@ from Gepetto.EC.workerbee.worker_loop import (
 # ============================================================================
 # Helpers
 # ============================================================================
-
-_EXEC_PROFILE = ExecutionProfile(
-    model_id="nvidia/Qwen3-8B-FP4",
-    parser="hermes",
-    fc_capability="native",
-    vllm_flags=["--max-model-len 32768"],
-)
-
 
 def _bundle(max_turns: int = 15) -> GovernanceBundle:
     return GovernanceBundle(
@@ -97,7 +88,6 @@ def _preflight_pass() -> PreflightResult:
     return PreflightResult(
         passed=True,
         checks=[PreflightCheck("s1_health", True, "ok")],
-        execution_profile=_EXEC_PROFILE,
     )
 
 

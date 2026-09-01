@@ -12,8 +12,10 @@ Owner: "Mirko Kubin"
 Maturity: "3 - Stable"
 Status: "Active"
 Summary: >
-  Tests for configuration loader. Validates Env > YAML > Default precedence,
-  JSON parsing for whitelisted keys, and error handling.
+  Tests for the Router configuration loader. Pins the delivered contract:
+  MainHost bind host/port and the Access CORS origin come from typed Gepetto
+  config, retired ROUTER_* ENV and YAML runtime.host/runtime.port fail loud
+  without leaking values, and the runtime target projects only the address.
 DocID: "def1234567890a1b2c3d4e5f67890abcd"
 Visibility: "Visible"
 Calls:
@@ -28,9 +30,11 @@ import json
 import os
 
 import pytest
+import yaml
 
-from Gepetto.EC.router.config.loader import load_config
-from Gepetto.EC.router.config.schema import RouterConfig
+from Gepetto.config.errors import ConfigSourceError
+from Gepetto.EC.router.config.loader import RouterConfigError, load_config
+from Gepetto.EC.router.config.schema import RouterConfig, RuntimeConfig
 
 
 @pytest.fixture
@@ -49,9 +53,6 @@ engines:
     model: "test-model:7b"
 
 runtime:
-  host: "127.0.0.1"
-  port: 8000
-  cors_origins: ["http://127.0.0.1:8100"]
   log_level: "info"
 """
     config_file = tmp_path / "router.yaml"
@@ -70,60 +71,66 @@ def clean_env(monkeypatch, tmp_path):
     monkeypatch.setenv("GEPETTO_ROOT", str(_gepetto_bundle(tmp_path)))
 
 
-def _gepetto_bundle(tmp_path, router_port=8000, access_port=8100, access_host="127.0.0.1"):
-    """Minimal Gepetto bundle root (config/runtime.json marker + services)."""
+def _gepetto_bundle(
+    tmp_path,
+    router_port=8000,
+    router_host="127.0.0.1",
+    access_port=8100,
+    access_host="127.0.0.1",
+    runtime_target_host="127.0.0.1",
+):
+    """Valid typed MainHost bundle with caller-selected topology facts."""
     root = tmp_path / f"bundle-{router_port}-{access_host}-{access_port}"
     (root / "config").mkdir(parents=True, exist_ok=True)
     (root / "config" / "runtime.json").write_text(
         json.dumps({
-            "paths": {"ui_root": "EC/ui"},
+            "paths": {
+                "logs_dir": "var/log", "data_dir": "var/data",
+                "caddy_bin": "EC/caddy/caddy.exe",
+                "caddyfile": "EC/caddy/Caddyfile", "ui_root": "EC/ui",
+            },
             "services": {
                 "access": {"host": access_host, "port": access_port},
-                "router": {"host": "127.0.0.1", "port": router_port},
+                "router": {"host": router_host, "port": router_port},
+                "m2": {"host": "127.0.0.1", "port": 8200},
+                "workerbee": {"host": "127.0.0.1", "port": 8300},
+                "caddy": {"host": "127.0.0.1", "port": 8080},
             },
-            "spark": {"endpoint": "http://127.0.0.1:8000"},
+            "spark": {
+                "endpoint": f"http://{runtime_target_host}:8000",
+                "health_defaults": {"backoff_sec": [1, 2], "timeout_sec": 30},
+            },
+            "ollama": {
+                "endpoint": "http://127.0.0.1:11434",
+                "health_url": "http://127.0.0.1:11434/api/tags",
+            },
+            "ui": {"open_browser": True},
         }),
         encoding="utf-8",
     )
     return root
 
 
-# Env > YAML > Default precedence
+@pytest.mark.parametrize(
+    "legacy_key",
+    [
+        "ROUTER_RUNTIME_PORT",
+        "ROUTER_RUNTIME_HOST",
+        "ROUTER_RUNTIME_CORS_ORIGINS",
+        "ROUTER_UNKNOWN_SETTING",
+    ],
+)
+def test_legacy_router_env_fails_loud_without_value_leak(
+    test_config_path, monkeypatch, clean_env, legacy_key
+):
+    monkeypatch.setenv(legacy_key, "synthetic-secret-value")
 
-def test_env_overrides_yaml_over_defaults(test_config_path, monkeypatch, clean_env):
-    """ROUTER_RUNTIME_PORT env overrides YAML value — Env > YAML > Default precedence."""
-    monkeypatch.setenv("ROUTER_RUNTIME_PORT", "9999")
-    
-    config = load_config(test_config_path)
-    
-    assert config.runtime.port == 9999, "Env var must override YAML value"
+    with pytest.raises(RouterConfigError) as raised:
+        load_config(test_config_path)
 
-    assert config.runtime.host == "127.0.0.1"
-
-
-# JSON parsing: whitelisted keys only
-
-def test_cors_origins_json_parsed_only_when_whitelisted(test_config_path, monkeypatch, clean_env):
-    """cors_origins (whitelisted) env parsed as JSON list, not string."""
-    origins_json = '["http://example.com", "http://test.com"]'
-    monkeypatch.setenv("ROUTER_RUNTIME_CORS_ORIGINS", origins_json)
-    
-    config = load_config(test_config_path)
-    
-    assert isinstance(config.runtime.cors_origins, list), "cors_origins must be a list"
-    assert len(config.runtime.cors_origins) == 2
-    assert "http://example.com" in config.runtime.cors_origins
-    assert "http://test.com" in config.runtime.cors_origins
-
-
-def test_non_whitelisted_env_not_json_parsed(test_config_path, monkeypatch, clean_env):
-    """Non-whitelisted env vars stay literal strings — not JSON-parsed."""
-    json_like_string = '["invalid", "json"]'
-    monkeypatch.setenv("ROUTER_RUNTIME_HOST", json_like_string)
-    
-    config = load_config(test_config_path)
-    
-    assert config.runtime.host == json_like_string, "Non-whitelisted keys must NOT be JSON parsed"
+    assert raised.value.source == "environment"
+    assert legacy_key in str(raised.value)
+    assert "synthetic-secret-value" not in str(raised.value)
 
 
 def test_config_loads_from_yaml(test_config_path, clean_env):
@@ -194,9 +201,6 @@ engines:
     model: "test-model:7b"
 
 runtime:
-  host: "127.0.0.1"
-  port: 8000
-  cors_origins: ["http://127.0.0.1:8100"]
   log_level: "info"
 """
     config_file = tmp_path / "router.yaml"
@@ -204,27 +208,19 @@ runtime:
     return str(config_file)
 
 
-@pytest.fixture
-def clean_spark_env(monkeypatch):
-    monkeypatch.delenv("GEPETTO_SPARK_HOST", raising=False)
-
-
-def test_spark_host_not_set_no_override(spark_config_path, clean_env, clean_spark_env):
-    """
-    Without GEPETTO_SPARK_HOST, spark-ollama base_url stays at YAML default.
-    """
+def test_runtime_target_projects_backend(spark_config_path, clean_env):
     config = load_config(spark_config_path)
     
     spark_backend = [b for b in config.backends if b.id == "spark-ollama"][0]
     assert spark_backend.base_url == "http://127.0.0.1:11434"
 
 
-def test_spark_host_overrides_spark_backend(spark_config_path, monkeypatch, clean_env):
-    """
-    GEPETTO_SPARK_HOST overrides spark-ollama base_url host.
-    Port and scheme preserved.
-    """
-    monkeypatch.setenv("GEPETTO_SPARK_HOST", "192.168.50.197")
+def test_runtime_target_endpoint_projects_backend(
+    spark_config_path, monkeypatch, clean_env
+):
+    monkeypatch.setenv(
+        "GEPETTO_SPARK_ENDPOINT", "http://192.168.50.197:8000"
+    )
     
     config = load_config(spark_config_path)
     
@@ -232,11 +228,12 @@ def test_spark_host_overrides_spark_backend(spark_config_path, monkeypatch, clea
     assert spark_backend.base_url == "http://192.168.50.197:11434"
 
 
-def test_spark_host_ignores_non_spark_backend(spark_config_path, monkeypatch, clean_env):
-    """
-    GEPETTO_SPARK_HOST must NOT affect non-spark backends (explicit ID match).
-    """
-    monkeypatch.setenv("GEPETTO_SPARK_HOST", "192.168.50.197")
+def test_runtime_target_projection_ignores_other_backend(
+    spark_config_path, monkeypatch, clean_env
+):
+    monkeypatch.setenv(
+        "GEPETTO_SPARK_ENDPOINT", "http://192.168.50.197:8000"
+    )
 
     config = load_config(spark_config_path)
 
@@ -244,11 +241,10 @@ def test_spark_host_ignores_non_spark_backend(spark_config_path, monkeypatch, cl
     assert other_backend.base_url == "http://127.0.0.1:11434"
 
 
-def test_spark_host_preserves_port(spark_config_path, monkeypatch, clean_env):
-    """
-    Port from YAML must survive host override.
-    """
-    monkeypatch.setenv("GEPETTO_SPARK_HOST", "10.0.0.1")
+def test_runtime_target_projection_preserves_backend_port(
+    spark_config_path, monkeypatch, clean_env
+):
+    monkeypatch.setenv("GEPETTO_SPARK_ENDPOINT", "http://10.0.0.1:8000")
     
     config = load_config(spark_config_path)
     
@@ -257,22 +253,40 @@ def test_spark_host_preserves_port(spark_config_path, monkeypatch, clean_env):
     assert spark_backend.base_url == "http://10.0.0.1:11434"
 
 
+def test_retired_spark_host_env_cannot_change_backend(
+    spark_config_path, monkeypatch, clean_env
+):
+    monkeypatch.setenv("GEPETTO_SPARK_HOST", "synthetic-secret-value")
+    config = load_config(spark_config_path)
+    backend = [b for b in config.backends if b.id == "spark-ollama"][0]
+    assert backend.base_url == "http://127.0.0.1:11434"
+    assert "synthetic-secret-value" not in repr(config)
+
+
 # Port / CORS SSOT: config/runtime.json owns both, router.yaml carries neither.
 
 
-def test_port_comes_from_gepetto_config_not_yaml(tmp_path, clean_env, monkeypatch):
-    """A router.yaml port literal is ignored; the config layer decides."""
-    monkeypatch.setenv("GEPETTO_ROOT", str(_gepetto_bundle(tmp_path, router_port=9001)))
+@pytest.mark.parametrize(
+    "yaml_topology",
+    ['  host: "0.0.0.0"\n', "  port: 8000\n"],
+)
+def test_yaml_bind_topology_is_rejected(
+    tmp_path, clean_env, yaml_topology
+):
     yaml_file = tmp_path / "router.yaml"
-    yaml_file.write_text(_MINIMAL_YAML.format(extra="  port: 8000\n"))
-    assert load_config(str(yaml_file)).runtime.port == 9001
+    yaml_file.write_text(_MINIMAL_YAML.format(extra=yaml_topology))
+    with pytest.raises(RouterConfigError) as raised:
+        load_config(str(yaml_file))
+    assert raised.value.source == "router.yaml"
+    assert "runtime.host" in str(raised.value) or "runtime.port" in str(raised.value)
 
 
-def test_port_falls_back_when_config_layer_unreachable(tmp_path, clean_env, monkeypatch):
+def test_unreachable_config_layer_is_a_named_failure(tmp_path, clean_env, monkeypatch):
     monkeypatch.setenv("GEPETTO_ROOT", str(tmp_path / "no-bundle"))
     yaml_file = tmp_path / "router.yaml"
     yaml_file.write_text(_MINIMAL_YAML.format(extra=""))
-    assert load_config(str(yaml_file)).runtime.port == 8000
+    with pytest.raises(ConfigSourceError):
+        load_config(str(yaml_file))
 
 
 def test_local_override_moves_router_port(tmp_path, clean_env, monkeypatch):
@@ -286,20 +300,21 @@ def test_local_override_moves_router_port(tmp_path, clean_env, monkeypatch):
     assert load_config(str(yaml_file)).runtime.port == 9002
 
 
+def test_router_bind_host_comes_from_gepetto_config(tmp_path, clean_env, monkeypatch):
+    monkeypatch.setenv(
+        "GEPETTO_ROOT",
+        str(_gepetto_bundle(tmp_path, router_host="0.0.0.0")),
+    )
+    yaml_file = tmp_path / "router.yaml"
+    yaml_file.write_text(_MINIMAL_YAML.format(extra=""))
+    assert load_config(str(yaml_file)).runtime.host == "0.0.0.0"
+
+
 def test_gepetto_env_override_moves_router_port(tmp_path, clean_env, monkeypatch):
     monkeypatch.setenv("GEPETTO_ROUTER_PORT", "9003")
     yaml_file = tmp_path / "router.yaml"
     yaml_file.write_text(_MINIMAL_YAML.format(extra=""))
     assert load_config(str(yaml_file)).runtime.port == 9003
-
-
-def test_router_env_still_wins_over_config_layer(tmp_path, clean_env, monkeypatch):
-    """Documented precedence: ROUTER_* env beats every config source."""
-    monkeypatch.setenv("GEPETTO_ROUTER_PORT", "9003")
-    monkeypatch.setenv("ROUTER_RUNTIME_PORT", "9004")
-    yaml_file = tmp_path / "router.yaml"
-    yaml_file.write_text(_MINIMAL_YAML.format(extra=""))
-    assert load_config(str(yaml_file)).runtime.port == 9004
 
 
 def test_cors_origin_derived_from_access_service(tmp_path, clean_env, monkeypatch):
@@ -312,12 +327,12 @@ def test_cors_origin_derived_from_access_service(tmp_path, clean_env, monkeypatc
     assert load_config(str(yaml_file)).runtime.cors_origins == ["http://10.0.0.5:9100"]
 
 
-def test_cors_default_never_degrades_to_empty(tmp_path, clean_env, monkeypatch):
-    """UI must keep reaching Access even with no config layer."""
+def test_cors_does_not_mask_an_unreachable_config_layer(tmp_path, clean_env, monkeypatch):
     monkeypatch.setenv("GEPETTO_ROOT", str(tmp_path / "no-bundle"))
     yaml_file = tmp_path / "router.yaml"
     yaml_file.write_text(_MINIMAL_YAML.format(extra=""))
-    assert load_config(str(yaml_file)).runtime.cors_origins == ["http://127.0.0.1:8100"]
+    with pytest.raises(ConfigSourceError):
+        load_config(str(yaml_file))
 
 
 def test_yaml_cors_entries_kept_as_extras(tmp_path, clean_env):
@@ -330,16 +345,81 @@ def test_yaml_cors_entries_kept_as_extras(tmp_path, clean_env):
     assert origins == ["http://127.0.0.1:8100", "http://extra.test"]
 
 
-def test_shipped_router_yaml_carries_no_port_or_cors_literal():
-    """The tracked YAML must not re-introduce a second port source."""
+def test_invalid_yaml_cors_shape_is_not_reinterpreted(tmp_path, clean_env):
+    yaml_file = tmp_path / "router.yaml"
+    yaml_file.write_text(
+        _MINIMAL_YAML.format(extra='  cors_origins: "http://not-a-list.test"\n')
+    )
+    with pytest.raises(RouterConfigError, match="must be a YAML list"):
+        load_config(str(yaml_file))
+
+
+def test_shipped_router_yaml_carries_no_bind_topology():
+    """The tracked YAML cannot re-introduce MainHost bind truth."""
     from pathlib import Path
 
-    shipped = (
-        Path(__file__).resolve().parent.parent / "config" / "router.yaml"
-    ).read_text(encoding="utf-8")
-    runtime_block = shipped.split("runtime:", 1)[1].split("\nhealth:", 1)[0]
-    assert "port:" not in runtime_block
-    assert "cors_origins" not in runtime_block
+    shipped_path = Path(__file__).resolve().parent.parent / "config" / "router.yaml"
+    shipped = yaml.safe_load(shipped_path.read_text(encoding="utf-8"))
+    assert {"host", "port"}.isdisjoint(shipped["runtime"])
+
+
+def test_runtime_schema_has_no_bind_defaults():
+    assert RuntimeConfig.model_fields["host"].is_required()
+    assert RuntimeConfig.model_fields["port"].is_required()
+
+
+# --- Retired YAML runtimes-source shape ------------------------------------
+#
+# Before the Registry became profile authority, Router connectivity came from a
+# `runtimes.yaml` that declared its own `spark:` block: host, SSH transport and
+# scripts_dir. That source is retired, but its shape is spelled in YAML rather
+# than in the dotted tokens the config-layer guard scans for, so it can survive
+# untouched in a tracked file no test ever loads -- which is exactly how the
+# `tests/fixtures/test_runtimes.yaml` fixture outlived the contract it encoded.
+
+_ROUTER_ROOT = __import__("pathlib").Path(__file__).resolve().parents[1]
+_RETIRED_RUNTIMES_SOURCE_KEYS = ("spark", "runtimes")
+_RETIRED_SPARK_TRANSPORT_KEYS = (
+    "ssh", "scripts_dir", "host", "agent_port", "timeout_ms",
+)
+
+
+def _router_yaml_documents():
+    for path in sorted(_ROUTER_ROOT.rglob("*.yaml")):
+        yield path, yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
+def test_no_tracked_router_yaml_carries_the_retired_runtimes_source():
+    """No Router YAML -- shipped config or fixture -- may re-declare it."""
+    offenders = []
+    for path, document in _router_yaml_documents():
+        if not isinstance(document, dict):
+            continue
+        relative = path.relative_to(_ROUTER_ROOT.parents[2]).as_posix()
+        for key in _RETIRED_RUNTIMES_SOURCE_KEYS:
+            if key in document:
+                offenders.append(f"{relative}: {key}")
+        spark = document.get("spark")
+        if isinstance(spark, dict):
+            offenders.extend(
+                f"{relative}: spark.{key}"
+                for key in _RETIRED_SPARK_TRANSPORT_KEYS
+                if key in spark
+            )
+    assert offenders == []
+
+
+def test_every_tracked_router_yaml_is_a_loadable_router_config():
+    """An orphan YAML nobody loads is where a retired contract hides.
+
+    Every tracked Router YAML must be either the shipped router.yaml or a
+    fixture the loader still accepts, so a stale source shape cannot sit in the
+    tree unexercised.
+    """
+    for path, document in _router_yaml_documents():
+        assert isinstance(document, dict), path
+        assert set(document) <= {"backends", "engines", "runtime", "health"}, path
+        assert "runtime" in document, path
 
 
 _MINIMAL_YAML = """
@@ -356,6 +436,5 @@ engines:
     model: "test-model:7b"
 
 runtime:
-  host: "127.0.0.1"
   log_level: "info"
 {extra}"""

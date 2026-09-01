@@ -24,7 +24,9 @@
 # ---
 
 
-from Gepetto.EC.registry.models import RuntimeInstance
+import pytest
+
+from Gepetto.EC.registry.models import RegistrySemanticError, RuntimeInstance
 from Gepetto.EC.registry.store import RUNNING_STATUS
 from Gepetto.M2.policy.governance_bundle import assemble_governance_bundle
 from Gepetto.M2.policy.worker_policy import (
@@ -209,6 +211,15 @@ class TestAssembleBundle:
         """tools:false instance → capabilities = ['chat'] only."""
         bundle = assemble_governance_bundle(_ri_chat(), WORKER_POLICY)
         assert bundle["profile"]["capabilities"] == ["chat"]
+
+    def test_invalid_registry_capabilities_fail_named_and_sanitized(self):
+        secret = "synthetic-secret-invalid-json"
+        with pytest.raises(RegistrySemanticError) as raised:
+            assemble_governance_bundle(
+                _ri_worker(capabilities=secret), WORKER_POLICY
+            )
+        assert "REGISTRY_SEMANTIC_ERROR[capabilities]" in str(raised.value)
+        assert secret not in str(raised.value)
 
     def test_context_limit_capped_by_container(self):
         """worker_context_limit > context_ui_max → capped at context_ui_max."""

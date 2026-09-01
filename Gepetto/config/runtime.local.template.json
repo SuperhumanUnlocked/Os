@@ -11,7 +11,7 @@
       "port": 8080
     }
   },
-  "_spark_comment": "When overriding spark.endpoint, set spark.host to the same host. They are separate config paths and nothing derives one from the other yet (BL-139); an endpoint without a matching host leaves the Router addressing loopback.",
+  "_runtime_target_comment": "spark.endpoint is the transitional current supplier for the device-neutral runtime-target projection.",
   "spark": {
     "endpoint": "http://127.0.0.1:8000"
   }

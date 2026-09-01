@@ -27,7 +27,7 @@ presence, type stability, sub-DTO composition, or json_schema_extra examples
 fails the test rather than silently breaking the UI contract.
 """
 
-from typing import get_args, get_type_hints
+from typing import get_type_hints
 
 import pytest
 from pydantic import ValidationError
@@ -105,54 +105,14 @@ class TestRuntimeProfileDTO:
         "runtime",
         "model_id",
         "model_display_name",
-        "kv_cache_budget_ui_value",
-        "kv_cache_budget_min",
-        "kv_cache_budget_max",
-        "kv_cache_budget_step",
-        "kv_cache_dtype_ui_value",
-        "kv_cache_dtype_allowed",
-        "max_context_ui_value",
-        "max_context_min",
-        "max_context_max",
-        "max_context_step",
-        "worker_context_ui_value",
-        "worker_context_limit",
-        "worker_context_step",
         "worker_capable",
+        "kv_cache_budget_ui_max",
         "runtime_status",
         "runtime_status_since",
     }
 
     def test_input_fields_match_contract(self):
         assert set(RuntimeProfileDTO.model_fields.keys()) == self.EXPECTED_INPUT_FIELDS
-
-    def test_numeric_field_types(self):
-        hints = get_type_hints(RuntimeProfileDTO)
-        # KV-cache budget is a fraction — float on all four fields.
-        for field in (
-            "kv_cache_budget_ui_value",
-            "kv_cache_budget_min",
-            "kv_cache_budget_max",
-            "kv_cache_budget_step",
-        ):
-            assert hints[field] is float, f"{field} should be float"
-        # Context fields are token counts — int.
-        for field in (
-            "max_context_ui_value",
-            "max_context_min",
-            "max_context_max",
-            "max_context_step",
-            "worker_context_ui_value",
-            "worker_context_limit",
-            "worker_context_step",
-        ):
-            assert hints[field] is int, f"{field} should be int"
-
-    def test_dtype_allowed_is_list_of_str(self):
-        hints = get_type_hints(RuntimeProfileDTO)
-        # List[str] resolves to list[str] under get_type_hints; check origin.
-        annotation = hints["kv_cache_dtype_allowed"]
-        assert get_args(annotation) == (str,)
 
     def test_worker_capable_is_bool(self):
         hints = get_type_hints(RuntimeProfileDTO)
@@ -188,20 +148,8 @@ class TestRuntimeProfileDTO:
             runtime="vllm",
             model_id="qwen3-8b",
             model_display_name="Qwen3 8B",
-            kv_cache_budget_ui_value=0.85,
-            kv_cache_budget_min=0.10,
-            kv_cache_budget_max=0.95,
-            kv_cache_budget_step=0.05,
-            kv_cache_dtype_ui_value="auto",
-            kv_cache_dtype_allowed=["auto"],
-            max_context_ui_value=32768,
-            max_context_min=4096,
-            max_context_max=32768,
-            max_context_step=1024,
-            worker_context_ui_value=8192,
-            worker_context_limit=16384,
-            worker_context_step=1024,
             worker_capable=True,
+            kv_cache_budget_ui_max=0.85,
             runtime_status="RUNNING",
             runtime_status_since="2026-05-03T12:14:08+00:00",
         )

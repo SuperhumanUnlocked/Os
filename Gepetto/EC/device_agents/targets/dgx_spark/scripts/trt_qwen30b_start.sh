@@ -39,10 +39,10 @@ MODEL="nvidia/Qwen3-30B-A3B-FP4"
 PORT=8002
 IMAGE="nvcr.io/nvidia/tensorrt-llm/release:1.3.0rc11"
 
-# === argv with defaults ===
-KV_CACHE_BUDGET="${1:-0.25}"
-MAX_CONTEXT="${2:-32768}"
-BATCH_SIZE="${3:-1}"
+# === Qualified launch argv (all values required) ===
+KV_CACHE_BUDGET="${1:?kv_cache_budget argv is required}"
+MAX_CONTEXT="${2:?qualified max_context argv is required}"
+BATCH_SIZE="${3:?qualified batch_size argv is required}"
 
 echo "Starting $CONTAINER_NAME..."
 echo "  Model:              $MODEL"

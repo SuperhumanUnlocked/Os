@@ -24,10 +24,8 @@ import os
 
 import pytest
 
+from Gepetto.config.errors import ConfigSourceError
 from Gepetto.EC.workerbee.http_adapter import (
-    DEFAULT_PORT,
-    DEFAULT_S1_URL,
-    DEFAULT_VLLM_URL,
     _listen_port,
     _load_urls_from_config,
 )
@@ -35,7 +33,11 @@ from Gepetto.EC.workerbee.http_adapter import (
 # Mirrors the committed config/runtime.json values so a drift in either surfaces
 # as a failure here rather than at service start.
 _BASE = {
-    "paths": {"ui_root": "EC/ui"},
+    "paths": {
+        "logs_dir": "var/log", "data_dir": "var/data",
+        "caddy_bin": "EC/caddy/caddy.exe", "caddyfile": "EC/caddy/Caddyfile",
+        "ui_root": "EC/ui",
+    },
     "services": {
         "access": {"host": "127.0.0.1", "port": 8100},
         "router": {"host": "127.0.0.1", "port": 8000},
@@ -43,7 +45,15 @@ _BASE = {
         "workerbee": {"host": "127.0.0.1", "port": 8300},
         "caddy": {"host": "127.0.0.1", "port": 8080},
     },
-    "spark": {"endpoint": "http://127.0.0.1:8000", "host": "127.0.0.1"},
+    "spark": {
+        "endpoint": "http://127.0.0.1:8000",
+        "health_defaults": {"backoff_sec": [1, 2], "timeout_sec": 30},
+    },
+    "ollama": {
+        "endpoint": "http://127.0.0.1:11434",
+        "health_url": "http://127.0.0.1:11434/api/tags",
+    },
+    "ui": {"open_browser": True},
 }
 
 
@@ -67,18 +77,18 @@ def _write_local(bundle, payload):
 
 class TestDefaults:
     def test_listen_port_is_todays_value(self, bundle):
-        assert _listen_port() == 8300 == DEFAULT_PORT
+        assert _listen_port() == 8300
 
     def test_s1_url_is_todays_value(self, bundle):
-        assert _load_urls_from_config()[0] == DEFAULT_S1_URL
+        assert _load_urls_from_config()[0] == "http://127.0.0.1:8100"
 
-    def test_vllm_url_follows_spark_host(self, bundle):
-        assert _load_urls_from_config()[1] == DEFAULT_VLLM_URL
+    def test_vllm_url_follows_runtime_target_endpoint(self, bundle):
+        assert _load_urls_from_config()[1] == "http://127.0.0.1:8001/v1"
 
-    def test_unreadable_bundle_falls_back_to_module_defaults(self, bundle, monkeypatch):
+    def test_unreadable_bundle_fails_with_named_source_error(self, bundle, monkeypatch):
         monkeypatch.setenv("GEPETTO_ROOT", str(bundle / "nope"))
-        assert _listen_port() == DEFAULT_PORT
-        assert _load_urls_from_config() == (DEFAULT_S1_URL, DEFAULT_VLLM_URL)
+        with pytest.raises(ConfigSourceError):
+            _listen_port()
 
 
 class TestLocalFileOverride:

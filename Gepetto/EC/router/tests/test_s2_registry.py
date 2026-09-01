@@ -11,9 +11,9 @@
 # Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
-#   Integration tests for S2 Registry: verifies load_from_registry,
-#   GEPETTO_SPARK_HOST override, status write-back via lifecycle store,
-#   live registry reads, and URL-host replacement helper.
+#   Integration tests for S2 Registry: verifies load_from_registry, the
+#   neutral runtime-target projection (retired GEPETTO_SPARK_HOST has no
+#   effect), status write-back via lifecycle store, and live registry reads.
 # DocID: "s2-test-registry-001"
 # Visibility: "Visible"
 # Calls:
@@ -24,19 +24,33 @@
 # ---
 
 """
-S2 Registry integration: load_from_registry construction, GEPETTO_SPARK_HOST
-override (applies to spark host, ollama, and heavy endpoints), capabilities and
-warmup parsing, empty-registry no-crash, and fire-and-forget status write-back
-(never raises).
+S2 Registry integration: load_from_registry construction, the neutral
+runtime-target projection of ollama and heavy endpoints (address only; the
+retired GEPETTO_SPARK_HOST cannot move them), capabilities and warmup parsing,
+empty-registry no-crash, and fire-and-forget status write-back (never raises).
 """
+
+import json
+from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
+from Gepetto.config.errors import RuntimeEndpointProjectionError
+from Gepetto.config.models import (
+    MainHostConfig,
+    RuntimeConfig,
+    RuntimeTargetConfig,
+    UiConfig,
+)
+from Gepetto.config.models import (
+    OllamaConfig as CoreOllamaConfig,
+)
 from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.EC.registry.store import RegistryStore
 from Gepetto.EC.registry.test_support import apply_registry_migrations
 from Gepetto.EC.router.config.runtimes_loader import (
-    _replace_url_host,
+    RegistryProfileProjectionError,
     load_from_registry,
 )
 from Gepetto.EC.router.config.runtimes_schema import (
@@ -50,21 +64,41 @@ from Gepetto.EC.router.config.runtimes_schema import (
 
 TS = "2026-03-22T12:00:00+00:00"
 
-# Minimal runtime.json dict for tests (no file I/O needed)
-RUNTIME_JSON = {
-    "spark": {
-        "host": "127.0.0.1",
-        "agent_port": 8000,
-        "health_defaults": {
-            "backoff_sec": [1, 2, 5],
-            "timeout_sec": 60,
+# Typed static contract for tests (no file I/O needed).
+RUNTIME_JSON = RuntimeConfig(
+    mainhost=MainHostConfig(
+        paths={
+            "logs_dir": "var/log", "data_dir": "var/data",
+            "caddy_bin": "EC/caddy/caddy.exe",
+            "caddyfile": "EC/caddy/Caddyfile", "ui_root": "EC/ui",
         },
-    },
-    "ollama": {
-        "endpoint": "http://127.0.0.1:11434",
-        "health_url": "http://127.0.0.1:11434/api/tags",
-    },
-}
+        services={
+            name: {"host": "127.0.0.1", "port": port}
+            for name, port in {
+                "access": 8100, "router": 8000, "m2": 8200,
+                "workerbee": 8300, "caddy": 8080,
+            }.items()
+        },
+    ),
+    runtime_target=RuntimeTargetConfig(
+        endpoint="http://127.0.0.1:8000",
+        health_defaults={"backoff_sec": [1, 2, 5], "timeout_sec": 60},
+    ),
+    ollama=CoreOllamaConfig(
+        endpoint="http://127.0.0.1:11434",
+        health_url="http://127.0.0.1:11434/api/tags",
+    ),
+    ui=UiConfig(open_browser=True),
+    bundle_root=Path("."),
+    fingerprint="test",
+)
+REMOTE_RUNTIME_CONFIG = replace(
+    RUNTIME_JSON,
+    runtime_target=RuntimeTargetConfig(
+        endpoint="http://192.168.50.151:8000",
+        health_defaults={"backoff_sec": [1, 2, 5], "timeout_sec": 60},
+    ),
+)
 
 
 @pytest.fixture
@@ -88,6 +122,17 @@ def _add_instance(store, pid, model_id, runtime="vllm", **kw):
     """
     kw.setdefault("model_display_name", model_id)
     kw.setdefault("client_id", "internal_2")
+    if runtime != "ollama":
+        kw.setdefault("max_seq_len", 32768)
+        kw.setdefault(
+            "capabilities",
+            json.dumps({
+                "openai_chat": True,
+                "openai_models": True,
+                "tools": False,
+                "json_mode": False,
+            }),
+        )
     store.add_instance(RuntimeInstance(
         runtime_profile_id=pid,
         model_id=model_id,
@@ -111,7 +156,10 @@ def _seed(store):
                   start_script="vllm_qwen32b_start.sh",
                   stop_script="vllm_stop.sh",
                   max_seq_len=32768,
-                  capabilities='{"openai_chat": true, "tools": true}',
+                  capabilities=(
+                      '{"openai_chat": true, "openai_models": true, '
+                      '"tools": true, "json_mode": false}'
+                  ),
                   warmup_prompt="Hello",
                   warmup_max_tokens=16,
                   warmup_timeout_sec=45,
@@ -256,14 +304,28 @@ class TestHeavyProfileFields:
         p = _find_profile(cfg, "vllm-qwen32b-fp4")
         assert p.max_seq_len == 32768
 
-    def test_max_seq_len_default(self, store):
-        """Instance with no max_seq_len gets default 8192."""
+    def test_missing_max_seq_len_is_explicit(self, store):
+        """Router must not invent a sequence length for an incomplete row."""
         _add_instance(store, "vllm-test", "test/model",
                       runtime="vllm", container_name="c", start_script="s.sh",
                       stop_script="stop.sh", max_seq_len=None)
-        cfg = load_from_registry(store, RUNTIME_JSON)
-        p = _find_profile(cfg, "vllm-test")
-        assert p.max_seq_len == 8192
+        with pytest.raises(
+            RegistryProfileProjectionError,
+            match=r"REGISTRY_PROFILE_PROJECTION_ERROR\[vllm-test\.max_seq_len\]",
+        ):
+            load_from_registry(store, RUNTIME_JSON)
+
+    @pytest.mark.parametrize("invalid", [0, -1])
+    def test_invalid_max_seq_len_is_explicit(self, store, invalid):
+        _add_instance(
+            store, "vllm-test", "test/model", runtime="vllm",
+            max_seq_len=invalid,
+        )
+        with pytest.raises(
+            RegistryProfileProjectionError,
+            match=r"REGISTRY_PROFILE_PROJECTION_ERROR\[vllm-test\.max_seq_len\]",
+        ):
+            load_from_registry(store, RUNTIME_JSON)
 
 
 # =====================================================================
@@ -280,24 +342,56 @@ class TestCapabilitiesParsing:
         assert p.capabilities.openai_chat is True
         assert p.capabilities.tools is True
 
-    def test_default_capabilities(self, store):
-        """Instance with empty capabilities gets defaults."""
-        _seed(store)
-        cfg = load_from_registry(store, RUNTIME_JSON)
-        p = _find_profile(cfg, "trt-qwen32b-fp4")
-        # Default: openai_chat=True, tools=False
-        assert p.capabilities.openai_chat is True
-        assert p.capabilities.tools is False
+    def test_missing_known_capabilities_are_not_defaulted(self, store):
+        _add_instance(
+            store, "vllm-test", "test/model",
+            runtime="vllm", capabilities="{}",
+        )
+        with pytest.raises(
+            RegistryProfileProjectionError,
+            match=r"REGISTRY_PROFILE_PROJECTION_ERROR\[vllm-test\.capabilities\]",
+        ):
+            load_from_registry(store, RUNTIME_JSON)
 
     def test_invalid_capabilities_json(self, store):
-        """Malformed JSON falls back to defaults."""
+        """Malformed JSON raises a named sanitized projection failure."""
+        secret = "synthetic-secret-invalid-json"
         _add_instance(store, "vllm-test", "test/model",
                       runtime="vllm", container_name="c", start_script="s.sh",
-                      stop_script="stop.sh", capabilities="INVALID_JSON")
-        cfg = load_from_registry(store, RUNTIME_JSON)
-        p = _find_profile(cfg, "vllm-test")
-        assert p.capabilities.openai_chat is True  # default
-        assert p.capabilities.tools is False        # default
+                      stop_script="stop.sh", capabilities=secret)
+        with pytest.raises(RegistryProfileProjectionError) as raised:
+            load_from_registry(store, RUNTIME_JSON)
+        assert "REGISTRY_PROFILE_PROJECTION_ERROR[vllm-test.capabilities]" in str(
+            raised.value
+        )
+        assert secret not in str(raised.value)
+
+    def test_invalid_known_capability_type_is_explicit(self, store):
+        _add_instance(
+            store, "vllm-test", "test/model", runtime="vllm",
+            capabilities=json.dumps({
+                "openai_chat": True,
+                "openai_models": True,
+                "tools": "yes",
+                "json_mode": False,
+            }),
+        )
+        with pytest.raises(
+            RegistryProfileProjectionError,
+            match=r"REGISTRY_PROFILE_PROJECTION_ERROR\[vllm-test\.capabilities\]",
+        ):
+            load_from_registry(store, RUNTIME_JSON)
+
+    def test_non_object_capabilities_are_explicit(self, store):
+        _add_instance(
+            store, "vllm-test", "test/model",
+            runtime="vllm", capabilities="[]",
+        )
+        with pytest.raises(
+            RegistryProfileProjectionError,
+            match=r"REGISTRY_PROFILE_PROJECTION_ERROR\[vllm-test\.capabilities\]",
+        ):
+            load_from_registry(store, RUNTIME_JSON)
 
 
 # =====================================================================
@@ -325,23 +419,13 @@ class TestWarmupConfig:
 
 
 # =====================================================================
-# SparkConfig
+# Runtime target
 # =====================================================================
 
-class TestSparkConfig:
-    """SparkConfig built from runtime.json dict."""
-
-    def test_spark_host(self, store):
-        cfg = load_from_registry(store, RUNTIME_JSON)
-        assert cfg.spark.host == "127.0.0.1"
-
-    def test_agent_port(self, store):
-        cfg = load_from_registry(store, RUNTIME_JSON)
-        assert cfg.spark.agent_port == 8000
-
+class TestRuntimeTargetConfig:
     def test_agent_url(self, store):
         cfg = load_from_registry(store, RUNTIME_JSON)
-        assert cfg.spark.get_agent_url() == "http://127.0.0.1:8000"
+        assert cfg.runtime_target.agent.endpoint == "http://127.0.0.1:8000"
 
 
 # =====================================================================
@@ -361,64 +445,62 @@ class TestHealthDefaults:
 
 
 # =====================================================================
-# GEPETTO_SPARK_HOST Override
+# Runtime-target projection
 # =====================================================================
 
-class TestSparkHostOverride:
-    """GEPETTO_SPARK_HOST applies to all Spark-related URLs."""
-
-    def test_spark_host_overridden(self, store, monkeypatch):
-        monkeypatch.setenv("GEPETTO_SPARK_HOST", "192.168.50.151")
+class TestRuntimeTargetProjection:
+    def test_agent_projection(self, store):
         _seed(store)
-        cfg = load_from_registry(store, RUNTIME_JSON)
-        assert cfg.spark.host == "192.168.50.151"
+        cfg = load_from_registry(store, REMOTE_RUNTIME_CONFIG)
+        assert cfg.runtime_target.agent.endpoint == "http://192.168.50.151:8000"
 
-    def test_agent_url_overridden(self, store, monkeypatch):
-        monkeypatch.setenv("GEPETTO_SPARK_HOST", "192.168.50.151")
+    def test_ollama_endpoint_projected(self, store):
         _seed(store)
-        cfg = load_from_registry(store, RUNTIME_JSON)
-        assert cfg.spark.get_agent_url() == "http://192.168.50.151:8000"
-
-    def test_ollama_endpoint_overridden(self, store, monkeypatch):
-        monkeypatch.setenv("GEPETTO_SPARK_HOST", "192.168.50.151")
-        _seed(store)
-        cfg = load_from_registry(store, RUNTIME_JSON)
+        cfg = load_from_registry(store, REMOTE_RUNTIME_CONFIG)
         assert cfg.runtimes.ollama.endpoint == "http://192.168.50.151:11434"
 
-    def test_ollama_health_overridden(self, store, monkeypatch):
-        monkeypatch.setenv("GEPETTO_SPARK_HOST", "192.168.50.151")
+    def test_ollama_health_projected(self, store):
         _seed(store)
-        cfg = load_from_registry(store, RUNTIME_JSON)
+        cfg = load_from_registry(store, REMOTE_RUNTIME_CONFIG)
         assert cfg.runtimes.ollama.health_url == "http://192.168.50.151:11434/api/tags"
 
-    def test_heavy_endpoint_overridden(self, store, monkeypatch):
-        monkeypatch.setenv("GEPETTO_SPARK_HOST", "192.168.50.151")
+    def test_heavy_endpoint_projected(self, store):
         _seed(store)
-        cfg = load_from_registry(store, RUNTIME_JSON)
+        cfg = load_from_registry(store, REMOTE_RUNTIME_CONFIG)
         p = _find_profile(cfg, "vllm-qwen32b-fp4")
         assert p.endpoint == "http://192.168.50.151:8001"
 
-    def test_heavy_health_url_overridden(self, store, monkeypatch):
-        monkeypatch.setenv("GEPETTO_SPARK_HOST", "192.168.50.151")
+    def test_heavy_health_url_projected(self, store):
         _seed(store)
-        cfg = load_from_registry(store, RUNTIME_JSON)
+        cfg = load_from_registry(store, REMOTE_RUNTIME_CONFIG)
         p = _find_profile(cfg, "vllm-qwen32b-fp4")
         assert p.health_url == "http://192.168.50.151:8001/v1/models"
 
-    def test_trt_port_preserved(self, store, monkeypatch):
-        """TRT on port 8002 — host overridden, port preserved."""
-        monkeypatch.setenv("GEPETTO_SPARK_HOST", "192.168.50.151")
+    def test_registry_trt_port_preserved(self, store):
         _seed(store)
-        cfg = load_from_registry(store, RUNTIME_JSON)
+        cfg = load_from_registry(store, REMOTE_RUNTIME_CONFIG)
         p = _find_profile(cfg, "trt-qwen32b-fp4")
         assert p.endpoint == "http://192.168.50.151:8002"
 
-    def test_no_override_without_env(self, store, monkeypatch):
-        monkeypatch.delenv("GEPETTO_SPARK_HOST", raising=False)
+    def test_retired_host_env_has_no_effect(self, store, monkeypatch):
+        monkeypatch.setenv("GEPETTO_SPARK_HOST", "synthetic-secret-value")
         _seed(store)
         cfg = load_from_registry(store, RUNTIME_JSON)
         p = _find_profile(cfg, "vllm-qwen32b-fp4")
         assert p.endpoint == "http://127.0.0.1:8001"
+
+    def test_invalid_registry_endpoint_is_not_skipped_as_unavailable(self, store):
+        secret = "synthetic-secret-not-a-url"
+        _add_instance(
+            store,
+            "vllm-invalid",
+            "test/model",
+            runtime="vllm",
+            endpoint=secret,
+        )
+        with pytest.raises(RuntimeEndpointProjectionError) as raised:
+            load_from_registry(store, REMOTE_RUNTIME_CONFIG)
+        assert secret not in str(raised.value)
 
 
 # =====================================================================
@@ -641,23 +723,3 @@ class TestLiveRegistryReads:
         monkeypatch.setattr("Gepetto.EC.registry.store.RegistryStore", BrokenStore)
         assert mgr.get_profiles() == []
         assert mgr._find_profile("vllm-qwen32b-fp4") is None
-
-
-# =====================================================================
-# URL Host Replacement (helper)
-# =====================================================================
-
-class TestReplaceUrlHost:
-    """_replace_url_host preserves scheme, port, path."""
-
-    def test_basic(self):
-        assert _replace_url_host("http://127.0.0.1:8001", "10.0.0.1") == "http://10.0.0.1:8001"
-
-    def test_with_path(self):
-        assert _replace_url_host("http://127.0.0.1:8001/v1/models", "10.0.0.1") == "http://10.0.0.1:8001/v1/models"
-
-    def test_no_port(self):
-        assert _replace_url_host("http://localhost", "10.0.0.1") == "http://10.0.0.1"
-
-    def test_preserves_scheme(self):
-        assert _replace_url_host("https://127.0.0.1:443/api", "10.0.0.1") == "https://10.0.0.1:443/api"

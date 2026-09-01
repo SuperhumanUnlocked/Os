@@ -40,7 +40,7 @@ import sqlite3
 
 import pytest
 
-from Gepetto.EC.registry.models import RuntimeInstance
+from Gepetto.EC.registry.models import RegistrySemanticError, RuntimeInstance
 from Gepetto.EC.registry.store import RUNNING_STATUS, VALID_STATUSES, RegistryStore
 from Gepetto.EC.registry.test_support import apply_registry_migrations
 
@@ -858,6 +858,24 @@ class TestRuntimeInstanceProperties:
     def test_capabilities_dict_populated(self):
         inst = _make_instance(capabilities='{"tools": true}')
         assert inst.capabilities_dict == {"tools": True}
+
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            "synthetic-secret-invalid-json",
+            "[]",
+            '{"tools": "yes"}',
+        ],
+    )
+    def test_capabilities_dict_rejects_invalid_semantics_sanitized(self, raw):
+        inst = _make_instance(capabilities=raw)
+        with pytest.raises(RegistrySemanticError) as raised:
+            _ = inst.capabilities_dict
+        assert str(raised.value) == (
+            "REGISTRY_SEMANTIC_ERROR[capabilities]: "
+            "must be a JSON object of boolean flags"
+        )
+        assert raw not in str(raised.value)
 
     def test_cli_flags_dict_default_empty(self):
         inst = _make_instance()

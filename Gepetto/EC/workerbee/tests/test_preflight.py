@@ -11,9 +11,8 @@
 # Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
-#   Unit tests for preflight verification: S1 health, vLLM health,
-#   execution profile match, context budget (AD-3.4). Network checks
-#   use httpx2 mocking; offline checks test profile + budget directly.
+#   Unit tests for preflight verification: S1 health and runtime health/model
+#   identity. Context ceiling validation is owned by resolve_context_budget.
 # DocID: "wb-test-preflight-001"
 # Visibility: "Visible"
 # Calls:
@@ -23,21 +22,17 @@
 # ---
 
 """
-Preflight coverage: profile_not_found; context budget mismatch → preflight_failed (AD-3.4); S1/vLLM health; offline preflight.
+Preflight coverage for the two live dependency checks.
 """
 
 from unittest.mock import MagicMock, patch
 
 import httpx2
 
-from Gepetto.EC.workerbee.execution_profiles import ExecutionProfile
 from Gepetto.EC.workerbee.preflight import (
-    _extract_max_model_len,
-    check_context_budget,
-    check_execution_profile,
     check_s1_health,
     check_vllm_health,
-    run_preflight_offline,
+    run_preflight,
 )
 from Gepetto.EC.workerbee.result_envelope import (
     GovernanceBundle,
@@ -63,23 +58,6 @@ def _make_bundle(context_limit: int = 32768, model_id: str = "nvidia/Qwen3-8B-FP
         ),
         limits=Limits(max_turns=15, max_single_tool_result_chars=12000),
     )
-
-
-def _make_exec_profile(max_model_len: int = 32768) -> ExecutionProfile:
-    return ExecutionProfile(
-        model_id="nvidia/Qwen3-8B-FP4",
-        parser="hermes",
-        fc_capability="native",
-        vllm_flags=[
-            "--enable-auto-tool-choice",
-            "--tool-call-parser hermes",
-            f"--max-model-len {max_model_len}",
-        ],
-    )
-
-
-def _profiles_dict(max_model_len: int = 32768) -> dict[str, ExecutionProfile]:
-    return {"nvidia/Qwen3-8B-FP4": _make_exec_profile(max_model_len)}
 
 
 class TestS1Health:
@@ -159,115 +137,22 @@ class TestVllmHealth:
         assert result.passed is False
 
 
-# Test #12: Missing execution profile → profile_not_found
+class TestCombinedPreflight:
 
-
-class TestExecutionProfileCheck:
-    """Execution profile must exist for the requested model."""
-
-    def test_profile_found(self):
-        check, profile = check_execution_profile("nvidia/Qwen3-8B-FP4", _profiles_dict())
-        assert check.passed is True
-        assert profile is not None
-        assert profile.parser == "hermes"
-
-    def test_profile_not_found(self):
-        check, profile = check_execution_profile("nonexistent", _profiles_dict())
-        assert check.passed is False
-        assert profile is None
-        assert "not found" in check.detail
-
-
-# Test #13: Context budget mismatch → preflight_failed (AD-3.4)
-
-
-class TestContextBudget:
-    """Governance context_limit must be ≤ runtime --max-model-len."""
-
-    def test_budget_ok_equal(self):
-        """context_limit == max-model-len → passes."""
-        profile = _make_exec_profile(max_model_len=32768)
-        check = check_context_budget(32768, profile)
-        assert check.passed is True
-
-    def test_budget_ok_less(self):
-        """context_limit < max-model-len → passes."""
-        profile = _make_exec_profile(max_model_len=32768)
-        check = check_context_budget(16384, profile)
-        assert check.passed is True
-
-    def test_budget_mismatch(self):
-        """context_limit > max-model-len → fails."""
-        profile = _make_exec_profile(max_model_len=16384)
-        check = check_context_budget(32768, profile)
-        assert check.passed is False
-        assert "context_budget_mismatch" in check.detail
-        assert "32768" in check.detail
-        assert "16384" in check.detail
-
-    def test_missing_max_model_len(self):
-        """Profile without --max-model-len in flags → fails."""
-        profile = ExecutionProfile(
-            model_id="test",
-            parser="hermes",
-            fc_capability="native",
-            vllm_flags=["--enable-auto-tool-choice"],
-        )
-        check = check_context_budget(32768, profile)
-        assert check.passed is False
-        assert "cannot determine" in check.detail
-
-
-class TestExtractMaxModelLen:
-
-    def test_single_string_flag(self):
-        assert _extract_max_model_len(["--max-model-len 32768"]) == 32768
-
-    def test_missing_flag(self):
-        assert _extract_max_model_len(["--enable-auto-tool-choice"]) is None
-
-    def test_empty_flags(self):
-        assert _extract_max_model_len([]) is None
-
-    def test_mixed_flags(self):
-        flags = [
-            "--enable-auto-tool-choice",
-            "--tool-call-parser hermes",
-            "--max-model-len 16384",
-        ]
-        assert _extract_max_model_len(flags) == 16384
-
-
-class TestOfflinePreflight:
-    """Offline preflight checks profile existence + context budget."""
-
-    def test_all_pass(self):
-        bundle = _make_bundle(context_limit=32768)
-        result = run_preflight_offline(bundle, "nvidia/Qwen3-8B-FP4", _profiles_dict(32768))
+    def test_two_dependency_checks_pass(self):
+        s1 = MagicMock(status_code=200)
+        s1.json.return_value = {"status": "healthy"}
+        runtime = MagicMock(status_code=200)
+        runtime.json.return_value = {"data": [{"id": "nvidia/Qwen3-8B-FP4"}]}
+        with patch(
+            "Gepetto.EC.workerbee.preflight.httpx2.get",
+            side_effect=[s1, runtime],
+        ):
+            result = run_preflight(
+                _make_bundle(), "http://access", "http://runtime/v1"
+            )
         assert result.passed is True
-        assert result.execution_profile is not None
-        assert len(result.failed_checks) == 0
-
-    def test_profile_missing_fails(self):
-        bundle = _make_bundle()
-        result = run_preflight_offline(bundle, "nonexistent", _profiles_dict())
-        assert result.passed is False
-        assert any("not found" in c.detail for c in result.failed_checks)
-
-    def test_budget_mismatch_fails(self):
-        bundle = _make_bundle(context_limit=65536)
-        result = run_preflight_offline(bundle, "nvidia/Qwen3-8B-FP4", _profiles_dict(32768))
-        assert result.passed is False
-        assert any("context_budget_mismatch" in c.detail for c in result.failed_checks)
-
-    def test_failure_summary(self):
-        bundle = _make_bundle()
-        result = run_preflight_offline(bundle, "nonexistent", _profiles_dict())
-        assert "not found" in result.failure_summary
-
-    def test_passed_summary(self):
-        bundle = _make_bundle(context_limit=32768)
-        result = run_preflight_offline(bundle, "nvidia/Qwen3-8B-FP4", _profiles_dict(32768))
+        assert [check.name for check in result.checks] == ["s1_health", "vllm_health"]
         assert result.failure_summary == "all checks passed"
 
 

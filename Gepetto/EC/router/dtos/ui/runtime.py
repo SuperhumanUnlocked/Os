@@ -12,8 +12,8 @@
 # Status: "Active"
 # Summary: >
 #   UI-facing DTOs for the S2 runtime/lifecycle surface.
-#   RuntimeProfileDTO is the per-profile projection used by
-#   `/router/api/profiles` and `/router/api/profiles/{profile_id}`.
+#   RuntimeProfileDTO is the read-only per-profile projection used by
+#   `/router/api/profiles`.
 #   ClientRuntimeStatusDTO + ActiveProfileDTO compose the per-client
 #   read-only view used by `/router/api/clients/{slot_id}/status`.
 #   RuntimeStatusUiDTO is the response_model for `/router/api/heavy/status`.
@@ -73,18 +73,10 @@ class ActiveProfileDTO(BaseModel):
 
 
 class RuntimeProfileDTO(BaseModel):
-    """Per-profile UI projection of a runtime instance.
+    """Productive read-only profile and lifecycle facts for the UI.
 
-    UI-rendering metadata for numeric parameters (`kv_cache_budget`,
-    `max_context`, `worker_context`) is delivered as a quadruple
-    (`*_ui_value`, `*_min` or `*_limit`, `*_max`, `*_step`). The `*_step`
-    values are NOT persisted in the DB — they come from
-    :data:`Gepetto.EC.router.ui_param_schema.UI_PARAM_STEPS`.
-
-    `worker_context` uses `worker_context_limit` instead of a min/max
-    pair because today the runtime exposes only an upper bound; the
-    field name is kept distinct on purpose to surface that asymmetry
-    in the contract.
+    Launch override semantics are deliberately absent. Device Agent
+    ``/resolve`` owns the sole editable ``kv_cache_budget`` contract.
     """
 
     model_config = ConfigDict(
@@ -96,20 +88,8 @@ class RuntimeProfileDTO(BaseModel):
                     "runtime": "vllm",
                     "model_id": "qwen3-8b",
                     "model_display_name": "Qwen3 8B",
-                    "kv_cache_budget_ui_value": 0.85,
-                    "kv_cache_budget_min": 0.10,
-                    "kv_cache_budget_max": 0.95,
-                    "kv_cache_budget_step": 0.05,
-                    "kv_cache_dtype_ui_value": "fp8_e4m3",
-                    "kv_cache_dtype_allowed": ["auto", "fp8_e4m3", "fp8_e5m2"],
-                    "max_context_ui_value": 32768,
-                    "max_context_min": 4096,
-                    "max_context_max": 32768,
-                    "max_context_step": 1024,
-                    "worker_context_ui_value": 8192,
-                    "worker_context_limit": 16384,
-                    "worker_context_step": 1024,
                     "worker_capable": True,
+                    "kv_cache_budget_ui_max": 0.85,
                     "runtime_status": "RUNNING",
                     "runtime_status_since": "2026-05-03T12:14:08+00:00",
                 },
@@ -119,20 +99,8 @@ class RuntimeProfileDTO(BaseModel):
                     "runtime": "tensorrt",
                     "model_id": "llama-3.1-70b",
                     "model_display_name": "Llama 3.1 70B",
-                    "kv_cache_budget_ui_value": 0.90,
-                    "kv_cache_budget_min": 0.50,
-                    "kv_cache_budget_max": 0.95,
-                    "kv_cache_budget_step": 0.05,
-                    "kv_cache_dtype_ui_value": "auto",
-                    "kv_cache_dtype_allowed": ["auto"],
-                    "max_context_ui_value": 16384,
-                    "max_context_min": 4096,
-                    "max_context_max": 32768,
-                    "max_context_step": 1024,
-                    "worker_context_ui_value": 0,
-                    "worker_context_limit": 0,
-                    "worker_context_step": 1024,
                     "worker_capable": False,
+                    "kv_cache_budget_ui_max": 0.25,
                     "runtime_status": "OFF",
                     "runtime_status_since": "2026-05-03T09:02:11+00:00",
                 },
@@ -152,29 +120,13 @@ class RuntimeProfileDTO(BaseModel):
     model_id: str
     model_display_name: Optional[str]
 
-    # KV-cache budget (fraction of VRAM, 0.0 - 1.0)
-    kv_cache_budget_ui_value: float
-    kv_cache_budget_min: float
-    kv_cache_budget_max: float
-    kv_cache_budget_step: float
-
-    # KV-cache dtype (str chosen from allowed list)
-    kv_cache_dtype_ui_value: str
-    kv_cache_dtype_allowed: List[str]
-
-    # Max context (tokens)
-    max_context_ui_value: int
-    max_context_min: int
-    max_context_max: int
-    max_context_step: int
-
-    # Worker context (tokens). Single upper bound, no min — see class docstring.
-    worker_context_ui_value: int
-    worker_context_limit: int
-    worker_context_step: int
-
     # Worker capability flag (whether this profile can serve worker traffic)
     worker_capable: bool
+
+    # Assessment-owned, read-only operator ceiling. This is not a stored UI
+    # preference or a launch default; RuntimeLaunch uses it only to bound the
+    # optional PROCESS_START selector and Agent /resolve remains final validator.
+    kv_cache_budget_ui_max: float
 
     # Lifecycle
     runtime_status: RuntimeStatusLiteral
@@ -296,16 +248,12 @@ class RuntimeStatusUiDTO(BaseModel):
 # Response wrappers for /router/api/heavy/* endpoints
 # ============================================
 #
-# Field sets are byte-identical to the previous definitions in
-# `config/runtimes_schema.py`; the move was a contract-stability
-# discipline measure.
+# No `HeavyStatusResponse` here: `/api/heavy/status` already answers with
+# `RuntimeStatusUiDTO`.
 #
-# `HeavyStatusResponse` was retired because `/api/heavy/status` already
-# uses `RuntimeStatusUiDTO` as response_model.
-#
-# `HeavyLoadRequest` (request body) stays in `runtimes_schema.py` —
-# requests are out of UI-DTO scope. `HeavyChatRequest` / `HeavyChatResponse`
-# also stay — typing them as DTOs is a future work item.
+# Request bodies stay in `runtimes_schema.py` — `HeavyLoadRequest` because
+# requests are out of UI-DTO scope, `HeavyChatRequest` / `HeavyChatResponse`
+# because typing them as DTOs is still open.
 
 
 class HeavyProfileResponse(BaseModel):
@@ -341,11 +289,11 @@ class HeavyResolvePreviewResponse(BaseModel):
     One shape for all three agent states (ok / agent_down / agent_error),
     disambiguated by `status`. The envelope fields (validated, agent_down,
     errors, warnings, status) are S2-owned. `effective_launch` and `ui_schema`
-    are Spark-Agent third-party payloads passed through opaquely: the UI
-    reaches into them (effective_launch.preview.effective.*,
-    ui_schema.constraints.<key>.allowed). S2 deliberately does NOT model the
-    Spark-Agent schema here (third-party contract) — hence `dict`,
-    not a nested DTO, and no extra="allow".
+    are Device-Agent payloads passed through opaquely. RuntimeLaunch consumes
+    only `ui_schema.constraints.kv_cache_budget.allowed` as final validation
+    context; `effective_launch` remains internal data and has no operator
+    presentation. S2 deliberately does NOT model the Device-Agent schema here
+    (third-party contract) — hence `dict`, not a nested DTO.
     """
 
     validated: bool

@@ -64,6 +64,21 @@ class RuntimeLifecycleStore:
         """
         return self.update_runtime_lifecycle(runtime_profile_id, "OFF")
 
+    def mark_dead_runtime_off(self, runtime_profile_id: str) -> bool:
+        """Converge a runtime whose container is confirmed absent to OFF.
+
+        The caller states the physical fact ("this container is gone"); which
+        existing edges that requires is the lifecycle layer's business, so a
+        stale LOADING is not the caller's problem to encode. Atomic: the row
+        ends at OFF or stays exactly as it was.
+
+        Returns True if the instance existed. Raises ValueError if the current
+        status has no defined dead-runtime path.
+        """
+        return self._registry_store.reconcile_dead_runtime_to_off(
+            runtime_profile_id
+        )
+
     def read_lifecycle_for_client(
         self, client_id: str
     ) -> list[tuple[str, str, Optional[str]]]:

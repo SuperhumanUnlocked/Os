@@ -245,19 +245,7 @@ _CADDY_ENV: tuple[str, ...] = (
     "GEPETTO_UI_ROOT",
 )
 
-# The Router reads this one straight out of `os.environ`, in three places
-# (`config/loader.py`, `config/runtimes_loader.py`, `core/runtime_manager.py`),
-# where it rewrites the host of every Heavy runtime endpoint and health URL read
-# from the Registry. BL-085 D-8 proved "no consumer" against loader-mediated
-# consumers only; a direct `os.environ` reader was outside that proof, and these
-# three are exactly that. Without the key the Router silently addresses Heavy
-# runtimes on the Registry's stored host instead of the provisioned Spark host.
-#
-# Still pure L3: `GEPETTO_SPARK_HOST` has an `ENV_OVERRIDES` entry pointing at
-# `spark.host`, so the value comes from loader output at a loader-declared path.
-# The bootstrap does NOT re-parse `spark.endpoint` the way the legacy launcher
-# did -- that was the second ENV-semantics authority the fence exists to forbid.
-_ROUTER_ENV: tuple[str, ...] = ("GEPETTO_SPARK_HOST",)
+_ROUTER_ENV: tuple[str, ...] = ()
 
 
 # Where the Workbench UI answers, as a placeholder template resolved against

@@ -3,7 +3,7 @@
 # Component: "Gepetto.EC.DeviceAgents"
 # FilePath: "Gepetto/EC/device_agents/FACT_SHEET.md"
 # Title: "Device Agent — Fact Sheet & Deploy Guide"
-# Version: "1.0.2"
+# Version: "1.0.6"
 # Status: "Production (live on spark-509a)"
 # Summary: >
 #   Authoritative component doc for the device agent: structure, API, deploy
@@ -19,13 +19,42 @@
 | Level | Path | Content |
 |---|---|---|
 | 1 Code | `app/` | platform-neutral core; `app/platform/linux/` = seam (service_manager: systemctl; container_inspector: docker CLI; injectable runners). Seam lives UNDER `app/` — deployed launch `uvicorn app.main:app` makes every agent-root sibling a top-level package (F3: sibling `platform/` shadowed stdlib). Guards: bundle-root-purity + launch-sim tests. |
-| 2 Target type | `targets/dgx_spark/` | product-class artifacts: `manifest.yaml` (platform/arch/port/layout/prereqs — NO hosts/users), `specs/` (16), `scripts/` (16 start + 2 family stops). Spec→script link = spec's `exec_template.script_name` (authoritative, NOT name-derived). |
+| 2 Target type | `targets/dgx_spark/` | product-class artifacts: `manifest.yaml` (platform/arch/port/layout/prereqs — NO hosts/users), `specs/` (6), `scripts/` (6 start + 2 family stops). Spec→script link = spec's `exec_template.script_name` (authoritative, NOT name-derived). |
 | 3 Identity | `deployment_targets.local.yaml` (gitignored, at THIS package root) | deploy-time inputs per machine. Template: `deploy/deployment_targets.local.yaml.template`. Runtime identity truth = `identity.json` on device (bootstrap-written, `/info`-reported, **never authz input** — D-8). |
 
 `deploy/` = CLI (build/deploy/bootstrap, ops, binding, unit template, `remote/activate.sh` + `remote/bundle_verify.py`). `tests/` in suite (win32 skip: `test_exec_script_success`, POSIX paths — runs for real on device).
 
 ## API
-`/health` (liveness: status, version = `app.__version__`, specs_path, specs_count) · `/info` (inventory, 9 nullable fields from three sources: release-manifest code-adjacent, profile-manifest at parent of `GEPETTO_SCRIPTS_DIR`, identity at `GEPETTO_IDENTITY_FILE`) · resolve/failure/runtime routes (unchanged from origin).
+`/health` (liveness: status, version = `app.__version__`, specs_path, specs_count) · `/info` (inventory, 9 nullable fields from three sources: release-manifest code-adjacent, profile-manifest at parent of `GEPETTO_SCRIPTS_DIR`, identity at `GEPETTO_IDENTITY_FILE`) · `/resolve` (qualified launch contract below) · `/report-failure` (classification + Capability Store) · `/runtime/*` (script execution, Ollama lifecycle).
+
+## Qualified launch contract
+Each of the six shipped Device Specs owns its model/runtime/image facts and a
+`qualified` block containing fixed context, cache dtype or TRT batch size,
+container, dtype, quantization, parser, and fixed runtime flags. Only
+`defaults.kv_cache_budget` is operator-defaulted and only `kv_cache_budget` is
+listed in `overridables`; every other override key returns
+`UNSUPPORTED_OVERRIDE`. Its **value** is checked before any range comparison: a
+non-number, a `bool`, or a non-finite number returns
+`INVALID_NUMERIC_VALUE` on `kv_cache_budget` inside the normal response
+envelope, never a transport error. Strings are refused rather than coerced, so
+`"0.8"` is a malformed request and not a budget. A valid number then follows the
+existing minimum/clamp/warning semantics unchanged.
+Which launch fact sits at which argv position is read from
+`exec_template.argv` by one projection in `app/core/spec_loader.py`
+(`placeholder_key` / `argv_placeholder_positions`), shared by the resolver and by
+failure reporting — so a post-mortem names the values the launch actually ran
+with. Literals occupy an argv slot but name no fact, so positions are indexed,
+never enumerated. No `argv_order` is stored in a Spec or on the wire.
+
+`/resolve` returns the complete three-value argv contract; its execution block
+contains ABI/order metadata plus script name and argv, with no environment
+transport. Device Specs cannot declare `exec_template.env`. Start scripts are
+execution adapters: all three argv values are required and omission terminates
+before Docker. Retained model/image/container/port/flag spellings in adapters
+are independent execution copies guarded for conformance against the Specs.
+Tracked target count: six Registry Heavy profiles ↔ six Specs ↔ six start
+adapters; tracked model/image/context facts conform. Script-local secret and
+environment handling remains owned by the execution adapters.
 
 ## Env contract (bound by the systemd unit)
 `GEPETTO_SPECS_DIR` → `<profiles_root>/current/specs` · `GEPETTO_SCRIPTS_DIR` → `<profiles_root>/current/scripts` · `GEPETTO_IDENTITY_FILE` → `<agent_root>/config/identity.json`. Loop: `GEPETTO_LOOP` (unit default `auto`; `EnvironmentFile=-<agent_root>/config/agent.env` override; ExecStart `--loop $GEPETTO_LOOP`); `UnsetEnvironment=PYTHONASYNCIODEBUG`. Dev default (env unset): repo-local `targets/dgx_spark/specs`.

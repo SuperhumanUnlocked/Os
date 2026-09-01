@@ -10,7 +10,8 @@
 # Owner: "Mirko Kubin"
 # Status: "Active"
 # Summary: >
-#   M2 resolves listen port, peer URLs and Spark host through the config loader
+#   M2 resolves listen port, peer URLs and runtime-target connectivity through
+#   the config loader
 #   only. Covers the three-layer precedence: committed defaults, runtime.local.json,
 #   ENV. No sockets are opened.
 # DocID: "m2-tests-service-config-001"
@@ -24,11 +25,8 @@ import os
 
 import pytest
 
+from Gepetto.config.errors import ConfigSourceError
 from Gepetto.M2.service import (
-    DEFAULT_PORT,
-    DEFAULT_S2_URL,
-    DEFAULT_S5_URL,
-    _get_spark_host,
     _listen_port,
     _load_service_urls,
 )
@@ -36,7 +34,11 @@ from Gepetto.M2.service import (
 # Mirrors the committed config/runtime.json values so a drift in either surfaces
 # as a failure here rather than at service start.
 _BASE = {
-    "paths": {"ui_root": "EC/ui"},
+    "paths": {
+        "logs_dir": "var/log", "data_dir": "var/data",
+        "caddy_bin": "EC/caddy/caddy.exe", "caddyfile": "EC/caddy/Caddyfile",
+        "ui_root": "EC/ui",
+    },
     "services": {
         "access": {"host": "127.0.0.1", "port": 8100},
         "router": {"host": "127.0.0.1", "port": 8000},
@@ -44,7 +46,15 @@ _BASE = {
         "workerbee": {"host": "127.0.0.1", "port": 8300},
         "caddy": {"host": "127.0.0.1", "port": 8080},
     },
-    "spark": {"endpoint": "http://127.0.0.1:8000", "host": "127.0.0.1"},
+    "spark": {
+        "endpoint": "http://127.0.0.1:8000",
+        "health_defaults": {"backoff_sec": [1, 2], "timeout_sec": 30},
+    },
+    "ollama": {
+        "endpoint": "http://127.0.0.1:11434",
+        "health_url": "http://127.0.0.1:11434/api/tags",
+    },
+    "ui": {"open_browser": True},
 }
 
 
@@ -68,23 +78,19 @@ def _write_local(bundle, payload):
 
 class TestDefaults:
     def test_listen_port_is_todays_value(self, bundle):
-        assert _listen_port() == 8200 == DEFAULT_PORT
+        assert _listen_port() == 8200
 
     def test_peer_urls_are_todays_values(self, bundle):
         s5, s2, _ = _load_service_urls()
-        assert (s5, s2) == (DEFAULT_S5_URL, DEFAULT_S2_URL)
+        assert (s5, s2) == ("http://127.0.0.1:8300", "http://127.0.0.1:8000")
 
     def test_agent_url_from_spark_endpoint(self, bundle):
         assert _load_service_urls()[2] == "http://127.0.0.1:8000"
 
-    def test_spark_host_is_loopback(self, bundle):
-        assert _get_spark_host() == "127.0.0.1"
-
-    def test_unreadable_bundle_falls_back_to_module_defaults(self, bundle, monkeypatch):
+    def test_unreadable_bundle_fails_with_named_source_error(self, bundle, monkeypatch):
         monkeypatch.setenv("GEPETTO_ROOT", str(bundle / "nope"))
-        assert _listen_port() == DEFAULT_PORT
-        assert _load_service_urls() == (DEFAULT_S5_URL, DEFAULT_S2_URL, None)
-        assert _get_spark_host() is None
+        with pytest.raises(ConfigSourceError):
+            _listen_port()
 
 
 class TestLocalFileOverride:
@@ -101,10 +107,9 @@ class TestLocalFileOverride:
         assert s5 == "http://127.0.0.1:9300"
         assert s2 == "http://127.0.0.1:9000"
 
-    def test_endpoint_only_override_is_not_shadowed_by_default_host(self, bundle):
-        """spark.host keeps its loopback default; the real host must still win."""
+    def test_endpoint_override_reaches_agent_projection(self, bundle):
         _write_local(bundle, {"spark": {"endpoint": "http://192.168.50.151:8000"}})
-        assert _get_spark_host() == "192.168.50.151"
+        assert _load_service_urls()[2] == "http://192.168.50.151:8000"
 
 
 class TestEnvOverride:
@@ -119,10 +124,10 @@ class TestEnvOverride:
         monkeypatch.setenv("GEPETTO_WORKERBEE_PORT", "9301")
         assert _load_service_urls()[0] == "http://10.5.5.5:9301"
 
-    def test_env_wins_over_local_spark_endpoint(self, bundle, monkeypatch):
+    def test_retired_host_env_cannot_override_target(self, bundle, monkeypatch):
         _write_local(bundle, {"spark": {"endpoint": "http://192.168.50.151:8000"}})
         monkeypatch.setenv("GEPETTO_SPARK_HOST", "10.0.0.1")
-        assert _get_spark_host() == "10.0.0.1"
+        assert _load_service_urls()[2] == "http://192.168.50.151:8000"
 
     def test_env_spark_endpoint_reaches_agent_url(self, bundle, monkeypatch):
         monkeypatch.setenv("GEPETTO_SPARK_ENDPOINT", "http://10.0.0.1:8000/")

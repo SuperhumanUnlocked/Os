@@ -1,11 +1,11 @@
 # Gepetto Workbench UI — Fact Sheet
 
 **Component:** Gepetto.EC.UI  
-**Fact Sheet Version:** v3.1.0  
-**Describes Code Version:** v0.12.0  
-**Last Updated:** 2026-05-12  
-**Maintainer:** Mirko Kubin  
-**Status:** Active (no automated tests — smoke test only)
+**Fact Sheet Version:** v3.2.1
+**Describes Code Version:** BL-139 AP-6 WO-2
+**Last Updated:** 2026-08-31
+**Maintainer:** Mirko Kubin
+**Status:** Active
 
 ---
 
@@ -42,6 +42,26 @@ RuntimeLaunchPanel (orchestrator, owns state)
   └── RuntimeLaunchOverrides (mixin — override state + resolve preview)
 ```
 
+- Profile selection is the launch identity.
+- `kv_cache_budget` is the only editable Heavy parameter and is rendered as
+  a discrete selector. The first numeric option is the selected profile's
+  read-only Registry `kv_cache_budget_ui_max`; subsequent options descend by
+  0.1 without exceeding that ceiling.
+- The browser-local selection is an optional `gepetto.rtl.*` preference and
+  PROCESS_START override. “Device Spec default” carries no override. Registry
+  owns only the operator ceiling, never the selected/writable preference.
+- Device Agent `/resolve` supplies the profile minimum and remains the final
+  validator. The UI carries no launch defaults or static execution template.
+- Legacy stored override bundles are rewritten to `kv_cache_budget` only (or
+  deleted). `lastSuccess` retains profile history only.
+- Start stays disabled when the Device Agent preview is unavailable or invalid;
+  there is no safe-default/Agent-down start path.
+- `UNKNOWN_RUNNING_PROFILE` requires Heavy evidence of an active runtime plus
+  failed typed-profile attribution. `ERROR` with no active identifiers stays
+  non-running; STARTING remains bound to its requested profile.
+- Effective-launch data may traverse the internal resolve response, but no
+  RuntimeLaunch tab, accordion, rendering or operator state exposes it.
+
 ### ServiceHub — DOM Caching
 
 Hides/shows panel wrappers instead of destroying DOM. ChatView skips `renderMessages()` on re-activation. State survives tab switches.
@@ -52,6 +72,7 @@ Hides/shows panel wrappers instead of destroying DOM. ChatView skips `renderMess
 |--------|----------|---------|
 | M2Client | `/m2` | Sole execution path (AD-3.2), unified profiles |
 | HeavyClient | `/router` | Heavy status polling, legacy |
+| RuntimeClient | `/router` | Read-only profile/status DTOs |
 | RouterClient | `/router` | Health, legacy models |
 | AccessClient | `/access` | Pending, sessions, workspace, client settings |
 
@@ -106,6 +127,12 @@ Hides/shows panel wrappers instead of destroying DOM. ChatView skips `renderMess
 - Heavy chat input MUST be gated by `state === 'READY'`
 - `escapeHtml()` MUST be called on all user/API data before innerHTML
 - RuntimeLaunch mixins MUST NOT cross-reference — only panel owns state
+- RuntimeLaunch start transport MUST contain profile ID plus optional
+  `kv_cache_budget` only
+- RuntimeLaunch `kv_cache_budget` MUST be a ceiling-derived discrete selector;
+  arbitrary numeric input is forbidden
+- Effective launch, fixed CLI flags, container, environment, and volume truth
+  MUST NOT be reconstructed or presented by RuntimeLaunch
 
 ---
 
@@ -153,7 +180,7 @@ Gepetto/EC/ui/
 │       ├── runtime-launch-renderer.js      # HTML generator mixin
 │       └── runtime-launch-overrides.js     # Override state mixin
 ├── config/
-│   └── runtime_specs.v0.json              # UI runtime specs
+│   └── runtime_specs.v0.json              # Layout for the sole kv_cache_budget control
 └── Gepetto.ico
 ```
 

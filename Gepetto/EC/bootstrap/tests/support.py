@@ -26,6 +26,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from Gepetto.config.loader import _deep_merge, _hydrate_config
+from Gepetto.config.models import RuntimeConfig
 from Gepetto.EC.bootstrap.observations import (
     CampaignObservations,
     EvidenceObservation,
@@ -44,7 +46,7 @@ M2_PORT = 8200
 CADDY_PORT = 8080
 
 
-def make_config(**overrides: Any) -> dict[str, Any]:
+def make_config(**overrides: Any) -> RuntimeConfig:
     """A merged-config shape sufficient for every service fact placeholder."""
     config: dict[str, Any] = {
         "paths": {
@@ -52,6 +54,7 @@ def make_config(**overrides: Any) -> dict[str, Any]:
             "caddyfile": r"D:\repo\Gepetto\EC\caddy\Caddyfile",
             "ui_root": r"D:\repo\Gepetto\EC\ui",
             "logs_dir": r"D:\repo\Gepetto\var\log",
+            "data_dir": r"D:\repo\Gepetto\var\data",
         },
         "services": {
             "access": {"host": "127.0.0.1", "port": ACCESS_PORT},
@@ -60,23 +63,30 @@ def make_config(**overrides: Any) -> dict[str, Any]:
             "m2": {"host": "127.0.0.1", "port": M2_PORT},
             "caddy": {"host": "127.0.0.1", "port": CADDY_PORT},
         },
-        "spark": {"host": "127.0.0.1", "endpoint": "http://127.0.0.1:8000"},
+        "spark": {
+            "endpoint": "http://127.0.0.1:8000",
+            "health_defaults": {"backoff_sec": [1, 2], "timeout_sec": 30},
+        },
+        "ollama": {
+            "endpoint": "http://127.0.0.1:11434",
+            "health_url": "http://127.0.0.1:11434/api/tags",
+        },
+        "ui": {"open_browser": True},
         "_bundle_root": r"D:\repo\Gepetto",
     }
-    config.update(overrides)
-    return config
+    return _hydrate_config(_deep_merge(config, overrides))
 
 
-def make_context(config: dict[str, Any] | None = None) -> dict[str, Any]:
+def make_context(config: RuntimeConfig | None = None) -> dict[str, Any]:
     """Resolution context: config plus the derived launch anchors."""
-    context = dict(config if config is not None else make_config())
+    context = (config or make_config()).as_context()
     context["_repo_root"] = r"D:\repo"
     context["_bundle_root"] = r"D:\repo\Gepetto"
     context["_interpreter"] = r"D:\repo\.venv\Scripts\python.exe"
     return context
 
 
-def passing_preflight(config: dict[str, Any] | None = None) -> PreflightResult:
+def passing_preflight(config: RuntimeConfig | None = None) -> PreflightResult:
     """A preflight that passed, carrying the resolution context plan() needs."""
     return PreflightResult(
         checks=(PreflightCheck("all", CheckStatus.PASSED, "synthetic"),),

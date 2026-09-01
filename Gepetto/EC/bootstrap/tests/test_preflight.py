@@ -25,10 +25,9 @@
 
 from __future__ import annotations
 
-import copy
-
 import pytest
 
+from Gepetto.config.env_registry import CONFIG_FINGERPRINT_ENV
 from Gepetto.config.loader import ENV_OVERRIDES
 from Gepetto.EC.bootstrap.facts import SERVICE_FACTS
 from Gepetto.EC.bootstrap.observations import EnvironmentObservation, PersistenceDryRun
@@ -75,7 +74,7 @@ class TestHappyPath:
 
     def test_passing_preflight_carries_the_env_map_and_context(self):
         result = preflight()
-        assert set(result.env_map) == set(required_env_keys())
+        assert set(result.env_map) == {*required_env_keys(), CONFIG_FINGERPRINT_ENV}
         assert result.context["_repo_root"] == r"D:\repo"
         assert result.context["_interpreter"].endswith("python.exe")
 
@@ -84,6 +83,7 @@ class TestHappyPath:
         assert result.env_map["GEPETTO_CADDY_PORT"] == "8080"
         assert result.env_map["GEPETTO_ACCESS_HOST"] == "127.0.0.1"
         assert result.env_map["GEPETTO_UI_ROOT"].endswith("ui")
+        assert len(result.env_map[CONFIG_FINGERPRINT_ENV]) == 64
 
     def test_result_mappings_are_read_only(self):
         result = preflight()
@@ -167,22 +167,6 @@ class TestEnvMappingL3:
         for key in required_env_keys():
             assert key in ENV_OVERRIDES
 
-    def test_missing_config_path_makes_a_key_non_derivable_and_fails_preflight(self):
-        config = copy.deepcopy(make_config())
-        del config["services"]["caddy"]["port"]
-        result = preflight(config=config)
-        assert not result.ok
-        detail = check(result, "env_derivable").detail
-        assert "GEPETTO_CADDY_PORT" in detail
-        assert "services.caddy.port" in detail
-
-    def test_no_defaulting_happens_for_a_missing_value(self):
-        config = copy.deepcopy(make_config())
-        del config["paths"]["ui_root"]
-        result = preflight(config=config)
-        assert "GEPETTO_UI_ROOT" not in result.env_map
-        assert not result.ok
-
     def test_unknown_required_key_is_reported_as_having_no_override_entry(self):
         from dataclasses import replace
 
@@ -195,44 +179,11 @@ class TestEnvMappingL3:
         assert not result.ok
         assert "no ENV_OVERRIDES entry" in check(result, "env_derivable").detail
 
-    def test_spark_host_is_required_and_derived_like_every_other_key(self):
-        # The Router reads this key directly from `os.environ` in three places,
-        # so it IS a requirement. D-8's "no consumer" finding surveyed
-        # loader-mediated consumers only, which is how it was missed.
-        assert "GEPETTO_SPARK_HOST" in required_env_keys()
-
-    def test_spark_host_comes_from_its_loader_path_and_not_from_the_endpoint(self):
-        """Pins the derivation -- and with it a KNOWN HAZARD.
-
-        The fence is about the derivation, not the key: the legacy launcher
-        re-parsed the Spark endpoint URL in PowerShell, a second ENV-semantics
-        authority (AC8, BL-139). So the value comes from the `spark.host` path
-        the loader declares, and a config whose host and endpoint disagree
-        resolves to the host.
-
-        That is correct behaviour for this module and a live defect for the
-        system: `runtime.local.json` provisions only `spark.endpoint`, so
-        `spark.host` stays on its `127.0.0.1` default and the Router is pointed
-        at loopback. The disagreement asserted below is exactly the shape that
-        broke the Runtime Launcher. Resolving it means making one of the two
-        declarations derived, which is config's call, not this module's -- so
-        this test documents the trap rather than pretending it is closed.
-        """
-        config = copy.deepcopy(make_config())
-        config["spark"] = {"host": "10.9.9.9", "endpoint": "http://192.168.0.1:8000"}
-        result = preflight(config=config)
-        assert result.ok
-        assert result.env_map["GEPETTO_SPARK_HOST"] == "10.9.9.9"
+    def test_retired_spark_host_is_not_a_campaign_env_requirement(self):
+        assert "GEPETTO_SPARK_HOST" not in required_env_keys()
 
 
 class TestFactResolvability:
-    def test_config_missing_a_service_section_fails_facts_resolvable(self):
-        config = copy.deepcopy(make_config())
-        del config["services"]["workerbee"]
-        result = preflight(config=config)
-        assert not result.ok
-        assert "services.workerbee.port" in check(result, "facts_resolvable").detail
-
     def test_complete_config_resolves_every_placeholder(self):
         assert check(preflight(), "facts_resolvable").status is CheckStatus.PASSED
 

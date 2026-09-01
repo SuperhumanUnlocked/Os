@@ -12,7 +12,7 @@ Caddy acts as a single-port reverse proxy for the Gepetto Workbench, routing API
 
 ## Required Environment Variables
 
-All variables **must** be set before starting Caddy. In production use, `start.ps1` (WP 2.10.5) exports these from `config/runtime.json`.
+All variables **must** be set before starting Caddy. The Bootstrap campaign (`Gepetto.EC.bootstrap`) exports them from the typed configuration before spawning Caddy; `facts._CADDY_ENV` is the declared required set.
 
 | Variable | Example | Description |
 |----------|---------|-------------|

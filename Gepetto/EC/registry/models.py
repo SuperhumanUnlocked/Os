@@ -31,6 +31,13 @@ from dataclasses import dataclass
 from typing import Any, Optional
 
 
+class RegistrySemanticError(ValueError):
+    """Named sanitized failure for invalid Registry-owned semantic fields."""
+
+    def __init__(self, field: str, reason: str) -> None:
+        super().__init__(f"REGISTRY_SEMANTIC_ERROR[{field}]: {reason}")
+
+
 @dataclass(frozen=True, kw_only=True)
 class RuntimeInstance:
     """Single source of truth for a runtime profile row.
@@ -76,9 +83,12 @@ class RuntimeInstance:
     fc_parser: Optional[str] = None         # operator-set: hermes | qwen3_xml | ...
 
     # --- KV-cache + Profile-Start -------------------------------------
-    # *_max_technical / *_ui_max are bounds (Assessment-Center-written).
-    # *_ui_value / *_ui_min are UI-chosen state (operator-written via S2).
-    # Cap relation: *_ui_min ≤ *_ui_value ≤ *_ui_max ≤ *_max_technical.
+    # *_max_technical / *_ui_max are bounds (Assessment-Center-written);
+    # kv_cache_budget_ui_max is the read-only RuntimeLaunch operator ceiling.
+    # *_ui_value / *_ui_min are RETAINED LEGACY columns only: their S2/operator
+    # writer is retired, RuntimeLaunch neither reads nor writes them, and they
+    # survive so a full Registry backup still round-trips. Historic cap relation:
+    # *_ui_min ≤ *_ui_value ≤ *_ui_max ≤ *_max_technical.
     context_max_technical: Optional[int] = None
     context_ui_max: Optional[int] = None
     max_context_ui_value: Optional[int] = None
@@ -132,8 +142,23 @@ class RuntimeInstance:
 
     @property
     def capabilities_dict(self) -> dict[str, Any]:
-        """Parse capabilities JSON to dict. Empty string treated as {}."""
-        return json.loads(self.capabilities) if self.capabilities else {}
+        """Return Registry-owned capability flags as a validated mapping."""
+        if not self.capabilities:
+            return {}
+        try:
+            value = json.loads(self.capabilities)
+        except (json.JSONDecodeError, TypeError):
+            raise RegistrySemanticError(
+                "capabilities", "must be a JSON object of boolean flags"
+            ) from None
+        if not isinstance(value, dict) or any(
+            not isinstance(key, str) or not isinstance(flag, bool)
+            for key, flag in value.items()
+        ):
+            raise RegistrySemanticError(
+                "capabilities", "must be a JSON object of boolean flags"
+            )
+        return value
 
     @property
     def cli_flags_dict(self) -> dict[str, Any]:

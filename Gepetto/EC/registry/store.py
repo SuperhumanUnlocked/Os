@@ -58,6 +58,14 @@ VALID_TRANSITIONS = {
     "ERROR":   {"OFF"},
 }
 
+# Which existing edges a confirmed-dead runtime walks back to OFF, per current
+# status. This adds no edge to VALID_TRANSITIONS — it only names which of them a
+# reconciliation traverses, so the walk cannot drift from the graph above.
+DEAD_RUNTIME_RECONCILE_PATH: dict[str, tuple[str, ...]] = {
+    "LOADING": ("ERROR", "OFF"),
+    "RUNNING": ("OFF",),
+}
+
 # Runtimes considered always-on. The endpoint invariant in update_status()
 # skips always-on runtimes (Ollama has no endpoint).
 ALWAYS_ON_RUNTIMES = {"ollama"}
@@ -139,18 +147,8 @@ _UPDATABLE_INSTANCE_FIELDS = {
     "created_by", "created_at",
 }
 
-# UI-value fields settable via update_runtime_ui_values.
-# Disjoint from bounds (Assessment-Center-written) and from lifecycle (writer:
-# update_status / RuntimeLifecycleStore).
-_UI_VALUE_FIELDS = {
-    "kv_cache_budget_ui_value", "kv_cache_budget_ui_min",
-    "kv_cache_dtype_ui_value",
-    "max_context_ui_value", "max_context_ui_min",
-    "worker_context_ui_value",
-}
-
 # Bounds fields settable via update_runtime_bounds.
-# Disjoint from UI-values; written by Assessment Center, not by S2.
+# Written by Assessment Center, not by S2.
 _BOUNDS_FIELDS = {
     "context_max_technical", "context_ui_max",
     "kv_cache_budget_max_technical", "kv_cache_budget_ui_max",
@@ -162,16 +160,17 @@ _BOUNDS_FIELDS = {
 # outside the sanctioned facades must not call these directly. The contract is
 # in the class docstring; this list is only its machine-checkable form.
 # B3 (snapshot-trigger) classification of these writes:
-#   add/update/delete_instance, update_runtime_ui_values, update_runtime_bounds
+#   add/update/delete_instance, update_runtime_bounds
 #       -> durable-curated state (snapshot-worthy; written by their sanctioned
 #          owner, see the write-surface guard's per-method origins)
-#   update_status -> runtime-lifecycle / transient (never a snapshot trigger)
+#   update_status, reconcile_dead_runtime_to_off
+#       -> runtime-lifecycle / transient (never a snapshot trigger)
 RAW_WRITE_METHODS = frozenset({
     "add_instance",
     "update_instance",
     "delete_instance",
     "update_status",
-    "update_runtime_ui_values",
+    "reconcile_dead_runtime_to_off",
     "update_runtime_bounds",
 })
 
@@ -488,18 +487,91 @@ class RegistryStore:
         the requested state).
         Raises ValueError for invalid status or transition.
         """
+        now = _now_iso()
+        since = status_since if status_since is not None else now
+
+        with self._conn:
+            return self._apply_edge(runtime_profile_id, status, since=since, now=now)
+
+    def _apply_edge(
+        self, runtime_profile_id: str, status: str, *, since: str, now: str,
+    ) -> bool:
+        """One validated lifecycle edge, WITHOUT owning a transaction.
+
+        The caller owns the transaction. A compound traversal must not nest
+        `with self._conn:` — sqlite3 commits at the inner exit, which would
+        publish an intermediate state and defeat atomicity. Every enforcement
+        of update_status lives here, so no traversal can bypass a validation.
+        """
         if status not in VALID_STATUSES:
             raise ValueError(
                 f"Invalid status '{status}'. Must be one of: {VALID_STATUSES}"
             )
 
-        now = _now_iso()
-        since = status_since if status_since is not None else now
+        cur = self._conn.execute(
+            "SELECT * FROM runtime_instances WHERE runtime_profile_id = ?",
+            (runtime_profile_id,),
+        )
+        row = cur.fetchone()
+        if not row:
+            return False
 
+        current_status = row["runtime_status"] or "OFF"
+        runtime = row["runtime"]
+        endpoint = row["endpoint"]
+
+        # Idempotency: same status → no write, timestamp preserved.
+        if status == current_status:
+            return True
+
+        # Validate transition
+        allowed = VALID_TRANSITIONS.get(current_status, set())
+        if status not in allowed:
+            raise ValueError(
+                f"Invalid transition: '{current_status}' → '{status}'. "
+                f"Allowed from '{current_status}': {allowed}"
+            )
+
+        # Endpoint invariant: running Heavy must have endpoint
+        if status == "RUNNING" and runtime not in ALWAYS_ON_RUNTIMES:
+            if not endpoint:
+                raise ValueError(
+                    f"Cannot set '{runtime_profile_id}' to 'RUNNING': "
+                    "endpoint is empty. Running Heavy requires a non-empty endpoint."
+                )
+
+        # Update the target instance (incl. lifecycle timestamp).
+        self._conn.execute(
+            "UPDATE runtime_instances "
+            "SET runtime_status = ?, "
+            "    runtime_status_since = ?, "
+            "    last_updated = ? "
+            "WHERE runtime_profile_id = ?",
+            (status, since, now, runtime_profile_id),
+        )
+        return True
+
+    def reconcile_dead_runtime_to_off(self, runtime_profile_id: str) -> bool:
+        """Converge a runtime whose container is confirmed absent to OFF.
+
+        Adds no edge. VALID_TRANSITIONS has no LOADING→OFF, because a load that
+        never reached RUNNING did not stop cleanly — it failed. So a stale
+        LOADING row walks the existing LOADING→ERROR→OFF path, and RUNNING keeps
+        its existing direct RUNNING→OFF edge.
+
+        The whole walk is ONE transaction: the row ends at OFF or, if any step
+        fails, rolls back to exactly the status it had. It never comes to rest in
+        the intermediate ERROR — which matters, because ERROR has no edge back to
+        LOADING or RUNNING and no probe would revisit it (F139-06 / BL-143).
+
+        Returns True if the instance existed, False if it did not.
+        Raises ValueError if the current status has no defined dead-runtime path.
+        """
+        now = _now_iso()
         with self._conn:
-            # Fetch current instance
             cur = self._conn.execute(
-                "SELECT * FROM runtime_instances WHERE runtime_profile_id = ?",
+                "SELECT runtime_status FROM runtime_instances "
+                "WHERE runtime_profile_id = ?",
                 (runtime_profile_id,),
             )
             row = cur.fetchone()
@@ -507,38 +579,19 @@ class RegistryStore:
                 return False
 
             current_status = row["runtime_status"] or "OFF"
-            runtime = row["runtime"]
-            endpoint = row["endpoint"]
-
-            # Idempotency: same status → no write, timestamp preserved.
-            if status == current_status:
+            if current_status == "OFF":
                 return True
 
-            # Validate transition
-            allowed = VALID_TRANSITIONS.get(current_status, set())
-            if status not in allowed:
+            path = DEAD_RUNTIME_RECONCILE_PATH.get(current_status)
+            if path is None:
                 raise ValueError(
-                    f"Invalid transition: '{current_status}' → '{status}'. "
-                    f"Allowed from '{current_status}': {allowed}"
+                    f"No dead-runtime reconciliation path from '{current_status}' "
+                    f"for '{runtime_profile_id}'. "
+                    f"Defined from: {sorted(DEAD_RUNTIME_RECONCILE_PATH)}"
                 )
 
-            # Endpoint invariant: running Heavy must have endpoint
-            if status == "RUNNING" and runtime not in ALWAYS_ON_RUNTIMES:
-                if not endpoint:
-                    raise ValueError(
-                        f"Cannot set '{runtime_profile_id}' to 'RUNNING': "
-                        "endpoint is empty. Running Heavy requires a non-empty endpoint."
-                    )
-
-            # Update the target instance (incl. lifecycle timestamp).
-            self._conn.execute(
-                "UPDATE runtime_instances "
-                "SET runtime_status = ?, "
-                "    runtime_status_since = ?, "
-                "    last_updated = ? "
-                "WHERE runtime_profile_id = ?",
-                (status, since, now, runtime_profile_id),
-            )
+            for step in path:
+                self._apply_edge(runtime_profile_id, step, since=now, now=now)
 
         return True
 
@@ -570,74 +623,8 @@ class RegistryStore:
         return _row_to_instance(row) if row else None
 
     # ==================================================================
-    # UI-VALUE + BOUNDS WRITERS
+    # BOUNDS WRITER
     # ==================================================================
-
-    def update_runtime_ui_values(
-        self, runtime_profile_id: str, /, **fields: Any
-    ) -> bool:
-        """Update operator-chosen UI values on a runtime instance.
-
-        Allowed fields: _UI_VALUE_FIELDS —
-        kv_cache_budget_ui_value, kv_cache_budget_ui_min,
-        kv_cache_dtype_ui_value, max_context_ui_value,
-        max_context_ui_min, worker_context_ui_value.
-
-        This method writes neither bounds (Assessment-Center-owned) nor
-        lifecycle columns (RuntimeLifecycleStore-owned). Attempts to set
-        anything outside _UI_VALUE_FIELDS raise ValueError.
-
-        Validation:
-          - kv_cache_dtype_ui_value (when not None) must appear in the
-            instance's kv_cache_dtype_allowed JSON list.
-          - worker_context_ui_value (when not None) must be ≤ the
-            instance's worker_context_limit (when set).
-
-        Returns True if the instance existed.
-        """
-        bad = set(fields) - _UI_VALUE_FIELDS
-        if bad:
-            raise ValueError(
-                f"update_runtime_ui_values: forbidden fields {bad}. "
-                f"Allowed: {sorted(_UI_VALUE_FIELDS)}"
-            )
-        if not fields:
-            return self.get_instance(runtime_profile_id) is not None
-
-        # Validation needs the current instance for cap/allowed-list checks.
-        inst = self.get_instance(runtime_profile_id)
-        if inst is None:
-            return False
-
-        dtype_value = fields.get("kv_cache_dtype_ui_value")
-        if dtype_value is not None:
-            allowed = inst.kv_cache_dtype_allowed_list
-            if dtype_value not in allowed:
-                raise ValueError(
-                    f"kv_cache_dtype_ui_value '{dtype_value}' not in "
-                    f"kv_cache_dtype_allowed {allowed} for "
-                    f"'{runtime_profile_id}'."
-                )
-
-        wctx_value = fields.get("worker_context_ui_value")
-        if wctx_value is not None and inst.worker_context_limit is not None:
-            if wctx_value > inst.worker_context_limit:
-                raise ValueError(
-                    f"worker_context_ui_value {wctx_value} exceeds "
-                    f"worker_context_limit {inst.worker_context_limit} for "
-                    f"'{runtime_profile_id}'."
-                )
-
-        fields["last_updated"] = _now_iso()
-        sets = ", ".join(f"{k} = ?" for k in fields)
-        vals = list(fields.values()) + [runtime_profile_id]
-        cur = self._conn.execute(
-            f"UPDATE runtime_instances SET {sets} "
-            f"WHERE runtime_profile_id = ?",
-            vals,
-        )
-        self._conn.commit()
-        return cur.rowcount > 0
 
     def update_runtime_bounds(
         self, runtime_profile_id: str, /, **fields: Any
@@ -649,8 +636,7 @@ class RegistryStore:
         kv_cache_budget_max_technical, kv_cache_budget_ui_max,
         kv_cache_dtype_allowed.
 
-        Disjoint from _UI_VALUE_FIELDS. Written by the Assessment Center,
-        not by S2.
+        Written by the Assessment Center, not by S2.
 
         Returns True if the instance existed.
         """
@@ -695,5 +681,4 @@ class RegistryStore:
              r["runtime_status_since"])
             for r in cur.fetchall()
         ]
-
 

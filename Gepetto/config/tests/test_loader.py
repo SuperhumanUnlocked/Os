@@ -32,11 +32,13 @@ from pathlib import Path
 
 import pytest
 
+from Gepetto.config.errors import ConfigSourceError
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent.parent))
 
 from Gepetto.config.loader import (
+    _assemble_config,
     _deep_merge,
-    _get_nested,
     _set_nested,
     load_config,
     print_resolved_config,
@@ -52,16 +54,24 @@ def bundle_root(tmp_path):
         "paths": {
             "logs_dir": "var/log",
             "data_dir": "var/data",
+            "caddy_bin": "EC/caddy/caddy.exe",
+            "caddyfile": "EC/caddy/Caddyfile",
             "ui_root": "System/ui",
         },
         "services": {
             "access": {"host": "127.0.0.1", "port": 8100},
             "router": {"host": "127.0.0.1", "port": 8000},
             "caddy": {"host": "127.0.0.1", "port": 8080},
+            "m2": {"host": "127.0.0.1", "port": 8200},
+            "workerbee": {"host": "127.0.0.1", "port": 8300},
         },
         "spark": {
             "endpoint": "http://192.168.50.197:8000",
-            "timeout_ms": 5000,
+            "health_defaults": {"backoff_sec": [1, 2], "timeout_sec": 30},
+        },
+        "ollama": {
+            "endpoint": "http://127.0.0.1:11434",
+            "health_url": "http://127.0.0.1:11434/api/tags",
         },
         "ui": {"open_browser": True},
     }
@@ -101,12 +111,12 @@ class TestBundleRootResolution:
     def test_resolve_env_invalid_path(self, tmp_path, clean_env):
         """GEPETTO_ROOT pointing to dir without marker -> error."""
         os.environ["GEPETTO_ROOT"] = str(tmp_path)
-        with pytest.raises(FileNotFoundError, match="GEPETTO_ROOT"):
+        with pytest.raises(ConfigSourceError, match="GEPETTO_ROOT"):
             resolve_bundle_root()
 
     def test_resolve_no_marker_found(self, tmp_path, clean_env):
         """No marker anywhere -> error."""
-        with pytest.raises(FileNotFoundError, match="BundleRoot not found"):
+        with pytest.raises(ConfigSourceError, match="bundle_root"):
             resolve_bundle_root(start_path=tmp_path)
 
 
@@ -149,21 +159,13 @@ class TestNestedHelpers:
         _set_nested(d, "a.b.c", 42)
         assert d["a"]["b"]["c"] == 42
 
-    def test_get_nested(self):
-        d = {"services": {"access": {"port": 8100}}}
-        assert _get_nested(d, "services.access.port") == 8100
-
-    def test_get_nested_missing(self):
-        d = {"a": 1}
-        assert _get_nested(d, "a.b.c", default="nope") == "nope"
-
 
 class TestLoadConfig:
     def test_load_base_only(self, bundle_root, clean_env):
         config = load_config(bundle_root=bundle_root, normalize_paths=False)
-        assert config["services"]["access"]["port"] == 8100
-        assert config["spark"]["endpoint"] == "http://192.168.50.197:8000"
-        assert config["_bundle_root"] == str(bundle_root.resolve())
+        assert config.services.access.port == 8100
+        assert config.runtime_target.endpoint == "http://192.168.50.197:8000"
+        assert config.bundle_root == bundle_root.resolve()
 
     def test_load_with_local_override(self, bundle_root, clean_env):
         """runtime.local.json overrides base values."""
@@ -172,37 +174,37 @@ class TestLoadConfig:
         local_path.write_text(json.dumps(local), encoding="utf-8")
 
         config = load_config(bundle_root=bundle_root, normalize_paths=False)
-        assert config["services"]["access"]["port"] == 9999
-        assert config["services"]["router"]["port"] == 8000
+        assert config.services.access.port == 9999
+        assert config.services.router.port == 8000
 
     def test_env_override_port(self, bundle_root, clean_env):
         """ENV variable overrides config value."""
         os.environ["GEPETTO_ACCESS_PORT"] = "7777"
         config = load_config(bundle_root=bundle_root, normalize_paths=False)
-        assert config["services"]["access"]["port"] == 7777
+        assert config.services.access.port == 7777
 
     def test_env_override_string(self, bundle_root, clean_env):
         """ENV string override works."""
         os.environ["GEPETTO_SPARK_ENDPOINT"] = "http://10.0.0.1:9000"
         config = load_config(bundle_root=bundle_root, normalize_paths=False)
-        assert config["spark"]["endpoint"] == "http://10.0.0.1:9000"
+        assert config.runtime_target.endpoint == "http://10.0.0.1:9000"
 
     def test_env_override_invalid_type(self, bundle_root, clean_env):
         """Invalid ENV value type -> clear error."""
         os.environ["GEPETTO_ACCESS_PORT"] = "not_a_number"
-        with pytest.raises(ValueError, match="GEPETTO_ACCESS_PORT"):
+        with pytest.raises(ConfigSourceError, match="GEPETTO_ACCESS_PORT"):
             load_config(bundle_root=bundle_root)
 
     def test_env_override_host(self, bundle_root, clean_env):
         """Host ENV override works."""
         os.environ["GEPETTO_ACCESS_HOST"] = "0.0.0.0"
         config = load_config(bundle_root=bundle_root, normalize_paths=False)
-        assert config["services"]["access"]["host"] == "0.0.0.0"
+        assert config.services.access.host == "0.0.0.0"
 
     def test_env_ui_root_absolute_only(self, bundle_root, clean_env):
         """GEPETTO_UI_ROOT must be absolute, relative -> error."""
         os.environ["GEPETTO_UI_ROOT"] = "relative/path"
-        with pytest.raises(ValueError, match="absolute path"):
+        with pytest.raises(ConfigSourceError, match="absolute path"):
             load_config(bundle_root=bundle_root)
 
     def test_env_ui_root_absolute_accepted(self, bundle_root, clean_env):
@@ -210,18 +212,18 @@ class TestLoadConfig:
         abs_path = str(bundle_root / "custom" / "ui")
         os.environ["GEPETTO_UI_ROOT"] = abs_path
         config = load_config(bundle_root=bundle_root, normalize_paths=False)
-        assert config["paths"]["ui_root"] == abs_path
+        assert config.paths.ui_root == Path(abs_path)
 
     def test_missing_runtime_json(self, tmp_path, clean_env):
         """No runtime.json -> FileNotFoundError."""
         (tmp_path / "config").mkdir()
-        with pytest.raises(FileNotFoundError, match="runtime.json"):
+        with pytest.raises(ConfigSourceError, match="runtime.json"):
             load_config(bundle_root=tmp_path)
 
     def test_local_json_optional(self, bundle_root, clean_env):
         """No runtime.local.json -> no error, base config returned."""
         config = load_config(bundle_root=bundle_root, normalize_paths=False)
-        assert config["services"]["access"]["port"] == 8100
+        assert config.services.access.port == 8100
 
     def test_env_precedence_over_local(self, bundle_root, clean_env):
         """ENV beats runtime.local.json."""
@@ -231,13 +233,13 @@ class TestLoadConfig:
 
         os.environ["GEPETTO_ACCESS_PORT"] = "5555"
         config = load_config(bundle_root=bundle_root, normalize_paths=False)
-        assert config["services"]["access"]["port"] == 5555
+        assert config.services.access.port == 5555
 
 
 class TestPathNormalization:
     def test_paths_become_absolute(self, bundle_root, clean_env):
         config = load_config(bundle_root=bundle_root, normalize_paths=True)
-        logs_path = Path(config["paths"]["logs_dir"])
+        logs_path = config.paths.logs_dir
         assert logs_path.is_absolute()
         assert str(bundle_root.resolve()) in str(logs_path)
 
@@ -246,13 +248,13 @@ class TestPathNormalization:
         local_path = bundle_root / "config" / "runtime.local.json"
         local_path.write_text(json.dumps(local), encoding="utf-8")
         config = load_config(bundle_root=bundle_root, normalize_paths=True)
-        logs_path = Path(config["paths"]["logs_dir"])
+        logs_path = config.paths.logs_dir
         assert logs_path.is_absolute()
         assert "custom" in str(logs_path)
 
     def test_bundle_root_preserved(self, bundle_root, clean_env):
         config = load_config(bundle_root=bundle_root, normalize_paths=True)
-        assert config["_bundle_root"] == str(bundle_root.resolve())
+        assert config.bundle_root == bundle_root.resolve()
 
 
 class TestPrintResolvedConfig:
@@ -263,7 +265,7 @@ class TestPrintResolvedConfig:
         assert "access" in output
 
     def test_secrets_redacted(self, bundle_root, clean_env):
-        config = load_config(bundle_root=bundle_root, normalize_paths=False)
+        config = _assemble_config(bundle_root=bundle_root, normalize_paths=False)
         config["secret_key"] = "super-secret-123"
         config["api_token"] = "tok-abc"
         output = print_resolved_config(config)
@@ -279,34 +281,20 @@ class TestServiceEnvOverrides:
         os.environ["GEPETTO_M2_HOST"] = "10.1.1.1"
         os.environ["GEPETTO_M2_PORT"] = "9200"
         config = load_config(bundle_root=bundle_root)
-        assert config["services"]["m2"]["host"] == "10.1.1.1"
-        assert config["services"]["m2"]["port"] == 9200
+        assert config.services.m2.host == "10.1.1.1"
+        assert config.services.m2.port == 9200
 
     def test_workerbee_host_and_port(self, bundle_root, clean_env):
         os.environ["GEPETTO_WORKERBEE_HOST"] = "10.2.2.2"
         os.environ["GEPETTO_WORKERBEE_PORT"] = "9300"
         config = load_config(bundle_root=bundle_root)
-        assert config["services"]["workerbee"]["host"] == "10.2.2.2"
-        assert config["services"]["workerbee"]["port"] == 9300
+        assert config.services.workerbee.host == "10.2.2.2"
+        assert config.services.workerbee.port == 9300
 
     def test_port_must_be_int(self, bundle_root, clean_env):
         os.environ["GEPETTO_M2_PORT"] = "not-a-port"
-        with pytest.raises(ValueError, match="GEPETTO_M2_PORT"):
+        with pytest.raises(ConfigSourceError, match="GEPETTO_M2_PORT"):
             load_config(bundle_root=bundle_root)
-
-    def test_spark_host(self, bundle_root, clean_env):
-        os.environ["GEPETTO_SPARK_HOST"] = "192.168.50.151"
-        config = load_config(bundle_root=bundle_root)
-        assert config["spark"]["host"] == "192.168.50.151"
-
-    def test_spark_host_empty_is_unset(self, bundle_root, clean_env):
-        """The launcher exports it unconditionally; "" must not overwrite config."""
-        (bundle_root / "config" / "runtime.local.json").write_text(
-            json.dumps({"spark": {"host": "10.9.9.9"}}), encoding="utf-8"
-        )
-        os.environ["GEPETTO_SPARK_HOST"] = ""
-        config = load_config(bundle_root=bundle_root)
-        assert config["spark"]["host"] == "10.9.9.9"
 
     def test_env_beats_local_file(self, bundle_root, clean_env):
         (bundle_root / "config" / "runtime.local.json").write_text(
@@ -314,4 +302,4 @@ class TestServiceEnvOverrides:
         )
         os.environ["GEPETTO_M2_PORT"] = "9222"
         config = load_config(bundle_root=bundle_root)
-        assert config["services"]["m2"]["port"] == 9222
+        assert config.services.m2.port == 9222

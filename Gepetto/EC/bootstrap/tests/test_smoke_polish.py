@@ -267,7 +267,11 @@ class TestBrowserParity:
         assert "could not open a browser" not in out
 
     def test_the_url_is_derived_from_config(self):
-        url = cli.workbench_url({"services": {"caddy": {"host": "10.0.0.9", "port": 9999}}})
+        from Gepetto.EC.bootstrap.tests.support import make_config
+
+        url = cli.workbench_url(
+            make_config(services={"caddy": {"host": "10.0.0.9", "port": 9999}})
+        )
         assert url == "http://10.0.0.9:9999/"
 
     def test_no_url_is_hardcoded_in_the_entry(self):
@@ -282,15 +286,12 @@ class TestBrowserParity:
 
     def test_an_underivable_address_is_a_warning_and_not_a_crash(self):
         assert cli.workbench_url(None) == ""
-        assert cli.workbench_url({"services": {}}) == ""
 
     def test_config_can_switch_the_browser_off(self, monkeypatch):
         """`ui.open_browser` is the legacy `-NoBrowser`, and stays the operator's."""
-        monkeypatch.setattr(
-            cli.probes, "load_config_safely",
-            lambda: ({"ui": {"open_browser": False},
-                      "services": {"caddy": {"host": "127.0.0.1", "port": 8080}}}, ""),
-        )
+        from Gepetto.EC.bootstrap.tests.support import make_config
+
+        monkeypatch.setattr(cli.probes, "load_config_safely", lambda: (make_config(ui={"open_browser": False}), ""))
         opened: list[str] = []
         monkeypatch.setattr(cli.webbrowser, "open", lambda url: opened.append(url) or True)
 
@@ -298,10 +299,9 @@ class TestBrowserParity:
         assert opened == [], "opened a browser the operator switched off"
 
     def test_the_real_opener_uses_the_derived_address(self, monkeypatch):
-        monkeypatch.setattr(
-            cli.probes, "load_config_safely",
-            lambda: ({"services": {"caddy": {"host": "127.0.0.1", "port": 8080}}}, ""),
-        )
+        from Gepetto.EC.bootstrap.tests.support import make_config
+
+        monkeypatch.setattr(cli.probes, "load_config_safely", lambda: (make_config(), ""))
         opened: list[str] = []
         monkeypatch.setattr(cli.webbrowser, "open", lambda url: opened.append(url) or True)
 
@@ -309,10 +309,9 @@ class TestBrowserParity:
         assert opened == ["http://127.0.0.1:8080/"]
 
     def test_a_raising_browser_is_caught(self, monkeypatch):
-        monkeypatch.setattr(
-            cli.probes, "load_config_safely",
-            lambda: ({"services": {"caddy": {"host": "127.0.0.1", "port": 8080}}}, ""),
-        )
+        from Gepetto.EC.bootstrap.tests.support import make_config
+
+        monkeypatch.setattr(cli.probes, "load_config_safely", lambda: (make_config(), ""))
 
         def boom(url):
             raise RuntimeError("no browser here")
@@ -450,8 +449,8 @@ class TestObserveCost:
     def context(self):
         from Gepetto.EC.bootstrap.tests.support import make_config
         config = make_config()
-        return {**config, "_repo_root": r"D:\repo", "_bundle_root": r"D:\repo\Gepetto",
-                "_interpreter": "py"}
+        return {**config.as_context(), "_repo_root": r"D:\repo",
+                "_bundle_root": r"D:\repo\Gepetto", "_interpreter": "py"}
 
     def observed(self, listening_ports, time_wait_ports=()):
         from Gepetto.EC.bootstrap.observations import (

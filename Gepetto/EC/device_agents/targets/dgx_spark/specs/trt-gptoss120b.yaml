@@ -33,12 +33,20 @@ profile:
   port: 8002
 defaults:
   kv_cache_budget: 0.2
+qualified:
   max_context: 32768
   batch_size: 1
+  container_name: trt_gptoss120b
+  dtype: null
+  quantization: mxfp4
+  parser: null
+  fixed_flags:
+  - --host=0.0.0.0
+  - --port=8002
+  - --trust_remote_code
+  - --config=/tmp/extra-llm-api-config.yml
 overridables:
 - kv_cache_budget
-- max_context
-- batch_size
 constraints:
   kv_cache_budget:
     type: numeric
@@ -47,28 +55,11 @@ constraints:
       max: 0.9
     step: 0.1
     warning_above: 0.5
-  max_context:
-    type: values
-    allowed:
-    - 2048
-    - 4096
-    - 8192
-    - 16384
-    - 32768
-  batch_size:
-    type: values
-    allowed:
-    - 1
-    - 2
-    - 4
 exec_template:
   argv:
   - '{kv_cache_budget}'
   - '{max_context}'
   - '{batch_size}'
-  env:
-    HF_TOKEN: ${HF_TOKEN}
-    TIKTOKEN_RS_CACHE_DIR: /tiktoken-cache
   script_name: trt_gptoss120b_start.sh
 expansion:
   tensorrt:
