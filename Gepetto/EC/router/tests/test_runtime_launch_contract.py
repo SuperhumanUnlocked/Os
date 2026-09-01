@@ -1,8 +1,7 @@
-"""Static guards for the AP-6 RuntimeLaunch transport boundary."""
+"""Static guards for the RuntimeLaunch transport boundary."""
 
 import json
 from pathlib import Path
-
 
 ROOT = Path(__file__).resolve().parents[4]
 UI = ROOT / "Gepetto" / "EC" / "ui"

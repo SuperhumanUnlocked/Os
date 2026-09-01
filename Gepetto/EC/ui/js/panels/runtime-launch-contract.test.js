@@ -1,4 +1,4 @@
-// AP-6 preference sanitizer contract. Run with Node's built-in test runner.
+// RuntimeLaunch preference sanitizer contract. Run with Node's built-in test runner.
 
 const test = require('node:test');
 const assert = require('node:assert');

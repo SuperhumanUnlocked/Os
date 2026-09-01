@@ -26,7 +26,6 @@ import os
 import pytest
 
 from Gepetto.config.errors import ConfigSourceError
-
 from Gepetto.M2.service import (
     _listen_port,
     _load_service_urls,

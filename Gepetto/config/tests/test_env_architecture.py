@@ -11,7 +11,6 @@ from Gepetto.config.env_registry import (
     EnvReason,
 )
 
-
 ROOT = Path(__file__).resolve().parents[3]
 EXCLUDED = ("/tests/", "/E3/", "/.venv/", "/Z_Archiv/", "/__pycache__/")
 

@@ -248,16 +248,12 @@ class RuntimeStatusUiDTO(BaseModel):
 # Response wrappers for /router/api/heavy/* endpoints
 # ============================================
 #
-# Field sets are byte-identical to the previous definitions in
-# `config/runtimes_schema.py`; the move was a contract-stability
-# discipline measure.
+# No `HeavyStatusResponse` here: `/api/heavy/status` already answers with
+# `RuntimeStatusUiDTO`.
 #
-# `HeavyStatusResponse` was retired because `/api/heavy/status` already
-# uses `RuntimeStatusUiDTO` as response_model.
-#
-# `HeavyLoadRequest` (request body) stays in `runtimes_schema.py` —
-# requests are out of UI-DTO scope. `HeavyChatRequest` / `HeavyChatResponse`
-# also stay — typing them as DTOs is a future work item.
+# Request bodies stay in `runtimes_schema.py` — `HeavyLoadRequest` because
+# requests are out of UI-DTO scope, `HeavyChatRequest` / `HeavyChatResponse`
+# because typing them as DTOs is still open.
 
 
 class HeavyProfileResponse(BaseModel):

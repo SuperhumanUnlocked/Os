@@ -39,7 +39,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent.parent))
 from Gepetto.config.loader import (
     _assemble_config,
     _deep_merge,
-    _get_nested,
     _set_nested,
     load_config,
     print_resolved_config,
@@ -159,14 +158,6 @@ class TestNestedHelpers:
         d = {}
         _set_nested(d, "a.b.c", 42)
         assert d["a"]["b"]["c"] == 42
-
-    def test_get_nested(self):
-        d = {"services": {"access": {"port": 8100}}}
-        assert _get_nested(d, "services.access.port") == 8100
-
-    def test_get_nested_missing(self):
-        d = {"a": 1}
-        assert _get_nested(d, "a.b.c", default="nope") == "nope"
 
 
 class TestLoadConfig:

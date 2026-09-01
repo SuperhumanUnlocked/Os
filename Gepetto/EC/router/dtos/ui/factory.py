@@ -15,8 +15,6 @@
 #   The DTO module itself stays purely structural (Pydantic-only, no
 #   domain imports); the Instance→DTO mapping lives here so the import
 #   graph is one-way: factory → DTO + RuntimeInstance.
-#   Launch override facts are intentionally absent; Device Agent resolve owns
-#   that contract.
 # Version: "0.1.0"
 # DocID: "dto-factory-001"
 # Visibility: "Visible"
@@ -25,12 +23,14 @@
 
 """Factory mapping ``RuntimeInstance`` rows to UI DTOs.
 
-The mapper is intentionally separated from both the DTO module
-(``dtos/ui/runtime.py`` — purely structural) and the config loader
-(``config/runtimes_loader.py`` — produces the legacy ``ProfileConfig``).
+The mapper is kept out of both the DTO module (``dtos/ui/runtime.py`` — purely
+structural) and the runtime loader (``config/runtimes_loader.py`` — projects the
+same rows into ``ProfileConfig`` for the launch path), so the import graph stays
+one-way.
 
-Registry launch/UI-value columns are not projected here. They remain legacy
-schema/read-model facts until a separately authorized migration.
+Launch override and Registry UI-value columns are not projected: Device Agent
+resolve owns that contract, and the columns remain read-model facts until a
+separately authorized migration.
 """
 
 from __future__ import annotations

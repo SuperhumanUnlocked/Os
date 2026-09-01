@@ -25,7 +25,6 @@ import os
 import pytest
 
 from Gepetto.config.errors import ConfigSourceError
-
 from Gepetto.EC.workerbee.http_adapter import (
     _listen_port,
     _load_urls_from_config,

@@ -14,12 +14,8 @@ Maturity: "3 - Stable"
 Status: "Active"
 Summary: >
   GET /api/profiles — list of RuntimeProfileDTO for the runtime-launch UI.
-  Distinct from the legacy /api/heavy/profiles endpoint, which keeps the
-  HeavyProfileResponse contract for existing consumers.
-  Ollama profiles are excluded: Ollama runs as an always-on agent
-  service and carries no KV-cache or context UI surface, so it has no
-  meaningful RuntimeProfileDTO projection. The endpoint covers profiles
-  the runtime-launch panel can actually start/stop.
+  Distinct from /api/heavy/profiles, which keeps the HeavyProfileResponse
+  contract for its existing consumers.
 DocID: "api-profiles-001"
 Visibility: "Visible"
 Calls:
@@ -85,8 +81,10 @@ def _get_store() -> "RegistryStore":
 async def get_profiles() -> List[RuntimeProfileDTO]:
     """List runtime-launch profiles as RuntimeProfileDTO.
 
-    Ollama profiles are excluded because their model list is supplied by the
-    always-on Agent service rather than the Heavy profile projection.
+    Ollama is excluded: it runs as an always-on Agent service whose model list
+    comes from the Agent, and it carries no KV-cache or context surface, so it
+    has no RuntimeProfileDTO projection. What remains is what the panel can
+    actually start and stop.
     """
     store = _get_store()
     instances = store.list_instances()

@@ -39,12 +39,13 @@ import pytest
 from Gepetto.config.errors import RuntimeEndpointProjectionError
 from Gepetto.config.models import (
     MainHostConfig,
-    OllamaConfig as CoreOllamaConfig,
     RuntimeConfig,
     RuntimeTargetConfig,
     UiConfig,
 )
-
+from Gepetto.config.models import (
+    OllamaConfig as CoreOllamaConfig,
+)
 from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.EC.registry.store import RegistryStore
 from Gepetto.EC.registry.test_support import apply_registry_migrations

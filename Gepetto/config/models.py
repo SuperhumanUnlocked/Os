@@ -8,10 +8,17 @@ from pathlib import Path
 from typing import Annotated, Any
 from urllib.parse import urlsplit, urlunsplit
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StrictInt,
+    StrictStr,
+    field_validator,
+)
 
 from .errors import RuntimeEndpointProjectionError
-
 
 Port = Annotated[StrictInt, Field(ge=1, le=65535)]
 PositiveInt = Annotated[StrictInt, Field(gt=0)]

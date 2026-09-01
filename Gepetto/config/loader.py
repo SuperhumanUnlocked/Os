@@ -41,8 +41,20 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, ValidationError
 
 from .env_registry import CONFIG_FINGERPRINT_ENV, SOURCE_OVERRIDES
-from .errors import ConfigIssue, ConfigSnapshotMismatchError, ConfigSourceError, ConfigValidationError, RuntimeConfigError
-from .models import MainHostConfig, OllamaConfig, RuntimeConfig, RuntimeTargetConfig, UiConfig
+from .errors import (
+    ConfigIssue,
+    ConfigSnapshotMismatchError,
+    ConfigSourceError,
+    ConfigValidationError,
+    RuntimeConfigError,
+)
+from .models import (
+    MainHostConfig,
+    OllamaConfig,
+    RuntimeConfig,
+    RuntimeTargetConfig,
+    UiConfig,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -50,15 +62,10 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 # ENV override mapping: ENV variable name -> dotted config path
 # ---------------------------------------------------------------------------
+# Bootstrap preflight reads this to prove every ENV key it exports maps to a
+# config path. The per-override `absolute_only` / `empty_as_unset` flags are read
+# straight off SOURCE_OVERRIDES in _assemble_config; they need no derived set.
 ENV_OVERRIDES = {name: (entry.config_path, entry.cast) for name, entry in SOURCE_OVERRIDES.items()}
-
-# ENV overrides that must be absolute paths (fail-fast if relative)
-ENV_ABSOLUTE_ONLY = {name for name, entry in SOURCE_OVERRIDES.items() if entry.absolute_only}
-
-# ENV overrides where an empty value means "not set" rather than "set to empty".
-# Opt-in per key: the loader's default remains apply-if-not-None.
-# No current registered override opts into empty-as-unset semantics.
-ENV_EMPTY_AS_UNSET: set[str] = {name for name, entry in SOURCE_OVERRIDES.items() if entry.empty_as_unset}
 
 # Keys whose values should be redacted in print_resolved_config()
 REDACT_PATTERNS = ("secret", "token", "password", "key", "credential")
@@ -140,17 +147,6 @@ def _set_nested(d: Dict, dotted_path: str, value: Any) -> None:
             current[key] = {}
         current = current[key]
     current[keys[-1]] = value
-
-
-def _get_nested(d: Dict, dotted_path: str, default: Any = None) -> Any:
-    """Get a value from a nested dict using a dotted path."""
-    keys = dotted_path.split(".")
-    current = d
-    for key in keys:
-        if not isinstance(current, dict) or key not in current:
-            return default
-        current = current[key]
-    return current
 
 
 # ---------------------------------------------------------------------------

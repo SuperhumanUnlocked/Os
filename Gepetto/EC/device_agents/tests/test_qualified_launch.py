@@ -19,7 +19,6 @@ from Gepetto.EC.device_agents.app.core.spec_loader import (
     load_spec,
 )
 
-
 ROOT = Path(__file__).resolve().parents[1]
 SPECS = ROOT / "targets" / "dgx_spark" / "specs"
 SCRIPTS = ROOT / "targets" / "dgx_spark" / "scripts"

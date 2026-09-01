@@ -45,12 +45,12 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from Gepetto.config.errors import RuntimeConfigError
 from Gepetto.config.loader import (
     load_config,
     resolve_bundle_root,
     spark_defaulted_warning,
 )
-from Gepetto.config.errors import RuntimeConfigError
 from Gepetto.config.models import RuntimeConfig
 
 from .observations import (

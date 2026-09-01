@@ -27,19 +27,19 @@ DependsOn:
 """
 
 import logging
-import os
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 from pydantic import ValidationError
 
-from Gepetto.EC.registry.models import RegistrySemanticError, RuntimeInstance
 from Gepetto.config.models import (
     OllamaConfig as StaticOllamaConfig,
+)
+from Gepetto.config.models import (
     RuntimeCapability,
     RuntimeConfig,
     RuntimeTargetConfig,
 )
+from Gepetto.EC.registry.models import RegistrySemanticError, RuntimeInstance
 
 from .runtimes_schema import (
     CapabilitiesConfig,
@@ -71,23 +71,6 @@ class RegistryProfileProjectionError(ConfigurationError):
             f"REGISTRY_PROFILE_PROJECTION_ERROR[{profile_id}.{field}]: "
             "invalid Registry profile value"
         )
-
-
-def expand_path(path: str) -> str:
-    """
-    Expand path variables to an absolute path.
-    Supports %USERPROFILE% and %HOME% (Windows) and ~ (Unix).
-    """
-    if "%USERPROFILE%" in path:
-        userprofile = os.environ.get("USERPROFILE", "")
-        path = path.replace("%USERPROFILE%", userprofile)
-    if "%HOME%" in path:
-        home = os.environ.get("HOME", os.environ.get("USERPROFILE", ""))
-        path = path.replace("%HOME%", home)
-
-    path = os.path.expanduser(path)
-
-    return str(Path(path).resolve())
 
 
 def load_from_registry(

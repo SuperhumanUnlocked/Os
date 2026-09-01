@@ -6,7 +6,6 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Callable
 
-
 CONFIG_FINGERPRINT_ENV = "GEPETTO_CONFIG_FINGERPRINT"
 
 
@@ -43,9 +42,9 @@ SOURCE_OVERRIDES: dict[str, SourceOverride] = {
 }
 
 
-# Existing direct consumers outside canonical source assembly remain explicit
-# D3 boundaries until their owning BL-139 AP disposes them. The architecture
-# guard binds both variable and file, so a new read or copied read fails.
+# Direct ENV reads outside canonical source assembly, each retained as a named
+# boundary with the reason it survives. The architecture guard binds variable AND
+# file, so a new read -- or the same read copied into another module -- fails.
 DIRECT_ENV_REGISTRY: dict[tuple[str, str], EnvReason] = {
     ("Gepetto/config/loader.py", "GEPETTO_ROOT"): EnvReason.SOURCE_OVERRIDE,
     ("Gepetto/config/loader.py", CONFIG_FINGERPRINT_ENV): EnvReason.SNAPSHOT_TRANSPORT,
@@ -53,8 +52,6 @@ DIRECT_ENV_REGISTRY: dict[tuple[str, str], EnvReason] = {
     ("Gepetto/EC/bootstrap/spawn.py", "*"): EnvReason.PROCESS_BOUNDARY,
     ("Gepetto/M2/caller_gate.py", "GEPETTO_CADDY_HOST"): EnvReason.PROCESS_BOUNDARY,
     ("Gepetto/EC/router/config/loader.py", "ROUTER_*"): EnvReason.PROCESS_BOUNDARY,
-    ("Gepetto/EC/router/config/runtimes_loader.py", "USERPROFILE"): EnvReason.HOST_INTEGRATION,
-    ("Gepetto/EC/router/config/runtimes_loader.py", "HOME"): EnvReason.HOST_INTEGRATION,
     ("Gepetto/EC/file_service/bounds.py", "GEPETTO_FIND_MAX_SCANNED_ENTRIES"): EnvReason.PROCESS_BOUNDARY,
     ("Gepetto/EC/file_service/bounds.py", "GEPETTO_READ_BYTE_CEILING"): EnvReason.PROCESS_BOUNDARY,
     ("Gepetto/EC/file_service/bounds.py", "GEPETTO_BATCH_BYTE_CEILING"): EnvReason.PROCESS_BOUNDARY,

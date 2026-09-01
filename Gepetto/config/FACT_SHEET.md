@@ -94,7 +94,7 @@ sanitized `ConfigValidationError` failures rather than silently ignored.
 | `GEPETTO_WORKERBEE_HOST` | `services.workerbee.host` | str | |
 | `GEPETTO_WORKERBEE_PORT` | `services.workerbee.port` | int | |
 | `GEPETTO_SPARK_ENDPOINT` | `spark.endpoint` | str | |
-| `GEPETTO_UI_ROOT` | `paths.ui_root` | str | **Must be absolute** (`ENV_ABSOLUTE_ONLY` guard) |
+| `GEPETTO_UI_ROOT` | `paths.ui_root` | str | **Must be absolute** (`SourceOverride.absolute_only`) |
 | `GEPETTO_ROOT` | BundleRoot resolution | path | Bypass marker-file walk; must point at a dir containing `config/runtime.json` — this is the **BundleRoot** (`<repo>\Gepetto`), **not** the repository root. Pointing it at the repo root makes `load_config()` raise. |
 
 ---

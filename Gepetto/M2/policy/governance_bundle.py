@@ -37,12 +37,9 @@ from Gepetto.EC.registry.store import RUNNING_STATUS
 
 from .worker_policy import evaluate_limits, evaluate_loop_policy, evaluate_permissions
 
-# Canonical runtime status, imported from the registry layer that owns the
-# value set. Previously declared here as a second spelling, because policy sits
-# below service and importing upwards is circular
-# (service -> flow.execution_router -> policy.governance_bundle). Promoting the
-# constant to EC.registry.store removed the duplicate without the cycle: the
-# registry sits below both.
+# Canonical runtime status comes from EC.registry.store, which owns the value
+# set and sits below both service and policy — policy cannot import upwards
+# (service -> flow.execution_router -> policy.governance_bundle is a cycle).
 
 
 def resolve_context_limit(s0_instance: RuntimeInstance) -> int | None:

@@ -127,7 +127,11 @@ class RuntimesContainerConfig(BaseModel):
 
 
 class RuntimesConfig(BaseModel):
-    """Root config for runtimes.yaml (primary Multi-Runtime config)."""
+    """Root of the Multi-Runtime config, built by ``load_from_registry``.
+
+    The ``runtimes.yaml`` source this once described is retired; Registry rows
+    plus typed static config are the only producers.
+    """
     version: int = Field(default=1, description="Config schema version")
     runtime_target: RuntimeTargetConfig = Field(
         ..., description="Device-neutral runtime-target connectivity"

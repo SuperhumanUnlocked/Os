@@ -61,8 +61,8 @@ from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from Gepetto.config.loader import load_config
 from Gepetto.config.errors import RuntimeConfigError
+from Gepetto.config.loader import load_config
 from Gepetto.config.models import (
     RuntimeCapability,
     RuntimeConfig,

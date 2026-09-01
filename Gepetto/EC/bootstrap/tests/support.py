@@ -28,7 +28,6 @@ from typing import Any
 
 from Gepetto.config.loader import _deep_merge, _hydrate_config
 from Gepetto.config.models import RuntimeConfig
-
 from Gepetto.EC.bootstrap.observations import (
     CampaignObservations,
     EvidenceObservation,
