@@ -22,7 +22,6 @@
 # Calls:
 #   - "Gepetto.EC.WorkerBee.WorkerLoop"
 #   - "Gepetto.EC.WorkerBee.ResultEnvelope"
-#   - "Gepetto.EC.WorkerBee.ExecutionProfiles"
 # DependsOn:
 #   - "pip:fastapi"
 #   - "pip:uvicorn"
@@ -57,7 +56,6 @@ from pydantic import BaseModel, Field
 from Gepetto.config.loader import load_config
 from Gepetto.config.models import RuntimeCapability, RuntimeConfig
 
-from .execution_profiles import load_execution_profiles
 from .result_envelope import (
     BootstrapSlots,
     GovernanceBundle,
@@ -229,17 +227,6 @@ def _result_to_dict(result) -> dict[str, Any]:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("S5 Worker Bee starting...")
-    try:
-        app.state.execution_profiles = load_execution_profiles()
-        logger.info(
-            "Loaded %d execution profiles: %s",
-            len(app.state.execution_profiles),
-            sorted(app.state.execution_profiles.keys()),
-        )
-    except Exception as e:
-        logger.error("Failed to load execution profiles: %s", e)
-        app.state.execution_profiles = {}
-
     runtime_config = _resolved_config()
     app.state.runtime_config = runtime_config
     s1_url, vllm_url = _load_urls_from_config(runtime_config)
@@ -303,8 +290,7 @@ async def _request_validation_handler(request, exc: RequestValidationError):
 
 @app.get("/health")
 async def health():
-    profile_count = len(getattr(app.state, "execution_profiles", {}))
-    return {"status": "healthy", "profiles_loaded": profile_count}
+    return {"status": "healthy"}
 
 
 @app.post("/run")
@@ -336,7 +322,6 @@ async def run_task(req: RunRequest):
             request=domain_request,
             s1_base_url=app.state.s1_base_url,
             vllm_base_url=effective_vllm_url,
-            execution_profiles=app.state.execution_profiles,
             debug_think_blocks=req.debug_think_blocks,
         )
     except Exception as e:

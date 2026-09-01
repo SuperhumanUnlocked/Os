@@ -42,10 +42,10 @@ MODEL="nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-FP8"
 PORT=8001
 IMAGE="nvcr.io/nvidia/vllm:26.03.post1-py3"
 
-# === Override parameters (argv with defaults) ===
-KV_CACHE_BUDGET="${1:-0.80}"
-MAX_CONTEXT="${2:-32768}"
-KV_CACHE_DTYPE="${3:-auto}"
+# === Qualified launch argv (all values required) ===
+KV_CACHE_BUDGET="${1:?kv_cache_budget argv is required}"
+MAX_CONTEXT="${2:?qualified max_context argv is required}"
+KV_CACHE_DTYPE="${3:?qualified kv_cache_dtype argv is required}"
 
 echo "Starting $CONTAINER_NAME..."
 echo "  Model:              $MODEL"

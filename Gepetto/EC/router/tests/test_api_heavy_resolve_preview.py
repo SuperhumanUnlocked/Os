@@ -57,12 +57,12 @@ _OK_PAYLOAD = {
             "notes": [],
         },
         "exec": {"abi_version": "argv_v1", "argv_order": [],
-                 "script_name": "launch.sh", "argv": [], "env": {}},
+                 "script_name": "launch.sh", "argv": []},
     },
     "ui_schema": {
-        "overridables": ["kv_cache_dtype"],
+        "overridables": ["kv_cache_budget"],
         "constraints": {
-            "kv_cache_dtype": {"type": "values", "allowed": ["auto", "fp8"]},
+            "kv_cache_budget": {"type": "numeric", "allowed": [0.8, 0.85]},
         },
     },
 }
@@ -118,7 +118,7 @@ class TestResolvePreviewContract:
         resp = _post(AgentResolveResult(ok=True, payload=_OK_PAYLOAD))
         body = resp.json()
         # ui_schema.constraints.<key>.allowed drives the dropdown options.
-        assert body["ui_schema"]["constraints"]["kv_cache_dtype"]["allowed"] == ["auto", "fp8"]
+        assert body["ui_schema"]["constraints"]["kv_cache_budget"]["allowed"] == [0.8, 0.85]
         # effective_launch.preview.effective.* drives the resolved-value display.
         effective = body["effective_launch"]["preview"]["effective"]
         assert effective["kv_cache_budget"] == 0.85

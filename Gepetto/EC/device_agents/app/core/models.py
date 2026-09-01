@@ -59,11 +59,12 @@ class Error(BaseModel):
 
 class ExecBlock(BaseModel):
     """Execution specification - script + argv contract."""
+    model_config = ConfigDict(extra="forbid")
+
     abi_version: str = Field(default="argv_v1", description="ABI version for argv contract")
     argv_order: List[str] = Field(..., description="Parameter order in argv")
     script_name: str = Field(..., description="Script filename (without path, scripts_dir from Router config)")
     argv: List[str] = Field(..., description="Positional arguments for script")
-    env: Dict[str, str] = Field(default_factory=dict, description="Environment variables")
 
 
 class PreviewBlock(BaseModel):

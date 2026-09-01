@@ -32,8 +32,7 @@ preflight_failed and the task never executes.
 Checks:
   1. S1 Access Service health (tools endpoint)
   2. vLLM health + correct model loaded
-  3. Execution profile exists for requested model_id
-  4. Context budget: governance context_limit ≤ runtime max-model-len (AD-3.4)
+  3. Context validity is resolved once by result_envelope.resolve_context_budget
 """
 
 from __future__ import annotations
@@ -48,7 +47,6 @@ import httpx2
 # Imported, never redeclared -- the workspace root must be resolved for exactly
 # the client whose boundary the tool calls will be checked against.
 from .approval_polling import ACCESS_CLIENT_ID
-from .execution_profiles import ExecutionProfile, get_execution_profile
 from .result_envelope import GovernanceBundle
 
 logger = logging.getLogger(__name__)
@@ -65,7 +63,6 @@ class PreflightCheck:
 class PreflightResult:
     passed: bool
     checks: list[PreflightCheck]
-    execution_profile: ExecutionProfile | None = None
     workspace_root: str | None = None
 
     @property
@@ -138,58 +135,6 @@ def check_vllm_health(vllm_base_url: str, expected_model_id: str) -> PreflightCh
         return PreflightCheck("vllm_health", False, str(e)[:200])
 
 
-def check_execution_profile(
-    model_id: str,
-    profiles: dict[str, ExecutionProfile] | None = None,
-) -> tuple[PreflightCheck, ExecutionProfile | None]:
-    try:
-        profile = get_execution_profile(model_id, profiles)
-        return (
-            PreflightCheck("execution_profile", True, f"found: {model_id}"),
-            profile,
-        )
-    except KeyError as e:
-        return PreflightCheck("execution_profile", False, str(e)), None
-
-
-def check_context_budget(
-    governance_context_limit: int,
-    execution_profile: ExecutionProfile,
-) -> PreflightCheck:
-    """Verify governance context_limit ≤ runtime --max-model-len (AD-3.4),
-    extracted from the profile's vllm_flags. Mismatch → context_budget_mismatch
-    → preflight_failed."""
-    runtime_max = _extract_max_model_len(execution_profile.vllm_flags)
-    if runtime_max is None:
-        return PreflightCheck(
-            "context_budget", False,
-            "cannot determine --max-model-len from execution profile vllm_flags"
-        )
-    if governance_context_limit <= runtime_max:
-        return PreflightCheck(
-            "context_budget", True,
-            f"governance={governance_context_limit} <= runtime={runtime_max}"
-        )
-    return PreflightCheck(
-        "context_budget", False,
-        f"context_budget_mismatch: governance={governance_context_limit} > runtime={runtime_max}"
-    )
-
-
-def _extract_max_model_len(vllm_flags: list[str]) -> int | None:
-    for flag in vllm_flags:
-        # Handle "--max-model-len 32768" as single string
-        if "--max-model-len" in flag:
-            parts = flag.split()
-            for i, part in enumerate(parts):
-                if part == "--max-model-len" and i + 1 < len(parts):
-                    try:
-                        return int(parts[i + 1])
-                    except ValueError:
-                        return None
-    return None
-
-
 # Max combined chars for system_prompt + pre_task_context (~3000 tokens at 4c/tok)
 BOOTSTRAP_MAX_CHARS = 12000
 
@@ -221,13 +166,10 @@ def run_preflight(
     bundle: GovernanceBundle,
     s1_base_url: str,
     vllm_base_url: str,
-    execution_profiles: dict[str, ExecutionProfile] | None = None,
-    model_id: str | None = None,
 ) -> PreflightResult:
     """Run all preflight checks; ALL must pass for the task to proceed.
     Returns a PreflightResult with pass/fail + detail per check."""
     checks: list[PreflightCheck] = []
-    exec_profile: ExecutionProfile | None = None
     workspace_root: str | None = None
 
     s1_check, workspace_root = check_s1_health(s1_base_url)
@@ -245,84 +187,9 @@ def run_preflight(
 
     checks.append(check_vllm_health(vllm_base_url, bundle.profile.model_id))
 
-    # Priority: model_id from M² (exact MK key) > derived fallbacks
-    profile_check: PreflightCheck | None = None
-    if model_id:
-        profile_check, exec_profile = check_execution_profile(
-            model_id, execution_profiles,
-        )
-    if profile_check is None or not profile_check.passed:
-        # Fallback 1: derive from model_display_name
-        profile_check, exec_profile = check_execution_profile(
-            bundle.profile.model_display_name.lower().replace(" ", "_").replace("-", "_"),
-            execution_profiles,
-        )
-    if not profile_check.passed:
-        # Fallback 2: derive from model_id
-        profile_check, exec_profile = check_execution_profile(
-            _derive_model_id(bundle),
-            execution_profiles,
-        )
-    checks.append(profile_check)
-
-    if exec_profile is not None:
-        checks.append(check_context_budget(
-            bundle.profile.context_limit,
-            exec_profile,
-        ))
-    else:
-        checks.append(PreflightCheck(
-            "context_budget", False,
-            "skipped: no execution profile to verify against"
-        ))
-
     all_passed = all(c.passed for c in checks)
     return PreflightResult(
         passed=all_passed,
         checks=checks,
-        execution_profile=exec_profile if all_passed else None,
         workspace_root=workspace_root,
     )
-
-
-def run_preflight_offline(
-    bundle: GovernanceBundle,
-    model_id: str,
-    execution_profiles: dict[str, ExecutionProfile] | None = None,
-) -> PreflightResult:
-    """Offline preflight (no network) — execution profile exists + context
-    budget alignment. Used in unit tests and for fast-fail before network checks."""
-    checks: list[PreflightCheck] = []
-
-    profile_check, exec_profile = check_execution_profile(
-        model_id, execution_profiles
-    )
-    checks.append(profile_check)
-
-    if exec_profile is not None:
-        checks.append(check_context_budget(
-            bundle.profile.context_limit,
-            exec_profile,
-        ))
-    else:
-        checks.append(PreflightCheck(
-            "context_budget", False,
-            "skipped: no execution profile to verify against"
-        ))
-
-    all_passed = all(c.passed for c in checks)
-    return PreflightResult(
-        passed=all_passed,
-        checks=checks,
-        execution_profile=exec_profile if all_passed else None,
-    )
-
-
-def _derive_model_id(bundle: GovernanceBundle) -> str:
-    """Derive an execution-profile key from the bundle — a fallback; the proper
-    key comes from the request's model_id."""
-    # model_id like "nvidia/Qwen3-8B-FP4" → "qwen3_8b_fp4"
-    model_id = bundle.profile.model_id
-    if "/" in model_id:
-        model_id = model_id.split("/", 1)[1]
-    return model_id.lower().replace("-", "_")

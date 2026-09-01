@@ -91,7 +91,6 @@ def _mock_worker_result(**overrides) -> WorkerResult:
 @pytest.fixture
 def client():
     """FastAPI TestClient with mocked startup state."""
-    app.state.execution_profiles = {}
     app.state.s1_base_url = "http://127.0.0.1:8100"
     app.state.vllm_base_url = "http://192.168.50.151:8001/v1"
     return TestClient(app)
@@ -107,12 +106,7 @@ class TestHealth:
         assert resp.status_code == 200
         data = resp.json()
         assert data["status"] == "healthy"
-        assert "profiles_loaded" in data
-
-    def test_health_shows_profile_count(self, client):
-        app.state.execution_profiles = {"a": None, "b": None}
-        resp = client.get("/health")
-        assert resp.json()["profiles_loaded"] == 2
+        assert "profiles_loaded" not in data
 
 
 # Test #16: POST /run returns valid WorkerResult JSON

@@ -77,6 +77,11 @@ POST /execute {message, runtime, model_id, ...}
 
 Worker-governance fields (`worker_status`, `default_max_tokens`, `default_temperature`, `worker_context_limit`, `worker_capable`) live on `runtime_instances` columns in `EC/registry/data/registry.db` — read at request time.
 
+`runtime_context_ceiling` is a derived launch-conformance projection:
+M² emits the Registry-owned `max_seq_len` only when that same row is `RUNNING`.
+For OFF/LOADING/ERROR rows it emits `None`. Router records RUNNING only after
+validated Agent resolve, successful exec, health, and warmup.
+
 ### Runtime Service URLs (`Gepetto/config/runtime.json`)
 
 M² consumes immutable typed projections from `Gepetto.config.loader.load_config()`.

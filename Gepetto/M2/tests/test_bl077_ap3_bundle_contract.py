@@ -168,10 +168,17 @@ class TestAdditiveFields:
         bundle = _bundle(_instance(runtime_profile_id="vllm-nemotron-nano30b"))
         assert bundle["profile"]["runtime_profile_id"] == "vllm-nemotron-nano30b"
 
-    def test_runtime_context_ceiling_ships_empty(self):
-        """The socket BL-052 fills. A value invented here would be the
-        fabricated ceiling again under a new name."""
-        assert _bundle(_instance())["profile"]["runtime_context_ceiling"] is None
+    @pytest.mark.parametrize("status,expected", [
+        ("RUNNING", 32768),
+        ("OFF", None),
+        ("LOADING", None),
+        ("ERROR", None),
+    ])
+    def test_runtime_context_ceiling_is_running_only(self, status, expected):
+        value = _bundle(_instance(runtime_status=status))["profile"][
+            "runtime_context_ceiling"
+        ]
+        assert value == expected
 
     @pytest.mark.parametrize("status,expected", [
         ("RUNNING", True),

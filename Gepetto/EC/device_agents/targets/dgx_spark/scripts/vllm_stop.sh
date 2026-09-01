@@ -26,7 +26,7 @@
 # Example: vllm_stop.sh vllm_qwen32b
 # ============================================================================
 
-CONTAINER_NAME="${1:-vllm_container}"
+CONTAINER_NAME="${1:?container_name argv is required}"
 
 echo "Stopping $CONTAINER_NAME..."
 

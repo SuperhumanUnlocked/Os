@@ -135,7 +135,10 @@ context; Registry Heavy port/path/health facts remain unchanged.
   `WarmupConfig`, and all known `CapabilitiesConfig` flags are required
 - **Alive-Guard:** Agent2 container liveness check (`/runtime/container/{name}/running`); aborts health poll early if container exited
 - **Context Truncation:** Drops oldest messages (keeps system + last) to fit `max_seq_len`
-- **Agent Resolve:** Agent2 validates/clamps overrides before launch; safe defaults if agent down
+- **Agent Resolve:** Agent2 must return a complete validated launch; only
+  `kv_cache_budget` may be overridden. Agent unavailability, invalid/incomplete
+  resolve data, or Registry↔Spec profile/runtime/container/script/context
+  disagreement aborts before execution with a named sanitized error.
 - **Live Registry Reads:** Profiles from fresh RegistryStore per-request (no stale cache)
 
 ---
@@ -156,7 +159,7 @@ context; Registry Heavy port/path/health facts remain unchanged.
 ## Gotchas
 
 - **Ollama VRAM:** Ollama models stay in VRAM → Heavy start can OOM. Unload first.
-- **Agent Down + Overrides:** Agent2 unreachable + overrides specified → load ABORTED. Without overrides → safe defaults.
+- **Agent Down:** every Heavy load aborts; there is no no-override/empty-argv fallback.
 - **Container Names:** Registry container_name MUST match start script output. Mismatch breaks alive-guard.
 - **Health Cold Start:** `/api/health` returns `"starting"` until first probe. UI must handle.
 

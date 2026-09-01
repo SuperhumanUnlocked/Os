@@ -16,7 +16,7 @@
 | Endpoint | Method | Purpose | Response |
 |----------|--------|---------|----------|
 | `/run` | POST | Execute worker task (from M² only) | WorkerResult |
-| `/health` | GET | Health check | `{"status": "healthy", "profiles_loaded": N}` |
+| `/health` | GET | Health check | `{"status": "healthy"}` |
 
 **Not Caddy-exposed** — M² is sole entry point (AD-3.2). S5 receives governance bundle inline from M² (AD-3.6).
 
@@ -75,12 +75,11 @@ RECEIVE → Preflight → LOOP (LLM → Tools → Stagnation) → TERMINATE → 
 | `tool_result_projection.py` | Pure projection: envelope conversion, governance stripping, lean LLM content, read affordance |
 | `tool_decode.py` | Failure decode funnel (`decode_tool_failure`, `decode_poll_failure` → FailureClass) |
 | `loop_control.py` | Loop budgets / strike logic (`LoopControlState` + decision DTO) |
-| `preflight.py` | S1 health, vLLM health + model loaded, execution profile match, context budget (AD-3.4), bootstrap budget (AD-3.10) |
+| `preflight.py` | S1 health, runtime health + model loaded, bootstrap budget (AD-3.10) |
 | `tool_schema.py` | Two-layer schema: canonical tool defs + OpenAI Function Calling formatter (11 tools, write-tool set) |
 | `turn_degeneration.py` | Detects stuck loops: identical calls (3x), consecutive errors (3x), empty turns (2x) |
 | `result_envelope.py` | Domain contracts: ToolResultEnvelope (AD-3.3 pipeline), WorkerResult, GovernanceBundle, error taxonomy |
-| `execution_profiles.py` | Transitional per-model static profile loader; productive use is profile presence plus `vllm_flags` for the preflight `--max-model-len` ceiling |
-| `http_adapter.py` | FastAPI service (port 8300), Pydantic→domain conversion, lifespan profile loading |
+| `http_adapter.py` | FastAPI service (port 8300), Pydantic→domain conversion |
 
 ### Execution Flow
 
@@ -98,7 +97,6 @@ RECEIVE → Preflight → LOOP (LLM → Tools → Stagnation) → TERMINATE → 
 
 | Source | Purpose |
 |--------|---------|
-| `profiles/execution_profiles.yaml` | Per-model execution config: parser, vllm_flags, quantization, quirks |
 | Typed `Gepetto.config` projection | S1 URL, Worker bind, and neutral Heavy capability projection for the startup-only fallback; invalid static config fails rather than becoming local defaults |
 | Governance bundle (from M²) | Profile, permissions, limits (per-request, inline AD-3.6) |
 
@@ -106,13 +104,10 @@ RECEIVE → Preflight → LOOP (LLM → Tools → Stagnation) → TERMINATE → 
 wins over the startup projection. Static hydration verifies the Bootstrap
 campaign fingerprint when supplied.
 
-`execution_profiles.yaml` remains transitional and is not retired in AP-4.
-Exhaustive production-consumer inspection shows that the loaded profile travels
-only into preflight: its presence selects the model profile, then
-`check_context_budget` reads `vllm_flags` and extracts
-`--max-model-len` as the static runtime ceiling. Parser, FC, quantization,
-dtype, KV-cache, chat-template, and quirk fields have no productive consumer.
-AP-5 replaces this static ceiling dependency with resolved/launched evidence.
+The former `execution_profiles.yaml`, loader/model, startup load, and static
+`--max-model-len` preflight are retired. `result_envelope.resolve_context_budget()`
+is the sole Worker ceiling resolver. It consumes the governed `context_limit`
+and M²'s RUNNING-only `runtime_context_ceiling`; no Worker launch copy remains.
 
 ---
 
@@ -161,13 +156,10 @@ Gepetto/EC/workerbee/
 ├── tool_result_projection.py # Result/LLM projection (pure)
 ├── tool_decode.py            # Failure decode funnel
 ├── loop_control.py           # Loop budgets / strikes
-├── preflight.py              # S1/vLLM health, profile match, budget checks
+├── preflight.py              # S1/runtime health + bootstrap checks
 ├── tool_schema.py            # Canonical defs + OpenAI formatter
 ├── turn_degeneration.py      # Stuck loop detection
 ├── result_envelope.py        # WorkerResult, envelopes, error taxonomy
-├── execution_profiles.py     # Per-model config loader
-├── profiles/
-│   └── execution_profiles.yaml
 └── tests/
     └── integration/
 ```

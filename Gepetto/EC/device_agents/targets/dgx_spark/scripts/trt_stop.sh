@@ -26,7 +26,7 @@
 # Default: stops trt_* containers
 # ============================================================================
 
-CONTAINER_NAME="${1:-}"
+CONTAINER_NAME="${1:?container_name argv is required}"
 
 if [ -z "$CONTAINER_NAME" ]; then
   echo "Stopping all TRT containers..."

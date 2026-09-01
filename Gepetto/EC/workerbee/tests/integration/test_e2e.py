@@ -66,13 +66,8 @@ class TestModuleImports:
     def test_turn_degeneration(self):
         from Gepetto.EC.workerbee.turn_degeneration import TurnDegenerationTracker
 
-    def test_execution_profiles(self):
-        from Gepetto.EC.workerbee.execution_profiles import load_execution_profiles
-        profiles = load_execution_profiles()
-        assert len(profiles) >= 1
-
     def test_preflight(self):
-        from Gepetto.EC.workerbee.preflight import run_preflight, run_preflight_offline
+        from Gepetto.EC.workerbee.preflight import run_preflight
 
     def test_worker_loop(self):
         from Gepetto.EC.workerbee.worker_loop import run_worker_task

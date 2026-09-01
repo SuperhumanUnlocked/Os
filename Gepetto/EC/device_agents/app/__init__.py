@@ -20,4 +20,4 @@
 
 # Single source of truth for the agent version; consumed by deploy.build to pair
 # each profile bundle with the agent it was built and tested against.
-__version__ = "1.0.2"
+__version__ = "1.0.4"

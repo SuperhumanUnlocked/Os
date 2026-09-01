@@ -135,7 +135,7 @@ def _load_and_validate(spec_path: Path, profile_id: str) -> Dict[str, Any]:
 
 
 def _validate_spec(spec: Dict[str, Any], profile_id: str) -> Dict[str, Any]:
-    """Validate spec has required sections."""
+    """Validate the qualified launch contract before resolution."""
     if not spec:
         raise SpecParseError(f"Empty spec file: {profile_id}")
         
@@ -143,8 +143,39 @@ def _validate_spec(spec: Dict[str, Any], profile_id: str) -> Dict[str, Any]:
         raise SpecParseError(f"Missing 'profile' section in spec: {profile_id}")
     if "defaults" not in spec:
         raise SpecParseError(f"Missing 'defaults' section in spec: {profile_id}")
+    if "qualified" not in spec:
+        raise SpecParseError(f"Missing 'qualified' section in spec: {profile_id}")
+    if spec.get("overridables") != ["kv_cache_budget"]:
+        raise SpecParseError(
+            f"Spec must admit only kv_cache_budget overrides: {profile_id}"
+        )
     if "exec_template" not in spec:
         raise SpecParseError(f"Missing 'exec_template' section in spec: {profile_id}")
+
+    profile = spec["profile"]
+    defaults = spec["defaults"]
+    qualified = spec["qualified"]
+    exec_template = spec["exec_template"]
+    if not all(isinstance(section, dict) for section in (profile, defaults, qualified, exec_template)):
+        raise SpecParseError(f"Invalid launch section shape in spec: {profile_id}")
+    if set(defaults) != {"kv_cache_budget"}:
+        raise SpecParseError(f"Only kv_cache_budget may be defaulted: {profile_id}")
+    required = {"max_context", "container_name", "dtype", "quantization", "parser"}
+    runtime = profile.get("runtime")
+    required.add("kv_cache_dtype" if runtime == "vllm" else "batch_size")
+    missing = sorted(required - set(qualified))
+    if missing:
+        raise SpecParseError(
+            f"Missing qualified launch facts in spec {profile_id}: {', '.join(missing)}"
+        )
+    if not isinstance(qualified.get("max_context"), int) or isinstance(qualified.get("max_context"), bool) or qualified["max_context"] < 1:
+        raise SpecParseError(f"Invalid qualified max_context in spec: {profile_id}")
+    if not exec_template.get("script_name") or not exec_template.get("argv"):
+        raise SpecParseError(f"Incomplete exec template in spec: {profile_id}")
+    if "env" in exec_template:
+        raise SpecParseError(
+            f"Exec template environment transport is not supported: {profile_id}"
+        )
         
     logger.debug(f"Loaded spec: {profile_id} (schema_version={spec.get('schema_version', 'unknown')})")
     return spec

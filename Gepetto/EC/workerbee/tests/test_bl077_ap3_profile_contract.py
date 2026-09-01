@@ -104,7 +104,6 @@ def _mock_result() -> WorkerResult:
 
 @pytest.fixture
 def client():
-    app.state.execution_profiles = {}
     app.state.s1_base_url = "http://127.0.0.1:8100"
     app.state.vllm_base_url = "http://127.0.0.1:8001/v1"
     return TestClient(app)
@@ -150,7 +149,7 @@ class TestFieldsReachTheLoop:
         assert resp.status_code == 200
         profile = mock_run.call_args.kwargs["request"].governance_bundle.profile
         assert profile.runtime_profile_id == "vllm-nemotron-nano30b"
-        assert profile.runtime_context_ceiling is None
+        assert profile.runtime_context_ceiling == 32768
         assert profile.runtime_running is True
 
     @patch("Gepetto.EC.workerbee.http_adapter.run_worker_task")
@@ -163,6 +162,7 @@ class TestFieldsReachTheLoop:
         assert resp.status_code == 200
         profile = mock_run.call_args.kwargs["request"].governance_bundle.profile
         assert profile.runtime_running is False
+        assert profile.runtime_context_ceiling is None
 
     @patch("Gepetto.EC.workerbee.http_adapter.run_worker_task")
     def test_resolved_ceiling_survives_the_chain(self, mock_run, client):

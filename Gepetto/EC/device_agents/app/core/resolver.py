@@ -56,8 +56,8 @@ def resolve(request: ResolveRequest) -> ResolveResponse:
     Pipeline (fixed order):
     1. load_spec(profile_id)
     2. validate_override_keys(overrides, overridables) → unknown = ABORT
-    3. effective = copy(defaults)
-    4. apply_overrides(overrides) for all overridables
+    3. effective = qualified facts + operator default
+    4. apply the sole admitted kv_cache_budget override
     5. validate_each_constraint:
        a) numeric → clamp + CLAMPED warning
        b) values  → not in list? ABORT with INVALID_VALUE
@@ -89,8 +89,9 @@ def resolve(request: ResolveRequest) -> ResolveResponse:
     
     profile = spec["profile"]
     defaults = spec["defaults"]
+    qualified = spec["qualified"]
     constraints = spec.get("constraints", {})
-    overridables = spec.get("overridables", list(defaults.keys()))  # Fallback: all defaults
+    overridables = spec["overridables"]
     exec_template = spec["exec_template"]
     # Runtime normalization: tolerate "trt" as alias for "tensorrt" (legacy specs)
     runtime = {"trt": "tensorrt"}.get(profile["runtime"], profile["runtime"])
@@ -108,7 +109,7 @@ def resolve(request: ResolveRequest) -> ResolveResponse:
             )
     
     # === Step 3: Start with defaults ===
-    effective = dict(defaults)
+    effective = {**qualified, **defaults}
     requested = {}
     
     # === Step 4: Apply explicit overrides ===
@@ -121,6 +122,15 @@ def resolve(request: ResolveRequest) -> ResolveResponse:
     
     # === Step 5: Validate each constraint ===
     for param, constraint in constraints.items():
+        if param not in overridables:
+            return ResolveResponse(
+                validated=False,
+                errors=[Error(
+                    code="SPEC_INVALID",
+                    field=param,
+                    message="Constraint targets a non-overridable qualified launch fact",
+                )],
+            )
         if param not in effective:
             continue
             
@@ -221,9 +231,14 @@ def resolve(request: ResolveRequest) -> ResolveResponse:
                 else:
                     argv.append(str(value))
             else:
-                # Guardrail 3: placeholder references unknown param — log, don't crash
-                logger.warning("argv placeholder {%s} not found in effective params — passing literal", key)
-                argv.append(arg_template)
+                return ResolveResponse(
+                    validated=False,
+                    errors=[Error(
+                        code="SPEC_INVALID",
+                        field=key,
+                        message="Exec template references an unknown launch fact",
+                    )],
+                )
         else:
             # Guardrail 2: not a {key} template — pass literal
             argv.append(arg_template)
@@ -270,7 +285,6 @@ def resolve(request: ResolveRequest) -> ResolveResponse:
         argv_order=argv_order,
         script_name=script_name,
         argv=argv,
-        env=exec_template.get("env", {"HF_TOKEN": "${HF_TOKEN}"})
     )
     
     effective_launch = EffectiveLaunch(preview=preview, exec=exec_block)
@@ -278,6 +292,8 @@ def resolve(request: ResolveRequest) -> ResolveResponse:
     # === Step 8: Build ui_schema (UI projection of spec) ===
     ui_constraints = {}
     for param, constraint in constraints.items():
+        if param not in overridables:
+            continue
         c_type = constraint.get("type", "numeric")
         
         if c_type == "numeric":

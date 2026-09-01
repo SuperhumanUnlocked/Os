@@ -42,10 +42,10 @@ MODEL="openai/gpt-oss-120b"
 PORT=8001
 IMAGE="nvcr.io/nvidia/vllm:26.03.post1-py3"
 
-# === C3-3b: Override parameters (argv with defaults) ===
-KV_CACHE_BUDGET="${1:-0.90}"
-MAX_CONTEXT="${2:-16384}"
-KV_CACHE_DTYPE="${3:-fp8}"
+# === Qualified launch argv (all values required) ===
+KV_CACHE_BUDGET="${1:?kv_cache_budget argv is required}"
+MAX_CONTEXT="${2:?qualified max_context argv is required}"
+KV_CACHE_DTYPE="${3:?qualified kv_cache_dtype argv is required}"
 DTYPE="bfloat16"  # hardcoded
 # NOTE: 32768 causes OOM/zombie on DGX Spark (128GB UMA). 16384 is safe max.
 

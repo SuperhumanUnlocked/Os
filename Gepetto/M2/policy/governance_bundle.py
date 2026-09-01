@@ -105,10 +105,13 @@ def assemble_governance_bundle(
         # Identity of the row this bundle was built from. Without it a
         # diagnostics record cannot name its own source.
         "runtime_profile_id": s0_instance.runtime_profile_id,
-        # Socket for a ceiling bound to the actually launched runtime (BL-052
-        # fills it, AP-4 consumes it). Ships empty on purpose: a value invented
-        # here would be the fabricated ceiling again under a new name.
-        "runtime_context_ceiling": None,
+        # Registry max_seq_len is launch-conformant only after the lifecycle
+        # owner records RUNNING (resolve + exec + health + warmup succeeded).
+        "runtime_context_ceiling": (
+            s0_instance.max_seq_len
+            if s0_instance.runtime_status == RUNNING_STATUS
+            else None
+        ),
         # Whether the row is running. Since BL-077 AP-2 M2 deliberately returns
         # best-available when nothing is RUNNING, so the bundle must state which
         # of the two it is rather than leaving the consumer to assume.
