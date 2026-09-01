@@ -1,5 +1,6 @@
 // Gepetto/EC/ui/js/services/runtime-client.js
-// Runtime API client for /api/profiles/*, /api/heavy/status, /api/clients/{slot}/status.
+// Runtime API client for read-only /api/profiles, /api/heavy/status, and
+// /api/clients/{slot}/status.
 // Typed DTO surface for runtime-launch UI — ChatView consumes Heavy status and
 // per-client status through this client. HeavyClient remains the lifecycle/
 // control path (load/stop, ollama daemon, resolve-preview).
@@ -25,10 +26,6 @@ class RuntimeClient extends GepettoApiClient {
    * @returns {Promise<Array<object>>} Array of RuntimeProfileDTO. Each
    *   item carries (verified against Gepetto/EC/router/dtos/ui/runtime.py):
    *     profile_id, client_id, runtime, model_id, model_display_name,
-   *     kv_cache_budget_{ui_value,min,max,step},
-   *     kv_cache_dtype_{ui_value,allowed},
-   *     max_context_{ui_value,min,max,step},
-   *     worker_context_{ui_value,limit,step},   // single upper bound, no min/max
    *     worker_capable, runtime_status, runtime_status_since.
    * @throws {Error} On non-2xx response.
    */
@@ -37,56 +34,6 @@ class RuntimeClient extends GepettoApiClient {
     if (!response.ok) {
       throw new Error(`Failed to load profiles (HTTP ${response.status})`);
     }
-    return await response.json();
-  }
-
-  /**
-   * PUT /api/profiles/{profile_id}
-   * Patch UI values for one profile. Optional-subset body — missing
-   * keys mean "do not change". Backend is idempotent (diff-before-write).
-   *
-   * Allowed body fields:
-   *   - kv_cache_budget_ui_value  (number)
-   *   - kv_cache_dtype_ui_value   (string, must be in allowed list)
-   *   - max_context_ui_value      (integer)
-   *   - worker_context_ui_value   (integer)
-   *
-   * Backend validation (enforced):
-   *   - Range: value must lie within [min, max] from DTO bounds.
-   *   - DType: value must be in kv_cache_dtype_ui_allowed.
-   *   - Step: advisory only (not enforced in 7-δ).
-   *
-   * @param {string} profileId - Profile ID (e.g. "vllm-qwen32b-fp4").
-   * @param {object} body - Patch body (subset of allowed fields).
-   * @returns {Promise<object>} Updated RuntimeProfileDTO.
-   * @throws {Error} On non-2xx. error.status carries HTTP status,
-   *   error.requestId echoes the server-minted X-Request-ID,
-   *   error.detail carries the backend error payload when available.
-   */
-  async updateProfile(profileId, body) {
-    const response = await this.request(
-      'PUT',
-      `/api/profiles/${encodeURIComponent(profileId)}`,
-      body
-    );
-
-    // Echo of the server-minted per-request marker — present on success AND error.
-    const echoedReqId = response.headers.get('X-Request-ID');
-
-    if (!response.ok) {
-      const data = await response.json().catch(() => ({}));
-      const detail = data.detail || data;
-      const message =
-        (detail && detail.error) ||
-        (typeof detail === 'string' ? detail : null) ||
-        `Update profile failed (HTTP ${response.status})`;
-      const err = new Error(message);
-      err.status = response.status;
-      err.requestId = echoedReqId || (detail && detail.request_id) || null;
-      err.detail = detail;
-      throw err;
-    }
-
     return await response.json();
   }
 

@@ -29,6 +29,17 @@
 | `/api/heavy/resolve-preview` | POST | Preview parameter resolution | `HeavyResolvePreviewResponse` (ok/agent_down/agent_error via `status`, all 200; `effective_launch`/`ui_schema` opaque pass-through) |
 | `/api/heavy/chat` | POST | Chat with Heavy runtime | `{"content", "model", "tokens", "context_trimmed", "messages_dropped"}` |
 
+### RuntimeLaunch projection endpoints
+
+| Endpoint | Method | Purpose | Response |
+|----------|--------|---------|----------|
+| `/api/profiles` | GET | Read-only productive profile/status projection | `RuntimeProfileDTO[]` |
+| `/api/clients/{slot_id}/status` | GET | Per-slot active profile/status projection | `ClientRuntimeStatusDTO` |
+
+There is no `/api/profiles/{profile_id}` write route. `RuntimeProfileDTO`
+contains identity, display, `worker_capable`, and lifecycle status only; it
+does not project Registry launch/UI-value columns.
+
 ### Ollama Endpoints (`/api/ollama/*`)
 
 | Endpoint | Method | Purpose | Response |
@@ -153,6 +164,8 @@ context; Registry Heavy port/path/health facts remain unchanged.
 - Agent2 MUST be sole execution adapter (no SSH, AD-3.18)
 - Ollama lifecycle endpoints MUST NOT update S0 status (thin proxy only)
 - Status write-back to S0 MUST be fire-and-forget
+- RuntimeLaunch profile metadata is read-only; Router MUST NOT persist UI launch
+  preferences into Registry profile rows
 
 ---
 

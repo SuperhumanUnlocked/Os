@@ -1,82 +1,16 @@
 {
-  "version": "0.10.0",
+  "version": "0.11.0",
   "_doc": {
-    "scope": "Layout and fallback values only; not the source of truth.",
-    "truth_source": "RuntimeProfileDTO via /router/api/profiles.",
-    "param_id_convention": "Canonical names (kv_cache_budget, max_context, worker_context, kv_cache_dtype). Runtime-specific flag mapping happens at backend resolve time.",
-    "fallback_semantics": "fallback_min/max/step/value/allowed are used only when the matching DTO field is absent. DTO always wins.",
-    "disabled_when_values": "Currently only 'not_worker_capable' is supported. Renderer checks this exact string; do not introduce a generic condition engine."
-  },
-  "runtime_templates": {
-    "ollama_native": {
-      "runtime": "ollama",
-      "executable": "ollama serve",
-      "environment": [
-        "OLLAMA_HOST=0.0.0.0:11434",
-        "OLLAMA_KEEP_ALIVE=30m",
-        "OLLAMA_FLASH_ATTENTION=1"
-      ],
-      "docker_flags": [],
-      "notes": [
-        "Native install, no container",
-        "Memory managed internally"
-      ]
-    },
-    "vllm_nvidia_playbook": {
-      "runtime": "vllm",
-      "executable": "vllm serve",
-      "cli_flags": [
-        "--quantization modelopt",
-        "--dtype bfloat16",
-        "--trust-remote-code",
-        "--host 0.0.0.0"
-      ],
-      "docker_flags": [
-        "--gpus all",
-        "--ipc=host",
-        "--ulimit memlock=-1",
-        "--ulimit stack=67108864",
-        "--network host"
-      ],
-      "docker_env": [
-        "HF_TOKEN=${HF_TOKEN}"
-      ],
-      "docker_volumes": [
-        "/home/gepetto/trtllm/hf-cache:/root/.cache/huggingface"
-      ],
-      "notes": [
-        "NVFP4 enabled via modelopt",
-        "Port varies per profile (see Agent response)",
-        "Fixed flags must match profile scripts in spark/profiles/"
-      ]
-    },
-    "tensorrt_nvidia_playbook": {
-      "runtime": "tensorrt",
-      "executable": "trtllm-serve serve",
-      "cli_flags": [
-        "--trust_remote_code",
-        "--max_batch_size 1"
-      ],
-      "docker_flags": [
-        "--gpus all",
-        "--ipc=host",
-        "--ulimit memlock=-1",
-        "--ulimit stack=67108864",
-        "--network host"
-      ],
-      "config_file": "extra-llm-api-config.yml",
-      "notes": [
-        "PyTorch backend",
-        "KV cache config via YAML"
-      ]
-    }
+    "scope": "RuntimeLaunch labels and layout only; no launch defaults, bounds, flags, environment, volumes, or executable truth.",
+    "profile_truth_source": "RuntimeProfileDTO via /router/api/profiles.",
+    "override_truth_source": "Device Agent /resolve ui_schema and effective launch.",
+    "editable_heavy_parameter": "kv_cache_budget"
   },
   "runtimes": [
     {
       "id": "ollama",
       "label": "Ollama",
       "description": "Always-on local inference",
-      "template": "ollama_native",
       "info_text": "Ollama manages memory internally. No configuration needed.",
       "groups": []
     },
@@ -84,67 +18,20 @@
       "id": "vllm",
       "label": "vLLM",
       "description": "High-throughput inference server",
-      "template": "vllm_nvidia_playbook",
       "groups": [
         {
-          "id": "low_level",
-          "label": "Low-Level Parameters",
+          "id": "operator_override",
+          "label": "Process Start Override",
           "collapsed": false,
           "params": [
             {
               "id": "kv_cache_budget",
               "label": "KV Cache Budget",
               "type": "number",
-              "fallback_min": 0.10,
-              "fallback_max": 0.95,
-              "fallback_step": 0.05,
-              "fallback_value": 0.70,
               "tooltip": {
-                "what": "Fraction of GPU memory for model + KV cache.",
-                "tradeoff": "Higher = more context capacity, but OOM risk. DTO bounds enforced by backend.",
-                "when": "Maps to vLLM --gpu-memory-utilization"
-              }
-            },
-            {
-              "id": "kv_cache_dtype",
-              "label": "KV Cache Dtype",
-              "type": "select",
-              "fallback_allowed": ["auto", "bfloat16", "fp8"],
-              "fallback_value": "auto",
-              "tooltip": {
-                "what": "Data type for KV cache storage.",
-                "tradeoff": "fp8 = less memory, bfloat16 = more precision.",
-                "when": "Maps to vLLM --kv-cache-dtype"
-              }
-            },
-            {
-              "id": "max_context",
-              "label": "Max Context",
-              "type": "number",
-              "fallback_min": 2048,
-              "fallback_max": 32768,
-              "fallback_step": 1024,
-              "fallback_value": 4096,
-              "tooltip": {
-                "what": "Maximum input+output token length.",
-                "tradeoff": "Higher = more memory per request.",
-                "when": "Maps to vLLM --max-model-len"
-              }
-            },
-            {
-              "id": "worker_context",
-              "label": "Worker Context",
-              "type": "number",
-              "fallback_min": 0,
-              "fallback_max": 16384,
-              "fallback_step": 1024,
-              "fallback_value": 0,
-              "disabled_when": "not_worker_capable",
-              "disabled_tooltip": "Worker context is only available for worker-capable profiles.",
-              "tooltip": {
-                "what": "Reserved context budget for worker traffic.",
-                "tradeoff": "Higher = more worker capacity, less for primary chat. Bound by worker_context_limit from DTO.",
-                "when": "vLLM worker-routing slice (S5)."
+                "what": "Optional remembered preference for this profile start.",
+                "tradeoff": "Device Spec resolution supplies and validates the admitted values.",
+                "when": "Sent only with the next Heavy start when explicitly set."
               }
             }
           ]
@@ -155,67 +42,20 @@
       "id": "tensorrt",
       "label": "TensorRT-LLM",
       "description": "NVIDIA optimized inference",
-      "template": "tensorrt_nvidia_playbook",
       "groups": [
         {
-          "id": "low_level",
-          "label": "Low-Level Parameters",
-          "collapsed": true,
+          "id": "operator_override",
+          "label": "Process Start Override",
+          "collapsed": false,
           "params": [
             {
               "id": "kv_cache_budget",
               "label": "KV Cache Budget",
               "type": "number",
-              "fallback_min": 0.10,
-              "fallback_max": 0.90,
-              "fallback_step": 0.05,
-              "fallback_value": 0.15,
               "tooltip": {
-                "what": "Fraction of free GPU memory for KV cache (after model load).",
-                "tradeoff": "Higher = more context capacity, but OOM risk. DTO bounds enforced by backend.",
-                "when": "Maps to TRT --free_gpu_memory_fraction"
-              }
-            },
-            {
-              "id": "kv_cache_dtype",
-              "label": "KV Cache Dtype",
-              "type": "select",
-              "fallback_allowed": ["auto"],
-              "fallback_value": "auto",
-              "tooltip": {
-                "what": "Data type for KV cache storage.",
-                "tradeoff": "Editability is derived from kv_cache_dtype_allowed.length; single-allowed values render as disabled.",
-                "when": "Maps to TRT kv_cache config"
-              }
-            },
-            {
-              "id": "max_context",
-              "label": "Max Context",
-              "type": "number",
-              "fallback_min": 2048,
-              "fallback_max": 32768,
-              "fallback_step": 1024,
-              "fallback_value": 4096,
-              "tooltip": {
-                "what": "Maximum input+output token length.",
-                "tradeoff": "Higher = more memory per request. Scales KV cache.",
-                "when": "Maps to TRT --max_seq_len"
-              }
-            },
-            {
-              "id": "worker_context",
-              "label": "Worker Context",
-              "type": "number",
-              "fallback_min": 0,
-              "fallback_max": 16384,
-              "fallback_step": 1024,
-              "fallback_value": 0,
-              "disabled_when": "not_worker_capable",
-              "disabled_tooltip": "Worker context is only available for worker-capable profiles.",
-              "tooltip": {
-                "what": "Reserved context budget for worker traffic.",
-                "tradeoff": "Higher = more worker capacity, less for primary chat. Bound by worker_context_limit from DTO.",
-                "when": "TRT worker-routing slice (S5)."
+                "what": "Optional remembered preference for this profile start.",
+                "tradeoff": "Device Spec resolution supplies and validates the admitted values.",
+                "when": "Sent only with the next Heavy start when explicitly set."
               }
             }
           ]

@@ -63,8 +63,8 @@ Field groups, condensed:
 | Network | `endpoint`, `health_url`, `port` | Endpoint required when `runtime_status = RUNNING` (invariant, see lifecycle below) |
 | Lifecycle scripts | `start_script`, `stop_script` | Today hand-maintained; BL-050 will generate them |
 | Capabilities | `max_seq_len`, `capabilities` (JSON), `worker_capable`, `fc_parser` | `fc_parser` is 22/22 NULL pending BL-050 reactivation |
-| KV-cache + Profile-Start | `*_max_technical`, `*_ui_max`, `*_ui_value`, `*_ui_min` for context and kv_cache_budget; `kv_cache_dtype`, `kv_cache_dtype_allowed` (JSON array), `kv_cache_dtype_ui_value` | Cap relation: `*_ui_min ≤ *_ui_value ≤ *_ui_max ≤ *_max_technical`. Bounds Assessment-written; UI-values Operator-written via S2 |
-| Worker Governance | `worker_status` (enum), `default_max_tokens`, `default_temperature`, `worker_context_limit`, `worker_context_ui_value` | `worker_context_ui_value ≤ worker_context_limit ≤ context_ui_max` |
+| KV-cache + Profile-Start | `*_max_technical`, `*_ui_max`, retained legacy `*_ui_value`/`*_ui_min` columns; `kv_cache_dtype`, `kv_cache_dtype_allowed` (JSON array), retained `kv_cache_dtype_ui_value` | Bounds remain Registry data. Legacy UI-value columns remain in the 55-column schema for compatibility/round-trip only; RuntimeLaunch neither reads nor writes them. |
+| Worker Governance | `worker_status` (enum), `default_max_tokens`, `default_temperature`, `worker_context_limit`, retained `worker_context_ui_value` | The UI-value column is not RuntimeLaunch authority or transport. |
 | Runtime extras | `cli_flags` (JSON object), `quirks` (JSON object) | Pydantic-validated in Tooling |
 | Sedcard (denormalised) | `model_display_name`, `model_family`, `parameter_count`, `quantization`, `training_language`, `strengths`, `reasoning_depth`, `notes`, `work_quality`, `response_time_avg` | |
 | Warmup | `warmup_prompt`, `warmup_max_tokens`, `warmup_timeout_sec` | |
@@ -92,8 +92,19 @@ existing JSON-string owner default lives.
 - Registry read-boundary warmup defaults remain `Hi`, `8`, and `30`;
   downstream projections carry the resulting values directly.
 - `container_name`, start/stop scripts, effective launch, and runtime ceilings
-  remain AP-5 launch facts. Worker/UI governance and override projections remain
-  AP-6 facts.
+  remain Device-Spec launch facts.
+
+### AP-6 RuntimeLaunch boundary
+
+- `/api/profiles` is read-only and projects no launch/UI-value columns.
+- `RegistryStore.update_runtime_ui_values()` is retired; no productive Router/UI
+  writer persists RuntimeLaunch preferences into Registry.
+- The sole editable Heavy value, `kv_cache_budget`, is browser-local preference
+  plus optional process-start transport and is validated by Device Agent
+  resolve. It is not Registry profile authority.
+- The legacy schema columns and baseline values are intentionally retained;
+  AP-6 performs no migration or drop-column work. RegistryTooling accepts them
+  only so complete backup/import round-trips remain possible.
 
 ---
 
@@ -150,7 +161,7 @@ External imports of registry classes (all read-only or status-write):
 | `EC/router/bootstrap.py` | `RegistryStore` | Boot-time reads |
 | `EC/router/service.py` | `RegistryStore` | Per-request reads |
 | `EC/router/api/clients.py` | `RegistryStore` | DTO composition |
-| `EC/router/api/profiles.py` | `RegistryStore` | DTO composition |
+| `EC/router/api/profiles.py` | `RegistryStore` | Read-only productive profile/status DTO composition |
 | `EC/router/config/runtimes_loader.py` | `RegistryStore` | Runtime config materialisation |
 | `M2/policy/governance_bundle.py` | `RuntimeInstance` | Read-only semantic capability and worker-governance projection |
 | `EC/router/*` (cutover pending) | `RuntimeLifecycleStore` | Lifecycle writes via facade |

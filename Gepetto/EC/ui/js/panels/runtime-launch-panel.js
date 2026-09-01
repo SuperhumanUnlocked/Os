@@ -27,9 +27,9 @@ DependsOn: []
 //   accordion the operator picks a runtime, then a profile, then params.
 // - Single-active-per-client is a UI rule (Start/Stop on the slot,
 //   sibling runtimes get locked while one is busy).
-// - Ollama = zero-tuning (read-only), vLLM/TRT = operator runtimes with overrides
-// - Preview is display only; Start always uses server truth (no cached resolved)
-// - UI uses canonical names: kv_cache_budget, max_context, kv_cache_dtype
+// - Ollama = zero-tuning; vLLM/TRT expose only kv_cache_budget as an optional
+//   remembered PROCESS_START override.
+// - Device Agent preview supplies and validates kv_cache_budget semantics.
 //
 // The panel is a PURE CONSUMER of the RuntimeStatusStore:
 //   * runtime STATUS comes from store snapshots (getRuntimeState / getActiveHeavy
@@ -82,9 +82,6 @@ class RuntimeLaunchPanel {
 
     this.heavyClient = new HeavyClient();
     this.routerClient = new RouterClient();
-    // RuntimeClient is the profile-data source (RuntimeProfileDTO via
-    // /router/api/profiles), used here only by the overrides PUT path.
-    this.runtimeClient = new RuntimeClient();
     // AccessClient is consumed for the slot list.
     this.accessClient = new AccessClient();
 
@@ -97,7 +94,7 @@ class RuntimeLaunchPanel {
     this.boundLowLevelHandlers = {};
     // Composite key `${slot}` for runtime-selector dropdowns.
     this.boundRuntimeSelectHandlers = {};
-    // Composite keys: `card-${slot}`, `pg-${slot}-${runtime}`, `el-${slot}-${runtime}`.
+    // Composite keys: `card-${slot}`, `pg-${slot}-${runtime}`.
     this.boundCollapseHandlers = {};
   }
 
@@ -182,9 +179,7 @@ class RuntimeLaunchPanel {
   _onSnapshot() {
     const store = this._getStore();
     if (!store) return;
-    // Full reflection: the store is the single source of profile truth.
-    // A PUT patches the store via patchProfile(), so unconditional mirroring can
-    // no longer revert an edit — the count-delta guard is gone.
+    // Full reflection: the store is the single source of read-only profile truth.
     this.profiles = this._mapProfiles(store.getProfiles());
     this._syncSelectionsFromSnapshot();
     this._persistLastSuccessFromSnapshot();
@@ -235,10 +230,8 @@ class RuntimeLaunchPanel {
         const profileId = rs.profile;
         if (rs.state === 'READY' && profileId && profileId !== '(loading...)') {
           if (this.lastSavedReadyProfile[slot][rt] !== profileId) {
-            const overrides = this.getApiOverrides(slot, rt);
             store.setLastSuccess(slot, rt, {
               profileId,
-              overrides: Object.keys(overrides).length > 0 ? overrides : null,
               timestamp: Date.now(),
             });
             this.lastSavedReadyProfile[slot][rt] = profileId;
@@ -288,17 +281,11 @@ class RuntimeLaunchPanel {
         this.overrideState[slot] = {
           vllm: {
             kv_cache_budget: null,
-            kv_cache_dtype: null,
-            max_context: null,
-            worker_context: null,
             lastResolved: null,
             resolving: false,
           },
           tensorrt: {
             kv_cache_budget: null,
-            kv_cache_dtype: null,
-            max_context: null,
-            worker_context: null,
             lastResolved: null,
             resolving: false,
           },
@@ -328,9 +315,8 @@ class RuntimeLaunchPanel {
         const parsed = store.getOverrides(slot, rt);
         if (parsed) {
           const state = this.overrideState[slot][rt];
-          const keys = ['kv_cache_budget', 'kv_cache_dtype', 'max_context', 'worker_context'];
-          for (const k of keys) {
-            if (parsed[k] !== undefined && k in state) state[k] = parsed[k];
+          if (parsed.kv_cache_budget !== undefined) {
+            state.kv_cache_budget = parsed.kv_cache_budget;
           }
         }
       }
@@ -347,7 +333,7 @@ class RuntimeLaunchPanel {
       console.log('[RuntimeLaunchPanel] Specs loaded:', this.specs.version);
     } catch (e) {
       console.error('[RuntimeLaunchPanel] Failed to load specs:', e);
-      this.specs = { version: 'error', runtimes: [], runtime_templates: {} };
+      this.specs = { version: 'error', runtimes: [] };
     }
   }
 
@@ -372,12 +358,6 @@ class RuntimeLaunchPanel {
         const ls = store.getLastSuccess(slot, rt);
         if (ls && ls.profileId && ids.includes(ls.profileId)) {
           this.selectedProfiles[slot][rt] = ls.profileId;
-          if (!store.getOverrides(slot, rt) && ls.overrides) {
-            const state = this.overrideState[slot][rt];
-            Object.entries(ls.overrides).forEach(([k, v]) => {
-              if (state && k in state) state[k] = v;
-            });
-          }
           continue;
         }
 
@@ -522,8 +502,8 @@ class RuntimeLaunchPanel {
     const overrides = this.getApiOverrides(slot, runtimeId);
     const hasOverrides = Object.keys(overrides).length > 0;
 
-    if (state?.lastResolved?.agent_down && hasOverrides) {
-      this.showFeedback(slot, runtimeId, 'error', 'Agent unavailable - cannot apply overrides');
+    if (state?.lastResolved?.status !== 'ok' || state?.lastResolved?.validated !== true) {
+      this.showFeedback(slot, runtimeId, 'error', 'Device launch validation is unavailable');
       return;
     }
 
@@ -533,11 +513,7 @@ class RuntimeLaunchPanel {
     try {
       await this.heavyClient.load(profileId, hasOverrides ? overrides : null);
 
-      if (state?.lastResolved?.agent_down) {
-        this.showFeedback(slot, runtimeId, 'info', 'Started with safe defaults (agent unavailable)');
-      } else {
-        this.showFeedback(slot, runtimeId, 'info', `Loading ${profileId}...`);
-      }
+      this.showFeedback(slot, runtimeId, 'info', `Loading ${profileId}...`);
 
       if (store) store.pokePoll();
 
@@ -1008,14 +984,6 @@ class RuntimeLaunchPanel {
         this.boundCollapseHandlers[`pg-${slot}-${rt}`] = { el: paramGroup, handler: pgHandler };
       }
 
-      const effectiveLaunch = document.getElementById(`effective-launch-${slot}-${rt}`);
-      if (effectiveLaunch) {
-        const elHandler = () => {
-          if (store) store.setEffectiveLaunchOpen(slot, rt, effectiveLaunch.open);
-        };
-        effectiveLaunch.addEventListener('toggle', elHandler);
-        this.boundCollapseHandlers[`el-${slot}-${rt}`] = { el: effectiveLaunch, handler: elHandler };
-      }
     }
   }
 

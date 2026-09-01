@@ -139,18 +139,8 @@ _UPDATABLE_INSTANCE_FIELDS = {
     "created_by", "created_at",
 }
 
-# UI-value fields settable via update_runtime_ui_values.
-# Disjoint from bounds (Assessment-Center-written) and from lifecycle (writer:
-# update_status / RuntimeLifecycleStore).
-_UI_VALUE_FIELDS = {
-    "kv_cache_budget_ui_value", "kv_cache_budget_ui_min",
-    "kv_cache_dtype_ui_value",
-    "max_context_ui_value", "max_context_ui_min",
-    "worker_context_ui_value",
-}
-
 # Bounds fields settable via update_runtime_bounds.
-# Disjoint from UI-values; written by Assessment Center, not by S2.
+# Written by Assessment Center, not by S2.
 _BOUNDS_FIELDS = {
     "context_max_technical", "context_ui_max",
     "kv_cache_budget_max_technical", "kv_cache_budget_ui_max",
@@ -162,7 +152,7 @@ _BOUNDS_FIELDS = {
 # outside the sanctioned facades must not call these directly. The contract is
 # in the class docstring; this list is only its machine-checkable form.
 # B3 (snapshot-trigger) classification of these writes:
-#   add/update/delete_instance, update_runtime_ui_values, update_runtime_bounds
+#   add/update/delete_instance, update_runtime_bounds
 #       -> durable-curated state (snapshot-worthy; written by their sanctioned
 #          owner, see the write-surface guard's per-method origins)
 #   update_status -> runtime-lifecycle / transient (never a snapshot trigger)
@@ -171,7 +161,6 @@ RAW_WRITE_METHODS = frozenset({
     "update_instance",
     "delete_instance",
     "update_status",
-    "update_runtime_ui_values",
     "update_runtime_bounds",
 })
 
@@ -570,74 +559,8 @@ class RegistryStore:
         return _row_to_instance(row) if row else None
 
     # ==================================================================
-    # UI-VALUE + BOUNDS WRITERS
+    # BOUNDS WRITER
     # ==================================================================
-
-    def update_runtime_ui_values(
-        self, runtime_profile_id: str, /, **fields: Any
-    ) -> bool:
-        """Update operator-chosen UI values on a runtime instance.
-
-        Allowed fields: _UI_VALUE_FIELDS —
-        kv_cache_budget_ui_value, kv_cache_budget_ui_min,
-        kv_cache_dtype_ui_value, max_context_ui_value,
-        max_context_ui_min, worker_context_ui_value.
-
-        This method writes neither bounds (Assessment-Center-owned) nor
-        lifecycle columns (RuntimeLifecycleStore-owned). Attempts to set
-        anything outside _UI_VALUE_FIELDS raise ValueError.
-
-        Validation:
-          - kv_cache_dtype_ui_value (when not None) must appear in the
-            instance's kv_cache_dtype_allowed JSON list.
-          - worker_context_ui_value (when not None) must be ≤ the
-            instance's worker_context_limit (when set).
-
-        Returns True if the instance existed.
-        """
-        bad = set(fields) - _UI_VALUE_FIELDS
-        if bad:
-            raise ValueError(
-                f"update_runtime_ui_values: forbidden fields {bad}. "
-                f"Allowed: {sorted(_UI_VALUE_FIELDS)}"
-            )
-        if not fields:
-            return self.get_instance(runtime_profile_id) is not None
-
-        # Validation needs the current instance for cap/allowed-list checks.
-        inst = self.get_instance(runtime_profile_id)
-        if inst is None:
-            return False
-
-        dtype_value = fields.get("kv_cache_dtype_ui_value")
-        if dtype_value is not None:
-            allowed = inst.kv_cache_dtype_allowed_list
-            if dtype_value not in allowed:
-                raise ValueError(
-                    f"kv_cache_dtype_ui_value '{dtype_value}' not in "
-                    f"kv_cache_dtype_allowed {allowed} for "
-                    f"'{runtime_profile_id}'."
-                )
-
-        wctx_value = fields.get("worker_context_ui_value")
-        if wctx_value is not None and inst.worker_context_limit is not None:
-            if wctx_value > inst.worker_context_limit:
-                raise ValueError(
-                    f"worker_context_ui_value {wctx_value} exceeds "
-                    f"worker_context_limit {inst.worker_context_limit} for "
-                    f"'{runtime_profile_id}'."
-                )
-
-        fields["last_updated"] = _now_iso()
-        sets = ", ".join(f"{k} = ?" for k in fields)
-        vals = list(fields.values()) + [runtime_profile_id]
-        cur = self._conn.execute(
-            f"UPDATE runtime_instances SET {sets} "
-            f"WHERE runtime_profile_id = ?",
-            vals,
-        )
-        self._conn.commit()
-        return cur.rowcount > 0
 
     def update_runtime_bounds(
         self, runtime_profile_id: str, /, **fields: Any
@@ -649,8 +572,7 @@ class RegistryStore:
         kv_cache_budget_max_technical, kv_cache_budget_ui_max,
         kv_cache_dtype_allowed.
 
-        Disjoint from _UI_VALUE_FIELDS. Written by the Assessment Center,
-        not by S2.
+        Written by the Assessment Center, not by S2.
 
         Returns True if the instance existed.
         """
@@ -695,5 +617,4 @@ class RegistryStore:
              r["runtime_status_since"])
             for r in cur.fetchall()
         ]
-
 
