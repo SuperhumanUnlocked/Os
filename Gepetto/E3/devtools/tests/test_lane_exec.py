@@ -96,11 +96,18 @@ _BASETEMP_ROOT = Path(r"D:\Temp")
 
 
 def expected_basetemp(gate, lane_no, elevated=None):
-    """The directory policy entitles this gate, lane and privilege level to."""
+    """The directory policy entitles this gate, lane and privilege level to.
+
+    T1 and T2 have separate leaves (BL-138). They shared one until this AP, and
+    the wrapper deletes the leaf it is given, so a T1 child spawned from a suite
+    running under T2 of the same lane targeted the live session's own basetemp.
+    """
     if elevated is None:
         elevated = _ELEVATED
-    stem = "pytest-scoped-lane-" if gate == "T0" else "pytest-exec-lane-"
-    name = stem + str(lane_no)
+    if gate == "T0":
+        name = "pytest-scoped-lane-" + str(lane_no)
+    else:
+        name = "pytest-exec-" + gate.lower() + "-lane-" + str(lane_no)
     if elevated:
         name += "-elevated"
     return _BASETEMP_ROOT / name
@@ -879,6 +886,50 @@ class TestBasetempOwnership:
 # === no route lets the caller choose the basetemp ===
 
 class TestBasetempCollisions:
+    def test_every_execution_context_owns_a_distinct_basetemp(self):
+        """BL-138. No two (gate, lane, privilege) triples may share a leaf.
+
+        Section 5 of the wrapper DELETES the leaf it is given, so two contexts
+        that share one are two runs that delete each other's tmp tree. T1 and T2
+        shared `pytest-exec-lane-<Lane>` until this AP, which is why the
+        plan-bound T1 case had to skip rather than run whenever the suite itself
+        was executing under T1 or T2 of lane 1.
+        """
+        triples = [
+            (gate, lane_no, elevated)
+            for gate in ("T0", "T1", "T2")
+            for lane_no in (1, 2)
+            for elevated in (False, True)
+        ]
+        leaves = {
+            triple: expected_basetemp(triple[0], triple[1], elevated=triple[2])
+            for triple in triples
+        }
+        assert len(set(leaves.values())) == len(triples), leaves
+
+    @pytest.mark.parametrize("lane_no", [1, 2])
+    def test_t1_and_t2_of_one_lane_are_separate_leaves(self, lane_no):
+        """The specific collision this AP removed, named rather than implied."""
+        t1 = expected_basetemp("T1", lane_no)
+        t2 = expected_basetemp("T2", lane_no)
+        assert t1 != t2
+        assert t1.name == "pytest-exec-t1-lane-%d%s" % (
+            lane_no, "-elevated" if _ELEVATED else "",
+        )
+        assert t2.name == "pytest-exec-t2-lane-%d%s" % (
+            lane_no, "-elevated" if _ELEVATED else "",
+        )
+
+    @pytest.mark.parametrize("lane_no", [1, 2])
+    def test_t0_keeps_its_own_unchanged_leaf(self, lane_no):
+        """T0 is scoped, not plan-bound, and this AP does not move it."""
+        scoped = expected_basetemp("T0", lane_no)
+        assert scoped.name == "pytest-scoped-lane-%d%s" % (
+            lane_no, "-elevated" if _ELEVATED else "",
+        )
+        assert scoped != expected_basetemp("T1", lane_no)
+        assert scoped != expected_basetemp("T2", lane_no)
+
     def test_basetemp_in_command_is_rejected(self, lane):
         """A CLI --basetemp beats PYTEST_ADDOPTS, so it is refused, not merged."""
         r = run_tool(_PWSH, lane,

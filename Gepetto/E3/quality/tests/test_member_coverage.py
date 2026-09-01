@@ -57,7 +57,9 @@ from Gepetto.E3.quality.contracts import member_is_bound
 from Gepetto.E3.quality.member_coverage import (
     PLUGIN_MODULE,
     TRACE_OPTION,
+    TRACE_SCHEMA,
     load_reported_nodeids,
+    load_reported_nodes,
     node_trace_path,
     provider_environment,
     selector_matches_nodeid,
@@ -82,6 +84,44 @@ def test_xfail() -> None:
     assert False
 """
 _MANY = "\n".join(f"def test_item_{index}() -> None:\n    assert True\n" for index in range(8))
+
+# BL-138. A member every one of whose nodes skipped ran nothing, and pytest still
+# exits 0 -- so before trace v2 it was attested PASS. `_ALL_SKIPPED` is that
+# member; `_ONE_LIVE_ONE_SKIPPED` is the shape the rule must NOT refuse, because
+# it is `TestEvidencePlanCutover`: two cases skip by design to protect the live
+# session's basetemp while the rest really run.
+_ALL_SKIPPED = """\
+import pytest
+
+@pytest.mark.skip(reason="mapped basetemp is this session's own")
+def test_first() -> None:
+    assert False
+
+@pytest.mark.skip(reason="mapped basetemp is this session's own")
+def test_second() -> None:
+    assert False
+"""
+_ONE_LIVE_ONE_SKIPPED = """\
+import pytest
+
+def test_live() -> None:
+    assert True
+
+@pytest.mark.skip(reason="mapped basetemp is this session's own")
+def test_guarded() -> None:
+    assert False
+"""
+_TEARDOWN_FAILS = """\
+import pytest
+
+@pytest.fixture
+def breaks_on_teardown():
+    yield
+    raise AssertionError("teardown")
+
+def test_body_passes(breaks_on_teardown) -> None:
+    assert True
+"""
 
 
 def context():
@@ -148,6 +188,28 @@ def pair_plan(catalog):
 def write_pair(root: Path) -> None:
     (root / "present.py").write_text(_PRESENT, encoding="utf-8")
     (root / "ghost.py").write_text(_GHOST, encoding="utf-8")
+
+
+def write_pair_with(root: Path, ghost_source: str) -> None:
+    """`write_pair`, but the second member really reports nodes."""
+    (root / "present.py").write_text(_PRESENT, encoding="utf-8")
+    (root / "ghost.py").write_text(ghost_source, encoding="utf-8")
+
+
+def run_pair_batch(catalog, plan, batch, tmp_path):
+    return execute_plan_batch(
+        plan=plan,
+        catalog=catalog,
+        invocation_gate=plan.requested_gate,
+        batch_id=batch.id,
+        actual_context=batch.required_context,
+        lane_root=tmp_path,
+        canonical_python=Path(sys.executable),
+        powershell_path=Path("pwsh"),
+        source_probe=lambda: plan.source_identity,
+        pytest_basetemp=tmp_path / "basetemp",
+        runner=_repo_pythonpath_runner,
+    )
 
 
 def _repo_pythonpath_runner(argv, cwd):
@@ -306,6 +368,28 @@ class TestTraceFailureClosed:
         with pytest.raises(ContractError, match="malformed"):
             load_reported_nodeids(path)
 
+    def test_a_v1_trace_is_malformed_to_a_v2_reader(self, tmp_path):
+        # Deliberate, not an oversight. v1 carried no outcome, so accepting one
+        # would restore exactly the blindness v2 removes: every node would read
+        # as evidence again. `prepare_node_trace` unlinks a stale trace before
+        # each invocation, so a v1 file can only arrive by accident.
+        path = tmp_path / "trace.nodeids"
+        path.write_text(
+            json.dumps({"schema": "gepetto-node-trace-v1", "nodeids": ["a.py::test"]}),
+            encoding="utf-8",
+        )
+        with pytest.raises(ContractError, match="malformed"):
+            load_reported_nodes(path)
+
+    def test_an_undeclarable_outcome_is_malformed(self, tmp_path):
+        path = tmp_path / "trace.nodeids"
+        path.write_text(
+            json.dumps({"schema": TRACE_SCHEMA, "nodes": {"a.py::test": "errored"}}),
+            encoding="utf-8",
+        )
+        with pytest.raises(ContractError, match="nodes are malformed"):
+            load_reported_nodes(path)
+
 
 class TestReportedIdentity:
     def test_skip_and_xfail_establish_execution_identity(self, tmp_path):
@@ -323,6 +407,42 @@ class TestReportedIdentity:
         assert names == {f"test_item_{index}" for index in range(8)}
         assert not list(trace.parent.glob(trace.name + ".shard.*"))
 
+    def test_trace_records_an_outcome_for_every_reported_node(self, tmp_path):
+        # MUST 1. The identity set is unchanged from v1 -- what is new is that
+        # each node now says whether it actually ran.
+        code, trace, output = _run_plugin(tmp_path, _IDENTITY)
+        assert code == 0, output
+        outcomes = {
+            node.rpartition("::")[2]: outcome
+            for node, outcome in load_reported_nodes(trace).items()
+        }
+        assert outcomes == {
+            "test_pass": "passed",
+            "test_skip": "skipped",
+            # An xfail arrives as `skipped` and is counted as such: it produced
+            # no evidence either.
+            "test_xfail": "skipped",
+        }
+
+    def test_a_failing_teardown_outranks_a_passing_body(self, tmp_path):
+        # Worst-wins across setup/call/teardown. A node whose teardown failed
+        # did not pass, however green its body was.
+        code, trace, output = _run_plugin(tmp_path, _TEARDOWN_FAILS)
+        assert code != 0, output
+        assert load_reported_nodes(trace) == {
+            "suite.py::test_body_passes": "failed",
+        }
+
+    def test_xdist_merge_keeps_the_outcome_of_every_shard(self, tmp_path):
+        code, trace, output = _run_plugin(tmp_path, _ONE_LIVE_ONE_SKIPPED, extra=("-n", "auto"))
+        assert code == 0, output
+        outcomes = {
+            node.rpartition("::")[2]: outcome
+            for node, outcome in load_reported_nodes(trace).items()
+        }
+        assert outcomes == {"test_live": "passed", "test_guarded": "skipped"}
+        assert not list(trace.parent.glob(trace.name + ".shard.*"))
+
     def test_deselected_test_is_not_reported(self, tmp_path):
         source = (
             "import pytest\n"
@@ -336,6 +456,41 @@ class TestReportedIdentity:
         assert code == 0, output
         names = {item.rpartition("::")[2] for item in load_reported_nodeids(trace)}
         assert names == {"test_keep"}
+
+
+class TestAllSkippedMember:
+    """BL-138. Reporting a node is not the same as running one."""
+
+    def test_a_member_whose_every_node_skipped_refuses_pass(self, tmp_path):
+        # MUST 2. pytest exits 0 on a suite of skips, so nothing else in the
+        # chain objects; this refusal is the only thing between a skipped
+        # member and a PASS attestation.
+        catalog = two_member_catalog()
+        plan = pair_plan(catalog)
+        write_pair_with(tmp_path, _ALL_SKIPPED)
+        with pytest.raises(ContractError, match="only SKIPPED"):
+            run_pair_batch(catalog, plan, plan.batches[0], tmp_path)
+
+    def test_one_live_node_is_enough_to_satisfy_the_member(self, tmp_path):
+        # MUST 2, the coarse half, asserted so the coarseness is a decision and
+        # not an accident. This is `TestEvidencePlanCutover`'s shape: two of its
+        # seven nodes skip by design to protect the live session's basetemp.
+        # Refusing on `any` skipped node would block a green gate for the wrong
+        # reason; narrowing it further needs plan-time applicability.
+        catalog = two_member_catalog()
+        plan = pair_plan(catalog)
+        write_pair_with(tmp_path, _ONE_LIVE_ONE_SKIPPED)
+        receipt = run_pair_batch(catalog, plan, plan.batches[0], tmp_path)
+        assert receipt.provider_result.passed
+
+    def test_the_refusal_names_the_member_it_refused(self, tmp_path):
+        catalog = two_member_catalog()
+        plan = pair_plan(catalog)
+        write_pair_with(tmp_path, _ALL_SKIPPED)
+        with pytest.raises(ContractError) as raised:
+            run_pair_batch(catalog, plan, plan.batches[0], tmp_path)
+        assert "pytest:ghost.py" in str(raised.value)
+        assert "pytest:present.py" not in str(raised.value)
 
 
 class TestCoveringMockStillPass:

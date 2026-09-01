@@ -35,7 +35,14 @@ from pathlib import Path
 from .catalog import FULL_PYTEST_PROVIDER, PYTEST_PROVIDER
 from .catalog_devinfra import ELEVATED_PYTEST_PROVIDER
 from .contracts import EvidencePlan, ProviderBatch, ProviderOutcome
-from .gepetto_node_trace import PLUGIN_MODULE, TRACE_OPTION, TRACE_SCHEMA
+from .gepetto_node_trace import (
+    OUTCOMES,
+    PASSED,
+    PLUGIN_MODULE,
+    SKIPPED,
+    TRACE_OPTION,
+    TRACE_SCHEMA,
+)
 from .identity import ContractError
 
 PLUGIN_DIR = Path(__file__).resolve().parent
@@ -134,10 +141,22 @@ def member_selectors(batch: ProviderBatch) -> tuple[str, ...]:
     )
 
 
-def write_node_trace(path: Path, nodeids: Sequence[str]) -> None:
+def write_node_trace(
+    path: Path, nodeids: Sequence[str], outcome: str = PASSED,
+) -> None:
+    """Write a v2 trace giving every listed node the same outcome.
+
+    The uniform outcome is what a mocked run wants; a real run writes per-node
+    outcomes from the plugin instead.
+    """
+    if outcome not in OUTCOMES:
+        raise ContractError(f"pytest node trace outcome {outcome!r} is not declarable")
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = json.dumps(
-        {"nodeids": sorted(set(nodeids)), "schema": TRACE_SCHEMA},
+        {
+            "nodes": {nodeid: outcome for nodeid in sorted(set(nodeids))},
+            "schema": TRACE_SCHEMA,
+        },
         separators=(",", ":"),
     ).encode("utf-8")
     temporary = path.with_name(path.name + f".{os.getpid()}.tmp")
@@ -157,7 +176,8 @@ def write_covering_trace_from_argv(argv: Sequence[str], batch: ProviderBatch) ->
     write_node_trace(path, member_selectors(batch))
 
 
-def load_reported_nodeids(path: Path) -> tuple[str, ...]:
+def load_reported_nodes(path: Path) -> dict[str, str]:
+    """The invocation's reported nodes, each mapped to its outcome."""
     if not path.is_file():
         raise ContractError(f"pytest node trace is missing: {path}")
     try:
@@ -166,31 +186,64 @@ def load_reported_nodeids(path: Path) -> tuple[str, ...]:
         raise ContractError(f"pytest node trace is unreadable: {error}") from error
     if not isinstance(raw, dict) or raw.get("schema") != TRACE_SCHEMA:
         raise ContractError("pytest node trace is malformed")
-    nodeids = raw.get("nodeids")
-    if not isinstance(nodeids, list) or not all(
-        isinstance(item, str) and item for item in nodeids
+    nodes = raw.get("nodes")
+    if not isinstance(nodes, dict) or not all(
+        isinstance(key, str) and key and value in OUTCOMES
+        for key, value in nodes.items()
     ):
-        raise ContractError("pytest node trace nodeids are malformed")
-    return tuple(nodeids)
+        raise ContractError("pytest node trace nodes are malformed")
+    return dict(nodes)
+
+
+def load_reported_nodeids(path: Path) -> tuple[str, ...]:
+    return tuple(sorted(load_reported_nodes(path)))
 
 
 def require_bound_member_coverage(plan: EvidencePlan, batch: ProviderBatch) -> None:
-    """Refuse PASS when any bound pytest-family member reported zero nodes."""
+    """Refuse PASS when a bound member reported no node, or only skipped ones.
+
+    Two refusals, one rule: a member satisfies its Family only by really running.
+
+    The second is BL-138's. A member every one of whose nodes skipped executed
+    nothing, and pytest still exits 0 -- so before v2 it was attested PASS. The
+    rule is deliberately COARSE: one non-skipped node is enough. A per-node rule
+    would refuse `TestEvidencePlanCutover`, whose two basetemp cases skip by
+    design to protect the live session's tmp tree while its other five really
+    run, and refusing that is a green gate blocked for the wrong reason.
+    Narrowing it further needs plan-time applicability, not a stricter count.
+    """
     if batch.provider not in PYTEST_FAMILY_PROVIDERS:
         return
-    reported = load_reported_nodeids(node_trace_path(plan, batch))
-    uncovered = [
-        reference.member_id
-        for reference in batch.members
-        if not any(
-            selector_matches_nodeid(member_selector(reference.member_id), node)
-            for node in reported
-        )
-    ]
+    reported = load_reported_nodes(node_trace_path(plan, batch))
+    uncovered: list[str] = []
+    all_skipped: list[str] = []
+    for reference in batch.members:
+        selector = member_selector(reference.member_id)
+        seen = False
+        live = False
+        for node, outcome in reported.items():
+            if not selector_matches_nodeid(selector, node):
+                continue
+            seen = True
+            if outcome != SKIPPED:
+                # One non-skipped node settles this member; a full-pytest batch
+                # scans 142 selectors against thousands of nodes, so stop here
+                # exactly as the pre-BL-138 `any(...)` did.
+                live = True
+                break
+        if not seen:
+            uncovered.append(reference.member_id)
+        elif not live:
+            all_skipped.append(reference.member_id)
     if uncovered:
         raise ContractError(
             "bound pytest-family members reported no pytest node: "
             + ", ".join(uncovered)
+        )
+    if all_skipped:
+        raise ContractError(
+            "bound pytest-family members reported only SKIPPED pytest nodes and "
+            "cannot satisfy their Family: " + ", ".join(all_skipped)
         )
 
 

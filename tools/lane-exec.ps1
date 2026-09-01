@@ -31,9 +31,16 @@
     redirect it.
 
         -Gate T0     -> D:\Temp\pytest-scoped-lane-<Lane>
-        -Gate T1     -> D:\Temp\pytest-exec-lane-<Lane>
-        -Gate T2     -> D:\Temp\pytest-exec-lane-<Lane>
+        -Gate T1     -> D:\Temp\pytest-exec-t1-lane-<Lane>
+        -Gate T2     -> D:\Temp\pytest-exec-t2-lane-<Lane>
         -Gate NoTest -> no basetemp, PYTEST_ADDOPTS left untouched
+
+    T1 and T2 have SEPARATE leaves (BL-138). They shared `pytest-exec-lane-<Lane>`
+    until this AP, and section 5 below deletes the leaf it is given: a T1 child
+    spawned from a suite running under the T2 gate of the same lane therefore
+    targeted the directory that suite was keeping its tmp_paths in. The test
+    that exercises the T1 path had to skip rather than delete it, and a skip is
+    not evidence. Separating the leaf removes the collision at its source.
 
     An ELEVATED caller gets the same name with "-elevated" appended, and the
     printed basetemp line always states which one was chosen.
@@ -357,7 +364,13 @@ $env:PYTHONPATH = $LaneRoot
 # === 5. own the basetemp ===
 $Basetemp = ''
 if ($TestGates -contains $GateName) {
-    $leaf = if ($GateName -eq 'T0') { "pytest-scoped-lane-$LaneGiven" } else { "pytest-exec-lane-$LaneGiven" }
+    # The GATE is part of the name too (BL-138), so T1 and T2 of one lane never
+    # share a directory that section 5 is about to delete.
+    $leaf = if ($GateName -eq 'T0') {
+        "pytest-scoped-lane-$LaneGiven"
+    } else {
+        "pytest-exec-$($GateName.ToLowerInvariant())-lane-$LaneGiven"
+    }
     # The privilege level is part of the NAME, which is what keeps an elevated
     # run from ever leaving a directory in the executor's path (F31). Nothing
     # downstream has to check privilege again.
