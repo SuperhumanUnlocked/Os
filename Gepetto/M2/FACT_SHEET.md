@@ -46,7 +46,6 @@ POST /execute {message, runtime, model_id, ...}
 | Flow | `flow/` | ExecutionRouter (routing decision + forwards), ConfirmationHub (S1 pending writes) |
 | Identity | `identity/` | SessionManager, session stores (SQLite + in-memory), SessionRequestStore |
 | Policy | `policy/` | WorkerPolicy evaluation, GovernanceBundle assembly |
-| Clients | `clients/` | S2ProfilesClient (HTTP client to S2) |
 | Boundary | `boundary/` | Reserved (no current components) |
 
 ### Key Components
@@ -61,7 +60,6 @@ POST /execute {message, runtime, model_id, ...}
 | `policy.WorkerPolicy` | Loads `worker_policy.yaml`, evaluates permissions and limits per client |
 | `identity.SessionManager` | External client session lifecycle (create, validate, expire) |
 | `identity.stores.*` | SQLite + in-memory backends for sessions and session requests |
-| `clients.S2ProfilesClient` | HTTP client to S2 for profile data (legacy path, kept for fallback) |
 | `dtos.ui.*` | `UnifiedProfileDTO`, `WorkerModelDTO` — wire contract for `/api/profiles` and `/api/worker/models` |
 
 ---
@@ -92,7 +90,7 @@ also verifies `GEPETTO_CONFIG_FINGERPRINT` during hydration.
 | Key | Used For |
 |-----|----------|
 | `services.workerbee.{host,port}` | S5 base URL (forward target for worker execution) |
-| `services.router.{host,port}` | S2 base URL (forward target for chat + S2ProfilesClient) |
+| `services.router.{host,port}` | S2 base URL (forward target for chat passthrough) |
 | Typed runtime-target Agent projection | Agent URL for live Ollama discovery (`/runtime/ollama/models`) |
 | Typed Heavy projection + Registry row | MainHost-routable Heavy endpoint; Registry retains port/path authority |
 
@@ -108,7 +106,7 @@ configuration failure.
 |------------|---------|--------------|
 | S0 Registry DB (local SQLite) | Profile lookup, endpoint resolution | FATAL at startup |
 | S5 Worker (localhost:8300) | Worker execution (`/run`) | Degraded (worker_ready=false; chat-only) |
-| S2 Router (localhost:8000) | Chat passthrough + S2ProfilesClient | Chat execution fails |
+| S2 Router (localhost:8000) | Chat passthrough | Chat execution fails |
 | Agent (Spark) | Live Ollama model list | Best-effort (Ollama profiles empty if unreachable) |
 
 **Used By:**

@@ -90,7 +90,7 @@ curl http://127.0.0.1:8000/api/ollama/status
 
 ## Config
 
-### router.yaml (Legacy — Ollama engines)
+### router.yaml (Router-owned: backends, engines, health)
 
 | Key | Purpose |
 |-----|---------|

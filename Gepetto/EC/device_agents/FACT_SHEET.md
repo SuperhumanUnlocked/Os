@@ -25,14 +25,20 @@
 `deploy/` = CLI (build/deploy/bootstrap, ops, binding, unit template, `remote/activate.sh` + `remote/bundle_verify.py`). `tests/` in suite (win32 skip: `test_exec_script_success`, POSIX paths — runs for real on device).
 
 ## API
-`/health` (liveness: status, version = `app.__version__`, specs_path, specs_count) · `/info` (inventory, 9 nullable fields from three sources: release-manifest code-adjacent, profile-manifest at parent of `GEPETTO_SCRIPTS_DIR`, identity at `GEPETTO_IDENTITY_FILE`) · resolve/failure/runtime routes (unchanged from origin).
+`/health` (liveness: status, version = `app.__version__`, specs_path, specs_count) · `/info` (inventory, 9 nullable fields from three sources: release-manifest code-adjacent, profile-manifest at parent of `GEPETTO_SCRIPTS_DIR`, identity at `GEPETTO_IDENTITY_FILE`) · `/resolve` (qualified launch contract below) · `/report-failure` (classification + Capability Store) · `/runtime/*` (script execution, Ollama lifecycle).
 
 ## Qualified launch contract
 Each of the six shipped Device Specs owns its model/runtime/image facts and a
 `qualified` block containing fixed context, cache dtype or TRT batch size,
 container, dtype, quantization, parser, and fixed runtime flags. Only
 `defaults.kv_cache_budget` is operator-defaulted and only `kv_cache_budget` is
-listed in `overridables`; every other override returns `UNSUPPORTED_OVERRIDE`.
+listed in `overridables`; every other override key returns
+`UNSUPPORTED_OVERRIDE`. Its **value** is checked before any range comparison: a
+non-number, a `bool`, or a non-finite number returns
+`INVALID_NUMERIC_VALUE` on `kv_cache_budget` inside the normal response
+envelope, never a transport error. Strings are refused rather than coerced, so
+`"0.8"` is a malformed request and not a budget. A valid number then follows the
+existing minimum/clamp/warning semantics unchanged.
 Which launch fact sits at which argv position is read from
 `exec_template.argv` by one projection in `app/core/spec_loader.py`
 (`placeholder_key` / `argv_placeholder_positions`), shared by the resolver and by
