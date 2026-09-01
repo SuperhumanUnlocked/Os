@@ -74,6 +74,13 @@
 	# UI Static Files (Fallback Handler - MUST BE LAST!)
 	handle {
 		root * "{$GEPETTO_UI_ROOT}"
+		# Always revalidate. Without this the browser applies heuristic freshness
+		# and can keep running retired UI code indefinitely: a cached pre-AP-6
+		# panel kept sending the retired `max_context` override, which the Agent
+		# refuses, so every start failed before execution while the server was
+		# serving the correct bytes all along. ETag/Last-Modified still make the
+		# revalidation a cheap 304 when nothing changed.
+		header Cache-Control "no-cache"
 		file_server
 	}
 }

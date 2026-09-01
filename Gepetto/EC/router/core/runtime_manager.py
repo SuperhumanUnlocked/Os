@@ -63,6 +63,31 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def _agent_refusal_codes(payload: object) -> str:
+    """The Agent's own error codes/fields, appended to a refusal — never its text.
+
+    The Agent already names exactly why it refused (e.g. UNSUPPORTED_OVERRIDE on
+    `max_context` from a stale client). Reporting only "did not validate" tells
+    the operator nothing they can act on, which is how one rejected request gets
+    retried unchanged. Codes and field names are contract vocabulary and safe to
+    surface; the Agent's message may quote submitted values, so it stays out.
+    """
+    if not isinstance(payload, dict):
+        return ""
+    codes: list[str] = []
+    for error in payload.get("errors") or []:
+        if not isinstance(error, dict):
+            continue
+        code = error.get("code")
+        if not isinstance(code, str) or not code:
+            continue
+        field = error.get("field")
+        codes.append(
+            f"{code}({field})" if isinstance(field, str) and field else code
+        )
+    return f" [{', '.join(codes)}]" if codes else ""
+
+
 class RuntimeManager:
     """
     Manages Heavy Slot lifecycle.
@@ -382,7 +407,10 @@ class RuntimeManager:
 
         payload = result.payload
         if not isinstance(payload, dict) or payload.get("validated") is not True:
-            self._set_error("AGENT_RESOLVE_INVALID: qualified launch did not validate")
+            self._set_error(
+                "AGENT_RESOLVE_INVALID: qualified launch did not validate"
+                + _agent_refusal_codes(payload)
+            )
             return self._ABORT
 
         self._warnings = payload.get("warnings", [])

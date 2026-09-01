@@ -3,7 +3,7 @@
 # Component: "Gepetto.EC.DeviceAgents"
 # FilePath: "Gepetto/EC/device_agents/FACT_SHEET.md"
 # Title: "Device Agent — Fact Sheet & Deploy Guide"
-# Version: "1.0.5"
+# Version: "1.0.6"
 # Status: "Production (live on spark-509a)"
 # Summary: >
 #   Authoritative component doc for the device agent: structure, API, deploy

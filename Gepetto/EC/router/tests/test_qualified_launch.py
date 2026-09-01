@@ -130,3 +130,58 @@ def test_runtime_manager_has_no_legacy_empty_argv_launch_source():
     assert "Starting with safe defaults" not in source
     assert "legacy, no argv" not in source
     assert "argv = []" not in source
+
+
+# ---------------------------------------------------------------------------
+# The refusal the operator actually reads
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_agent_refusal_names_the_rejected_field():
+    """A refused launch must carry the Agent's own code and field.
+
+    The real AP-X-2 failure: a cached panel sent the retired `max_context`
+    override, the Agent answered UNSUPPORTED_OVERRIDE(max_context), and the
+    Router reported only "qualified launch did not validate" — so the same
+    rejected request was retried three times.
+    """
+    payload = {
+        "validated": False,
+        "errors": [{
+            "code": "UNSUPPORTED_OVERRIDE",
+            "field": "max_context",
+            "message": "Parameter 'max_context' is not overridable. Allowed: ['kv_cache_budget']",
+        }],
+    }
+    manager = _manager()
+    with patch(
+        "Gepetto.EC.router.core.runtime_manager._resolve_via_agent",
+        new=AsyncMock(return_value=AgentResolveResult(ok=True, payload=payload)),
+    ):
+        result = await manager._resolve_phase(_profile(), {"max_context": 32768})
+
+    assert result is manager._ABORT
+    error = manager.get_status()["last_error"]
+    assert error.startswith("AGENT_RESOLVE_INVALID:")
+    assert "UNSUPPORTED_OVERRIDE" in error
+    assert "max_context" in error
+    # The Agent's message may quote submitted values; it stays out.
+    assert "is not overridable" not in error
+
+
+@pytest.mark.asyncio
+async def test_refusal_without_codes_stays_generic_and_sanitized():
+    """A payload carrying only free text adds nothing and leaks nothing."""
+    manager = _manager()
+    with patch(
+        "Gepetto.EC.router.core.runtime_manager._resolve_via_agent",
+        new=AsyncMock(return_value=AgentResolveResult(
+            ok=True, payload={"validated": False, "errors": [{"message": "secret"}]},
+        )),
+    ):
+        await manager._resolve_phase(_profile(), {})
+
+    error = manager.get_status()["last_error"]
+    assert error == "AGENT_RESOLVE_INVALID: qualified launch did not validate"
+    assert "secret" not in error

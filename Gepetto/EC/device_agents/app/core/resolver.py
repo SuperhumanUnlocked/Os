@@ -28,6 +28,7 @@ Phase: "2.9.6.4"
 """
 
 import logging
+import math
 from typing import List
 
 from ..platform.linux.container_inspector import DockerInspector
@@ -51,6 +52,32 @@ from .spec_loader import (
 )
 
 logger = logging.getLogger("spark-agent.resolver")
+
+
+def _numeric_value_error(param: str, value: object) -> Error | None:
+    """Reject a value that cannot carry numeric meaning, before any comparison.
+
+    `bool` is excluded despite subclassing `int`: True would otherwise compare as
+    1.0 and clamp into a real budget. NaN/inf are excluded because every
+    comparison against them is False, so such a value would slip past both the
+    minimum abort and the maximum clamp and reach argv unaltered.
+
+    Returns the failure, or None when the value is a usable number. Strings are
+    never coerced -- "0.8" is a malformed request, not a budget.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return Error(
+            code="INVALID_NUMERIC_VALUE",
+            field=param,
+            message=f"{param} must be a number, got {type(value).__name__}",
+        )
+    if not math.isfinite(value):
+        return Error(
+            code="INVALID_NUMERIC_VALUE",
+            field=param,
+            message=f"{param} must be a finite number",
+        )
+    return None
 
 
 def resolve(request: ResolveRequest) -> ResolveResponse:
@@ -142,6 +169,10 @@ def resolve(request: ResolveRequest) -> ResolveResponse:
         constraint_type = constraint.get("type", "numeric")
         
         if constraint_type == "numeric":
+            numeric_error = _numeric_value_error(param, value)
+            if numeric_error is not None:
+                return ResolveResponse(validated=False, errors=[numeric_error])
+
             # Get effective range (runtime_overrides take precedence)
             base_range = constraint.get("base_range", {"min": 0.0, "max": 1.0})
             runtime_overrides = constraint.get("runtime_overrides", {}).get(runtime, {})

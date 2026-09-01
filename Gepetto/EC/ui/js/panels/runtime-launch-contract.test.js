@@ -179,3 +179,60 @@ test('rendered KV control is a discrete optional selector with ceiling first', (
   assert.deepStrictEqual(values, ['0.85', '0.75', '0.65', '0.55', '']);
   assert.match(html, /Device Spec default/);
 });
+
+test('the exact AP-X-2 failed-resolve status renders ERROR, never unknown-running', () => {
+  // Verbatim /api/heavy/status after the real refused load: the launch never
+  // reached _start_phase, so Heavy supplies no active identifiers. Attributing
+  // a phantom running runtime here is what showed the operator a false
+  // recovery state on top of an ordinary failure.
+  const store = statusStoreWithOneSlot();
+  store._applyHeavy({
+    state: 'ERROR',
+    active_profile_id: null,
+    active_runtime: null,
+    since: '2026-09-01T15:33:38.529682+00:00',
+    last_error: 'AGENT_RESOLVE_INVALID: qualified launch did not validate [UNSUPPORTED_OVERRIDE(max_context)]',
+    health_checks: null,
+    warnings: [],
+  });
+
+  assert.strictEqual(store.getActiveHeavy().state, 'ERROR');
+  for (const rt of ['vllm', 'tensorrt']) {
+    const s = store.getRuntimeState('internal_2', rt);
+    assert.strictEqual(s.state, 'OFF');
+    assert.notStrictEqual(s.state, 'UNKNOWN_RUNNING_PROFILE');
+  }
+});
+
+test('unknown-running still requires real active evidence', () => {
+  // The guard must not have been widened into "never unattributable": a Heavy
+  // lane that DOES report an active runtime it cannot attribute still needs the
+  // recovery control.
+  const store = statusStoreWithOneSlot();
+  store._unknownProfileRetryDone = true;
+  store._applyHeavy({
+    state: 'READY', active_runtime: 'vllm', active_profile_id: 'not-in-registry',
+  });
+  assert.strictEqual(
+    store.getRuntimeState('internal_2', 'vllm').state,
+    'UNKNOWN_RUNNING_PROFILE',
+  );
+});
+
+test('UI assets are served with revalidation, so a stale panel cannot persist', () => {
+  // The served bytes were correct throughout the AP-X-2 failure; the browser
+  // simply never asked for them again. Without an explicit Cache-Control the
+  // client applies heuristic freshness and can run retired UI code for as long
+  // as it likes — which is how a pre-AP-6 panel kept emitting `max_context`.
+  const caddyfile = fs.readFileSync(
+    path.join(__dirname, '..', '..', '..', 'caddy', 'Caddyfile'), 'utf8',
+  );
+  // lastIndexOf: the phrase also appears in the file's top route summary, and
+  // that prose mentions file_server, which would invert the ordering check.
+  const uiHandler = caddyfile.slice(caddyfile.lastIndexOf('UI Static Files'));
+  assert.match(uiHandler, /header\s+Cache-Control\s+"no-cache"/);
+  assert.ok(
+    uiHandler.indexOf('header') < uiHandler.indexOf('file_server'),
+    'the header directive must be inside the UI handler, before file_server',
+  );
+});
