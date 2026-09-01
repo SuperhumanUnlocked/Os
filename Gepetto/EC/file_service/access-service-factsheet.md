@@ -1,9 +1,9 @@
 # Access Service - Fact Sheet
 
 **Component:** Gepetto.EC.FileService  
-**Fact Sheet Version:** v4.0.0  
-**Describes Code Version:** v1.8.0 (Post BL-046 + BL-051 + BL-05Y + BL-05W)  
-**Last Updated:** 2026-05-12  
+**Fact Sheet Version:** v4.0.1
+**Describes Code Version:** BL-139 AP-7
+**Last Updated:** 2026-08-31
 **Maintainer:** Mirko Kubin  
 **Status:** Production-Ready (full suite green, 1715 tests)
 
@@ -88,7 +88,7 @@
 **Session Requests:** SQLite-backed in `access.db` (pending approval requests from external clients)  
 **Pending Writes:** SQLite-backed in `access.db` (table `pending_writes`, BL-05X) + payload files (see below)  
 **Pending Payloads:** `EC/file_service/data/pending_payloads/req_*.txt` (temp files, cleaned on every terminal state — rejected/expired/executed/failed)  
-**Config:** none local. Network topology is a typed projection of canonical `Gepetto.config`; invalid/missing config and campaign-fingerprint mismatch fail startup. Identity/auth/workspace comes from `governance.db`; timing defaults are code constants (BL-132 AP-2A retired `service.yaml`).
+**Configuration boundary:** no Access-local runtime config file and no local MainHost topology authority. Network topology is a typed projection of canonical `Gepetto.config`; invalid/missing config and campaign-fingerprint mismatch fail startup. Identity/auth/workspace comes from `governance.db`; timing defaults are Access/M² code contracts. Registered process-boundary ENV supplies MCP identity/debug and safety ceilings; it does not redefine shared runtime topology (BL-132 AP-2A retired `service.yaml`).
 
 **SQLite Tables (access.db):**
 - `sessions`: client_id, session_id, workspace_root_revision, status, expires_at
@@ -128,7 +128,9 @@ Flags are mutated through `GovernanceTooling` (the sole writer for governance.db
 
 ### Configuration Sources (BL-132 AP-2A — `service.yaml` fully retired)
 
-There is no Access-local config file. Every value has exactly one owner:
+There is no Access-local runtime config file. Access still has legitimate
+domain-local and process-boundary configuration; every value has one named
+owner:
 
 | Value | Owner |
 |-------|-------|
@@ -137,6 +139,15 @@ There is no Access-local config file. Every value has exactly one owner:
 | Session TTL (240 min) | `Gepetto.M2.identity.session_manager.SessionManager` default `timeout_minutes` |
 | Confirmation timeout (60 min) | `Gepetto.M2.flow.confirmation_hub.DEFAULT_CONFIRMATION_TIMEOUT_MINUTES` |
 | Stale-approved grace (300 s) | `Gepetto.EC.file_service.pending_maintenance.DEFAULT_STALE_APPROVED_GRACE_SECONDS` |
+
+| Process/domain input | Owner and lifetime |
+|-------|-------|
+| `GEPETTO_FIND_MAX_SCANNED_ENTRIES`, `GEPETTO_READ_BYTE_CEILING`, `GEPETTO_BATCH_BYTE_CEILING` | Access-owned safety ceilings, registered as `PROCESS_BOUNDARY`; parsed once when `bounds` imports, invalid/empty integer text fails import |
+| `GEPETTO_MCP_DEBUG` | MCP-adapter diagnostic switch, registered as `PROCESS_BOUNDARY`; read once per adapter construction and true only for `1/true/yes/on` |
+| `ACCESS_CLIENT_ID` | Required MCP process identity slot, registered as `PROCESS_BOUNDARY`; missing/empty fails adapter startup |
+| `ACCESS_ADAPTER_ANCHOR` | External-client process binding, registered as `PROCESS_BOUNDARY`; missing/mismatch fails identity closed |
+| `config/claude_desktop_mcp.json.template` | Host-launch template for machine-local MCP client configuration; not an Access runtime config source |
+| `AccessService(config_dir=...)` | Legacy-named dependency-injection seam that relocates the Access data tree for tests; it loads no config file |
 
 The production bind is therefore `services.access.host` — loopback `127.0.0.1` today, not the wildcard the retired file carried.
 

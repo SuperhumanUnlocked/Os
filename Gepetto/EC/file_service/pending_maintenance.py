@@ -40,8 +40,9 @@ from pathlib import Path
 # Stale-approved reconciliation grace window. Records approved within this
 # window are left alone (may be in legitimate execution by another instance);
 # older ones are reconciled to 'failed'.
-# The SINGLE canonical default: the live value is config-driven (AccessService
-# overrides via injection), so there is no second/shadow default.
+# The SINGLE canonical default is this Access-owned code constant.
+# AccessService injects this value into maintenance; there is no external
+# runtime-config source and no second/shadow default.
 DEFAULT_STALE_APPROVED_GRACE_SECONDS = 300
 
 # Orphan payload sweep threshold.
@@ -61,9 +62,9 @@ def run_pending_store_maintenance(
     """Startup-maintenance entry point (reconcile, then sweep).
 
     Called from AccessService.__init__ only when
-    run_startup_maintenance=True (HTTP-adapter deployment). grace_seconds is
-    the config-resolved stale-approved window (AccessService passes it; the
-    default keeps direct callers/tests at the canonical 300 s).
+    run_startup_maintenance=True (HTTP-adapter deployment). ``grace_seconds``
+    is an explicit injection seam; AccessService passes the Access-owned code
+    constant and direct callers/tests default to that same canonical 300 s.
     """
     reconcile_stale_approved(store, payload_dir, grace_seconds=grace_seconds)
     sweep_orphan_payloads(store, payload_dir)
@@ -81,7 +82,7 @@ def reconcile_stale_approved(
     'failed' (structured error in result_json) keeps the state machine clean
     and surfaces it to operator review. (Within-window WHY: see constant.)
 
-    grace_seconds is the config-resolved window (default = the canonical
+    ``grace_seconds`` is the injected window (default = the canonical Access
     constant); it is the ONLY grace source — no second default lives here.
     """
     now = datetime.now(timezone.utc)

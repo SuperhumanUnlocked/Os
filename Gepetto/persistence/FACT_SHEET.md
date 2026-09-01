@@ -19,9 +19,9 @@
 # Persistence Framework — Fact Sheet
 
 **Component:** Gepetto.Persistence
-**Fact Sheet Version:** v1.0.0
-**Describes Code Version:** v1.0.0
-**Last Updated:** 2026-05-11
+**Fact Sheet Version:** v1.0.1
+**Describes Code Version:** BL-139 AP-7
+**Last Updated:** 2026-08-31
 **Maintainer:** Mirko Kubin
 **Status:** Stable
 
@@ -40,6 +40,25 @@ Currently managed:
 | `access` | `access` / EC | `Gepetto/EC/file_service/data/access.db` | `Gepetto/EC/file_service/migrations/` | — | — |
 
 DB registry lives in `db_registry.py` as `_DEFAULT_DB_REGISTRY: dict[str, DbSpec]` (neutral seam; moved out of `cli.py` 2026-07-10 — domain code must never import the CLI, enforced by `tests/test_db_registry_guard.py`).
+
+### Configuration Boundary
+
+Persistence has no local runtime config file, no production ENV reads, and no
+dependency on `Gepetto.config`. That does not mean it has no configuration:
+
+- `db_registry.py` owns repository-relative database, migration, seed,
+  classification and baseline locations for the three registered database
+  roles. `expected_version()` derives its value from the migration files.
+- `Gepetto/MK/policies/resilience_policy.yaml` is the MK-owned resilience
+  policy contract consumed directly by Persistence during preflight. A missing
+  or invalid policy produces the named fail-closed fallback and visible faults;
+  it is not a MainHost runtime-config fallback.
+- Snapshot, recovery-breaker and panic paths derive from the selected database
+  path. Explicit CLI/library paths are invocation or dependency-injection
+  inputs, not competing persistent authorities.
+
+These are Persistence-owned location/recovery contracts (`KEEP LOCAL`), not
+duplicates of BL-139 static runtime facts.
 
 ---
 

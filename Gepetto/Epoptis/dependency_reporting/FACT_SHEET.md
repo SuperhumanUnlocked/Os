@@ -1,9 +1,9 @@
 # Dependency Reporting - Fact Sheet
 
 **Component:** Gepetto.Epoptis.dependency_reporting
-**Fact Sheet Version:** v1.2.0
-**Describes Code Version:** BL-121 (AP-1 … AP-4d-ADD) + BL-133 AP-1, AP-2
-**Last Updated:** 2026-08-23
+**Fact Sheet Version:** v1.2.1
+**Describes Code Version:** BL-139 AP-7
+**Last Updated:** 2026-08-31
 **Maintainer:** Mirko Kubin
 **Status:** Production-Ready
 
@@ -47,7 +47,7 @@ Version drift is NOT an exit condition. The launcher starts, the reporter record
 
 ## State
 
-**Manifest:** `dependency_manifest.yaml` — 12 rows. Hand-maintained only where no machine-readable authoritative source exists; everything else is joined at report time.
+**Manifest:** `dependency_manifest.yaml` — 12 observation rows. It identifies observation subjects and stores facts only where no machine-readable authoritative source exists. Declared values (including `runtime.json` keys) are resolved live through durable anchors; the reporter observes them and never becomes their runtime authority.
 
 **Output:** both replaced atomically per run (temp file, then rename). `reports/` is gitignored.
 | File | Role |
@@ -56,6 +56,22 @@ Version drift is NOT an exit condition. The launcher starts, the reporter record
 | `reports/latest.md` | Rendered view. Lossy and self-declared as such. Carries absolute `generated_at`. |
 
 **Cache:** `.upstream_cache/` — one file per upstream response, ≥24 h, gitignored. Doubles as the offline path.
+
+### Configuration and Host Boundary
+
+Dependency Reporting has observation inputs, not Gepetto runtime authority:
+
+| Input | Classification | Behavior |
+|---|---|---|
+| `--manifest`, `--repo-root`, `--reports-dir` | host/invocation boundary | Selects observation catalog, subject root and output location for this run |
+| `GITHUB_TOKEN` | host/process boundary | Optional GitHub API authentication; empty/whitespace is unset and token values are never reported |
+| `WINGET_DISABLE_INTERACTIVITY` | host integration | Temporarily forced for the Winget subprocess and restored exactly afterward |
+| `GEPETTO_PM_HOME`, `USERPROFILE`, `ProgramFiles`, `SystemRoot` | host-root boundary | Resolves declared portable location tokens; explicit arguments win where provided |
+| `runtime.json`, TOML and other cited declarations | derived/observed | Values are read live by key/text/whole-file anchors; the reporter neither supplies nor defaults them |
+
+The Caddy observation row locates the installed artifact and independently
+anchors `paths.caddy_bin` in `runtime.json` as the location contract. This is a
+conformance observation, not a second source used by Bootstrap or Caddy.
 
 ---
 
