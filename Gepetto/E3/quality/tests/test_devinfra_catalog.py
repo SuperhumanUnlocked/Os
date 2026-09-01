@@ -87,6 +87,7 @@ EXPECTED_IDS = (
     "dev.gate_evidence_verified",
     "dev.mutation_sentinel",
     "dev.lanes_fact_sheet_consistency",
+    "dev.ownership_ratchet",
 )
 
 
@@ -149,11 +150,13 @@ def complete_e3_boundary(catalog: EvidenceCatalog) -> EvidenceCatalog:
 
 
 class TestDevInfraFamilies:
-    def test_exact_frozen_twelve_family_set_and_e3_ownership(self, catalog):
+    def test_exact_frozen_dev_infra_family_set_and_e3_ownership(self, catalog):
+        # Twelve until BL-138 AP-3.2 WO-3 added `dev.ownership_ratchet`. The list
+        # is the pin; the count is a duplicate guard on it.
         assert DEV_INFRA_FAMILY_IDS == EXPECTED_IDS
-        assert len(DEV_INFRA_FAMILY_IDS) == len(set(DEV_INFRA_FAMILY_IDS)) == 12
+        assert len(DEV_INFRA_FAMILY_IDS) == len(set(DEV_INFRA_FAMILY_IDS)) == 13
         assert all(catalog.family(family_id).owner == "E3" for family_id in EXPECTED_IDS)
-        assert {family.owner for family in catalog.families} == {"S1", "M2", "E3", "EC.Bootstrap"}
+        assert {family.owner for family in catalog.families} == {"S1", "M2", "E3", "EC.Bootstrap", "EC.Registry", "EC.Router", "Gepetto.Config"}
 
     def test_every_required_member_resolves_to_current_evidence(self, catalog):
         for family_id in DEV_INFRA_FAMILY_IDS:
@@ -183,8 +186,15 @@ class TestDevInfraFamilies:
             if family_id == "dev.basetemp_privilege_isolation":
                 continue
             assert {member.provider for member in family.members if member.required} == {"pytest"}
-        standard = catalog.family("dev.basetemp_privilege_isolation").members
-        assert sum(member.provider == "pytest" for member in standard) == 2
+        # The invariant, not a census: exactly one member of the one Family that
+        # needs elevation runs elevated, and every other member of it is
+        # standard. Counting the standard members instead pinned the Family's
+        # size, so BL-138 adding `TestLaneConsistency` failed a test about
+        # providers for a reason that had nothing to do with providers.
+        members = catalog.family("dev.basetemp_privilege_isolation").members
+        providers = [member.provider for member in members if member.required]
+        assert providers.count("pytest_elevated") == 1
+        assert set(providers) == {"pytest", "pytest_elevated"}
 
     def test_gate_declaration_and_verified_evidence_are_distinct(self, catalog):
         declaration = catalog.family("dev.gate_declaration")
@@ -455,7 +465,7 @@ class TestDevInfraCatalogInvariants:
         assert catalog.boundary("S1").complete is False
         assert len(catalog.boundary("S1").blocking_family_ids) == 13
         assert catalog.boundary("M2").complete is False
-        assert len(catalog.boundary("M2").blocking_family_ids) == 27
+        assert len(catalog.boundary("M2").blocking_family_ids) == 28
 
     def test_catalog_refactor_preserves_public_shape_and_hygiene(self, catalog):
         provenance = catalog.family("dev.lane_provenance")

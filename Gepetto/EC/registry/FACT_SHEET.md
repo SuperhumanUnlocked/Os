@@ -208,6 +208,6 @@ Test-prep helper: `test_support.apply_registry_migrations(db_path)` runs all mig
 Test path: `Gepetto/EC/registry/tests/`. Run from `D:\Gepetto_Os`:
 
 ```powershell
-uv run --locked python -m pytest Gepetto/EC/registry -v --basetemp=D:\Temp\pytest-exec-lane-1
+uv run --frozen --no-sync python -m pytest Gepetto/EC/registry -v --basetemp=D:\Temp\pytest-manual
 ```
 Basetemp authority is master.md §3 (lane-private names); the value above is the lane-1 example.

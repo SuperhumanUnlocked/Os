@@ -55,6 +55,7 @@ DEV_INFRA_FAMILY_IDS: tuple[str, ...] = (
     "dev.gate_evidence_verified",
     "dev.mutation_sentinel",
     "dev.lanes_fact_sheet_consistency",
+    "dev.ownership_ratchet",
 )
 
 
@@ -112,6 +113,16 @@ def _family(
 
 
 LANE_EXEC_TESTS = "Gepetto/E3/devtools/tests/test_lane_exec.py"
+
+# BL-138. The ratchet is a pair: the guard measures, the inventory records what
+# the measurement is allowed to find. Both are triggers so an edit to either
+# re-runs the guard, and the guard is the only member because it IS the proof.
+# Deliberately under `E3/devtools/` and NOT under `E3/quality/`: anything there
+# is SHARED_GLOBAL_SURFACE, so routine inventory maintenance would plan GLOBAL.
+# The name must never start with `catalog_` either -- `planner._CATALOG_MODULE`
+# prefix-matches it and would force the full sweep on every edit.
+OWNERSHIP_INVENTORY = "Gepetto/E3/devtools/ownership_inventory.json"
+OWNERSHIP_RATCHET_TESTS = "Gepetto/E3/devtools/tests/test_ownership_ratchet.py"
 DEV_LANES_CONTROLLER: tuple[str, ...] = (
     "tools/dev-lanes.ps1",
     "tools/dev-lanes.core.ps1",
@@ -288,6 +299,14 @@ def devinfra_families() -> tuple[EvidenceFamily, ...]:
     lane_exec = LANE_EXEC_TESTS
     return (
         _family(
+            "dev.ownership_ratchet",
+            "Every collected pytest node is either claimed by a catalog Family member or listed in the shrink-only ownership inventory with a disposition.",
+            "ownership_ratchet",
+            (OWNERSHIP_INVENTORY, OWNERSHIP_RATCHET_TESTS),
+            EdgeQuality.DERIVABLE_COMPLETE,
+            (_member(OWNERSHIP_RATCHET_TESTS),),
+        ),
+        _family(
             "dev.lane_provenance",
             "Development commands execute from the assigned lane and canonical package origin.",
             "execution_process_integrity",
@@ -308,6 +327,11 @@ def devinfra_families() -> tuple[EvidenceFamily, ...]:
                 _member(f"{lane_exec}::TestChildEdition"),
                 _member(f"{lane_exec}::TestNoFallback"),
                 _member(f"{lane_exec}::TestWrapperContract"),
+                # BL-138. `-PowerShellPath` is the override half of "binds a
+                # resolved PowerShell 7 child without fallback", and it sits at
+                # module level rather than in one of the classes above, which is
+                # the only reason it was owned by nothing.
+                _member(f"{lane_exec}::test_override_selects_the_given_executable"),
             ),
         ),
         _family(
@@ -319,6 +343,14 @@ def devinfra_families() -> tuple[EvidenceFamily, ...]:
             (
                 _member(f"{lane_exec}::TestGateDeclaration"),
                 _member(f"{lane_exec}::TestNoTestDeclaration"),
+                # BL-138. The plan-bound half of the same property: T1/T2 refuse
+                # without a plan, refuse a free-form command, and T0/NoTest
+                # cannot claim plan-bound evidence. Registrable only since
+                # AP-3.1 -- two of its seven nodes skipped invisibly to protect
+                # the live session's basetemp, so binding it before the trace
+                # recorded outcomes would have banked a member that could be
+                # attested PASS while contributing nothing.
+                _member(f"{lane_exec}::TestEvidencePlanCutover"),
             ),
         ),
         _family(
@@ -334,6 +366,10 @@ def devinfra_families() -> tuple[EvidenceFamily, ...]:
                     provider=ELEVATED_PYTEST_PROVIDER,
                 ),
                 _member(f"{lane_exec}::TestBasetempCollisions"),
+                # BL-138. Lane binding IS basetemp isolation: both cases assert
+                # `basetemp_reported(r) is None`, i.e. that a mislabelled lane
+                # is refused before section 5 touches any directory.
+                _member(f"{lane_exec}::TestLaneConsistency"),
             ),
         ),
         _family(

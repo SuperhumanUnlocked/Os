@@ -130,7 +130,7 @@ class TestM2Families:
         assert M2_FAMILY_IDS == EXPECTED_M2_IDS
         assert len(M2_FAMILY_IDS) == len(set(M2_FAMILY_IDS)) == 20
         assert all(catalog.family(family_id).owner == "M2" for family_id in M2_FAMILY_IDS)
-        assert {family.owner for family in catalog.families} == {"S1", "M2", "E3", "EC.Bootstrap"}
+        assert {family.owner for family in catalog.families} == {"S1", "M2", "E3", "EC.Bootstrap", "EC.Registry", "EC.Router", "Gepetto.Config"}
 
     def test_every_required_member_resolves_to_existing_evidence(self, catalog):
         for family_id in M2_FAMILY_IDS:

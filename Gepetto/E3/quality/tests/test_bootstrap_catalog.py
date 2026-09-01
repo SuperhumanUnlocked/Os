@@ -71,6 +71,7 @@ from Gepetto.E3.quality.catalog_bootstrap import (
     BOOTSTRAP_PREFIX,
     BOOTSTRAP_ROOT,
 )
+from Gepetto.E3.quality.catalog_capabilities import CAPABILITY_PREFIXES
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 
@@ -369,22 +370,36 @@ class TestNeighbourBoundaryFence:
         assert boundary.path_prefixes == prefixes
         assert boundary.complete is complete
 
-    def test_exactly_four_boundaries_exist(self, catalog):
+    def test_exactly_the_declared_boundaries_exist(self, catalog):
+        # Four until BL-138 AP-3.2 WO-2, which registered Registry, Router and
+        # runtime Config on the same provable footing as EC.Bootstrap. The list
+        # is enumerated rather than counted so a boundary cannot appear by
+        # accident and still satisfy an arithmetic check.
         assert {b.owner for b in catalog.owner_boundaries} == {
-            *FENCED_BOUNDARIES, BOOTSTRAP_OWNER
+            *FENCED_BOUNDARIES, BOOTSTRAP_OWNER, *CAPABILITY_PREFIXES
         }
 
-    def test_bootstrap_is_the_only_complete_boundary(self, catalog):
+    def test_every_complete_boundary_has_a_measured_partition(self, catalog):
+        # `complete=True` is a promise the planner acts on, so the set of
+        # boundaries making it is pinned here and each one owes the
+        # two-directional partition proof: EC.Bootstrap in TestCompletenessPartition
+        # below, the three capabilities in test_capability_catalog.py.
         complete = {b.owner for b in catalog.owner_boundaries if b.complete}
-        assert complete == {BOOTSTRAP_OWNER}
+        assert complete == {BOOTSTRAP_OWNER, *CAPABILITY_PREFIXES}
+        assert not complete.intersection(FENCED_BOUNDARIES)
 
-    def test_no_prefix_authority_overlaps_the_new_boundary(self, catalog):
-        others = [
-            prefix
+    def test_no_prefix_authority_overlaps_any_other(self, catalog):
+        # Widened from "does not overlap the bootstrap prefix" to the whole
+        # matrix: with seven boundaries, `owner_for_path` picking the longest
+        # match is only unambiguous while no prefix is a prefix of another.
+        prefixes = [
+            (boundary.owner, prefix)
             for boundary in catalog.owner_boundaries
-            if boundary.owner != BOOTSTRAP_OWNER
             for prefix in boundary.path_prefixes
         ]
-        for prefix in others:
-            assert not BOOTSTRAP_PREFIX.startswith(prefix)
-            assert not prefix.startswith(BOOTSTRAP_PREFIX)
+        for owner, prefix in prefixes:
+            for other_owner, other in prefixes:
+                if owner == other_owner:
+                    continue
+                assert not prefix.startswith(other), (owner, prefix, other_owner, other)
+                assert not other.startswith(prefix), (owner, prefix, other_owner, other)

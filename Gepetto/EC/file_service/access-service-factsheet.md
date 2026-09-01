@@ -243,10 +243,10 @@ Decision flow uses a single governance source (governance.db via MKStore) for al
 ```powershell
 # Module test suite (component-scoped)
 cd D:\Gepetto_Os
-uv run --locked python -m pytest Gepetto\EC\file_service -v
+uv run --frozen --no-sync python -m pytest Gepetto\EC\file_service -v
 
 # Full repo suite — baseline 1715 tests green (master.md §3)
-uv run --locked python -m pytest Gepetto\config\tests Gepetto\EC Gepetto\M2 Gepetto\persistence\tests Gepetto\MK Gepetto\tests -v --basetemp=D:\Temp\pytest-exec-lane-1
+uv run --frozen --no-sync python -m pytest Gepetto\config\tests Gepetto\EC Gepetto\M2 Gepetto\persistence\tests Gepetto\MK Gepetto\tests -v --basetemp=D:\Temp\pytest-manual
 
 # HTTP smoke tests
 curl.exe -s http://127.0.0.1:8100/health | python -m json.tool

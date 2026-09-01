@@ -42,6 +42,7 @@ CROSS_DOMAIN_FAMILY_IDS: tuple[str, ...] = (
     "cross.failure_vocabulary",
     "cross.governance_diagnostics",
     "cross.ui_dto_discipline",
+    "cross.ui_endpoint_dto_discipline",
     "cross.target_smoke",
 )
 
@@ -201,6 +202,18 @@ def cross_domain_families() -> tuple[EvidenceFamily, ...]:
                 "Gepetto/EC/contracts/tests/test_adapter_parity.py",
                 "Gepetto/EC/file_service/adapters/mcp_adapter.py",
                 "Gepetto/EC/file_service/adapters/http_endpoints_fileops.py",
+                # BL-138 R8. The HTTP half of the adapter inventory was reachable
+                # only through its endpoint module: `http_adapter.py` and the
+                # `http_common.py` both adapters share were named by
+                # `s1.http_projection` alone, which is EXPLICIT and therefore
+                # selected before any parity check. An edit to either planned
+                # T1 1/59 and ran `test_http_adapter.py` and nothing else, so
+                # the parity oracle never saw it. Naming them here costs the
+                # bounded plan (measured T1 1/59 -> T2 59/59) and buys the one
+                # thing the bounded plan was missing: proof that the two
+                # adapters still expose the same inventory.
+                "Gepetto/EC/file_service/adapters/http_adapter.py",
+                "Gepetto/EC/file_service/adapters/http_common.py",
                 "Gepetto/EC/file_service/tests/test_mcp_manifest_pilot.py",
                 "Gepetto/EC/file_service/tests/test_http_adapter.py",
                 "Gepetto/EC/file_service/tests/test_mcp_reads.py",
@@ -316,6 +329,14 @@ def cross_domain_families() -> tuple[EvidenceFamily, ...]:
             (
                 "Gepetto/M2/dtos/ui/profiles.py",
                 "Gepetto/M2/tests/test_dtos_ui_profiles.py",
+                # BL-138. The Router half was reachable only through its TEST
+                # file, so an edit to the DTO SOURCE fired nothing. Harmless
+                # while `Gepetto/EC/router/**` was unmapped and every Router
+                # change went GLOBAL anyway; not harmless now that `EC.Router`
+                # is a bounded capability, because the bounded plan would not
+                # have run this Family at all.
+                "Gepetto/EC/router/dtos/ui/factory.py",
+                "Gepetto/EC/router/dtos/ui/runtime.py",
                 "Gepetto/EC/router/tests/test_dtos_ui.py",
                 "Gepetto/EC/file_service/tests/test_dtos_ui.py",
             ),
@@ -339,6 +360,62 @@ def cross_domain_families() -> tuple[EvidenceFamily, ...]:
                 ),
                 _member(
                     "Gepetto/M2/tests/test_dtos_ui_profiles.py::TestPublicImports",
+                    MemberRole.NON_VACUITY,
+                ),
+            ),
+            non_vacuity_required=True,
+        ),
+        _family(
+            "cross.ui_endpoint_dto_discipline",
+            "Every UI-stable endpoint across S1, the Router and M2 declares a response_model resolving to an allowed dtos.ui DTO.",
+            "M2",
+            "ui_endpoint_dto_discipline",
+            # BL-138. The oracle is one AST hook that reads NINE producer
+            # modules across three domains and was, until this AP, a member of
+            # nothing and a trigger of nothing: a GLOBAL run executed it and no
+            # plan ever claimed it. Registering the EC.Router boundary without
+            # this Family would have turned "executed but unattested" into
+            # "neither executed nor attested" for every Router API change --
+            # measured, `EC/router/api/heavy.py` went from 6102 executed nodes
+            # to 195. The trigger list IS the module list the hook parses, so
+            # editing any producer fires the Family that proves it.
+            (
+                "Gepetto/EC/file_service/adapters/http_endpoints_ops_clients.py",
+                "Gepetto/EC/file_service/adapters/http_endpoints_ops_pending.py",
+                "Gepetto/EC/file_service/adapters/http_endpoints_ops_sessions.py",
+                "Gepetto/EC/router/api/clients.py",
+                "Gepetto/EC/router/api/heavy.py",
+                "Gepetto/EC/router/api/ollama.py",
+                "Gepetto/EC/router/api/profiles.py",
+                "Gepetto/EC/router/api/routes.py",
+                "Gepetto/M2/service.py",
+                "Gepetto/tests/test_dto_discipline.py",
+            ),
+            EdgeQuality.DERIVABLE_COMPLETE,
+            (
+                _member(
+                    "Gepetto/tests/test_dto_discipline.py::test_dto_discipline",
+                    MemberRole.ORACLE,
+                ),
+                # The wiring half. The oracle proves each endpoint NAMES a DTO
+                # in an allowed `dtos.ui` module; these prove those modules
+                # actually construct the DTOs they are named for. Both are
+                # already peers of `cross.ui_dto_discipline` -- shared members
+                # are how this catalog expresses one piece of evidence serving
+                # two properties.
+                _member(
+                    "Gepetto/EC/router/tests/test_dtos_ui.py",
+                    MemberRole.WIRING,
+                ),
+                _member(
+                    "Gepetto/EC/file_service/tests/test_dtos_ui.py",
+                    MemberRole.WIRING,
+                ),
+                # `UI_STABLE_ENDPOINTS` is opt-in: the oracle above proves only
+                # what the table lists, so it passes vacuously for an endpoint
+                # nobody added. This member is the guard on the table itself.
+                _member(
+                    "Gepetto/tests/test_dto_discipline.py::test_allowlist_count_matches_expected",
                     MemberRole.NON_VACUITY,
                 ),
             ),

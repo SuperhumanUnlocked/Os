@@ -142,7 +142,10 @@ class TestRelocation:
         # change. Reporting them as ordinary shared surfaces was harmless while
         # GLOBAL swept everything and is not harmless now that D26 lets a plan
         # skip evidence on the strength of a trigger.
+        "Gepetto/E3/quality/catalog_capabilities.py",
         "Gepetto/E3/quality/catalog_devinfra.py",
+        "Gepetto/E3/quality/catalog_m2.py",
+        "Gepetto/E3/quality/catalog_s1.py",
         "Gepetto/E3/quality/catalog_scoped.py",
         "Gepetto/E3/quality/catalog_shared.py",
         "Gepetto/E3/quality/catalog/new.py",
@@ -184,7 +187,8 @@ class TestFrozenFamilies:
             EXPECTED_OWNERS
         )
         assert {family.owner for family in catalog.families} == {
-            "S1", "M2", "E3", "EC.Bootstrap"
+            "S1", "M2", "E3", "EC.Bootstrap",
+            "EC.Registry", "EC.Router", "Gepetto.Config",
         }
         assert catalog.family("m2.identity_binding").owner == "M2"
         assert catalog.family("shared.input_bound_parity").owner == "S1"
@@ -261,14 +265,19 @@ class TestS1Planning:
         assert plan.family_ids == ("s1.workspace_path_containment",)
 
     def test_two_bounded_s1_families_form_exact_union(self, catalog):
+        # The second surface was `adapters/http_common.py` until BL-138 R8 gave
+        # `cross.adapter_parity` a trigger on the HTTP adapter modules, which
+        # correctly broadens them to GLOBAL. What this case proves is the union,
+        # not the HTTP family, so it now pairs containment with pending-write
+        # integrity -- two Families that are still bounded.
         plan = plan_development(changeset(
             catalog,
             entry("Gepetto/EC/file_service/path_resolver.py"),
-            entry("Gepetto/EC/file_service/adapters/http_common.py"),
+            entry("Gepetto/EC/file_service/write_executor.py"),
         ), catalog)
         assert plan.requested_gate is GateLevel.T1
         assert plan.family_ids == (
-            "s1.http_projection", "s1.workspace_path_containment",
+            "s1.pending_write_integrity", "s1.workspace_path_containment",
         )
 
     def test_incomplete_s1_relation_broadens_globally(self, catalog):
@@ -315,10 +324,12 @@ class TestS1Planning:
                 kind=ChangeKind.DELETED,
             ),
         ), catalog)
+        # Rename target moved off `adapters/http_common.py` for the same reason
+        # as the union case above: BL-138 R8 broadens the HTTP adapter modules.
         renamed = plan_development(changeset(
             catalog,
             entry(
-                "Gepetto/EC/file_service/adapters/http_common.py",
+                "Gepetto/EC/file_service/write_executor.py",
                 kind=ChangeKind.RENAMED,
                 old_path="Gepetto/EC/file_service/path_resolver.py",
             ),
@@ -327,7 +338,7 @@ class TestS1Planning:
         assert deleted.family_ids == ("s1.workspace_path_containment",)
         assert renamed.requested_gate is GateLevel.T1
         assert renamed.family_ids == (
-            "s1.http_projection", "s1.workspace_path_containment",
+            "s1.pending_write_integrity", "s1.workspace_path_containment",
         )
 
 
