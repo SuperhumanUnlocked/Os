@@ -33,7 +33,10 @@ filtered out (served live by caller, not via DB).
 import json
 from unittest.mock import MagicMock
 
+import pytest
+
 from Gepetto.EC.registry.models import RuntimeInstance
+from Gepetto.M2.policy.governance_bundle import resolve_context_limit
 from Gepetto.M2.service import _build_profiles_from_registry
 
 
@@ -126,8 +129,37 @@ class TestBuildProfilesFromColumns:
         assert p is not None
         assert p.governance_status is None
         assert p.max_tokens is None
-        # context_limit falls back to context_ui_max
+        # Only context_ui_max is stated, so it stands alone as the ceiling.
         assert p.context_limit == 32768
+
+    @pytest.mark.parametrize(
+        ("worker_limit", "bounds", "expected"),
+        [
+            (32768, 8192, 8192),   # both stated -> the lower one binds
+            (8192, 32768, 8192),
+            (8192, None, 8192),    # each stands alone when it is the only one
+            (None, 16384, 16384),
+            (None, None, None),    # neither -> the row states no ceiling
+        ],
+    )
+    def test_projection_reports_the_canonical_ceiling_not_a_second_rule(
+        self, worker_limit, bounds, expected
+    ):
+        """/api/profiles must not spell the ceiling rule a second time.
+
+        `worker_context_limit or context_ui_max` agrees with the canonical
+        resolve_context_limit() everywhere except the case that matters: both
+        columns stated with the worker budget the larger one, where it reports a
+        ceiling above the true one.
+        """
+        instance = _ri(
+            "vllm-ceiling", "nvidia/Ceiling",
+            worker_context_limit=worker_limit, context_ui_max=bounds,
+        )
+        result = _build_profiles_from_registry(_make_store([instance]), s5_online=False)
+
+        assert result[0].context_limit == expected
+        assert result[0].context_limit == resolve_context_limit(instance)
 
     def test_ollama_filtered_out(self):
         """Ollama rows are NOT in DB output."""

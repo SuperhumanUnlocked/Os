@@ -103,6 +103,7 @@ from .flow.execution_router import (
     forward_to_s5,
     normalize_s2_response,
 )
+from .policy.governance_bundle import resolve_context_limit
 
 logging.basicConfig(
     level=logging.INFO,
@@ -902,7 +903,11 @@ def _build_profiles_from_registry(
             max_seq_len=inst.max_seq_len,
             capabilities=semantic_caps,
             governance_status=inst.worker_status,
-            context_limit=inst.worker_context_limit or inst.context_ui_max,
+            # One ceiling rule, one owner: resolve_context_limit is the canonical
+            # read of the two Registry columns (min() when both are present).
+            # A second local spelling here would report a ceiling above the true
+            # one whenever worker_context_limit exceeds context_ui_max.
+            context_limit=resolve_context_limit(inst),
             max_tokens=inst.default_max_tokens,
             worker_ready=bool(inst.worker_capable) and s5_online,
         ))

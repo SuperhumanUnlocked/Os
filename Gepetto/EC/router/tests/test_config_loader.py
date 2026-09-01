@@ -12,8 +12,10 @@ Owner: "Mirko Kubin"
 Maturity: "3 - Stable"
 Status: "Active"
 Summary: >
-  Tests for configuration loader. Validates Env > YAML > Default precedence,
-  JSON parsing for whitelisted keys, and error handling.
+  Tests for the Router configuration loader. Pins the delivered contract:
+  MainHost bind host/port and the Access CORS origin come from typed Gepetto
+  config, retired ROUTER_* ENV and YAML runtime.host/runtime.port fail loud
+  without leaking values, and the runtime target projects only the address.
 DocID: "def1234567890a1b2c3d4e5f67890abcd"
 Visibility: "Visible"
 Calls:
@@ -364,6 +366,60 @@ def test_shipped_router_yaml_carries_no_bind_topology():
 def test_runtime_schema_has_no_bind_defaults():
     assert RuntimeConfig.model_fields["host"].is_required()
     assert RuntimeConfig.model_fields["port"].is_required()
+
+
+# --- Retired YAML runtimes-source shape ------------------------------------
+#
+# Before the Registry became profile authority, Router connectivity came from a
+# `runtimes.yaml` that declared its own `spark:` block: host, SSH transport and
+# scripts_dir. That source is retired, but its shape is spelled in YAML rather
+# than in the dotted tokens the config-layer guard scans for, so it can survive
+# untouched in a tracked file no test ever loads -- which is exactly how the
+# `tests/fixtures/test_runtimes.yaml` fixture outlived the contract it encoded.
+
+_ROUTER_ROOT = __import__("pathlib").Path(__file__).resolve().parents[1]
+_RETIRED_RUNTIMES_SOURCE_KEYS = ("spark", "runtimes")
+_RETIRED_SPARK_TRANSPORT_KEYS = (
+    "ssh", "scripts_dir", "host", "agent_port", "timeout_ms",
+)
+
+
+def _router_yaml_documents():
+    for path in sorted(_ROUTER_ROOT.rglob("*.yaml")):
+        yield path, yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
+def test_no_tracked_router_yaml_carries_the_retired_runtimes_source():
+    """No Router YAML -- shipped config or fixture -- may re-declare it."""
+    offenders = []
+    for path, document in _router_yaml_documents():
+        if not isinstance(document, dict):
+            continue
+        relative = path.relative_to(_ROUTER_ROOT.parents[2]).as_posix()
+        for key in _RETIRED_RUNTIMES_SOURCE_KEYS:
+            if key in document:
+                offenders.append(f"{relative}: {key}")
+        spark = document.get("spark")
+        if isinstance(spark, dict):
+            offenders.extend(
+                f"{relative}: spark.{key}"
+                for key in _RETIRED_SPARK_TRANSPORT_KEYS
+                if key in spark
+            )
+    assert offenders == []
+
+
+def test_every_tracked_router_yaml_is_a_loadable_router_config():
+    """An orphan YAML nobody loads is where a retired contract hides.
+
+    Every tracked Router YAML must be either the shipped router.yaml or a
+    fixture the loader still accepts, so a stale source shape cannot sit in the
+    tree unexercised.
+    """
+    for path, document in _router_yaml_documents():
+        assert isinstance(document, dict), path
+        assert set(document) <= {"backends", "engines", "runtime", "health"}, path
+        assert "runtime" in document, path
 
 
 _MINIMAL_YAML = """

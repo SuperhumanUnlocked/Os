@@ -75,6 +75,23 @@ def test_exec_contract_and_tracked_specs_have_no_environment_transport():
         assert "env" not in spec["exec_template"], spec_path.name
 
 
+def test_resolver_invents_no_script_name_for_an_incomplete_spec():
+    """script_name is a qualified Device-Spec fact, never derived or defaulted.
+
+    The retired resolver derived it from an `exec_template.script:` path and
+    fell back to a literal stand-in, which would have shipped a launch the
+    Router could only reject one hop later.
+    """
+    source = (ROOT / "app" / "core" / "resolver.py").read_text(encoding="utf-8")
+    assert "unknown.sh" not in source
+    assert 'exec_template.get("script"' not in source
+
+    spec = deepcopy(load_spec(PROFILE_IDS[0]))
+    del spec["exec_template"]["script_name"]
+    with pytest.raises(SpecParseError, match="Incomplete exec template"):
+        _validate_spec(spec, PROFILE_IDS[0])
+
+
 def test_spec_loader_rejects_retired_environment_transport():
     spec = deepcopy(load_spec(PROFILE_IDS[0]))
     spec["exec_template"]["env"] = {"HF_TOKEN": "${HF_TOKEN}"}

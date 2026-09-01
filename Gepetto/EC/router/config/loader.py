@@ -13,8 +13,9 @@ Owner: "Mirko Kubin"
 Maturity: "3 - Stable"
 Status: "Active"
 Summary: >
-  Configuration loader with precedence: Env > YAML > Default. Handles
-  environment variable overrides with JSON parsing for whitelisted keys.
+  Router-owned YAML loader. MainHost bind topology and the Access CORS origin
+  are projected from the typed Gepetto config; the retired general ROUTER_*
+  source namespace and YAML runtime.host/runtime.port are rejected, not merged.
 DocID: "d4e5f67890abcdef1234567890a1b2c3"
 Visibility: "Visible"
 Calls:
@@ -41,7 +42,9 @@ from .schema import RouterConfig
 logger = logging.getLogger(__name__)
 
 
-# Explicit backend ID for Spark host override (no heuristic matching)
+# Explicit backend ID for the neutral runtime-target projection (no heuristic
+# matching). Only this backend's routable address is projected; its scheme, port
+# and path stay authoritative.
 SPARK_BACKEND_ID = "spark-ollama"
 
 

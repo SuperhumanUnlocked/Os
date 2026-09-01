@@ -83,9 +83,12 @@ class RuntimeInstance:
     fc_parser: Optional[str] = None         # operator-set: hermes | qwen3_xml | ...
 
     # --- KV-cache + Profile-Start -------------------------------------
-    # *_max_technical / *_ui_max are bounds (Assessment-Center-written).
-    # *_ui_value / *_ui_min are UI-chosen state (operator-written via S2).
-    # Cap relation: *_ui_min ≤ *_ui_value ≤ *_ui_max ≤ *_max_technical.
+    # *_max_technical / *_ui_max are bounds (Assessment-Center-written);
+    # kv_cache_budget_ui_max is the read-only RuntimeLaunch operator ceiling.
+    # *_ui_value / *_ui_min are RETAINED LEGACY columns only: their S2/operator
+    # writer is retired, RuntimeLaunch neither reads nor writes them, and they
+    # survive so a full Registry backup still round-trips. Historic cap relation:
+    # *_ui_min ≤ *_ui_value ≤ *_ui_max ≤ *_max_technical.
     context_max_technical: Optional[int] = None
     context_ui_max: Optional[int] = None
     max_context_ui_value: Optional[int] = None

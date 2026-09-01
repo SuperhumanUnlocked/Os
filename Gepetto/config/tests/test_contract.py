@@ -157,6 +157,27 @@ def test_unknown_local_override_cannot_silently_preserve_base_value(tmp_path) ->
     assert "9999" not in str(raised.value)
 
 
+@pytest.mark.parametrize("domain", ["paths", "services", "spark", "ollama", "ui"])
+def test_absent_domain_is_never_silently_materialised(tmp_path, domain) -> None:
+    """An absent domain is a named failure, not an empty section.
+
+    `paths` is the one assembly-time consumer: normalization must not default
+    it to `{}` and hand hydration five detached "field required" issues in
+    place of the single fact that the domain is missing.
+    """
+    value = _valid()
+    del value[domain]
+    _bundle(tmp_path, value)
+
+    with pytest.raises((ConfigSourceError, ConfigValidationError)) as raised:
+        load_config(tmp_path)
+
+    if domain == "paths":
+        assert isinstance(raised.value, ConfigSourceError)
+        assert raised.value.source == "assembled"
+        assert raised.value.path == "paths"
+
+
 def test_unknown_assembled_top_level_key_is_rejected(tmp_path) -> None:
     _bundle(tmp_path, _valid())
     (tmp_path / "config" / "runtime.local.json").write_text(

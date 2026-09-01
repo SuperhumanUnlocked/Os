@@ -11,9 +11,9 @@
 # Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
-#   Integration tests for S2 Registry: verifies load_from_registry,
-#   GEPETTO_SPARK_HOST override, status write-back via lifecycle store,
-#   live registry reads, and URL-host replacement helper.
+#   Integration tests for S2 Registry: verifies load_from_registry, the
+#   neutral runtime-target projection (retired GEPETTO_SPARK_HOST has no
+#   effect), status write-back via lifecycle store, and live registry reads.
 # DocID: "s2-test-registry-001"
 # Visibility: "Visible"
 # Calls:
@@ -24,10 +24,10 @@
 # ---
 
 """
-S2 Registry integration: load_from_registry construction, GEPETTO_SPARK_HOST
-override (applies to spark host, ollama, and heavy endpoints), capabilities and
-warmup parsing, empty-registry no-crash, and fire-and-forget status write-back
-(never raises).
+S2 Registry integration: load_from_registry construction, the neutral
+runtime-target projection of ollama and heavy endpoints (address only; the
+retired GEPETTO_SPARK_HOST cannot move them), capabilities and warmup parsing,
+empty-registry no-crash, and fire-and-forget status write-back (never raises).
 """
 
 import json

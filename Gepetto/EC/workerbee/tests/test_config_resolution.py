@@ -83,7 +83,7 @@ class TestDefaults:
     def test_s1_url_is_todays_value(self, bundle):
         assert _load_urls_from_config()[0] == "http://127.0.0.1:8100"
 
-    def test_vllm_url_follows_spark_host(self, bundle):
+    def test_vllm_url_follows_runtime_target_endpoint(self, bundle):
         assert _load_urls_from_config()[1] == "http://127.0.0.1:8001/v1"
 
     def test_unreadable_bundle_fails_with_named_source_error(self, bundle, monkeypatch):

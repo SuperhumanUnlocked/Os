@@ -159,7 +159,10 @@ def _get_nested(d: Dict, dotted_path: str, default: Any = None) -> Any:
 def _normalize_paths(config: Dict, bundle_root: Path) -> Dict:
     """Convert forward-slash relative paths in 'paths' section to absolute OS-native paths."""
     result = copy.deepcopy(config)
-    paths_section = result.get("paths", {})
+    # No `{}` default: an absent paths domain is a named source failure, never a
+    # silently materialised empty section that reaches hydration as five
+    # independent "field required" issues.
+    paths_section = result.get("paths")
     if not isinstance(paths_section, dict):
         raise ConfigSourceError("assembled", "paths must be a JSON object", path="paths")
     for key, value in paths_section.items():

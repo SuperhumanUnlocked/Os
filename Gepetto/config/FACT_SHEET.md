@@ -129,7 +129,8 @@ independent child hydration must agree with that fingerprint before use.
 - **ENV wins** — the bootstrap campaign exports ENV from config; ENV overrides everything.
 - **`GEPETTO_UI_ROOT` must be absolute** — relative path raises `ValueError` at load time.
 - **Neutral projection** — admitted consumers use `RuntimeTargetConfig.project()` with semantic target, capability, and `mainhost` network context. Agent uses the supplier endpoint directly; Ollama and Registry Heavy retain their authoritative scheme/port/path while only the routable address is projected.
-- **Retired facts** — `spark.host`, `spark.agent_port`, `spark.timeout_ms`, and `GEPETTO_SPARK_HOST` are rejected/absent rather than reinterpreted or defaulted.
+- **Retired facts** — `spark.host`, `spark.agent_port`, `spark.timeout_ms`, and `GEPETTO_SPARK_HOST` are rejected/absent rather than reinterpreted or defaulted. `test_connectivity.py` guards both the production surface and tracked test artifacts (fixtures/mocks/examples), which is the reintroduction path a production-only scan misses.
+- **No `{}` domains** — an absent top-level domain is a named failure. Path normalization does not default `paths` to an empty section.
 
 ---
 
@@ -147,6 +148,8 @@ Gepetto/config/
 └── tests/
     ├── test_loader.py            # source precedence/path/redaction
     ├── test_contract.py          # hydration/failure/fingerprint contract
+    ├── test_connectivity.py      # neutral projection + retired-fact guards
+    ├── test_spark_defaulted.py   # provenance-based defaulted-endpoint warning
     └── test_env_architecture.py  # direct-ENV architecture guard
 ```
 

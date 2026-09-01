@@ -273,12 +273,10 @@ def resolve(request: ResolveRequest) -> ResolveResponse:
         notes=notes
     )
     
-    # Get script name
-    if "script_name" in exec_template:
-        script_name = exec_template["script_name"]
-    else:
-        script_path = exec_template.get("script", "")
-        script_name = script_path.split("/")[-1] if script_path else "unknown.sh"
+    # Script name is a mandatory qualified Device-Spec launch fact: _validate_spec
+    # rejects a spec without it, so there is no retired `script:` path form to
+    # derive from and no invented stand-in to fall back to.
+    script_name = exec_template["script_name"]
     
     exec_block = ExecBlock(
         abi_version="argv_v1",
