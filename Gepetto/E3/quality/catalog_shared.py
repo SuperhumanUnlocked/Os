@@ -43,6 +43,8 @@ CROSS_DOMAIN_FAMILY_IDS: tuple[str, ...] = (
     "cross.governance_diagnostics",
     "cross.ui_dto_discipline",
     "cross.ui_endpoint_dto_discipline",
+    "cross.worker_tool_surface",
+    "cross.governance_library_surface",
     "cross.target_smoke",
 )
 
@@ -416,6 +418,88 @@ def cross_domain_families() -> tuple[EvidenceFamily, ...]:
                 # nobody added. This member is the guard on the table itself.
                 _member(
                     "Gepetto/tests/test_dto_discipline.py::test_allowlist_count_matches_expected",
+                    MemberRole.NON_VACUITY,
+                ),
+            ),
+            non_vacuity_required=True,
+        ),
+        _family(
+            "cross.worker_tool_surface",
+            "The WorkerBee modules consumed outside its boundary keep the tool-catalogue and result-projection contract their consumers read.",
+            "S1",
+            "worker_tool_surface",
+            # BL-138 AP-3b. `EC.WorkerBee` became a bounded capability in WO-2,
+            # and these four modules are the part of it the rest of the system
+            # imports: `tool_schema` by two production modules and four suites
+            # outside the boundary, the other three by S1 and contracts suites.
+            # Bounded, an edit to them ran 733 WorkerBee nodes and none of the
+            # consumers -- measured 0/4 for `tool_schema.py`. INCOMPLETE with a
+            # GLOBAL fallback puts exactly those paths back on the full run and
+            # leaves WorkerBee's internals bounded, which is the whole trade.
+            (
+                "Gepetto/EC/workerbee/approval_polling.py",
+                "Gepetto/EC/workerbee/preflight.py",
+                "Gepetto/EC/workerbee/tool_result_projection.py",
+                "Gepetto/EC/workerbee/tool_schema.py",
+            ),
+            EdgeQuality.INCOMPLETE,
+            (
+                _member(
+                    "Gepetto/EC/contracts/tests/test_tool_catalog.py::TestChannelMembership",
+                    MemberRole.ORACLE,
+                ),
+                _member(
+                    "Gepetto/EC/workerbee/tests/test_tool_schema.py::TestWorkerProjectionByteIdentical",
+                    MemberRole.WIRING,
+                ),
+                _member(
+                    "Gepetto/EC/file_service/tests/test_mcp_manifest_pilot.py::test_dispatch_map_covers_every_manifest_tool",
+                    MemberRole.NON_VACUITY,
+                ),
+            ),
+            non_vacuity_required=True,
+        ),
+        _family(
+            "cross.governance_library_surface",
+            "The MK governance modules consumed across S1, M2, the Router, persistence and E3 keep the identity, binding and reconstruction contract those consumers read.",
+            "M2",
+            "governance_library_surface",
+            # BL-138 AP-3b, and the reason MK could not simply be registered as a
+            # leaf: seven of its modules are imported from outside its root, five
+            # of them by PRODUCTION code -- `governance/store.py` alone by seven
+            # modules across S1, M2, Router and E3. Bounded, an edit to
+            # `store.py` ran 428 MK nodes while every one of those consumers went
+            # unexercised. `governance/testing.py` is here for the same reason in
+            # the other direction: thirteen suites build their fixtures from it,
+            # so an API change there would land green and break them later.
+            #
+            # Owner is M2, NOT MK, and that is load-bearing: a family owned by MK
+            # would join the MK boundary's blocking set and break
+            # `test_every_owned_selector_lies_inside_the_boundary`, because its
+            # evidence deliberately lives outside the prefix. Same shape as
+            # `cross.failure_vocabulary`, which is M2-owned and binds S1 and
+            # WorkerBee evidence.
+            (
+                "Gepetto/MK/governance/consistency_checks.py",
+                "Gepetto/MK/governance/identity.py",
+                "Gepetto/MK/governance/models.py",
+                "Gepetto/MK/governance/reconstruction_oracle.py",
+                "Gepetto/MK/governance/store.py",
+                "Gepetto/MK/governance/testing.py",
+                "Gepetto/MK/governance/tooling.py",
+            ),
+            EdgeQuality.INCOMPLETE,
+            (
+                _member(
+                    "Gepetto/EC/file_service/tests/test_identity_resolver.py::TestLifecycleAndIdentity",
+                    MemberRole.ORACLE,
+                ),
+                _member(
+                    "Gepetto/EC/router/tests/test_dto_factory.py::TestFullMapping",
+                    MemberRole.WIRING,
+                ),
+                _member(
+                    "Gepetto/persistence/tests/test_semantic_export_gate.py::TestBindingCompleteness",
                     MemberRole.NON_VACUITY,
                 ),
             ),

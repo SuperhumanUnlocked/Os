@@ -189,6 +189,7 @@ class TestFrozenFamilies:
         assert {family.owner for family in catalog.families} == {
             "S1", "M2", "E3", "EC.Bootstrap",
             "EC.Registry", "EC.Router", "Gepetto.Config",
+            "EC.WorkerBee", "EC.DeviceAgents", "MK",
         }
         assert catalog.family("m2.identity_binding").owner == "M2"
         assert catalog.family("shared.input_bound_parity").owner == "S1"
@@ -224,7 +225,7 @@ class TestFrozenFamilies:
         ))
         assert boundary.complete is False
         assert boundary.blocking_family_ids == expected
-        assert len(boundary.blocking_family_ids) == 13
+        assert len(boundary.blocking_family_ids) == 14
         assert not {
             family_id for family_id in S1_FAMILY_IDS
             if catalog.family(family_id).owner == "M2"

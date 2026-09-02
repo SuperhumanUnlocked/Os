@@ -59,6 +59,8 @@ EXPECTED_IDS = (
     "cross.governance_diagnostics",
     "cross.ui_dto_discipline",
     "cross.ui_endpoint_dto_discipline",
+    "cross.worker_tool_surface",
+    "cross.governance_library_surface",
     "cross.target_smoke",
 )
 
@@ -71,6 +73,8 @@ EXPECTED_OWNERS = {
     "cross.governance_diagnostics": "M2",
     "cross.ui_dto_discipline": "M2",
     "cross.ui_endpoint_dto_discipline": "M2",
+    "cross.worker_tool_surface": "S1",
+    "cross.governance_library_surface": "M2",
     "cross.target_smoke": "E3",
 }
 
@@ -83,6 +87,8 @@ EXPECTED_PROPERTIES = {
     "cross.governance_diagnostics": "M2 governance diagnostics are retained for audit/debug seams and excluded from default model-facing payloads.",
     "cross.ui_dto_discipline": "M2 orchestration-facing UI DTOs preserve required fields, types, examples, and domain separation across producer peers.",
     "cross.ui_endpoint_dto_discipline": "Every UI-stable endpoint across S1, the Router and M2 declares a response_model resolving to an allowed dtos.ui DTO.",
+    "cross.worker_tool_surface": "The WorkerBee modules consumed outside its boundary keep the tool-catalogue and result-projection contract their consumers read.",
+    "cross.governance_library_surface": "The MK governance modules consumed across S1, M2, the Router, persistence and E3 keep the identity, binding and reconstruction contract those consumers read.",
     "cross.target_smoke": "Configured Workbench targets expose the declared health endpoints; reachability is diagnostic only.",
 }
 
@@ -116,6 +122,12 @@ EXPECTED_INDEPENDENT_ORACLES = {
     },
     "cross.ui_endpoint_dto_discipline": {
         "pytest:Gepetto/tests/test_dto_discipline.py::test_dto_discipline",
+    },
+    "cross.worker_tool_surface": {
+        "pytest:Gepetto/EC/contracts/tests/test_tool_catalog.py::TestChannelMembership",
+    },
+    "cross.governance_library_surface": {
+        "pytest:Gepetto/EC/file_service/tests/test_identity_resolver.py::TestLifecycleAndIdentity",
     },
 }
 
@@ -165,7 +177,7 @@ def changeset(catalog: EvidenceCatalog, *entries: SnapshotEntry) -> ChangeSet:
 class TestCrossDomainFamilies:
     def test_exact_frozen_eight_family_set_and_architectural_owners(self, catalog):
         assert CROSS_DOMAIN_FAMILY_IDS == EXPECTED_IDS
-        assert len(CROSS_DOMAIN_FAMILY_IDS) == len(set(CROSS_DOMAIN_FAMILY_IDS)) == 9
+        assert len(CROSS_DOMAIN_FAMILY_IDS) == len(set(CROSS_DOMAIN_FAMILY_IDS)) == 11
         assert {
             family_id: catalog.family(family_id).owner
             for family_id in CROSS_DOMAIN_FAMILY_IDS
@@ -179,7 +191,7 @@ class TestCrossDomainFamilies:
     def test_no_cross_domain_pseudo_owner_is_introduced(self, catalog):
         forbidden = {"Shared", "CrossDomain", "Cross-Domain", "DevelopmentInfrastructure"}
         assert not forbidden.intersection(family.owner for family in catalog.families)
-        assert {family.owner for family in catalog.families} == {"S1", "M2", "E3", "EC.Bootstrap", "EC.Registry", "EC.Router", "Gepetto.Config"}
+        assert {family.owner for family in catalog.families} == {"S1", "M2", "E3", "EC.Bootstrap", "EC.Registry", "EC.Router", "Gepetto.Config", "EC.WorkerBee", "EC.DeviceAgents", "MK"}
 
     def test_all_required_members_resolve_to_current_evidence(self, catalog):
         for family_id in CROSS_DOMAIN_FAMILY_IDS:
@@ -310,8 +322,8 @@ class TestCrossDomainCatalogInvariants:
         s1 = catalog.boundary("S1")
         m2 = catalog.boundary("M2")
         e3 = catalog.boundary("E3")
-        assert (len(s1.blocking_family_ids), s1.complete) == (13, False)
-        assert (len(m2.blocking_family_ids), m2.complete) == (28, False)
+        assert (len(s1.blocking_family_ids), s1.complete) == (14, False)
+        assert (len(m2.blocking_family_ids), m2.complete) == (29, False)
         # 17 since BL-133 AP-4.7 WO-2: `dev.run_result_contract` took ownership of
         # the D8 block evidence, which until then belonged to no Family at all.
         # (16 since AP-4.5 WO-3, when `persistence.managed_database_lifecycle`

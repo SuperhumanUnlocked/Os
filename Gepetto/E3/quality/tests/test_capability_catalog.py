@@ -71,10 +71,16 @@ from Gepetto.E3.quality.catalog_capabilities import (
     CAPABILITY_PREFIXES,
     CONFIG_OWNER,
     CONFIG_ROOT,
+    DEVICE_AGENTS_OWNER,
+    DEVICE_AGENTS_ROOT,
+    MK_OWNER,
+    MK_ROOT,
     REGISTRY_OWNER,
     REGISTRY_ROOT,
     ROUTER_OWNER,
     ROUTER_ROOT,
+    WORKERBEE_OWNER,
+    WORKERBEE_ROOT,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -87,6 +93,12 @@ CAPABILITIES = {
                    "Gepetto/EC/routerkit/thing.py"),
     CONFIG_OWNER: (CAPABILITY_PREFIXES[CONFIG_OWNER], CONFIG_ROOT,
                    "Gepetto/configuration/thing.py"),
+    WORKERBEE_OWNER: (CAPABILITY_PREFIXES[WORKERBEE_OWNER], WORKERBEE_ROOT,
+                      "Gepetto/EC/workerbeehive/thing.py"),
+    DEVICE_AGENTS_OWNER: (CAPABILITY_PREFIXES[DEVICE_AGENTS_OWNER], DEVICE_AGENTS_ROOT,
+                          "Gepetto/EC/device_agents_legacy/thing.py"),
+    MK_OWNER: (CAPABILITY_PREFIXES[MK_OWNER], MK_ROOT,
+               "Gepetto/MKII/thing.py"),
 }
 OWNERS = sorted(CAPABILITIES)
 
@@ -392,3 +404,139 @@ class TestCrossDomainOracleSurvives:
         family = catalog.family("cross.ui_endpoint_dto_discipline")
         assert family.non_vacuity_required is True
         assert any(m.role.value == "non_vacuity" for m in family.members)
+
+
+# --- BL-138 AP-3b: the library-surface families -------------------------------
+#
+# WorkerBee and MK are capabilities that are ALSO libraries. Registering them as
+# bounded boundaries (WO-2) cut every cross-domain consumer off: measured, an
+# edit to `workerbee/tool_schema.py` ran 733 WorkerBee nodes and 0 of its 4
+# consumers, and `MK/governance/store.py` ran 428 MK nodes while seven
+# production modules across S1, M2, Router and E3 went unexercised. The two
+# families below (WO-3) put exactly the consumed modules back on GLOBAL. These
+# classes are the regression tests for that restoration -- the same shape as
+# TestCrossDomainOracleSurvives above, one per family.
+
+WORKER_TOOL_SURFACE = "cross.worker_tool_surface"
+GOVERNANCE_LIBRARY_SURFACE = "cross.governance_library_surface"
+
+# The measured consumer sets: every test file outside the capability root that
+# imports the module. Asserted by count so a consumer silently dropping out is a
+# failure, not a quiet regression.
+WORKER_CONSUMERS = {
+    "Gepetto/EC/workerbee/tool_schema.py": (
+        "Gepetto/EC/contracts/tests/test_adapter_parity.py",
+        "Gepetto/EC/contracts/tests/test_conformance_matrix.py",
+        "Gepetto/EC/contracts/tests/test_tool_catalog.py",
+        "Gepetto/EC/file_service/tests/test_mcp_manifest_pilot.py",
+    ),
+    "Gepetto/EC/workerbee/tool_result_projection.py": (
+        "Gepetto/EC/contracts/tests/test_governance_diagnostics.py",
+    ),
+    "Gepetto/EC/workerbee/preflight.py": (
+        "Gepetto/EC/file_service/tests/test_health_workspace_root.py",
+    ),
+}
+GOVERNANCE_CONSUMERS = {
+    "Gepetto/MK/governance/store.py": (
+        "Gepetto/EC/file_service/tests/test_identity_resolver.py",
+    ),
+    "Gepetto/MK/governance/models.py": (
+        "Gepetto/EC/router/tests/test_api_clients.py",
+        "Gepetto/EC/router/tests/test_dto_factory.py",
+    ),
+    "Gepetto/MK/governance/reconstruction_oracle.py": (
+        "Gepetto/persistence/tests/test_semantic_export_gate.py",
+    ),
+    "Gepetto/MK/governance/testing.py": (
+        "Gepetto/EC/file_service/tests/test_bounds.py",
+        "Gepetto/EC/file_service/tests/test_ops_authz.py",
+        "Gepetto/M2/policy/tests/test_granular_actions.py",
+        "Gepetto/persistence/tests/test_boot_semantic_emission.py",
+    ),
+}
+# Internals: no consumer outside the root, so they must STAY bounded. Without
+# these the families could be "fixed" by triggering on the whole capability,
+# which would give back the GLOBAL cost the boundaries exist to remove.
+BOUNDED_INTERNALS = {
+    "Gepetto/EC/workerbee/worker_loop.py": "EC.WorkerBee",
+    "Gepetto/MK/governance/approvals.py": "MK",
+}
+
+
+def executed_nodes(catalog, path):
+    """Node ids a plan for one changed path actually runs."""
+    plan = plan_for(catalog, [path])
+    if any(batch.provider == "full_pytest" for batch in plan.batches):
+        return collect("Gepetto"), plan
+    selectors = [
+        member.member_id.removeprefix("pytest:").removeprefix("pytest-elevated:")
+        for batch in plan.batches for member in batch.members
+    ]
+    universe = collect("Gepetto")
+    return (
+        {node for node in universe for sel in selectors if selects(sel, node)},
+        plan,
+    )
+
+
+class TestLibrarySurfaceFamilies:
+    @pytest.mark.parametrize("family_id", [WORKER_TOOL_SURFACE, GOVERNANCE_LIBRARY_SURFACE])
+    def test_the_family_is_not_owned_by_the_capability_it_covers(self, catalog, family_id):
+        """Load-bearing: an owner of `MK`/`EC.WorkerBee` would join that
+        boundary's blocking set, and its evidence deliberately lives OUTSIDE the
+        prefix — which `test_every_owned_selector_lies_inside_the_boundary`
+        refuses. Same shape as `cross.failure_vocabulary`."""
+        family = catalog.family(family_id)
+        assert family.owner in {"S1", "M2"}
+        assert family.owner not in CAPABILITIES
+        for owner in CAPABILITIES:
+            assert family_id not in catalog.boundary(owner).blocking_family_ids
+
+    @pytest.mark.parametrize("family_id", [WORKER_TOOL_SURFACE, GOVERNANCE_LIBRARY_SURFACE])
+    def test_the_family_fails_closed(self, catalog, family_id):
+        """`INCOMPLETE` + `GLOBAL` is what puts the consumed API back on the full
+        run. A promotion here would silently re-bound it."""
+        family = catalog.family(family_id)
+        assert family.edge_quality is EdgeQuality.INCOMPLETE
+        assert family.fallback == "GLOBAL"
+
+
+class TestConsumedApiRestoresItsConsumers:
+    """WO-2 cut these off; WO-3 puts them back. Asserted by count."""
+
+    @pytest.mark.parametrize("module", sorted(WORKER_CONSUMERS))
+    def test_a_worker_surface_change_runs_every_consumer(self, catalog, module):
+        expected = WORKER_CONSUMERS[module]
+        assert module in catalog.family(WORKER_TOOL_SURFACE).triggers
+        executed, plan = executed_nodes(catalog, module)
+        missing = [
+            consumer for consumer in expected
+            if not any(node.startswith(consumer + "::") for node in executed)
+        ]
+        assert missing == [], (
+            f"{module} plans {plan.requested_gate.value} "
+            f"{sorted(plan.family_ids)} and does not run {missing}"
+        )
+
+    @pytest.mark.parametrize("module", sorted(GOVERNANCE_CONSUMERS))
+    def test_a_governance_surface_change_runs_every_consumer(self, catalog, module):
+        expected = GOVERNANCE_CONSUMERS[module]
+        assert module in catalog.family(GOVERNANCE_LIBRARY_SURFACE).triggers
+        executed, plan = executed_nodes(catalog, module)
+        missing = [
+            consumer for consumer in expected
+            if not any(node.startswith(consumer + "::") for node in executed)
+        ]
+        assert missing == [], (
+            f"{module} plans {plan.requested_gate.value} "
+            f"{sorted(plan.family_ids)} and does not run {missing}"
+        )
+
+    @pytest.mark.parametrize("module", sorted(BOUNDED_INTERNALS))
+    def test_an_internal_module_stays_bounded(self, catalog, module):
+        """The other half of the trade: restoring consumers must not give back
+        the GLOBAL cost for modules nothing outside the root consumes."""
+        plan = plan_for(catalog, [module])
+        assert plan.requested_gate is GateLevel.T1
+        assert set(plan.family_ids) <= set(CAPABILITY_FAMILY_IDS)

@@ -156,7 +156,7 @@ class TestDevInfraFamilies:
         assert DEV_INFRA_FAMILY_IDS == EXPECTED_IDS
         assert len(DEV_INFRA_FAMILY_IDS) == len(set(DEV_INFRA_FAMILY_IDS)) == 13
         assert all(catalog.family(family_id).owner == "E3" for family_id in EXPECTED_IDS)
-        assert {family.owner for family in catalog.families} == {"S1", "M2", "E3", "EC.Bootstrap", "EC.Registry", "EC.Router", "Gepetto.Config"}
+        assert {family.owner for family in catalog.families} == {"S1", "M2", "E3", "EC.Bootstrap", "EC.Registry", "EC.Router", "Gepetto.Config", "EC.WorkerBee", "EC.DeviceAgents", "MK"}
 
     def test_every_required_member_resolves_to_current_evidence(self, catalog):
         for family_id in DEV_INFRA_FAMILY_IDS:
@@ -326,18 +326,31 @@ class TestDependencyContractMapping:
             "Gepetto/EC/device_agents/.python-version",
         } & set(reporting.triggers)
 
+    # The device-agent lockfile also sits inside the `EC.DeviceAgents` capability
+    # registered in BL-138 AP-3b, so it selects that Family too. What this class
+    # protects is a BOUNDED plan, not a small one (see the class docstring): the
+    # gate stays T1, no reason is recorded, nothing falls back to full pytest.
+    EXPECTED_LOCKFILE_FAMILIES = {
+        "uv.lock": (
+            "dev.dependency_surface_preflight",
+            "epoptis.dependency_reporting",
+        ),
+        "Gepetto/EC/device_agents/uv.lock": (
+            "dev.dependency_surface_preflight",
+            "ec_device_agents.target_launch_contract",
+            "epoptis.dependency_reporting",
+        ),
+    }
+
     @pytest.mark.parametrize("path", LOCKFILES)
     @pytest.mark.parametrize("kind", [ChangeKind.MODIFIED, ChangeKind.UNTRACKED])
-    def test_a_lockfile_change_is_bounded_to_exactly_two_families(
+    def test_a_lockfile_change_is_bounded_to_its_declared_families(
         self, catalog, path, kind
     ):
         """MUST A. Both lockfiles, both change kinds, no UNMAPPED_CHANGED_PATH."""
         plan = plan_development(changeset(catalog, entry(path, kind=kind)), catalog)
         assert plan.requested_gate is GateLevel.T1
-        assert plan.family_ids == (
-            "dev.dependency_surface_preflight",
-            "epoptis.dependency_reporting",
-        )
+        assert plan.family_ids == self.EXPECTED_LOCKFILE_FAMILIES[path]
         assert plan.reasons == ()
         assert plan.triggered_family_ids == plan.family_ids
         assert not any(batch.provider == "full_pytest" for batch in plan.batches)
@@ -349,6 +362,7 @@ class TestDependencyContractMapping:
         assert plan.requested_gate is GateLevel.T1
         assert plan.family_ids == (
             "dev.dependency_surface_preflight",
+            "ec_device_agents.target_launch_contract",
             "epoptis.dependency_reporting",
         )
         assert plan.reasons == ()
@@ -372,7 +386,12 @@ class TestDependencyContractMapping:
         """
         plan = plan_development(changeset(catalog, entry(path)), catalog)
         assert plan.requested_gate is GateLevel.T1
-        assert plan.family_ids == ("dev.dependency_surface_preflight",)
+        # The two device-agent artifacts also sit inside the `EC.DeviceAgents`
+        # capability; the root `.python-version` does not.
+        expected = ("dev.dependency_surface_preflight",)
+        if path.startswith("Gepetto/EC/device_agents/"):
+            expected = expected + ("ec_device_agents.target_launch_contract",)
+        assert plan.family_ids == tuple(sorted(expected))
         assert plan.reasons == ()
 
     def test_root_pyproject_still_broadens_as_global_test_infra(self, catalog):
@@ -397,7 +416,9 @@ class TestDependencyContractMapping:
         for path in (
             "some/unmapped/neighbour.txt",
             "vendor.lock",
-            "Gepetto/EC/device_agents/uv.lock.bak",
+            # Was a device-agent path until AP-3b registered that capability;
+            # `EC/caddy/` is the nearest still-unmapped neighbour.
+            "Gepetto/EC/caddy/uv.lock.bak",
         ):
             plan = plan_development(changeset(catalog, entry(path)), catalog)
             assert plan.requested_gate is GateLevel.T2, path
@@ -463,9 +484,9 @@ class TestDevInfraCatalogInvariants:
             DEV_INFRA_FAMILY_IDS + ("assessment.contracts",) + SCOPED_FAMILY_IDS
         ))
         assert catalog.boundary("S1").complete is False
-        assert len(catalog.boundary("S1").blocking_family_ids) == 13
+        assert len(catalog.boundary("S1").blocking_family_ids) == 14
         assert catalog.boundary("M2").complete is False
-        assert len(catalog.boundary("M2").blocking_family_ids) == 28
+        assert len(catalog.boundary("M2").blocking_family_ids) == 29
 
     def test_catalog_refactor_preserves_public_shape_and_hygiene(self, catalog):
         provenance = catalog.family("dev.lane_provenance")

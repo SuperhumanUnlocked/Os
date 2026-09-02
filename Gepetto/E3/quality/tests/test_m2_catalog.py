@@ -130,7 +130,7 @@ class TestM2Families:
         assert M2_FAMILY_IDS == EXPECTED_M2_IDS
         assert len(M2_FAMILY_IDS) == len(set(M2_FAMILY_IDS)) == 20
         assert all(catalog.family(family_id).owner == "M2" for family_id in M2_FAMILY_IDS)
-        assert {family.owner for family in catalog.families} == {"S1", "M2", "E3", "EC.Bootstrap", "EC.Registry", "EC.Router", "Gepetto.Config"}
+        assert {family.owner for family in catalog.families} == {"S1", "M2", "E3", "EC.Bootstrap", "EC.Registry", "EC.Router", "Gepetto.Config", "EC.WorkerBee", "EC.DeviceAgents", "MK"}
 
     def test_every_required_member_resolves_to_existing_evidence(self, catalog):
         for family_id in M2_FAMILY_IDS:
@@ -265,7 +265,7 @@ class TestM2CatalogInvariants:
     def test_s1_boundary_does_not_regress(self, catalog):
         boundary = catalog.boundary("S1")
         assert boundary.complete is False
-        assert len(boundary.blocking_family_ids) == 13
+        assert len(boundary.blocking_family_ids) == 14
         assert boundary.blocking_family_ids == tuple(sorted(
             family.id for family in catalog.families if family.owner == "S1"
         ))
