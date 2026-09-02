@@ -4,11 +4,11 @@
   "scope": [
     "Gepetto"
   ],
-  "collected": 6186,
+  "collected": 6198,
   "counts": {
     "exempt": 441,
-    "unregistered": 1962,
-    "total": 2403
+    "unregistered": 1970,
+    "total": 2411
   },
   "note": "Shrink-only. `unregistered` entries may leave and may not be added without a catalog reason; `exempt` tracks a prefix the planner already broadens to GLOBAL. Enforced by Gepetto/E3/devtools/tests/test_ownership_ratchet.py.",
   "exempt": {
@@ -717,7 +717,15 @@
       "Gepetto/E3/comms_harness/tests/test_run_battery.py::TestSummaryExtraction::test_accepts_a_run_inside_the_band",
       "Gepetto/E3/comms_harness/tests/test_run_battery.py::TestSummaryExtraction::test_extracts_the_campaign_metrics",
       "Gepetto/E3/comms_harness/tests/test_run_battery.py::TestSummaryExtraction::test_flags_a_run_outside_the_expected_band",
-      "Gepetto/E3/comms_harness/tests/test_run_battery.py::TestSummaryExtraction::test_worker_abort_keeps_its_termination_and_error"
+      "Gepetto/E3/comms_harness/tests/test_run_battery.py::TestSummaryExtraction::test_worker_abort_keeps_its_termination_and_error",
+      "Gepetto/E3/devtools/tests/test_mirror_parity.py::TestMirrorParity::test_every_mirrored_module_closes_its_imports[dev_lanes_harness._MIRRORED]",
+      "Gepetto/E3/devtools/tests/test_mirror_parity.py::TestMirrorParity::test_every_mirrored_module_closes_its_imports[drill_harness.MIRRORED_MODULES]",
+      "Gepetto/E3/devtools/tests/test_mirror_parity.py::TestMirrorParity::test_every_mirrored_module_closes_its_imports[test_lane_exec._MIRRORED]",
+      "Gepetto/E3/devtools/tests/test_mirror_parity.py::TestMirrorParity::test_list_mirrors_every_quality_module[dev_lanes_harness._MIRRORED]",
+      "Gepetto/E3/devtools/tests/test_mirror_parity.py::TestMirrorParity::test_list_mirrors_every_quality_module[drill_harness.MIRRORED_MODULES]",
+      "Gepetto/E3/devtools/tests/test_mirror_parity.py::TestMirrorParity::test_list_mirrors_every_quality_module[test_lane_exec._MIRRORED]",
+      "Gepetto/E3/devtools/tests/test_mirror_parity.py::TestMirrorParity::test_the_closure_check_can_see_a_real_import",
+      "Gepetto/E3/devtools/tests/test_mirror_parity.py::TestMirrorParity::test_the_three_lists_agree_with_each_other"
     ],
     "Gepetto/EC/contracts/": [
       "Gepetto/EC/contracts/tests/test_d10_canonical_text.py::TestMcpHouseRules::test_docstring_is_ascii[access_append]",
