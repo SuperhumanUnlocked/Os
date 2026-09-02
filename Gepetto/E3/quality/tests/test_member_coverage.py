@@ -25,6 +25,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -58,13 +59,25 @@ from Gepetto.E3.quality.member_coverage import (
     PLUGIN_MODULE,
     TRACE_OPTION,
     TRACE_SCHEMA,
+    load_node_trace,
+    load_reported_durations,
     load_reported_nodeids,
     load_reported_nodes,
     node_trace_path,
+    prepare_node_trace,
     provider_environment,
     selector_matches_nodeid,
     write_covering_trace_from_argv,
 )
+
+
+def valid_trace(nodes: dict, session: dict | None = None) -> dict:
+    """A v3 payload, so a malformed-node case fails on the node and not the session."""
+    return {
+        "nodes": nodes,
+        "schema": TRACE_SCHEMA,
+        "session": session if session is not None else {"wall": 1.5, "workers": 0},
+    }
 
 CANDIDATE = "c" * 64
 _PRESENT = "def test_present() -> None:\n    assert True\n"
@@ -123,6 +136,52 @@ def test_body_passes(breaks_on_teardown) -> None:
     assert True
 """
 
+# BL-138 AP-6. Three measurable spans in the three phases of ONE node. The v3
+# duration is their sum, which is what `junit_duration_report=total` means and
+# what a family aggregate has to be built from -- a call-only number would
+# under-report every fixture-heavy member in the catalog.
+_PHASE_SLEEP = 0.15
+_PHASED = """\
+import time
+import pytest
+
+@pytest.fixture
+def sleeps_around():
+    time.sleep(%(sleep)r)
+    yield
+    time.sleep(%(sleep)r)
+
+def test_phased(sleeps_around) -> None:
+    time.sleep(%(sleep)r)
+""" % {"sleep": _PHASE_SLEEP}
+
+# Eight nodes that each cost a measurable, IDENTICAL amount, so a merge that
+# loses a shard shows up as a zero and a merge that double-counts the
+# controller's echo shows up as 2x. Both were real: the echo defect was found
+# during this WO.
+_XDIST_SLEEP = 0.20
+_MANY_SLOW = "import time\n" + "\n".join(
+    "def test_item_%d() -> None:\n    time.sleep(%r)\n" % (index, _XDIST_SLEEP)
+    for index in range(8)
+)
+
+# Eleven ordinary nodes and then one that reads the progress file the plugin has
+# been writing WHILE this session runs. 11 nodes is 33 phase reports, which
+# crosses the 25-report bound, so at least one write has happened by then --
+# proving the counter advances during the run rather than only at the end.
+_PROGRESS_NODES = 11
+_PROGRESS_PROBE = "import json\n\n" + "\n".join(
+    "def test_item_%02d() -> None:\n    assert True\n" % index
+    for index in range(_PROGRESS_NODES)
+) + """
+def test_zz_probe(request) -> None:
+    trace = request.config.getoption("gepetto_node_trace")
+    with open(trace + ".progress", encoding="utf-8") as handle:
+        seen = json.load(handle)
+    with open(trace + ".probe", "w", encoding="utf-8") as handle:
+        json.dump(seen, handle)
+"""
+
 
 def context():
     return ExecutionContext(
@@ -170,14 +229,23 @@ def two_member_catalog():
     )
 
 
-def pair_plan(catalog):
+def pair_plan(catalog, token: bytes = b"pair"):
+    """A bounded plan for the pair catalog.
+
+    `token` varies the changeset content, and therefore the plan digest, and
+    therefore `node_trace_path` -- which is a MACHINE-GLOBAL path under the
+    system temp root. A case that unlinks that path (`prepare_node_trace`) must
+    not share it with a case running concurrently on another xdist worker, or
+    it deletes the other one's trace. Callers that only read their own trace can
+    keep the default.
+    """
     return plan_development(
         ChangeSet.create(
             base_identity="base:coverage",
             head_identity="head:coverage",
             entries=(SnapshotEntry(
                 "pair.py", SnapshotArea.WORKTREE, ChangeKind.MODIFIED,
-                digest_content(b"pair"), "100644",
+                digest_content(token), "100644",
             ),),
             catalog_digest=catalog.digest,
         ),
@@ -368,26 +436,65 @@ class TestTraceFailureClosed:
         with pytest.raises(ContractError, match="malformed"):
             load_reported_nodeids(path)
 
-    def test_a_v1_trace_is_malformed_to_a_v2_reader(self, tmp_path):
-        # Deliberate, not an oversight. v1 carried no outcome, so accepting one
-        # would restore exactly the blindness v2 removes: every node would read
-        # as evidence again. `prepare_node_trace` unlinks a stale trace before
-        # each invocation, so a v1 file can only arrive by accident.
+    @pytest.mark.parametrize("schema,nodes", [
+        # v1 carried no outcome; v2 carried no duration. Accepting either would
+        # restore exactly the blindness the next version removes -- a v1 node
+        # would read as evidence, and a v2 node would report a MEASURED zero
+        # into the timing store, indistinguishable from a test that really cost
+        # nothing. `prepare_node_trace` unlinks a stale trace before each
+        # invocation, so an older file can only arrive by accident.
+        ("gepetto-node-trace-v1", None),
+        ("gepetto-node-trace-v2", {"a.py::test": "passed"}),
+    ])
+    def test_an_older_trace_is_malformed_to_a_v3_reader(self, tmp_path, schema, nodes):
         path = tmp_path / "trace.nodeids"
-        path.write_text(
-            json.dumps({"schema": "gepetto-node-trace-v1", "nodeids": ["a.py::test"]}),
-            encoding="utf-8",
-        )
+        payload = {"schema": schema}
+        payload.update({"nodeids": ["a.py::test"]} if nodes is None else {"nodes": nodes})
+        path.write_text(json.dumps(payload), encoding="utf-8")
         with pytest.raises(ContractError, match="malformed"):
             load_reported_nodes(path)
 
     def test_an_undeclarable_outcome_is_malformed(self, tmp_path):
         path = tmp_path / "trace.nodeids"
         path.write_text(
-            json.dumps({"schema": TRACE_SCHEMA, "nodes": {"a.py::test": "errored"}}),
+            json.dumps(valid_trace({"a.py::test": {"outcome": "errored", "seconds": 1.0}})),
             encoding="utf-8",
         )
         with pytest.raises(ContractError, match="nodes are malformed"):
+            load_reported_nodes(path)
+
+    @pytest.mark.parametrize("seconds", [-1.0, "1.0", None, float("nan")])
+    def test_an_unusable_duration_is_malformed(self, tmp_path, seconds):
+        # A negative, a string or a NaN would each survive into a family
+        # aggregate and poison every Δ computed from it. Refused at the reader.
+        path = tmp_path / "trace.nodeids"
+        path.write_text(
+            json.dumps(
+                valid_trace({"a.py::test": {"outcome": "passed", "seconds": seconds}}),
+                allow_nan=True,
+            ),
+            encoding="utf-8",
+        )
+        with pytest.raises(ContractError, match="nodes are malformed"):
+            load_reported_nodes(path)
+
+    @pytest.mark.parametrize("session", [
+        None,
+        {"workers": 0},
+        {"wall": 1.0},
+        {"wall": 1.0, "workers": -1},
+        {"wall": -1.0, "workers": 0},
+        {"wall": 1.0, "workers": 0, "extra": 1},
+    ])
+    def test_a_malformed_session_is_refused(self, tmp_path, session):
+        path = tmp_path / "trace.nodeids"
+        payload = valid_trace({"a.py::test": {"outcome": "passed", "seconds": 1.0}})
+        if session is None:
+            del payload["session"]
+        else:
+            payload["session"] = session
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        with pytest.raises(ContractError, match="session is malformed"):
             load_reported_nodes(path)
 
 
@@ -406,6 +513,9 @@ class TestReportedIdentity:
         names = {item.rpartition("::")[2] for item in nodeids}
         assert names == {f"test_item_{index}" for index in range(8)}
         assert not list(trace.parent.glob(trace.name + ".shard.*"))
+        # AP-6. The completeness claim now covers the durations too: a shard
+        # whose numbers were dropped would leave its nodes at zero.
+        assert set(load_reported_durations(trace)) == set(nodeids)
 
     def test_trace_records_an_outcome_for_every_reported_node(self, tmp_path):
         # MUST 1. The identity set is unchanged from v1 -- what is new is that
@@ -442,6 +552,103 @@ class TestReportedIdentity:
         }
         assert outcomes == {"test_live": "passed", "test_guarded": "skipped"}
         assert not list(trace.parent.glob(trace.name + ".shard.*"))
+        # AP-6. Merging is no longer only about outcomes, so the same case
+        # states what happened to the numbers: both shards contributed one, and
+        # a duration never survives as a negative or a NaN.
+        durations = load_reported_durations(trace)
+        assert {node.rpartition("::")[2] for node in durations} == set(outcomes)
+        assert all(value >= 0.0 for value in durations.values())
+
+    def test_xdist_merge_keeps_the_duration_of_every_shard(self, tmp_path):
+        """MUST 4. Every node's measured cost survives the merge, exactly once.
+
+        The lower bound catches a shard whose numbers were dropped; the upper
+        bound catches the defect this WO found -- xdist forwards every worker
+        report to the controller, so the controller's own accumulation is a
+        complete echo of the shards and SUMMING the two reported every node at
+        twice its cost. Both bounds are needed; either alone passes the other's
+        bug.
+        """
+        started = time.monotonic()
+        code, trace, output = _run_plugin(tmp_path, _MANY_SLOW, extra=("-n", "4"))
+        measured = time.monotonic() - started
+        assert code == 0, output
+        trace_record = load_node_trace(trace)
+        durations = {
+            node.rpartition("::")[2]: record.seconds
+            for node, record in trace_record.nodes.items()
+        }
+        assert set(durations) == {f"test_item_{index}" for index in range(8)}
+        for name, seconds in durations.items():
+            assert seconds >= _XDIST_SLEEP, (name, seconds, output)
+            assert seconds < 2 * _XDIST_SLEEP, ("double counted", name, seconds)
+        # Four workers really ran, and `wall` is the CONTROLLER's own span: it
+        # cannot exceed the lifetime of the process that wrote it. Four
+        # overlapping workers' spans added together would.
+        assert trace_record.session.workers == 4
+        assert trace_record.session.wall >= _XDIST_SLEEP
+        assert trace_record.session.wall <= measured, (trace_record.session, measured)
+
+    def test_a_serial_session_reports_zero_workers(self, tmp_path):
+        # R18: the number is recorded, never judged. 0 means "no xdist", and
+        # nothing in this module treats it as an error.
+        code, trace, output = _run_plugin(tmp_path, _MANY)
+        assert code == 0, output
+        assert load_node_trace(trace).session.workers == 0
+
+    def test_duration_is_summed_across_setup_call_and_teardown(self, tmp_path):
+        # MUST 1. A call-only number would under-report every fixture-heavy
+        # member, so the three phases of one node add up.
+        code, trace, output = _run_plugin(tmp_path, _PHASED)
+        assert code == 0, output
+        durations = load_reported_durations(trace)
+        assert set(durations) == {"suite.py::test_phased"}
+        seconds = durations["suite.py::test_phased"]
+        assert seconds >= 3 * _PHASE_SLEEP, (seconds, output)
+        assert seconds < 6 * _PHASE_SLEEP, (seconds, output)
+
+    def test_progress_advances_during_the_run_and_closes_complete(self, tmp_path):
+        # MUST 3. The probe node reads the progress file from inside the very
+        # session that is writing it, so the partial count is observed live and
+        # not inferred from the finished file.
+        code, trace, output = _run_plugin(tmp_path, _PROGRESS_PROBE)
+        assert code == 0, output
+        total = _PROGRESS_NODES + 1
+
+        mid = json.loads(trace.with_name(trace.name + ".probe").read_text(encoding="utf-8"))
+        assert mid["schema"] == "gepetto-node-progress-v1"
+        assert mid["collected"] == total
+        assert 0 < mid["reported"] < total, mid
+        assert mid["elapsed"] >= 0.0
+
+        final = json.loads(trace.with_name(trace.name + ".progress").read_text(encoding="utf-8"))
+        assert (final["reported"], final["collected"]) == (total, total), final
+        assert final["reported"] > mid["reported"]
+        # The collected markers are merge inputs, like the shards, and do not
+        # outlive the session that wrote them.
+        assert not list(trace.parent.glob(trace.name + ".collected.*"))
+
+    def test_preparing_a_trace_clears_the_previous_runs_progress(self, tmp_path):
+        # A leftover 100% would be read as this invocation's, and a stale
+        # denominator displays worse than no denominator at all.
+        catalog = two_member_catalog()
+        # A plan of its own: `node_trace_path` is machine-global, and this case
+        # UNLINKS it, so sharing the default plan would delete the trace of a
+        # case running on another xdist worker.
+        plan = pair_plan(catalog, token=b"prepare-node-trace-cleanup")
+        batch = plan.batches[0]
+        trace = node_trace_path(plan, batch)
+        trace.parent.mkdir(parents=True, exist_ok=True)
+        stale = [
+            trace.with_name(trace.name + ".progress"),
+            trace.with_name(trace.name + ".collected.gw0"),
+            trace.with_name(trace.name + ".shard.gw0"),
+        ]
+        for path in stale:
+            path.write_text("{}", encoding="utf-8")
+
+        assert prepare_node_trace(plan, batch) == trace
+        assert [path for path in stale if path.exists()] == []
 
     def test_deselected_test_is_not_reported(self, tmp_path):
         source = (

@@ -30,6 +30,7 @@ import contextlib
 import ctypes
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -142,6 +143,7 @@ _MIRRORED = (
     "Gepetto/E3/quality/catalog_shared.py",
     "Gepetto/E3/quality/planner.py",
     "Gepetto/E3/quality/execution.py",
+    "Gepetto/E3/quality/gate_timing.py",
     "Gepetto/E3/quality/gepetto_node_trace.py",
     "Gepetto/E3/quality/member_coverage.py",
     "Gepetto/E3/quality/source.py",
@@ -778,6 +780,53 @@ class TestResultContract:
 
 # === -Lane labels, -NonPrimary is the checked property, and they must agree ===
 
+    # BL-138 AP-6 WO-4. L4, the gate total, lives HERE rather than in a class
+    # of its own: `dev.run_result_contract` is the Family that owns this class,
+    # and its property already ends '...and no earlier line can be read as that
+    # verdict'. A line printed immediately above the block is exactly that
+    # property, so this is where it has to be proved.
+    def test_the_gate_total_is_reported_above_the_block(self, lane):
+        r = run_tool(_PWSH, lane, "python -V")
+        assert r.returncode == EXIT_OK, r.stdout + r.stderr
+        lines = [ln for ln in (raw.strip() for raw in r.stdout.splitlines()) if ln]
+        total = [ln for ln in lines if ln.startswith("[*] Gate total:")]
+        assert len(total) == 1, r.stdout
+        assert re.fullmatch(r"\[\*\] Gate total: \d+(?:\.\d+)? s", total[0]), total[0]
+        # Above the block, never in it.
+        assert lines.index(total[0]) < len(lines) - 4, r.stdout
+        assert [ln.split("=")[0] for ln in lines[-4:]] == [
+            "RESULT", "EXIT_CODE", "RUN_ID", "RECEIPT_PATH"
+        ], r.stdout
+
+    def test_a_blocked_run_still_exits_through_the_pinned_block(self, lane):
+        """MUST 1. `Complete-Run` is reachable from the very first argument
+        refusal, before the interpreter has been validated. The L4 emission is
+        wrapped precisely so a refusal cannot die inside its own exit path --
+        and this asserts the block is still byte-for-byte what it was.
+        """
+        captured = run_tool_bytes(_PWSH, lane, "python -V", gate="T0")
+        assert_block_bytes(captured, "BLOCKED", EXIT_FATAL)
+        assert b"[*] Gate total:" in captured.stdout
+
+    def test_a_run_refused_before_the_lane_root_exists_still_blocks_cleanly(self):
+        """The earliest refusal there is: the lane root itself is missing, so
+        nothing downstream -- interpreter, shell, basetemp -- was ever resolved.
+        """
+        args = [
+            _PWSH, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(_TOOL),
+            "-LaneRoot", str(_BASETEMP_ROOT / "lane-exec-no-such-root"),
+            "-Gate", "T0", "-Lane", "1", "-Command", "python -V",
+        ]
+        env = dict(os.environ)
+        env.pop("PYTEST_ADDOPTS", None)
+        r = subprocess.run(args, capture_output=True, env=env)
+        assert r.returncode == EXIT_FATAL, r.stdout + r.stderr
+        assert b"Lane root not found" in r.stdout
+        assert_block_bytes(r, "BLOCKED", EXIT_FATAL)
+        assert b"[*] Gate total:" in r.stdout
+
+
+
 class TestLaneConsistency:
     """Both directions, because the rule is fail-closed both ways: a mislabelled
     run writes into the wrong lane's basetemp, which is the defect itself."""
@@ -981,6 +1030,93 @@ class TestBasetempCollisions:
 
 # === NoTest is a declaration, and it is guarded only against obvious misuse ===
 
+    # BL-138 AP-6 WO-4, D12. The T0 parallel heuristic is proved HERE because
+    # this class is already where the wrapper's PYTEST_ADDOPTS policy lives --
+    # the inherited-value refusal, the --basetemp refusal, and the T1 xdist
+    # refusal above are all the same subject. The wrapper OWNS that variable
+    # for T0, and `-Command` is still never rewritten.
+    # `#` makes the rest of the command a PowerShell comment, so the child
+    # prints the owned PYTEST_ADDOPTS and never actually spawns pytest -- the
+    # heuristic reads the string either way, and the suite stays fast.
+    @staticmethod
+    def _command(pytest_text):
+        return "$env:PYTEST_ADDOPTS # " + pytest_text
+
+    @pytest.mark.parametrize("pytest_text,parallel,reason", [
+        # Whole trees: worth twelve workers.
+        ("python -m pytest Gepetto/M2 -q", True, "a directory"),
+        ("python -m pytest a.py b.py", True, "2 paths"),
+        ("python -m pytest -q", True, "whole rootdir"),
+        ("python -m pytest -q -k 'not slow'", True, "whole rootdir"),
+        # One thing: xdist's worker startup costs more than it saves.
+        ("python -m pytest Gepetto/M2/tests/test_profiles.py -q", False, "a single file"),
+        ("python -m pytest Gepetto/M2/tests/x.py::TestX::test_y", False, "a single node id"),
+        # The caller has already spoken. An explicit policy is a decision, not
+        # an omission, and is never second-guessed.
+        ("python -m pytest Gepetto/M2 -q -n 2", False, "already states its own xdist policy"),
+        ("python -m pytest Gepetto/M2 --numprocesses=4", False, "already states its own xdist policy"),
+        ("python -m pytest Gepetto/M2 -p no:xdist", False, "already states its own xdist policy"),
+        # Not pytest at all: the variable is irrelevant, and claiming otherwise
+        # would be a misleading line.
+        ("python -V", False, "not a pytest command"),
+    ])
+    def test_the_decision_and_the_exact_addopts_token_list(
+        self, lane, owned_basetemps, pytest_text, parallel, reason,
+    ):
+        expected = owned_basetemps(expected_basetemp("T0", 1))
+        r = run_tool(
+            _PWSH, lane, self._command(pytest_text), gate="T0", lane_no=1,
+        )
+        assert r.returncode == EXIT_OK, r.stdout + r.stderr
+
+        announced = [
+            ln.strip() for ln in r.stdout.splitlines()
+            if ln.strip().startswith("[*] T0 ")
+        ]
+        assert len(announced) == 1, r.stdout
+        assert ("parallel" if parallel else "serial") in announced[0], announced[0]
+        assert reason in announced[0], announced[0]
+
+        # The pin, extended: the exact tokens, as pytest itself would split them.
+        tokens = ["--basetemp=" + str(expected)]
+        if parallel:
+            tokens += ["-n", "auto"]
+        assert shlex.split(addopts_reported(r)) == tokens, r.stdout
+
+        # And the child really received them -- the wrapper's own line is a
+        # claim, the child's echo is the fact.
+        child = [ln.strip() for ln in r.stdout.splitlines()
+                 if ln.strip().startswith("--basetemp=")]
+        assert child, "the child never saw PYTEST_ADDOPTS:\n" + r.stdout
+        assert shlex.split(child[-1]) == tokens, r.stdout
+
+    def test_the_caller_command_is_never_rewritten(self, lane, owned_basetemps):
+        """The rule that predates D12 and survives it: the wrapper adds to the
+        variable it owns and never to the caller's string."""
+        owned_basetemps(expected_basetemp("T0", 1))
+        text = "python -m pytest Gepetto/M2 -q"
+        r = run_tool(_PWSH, lane, "Write-Host 'CMD=' # " + text, gate="T0", lane_no=1)
+        assert r.returncode == EXIT_OK, r.stdout + r.stderr
+        running = [ln for ln in r.stdout.splitlines() if ln.startswith("[*] Running:")]
+        assert running and running[0].endswith("Write-Host 'CMD=' # " + text), running
+        assert "-n auto" not in running[0]
+
+    def test_t1_and_t2_are_untouched_by_the_heuristic(self, lane, tmp_path,
+                                                      owned_basetemps):
+        """T1/T2 forbid -Command outright, so their xdist policy still has
+        exactly one authority and the heuristic can never reach them."""
+        expected = owned_basetemps(expected_basetemp("T1", 1))
+        plan, plan_path = make_plan(lane, tmp_path)
+        r = run_plan_tool(
+            _PWSH, lane, plan_path, plan.batches[0].id, tmp_path / "receipt.json",
+        )
+        assert not [ln for ln in r.stdout.splitlines() if ln.startswith("[*] T0 ")]
+        assert shlex.split(addopts_reported(r)) == [
+            "--basetemp=" + str(expected), "-n", "auto",
+        ], r.stdout
+
+
+
 class TestNoTestDeclaration:
     # Three distinct shapes the detection has to recognise: the token mid-string,
     # a path-qualified executable at the start, and the token at end-of-string.
@@ -1010,3 +1146,6 @@ class TestNoTestDeclaration:
         assert r.returncode == EXIT_OK, r.stdout + r.stderr
         assert basetemp_reported(r) is None
         assert addopts_reported(r) is None
+
+
+# === BL-138 AP-6 WO-4: the gate total, and D12's T0 parallel heuristic =====

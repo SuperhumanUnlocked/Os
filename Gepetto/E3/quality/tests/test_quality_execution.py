@@ -22,9 +22,11 @@
 
 from __future__ import annotations
 
+import io
 import json
 import sys
 import tempfile
+import time
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -66,6 +68,7 @@ from Gepetto.E3.quality import execution as execution_module
 from Gepetto.E3.quality.catalog import FULL_PYTEST_PROVIDER, PYTEST_PROVIDER
 from Gepetto.E3.quality.catalog_devinfra import ELEVATED_PYTEST_PROVIDER
 from Gepetto.E3.quality.catalog_shared import POWERSHELL_SMOKE_PROVIDER
+from Gepetto.E3.quality.identity import canonical_json
 from Gepetto.E3.quality.member_coverage import (
     PLUGIN_MODULE,
     write_covering_trace_from_argv,
@@ -180,7 +183,7 @@ OWNED_BASETEMP = Path(r"D:\Temp\pytest-exec-lane-2")
 
 def execute(
     plan, catalog, batch=None, *, actual=None, probe=None, runner=None, gate=None,
-    basetemp=OWNED_BASETEMP,
+    basetemp=OWNED_BASETEMP, **timing_kwargs,
 ):
     selected = batch or plan.batches[0]
     return execute_plan_batch(
@@ -195,6 +198,7 @@ def execute(
         source_probe=probe or (lambda: plan.source_identity),
         runner=runner or covering_pass(selected),
         pytest_basetemp=basetemp,
+        **timing_kwargs,
     )
 
 
@@ -814,3 +818,282 @@ class TestDevelopmentBasetempIsolation:
 def test_public_serialization_remains_deterministic(catalog):
     plan = plan_for(catalog)
     assert serialize(plan) == serialize(plan)
+
+
+# === BL-138 AP-6 WO-3: gate cost capture, wired but powerless ==============
+
+
+class TestGateTimingWiring:
+    """The capture is DIAGNOSTIC. P8 says history is never gate-relevant, so
+    every case here is ultimately about one thing: what the gate produces must
+    be the same whether the measurement happened or not."""
+
+    def test_structured_outputs_are_byte_identical_with_timing_on_and_off(
+        self, catalog, tmp_path, capsys,
+    ):
+        """The proof named in the design (section 5.4).
+
+        Not an inspection: the receipt is compared through the very serializer
+        `_write_atomic` uses to produce the file, and stdout is compared as
+        captured text. Only stderr may differ.
+        """
+        plan = plan_for(catalog)
+
+        capsys.readouterr()
+        quiet = execute(plan, catalog, timing=False)
+        quiet_captured = capsys.readouterr()
+
+        loud = execute(plan, catalog, timing=True, timing_db=tmp_path / "t.sqlite3")
+        loud_captured = capsys.readouterr()
+
+        assert canonical_json(quiet.to_dict()) == canonical_json(loud.to_dict())
+        assert quiet.receipt_digest == loud.receipt_digest
+        assert quiet_captured.out == loud_captured.out == ""
+        # ...and the report really did happen, or the equality above would be
+        # proving that nothing ran.
+        assert quiet_captured.err == ""
+        assert loud_captured.err != ""
+
+    def test_the_report_goes_to_stderr_and_never_to_stdout(
+        self, catalog, tmp_path, capsys,
+    ):
+        # stdout carries the D8 result block, whose bytes are asserted by
+        # test_lane_exec.py::assert_block_bytes. Nothing may share it.
+        plan = plan_for(catalog)
+        capsys.readouterr()
+        execute(plan, catalog, timing_db=tmp_path / "t.sqlite3")
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "wall" in captured.err
+        assert "\x1b" not in captured.err, "no ANSI anywhere near a parsed stream"
+
+    def test_the_store_row_is_written_after_the_receipt_exists(
+        self, catalog, tmp_path,
+    ):
+        """`receipt_digest` on the row can only be there if the receipt was
+        built first, which is the contract's "written per completed batch on
+        the attestation path"."""
+        from Gepetto.E3.quality.gate_timing import connect
+
+        plan = plan_for(catalog)
+        database = tmp_path / "t.sqlite3"
+        receipt = execute(plan, catalog, timing_db=database, run_id="run:wo3")
+
+        connection = connect(database)
+        try:
+            rows = connection.execute(
+                "SELECT receipt_digest, batch_id, provider, wall_seconds, outcome,"
+                " member_count, run_id FROM batch_run"
+            ).fetchall()
+        finally:
+            connection.close()
+        assert len(rows) == 1
+        row = rows[0]
+        assert row[0] == receipt.receipt_digest
+        assert (row[1], row[2]) == (receipt.batch_id, receipt.provider)
+        assert row[3] >= 0.0, "L1 wall is recorded for every provider"
+        assert row[4] == ProviderOutcome.PASS.value
+        assert row[5] == len(plan.batches[0].members)
+        assert row[6] == "run:wo3"
+
+    def test_a_batch_that_fails_still_records_its_wall_time(self, catalog, tmp_path):
+        # L1 is the level every provider owes, and a failure is exactly when
+        # knowing what it cost is worth most.
+        from Gepetto.E3.quality.gate_timing import connect
+
+        plan = plan_for(catalog)
+        database = tmp_path / "t.sqlite3"
+        receipt = execute(
+            plan, catalog, timing_db=database,
+            runner=lambda argv, cwd: passing(returncode=1),
+        )
+        assert receipt.provider_result.outcome is ProviderOutcome.FAIL
+        connection = connect(database)
+        try:
+            row = connection.execute(
+                "SELECT outcome, wall_seconds, node_count FROM batch_run"
+            ).fetchone()
+        finally:
+            connection.close()
+        assert row[0] == ProviderOutcome.FAIL.value
+        assert row[1] >= 0.0
+        # The failing runner wrote no trace, so the fold is absent, and that
+        # must not have cost us the wall time above.
+        assert row[2] is None
+
+    def test_a_capture_failure_changes_neither_the_receipt_nor_the_outcome(
+        self, catalog, monkeypatch, capsys,
+    ):
+        """P8, enforced. A measurement defect may be reported; it may never
+        turn a green batch into an EXECUTION_ERROR."""
+        plan = plan_for(catalog)
+        reference = execute(plan, catalog, timing=False)
+
+        def explode(*_args, **_kwargs):
+            raise RuntimeError("store is on fire")
+
+        monkeypatch.setattr(execution_module, "record_batch", explode)
+        capsys.readouterr()
+        receipt = execute(plan, catalog)
+        captured = capsys.readouterr()
+
+        assert receipt.provider_result.outcome is ProviderOutcome.PASS
+        assert canonical_json(receipt.to_dict()) == canonical_json(reference.to_dict())
+        assert captured.out == "", "a capture defect may not reach stdout either"
+        assert "gate timing not recorded" in captured.err
+        assert "store is on fire" in captured.err
+
+    def test_the_sidecar_lands_beside_the_receipt_and_carries_the_row(
+        self, catalog, tmp_path,
+    ):
+        """The store lives in a temp root anything may sweep; this copy stays
+        with the evidence it describes."""
+        plan = plan_for(catalog)
+        output = tmp_path / "receipt.json"
+        receipt = execute(
+            plan, catalog, timing_db=tmp_path / "t.sqlite3",
+            timing_output=output, run_id="run:sidecar",
+        )
+        sidecar = tmp_path / "receipt.timing.json"
+        assert sidecar.is_file(), sorted(p.name for p in tmp_path.iterdir())
+
+        payload = json.loads(sidecar.read_text(encoding="utf-8"))
+        assert payload["schema"] == "gepetto-gate-timing-sidecar-v1"
+        assert payload["receipt_digest"] == receipt.receipt_digest
+        assert payload["batch_id"] == receipt.batch_id
+        assert payload["run_id"] == "run:sidecar"
+        assert payload["outcome"] == ProviderOutcome.PASS.value
+        assert payload["wall_us"] >= 0
+        assert payload["status"] == "no baseline", "first run of this basis"
+        assert payload["trend_us"] == []
+        # R18: the worker count is recorded and nothing is said about it.
+        assert payload["workers"] == 0
+        assert [item["family_id"] for item in payload["families"]] == ["test.pytest"]
+        assert payload["members"][0]["member_id"].startswith("pytest:")
+
+    def test_the_sidecar_is_deterministic_apart_from_the_measurement(
+        self, catalog, tmp_path,
+    ):
+        # Written through the same canonical serializer as the receipt, so two
+        # runs of one unchanged batch differ only where the measurement does.
+        plan = plan_for(catalog)
+        first = tmp_path / "a" / "receipt.json"
+        second = tmp_path / "b" / "receipt.json"
+        for output in (first, second):
+            execute(
+                plan, catalog, timing_db=tmp_path / "t.sqlite3",
+                timing_output=output, run_id="run:same",
+            )
+        left = json.loads(
+            first.with_name("receipt.timing.json").read_text(encoding="utf-8")
+        )
+        right = json.loads(
+            second.with_name("receipt.timing.json").read_text(encoding="utf-8")
+        )
+        varying = {"wall_us", "status", "previous_us", "trend_us"}
+        assert {k: v for k, v in left.items() if k not in varying} == {
+            k: v for k, v in right.items() if k not in varying
+        }
+        assert right["status"] == "measured", "the second run compares to the first"
+        assert right["trend_us"] == [left["wall_us"]]
+
+    def test_the_second_run_of_a_basis_reports_a_delta(self, catalog, tmp_path, capsys):
+        plan = plan_for(catalog)
+        database = tmp_path / "t.sqlite3"
+        execute(plan, catalog, timing_db=database)
+        capsys.readouterr()
+        execute(plan, catalog, timing_db=database)
+        text = capsys.readouterr().err
+        assert "prev" in text and "%" in text, text
+        assert "trend" in text
+
+    def test_a_non_pytest_provider_records_its_wall_and_no_fold(
+        self, catalog, tmp_path,
+    ):
+        """L1 is the only level the PowerShell smoke member can carry, which is
+        exactly why the contract makes it universal."""
+        from Gepetto.E3.quality.gate_timing import connect
+
+        plan = plan_for(catalog, "unmapped.py")
+        batch = next(
+            item for item in plan.batches
+            if item.provider == POWERSHELL_SMOKE_PROVIDER
+        )
+        database = tmp_path / "t.sqlite3"
+        execute(
+            plan, catalog, batch, timing_db=database,
+            runner=lambda argv, cwd: passing(),
+        )
+        connection = connect(database)
+        try:
+            row = connection.execute(
+                "SELECT provider, wall_seconds, node_seconds, node_count, workers"
+                " FROM batch_run"
+            ).fetchone()
+        finally:
+            connection.close()
+        assert row[0] == POWERSHELL_SMOKE_PROVIDER
+        assert row[1] >= 0.0
+        assert (row[2], row[3]) == (None, None)
+        assert row[4] == 0
+
+
+class TestBatchProgress:
+    def test_progress_writes_percent_and_elapsed_to_stderr_and_stops(self, tmp_path):
+        """Percent and elapsed, nothing else (the PL contract), on stderr only.
+
+        Driven against a counter file written by hand: the plugin's own writes
+        are proved in test_member_coverage, and what needs proving here is the
+        reader, its format, and that it terminates.
+        """
+        from Gepetto.E3.quality.member_coverage import progress_path
+
+        trace = tmp_path / "trace.nodeids"
+        progress_path(trace).write_text(
+            json.dumps({
+                "schema": "gepetto-node-progress-v1",
+                "reported": 21, "collected": 50, "elapsed": 1.0,
+            }),
+            encoding="utf-8",
+        )
+        stream = io.StringIO()
+        reporter = execution_module._BatchProgress(trace, "batch:x pytest", 7, stream)
+        with reporter:
+            deadline = time.monotonic() + 10.0
+            while "%" not in stream.getvalue() and time.monotonic() < deadline:
+                time.sleep(0.05)
+        text = stream.getvalue()
+
+        assert "7 members" in text, text
+        assert "42%" in text, text
+        assert "\r" in text, "progress overwrites its own line"
+        assert "\x1b" not in text
+        assert reporter._thread is not None
+        assert not reporter._thread.is_alive(), "the thread outlived its batch"
+
+    def test_progress_says_so_while_the_denominator_is_unknown(self, tmp_path):
+        # The collected count arrives with the workers' markers. Until then the
+        # reader must not divide by zero, and must not invent a percentage.
+        from Gepetto.E3.quality.member_coverage import progress_path
+
+        trace = tmp_path / "trace.nodeids"
+        progress_path(trace).write_text(
+            json.dumps({
+                "schema": "gepetto-node-progress-v1",
+                "reported": 0, "collected": 0, "elapsed": 0.0,
+            }),
+            encoding="utf-8",
+        )
+        stream = io.StringIO()
+        with execution_module._BatchProgress(trace, "batch:x pytest", 7, stream):
+            deadline = time.monotonic() + 10.0
+            while "..." not in stream.getvalue() and time.monotonic() < deadline:
+                time.sleep(0.05)
+        assert "..." in stream.getvalue()
+        assert "%" not in stream.getvalue()
+
+    def test_progress_is_silent_for_a_provider_that_reports_no_nodes(self, tmp_path):
+        stream = io.StringIO()
+        with execution_module._BatchProgress(None, "batch:x powershell", 1, stream):
+            pass
+        assert stream.getvalue() == ""

@@ -28,6 +28,7 @@ import json
 import subprocess
 import sys
 import tempfile
+import time
 import traceback
 from dataclasses import dataclass, replace
 from enum import Enum
@@ -59,6 +60,8 @@ from .execution import (
     EXIT_ERROR,
     ExecutionReceipt,
     _batch_identity,
+    _collect_batch_timing,
+    _note_timing_failure,
     _result_detail,
     _write_atomic,
     build_provider_invocation,
@@ -68,6 +71,7 @@ from .execution import (
     full_pytest_deselected,
     mint_run_id,
 )
+from .gate_timing import record_batch, render
 from .identity import (
     ContractError,
     canonical_json,
@@ -447,8 +451,18 @@ def execute_integration_batch(
     powershell_path: Path,
     candidate_probe=None,
     runner=None,
+    timing: bool = True,
+    timing_db: Path | None = None,
+    run_id: str = "",
+    timing_stream=None,
 ) -> ExecutionReceipt:
-    """Execute one T3 batch and invalidate it on any candidate mutation."""
+    """Execute one T3 batch and invalidate it on any candidate mutation.
+
+    ``timing`` records the same L1 provider wall the development gate records
+    (BL-138 AP-6). T3 is where the 594-622 s figure came from and where a trend
+    is worth most; it is captured through the identical, equally powerless path
+    -- diagnostic only, and unable to change this receipt or its outcome.
+    """
     validate_integration_plan(
         plan, catalog, candidate_fingerprint, policy=policy
     )
@@ -489,6 +503,9 @@ def execute_integration_batch(
     prepare_node_trace(plan, batch)
     outcome = ProviderOutcome.EXECUTION_ERROR
     detail = "provider did not execute"
+    # L1, measured around the runner and outside the `try`, so a T3 batch that
+    # ends in EXECUTION_ERROR still records what the failure cost.
+    started = time.monotonic()
     try:
         completed = (runner or _default_runner)(invocation.argv, lane_root)
         returncode = getattr(completed, "returncode", None)
@@ -499,6 +516,7 @@ def execute_integration_batch(
             detail = _result_detail(completed)
     except Exception as error:
         detail = f"provider execution error: {type(error).__name__}: {error}"
+    wall_seconds = time.monotonic() - started
     try:
         after = _candidate(probe())
     except Exception as error:
@@ -527,7 +545,7 @@ def execute_integration_batch(
         )
         for reference in batch.members
     )
-    return ExecutionReceipt.create(
+    receipt = ExecutionReceipt.create(
         plan=plan,
         batch=batch,
         invocation=invocation,
@@ -535,6 +553,22 @@ def execute_integration_batch(
         provider_result=result,
         attestations=attestations,
     )
+    if timing:
+        stream = sys.stderr if timing_stream is None else timing_stream
+        try:
+            observation = _collect_batch_timing(
+                plan=plan, batch=batch, actual_context=actual_context,
+                invocation=invocation, receipt=receipt, gate=GateLevel.T3,
+                run_id=run_id or mint_run_id(), wall_seconds=wall_seconds,
+            )
+            print(
+                render(record_batch(observation, path=timing_db),
+                       label=f"{batch.id} {batch.provider}"),
+                file=stream,
+            )
+        except Exception as error:
+            _note_timing_failure(stream, "gate timing", error)
+    return receipt
 
 
 def validate_integration_bundle(

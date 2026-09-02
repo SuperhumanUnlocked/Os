@@ -29,6 +29,8 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import traceback
 import uuid
 from dataclasses import dataclass
@@ -57,6 +59,13 @@ from .contracts import (
     ProviderResult,
     member_is_bound,
 )
+from .gate_timing import (
+    BatchTiming,
+    basis_fingerprint,
+    fold_durations,
+    record_batch,
+    render,
+)
 from .identity import (
     ContractError,
     canonical_json,
@@ -67,7 +76,11 @@ from .identity import (
     validate_digest,
 )
 from .member_coverage import (
+    PYTEST_FAMILY_PROVIDERS,
     enforce_bound_member_coverage,
+    load_node_trace,
+    load_trace_progress,
+    node_trace_path,
     prepare_node_trace,
     provider_environment,
     trace_plugin_argv,
@@ -739,6 +752,237 @@ def _result_detail(completed: Any) -> str:
     return (stdout + ("\n" if stdout and stderr else "") + stderr)[-16_384:]
 
 
+# --- gate cost capture (BL-138 AP-6) -------------------------------------
+#
+# Everything below is DIAGNOSTIC. P8: history is never gate-relevant, so no path
+# here may change an outcome, a receipt or an exit code. Two rules enforce that
+# by construction:
+#
+#   * every capture call sits behind `_note_timing_failure`, which prints one
+#     line to stderr and returns;
+#   * nothing is written to stdout. stdout carries the D8 result block, whose
+#     bytes are asserted (`test_lane_exec.py::assert_block_bytes`), and the
+#     receipt is a file. Progress and the report go to stderr, which is what
+#     makes the byte-identity proof in the tests possible at all.
+
+#: How often the progress thread re-reads the counter the plugin publishes.
+#: One second: fast enough that a 445 s batch looks alive, slow enough that the
+#: read costs nothing next to the batch it is watching.
+_PROGRESS_POLL_SECONDS = 1.0
+
+
+def _note_timing_failure(stream: Any, what: str, error: BaseException) -> None:
+    """A capture defect is reported and then dropped, never raised.
+
+    Deliberately broad at every call site: an exception escaping into
+    `execute_plan_batch` would turn a green batch into an EXECUTION_ERROR, which
+    is precisely measurement deciding a verdict.
+    """
+    print(f"[!] {what} not recorded: {type(error).__name__}: {error}", file=stream)
+
+
+class _BatchProgress:
+    """Percent and elapsed on stderr while the provider runs.
+
+    The provider's own output is CAPTURED (`_default_runner` needs it for
+    `ProviderResult.detail`), so the parent sees nothing until the child exits --
+    445 s of silence on the `process` batch. The plugin publishes a counter
+    instead, and this reads it.
+
+    Percent is over NODES, which is what the counter carries; the member count
+    is announced once, because members are what the batch is defined by but are
+    far too coarse to watch -- 64 members span 325 nodes, so a member-percent
+    would sit still for minutes and then jump.
+    """
+
+    def __init__(self, trace: Path | None, label: str, members: int, stream: Any) -> None:
+        self.trace = trace
+        self.label = label
+        self.members = members
+        self.stream = stream
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._started = 0.0
+
+    def __enter__(self) -> Self:
+        if self.trace is None:
+            return self
+        self._started = time.monotonic()
+        print(f"[*] {self.label}  {self.members} members", file=self.stream)
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+        return self
+
+    def _run(self) -> None:
+        while not self._stop.wait(_PROGRESS_POLL_SECONDS):
+            try:
+                reported, collected, _elapsed = load_trace_progress(self.trace)
+                elapsed = time.monotonic() - self._started
+                if collected:
+                    percent = min(100, int(100 * reported / collected))
+                    text = f"{percent:3d}%"
+                else:
+                    # The denominator arrives with the workers' collection
+                    # markers. Until then say so rather than divide by zero.
+                    text = "  ..."
+                minutes, seconds = divmod(int(elapsed), 60)
+                # ASCII only. This lands on a Windows console whose codepage is
+                # often cp1252, where a non-ASCII byte raises UnicodeEncodeError
+                # -- caught below, and the progress line would then silently
+                # stop drawing on exactly the platform the gate runs on.
+                self.stream.write(f"\r[*] {text}  {minutes:02d}:{seconds:02d} elapsed")
+                self.stream.flush()
+            except Exception:
+                # Progress may never influence a run. A thread that cannot read
+                # its counter simply stops drawing.
+                return
+
+    def __exit__(self, *_exc: object) -> None:
+        if self._thread is None:
+            return
+        self._stop.set()
+        self._thread.join(timeout=2.0)
+        # Terminate the carriage-returned line so a redirected stderr does not
+        # accumulate one unterminated line for the whole run.
+        try:
+            self.stream.write("\r" + " " * 24 + "\r")
+            self.stream.flush()
+        except Exception:
+            pass
+
+
+def _batch_basis(plan: EvidencePlan, batch: ProviderBatch) -> str:
+    """Member set and batch form. Never the batch id -- see gate_timing."""
+    full = batch.provider == FULL_PYTEST_PROVIDER
+    return basis_fingerprint(
+        provider=batch.provider,
+        members=[(item.family_id, item.member_id) for item in batch.members],
+        scope=_FULL_PYTEST_SCOPE if full else (),
+        deselected=sorted(full_pytest_deselected(plan.lifecycle)) if full else (),
+    )
+
+
+def _collect_batch_timing(
+    *,
+    plan: EvidencePlan,
+    batch: ProviderBatch,
+    actual_context: ExecutionContext,
+    invocation: ProviderInvocation,
+    receipt: ExecutionReceipt,
+    gate: GateLevel | str,
+    run_id: str,
+    wall_seconds: float,
+) -> BatchTiming:
+    """L1 for every provider; L2/L3 folded in for the pytest family.
+
+    Durations come from the v3 trace loader and are NEVER re-derived: xdist
+    forwards every worker report to the controller, so the controller's own
+    accumulation is a complete echo of every shard, and the loader's merge (max
+    across sources, sum across phases) is the only place that is handled
+    correctly. AP-5 section 2.3 said "sum" and was wrong by a factor of two.
+    """
+    families: Mapping[str, tuple[float, int]] = {}
+    members: Mapping[tuple[str, str], tuple[float, int]] = {}
+    node_seconds: float | None = None
+    node_count: int | None = None
+    workers = 0
+    if batch.provider in PYTEST_FAMILY_PROVIDERS:
+        try:
+            trace = load_node_trace(node_trace_path(plan, batch))
+        except ContractError:
+            # A batch that failed before pytest wrote a trace, or wrote a
+            # malformed one, still has an L1 wall time -- and L1 is the level
+            # every provider owes. Losing the fold is not a reason to lose the
+            # one number that always exists.
+            trace = None
+        if trace is not None:
+            workers = trace.session.workers
+            families, members, node_seconds, node_count = fold_durations(
+                [(item.family_id, item.member_id) for item in batch.members],
+                {nodeid: record.seconds for nodeid, record in trace.nodes.items()},
+            )
+    return BatchTiming(
+        run_id=run_id,
+        gate=gate.value if isinstance(gate, GateLevel) else str(gate),
+        lane_id=actual_context.lane_id,
+        privilege=actual_context.privilege.value,
+        serialized=actual_context.serialized,
+        batch_id=batch.id,
+        provider=batch.provider,
+        basis=_batch_basis(plan, batch),
+        plan_digest=plan.plan_digest,
+        catalog_digest=plan.catalog_digest,
+        invocation_identity=invocation.identity,
+        receipt_digest=receipt.receipt_digest,
+        outcome=receipt.provider_result.outcome.value,
+        wall_seconds=wall_seconds,
+        workers=workers,
+        member_count=len(batch.members),
+        node_seconds=node_seconds,
+        node_count=node_count,
+        families=families,
+        members=members,
+    )
+
+
+def timing_sidecar_path(output: Path) -> Path:
+    """`receipt.json` -> `receipt.timing.json`, beside it.
+
+    The store lives in a temp root that anything may sweep. The sidecar is the
+    copy that stays with the evidence it describes, which is the archive
+    location AP-1 found missing.
+    """
+    return output.with_suffix(".timing.json")
+
+
+def _microseconds(value: float | None) -> int | None:
+    """Durations as integer microseconds, because the sidecar is canonical JSON.
+
+    `canonical_json` REFUSES floats (`identity.py:43`) and is right to: a float
+    has no byte-stable text form across platforms, and this file sits beside a
+    receipt whose whole value is that its bytes are fixed. Microseconds are
+    exact at the store's own 6-decimal rounding, so nothing is lost, and every
+    field carries `_us` in its name so the unit cannot be misread as seconds.
+    """
+    return None if value is None else int(round(float(value) * 1_000_000))
+
+
+def timing_payload(timing: BatchTiming, report: Any) -> dict[str, Any]:
+    """The sidecar's content: the stored row plus the report computed from it."""
+    return {
+        "basis": timing.basis,
+        "batch_id": timing.batch_id,
+        "families": [
+            {"family_id": key, "node_count": count, "seconds_us": _microseconds(seconds)}
+            for key, (seconds, count) in sorted(timing.families.items())
+        ],
+        "gate": timing.gate,
+        "invocation_identity": timing.invocation_identity,
+        "member_count": timing.member_count,
+        "members": [
+            {
+                "family_id": key[0], "member_id": key[1],
+                "node_count": count, "seconds_us": _microseconds(seconds),
+            }
+            for key, (seconds, count) in sorted(timing.members.items())
+        ],
+        "node_count": timing.node_count,
+        "node_seconds_us": _microseconds(timing.node_seconds),
+        "outcome": timing.outcome,
+        "previous_us": _microseconds(report.previous_seconds),
+        "provider": timing.provider,
+        "receipt_digest": timing.receipt_digest,
+        "run_id": timing.run_id,
+        "schema": "gepetto-gate-timing-sidecar-v1",
+        "serialized": timing.serialized,
+        "status": report.status,
+        "trend_us": [_microseconds(item) for item in report.trend],
+        "wall_us": _microseconds(timing.wall_seconds),
+        # R18: recorded, never judged. No warning line accompanies this number.
+        "workers": timing.workers,
+    }
+
+
 def execute_plan_batch(
     *,
     plan: EvidencePlan,
@@ -752,12 +996,22 @@ def execute_plan_batch(
     source_probe: SourceProbe,
     runner: Runner = _default_runner,
     pytest_basetemp: Path | None = None,
+    timing: bool = True,
+    timing_db: Path | None = None,
+    timing_output: Path | None = None,
+    run_id: str = "",
+    timing_stream: Any = None,
 ) -> ExecutionReceipt:
     """Execute one authorized batch and invalidate it on any source mutation.
 
     ``pytest_basetemp`` establishes isolation standalone. Omitted, the batch
     uses the basetemp the canonical wrapper owns; with neither, a pytest-family
     batch is refused rather than run against the shared default temp root.
+
+    ``timing`` governs the whole BL-138 capture -- progress, store and report.
+    It changes no byte of the receipt and nothing on stdout, which the tests
+    assert directly; turning it off exists for those tests and for any caller
+    that wants the gate and nothing else.
     """
     validate_development_plan(plan, catalog)
     gate = invocation_gate if isinstance(invocation_gate, GateLevel) else GateLevel.parse(
@@ -799,8 +1053,20 @@ def execute_plan_batch(
     prepare_node_trace(plan, batch)
     outcome = ProviderOutcome.EXECUTION_ERROR
     detail = "provider did not execute"
+    stream = sys.stderr if timing_stream is None else timing_stream
+    progress = _BatchProgress(
+        node_trace_path(plan, batch)
+        if timing and batch.provider in PYTEST_FAMILY_PROVIDERS else None,
+        f"{batch.id} {batch.provider}",
+        len(batch.members),
+        stream,
+    )
+    # L1, and it is measured around the runner rather than inside the `try`, so
+    # a batch that ends in EXECUTION_ERROR still records what the failure cost.
+    started = time.monotonic()
     try:
-        completed = runner(invocation.argv, lane_root)
+        with progress:
+            completed = runner(invocation.argv, lane_root)
         returncode = getattr(completed, "returncode", None)
         if type(returncode) is not int:
             detail = "provider returned a malformed result without an integer return code"
@@ -809,6 +1075,7 @@ def execute_plan_batch(
             detail = _result_detail(completed)
     except Exception as error:
         detail = f"provider execution error: {type(error).__name__}: {error}"
+    wall_seconds = time.monotonic() - started
 
     try:
         after = source_probe()
@@ -840,7 +1107,7 @@ def execute_plan_batch(
         )
         for reference in batch.members
     )
-    return ExecutionReceipt.create(
+    receipt = ExecutionReceipt.create(
         plan=plan,
         batch=batch,
         invocation=invocation,
@@ -848,6 +1115,29 @@ def execute_plan_batch(
         provider_result=result,
         attestations=attestations,
     )
+
+    # AFTER the receipt exists, and outside everything that decides it. The
+    # contract says "written per completed batch on the attestation path"; this
+    # is that point, and it is also past the post-execution source probe, so
+    # nothing written here can be mistaken for a source mutation.
+    if timing:
+        try:
+            observation = _collect_batch_timing(
+                plan=plan, batch=batch, actual_context=actual_context,
+                invocation=invocation, receipt=receipt, gate=gate,
+                run_id=run_id or mint_run_id(), wall_seconds=wall_seconds,
+            )
+            report = record_batch(observation, path=timing_db)
+            print(render(report, label=f"{batch.id} {batch.provider}"), file=stream)
+            if timing_output is not None:
+                _write_atomic(
+                    timing_sidecar_path(timing_output),
+                    canonical_json(timing_payload(observation, report)) + b"\n",
+                    lane_root,
+                )
+        except Exception as error:
+            _note_timing_failure(stream, "gate timing", error)
+    return receipt
 
 
 def validate_plan_satisfaction(
@@ -1000,6 +1290,8 @@ def _cli(argv: Sequence[str] | None = None) -> int:
             source_probe=lambda: collect_development_changeset(
                 lane_root, catalog.digest
             ).development_identity,
+            run_id=run_id,
+            timing_output=output,
         )
         _write_atomic(output, canonical_json(receipt.to_dict()) + b"\n", lane_root)
         passed = receipt.provider_result.passed
