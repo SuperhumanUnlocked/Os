@@ -71,6 +71,8 @@ from Gepetto.E3.quality.catalog_capabilities import (
     CAPABILITY_PREFIXES,
     CONFIG_OWNER,
     CONFIG_ROOT,
+    CONTRACTS_OWNER,
+    CONTRACTS_ROOT,
     DEVICE_AGENTS_OWNER,
     DEVICE_AGENTS_ROOT,
     MK_OWNER,
@@ -99,6 +101,8 @@ CAPABILITIES = {
                           "Gepetto/EC/device_agents_legacy/thing.py"),
     MK_OWNER: (CAPABILITY_PREFIXES[MK_OWNER], MK_ROOT,
                "Gepetto/MKII/thing.py"),
+    CONTRACTS_OWNER: (CAPABILITY_PREFIXES[CONTRACTS_OWNER], CONTRACTS_ROOT,
+                      "Gepetto/EC/contractskit/thing.py"),
 }
 OWNERS = sorted(CAPABILITIES)
 
@@ -352,6 +356,25 @@ class TestContainment:
         assert plan.requested_gate is GateLevel.T2
         assert ReasonCode.STRUCTURAL_EXPANSION in {r.code for r in plan.reasons}
 
+    def test_under_contracts_every_addition_broadens_not_only_a_named_one(self, catalog):
+        # `contracts` is itself one of the planner's structural path components,
+        # so for this one capability the limit above is total: no ADDED file
+        # under the prefix can bind, however ordinarily it is named. Asserted
+        # because it is a real difference between this boundary and the other
+        # six, and the contrast below is what makes it a property of the prefix
+        # rather than of the prefix-trigger shape.
+        prefix = CAPABILITIES[CONTRACTS_OWNER][0]
+        for added in (f"{prefix}ordinary.py", f"{prefix}domains/ordinary.py"):
+            plan = plan_for(catalog, [added], ChangeKind.ADDED)
+            assert plan.requested_gate is GateLevel.T2, added
+            assert ReasonCode.STRUCTURAL_EXPANSION in {r.code for r in plan.reasons}
+        elsewhere = plan_for(
+            catalog,
+            [f"{CAPABILITY_PREFIXES[REGISTRY_OWNER]}ordinary.py"],
+            ChangeKind.ADDED,
+        )
+        assert elsewhere.requested_gate is GateLevel.T1
+
     def test_capabilities_are_separate_boundaries_not_one_ec_boundary(self, catalog):
         # Containing a Registry change by running the Router suite is the cost
         # this registration exists to remove.
@@ -419,6 +442,13 @@ class TestCrossDomainOracleSurvives:
 
 WORKER_TOOL_SURFACE = "cross.worker_tool_surface"
 GOVERNANCE_LIBRARY_SURFACE = "cross.governance_library_surface"
+# BL-138 AP-3b wave 2: the same shape a third time. `EC.Contracts` became a
+# bounded capability in WO-6 and cut three declaration modules off from every
+# consumer they have -- measured 0/6, 0/14 and 0/12 with WO-6 alone in the tree.
+CONTRACT_DECLARATION_SURFACE = "cross.contract_declaration_surface"
+LIBRARY_SURFACES = [
+    WORKER_TOOL_SURFACE, GOVERNANCE_LIBRARY_SURFACE, CONTRACT_DECLARATION_SURFACE,
+]
 
 # The measured consumer sets: every test file outside the capability root that
 # imports the module. Asserted by count so a consumer silently dropping out is a
@@ -455,6 +485,26 @@ GOVERNANCE_CONSUMERS = {
         "Gepetto/persistence/tests/test_boot_semantic_emission.py",
     ),
 }
+CONTRACT_CONSUMERS = {
+    "Gepetto/EC/contracts/__init__.py": (
+        "Gepetto/EC/file_service/tests/test_mcp_failure_emission.py",
+        "Gepetto/EC/file_service/tests/test_mcp_manifest_pilot.py",
+        "Gepetto/EC/file_service/tests/test_schema_fingerprint.py",
+    ),
+    "Gepetto/EC/contracts/domains/__init__.py": (
+        "Gepetto/EC/file_service/tests/test_bounds.py",
+    ),
+    "Gepetto/EC/contracts/governance_vocab.py": (
+        "Gepetto/EC/file_service/tests/test_workspace_root_per_client.py",
+        "Gepetto/M2/flow/tests/test_operation_router_read.py",
+        "Gepetto/M2/flow/tests/test_operation_router_write.py",
+    ),
+}
+# The one contracts module no code outside the package imports. It is what makes
+# the trade a trade: the three modules above go back on the full run, and the
+# other seventeen files of the package stay bounded.
+CONTRACT_INTERNAL = "Gepetto/EC/contracts/facet_model.py"
+
 # Internals: no consumer outside the root, so they must STAY bounded. Without
 # these the families could be "fixed" by triggering on the whole capability,
 # which would give back the GLOBAL cost the boundaries exist to remove.
@@ -481,7 +531,7 @@ def executed_nodes(catalog, path):
 
 
 class TestLibrarySurfaceFamilies:
-    @pytest.mark.parametrize("family_id", [WORKER_TOOL_SURFACE, GOVERNANCE_LIBRARY_SURFACE])
+    @pytest.mark.parametrize("family_id", LIBRARY_SURFACES)
     def test_the_family_is_not_owned_by_the_capability_it_covers(self, catalog, family_id):
         """Load-bearing: an owner of `MK`/`EC.WorkerBee` would join that
         boundary's blocking set, and its evidence deliberately lives OUTSIDE the
@@ -493,7 +543,7 @@ class TestLibrarySurfaceFamilies:
         for owner in CAPABILITIES:
             assert family_id not in catalog.boundary(owner).blocking_family_ids
 
-    @pytest.mark.parametrize("family_id", [WORKER_TOOL_SURFACE, GOVERNANCE_LIBRARY_SURFACE])
+    @pytest.mark.parametrize("family_id", LIBRARY_SURFACES)
     def test_the_family_fails_closed(self, catalog, family_id):
         """`INCOMPLETE` + `GLOBAL` is what puts the consumed API back on the full
         run. A promotion here would silently re-bound it."""
@@ -503,7 +553,10 @@ class TestLibrarySurfaceFamilies:
 
 
 class TestConsumedApiRestoresItsConsumers:
-    """WO-2 cut these off; WO-3 puts them back. Asserted by count."""
+    """WO-2 cut these off and WO-3 put them back; WO-6 and WO-7 are the same
+    pair one wave later, for the contracts declaration surface. Asserted by
+    count, so a consumer silently dropping out is a failure and not a quiet
+    regression."""
 
     @pytest.mark.parametrize("module", sorted(WORKER_CONSUMERS))
     def test_a_worker_surface_change_runs_every_consumer(self, catalog, module):
@@ -532,6 +585,40 @@ class TestConsumedApiRestoresItsConsumers:
             f"{module} plans {plan.requested_gate.value} "
             f"{sorted(plan.family_ids)} and does not run {missing}"
         )
+
+    @pytest.mark.parametrize("module", sorted(CONTRACT_CONSUMERS))
+    def test_a_declaration_surface_change_runs_every_consumer(self, catalog, module):
+        expected = CONTRACT_CONSUMERS[module]
+        assert module in catalog.family(CONTRACT_DECLARATION_SURFACE).triggers
+        executed, plan = executed_nodes(catalog, module)
+        missing = [
+            consumer for consumer in expected
+            if not any(node.startswith(consumer + "::") for node in executed)
+        ]
+        assert missing == [], (
+            f"{module} plans {plan.requested_gate.value} "
+            f"{sorted(plan.family_ids)} and does not run {missing}"
+        )
+
+    def test_an_internal_contracts_module_stays_bounded(self, catalog):
+        """The other half of the trade, spelled out for this capability.
+
+        `facet_model.py` is the one module of the package nothing outside it
+        imports, so it must not be dragged onto the full run by the declaration
+        surface. It is not asserted through `BOUNDED_INTERNALS` because it is
+        also a trigger of `cross.action_parameter_parity`: the property here is
+        that every Family it selects is a bounded one, not that only capability
+        Families are.
+        """
+        plan = plan_for(catalog, [CONTRACT_INTERNAL])
+        assert plan.requested_gate is GateLevel.T1
+        assert "ec_contracts.declaration_authority" in plan.family_ids
+        assert CONTRACT_DECLARATION_SURFACE not in plan.family_ids
+        assert [batch.provider for batch in plan.batches] == ["pytest"]
+        for family_id in plan.family_ids:
+            assert catalog.family(family_id).edge_quality in (
+                EdgeQuality.EXPLICIT, EdgeQuality.DERIVABLE_COMPLETE,
+            )
 
     @pytest.mark.parametrize("module", sorted(BOUNDED_INTERNALS))
     def test_an_internal_module_stays_bounded(self, catalog, module):

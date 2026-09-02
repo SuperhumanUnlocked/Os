@@ -11,7 +11,7 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "E3-owned evidence Families triggered by a path prefix: the lane-lifecycle drill surface, the repository git-hook surface, and the Epoptis dependency-reporting surface."
+# Summary: "E3-owned evidence Families triggered by a path prefix: the lane-lifecycle drill surface, the repository git-hook surface, the Epoptis dependency-reporting surface, the managed persistence lifecycle, the assessment evaluation pipeline, and the comms-harness capture surface."
 # DocID: "bl129-e3-scoped-catalog-v1"
 # Visibility: "Visible"
 # Calls: ["Gepetto.E3.QualityContracts"]
@@ -46,8 +46,10 @@ LOCKFILES: tuple[str, ...] = tuple(
 )
 
 SCOPED_FAMILY_IDS: tuple[str, ...] = (
+    "assessment.evaluation_pipeline",
     "dev.lifecycle_drill_surface",
     "dev.master_guard_hooks",
+    "e3.comms_harness_capture",
     "epoptis.dependency_reporting",
     "persistence.managed_database_lifecycle",
 )
@@ -152,7 +154,7 @@ def _family(
 
 
 def scoped_families() -> tuple[EvidenceFamily, ...]:
-    """Four Families whose trigger is a prefix, with deliberately different evidence shapes.
+    """Six Families whose trigger is a prefix, with deliberately different evidence shapes.
 
     The drill Family selects its whole directory, so a drill written later is covered the
     moment it lands -- no catalog edit, therefore no `CATALOG_CHANGE` broadening. The
@@ -172,12 +174,52 @@ def scoped_families() -> tuple[EvidenceFamily, ...]:
     draws from also holds the target-integrity and dependency-surface drills, which prove
     nothing about hook behaviour and would triple a hook-only gate for no evidence.
 
+    The assessment and comms-harness Families (BL-138 AP-3b wave 2) take the directory
+    shape for the same reason the drill and persistence ones do, and are entitled to it
+    for the same measured reason: neither tree carries a single `live` or `process` node,
+    so a directory member attests exactly what it executes. Both are leaves -- no code
+    outside either tree imports it -- so neither needs a library-surface Family in
+    `catalog_shared.py`, unlike the bounded capabilities registered in WO-6.
+
     A prefix trigger can never satisfy the planner's introduced-completeness check, which
     demands an exact trigger. A newly added path that is also structural (an `adapters` /
     `contracts` / `providers` / `routes` component) therefore still broadens to GLOBAL --
     name new directories under these prefixes accordingly.
     """
     return (
+        _family(
+            "assessment.evaluation_pipeline",
+            "The assessment pipeline turns declared evals into recorded, scored, comparable baselines: discovery, adapter projection, scoring and inventory are one contract.",
+            "evaluation_pipeline",
+            "Gepetto/E3/assessment",
+            # BL-138 AP-3b wave 2. `assessment.contracts` in `catalog.py` names
+            # three files of this tree explicitly and covers 37 of its 191 nodes;
+            # the other 154 matched no Family at all, so every edit here planned
+            # `UNMAPPED_CHANGED_PATH` -> GLOBAL. Directory member, not an
+            # enumeration, for the reason the drill and persistence Families give:
+            # an eval or adapter added later is covered the day it lands, with no
+            # catalog edit and therefore no `CATALOG_CHANGE` broadening. Safe to
+            # take that shape here because the tree carries NO marker at all --
+            # measured 0 of 191 nodes `live` or `process` -- so this member
+            # attests exactly what it executes, which is what forced
+            # `epoptis.dependency_reporting` to enumerate instead.
+            ("Gepetto/E3/assessment",),
+        ),
+        _family(
+            "e3.comms_harness_capture",
+            "The comms harness captures, tokenizes and diffs a real S1/M2/worker exchange without changing what it observes.",
+            "comms_harness_capture",
+            "Gepetto/E3/comms_harness",
+            # BL-138 AP-3b wave 2. All 106 nodes were unowned and all 11 tracked
+            # files unmapped. Registered here rather than by widening the fenced
+            # `E3` boundary to a fourth prefix: it needs no boundary, no
+            # `FENCED_BOUNDARIES` edit and no completeness claim, and it delivers
+            # the same bounded plan. Measured a leaf -- nothing outside this tree
+            # imports it; it is a consumer of M2, MK, S1 and contracts, never a
+            # producer -- so it needs no library-surface Family either. No marker
+            # on any of its 106 nodes.
+            ("Gepetto/E3/comms_harness",),
+        ),
         _family(
             "dev.lifecycle_drill_surface",
             "Lane-lifecycle drills reproduce every guarded git state in disposable repositories without touching live lane state.",

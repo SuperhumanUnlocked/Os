@@ -67,6 +67,10 @@ EXPECTED_M2_IDS = (
     "m2.config_dynamic_endpoint",
     "m2.discovery",
     "m2.thin_boundary_sentinel",
+    "m2.result_store_durability",
+    "m2.validation_outcome",
+    "m2.worker_policy_actions",
+    "m2.instance_selection",
 )
 
 
@@ -127,10 +131,13 @@ def complete_m2_boundary(catalog: EvidenceCatalog) -> EvidenceCatalog:
 
 class TestM2Families:
     def test_exact_frozen_twenty_family_set_and_semantic_owners(self, catalog):
+        # Twenty until BL-138 AP-3b WO-9 closed the ownership gap with four
+        # more: 119 of M2's 634 collected nodes were claimed by no required
+        # member. Gap closure only -- the boundary is still `complete=False`.
         assert M2_FAMILY_IDS == EXPECTED_M2_IDS
-        assert len(M2_FAMILY_IDS) == len(set(M2_FAMILY_IDS)) == 20
+        assert len(M2_FAMILY_IDS) == len(set(M2_FAMILY_IDS)) == 24
         assert all(catalog.family(family_id).owner == "M2" for family_id in M2_FAMILY_IDS)
-        assert {family.owner for family in catalog.families} == {"S1", "M2", "E3", "EC.Bootstrap", "EC.Registry", "EC.Router", "Gepetto.Config", "EC.WorkerBee", "EC.DeviceAgents", "MK"}
+        assert {family.owner for family in catalog.families} == {"S1", "M2", "E3", "EC.Bootstrap", "EC.Registry", "EC.Router", "Gepetto.Config", "EC.WorkerBee", "EC.DeviceAgents", "MK", "EC.Contracts"}
 
     def test_every_required_member_resolves_to_existing_evidence(self, catalog):
         for family_id in M2_FAMILY_IDS:
@@ -143,7 +150,13 @@ class TestM2Families:
                 assert member.provider == "pytest"
                 selector = member.id.removeprefix("pytest:")
                 evidence_path = selector.split("::", 1)[0]
-                assert Path(evidence_path).is_file(), (family.id, member.id)
+                # File, directory, or `<file>::<test>` node id -- the same three
+                # shapes `test_devinfra_catalog.py` accepts for the scoped
+                # Families. `is_file` until BL-138 AP-3b WO-9, when
+                # `m2.result_store_durability` took the whole
+                # `flow/stores/tests` directory as one member so a store test
+                # added later is covered without a catalog edit.
+                assert Path(evidence_path).exists(), (family.id, member.id)
 
     def test_displaced_s1_evidence_retains_m2_ownership(self, catalog):
         family = catalog.family("m2.displaced_s1_evidence")
@@ -265,7 +278,7 @@ class TestM2CatalogInvariants:
     def test_s1_boundary_does_not_regress(self, catalog):
         boundary = catalog.boundary("S1")
         assert boundary.complete is False
-        assert len(boundary.blocking_family_ids) == 14
+        assert len(boundary.blocking_family_ids) == 15
         assert boundary.blocking_family_ids == tuple(sorted(
             family.id for family in catalog.families if family.owner == "S1"
         ))

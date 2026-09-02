@@ -11,7 +11,7 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "One prefix-triggered, directory-selecting Family per registered capability - Registry, Router, runtime Config, WorkerBee, Device Agents and MK - each backed by a measured two-directional partition, so an ordinary edit inside one plans bounded instead of falling back to GLOBAL."
+# Summary: "One prefix-triggered, directory-selecting Family per registered capability - Registry, Router, runtime Config, WorkerBee, Device Agents, MK and the contracts declaration authority - each backed by a measured two-directional partition, so an ordinary edit inside one plans bounded instead of falling back to GLOBAL."
 # DocID: "bl138-e3-capability-catalog-v1"
 # Visibility: "Visible"
 # Calls: ["Gepetto.E3.QualityContracts"]
@@ -23,9 +23,10 @@
 Each of these roots matched no owner boundary and no Family, so every change
 inside them planned `UNMAPPED_CHANGED_PATH` -> GLOBAL. Wave 0 (BL-138 AP-3.2)
 registered Registry, Router and runtime Config; wave 1 (AP-3b) adds WorkerBee,
-Device Agents and MK. AP-1 and AP-3b measured the fallback each was paying:
-40/733, 67/263 and 55/428 tracked paths and collected nodes for the wave-1
-three, on top of 40/244, 41/195 and 14/80 for wave 0.
+Device Agents and MK; wave 2 (AP-3b WO-6) adds the contracts package. AP-1 and
+AP-3b measured the fallback each was paying: 40/733, 67/263 and 55/428 tracked
+paths and collected nodes for the wave-1 three, on top of 40/244, 41/195 and
+14/80 for wave 0, and 20/552 for contracts.
 
 **Why one Family per capability.** The boundary selects every Family it blocks
 on together, so splitting a capability into several Families would multiply
@@ -45,7 +46,7 @@ would contain a Registry change by running the Router, WorkerBee and Device
 Agent suites too, which is the cost this registration exists to remove. EC is a
 set of bounded capabilities, never one boundary.
 
-Three known limits, all deliberate and all fail-closed:
+The known limits, all deliberate and all fail-closed:
 
   * A prefix trigger can never satisfy the planner's introduced-completeness
     check, which demands an exact trigger. A NEW file under one of these
@@ -72,6 +73,26 @@ Three known limits, all deliberate and all fail-closed:
     `cross.governance_library_surface` in `catalog_shared.py` keep the consumed
     API on GLOBAL while the internals stay bounded. Same lesson as
     `cross.ui_endpoint_dto_discipline`, applied before the fact.
+  * **Under `Gepetto/EC/contracts/` the structural limit is total, not partial.**
+    `contracts` is itself one of the planner's structural path components, so
+    *every* ADDED file under this prefix broadens to GLOBAL — not only one named
+    `adapters/` or `_provider.py`, as under the other five prefixes. The boundary
+    bounds modification of the declaration authority; it never bounds an
+    introduction into it. Measured and deliberate: for the package that declares
+    the vocabulary everything else projects, a new declaration earning the full
+    run is the right default, and the limit is recorded here so it is known
+    rather than discovered.
+  * **The contracts package is a capability that is also a library**, and by far
+    the most consumed one: 8 of its 9 source modules are imported from outside
+    the root. Five of the eight are already triggers of existing cross-domain
+    Families (`cross.tool_catalog`, `cross.capability_manifest`,
+    `cross.governance_diagnostics`, `cross.failure_vocabulary`,
+    `shared.input_bound_parity`), so the boundary does not cut their consumers
+    off. The remaining three — `__init__.py`, `domains/__init__.py` and
+    `governance_vocab.py` — carry no Family of their own and their consumers ARE
+    lost to this boundary until `cross.contract_declaration_surface` lands in
+    `catalog_shared.py` alongside it, same shape as the two families above. Not
+    an accepted loss: an ordered one, inside one wave-2 acceptance.
 """
 
 from __future__ import annotations
@@ -93,6 +114,7 @@ CONFIG_OWNER = "Gepetto.Config"
 WORKERBEE_OWNER = "EC.WorkerBee"
 DEVICE_AGENTS_OWNER = "EC.DeviceAgents"
 MK_OWNER = "MK"
+CONTRACTS_OWNER = "EC.Contracts"
 
 # The one path prefix each boundary owns. Trailing slash: `owner_for_path` does a
 # plain `startswith`, and without it a sibling `Gepetto/EC/routerkit/` would be
@@ -103,6 +125,7 @@ CONFIG_PREFIX = "Gepetto/config/"
 WORKERBEE_PREFIX = "Gepetto/EC/workerbee/"
 DEVICE_AGENTS_PREFIX = "Gepetto/EC/device_agents/"
 MK_PREFIX = "Gepetto/MK/"
+CONTRACTS_PREFIX = "Gepetto/EC/contracts/"
 
 # The module roots, used as the member selectors. Deliberately the whole tree and
 # not `.../tests`: a suite added in a future subpackage is then covered without a
@@ -113,9 +136,11 @@ CONFIG_ROOT = "Gepetto/config"
 WORKERBEE_ROOT = "Gepetto/EC/workerbee"
 DEVICE_AGENTS_ROOT = "Gepetto/EC/device_agents"
 MK_ROOT = "Gepetto/MK"
+CONTRACTS_ROOT = "Gepetto/EC/contracts"
 
 CAPABILITY_FAMILY_IDS: tuple[str, ...] = (
     "config.runtime_configuration_contract",
+    "ec_contracts.declaration_authority",
     "ec_device_agents.target_launch_contract",
     "ec_registry.instance_lifecycle_authority",
     "ec_router.runtime_orchestration",
@@ -130,6 +155,7 @@ CAPABILITY_PREFIXES: dict[str, str] = {
     WORKERBEE_OWNER: WORKERBEE_PREFIX,
     DEVICE_AGENTS_OWNER: DEVICE_AGENTS_PREFIX,
     MK_OWNER: MK_PREFIX,
+    CONTRACTS_OWNER: CONTRACTS_PREFIX,
 }
 
 
@@ -219,5 +245,14 @@ def capability_families() -> tuple[EvidenceFamily, ...]:
             "bindings, approvals and their reconstruction: every stored decision "
             "is derivable from its recorded inputs, and the export it produces "
             "reconstructs the state it came from.",
+        ),
+        _capability_family(
+            "ec_contracts.declaration_authority",
+            CONTRACTS_OWNER,
+            "declaration_authority",
+            CONTRACTS_ROOT,
+            "The contracts package is the single declaration authority for tool, "
+            "domain, capability, governance and failure vocabulary: what it "
+            "declares is what every adapter, worker and router projects.",
         ),
     )

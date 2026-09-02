@@ -88,6 +88,7 @@ EXPECTED_IDS = (
     "dev.mutation_sentinel",
     "dev.lanes_fact_sheet_consistency",
     "dev.ownership_ratchet",
+    "dev.mirror_parity",
 )
 
 
@@ -151,12 +152,14 @@ def complete_e3_boundary(catalog: EvidenceCatalog) -> EvidenceCatalog:
 
 class TestDevInfraFamilies:
     def test_exact_frozen_dev_infra_family_set_and_e3_ownership(self, catalog):
-        # Twelve until BL-138 AP-3.2 WO-3 added `dev.ownership_ratchet`. The list
-        # is the pin; the count is a duplicate guard on it.
+        # Twelve until BL-138 AP-3.2 WO-3 added `dev.ownership_ratchet`; fourteen
+        # since AP-3b WO-8 added `dev.mirror_parity`, which owns the AP-4 mirror
+        # guard that until then was owned and triggered by nothing. The list is the
+        # pin; the count is a duplicate guard on it.
         assert DEV_INFRA_FAMILY_IDS == EXPECTED_IDS
-        assert len(DEV_INFRA_FAMILY_IDS) == len(set(DEV_INFRA_FAMILY_IDS)) == 13
+        assert len(DEV_INFRA_FAMILY_IDS) == len(set(DEV_INFRA_FAMILY_IDS)) == 14
         assert all(catalog.family(family_id).owner == "E3" for family_id in EXPECTED_IDS)
-        assert {family.owner for family in catalog.families} == {"S1", "M2", "E3", "EC.Bootstrap", "EC.Registry", "EC.Router", "Gepetto.Config", "EC.WorkerBee", "EC.DeviceAgents", "MK"}
+        assert {family.owner for family in catalog.families} == {"S1", "M2", "E3", "EC.Bootstrap", "EC.Registry", "EC.Router", "Gepetto.Config", "EC.WorkerBee", "EC.DeviceAgents", "MK", "EC.Contracts"}
 
     def test_every_required_member_resolves_to_current_evidence(self, catalog):
         for family_id in DEV_INFRA_FAMILY_IDS:
@@ -453,20 +456,56 @@ class TestAssessmentContractMapping:
             ),
         ), catalog)
         assert plan.requested_gate is GateLevel.T1
-        assert plan.family_ids == ("assessment.contracts",)
+        # BL-138 AP-3b WO-8: these three paths are inside the pipeline prefix as
+        # well as being exact triggers of the contract Family, so both are
+        # selected. Still T1, still exact, and the contract oracle is joined by
+        # the directory member rather than replaced by it.
+        assert plan.family_ids == (
+            "assessment.contracts", "assessment.evaluation_pipeline",
+        )
         assert plan.reasons == ()
         assert len(plan.batches) == 1
         assert plan.batches[0].provider == "pytest"
 
-    def test_unproved_future_assessment_file_still_escalates(self, catalog):
+    def test_a_future_assessment_file_is_bounded_not_global(self, catalog):
+        """The registration, stated as the behaviour change it is.
+
+        Until BL-138 AP-3b WO-8 this file matched no Family at all, so
+        `owner_for_path` returned E3, the E3 boundary is incomplete, and one new
+        module planned `INCOMPLETE_EDGE` over the entire catalog. 154 of the
+        tree's 191 collected nodes were owned by nothing, which is what made that
+        the honest answer. `assessment.evaluation_pipeline` triggers on the prefix
+        and selects the whole directory, so a module added later is both triggered
+        and executed the day it lands, with no catalog edit and therefore no
+        `CATALOG_CHANGE` broadening for the next AP in this tree.
+        """
         plan = plan_development(changeset(
             catalog,
             entry("Gepetto/E3/assessment/runner.py", kind=ChangeKind.ADDED),
         ), catalog)
+        assert plan.requested_gate is GateLevel.T1
+        assert plan.family_ids == ("assessment.evaluation_pipeline",)
+        assert [batch.provider for batch in plan.batches] == ["pytest"]
+
+    def test_a_structurally_named_assessment_addition_still_escalates(self, catalog):
+        """The fail-closed half the registration keeps.
+
+        A prefix trigger can never satisfy the planner's introduced-completeness
+        check, so an ADDED path that is also structural still broadens to GLOBAL.
+        Ordinary growth is bounded; introducing a new adapter or provider surface
+        into the tree is not.
+        """
+        plan = plan_development(changeset(
+            catalog,
+            entry(
+                "Gepetto/E3/assessment/adapters/runner_adapter.py",
+                kind=ChangeKind.ADDED,
+            ),
+        ), catalog)
         assert plan.requested_gate is GateLevel.T2
-        assert tuple(reason.code for reason in plan.reasons) == (
-            ReasonCode.INCOMPLETE_EDGE,
-        )
+        assert ReasonCode.STRUCTURAL_EXPANSION in {
+            reason.code for reason in plan.reasons
+        }
         assert {batch.provider for batch in plan.batches} == {
             "full_pytest", "pytest_elevated"
         }
@@ -484,9 +523,9 @@ class TestDevInfraCatalogInvariants:
             DEV_INFRA_FAMILY_IDS + ("assessment.contracts",) + SCOPED_FAMILY_IDS
         ))
         assert catalog.boundary("S1").complete is False
-        assert len(catalog.boundary("S1").blocking_family_ids) == 14
+        assert len(catalog.boundary("S1").blocking_family_ids) == 15
         assert catalog.boundary("M2").complete is False
-        assert len(catalog.boundary("M2").blocking_family_ids) == 29
+        assert len(catalog.boundary("M2").blocking_family_ids) == 33
 
     def test_catalog_refactor_preserves_public_shape_and_hygiene(self, catalog):
         provenance = catalog.family("dev.lane_provenance")
@@ -850,6 +889,8 @@ class TestDirectoryScopedFamilies:
             "Gepetto/Epoptis/dependency_reporting/observe.py": "epoptis.dependency_reporting",
             "Gepetto/Epoptis/dependency_reporting/tests/test_future.py":
                 "epoptis.dependency_reporting",
+            "Gepetto/E3/assessment/nested/future_eval.py": "assessment.evaluation_pipeline",
+            "Gepetto/E3/comms_harness/nested/future_probe.py": "e3.comms_harness_capture",
             "Gepetto/persistence/_db.py": "persistence.managed_database_lifecycle",
             "Gepetto/persistence/nested/future_engine.py":
                 "persistence.managed_database_lifecycle",
@@ -868,6 +909,8 @@ class TestDirectoryScopedFamilies:
         for path in (
             "Gepetto/E3/devtools/tests/test_dev_lanes.py",
             "Gepetto/E3/testsuite/test_x.py",
+            "Gepetto/E3/assessments/test_x.py",
+            "Gepetto/E3/comms_harness_legacy/thing.py",
             "Gepetto/Epoptis/other_module/thing.py",
             ".github/workflows/ci.yml",
             ".githooks.disabled/pre-push",

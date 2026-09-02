@@ -122,12 +122,18 @@ def s1_families() -> tuple[EvidenceFamily, ...]:
                 "Gepetto/EC/file_service/tests/test_bounds.py",
                 "Gepetto/EC/file_service/tests/test_file_ops.py",
                 "Gepetto/EC/file_service/tests/test_mcp_search_content.py",
+                # BL-138 AP-3b WO-9/10 gap closure: the list-cap suite proves the
+                # result bound this Family claims and owned 11 of the 68 nodes
+                # under `Gepetto/EC/file_service/` that no required member
+                # claimed.
+                "Gepetto/EC/file_service/tests/test_bl077_ap6_list_cap.py",
             ),
             EdgeQuality.INCOMPLETE,
             (
                 _pytest_member("Gepetto/EC/file_service/tests/test_file_ops.py"),
                 _pytest_member("Gepetto/EC/file_service/tests/test_bounds.py"),
                 _pytest_member("Gepetto/EC/file_service/tests/test_mcp_search_content.py"),
+                _pytest_member("Gepetto/EC/file_service/tests/test_bl077_ap6_list_cap.py"),
             ),
             fallback="OWNER:S1",
         ),
@@ -145,6 +151,18 @@ def s1_families() -> tuple[EvidenceFamily, ...]:
             (
                 _pytest_member("Gepetto/EC/contracts/tests/test_domain_fileops.py"),
                 _pytest_member("Gepetto/EC/contracts/tests/test_runtime_alignment.py"),
+                # BL-138 AP-3b WO-10, closing discovery R3. The property is
+                # *parity* between the canonical declaration and the runtime
+                # seam, and both members above stand on the declaration side:
+                # measured, an edit to `contracts/domains/fileops.py` planned T1
+                # over 87 nodes and ran neither `bounds.py` nor anything that
+                # reads it, so a bound could move in the declaration and the S1
+                # consumer would never be asked whether it still agreed. This is
+                # the runtime half of the same parity, and it is an ORACLE
+                # because it decides the property rather than wiring it.
+                _pytest_member(
+                    "Gepetto/EC/file_service/tests/test_bounds.py::TestBoundsParity"
+                ),
             ),
             fallback="GLOBAL",
         ),
@@ -172,6 +190,24 @@ def s1_families() -> tuple[EvidenceFamily, ...]:
                 "Gepetto/EC/file_service/adapters/mcp_adapter.py",
                 "Gepetto/EC/file_service/tests/test_mcp_reads.py",
                 "Gepetto/EC/file_service/tests/test_mcp_writes.py",
+                # WO-10. These three were already MEMBERS and not triggers,
+                # which is evidence that never fires on an edit to itself: the
+                # delete, multi-read and tree suites ran only when someone
+                # touched the adapter or the two suites above. Each was
+                # unmapped and therefore already GLOBAL, so mapping them here
+                # costs nothing and is what a future completeness proof needs.
+                #
+                # `test_mcp_failure_emission.py` is deliberately NOT here, only
+                # a member below. It is already a trigger of
+                # `cross.failure_vocabulary`, which is DERIVABLE_COMPLETE, so an
+                # edit to it plans T1 over 16 nodes. Adding it to this Family --
+                # INCOMPLETE against an incomplete S1 boundary -- was measured to
+                # drag that same edit to GLOBAL over 6291. Membership alone
+                # claims all 15 of its nodes, which is what the gap needed; the
+                # trigger would have bought nothing and cost a full run.
+                "Gepetto/EC/file_service/tests/test_mcp_delete.py",
+                "Gepetto/EC/file_service/tests/test_mcp_read_multi.py",
+                "Gepetto/EC/file_service/tests/test_mcp_tree.py",
             ),
             EdgeQuality.INCOMPLETE,
             (
@@ -180,6 +216,9 @@ def s1_families() -> tuple[EvidenceFamily, ...]:
                 _pytest_member("Gepetto/EC/file_service/tests/test_mcp_delete.py"),
                 _pytest_member("Gepetto/EC/file_service/tests/test_mcp_read_multi.py"),
                 _pytest_member("Gepetto/EC/file_service/tests/test_mcp_tree.py"),
+                _pytest_member(
+                    "Gepetto/EC/file_service/tests/test_mcp_failure_emission.py"
+                ),
             ),
             fallback="OWNER:S1",
         ),
@@ -242,9 +281,20 @@ def s1_families() -> tuple[EvidenceFamily, ...]:
             (
                 "Gepetto/EC/file_service/adapters/http_deps.py",
                 "Gepetto/EC/file_service/tests/test_workspace_root_per_client.py",
+                # WO-10: the health endpoint reports the resolved root per
+                # client, so its suite proves the same isolation from the other
+                # side. 10 unclaimed nodes.
+                "Gepetto/EC/file_service/tests/test_health_workspace_root.py",
             ),
             EdgeQuality.EXPLICIT,
-            (_pytest_member("Gepetto/EC/file_service/tests/test_workspace_root_per_client.py"),),
+            (
+                _pytest_member(
+                    "Gepetto/EC/file_service/tests/test_workspace_root_per_client.py"
+                ),
+                _pytest_member(
+                    "Gepetto/EC/file_service/tests/test_health_workspace_root.py"
+                ),
+            ),
             fallback="OWNER:S1",
         ),
         _family(
@@ -295,12 +345,19 @@ def s1_families() -> tuple[EvidenceFamily, ...]:
                 "Gepetto/EC/file_service/tests/test_dtos_ui.py",
                 "Gepetto/EC/file_service/tests/test_dtos_ui_governance_responses.py",
                 "Gepetto/EC/file_service/tests/test_dtos_ui_sessions_actions_responses.py",
+                # WO-10: the pending-response half of the same session DTO
+                # contract, and the single largest unclaimed suite under S1 at
+                # 34 nodes.
+                "Gepetto/EC/file_service/tests/test_dtos_ui_sessions_pending_responses.py",
             ),
             EdgeQuality.DERIVABLE_COMPLETE,
             (
                 _pytest_member("Gepetto/EC/file_service/tests/test_dtos_ui.py"),
                 _pytest_member("Gepetto/EC/file_service/tests/test_dtos_ui_governance_responses.py"),
                 _pytest_member("Gepetto/EC/file_service/tests/test_dtos_ui_sessions_actions_responses.py"),
+                _pytest_member(
+                    "Gepetto/EC/file_service/tests/test_dtos_ui_sessions_pending_responses.py"
+                ),
             ),
             fallback="OWNER:S1",
         ),

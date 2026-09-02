@@ -59,6 +59,14 @@ M2_FAMILY_IDS: tuple[str, ...] = (
     "m2.config_dynamic_endpoint",
     "m2.discovery",
     "m2.thin_boundary_sentinel",
+    # BL-138 AP-3b WO-9. The gap closure: 119 of M2's 634 collected nodes were
+    # claimed by no required member, so every edit to the store, validation,
+    # policy and selection surfaces planned GLOBAL. Gap closure only -- the M2
+    # boundary stays `complete=False` (PL ruling 2026-09-02).
+    "m2.result_store_durability",
+    "m2.validation_outcome",
+    "m2.worker_policy_actions",
+    "m2.instance_selection",
 )
 
 
@@ -107,7 +115,20 @@ def _m2_family(
     triggers: tuple[str, ...],
     evidence: tuple[str, ...],
     edge_quality: EdgeQuality,
+    *,
+    wiring: tuple[str, ...] = (),
 ) -> EvidenceFamily:
+    """`evidence` is the Family's own oracles; `wiring` its consumers.
+
+    BL-138 AP-3b wave 2. `m2.displaced_s1_evidence` already binds evidence that
+    lives outside `Gepetto/M2/`, so the precedent is old; what is new is naming
+    the two kinds apart. A suite that consumes an M2 module proves the module
+    still serves its caller -- WIRING -- and calling it an ORACLE of the M2
+    property would overstate what it checks. Kept as members rather than pushed
+    onto a library-surface Family in `catalog_shared.py`: the M2 boundary is not
+    promoted, so a bounded plan is what these consumers need to survive, and one
+    member is both cheaper and stricter than a GLOBAL fallback.
+    """
     return _family(
         family_id,
         property,
@@ -115,7 +136,10 @@ def _m2_family(
         category,
         triggers,
         edge_quality,
-        tuple(_pytest_member(selector) for selector in evidence),
+        tuple(_pytest_member(selector) for selector in evidence)
+        + tuple(
+            _pytest_member(selector, MemberRole.WIRING) for selector in wiring
+        ),
         fallback="OWNER:M2",
     )
 
@@ -222,6 +246,12 @@ def m2_families() -> tuple[EvidenceFamily, ...]:
                 "Gepetto/M2/identity/stores/sqlite_session_store.py",
                 "Gepetto/M2/identity/tests/test_session_manager.py",
                 "Gepetto/M2/identity/tests/test_session_request_store.py",
+                # WO-9: the two store modules the four above are built on. They
+                # matched no trigger, so editing the sqlite connection helper or
+                # the in-memory store re-ran nothing that checks session
+                # semantics.
+                "Gepetto/M2/identity/stores/_sqlite_conn.py",
+                "Gepetto/M2/identity/stores/in_memory_store.py",
             ),
             (
                 "Gepetto/M2/identity/tests/test_session_manager.py",
@@ -253,8 +283,14 @@ def m2_families() -> tuple[EvidenceFamily, ...]:
             (
                 "Gepetto/M2/policy/governance_bundle.py",
                 "Gepetto/M2/tests/test_governance_bundle.py",
+                # WO-9: the bundle contract suite proves the same property from
+                # the other side and owned 21 of the 119 unowned nodes.
+                "Gepetto/M2/tests/test_bl077_ap3_bundle_contract.py",
             ),
-            ("Gepetto/M2/tests/test_governance_bundle.py",),
+            (
+                "Gepetto/M2/tests/test_governance_bundle.py",
+                "Gepetto/M2/tests/test_bl077_ap3_bundle_contract.py",
+            ),
             EdgeQuality.EXPLICIT,
         ),
         _m2_family(
@@ -296,9 +332,18 @@ def m2_families() -> tuple[EvidenceFamily, ...]:
             (
                 "Gepetto/M2/service.py",
                 "Gepetto/M2/tests/test_m2_execution_integration.py",
+                # WO-9: two of the three `service.py` consumer suites that live
+                # outside `Gepetto/M2/`. They drive the same execute journey end
+                # to end, so an edit to `service.py` has to trigger them.
+                "Gepetto/E3/comms_harness/tests/test_comms_harness.py",
+                "Gepetto/EC/workerbee/tests/integration/test_e2e.py",
             ),
             ("Gepetto/M2/tests/test_m2_execution_integration.py",),
             EdgeQuality.INCOMPLETE,
+            wiring=(
+                "Gepetto/EC/workerbee/tests/integration/test_e2e.py",
+                "Gepetto/E3/comms_harness/tests/test_comms_harness.py",
+            ),
         ),
         _m2_family(
             "m2.caller_gate",
@@ -371,12 +416,17 @@ def m2_families() -> tuple[EvidenceFamily, ...]:
                 "Gepetto/M2/service.py",
                 "Gepetto/M2/tests/test_dynamic_endpoint.py",
                 "Gepetto/M2/tests/test_service_config.py",
+                # WO-9: the third outside `service.py` consumer. It resolves the
+                # dynamic endpoint through the bootstrap port allocator, which is
+                # exactly this Family's property seen from the caller.
+                "Gepetto/EC/bootstrap/tests/test_ports.py",
             ),
             (
                 "Gepetto/M2/tests/test_dynamic_endpoint.py",
                 "Gepetto/M2/tests/test_service_config.py",
             ),
             EdgeQuality.INCOMPLETE,
+            wiring=("Gepetto/EC/bootstrap/tests/test_ports.py",),
         ),
         _m2_family(
             "m2.discovery",
@@ -400,6 +450,82 @@ def m2_families() -> tuple[EvidenceFamily, ...]:
                 "Gepetto/M2/tests/test_execution_router.py",
             ),
             ("Gepetto/M2/tests/test_execution_router.py::TestThinRouterBoundary",),
+            EdgeQuality.DERIVABLE_COMPLETE,
+        ),
+        # --- BL-138 AP-3b WO-9: the gap closure ---------------------------------
+        _m2_family(
+            "m2.result_store_durability",
+            "The pending and result stores keep a submitted execution recoverable: retention, lock contracts and the downstream status a caller reads survive a process restart.",
+            "result_store_durability",
+            (
+                # A glob, so a store added later is triggered without a catalog
+                # edit. `service.py` is here because it is what constructs and
+                # reads these stores, and the retention and lock behaviour a
+                # caller sees is decided there.
+                "Gepetto/M2/flow/stores/**",
+                "Gepetto/M2/service.py",
+                "Gepetto/M2/tests/test_bl063_ap4_downstream_contract.py",
+                "Gepetto/M2/tests/test_bl063_lock_contracts.py",
+                "Gepetto/M2/tests/test_bl104_nonblocking_s5.py",
+            ),
+            (
+                # The directory, matching the glob trigger: 57 of the 119 unowned
+                # nodes were in this tree, and enumerating them would have decayed
+                # on the next store test.
+                "Gepetto/M2/flow/stores/tests",
+                "Gepetto/M2/tests/test_bl063_ap4_downstream_contract.py",
+                "Gepetto/M2/tests/test_bl063_lock_contracts.py",
+                "Gepetto/M2/tests/test_bl104_nonblocking_s5.py",
+            ),
+            EdgeQuality.DERIVABLE_COMPLETE,
+            # The one suite outside M2 that reads the sqlite stores. Measured:
+            # without it, `sqlite_result_store.py` went from running 1 of 1
+            # outside consumer to 0 of 1 the moment this Family bounded it.
+            wiring=("Gepetto/persistence/tests/test_sqlite_floor_and_wal.py",),
+        ),
+        _m2_family(
+            "m2.validation_outcome",
+            "A rejected or repaired execution request yields one declared validation outcome, never a silent pass-through.",
+            "validation_outcome",
+            (
+                "Gepetto/M2/flow/validation_outcome.py",
+                "Gepetto/M2/flow/tests/test_validation_outcome.py",
+            ),
+            ("Gepetto/M2/flow/tests/test_validation_outcome.py",),
+            EdgeQuality.DERIVABLE_COMPLETE,
+        ),
+        _m2_family(
+            "m2.worker_policy_actions",
+            "Worker policy resolves a granular action to one authorization outcome that the access service and the governance bundle agree on.",
+            "worker_policy_actions",
+            (
+                "Gepetto/M2/policy/worker_policy.py",
+                "Gepetto/M2/policy/tests/test_granular_actions.py",
+            ),
+            ("Gepetto/M2/policy/tests/test_granular_actions.py",),
+            EdgeQuality.DERIVABLE_COMPLETE,
+            # The two consumers of `worker_policy` outside M2. Measured: bounding
+            # the module without them took it from 2 of 2 outside consumers
+            # executed to 0 of 2 -- the wave-1 failure mode, caught before the
+            # fact this time.
+            wiring=(
+                "Gepetto/EC/workerbee/tests/integration/test_e2e.py",
+                "Gepetto/E3/comms_harness/tests/test_comms_harness.py",
+            ),
+        ),
+        _m2_family(
+            "m2.instance_selection",
+            "Instance selection is deterministic over observed registry state, and the token ceiling it derives is capped from a real ceiling or omitted, never fabricated.",
+            "instance_selection",
+            (
+                "Gepetto/M2/service.py",
+                "Gepetto/M2/tests/test_bl077_ap2_instance_selection.py",
+                "Gepetto/M2/tests/test_bl077_ap4a_max_tokens_cap.py",
+            ),
+            (
+                "Gepetto/M2/tests/test_bl077_ap2_instance_selection.py",
+                "Gepetto/M2/tests/test_bl077_ap4a_max_tokens_cap.py",
+            ),
             EdgeQuality.DERIVABLE_COMPLETE,
         ),
     )

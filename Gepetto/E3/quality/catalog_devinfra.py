@@ -56,6 +56,7 @@ DEV_INFRA_FAMILY_IDS: tuple[str, ...] = (
     "dev.mutation_sentinel",
     "dev.lanes_fact_sheet_consistency",
     "dev.ownership_ratchet",
+    "dev.mirror_parity",
 )
 
 
@@ -123,6 +124,17 @@ LANE_EXEC_TESTS = "Gepetto/E3/devtools/tests/test_lane_exec.py"
 # prefix-matches it and would force the full sweep on every edit.
 OWNERSHIP_INVENTORY = "Gepetto/E3/devtools/ownership_inventory.json"
 OWNERSHIP_RATCHET_TESTS = "Gepetto/E3/devtools/tests/test_ownership_ratchet.py"
+
+# BL-138 AP-3b wave 2. The AP-4 mirror guard: three hand-maintained lists name
+# the `Gepetto/E3/quality` modules a disposable lane root imports, and the guard
+# proves each list is complete and each listed module closes its imports inside
+# it. Its eight nodes were owned by nothing and triggered by nothing -- the one
+# unregistered surface in `E3/devtools/` -- so an edit to any of the three list
+# holders re-ran nothing that checks them. All three holders are triggers for
+# that reason; the guard is the only member because it IS the proof, the same
+# pair-shape as `dev.ownership_ratchet` above.
+MIRROR_PARITY_TESTS = "Gepetto/E3/devtools/tests/test_mirror_parity.py"
+DRILL_HARNESS = "Gepetto/E3/tests/drill_harness.py"
 DEV_LANES_CONTROLLER: tuple[str, ...] = (
     "tools/dev-lanes.ps1",
     "tools/dev-lanes.core.ps1",
@@ -305,6 +317,14 @@ def devinfra_families() -> tuple[EvidenceFamily, ...]:
             (OWNERSHIP_INVENTORY, OWNERSHIP_RATCHET_TESTS),
             EdgeQuality.DERIVABLE_COMPLETE,
             (_member(OWNERSHIP_RATCHET_TESTS),),
+        ),
+        _family(
+            "dev.mirror_parity",
+            "The three hand-maintained mirror lists name every Gepetto/E3/quality module a disposable lane root will import, and every listed module closes its imports inside the list.",
+            "mirror_parity",
+            (DEV_LANES_HARNESS, LANE_EXEC_TESTS, MIRROR_PARITY_TESTS, DRILL_HARNESS),
+            EdgeQuality.DERIVABLE_COMPLETE,
+            (_member(MIRROR_PARITY_TESTS),),
         ),
         _family(
             "dev.lane_provenance",

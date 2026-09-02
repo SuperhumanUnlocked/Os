@@ -11,7 +11,7 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "Frozen eight-Family Stage-2 cross-domain evidence mapping with architectural semantic ownership and honest evidence roles."
+# Summary: "Frozen Stage-2 cross-domain evidence mapping with architectural semantic ownership and honest evidence roles, including the library-surface Families that keep a bounded capability's consumed API on the full run."
 # DocID: "bl118-e3-cross-domain-catalog-v1"
 # Visibility: "Visible"
 # Calls: ["Gepetto.E3.QualityContracts"]
@@ -45,6 +45,7 @@ CROSS_DOMAIN_FAMILY_IDS: tuple[str, ...] = (
     "cross.ui_endpoint_dto_discipline",
     "cross.worker_tool_surface",
     "cross.governance_library_surface",
+    "cross.contract_declaration_surface",
     "cross.target_smoke",
 )
 
@@ -500,6 +501,57 @@ def cross_domain_families() -> tuple[EvidenceFamily, ...]:
                 ),
                 _member(
                     "Gepetto/persistence/tests/test_semantic_export_gate.py::TestBindingCompleteness",
+                    MemberRole.NON_VACUITY,
+                ),
+            ),
+            non_vacuity_required=True,
+        ),
+        _family(
+            "cross.contract_declaration_surface",
+            "The declaration modules consumed outside the contracts package keep the vocabulary, domain and package surface their S1, M2, WorkerBee and comms-harness consumers import.",
+            "S1",
+            "contract_declaration_surface",
+            # BL-138 AP-3b wave 2, and the third instance of the same lesson.
+            # `EC.Contracts` became a bounded capability in WO-6, and eight of
+            # its nine source modules are imported from outside the root -- by
+            # far the most consumed capability in the system. Five of the eight
+            # are already triggers of Families above (`cross.tool_catalog`,
+            # `cross.capability_manifest`, `cross.governance_diagnostics`,
+            # `cross.failure_vocabulary`, and `domains/fileops.py` on
+            # `shared.input_bound_parity`), so the boundary never cut those off.
+            # These three carry no Family of their own. Measured with WO-6 alone
+            # in the tree: `__init__.py` ran 0 of its 6 outside test consumers,
+            # `domains/__init__.py` 0 of 14, `governance_vocab.py` 0 of 12 --
+            # every one of them, because a bounded plan runs the 552 contracts
+            # nodes and nothing else. INCOMPLETE with a GLOBAL fallback puts
+            # exactly these three paths back on the full run and leaves the
+            # other 17 files of the package bounded, which is the whole trade.
+            #
+            # Owner is S1, NOT EC.Contracts, for the reason spelled out on
+            # `cross.governance_library_surface`: a Family owned by the
+            # capability joins its boundary's blocking set, and this evidence
+            # deliberately lives outside the prefix.
+            (
+                "Gepetto/EC/contracts/__init__.py",
+                "Gepetto/EC/contracts/domains/__init__.py",
+                "Gepetto/EC/contracts/governance_vocab.py",
+            ),
+            EdgeQuality.INCOMPLETE,
+            (
+                _member(
+                    "Gepetto/EC/file_service/tests/test_bounds.py::TestBoundsParity",
+                    MemberRole.ORACLE,
+                ),
+                _member(
+                    "Gepetto/EC/file_service/tests/test_workspace_root_per_client.py::TestAccessDecisionDiagnostics",
+                    MemberRole.WIRING,
+                ),
+                # `domains/__init__.py` re-exports the domain vocabulary and
+                # `__init__.py` the package surface, so both pass vacuously for
+                # a tool nobody wired. This member walks the manifest and is the
+                # guard on the declaration actually reaching a dispatch entry.
+                _member(
+                    "Gepetto/EC/file_service/tests/test_mcp_manifest_pilot.py::test_dispatch_map_covers_every_manifest_tool",
                     MemberRole.NON_VACUITY,
                 ),
             ),
