@@ -91,6 +91,7 @@ EXPECTED_IDS = (
     "dev.mirror_parity",
     "dev.t0_parallel_policy",
     "dev.quality_engine_surface",
+    "dev.worktree_mode_observation",
 )
 
 
@@ -163,7 +164,10 @@ class TestDevInfraFamilies:
         # the twelve cases AP-6 WO-4 parked in `TestBasetempCollisions` (F138-07),
         # and `dev.quality_engine_surface` claims the 595 engine nodes that ran
         # under every sweep and were attested by nothing.
-        assert len(DEV_INFRA_FAMILY_IDS) == len(set(DEV_INFRA_FAMILY_IDS)) == 16
+        # Seventeen since BL-138 AP-7b: `dev.worktree_mode_observation` names the
+        # one thing a snapshot claims about the machine rather than about content
+        # -- the Git file mode it derives from live inode state.
+        assert len(DEV_INFRA_FAMILY_IDS) == len(set(DEV_INFRA_FAMILY_IDS)) == 17
         assert all(catalog.family(family_id).owner == "E3" for family_id in EXPECTED_IDS)
         assert {family.owner for family in catalog.families} == {"S1", "M2", "E3", "EC.Bootstrap", "EC.Registry", "EC.Router", "Gepetto.Config", "EC.WorkerBee", "EC.DeviceAgents", "MK", "EC.Contracts"}
 

@@ -63,20 +63,34 @@ DEV_INFRA_FAMILY_IDS: tuple[str, ...] = (
     # every GLOBAL sweep and were claimed by nothing.
     "dev.t0_parallel_policy",
     "dev.quality_engine_surface",
+    # BL-138 AP-7b. `dev.quality_engine_surface` claims every node under
+    # `E3/quality/tests`; this one claims a property instead -- the one place the
+    # changeset stops describing bytes and starts describing the operating
+    # system.
+    "dev.worktree_mode_observation",
 )
+
+# BL-138 AP-7b. `source.py` maps live inode state onto Git's mode vocabulary,
+# and the module that proves it. Both are triggers so an edit to either re-runs
+# the proof: every other field in a snapshot is a digest of content this code
+# already holds, and these three modes are the only claim it makes about the
+# machine it is running on.
+WORKTREE_SOURCE = "Gepetto/E3/quality/source.py"
+WORKTREE_MODE_TESTS = "Gepetto/E3/quality/tests/test_source_modes.py"
 
 
 def _member(
     selector: str,
     *,
     provider: str = PYTEST_PROVIDER,
+    role: MemberRole = MemberRole.ORACLE,
     deselected_markers: tuple[str, ...] = (),
 ) -> EvidenceMember:
     prefix = "pytest-elevated" if provider == ELEVATED_PYTEST_PROVIDER else "pytest"
     return EvidenceMember(
         f"{prefix}:{selector}",
         provider,
-        MemberRole.ORACLE,
+        role,
         MemberDerivation.INDEPENDENT,
         deselected_markers=deselected_markers,
     )
@@ -105,6 +119,7 @@ def _family(
     members: tuple[EvidenceMember, ...],
     *,
     fallback: str = "OWNER:E3",
+    non_vacuity_required: bool = False,
 ) -> EvidenceFamily:
     return EvidenceFamily(
         schema_version=SCHEMA_VERSION,
@@ -116,7 +131,7 @@ def _family(
         edge_quality=edge_quality,
         fallback=fallback,
         semantic_proof_required=True,
-        non_vacuity_required=False,
+        non_vacuity_required=non_vacuity_required,
         members=members,
     )
 
@@ -562,5 +577,31 @@ def devinfra_families() -> tuple[EvidenceFamily, ...]:
             ),
             EdgeQuality.DERIVABLE_COMPLETE,
             (_member(DEV_LANES_FACT_SHEET_TESTS),),
+        ),
+        # BL-138 AP-7b. The S16 seam. `source.py` reads `lstat` and maps what it
+        # finds onto `120000` / `100755` / `100644`; that mapping is the only
+        # thing in a snapshot that is a claim about the host rather than a digest
+        # of content, and nothing asserted it. The claim is not portable, which is
+        # the point: on Windows the execute bit is derived from the file
+        # extension, so the mode recorded for an untracked file is a host fact.
+        #
+        # The `120000` branch is live on POSIX and unreachable on every Windows
+        # lane (`core.symlinks=false`, no symlink-mode file tracked). The
+        # NON_VACUITY member records that precondition rather than asserting the
+        # branch, and fails if either fact changes.
+        _family(
+            "dev.worktree_mode_observation",
+            "The development snapshot translates live inode state into Git's mode vocabulary exactly as this host reports it: an untracked regular file is 100644, an untracked executable is 100755, a tracked path keeps the mode Git recorded, a deletion carries no mode at all, and an ignored path is not observed.",
+            "real_observation",
+            (WORKTREE_SOURCE, WORKTREE_MODE_TESTS),
+            EdgeQuality.EXPLICIT,
+            (
+                _member(f"{WORKTREE_MODE_TESTS}::TestWorktreeModesAreReal"),
+                _member(
+                    f"{WORKTREE_MODE_TESTS}::TestWorktreeModesLive",
+                    role=MemberRole.NON_VACUITY,
+                ),
+            ),
+            non_vacuity_required=True,
         ),
     )

@@ -1,10 +1,10 @@
 {
   "schema": "gepetto-ownership-inventory-v1",
-  "recorded_at": "2026-09-02",
+  "recorded_at": "2026-09-03",
   "scope": [
     "Gepetto"
   ],
-  "collected": 6445,
+  "collected": 6508,
   "counts": {
     "exempt": 0,
     "unregistered": 11,

@@ -15,19 +15,25 @@
 #   pane holds open, no interactive read in the bootstrap), the argv-list
 #   wt.exe invocation with no shell, quoting, and the honest exit-code gap of
 #   the pane seam. One end-to-end check runs a generated script under pwsh.
+#   Plus the live contract for the persistence dry-run argv (S15): the verb the
+#   probe spawns is one the persistence CLI actually accepts, read from the real
+#   parser rather than by running it.
 # DocID: "ec-bootstrap-test-spawn-001"
 # Visibility: "Visible"
 # Calls:
 #   - "Gepetto.EC.Bootstrap.Spawn"
+#   - "Gepetto.EC.Bootstrap.Probes"
 # DependsOn:
 #   - "pip:pytest"
 # ---
 
 from __future__ import annotations
 
+import importlib
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -413,3 +419,90 @@ class TestHelperProcessesCreateNoWindow:
         ])
         assert recorded
         assert recorded[0].get("creationflags", 0) & NO_WINDOW == 0
+
+
+# --------------------------------------------------------------------------- #
+# S15 -- the dry-run argv names a verb the persistence CLI actually has
+# --------------------------------------------------------------------------- #
+
+class TestPersistenceDryRunArgvIsReal:
+    """The argv is built once and never checked against the thing it calls.
+
+    `collect_persistence_dry_run` spawns `<python> -m Gepetto.persistence
+    preflight --dry-run` and reads the child's streams. Every test that reaches
+    it monkeypatches `probes.subprocess.run` -- including the console-suppression
+    pin above -- so the only property anything holds is *that* it spawned. The
+    argv could name a verb renamed three BLs ago and the campaign would report
+    `executed=True, exit_code=2` with an argparse usage message as its "report":
+    a preflight that never ran, presented as one that did.
+
+    Read, not run. The parser is built and asked, so no database is opened and
+    nothing is classified -- which is also why this can live in a unit suite.
+    """
+
+    @staticmethod
+    def _parser():
+        cli = importlib.import_module("Gepetto.persistence.cli")
+        # The same registry `main()` falls back to when a caller injects none.
+        return cli._build_parser(cli._DEFAULT_DB_REGISTRY)
+
+    @staticmethod
+    def _spawned_argv(monkeypatch) -> list[str]:
+        recorded: list[list[str]] = []
+
+        def capture(argv, **kwargs):
+            recorded.append(list(argv))
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        monkeypatch.setattr(probes.subprocess, "run", capture)
+        probes.collect_persistence_dry_run("py")
+        assert recorded, "the probe did not spawn at all; the pin is vacuous"
+        return recorded[0]
+
+    def test_the_module_the_argv_names_is_importable(self):
+        assert importlib.import_module("Gepetto.persistence") is not None
+
+    def test_the_parser_accepts_the_exact_argv_the_probe_builds(self, monkeypatch):
+        argv = self._spawned_argv(monkeypatch)
+        assert argv[1:3] == ["-m", "Gepetto.persistence"]
+
+        verb_args = argv[3:]
+        assert verb_args == ["preflight", "--dry-run"]
+
+        # The real CLI, asked whether it would accept that -- without running it.
+        parsed = self._parser().parse_args(verb_args)
+        assert parsed.dry_run is True
+
+    def test_a_verb_the_cli_does_not_have_is_refused(self):
+        """Non-vacuity for the check above: the parser must be able to say no,
+        or accepting the real verb proves only that argparse exists."""
+        with pytest.raises(SystemExit):
+            self._parser().parse_args(["preflght", "--dry-run"])
+
+
+class TestPersistenceDryRunArgvLive:
+    """The same argv, resolved by the interpreter that will actually run it.
+
+    Building the parser in-process proves the verb exists in *this* import of
+    the package. The child runs `-m Gepetto.persistence` under whichever
+    interpreter the campaign hands it, and that is the part which can differ --
+    a bundle missing the package, or a PYTHONPATH the pane does not inherit.
+    An import under `-c` is enough to prove it resolves there too, and it starts
+    no database work.
+    """
+
+    def test_the_argv_module_resolves_under_the_interpreter_that_will_run_it(self):
+        completed = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import importlib; importlib.import_module('Gepetto.persistence');"
+                " print('resolved')",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            creationflags=NO_WINDOW,
+        )
+        assert completed.returncode == 0, completed.stderr[-2000:]
+        assert "resolved" in completed.stdout

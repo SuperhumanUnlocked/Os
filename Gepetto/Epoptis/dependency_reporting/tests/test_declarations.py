@@ -27,6 +27,7 @@ the live index will not hold on demand.
 
 from __future__ import annotations
 
+import importlib.metadata
 import json
 from pathlib import Path
 
@@ -34,6 +35,7 @@ import pytest
 
 from Gepetto.Epoptis.dependency_reporting import adapters as ad
 from Gepetto.Epoptis.dependency_reporting import declarations as dec
+from Gepetto.Epoptis.dependency_reporting import worlds
 from Gepetto.Epoptis.dependency_reporting.cache import ResponseCache
 from Gepetto.Epoptis.dependency_reporting.manifest import load_manifest
 from Gepetto.Epoptis.dependency_reporting.observe import compare_upstream
@@ -644,3 +646,123 @@ def test_the_markdown_prints_every_declaration_and_says_transitives_are_excluded
     assert "`uvicorn[standard]`" in md
     declarations_section = md.split("## Direct declarations — upstream axis", 1)[1]
     assert "`mcp`" not in declarations_section
+
+
+# --------------------------------------------------------------------------
+# S13 -- what is installed, read off the disk without asking the network
+# --------------------------------------------------------------------------
+
+
+def _dist_info(site_packages: Path, name: str, version: str, *, body: str = "") -> Path:
+    """One `*.dist-info/METADATA` of the shape an installer writes."""
+    directory = site_packages / f"{name}-{version}.dist-info"
+    directory.mkdir(parents=True)
+    header = f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n"
+    (directory / "METADATA").write_text(
+        header + ("\n" + body if body else ""), encoding="utf-8"
+    )
+    return directory
+
+
+class TestInstalledMetadataIsRead:
+    """The parser, against metadata this test wrote.
+
+    `installed_distributions` is deliberately a filesystem read and not a uv or
+    pip subprocess -- the one thing this observation must never do is reconcile
+    the environment while measuring it. That makes the header parse the whole
+    contract, and until now it was reachable only through `@pytest.mark.live`
+    tests that no gate runs.
+    """
+
+    def test_a_dist_info_yields_its_canonical_name_and_version(self, tmp_path):
+        _dist_info(tmp_path, "Some_Package", "1.2.3")
+        assert worlds.installed_distributions(tmp_path) == {"some-package": "1.2.3"}
+
+    def test_only_the_header_block_is_read(self, tmp_path):
+        """A Description body can contain anything, including something that
+        looks exactly like the header -- a README quoting an older release is
+        enough. Reading past the blank line would report that release as
+        installed."""
+        _dist_info(
+            tmp_path,
+            "honest",
+            "2.0.0",
+            body="Name: impostor\nVersion: 0.0.1\n\nA README that quotes a header.",
+        )
+        assert worlds.installed_distributions(tmp_path) == {"honest": "2.0.0"}
+
+    def test_the_first_value_of_a_repeated_field_wins(self, tmp_path):
+        directory = tmp_path / "dup-1.0.0.dist-info"
+        directory.mkdir()
+        (directory / "METADATA").write_text(
+            "Name: dup\nVersion: 1.0.0\nVersion: 9.9.9\n", encoding="utf-8"
+        )
+        assert worlds.installed_distributions(tmp_path) == {"dup": "1.0.0"}
+
+    def test_a_dist_info_without_metadata_is_skipped_rather_than_fatal(self, tmp_path):
+        (tmp_path / "broken-1.0.0.dist-info").mkdir()
+        _dist_info(tmp_path, "intact", "1.0.0")
+        # The broken neighbour must not take the readable one down with it.
+        assert worlds.installed_distributions(tmp_path) == {"intact": "1.0.0"}
+
+    def test_metadata_missing_either_field_is_not_reported(self, tmp_path):
+        directory = tmp_path / "nameless-1.0.0.dist-info"
+        directory.mkdir()
+        (directory / "METADATA").write_text("Version: 1.0.0\n", encoding="utf-8")
+        assert worlds.installed_distributions(tmp_path) == {}
+
+    def test_site_packages_is_found_in_either_layout(self, tmp_path):
+        windows = tmp_path / "win-venv" / "Lib" / "site-packages"
+        windows.mkdir(parents=True)
+        assert worlds.site_packages(tmp_path / "win-venv") == windows
+
+        posix = tmp_path / "posix-venv" / "lib" / "python3.14" / "site-packages"
+        posix.mkdir(parents=True)
+        assert worlds.site_packages(tmp_path / "posix-venv") == posix
+
+        (tmp_path / "empty-venv").mkdir()
+        assert worlds.site_packages(tmp_path / "empty-venv") is None
+
+
+class TestInstalledMetadataLive:
+    """The same parser, against the environment this suite is running in.
+
+    The class above would pass unchanged against a `.venv` that had been
+    deleted. This one is the non-vacuity half: it reads the canonical world's
+    real `site-packages` and cross-checks it against `importlib.metadata`, which
+    answers the same question through an entirely different code path. A hand
+    parser that drifted would disagree with the stdlib one, and nothing else in
+    this package would notice.
+    """
+
+    @staticmethod
+    def _canonical_world() -> Path:
+        found = worlds.site_packages(REPO_ROOT / ".venv")
+        if found is None:
+            pytest.skip("the canonical world has no site-packages on this host")
+        return found
+
+    def test_the_canonical_world_reports_what_is_installed(self):
+        installed = worlds.installed_distributions(self._canonical_world())
+        assert installed, "the canonical world read as empty"
+        # Both are certainly present: psutil is a runtime dependency since
+        # BL-138 AP-7a, pytest is what is executing this line.
+        assert "psutil" in installed
+        assert "pytest" in installed
+
+    def test_every_reading_agrees_with_the_stdlib_metadata_reader(self):
+        installed = worlds.installed_distributions(self._canonical_world())
+        compared = 0
+        mismatches = []
+        for name, version in sorted(installed.items()):
+            try:
+                stdlib = importlib.metadata.version(name)
+            except importlib.metadata.PackageNotFoundError:
+                continue
+            compared += 1
+            if stdlib != version:
+                mismatches.append((name, version, stdlib))
+        assert not mismatches, f"disagrees with importlib.metadata: {mismatches}"
+        assert compared > 20, (
+            f"only {compared} distributions were cross-checked; the comparison is thin"
+        )

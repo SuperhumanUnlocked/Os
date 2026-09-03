@@ -51,12 +51,25 @@ SCOPED_FAMILY_IDS: tuple[str, ...] = (
     "dev.master_guard_hooks",
     "e3.comms_harness_capture",
     "epoptis.dependency_reporting",
+    "epoptis.real_observation_contract",
     "persistence.managed_database_lifecycle",
 )
 
 _PERSISTENCE_TESTS = "Gepetto/persistence/tests"
 
-_REPORTING_TESTS = "Gepetto/Epoptis/dependency_reporting/tests"
+_REPORTING_ROOT = "Gepetto/Epoptis/dependency_reporting"
+_REPORTING_TESTS = f"{_REPORTING_ROOT}/tests"
+# BL-138 AP-7b. The modules in this package that read the live host, named one by
+# one. `probes` resolves argv[0] through PATH/PATHEXT and spawns it, `worlds`
+# reads `*.dist-info/METADATA` straight off an environment, `runtimes` locates a
+# declared interpreter. The reporting Family already triggers the whole package;
+# this one is about how those three read, not about what the report says.
+OBSERVATION_MODULES: tuple[str, ...] = (
+    f"{_REPORTING_ROOT}/probes.py",
+    f"{_REPORTING_ROOT}/runtimes.py",
+    f"{_REPORTING_ROOT}/worlds.py",
+)
+
 _LIFECYCLE_DRILLS = "Gepetto/E3/tests/test_lifecycle_drills.py"
 _WORLD_STATE = f"{_REPORTING_TESTS}/test_world_state.py"
 # The hook Family triggers on the whole .githooks directory, and
@@ -277,9 +290,18 @@ def scoped_families() -> tuple[EvidenceFamily, ...]:
             (
                 f"{_REPORTING_TESTS}/test_adapters.py",
                 f"{_REPORTING_TESTS}/test_declarations.py",
+                # BL-138 AP-7b. Two modules the AP added, both file-level: each
+                # is wholly offline -- measured 0 nodes carrying `live` or
+                # `process` -- so a file member attests exactly what it executes,
+                # which is the D22-b condition the enumeration below exists to
+                # honour. They assert the transport every probe runs through and
+                # the cache three offline suites replay it from; neither had an
+                # assertion of its own before.
+                f"{_REPORTING_TESTS}/test_host_observation_cache.py",
                 f"{_REPORTING_TESTS}/test_liveness_and_output.py",
                 f"{_REPORTING_TESTS}/test_manifest_loader.py",
                 f"{_REPORTING_TESTS}/test_observation.py",
+                f"{_REPORTING_TESTS}/test_probes.py",
                 # BL-133 AP-2. The runtime-context module arrived in AP-1 carrying
                 # three live tests of its own, which would have forced a second
                 # node-level member set. They were moved into `test_live_smoke.py`
@@ -339,6 +361,71 @@ def scoped_families() -> tuple[EvidenceFamily, ...]:
                 "Gepetto/Epoptis/dependency_reporting/tests/test_runtime_context.py",
                 "Gepetto/MK/governance/tests/test_baseline_export.py",
                 "Gepetto/MK/governance/tests/test_persistence_integration.py",
+            ),
+        ),
+        # BL-138 AP-7b. What the reporting Family above could not say.
+        #
+        # Its evidence is how an observation is PROCESSED -- what the report says
+        # about it. The act of observing was real all along (`host_observation_cache`
+        # takes the first call per worker and replays the rest) and asserted
+        # nowhere, which is the BL-085 shape exactly: if PATH resolution broke,
+        # every probe would return `spawned=False`, every row would read
+        # `unknown`, the report would render, and those tests would pass.
+        #
+        # DERIVABLE_COMPLETE, like every scoped Family: the mapping from these
+        # three modules to the four classes that prove them is complete and
+        # stated. Explicit triggers rather than a prefix -- a `**` here would
+        # duplicate the reporting Family's own trigger on every edit.
+        EvidenceFamily(
+            schema_version=SCHEMA_VERSION,
+            id="epoptis.real_observation_contract",
+            property=(
+                "The reporter's readings of the live host are proved against it "
+                "rather than against a transcript: argv is resolved through the "
+                "real PATH before it is spawned, a process that never started is "
+                "typed apart from one that exited non-zero, installed metadata is "
+                "parsed from the environment's own `*.dist-info` and agrees with "
+                "an independent reader, a declared interpreter is located on the "
+                "real filesystem, and the cache three offline suites replay is a "
+                "cache of a real observation and not a fake."
+            ),
+            owner="E3",
+            category="real_observation",
+            triggers=OBSERVATION_MODULES,
+            edge_quality=EdgeQuality.DERIVABLE_COMPLETE,
+            fallback="OWNER:E3",
+            semantic_proof_required=True,
+            non_vacuity_required=True,
+            members=(
+                _member(f"{_REPORTING_TESTS}/test_probes.py::TestArgvTransportIsReal"),
+                _member(
+                    f"{_REPORTING_TESTS}/test_probes.py::TestArgvResolutionLive",
+                    MemberRole.NON_VACUITY,
+                ),
+                _member(
+                    f"{_REPORTING_TESTS}/test_host_observation_cache.py"
+                    "::TestObservationCacheIsACacheNotAFake"
+                ),
+                _member(
+                    f"{_REPORTING_TESTS}/test_host_observation_cache.py"
+                    "::TestObservationCacheTakesALiveObservation",
+                    MemberRole.NON_VACUITY,
+                ),
+                _member(
+                    f"{_REPORTING_TESTS}/test_declarations.py::TestInstalledMetadataIsRead"
+                ),
+                _member(
+                    f"{_REPORTING_TESTS}/test_declarations.py::TestInstalledMetadataLive",
+                    MemberRole.NON_VACUITY,
+                ),
+                _member(
+                    f"{_REPORTING_TESTS}/test_runtime_context.py"
+                    "::TestHostInventoryResolvesItsProbeBinary"
+                ),
+                _member(
+                    f"{_REPORTING_TESTS}/test_runtime_context.py::TestHostInventoryLive",
+                    MemberRole.NON_VACUITY,
+                ),
             ),
         ),
     )

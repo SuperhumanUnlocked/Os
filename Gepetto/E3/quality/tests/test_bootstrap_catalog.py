@@ -58,6 +58,7 @@ from Gepetto.E3.quality import (
     EdgeQuality,
     ExecutionContext,
     GateLevel,
+    MemberRole,
     PrivilegeLevel,
     ReasonCode,
     SnapshotArea,
@@ -199,12 +200,31 @@ class TestBoundaryRegistration:
         ) == BOOTSTRAP_FAMILY_IDS
 
     def test_the_family_set_is_the_smallest_sufficient_one(self, catalog):
-        # One Family, one required member. Recorded as a decision, not an
-        # accident: splitting would multiply Families without changing a single
-        # test that executes.
-        assert len(BOOTSTRAP_FAMILY_IDS) == 1
-        family = catalog.family(BOOTSTRAP_FAMILY_IDS[0])
-        assert len([m for m in family.members if m.required]) == 1
+        """Two Families, and the second one earns its place by refusing.
+
+        It was one until BL-138 AP-7b, recorded as a decision: splitting would
+        multiply Families without changing a single test that executes. That
+        argument still holds for `real_observation_contract` -- every selector it
+        names is already inside the whole-tree member below, so it adds no node
+        to any run. What it adds is the ability to FAIL. Its NON_VACUITY members
+        select only host-guarded classes, so a host that cannot answer makes them
+        report only SKIPPED and coverage refuses; the whole-tree member cannot
+        express that, because one passing unit test anywhere satisfies it.
+        """
+        assert len(BOOTSTRAP_FAMILY_IDS) == 2
+
+        start = catalog.family("ec_bootstrap.start_decision_core")
+        assert len([m for m in start.members if m.required]) == 1
+
+        real = catalog.family("ec_bootstrap.real_observation_contract")
+        assert real.non_vacuity_required is True
+        roles = [member.role for member in real.members]
+        assert roles.count(MemberRole.ORACLE) == roles.count(MemberRole.NON_VACUITY) == 5
+
+        # No node is added: the second Family re-selects what the first already runs.
+        tree = "Gepetto/EC/bootstrap"
+        for member in real.members:
+            assert member.id.removeprefix("pytest:").startswith(f"{tree}/")
 
 
 class TestCompletenessPartition:
@@ -258,18 +278,40 @@ class TestStructuralCompleteness:
     """`complete=True` must not decay on the next file added to the module."""
 
     def test_the_trigger_is_a_prefix_not_an_enumeration(self, catalog):
-        for family in owner_families(catalog):
-            assert family.triggers == (f"{BOOTSTRAP_ROOT}/**",)
+        """The completeness claim rests on ONE Family keeping the prefix.
+
+        `real_observation_contract` enumerates three modules on purpose and must
+        not be read as a second completeness claim -- so it is asserted to be a
+        strict subset of what the prefix already covers, never an extension of
+        it. A trigger there that fell outside this tree would be a boundary
+        violation wearing a Family's clothes.
+        """
+        start = catalog.family("ec_bootstrap.start_decision_core")
+        assert start.triggers == (f"{BOOTSTRAP_ROOT}/**",)
+
+        real = catalog.family("ec_bootstrap.real_observation_contract")
+        assert real.triggers and all(
+            trigger.startswith(BOOTSTRAP_PREFIX) and not trigger.endswith("/**")
+            for trigger in real.triggers
+        ), real.triggers
 
     def test_the_member_selects_the_module_root_not_just_the_test_directory(self, catalog):
-        selectors = {
-            member.id.removeprefix("pytest:")
-            for family in owner_families(catalog)
-            for member in family.members
-        }
         # The whole tree: a suite added in a future subpackage is then covered
         # without a catalog edit, and therefore without a CATALOG_CHANGE gate.
-        assert selectors == {BOOTSTRAP_ROOT}
+        # This is the member `complete=True` rests on, and exactly one Family may
+        # carry it -- the enumerated one must never grow into a second.
+        start = catalog.family("ec_bootstrap.start_decision_core")
+        assert {
+            member.id.removeprefix("pytest:") for member in start.members
+        } == {BOOTSTRAP_ROOT}
+
+        whole_tree = [
+            (family.id, member.id)
+            for family in owner_families(catalog)
+            for member in family.members
+            if member.id.removeprefix("pytest:") == BOOTSTRAP_ROOT
+        ]
+        assert len(whole_tree) == 1, whole_tree
 
     @pytest.mark.parametrize(
         "future_path",
@@ -284,10 +326,19 @@ class TestStructuralCompleteness:
         triggers = [t for family in owner_families(catalog) for t in family.triggers]
         assert any(trigger_matches(trigger, future_path) for trigger in triggers)
 
-    def test_the_family_edge_is_derivable_complete(self, catalog):
-        # Only EXPLICIT / DERIVABLE_COMPLETE avoid broadening in the planner.
+    def test_no_owned_family_carries_a_broadening_edge(self, catalog):
+        # Only EXPLICIT / DERIVABLE_COMPLETE avoid broadening in the planner, and
+        # the two Families take the two shapes for the two reasons: the prefix
+        # Family derives its members from the trigger, the enumerated one states
+        # them.
         for family in owner_families(catalog):
-            assert family.edge_quality is EdgeQuality.DERIVABLE_COMPLETE
+            assert family.edge_quality is not EdgeQuality.INCOMPLETE
+        assert catalog.family(
+            "ec_bootstrap.start_decision_core"
+        ).edge_quality is EdgeQuality.DERIVABLE_COMPLETE
+        assert catalog.family(
+            "ec_bootstrap.real_observation_contract"
+        ).edge_quality is EdgeQuality.EXPLICIT
 
     def test_no_conftest_is_required_under_the_boundary(self):
         # The bootstrap suite deliberately uses tests/support.py: a conftest is
@@ -329,10 +380,26 @@ class TestContainment:
         return plan_development(changeset, catalog)
 
     def test_modifying_a_bootstrap_source_file_plans_bounded(self, catalog):
+        # A module that reads no OS binds the prefix Family alone -- which is the
+        # point of enumerating the second one rather than triggering it on `**`.
         plan = self._plan(catalog, [f"{BOOTSTRAP_PREFIX}plan.py"])
+        assert plan.requested_gate is GateLevel.T1
+        assert tuple(plan.family_ids) == ("ec_bootstrap.start_decision_core",)
+        assert plan.reasons == ()
+
+    def test_modifying_an_os_reading_module_binds_the_observation_family_too(
+        self, catalog
+    ):
+        plan = self._plan(catalog, [f"{BOOTSTRAP_PREFIX}probes.py"])
         assert plan.requested_gate is GateLevel.T1
         assert tuple(plan.family_ids) == BOOTSTRAP_FAMILY_IDS
         assert plan.reasons == ()
+        bound = {
+            member.member_id for batch in plan.batches for member in batch.members
+        }
+        assert any("TestProcessAncestryLive" in member for member in bound), (
+            "the live half of the process-table seam is not bound"
+        )
 
     def test_adding_a_new_bootstrap_module_plans_bounded(self, catalog):
         # The AP-1 case: this exact shape planned GLOBAL 58/58 before.
@@ -341,13 +408,16 @@ class TestContainment:
         assert tuple(plan.family_ids) == BOOTSTRAP_FAMILY_IDS
 
     def test_adding_a_nested_subpackage_plans_bounded(self, catalog):
+        # Nested paths, so the enumerated triggers do not match -- the prefix
+        # Family alone is what keeps this bounded, which is the property
+        # `complete=True` needs and the reason it must stay a prefix.
         plan = self._plan(
             catalog,
             [f"{BOOTSTRAP_PREFIX}apply/spawn.py", f"{BOOTSTRAP_PREFIX}apply/tests/test_spawn.py"],
             ChangeKind.ADDED,
         )
         assert plan.requested_gate is GateLevel.T1
-        assert tuple(plan.family_ids) == BOOTSTRAP_FAMILY_IDS
+        assert tuple(plan.family_ids) == ("ec_bootstrap.start_decision_core",)
 
     def test_a_bounded_plan_selects_one_ordinary_pytest_batch(self, catalog):
         plan = self._plan(catalog, [f"{BOOTSTRAP_PREFIX}plan.py"])

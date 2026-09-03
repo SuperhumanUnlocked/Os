@@ -14,21 +14,30 @@
 #   Unit tests for the pure preflight verdict (AC6b): each prerequisite fails
 #   distinguishably, the persistence dry-run is consumed as an input, and the L3
 #   ENV mapping is derived solely from loader output with no defaulting -- a
-#   non-derivable required key fails preflight.
+#   non-derivable required key fails preflight. Plus the live-OS contract for
+#   the observation preflight consumes: it is really taken, and a facility it
+#   calls present is one the system can actually use.
 # DocID: "ec-bootstrap-test-preflight-001"
 # Visibility: "Visible"
 # Calls:
 #   - "Gepetto.EC.Bootstrap.Preflight"
+#   - "Gepetto.EC.Bootstrap.Probes"
 # DependsOn:
 #   - "pip:pytest"
 # ---
 
 from __future__ import annotations
 
+import os
+import shutil
+import sys
+from pathlib import Path
+
 import pytest
 
 from Gepetto.config.env_registry import CONFIG_FINGERPRINT_ENV
 from Gepetto.config.loader import ENV_OVERRIDES
+from Gepetto.EC.bootstrap import probes
 from Gepetto.EC.bootstrap.facts import SERVICE_FACTS
 from Gepetto.EC.bootstrap.observations import EnvironmentObservation, PersistenceDryRun
 from Gepetto.EC.bootstrap.preflight import (
@@ -36,7 +45,12 @@ from Gepetto.EC.bootstrap.preflight import (
     required_env_keys,
     run_preflight,
 )
+from Gepetto.EC.bootstrap.spawn import resolve_terminal
 from Gepetto.EC.bootstrap.tests.support import make_config
+
+WINDOWS_ONLY = pytest.mark.skipif(
+    os.name != "nt", reason="App Execution Aliases are Windows"
+)
 
 GOOD_ENV = EnvironmentObservation(
     bundle_marker_present=True,
@@ -196,3 +210,81 @@ class TestSparkWarning:
 
     def test_absent_warning_adds_no_check(self):
         assert all(item.name != "spark_provisioning" for item in preflight().checks)
+
+
+# ---------------------------------------------------------------------------
+# S5 -- the observation preflight consumes, taken rather than constructed
+# ---------------------------------------------------------------------------
+
+class TestEnvironmentPresenceMeansLaunchable:
+    """Every prerequisite above is asserted against a hand-built
+    `EnvironmentObservation`. That is right for the verdict -- it is a pure
+    function -- but it left `observe_environment` itself, the only thing that
+    ever asks the machine, called from `__main__` and from nowhere else in the
+    suite.
+
+    So these read the observation the campaign would actually get. The flags
+    must be *measured*: an observation that returned constants would satisfy
+    every prerequisite test in this file and fail all four below.
+    """
+
+    def test_the_observation_is_taken_from_the_live_interpreter(self):
+        observed = probes.observe_environment(make_config())
+        assert observed.interpreter_path == sys.executable
+        assert observed.interpreter_present is True
+        assert observed.interpreter_version == sys.version.split()[0]
+
+    def test_an_interpreter_that_is_not_there_is_reported_absent(self, tmp_path):
+        absent = tmp_path / "no-such" / "python.exe"
+        observed = probes.observe_environment(make_config(), interpreter=str(absent))
+        assert observed.interpreter_path == str(absent)
+        assert observed.interpreter_present is False
+        # Only the live interpreter can be asked for its version; an injected
+        # path is a claim about a file, not about a running build.
+        assert observed.interpreter_version == ""
+
+    def test_the_path_flags_follow_the_disk_and_not_the_config(self, tmp_path):
+        """Both halves in one observation, so a constant cannot pass either way."""
+        present = tmp_path / "caddy.exe"
+        present.write_bytes(b"MZ")
+        missing = tmp_path / "Caddyfile"
+        observed = probes.observe_environment(
+            make_config(paths={"caddy_bin": str(present), "caddyfile": str(missing)})
+        )
+        assert observed.caddy_bin_present is True
+        assert observed.caddyfile_present is False
+
+    def test_a_directory_is_not_mistaken_for_the_binary_it_should_hold(self, tmp_path):
+        # `is_file()`, not `exists()`: a path that resolves to a folder is the
+        # shape a half-finished install leaves behind, and calling it present
+        # turns a preflight failure into a spawn failure.
+        directory = tmp_path / "caddy.exe"
+        directory.mkdir()
+        observed = probes.observe_environment(
+            make_config(paths={"caddy_bin": str(directory)})
+        )
+        assert observed.caddy_bin_present is False
+
+
+class TestEnvironmentPresenceLive:
+    """Present must mean launchable -- the BL-085 lesson as a contract.
+
+    `windows_terminal_present` is `shutil.which("wt.exe") is not None`. Under an
+    Explorer parent that call finds a zero-byte APPEXECLINK alias, so the flag
+    reads True for a file `CreateProcess` cannot execute: preflight passes and
+    the pane never runs. An API return value is not execution evidence, and this
+    is the assertion that says so.
+    """
+
+    @WINDOWS_ONLY
+    def test_a_terminal_reported_present_is_one_that_can_be_launched(self):
+        if shutil.which("wt.exe") is None:
+            pytest.skip("Windows Terminal is not installed on this host")
+        observed = probes.observe_environment(make_config())
+        assert observed.windows_terminal_present is True
+
+        resolved = Path(resolve_terminal())
+        assert resolved.is_file(), "reported present, but resolves to no file"
+        assert resolved.stat().st_size > 0, "reported present, resolves to a stub"
+        with resolved.open("rb") as handle:
+            assert handle.read(2) == b"MZ", "reported present, not a PE image"

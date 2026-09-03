@@ -413,7 +413,10 @@ class TestCrossDomainCatalogInvariants:
         # 23 since BL-138 AP-3c WO-5: `dev.t0_parallel_policy` and
         # `dev.quality_engine_surface` joined the dev-infra set. The boundary grew
         # by two and stayed incomplete.
-        assert (len(e3.blocking_family_ids), e3.complete) == (23, False)
+        # 25 since BL-138 AP-7b: `dev.worktree_mode_observation` (dev-infra) and
+        # `epoptis.real_observation_contract` (scoped). Two more, still incomplete
+        # -- and deliberately so: neither claims a partition of the E3 tree.
+        assert (len(e3.blocking_family_ids), e3.complete) == (25, False)
         assert {
             family_id for family_id, owner in EXPECTED_OWNERS.items() if owner == "S1"
         }.issubset(s1.blocking_family_ids)

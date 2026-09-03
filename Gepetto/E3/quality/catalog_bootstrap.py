@@ -81,11 +81,131 @@ BOOTSTRAP_PREFIX = "Gepetto/EC/bootstrap/"
 # a catalog edit, which is the property `complete=True` rests on.
 BOOTSTRAP_ROOT = "Gepetto/EC/bootstrap"
 
-BOOTSTRAP_FAMILY_IDS: tuple[str, ...] = ("ec_bootstrap.start_decision_core",)
+BOOTSTRAP_TESTS = "Gepetto/EC/bootstrap/tests"
+
+# The modules that read the live OS: TCP state and the process table (`probes`),
+# PATH and App Execution Alias resolution (`spawn`), pid liveness and the
+# process-instance marker (`lock`). Named one by one rather than as the package
+# root -- the boundary already has a Family triggering the whole tree, and a
+# second `**` trigger would make every bootstrap edit bind both member sets for
+# no additional evidence.
+OS_READING_MODULES: tuple[str, ...] = (
+    "Gepetto/EC/bootstrap/lock.py",
+    "Gepetto/EC/bootstrap/probes.py",
+    "Gepetto/EC/bootstrap/spawn.py",
+)
+
+# BL-138 AP-7b. Five seams, two members each, one job apiece.
+#
+# ORACLE      = the class, which always keeps at least one host-independent
+#               node, so the member can never report only SKIPPED.
+# NON_VACUITY = the `*Live` class, host-guarded to the last node, so a host that
+#               cannot answer refuses instead of passing quietly.
+REAL_OBSERVATION_SEAMS: tuple[tuple[str, str, str], ...] = (
+    # module, ORACLE class, NON_VACUITY class
+    (
+        "test_real_observation.py",
+        "TestPortUsabilityIsMeasuredNotAsserted",
+        "TestPortUsabilityLive",
+    ),
+    (
+        "test_convergence_regression.py",
+        "TestProcessAncestry",
+        "TestProcessAncestryLive",
+    ),
+    (
+        "test_preflight.py",
+        "TestEnvironmentPresenceMeansLaunchable",
+        "TestEnvironmentPresenceLive",
+    ),
+    (
+        "test_terminal_launch.py",
+        "TestTerminalResolution",
+        "TestTerminalResolutionLive",
+    ),
+    (
+        "test_spawn.py",
+        "TestPersistenceDryRunArgvIsReal",
+        "TestPersistenceDryRunArgvLive",
+    ),
+)
+
+# Catalog order, which is sorted by id -- `test_declared_family_ids_match_the_catalog`
+# compares this tuple to the built catalog position for position.
+BOOTSTRAP_FAMILY_IDS: tuple[str, ...] = (
+    "ec_bootstrap.real_observation_contract",
+    "ec_bootstrap.start_decision_core",
+)
+
+REAL_OBSERVATION_PROPERTY = (
+    "Every reading of the live OS this package makes -- TCP state, the process "
+    "table and its parent chain, PATH and App Execution Alias resolution, pid "
+    "liveness, environment presence and the argv of the persistence dry-run -- "
+    "is proved against the real host rather than an injected transcript of it: "
+    "the parse matches what the tool actually emits, and a value the observation "
+    "calls present is one the system can actually use."
+)
+
+
+def _real_observation_members() -> tuple[EvidenceMember, ...]:
+    members: list[EvidenceMember] = []
+    for module, oracle, non_vacuity in REAL_OBSERVATION_SEAMS:
+        for selector, role in (
+            (oracle, MemberRole.ORACLE),
+            (non_vacuity, MemberRole.NON_VACUITY),
+        ):
+            members.append(
+                EvidenceMember(
+                    f"{PYTEST_PROVIDER}:{BOOTSTRAP_TESTS}/{module}::{selector}",
+                    PYTEST_PROVIDER,
+                    role,
+                    MemberDerivation.INDEPENDENT,
+                )
+            )
+    return tuple(members)
 
 
 def bootstrap_families() -> tuple[EvidenceFamily, ...]:
-    """The EC.Bootstrap-owned Family set."""
+    """The EC.Bootstrap-owned Family set: the start decision, and how it looks.
+
+    Two Families with deliberately opposite shapes. `start_decision_core`
+    triggers the whole tree and binds one whole-tree member, which is what
+    `complete=True` rests on: a suite added in a future subpackage is covered the
+    day it lands, with no catalog edit. `real_observation_contract` enumerates,
+    because what it holds is not "these tests ran" but "the live half of them
+    ran", and a directory member cannot express that.
+
+    The second Family adds no node to any run -- every selector it names is
+    already inside `pytest:Gepetto/EC/bootstrap`. What it adds is a name for the
+    property and, through its NON_VACUITY members, the ability to refuse.
+
+    Roles are the design, not decoration. The ORACLE member carries the whole
+    class, which always holds at least one host-independent node, so it can never
+    report only SKIPPED -- and would therefore pass on a host where every live
+    half skipped. The NON_VACUITY member carries the `*Live` class, host-guarded
+    to the last node: a host that cannot answer makes it report only SKIPPED and
+    `require_bound_member_coverage` refuses, loudly, instead of attesting a
+    property nothing proved.
+
+    **That refusal is the build order for plan-time applicability (E3).** PL
+    deferred it because zero members need it today: every gate runs on one
+    Windows host with Windows Terminal and PowerShell 7, and all sixteen
+    host-guarded nodes really execute (measured: 0 skipped). The first visible
+    refusal of a NON_VACUITY member on a non-Windows or tool-less host is the
+    signal to implement it -- not a reason to have implemented it early.
+
+    **Explorer-parent activation stays `manual-only`.** The seam is the identity
+    of the parent process: a pytest node runs under the parent it was given, and
+    manufacturing the other one means `explorer.exe <lnk>` -- a detached,
+    window-owning spawn with no in-band result. It is a launch, not a read. Both
+    substitutes are named here rather than left implicit. The structural proxy is
+    `TestTerminalResolutionLive`, which distinguishes the zero-byte APPEXECLINK
+    reparse point from the ordinary PE image the resolver yields -- what
+    `CreateProcess` accepts from any parent, and what it does not. The
+    operator-facing one is BL-085's in-pane marker: the `[bootstrap]` lines
+    `capture.note` writes, which `campaign` reads back as "pane never ran its
+    script".
+    """
     return (
         EvidenceFamily(
             schema_version=SCHEMA_VERSION,
@@ -111,5 +231,18 @@ def bootstrap_families() -> tuple[EvidenceFamily, ...]:
                     MemberDerivation.INDEPENDENT,
                 ),
             ),
+        ),
+        EvidenceFamily(
+            schema_version=SCHEMA_VERSION,
+            id="ec_bootstrap.real_observation_contract",
+            property=REAL_OBSERVATION_PROPERTY,
+            owner=BOOTSTRAP_OWNER,
+            category="real_observation",
+            triggers=OS_READING_MODULES,
+            edge_quality=EdgeQuality.EXPLICIT,
+            fallback=f"OWNER:{BOOTSTRAP_OWNER}",
+            semantic_proof_required=True,
+            non_vacuity_required=True,
+            members=_real_observation_members(),
         ),
     )
