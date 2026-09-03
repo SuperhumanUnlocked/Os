@@ -75,13 +75,23 @@ from Gepetto.E3.quality.catalog_capabilities import CAPABILITY_PREFIXES
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 
-# The three boundaries this AP must leave alone (BL-138 fence). Their repair is
-# BL-138 scope; pinned here so a well-meant edit to one of them fails in the AP
-# that introduced the fence rather than silently later.
+# The boundaries this AP must leave alone (BL-138 fence). Their repair is BL-138
+# scope; pinned here so a well-meant edit to one of them fails in the AP that
+# introduced the fence rather than silently later.
+#
+# M2 left the fence in BL-138 AP-3d (PL ruling E4): it was repaired, not edited
+# around. AP-3b WO-9 closed its ownership gap, AP-3c closed the consumer losses
+# the containment audit found, and AP-3d added the last five members and earned
+# `complete=True` with a measured two-directional partition -- the proof is
+# `test_m2_catalog.py::TestM2CompletenessPartition`. Leaving it in this dict as
+# `False` would now assert the opposite of what was proved.
 FENCED_BOUNDARIES = {
     "S1": (("Gepetto/EC/file_service/",), False),
-    "M2": (("Gepetto/M2/",), False),
     "E3": (("Gepetto/E3/assessment/", "Gepetto/E3/devtools/", "tools/"), False),
+}
+#: Repaired and promoted, so it is neither fenced nor a capability registration.
+PROMOTED_BOUNDARIES = {
+    "M2": (("Gepetto/M2/",), True),
 }
 
 
@@ -370,22 +380,40 @@ class TestNeighbourBoundaryFence:
         assert boundary.path_prefixes == prefixes
         assert boundary.complete is complete
 
+    @pytest.mark.parametrize(("owner", "expected"), sorted(PROMOTED_BOUNDARIES.items()))
+    def test_a_promoted_boundary_keeps_its_prefix_and_its_promise(
+        self, catalog, owner, expected
+    ):
+        """A boundary may leave the fence only by being repaired.
+
+        The prefix is unchanged -- promotion is a claim about evidence, never a
+        widening of what the boundary owns -- and `complete` is now True.
+        """
+        boundary = catalog.boundary(owner)
+        prefixes, complete = expected
+        assert boundary.path_prefixes == prefixes
+        assert boundary.complete is complete
+
     def test_exactly_the_declared_boundaries_exist(self, catalog):
         # Four until BL-138 AP-3.2 WO-2, which registered Registry, Router and
         # runtime Config on the same provable footing as EC.Bootstrap. The list
         # is enumerated rather than counted so a boundary cannot appear by
         # accident and still satisfy an arithmetic check.
         assert {b.owner for b in catalog.owner_boundaries} == {
-            *FENCED_BOUNDARIES, BOOTSTRAP_OWNER, *CAPABILITY_PREFIXES
+            *FENCED_BOUNDARIES, *PROMOTED_BOUNDARIES,
+            BOOTSTRAP_OWNER, *CAPABILITY_PREFIXES
         }
 
     def test_every_complete_boundary_has_a_measured_partition(self, catalog):
         # `complete=True` is a promise the planner acts on, so the set of
         # boundaries making it is pinned here and each one owes the
         # two-directional partition proof: EC.Bootstrap in TestCompletenessPartition
-        # below, the three capabilities in test_capability_catalog.py.
+        # below, the seven capabilities in test_capability_catalog.py, and M2 --
+        # promoted in BL-138 AP-3d -- in test_m2_catalog.py.
         complete = {b.owner for b in catalog.owner_boundaries if b.complete}
-        assert complete == {BOOTSTRAP_OWNER, *CAPABILITY_PREFIXES}
+        assert complete == {
+            BOOTSTRAP_OWNER, *CAPABILITY_PREFIXES, *PROMOTED_BOUNDARIES
+        }
         assert not complete.intersection(FENCED_BOUNDARIES)
 
     def test_no_prefix_authority_overlaps_any_other(self, catalog):

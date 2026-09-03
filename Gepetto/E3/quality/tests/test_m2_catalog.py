@@ -22,6 +22,9 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 from dataclasses import replace
 from pathlib import Path
 
@@ -45,8 +48,14 @@ from Gepetto.E3.quality import (
     plan_development,
     representative_catalog,
     serialize,
+    trigger_matches,
 )
+from Gepetto.E3.quality.member_coverage import member_selector, selector_matches_nodeid
 from Gepetto.E3.quality.tests import assert_global_substitution_shape
+
+REPO_ROOT = Path(__file__).resolve().parents[4]
+M2_PREFIX = "Gepetto/M2/"
+M2_ROOT = "Gepetto/M2"
 
 EXPECTED_M2_IDS = (
     "m2.action_vocabulary",
@@ -73,6 +82,7 @@ EXPECTED_M2_IDS = (
     "m2.validation_outcome",
     "m2.worker_policy_actions",
     "m2.instance_selection",
+    "m2.package_surface",
 )
 
 
@@ -142,8 +152,20 @@ WIRING_MEMBERS = {
         "Gepetto/M2/flow/tests/test_surface_projection.py",
         "Gepetto/M2/flow/tests/test_whole_read_multi_batch.py",
     ),
+    # AP-3c closed the direct half; AP-3d added the two that close the
+    # transitive half for the boundary promotion.
     "m2.sessions": (
+        "Gepetto/EC/file_service/tests/test_persistence_bootstrap.py",
+        "Gepetto/EC/file_service/tests/test_startup_maintenance.py",
         "Gepetto/EC/file_service/tests/test_workspace_root_per_client.py",
+    ),
+    # BL-138 AP-3d: both reach the router through S1 access_service.py.
+    "m2.routing": (
+        "Gepetto/EC/file_service/tests/test_health_workspace_root.py",
+        "Gepetto/EC/file_service/tests/test_mcp_writes.py",
+    ),
+    "m2.poll_projection": (
+        "Gepetto/EC/file_service/tests/test_mcp_writes.py",
     ),
     "m2.governance_bundle": (
         "Gepetto/EC/workerbee/tests/integration/test_e2e.py",
@@ -282,6 +304,26 @@ def runs(selectors: set[str], consumer: str) -> bool:
     )
 
 
+def incomplete_m2_boundary(catalog: EvidenceCatalog) -> EvidenceCatalog:
+    """The catalog as it stood before BL-138 AP-3d promoted the boundary.
+
+    Several proofs below are about what an INCOMPLETE boundary does -- that a
+    path it owns falls closed to GLOBAL rather than being contained. Promotion
+    does not retire those proofs, it moves their subject: they now demonstrate
+    the difference the promotion makes, which is the point of having made it.
+    """
+    return EvidenceCatalog(
+        catalog.schema_version,
+        catalog.families,
+        catalog.provider_contexts,
+        tuple(
+            replace(boundary, complete=False) if boundary.owner == "M2" else boundary
+            for boundary in catalog.owner_boundaries
+        ),
+        catalog.irrelevant_surfaces,
+    )
+
+
 def complete_m2_boundary(catalog: EvidenceCatalog) -> EvidenceCatalog:
     return EvidenceCatalog(
         catalog.schema_version,
@@ -301,7 +343,9 @@ class TestM2Families:
         # more: 119 of M2's 634 collected nodes were claimed by no required
         # member. Gap closure only -- the boundary is still `complete=False`.
         assert M2_FAMILY_IDS == EXPECTED_M2_IDS
-        assert len(M2_FAMILY_IDS) == len(set(M2_FAMILY_IDS)) == 24
+        # Twenty-five since BL-138 AP-3d: `m2.package_surface` closes the mapping
+        # half of the boundary promotion.
+        assert len(M2_FAMILY_IDS) == len(set(M2_FAMILY_IDS)) == 25
         assert all(catalog.family(family_id).owner == "M2" for family_id in M2_FAMILY_IDS)
         assert {family.owner for family in catalog.families} == {"S1", "M2", "E3", "EC.Bootstrap", "EC.Registry", "EC.Router", "Gepetto.Config", "EC.WorkerBee", "EC.DeviceAgents", "MK", "EC.Contracts"}
 
@@ -333,16 +377,150 @@ class TestM2Families:
             for member in family.members if member.required
         )
 
-    def test_m2_boundary_is_incomplete_and_contains_every_m2_owned_family(self, catalog):
+    def test_m2_boundary_is_complete_and_contains_every_m2_owned_family(self, catalog):
+        """BL-138 AP-3d, PL ruling E4: the first non-bootstrap, non-capability
+        boundary to earn `complete=True`. The prefix is unchanged -- promotion is
+        a claim about evidence, never a widening of what the boundary owns."""
         boundary = catalog.boundary("M2")
         assert boundary is not None
-        assert boundary.complete is False
+        assert boundary.complete is True
         assert boundary.path_prefixes == ("Gepetto/M2/",)
         assert boundary.blocking_family_ids == tuple(sorted(
             family.id for family in catalog.families if family.owner == "M2"
         ))
         assert set(M2_FAMILY_IDS).issubset(boundary.blocking_family_ids)
         assert boundary.peer_family_ids == ()
+
+
+class TestM2CompletenessPartition:
+    """Why the M2 boundary may carry `complete=True` (BL-138 AP-3d, PL E4).
+
+    Same rule as `test_bootstrap_catalog.py` and `test_capability_catalog.py`:
+    the promise is never asserted, only proved, and the proof is a **partition in
+    both directions**, measured rather than declared --
+
+      * nothing owned is unmapped -- every git-tracked path under the prefix
+        matches a trigger of a Family the boundary blocks on;
+      * nothing collected is unowned -- every pytest node under the prefix is
+        picked up by a required member of one of those Families.
+
+    Either half alone is satisfiable by a catalog that lies. Only the conjunction
+    is completeness.
+
+    M2 differs from every other complete boundary in one way that matters here.
+    The others carry a single `<root>/**` trigger, so their mapped half holds by
+    construction and cannot decay. **M2 is thirty-four Families over enumerated
+    triggers, so its mapped half is an enumeration and every new file under
+    `Gepetto/M2/` reopens this proof.** A red `test_nothing_owned_is_unmapped`
+    after adding an M2 file means *map it* -- name it in the Family whose
+    property it belongs to, or in `m2.package_surface` if it is a package
+    surface. That is the design working, not a defect in it.
+    """
+
+    @staticmethod
+    def _blocking(catalog):
+        boundary = catalog.boundary("M2")
+        return tuple(catalog.family(fid) for fid in boundary.blocking_family_ids)
+
+    @staticmethod
+    def _tracked():
+        completed = subprocess.run(
+            ["git", "ls-files", "--", M2_PREFIX],
+            cwd=str(REPO_ROOT), capture_output=True, text=True, check=True,
+        )
+        return tuple(
+            line.strip().replace("\\", "/")
+            for line in completed.stdout.splitlines() if line.strip()
+        )
+
+    @staticmethod
+    def _collected():
+        """Every node id pytest collects under the prefix, measured not parsed."""
+        completed = subprocess.run(
+            [sys.executable, "-m", "pytest", "--collect-only", "-q",
+             "-p", "no:cacheprovider", M2_ROOT],
+            cwd=str(REPO_ROOT), capture_output=True, text=True, check=False,
+            env={**os.environ, "PYTHONPATH": str(REPO_ROOT)},
+        )
+        nodes = {
+            line.strip().replace("\\", "/")
+            for line in completed.stdout.splitlines()
+            if "::" in line and not line.startswith(" ")
+        }
+        assert nodes, (
+            "collected no nodes under " + M2_ROOT + "; the proof would be vacuous."
+            "\nstdout:\n" + completed.stdout[-2000:]
+        )
+        return nodes
+
+    def test_the_boundary_claims_completeness(self, catalog):
+        assert catalog.boundary("M2").complete is True
+
+    def test_nothing_owned_is_unmapped(self, catalog):
+        triggers = [t for f in self._blocking(catalog) for t in f.triggers]
+        paths = self._tracked()
+        assert paths, "no tracked files under the prefix; the proof would be vacuous"
+        unmapped = [
+            path for path in paths
+            if not any(trigger_matches(trigger, path) for trigger in triggers)
+            # A path the planner globalises before it ever looks at a trigger
+            # cannot be contained by this boundary, so it carries no mapping
+            # obligation. `conftest.py` is GLOBAL_TEST_INFRA_CHANGE by name.
+            and not path.endswith("/conftest.py")
+        ]
+        assert unmapped == [], (
+            str(len(unmapped)) + " path(s) M2 owns match no Family trigger. Map "
+            "each one -- name it in the Family whose property it belongs to, or "
+            "in `m2.package_surface` if it is a package surface:\n"
+            + "\n".join("  " + path for path in unmapped)
+        )
+
+    def test_nothing_collected_is_unowned(self, catalog):
+        selectors = [
+            member_selector(member.id)
+            for family in self._blocking(catalog)
+            for member in family.members
+            if member.required and member.provider == "pytest"
+        ]
+        nodes = sorted(self._collected())
+        unowned = [
+            node for node in nodes
+            if not any(selector_matches_nodeid(s, node) for s in selectors)
+        ]
+        assert unowned == [], (
+            str(len(unowned)) + " collected node(s) under M2 are owned by no "
+            "required member: " + str(unowned[:10])
+        )
+
+    def test_the_partition_is_not_propped_up_by_foreign_coverage(self, catalog):
+        """The mirror of the two checks above.
+
+        M2 Families deliberately bind evidence outside `Gepetto/M2/` --
+        `m2.displaced_s1_evidence` is built on it, and every WIRING member is
+        outside by construction. None of it can contribute to the collected half:
+        a selector rooted elsewhere cannot pick up a node under this prefix. That
+        is asserted rather than assumed, because it is what stops the partition
+        being satisfiable by importing foreign coverage.
+        """
+        outside = [
+            member_selector(member.id)
+            for family in self._blocking(catalog)
+            for member in family.members
+            if member.required and member.provider == "pytest"
+            and not (member_selector(member.id) == M2_ROOT
+                     or member_selector(member.id).startswith(M2_PREFIX))
+        ]
+        assert outside, "no outside evidence at all would make this vacuous"
+        nodes = self._collected()
+        claimed = [
+            (s, n) for s in outside for n in nodes if selector_matches_nodeid(s, n)
+        ]
+        assert claimed == [], claimed[:5]
+
+    def test_the_collected_set_is_not_trivially_small(self):
+        # A partition over an empty or near-empty collection proves nothing.
+        # AP-3b WO-9 measured 634; this guards the proof, not the count.
+        assert len(self._collected()) >= 400
 
 
 class TestM2ConsumerMembers:
@@ -423,20 +601,27 @@ class TestM2ConsumerMembers:
             for member in catalog.family(family_id).members
         )
 
-    def test_the_repair_moved_neither_the_boundary_nor_service_py(self, catalog):
-        """The fence. WO-3 is members only: `M2.complete` is AP-3d's decision,
-        and `service.py` -- five Families and the 20-file consumer set -- must
-        plan exactly what it did before."""
-        assert catalog.boundary("M2").complete is False
+    def test_the_consumer_members_did_not_widen_service_py(self, catalog):
+        """AP-3c WO-3 asserted this as `M2.complete is False` and `service.py`
+        GLOBAL: the members were not allowed to move the boundary, because the
+        boundary was AP-3d's decision to make.
+
+        AP-3d made it. What the members still owe is unchanged and is what this
+        now asserts: `service.py` is contained by the boundary, not widened by
+        them -- every Family the boundary blocks on, one `pytest` batch, and the
+        whole 20-file consumer set still executed. The GLOBAL half of the old
+        assertion lives on in
+        `test_owner_containment_requires_complete_m2_boundary`, measured against
+        the pre-promotion catalog.
+        """
+        boundary = catalog.boundary("M2")
+        assert boundary.complete is True
         plan = plan_development(
             changeset(catalog, entry("Gepetto/M2/service.py")), catalog
         )
         assert plan.requested_gate is GateLevel.T2
-        assert set(plan.family_ids) == {family.id for family in catalog.families}
-        assert {batch.provider for batch in plan.batches} == {
-            "full_pytest", "pytest_elevated"
-        }
-        assert_global_substitution_shape(catalog, plan)
+        assert set(plan.family_ids) == set(boundary.blocking_family_ids)
+        assert [batch.provider for batch in plan.batches] == ["pytest"]
 
 
 class TestM2Planning:
@@ -463,6 +648,11 @@ class TestM2Planning:
         assert {family_id for family_id, _ in refs} == set(plan.family_ids)
 
     def test_incomplete_relation_broadens_to_global_full_pytest(self, catalog):
+        # AP-3d: an INCOMPLETE Family under an INCOMPLETE boundary is what falls
+        # closed to GLOBAL. The promotion changed the boundary, so the subject of
+        # this proof is the pre-promotion catalog; what it proves -- that
+        # INCOMPLETE means GLOBAL and never "contained anyway" -- is unchanged.
+        catalog = incomplete_m2_boundary(catalog)
         path = "Gepetto/M2/flow/operation_router.py"
         plan = plan_development(changeset(catalog, entry(path)), catalog)
         assert plan.requested_gate is GateLevel.T2
@@ -476,31 +666,51 @@ class TestM2Planning:
         assert_global_substitution_shape(catalog, plan)
 
     def test_owner_containment_requires_complete_m2_boundary(self, catalog):
+        """The promotion, stated as the difference it makes.
+
+        Both halves are measured against the same path: under the pre-promotion
+        boundary it falls closed to GLOBAL, and under the live one it is
+        contained. That difference is the whole of BL-138 AP-3d.
+        """
         path = "Gepetto/M2/legacy_internal.py"
-        incomplete = plan_development(changeset(catalog, entry(path)), catalog)
+        pre = incomplete_m2_boundary(catalog)
+        incomplete = plan_development(changeset(pre, entry(path)), pre)
         assert incomplete.requested_gate is GateLevel.T2
-        assert set(incomplete.family_ids) == {family.id for family in catalog.families}
+        assert set(incomplete.family_ids) == {family.id for family in pre.families}
         assert {batch.provider for batch in incomplete.batches} == {
             "full_pytest", "pytest_elevated"
         }
-        assert_global_substitution_shape(catalog, incomplete)
+        assert_global_substitution_shape(pre, incomplete)
 
-        complete = complete_m2_boundary(catalog)
-        contained = plan_development(changeset(complete, entry(path)), complete)
+        contained = plan_development(changeset(catalog, entry(path)), catalog)
         assert contained.requested_gate is GateLevel.T2
-        assert set(contained.family_ids) == set(complete.boundary("M2").blocking_family_ids)
+        assert set(contained.family_ids) == set(catalog.boundary("M2").blocking_family_ids)
         assert {batch.provider for batch in contained.batches} == {"pytest"}
 
     def test_unmapped_and_structural_m2_additions_fail_closed(self, catalog):
+        # AP-3d. A path the boundary owns but no trigger names is CONTAINED once
+        # the boundary is complete -- that is the promotion working, and it is
+        # also why `m2.package_surface` exists and why
+        # `TestM2CompletenessPartition` goes red the moment a new M2 file is
+        # added without being mapped. Against the pre-promotion boundary the same
+        # path falls closed to GLOBAL, which is what this half still proves.
         unmapped_path = "Gepetto/M2/new_module.py"
-        unmapped = plan_development(changeset(catalog, entry(unmapped_path)), catalog)
+        pre = incomplete_m2_boundary(catalog)
+        unmapped = plan_development(changeset(pre, entry(unmapped_path)), pre)
         assert unmapped.requested_gate is GateLevel.T2
         assert {batch.provider for batch in unmapped.batches} == {
             "full_pytest", "pytest_elevated"
         }
-        assert_global_substitution_shape(catalog, unmapped)
+        assert_global_substitution_shape(pre, unmapped)
         assert tuple(reason.code for reason in unmapped.reasons) == (ReasonCode.INCOMPLETE_EDGE,)
 
+        contained = plan_development(changeset(catalog, entry(unmapped_path)), catalog)
+        assert contained.requested_gate is GateLevel.T2
+        assert [batch.provider for batch in contained.batches] == ["pytest"]
+
+        # STRUCTURAL_EXPANSION is decided before the boundary is consulted, so an
+        # introduced structural path still falls closed to GLOBAL under the
+        # complete boundary: the fail-closed route the promotion must not weaken.
         structural_path = "Gepetto/M2/flow/new_provider.py"
         structural = plan_development(changeset(
             catalog, entry(structural_path, kind=ChangeKind.ADDED)

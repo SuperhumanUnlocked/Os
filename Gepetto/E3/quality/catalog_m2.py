@@ -67,6 +67,9 @@ M2_FAMILY_IDS: tuple[str, ...] = (
     "m2.validation_outcome",
     "m2.worker_policy_actions",
     "m2.instance_selection",
+    # BL-138 AP-3d. The mapping half of the boundary promotion: twelve package
+    # surfaces the enumerated triggers above never named.
+    "m2.package_surface",
 )
 
 
@@ -179,6 +182,18 @@ def m2_families() -> tuple[EvidenceFamily, ...]:
                 "Gepetto/M2/flow/tests/test_operation_router_skeleton.py",
             ),
             EdgeQuality.INCOMPLETE,
+            # BL-138 AP-3d. Two of the five members the M2 boundary promotion
+            # rests on. `operation_router.py` reaches S1 through
+            # `access_service.py`, so these two suites exercise the router
+            # without naming it: measured, `M2.complete=True` without them took
+            # `operation_router.py` from 11 of 11 transitive consumers to 9, and
+            # `operation_params.py` from 10 to 9. They are WIRING -- they prove
+            # the router still serves its caller, not that its routing property
+            # holds.
+            wiring=(
+                "Gepetto/EC/file_service/tests/test_health_workspace_root.py",
+                "Gepetto/EC/file_service/tests/test_mcp_writes.py",
+            ),
         ),
         _m2_family(
             "m2.batch_preflight",
@@ -207,6 +222,10 @@ def m2_families() -> tuple[EvidenceFamily, ...]:
                 "Gepetto/M2/flow/tests/test_surface_projection.py",
             ),
             EdgeQuality.INCOMPLETE,
+            # BL-138 AP-3d, the third. Same seam, the projection half: without
+            # it the flip took `surface_projection.py` from 10 of 10 transitive
+            # consumers to 9.
+            wiring=("Gepetto/EC/file_service/tests/test_mcp_writes.py",),
         ),
         _m2_family(
             "m2.confirmation_lifecycle",
@@ -291,14 +310,24 @@ def m2_families() -> tuple[EvidenceFamily, ...]:
             ),
             EdgeQuality.INCOMPLETE,
             # AP-3c WO-3. The one S1 suite that imports the session stores
-            # directly. It costs nothing today -- these modules are GLOBAL under
-            # the incomplete M2 boundary, so the consumer already runs -- and it
+            # directly. It cost nothing then -- those modules were GLOBAL under
+            # the incomplete M2 boundary, so the consumer already ran -- and it
             # is what AP-3b-2 3.2 measured as the single member standing between
-            # `M2.complete=True` and a clean direct proof: without it the flip
+            # `M2.complete=True` and a clean DIRECT proof: without it the flip
             # dropped this file for `session_store.py` and
-            # `session_request_store.py` alike. Added here so the promotion
-            # decision in AP-3d is about the boundary and not about a member.
-            wiring=("Gepetto/EC/file_service/tests/test_workspace_root_per_client.py",),
+            # `session_request_store.py` alike.
+            #
+            # BL-138 AP-3d adds the other two, which close the TRANSITIVE half.
+            # Both reach the session stores through S1's `access_service.py`, so
+            # they exercise session semantics without naming a session module:
+            # measured, `M2.complete=True` without them took
+            # `session_manager.py` from 10 of 10 transitive consumers to 8 and
+            # both sqlite session stores from 9 to 7.
+            wiring=(
+                "Gepetto/EC/file_service/tests/test_workspace_root_per_client.py",
+                "Gepetto/EC/file_service/tests/test_persistence_bootstrap.py",
+                "Gepetto/EC/file_service/tests/test_startup_maintenance.py",
+            ),
         ),
         _m2_family(
             "m2.displaced_s1_evidence",
@@ -613,6 +642,70 @@ def m2_families() -> tuple[EvidenceFamily, ...]:
                 "Gepetto/M2/tests/test_bl077_ap4a_max_tokens_cap.py",
             ),
             EdgeQuality.DERIVABLE_COMPLETE,
+        ),
+        # --- BL-138 AP-3d: the mapping half of `complete=True` ------------------
+        _m2_family(
+            "m2.package_surface",
+            "The M2 surfaces that carry no behaviour of their own - the package re-exports its callers import, and the fact sheet that documents them - stay claimed by M2 evidence instead of falling through the boundary unnamed.",
+            "package_surface",
+            (
+                # Not a package surface, and mapped here for the same reason they
+                # are: under a complete boundary every tracked path owes a
+                # trigger, and this one owed none. The seven capability
+                # boundaries map their own FACT_SHEET.md through `<root>/**`
+                # without noticing -- M2 enumerates, so it has to be named.
+                "Gepetto/M2/FACT_SHEET.md",
+                "Gepetto/M2/__init__.py",
+                "Gepetto/M2/boundary/__init__.py",
+                "Gepetto/M2/dtos/__init__.py",
+                "Gepetto/M2/dtos/ui/__init__.py",
+                "Gepetto/M2/flow/__init__.py",
+                "Gepetto/M2/flow/tests/__init__.py",
+                "Gepetto/M2/identity/__init__.py",
+                "Gepetto/M2/identity/stores/__init__.py",
+                "Gepetto/M2/identity/tests/__init__.py",
+                "Gepetto/M2/policy/__init__.py",
+                "Gepetto/M2/policy/tests/__init__.py",
+                "Gepetto/M2/tests/__init__.py",
+            ),
+            # INCOMPLETE, and that is the whole design. `complete=True` promises
+            # a two-directional partition: nothing the boundary owns is unmapped,
+            # and nothing it collects is unowned. AP-3b WO-9 closed the collected
+            # half (119 of 634 nodes). The mapped half was never measured for M2
+            # and was open by twelve: these package surfaces matched no trigger,
+            # so under the promotion they would have been contained by an owner
+            # lookup rather than claimed by a property. This Family claims them.
+            #
+            # Measured alternatives, both rejected before this one was written:
+            # a `Gepetto/M2/**` trigger closes the gap and takes FIFTEEN modules
+            # from bounded T1 to owner-contained T2 -- `action_registry.py`,
+            # `routed_results.py`, both stores, `worker_policy.py` and the rest --
+            # because a Family matching every M2 path forces the containment
+            # branch on every M2 path. DERIVABLE_COMPLETE over these twelve closes
+            # it and bounds them to a three-node plan, dropping their consumers:
+            # `M2/__init__.py` went from 8 of 8 direct consumers to 0. INCOMPLETE
+            # with the M2 owner fallback costs neither: measured across all 251
+            # tracked production modules, zero regressions against the catalog
+            # with the promotion and zero against the catalog without it. These
+            # twelve plan exactly the contained T2 they would have planned anyway
+            # -- the difference is that a Family now names them.
+            #
+            # **M2's mapping half is an enumeration, not a prefix.** The seven
+            # capability boundaries each carry one `<root>/**` trigger, so nothing
+            # under them can ever be unmapped and
+            # `test_the_trigger_is_a_prefix_not_an_enumeration` pins that as the
+            # reason their `complete=True` survives the next file added. M2 is
+            # thirty-four Families over enumerated triggers and cannot have that
+            # property: **every new file under `Gepetto/M2/` reopens the partition
+            # proof.** A red `TestM2CompletenessPartition` after adding an M2 file
+            # means *map it* -- name it in the Family whose property it belongs
+            # to, or here if it is a package surface. That is the design working,
+            # not a defect in it.
+            # `__all__` on the ui sub-package, asserted against the profile and
+            # execute DTOs it re-exports: the one case that reads a package
+            # surface as a surface rather than importing through it.
+            ("Gepetto/M2/tests/test_dtos_ui_profiles.py::TestPublicImports",),
+            EdgeQuality.INCOMPLETE,
         ),
     )
 

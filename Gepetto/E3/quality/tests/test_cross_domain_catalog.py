@@ -390,10 +390,17 @@ class TestCrossDomainCatalogInvariants:
         # are S1-owned for the same reason, and join it the same way.
         assert (len(s1.blocking_family_ids), s1.complete) == (18, False)
         # 33 since BL-138 AP-3b WO-9: the four gap-closure Families. The boundary
-        # grew by four and stayed incomplete -- promotion is a separate decision
-        # (PL ruling 2026-09-02: KEEP), and this tuple is what would catch it
-        # being taken quietly.
-        assert (len(m2.blocking_family_ids), m2.complete) == (33, False)
+        # grew by four and stayed incomplete -- promotion was a separate decision
+        # (PL ruling 2026-09-02: KEEP), and this tuple is what would have caught
+        # it being taken quietly.
+        #
+        # (34, True) since BL-138 AP-3d, PL ruling E4: it was taken openly, with
+        # a measured two-directional partition. The proof is
+        # `test_m2_catalog.py::TestM2CompletenessPartition`, and the
+        # thirty-fourth Family, `m2.package_surface`, is what closes its mapped
+        # half. This tuple still catches the thing it was written for: a
+        # boundary that starts claiming completeness without one.
+        assert (len(m2.blocking_family_ids), m2.complete) == (34, True)
         # 17 since BL-133 AP-4.7 WO-2: `dev.run_result_contract` took ownership of
         # the D8 block evidence, which until then belonged to no Family at all.
         # (16 since AP-4.5 WO-3, when `persistence.managed_database_lifecycle`

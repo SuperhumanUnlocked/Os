@@ -541,8 +541,12 @@ class TestDevInfraCatalogInvariants:
         assert catalog.boundary("S1").complete is False
         # 18 since BL-138 AP-3c WO-2 (three S1-owned library-surface Families).
         assert len(catalog.boundary("S1").blocking_family_ids) == 18
-        assert catalog.boundary("M2").complete is False
-        assert len(catalog.boundary("M2").blocking_family_ids) == 33
+        # M2 is complete since BL-138 AP-3d (PL ruling E4) and is no longer a
+        # neighbour that must not regress -- it is one that was repaired. 34
+        # blocking Families: `m2.package_surface` closes the mapped half of its
+        # partition proof.
+        assert catalog.boundary("M2").complete is True
+        assert len(catalog.boundary("M2").blocking_family_ids) == 34
 
     def test_catalog_refactor_preserves_public_shape_and_hygiene(self, catalog):
         provenance = catalog.family("dev.lane_provenance")
@@ -1504,7 +1508,15 @@ class TestSelectionProvenance:
     run."""
 
     def test_a_routine_module_change_claims_no_subprocess_evidence(self, catalog):
-        plan = plan_development(changeset(catalog, entry("Gepetto/M2/service.py")), catalog)
+        # The subject was `Gepetto/M2/service.py` until BL-138 AP-3d promoted the
+        # M2 boundary, which is exactly the point of promoting it: that path is
+        # contained now, not GLOBAL. What this proves is about a GLOBAL plan, so
+        # it moved to a path that still is one -- `access_service.py`, under the
+        # S1 boundary, which remains incomplete.
+        plan = plan_development(
+            changeset(catalog, entry("Gepetto/EC/file_service/access_service.py")),
+            catalog,
+        )
         assert plan.requested_gate is GateLevel.T2
         assert set(plan.family_ids) == {family.id for family in catalog.families}
         # Every process Family is selected -- GLOBAL selects everything -- and
@@ -1630,8 +1642,12 @@ class TestSelectionProvenance:
         """The other direction of the invariant, enforced where a plan is bound to
         the live catalog. A hand-written plan that runs an untriggered Family's
         matrix would attest under a completeness claim it never made."""
+        # `access_service.py` rather than `M2/service.py` since AP-3d: the
+        # smuggling has to be attempted against a GLOBAL plan, and M2 is
+        # contained now.
         swept = plan_development(
-            changeset(catalog, entry("Gepetto/M2/service.py")), catalog
+            changeset(catalog, entry("Gepetto/EC/file_service/access_service.py")),
+            catalog,
         )
         validate_development_plan(swept, catalog)
         forced = plan_development(

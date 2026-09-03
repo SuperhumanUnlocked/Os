@@ -411,9 +411,30 @@ def representative_catalog(required_context: ExecutionContext) -> EvidenceCatalo
                 "S1", ("Gepetto/EC/file_service/",),
                 s1_blocking, (), False,
             ),
+            # BL-138 AP-3d, PL ruling E4: the first non-bootstrap, non-capability
+            # boundary to earn `complete=True`. It is earned on the same footing
+            # as EC.Bootstrap and the seven capabilities -- a two-directional
+            # partition, measured rather than declared -- and the proof lives in
+            # tests/test_m2_catalog.py::TestM2CompletenessPartition, which fails
+            # the moment either half stops holding.
+            #
+            # The difference from those boundaries is that M2 does not get there
+            # with one prefix trigger and one module-root member: it is
+            # thirty-three Families over a tree that S1, the WorkerBee suite and
+            # the comms harness all consume. AP-3b WO-9 closed the ownership gap
+            # (119 of 634 collected nodes claimed by nothing), AP-3c closed the
+            # consumer losses the audit found, and five further WIRING members --
+            # on m2.routing, m2.poll_projection and m2.sessions -- close the last
+            # transitive ones. Measured across all 251 tracked production
+            # modules: `complete=True` with those five costs ZERO consumers,
+            # direct or transitive. Without them it costs six.
+            #
+            # What it buys: an edit to `Gepetto/M2/service.py` was a GLOBAL sweep
+            # of 6440 nodes and is now an owner-contained T2 of 1594, with the
+            # same 20 of 20 consumer suites executed.
             OwnerBoundary(
                 "M2", ("Gepetto/M2/",),
-                m2_blocking, (), False,
+                m2_blocking, (), True,
             ),
             OwnerBoundary(
                 "E3", ("Gepetto/E3/assessment/", "Gepetto/E3/devtools/", "tools/"),
