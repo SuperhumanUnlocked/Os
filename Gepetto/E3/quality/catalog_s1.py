@@ -108,7 +108,30 @@ def s1_families() -> tuple[EvidenceFamily, ...]:
                 "Gepetto/EC/file_service/tests/test_path_resolver.py",
             ),
             EdgeQuality.EXPLICIT,
-            (_pytest_member("Gepetto/EC/file_service/tests/test_path_resolver.py"),),
+            (
+                _pytest_member("Gepetto/EC/file_service/tests/test_path_resolver.py"),
+                # BL-138 AP-3c WO-4. `path_resolver.py` is imported by S1's own
+                # `file_ops.py` and `write_executor.py` and by M2's
+                # `flow/operation_router.py`, which resolves every routed path
+                # through it. Measured on `fd1739a0`: T1 over 19 nodes -- the
+                # smallest bounded plan in S1 -- running 1 of its 4 direct
+                # consumers, so a containment change landed green while the
+                # three suites that exercise it never ran. WIRING, not ORACLE:
+                # they prove the resolver still serves its callers, not that
+                # containment holds.
+                _pytest_member(
+                    "Gepetto/EC/file_service/tests/test_bl077_ap6_list_cap.py",
+                    MemberRole.WIRING,
+                ),
+                _pytest_member(
+                    "Gepetto/M2/flow/tests/test_operation_router_read.py",
+                    MemberRole.WIRING,
+                ),
+                _pytest_member(
+                    "Gepetto/M2/flow/tests/test_operation_router_write.py",
+                    MemberRole.WIRING,
+                ),
+            ),
             fallback="OWNER:S1",
         ),
         _family(
@@ -313,6 +336,24 @@ def s1_families() -> tuple[EvidenceFamily, ...]:
             (
                 _pytest_member("Gepetto/EC/file_service/tests/test_write_executor.py"),
                 _pytest_member("Gepetto/EC/file_service/tests/test_mcp_edit.py"),
+                # BL-138 AP-3c WO-4. The three suites that read the pending and
+                # write surfaces without naming either oracle above. Measured on
+                # `fd1739a0`: `write_executor.py` planned T1 over 35 nodes and
+                # ran 1 of its 3 direct consumers, `pending_maintenance.py` 0 of
+                # 1 -- the startup path that reconciles stale pending rows had
+                # no evidence bound to it at all.
+                _pytest_member(
+                    "Gepetto/EC/file_service/tests/test_startup_maintenance.py",
+                    MemberRole.WIRING,
+                ),
+                _pytest_member(
+                    "Gepetto/EC/file_service/tests/test_mcp_governance.py",
+                    MemberRole.WIRING,
+                ),
+                _pytest_member(
+                    "Gepetto/M2/flow/tests/test_confirmation_hub.py",
+                    MemberRole.WIRING,
+                ),
             ),
             fallback="OWNER:S1",
         ),

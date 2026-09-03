@@ -57,6 +57,12 @@ DEV_INFRA_FAMILY_IDS: tuple[str, ...] = (
     "dev.lanes_fact_sheet_consistency",
     "dev.ownership_ratchet",
     "dev.mirror_parity",
+    # BL-138 AP-3c WO-5. `dev.t0_parallel_policy` takes back the twelve cases
+    # AP-6 WO-4 parked inside `TestBasetempCollisions` to avoid a catalog edit;
+    # `dev.quality_engine_surface` names the 595 engine nodes that ran under
+    # every GLOBAL sweep and were claimed by nothing.
+    "dev.t0_parallel_policy",
+    "dev.quality_engine_surface",
 )
 
 
@@ -97,6 +103,8 @@ def _family(
     triggers: tuple[str, ...],
     edge_quality: EdgeQuality,
     members: tuple[EvidenceMember, ...],
+    *,
+    fallback: str = "OWNER:E3",
 ) -> EvidenceFamily:
     return EvidenceFamily(
         schema_version=SCHEMA_VERSION,
@@ -106,7 +114,7 @@ def _family(
         category=category,
         triggers=triggers,
         edge_quality=edge_quality,
-        fallback="OWNER:E3",
+        fallback=fallback,
         semantic_proof_required=True,
         non_vacuity_required=False,
         members=members,
@@ -169,6 +177,13 @@ CONTROL_STATE_DRILLS = "Gepetto/E3/tests/test_control_state_drills.py"
 PARK_DRILLS = "Gepetto/E3/tests/test_park_drills.py"
 SELFCHECK_DRILLS = "Gepetto/E3/tests/test_selfcheck_drills.py"
 T3_ORCHESTRATION_DRILLS = "Gepetto/E3/tests/test_t3_orchestration_drills.py"
+# BL-138 AP-3c WO-5. The engine's own package and its own suite. The prefix is a
+# capability root, and naming one is normally refused -- PL ruling E3 allows it
+# here for exactly one reason: `planner._special_global_reason` already forces
+# this prefix to GLOBAL unconditionally, so the trigger cannot broaden anything
+# and the Family is measured plan- and batch-neutral.
+QUALITY_PACKAGE = "Gepetto/E3/quality"
+QUALITY_TESTS = "Gepetto/E3/quality/tests"
 QUALITY_EXECUTION = "Gepetto/E3/quality/execution.py"
 QUALITY_INTEGRATION = "Gepetto/E3/quality/integration.py"
 
@@ -391,6 +406,39 @@ def devinfra_families() -> tuple[EvidenceFamily, ...]:
                 # is refused before section 5 touches any directory.
                 _member(f"{lane_exec}::TestLaneConsistency"),
             ),
+        ),
+        _family(
+            "dev.t0_parallel_policy",
+            "The wrapper owns PYTEST_ADDOPTS for T0: it decides parallel or serial from the command it is given, states the reason, emits exactly the tokens that decision implies, and never rewrites the caller's command.",
+            "t0_parallel_policy",
+            ("tools/lane-exec.ps1", lane_exec),
+            EdgeQuality.DERIVABLE_COMPLETE,
+            (_member(f"{lane_exec}::TestT0ParallelPolicy"),),
+        ),
+        _family(
+            "dev.quality_engine_surface",
+            "A change to the evidence engine is attested by the engine suite that proves catalog, planner, execution and integration behaviour, instead of running unclaimed inside the conservative sweep.",
+            "quality_engine_surface",
+            (f"{QUALITY_PACKAGE}/**",),
+            # INCOMPLETE with a GLOBAL fallback, and that is the honest edge
+            # rather than a weaker one. `planner._special_global_reason` broadens
+            # every path under this prefix to GLOBAL before it ever looks at a
+            # trigger, so this Family can never bound anything, and claiming
+            # DERIVABLE_COMPLETE would assert a containment it never provides.
+            # Measured plan-neutral: gate, family selection and batch composition
+            # are identical with and without it -- including the 64-member
+            # `process` batch, because the member carries no marker and is
+            # therefore substituted into the Full-pytest run.
+            #
+            # What it changes is provenance. Before it, an edit to `gate_timing.py`
+            # or `member_coverage.py` triggered ZERO Families, so under D26 the run
+            # claimed nothing bound to the change: 595 collected nodes executed by
+            # every sweep, attested by no plan, and carried in
+            # `ownership_inventory.json` as permanently `exempt`. With it, one
+            # Family is triggered and those nodes are claimed, attested and timed.
+            EdgeQuality.INCOMPLETE,
+            (_member(QUALITY_TESTS),),
+            fallback="GLOBAL",
         ),
         _family(
             "dev.child_sequencing",

@@ -38,6 +38,8 @@ from Gepetto.E3.quality import (
     EvidenceFamily,
     ExecutionContext,
     GateLevel,
+    MemberDerivation,
+    MemberRole,
     PrivilegeLevel,
     ReasonCode,
     SnapshotArea,
@@ -108,6 +110,127 @@ def changeset(catalog: EvidenceCatalog, *entries: SnapshotEntry) -> ChangeSet:
     )
 
 
+# --- BL-138 AP-3c WO-4: the consumer members --------------------------------
+#
+# The audit measured every bounded Family against import analysis. These are the
+# two S1 instances: a Family bounding a module its callers import, with members
+# naming only its own suite. Pinned as an exact map so a member silently leaving
+# is a failure, the same shape `test_m2_catalog.py` uses for M2.
+WIRING_MEMBERS = {
+    "s1.workspace_path_containment": (
+        "Gepetto/EC/file_service/tests/test_bl077_ap6_list_cap.py",
+        "Gepetto/M2/flow/tests/test_operation_router_read.py",
+        "Gepetto/M2/flow/tests/test_operation_router_write.py",
+    ),
+    "s1.pending_write_integrity": (
+        "Gepetto/EC/file_service/tests/test_mcp_governance.py",
+        "Gepetto/EC/file_service/tests/test_startup_maintenance.py",
+        "Gepetto/M2/flow/tests/test_confirmation_hub.py",
+    ),
+    # Predates AP-3c; listed so the map is the whole wiring surface of the
+    # S1-owned set, not just this AP's additions.
+    "shared.tool_catalog_contract": (
+        "Gepetto/EC/contracts/tests/test_adapter_parity.py",
+        "Gepetto/EC/file_service/tests/test_schema_fingerprint.py",
+    ),
+}
+
+# Each test file that imports the module. Measured, and asserted by name.
+CONSUMED_MODULES = {
+    "Gepetto/EC/file_service/path_resolver.py": (
+        "Gepetto/EC/file_service/tests/test_bl077_ap6_list_cap.py",
+        "Gepetto/EC/file_service/tests/test_path_resolver.py",
+        "Gepetto/M2/flow/tests/test_operation_router_read.py",
+        "Gepetto/M2/flow/tests/test_operation_router_write.py",
+    ),
+    "Gepetto/EC/file_service/write_executor.py": (
+        "Gepetto/EC/file_service/tests/test_mcp_governance.py",
+        "Gepetto/EC/file_service/tests/test_write_executor.py",
+        "Gepetto/M2/flow/tests/test_confirmation_hub.py",
+    ),
+    "Gepetto/EC/file_service/pending_maintenance.py": (
+        "Gepetto/EC/file_service/tests/test_startup_maintenance.py",
+    ),
+}
+
+
+def bound_selectors(plan) -> set[str]:
+    return {
+        reference.member_id.removeprefix("pytest:").removeprefix("pytest-elevated:")
+        for batch in plan.batches for reference in batch.members
+    }
+
+
+def runs(selectors: set[str], consumer: str) -> bool:
+    """Does some bound selector execute this consumer file?
+
+    File, `file::Class` and directory selectors are the shapes these members
+    use, so path containment decides it. The measured proof over real
+    `--collect-only` node ids is
+    `test_capability_catalog.py::TestConsumedApiRestoresItsConsumers`; this keeps
+    `test_s1_catalog.py` a pure planning test.
+    """
+    return any(
+        selector.split("::", 1)[0] == consumer or consumer.startswith(selector + "/")
+        for selector in selectors
+    )
+
+
+class TestS1ConsumerMembers:
+    def test_the_wiring_surface_is_exactly_the_measured_consumer_set(self, catalog):
+        actual = {
+            family.id: tuple(sorted(
+                member.id.removeprefix("pytest:")
+                for member in family.members
+                if member.role is MemberRole.WIRING
+            ))
+            for family in catalog.families
+            if family.owner == "S1" and family.id in S1_FAMILY_IDS
+            and any(member.role is MemberRole.WIRING for member in family.members)
+        }
+        assert actual == {
+            family_id: tuple(sorted(selectors))
+            for family_id, selectors in WIRING_MEMBERS.items()
+        }
+
+    def test_a_consumer_member_is_wiring_and_independent_never_an_oracle(self, catalog):
+        for family_id, selectors in WIRING_MEMBERS.items():
+            if family_id == "shared.tool_catalog_contract":
+                continue  # not an AP-3c addition; its own file already pins it
+            family = catalog.family(family_id)
+            for selector in selectors:
+                member = next(
+                    m for m in family.members if m.id == f"pytest:{selector}"
+                )
+                assert member.role is MemberRole.WIRING, (family_id, selector)
+                assert member.derivation is MemberDerivation.INDEPENDENT
+                assert member.required
+                assert member.deselected_markers == ()
+                assert Path(selector.split("::", 1)[0]).exists(), selector
+
+    @pytest.mark.parametrize("module", sorted(CONSUMED_MODULES))
+    def test_a_bounded_module_runs_every_direct_consumer(self, catalog, module):
+        """Measured on `fd1739a0`, before the repair: `path_resolver.py` T1 19n
+        ran 1 of 4 -- the smallest bounded plan in S1 -- `write_executor.py` 1 of
+        3, and `pending_maintenance.py` 0 of 1."""
+        plan = plan_development(changeset(catalog, entry(module)), catalog)
+        selectors = bound_selectors(plan)
+        missing = [c for c in CONSUMED_MODULES[module] if not runs(selectors, c)]
+        assert missing == [], (
+            f"{module} plans {plan.requested_gate.value} "
+            f"{sorted(plan.family_ids)} and does not run {missing}"
+        )
+
+    @pytest.mark.parametrize("module", sorted(CONSUMED_MODULES))
+    def test_the_repair_kept_the_plan_bounded(self, catalog, module):
+        """The other half of the trade: restoring the consumers must not hand
+        back the GLOBAL cost these Families exist to avoid."""
+        plan = plan_development(changeset(catalog, entry(module)), catalog)
+        assert plan.requested_gate is GateLevel.T1
+        assert [batch.provider for batch in plan.batches] == ["pytest"]
+        assert plan.reasons == ()
+
+
 class TestRelocation:
     @staticmethod
     def _python_implementation(root: Path) -> tuple[Path, ...]:
@@ -162,10 +285,18 @@ class TestRelocation:
             "full_pytest", "pytest", "pytest_elevated"
         }
         assert_global_substitution_shape(catalog, plan)
-        assert set(plan.triggered_family_ids) == {
+        sweep = {
             family.id for family in catalog.families
             if any(m.required and m.deselected_markers for m in family.members)
         }
+        assert sweep <= set(plan.triggered_family_ids)
+        # BL-138 AP-3c WO-5: the sweep is no longer the whole triggered set. A
+        # catalog module IS a change to the evidence engine, and
+        # `dev.quality_engine_surface` triggers on the engine's own prefix, so it
+        # is claimed here on its own merit rather than by the sweep. Asserted as
+        # an exact difference, not tolerated: anything else appearing would mean
+        # a Family started matching the catalog modules by accident.
+        assert set(plan.triggered_family_ids) - sweep == {"dev.quality_engine_surface"}
 
     def test_a_neighbouring_quality_module_is_not_a_catalog_change(self, catalog):
         """The prefix rule stops at the catalog: `catalog_devinfra.py` is one,
@@ -225,7 +356,10 @@ class TestFrozenFamilies:
         ))
         assert boundary.complete is False
         assert boundary.blocking_family_ids == expected
-        assert len(boundary.blocking_family_ids) == 15
+        # 18 since BL-138 AP-3c WO-2: the three library-surface Families are
+        # S1-owned, so they join this set. The boundary grew and stayed
+        # incomplete, which is the invariant.
+        assert len(boundary.blocking_family_ids) == 18
         assert not {
             family_id for family_id in S1_FAMILY_IDS
             if catalog.family(family_id).owner == "M2"

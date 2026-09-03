@@ -161,7 +161,33 @@ CAPABILITY_PREFIXES: dict[str, str] = {
 
 def _capability_family(
     family_id: str, owner: str, category: str, root: str, prop: str,
+    *,
+    wiring: tuple[str, ...] = (),
 ) -> EvidenceFamily:
+    """One ORACLE for the partition; `wiring` for the callers outside it.
+
+    BL-138 AP-3c WO-4b, PL ruling 2026-09-03 option B. The registration contract
+    used to be "one Family, one member, the module root", and that member carries
+    the whole completeness argument: the trigger covers every tracked path under
+    the prefix, and the member covers every collected node under it. Nothing about
+    that changes here -- the ORACLE is still exactly the root, still exactly one,
+    still inside the prefix, and the partition is still proved from it alone.
+
+    What is new is that a capability may also name its CONSUMERS. WO-4 measured
+    what the old shape cost: `EC/registry/store.py` is imported by thirteen
+    production modules, eight of them outside the Registry, and a bounded plan ran
+    244 nodes while nine of its seventeen consumer suites never executed. The
+    consumers cannot be ORACLEs -- they prove the module still serves its caller,
+    not that the Registry's own property holds -- and they cannot live inside the
+    prefix, because anything inside is already covered by the root member and
+    naming it again would be a duplicate claim.
+
+    So WIRING members are permitted, must be INDEPENDENT, and must lie OUTSIDE the
+    prefix. `test_capability_catalog.py` enforces exactly that, and computes the
+    partition from ORACLE members only -- which is stricter than before, because
+    foreign coverage now provably cannot prop a partition up. The same split
+    `_m2_family` names for M2 and `catalog_scoped._family` for the scoped set.
+    """
     return EvidenceFamily(
         schema_version=SCHEMA_VERSION,
         id=family_id,
@@ -180,6 +206,15 @@ def _capability_family(
                 MemberRole.ORACLE,
                 MemberDerivation.INDEPENDENT,
             ),
+            *(
+                EvidenceMember(
+                    f"pytest:{selector}",
+                    PYTEST_PROVIDER,
+                    MemberRole.WIRING,
+                    MemberDerivation.INDEPENDENT,
+                )
+                for selector in wiring
+            ),
         ),
     )
 
@@ -196,6 +231,37 @@ def capability_families() -> tuple[EvidenceFamily, ...]:
             "identity and lifecycle status: membership, transitions, idempotency "
             "and the RUNNING endpoint invariant hold for every write, and the "
             "schema its migrations produce is the one its stores read.",
+            # BL-138 AP-3c WO-4b. The seventeen suites outside the Registry that
+            # import its models and stores, measured on `fd1739a0`: `models.py`
+            # is imported by eight production modules and `store.py` by thirteen,
+            # across the Router, WorkerBee and M2. Bounded, an edit to `store.py`
+            # ran 244 Registry nodes and 9 of its 17 direct consumers; `models.py`
+            # ran 7 of 23. The audit measured the alternative -- a library-surface
+            # Family in `catalog_shared.py` -- at T2 GLOBAL, which restores every
+            # consumer and costs a full sweep for any Registry edit. These
+            # seventeen restore the same direct proof and keep the plan bounded at
+            # T1 524n. WIRING, and every one of them outside `Gepetto/EC/registry/`
+            # by construction: a consumer inside the prefix is already covered by
+            # the root ORACLE.
+            wiring=(
+                "Gepetto/EC/router/tests/test_api_clients.py",
+                "Gepetto/EC/router/tests/test_api_profiles.py",
+                "Gepetto/EC/router/tests/test_bootstrap.py",
+                "Gepetto/EC/router/tests/test_dto_factory.py",
+                "Gepetto/EC/router/tests/test_health.py",
+                "Gepetto/EC/router/tests/test_s2_registry.py",
+                "Gepetto/EC/workerbee/tests/test_bl077_ap3_profile_contract.py",
+                "Gepetto/M2/tests/test_ap10_m2_routing.py",
+                "Gepetto/M2/tests/test_bl077_ap2_instance_selection.py",
+                "Gepetto/M2/tests/test_bl077_ap3_bundle_contract.py",
+                "Gepetto/M2/tests/test_bl077_ap4a_max_tokens_cap.py",
+                "Gepetto/M2/tests/test_dynamic_endpoint.py",
+                "Gepetto/M2/tests/test_execution_router.py",
+                "Gepetto/M2/tests/test_governance_bundle.py",
+                "Gepetto/M2/tests/test_m2_execution_integration.py",
+                "Gepetto/M2/tests/test_profiles_api.py",
+                "Gepetto/M2/tests/test_worker_discovery.py",
+            ),
         ),
         _capability_family(
             "ec_router.runtime_orchestration",

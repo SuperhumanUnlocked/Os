@@ -89,6 +89,8 @@ EXPECTED_IDS = (
     "dev.lanes_fact_sheet_consistency",
     "dev.ownership_ratchet",
     "dev.mirror_parity",
+    "dev.t0_parallel_policy",
+    "dev.quality_engine_surface",
 )
 
 
@@ -157,7 +159,11 @@ class TestDevInfraFamilies:
         # guard that until then was owned and triggered by nothing. The list is the
         # pin; the count is a duplicate guard on it.
         assert DEV_INFRA_FAMILY_IDS == EXPECTED_IDS
-        assert len(DEV_INFRA_FAMILY_IDS) == len(set(DEV_INFRA_FAMILY_IDS)) == 14
+        # Sixteen since BL-138 AP-3c WO-5: `dev.t0_parallel_policy` takes back
+        # the twelve cases AP-6 WO-4 parked in `TestBasetempCollisions` (F138-07),
+        # and `dev.quality_engine_surface` claims the 595 engine nodes that ran
+        # under every sweep and were attested by nothing.
+        assert len(DEV_INFRA_FAMILY_IDS) == len(set(DEV_INFRA_FAMILY_IDS)) == 16
         assert all(catalog.family(family_id).owner == "E3" for family_id in EXPECTED_IDS)
         assert {family.owner for family in catalog.families} == {"S1", "M2", "E3", "EC.Bootstrap", "EC.Registry", "EC.Router", "Gepetto.Config", "EC.WorkerBee", "EC.DeviceAgents", "MK", "EC.Contracts"}
 
@@ -167,7 +173,12 @@ class TestDevInfraFamilies:
             assert family.property and family.triggers
             for member in (member for member in family.members if member.required):
                 selector = member.id.split(":", 1)[1]
-                assert Path(selector.split("::", 1)[0]).is_file(), (family.id, member.id)
+                # File, directory, or `<file>::<test>` node id -- the three shapes
+                # the scoped proof below already accepts. `is_file` until BL-138
+                # AP-3c WO-5, when `dev.quality_engine_surface` took the whole
+                # `E3/quality/tests` directory as one member, so an engine test
+                # added later is claimed without a catalog edit.
+                assert Path(selector.split("::", 1)[0]).exists(), (family.id, member.id)
 
     def test_only_basetemp_evidence_requires_elevated_context(self, catalog):
         elevated = [
@@ -243,6 +254,11 @@ class TestDevInfraPlanning:
             "dev.gate_declaration",
             "dev.run_result_contract",
             "dev.shell_python_identity",
+            # AP-3c WO-5 (F138-07). The wrapper's T0 PYTEST_ADDOPTS policy is its
+            # own property and its own Family now; before, these twelve cases
+            # were attested by `dev.basetemp_privilege_isolation`, whose property
+            # names basetemp isolation and not the parallel decision.
+            "dev.t0_parallel_policy",
         )
         assert {batch.provider for batch in plan.batches} == {"pytest", "pytest_elevated"}
 
@@ -523,7 +539,8 @@ class TestDevInfraCatalogInvariants:
             DEV_INFRA_FAMILY_IDS + ("assessment.contracts",) + SCOPED_FAMILY_IDS
         ))
         assert catalog.boundary("S1").complete is False
-        assert len(catalog.boundary("S1").blocking_family_ids) == 15
+        # 18 since BL-138 AP-3c WO-2 (three S1-owned library-surface Families).
+        assert len(catalog.boundary("S1").blocking_family_ids) == 18
         assert catalog.boundary("M2").complete is False
         assert len(catalog.boundary("M2").blocking_family_ids) == 33
 
@@ -817,11 +834,18 @@ class TestDirectoryScopedFamilies:
     def test_persistence_family_selects_its_whole_directory(self, catalog):
         """Directory-level, like the drill Family: a persistence test written
         later is covered the moment it lands, with no catalog edit and therefore
-        no CATALOG_CHANGE gate to pay for it."""
+        no CATALOG_CHANGE gate to pay for it.
+
+        BL-138 AP-3c WO-4 added four WIRING consumers alongside it. The property
+        this test guards is the ORACLE: it must stay the whole directory and not
+        decay into an enumeration. The consumers are asserted separately, by
+        `test_the_persistence_consumers_are_wiring_and_run_the_bounded_internals`.
+        """
         members = catalog.family("persistence.managed_database_lifecycle").members
-        assert [member.id for member in members] == ["pytest:Gepetto/persistence/tests"]
+        oracles = [m for m in members if m.role is MemberRole.ORACLE]
+        assert [member.id for member in oracles] == ["pytest:Gepetto/persistence/tests"]
         assert Path("Gepetto/persistence/tests").is_dir()
-        assert members[0].deselected_markers == ()
+        assert all(member.deselected_markers == () for member in members)
 
     def test_the_persistence_tree_carries_no_marker_to_deselect(self, catalog):
         """Why the directory member is safe, measured rather than asserted.
@@ -852,16 +876,21 @@ class TestDirectoryScopedFamilies:
         UNMAPPED_CHANGED_PATH and fell closed to GLOBAL -- 56 of 56 Families and
         a full-pytest batch, for a change to one connection helper. The WO-2
         change is replayed here as the regression case.
+
+        BL-138 AP-3c WO-2 split the replay. Two of the five WO-2 paths --
+        `runner.py` and `__init__.py` -- are consumed outside the package and are
+        now triggers of `cross.persistence_library_surface`, so they broaden on
+        purpose; the assertion for them is the test below. The three that nothing
+        outside the package imports still plan exactly what this Family was
+        registered for, which is the property that was at stake.
         """
-        wo2 = (
+        wo2_internal = (
             "Gepetto/persistence/_db.py",
-            "Gepetto/persistence/runner.py",
             "Gepetto/persistence/recovery.py",
-            "Gepetto/persistence/__init__.py",
             "Gepetto/persistence/tests/test_sqlite_floor_and_wal.py",
         )
         plan = plan_development(
-            changeset(catalog, *(entry(path) for path in wo2)), catalog
+            changeset(catalog, *(entry(path) for path in wo2_internal)), catalog
         )
         assert plan.requested_gate is GateLevel.T1
         assert plan.family_ids == ("persistence.managed_database_lifecycle",)
@@ -869,6 +898,85 @@ class TestDirectoryScopedFamilies:
         assert not any(
             reason.code is ReasonCode.UNMAPPED_CHANGED_PATH for reason in plan.reasons
         )
+
+    def test_the_persistence_consumers_are_wiring_and_run_the_bounded_internals(
+        self, catalog
+    ):
+        """BL-138 AP-3c WO-4, the other half of WO-2.
+
+        `cross.persistence_library_surface` put the eight modules consumed
+        outside the package back on the full run. Three stayed bounded --
+        `_db.py`, `cli.py`, `resilience_policy.py` -- and each still had a direct
+        consumer the plan dropped: measured with WO-2 in the tree, `_db.py` ran 0
+        of 1, `resilience_policy.py` 7 of 9, `cli.py` 8 of 9. These four members
+        close that, and they are WIRING: they read the framework, they do not
+        prove the lifecycle property.
+        """
+        family = catalog.family("persistence.managed_database_lifecycle")
+        wiring = {
+            member.id.removeprefix("pytest:")
+            for member in family.members if member.role is MemberRole.WIRING
+        }
+        assert wiring == {
+            "Gepetto/EC/registry/tests/test_import_baseline.py",
+            "Gepetto/Epoptis/dependency_reporting/tests/test_runtime_context.py",
+            "Gepetto/MK/governance/tests/test_baseline_export.py",
+            "Gepetto/MK/governance/tests/test_persistence_integration.py",
+        }
+        for member in family.members:
+            if member.role is not MemberRole.WIRING:
+                continue
+            assert member.derivation is MemberDerivation.INDEPENDENT
+            assert member.required
+            assert member.deselected_markers == ()
+            assert Path(member.id.removeprefix("pytest:")).exists()
+
+        expected = {
+            "Gepetto/persistence/_db.py": (
+                "Gepetto/Epoptis/dependency_reporting/tests/test_runtime_context.py",
+            ),
+            "Gepetto/persistence/cli.py": (
+                "Gepetto/MK/governance/tests/test_persistence_integration.py",
+            ),
+            "Gepetto/persistence/resilience_policy.py": (
+                "Gepetto/EC/registry/tests/test_import_baseline.py",
+                "Gepetto/MK/governance/tests/test_baseline_export.py",
+            ),
+        }
+        for module, consumers in expected.items():
+            plan = plan_development(changeset(catalog, entry(module)), catalog)
+            # Bounded, still: the internals must not join the library surface.
+            assert plan.requested_gate is GateLevel.T1, module
+            assert plan.family_ids == ("persistence.managed_database_lifecycle",)
+            selectors = {
+                reference.member_id.removeprefix("pytest:")
+                for batch in plan.batches for reference in batch.members
+            }
+            missing = [c for c in consumers if c not in selectors]
+            assert missing == [], (module, missing)
+
+    def test_a_consumed_persistence_module_broadens_by_declaration_not_by_hole(
+        self, catalog
+    ):
+        """The other two WO-2 paths, and the distinction that matters.
+
+        BL-133 broadened because nothing owned the path -- a hole. AP-3c WO-2
+        broadens because a Family says so: measured on `fd1739a0`, an edit to
+        `persistence/__init__.py` ran 5 of its 36 test consumers while six
+        production modules across S1, EC.Registry, M2 and MK import it. The
+        reason code is what separates the two: `SHARED_GLOBAL_SURFACE` from a
+        declared library surface, never `UNMAPPED_CHANGED_PATH`.
+        """
+        consumed = ("Gepetto/persistence/__init__.py", "Gepetto/persistence/runner.py")
+        plan = plan_development(
+            changeset(catalog, *(entry(path) for path in consumed)), catalog
+        )
+        assert plan.requested_gate is GateLevel.T2
+        assert {reason.code for reason in plan.reasons} == {
+            ReasonCode.SHARED_GLOBAL_SURFACE
+        }
+        assert "cross.persistence_library_surface" in plan.triggered_family_ids
+        assert "persistence.managed_database_lifecycle" in plan.triggered_family_ids
 
     def test_a_persistence_module_that_does_not_exist_yet_is_already_bounded(
         self, catalog

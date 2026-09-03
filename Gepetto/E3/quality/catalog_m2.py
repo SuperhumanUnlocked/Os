@@ -157,6 +157,11 @@ def m2_families() -> tuple[EvidenceFamily, ...]:
             ),
             ("Gepetto/M2/flow/tests/test_action_registry.py",),
             EdgeQuality.EXPLICIT,
+            # AP-3c WO-3. The capability manifest reads the action registry to
+            # build its action list, so a vocabulary change lands there first.
+            # Measured on `fd1739a0`: `action_registry.py` planned T1 over 7
+            # nodes and ran 1 of its 2 direct consumers.
+            wiring=("Gepetto/EC/contracts/tests/test_capability_manifest.py",),
         ),
         _m2_family(
             "m2.routing",
@@ -233,6 +238,33 @@ def m2_families() -> tuple[EvidenceFamily, ...]:
                 "Gepetto/M2/flow/tests/test_wire_renderers.py",
             ),
             EdgeQuality.DERIVABLE_COMPLETE,
+            # AP-3c WO-3, finding F138-05 R1. These four modules are the result
+            # vocabulary M2 hands to its callers, and three of them are imported
+            # by S1 production code -- `adapters/http_common.py`,
+            # `adapters/mcp_adapter.py`, `adapters/http_endpoints_fileops.py`
+            # and `dtos/ui/sessions.py`. Measured on `fd1739a0`: T1 over 96
+            # nodes running 1 of 5 direct consumers for `routed_results.py` and
+            # `operation_result.py`, 1 of 2 for `wire_renderers.py`.
+            #
+            # A library-surface Family in `catalog_shared.py` was measured as the
+            # alternative (T2 GLOBAL, 5/5 direct, 13/13 transitive) and rejected:
+            # only ONE foreign boundary is crossed and its consumers enumerate,
+            # so ten members buy the same direct proof at T1 299n instead of a
+            # full sweep. The first four are M2's own routing and projection
+            # suites, which build results and assert their wire shape; the last
+            # six are the S1 adapters that render them.
+            wiring=(
+                "Gepetto/M2/flow/tests/test_operation_router_poll.py",
+                "Gepetto/M2/flow/tests/test_operation_router_read.py",
+                "Gepetto/M2/flow/tests/test_surface_projection.py",
+                "Gepetto/M2/flow/tests/test_whole_read_multi_batch.py",
+                "Gepetto/EC/contracts/tests/test_governance_diagnostics.py",
+                "Gepetto/EC/file_service/tests/test_denied_failure_class.py",
+                "Gepetto/EC/file_service/tests/test_dtos_ui_sessions_pending_responses.py",
+                "Gepetto/EC/file_service/tests/test_mcp_delete.py",
+                "Gepetto/EC/file_service/tests/test_mcp_governance.py",
+                "Gepetto/EC/file_service/tests/test_mcp_manifest_pilot.py",
+            ),
         ),
         _m2_family(
             "m2.sessions",
@@ -258,6 +290,15 @@ def m2_families() -> tuple[EvidenceFamily, ...]:
                 "Gepetto/M2/identity/tests/test_session_request_store.py",
             ),
             EdgeQuality.INCOMPLETE,
+            # AP-3c WO-3. The one S1 suite that imports the session stores
+            # directly. It costs nothing today -- these modules are GLOBAL under
+            # the incomplete M2 boundary, so the consumer already runs -- and it
+            # is what AP-3b-2 3.2 measured as the single member standing between
+            # `M2.complete=True` and a clean direct proof: without it the flip
+            # dropped this file for `session_store.py` and
+            # `session_request_store.py` alike. Added here so the promotion
+            # decision in AP-3d is about the boundary and not about a member.
+            wiring=("Gepetto/EC/file_service/tests/test_workspace_root_per_client.py",),
         ),
         _m2_family(
             "m2.displaced_s1_evidence",
@@ -292,6 +333,18 @@ def m2_families() -> tuple[EvidenceFamily, ...]:
                 "Gepetto/M2/tests/test_bl077_ap3_bundle_contract.py",
             ),
             EdgeQuality.EXPLICIT,
+            # AP-3c WO-3. `policy/governance_bundle.py` is imported by no
+            # production module outside M2, but three suites read the bundle it
+            # assembles: the WorkerBee end-to-end journey, the profile contract,
+            # and M2's own profiles API. Measured on `fd1739a0`: T1 over 42
+            # nodes running 2 of 5 direct consumers. `m2.thin_boundary_sentinel`
+            # triggers on the same module and needs no members of its own -- the
+            # plan for that path selects both Families, so these three cover it.
+            wiring=(
+                "Gepetto/EC/workerbee/tests/integration/test_e2e.py",
+                "Gepetto/EC/workerbee/tests/test_bl077_ap3_profile_contract.py",
+                "Gepetto/M2/tests/test_profiles_api.py",
+            ),
         ),
         _m2_family(
             "m2.s2_forwarding",
@@ -370,6 +423,11 @@ def m2_families() -> tuple[EvidenceFamily, ...]:
                 "Gepetto/M2/tests/test_bl063_ap3_correlation_contract.py",
             ),
             EdgeQuality.DERIVABLE_COMPLETE,
+            # AP-3c WO-3. The downstream contract suite reads the same
+            # correlation identity on the result side. Measured on `fd1739a0`:
+            # `correlation_contract.py` planned T1 over 17 nodes and ran 1 of
+            # its 2 direct consumers.
+            wiring=("Gepetto/M2/tests/test_bl063_ap4_downstream_contract.py",),
         ),
         _m2_family(
             "m2.result_capture",
@@ -392,6 +450,15 @@ def m2_families() -> tuple[EvidenceFamily, ...]:
             ),
             ("Gepetto/M2/tests/test_bl064_execute_contract.py",),
             EdgeQuality.EXPLICIT,
+            # AP-3c WO-3. Three suites build or assert the execute DTO from the
+            # request side. Measured on `fd1739a0`: `dtos/ui/execute.py` planned
+            # T1 over 15 nodes -- the smallest bounded plan in M2 -- and ran 1
+            # of its 4 direct consumers.
+            wiring=(
+                "Gepetto/M2/tests/test_bl103_ap1_correlation_body.py",
+                "Gepetto/M2/tests/test_bl103_ap3_capture_hooks.py",
+                "Gepetto/M2/tests/test_bl104_nonblocking_s5.py",
+            ),
         ),
         _m2_family(
             "m2.profile_dto",
@@ -481,7 +548,21 @@ def m2_families() -> tuple[EvidenceFamily, ...]:
             # The one suite outside M2 that reads the sqlite stores. Measured:
             # without it, `sqlite_result_store.py` went from running 1 of 1
             # outside consumer to 0 of 1 the moment this Family bounded it.
-            wiring=("Gepetto/persistence/tests/test_sqlite_floor_and_wal.py",),
+            #
+            # AP-3c WO-3 adds the four M2 suites that read the stores through
+            # `service.py` rather than directly: the correlation contract and
+            # the caller gate both assert what a caller reads back after a
+            # restart, the capture hooks write the terminal result, and the
+            # confirmation hub holds the pending row. Measured on `fd1739a0`:
+            # `sqlite_result_store.py` planned T1 over 72 nodes and ran 4 of its
+            # 7 direct consumers, `pending_store.py` 2 of 3.
+            wiring=(
+                "Gepetto/persistence/tests/test_sqlite_floor_and_wal.py",
+                "Gepetto/M2/flow/tests/test_confirmation_hub.py",
+                "Gepetto/M2/tests/test_bl063_ap3_correlation_contract.py",
+                "Gepetto/M2/tests/test_bl063_ap5_caller_gate.py",
+                "Gepetto/M2/tests/test_bl103_ap3_capture_hooks.py",
+            ),
         ),
         _m2_family(
             "m2.validation_outcome",
@@ -508,9 +589,14 @@ def m2_families() -> tuple[EvidenceFamily, ...]:
             # the module without them took it from 2 of 2 outside consumers
             # executed to 0 of 2 -- the wave-1 failure mode, caught before the
             # fact this time.
+            # AP-3c WO-3 adds the third: the governance bundle suite is where
+            # the two sides of this property -- access service and bundle -- are
+            # asserted to agree. Measured on `fd1739a0`: T1 over 92 nodes,
+            # 2 of 3 direct consumers.
             wiring=(
                 "Gepetto/EC/workerbee/tests/integration/test_e2e.py",
                 "Gepetto/E3/comms_harness/tests/test_comms_harness.py",
+                "Gepetto/M2/tests/test_governance_bundle.py",
             ),
         ),
         _m2_family(

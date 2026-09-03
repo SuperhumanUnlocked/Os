@@ -128,12 +128,20 @@ class TestBoundedSelection:
         assert plan.lifecycle is PlanLifecycle.DEVELOPMENT
         assert plan.family_ids == ("s1.workspace_path_containment",)
         assert plan.reasons == ()
+        # BL-138 AP-3c WO-4: the Family gained three WIRING consumers, because a
+        # bounded plan over 19 nodes ran 1 of `path_resolver.py`'s 4 direct
+        # consumers. The property here is that a bounded plan binds exactly the
+        # Family's own members -- no more, and now no fewer.
         assert tuple(
             (ref.family_id, ref.member_id) for batch in plan.batches for ref in batch.members
-        ) == ((
-            "s1.workspace_path_containment",
-            "pytest:Gepetto/EC/file_service/tests/test_path_resolver.py",
-        ),)
+        ) == tuple(
+            ("s1.workspace_path_containment", member.id)
+            for member in sorted(
+                catalog.family("s1.workspace_path_containment").members,
+                key=lambda item: item.id,
+            )
+        )
+        assert len(plan.batches[0].members) == 4
 
     def test_multiple_bounded_families_form_complete_union_without_duplicates(self, catalog):
         change = changeset(
@@ -151,14 +159,14 @@ class TestBoundedSelection:
             (ref.family_id, ref.member_id) for batch in plan.batches for ref in batch.members
         ]
         assert references == [
-            (
-                "dev.lane_provenance",
-                "pytest:Gepetto/E3/devtools/tests/test_provenance.py",
-            ),
-            (
-                "s1.workspace_path_containment",
-                "pytest:Gepetto/EC/file_service/tests/test_path_resolver.py",
-            ),
+            ("dev.lane_provenance",
+             "pytest:Gepetto/E3/devtools/tests/test_provenance.py"),
+        ] + [
+            ("s1.workspace_path_containment", member.id)
+            for member in sorted(
+                catalog.family("s1.workspace_path_containment").members,
+                key=lambda item: item.id,
+            )
         ]
         assert len(references) == len(set(references))
         assert len(plan.batches) == 1

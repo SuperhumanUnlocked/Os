@@ -48,6 +48,7 @@ import os
 import re
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -56,8 +57,12 @@ from Gepetto.E3.quality import (
     ChangeKind,
     ChangeSet,
     EdgeQuality,
+    EvidenceCatalog,
+    EvidenceMember,
     ExecutionContext,
     GateLevel,
+    MemberDerivation,
+    MemberRole,
     PrivilegeLevel,
     ReasonCode,
     SnapshotArea,
@@ -167,6 +172,51 @@ def owner_families(catalog, owner):
     return tuple(catalog.family(fid) for fid in boundary.blocking_family_ids)
 
 
+def oracles(catalog, owner):
+    """The members the partition proof is computed from.
+
+    BL-138 AP-3c WO-4b. `complete=True` rests on two set inclusions over the
+    capability's own tree, and only a member inside that tree can contribute to
+    either. Deriving them here, once, is what keeps the three proofs below from
+    quietly widening when a Family gains a consumer.
+    """
+    return [
+        member
+        for family in owner_families(catalog, owner)
+        for member in family.members
+        if member.role is not MemberRole.WIRING
+    ]
+
+
+def consumers(catalog, owner):
+    """The members that prove the capability still serves its callers."""
+    return [
+        member
+        for family in owner_families(catalog, owner)
+        for member in family.members
+        if member.role is MemberRole.WIRING
+    ]
+
+
+def replace_family_members(catalog, owner, *extra):
+    """A copy of the catalog with `extra` added to this owner's Family.
+
+    Used to prove a refusal red rather than assert one. Nothing on disk moves.
+    """
+    target = owner_families(catalog, owner)[0].id
+    return EvidenceCatalog(
+        catalog.schema_version,
+        tuple(
+            replace(family, members=family.members + extra)
+            if family.id == target else family
+            for family in catalog.families
+        ),
+        catalog.provider_contexts,
+        catalog.owner_boundaries,
+        catalog.irrelevant_surfaces,
+    )
+
+
 def selects(selector: str, node: str) -> bool:
     """Whether one catalog selector picks up one collected node id."""
     return (
@@ -229,12 +279,18 @@ class TestBoundaryRegistration:
 
     @pytest.mark.parametrize("owner", OWNERS)
     def test_the_family_set_is_the_smallest_sufficient_one(self, catalog, owner):
-        # One Family, one required member, per capability. A decision, not an
+        # One Family, one ORACLE member, per capability. A decision, not an
         # accident: the boundary selects its Families together, so splitting
         # would multiply Families without changing one test that executes.
+        #
+        # BL-138 AP-3c WO-4b: "one required member" became "one ORACLE member".
+        # The partition below is computed from that member alone, so the count
+        # that matters is the count of members that can contribute to it.
+        # Consumers are a separate claim and are counted separately.
         families = owner_families(catalog, owner)
         assert len(families) == 1
-        assert len([m for m in families[0].members if m.required]) == 1
+        assert len(oracles(catalog, owner)) == 1
+        assert all(member.required for member in families[0].members)
 
 
 class TestCompletenessPartition:
@@ -256,10 +312,12 @@ class TestCompletenessPartition:
 
     @pytest.mark.parametrize("owner", OWNERS)
     def test_nothing_collected_is_unowned(self, catalog, owner, collected):
+        # ORACLE members only (AP-3c WO-4b). A consumer lives outside the prefix
+        # and can select nothing under it, so including it could only ever make
+        # this proof look better than it is.
         selectors = [
             member.id.removeprefix("pytest:").replace("\\", "/")
-            for family in owner_families(catalog, owner)
-            for member in family.members
+            for member in oracles(catalog, owner)
             if member.required and member.provider == "pytest"
         ]
         unowned = [
@@ -275,11 +333,57 @@ class TestCompletenessPartition:
     def test_every_owned_selector_lies_inside_the_boundary(self, catalog, owner):
         # The mirror of the two checks above: evidence that wandered outside the
         # prefix would make the partition true by importing foreign coverage.
+        # AP-3c WO-4b narrows this to the members the partition is computed
+        # from, which is what the sentence was always about.
         prefix, root, _ = CAPABILITIES[owner]
-        for family in owner_families(catalog, owner):
-            for member in family.members:
-                path = member.id.removeprefix("pytest:").replace("\\", "/")
-                assert path == root or path.startswith(prefix)
+        for member in oracles(catalog, owner):
+            path = member.id.removeprefix("pytest:").replace("\\", "/")
+            assert path == root or path.startswith(prefix)
+
+    @pytest.mark.parametrize("owner", OWNERS)
+    def test_every_consumer_selector_lies_outside_the_boundary(self, catalog, owner):
+        """The other direction, and the reason WIRING is a separate kind.
+
+        A consumer inside the prefix is already covered by the root ORACLE, so
+        naming it again would be a duplicate claim -- and, worse, a member that
+        could be mistaken for partition evidence. Outside is not a tolerance
+        here, it is the definition.
+        """
+        prefix, root, _ = CAPABILITIES[owner]
+        for member in consumers(catalog, owner):
+            path = member.id.removeprefix("pytest:").replace("\\", "/")
+            assert not path.startswith(prefix) and path != root, (owner, path)
+            assert member.derivation is MemberDerivation.INDEPENDENT
+            assert member.required
+            assert member.provider == "pytest"
+            assert Path(REPO_ROOT / path.split("::", 1)[0]).exists(), path
+
+    @pytest.mark.parametrize("owner", OWNERS)
+    def test_a_consumer_inside_the_prefix_is_refused(self, catalog, owner):
+        """The red proof for the rule above, run for every capability.
+
+        Injecting a WIRING member that lives inside the prefix must fail
+        `test_every_consumer_selector_lies_outside_the_boundary` -- otherwise
+        that test is satisfiable by a catalog that has quietly moved partition
+        evidence into the consumer set, and the split would be decoration.
+        """
+        prefix, root, _ = CAPABILITIES[owner]
+        injected = replace_family_members(
+            catalog, owner,
+            EvidenceMember(
+                f"pytest:{prefix}tests/test_injected.py",
+                "pytest",
+                MemberRole.WIRING,
+                MemberDerivation.INDEPENDENT,
+            ),
+        )
+        # The partition proofs are blind to it -- that is the point of deriving
+        # them from ORACLE members.
+        assert len(oracles(injected, owner)) == 1
+        with pytest.raises(AssertionError):
+            self.test_every_consumer_selector_lies_outside_the_boundary(
+                injected, owner
+            )
 
     @pytest.mark.parametrize("owner", OWNERS)
     def test_the_collected_set_is_not_trivially_small(self, owner, collected):
@@ -299,11 +403,15 @@ class TestStructuralCompleteness:
 
     @pytest.mark.parametrize("owner", OWNERS)
     def test_the_member_selects_the_module_root(self, catalog, owner):
+        # The anti-enumeration property, and the reason `complete=True` survives
+        # the next file added to a capability: the ORACLE is the whole tree, not
+        # a list that decays. AP-3c WO-4b scopes it to the ORACLE -- a consumer
+        # is by definition not the module root, and pinning it here would have
+        # made this test mean "the Family has exactly one member", which is
+        # `test_the_family_set_is_the_smallest_sufficient_one`'s job.
         root = CAPABILITIES[owner][1]
         selectors = {
-            member.id.removeprefix("pytest:")
-            for family in owner_families(catalog, owner)
-            for member in family.members
+            member.id.removeprefix("pytest:") for member in oracles(catalog, owner)
         }
         assert selectors == {root}
 
@@ -446,8 +554,15 @@ GOVERNANCE_LIBRARY_SURFACE = "cross.governance_library_surface"
 # bounded capability in WO-6 and cut three declaration modules off from every
 # consumer they have -- measured 0/6, 0/14 and 0/12 with WO-6 alone in the tree.
 CONTRACT_DECLARATION_SURFACE = "cross.contract_declaration_surface"
+# BL-138 AP-3c WO-2: the audit found the same shape three more times. The first
+# is the declaration module WO-6/WO-7 left behind; the other two are wave-1
+# capability/scoped registrations that were written as leaves and are libraries.
+TOOL_FAILURE_SURFACE = "cross.tool_failure_surface"
+RUNTIME_CONFIG_SURFACE = "cross.runtime_config_surface"
+PERSISTENCE_LIBRARY_SURFACE = "cross.persistence_library_surface"
 LIBRARY_SURFACES = [
     WORKER_TOOL_SURFACE, GOVERNANCE_LIBRARY_SURFACE, CONTRACT_DECLARATION_SURFACE,
+    TOOL_FAILURE_SURFACE, RUNTIME_CONFIG_SURFACE, PERSISTENCE_LIBRARY_SURFACE,
 ]
 
 # The measured consumer sets: every test file outside the capability root that
@@ -500,10 +615,105 @@ CONTRACT_CONSUMERS = {
         "Gepetto/M2/flow/tests/test_operation_router_write.py",
     ),
 }
+# BL-138 AP-3c WO-2. Same measurement, three more surfaces. Nine production
+# modules outside `EC/contracts` import `tool_failure_contract.py`; the whole
+# WorkerBee suite is downstream of it.
+FAILURE_CONSUMERS = {
+    "Gepetto/EC/contracts/tool_failure_contract.py": (
+        "Gepetto/EC/file_service/tests/test_mcp_failure_emission.py",
+        "Gepetto/EC/workerbee/tests/test_loop_control.py",
+        "Gepetto/EC/workerbee/tests/test_result_envelope.py",
+        "Gepetto/EC/workerbee/tests/test_tool_decode.py",
+        "Gepetto/M2/flow/tests/test_operation_router_read.py",
+        "Gepetto/M2/flow/tests/test_wire_renderers.py",
+    ),
+}
+# `Gepetto/config` was registered as a leaf and is the most widely consumed
+# library in the system: five foreign boundaries read it.
+RUNTIME_CONFIG_CONSUMERS = {
+    "Gepetto/config/env_registry.py": (
+        "Gepetto/EC/bootstrap/tests/test_config_snapshot.py",
+        "Gepetto/EC/bootstrap/tests/test_preflight.py",
+    ),
+    "Gepetto/config/errors.py": (
+        "Gepetto/EC/bootstrap/tests/test_config_snapshot.py",
+        "Gepetto/EC/router/tests/test_config_loader.py",
+        "Gepetto/EC/router/tests/test_s2_registry.py",
+        "Gepetto/EC/workerbee/tests/test_config_resolution.py",
+        "Gepetto/M2/tests/test_dynamic_endpoint.py",
+        "Gepetto/M2/tests/test_service_config.py",
+    ),
+    "Gepetto/config/loader.py": (
+        "Gepetto/EC/bootstrap/tests/test_config_snapshot.py",
+        "Gepetto/EC/bootstrap/tests/test_preflight.py",
+    ),
+    "Gepetto/config/models.py": (
+        "Gepetto/EC/router/tests/test_s2_registry.py",
+        "Gepetto/M2/tests/test_dynamic_endpoint.py",
+    ),
+}
+# `Gepetto/persistence` the same, one wave later. `__init__.py` is absent from
+# this map on purpose: it has no direct test importer at all, only six
+# production ones, and `test_a_transitively_consumed_module_is_not_bounded`
+# below is its regression test instead.
+PERSISTENCE_CONSUMERS = {
+    "Gepetto/persistence/baseline.py": (
+        "Gepetto/EC/registry/tests/test_import_baseline.py",
+        "Gepetto/MK/governance/tests/test_baseline_export.py",
+        "Gepetto/MK/governance/tests/test_consistency_checks.py",
+    ),
+    "Gepetto/persistence/classification.py": (
+        "Gepetto/EC/registry/tests/test_import_baseline.py",
+        "Gepetto/MK/governance/tests/test_baseline_export.py",
+        "Gepetto/MK/governance/tests/test_consistency_checks.py",
+        "Gepetto/MK/governance/tests/test_reconstruction_sweep.py",
+    ),
+    "Gepetto/persistence/db_registry.py": (
+        "Gepetto/MK/governance/tests/test_baseline_export.py",
+        "Gepetto/MK/governance/tests/test_cli.py",
+        "Gepetto/MK/governance/tests/test_persistence_integration.py",
+        "Gepetto/MK/governance/tests/test_reconstruction_sweep.py",
+        "Gepetto/MK/governance/tests/test_store.py",
+    ),
+    "Gepetto/persistence/identity.py": (
+        "Gepetto/EC/registry/tests/test_import_baseline.py",
+        "Gepetto/MK/governance/tests/test_baseline_export.py",
+    ),
+    "Gepetto/persistence/runner.py": (
+        "Gepetto/MK/governance/tests/test_cli.py",
+        "Gepetto/MK/governance/tests/test_persistence_integration.py",
+        "Gepetto/MK/governance/tests/test_store.py",
+    ),
+    "Gepetto/persistence/seed.py": (
+        "Gepetto/MK/governance/tests/test_cli.py",
+        "Gepetto/MK/governance/tests/test_persistence_integration.py",
+        "Gepetto/MK/governance/tests/test_store.py",
+    ),
+    "Gepetto/persistence/seed_validation.py": (
+        "Gepetto/EC/registry/tests/test_consistency_scan.py",
+        "Gepetto/MK/governance/tests/test_consistency_checks.py",
+    ),
+}
+# The six production modules outside `Gepetto/persistence` that import its
+# package surface. They are why `__init__.py` is a trigger although no test
+# names it: this is exactly the reach a bounded plan cannot see.
+PERSISTENCE_PACKAGE_IMPORTERS = (
+    "Gepetto/EC/registry/cli.py",
+    "Gepetto/M2/flow/stores/sqlite_pending_store.py",
+    "Gepetto/M2/flow/stores/sqlite_result_store.py",
+    "Gepetto/MK/governance/store.py",
+    "Gepetto/MK/governance/testing.py",
+    "Gepetto/MK/governance/tooling.py",
+)
+
 # The one contracts module no code outside the package imports. It is what makes
 # the trade a trade: the three modules above go back on the full run, and the
 # other seventeen files of the package stay bounded.
 CONTRACT_INTERNAL = "Gepetto/EC/contracts/facet_model.py"
+# The same, for the two libraries AP-3c WO-2 added. `config/__init__.py` is in
+# BOUNDED_INTERNALS below because its Family is a capability one; persistence is
+# E3-owned and directory-scoped, so it gets its own assertion.
+PERSISTENCE_INTERNAL = "Gepetto/persistence/snapshot.py"
 
 # Internals: no consumer outside the root, so they must STAY bounded. Without
 # these the families could be "fixed" by triggering on the whole capability,
@@ -511,6 +721,7 @@ CONTRACT_INTERNAL = "Gepetto/EC/contracts/facet_model.py"
 BOUNDED_INTERNALS = {
     "Gepetto/EC/workerbee/worker_loop.py": "EC.WorkerBee",
     "Gepetto/MK/governance/approvals.py": "MK",
+    "Gepetto/config/__init__.py": "Gepetto.Config",
 }
 
 
@@ -600,6 +811,81 @@ class TestConsumedApiRestoresItsConsumers:
             f"{sorted(plan.family_ids)} and does not run {missing}"
         )
 
+    @pytest.mark.parametrize("module", sorted(FAILURE_CONSUMERS))
+    def test_a_failure_surface_change_runs_every_consumer(self, catalog, module):
+        expected = FAILURE_CONSUMERS[module]
+        assert module in catalog.family(TOOL_FAILURE_SURFACE).triggers
+        executed, plan = executed_nodes(catalog, module)
+        missing = [
+            consumer for consumer in expected
+            if not any(node.startswith(consumer + "::") for node in executed)
+        ]
+        assert missing == [], (
+            f"{module} plans {plan.requested_gate.value} "
+            f"{sorted(plan.family_ids)} and does not run {missing}"
+        )
+
+    @pytest.mark.parametrize("module", sorted(RUNTIME_CONFIG_CONSUMERS))
+    def test_a_runtime_config_change_runs_every_consumer(self, catalog, module):
+        expected = RUNTIME_CONFIG_CONSUMERS[module]
+        assert module in catalog.family(RUNTIME_CONFIG_SURFACE).triggers
+        executed, plan = executed_nodes(catalog, module)
+        missing = [
+            consumer for consumer in expected
+            if not any(node.startswith(consumer + "::") for node in executed)
+        ]
+        assert missing == [], (
+            f"{module} plans {plan.requested_gate.value} "
+            f"{sorted(plan.family_ids)} and does not run {missing}"
+        )
+
+    @pytest.mark.parametrize("module", sorted(PERSISTENCE_CONSUMERS))
+    def test_a_persistence_surface_change_runs_every_consumer(self, catalog, module):
+        expected = PERSISTENCE_CONSUMERS[module]
+        assert module in catalog.family(PERSISTENCE_LIBRARY_SURFACE).triggers
+        executed, plan = executed_nodes(catalog, module)
+        missing = [
+            consumer for consumer in expected
+            if not any(node.startswith(consumer + "::") for node in executed)
+        ]
+        assert missing == [], (
+            f"{module} plans {plan.requested_gate.value} "
+            f"{sorted(plan.family_ids)} and does not run {missing}"
+        )
+
+    def test_a_transitively_consumed_module_is_not_bounded(self, catalog):
+        """`persistence/__init__.py` has no direct test importer at all.
+
+        Its consumers are one production hop away -- the six modules below --
+        which is precisely the reach a bounded plan cannot see and the reason it
+        is a trigger of the library surface rather than a member list. Measured
+        on `fd1739a0`: bounded, it ran 5 of its 36 transitive consumers.
+        """
+        module = "Gepetto/persistence/__init__.py"
+        assert module in catalog.family(PERSISTENCE_LIBRARY_SURFACE).triggers
+        for importer in PERSISTENCE_PACKAGE_IMPORTERS:
+            source = Path(importer).read_text(encoding="utf-8")
+            assert re.search(r"^\s*from\s+Gepetto\.persistence\b|"
+                             r"^\s*import\s+Gepetto\.persistence\b",
+                             source, re.MULTILINE), importer
+        plan = plan_for(catalog, [module])
+        assert plan.requested_gate is GateLevel.T2
+        assert any(batch.provider == "full_pytest" for batch in plan.batches)
+
+    def test_an_internal_persistence_module_stays_bounded(self, catalog):
+        """The other half of the trade for the persistence library surface.
+
+        `snapshot.py` is one of seven modules nothing outside the package
+        imports, so it must not be dragged onto the full run. Its Family is
+        E3-owned and directory-scoped rather than a capability one, which is why
+        it is asserted here instead of through `BOUNDED_INTERNALS`.
+        """
+        plan = plan_for(catalog, [PERSISTENCE_INTERNAL])
+        assert plan.requested_gate is GateLevel.T1
+        assert plan.family_ids == ("persistence.managed_database_lifecycle",)
+        assert PERSISTENCE_LIBRARY_SURFACE not in plan.family_ids
+        assert [batch.provider for batch in plan.batches] == ["pytest"]
+
     def test_an_internal_contracts_module_stays_bounded(self, catalog):
         """The other half of the trade, spelled out for this capability.
 
@@ -614,6 +900,9 @@ class TestConsumedApiRestoresItsConsumers:
         assert plan.requested_gate is GateLevel.T1
         assert "ec_contracts.declaration_authority" in plan.family_ids
         assert CONTRACT_DECLARATION_SURFACE not in plan.family_ids
+        # AP-3c WO-2: and not the failure surface either, which triggers on one
+        # further module of this package.
+        assert TOOL_FAILURE_SURFACE not in plan.family_ids
         assert [batch.provider for batch in plan.batches] == ["pytest"]
         for family_id in plan.family_ids:
             assert catalog.family(family_id).edge_quality in (

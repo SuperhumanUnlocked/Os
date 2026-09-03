@@ -35,6 +35,8 @@ from Gepetto.E3.quality import (
     EvidenceCatalog,
     ExecutionContext,
     GateLevel,
+    MemberDerivation,
+    MemberRole,
     PrivilegeLevel,
     ReasonCode,
     SnapshotArea,
@@ -116,6 +118,170 @@ def changeset(catalog: EvidenceCatalog, *entries: SnapshotEntry) -> ChangeSet:
     )
 
 
+# --- BL-138 AP-3c WO-3: the consumer members -------------------------------
+#
+# The audit measured every bounded Family against import analysis: a Family that
+# claims DERIVABLE_COMPLETE or EXPLICIT over a module its callers import, while
+# its members name only its own suite, plans T1 and leaves those callers
+# unexercised. These are the M2 instances. Pinned as an exact map so a member
+# silently leaving is a failure and not a quiet regression, the same shape
+# `test_capability_catalog.py` uses for the library surfaces.
+WIRING_MEMBERS = {
+    "m2.action_vocabulary": (
+        "Gepetto/EC/contracts/tests/test_capability_manifest.py",
+    ),
+    "m2.result_wire_contracts": (
+        "Gepetto/EC/contracts/tests/test_governance_diagnostics.py",
+        "Gepetto/EC/file_service/tests/test_denied_failure_class.py",
+        "Gepetto/EC/file_service/tests/test_dtos_ui_sessions_pending_responses.py",
+        "Gepetto/EC/file_service/tests/test_mcp_delete.py",
+        "Gepetto/EC/file_service/tests/test_mcp_governance.py",
+        "Gepetto/EC/file_service/tests/test_mcp_manifest_pilot.py",
+        "Gepetto/M2/flow/tests/test_operation_router_poll.py",
+        "Gepetto/M2/flow/tests/test_operation_router_read.py",
+        "Gepetto/M2/flow/tests/test_surface_projection.py",
+        "Gepetto/M2/flow/tests/test_whole_read_multi_batch.py",
+    ),
+    "m2.sessions": (
+        "Gepetto/EC/file_service/tests/test_workspace_root_per_client.py",
+    ),
+    "m2.governance_bundle": (
+        "Gepetto/EC/workerbee/tests/integration/test_e2e.py",
+        "Gepetto/EC/workerbee/tests/test_bl077_ap3_profile_contract.py",
+        "Gepetto/M2/tests/test_profiles_api.py",
+    ),
+    "m2.correlation": (
+        "Gepetto/M2/tests/test_bl063_ap4_downstream_contract.py",
+    ),
+    "m2.execute_dto": (
+        "Gepetto/M2/tests/test_bl103_ap1_correlation_body.py",
+        "Gepetto/M2/tests/test_bl103_ap3_capture_hooks.py",
+        "Gepetto/M2/tests/test_bl104_nonblocking_s5.py",
+    ),
+    # The first entry predates AP-3c (WO-9); the other four are the repair.
+    "m2.result_store_durability": (
+        "Gepetto/persistence/tests/test_sqlite_floor_and_wal.py",
+        "Gepetto/M2/flow/tests/test_confirmation_hub.py",
+        "Gepetto/M2/tests/test_bl063_ap3_correlation_contract.py",
+        "Gepetto/M2/tests/test_bl063_ap5_caller_gate.py",
+        "Gepetto/M2/tests/test_bl103_ap3_capture_hooks.py",
+    ),
+    # The first two predate AP-3c (WO-9); the third is the repair.
+    "m2.worker_policy_actions": (
+        "Gepetto/EC/workerbee/tests/integration/test_e2e.py",
+        "Gepetto/E3/comms_harness/tests/test_comms_harness.py",
+        "Gepetto/M2/tests/test_governance_bundle.py",
+    ),
+    # These two predate AP-3c entirely (WO-9) and are listed so the map is the
+    # whole wiring surface of `catalog_m2.py`, not just this AP's additions.
+    "m2.component_journey": (
+        "Gepetto/EC/workerbee/tests/integration/test_e2e.py",
+        "Gepetto/E3/comms_harness/tests/test_comms_harness.py",
+    ),
+    "m2.config_dynamic_endpoint": (
+        "Gepetto/EC/bootstrap/tests/test_ports.py",
+    ),
+}
+
+# The measured direct consumer set of every module the repair touches: each test
+# file that imports the module. Asserted by name, so a consumer dropping out of
+# a bounded plan fails here.
+CONSUMED_MODULES = {
+    "Gepetto/M2/flow/routed_results.py": (
+        "Gepetto/EC/contracts/tests/test_governance_diagnostics.py",
+        "Gepetto/EC/file_service/tests/test_denied_failure_class.py",
+        "Gepetto/EC/file_service/tests/test_mcp_governance.py",
+        "Gepetto/M2/flow/tests/test_whole_read_multi_batch.py",
+        "Gepetto/M2/flow/tests/test_wire_renderers.py",
+    ),
+    "Gepetto/M2/flow/operation_result.py": (
+        "Gepetto/EC/file_service/tests/test_dtos_ui_sessions_pending_responses.py",
+        "Gepetto/EC/file_service/tests/test_mcp_delete.py",
+        "Gepetto/EC/file_service/tests/test_mcp_manifest_pilot.py",
+        "Gepetto/M2/flow/tests/test_operation_result.py",
+        "Gepetto/M2/flow/tests/test_operation_router_poll.py",
+    ),
+    "Gepetto/M2/flow/wire_renderers.py": (
+        "Gepetto/M2/flow/tests/test_operation_router_read.py",
+        "Gepetto/M2/flow/tests/test_wire_renderers.py",
+    ),
+    "Gepetto/M2/flow/wire_result.py": (
+        "Gepetto/M2/flow/tests/test_surface_projection.py",
+        "Gepetto/M2/flow/tests/test_wire_result.py",
+    ),
+    "Gepetto/M2/flow/action_registry.py": (
+        "Gepetto/EC/contracts/tests/test_capability_manifest.py",
+        "Gepetto/M2/flow/tests/test_action_registry.py",
+    ),
+    "Gepetto/M2/dtos/ui/execute.py": (
+        "Gepetto/M2/tests/test_bl064_execute_contract.py",
+        "Gepetto/M2/tests/test_bl103_ap1_correlation_body.py",
+        "Gepetto/M2/tests/test_bl103_ap3_capture_hooks.py",
+        "Gepetto/M2/tests/test_bl104_nonblocking_s5.py",
+    ),
+    "Gepetto/M2/correlation_contract.py": (
+        "Gepetto/M2/tests/test_bl063_ap3_correlation_contract.py",
+        "Gepetto/M2/tests/test_bl063_ap4_downstream_contract.py",
+    ),
+    "Gepetto/M2/flow/stores/sqlite_result_store.py": (
+        "Gepetto/M2/flow/stores/tests/test_sqlite_result_store.py",
+        "Gepetto/M2/tests/test_bl063_ap3_correlation_contract.py",
+        "Gepetto/M2/tests/test_bl063_ap4_downstream_contract.py",
+        "Gepetto/M2/tests/test_bl063_ap5_caller_gate.py",
+        "Gepetto/M2/tests/test_bl063_lock_contracts.py",
+        "Gepetto/M2/tests/test_bl103_ap3_capture_hooks.py",
+        "Gepetto/persistence/tests/test_sqlite_floor_and_wal.py",
+    ),
+    "Gepetto/M2/flow/stores/pending_store.py": (
+        "Gepetto/M2/flow/stores/tests/test_pending_retention.py",
+        "Gepetto/M2/flow/stores/tests/test_sqlite_pending_store.py",
+        "Gepetto/M2/flow/tests/test_confirmation_hub.py",
+    ),
+    "Gepetto/M2/policy/governance_bundle.py": (
+        "Gepetto/EC/workerbee/tests/integration/test_e2e.py",
+        "Gepetto/EC/workerbee/tests/test_bl077_ap3_profile_contract.py",
+        "Gepetto/M2/tests/test_bl077_ap3_bundle_contract.py",
+        "Gepetto/M2/tests/test_governance_bundle.py",
+        "Gepetto/M2/tests/test_profiles_api.py",
+    ),
+    "Gepetto/M2/policy/worker_policy.py": (
+        "Gepetto/E3/comms_harness/tests/test_comms_harness.py",
+        "Gepetto/EC/workerbee/tests/integration/test_e2e.py",
+        "Gepetto/M2/tests/test_governance_bundle.py",
+    ),
+}
+
+# Direct proof already complete before AP-3c; named so the `KEEP` is a decision
+# on the record rather than an omission.
+UNCHANGED_BY_THE_REPAIR = {
+    "Gepetto/M2/flow/confirmation_hub.py": "m2.confirmation_lifecycle",
+    "Gepetto/M2/flow/validation_outcome.py": "m2.validation_outcome",
+}
+
+
+def bound_selectors(catalog: EvidenceCatalog, plan) -> set[str]:
+    """The evidence selectors a plan actually binds."""
+    return {
+        reference.member_id.removeprefix("pytest:").removeprefix("pytest-elevated:")
+        for batch in plan.batches for reference in batch.members
+    }
+
+
+def runs(selectors: set[str], consumer: str) -> bool:
+    """Does some bound selector execute this consumer file?
+
+    File, `file::Class` and directory selectors are the three shapes M2 members
+    use, so path containment decides it. The measured proof over real
+    `--collect-only` node ids lives in
+    `test_capability_catalog.py::TestConsumedApiRestoresItsConsumers`; this is
+    the cheap pin that keeps `test_m2_catalog.py` a pure planning test.
+    """
+    return any(
+        selector.split("::", 1)[0] == consumer or consumer.startswith(selector + "/")
+        for selector in selectors
+    )
+
+
 def complete_m2_boundary(catalog: EvidenceCatalog) -> EvidenceCatalog:
     return EvidenceCatalog(
         catalog.schema_version,
@@ -177,6 +343,100 @@ class TestM2Families:
         ))
         assert set(M2_FAMILY_IDS).issubset(boundary.blocking_family_ids)
         assert boundary.peer_family_ids == ()
+
+
+class TestM2ConsumerMembers:
+    """BL-138 AP-3c WO-3. What a bounded M2 plan owes the callers of the module
+    it bounds."""
+
+    def test_the_wiring_surface_is_exactly_the_measured_consumer_set(self, catalog):
+        actual = {
+            family.id: tuple(sorted(
+                member.id.removeprefix("pytest:")
+                for member in family.members
+                if member.role is MemberRole.WIRING
+            ))
+            for family in catalog.families
+            if family.id in M2_FAMILY_IDS
+            and any(member.role is MemberRole.WIRING for member in family.members)
+        }
+        assert actual == {
+            family_id: tuple(sorted(selectors))
+            for family_id, selectors in WIRING_MEMBERS.items()
+        }
+
+    def test_a_consumer_member_is_wiring_and_independent_never_an_oracle(self, catalog):
+        """A suite that consumes an M2 module proves the module still serves its
+        caller. Calling it an ORACLE of the M2 property would overstate what it
+        checks -- the rule `_m2_family` is built around."""
+        for family_id, selectors in WIRING_MEMBERS.items():
+            family = catalog.family(family_id)
+            for selector in selectors:
+                member = next(
+                    m for m in family.members if m.id == f"pytest:{selector}"
+                )
+                assert member.role is MemberRole.WIRING, (family_id, selector)
+                assert member.derivation is MemberDerivation.INDEPENDENT
+                assert member.required
+                assert member.deselected_markers == ()
+                assert Path(selector.split("::", 1)[0]).exists(), selector
+
+    @pytest.mark.parametrize("module", sorted(CONSUMED_MODULES))
+    def test_a_bounded_module_runs_every_direct_consumer(self, catalog, module):
+        """The finding, inverted. Measured on `fd1739a0`, before the repair:
+        `routed_results.py` T1 96n ran 1 of 5, `dtos/ui/execute.py` T1 15n ran 1
+        of 4, `policy/governance_bundle.py` T1 42n ran 2 of 5."""
+        plan = plan_development(changeset(catalog, entry(module)), catalog)
+        selectors = bound_selectors(catalog, plan)
+        missing = [c for c in CONSUMED_MODULES[module] if not runs(selectors, c)]
+        assert missing == [], (
+            f"{module} plans {plan.requested_gate.value} "
+            f"{sorted(plan.family_ids)} and does not run {missing}"
+        )
+
+    @pytest.mark.parametrize("module", sorted(CONSUMED_MODULES))
+    def test_the_repair_kept_the_plan_bounded(self, catalog, module):
+        """The other half of the trade, and why these are members rather than a
+        library-surface Family in `catalog_shared.py`: restoring the consumers
+        must not hand back the GLOBAL cost. A Family was measured as the
+        alternative for `m2.result_wire_contracts` -- T2 GLOBAL, 5/5 direct,
+        13/13 transitive -- and rejected: only S1 is crossed, and its consumers
+        enumerate."""
+        plan = plan_development(changeset(catalog, entry(module)), catalog)
+        assert plan.requested_gate is GateLevel.T1
+        assert [batch.provider for batch in plan.batches] == ["pytest"]
+        assert plan.reasons == ()
+
+    @pytest.mark.parametrize("module", sorted(UNCHANGED_BY_THE_REPAIR))
+    def test_a_family_whose_direct_proof_was_already_complete_gained_nothing(
+        self, catalog, module
+    ):
+        """`KEEP`, on the record. Both already ran every test that names their
+        module; the audit's residue for them is transitive only, and that is the
+        boundary question AP-3d decides, not a member one."""
+        family_id = UNCHANGED_BY_THE_REPAIR[module]
+        plan = plan_development(changeset(catalog, entry(module)), catalog)
+        assert plan.requested_gate is GateLevel.T1
+        assert plan.family_ids == (family_id,)
+        assert not any(
+            member.role is MemberRole.WIRING
+            for member in catalog.family(family_id).members
+        )
+
+    def test_the_repair_moved_neither_the_boundary_nor_service_py(self, catalog):
+        """The fence. WO-3 is members only: `M2.complete` is AP-3d's decision,
+        and `service.py` -- five Families and the 20-file consumer set -- must
+        plan exactly what it did before."""
+        assert catalog.boundary("M2").complete is False
+        plan = plan_development(
+            changeset(catalog, entry("Gepetto/M2/service.py")), catalog
+        )
+        assert plan.requested_gate is GateLevel.T2
+        assert set(plan.family_ids) == {family.id for family in catalog.families}
+        assert {batch.provider for batch in plan.batches} == {
+            "full_pytest", "pytest_elevated"
+        }
+        assert_global_substitution_shape(catalog, plan)
 
 
 class TestM2Planning:
@@ -278,7 +538,8 @@ class TestM2CatalogInvariants:
     def test_s1_boundary_does_not_regress(self, catalog):
         boundary = catalog.boundary("S1")
         assert boundary.complete is False
-        assert len(boundary.blocking_family_ids) == 15
+        # 18 since BL-138 AP-3c WO-2 (three S1-owned library-surface Families).
+        assert len(boundary.blocking_family_ids) == 18
         assert boundary.blocking_family_ids == tuple(sorted(
             family.id for family in catalog.families if family.owner == "S1"
         ))

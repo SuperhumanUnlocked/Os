@@ -49,10 +49,13 @@ decorators, parametrisation and marker inheritance are not readable from source.
 **Two dispositions, deliberately not one.**
 
   * `exempt` — the node is unowned for a reason that registering a Family would
-    not change. Today that is all of `Gepetto/E3/quality/**`, which the planner
-    already treats as `SHARED_GLOBAL_SURFACE`: every edit there forces GLOBAL, so
-    a Family would add attestation and change no selection. Exempt entries may
-    grow when that suite grows, but only under a recorded reason.
+    not change. That was all of `Gepetto/E3/quality/**` until BL-138 AP-3c WO-5:
+    the planner treats the prefix as `SHARED_GLOBAL_SURFACE`, so a Family there
+    changes no selection — but it does change attestation, and 595 nodes running
+    under every sweep while no plan claimed them was the reason to register one
+    anyway. `dev.quality_engine_surface` now owns them and the group is empty.
+    The disposition stays in `EXEMPT_REASONS`: it is still the only reason an
+    exemption may be claimed, and the empty group is the evidence that none is.
   * `unregistered` — the node is unowned because its capability has no Family
     yet. This is the debt BL-138 exists to retire, and it is **shrink-only**: an
     entry may leave, and a new one may only appear by editing this file, in a

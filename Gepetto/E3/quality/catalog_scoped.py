@@ -112,11 +112,16 @@ _WORLD_STATE_OFFLINE: tuple[str, ...] = (
 )
 
 
-def _member(selector: str, *, deselected_markers: tuple[str, ...] = ()) -> EvidenceMember:
+def _member(
+    selector: str,
+    role: MemberRole = MemberRole.ORACLE,
+    *,
+    deselected_markers: tuple[str, ...] = (),
+) -> EvidenceMember:
     return EvidenceMember(
         f"{PYTEST_PROVIDER}:{selector}",
         PYTEST_PROVIDER,
-        MemberRole.ORACLE,
+        role,
         MemberDerivation.INDEPENDENT,
         deselected_markers=deselected_markers,
     )
@@ -131,7 +136,15 @@ def _family(
     *,
     process_selectors: tuple[str, ...] = (),
     extra_triggers: tuple[str, ...] = (),
+    consumers: tuple[str, ...] = (),
 ) -> EvidenceFamily:
+    """`selectors` are the Family's own oracles; `consumers` its callers.
+
+    BL-138 AP-3c WO-4, the same split `_m2_family` names for M2. A scoped Family
+    covers a directory, and a suite that lives outside it and imports the module
+    proves the module still serves that caller -- WIRING. Calling it an ORACLE of
+    the directory's property would overstate what it checks.
+    """
     return EvidenceFamily(
         schema_version=SCHEMA_VERSION,
         id=family_id,
@@ -145,6 +158,7 @@ def _family(
         non_vacuity_required=False,
         members=(
             *(_member(selector) for selector in selectors),
+            *(_member(selector, MemberRole.WIRING) for selector in consumers),
             *(
                 _member(selector, deselected_markers=("process",))
                 for selector in process_selectors
@@ -312,5 +326,19 @@ def scoped_families() -> tuple[EvidenceFamily, ...]:
             "managed_database_lifecycle",
             "Gepetto/persistence",
             (_PERSISTENCE_TESTS,),
+            # BL-138 AP-3c WO-4. `cross.persistence_library_surface` (WO-2) put
+            # the eight modules consumed outside the package back on the full
+            # run. These four are the direct consumers of the three that stayed
+            # bounded -- `_db.py`, `cli.py` and `resilience_policy.py`. Measured
+            # on `fd1739a0` with WO-2 in the tree: `_db.py` T1 382n running 0 of
+            # its 1 direct consumer, `resilience_policy.py` 7 of 9, `cli.py` 8
+            # of 9. WIRING: they read the framework, they do not prove the
+            # lifecycle property.
+            consumers=(
+                "Gepetto/EC/registry/tests/test_import_baseline.py",
+                "Gepetto/Epoptis/dependency_reporting/tests/test_runtime_context.py",
+                "Gepetto/MK/governance/tests/test_baseline_export.py",
+                "Gepetto/MK/governance/tests/test_persistence_integration.py",
+            ),
         ),
     )

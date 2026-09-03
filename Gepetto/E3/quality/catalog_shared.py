@@ -46,6 +46,9 @@ CROSS_DOMAIN_FAMILY_IDS: tuple[str, ...] = (
     "cross.worker_tool_surface",
     "cross.governance_library_surface",
     "cross.contract_declaration_surface",
+    "cross.tool_failure_surface",
+    "cross.runtime_config_surface",
+    "cross.persistence_library_surface",
     "cross.target_smoke",
 )
 
@@ -414,6 +417,15 @@ def cross_domain_families() -> tuple[EvidenceFamily, ...]:
                     "Gepetto/EC/file_service/tests/test_dtos_ui.py",
                     MemberRole.WIRING,
                 ),
+                # AP-3c WO-3. The adapter inventory suite is the one consumer
+                # that imports the ops endpoint modules directly, and it was the
+                # only direct consumer this Family dropped: measured on
+                # `fd1739a0`, `http_endpoints_ops_clients.py` planned T1 over 78
+                # nodes and ran 0 of its 1 direct consumer.
+                _member(
+                    "Gepetto/EC/contracts/tests/test_adapter_parity.py",
+                    MemberRole.WIRING,
+                ),
                 # `UI_STABLE_ENDPOINTS` is opt-in: the oracle above proves only
                 # what the table lists, so it passes vacuously for an endpoint
                 # nobody added. This member is the guard on the table itself.
@@ -552,6 +564,180 @@ def cross_domain_families() -> tuple[EvidenceFamily, ...]:
                 # guard on the declaration actually reaching a dispatch entry.
                 _member(
                     "Gepetto/EC/file_service/tests/test_mcp_manifest_pilot.py::test_dispatch_map_covers_every_manifest_tool",
+                    MemberRole.NON_VACUITY,
+                ),
+            ),
+            non_vacuity_required=True,
+        ),
+        _family(
+            "cross.tool_failure_surface",
+            "The failure-contract module consumed outside the contracts package keeps the issue code, failure class, remediation and projection vocabulary its WorkerBee, M2 and S1 consumers read.",
+            "S1",
+            "tool_failure_surface",
+            # BL-138 AP-3c, and the fourth instance of the lesson
+            # `cross.contract_declaration_surface` above spells out. WO-6 left
+            # `tool_failure_contract.py` as the one consumed declaration module
+            # of the package with no library-surface Family: it is bounded by
+            # `ec_contracts.declaration_authority` and by `cross.failure_vocabulary`,
+            # both of them EDGE-COMPLETE, so an edit to it planned T1 and ran the
+            # 566 nodes those two Families name.
+            #
+            # Measured on `fd1739a0`: NINE production modules outside the package
+            # import it -- `E3/comms_harness/capture.py`, six WorkerBee modules
+            # (`approval_polling`, `loop_control`, `result_envelope`, `tool_decode`,
+            # `tool_executor`, `worker_loop`) and two M2 flow modules
+            # (`operation_router`, `wire_renderers`) -- and of its 24 test
+            # consumers the bounded plan ran 3. Twenty-one went unexercised,
+            # including the whole WorkerBee suite. Member addition was measured as
+            # the alternative (T1 770n, 8/8 direct) and rejected: it closes the
+            # direct proof only, and the consumers here span three foreign
+            # boundaries, which is the condition this shape exists for.
+            #
+            # Owner is S1, NOT EC.Contracts, for the reason on
+            # `cross.governance_library_surface`: a Family owned by the capability
+            # joins its boundary's blocking set, and this evidence deliberately
+            # lives outside the prefix.
+            ("Gepetto/EC/contracts/tool_failure_contract.py",),
+            EdgeQuality.INCOMPLETE,
+            (
+                # The SSOT parity assertion: the body-less code path and the wire
+                # path must type the same class identically. It is the consumer
+                # reading the declaration, not the declaration reading itself.
+                _member(
+                    "Gepetto/EC/workerbee/tests/test_tool_decode.py::test_decoded_from_class_parity_with_wire",
+                    MemberRole.ORACLE,
+                ),
+                # The second projection of the same vocabulary, one boundary over.
+                _member(
+                    "Gepetto/M2/flow/tests/test_wire_renderers.py::test_read_issue_mapping_is_lossless",
+                    MemberRole.WIRING,
+                ),
+                # A class that stopped reaching the wire, or a vocabulary that
+                # shrank, would leave the two above passing over less. This walks
+                # the whole `FailureClass` enum and pins the emitted count.
+                _member(
+                    "Gepetto/EC/file_service/tests/test_mcp_failure_emission.py::test_mcp_emits_remediation_for_every_class",
+                    MemberRole.NON_VACUITY,
+                ),
+            ),
+            non_vacuity_required=True,
+        ),
+        _family(
+            "cross.runtime_config_surface",
+            "The runtime-configuration modules consumed outside Gepetto/config keep the precedence, schema and environment-key resolution their bootstrap, Router, WorkerBee, M2 and S1 consumers depend on.",
+            "S1",
+            "runtime_config_surface",
+            # BL-138 AP-3c. `Gepetto.Config` was registered as a bounded
+            # capability with one Family over `Gepetto/config/**` and one member,
+            # `pytest:Gepetto/config` -- the wave-1 leaf shape. It is not a leaf.
+            # Measured on `fd1739a0`: `models.py` is imported by eight production
+            # modules and `loader.py` by seven, across EC.Bootstrap, EC.Router,
+            # EC.WorkerBee, M2 and S1 -- FIVE foreign boundaries, more than any
+            # other library surface in this file. A bounded plan ran the 80
+            # `Gepetto/config` nodes and nothing else: `loader.py` executed 3 of
+            # its 34 test consumers, `models.py` 1 of 29.
+            #
+            # The triggers enumerate the four consumed modules and deliberately
+            # do NOT name `Gepetto/config/**`. `config/__init__.py` has no
+            # importer outside the package and stays bounded T1 -- that trade is
+            # the whole point, and `test_an_internal_config_module_stays_bounded`
+            # is its pin.
+            (
+                "Gepetto/config/env_registry.py",
+                "Gepetto/config/errors.py",
+                "Gepetto/config/loader.py",
+                "Gepetto/config/models.py",
+            ),
+            EdgeQuality.INCOMPLETE,
+            (
+                # Declared precedence -- env over local over default -- proved by
+                # a consumer that resolves it, outside the package.
+                _member(
+                    "Gepetto/EC/workerbee/tests/test_config_resolution.py::TestEnvOverride",
+                    MemberRole.ORACLE,
+                ),
+                # The same precedence chain read by a second service.
+                _member(
+                    "Gepetto/M2/tests/test_service_config.py::TestEnvOverride",
+                    MemberRole.WIRING,
+                ),
+                # And the Router, whose own YAML layer sits above it: the bind
+                # host must still come from the Gepetto bundle.
+                _member(
+                    "Gepetto/EC/router/tests/test_config_loader.py::test_router_bind_host_comes_from_gepetto_config",
+                    MemberRole.WIRING,
+                ),
+                # A resolution that silently fell back to defaults would leave
+                # every member above green. This is the guard that an unreachable
+                # config layer is a named failure and not an omission.
+                _member(
+                    "Gepetto/EC/router/tests/test_config_loader.py::test_unreachable_config_layer_is_a_named_failure",
+                    MemberRole.NON_VACUITY,
+                ),
+            ),
+            non_vacuity_required=True,
+        ),
+        _family(
+            "cross.persistence_library_surface",
+            "The persistence modules consumed outside Gepetto/persistence keep the database registry, identity, classification, seed and baseline contracts their S1, Registry, M2 and MK consumers depend on.",
+            "S1",
+            "persistence_library_surface",
+            # BL-138 AP-3c, the same shape as `cross.governance_library_surface`
+            # and for the same reason, one package over.
+            # `persistence.managed_database_lifecycle` triggers on
+            # `Gepetto/persistence/**` with one member, `pytest:Gepetto/persistence/tests`.
+            # Measured on `fd1739a0`: eight of its modules are imported from
+            # outside the root, across S1, EC.Registry, M2 and MK -- FOUR foreign
+            # boundaries. `__init__.py` alone is imported by six production
+            # modules (`EC/registry/cli.py`, both M2 sqlite stores, and MK's
+            # `store.py`, `testing.py`, `tooling.py`); a bounded plan ran the 382
+            # persistence nodes and 5 of its 36 consumers. `db_registry.py`
+            # measured 7 of 12 direct, `seed.py` 1 of 4.
+            #
+            # `__init__.py` is in the trigger list although it has NO direct test
+            # importer: its consumers are all one production hop away, which is
+            # exactly the reach a bounded plan cannot see and the reason this
+            # Family exists rather than a member list.
+            #
+            # The seven modules nothing outside the package imports -- `adopt`,
+            # `bootstrap`, `recovery`, `snapshot`, `snapshot_producer`,
+            # `startup_integrity`, `__main__` -- are deliberately absent and stay
+            # bounded T1.
+            (
+                "Gepetto/persistence/__init__.py",
+                "Gepetto/persistence/baseline.py",
+                "Gepetto/persistence/classification.py",
+                "Gepetto/persistence/db_registry.py",
+                "Gepetto/persistence/identity.py",
+                "Gepetto/persistence/runner.py",
+                "Gepetto/persistence/seed.py",
+                "Gepetto/persistence/seed_validation.py",
+            ),
+            EdgeQuality.INCOMPLETE,
+            (
+                # The managed-database lifecycle as its largest consumer reads
+                # it: migrations apply linearly and produce the declared schema.
+                _member(
+                    "Gepetto/MK/governance/tests/test_persistence_integration.py::TestGovernanceMigration",
+                    MemberRole.ORACLE,
+                ),
+                # The same lifecycle driven by S1, which bootstraps its own
+                # access database through it.
+                _member(
+                    "Gepetto/EC/file_service/tests/test_persistence_bootstrap.py",
+                    MemberRole.WIRING,
+                ),
+                # And the Registry, which reads the baseline, classification and
+                # identity contracts rather than the migration one.
+                _member(
+                    "Gepetto/EC/registry/tests/test_import_baseline.py::TestGuards",
+                    MemberRole.WIRING,
+                ),
+                # Every member above resolves its database through the registry.
+                # A registry that lost the entry would make them fixtures over
+                # nothing; this is the guard that the declaration is really there.
+                _member(
+                    "Gepetto/MK/governance/tests/test_persistence_integration.py::TestGovernanceDbSpec::test_governance_is_in_default_registry",
                     MemberRole.NON_VACUITY,
                 ),
             ),

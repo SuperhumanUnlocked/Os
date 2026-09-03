@@ -375,12 +375,10 @@ def _exclusive_basetemps():
             _LOCK.unlink()
 
 
-@pytest.fixture
-def owned_basetemps(tmp_path_factory):
-    """Exclusive use of the real basetemps, minus the one this session is using.
+def _basetemp_guard(tmp_path_factory):
+    """A case whose mapped basetemp is the live session's own must not run.
 
-    Yields a guard: a case whose mapped basetemp is the live session's basetemp
-    would delete the directory the running suite keeps its tmp_paths in, so it
+    It would delete the directory the running suite keeps its tmp_paths in, so it
     skips instead. Which cases skip therefore depends on the gate and lane the
     suite itself was launched under - that is expected, not a defect.
     """
@@ -392,8 +390,36 @@ def owned_basetemps(tmp_path_factory):
             pytest.skip("mapped basetemp %s is this session's own basetemp" % mapped)
         return mapped
 
+    return guard
+
+
+@pytest.fixture
+def owned_basetemps(tmp_path_factory):
+    """Exclusive use of the real basetemps, for one case."""
     with _exclusive_basetemps():
-        yield guard
+        yield _basetemp_guard(tmp_path_factory)
+
+
+@pytest.fixture(scope="class")
+def owned_basetemps_class(tmp_path_factory):
+    """The same exclusivity, taken once for a whole class.
+
+    BL-138 AP-3c WO-5. The lock is machine-global and every case under it spawns
+    `pwsh`, so it is the suite's only strictly serial resource: measured from the
+    gate timing store, `test_lane_exec.py` is 25.6% of the full run's node time
+    on 1.3% of its nodes, and the lock-guarded subset alone is a ~42s floor that
+    twelve workers cannot compress. A function-scoped acquisition pays an
+    acquire/spin/release round-trip per case; class scope pays one per class per
+    worker and holds it across the cases that need it back to back.
+
+    Correctness is unchanged and, if anything, stricter: the guard is still
+    evaluated per case, and no other worker can interleave a basetemp-owning
+    case inside the hold. Deliberately NOT session-scoped: every worker would
+    then want the lock for its whole session and they would deadlock on each
+    other.
+    """
+    with _exclusive_basetemps():
+        yield _basetemp_guard(tmp_path_factory)
 
 
 # === the child is always PowerShell 7 ===
@@ -859,7 +885,7 @@ class TestBasetempOwnership:
         ("T0", 1), ("T0", 2),
     ])
     def test_map_is_applied_and_reaches_the_child(self, lane, gate, lane_no,
-                                                  owned_basetemps):
+                                                  owned_basetemps_class):
         """Gate, lane and privilege level decide the basetemp, and the child is
         TOLD which one.
 
@@ -867,7 +893,7 @@ class TestBasetempOwnership:
         itself reads it: pytest splits that variable in POSIX mode, where an
         unquoted D:\\Temp\\... would lose its separators entirely.
         """
-        expected = owned_basetemps(expected_basetemp(gate, lane_no))
+        expected = owned_basetemps_class(expected_basetemp(gate, lane_no))
         other_privilege = expected_basetemp(gate, lane_no, elevated=not _ELEVATED)
         extra = ("-NonPrimary",) if lane_no == 2 else ()
         r = run_tool(_PWSH, lane, "$env:PYTEST_ADDOPTS", *extra,
@@ -886,11 +912,13 @@ class TestBasetempOwnership:
         expected_addopts = ["--basetemp=" + str(expected)]
         assert shlex.split(child[-1]) == expected_addopts
 
-    def test_the_owned_addopts_does_not_outlive_the_run(self, lane, owned_basetemps):
+    def test_the_owned_addopts_does_not_outlive_the_run(
+        self, lane, owned_basetemps_class
+    ):
         """Invoked in-process the wrapper writes into the CALLER's environment,
         so a value left behind would make the caller's next run look like a
         bypass and be refused. Two runs from one shell have to work."""
-        owned_basetemps(expected_basetemp("T0", 1))
+        owned_basetemps_class(expected_basetemp("T0", 1))
         script = (
             "& '{tool}' -LaneRoot '{lane}' -CanonicalPython '{py}' "
             "-Gate T0 -Lane 1 -Command 'exit 0'; "
@@ -911,12 +939,12 @@ class TestBasetempOwnership:
         assert "Inherited PYTEST_ADDOPTS" not in r.stdout
 
     def test_a_basetemp_that_cannot_be_removed_stops_the_run(self, lane, tmp_path,
-                                                             owned_basetemps):
+                                                             owned_basetemps_class):
         """Removal is a precondition, not a courtesy: if the directory survives,
         the run stops before provenance rather than inheriting somebody's state.
         An open handle is the reproducible stand-in for a directory this caller
         cannot delete."""
-        target = owned_basetemps(expected_basetemp("T0", 2))
+        target = owned_basetemps_class(expected_basetemp("T0", 2))
         target.mkdir(parents=True, exist_ok=True)
         sentinel = tmp_path / "ran.txt"
         held = open(target / "held.txt", "w", encoding="utf-8")
@@ -1028,16 +1056,37 @@ class TestBasetempCollisions:
         assert basetemp_reported(r) == str(expected)
 
 
-# === NoTest is a declaration, and it is guarded only against obvious misuse ===
 
-    # BL-138 AP-6 WO-4, D12. The T0 parallel heuristic is proved HERE because
-    # this class is already where the wrapper's PYTEST_ADDOPTS policy lives --
-    # the inherited-value refusal, the --basetemp refusal, and the T1 xdist
-    # refusal above are all the same subject. The wrapper OWNS that variable
-    # for T0, and `-Command` is still never rewritten.
+
+# === the T0 parallel policy: the wrapper owns PYTEST_ADDOPTS ===
+
+class TestT0ParallelPolicy:
+    """BL-138 AP-3c WO-5, undoing the AP-6 WO-4 workaround.
+
+    These twelve cases were written as their own class and then moved INTO
+    `TestBasetempCollisions` for one reason: registering a Family meant a
+    `catalog_*.py` edit, and that edit costs a full CATALOG_CHANGE sweep the
+    WO could not afford. The cost was that
+    `dev.basetemp_privilege_isolation` -- whose property is *gate basetemps
+    are isolated by lane and privilege and cannot be caller-selected or
+    reused dirty* -- also attested whether the wrapper appends `-n auto`,
+    which that sentence does not name. That is finding F138-07.
+
+    AP-3c pays for one catalog acceptance anyway, so the workaround is
+    undone: the cases are back in their own class, owned by
+    `dev.t0_parallel_policy`, and each Family attests only what its property
+    says. The subject is unchanged -- the wrapper OWNS `PYTEST_ADDOPTS` for
+    T0, decides parallel or serial from the command it is given, states the
+    reason, and never rewrites the caller's string.
+
+    The basetemp refusals stay in `TestBasetempCollisions`: a `--basetemp` in
+    `-Command`, an inherited `PYTEST_ADDOPTS`, and the T1 xdist refusal are
+    collision rules, not policy ones.
+    """
+
     # `#` makes the rest of the command a PowerShell comment, so the child
     # prints the owned PYTEST_ADDOPTS and never actually spawns pytest -- the
-    # heuristic reads the string either way, and the suite stays fast.
+    # decision reads the string either way, and the suite stays fast.
     @staticmethod
     def _command(pytest_text):
         return "$env:PYTEST_ADDOPTS # " + pytest_text
@@ -1061,9 +1110,9 @@ class TestBasetempCollisions:
         ("python -V", False, "not a pytest command"),
     ])
     def test_the_decision_and_the_exact_addopts_token_list(
-        self, lane, owned_basetemps, pytest_text, parallel, reason,
+        self, lane, owned_basetemps_class, pytest_text, parallel, reason,
     ):
-        expected = owned_basetemps(expected_basetemp("T0", 1))
+        expected = owned_basetemps_class(expected_basetemp("T0", 1))
         r = run_tool(
             _PWSH, lane, self._command(pytest_text), gate="T0", lane_no=1,
         )
@@ -1090,10 +1139,10 @@ class TestBasetempCollisions:
         assert child, "the child never saw PYTEST_ADDOPTS:\n" + r.stdout
         assert shlex.split(child[-1]) == tokens, r.stdout
 
-    def test_the_caller_command_is_never_rewritten(self, lane, owned_basetemps):
+    def test_the_caller_command_is_never_rewritten(self, lane, owned_basetemps_class):
         """The rule that predates D12 and survives it: the wrapper adds to the
         variable it owns and never to the caller's string."""
-        owned_basetemps(expected_basetemp("T0", 1))
+        owned_basetemps_class(expected_basetemp("T0", 1))
         text = "python -m pytest Gepetto/M2 -q"
         r = run_tool(_PWSH, lane, "Write-Host 'CMD=' # " + text, gate="T0", lane_no=1)
         assert r.returncode == EXIT_OK, r.stdout + r.stderr
@@ -1101,11 +1150,11 @@ class TestBasetempCollisions:
         assert running and running[0].endswith("Write-Host 'CMD=' # " + text), running
         assert "-n auto" not in running[0]
 
-    def test_t1_and_t2_are_untouched_by_the_heuristic(self, lane, tmp_path,
-                                                      owned_basetemps):
+    def test_t1_and_t2_are_untouched_by_the_policy(self, lane, tmp_path,
+                                                   owned_basetemps_class):
         """T1/T2 forbid -Command outright, so their xdist policy still has
-        exactly one authority and the heuristic can never reach them."""
-        expected = owned_basetemps(expected_basetemp("T1", 1))
+        exactly one authority and the T0 decision can never reach them."""
+        expected = owned_basetemps_class(expected_basetemp("T1", 1))
         plan, plan_path = make_plan(lane, tmp_path)
         r = run_plan_tool(
             _PWSH, lane, plan_path, plan.batches[0].id, tmp_path / "receipt.json",
@@ -1116,6 +1165,7 @@ class TestBasetempCollisions:
         ], r.stdout
 
 
+# === NoTest is a declaration, and it is guarded only against obvious misuse ===
 
 class TestNoTestDeclaration:
     # Three distinct shapes the detection has to recognise: the token mid-string,
@@ -1147,5 +1197,3 @@ class TestNoTestDeclaration:
         assert basetemp_reported(r) is None
         assert addopts_reported(r) is None
 
-
-# === BL-138 AP-6 WO-4: the gate total, and D12's T0 parallel heuristic =====

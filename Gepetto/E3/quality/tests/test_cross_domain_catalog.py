@@ -62,6 +62,9 @@ EXPECTED_IDS = (
     "cross.worker_tool_surface",
     "cross.governance_library_surface",
     "cross.contract_declaration_surface",
+    "cross.tool_failure_surface",
+    "cross.runtime_config_surface",
+    "cross.persistence_library_surface",
     "cross.target_smoke",
 )
 
@@ -77,6 +80,9 @@ EXPECTED_OWNERS = {
     "cross.worker_tool_surface": "S1",
     "cross.governance_library_surface": "M2",
     "cross.contract_declaration_surface": "S1",
+    "cross.tool_failure_surface": "S1",
+    "cross.runtime_config_surface": "S1",
+    "cross.persistence_library_surface": "S1",
     "cross.target_smoke": "E3",
 }
 
@@ -92,6 +98,9 @@ EXPECTED_PROPERTIES = {
     "cross.worker_tool_surface": "The WorkerBee modules consumed outside its boundary keep the tool-catalogue and result-projection contract their consumers read.",
     "cross.governance_library_surface": "The MK governance modules consumed across S1, M2, the Router, persistence and E3 keep the identity, binding and reconstruction contract those consumers read.",
     "cross.contract_declaration_surface": "The declaration modules consumed outside the contracts package keep the vocabulary, domain and package surface their S1, M2, WorkerBee and comms-harness consumers import.",
+    "cross.tool_failure_surface": "The failure-contract module consumed outside the contracts package keeps the issue code, failure class, remediation and projection vocabulary its WorkerBee, M2 and S1 consumers read.",
+    "cross.runtime_config_surface": "The runtime-configuration modules consumed outside Gepetto/config keep the precedence, schema and environment-key resolution their bootstrap, Router, WorkerBee, M2 and S1 consumers depend on.",
+    "cross.persistence_library_surface": "The persistence modules consumed outside Gepetto/persistence keep the database registry, identity, classification, seed and baseline contracts their S1, Registry, M2 and MK consumers depend on.",
     "cross.target_smoke": "Configured Workbench targets expose the declared health endpoints; reachability is diagnostic only.",
 }
 
@@ -134,6 +143,15 @@ EXPECTED_INDEPENDENT_ORACLES = {
     },
     "cross.contract_declaration_surface": {
         "pytest:Gepetto/EC/file_service/tests/test_bounds.py::TestBoundsParity",
+    },
+    "cross.tool_failure_surface": {
+        "pytest:Gepetto/EC/workerbee/tests/test_tool_decode.py::test_decoded_from_class_parity_with_wire",
+    },
+    "cross.runtime_config_surface": {
+        "pytest:Gepetto/EC/workerbee/tests/test_config_resolution.py::TestEnvOverride",
+    },
+    "cross.persistence_library_surface": {
+        "pytest:Gepetto/MK/governance/tests/test_persistence_integration.py::TestGovernanceMigration",
     },
 }
 
@@ -183,7 +201,7 @@ def changeset(catalog: EvidenceCatalog, *entries: SnapshotEntry) -> ChangeSet:
 class TestCrossDomainFamilies:
     def test_exact_frozen_eight_family_set_and_architectural_owners(self, catalog):
         assert CROSS_DOMAIN_FAMILY_IDS == EXPECTED_IDS
-        assert len(CROSS_DOMAIN_FAMILY_IDS) == len(set(CROSS_DOMAIN_FAMILY_IDS)) == 12
+        assert len(CROSS_DOMAIN_FAMILY_IDS) == len(set(CROSS_DOMAIN_FAMILY_IDS)) == 15
         assert {
             family_id: catalog.family(family_id).owner
             for family_id in CROSS_DOMAIN_FAMILY_IDS
@@ -283,15 +301,22 @@ class TestCrossDomainPlanning:
         assert "cross.target_smoke" in plan.family_ids
 
     def test_bounded_complete_relation_selects_exact_evidence(self, catalog):
-        # BL-138 AP-3b wave 2: the path is now also inside the `EC.Contracts`
+        # BL-138 AP-3b wave 2: the path is also inside the `EC.Contracts`
         # capability prefix, so two DERIVABLE_COMPLETE Families match it and both
         # are selected. Still T1 and still exact — the cross-domain oracle is
         # joined by the declaring package's own suite, not replaced by GLOBAL.
-        path = "Gepetto/EC/contracts/tool_failure_contract.py"
+        #
+        # BL-138 AP-3c WO-2: the subject moved from `tool_failure_contract.py` to
+        # `facet_model.py`, because the audit measured nine production modules
+        # outside the package importing the former and `cross.tool_failure_surface`
+        # now puts it back on the full run (see the test below). `facet_model.py`
+        # is the module of the package nothing outside it imports, so it is what
+        # a bounded-complete cross-domain relation still looks like.
+        path = "Gepetto/EC/contracts/facet_model.py"
         plan = plan_development(changeset(catalog, entry(path)), catalog)
         assert plan.requested_gate is GateLevel.T1
         assert plan.family_ids == (
-            "cross.failure_vocabulary", "ec_contracts.declaration_authority",
+            "cross.action_parameter_parity", "ec_contracts.declaration_authority",
         )
         assert {reference.member_id for batch in plan.batches for reference in batch.members} == {
             member.id
@@ -300,10 +325,29 @@ class TestCrossDomainPlanning:
             if member.required
         }
 
+    def test_a_consumed_declaration_module_is_no_longer_bounded(self, catalog):
+        """The other half of the move above, asserted rather than implied.
+
+        Until AP-3c an edit to `tool_failure_contract.py` planned T1 over the 566
+        nodes `cross.failure_vocabulary` and `ec_contracts.declaration_authority`
+        name, while 21 of its 24 test consumers — the whole WorkerBee suite among
+        them — went unexercised. `cross.tool_failure_surface` is INCOMPLETE with
+        a GLOBAL fallback, so the module is back on the full run.
+        """
+        path = "Gepetto/EC/contracts/tool_failure_contract.py"
+        plan = plan_development(changeset(catalog, entry(path)), catalog)
+        assert plan.requested_gate is GateLevel.T2
+        assert set(plan.family_ids) == {family.id for family in catalog.families}
+        assert {batch.provider for batch in plan.batches} == {
+            "full_pytest", "pytest_elevated"
+        }
+        assert "cross.tool_failure_surface" in plan.triggered_family_ids
+        assert_global_substitution_shape(catalog, plan)
+
     def test_delete_and_rename_of_complete_relation_remain_covered(self, catalog):
-        production = "Gepetto/EC/contracts/tool_failure_contract.py"
-        evidence = "Gepetto/EC/contracts/tests/test_tool_failure_contract.py"
-        covered = ("cross.failure_vocabulary", "ec_contracts.declaration_authority")
+        production = "Gepetto/EC/contracts/facet_model.py"
+        evidence = "Gepetto/EC/contracts/tests/test_conformance_matrix.py"
+        covered = ("cross.action_parameter_parity", "ec_contracts.declaration_authority")
         deleted = plan_development(changeset(
             catalog, entry(production, kind=ChangeKind.DELETED)
         ), catalog)
@@ -341,7 +385,10 @@ class TestCrossDomainCatalogInvariants:
         # S1-owned, like the other library-surface Family it is modelled on, so
         # it joins this blocking set. The boundary grew; it did not start
         # claiming completeness, which is what the tuple guards.
-        assert (len(s1.blocking_family_ids), s1.complete) == (15, False)
+        # 18 since BL-138 AP-3c WO-2: `cross.tool_failure_surface`,
+        # `cross.runtime_config_surface` and `cross.persistence_library_surface`
+        # are S1-owned for the same reason, and join it the same way.
+        assert (len(s1.blocking_family_ids), s1.complete) == (18, False)
         # 33 since BL-138 AP-3b WO-9: the four gap-closure Families. The boundary
         # grew by four and stayed incomplete -- promotion is a separate decision
         # (PL ruling 2026-09-02: KEEP), and this tuple is what would catch it
@@ -356,7 +403,10 @@ class TestCrossDomainCatalogInvariants:
         # 21 since BL-138 AP-3b WO-8: `assessment.evaluation_pipeline` and
         # `e3.comms_harness_capture` in the scoped set, `dev.mirror_parity` in the
         # dev-infra set. The E3 boundary grew by three and stayed incomplete.
-        assert (len(e3.blocking_family_ids), e3.complete) == (21, False)
+        # 23 since BL-138 AP-3c WO-5: `dev.t0_parallel_policy` and
+        # `dev.quality_engine_surface` joined the dev-infra set. The boundary grew
+        # by two and stayed incomplete.
+        assert (len(e3.blocking_family_ids), e3.complete) == (23, False)
         assert {
             family_id for family_id, owner in EXPECTED_OWNERS.items() if owner == "S1"
         }.issubset(s1.blocking_family_ids)
