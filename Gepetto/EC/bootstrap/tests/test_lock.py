@@ -21,15 +21,18 @@
 #   - "Gepetto.EC.Bootstrap.Lock"
 # DependsOn:
 #   - "pip:pytest"
+#   - "pip:psutil"
 # ---
 
 from __future__ import annotations
 
+import ctypes
 import json
 import os
 import subprocess
 import sys
 
+import psutil
 import pytest
 
 from Gepetto.EC.bootstrap.lock import (
@@ -40,6 +43,36 @@ from Gepetto.EC.bootstrap.lock import (
     process_start_marker,
 )
 from Gepetto.EC.bootstrap.spawn import NO_WINDOW
+
+# Win32 names, local to this helper: they are a precondition oracle here, never
+# a probe. The module under test owns no such binding any more, which is what
+# `test_the_temporary_ctypes_probe_is_gone` asserts.
+_PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+_ERROR_ACCESS_DENIED = 5
+
+
+def _open_process_is_denied(pid):
+    """Whether Win32 refuses this context a query handle on ``pid``.
+
+    Asked through `ctypes` deliberately. psutil answers almost every question
+    about a protected process through fallbacks that never open it -- so
+    `psutil.Process(4).exe()` succeeds while `OpenProcess` on the same pid
+    returns ERROR_ACCESS_DENIED. Using psutil as the precondition would have
+    made the tests below skip on the very machines where the condition holds.
+
+    A precondition, never an assertion: an elevated context legitimately has
+    nothing denied, and a skip says so instead of failing.
+    """
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.restype = ctypes.c_void_p
+    kernel32.OpenProcess.argtypes = (ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32)
+    kernel32.CloseHandle.restype = ctypes.c_int
+    kernel32.CloseHandle.argtypes = (ctypes.c_void_p,)
+    handle = kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, 0, pid)
+    if handle:
+        kernel32.CloseHandle(handle)
+        return False
+    return ctypes.get_last_error() == _ERROR_ACCESS_DENIED
 
 
 def lock(tmp_path, *, pid=1000, live=frozenset()):
@@ -212,6 +245,10 @@ class TestLivenessOracle:
     caller's own toolchain. The first version of this module did exactly that
     and killed the session running its test, which is why the no-signal proof
     below is a regression test and not a style preference.
+
+    The Windows answer is now `psutil.pid_exists`. The stdlib `ctypes` binding
+    that first repaired this was declared temporary and is asserted gone below;
+    the properties it had to hold are unchanged and still proved here.
     """
 
     def test_the_windows_probe_never_reaches_a_console_signal_api(self, monkeypatch):
@@ -267,19 +304,106 @@ class TestLivenessOracle:
         # A query can be asked a hundred times; a signal cannot.
         assert all(process_is_live(os.getpid()) for _ in range(100))
 
+    def test_a_process_we_may_not_open_is_reported_live(self):
+        """Access denied means "exists, and is not ours" -- never "gone".
+
+        This is the one direction L1 cannot afford to get wrong: reading a
+        foreign campaign as dead starts a second campaign beside a running one.
+        Pid 4 is the Windows kernel `System` process -- always running, and not
+        openable by a standard user. The denial is asserted rather than assumed,
+        so a context that *can* open it says so instead of silently proving
+        nothing.
+        """
+        if sys.platform != "win32":
+            pytest.skip("the access-denied posture is proved per platform")
+        if not _open_process_is_denied(4):
+            pytest.skip("this context can open pid 4; nothing is denied to prove")
+        assert process_is_live(4) is True
+
+    def test_the_posix_branch_keeps_the_inert_signal_probe(self, monkeypatch):
+        """The Windows repair must not have moved POSIX semantics.
+
+        Signal 0 really is inert there, and EPERM really does mean "exists, not
+        yours". Both are provable from a Windows executor only because the
+        module reads `sys.platform` per call rather than at import.
+        """
+        calls = []
+
+        def fake_kill(pid, signal_number):
+            calls.append((pid, signal_number))
+            if pid == 777:
+                raise PermissionError
+            if pid == 888:
+                raise ProcessLookupError
+
+        def forbidden(*args, **kwargs):
+            raise AssertionError("the POSIX branch consulted psutil")
+
+        monkeypatch.setattr(sys, "platform", "linux")
+        monkeypatch.setattr(os, "kill", fake_kill)
+        monkeypatch.setattr(psutil, "pid_exists", forbidden)
+
+        assert process_is_live(123) is True  # returned without raising
+        assert process_is_live(777) is True  # EPERM: exists, not ours
+        assert process_is_live(888) is False  # no such process
+        assert process_is_live(0) is False  # guarded before the split
+        assert calls == [(123, 0), (777, 0), (888, 0)]
+
+    def test_the_temporary_ctypes_probe_is_gone(self):
+        """BL-085's stdlib Win32 binding was explicitly a stopgap.
+
+        Named symbols rather than a grep for "ctypes": what must not survive is
+        a second, hand-maintained process seam sitting beside psutil, and each
+        of these names *was* that seam.
+        """
+        import Gepetto.EC.bootstrap.lock as module
+
+        for name in (
+            "_WINDOWS",
+            "_PROCESS_QUERY_LIMITED_INFORMATION",
+            "_STILL_ACTIVE",
+            "_ERROR_ACCESS_DENIED",
+            "_ERROR_INVALID_PARAMETER",
+            "_MAX_PID",
+            "_FILETIME",
+            "_kernel32",
+            "_windows_process_is_live",
+        ):
+            assert not hasattr(module, name), f"{name} survived the promotion"
+        assert "ctypes" not in vars(module)
+
 
 class TestProcessInstanceMarker:
     """A3. Pid alone cannot identify a process across time."""
 
     def test_this_process_has_a_marker_on_windows(self):
         if sys.platform != "win32":
-            pytest.skip("start markers are measured through the Win32 API")
+            pytest.skip("start markers stay a Windows-only measurement")
         assert process_start_marker(os.getpid())
 
     def test_the_marker_is_stable_for_one_process(self):
         if sys.platform != "win32":
-            pytest.skip("start markers are measured through the Win32 API")
+            pytest.skip("start markers stay a Windows-only measurement")
         assert process_start_marker(os.getpid()) == process_start_marker(os.getpid())
+
+    def test_a_marker_is_measurable_for_a_process_we_may_not_open(self):
+        """What the psutil promotion widened, pinned so it cannot regress.
+
+        The handle-based form had to answer "cannot tell" for every process
+        this user cannot open, which downgraded those locks to a bare pid
+        check. Reading the creation time through psutil measures them.
+        """
+        if sys.platform != "win32":
+            pytest.skip("start markers stay a Windows-only measurement")
+        # pid 0 is the System Idle Process: denied, but `process_start_marker`
+        # refuses every non-positive pid before it ever asks the OS.
+        denied = next(
+            (pid for pid in psutil.pids() if pid > 0 and _open_process_is_denied(pid)),
+            None,
+        )
+        if denied is None:
+            pytest.skip("this context can open every process; nothing to prove")
+        assert process_start_marker(denied)
 
     def test_an_unknown_pid_yields_no_marker(self):
         assert process_start_marker(4_000_000_000) == ""
@@ -357,8 +481,8 @@ class TestProcessInstanceMarker:
         # "live" costs one refused campaign, while a false "stale" would start a
         # second campaign beside a running one. L1 chooses the refusal.
         #
-        # The pid is above `_MAX_PID`, so the marker is unmeasurable by
-        # construction. A real pid here made the test pass only while the OS
+        # The pid is above what psutil can hand to the OS as a C long, so the
+        # marker is unmeasurable by construction. A real pid here made the test pass only while the OS
         # happened not to have handed that number out, and invert when it did.
         # The precondition is asserted rather than assumed, so raising the guard
         # breaks this test with its own reason instead of silently.

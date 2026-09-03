@@ -18,7 +18,7 @@
 # DocID: "ec-bootstrap-lock-001"
 # Visibility: "Visible"
 # Calls: []
-# DependsOn: []
+# DependsOn: ["pip:psutil"]
 # ---
 
 """Campaign lock (L1, normative).
@@ -39,7 +39,6 @@ process start time where the platform offers one, and by the fact that a false
 
 from __future__ import annotations
 
-import ctypes
 import json
 import os
 import sys
@@ -47,6 +46,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+
+import psutil
 
 LOCK_FILENAME = "bootstrap-campaign.lock"
 
@@ -108,90 +109,51 @@ class LockOutcome:
     cleared_stale: LockHolder | None = None
 
 
-_WINDOWS = sys.platform == "win32"
-
-# Win32 constants, named rather than inlined so the calls below read as the
-# documented API they are.
-_PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-_STILL_ACTIVE = 259
-_ERROR_ACCESS_DENIED = 5
-_ERROR_INVALID_PARAMETER = 87
-_MAX_PID = 0xFFFFFFFF
+# "Cannot answer" is not "answered no", but for a staleness oracle both have to
+# end somewhere. psutil takes a pid as a C long, so on Windows anything above
+# 2**31-1 raises instead of returning False, and a process can vanish between
+# two calls. Named once because both probes below degrade the same way.
+_UNANSWERABLE = (psutil.Error, OverflowError, ValueError, OSError)
 
 
-class _FILETIME(ctypes.Structure):
-    _fields_ = [("low", ctypes.c_uint32), ("high", ctypes.c_uint32)]
+def _is_windows() -> bool:
+    """Read the platform at call time, never at import.
 
-    @property
-    def value(self) -> int:
-        return (self.high << 32) | self.low
-
-
-def _kernel32():
-    """Bind the handful of kernel32 entry points this module uses.
-
-    Signatures are declared explicitly: `OpenProcess` returns a HANDLE, and
-    without `restype = c_void_p` ctypes truncates it to a 32-bit int on a
-    64-bit build, which turns a valid handle into a bogus one.
+    A module-level constant would freeze the branch when the module is first
+    imported, and the whole correctness claim here is that the two branches
+    differ. Evaluating per call is what lets either one be exercised from the
+    other platform.
     """
-    lib = ctypes.WinDLL("kernel32", use_last_error=True)
-    lib.OpenProcess.restype = ctypes.c_void_p
-    lib.OpenProcess.argtypes = (ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32)
-    lib.GetExitCodeProcess.restype = ctypes.c_int
-    lib.GetExitCodeProcess.argtypes = (ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32))
-    lib.GetProcessTimes.restype = ctypes.c_int
-    lib.GetProcessTimes.argtypes = (ctypes.c_void_p,) + (ctypes.POINTER(_FILETIME),) * 4
-    lib.CloseHandle.restype = ctypes.c_int
-    lib.CloseHandle.argtypes = (ctypes.c_void_p,)
-    return lib
-
-
-def _windows_process_is_live(pid: int) -> bool:
-    """Existence probe that only ever *queries*.
-
-    `os.kill(pid, 0)` must never be used here. On Windows CPython maps signal 0
-    to `CTRL_C_EVENT` and calls `GenerateConsoleCtrlEvent`, which delivers a
-    Ctrl+C to the whole console process group -- it does not ask whether a
-    process exists, it interrupts the caller's own toolchain. Verified the hard
-    way: the earlier `os.kill` form killed the session that ran its test.
-    """
-    lib = _kernel32()
-    handle = lib.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, 0, pid)
-    if not handle:
-        error = ctypes.get_last_error()
-        # Access denied means the process exists but belongs to someone else.
-        # Treating that as dead would let a second campaign start beside a live
-        # one, so it counts as live -- the same posture as POSIX EPERM.
-        return error == _ERROR_ACCESS_DENIED
-    try:
-        code = ctypes.c_uint32()
-        if not lib.GetExitCodeProcess(handle, ctypes.byref(code)):
-            return False
-        # STILL_ACTIVE (259) is the documented "has not exited" marker. A
-        # process that genuinely exits WITH code 259 reads as live until its
-        # handle is released; the cost of that rare mistake is one refused
-        # campaign, never two concurrent ones.
-        return code.value == _STILL_ACTIVE
-    finally:
-        lib.CloseHandle(handle)
+    return sys.platform == "win32"
 
 
 def process_is_live(pid: int) -> bool:
     """Whether ``pid`` currently exists. The default staleness oracle.
 
-    Platform-split on purpose: the POSIX signal-0 probe is genuinely inert
-    there, and genuinely destructive on Windows (see `_windows_process_is_live`).
+    Platform-split on purpose. `os.kill(pid, 0)` is genuinely inert on POSIX
+    and genuinely destructive on Windows: CPython maps signal 0 to
+    `CTRL_C_EVENT` and calls `GenerateConsoleCtrlEvent`, which delivers a
+    Ctrl+C to the whole console process group -- it does not ask whether a
+    process exists, it interrupts the caller's own toolchain. Verified the hard
+    way: the earlier `os.kill` form killed the session that ran its test.
+
+    `psutil.pid_exists` only ever queries, and reports a process this user may
+    not open as existing -- the same posture as POSIX EPERM, and the one L1
+    needs: reading a foreign campaign as dead would start a second one beside
+    it.
     """
     if pid <= 0:
+        # Guarded before the platform split so both branches agree. Windows
+        # answers True for pid 0 (the System Idle Process), but no campaign is
+        # ever held by it, so a lockfile naming it is corrupt, not live.
         return False
-    if _WINDOWS:
-        if pid > _MAX_PID:
-            # Out of range for a DWORD; cannot name a live process. Reached
-            # from a corrupt lockfile, which must degrade to "stale".
-            return False
+    if _is_windows():
         try:
-            return _windows_process_is_live(pid)
-        except OSError:
+            return psutil.pid_exists(pid)
+        except _UNANSWERABLE:
+            # A pid psutil cannot even represent cannot name a live process.
+            # Degrades to "stale" rather than raising: an exception here would
+            # wedge every future campaign.
             return False
     try:
         os.kill(pid, 0)
@@ -201,8 +163,7 @@ def process_is_live(pid: int) -> bool:
         return True
     except (OSError, OverflowError, ValueError):
         # A pid too large for the platform's C int cannot name a live process.
-        # Degrades to "stale" rather than raising: an exception here would
-        # wedge every future campaign.
+        # Same degradation as the Windows branch, for the same reason.
         return False
     return True
 
@@ -216,28 +177,16 @@ def process_start_marker(pid: int) -> str:
     marker no longer matches is recognised as stale even though its pid exists.
 
     Best-effort by design: an empty marker means "cannot tell", and the caller
-    falls back to the pid check rather than refusing.
+    falls back to the pid check rather than refusing. Reading it through
+    psutil rather than a hand-bound `OpenProcess` widens what is measurable:
+    a creation time is still readable for a process this user cannot open,
+    where the handle-based form had to answer "cannot tell".
     """
-    if pid <= 0 or not _WINDOWS or pid > _MAX_PID:
+    if pid <= 0 or not _is_windows():
         return ""
     try:
-        lib = _kernel32()
-        handle = lib.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, 0, pid)
-        if not handle:
-            return ""
-        try:
-            created, exited, kernel, user = (_FILETIME() for _ in range(4))
-            ok = lib.GetProcessTimes(
-                handle,
-                ctypes.byref(created),
-                ctypes.byref(exited),
-                ctypes.byref(kernel),
-                ctypes.byref(user),
-            )
-            return str(created.value) if ok else ""
-        finally:
-            lib.CloseHandle(handle)
-    except OSError:
+        return str(psutil.Process(pid).create_time())
+    except _UNANSWERABLE:
         return ""
 
 
