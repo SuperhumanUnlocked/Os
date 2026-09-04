@@ -1,6 +1,6 @@
 # ---
 # Header_Standard: "V1.4"
-# Title: "Registry test fixtures — backup write boundary"
+# Title: "Registry test fixtures — live-state write boundary"
 # DocType: "Code"
 # CodeType: "Test"
 # System: "Gepetto"
@@ -10,32 +10,37 @@
 # Owner: "Mirko Kubin"
 # Status: "Active"
 # Summary: >
-#   Package-wide autouse redirect of the registry pre-destructive backup
-#   directory into tmp_path, so no test writes the operator's live
-#   EC/registry/data/backups tree.
+#   Package-wide autouse redirect of the registry default DB path into
+#   tmp_path, so no test reaches the operator's live EC/registry/data tree —
+#   neither the database nor the backups derived from it.
 # DocID: "bl138-registry-tests-conftest-001"
 # Visibility: "Visible"
 # ---
 
-"""Registry test fixtures — the backup write boundary."""
+"""Registry test fixtures — the live-state write boundary."""
 
 import pytest
 
 
 @pytest.fixture(autouse=True)
-def _redirect_registry_backups(tmp_path, monkeypatch):
-    """BL-138 AP-4. Keep `_auto_export` off the operator's live backups tree.
+def _redirect_registry_default_db(tmp_path, monkeypatch):
+    """BL-138 AP-4, reshaped by AP-X-3-FIX. Keep the package off live state.
 
-    `tooling._BACKUP_DIR` is a module-level constant derived from
-    `store._DEFAULT_DB_PATH`, so it resolves CODE-relative and every destructive
-    tooling call writes a JSON snapshot into the real
-    `Gepetto/EC/registry/data/backups/` unless something redirects it. Two
-    modules in this package already did so from their own autouse fixtures
-    (`test_import_baseline.py`, `test_tooling_snapshot_hook.py`) — which is
-    exactly the shape that let FI-1 hide in M2: per-module cover leaves every
-    sibling module uncovered.
+    A test that constructs `RegistryStore()` — or drives the CLI without
+    `--db`, which is the same thing one call deeper — resolves
+    `store._DEFAULT_DB_PATH` and lands in the operator's real
+    `Gepetto/EC/registry/data/`. Redirecting that one name moves the whole
+    default chain into tmp_path.
 
-    Measured by `Gepetto/E3/tests/test_write_boundary.py` before this fixture
+    The chain now includes the backups: `tooling._auto_export` derives its
+    directory from the store it was handed (`db_path.parent / "backups"`),
+    so a test on a tmp_path DB is isolated by construction and a test on the
+    default DB is isolated by this fixture. Before AP-X-3-FIX the backup
+    directory was a module-level constant resolved from the *code* location,
+    which no store path could redirect — this fixture patched that constant
+    instead, and covered the backups without covering the DB beside them.
+
+    Measured by `Gepetto/E3/tests/test_write_boundary.py` before any of this
     existed: a full-scope run created three live files —
     `TestDeleteInstance::test_delete_existing`,
     `TestExportImport::test_import_roundtrip` and
@@ -43,11 +48,10 @@ def _redirect_registry_backups(tmp_path, monkeypatch):
     `test_cli.py`. Nothing was rewritten or removed; the damage was file
     creation in a directory the operator restores from.
 
-    Autouse and package-wide, because the invariant is "no test writes outside
-    its tmp_path" — a per-module opt-in cannot carry that. The two module-local
-    fixtures stay: they are harmless, and removing them would be a change this
-    AP has no reason to make.
+    Autouse and package-wide, because the invariant is "no test writes
+    outside its tmp_path" — a per-module opt-in cannot carry that.
     """
     monkeypatch.setattr(
-        "Gepetto.EC.registry.tooling._BACKUP_DIR", tmp_path / "registry-backups"
+        "Gepetto.EC.registry.store._DEFAULT_DB_PATH",
+        tmp_path / "default-registry-data" / "registry.db",
     )

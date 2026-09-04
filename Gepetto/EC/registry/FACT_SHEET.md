@@ -165,7 +165,16 @@ Subcommands:
 | `export --output <path>` | JSON snapshot of all instances |
 | `import --source <path>` | Restore from JSON (pre-import auto-backup, clears + reinserts) |
 
-Auto-backup writes timestamped JSON to `data/backups/` before destructive operations (import, delete). INSERT and UPDATE are non-destructive.
+### Auto-backup
+
+Before each destructive operation (import, delete, baseline restore) `tooling._auto_export` writes a timestamped JSON snapshot of all `runtime_instances`. INSERT and UPDATE are non-destructive and write no snapshot.
+
+| Property | Rule |
+|---|---|
+| Location | `store.db_path.parent / "backups"`, derived **per call** from the store in use — a `RegistryStore` on a non-default `db_path` backs itself up beside *that* database, not beside the default one. For the default store that is `Gepetto/EC/registry/data/backups/`. |
+| Name | `registry_<YYYYmmdd>_<HHMMSS>_<operation>.json`, UTC |
+| Retention | The newest `tooling.BACKUP_KEEP_LAST` = **20** survive, ordered by the timestamp in the name with mtime breaking ties. Rotation runs after a successful write and can never remove the snapshot just written. Files not matching the name pattern are never removed. |
+| Failure | A failed *write* returns `None`; `cli.cmd_import_baseline` treats that as fail-closed and refuses to clear the registry. A failed *rotation* is logged and swallowed — housekeeping must not turn a successful backup into a refused restore. |
 
 ---
 

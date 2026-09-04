@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -48,7 +49,7 @@ from typing import Any, Callable, Optional
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from Gepetto.EC.registry.models import RuntimeInstance
-from Gepetto.EC.registry.store import _DEFAULT_DB_PATH, RegistryStore
+from Gepetto.EC.registry.store import RegistryStore
 
 logger = logging.getLogger(__name__)
 
@@ -73,23 +74,96 @@ CLIENT_TYPE_EXTERNAL = "external"
 # Auto-backup — reduced to pre-destructive operations
 # ======================================================================
 
-_BACKUP_DIR = _DEFAULT_DB_PATH.parent / "backups"
+# Snapshots live beside the database they were taken from, so a store on a
+# non-default `db_path` backs itself up rather than the default one. Derived
+# per call, never at import: a module-level constant resolves against the
+# *code* location and is wrong for every caller that passes its own path.
+_BACKUP_DIR_NAME = "backups"
+
+# How many snapshots survive a rotation. Nothing removed them before, so a
+# directory only ever grew — 365 files in 17 days from tests alone. Twenty
+# keeps every snapshot of a working session and still bounds the directory.
+BACKUP_KEEP_LAST = 20
+
+# `registry_<YYYYmmdd>_<HHMMSS>_<operation>.json`. The operation itself
+# contains underscores (`pre_delete_<id>`), so the timestamp is matched
+# positionally rather than by splitting. Only names of this shape rotate;
+# anything else in the directory is somebody else's file and is left alone.
+_BACKUP_NAME_RE = re.compile(r"^registry_(\d{8}_\d{6})_.+\.json$")
 
 
-def _auto_export(store: RegistryStore, operation: str) -> Optional[Path]:
+def _backup_dir(store: RegistryStore) -> Path:
+    """Backup directory of the store actually in use."""
+    return store.db_path.parent / _BACKUP_DIR_NAME
+
+
+def _rotate_backups(
+    directory: Path, *, keep: int = BACKUP_KEEP_LAST, protect: Optional[Path] = None
+) -> list[Path]:
+    """Delete all but the newest `keep` snapshots in `directory`.
+
+    Newest is by the timestamp in the filename, with mtime breaking ties —
+    two operations inside the same second carry the same stamp.
+
+    `protect` is the snapshot just written: it is never a rotation candidate,
+    so a keep value smaller than the directory's churn can still not remove
+    the file the caller is about to rely on.
+
+    A `keep` below 1 disables rotation rather than emptying the directory:
+    the only caller derives it from a constant, and a zero there must not be
+    the difference between housekeeping and data loss.
+
+    Returns the paths removed. Raises nothing the caller must handle — the
+    caller decides how a rotation failure is reported.
+    """
+    if keep < 1:
+        return []
+    protected = protect.resolve() if protect is not None else None
+    candidates = []
+    for path in directory.iterdir():
+        match = _BACKUP_NAME_RE.match(path.name)
+        if match is None or not path.is_file():
+            continue
+        if protected is not None and path.resolve() == protected:
+            continue
+        candidates.append((match.group(1), path.stat().st_mtime, path))
+
+    # Newest first; everything past the keep window goes. The protected
+    # snapshot is outside this list but occupies one of the kept slots.
+    candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    surplus = candidates[max(keep - (1 if protected is not None else 0), 0):]
+    removed = []
+    for _, _, path in surplus:
+        path.unlink()
+        removed.append(path)
+    return removed
+
+
+def _auto_export(
+    store: RegistryStore, operation: str, *, keep_last: int = BACKUP_KEEP_LAST
+) -> Optional[Path]:
     """Write a pre-destructive JSON snapshot of all runtime_instances.
 
     Triggered only by destructive operations (pre_import, pre_delete).
     INSERT and UPDATE rely on Phase-0 backup + provenance columns +
     last_updated for recoverability.
 
+    The snapshot is written into the backup directory of `store`, then older
+    snapshots there are rotated down to `keep_last`. Rotation runs after the
+    write and cannot touch the file just written, so a caller that gates a
+    destructive operation on this return value (`cli.cmd_import_baseline`)
+    sees a path that exists. A rotation failure is logged and swallowed for
+    the same reason: housekeeping must not turn a successful backup into a
+    refused restore.
+
     Returns the snapshot path on success, None on failure (logged but
     not raised — backup failure should not block the operation).
     """
     try:
-        _BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+        backup_dir = _backup_dir(store)
+        backup_dir.mkdir(parents=True, exist_ok=True)
         ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-        backup_path = _BACKUP_DIR / f"registry_{ts}_{operation}.json"
+        backup_path = backup_dir / f"registry_{ts}_{operation}.json"
 
         instances = store.list_instances()
         snapshot = {
@@ -103,10 +177,20 @@ def _auto_export(store: RegistryStore, operation: str) -> Optional[Path]:
             encoding="utf-8",
         )
         logger.info("Auto-backup: %s (%d instances)", backup_path.name, len(instances))
-        return backup_path
     except Exception as e:
         logger.warning("Auto-backup failed for '%s': %s", operation, e)
         return None
+
+    try:
+        removed = _rotate_backups(backup_dir, keep=keep_last, protect=backup_path)
+        if removed:
+            logger.info(
+                "Auto-backup rotation: removed %d snapshot(s), kept %d",
+                len(removed), keep_last,
+            )
+    except Exception as e:
+        logger.warning("Auto-backup rotation failed in '%s': %s", backup_dir, e)
+    return backup_path
 
 
 def _instance_to_dict(inst: RuntimeInstance) -> dict[str, Any]:

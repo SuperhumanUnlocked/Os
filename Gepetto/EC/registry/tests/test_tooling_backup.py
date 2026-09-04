@@ -1,0 +1,292 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "Registry auto-backup — location and rotation"
+# DocType: "Code"
+# CodeType: "Test"
+# System: "Gepetto"
+# Component: "Gepetto.EC.Registry.Tests.ToolingBackup"
+# FilePath: "Gepetto/EC/registry/tests/test_tooling_backup.py"
+# Layer: "Test"
+# Owner: "Mirko Kubin"
+# Status: "Active"
+# Summary: >
+#   Proves the pre-destructive snapshot lands beside the database actually in
+#   use and that the directory is bounded at BACKUP_KEEP_LAST, without the
+#   rotation ever removing the snapshot the caller is about to rely on.
+# DocID: "bl138-apx3fix-registry-backup-001"
+# Visibility: "Visible"
+# ---
+"""Where the registry auto-backup writes, and what it removes.
+
+Two findings, one mechanism. `_BACKUP_DIR` used to be a module-level constant
+derived from `store._DEFAULT_DB_PATH`, so it resolved against the *code*
+location: a caller handing `RegistryStore` its own `db_path` still had its
+snapshots written next to the default database, in a directory it never named
+and does not restore from. And nothing removed old snapshots, so the directory
+only grew — 365 files in 17 days from test residue alone.
+
+The assertions here are deliberately about the directory listing rather than
+the returned path: the path is what the code says it did, the listing is what
+it did.
+"""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+import pytest
+
+from Gepetto.EC.registry import tooling as tooling_mod
+from Gepetto.EC.registry.models import RuntimeInstance
+from Gepetto.EC.registry.store import RegistryStore
+from Gepetto.EC.registry.test_support import apply_registry_migrations
+from Gepetto.EC.registry.tooling import (
+    BACKUP_KEEP_LAST,
+    RegistryTooling,
+    _auto_export,
+    _backup_dir,
+    _rotate_backups,
+)
+
+
+def _inst(i: int) -> RuntimeInstance:
+    return RuntimeInstance(
+        runtime_profile_id=f"vllm-test-{i}",
+        model_id=f"model-{i}",
+        runtime="vllm",
+        device="spark",
+        last_updated="2020-01-01T00:00:00+00:00",
+        registered_at="2020-01-01T00:00:00+00:00",
+        client_id="internal",
+        model_display_name=f"Display {i}",
+        worker_status="supported",
+    )
+
+
+def _store(db: Path) -> RegistryStore:
+    apply_registry_migrations(db)
+    return RegistryStore(db)
+
+
+def _snapshot(directory: Path, stamp: str, operation: str = "pre_delete_x") -> Path:
+    """A file shaped exactly like a real snapshot, cheap to make in bulk."""
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / f"registry_{stamp}_{operation}.json"
+    path.write_text("{}", encoding="utf-8")
+    return path
+
+
+def _names(directory: Path) -> list[str]:
+    return sorted(p.name for p in directory.glob("registry_*.json"))
+
+
+# =====================================================================
+# F138-03 — the directory follows the store in use
+# =====================================================================
+
+class TestBackupDirectoryFollowsTheStore:
+
+    def test_backup_lands_beside_the_db_the_store_was_given(self, tmp_path):
+        """A non-default db_path backs itself up, not the default database."""
+        db = tmp_path / "elsewhere" / "registry.db"
+        with _store(db) as store:
+            store.add_instance(_inst(0))
+            written = _auto_export(store, "pre_delete_vllm-test-0")
+
+        assert written is not None
+        assert written.parent == db.parent / "backups"
+        assert written.exists()
+        assert _names(db.parent / "backups") == [written.name]
+
+    def test_nothing_is_written_under_the_package_data_directory(self, tmp_path):
+        """The old constant resolved code-relative; the derived path cannot."""
+        live = Path(tooling_mod.__file__).parent / "data" / "backups"
+        before = sorted(p.name for p in live.glob("*.json")) if live.is_dir() else []
+
+        db = tmp_path / "registry.db"
+        with _store(db) as store:
+            store.add_instance(_inst(0))
+            RegistryTooling(store).delete_instance("vllm-test-0")
+
+        after = sorted(p.name for p in live.glob("*.json")) if live.is_dir() else []
+        assert after == before
+        assert _names(tmp_path / "backups")
+
+    def test_two_stores_do_not_share_a_backup_directory(self, tmp_path):
+        """Each store's history stays with its own database."""
+        first, second = tmp_path / "a" / "r.db", tmp_path / "b" / "r.db"
+        for db in (first, second):
+            with _store(db) as store:
+                store.add_instance(_inst(0))
+                _auto_export(store, "pre_import")
+
+        assert len(_names(first.parent / "backups")) == 1
+        assert len(_names(second.parent / "backups")) == 1
+
+    def test_backup_dir_is_derived_not_stored(self, tmp_path):
+        """The helper reads the store, so a caller cannot get a stale path."""
+        db = tmp_path / "registry.db"
+        with _store(db) as store:
+            assert _backup_dir(store) == tmp_path / "backups"
+
+
+# =====================================================================
+# F138-04 — the directory is bounded
+# =====================================================================
+
+class TestRotation:
+
+    def test_export_number_21_removes_exactly_the_oldest(self, tmp_path):
+        """The window is the newest BACKUP_KEEP_LAST, counting the new file."""
+        db = tmp_path / "registry.db"
+        directory = tmp_path / "backups"
+        oldest = _snapshot(directory, "20260101_000000")
+        for i in range(1, BACKUP_KEEP_LAST):
+            _snapshot(directory, f"202601{i + 1:02d}_000000")
+        assert len(_names(directory)) == BACKUP_KEEP_LAST
+
+        with _store(db) as store:
+            written = _auto_export(store, "pre_import")
+
+        names = _names(directory)
+        assert len(names) == BACKUP_KEEP_LAST
+        assert oldest.name not in names
+        assert written.name in names
+
+    def test_under_the_limit_nothing_is_removed(self, tmp_path):
+        db = tmp_path / "registry.db"
+        directory = tmp_path / "backups"
+        for i in range(BACKUP_KEEP_LAST - 1):
+            _snapshot(directory, f"202601{i + 1:02d}_000000")
+
+        with _store(db) as store:
+            _auto_export(store, "pre_import")
+
+        assert len(_names(directory)) == BACKUP_KEEP_LAST
+
+    def test_the_snapshot_just_written_is_never_removed(self, tmp_path):
+        """Even asked to keep one, rotation cannot eat the caller's backup."""
+        db = tmp_path / "registry.db"
+        directory = tmp_path / "backups"
+        for i in range(5):
+            _snapshot(directory, f"202601{i + 1:02d}_000000")
+
+        with _store(db) as store:
+            written = _auto_export(store, "pre_import", keep_last=1)
+
+        assert _names(directory) == [written.name]
+        assert written.exists()
+
+    def test_a_stale_stamp_does_not_outrank_a_new_one(self, tmp_path):
+        """Order is the timestamp in the name, not directory or mtime order."""
+        directory = tmp_path / "backups"
+        old = _snapshot(directory, "20200101_000000")
+        new = _snapshot(directory, "20260901_000000")
+        os.utime(old, (2, 2))
+        os.utime(new, (1, 1))  # newest stamp, oldest mtime
+
+        removed = _rotate_backups(directory, keep=1)
+
+        assert removed == [old]
+        assert _names(directory) == [new.name]
+
+    def test_ties_within_one_second_fall_back_to_mtime(self, tmp_path):
+        """Two operations in the same second share a stamp; mtime separates."""
+        directory = tmp_path / "backups"
+        first = _snapshot(directory, "20260101_000000", "pre_delete_a")
+        second = _snapshot(directory, "20260101_000000", "pre_delete_b")
+        os.utime(first, (1, 1))
+        os.utime(second, (2, 2))
+
+        removed = _rotate_backups(directory, keep=1)
+
+        assert removed == [first]
+        assert _names(directory) == [second.name]
+
+    def test_foreign_files_are_left_alone(self, tmp_path):
+        """Only files shaped like a snapshot are rotation candidates."""
+        directory = tmp_path / "backups"
+        for i in range(BACKUP_KEEP_LAST + 5):
+            _snapshot(directory, f"202601{i + 1:02d}_000000")
+        stranger = directory / "operator-notes.txt"
+        stranger.write_text("keep me", encoding="utf-8")
+        nested = directory / "manual"
+        nested.mkdir()
+
+        _rotate_backups(directory)
+
+        assert stranger.exists()
+        assert nested.is_dir()
+        assert len(_names(directory)) == BACKUP_KEEP_LAST
+
+    def test_a_keep_below_one_disables_rotation(self, tmp_path):
+        directory = tmp_path / "backups"
+        _snapshot(directory, "20260101_000000")
+
+        assert _rotate_backups(directory, keep=0) == []
+        assert len(_names(directory)) == 1
+
+
+# =====================================================================
+# Rotation is housekeeping — it cannot break the destructive-op guard
+# =====================================================================
+
+class TestRotationNeverBlocksTheGuard:
+
+    def test_rotation_failure_still_returns_the_written_path(
+        self, tmp_path, monkeypatch, caplog
+    ):
+        """`cli.cmd_import_baseline` refuses to clear on a None return."""
+        db = tmp_path / "registry.db"
+
+        def boom(*_args, **_kwargs):
+            raise PermissionError("backups directory is read-only")
+
+        monkeypatch.setattr(tooling_mod, "_rotate_backups", boom)
+
+        with caplog.at_level("WARNING"), _store(db) as store:
+            store.add_instance(_inst(0))
+            written = _auto_export(store, "pre_restore_baseline")
+
+        assert written is not None
+        assert written.exists()
+        assert json.loads(written.read_text(encoding="utf-8"))["count"] == 1
+        assert any("rotation failed" in r.getMessage() for r in caplog.records)
+
+    def test_rotation_failure_does_not_block_the_destructive_operation(
+        self, tmp_path, monkeypatch
+    ):
+        """The delete goes through; only the housekeeping was lost."""
+        db = tmp_path / "registry.db"
+
+        def boom(*_args, **_kwargs):
+            raise OSError("rotation exploded")
+
+        monkeypatch.setattr(tooling_mod, "_rotate_backups", boom)
+
+        with _store(db) as store:
+            store.add_instance(_inst(0))
+            assert RegistryTooling(store).delete_instance("vllm-test-0") is True
+            assert store.get_instance("vllm-test-0") is None
+
+    def test_a_failed_write_still_returns_none(self, tmp_path, monkeypatch):
+        """The guard's fail-closed signal survives the rotation addition."""
+        db = tmp_path / "registry.db"
+
+        def boom(*_args, **_kwargs):
+            raise OSError("disk full")
+
+        with _store(db) as store:
+            monkeypatch.setattr(Path, "write_text", boom)
+            assert _auto_export(store, "pre_restore_baseline") is None
+
+
+@pytest.mark.parametrize("operation", ["pre_import", "pre_delete_vllm-test-0"])
+def test_every_destructive_operation_name_stays_rotatable(tmp_path, operation):
+    """The name the code writes must match the name rotation recognises."""
+    db = tmp_path / "registry.db"
+    with _store(db) as store:
+        written = _auto_export(store, operation)
+
+    assert tooling_mod._BACKUP_NAME_RE.match(written.name)

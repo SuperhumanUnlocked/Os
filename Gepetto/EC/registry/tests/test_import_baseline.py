@@ -43,8 +43,6 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
-import pytest
-
 from Gepetto.EC.registry.cli import _MANIFEST_PATH, cmd_import_baseline
 from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.EC.registry.store import RegistryStore
@@ -57,14 +55,6 @@ from Gepetto.persistence.resilience_policy import load_resilience_policy
 MANIFEST = load_manifest(_MANIFEST_PATH)
 POLICY = load_resilience_policy().policy
 PUBLIC = frozenset({"seedable-public"})
-
-
-@pytest.fixture(autouse=True)
-def _redirect_backups(tmp_path, monkeypatch):
-    """Keep _auto_export off the real EC/registry/data/backups directory."""
-    monkeypatch.setattr(
-        "Gepetto.EC.registry.tooling._BACKUP_DIR", tmp_path / "backups"
-    )
 
 
 def _inst(i: int) -> RuntimeInstance:
