@@ -277,14 +277,18 @@ _FACADE_DEFINITION_HOME = _LIFECYCLE
 # second caller is a second writer, and two writers cannot agree on when a row
 # is dead.
 _RECONCILER = _REPO_ROOT / "Gepetto" / "EC" / "router" / "core" / "_reconciler.py"
+_RUNTIME_MANAGER = (
+    _REPO_ROOT / "Gepetto" / "EC" / "router" / "core" / "runtime_manager.py"
+)
 
 _SANCTIONED_FACADE_CALLERS: dict[str, set[Path]] = {
     "mark_dead_runtime_off": {_RECONCILER},
-    # BL-143 AP-2B ships the contract without a consumer: the attach path that
-    # may assert verified ALIVE + MATCH arrives in AP-2B WO-5 and must be named
-    # here when it does. An empty set is a tripwire, not an oversight -- a write
-    # to RUNNING on an unverified fact is exactly what this pin exists to stop.
-    "mark_alive_runtime_running": set(),
+    # BL-143 AP-2B WO-6a: the startup attach path in RuntimeManager is the one
+    # sanctioned caller. It asserts verified ALIVE + MATCH from the startup
+    # reconciliation results before it writes, and commits before it publishes.
+    # A second caller would be a second writer to RUNNING on facts nobody
+    # cross-checked, which is exactly what this pin exists to stop.
+    "mark_alive_runtime_running": {_RUNTIME_MANAGER},
     # No production caller. The convenience helper exists for a direct OFF
     # write; the dead-runtime path goes through mark_dead_runtime_off, which
     # traverses the edges atomically. An empty set is a tripwire — the first
@@ -369,32 +373,16 @@ class TestSingleSanctionedLifecycleCaller:
             "mark_runtime_off gained a production caller: " + ", ".join(callers)
         )
 
-    def test_mark_alive_runtime_running_has_no_production_caller(self):
-        """BL-143 AP-2B ships the alive-attach contract WITHOUT a consumer.
-
-        A write to RUNNING is only as trustworthy as the caller's assertion that
-        the runtime was observed ALIVE and that the incarnation MATCHES the row.
-        Until a caller that establishes both exists, zero is the correct number
-        of callers -- and it has to be pinned, or the first careless one lands
-        unnoticed.
-        """
-        callers: list[str] = []
-        for root in _SCAN_ROOTS:
-            if not root.is_dir():
-                continue
-            for py in _iter_production_files(root):
-                if py == _FACADE_DEFINITION_HOME:
-                    continue
-                for _, lineno in _facade_calls(py, {"mark_alive_runtime_running"}):
-                    callers.append(f"{py.relative_to(_REPO_ROOT)}:{lineno}")
-        assert not callers, (
-            "mark_alive_runtime_running gained a production caller before its "
-            "sanctioned one was declared: " + ", ".join(callers)
+    def test_runtime_manager_is_the_only_alive_attach_caller(self):
+        """Positive half: the sanctioned attach path really does make the call,
+        so the origin guard above cannot pass vacuously."""
+        hits = _facade_calls(_RUNTIME_MANAGER, {"mark_alive_runtime_running"})
+        assert hits, (
+            f"{_RUNTIME_MANAGER.name} is sanctioned for mark_alive_runtime_running "
+            "but never calls it -- the guard would then be vacuous."
         )
 
-    @pytest.mark.parametrize(
-        "method", ["mark_alive_runtime_running", "mark_runtime_off"]
-    )
+    @pytest.mark.parametrize("method", ["mark_runtime_off"])
     def test_zero_caller_guards_are_not_vacuous(self, tmp_path, method):
         """A "no callers" assertion is worthless if the detector cannot see a
         caller. Plant one and prove it is found."""

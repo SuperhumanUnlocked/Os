@@ -39,6 +39,7 @@ import httpx2
 
 from ..config.runtimes_loader import _instance_to_profile
 from ..config.runtimes_schema import (
+    ControlState,
     HeavyState,
     ProfileConfig,
     RuntimesConfig,
@@ -55,6 +56,7 @@ from ._health import (
     health_poll,
     warmup,
 )
+from ._observation import ReadinessState
 
 if TYPE_CHECKING:
     from Gepetto.EC.registry.runtime_lifecycle_store import RuntimeLifecycleStore
@@ -134,6 +136,16 @@ class RuntimeManager:
 
         self._state = HeavyState.STOPPED
         self._active_profile: Optional[ProfileConfig] = None
+
+        # Scope-global control facts (BL-143 AP-2B). Both are set EXPLICITLY and
+        # never inferred from _active_task: that field says whether this process
+        # is busy, which is not the same question as whether this Router knows
+        # what it controls. Startup begins not knowing.
+        self._control_state = ControlState.RECONCILING
+        self._control_diagnostic: Optional[str] = None
+        self._readiness = ReadinessState.INDETERMINATE
+        self._instance_id: Optional[str] = None
+
         self._since = datetime.now(timezone.utc)
         self._last_error: Optional[str] = None
         self._activity: Optional[str] = None
@@ -207,7 +219,12 @@ class RuntimeManager:
         self._since = datetime.now(timezone.utc)
         self._last_error = error[:200]
         self._activity = None
-        self._active_task = None
+        # _active_task is deliberately NOT cleared here. Every _set_error call
+        # site is inside load_profile, whose `finally` clears the task where it
+        # actually finishes; clearing it early published "no operation running"
+        # while the coroutine was still executing, so try_begin_load admitted a
+        # second load that then blocked on _operation_lock instead of being
+        # refused with 409.
         logger.error(f"Heavy ERROR: {error}")
 
     def get_status(self) -> dict:
@@ -231,6 +248,173 @@ class RuntimeManager:
         if self._state == HeavyState.READY and self._active_profile:
             return self._active_profile
         return None
+
+    # =========================================================================
+    # Startup Control Reconciliation (BL-143 AP-2B)
+    # =========================================================================
+
+    # Row outcomes that conclusively say "no live runtime here".
+    _CONCLUSIVE_ABSENT_ACTIONS = frozenset({"NOOP_OFF", "WROTE_OFF"})
+    # Row outcomes that mean the scope could not be resolved at all.
+    _INCONCLUSIVE_ACTIONS = frozenset({"NO_WRITE_INDETERMINATE", "WRITE_FAILED"})
+
+    def get_control_state(self) -> ControlState:
+        """Scope-global control state. Explicit, never derived."""
+        return self._control_state
+
+    def get_readiness(self) -> ReadinessState:
+        """Readiness axis, independent of control state and of HeavyState."""
+        return self._readiness
+
+    def get_instance_id(self) -> Optional[str]:
+        """Incarnation identity of the attached runtime, if any."""
+        return self._instance_id
+
+    def reconcile_control(self, results) -> ControlState:
+        """Consume startup reconciliation results and settle the control state.
+
+        The scope is resolved only when EVERY row gave a conclusive answer. One
+        inconclusive row is enough to leave the whole scope UNRESOLVED: control
+        is a scope-global fact, and a Router that attaches while one runtime's
+        status is unknown is claiming knowledge it does not have.
+
+        Verdicts:
+          - exactly one live row, every other row conclusively absent -> attach
+          - no live row, every row conclusive                         -> STOPPED, CONTROLLED
+          - anything inconclusive, or more than one live row          -> UNRESOLVED
+
+        Returns the settled ControlState. Never raises.
+        """
+        rows = list(results or ())
+
+        alive = [r for r in rows if r.action.value == "NO_WRITE_ALIVE"]
+        inconclusive = [r for r in rows if r.action.value in self._INCONCLUSIVE_ACTIONS]
+        unknown_action = [
+            r for r in rows
+            if r.action.value not in self._CONCLUSIVE_ABSENT_ACTIONS
+            and r.action.value != "NO_WRITE_ALIVE"
+            and r.action.value not in self._INCONCLUSIVE_ACTIONS
+        ]
+
+        if inconclusive or unknown_action:
+            return self._unresolved(self._aggregate(inconclusive + unknown_action))
+
+        if len(alive) > 1:
+            return self._unresolved(
+                "more than one live runtime in an exclusive Heavy scope: "
+                + ", ".join(sorted(r.runtime_profile_id for r in alive))
+            )
+
+        if not alive:
+            # Every row answered, and every answer was "not here".
+            self._control_state = ControlState.CONTROLLED
+            self._control_diagnostic = None
+            self._readiness = ReadinessState.INDETERMINATE
+            self._instance_id = None
+            self._active_profile = None
+            self._set_state(HeavyState.STOPPED)
+            logger.info(
+                "Control reconciled: %d row(s), none alive -> STOPPED/CONTROLLED",
+                len(rows),
+            )
+            return self._control_state
+
+        return self._attach(alive[0])
+
+    def _attach(self, result) -> ControlState:
+        """Attach exactly one verified-live runtime. COMMIT BEFORE PUBLISH.
+
+        The persisted status is written FIRST and only a successful write earns
+        the in-memory publish. The other order would leave this process serving
+        an _active_profile the Registry never agreed to — and on the next
+        restart nothing would recover it, because the row would still read OFF.
+
+        Any failure at any step leaves the scope UNRESOLVED with nothing
+        published: a half-attached runtime is worse than an unattached one.
+        """
+        profile_id = result.runtime_profile_id
+
+        try:
+            profile = self._project_row(profile_id)
+        except Exception as e:  # noqa: BLE001 — a row we cannot project is not attachable
+            return self._unresolved(
+                f"{profile_id}: profile could not be projected from its Registry "
+                f"row ({type(e).__name__}: {e})"
+            )
+
+        if self._lifecycle_store is None:
+            return self._unresolved(
+                f"{profile_id}: verified alive but no lifecycle writer is wired; "
+                "refusing to publish an attach the Registry never recorded"
+            )
+
+        # COMMIT
+        try:
+            committed = self._lifecycle_store.mark_alive_runtime_running(profile_id)
+        except Exception as e:  # noqa: BLE001 — illegal edge, empty endpoint, DB fault
+            return self._unresolved(
+                f"{profile_id}: verified alive but the lifecycle write was "
+                f"refused ({type(e).__name__}: {e})"
+            )
+
+        if not committed:
+            return self._unresolved(
+                f"{profile_id}: verified alive but the Registry row disappeared "
+                "before it could be marked RUNNING"
+            )
+
+        # PUBLISH — only now.
+        self._active_profile = profile
+        self._instance_id = result.instance_id
+        self._control_state = ControlState.CONTROLLED
+        self._control_diagnostic = None
+        # Attached, not verified ready: this process ran no health poll and no
+        # warmup for this incarnation. WO-6b owns establishing readiness.
+        self._readiness = ReadinessState.INDETERMINATE
+        self._set_state(HeavyState.RUNNING, "Re-acquired at startup")
+
+        logger.info(
+            "Control reconciled: attached %s (instance_id=%s) -> RUNNING/CONTROLLED",
+            profile_id, result.instance_id,
+        )
+        return self._control_state
+
+    def _project_row(self, profile_id: str) -> ProfileConfig:
+        """Project exactly ONE Registry row into a ProfileConfig.
+
+        Deliberately not _get_live_profiles: that projects every row and is
+        all-or-nothing, so one unrelated malformed row would block an otherwise
+        valid attach. Attaching one runtime should depend on one row.
+        """
+        from Gepetto.EC.registry.store import RegistryStore
+
+        if self._registry_store is not None:
+            instance = self._registry_store.get_instance(profile_id)
+        else:
+            with RegistryStore() as store:
+                instance = store.get_instance(profile_id)
+
+        if instance is None:
+            raise LookupError(f"no Registry row for {profile_id!r}")
+
+        return _instance_to_profile(instance, self.config.runtime_target)
+
+    def _unresolved(self, diagnostic: str) -> ControlState:
+        """Settle as UNRESOLVED, publishing nothing."""
+        self._control_state = ControlState.UNRESOLVED
+        self._control_diagnostic = diagnostic
+        self._readiness = ReadinessState.INDETERMINATE
+        logger.warning("Control unresolved: %s", diagnostic)
+        return self._control_state
+
+    @staticmethod
+    def _aggregate(rows) -> str:
+        """One diagnostic naming every row that prevented resolution."""
+        return "; ".join(
+            f"{r.runtime_profile_id}[{r.action.value}]"
+            + (f": {r.diagnostic}" if r.diagnostic else "")
+            for r in rows
+        ) or "scope could not be resolved"
 
     # =========================================================================
     # Profile Lookup

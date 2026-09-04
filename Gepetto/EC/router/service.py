@@ -216,17 +216,23 @@ async def lifespan(app: FastAPI):
     # yields all-indeterminate and leaves every row untouched, never blocking
     # startup beyond one observation timeout. The observer is bound here (the
     # only place that knows the agent address); the reconciler stays
-    # device-neutral. ALIVE is observed but never written back in this AP.
+    # device-neutral. A single verified-live runtime is then re-acquired by
+    # manager.reconcile_control below; readiness is NOT established here.
     from functools import partial
 
     from .bootstrap import reconcile_runtime_state_at_startup
     from .core._observation import observe_runtime
     try:
-        await reconcile_runtime_state_at_startup(
+        reconcile_results = await reconcile_runtime_state_at_startup(
             registry_store, lifecycle_store, partial(observe_runtime, agent_url),
         )
+        # Settle scope-global control from those results: attach exactly one
+        # verified-live runtime, or record why the scope stayed unresolved.
+        _runtime_manager.reconcile_control(reconcile_results)
     except Exception as e:
-        # Best-effort: reconciliation must never block bootstrap.
+        # Best-effort: reconciliation must never block bootstrap. The manager
+        # then stays RECONCILING — it never claims CONTROLLED on a pass that
+        # did not finish.
         logger.warning(
             "Bootstrap runtime state reconciliation raised unexpectedly: %s", e,
         )

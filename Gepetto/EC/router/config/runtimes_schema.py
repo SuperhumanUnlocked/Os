@@ -35,21 +35,52 @@ from Gepetto.config.models import RuntimeTargetConfig
 class HeavyState(str, Enum):
     """
     Heavy Slot states.
-    
+
     State Machine:
     STOPPED → STARTING → CHECKING → WARMING → READY
                                                ↓
     STOPPED ← STOPPING ←───────────────────────┘
         ↑
       ERROR ← (any failure)
+
+    RUNNING is the re-acquisition state (BL-143 AP-2B): a runtime this Router
+    did NOT start, verified alive and attached at startup. It is deliberately
+    NOT READY — this process never ran the health poll or the warmup for that
+    incarnation, so claiming READY would assert a check nobody performed.
+    Readiness for an attached runtime is a separate axis (see ControlState's
+    companion readiness field on RuntimeManager).
     """
     STOPPED = "STOPPED"
     STARTING = "STARTING"
     CHECKING = "CHECKING"
     WARMING = "WARMING"
     READY = "READY"
+    RUNNING = "RUNNING"
     STOPPING = "STOPPING"
     ERROR = "ERROR"
+
+
+class ControlState(str, Enum):
+    """Whether this Router knows what it controls — a SCOPE-GLOBAL fact.
+
+    Deliberately explicit and never derived from _active_task: a task field
+    answers "is something running in this process", which is a different
+    question from "do I know the physical truth of the Heavy scope".
+
+    RECONCILING   — startup reconciliation has not concluded. The initial
+                    value, and the value that survives a reconciliation that
+                    crashed: it blocks rather than inventing certainty.
+    CONTROLLED    — the scope was fully resolved. Either exactly one runtime
+                    was verified alive and attached, or every row was
+                    conclusively not-alive.
+    UNRESOLVED    — the scope could not be resolved: an inconclusive
+                    observation, a failed write, more than one live runtime,
+                    or a row that would not project. Nothing is published.
+    """
+
+    RECONCILING = "RECONCILING"
+    CONTROLLED = "CONTROLLED"
+    UNRESOLVED = "UNRESOLVED"
 
 
 class OllamaModelConfig(BaseModel):
