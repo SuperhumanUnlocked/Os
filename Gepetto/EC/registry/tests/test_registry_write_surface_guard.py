@@ -263,3 +263,102 @@ class TestGuardSelfCheck:
         f.write_text("def oops(\n", encoding="utf-8")
         with pytest.raises(SyntaxError):
             _raw_write_calls(f)
+
+
+# Lifecycle facade caller guard (BL-143 AP-2A)
+
+
+# The facade's own module defines these methods; it is never a "caller".
+_FACADE_DEFINITION_HOME = _LIFECYCLE
+
+# Which production files may invoke each RuntimeLifecycleStore write method.
+# One sanctioned Heavy reconciler, named here, is the whole point of AP-2A: a
+# second caller is a second writer, and two writers cannot agree on when a row
+# is dead.
+_RECONCILER = _REPO_ROOT / "Gepetto" / "EC" / "router" / "core" / "_reconciler.py"
+
+_SANCTIONED_FACADE_CALLERS: dict[str, set[Path]] = {
+    "mark_dead_runtime_off": {_RECONCILER},
+    # No production caller. The convenience helper exists for a direct OFF
+    # write; the dead-runtime path goes through mark_dead_runtime_off, which
+    # traverses the edges atomically. An empty set is a tripwire — the first
+    # production caller must be classified here deliberately.
+    "mark_runtime_off": set(),
+}
+
+
+def _facade_calls(py_file: Path, names: set[str]) -> list[tuple[str, int]]:
+    """Return (method, lineno) for each ``<expr>.<name>(...)`` call."""
+    tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+    return [
+        (node.func.attr, node.lineno)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr in names
+    ]
+
+
+class TestSingleSanctionedLifecycleCaller:
+    """Exactly one production reconciler writes dead-runtime status."""
+
+    def test_sanctioned_caller_files_exist(self):
+        # A caller path that rots to a nonexistent file silently widens the guard.
+        for files in _SANCTIONED_FACADE_CALLERS.values():
+            for f in files:
+                assert f.is_file(), f"Sanctioned facade caller missing: {f}"
+
+    def test_facade_defines_every_guarded_method(self):
+        # Guarding a method the facade does not define is a dead rule.
+        source = _FACADE_DEFINITION_HOME.read_text(encoding="utf-8")
+        for name in _SANCTIONED_FACADE_CALLERS:
+            assert f"def {name}(" in source, (
+                f"{name} is guarded but not defined in {_FACADE_DEFINITION_HOME.name}"
+            )
+
+    def test_no_lifecycle_facade_call_outside_sanctioned_callers(self):
+        guarded = set(_SANCTIONED_FACADE_CALLERS)
+        violations: list[str] = []
+        for root in _SCAN_ROOTS:
+            if not root.is_dir():
+                continue
+            for py in _iter_production_files(root):
+                if py == _FACADE_DEFINITION_HOME:
+                    continue
+                for method, lineno in _facade_calls(py, guarded):
+                    if py not in _SANCTIONED_FACADE_CALLERS.get(method, set()):
+                        rel = py.relative_to(_REPO_ROOT)
+                        violations.append(f"{rel}:{lineno}: .{method}()")
+
+        assert not violations, (
+            "RuntimeLifecycleStore write called outside its sanctioned caller. "
+            "BL-143 AP-2A: exactly one Heavy reconciler converges dead runtimes "
+            "to OFF. Route the call through it, or -- if this is a deliberately "
+            "new sanctioned caller -- add it to _SANCTIONED_FACADE_CALLERS with "
+            "a comment. Offenders:\n" + "\n".join(f"  {v}" for v in violations)
+        )
+
+    def test_reconciler_is_the_only_dead_runtime_caller(self):
+        """Positive half: the sanctioned caller really does make the call, so
+        the guard above cannot pass by the method having no caller at all."""
+        hits = _facade_calls(_RECONCILER, {"mark_dead_runtime_off"})
+        assert hits, (
+            f"{_RECONCILER.name} is sanctioned for mark_dead_runtime_off but "
+            "never calls it — the guard would then be vacuous."
+        )
+
+    def test_mark_runtime_off_has_no_production_caller(self):
+        """Pinned explicitly: the direct-OFF helper must not become a second
+        dead-runtime path beside the atomic one."""
+        callers: list[str] = []
+        for root in _SCAN_ROOTS:
+            if not root.is_dir():
+                continue
+            for py in _iter_production_files(root):
+                if py == _FACADE_DEFINITION_HOME:
+                    continue
+                for _, lineno in _facade_calls(py, {"mark_runtime_off"}):
+                    callers.append(f"{py.relative_to(_REPO_ROOT)}:{lineno}")
+        assert not callers, (
+            "mark_runtime_off gained a production caller: " + ", ".join(callers)
+        )

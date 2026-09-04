@@ -64,6 +64,7 @@ VALID_TRANSITIONS = {
 DEAD_RUNTIME_RECONCILE_PATH: dict[str, tuple[str, ...]] = {
     "LOADING": ("ERROR", "OFF"),
     "RUNNING": ("OFF",),
+    "ERROR":   ("OFF",),
 }
 
 # Runtimes considered always-on. The endpoint invariant in update_status()

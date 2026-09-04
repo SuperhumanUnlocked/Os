@@ -211,22 +211,24 @@ async def lifespan(app: FastAPI):
     set_clients_registry_store(registry_store)
     set_clients_mk_store(mk_store)
 
-    # Bootstrap stale-state cleanup. Demotes runtime_instances rows that claim
-    # LOADING/RUNNING but have no live container on the Spark-Agent. Best-effort
-    # — a dead agent yields all-probe-failed and leaves rows untouched, never
-    # blocking startup beyond the per-probe timeout budget.
-    from .bootstrap import cleanup_stale_runtime_state
+    # Bootstrap runtime state reconciliation. Converges every Heavy row whose
+    # runtime is VERIFIED absent to OFF. Best-effort — an unreachable agent
+    # yields all-indeterminate and leaves every row untouched, never blocking
+    # startup beyond one observation timeout. The observer is bound here (the
+    # only place that knows the agent address); the reconciler stays
+    # device-neutral. ALIVE is observed but never written back in this AP.
+    from functools import partial
+
+    from .bootstrap import reconcile_runtime_state_at_startup
+    from .core._observation import observe_runtime
     try:
-        cleanup_counters = await cleanup_stale_runtime_state(
-            registry_store, lifecycle_store, agent_url,
-        )
-        logger.info(
-            "Bootstrap stale-state cleanup: %s", cleanup_counters,
+        await reconcile_runtime_state_at_startup(
+            registry_store, lifecycle_store, partial(observe_runtime, agent_url),
         )
     except Exception as e:
-        # Best-effort: cleanup must never block bootstrap.
+        # Best-effort: reconciliation must never block bootstrap.
         logger.warning(
-            "Bootstrap stale-state cleanup raised unexpectedly: %s", e,
+            "Bootstrap runtime state reconciliation raised unexpectedly: %s", e,
         )
 
     logger.info("Router service ready (agent_url=%s)", agent_url)
