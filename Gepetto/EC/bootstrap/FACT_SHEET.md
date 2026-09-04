@@ -19,8 +19,8 @@
 
 **Component:** Gepetto.EC.Bootstrap
 **Fact Sheet Version:** v1.0.0
-**Describes Code Version:** v0.1.0-dev (`__version__`), branch state after BL-085 AP-X-3
-**Last Updated:** 2026-08-31
+**Describes Code Version:** v0.1.0-dev (`__version__`), branch state after BL-138 AP-7a
+**Last Updated:** 2026-09-04
 **Maintainer:** Mirko Kubin
 **Status:** Active — decision core, apply, entry wrappers and operator CLI all delivered. The legacy PowerShell launcher no longer exists.
 
@@ -414,7 +414,7 @@ triggers Gepetto/EC/bootstrap/**
 member   pytest:Gepetto/EC/bootstrap        ORACLE / INDEPENDENT
 ```
 
-A change confined to `Gepetto/EC/bootstrap/**` therefore plans **T1, 1 of 59
+A change confined to `Gepetto/EC/bootstrap/**` therefore plans **T1, 1 of 88
 families, no GLOBAL reason**. That containment is why this module is cheap to
 change — and why a stray edit outside the prefix is expensive.
 `Gepetto/bin/**` is **not** catalogued: any wrapper edit is
