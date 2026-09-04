@@ -91,6 +91,7 @@ _SANCTIONED_WRITE_ORIGINS: dict[str, set[Path]] = {
     # Facade-backed: S2 lifecycle via RuntimeLifecycleStore.
     "update_status": {_LIFECYCLE},
     "reconcile_dead_runtime_to_off": {_LIFECYCLE},
+    "reconcile_alive_runtime_to_running": {_LIFECYCLE},
     # Self-validating direct writer: Assessment-Center-owned bounds. No live
     # production writer yet; the empty set is a tripwire -- the first one must
     # be classified here deliberately.
@@ -279,6 +280,11 @@ _RECONCILER = _REPO_ROOT / "Gepetto" / "EC" / "router" / "core" / "_reconciler.p
 
 _SANCTIONED_FACADE_CALLERS: dict[str, set[Path]] = {
     "mark_dead_runtime_off": {_RECONCILER},
+    # BL-143 AP-2B ships the contract without a consumer: the attach path that
+    # may assert verified ALIVE + MATCH arrives in AP-2B WO-5 and must be named
+    # here when it does. An empty set is a tripwire, not an oversight -- a write
+    # to RUNNING on an unverified fact is exactly what this pin exists to stop.
+    "mark_alive_runtime_running": set(),
     # No production caller. The convenience helper exists for a direct OFF
     # write; the dead-runtime path goes through mark_dead_runtime_off, which
     # traverses the edges atomically. An empty set is a tripwire — the first
@@ -361,4 +367,46 @@ class TestSingleSanctionedLifecycleCaller:
                     callers.append(f"{py.relative_to(_REPO_ROOT)}:{lineno}")
         assert not callers, (
             "mark_runtime_off gained a production caller: " + ", ".join(callers)
+        )
+
+    def test_mark_alive_runtime_running_has_no_production_caller(self):
+        """BL-143 AP-2B ships the alive-attach contract WITHOUT a consumer.
+
+        A write to RUNNING is only as trustworthy as the caller's assertion that
+        the runtime was observed ALIVE and that the incarnation MATCHES the row.
+        Until a caller that establishes both exists, zero is the correct number
+        of callers -- and it has to be pinned, or the first careless one lands
+        unnoticed.
+        """
+        callers: list[str] = []
+        for root in _SCAN_ROOTS:
+            if not root.is_dir():
+                continue
+            for py in _iter_production_files(root):
+                if py == _FACADE_DEFINITION_HOME:
+                    continue
+                for _, lineno in _facade_calls(py, {"mark_alive_runtime_running"}):
+                    callers.append(f"{py.relative_to(_REPO_ROOT)}:{lineno}")
+        assert not callers, (
+            "mark_alive_runtime_running gained a production caller before its "
+            "sanctioned one was declared: " + ", ".join(callers)
+        )
+
+    @pytest.mark.parametrize(
+        "method", ["mark_alive_runtime_running", "mark_runtime_off"]
+    )
+    def test_zero_caller_guards_are_not_vacuous(self, tmp_path, method):
+        """A "no callers" assertion is worthless if the detector cannot see a
+        caller. Plant one and prove it is found."""
+        planted = tmp_path / "planted_caller.py"
+        planted.write_text(
+            f"def go(lifecycle):\n    return lifecycle.{method}('p1')\n",
+            encoding="utf-8",
+        )
+        assert _facade_calls(planted, {method}) == [(method, 2)]
+
+    def test_guarded_methods_cover_both_reconciliation_contracts(self):
+        """Both mirror contracts are pinned; neither may drift out of the guard."""
+        assert {"mark_dead_runtime_off", "mark_alive_runtime_running"} <= set(
+            _SANCTIONED_FACADE_CALLERS
         )
