@@ -417,7 +417,12 @@ class TestContainment:
             ChangeKind.ADDED,
         )
         assert plan.requested_gate is GateLevel.T1
-        assert tuple(plan.family_ids) == ("ec_bootstrap.start_decision_core",)
+        # BL-138 AP-10 WO-B: the ownership ratchet is selected by every
+        # `test_*.py` in the changeset -- supplemental, so it adds a Family
+        # without answering the mapping question the rest of this asserts.
+        assert tuple(plan.family_ids) == (
+            "dev.ownership_ratchet", "ec_bootstrap.start_decision_core",
+        )
 
     def test_a_bounded_plan_selects_one_ordinary_pytest_batch(self, catalog):
         plan = self._plan(catalog, [f"{BOOTSTRAP_PREFIX}plan.py"])

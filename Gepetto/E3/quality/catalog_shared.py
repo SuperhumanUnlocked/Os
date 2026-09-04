@@ -25,10 +25,12 @@ from __future__ import annotations
 from .contracts import (
     SCHEMA_VERSION,
     EdgeQuality,
+    EvidenceCategory,
     EvidenceFamily,
     EvidenceMember,
     MemberDerivation,
     MemberRole,
+    ObservationScope,
 )
 
 PYTEST_PROVIDER = "pytest"
@@ -74,6 +76,13 @@ def _family(
     *,
     semantic_proof_required: bool = True,
     non_vacuity_required: bool = False,
+    # BL-138 AP-10 WO-A. Thirteen of the fifteen Families here are shipped-runtime
+    # evidence despite the `cross.` id prefix -- that prefix means "spans two
+    # owners", which is a different axis from 6.7's evidence category. The two
+    # that are not override it. Re-derived and checked for all 88 Families by
+    # `tests/test_evidence_category.py`; the default is a convenience, never the
+    # authority.
+    evidence_category: EvidenceCategory = EvidenceCategory.PRODUCT,
 ) -> EvidenceFamily:
     return EvidenceFamily(
         schema_version=SCHEMA_VERSION,
@@ -81,6 +90,8 @@ def _family(
         property=property,
         owner=owner,
         category=category,
+        evidence_category=evidence_category,
+        observation_scope=ObservationScope.NOT_ASSESSED,
         triggers=triggers,
         edge_quality=edge_quality,
         fallback=("GLOBAL" if edge_quality is EdgeQuality.INCOMPLETE else f"OWNER:{owner}"),
@@ -435,6 +446,11 @@ def cross_domain_families() -> tuple[EvidenceFamily, ...]:
                 ),
             ),
             non_vacuity_required=True,
+            # BL-138 AP-10 WO-A. Nine of its ten triggers are product modules,
+            # but the tenth -- `Gepetto/tests/test_dto_discipline.py`, which is
+            # also its oracle -- sits directly under `Gepetto/`, a subtree
+            # holding both regions. Fail-closed CROSS.
+            evidence_category=EvidenceCategory.CROSS,
         ),
         _family(
             "cross.worker_tool_surface",
@@ -758,5 +774,9 @@ def cross_domain_families() -> tuple[EvidenceFamily, ...]:
                 required=False,
             ),),
             semantic_proof_required=False,
+            # BL-138 AP-10 WO-A. `Gepetto/smoke_test.ps1` sits directly under
+            # `Gepetto/`, whose subtree holds both regions, so it resolves to
+            # neither -- fail-closed CROSS.
+            evidence_category=EvidenceCategory.CROSS,
         ),
     )

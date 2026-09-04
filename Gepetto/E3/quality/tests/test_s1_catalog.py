@@ -441,6 +441,7 @@ class TestS1Planning:
                 for boundary in catalog.owner_boundaries
             ),
             catalog.irrelevant_surfaces,
+            catalog.machine_consumed_documents,
         )
         contained = plan_development(
             changeset(complete_catalog, entry(path)), complete_catalog
@@ -485,6 +486,7 @@ class TestCatalogValidation:
             tuple(reversed(catalog.provider_contexts)),
             tuple(reversed(catalog.owner_boundaries)),
             tuple(reversed(catalog.irrelevant_surfaces)),
+            tuple(reversed(catalog.machine_consumed_documents)),
         )
         assert serialize(reordered) == serialize(catalog)
         assert reordered.digest == catalog.digest
@@ -504,6 +506,7 @@ class TestCatalogValidation:
             catalog.provider_contexts,
             catalog.owner_boundaries,
             catalog.irrelevant_surfaces,
+            catalog.machine_consumed_documents,
         )
         assert changed.digest != catalog.digest
 
@@ -515,6 +518,7 @@ class TestCatalogValidation:
                 catalog.provider_contexts,
                 catalog.owner_boundaries,
                 catalog.irrelevant_surfaces,
+                catalog.machine_consumed_documents,
             )
         boundary = catalog.boundary("S1")
         unknown = replace(
@@ -528,4 +532,5 @@ class TestCatalogValidation:
                 catalog.provider_contexts,
                 tuple(unknown if item.owner == "S1" else item for item in catalog.owner_boundaries),
                 catalog.irrelevant_surfaces,
+                catalog.machine_consumed_documents,
             )

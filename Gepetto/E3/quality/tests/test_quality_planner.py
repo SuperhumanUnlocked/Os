@@ -117,6 +117,7 @@ def with_complete_boundary(catalog: EvidenceCatalog, owner: str) -> EvidenceCata
             for boundary in catalog.owner_boundaries
         ),
         catalog.irrelevant_surfaces,
+        catalog.machine_consumed_documents,
     )
 
 
@@ -152,8 +153,12 @@ class TestBoundedSelection:
         )
         plan = plan_development(change, catalog)
         assert plan.requested_gate is GateLevel.T1
+        # BL-138 AP-10 WO-B: the third path is a `test_*.py`, so the ownership
+        # ratchet joins the union. Still bounded, still no duplicates, which is
+        # what this test is for.
         assert plan.family_ids == (
-            "dev.lane_provenance", "s1.workspace_path_containment",
+            "dev.lane_provenance", "dev.ownership_ratchet",
+            "s1.workspace_path_containment",
         )
         references = [
             (ref.family_id, ref.member_id) for batch in plan.batches for ref in batch.members
@@ -161,6 +166,11 @@ class TestBoundedSelection:
         assert references == [
             ("dev.lane_provenance",
              "pytest:Gepetto/E3/devtools/tests/test_provenance.py"),
+            # BL-138 AP-10 WO-B. One member, and it is the ratchet's own oracle:
+            # the Family it belongs to proves ownership of collected nodes, so a
+            # changeset naming a `test_*.py` binds it too.
+            ("dev.ownership_ratchet",
+             "pytest:Gepetto/E3/devtools/tests/test_ownership_ratchet.py"),
         ] + [
             ("s1.workspace_path_containment", member.id)
             for member in sorted(
@@ -265,6 +275,7 @@ class TestContainment:
             catalog.provider_contexts,
             catalog.owner_boundaries,
             catalog.irrelevant_surfaces,
+            catalog.machine_consumed_documents,
         )
         path = "Gepetto/mystery.py"
         plan = plan_development(changeset(custom, snapshot_entry(path)), custom)
@@ -383,6 +394,7 @@ class TestDeterminismAndValidation:
             tuple(reversed(catalog.provider_contexts)),
             tuple(reversed(catalog.owner_boundaries)),
             tuple(reversed(catalog.irrelevant_surfaces)),
+            tuple(reversed(catalog.machine_consumed_documents)),
         )
         assert reordered.digest == catalog.digest
         path = "Gepetto/EC/file_service/path_resolver.py"
@@ -401,6 +413,7 @@ class TestDeterminismAndValidation:
             catalog.provider_contexts,
             catalog.owner_boundaries,
             catalog.irrelevant_surfaces,
+            catalog.machine_consumed_documents,
         )
         path = original.triggers[0]
         old_plan = plan_development(changeset(catalog, snapshot_entry(path)), catalog)
@@ -424,6 +437,7 @@ class TestDeterminismAndValidation:
             ),
             catalog.owner_boundaries,
             catalog.irrelevant_surfaces,
+            catalog.machine_consumed_documents,
         )
         with pytest.raises(ContractError, match="full_pytest"):
             plan_development(
@@ -448,6 +462,7 @@ class TestDeterminismAndValidation:
             ),
             catalog.owner_boundaries,
             catalog.irrelevant_surfaces,
+            catalog.machine_consumed_documents,
         )
         plan = plan_development(
             changeset(custom, snapshot_entry("Gepetto/unmapped.py")), custom
@@ -470,6 +485,7 @@ class TestDeterminismAndValidation:
                 catalog.provider_contexts,
                 catalog.owner_boundaries,
                 catalog.irrelevant_surfaces,
+                catalog.machine_consumed_documents,
             )
 
     def test_duplicate_owner_path_prefix_authority_fails_closed(self, catalog):
@@ -487,6 +503,7 @@ class TestDeterminismAndValidation:
                 catalog.provider_contexts,
                 catalog.owner_boundaries + (duplicate,),
                 catalog.irrelevant_surfaces,
+                catalog.machine_consumed_documents,
             )
 
     def test_unknown_family_metadata_fails_closed(self, catalog):

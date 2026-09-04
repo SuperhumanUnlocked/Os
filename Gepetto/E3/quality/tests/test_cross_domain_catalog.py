@@ -359,7 +359,15 @@ class TestCrossDomainPlanning:
             entry(evidence, kind=ChangeKind.RENAMED, old_path=production),
         ), catalog)
         assert renamed.requested_gate is GateLevel.T1
-        assert renamed.family_ids == covered
+        # BL-138 AP-10 WO-B: only the RENAME names a `test_*.py`, so only it
+        # picks up the ownership ratchet. The delete above is unchanged, which
+        # is the sharpest available statement that the trigger is a basename
+        # rule and not a broadening one.
+        assert renamed.family_ids == (
+            "cross.action_parameter_parity",
+            "dev.ownership_ratchet",
+            "ec_contracts.declaration_authority",
+        )
 
     def test_structural_cross_domain_addition_fails_closed(self, catalog):
         path = "Gepetto/EC/contracts/provider/new_contract.py"
@@ -416,7 +424,11 @@ class TestCrossDomainCatalogInvariants:
         # 25 since BL-138 AP-7b: `dev.worktree_mode_observation` (dev-infra) and
         # `epoptis.real_observation_contract` (scoped). Two more, still incomplete
         # -- and deliberately so: neither claims a partition of the E3 tree.
-        assert (len(e3.blocking_family_ids), e3.complete) == (25, False)
+        # 26 since BL-138 AP-10 WO-C: `dev.session_write_boundary` (scoped), split
+        # out of `dev.lifecycle_drill_surface`. No evidence entered or left the
+        # catalog -- the same nodes are claimed by two Families instead of one, so
+        # the boundary grew by one and, again, claims no partition of the E3 tree.
+        assert (len(e3.blocking_family_ids), e3.complete) == (26, False)
         assert {
             family_id for family_id, owner in EXPECTED_OWNERS.items() if owner == "S1"
         }.issubset(s1.blocking_family_ids)
@@ -439,6 +451,7 @@ class TestCrossDomainCatalogInvariants:
                 catalog.provider_contexts,
                 tuple(invalid if item.owner == "E3" else item for item in catalog.owner_boundaries),
                 catalog.irrelevant_surfaces,
+                catalog.machine_consumed_documents,
             )
 
     def test_catalog_ordering_digest_and_plan_identity_are_deterministic(self, catalog):
@@ -448,6 +461,7 @@ class TestCrossDomainCatalogInvariants:
             tuple(reversed(catalog.provider_contexts)),
             tuple(reversed(catalog.owner_boundaries)),
             tuple(reversed(catalog.irrelevant_surfaces)),
+            tuple(reversed(catalog.machine_consumed_documents)),
         )
         assert serialize(reordered) == serialize(catalog)
         path = "Gepetto/EC/contracts/tool_failure_contract.py"
@@ -464,6 +478,7 @@ class TestCrossDomainCatalogInvariants:
                 catalog.provider_contexts,
                 catalog.owner_boundaries,
                 catalog.irrelevant_surfaces,
+                catalog.machine_consumed_documents,
             )
         boundaries = tuple(
             replace(
@@ -479,6 +494,7 @@ class TestCrossDomainCatalogInvariants:
                 catalog.provider_contexts,
                 boundaries,
                 catalog.irrelevant_surfaces,
+                catalog.machine_consumed_documents,
             )
 
     def test_module_split_preserves_public_api_and_serialized_round_trip(self, catalog):

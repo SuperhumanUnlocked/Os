@@ -40,6 +40,7 @@ from Gepetto.E3.quality import (
     ContractError,
     EdgeQuality,
     EvidenceCatalog,
+    EvidenceCategory,
     EvidenceFamily,
     EvidenceMember,
     EvidencePlan,
@@ -48,6 +49,7 @@ from Gepetto.E3.quality import (
     GateLevel,
     MemberDerivation,
     MemberRole,
+    ObservationScope,
     OwnerBoundary,
     PlanLifecycle,
     PrivilegeLevel,
@@ -94,6 +96,8 @@ def family(family_id, trigger, member_id, provider=PYTEST_PROVIDER, *, semantic=
         property=f"property:{family_id}",
         owner="E3",
         category="execution_test",
+        evidence_category=EvidenceCategory.DEVINFRA,
+        observation_scope=ObservationScope.BOUNDED,
         triggers=(trigger,),
         edge_quality=EdgeQuality.EXPLICIT,
         fallback="GLOBAL",
@@ -514,6 +518,7 @@ class TestMessagePrecision:
             catalog.provider_contexts,
             (OwnerBoundary("E3", ("owned/",), ("test.pytest",), (), False),),
             catalog.irrelevant_surfaces,
+            catalog.machine_consumed_documents,
         )
         with pytest.raises(ContractError) as raised:
             validate_development_plan(plan, drifted)

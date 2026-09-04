@@ -36,6 +36,7 @@ from .catalog_capabilities import (
 )
 from .catalog_devinfra import (
     DEV_INFRA_FAMILY_IDS,
+    DOCUMENTATION_CONSUMERS,
     ELEVATED_PYTEST_PROVIDER,
     devinfra_families,
 )
@@ -50,11 +51,13 @@ from .catalog_shared import (
 from .contracts import (
     SCHEMA_VERSION,
     EdgeQuality,
+    EvidenceCategory,
     EvidenceFamily,
     EvidenceMember,
     ExecutionContext,
     MemberDerivation,
     MemberRole,
+    ObservationScope,
     PrivilegeLevel,
     catalog_digest,
     require_reachable_marker_exempt_evidence,
@@ -160,6 +163,11 @@ class EvidenceCatalog:
     provider_contexts: tuple[ProviderContext, ...]
     owner_boundaries: tuple[OwnerBoundary, ...]
     irrelevant_surfaces: tuple[str, ...] = ()
+    # BL-138 AP-10 WO-D. Documents a machine reads, so 6.1's documentation-only
+    # exemption may not reach them. Catalog data rather than a planner constant:
+    # what counts as machine-consumed decides whether a change is gated at all,
+    # so it belongs in the digest a plan is bound to.
+    machine_consumed_documents: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         require_schema(self.schema_version, contract="EvidenceCatalog")
@@ -242,6 +250,18 @@ class EvidenceCatalog:
             raise ContractError("catalog.irrelevant_surfaces contains duplicates")
         object.__setattr__(self, "irrelevant_surfaces", tuple(sorted(self.irrelevant_surfaces)))
 
+        if not isinstance(self.machine_consumed_documents, tuple) or not all(
+            isinstance(path, str) and path for path in self.machine_consumed_documents
+        ):
+            raise ContractError(
+                "catalog.machine_consumed_documents must be a tuple of strings"
+            )
+        if len(self.machine_consumed_documents) != len(set(self.machine_consumed_documents)):
+            raise ContractError("catalog.machine_consumed_documents contains duplicates")
+        object.__setattr__(
+            self, "machine_consumed_documents", tuple(sorted(self.machine_consumed_documents))
+        )
+
     def family(self, family_id: str) -> EvidenceFamily:
         for family in self.families:
             if family.id == family_id:
@@ -270,6 +290,7 @@ class EvidenceCatalog:
         return {
             "families": [family.to_dict() for family in self.families],
             "irrelevant_surfaces": list(self.irrelevant_surfaces),
+            "machine_consumed_documents": list(self.machine_consumed_documents),
             "owner_boundaries": [item.to_dict() for item in self.owner_boundaries],
             "provider_contexts": [item.to_dict() for item in self.provider_contexts],
             "schema_version": self.schema_version,
@@ -286,10 +307,14 @@ class EvidenceCatalog:
             required=(
                 "schema_version", "families", "provider_contexts",
                 "owner_boundaries", "irrelevant_surfaces",
+                "machine_consumed_documents",
             ),
             contract="EvidenceCatalog",
         )
-        for field in ("families", "provider_contexts", "owner_boundaries", "irrelevant_surfaces"):
+        for field in (
+            "families", "provider_contexts", "owner_boundaries", "irrelevant_surfaces",
+            "machine_consumed_documents",
+        ):
             if not isinstance(item[field], list):
                 raise ContractError(f"catalog.{field} must be an array")
         return cls(
@@ -298,6 +323,7 @@ class EvidenceCatalog:
             tuple(ProviderContext.from_dict(value) for value in item["provider_contexts"]),
             tuple(OwnerBoundary.from_dict(value) for value in item["owner_boundaries"]),
             tuple(item["irrelevant_surfaces"]),
+            tuple(item["machine_consumed_documents"]),
         )
 
 
@@ -321,6 +347,8 @@ def _family(
     *,
     fallback: str,
     non_vacuity_required: bool = False,
+    evidence_category: EvidenceCategory,
+    observation_scope: ObservationScope = ObservationScope.NOT_ASSESSED,
 ) -> EvidenceFamily:
     return EvidenceFamily(
         schema_version=SCHEMA_VERSION,
@@ -328,6 +356,8 @@ def _family(
         property=property,
         owner=owner,
         category=category,
+        evidence_category=evidence_category,
+        observation_scope=observation_scope,
         triggers=triggers,
         edge_quality=edge_quality,
         fallback=fallback,
@@ -355,6 +385,12 @@ def _assessment_families() -> tuple[EvidenceFamily, ...]:
             EdgeQuality.EXPLICIT,
             (_pytest_member(contract_tests),),
             fallback="OWNER:E3",
+            # BL-138 AP-10 WO-A. `CROSS` by fail-closed default, not by choice:
+            # nothing under `Gepetto/E3/assessment/` is reached by either the
+            # shipped launchers or the gate drivers, so the tree resolves to
+            # neither region -- while this Family's own test imports product
+            # modules. Unclassifiable is `CROSS` (6.7), so it is never omitted.
+            evidence_category=EvidenceCategory.CROSS,
         ),
     )
 
@@ -458,5 +494,15 @@ def representative_catalog(required_context: ExecutionContext) -> EvidenceCatalo
             # registration exists to remove.
             *capability_boundaries,
         ),
-        irrelevant_surfaces=("Gepetto/EC/file_service/README.md",),
+        # BL-138 AP-10 WO-D corrects a stale exemption found at WO-1: this named
+        # `Gepetto/EC/file_service/README.md`, a path never tracked on any
+        # branch, so the mechanism exempted nothing while the document actually
+        # in that directory planned T2 GLOBAL. Emptied rather than repointed --
+        # since WO-D the documentation-only predicate covers every pure document
+        # by rule, so a hand-named exemption would be a second mechanism for the
+        # same thing and the one that goes stale.
+        irrelevant_surfaces=(),
+        machine_consumed_documents=tuple(
+            document for document, _consumer in DOCUMENTATION_CONSUMERS
+        ),
     )

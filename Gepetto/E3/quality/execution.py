@@ -295,16 +295,22 @@ class ExecutionReceipt:
 
 
 def _batch_identity(batch: ProviderBatch) -> str:
-    identity = digest_payload(
-        "provider-batch-selection-v1",
-        {
-            "context": batch.required_context.to_dict(),
-            "members": [item.to_dict() for item in sorted(
-                batch.members, key=lambda value: (value.family_id, value.member_id)
-            )],
-            "provider": batch.provider,
-        },
-    )
+    # BL-138 AP-10 WO-B. The narrowing enters the identity only when there IS
+    # one. A batch that deselects nothing is the batch that existed before this
+    # WO, and giving it a new id would move every batch id in the catalog for a
+    # field it does not use. When a narrowing exists it is identity-bearing: two
+    # batches binding the same members but running different amounts of evidence
+    # are not the same batch, and a receipt must not be reusable across them.
+    payload = {
+        "context": batch.required_context.to_dict(),
+        "members": [item.to_dict() for item in sorted(
+            batch.members, key=lambda value: (value.family_id, value.member_id)
+        )],
+        "provider": batch.provider,
+    }
+    if batch.deselected_selectors:
+        payload["deselected"] = list(batch.deselected_selectors)
+    identity = digest_payload("provider-batch-selection-v1", payload)
     return f"batch:{identity.partition(':')[2][:20]}"
 
 
@@ -595,10 +601,33 @@ def build_provider_invocation(
             raise ContractError(
                 f"Full pytest scope does not cover substituted selectors {uncovered}"
             )
+        # BL-138 AP-10 WO-B. 6.7 requires an omission to reduce execution, not
+        # only the claim, and this is the whole of the reduction. Deselection
+        # rather than a narrowed scope: `_FULL_PYTEST_SCOPE` keeps naming what
+        # ENTERS, and these name what leaves, so a tree added after the omission
+        # was decided still runs. A selector that matches nothing is inert --
+        # pytest ignores it silently -- which fails in the safe direction: the
+        # evidence runs and is merely unattributed, never the reverse.
+        outside = sorted(
+            selector for selector in batch.deselected_selectors
+            if not any(
+                _selector_path(selector) == scope
+                or _selector_path(selector).startswith(scope + "/")
+                for scope in _FULL_PYTEST_SCOPE
+            )
+        )
+        if outside:
+            raise ContractError(
+                f"Full pytest scope does not cover deselected selectors {outside}"
+            )
+        narrowing = tuple(
+            argument for selector in batch.deselected_selectors
+            for argument in ("--deselect", selector)
+        )
         argv = (
             str(canonical_python), "-m", "pytest", *trace_plugin_argv(plan, batch),
             *_FULL_PYTEST_SCOPE, *_full_pytest_deselect_argv(plan.lifecycle),
-            *pytest_policy,
+            *narrowing, *pytest_policy,
         )
     elif batch.provider == POWERSHELL_SMOKE_PROVIDER:
         if len(batch.members) != 1:

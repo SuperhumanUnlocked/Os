@@ -214,6 +214,7 @@ def replace_family_members(catalog, owner, *extra):
         catalog.provider_contexts,
         catalog.owner_boundaries,
         catalog.irrelevant_surfaces,
+        catalog.machine_consumed_documents,
     )
 
 

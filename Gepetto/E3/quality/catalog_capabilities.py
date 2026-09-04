@@ -100,10 +100,12 @@ from __future__ import annotations
 from .contracts import (
     SCHEMA_VERSION,
     EdgeQuality,
+    EvidenceCategory,
     EvidenceFamily,
     EvidenceMember,
     MemberDerivation,
     MemberRole,
+    ObservationScope,
 )
 
 PYTEST_PROVIDER = "pytest"
@@ -194,6 +196,15 @@ def _capability_family(
         property=prop,
         owner=owner,
         category=category,
+        evidence_category=EvidenceCategory.PRODUCT,
+        # BL-138 AP-10 WO-A. Every Family this module builds is shipped-runtime
+        # evidence: each one's triggers and member evidence lie wholly inside the
+        # import closure of the launchers in `Gepetto/bin/` and the service table
+        # in `EC/bootstrap/facts.py`. Constant rather than a parameter because a
+        # per-call value here would be 7 copies of one fact -- and it is not
+        # trusted: `tests/test_evidence_category.py` re-derives the category of
+        # all 88 Families structurally and fails on any difference.
+        observation_scope=ObservationScope.NOT_ASSESSED,
         triggers=(f"{root}/**",),
         edge_quality=EdgeQuality.DERIVABLE_COMPLETE,
         fallback=f"OWNER:{owner}",

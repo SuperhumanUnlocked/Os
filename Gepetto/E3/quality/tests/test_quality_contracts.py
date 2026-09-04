@@ -34,6 +34,7 @@ from Gepetto.E3.quality import (
     ChangeSet,
     ContractError,
     EdgeQuality,
+    EvidenceCategory,
     EvidenceFamily,
     EvidenceMember,
     EvidencePlan,
@@ -42,6 +43,7 @@ from Gepetto.E3.quality import (
     MemberDerivation,
     MemberRef,
     MemberRole,
+    ObservationScope,
     PlanLifecycle,
     PlanReason,
     PrivilegeLevel,
@@ -80,6 +82,8 @@ def family(
         property="protected property",
         owner="S1",
         category="functional",
+        evidence_category=EvidenceCategory.DEVINFRA,
+        observation_scope=ObservationScope.BOUNDED,
         triggers=("Gepetto/EC/file_service/**", "Gepetto/EC/contracts/**"),
         edge_quality=edge_quality,
         fallback=fallback,
@@ -172,6 +176,11 @@ class TestFamilyValidity:
             ("property", "other protected property"),
             ("owner", "M2"),
             ("category", "execution_process_integrity"),
+            # BL-138 AP-10 WO-A. Both new fields are catalog identity: a
+            # re-categorisation or a re-declared observation scope changes what
+            # a plan may omit, so it must invalidate a plan built before it.
+            ("evidence_category", "cross"),
+            ("observation_scope", "repo_wide"),
             ("triggers", ["Gepetto/M2/**"]),
             ("edge_quality", "DERIVABLE_COMPLETE"),
             ("fallback", "GLOBAL"),
@@ -217,6 +226,8 @@ class TestFamilyValidity:
             "property": "protected property",
             "owner": "S1",
             "category": "functional",
+            "evidence_category": "devinfra",
+            "observation_scope": "bounded",
             "triggers": ["Gepetto/EC/file_service/**"],
             "edge_quality": "EXPLICIT",
             "fallback": None,
@@ -446,6 +457,10 @@ class TestCatalogPlanAndAttestationIdentity:
             "UNMAPPED_CHANGED_PATH", "INCOMPLETE_EDGE", "UNKNOWN_SEMANTIC_OWNER",
             "SHARED_GLOBAL_SURFACE", "STRUCTURAL_EXPANSION", "CATALOG_CHANGE",
             "GLOBAL_TEST_INFRA_CHANGE", "POLICY_REQUIRED_GLOBAL_FALLBACK",
+            # BL-138 AP-10 WO-B. The first code that records a NARROWING rather
+            # than a broadening: 6.7 proportionality dropping devinfra-only
+            # evidence from a T3 whose candidate reaches product only.
+            "DEVINFRA_ONLY_OMITTED",
         }
 
     def test_execution_context_survives_serialization_round_trip(self):

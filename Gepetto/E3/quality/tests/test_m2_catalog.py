@@ -321,6 +321,7 @@ def incomplete_m2_boundary(catalog: EvidenceCatalog) -> EvidenceCatalog:
             for boundary in catalog.owner_boundaries
         ),
         catalog.irrelevant_surfaces,
+        catalog.machine_consumed_documents,
     )
 
 
@@ -334,6 +335,7 @@ def complete_m2_boundary(catalog: EvidenceCatalog) -> EvidenceCatalog:
             for boundary in catalog.owner_boundaries
         ),
         catalog.irrelevant_surfaces,
+        catalog.machine_consumed_documents,
     )
 
 
@@ -741,7 +743,11 @@ class TestM2Planning:
             ),
         ), catalog)
         assert renamed.requested_gate is GateLevel.T1
-        assert renamed.family_ids == ("m2.action_vocabulary",)
+        # BL-138 AP-10 WO-B: the rename names a `test_*.py`, so the ownership
+        # ratchet joins it; the delete above names production only and does not.
+        assert renamed.family_ids == (
+            "dev.ownership_ratchet", "m2.action_vocabulary",
+        )
 
 
 class TestM2CatalogInvariants:
@@ -762,6 +768,7 @@ class TestM2CatalogInvariants:
             tuple(reversed(catalog.provider_contexts)),
             tuple(reversed(catalog.owner_boundaries)),
             tuple(reversed(catalog.irrelevant_surfaces)),
+            tuple(reversed(catalog.machine_consumed_documents)),
         )
         assert serialize(reordered) == serialize(catalog)
         assert reordered.digest == catalog.digest
@@ -787,6 +794,7 @@ class TestM2CatalogInvariants:
             catalog.provider_contexts,
             catalog.owner_boundaries,
             catalog.irrelevant_surfaces,
+            catalog.machine_consumed_documents,
         )
         assert mutated.digest != catalog.digest
         path = "Gepetto/M2/flow/action_registry.py"
@@ -802,6 +810,7 @@ class TestM2CatalogInvariants:
                 catalog.provider_contexts,
                 catalog.owner_boundaries,
                 catalog.irrelevant_surfaces,
+                catalog.machine_consumed_documents,
             )
 
         boundaries = tuple(
@@ -818,4 +827,5 @@ class TestM2CatalogInvariants:
                 catalog.provider_contexts,
                 boundaries,
                 catalog.irrelevant_surfaces,
+                catalog.machine_consumed_documents,
             )
