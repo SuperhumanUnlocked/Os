@@ -15,6 +15,9 @@ Status: "Active"
 Summary: >
   Inspects Docker containers via CLI (inspect, logs, remove).
   Used by /report-failure pipeline to gather post-mortem evidence.
+  Also hosts observe_container: the Docker adapter for the BL-143
+  device-neutral RuntimeObservation contract. Docker vocabulary stops
+  here — callers above receive only the neutral observation.
   No Docker SDK dependency — subprocess only.
 DocID: "da-container-inspector-001"
 Visibility: "Visible"
@@ -43,6 +46,8 @@ from typing import Optional, Tuple
 
 from pydantic import BaseModel, Field
 
+from ...core.models import PresenceState, RuntimeObservation, new_observation
+
 logger = logging.getLogger("spark-agent.docker_inspector")
 
 # ---------------------------------------------------------------------------
@@ -58,7 +63,13 @@ CONTAINER_STATUS_TIMEOUT_SEC = 10.0  # lightweight running-check
 def container_running(name, runner=subprocess.run, timeout=CONTAINER_STATUS_TIMEOUT_SEC):
     """True iff `docker inspect` reports State.Running == true. A missing container
     (non-zero exit) or a timeout is not-running -> False. Injectable runner keeps
-    the docker touchpoint here (the runtime route just delegates)."""
+    the docker touchpoint here (the runtime route just delegates).
+
+    COMPATIBILITY PROBE — not a BL-143 reconciliation observer. It cannot say
+    "I could not tell" (a timeout and a dead container are both False) and it
+    carries no incarnation identity, so it cannot distinguish a container from
+    its replacement. Left untouched for the existing Router alive-guard and
+    bootstrap callers; new reconciliation work uses observe_container below."""
     try:
         cp = runner(
             ["docker", "inspect", "--format", "{{.State.Running}}", name],
@@ -69,6 +80,111 @@ def container_running(name, runner=subprocess.run, timeout=CONTAINER_STATUS_TIME
     except subprocess.TimeoutExpired:
         return False
     return cp.returncode == 0 and (cp.stdout or "").strip().lower() == "true"
+
+
+# ---------------------------------------------------------------------------
+# BL-143 Observation Adapter — docker outcome -> neutral RuntimeObservation
+# ---------------------------------------------------------------------------
+
+# Running state AND full container Id in ONE inspect call: identity has to come
+# from the same observation as liveness, or the pair can describe two different
+# incarnations. .Id is the full 64-hex container id, not the 12-char short form
+# and not the image id — it is newly generated on every `docker run`, which is
+# exactly the "different after recreate" property the contract requires.
+OBSERVE_FORMAT = "{{.State.Running}}|{{.Id}}"
+
+# Docker's proof-of-non-existence. Everything else that exits non-zero (daemon
+# unreachable, permission denied, bad format string) is uncertainty, NOT absence
+# — mistaking a dead daemon for a dead workload is the failure this guards.
+_NOT_FOUND_MARKERS = ("no such object", "no such container")
+
+_EVIDENCE_CLIP = 400
+
+
+def observe_container(
+    name,
+    runner=subprocess.run,
+    timeout=CONTAINER_STATUS_TIMEOUT_SEC,
+) -> RuntimeObservation:
+    """Observe one workload and return a typed, device-neutral observation.
+
+    TOTAL: never raises. Every failure mode resolves to INDETERMINATE carrying a
+    diagnostic, because a reconciler that receives an exception has to invent a
+    verdict, and the verdict it invents is usually "absent".
+
+    Presence is about a LIVE INCARNATION, not about a container record:
+    a successfully inspected container reporting Running=false is ABSENT (there
+    is no live incarnation and the probe proved it), which is also what keeps the
+    legacy boolean alive-guard mapping (True/False/None) exact.
+    """
+    argv = ["docker", "inspect", "--format", OBSERVE_FORMAT, name]
+    facts = {"probe_command": " ".join(argv)}
+
+    try:
+        cp = runner(argv, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return new_observation(
+            name, PresenceState.INDETERMINATE, facts=facts,
+            diagnostic=f"inspect timed out after {timeout}s",
+        )
+    except Exception as e:  # OSError, docker binary missing, injected runner faults
+        return new_observation(
+            name, PresenceState.INDETERMINATE, facts=facts,
+            diagnostic=f"inspect could not be executed: {type(e).__name__}: {e}",
+        )
+
+    stdout = (cp.stdout or "").strip()
+    stderr = (cp.stderr or "").strip()
+    facts["probe_exit_code"] = str(cp.returncode)
+    facts["probe_stdout"] = stdout[:_EVIDENCE_CLIP]
+    facts["probe_stderr"] = stderr[:_EVIDENCE_CLIP]
+
+    if cp.returncode != 0:
+        combined = f"{stderr} {stdout}".lower()
+        if any(marker in combined for marker in _NOT_FOUND_MARKERS):
+            return new_observation(
+                name, PresenceState.ABSENT, facts=facts,
+                diagnostic="inspect proves the workload does not exist",
+            )
+        return new_observation(
+            name, PresenceState.INDETERMINATE, facts=facts,
+            diagnostic=(
+                f"inspect failed (exit {cp.returncode}): "
+                f"{(stderr or stdout or 'no output')[:200]}"
+            ),
+        )
+
+    parts = stdout.split("|")
+    if len(parts) != 2:
+        return new_observation(
+            name, PresenceState.INDETERMINATE, facts=facts,
+            diagnostic=f"unexpected inspect format ({len(parts)} fields): {stdout[:200]}",
+        )
+
+    running_token = parts[0].strip().lower()
+    instance_id = parts[1].strip()
+    facts["observed_running"] = running_token
+    facts["observed_instance_id"] = instance_id[:_EVIDENCE_CLIP]
+
+    if running_token == "false":
+        return new_observation(
+            name, PresenceState.ABSENT, facts=facts,
+            diagnostic="inspect proves no live incarnation (not running)",
+        )
+    if running_token != "true":
+        return new_observation(
+            name, PresenceState.INDETERMINATE, facts=facts,
+            diagnostic=f"unreadable running state: {parts[0].strip()[:100]!r}",
+        )
+    if not instance_id:
+        # M3: a nameless incarnation is indistinguishable from its own
+        # replacement, so "running" alone does not earn ALIVE.
+        return new_observation(
+            name, PresenceState.INDETERMINATE, facts=facts,
+            diagnostic="running reported without incarnation identity",
+        )
+
+    return new_observation(name, PresenceState.ALIVE, instance_id=instance_id, facts=facts)
 
 
 # ---------------------------------------------------------------------------

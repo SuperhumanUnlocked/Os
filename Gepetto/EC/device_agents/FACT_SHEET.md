@@ -3,7 +3,7 @@
 # Component: "Gepetto.EC.DeviceAgents"
 # FilePath: "Gepetto/EC/device_agents/FACT_SHEET.md"
 # Title: "Device Agent — Fact Sheet & Deploy Guide"
-# Version: "1.0.6"
+# Version: "1.0.7"
 # Status: "Production (live on spark-509a)"
 # Summary: >
 #   Authoritative component doc for the device agent: structure, API, deploy
@@ -25,7 +25,36 @@
 `deploy/` = CLI (build/deploy/bootstrap, ops, binding, unit template, `remote/activate.sh` + `remote/bundle_verify.py`). `tests/` in suite (win32 skip: `test_exec_script_success`, POSIX paths — runs for real on device).
 
 ## API
-`/health` (liveness: status, version = `app.__version__`, specs_path, specs_count) · `/info` (inventory, 9 nullable fields from three sources: release-manifest code-adjacent, profile-manifest at parent of `GEPETTO_SCRIPTS_DIR`, identity at `GEPETTO_IDENTITY_FILE`) · `/resolve` (qualified launch contract below) · `/report-failure` (classification + Capability Store) · `/runtime/*` (script execution, Ollama lifecycle).
+`/health` (liveness: status, version = `app.__version__`, specs_path, specs_count) · `/info` (inventory, 9 nullable fields from three sources: release-manifest code-adjacent, profile-manifest at parent of `GEPETTO_SCRIPTS_DIR`, identity at `GEPETTO_IDENTITY_FILE`) · `/resolve` (qualified launch contract below) · `/report-failure` (classification + Capability Store) · `/runtime/*` (script execution, container status, workload observation, Ollama lifecycle).
+
+## Physical runtime observation contract (BL-143)
+`GET /runtime/workload/{name}/observation` → `RuntimeObservation`: the device-neutral, typed observation a reconciler is allowed to act on. Always HTTP 200 — an inability to observe is reported *inside* the contract, never as a transport error.
+
+| Field | Meaning |
+|---|---|
+| `workload_name` | name the observation was requested for |
+| `presence` | `ALIVE` \| `ABSENT` \| `INDETERMINATE` |
+| `instance_id` | opaque incarnation identity, present **iff** `ALIVE`; exact-comparison only, differs after a recreate |
+| `readiness` | `READY` \| `NOT_READY` \| `INDETERMINATE` — **independent axis, never derived from presence** |
+| `physical_evidence` | `{facts: {str: str}, diagnostic: str?}`; `diagnostic` is always set when `INDETERMINATE` |
+| `observed_at` | ISO-8601 UTC instant the probe returned |
+
+Field names and enum values carry **no** runtime-technology vocabulary; the Docker adapter stops at `app/platform/linux/container_inspector.observe_container`, which probes `{{.State.Running}}|{{.Id}}` in one call (liveness and identity must come from the same observation). Docker outcome → presence:
+
+| docker inspect outcome | presence | `instance_id` |
+|---|---|---|
+| exit 0, `true\|<id>` | `ALIVE` | full 64-hex `.Id` |
+| exit 0, `true\|` (no id) | `INDETERMINATE` | — |
+| exit 0, `false\|…` | `ABSENT` | — |
+| exit 0, unreadable running token | `INDETERMINATE` | — |
+| exit 0, field count ≠ 2 | `INDETERMINATE` | — |
+| exit ≠ 0, "no such object/container" | `ABSENT` | — |
+| exit ≠ 0, any other error (daemon down, denied) | `INDETERMINATE` | — |
+| timeout / runner raised | `INDETERMINATE` | — |
+
+Two invariants carry the contract: **absence is never inferred from failure** (only a successful inspect, or docker's own proof of non-existence, yields `ABSENT`), and **`ALIVE` without an incarnation identity is `INDETERMINATE`** — a name or a port survives a recreate and is therefore never an identity. The latter is enforced structurally in the model on both ends of the wire (demote, never raise). Readiness has no probe yet and is always `INDETERMINATE`.
+
+`GET /runtime/container/{name}/running` (bool) remains for the existing S2 alive-guard and bootstrap callers and is **not** a legal reconciliation observer: it cannot express uncertainty and carries no identity.
 
 ## Qualified launch contract
 Each of the six shipped Device Specs owns its model/runtime/image facts and a

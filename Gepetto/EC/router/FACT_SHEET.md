@@ -1,9 +1,9 @@
 # Router vNext - Fact Sheet
 
 **Component:** Gepetto.EC.Router  
-**Fact Sheet Version:** v2.1.1
-**Describes Code Version:** BL-139 AP-6 WO-2
-**Last Updated:** 2026-08-31
+**Fact Sheet Version:** v2.2.0
+**Describes Code Version:** BL-143 AP-1 WO-1
+**Last Updated:** 2026-09-04
 **Maintainer:** Mirko Kubin
 **Status:** Stable
 
@@ -145,7 +145,8 @@ context; Registry Heavy port/path/health facts remain unchanged.
 - **Heavy Slot:** Exclusive GPU slot — only one vLLM/TRT container at a time
 - **ProfileConfig:** strict projection model; Registry-owned `max_seq_len`,
   `WarmupConfig`, and all known `CapabilitiesConfig` flags are required
-- **Alive-Guard:** Agent2 container liveness check (`/runtime/container/{name}/running`); aborts health poll early if container exited
+- **Alive-Guard:** Agent2 container liveness check (`/runtime/container/{name}/running`); aborts health poll early if container exited. Boolean compatibility probe — NOT a BL-143 reconciliation observer (no uncertainty, no incarnation identity)
+- **Physical Runtime Observation (BL-143):** `core/_observation.observe_runtime(agent_url, workload_name)` → `RuntimeObservation` from Agent `GET /runtime/workload/{name}/observation`. Device-neutral and typed: `presence` (`ALIVE`/`ABSENT`/`INDETERMINATE`), `instance_id` (opaque incarnation identity, present **iff** `ALIVE`, exact-comparison, differs after a recreate), `readiness` (independent axis, never derived from presence), `physical_evidence` (`facts` + `diagnostic`), `observed_at`. TOTAL: transport error, timeout, HTTP error, non-JSON body, schema violation and a reply about the wrong workload all yield `INDETERMINATE` with a diagnostic — never `ABSENT`, and no exception escapes. The contract is MIRRORED from the Device Agent (separate deployables) and must change in lockstep
 - **Context Truncation:** Drops oldest messages (keeps system + last) to fit `max_seq_len`
 - **Agent Resolve:** Agent2 must return a complete validated launch; only
   `kv_cache_budget` may be overridden. Agent unavailability, invalid/incomplete
@@ -170,6 +171,11 @@ context; Registry Heavy port/path/health facts remain unchanged.
 - Heavy status with no active runtime/profile identifiers MUST NOT be presented
   as an unknown running profile; STARTING remains attributable to its requested
   typed profile
+- A failure to observe MUST NOT be reported as absence: only a successful
+  observation may yield `ABSENT`
+- `ALIVE` MUST carry an incarnation identity; a name or a port is never an
+  identity (both survive a recreate). `ALIVE` without one is `INDETERMINATE`
+- Readiness MUST NOT be derived from presence
 
 ---
 
@@ -196,6 +202,7 @@ Gepetto/EC/router/
 │   ├── runtime_manager.py              # Heavy Slot orchestrator
 │   ├── _agent_helpers.py               # Agent2 HTTP (resolve, start, stop, failure)
 │   ├── _health.py                      # Health polling, warmup, alive-guard
+│   ├── _observation.py                 # BL-143 typed runtime observation client
 │   ├── engine.py                       # Legacy engine selection + fallback
 │   └── health.py                       # HealthProber (legacy backends)
 ├── config/
