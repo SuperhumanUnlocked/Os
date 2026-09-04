@@ -66,6 +66,7 @@ from .api import (
 from .config import RuntimesConfig, load_config
 from .config.runtimes_loader import load_from_registry
 from .core.health import HealthProber
+from .config.runtimes_schema import ControlState
 from .core.runtime_manager import RuntimeManager
 
 logger = logging.getLogger(__name__)
@@ -228,7 +229,15 @@ async def lifespan(app: FastAPI):
         )
         # Settle scope-global control from those results: attach exactly one
         # verified-live runtime, or record why the scope stayed unresolved.
-        _runtime_manager.reconcile_control(reconcile_results)
+        control_state = _runtime_manager.reconcile_control(reconcile_results)
+        # Readiness is a separate axis and never gates the attach above. It is
+        # asked only of a runtime we already know we control, and it is bounded
+        # so a slow or dead endpoint costs startup seconds, not minutes.
+        if (
+            control_state is ControlState.CONTROLLED
+            and _runtime_manager.get_attached_profile_id() is not None
+        ):
+            await _runtime_manager.evaluate_readiness()
     except Exception as e:
         # Best-effort: reconciliation must never block bootstrap. The manager
         # then stays RECONCILING — it never claims CONTROLLED on a pass that

@@ -33,6 +33,7 @@ DependsOn:
 import asyncio
 import logging
 from datetime import datetime, timezone
+from functools import partial
 from typing import TYPE_CHECKING, Optional
 
 import httpx2
@@ -56,7 +57,8 @@ from ._health import (
     health_poll,
     warmup,
 )
-from ._observation import ReadinessState
+from ._observation import ReadinessState, observe_runtime
+from ._reconciler import reconcile_heavy_scope
 
 if TYPE_CHECKING:
     from Gepetto.EC.registry.runtime_lifecycle_store import RuntimeLifecycleStore
@@ -119,6 +121,7 @@ class RuntimeManager:
         agent_url: str,
         registry_store: Optional["RegistryStore"] = None,
         lifecycle_store: Optional["RuntimeLifecycleStore"] = None,
+        observe=None,
     ):
         """
         Initialize RuntimeManager.
@@ -128,11 +131,18 @@ class RuntimeManager:
         lifecycle_store: single-writer surface for status transitions. If None,
         status writes are silently skipped (no fallback to
         registry_store.update_status — by design).
+        observe: async (workload_name, *, timeout) -> RuntimeObservation, used
+        only by the readiness path's process-loss re-observation. Injected so a
+        test can supply one; defaults to the typed observer bound to this
+        manager's agent_url, so no new configuration is introduced.
         """
         self.config = config
         self._agent_url = agent_url
         self._registry_store = registry_store
         self._lifecycle_store = lifecycle_store
+        self._observe = observe if observe is not None else partial(
+            observe_runtime, agent_url
+        )
 
         self._state = HeavyState.STOPPED
         self._active_profile: Optional[ProfileConfig] = None
@@ -269,6 +279,15 @@ class RuntimeManager:
     def get_instance_id(self) -> Optional[str]:
         """Incarnation identity of the attached runtime, if any."""
         return self._instance_id
+
+    def get_attached_profile_id(self) -> Optional[str]:
+        """Id of the attached profile, independent of readiness.
+
+        get_active_profile() deliberately gates on READY, so it answers None
+        for a runtime that is attached but whose readiness has not been
+        established yet — which is exactly the state right after an attach.
+        """
+        return self._active_profile.id if self._active_profile else None
 
     def reconcile_control(self, results) -> ControlState:
         """Consume startup reconciliation results and settle the control state.
@@ -415,6 +434,245 @@ class RuntimeManager:
             + (f": {r.diagnostic}" if r.diagnostic else "")
             for r in rows
         ) or "scope could not be resolved"
+
+    # =========================================================================
+    # Bounded Readiness Evaluation (BL-143 AP-2B WO-6b)
+    # =========================================================================
+
+    # Startup readiness is a BOUNDED question, not the load-time one. A load may
+    # legitimately wait 900 s for a cold model to come up; an attach is asking
+    # something narrower — "is this already-running runtime serving right now" —
+    # and the honest answer to a slow one is NOT_READY, not a stalled startup.
+    #
+    # health_poll sleeps its backoff entry BEFORE each GET, so a leading 0 buys
+    # an immediate first attempt: an already-serving endpoint answers in one
+    # round-trip. 0+1+2 = 3 s of sleep across three attempts.
+    READINESS_HEALTH_BACKOFF = (0, 1, 2)
+    # Passed to health_poll as its own hard stop...
+    READINESS_HEALTH_TIMEOUT_SEC = 10
+    # ...and enforced again as a wall-clock ceiling around the whole call.
+    # health_poll only checks its own deadline BETWEEN attempts, and its
+    # per-attempt HTTP client timeout plus the alive-guard probe can overshoot
+    # it; startup must not be at the mercy of that arithmetic.
+    READINESS_HEALTH_BUDGET_SEC = 10.0
+    # Backstop around warmup. httpx's own timeout is the one that should fire;
+    # this only catches a call that never returns at all.
+    READINESS_WARMUP_GRACE_SEC = 2.0
+
+    async def evaluate_readiness(self) -> ReadinessState:
+        """Bounded readiness check for an attached runtime. Never raises.
+
+        Readiness is a SEPARATE axis from control: it is evaluated only after
+        the scope is CONTROLLED and something is attached, and it never gates,
+        rolls back or re-decides that attach. An attached runtime that is not
+        ready is still attached — the Router knows what it controls and knows
+        it cannot serve, which are two different facts.
+
+        Deliberately calls the pure _health functions rather than the
+        _health_poll/_warmup wrappers: those drive HeavyState into
+        CHECKING/WARMING, which is the vocabulary of a load this process never
+        performed.
+
+        Returns the settled readiness.
+        """
+        if self._control_state is not ControlState.CONTROLLED:
+            logger.debug(
+                "Readiness evaluation skipped: control_state=%s",
+                self._control_state.value,
+            )
+            return self._readiness
+
+        profile = self._active_profile
+        if profile is None:
+            # CONTROLLED with nothing attached is a legitimate resolved scope
+            # (nothing was alive). There is no runtime whose readiness to ask
+            # about, and INDETERMINATE is what "no question to answer" means.
+            self._readiness = ReadinessState.INDETERMINATE
+            return self._readiness
+
+        try:
+            return await self._evaluate_readiness_for(profile)
+        except Exception as e:  # noqa: BLE001 — readiness must never break startup
+            self._readiness = ReadinessState.INDETERMINATE
+            logger.warning(
+                "Readiness evaluation failed for %s (%s: %s); leaving readiness "
+                "INDETERMINATE", profile.id, type(e).__name__, e,
+            )
+            return self._readiness
+
+    async def _evaluate_readiness_for(self, profile: ProfileConfig) -> ReadinessState:
+        """Health, then warmup, then the verdict. Bounded at every step."""
+        health = await self._readiness_health(profile)
+
+        if health == "CONTAINER_EXITED":
+            # The alive-guard says the runtime died between attach and now.
+            # Absence is not something readiness may assert on its own — it goes
+            # back through the sanctioned reconciler.
+            return await self._handle_process_loss(profile)
+
+        if health != "READY":
+            return self._not_ready(
+                f"{profile.id}: health did not come up within "
+                f"{self.READINESS_HEALTH_BUDGET_SEC:.0f}s ({health})"
+            )
+
+        if not await self._readiness_warmup(profile):
+            return self._not_ready(f"{profile.id}: warmup did not answer")
+
+        self._readiness = ReadinessState.READY
+        self._set_state(HeavyState.READY, "Ready (re-acquired)")
+        logger.info("Readiness confirmed for attached runtime %s", profile.id)
+        return self._readiness
+
+    async def _readiness_health(self, profile: ProfileConfig) -> str:
+        """Bounded health poll. Returns health_poll's verdict, or TIMEOUT when
+        the wall-clock budget runs out first."""
+        try:
+            return await asyncio.wait_for(
+                health_poll(
+                    health_url=profile.health_url,
+                    container_name=profile.container_name,
+                    agent_url=self._agent_url,
+                    backoff=list(self.READINESS_HEALTH_BACKOFF),
+                    timeout=self.READINESS_HEALTH_TIMEOUT_SEC,
+                    cancel_fn=lambda: False,
+                ),
+                timeout=self.READINESS_HEALTH_BUDGET_SEC,
+            )
+        except asyncio.TimeoutError:
+            logger.info(
+                "Readiness health budget of %.0fs exhausted for %s",
+                self.READINESS_HEALTH_BUDGET_SEC, profile.id,
+            )
+            return "TIMEOUT"
+
+    async def _readiness_warmup(self, profile: ProfileConfig) -> bool:
+        """Bounded warmup, using the profile's own Registry-owned timeout."""
+        try:
+            return await asyncio.wait_for(
+                warmup(
+                    endpoint=profile.endpoint,
+                    model_name=profile.model_name,
+                    prompt=profile.warmup.prompt,
+                    max_tokens=profile.warmup.max_tokens,
+                    timeout_sec=profile.warmup.timeout_sec,
+                ),
+                timeout=profile.warmup.timeout_sec + self.READINESS_WARMUP_GRACE_SEC,
+            )
+        except asyncio.TimeoutError:
+            logger.info("Readiness warmup budget exhausted for %s", profile.id)
+            return False
+
+    async def _handle_process_loss(self, profile: ProfileConfig) -> ReadinessState:
+        """The attached runtime looks gone. Re-observe through the ONE sanctioned
+        reconciler rather than inferring absence here.
+
+        Readiness noticing a disappearance does not make readiness competent to
+        write OFF: only a verified ABSENT may demote a row, and that verdict has
+        exactly one owner. This method hands the single attached row to it and
+        acts on the typed result.
+        """
+        logger.warning(
+            "Attached runtime %s appears to have exited; re-observing",
+            profile.id,
+        )
+
+        try:
+            row = self._read_row(profile.id)
+        except Exception as e:  # noqa: BLE001
+            return self._unresolved_readiness(
+                f"{profile.id}: appeared to exit but its Registry row could not "
+                f"be read ({type(e).__name__}: {e})"
+            )
+
+        try:
+            results = await reconcile_heavy_scope(
+                [row], self._observe, self._lifecycle_store,
+            )
+        except Exception as e:  # noqa: BLE001 — the reconciler is total, but
+            return self._unresolved_readiness(  # this path must not depend on it
+                f"{profile.id}: re-observation failed ({type(e).__name__}: {e})"
+            )
+
+        if not results:
+            return self._unresolved_readiness(
+                f"{profile.id}: re-observation returned no verdict"
+            )
+
+        result = results[0]
+        action = result.action.value
+
+        if action in ("WROTE_OFF", "NOOP_OFF"):
+            # Verified absent. The row is OFF (the reconciler wrote it, or it
+            # already was), so the attach memory goes with it.
+            self._active_profile = None
+            self._instance_id = None
+            self._control_state = ControlState.CONTROLLED
+            self._control_diagnostic = None
+            self._readiness = ReadinessState.INDETERMINATE
+            self._set_state(HeavyState.STOPPED)
+            logger.info(
+                "Attached runtime %s confirmed gone (%s) -> STOPPED/CONTROLLED",
+                profile.id, action,
+            )
+            return self._readiness
+
+        if action == "NO_WRITE_ALIVE":
+            # The health endpoint is down but the runtime is still there. That
+            # is precisely NOT_READY: attached, not serving.
+            logger.info(
+                "Attached runtime %s is alive but not serving -> NOT_READY",
+                profile.id,
+            )
+            return self._not_ready(
+                f"{profile.id}: runtime is alive but its health endpoint did not answer"
+            )
+
+        # NO_WRITE_INDETERMINATE | WRITE_FAILED — could not be established.
+        return self._unresolved_readiness(
+            f"{profile.id}: re-observation was inconclusive [{action}]"
+            + (f": {result.diagnostic}" if result.diagnostic else "")
+        )
+
+    def _read_row(self, profile_id: str):
+        """Read the one Registry row the reconciler needs (it wants
+        runtime_profile_id, container_name and runtime_status — the live row,
+        not a projection)."""
+        from Gepetto.EC.registry.store import RegistryStore
+
+        if self._registry_store is not None:
+            instance = self._registry_store.get_instance(profile_id)
+        else:
+            with RegistryStore() as store:
+                instance = store.get_instance(profile_id)
+
+        if instance is None:
+            raise LookupError(f"no Registry row for {profile_id!r}")
+        return instance
+
+    def _not_ready(self, reason: str) -> ReadinessState:
+        """Attached and known not to be serving. Control is untouched: knowing
+        the runtime is not ready is itself knowing what we control."""
+        self._readiness = ReadinessState.NOT_READY
+        logger.info("Readiness: NOT_READY — %s", reason)
+        return self._readiness
+
+    def _unresolved_readiness(self, diagnostic: str) -> ReadinessState:
+        """Re-observation could not establish anything. No OFF is inferred and
+        no attach is kept: the memory would claim a runtime we cannot vouch for,
+        and control_state carries the real answer."""
+        self._active_profile = None
+        self._instance_id = None
+        self._readiness = ReadinessState.INDETERMINATE
+        self._control_state = ControlState.UNRESOLVED
+        self._control_diagnostic = diagnostic
+        # HeavyState is the legacy lane; leaving it RUNNING with no attached
+        # profile reproduces exactly the "running but nothing to act on" trap.
+        # It is made consistent with the cleared memory, and the authoritative
+        # "we do not know" lives in control_state.
+        self._set_state(HeavyState.STOPPED)
+        logger.warning("Readiness unresolved: %s", diagnostic)
+        return self._readiness
 
     # =========================================================================
     # Profile Lookup

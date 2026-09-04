@@ -1,0 +1,716 @@
+"""
+---
+Header_Standard: "V1.4"
+Title: "Bounded Readiness Evaluation Tests"
+DocType: "Code"
+CodeType: "Test"
+System: "Gepetto"
+Component: "Gepetto.EC.Router.Tests.TestReadinessEvaluation"
+FilePath: "Gepetto/EC/router/tests/test_readiness_evaluation.py"
+Layer: "Test"
+Owner: "Mirko Kubin"
+Maturity: "2 - Draft"
+Status: "Active"
+Summary: >
+  BL-143 AP-2B WO-6b: evaluate_readiness outcomes, the wall-clock bound against
+  an endpoint that never answers 200, the process-loss path through the
+  sanctioned reconciler on a real migrated Registry, the no-op preconditions,
+  and the pin that HeavyState never passes through CHECKING/WARMING.
+DocID: "router-test-readiness-evaluation-001"
+Visibility: "Visible"
+DependsOn:
+  - "Gepetto.EC.Router.Core.RuntimeManager"
+  - "pip:pytest"
+  - "pip:pytest-asyncio"
+---
+"""
+
+from __future__ import annotations
+
+import ast
+import asyncio
+import json
+import time
+from pathlib import Path
+from unittest.mock import MagicMock
+
+import httpx2
+import pytest
+
+from Gepetto.EC.registry.models import RuntimeInstance
+from Gepetto.EC.registry.runtime_lifecycle_store import RuntimeLifecycleStore
+from Gepetto.EC.registry.store import RegistryStore
+from Gepetto.EC.registry.test_support import apply_registry_migrations
+from Gepetto.EC.router.config.runtimes_schema import ControlState, HeavyState
+from Gepetto.EC.router.core._observation import (
+    PhysicalEvidence,
+    PresenceState,
+    ReadinessState,
+    RuntimeObservation,
+)
+from Gepetto.EC.router.core._reconciler import ReconcileAction, RowReconcileResult
+from Gepetto.EC.router.core.runtime_manager import RuntimeManager
+
+_MANAGER = "Gepetto.EC.router.core.runtime_manager"
+_CAPABILITIES = json.dumps({
+    "openai_chat": True, "openai_models": True, "tools": True, "json_mode": True,
+})
+ID_A = "3f2a" + "0" * 60
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+def _result(profile_id, action, *, persisted="RUNNING", instance_id=None,
+            diagnostic=None):
+    presence = {
+        ReconcileAction.NO_WRITE_ALIVE: PresenceState.ALIVE,
+        ReconcileAction.NO_WRITE_INDETERMINATE: PresenceState.INDETERMINATE,
+        ReconcileAction.WRITE_FAILED: PresenceState.ABSENT,
+    }.get(action, PresenceState.ABSENT)
+    return RowReconcileResult(
+        runtime_profile_id=profile_id, persisted_status=persisted,
+        presence=presence, instance_id=instance_id, action=action,
+        diagnostic=diagnostic,
+    )
+
+
+def _observer(presence, *, instance_id=None, diagnostic=None):
+    async def observe(workload_name, *, timeout=10.0):
+        return RuntimeObservation(
+            workload_name=workload_name, presence=presence,
+            instance_id=instance_id, readiness=ReadinessState.INDETERMINATE,
+            physical_evidence=PhysicalEvidence(diagnostic=diagnostic),
+            observed_at="2026-09-04T12:00:00+00:00",
+        )
+    return observe
+
+
+def _real_store(tmp_path, *, status="RUNNING", profile_id="vllm-real", **row_kw):
+    db = tmp_path / "readiness.db"
+    apply_registry_migrations(db)
+    store = RegistryStore(db)
+    fields = dict(
+        runtime_profile_id=profile_id, model_id="nvidia/Test", runtime="vllm",
+        device="spark", last_updated="2026-09-01T00:00:00Z",
+        registered_at="2026-09-01T00:00:00Z", client_id="internal_2",
+        endpoint="http://127.0.0.1:8001",
+        health_url="http://127.0.0.1:8001/health",
+        container_name="vllm_real", start_script="s.sh", stop_script="x.sh",
+        max_seq_len=32768, capabilities=_CAPABILITIES,
+        model_display_name="Test Model", warmup_timeout_sec=2,
+        runtime_status="OFF",
+    )
+    fields.update(row_kw)
+    store.add_instance(RuntimeInstance(**fields))
+    for step in {
+        "OFF": (), "LOADING": ("LOADING",),
+        "RUNNING": ("LOADING", "RUNNING"), "ERROR": ("LOADING", "ERROR"),
+    }[status]:
+        store.update_status(profile_id, step)
+    return store
+
+
+def _real_config():
+    from Gepetto.config.models import RuntimeHealthDefaults, RuntimeTargetConfig
+    config = MagicMock()
+    config.runtime_target = RuntimeTargetConfig(
+        endpoint="http://127.0.0.1:8000",
+        health_defaults=RuntimeHealthDefaults(backoff_sec=(1, 1), timeout_sec=900),
+    )
+    return config
+
+
+def _attached(tmp_path, *, status="RUNNING", observe=None,
+              lifecycle_factory=None, **row_kw):
+    """A manager that has already attached the one row (WO-6a path).
+
+    lifecycle_factory receives the freshly built store, so a test can wrap the
+    real facade before the manager is constructed.
+    """
+    store = _real_store(tmp_path, status=status, **row_kw)
+    lifecycle = (
+        lifecycle_factory(store) if lifecycle_factory is not None
+        else RuntimeLifecycleStore(store)
+    )
+    manager = RuntimeManager(
+        config=_real_config(), agent_url="http://agent:8000",
+        registry_store=store, lifecycle_store=lifecycle,
+        observe=observe if observe is not None
+        else _observer(PresenceState.INDETERMINATE),
+    )
+    manager.reconcile_control([
+        _result("vllm-real", ReconcileAction.NO_WRITE_ALIVE, instance_id=ID_A),
+    ])
+    assert manager.get_control_state() is ControlState.CONTROLLED
+    assert manager._state is HeavyState.RUNNING
+    assert manager.get_readiness() is ReadinessState.INDETERMINATE
+    return manager, store
+
+
+def _patch_health(monkeypatch, verdict, *, delay=0.0, record=None):
+    async def fake(**kwargs):
+        if record is not None:
+            record.append(kwargs)
+        if delay:
+            await asyncio.sleep(delay)
+        return verdict
+    monkeypatch.setattr(f"{_MANAGER}.health_poll", fake)
+
+
+def _patch_warmup(monkeypatch, ok, *, delay=0.0, record=None):
+    async def fake(**kwargs):
+        if record is not None:
+            record.append(kwargs)
+        if delay:
+            await asyncio.sleep(delay)
+        return ok
+    monkeypatch.setattr(f"{_MANAGER}.warmup", fake)
+
+
+# ---------------------------------------------------------------------------
+# Preconditions (M1)
+# ---------------------------------------------------------------------------
+
+class TestPreconditions:
+
+    async def test_noop_while_reconciling(self, monkeypatch):
+        called = []
+        _patch_health(monkeypatch, "READY", record=called)
+        m = RuntimeManager(config=MagicMock(), agent_url="http://agent")
+        assert m.get_control_state() is ControlState.RECONCILING
+
+        assert await m.evaluate_readiness() is ReadinessState.INDETERMINATE
+        assert called == []          # no probe issued at all
+
+    async def test_noop_when_unresolved(self, monkeypatch):
+        called = []
+        _patch_health(monkeypatch, "READY", record=called)
+        m = RuntimeManager(config=MagicMock(), agent_url="http://agent")
+        m.reconcile_control([
+            _result("p1", ReconcileAction.NO_WRITE_INDETERMINATE),
+        ])
+        assert m.get_control_state() is ControlState.UNRESOLVED
+
+        assert await m.evaluate_readiness() is ReadinessState.INDETERMINATE
+        assert called == []
+
+    async def test_noop_when_controlled_but_nothing_attached(self, monkeypatch):
+        """A resolved scope with nothing alive has no runtime whose readiness
+        could be asked about."""
+        called = []
+        _patch_health(monkeypatch, "READY", record=called)
+        m = RuntimeManager(config=MagicMock(), agent_url="http://agent")
+        m.reconcile_control([_result("p1", ReconcileAction.NOOP_OFF)])
+        assert m.get_control_state() is ControlState.CONTROLLED
+        assert m.get_attached_profile_id() is None
+
+        assert await m.evaluate_readiness() is ReadinessState.INDETERMINATE
+        assert called == []
+
+    async def test_noop_does_not_disturb_control(self, monkeypatch):
+        _patch_health(monkeypatch, "READY")
+        m = RuntimeManager(config=MagicMock(), agent_url="http://agent")
+        m.reconcile_control([_result("p1", ReconcileAction.NOOP_OFF)])
+        await m.evaluate_readiness()
+        assert m.get_control_state() is ControlState.CONTROLLED
+        assert m._state is HeavyState.STOPPED
+
+
+# ---------------------------------------------------------------------------
+# Outcomes (M3)
+# ---------------------------------------------------------------------------
+
+class TestOutcomes:
+
+    async def test_healthy_and_warm_is_ready(self, tmp_path, monkeypatch):
+        _patch_health(monkeypatch, "READY")
+        _patch_warmup(monkeypatch, True)
+        m, store = _attached(tmp_path)
+        try:
+            assert await m.evaluate_readiness() is ReadinessState.READY
+            assert m._state is HeavyState.READY
+            assert m.get_control_state() is ControlState.CONTROLLED
+            assert m.get_attached_profile_id() == "vllm-real"
+            assert m.get_instance_id() == ID_A
+        finally:
+            store.close()
+
+    async def test_health_timeout_is_not_ready_and_keeps_the_attach(
+        self, tmp_path, monkeypatch
+    ):
+        """Not ready is not un-attached: the Router still knows what it
+        controls, and knows it cannot serve."""
+        _patch_health(monkeypatch, "TIMEOUT")
+        _patch_warmup(monkeypatch, True)
+        m, store = _attached(tmp_path)
+        try:
+            assert await m.evaluate_readiness() is ReadinessState.NOT_READY
+            assert m._state is HeavyState.RUNNING
+            assert m.get_control_state() is ControlState.CONTROLLED
+            assert m.get_attached_profile_id() == "vllm-real"
+            assert m.get_instance_id() == ID_A
+        finally:
+            store.close()
+
+    async def test_warmup_failure_is_not_ready_and_keeps_the_attach(
+        self, tmp_path, monkeypatch
+    ):
+        _patch_health(monkeypatch, "READY")
+        _patch_warmup(monkeypatch, False)
+        m, store = _attached(tmp_path)
+        try:
+            assert await m.evaluate_readiness() is ReadinessState.NOT_READY
+            assert m._state is HeavyState.RUNNING
+            assert m.get_attached_profile_id() == "vllm-real"
+            assert m.get_instance_id() == ID_A
+        finally:
+            store.close()
+
+    async def test_warmup_is_not_attempted_when_health_fails(
+        self, tmp_path, monkeypatch
+    ):
+        """No point warming a runtime whose endpoint never answered."""
+        seen = []
+        _patch_health(monkeypatch, "TIMEOUT")
+        _patch_warmup(monkeypatch, True, record=seen)
+        m, store = _attached(tmp_path)
+        try:
+            await m.evaluate_readiness()
+            assert seen == []
+        finally:
+            store.close()
+
+    async def test_cancelled_verdict_is_not_ready(self, tmp_path, monkeypatch):
+        """Unreachable in this path (cancel_fn is constant False), pinned so a
+        surprise verdict can never fall through to READY."""
+        _patch_health(monkeypatch, "CANCELLED")
+        m, store = _attached(tmp_path)
+        try:
+            assert await m.evaluate_readiness() is ReadinessState.NOT_READY
+        finally:
+            store.close()
+
+    async def test_readiness_never_derived_from_heavy_state(
+        self, tmp_path, monkeypatch
+    ):
+        """HeavyState.READY must not be able to imply readiness by itself."""
+        _patch_health(monkeypatch, "TIMEOUT")
+        m, store = _attached(tmp_path)
+        try:
+            m._state = HeavyState.READY          # lie to the manager
+            assert await m.evaluate_readiness() is ReadinessState.NOT_READY
+        finally:
+            store.close()
+
+    async def test_evaluation_never_raises(self, tmp_path, monkeypatch):
+        async def exploding(**kwargs):
+            raise RuntimeError("health machinery blew up")
+        monkeypatch.setattr(f"{_MANAGER}.health_poll", exploding)
+        m, store = _attached(tmp_path)
+        try:
+            assert await m.evaluate_readiness() is ReadinessState.INDETERMINATE
+            assert m.get_control_state() is ControlState.CONTROLLED
+        finally:
+            store.close()
+
+
+# ---------------------------------------------------------------------------
+# HeavyState vocabulary (M1)
+# ---------------------------------------------------------------------------
+
+class TestStateVocabulary:
+
+    @pytest.mark.parametrize("verdict,warm", [
+        ("READY", True), ("READY", False), ("TIMEOUT", True),
+    ])
+    async def test_never_passes_through_checking_or_warming(
+        self, tmp_path, monkeypatch, verdict, warm
+    ):
+        """Those states are the vocabulary of a load this process never ran.
+        Every transition is recorded and inspected."""
+        _patch_health(monkeypatch, verdict)
+        _patch_warmup(monkeypatch, warm)
+        m, store = _attached(tmp_path)
+        seen: list[HeavyState] = []
+        real_set_state = m._set_state
+
+        def spy(state, activity=None):
+            seen.append(state)
+            return real_set_state(state, activity)
+
+        m._set_state = spy
+        try:
+            await m.evaluate_readiness()
+            assert HeavyState.CHECKING not in seen
+            assert HeavyState.WARMING not in seen
+            assert HeavyState.STARTING not in seen
+        finally:
+            store.close()
+
+    async def test_uses_the_pure_health_functions_not_the_wrappers(
+        self, tmp_path, monkeypatch
+    ):
+        """The manager wrappers drive HeavyState; the evaluation must not use
+        them. Pinned structurally so a later edit cannot quietly switch."""
+        source = Path(
+            __file__
+        ).resolve().parents[1].joinpath("core", "runtime_manager.py").read_text(
+            encoding="utf-8"
+        )
+        tree = ast.parse(source)
+        fn = next(
+            n for n in ast.walk(tree)
+            if isinstance(n, ast.AsyncFunctionDef)
+            and n.name == "_evaluate_readiness_for"
+        )
+        called = {
+            node.func.attr for node in ast.walk(fn)
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+        }
+        assert "_health_poll" not in called
+        assert "_warmup" not in called
+
+
+# ---------------------------------------------------------------------------
+# Bounds (M2)
+# ---------------------------------------------------------------------------
+
+class TestBounds:
+
+    def test_declared_bounds(self):
+        assert RuntimeManager.READINESS_HEALTH_BACKOFF == (0, 1, 2)
+        assert RuntimeManager.READINESS_HEALTH_BUDGET_SEC == 10.0
+        assert RuntimeManager.READINESS_HEALTH_TIMEOUT_SEC == 10
+        # A leading 0 means the first GET is immediate: health_poll sleeps its
+        # backoff entry BEFORE each attempt.
+        assert RuntimeManager.READINESS_HEALTH_BACKOFF[0] == 0
+
+    def test_bound_is_far_below_the_load_time_default(self):
+        """The load path may wait 900 s for a cold model; an attach may not."""
+        assert RuntimeManager.READINESS_HEALTH_BUDGET_SEC <= 10.0
+
+    async def test_endpoint_that_never_answers_200_stays_within_the_bound(
+        self, tmp_path, monkeypatch
+    ):
+        """The real health_poll against a refused endpoint, with the real
+        backoff — the whole evaluation must finish well inside 10 s."""
+        async def refused(*args, **kwargs):
+            raise httpx2.ConnectError("connection refused")
+
+        monkeypatch.setattr(
+            "Gepetto.EC.router.core._health.is_container_running",
+            lambda *a, **k: _none(),
+        )
+
+        async def _none():
+            return None
+
+        class _Client:
+            def __init__(self, *a, **k): pass
+            async def __aenter__(self): return self
+            async def __aexit__(self, *a): return False
+            async def get(self, *a, **k):
+                raise httpx2.ConnectError("connection refused")
+
+        monkeypatch.setattr("Gepetto.EC.router.core._health.httpx2.AsyncClient", _Client)
+        _patch_warmup(monkeypatch, False)
+
+        m, store = _attached(tmp_path)
+        try:
+            started = time.perf_counter()
+            readiness = await m.evaluate_readiness()
+            elapsed = time.perf_counter() - started
+
+            assert readiness is ReadinessState.NOT_READY
+            assert elapsed <= RuntimeManager.READINESS_HEALTH_BUDGET_SEC, (
+                f"readiness took {elapsed:.2f}s, over its own budget"
+            )
+        finally:
+            store.close()
+
+    async def test_hung_health_poll_is_cut_at_the_budget(
+        self, tmp_path, monkeypatch
+    ):
+        """health_poll only checks its own deadline between attempts, so the
+        wall-clock ceiling is enforced around the call."""
+        monkeypatch.setattr(
+            RuntimeManager, "READINESS_HEALTH_BUDGET_SEC", 0.2, raising=False
+        )
+        _patch_health(monkeypatch, "READY", delay=5.0)
+        m, store = _attached(tmp_path)
+        try:
+            started = time.perf_counter()
+            readiness = await m.evaluate_readiness()
+            elapsed = time.perf_counter() - started
+            assert readiness is ReadinessState.NOT_READY
+            assert elapsed < 1.0
+        finally:
+            store.close()
+
+    async def test_hung_warmup_is_cut_at_the_profile_timeout(
+        self, tmp_path, monkeypatch
+    ):
+        """The row's warmup_timeout_sec is 2 s; the backstop adds a small grace
+        and then gives up rather than hanging startup."""
+        monkeypatch.setattr(
+            RuntimeManager, "READINESS_WARMUP_GRACE_SEC", 0.1, raising=False
+        )
+        _patch_health(monkeypatch, "READY")
+        _patch_warmup(monkeypatch, True, delay=30.0)
+        m, store = _attached(tmp_path, warmup_timeout_sec=1)
+        try:
+            started = time.perf_counter()
+            readiness = await m.evaluate_readiness()
+            elapsed = time.perf_counter() - started
+            assert readiness is ReadinessState.NOT_READY
+            assert elapsed < 3.0
+        finally:
+            store.close()
+
+    async def test_health_poll_receives_the_bounded_backoff(
+        self, tmp_path, monkeypatch
+    ):
+        """Not the 900 s / 60-entry load-time default."""
+        seen = []
+        _patch_health(monkeypatch, "READY", record=seen)
+        _patch_warmup(monkeypatch, True)
+        m, store = _attached(tmp_path)
+        try:
+            await m.evaluate_readiness()
+            assert seen[0]["backoff"] == [0, 1, 2]
+            assert seen[0]["timeout"] == 10
+            assert seen[0]["health_url"] == "http://127.0.0.1:8001/health"
+            assert seen[0]["container_name"] == "vllm_real"
+        finally:
+            store.close()
+
+    async def test_warmup_receives_the_profile_settings(self, tmp_path, monkeypatch):
+        seen = []
+        _patch_health(monkeypatch, "READY")
+        _patch_warmup(monkeypatch, True, record=seen)
+        m, store = _attached(tmp_path)
+        try:
+            await m.evaluate_readiness()
+            assert seen[0]["endpoint"] == "http://127.0.0.1:8001"
+            assert seen[0]["model_name"] == "nvidia/Test"
+            assert seen[0]["timeout_sec"] == 2
+        finally:
+            store.close()
+
+
+# ---------------------------------------------------------------------------
+# Process loss (M4)
+# ---------------------------------------------------------------------------
+
+class TestProcessLoss:
+
+    async def test_confirmed_absent_writes_off_and_clears_the_attach(
+        self, tmp_path, monkeypatch
+    ):
+        """Real store: the reconciler must actually converge the row to OFF."""
+        _patch_health(monkeypatch, "CONTAINER_EXITED")
+        m, store = _attached(tmp_path, observe=_observer(PresenceState.ABSENT))
+        try:
+            assert store.get_instance("vllm-real").runtime_status == "RUNNING"
+
+            readiness = await m.evaluate_readiness()
+
+            assert readiness is ReadinessState.INDETERMINATE
+            assert store.get_instance("vllm-real").runtime_status == "OFF"
+            assert m.get_attached_profile_id() is None
+            assert m.get_instance_id() is None
+            assert m._state is HeavyState.STOPPED
+            assert m.get_control_state() is ControlState.CONTROLLED
+        finally:
+            store.close()
+
+    async def test_already_off_row_clears_the_attach_without_a_write(
+        self, tmp_path, monkeypatch
+    ):
+        _patch_health(monkeypatch, "CONTAINER_EXITED")
+        m, store = _attached(tmp_path, observe=_observer(PresenceState.ABSENT))
+        try:
+            # Drop the row to OFF behind the manager's back -> NOOP_OFF.
+            store.reconcile_dead_runtime_to_off("vllm-real")
+            assert store.get_instance("vllm-real").runtime_status == "OFF"
+
+            readiness = await m.evaluate_readiness()
+
+            assert readiness is ReadinessState.INDETERMINATE
+            assert m.get_attached_profile_id() is None
+            assert m._state is HeavyState.STOPPED
+            assert m.get_control_state() is ControlState.CONTROLLED
+        finally:
+            store.close()
+
+    async def test_still_alive_keeps_the_attach_and_reports_not_ready(
+        self, tmp_path, monkeypatch
+    ):
+        """The alive-guard fired but the runtime is there: the health endpoint
+        is down, not the process."""
+        _patch_health(monkeypatch, "CONTAINER_EXITED")
+        m, store = _attached(
+            tmp_path,
+            observe=_observer(PresenceState.ALIVE, instance_id=ID_A),
+        )
+        try:
+            readiness = await m.evaluate_readiness()
+
+            assert readiness is ReadinessState.NOT_READY
+            assert m.get_attached_profile_id() == "vllm-real"
+            assert m.get_instance_id() == ID_A
+            assert m.get_control_state() is ControlState.CONTROLLED
+            assert store.get_instance("vllm-real").runtime_status == "RUNNING"
+        finally:
+            store.close()
+
+    async def test_indeterminate_reobservation_never_writes_off(
+        self, tmp_path, monkeypatch
+    ):
+        """The headline safety property: an unreachable agent must not turn a
+        disappearing health endpoint into a demotion."""
+        _patch_health(monkeypatch, "CONTAINER_EXITED")
+        m, store = _attached(
+            tmp_path,
+            observe=_observer(PresenceState.INDETERMINATE, diagnostic="agent down"),
+        )
+        try:
+            readiness = await m.evaluate_readiness()
+
+            assert readiness is ReadinessState.INDETERMINATE
+            assert store.get_instance("vllm-real").runtime_status == "RUNNING"
+            assert m.get_control_state() is ControlState.UNRESOLVED
+            assert m.get_attached_profile_id() is None
+            assert m.get_instance_id() is None
+            assert "agent down" in m._control_diagnostic
+        finally:
+            store.close()
+
+    async def test_write_failure_is_unresolved_without_clearing_the_row(
+        self, tmp_path, monkeypatch
+    ):
+        _patch_health(monkeypatch, "CONTAINER_EXITED")
+        m, store = _attached(
+            tmp_path, observe=_observer(PresenceState.ABSENT),
+            lifecycle_factory=lambda st: _LifecycleFacade(
+                st, dead_raises=ValueError("db locked")
+            ),
+        )
+        try:
+            readiness = await m.evaluate_readiness()
+            assert readiness is ReadinessState.INDETERMINATE
+            assert m.get_control_state() is ControlState.UNRESOLVED
+            assert m.get_attached_profile_id() is None
+            assert store.get_instance("vllm-real").runtime_status == "RUNNING"
+            assert "WRITE_FAILED" in m._control_diagnostic
+        finally:
+            store.close()
+
+    async def test_missing_row_is_unresolved(self, tmp_path, monkeypatch):
+        _patch_health(monkeypatch, "CONTAINER_EXITED")
+        m, store = _attached(tmp_path, observe=_observer(PresenceState.ABSENT))
+        try:
+            store.delete_instance("vllm-real")
+            readiness = await m.evaluate_readiness()
+            assert readiness is ReadinessState.INDETERMINATE
+            assert m.get_control_state() is ControlState.UNRESOLVED
+        finally:
+            store.close()
+
+    async def test_reobservation_asks_about_the_attached_workload_only(
+        self, tmp_path, monkeypatch
+    ):
+        seen = []
+
+        async def observe(workload_name, *, timeout=10.0):
+            seen.append(workload_name)
+            return RuntimeObservation(
+                workload_name=workload_name, presence=PresenceState.ABSENT,
+                readiness=ReadinessState.INDETERMINATE,
+                physical_evidence=PhysicalEvidence(),
+                observed_at="2026-09-04T12:00:00+00:00",
+            )
+
+        _patch_health(monkeypatch, "CONTAINER_EXITED")
+        m, store = _attached(tmp_path, observe=observe)
+        try:
+            await m.evaluate_readiness()
+            assert seen == ["vllm_real"]     # container_name, exactly once
+        finally:
+            store.close()
+
+
+class _LifecycleFacade:
+    """Real facade for the alive path, injectable failure on the dead path."""
+
+    def __init__(self, store, *, dead_raises=None):
+        self._real = RuntimeLifecycleStore(store)
+        self._dead_raises = dead_raises
+
+    def mark_alive_runtime_running(self, profile_id):
+        return self._real.mark_alive_runtime_running(profile_id)
+
+    def mark_dead_runtime_off(self, profile_id):
+        if self._dead_raises is not None:
+            raise self._dead_raises
+        return self._real.mark_dead_runtime_off(profile_id)
+
+
+# ---------------------------------------------------------------------------
+# service.py wiring (M5)
+# ---------------------------------------------------------------------------
+
+class TestServiceWiring:
+
+    SERVICE = Path(__file__).resolve().parents[1] / "service.py"
+
+    def _lifespan(self) -> ast.AsyncFunctionDef:
+        tree = ast.parse(self.SERVICE.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.AsyncFunctionDef) and node.name == "lifespan":
+                return node
+        raise AssertionError("lifespan not found")
+
+    @staticmethod
+    def _call(lifespan, attr):
+        for node in ast.walk(lifespan):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == attr
+            ):
+                return node
+        raise AssertionError(f"{attr} is not called in lifespan")
+
+    def test_evaluate_readiness_is_called_in_lifespan(self):
+        assert self._call(self._lifespan(), "evaluate_readiness") is not None
+
+    def test_readiness_runs_after_reconcile_control(self):
+        """Control must be settled before readiness is asked."""
+        lifespan = self._lifespan()
+        assert (
+            self._call(lifespan, "reconcile_control").lineno
+            < self._call(lifespan, "evaluate_readiness").lineno
+        )
+
+    def test_readiness_runs_before_yield(self):
+        lifespan = self._lifespan()
+        yields = [n.lineno for n in ast.walk(lifespan) if isinstance(n, ast.Yield)]
+        assert yields
+        assert self._call(lifespan, "evaluate_readiness").lineno < min(yields)
+
+    def test_readiness_is_inside_the_best_effort_try(self):
+        """A failing evaluation must never block startup."""
+        lifespan = self._lifespan()
+        call = self._call(lifespan, "evaluate_readiness")
+        assert any(
+            any(inner is call for inner in ast.walk(node))
+            for node in ast.walk(lifespan) if isinstance(node, ast.Try)
+        ), "evaluate_readiness is not inside a try block"
+
+    def test_readiness_is_gated_on_controlled_and_attached(self):
+        source = self.SERVICE.read_text(encoding="utf-8")
+        assert "control_state is ControlState.CONTROLLED" in source
+        assert "get_attached_profile_id() is not None" in source
