@@ -169,6 +169,116 @@ class TestProcessTable:
 
 
 # --------------------------------------------------------------------------- #
+# S4 -- the ancestor chain the process table exists to make walkable
+# --------------------------------------------------------------------------- #
+
+class TestProcessAncestry:
+    """The chain contract, provable without asking this host anything.
+
+    `_process_observation` is the half of the process table that owner matching
+    actually consumes: a pid on its own never matches a service signature,
+    because the uv trampoline puts the signature on an *ancestor*. The walk was
+    running live all along -- `observe_ports` calls it for every listener -- but
+    the only assertion it had was on the pid it started from, so a walk that
+    returned nothing would have read exactly like a walk that found nothing.
+    """
+
+    @staticmethod
+    def _tables(monkeypatch, lines, parents):
+        monkeypatch.setattr(probes, "_command_lines", lambda: lines)
+        monkeypatch.setattr(probes, "_parent_map", lambda: parents)
+
+    def test_the_chain_is_parent_first(self, monkeypatch):
+        self._tables(
+            monkeypatch,
+            {10: "child", 11: "parent", 12: "grandparent"},
+            {10: 11, 11: 12},
+        )
+        observation = probes._process_observation(10)
+        assert observation.command_line == "child"
+        assert observation.ancestor_command_lines == ("parent", "grandparent")
+
+    def test_an_unnamed_ancestor_is_dropped_but_does_not_stop_the_walk(
+        self, monkeypatch
+    ):
+        # A pid whose command line the table could not read must not truncate
+        # the chain: the signature this walk is looking for may be above it.
+        self._tables(
+            monkeypatch,
+            {10: "child", 11: "", 12: "grandparent"},
+            {10: 11, 11: 12},
+        )
+        observation = probes._process_observation(10)
+        assert observation.ancestor_command_lines == ("grandparent",)
+
+    def test_a_parent_cycle_terminates(self, monkeypatch):
+        # Windows reuses pids, so a stale table can name a cycle. Terminating is
+        # the property; a hang here would hang every campaign.
+        self._tables(monkeypatch, {10: "a", 11: "b"}, {10: 11, 11: 10})
+        observation = probes._process_observation(10)
+        assert set(observation.ancestor_command_lines) <= {"a", "b"}
+        assert len(observation.ancestor_command_lines) <= 2
+
+    def test_an_empty_table_yields_an_empty_observation(self, monkeypatch):
+        # The BL-085 state, asserted rather than assumed: with no table there is
+        # no command line and no ancestry, which is why owner matching became
+        # impossible and every live managed port read as FOREIGN_CONFLICT.
+        self._tables(monkeypatch, {}, {})
+        observation = probes._process_observation(10)
+        assert observation.command_line == ""
+        assert observation.ancestor_command_lines == ()
+
+    def test_a_pid_missing_from_the_parent_map_has_no_ancestors(self, monkeypatch):
+        self._tables(monkeypatch, {10: "orphan"}, {})
+        observation = probes._process_observation(10)
+        assert observation.command_line == "orphan"
+        assert observation.ancestor_command_lines == ()
+
+
+class TestProcessAncestryLive:
+    """The same walk, against this machine's real process tree.
+
+    The class above proves the shape against tables it was handed. This one is
+    the non-vacuity half: it proves the walk is fed by the live CIM query and
+    that the query still yields something to walk. An empty or mis-split table
+    passes every assertion above and fails every assertion below.
+    """
+
+    @WINDOWS_ONLY
+    def test_this_process_has_a_real_named_ancestor_chain(self):
+        observation = probes._process_observation(os.getpid())
+        assert "python" in observation.command_line.lower()
+        chain = observation.ancestor_command_lines
+        assert chain, "this process has no ancestors; the parent map is empty"
+        assert all(line.strip() for line in chain), "the chain kept an unnamed entry"
+
+    @WINDOWS_ONLY
+    def test_the_first_hop_is_the_live_parent(self):
+        """Pins hop 1 to the table rather than re-walking it.
+
+        Re-deriving the whole chain from the same two dicts would agree with
+        itself no matter what they contained. One hop, read independently, is
+        the assertion an empty table cannot survive.
+        """
+        parent_pid = probes._parent_map().get(os.getpid())
+        assert parent_pid, "no parent pid for this process"
+        parent_line = probes._command_lines().get(parent_pid, "")
+        chain = probes._process_observation(os.getpid()).ancestor_command_lines
+        if parent_line:
+            assert chain[0] == parent_line
+        else:
+            # The contract drops an unnamed ancestor; the walk must still have
+            # climbed past it rather than stopped.
+            assert chain, "an unnamed parent truncated the chain"
+
+    @WINDOWS_ONLY
+    def test_every_ancestor_came_from_the_live_table(self):
+        known = set(probes._command_lines().values())
+        chain = probes._process_observation(os.getpid()).ancestor_command_lines
+        assert set(chain) <= known, "the chain invented a command line"
+
+
+# --------------------------------------------------------------------------- #
 # D5.1 -- a converged stack must touch no log at all
 # --------------------------------------------------------------------------- #
 

@@ -22,10 +22,10 @@ import shutil
 import pytest
 
 from Gepetto.E3.devtools.tests.dev_lanes_harness import (
-    EXIT_BLOCKED,
-    EXIT_OK,
     _PWSH,
     _TOOL,
+    EXIT_BLOCKED,
+    EXIT_OK,
     _git,
 )
 

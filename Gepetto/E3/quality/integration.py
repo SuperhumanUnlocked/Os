@@ -28,6 +28,7 @@ import json
 import subprocess
 import sys
 import tempfile
+import time
 import traceback
 from dataclasses import dataclass, replace
 from enum import Enum
@@ -49,16 +50,20 @@ from .contracts import (
     GateLevel,
     MemberRef,
     PlanLifecycle,
+    PlanReason,
     PrivilegeLevel,
     ProviderBatch,
     ProviderOutcome,
     ProviderResult,
+    ReasonCode,
     member_is_bound,
 )
 from .execution import (
     EXIT_ERROR,
     ExecutionReceipt,
     _batch_identity,
+    _collect_batch_timing,
+    _note_timing_failure,
     _result_detail,
     _write_atomic,
     build_provider_invocation,
@@ -68,6 +73,7 @@ from .execution import (
     full_pytest_deselected,
     mint_run_id,
 )
+from .gate_timing import record_batch, render
 from .identity import (
     ContractError,
     canonical_json,
@@ -81,7 +87,12 @@ from .member_coverage import (
     prepare_node_trace,
     provider_environment,
 )
-from .planner import plan_development
+from .planner import (
+    eligible_for_omission,
+    omissible_family_ids,
+    plan_development,
+    supplemental_only_family_ids,
+)
 from .source import collect_development_changeset
 
 #: The dev-lanes run control state, in the git common dir. Named here as well
@@ -197,16 +208,37 @@ def _all_pytest_references(catalog: EvidenceCatalog) -> tuple[MemberRef, ...]:
     ))
 
 
-def _full_batch(catalog: EvidenceCatalog) -> ProviderBatch:
-    references = _all_pytest_references(catalog)
+def _full_batch(
+    catalog: EvidenceCatalog, omitted: tuple[str, ...] = ()
+) -> ProviderBatch:
+    """The policy batch, minus any Family 6.7 permits this candidate to omit.
+
+    BL-138 AP-10 WO-B. `omitted` reduces BOTH halves at once and that is the
+    point: the members it drops stop being claimed, and their selectors become
+    the batch's `deselected_selectors`, from which `build_provider_invocation`
+    builds `--deselect` arguments. Binding fewer members while running the same
+    command would save nothing and weaken the attestation, which 6.7 forbids.
+    """
+    dropped = frozenset(omitted)
+    references = tuple(
+        reference for reference in _all_pytest_references(catalog)
+        if reference.family_id not in dropped
+    )
     if not references:
         raise ContractError("Full-pytest policy has no ordinary pytest evidence to bind")
+    deselected = tuple(sorted({
+        member.id.partition(":")[2]
+        for family_id in dropped
+        for member in catalog.family(family_id).members
+        if member.required
+    }))
     pending = ProviderBatch(
         SCHEMA_VERSION,
         "batch:pending",
         FULL_PYTEST_PROVIDER,
         references,
         catalog.provider_context(FULL_PYTEST_PROVIDER),
+        deselected,
     )
     return replace(pending, id=_batch_identity(pending))
 
@@ -224,12 +256,32 @@ def plan_integration(
     architecture = plan_development(changeset, catalog)
     triggered_family_ids = architecture.triggered_family_ids
     batches = list(architecture.batches)
+    reasons = list(architecture.reasons)
+    omitted: tuple[str, ...] = ()
     if policy is IntegrationPolicy.REQUIRE_FULL_PYTEST:
+        # 6.7 proportionality. Computed from what the candidate SELECTED, so a
+        # path no Family claims has already broadened to GLOBAL and put every
+        # category back in the reached set before this line is read.
+        # Reach is a question about SURFACES, so a Family selected only by a
+        # `**/<glob>` trigger -- the ownership ratchet on every `test_*.py` --
+        # is excluded from it. It still runs; it simply does not make a product
+        # candidate a devinfra one.
+        reached = frozenset(architecture.family_ids) - supplemental_only_family_ids(
+            catalog, changeset
+        )
+        omitted = omissible_family_ids(catalog, reached)
         batches = [
             batch for batch in batches
             if batch.provider not in (PYTEST_PROVIDER, FULL_PYTEST_PROVIDER)
         ]
-        batches.append(_full_batch(catalog))
+        batches.append(_full_batch(catalog, omitted))
+        if omitted:
+            # Recorded, not inferred: a plan that simply bound fewer members
+            # would look like a plan built against a smaller catalog.
+            reasons.extend(
+                PlanReason(ReasonCode.DEVINFRA_ONLY_OMITTED, family_id)
+                for family_id in omitted
+            )
     return EvidencePlan.create(
         requested_gate=GateLevel.T3,
         lifecycle=PlanLifecycle.INTEGRATION,
@@ -237,7 +289,7 @@ def plan_integration(
         catalog_digest=catalog.digest,
         family_ids=architecture.family_ids,
         triggered_family_ids=triggered_family_ids,
-        reasons=architecture.reasons,
+        reasons=tuple(sorted(reasons, key=lambda item: item.sort_key())),
         batches=tuple(batches),
     )
 
@@ -271,6 +323,27 @@ def validate_integration_plan(
     selected = set(plan.family_ids)
     for family_id in selected:
         catalog.family(family_id)
+    # BL-138 AP-10. 6.7 proportionality, re-verified rather than trusted. The
+    # plan records what it omitted; this recomputes whether each of those was
+    # ever ELIGIBLE -- devinfra, bounded observation scope, every required member
+    # on the plain pytest provider, and narrowable without touching retained
+    # evidence. Whether the candidate reached product only is the planner's
+    # decision, exactly as Family selection is; whether the Family could be
+    # dropped at all is checked again here, so a forged plan cannot omit
+    # arbitrary evidence and still validate.
+    omitted = {
+        reason.affected_surface for reason in plan.reasons
+        if reason.code is ReasonCode.DEVINFRA_ONLY_OMITTED
+    }
+    ineligible = sorted(omitted - set(eligible_for_omission(catalog)))
+    if ineligible:
+        raise ContractError(
+            f"integration plan omits evidence 6.7 does not permit it to omit "
+            f"{ineligible}"
+        )
+    if omitted and policy is not IntegrationPolicy.REQUIRE_FULL_PYTEST:
+        raise ContractError("evidence may only be omitted under the Full-pytest policy")
+    selected -= omitted
     # D26 applies identically at T3: a candidate diff that touches tooling
     # triggers those Families, and one that does not leaves their marker-exempt
     # evidence unclaimed. The policy batch below still binds and executes the
@@ -288,6 +361,7 @@ def validate_integration_plan(
         raise ContractError("integration plan contains multiple Full-pytest batches")
     all_pytest = {
         (item.family_id, item.member_id) for item in _all_pytest_references(catalog)
+        if item.family_id not in omitted
     }
     # D24. T3's Full-pytest run deselects less than a development one -- it must,
     # because the policy batch binds the complete catalog -- but "less" is not
@@ -338,6 +412,23 @@ def validate_integration_plan(
         }
         if actual_full != all_pytest:
             raise ContractError("policy Full-pytest batch does not bind complete catalog coverage")
+        # The other half of 6.7's coupling, enforced at validation and not only
+        # at planning: an omission must REDUCE EXECUTION. A batch that binds
+        # fewer members while running the same command saves nothing and attests
+        # less, so the narrowing has to be exactly the omitted evidence -- no
+        # more, which would delete retained evidence, and no less, which would
+        # leave it running unattributed.
+        expected_narrowing = {
+            member.id.partition(":")[2]
+            for family_id in omitted
+            for member in catalog.family(family_id).members
+            if member.required
+        }
+        if set(full_batches[0].deselected_selectors) != expected_narrowing:
+            raise ContractError(
+                "policy Full-pytest batch narrowing does not match the omitted "
+                f"evidence: {sorted(set(full_batches[0].deselected_selectors) ^ expected_narrowing)}"
+            )
 
 
 @dataclass(frozen=True, slots=True)
@@ -447,8 +538,18 @@ def execute_integration_batch(
     powershell_path: Path,
     candidate_probe=None,
     runner=None,
+    timing: bool = True,
+    timing_db: Path | None = None,
+    run_id: str = "",
+    timing_stream=None,
 ) -> ExecutionReceipt:
-    """Execute one T3 batch and invalidate it on any candidate mutation."""
+    """Execute one T3 batch and invalidate it on any candidate mutation.
+
+    ``timing`` records the same L1 provider wall the development gate records
+    (BL-138 AP-6). T3 is where the 594-622 s figure came from and where a trend
+    is worth most; it is captured through the identical, equally powerless path
+    -- diagnostic only, and unable to change this receipt or its outcome.
+    """
     validate_integration_plan(
         plan, catalog, candidate_fingerprint, policy=policy
     )
@@ -489,6 +590,9 @@ def execute_integration_batch(
     prepare_node_trace(plan, batch)
     outcome = ProviderOutcome.EXECUTION_ERROR
     detail = "provider did not execute"
+    # L1, measured around the runner and outside the `try`, so a T3 batch that
+    # ends in EXECUTION_ERROR still records what the failure cost.
+    started = time.monotonic()
     try:
         completed = (runner or _default_runner)(invocation.argv, lane_root)
         returncode = getattr(completed, "returncode", None)
@@ -499,6 +603,7 @@ def execute_integration_batch(
             detail = _result_detail(completed)
     except Exception as error:
         detail = f"provider execution error: {type(error).__name__}: {error}"
+    wall_seconds = time.monotonic() - started
     try:
         after = _candidate(probe())
     except Exception as error:
@@ -527,7 +632,7 @@ def execute_integration_batch(
         )
         for reference in batch.members
     )
-    return ExecutionReceipt.create(
+    receipt = ExecutionReceipt.create(
         plan=plan,
         batch=batch,
         invocation=invocation,
@@ -535,6 +640,22 @@ def execute_integration_batch(
         provider_result=result,
         attestations=attestations,
     )
+    if timing:
+        stream = sys.stderr if timing_stream is None else timing_stream
+        try:
+            observation = _collect_batch_timing(
+                plan=plan, batch=batch, actual_context=actual_context,
+                invocation=invocation, receipt=receipt, gate=GateLevel.T3,
+                run_id=run_id or mint_run_id(), wall_seconds=wall_seconds,
+            )
+            print(
+                render(record_batch(observation, path=timing_db),
+                       label=f"{batch.id} {batch.provider}"),
+                file=stream,
+            )
+        except Exception as error:
+            _note_timing_failure(stream, "gate timing", error)
+    return receipt
 
 
 def validate_integration_bundle(

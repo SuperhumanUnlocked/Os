@@ -1,0 +1,33 @@
+{
+  "schema": "gepetto-ownership-inventory-v1",
+  "recorded_at": "2026-09-04",
+  "scope": [
+    "Gepetto"
+  ],
+  "collected": 6620,
+  "counts": {
+    "exempt": 0,
+    "unregistered": 11,
+    "total": 11
+  },
+  "note": "Shrink-only. `unregistered` entries may leave and may not be added without a catalog reason; `exempt` tracks a prefix the planner already broadens to GLOBAL. Enforced by Gepetto/E3/devtools/tests/test_ownership_ratchet.py.",
+  "exempt": {},
+  "unregistered": {
+    "Gepetto/Epoptis/": [
+      "Gepetto/Epoptis/dependency_reporting/live_tests/test_live_smoke.py::test_launcher_is_present_and_uses_no_uv",
+      "Gepetto/Epoptis/dependency_reporting/live_tests/test_live_smoke.py::test_live_report_carries_the_runtime_context_block",
+      "Gepetto/Epoptis/dependency_reporting/live_tests/test_live_smoke.py::test_live_run_observes_both_worlds_with_three_checks_each",
+      "Gepetto/Epoptis/dependency_reporting/live_tests/test_live_smoke.py::test_live_run_observes_the_declared_packages_upstream",
+      "Gepetto/Epoptis/dependency_reporting/live_tests/test_live_smoke.py::test_live_run_succeeds_and_mutates_nothing",
+      "Gepetto/Epoptis/dependency_reporting/live_tests/test_live_smoke.py::test_live_run_writes_both_views",
+      "Gepetto/Epoptis/dependency_reporting/live_tests/test_live_smoke.py::test_the_governed_runtimes_are_asked_not_the_host",
+      "Gepetto/Epoptis/dependency_reporting/live_tests/test_live_smoke.py::test_the_pre_existing_report_shape_is_unchanged",
+      "Gepetto/Epoptis/dependency_reporting/live_tests/test_world_state_live.py::test_a_diverging_world_expands_to_packages_in_the_markdown",
+      "Gepetto/Epoptis/dependency_reporting/live_tests/test_world_state_live.py::test_a_stale_lock_is_reported_as_not_current",
+      "Gepetto/Epoptis/dependency_reporting/live_tests/test_world_state_live.py::test_observing_a_drifting_world_changes_nothing_on_the_canonical_one"
+    ]
+  },
+  "notes": {
+    "Gepetto/Epoptis/": "The eleven `@pytest.mark.live` nodes of Gepetto/Epoptis/dependency_reporting/tests/test_live_smoke.py. Kept unregistered by decision (BL-138 AP-3b, wave 2): a Family here would put live network and `uv` calls into every T2 sweep, and the members would have to declare the `live` marker, which moves the 64-member `process` batch that the wave-2 measurements hold as a control. The module is deliberately wholly live so no offline evidence is lost by leaving it out -- see the comment on `epoptis.dependency_reporting` in catalog_scoped.py."
+  }
+}

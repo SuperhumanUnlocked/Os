@@ -189,13 +189,19 @@ assessment = ["openai>=2.45.0"]
 
 
 def test_the_real_worlds_declare_the_counts_the_work_order_states(tmp_path):
-    """15 and 7. A drift in either is a change nobody announced."""
+    """15 and 7. A drift in either is a change nobody announced.
+
+    The root split moved once, and it was announced: BL-138 AP-7a promoted
+    `psutil` from `[dependency-groups] dev` to `[project] dependencies` so the
+    EC bootstrap liveness probe could import it at runtime. The total did not
+    change -- the declaration moved between sections.
+    """
     root = dec.enumerate_declarations(REPO_ROOT)
     device = dec.enumerate_declarations(REPO_ROOT / "Gepetto" / "EC" / "device_agents")
     assert len(root) == 15
     assert len(device) == 7
-    assert len([d for d in root if d.group is None]) == 7
-    assert len([d for d in root if d.group == "dev"]) == 5
+    assert len([d for d in root if d.group is None]) == 8
+    assert len([d for d in root if d.group == "dev"]) == 4
     assert len([d for d in root if d.group == "assessment"]) == 3
 
 

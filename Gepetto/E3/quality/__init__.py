@@ -23,17 +23,17 @@
 from importlib import import_module
 
 from .catalog import (
-    CROSS_DOMAIN_FAMILY_IDS,
-    DEV_INFRA_FAMILY_IDS,
-    M2_FAMILY_IDS,
-    S1_FAMILY_IDS,
-    SCOPED_FAMILY_IDS,
     EvidenceCatalog,
     OwnerBoundary,
     ProviderContext,
     representative_catalog,
 )
 from .catalog_bootstrap import BOOTSTRAP_FAMILY_IDS
+from .catalog_devinfra import DEV_INFRA_FAMILY_IDS
+from .catalog_m2 import M2_FAMILY_IDS
+from .catalog_s1 import S1_FAMILY_IDS
+from .catalog_scoped import SCOPED_FAMILY_IDS
+from .catalog_shared import CROSS_DOMAIN_FAMILY_IDS
 from .contracts import (
     DESELECTABLE_MARKERS,
     PLAN_SCHEMA_VERSION,
@@ -42,6 +42,7 @@ from .contracts import (
     ChangeKind,
     ChangeSet,
     EdgeQuality,
+    EvidenceCategory,
     EvidenceFamily,
     EvidenceMember,
     EvidencePlan,
@@ -50,6 +51,7 @@ from .contracts import (
     MemberDerivation,
     MemberRef,
     MemberRole,
+    ObservationScope,
     PlanLifecycle,
     PlanReason,
     PrivilegeLevel,
@@ -105,6 +107,7 @@ __all__ = [
     "GateLevel", "MemberDerivation", "MemberRef", "MemberRole", "PlanLifecycle",
     "PlanReason", "PrivilegeLevel", "ProviderBatch", "ProviderInvocation", "ProviderOutcome", "ProviderResult",
     "M2_FAMILY_IDS", "OwnerBoundary", "ProviderContext", "ReasonCode", "S1_FAMILY_IDS",
+    "EvidenceCategory", "ObservationScope",
     "SCOPED_FAMILY_IDS", "SnapshotArea",
     "SnapshotEntry",
     "build_provider_invocation", "candidate_fingerprint", "catalog_digest",

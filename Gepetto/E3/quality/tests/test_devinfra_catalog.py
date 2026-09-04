@@ -11,7 +11,7 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "Frozen eleven-Family DevInfra catalog proofs for ownership, context isolation, containment, identity, and refactor stability."
+# Summary: "Frozen DevInfra catalog proofs for ownership, context isolation, containment, identity, and refactor stability."
 # DocID: "bl118-e3-devinfra-catalog-tests-v1"
 # Visibility: "Visible"
 # Calls: ["Gepetto.E3.QualityCatalog", "Gepetto.E3.QualityPlanner"]
@@ -40,6 +40,7 @@ from Gepetto.E3.quality import (
     ContractError,
     EdgeQuality,
     EvidenceCatalog,
+    EvidenceCategory,
     EvidenceFamily,
     EvidenceMember,
     EvidencePlan,
@@ -47,6 +48,7 @@ from Gepetto.E3.quality import (
     GateLevel,
     MemberDerivation,
     MemberRole,
+    ObservationScope,
     PlanLifecycle,
     PrivilegeLevel,
     ReasonCode,
@@ -61,15 +63,30 @@ from Gepetto.E3.quality import (
 from Gepetto.E3.quality import execution as execution_module
 from Gepetto.E3.quality.catalog_devinfra import (
     DEPENDENCY_CONTRACT_TRIGGERS,
+    DEPENDENCY_DRILLS,
     DEV_LANES_CONTROLLER,
+    DEV_LANES_DEPENDENCY,
     DEV_LANES_FACT_SHEET_TESTS,
+    DEV_LANES_FORBIDDEN,
+    DEV_LANES_GATE,
     DEV_LANES_HARNESS,
     DEV_LANES_HOOKS,
     DEV_LANES_MATRIX_MODULES,
     DEV_LANES_MUTATION,
+    DEV_LANES_STATE,
 )
-from Gepetto.E3.quality.catalog_scoped import LOCKFILES
+from Gepetto.E3.quality.catalog_scoped import (
+    DRILL_MODULES,
+    HOOK_DRILLS,
+    LOCKFILES,
+    WRITE_BOUNDARY_MODULE,
+    WRITE_BOUNDARY_ORACLE,
+    WRITE_BOUNDARY_SENTINEL,
+)
+from Gepetto.E3.quality.contracts import trigger_matches
 from Gepetto.E3.quality.tests import (
+    assert_boundary_shape,
+    assert_catalog_owners,
     assert_global_substitution_shape,
     marker_exempt_members,
 )
@@ -87,6 +104,11 @@ EXPECTED_IDS = (
     "dev.gate_evidence_verified",
     "dev.mutation_sentinel",
     "dev.lanes_fact_sheet_consistency",
+    "dev.ownership_ratchet",
+    "dev.mirror_parity",
+    "dev.t0_parallel_policy",
+    "dev.quality_engine_surface",
+    "dev.worktree_mode_observation",
 )
 
 
@@ -145,15 +167,27 @@ def complete_e3_boundary(catalog: EvidenceCatalog) -> EvidenceCatalog:
             for boundary in catalog.owner_boundaries
         ),
         catalog.irrelevant_surfaces,
+        catalog.machine_consumed_documents,
     )
 
 
 class TestDevInfraFamilies:
-    def test_exact_frozen_twelve_family_set_and_e3_ownership(self, catalog):
+    def test_exact_frozen_dev_infra_family_set_and_e3_ownership(self, catalog):
+        # Twelve until BL-138 AP-3.2 WO-3 added `dev.ownership_ratchet`; fourteen
+        # since AP-3b WO-8 added `dev.mirror_parity`, which owns the AP-4 mirror
+        # guard that until then was owned and triggered by nothing. The list is the
+        # pin; the count is a duplicate guard on it.
         assert DEV_INFRA_FAMILY_IDS == EXPECTED_IDS
-        assert len(DEV_INFRA_FAMILY_IDS) == len(set(DEV_INFRA_FAMILY_IDS)) == 12
+        # Sixteen since BL-138 AP-3c WO-5: `dev.t0_parallel_policy` takes back
+        # the twelve cases AP-6 WO-4 parked in `TestBasetempCollisions` (F138-07),
+        # and `dev.quality_engine_surface` claims the 595 engine nodes that ran
+        # under every sweep and were attested by nothing.
+        # Seventeen since BL-138 AP-7b: `dev.worktree_mode_observation` names the
+        # one thing a snapshot claims about the machine rather than about content
+        # -- the Git file mode it derives from live inode state.
+        assert len(DEV_INFRA_FAMILY_IDS) == len(set(DEV_INFRA_FAMILY_IDS)) == 17
         assert all(catalog.family(family_id).owner == "E3" for family_id in EXPECTED_IDS)
-        assert {family.owner for family in catalog.families} == {"S1", "M2", "E3", "EC.Bootstrap"}
+        assert_catalog_owners(catalog)
 
     def test_every_required_member_resolves_to_current_evidence(self, catalog):
         for family_id in DEV_INFRA_FAMILY_IDS:
@@ -161,7 +195,12 @@ class TestDevInfraFamilies:
             assert family.property and family.triggers
             for member in (member for member in family.members if member.required):
                 selector = member.id.split(":", 1)[1]
-                assert Path(selector.split("::", 1)[0]).is_file(), (family.id, member.id)
+                # File, directory, or `<file>::<test>` node id -- the three shapes
+                # the scoped proof below already accepts. `is_file` until BL-138
+                # AP-3c WO-5, when `dev.quality_engine_surface` took the whole
+                # `E3/quality/tests` directory as one member, so an engine test
+                # added later is claimed without a catalog edit.
+                assert Path(selector.split("::", 1)[0]).exists(), (family.id, member.id)
 
     def test_only_basetemp_evidence_requires_elevated_context(self, catalog):
         elevated = [
@@ -183,8 +222,15 @@ class TestDevInfraFamilies:
             if family_id == "dev.basetemp_privilege_isolation":
                 continue
             assert {member.provider for member in family.members if member.required} == {"pytest"}
-        standard = catalog.family("dev.basetemp_privilege_isolation").members
-        assert sum(member.provider == "pytest" for member in standard) == 2
+        # The invariant, not a census: exactly one member of the one Family that
+        # needs elevation runs elevated, and every other member of it is
+        # standard. Counting the standard members instead pinned the Family's
+        # size, so BL-138 adding `TestLaneConsistency` failed a test about
+        # providers for a reason that had nothing to do with providers.
+        members = catalog.family("dev.basetemp_privilege_isolation").members
+        providers = [member.provider for member in members if member.required]
+        assert providers.count("pytest_elevated") == 1
+        assert set(providers) == {"pytest", "pytest_elevated"}
 
     def test_gate_declaration_and_verified_evidence_are_distinct(self, catalog):
         declaration = catalog.family("dev.gate_declaration")
@@ -230,6 +276,11 @@ class TestDevInfraPlanning:
             "dev.gate_declaration",
             "dev.run_result_contract",
             "dev.shell_python_identity",
+            # AP-3c WO-5 (F138-07). The wrapper's T0 PYTEST_ADDOPTS policy is its
+            # own property and its own Family now; before, these twelve cases
+            # were attested by `dev.basetemp_privilege_isolation`, whose property
+            # names basetemp isolation and not the parallel decision.
+            "dev.t0_parallel_policy",
         )
         assert {batch.provider for batch in plan.batches} == {"pytest", "pytest_elevated"}
 
@@ -316,18 +367,31 @@ class TestDependencyContractMapping:
             "Gepetto/EC/device_agents/.python-version",
         } & set(reporting.triggers)
 
+    # The device-agent lockfile also sits inside the `EC.DeviceAgents` capability
+    # registered in BL-138 AP-3b, so it selects that Family too. What this class
+    # protects is a BOUNDED plan, not a small one (see the class docstring): the
+    # gate stays T1, no reason is recorded, nothing falls back to full pytest.
+    EXPECTED_LOCKFILE_FAMILIES = {
+        "uv.lock": (
+            "dev.dependency_surface_preflight",
+            "epoptis.dependency_reporting",
+        ),
+        "Gepetto/EC/device_agents/uv.lock": (
+            "dev.dependency_surface_preflight",
+            "ec_device_agents.target_launch_contract",
+            "epoptis.dependency_reporting",
+        ),
+    }
+
     @pytest.mark.parametrize("path", LOCKFILES)
     @pytest.mark.parametrize("kind", [ChangeKind.MODIFIED, ChangeKind.UNTRACKED])
-    def test_a_lockfile_change_is_bounded_to_exactly_two_families(
+    def test_a_lockfile_change_is_bounded_to_its_declared_families(
         self, catalog, path, kind
     ):
         """MUST A. Both lockfiles, both change kinds, no UNMAPPED_CHANGED_PATH."""
         plan = plan_development(changeset(catalog, entry(path, kind=kind)), catalog)
         assert plan.requested_gate is GateLevel.T1
-        assert plan.family_ids == (
-            "dev.dependency_surface_preflight",
-            "epoptis.dependency_reporting",
-        )
+        assert plan.family_ids == self.EXPECTED_LOCKFILE_FAMILIES[path]
         assert plan.reasons == ()
         assert plan.triggered_family_ids == plan.family_ids
         assert not any(batch.provider == "full_pytest" for batch in plan.batches)
@@ -339,6 +403,7 @@ class TestDependencyContractMapping:
         assert plan.requested_gate is GateLevel.T1
         assert plan.family_ids == (
             "dev.dependency_surface_preflight",
+            "ec_device_agents.target_launch_contract",
             "epoptis.dependency_reporting",
         )
         assert plan.reasons == ()
@@ -362,7 +427,12 @@ class TestDependencyContractMapping:
         """
         plan = plan_development(changeset(catalog, entry(path)), catalog)
         assert plan.requested_gate is GateLevel.T1
-        assert plan.family_ids == ("dev.dependency_surface_preflight",)
+        # The two device-agent artifacts also sit inside the `EC.DeviceAgents`
+        # capability; the root `.python-version` does not.
+        expected = ("dev.dependency_surface_preflight",)
+        if path.startswith("Gepetto/EC/device_agents/"):
+            expected = expected + ("ec_device_agents.target_launch_contract",)
+        assert plan.family_ids == tuple(sorted(expected))
         assert plan.reasons == ()
 
     def test_root_pyproject_still_broadens_as_global_test_infra(self, catalog):
@@ -385,9 +455,15 @@ class TestDependencyContractMapping:
     def test_an_unrelated_unmapped_path_still_fails_closed(self, catalog):
         """MUST B. The fallback is untouched; the lockfiles simply stopped using it."""
         for path in (
-            "some/unmapped/neighbour.txt",
+            # BL-138 AP-10 WO-D: `some/unmapped/neighbour.txt` used to sit here
+            # and is now documentation-only, so it is not gated at all -- which
+            # is the new rule working, not the fallback weakening. Replaced with
+            # a non-document neighbour so this still measures what it names.
+            "some/unmapped/neighbour.cfg",
             "vendor.lock",
-            "Gepetto/EC/device_agents/uv.lock.bak",
+            # Was a device-agent path until AP-3b registered that capability;
+            # `EC/caddy/` is the nearest still-unmapped neighbour.
+            "Gepetto/EC/caddy/uv.lock.bak",
         ):
             plan = plan_development(changeset(catalog, entry(path)), catalog)
             assert plan.requested_gate is GateLevel.T2, path
@@ -422,40 +498,192 @@ class TestAssessmentContractMapping:
             ),
         ), catalog)
         assert plan.requested_gate is GateLevel.T1
-        assert plan.family_ids == ("assessment.contracts",)
+        # BL-138 AP-3b WO-8: these three paths are inside the pipeline prefix as
+        # well as being exact triggers of the contract Family, so both are
+        # selected. Still T1, still exact, and the contract oracle is joined by
+        # the directory member rather than replaced by it.
+        # BL-138 AP-10 WO-B adds the ownership ratchet: one of the three paths
+        # is a `test_*.py`.
+        assert plan.family_ids == (
+            "assessment.contracts", "assessment.evaluation_pipeline",
+            "dev.ownership_ratchet",
+        )
         assert plan.reasons == ()
         assert len(plan.batches) == 1
         assert plan.batches[0].provider == "pytest"
 
-    def test_unproved_future_assessment_file_still_escalates(self, catalog):
+    def test_a_future_assessment_file_is_bounded_not_global(self, catalog):
+        """The registration, stated as the behaviour change it is.
+
+        Until BL-138 AP-3b WO-8 this file matched no Family at all, so
+        `owner_for_path` returned E3, the E3 boundary is incomplete, and one new
+        module planned `INCOMPLETE_EDGE` over the entire catalog. 154 of the
+        tree's 191 collected nodes were owned by nothing, which is what made that
+        the honest answer. `assessment.evaluation_pipeline` triggers on the prefix
+        and selects the whole directory, so a module added later is both triggered
+        and executed the day it lands, with no catalog edit and therefore no
+        `CATALOG_CHANGE` broadening for the next AP in this tree.
+        """
         plan = plan_development(changeset(
             catalog,
             entry("Gepetto/E3/assessment/runner.py", kind=ChangeKind.ADDED),
         ), catalog)
+        assert plan.requested_gate is GateLevel.T1
+        assert plan.family_ids == ("assessment.evaluation_pipeline",)
+        assert [batch.provider for batch in plan.batches] == ["pytest"]
+
+    def test_a_structurally_named_assessment_addition_still_escalates(self, catalog):
+        """The fail-closed half the registration keeps.
+
+        A prefix trigger can never satisfy the planner's introduced-completeness
+        check, so an ADDED path that is also structural still broadens to GLOBAL.
+        Ordinary growth is bounded; introducing a new adapter or provider surface
+        into the tree is not.
+        """
+        plan = plan_development(changeset(
+            catalog,
+            entry(
+                "Gepetto/E3/assessment/adapters/runner_adapter.py",
+                kind=ChangeKind.ADDED,
+            ),
+        ), catalog)
         assert plan.requested_gate is GateLevel.T2
-        assert tuple(reason.code for reason in plan.reasons) == (
-            ReasonCode.INCOMPLETE_EDGE,
-        )
+        assert ReasonCode.STRUCTURAL_EXPANSION in {
+            reason.code for reason in plan.reasons
+        }
         assert {batch.provider for batch in plan.batches} == {
             "full_pytest", "pytest_elevated"
         }
         assert_global_substitution_shape(catalog, plan)
 
 
+class TestFallbackOwnersAreReachable:
+    """BL-138 AP-X-3-FIX, F138-08. A declared fallback owner must be an owner
+    `owner_for_path` can actually return for the tree the Family claims.
+
+    Measured before the fix: `persistence.managed_database_lifecycle` and
+    `epoptis.dependency_reporting` both declared `fallback=OWNER:E3` over trees
+    the E3 boundary listed no prefix for, so `owner_for_path` returned None for
+    every path in them. Latent, because both Families bind their whole prefix
+    and the planner only consults `owner_for_path` for a path no Family bounds.
+    The day one of those bindings narrowed, an edit in the tree would have
+    planned `UNMAPPED_CHANGED_PATH` -- a GLOBAL sweep charged to nobody --
+    while the catalog said in writing who owned it.
+
+    Writing the rule down found three more: `Gepetto/E3/tests/` and
+    `Gepetto/E3/comms_harness/` carried five Families between them, all
+    `OWNER:E3`, and neither tree was mapped either.
+
+    **Subtree triggers only, and no exemption list.** A Family that claims a
+    whole directory is making an ownership statement about a tree; a Family
+    triggering on a single file in someone else's tree is making a wiring
+    statement and is expected to disagree with `owner_for_path` --
+    `m2.displaced_s1_evidence` is the name of that case. And a surface with no
+    owner at all declares `fallback=GLOBAL`, which this rule asks nothing of:
+    that is how `Gepetto/E3/quality/` stays deliberately unmapped without an
+    exemption anyone has to maintain.
+    """
+
+    @staticmethod
+    def _subtree_claims(catalog):
+        """(family_id, prefix, declared owner) for every subtree claim."""
+        return [
+            (family.id, trigger[:-2], family.fallback.removeprefix("OWNER:"))
+            for family in catalog.families
+            if (family.fallback or "").startswith("OWNER:")
+            for trigger in family.triggers
+            if trigger.startswith("Gepetto/") and trigger.endswith("/**")
+        ]
+
+    def test_every_subtree_claim_resolves_to_the_owner_it_declares(self, catalog):
+        claims = self._subtree_claims(catalog)
+        assert len(claims) > 10, (
+            f"only {len(claims)} subtree claims found; the rule would be vacuous"
+        )
+        wrong = [
+            (family_id, prefix, declared, catalog.owner_for_path(prefix))
+            for family_id, prefix, declared in claims
+            if catalog.owner_for_path(prefix) != declared
+        ]
+        assert wrong == [], (
+            "a Family claims a subtree and declares an owner the boundary map "
+            "cannot produce for it:\n"
+            + "\n".join(
+                f"  {family_id}: {prefix} declares {declared!r}, "
+                f"owner_for_path gives {actual!r}"
+                for family_id, prefix, declared, actual in wrong
+            )
+            + "\n\nAdd the prefix to that owner's boundary, or -- if the tree "
+              "genuinely has no owner -- declare `fallback=GLOBAL` instead of "
+              "naming one."
+        )
+
+    def test_the_rule_would_catch_the_defect_it_was_written_for(self, catalog):
+        """Non-vacuity: restate the pre-fix catalog and watch the rule fail."""
+        stripped = replace(
+            catalog,
+            owner_boundaries=tuple(
+                replace(boundary, path_prefixes=tuple(
+                    prefix for prefix in boundary.path_prefixes
+                    if prefix not in ("Gepetto/Epoptis/", "Gepetto/persistence/")
+                )) if boundary.owner == "E3" else boundary
+                for boundary in catalog.owner_boundaries
+            ),
+        )
+        broken = [
+            (family_id, prefix) for family_id, prefix, declared
+            in self._subtree_claims(stripped)
+            if stripped.owner_for_path(prefix) != declared
+        ]
+        assert sorted(prefix for _, prefix in broken) == [
+            "Gepetto/Epoptis/dependency_reporting/",
+            "Gepetto/persistence/",
+        ]
+
+    def test_a_wiring_trigger_into_another_tree_is_not_a_subtree_claim(
+        self, catalog
+    ):
+        """The exclusion, stated as the case it exists for.
+
+        `m2.displaced_s1_evidence` triggers on four paths inside S1's tree and
+        declares `OWNER:M2`. That is correct and must stay legal: the evidence
+        is M2's, the files sit where the code they observe sits. None of those
+        triggers is a subtree, so none is a claim of ownership.
+        """
+        displaced = catalog.family("m2.displaced_s1_evidence")
+        assert displaced.fallback == "OWNER:M2"
+        assert any(
+            trigger.startswith("Gepetto/EC/file_service/")
+            for trigger in displaced.triggers
+        )
+        assert not any(trigger.endswith("/**") for trigger in displaced.triggers)
+        assert catalog.owner_for_path("Gepetto/EC/file_service/x.py") == "S1"
+
+
 class TestDevInfraCatalogInvariants:
     def test_e3_boundary_is_incomplete_and_s1_m2_boundaries_do_not_regress(self, catalog):
         e3 = catalog.boundary("E3")
         assert e3.complete is False
+        # BL-138 AP-X-3-FIX (F138-08): four prefixes added, `complete` untouched.
+        # The map grows to match what E3 already owned; the containment claim
+        # does not, and this assertion is where a future edit that confused the
+        # two would be seen.
         assert e3.path_prefixes == (
-            "Gepetto/E3/assessment/", "Gepetto/E3/devtools/", "tools/"
+            "Gepetto/E3/assessment/",
+            "Gepetto/E3/comms_harness/",
+            "Gepetto/E3/devtools/",
+            "Gepetto/E3/tests/",
+            "Gepetto/Epoptis/",
+            "Gepetto/persistence/",
+            "tools/",
         )
         assert e3.blocking_family_ids == tuple(sorted(
             DEV_INFRA_FAMILY_IDS + ("assessment.contracts",) + SCOPED_FAMILY_IDS
         ))
-        assert catalog.boundary("S1").complete is False
-        assert len(catalog.boundary("S1").blocking_family_ids) == 13
-        assert catalog.boundary("M2").complete is False
-        assert len(catalog.boundary("M2").blocking_family_ids) == 27
+        # M2 is complete since BL-138 AP-3d (PL ruling E4) and is no longer a
+        # neighbour that must not regress -- it is one that was repaired.
+        assert_boundary_shape(catalog, "S1")
+        assert_boundary_shape(catalog, "M2")
 
     def test_catalog_refactor_preserves_public_shape_and_hygiene(self, catalog):
         provenance = catalog.family("dev.lane_provenance")
@@ -473,6 +701,7 @@ class TestDevInfraCatalogInvariants:
             tuple(reversed(catalog.provider_contexts)),
             tuple(reversed(catalog.owner_boundaries)),
             tuple(reversed(catalog.irrelevant_surfaces)),
+            tuple(reversed(catalog.machine_consumed_documents)),
         )
         assert serialize(reordered) == serialize(catalog)
         path = "Gepetto/E3/devtools/provenance.py"
@@ -489,6 +718,7 @@ class TestDevInfraCatalogInvariants:
                 catalog.provider_contexts,
                 catalog.owner_boundaries,
                 catalog.irrelevant_surfaces,
+                catalog.machine_consumed_documents,
             )
         boundaries = tuple(
             replace(
@@ -504,6 +734,7 @@ class TestDevInfraCatalogInvariants:
                 catalog.provider_contexts,
                 boundaries,
                 catalog.irrelevant_surfaces,
+                catalog.machine_consumed_documents,
             )
 
 
@@ -610,30 +841,240 @@ class TestLiveDeselectionInteraction:
         }
         assert sorted(file_members & live_files) == []
 
-    def test_the_mixed_module_attests_exactly_what_it_executes(self, catalog):
-        """The D22-b property, measured rather than counted.
+    def test_no_module_mixes_live_and_offline_tests_any_more(self, catalog):
+        """BL-138 AP-X-3-FIX (F138-11) replaced the D22-b exception with its
+        absence.
 
-        The family's selectors for the mixed module must resolve to precisely the
-        tests that survive `-m "not live"` -- no more (nothing attested that was
-        dropped) and no fewer (no offline evidence quietly abandoned).
+        This used to assert that `test_world_state.py`'s node-level selectors
+        resolved to exactly the tests surviving `-m "not live"` -- the honest
+        way to live with one mixed module. There is now no mixed module to live
+        with: every `live` node in the repository sits in a file that is wholly
+        live, so a member is either credited with everything its selector picks
+        up or with nothing, and the twenty-six node ids that stood between those
+        two cases are gone.
+
+        Stated over the whole tree rather than over the one module the exception
+        used to name, because the property is now general and a NEW mixed module
+        is the thing that has to be noticed.
         """
-        module = "Gepetto/Epoptis/dependency_reporting/tests/test_world_state.py"
+        live_nodes = self.collect("Gepetto", "-m", "live")
+        assert live_nodes, "no live tests collected; this proof would be vacuous"
+        live_files = {node.split("::")[0] for node in live_nodes}
+        mixed = sorted(
+            path for path in live_files if self.collect(path, "-m", "not live")
+        )
+        assert mixed == [], (
+            "these modules mix live and offline tests, so any file- or "
+            "directory-level member covering them is credited with evidence the "
+            f"gate never runs: {mixed}"
+        )
+
+
+class TestOwnershipInvariantIsReachable:
+    """PL ownership invariant (BL-138 AP-10 WO-B), as catalog data.
+
+    Every newly collected node must be Family-owned before acceptance, and
+    `dev.ownership_ratchet` is what measures it. Until this WO it triggered on
+    two paths, so adding an unowned test anywhere else planned a bounded T1 that
+    never ran the guard -- the debt surfaced at the next GLOBAL sweep instead,
+    which is the wrong place and the wrong AP.
+
+    Catalog data rather than a planner-side collection on every plan: only a
+    change that can add a node needs the guard, and only such a change pays for
+    it. Measured cost of that payment: 7.61 s, one `--collect-only` over
+    `_FULL_PYTEST_SCOPE` in a module-scoped fixture.
+    """
+
+    collect = staticmethod(collect)
+
+    def test_the_ratchet_triggers_on_every_collected_test_module(self, catalog):
+        """Measured against the real collection, not against a path convention:
+        every file pytest collects a node from must reach the guard."""
+        modules = {node.split("::")[0] for node in self.collect("Gepetto")}
+        assert len(modules) > 100, f"only {len(modules)} modules; proof would be thin"
+        triggers = catalog.family("dev.ownership_ratchet").triggers
+        unreachable = sorted(
+            module for module in modules
+            if not any(trigger_matches(trigger, module) for trigger in triggers)
+        )
+        assert unreachable == []
+
+    @pytest.mark.parametrize("path", [
+        "Gepetto/M2/tests/test_brand_new.py",
+        "Gepetto/EC/registry/tests/nested/test_deep.py",
+        "Gepetto/Epoptis/dependency_reporting/tests/test_added_today.py",
+        "test_at_the_repository_root.py",
+    ])
+    @pytest.mark.parametrize("kind", [ChangeKind.ADDED, ChangeKind.UNTRACKED])
+    def test_a_test_module_that_does_not_exist_yet_still_reaches_the_guard(
+        self, catalog, path, kind
+    ):
+        plan = plan_development(changeset(catalog, entry(path, kind=kind)), catalog)
+        assert "dev.ownership_ratchet" in plan.family_ids, path
+        assert "dev.ownership_ratchet" in plan.triggered_family_ids, path
+        bound = {
+            reference.member_id for batch in plan.batches for reference in batch.members
+        }
+        assert "pytest:Gepetto/E3/devtools/tests/test_ownership_ratchet.py" in bound
+
+    @pytest.mark.parametrize("path", [
+        "Gepetto/M2/service.py",
+        "Gepetto/EC/registry/store.py",
+        "Gepetto/E3/tests/drill_harness.py",
+        "tools/lane-exec.ps1",
+    ])
+    def test_a_change_that_can_add_no_node_does_not_pay_for_the_guard(
+        self, catalog, path
+    ):
+        """The other half of choosing catalog data over a collection per plan."""
+        plan = plan_development(changeset(catalog, entry(path)), catalog)
+        assert "dev.ownership_ratchet" not in plan.triggered_family_ids, path
+
+    def test_the_supplemental_trigger_never_answers_the_mapping_question(
+        self, catalog
+    ):
+        """The rule that keeps the guard additive. Without it the ratchet, whose
+        trigger matches every `test_*.py`, would map all of them and DISPLACE
+        their owners: measured before the split existed,
+        `Gepetto/M2/tests/test_profiles.py` planned `['dev.ownership_ratchet']`
+        alone, having silently dropped its M2 containment."""
+        plan = plan_development(
+            changeset(catalog, entry("Gepetto/M2/tests/test_profiles.py")), catalog
+        )
+        assert "dev.ownership_ratchet" in plan.family_ids
+        assert len(plan.family_ids) > 2, plan.family_ids
+        assert plan.requested_gate is GateLevel.T2
+
+
+class TestDrillTreePartition:
+    """The drill tree is split by what its evidence OBSERVES, and the split is
+    measured against a real collection rather than declared.
+
+    `dev.lifecycle_drill_surface` used to select `Gepetto/E3/tests` whole, which
+    bought completeness for free: a drill added later was covered the day it
+    landed. BL-138 AP-10 WO-C gave that up, because a directory member cannot
+    exclude a file and one file under this prefix is not a drill --
+    `test_write_boundary.py` spawns the whole `Gepetto` scope and hashes every
+    live data directory, so it observes every session repo-wide. While one member
+    held both, the Family's own observation scope was repo-wide and the tree could
+    never be omitted from a T3 that reaches no devinfra surface.
+
+    Enumeration without a proof would be exactly the hand-maintained list this BL
+    watched drift three times. So the completeness the directory member gave by
+    construction is re-bought here, by measurement: both directions, over a real
+    `--collect-only`. A drill added and not named fails the first assertion; a
+    node claimed by both Families fails the second.
+    """
+
+    PREFIX = "Gepetto/E3/tests"
+    collect = staticmethod(collect)
+
+    @staticmethod
+    def _bound(catalog, family_id, collected):
         selectors = [
-            member.id.removeprefix("pytest:")
-            for member in catalog.family("epoptis.dependency_reporting").members
-            if member.id.removeprefix("pytest:").startswith(module)
+            member.id.removeprefix("pytest:") for member in catalog.family(family_id).members
         ]
-        assert selectors, "the mixed module must still be covered"
+        return {
+            node for node in collected
+            if any(selects(selector, node) for selector in selectors)
+        }
 
-        selected = self.collect(*selectors)
-        offline = self.collect(module, "-m", "not live")
-        live = self.collect(module, "-m", "live")
+    # BL-138 AP-10 WO-E. Four Families now own nodes under this prefix, not two:
+    # the split gave the master-guard drills and the dependency-surface drills
+    # their own modules so that a T3 can omit the drill surface without deleting
+    # `cross` evidence. The partition is therefore stated over all four, and the
+    # WO-E property is asserted separately below: the omissible Families and the
+    # `cross` ones must not share a deselectable unit.
+    OMISSIBLE = ("dev.lifecycle_drill_surface", "dev.session_write_boundary")
+    CROSS_OWNED = ("dev.master_guard_hooks", "dev.dependency_surface_preflight")
 
-        assert live, "this module must still hold live tests, or the proof is empty"
-        assert selected == offline
-        assert selected & live == set()
-        # The arithmetic the WO asks for, derived rather than hardcoded.
-        assert len(selected) == len(self.collect(module)) - len(live)
+    def test_the_four_families_partition_every_collected_node_under_the_prefix(
+        self, catalog
+    ):
+        collected = self.collect(self.PREFIX)
+        assert len(collected) > 200, (
+            f"only {len(collected)} nodes collected under {self.PREFIX}; "
+            "the partition proof would be vacuous"
+        )
+        owned = set()
+        for family_id in self.OMISSIBLE + self.CROSS_OWNED:
+            owned |= self._bound(catalog, family_id, collected)
+        # Nothing unowned: a drill module added and not named in DRILL_MODULES
+        # lands here, not silently outside every Family's evidence.
+        assert collected - owned == set()
+
+    def test_no_omissible_family_shares_a_node_with_a_cross_family(self, catalog):
+        """The WO-E property, and the reason the split exists.
+
+        `--deselect` matches by node-id prefix, so a node claimed by both an
+        omissible Family and a `cross` one cannot be dropped from a T3 without
+        deleting evidence 6.7 never omits. Before the split nine nodes of
+        `test_lifecycle_drills.py` were in exactly that position, which cost
+        5553 s of the 5893 s otherwise available.
+        """
+        collected = self.collect(self.PREFIX)
+        omissible = set()
+        for family_id in self.OMISSIBLE:
+            omissible |= self._bound(catalog, family_id, collected)
+        for family_id in self.CROSS_OWNED:
+            shared = omissible & self._bound(catalog, family_id, collected)
+            assert shared == set(), (family_id, sorted(shared)[:5])
+
+    def test_the_moved_modules_are_owned_only_by_the_family_they_prove(
+        self, catalog
+    ):
+        collected = self.collect(self.PREFIX)
+        for module, family_id in (
+            (HOOK_DRILLS, "dev.master_guard_hooks"),
+            (DEPENDENCY_DRILLS, "dev.dependency_surface_preflight"),
+        ):
+            nodes = {node for node in collected if node.split("::")[0] == module}
+            assert nodes, module
+            assert nodes <= self._bound(catalog, family_id, collected)
+            for other in self.OMISSIBLE:
+                assert not nodes & self._bound(catalog, other, collected), (module, other)
+
+    def test_the_split_kept_every_case(self, catalog):
+        """Nine functions moved file; none was dropped on the way."""
+        collected = self.collect(self.PREFIX)
+        names = {node.split("::")[-1].split("[")[0] for node in collected}
+        for name in (
+            "test_hook_self_test_writes_no_audit_log_on_master_with_break_glass",
+            "test_the_same_conditions_do_write_when_the_hook_runs_for_real",
+            "test_direct_master_commit_is_still_blocked_by_the_real_hook",
+            "test_hook_self_test_mode_is_wired_into_both_hooks",
+            "test_dependency_moved_by_master_is_not_charged_to_the_target",
+            "test_target_authored_dependency_change_is_still_detected",
+            "test_lane_authored_dependency_change_is_undeclared",
+            "test_a_maintenance_lane_declares_the_same_change",
+            "test_master_authored_dependency_change_is_not_charged_to_the_lane",
+        ):
+            assert name in names, name
+
+    def test_the_drill_surface_and_the_session_guard_stay_disjoint(self, catalog):
+        """WO-C's property, still asserted: the guard's nodes are not drill
+        evidence. WO-E added two more owners under this prefix and neither
+        weakens that."""
+        collected = self.collect(self.PREFIX)
+        drills = self._bound(catalog, "dev.lifecycle_drill_surface", collected)
+        guard = self._bound(catalog, "dev.session_write_boundary", collected)
+        assert drills & guard == set()
+        assert drills and guard
+
+    def test_the_guard_nodes_are_exactly_the_write_boundary_module(self, catalog):
+        collected = self.collect(self.PREFIX)
+        guard = self._bound(catalog, "dev.session_write_boundary", collected)
+        assert guard == {
+            node for node in collected if node.split("::")[0] == WRITE_BOUNDARY_MODULE
+        }
+        assert guard, "the guard module must still collect nodes"
+
+    def test_every_drill_module_is_process_marked_so_a_file_member_is_honest(self):
+        """D22-b: a member may name a whole file only if the file's nodes all
+        carry the marker the member declares. Measured, not read off the source."""
+        everything = self.collect(self.PREFIX)
+        process = self.collect(self.PREFIX, "-m", "process")
+        assert everything == process, sorted(everything - process)
 
 
 class TestDirectoryScopedFamilies:
@@ -651,57 +1092,82 @@ class TestDirectoryScopedFamilies:
                 # Selectors are file, directory, or `<file>::<test>` node ids.
                 assert Path(member.id.removeprefix("pytest:").partition("::")[0]).exists()
 
-    def test_drill_family_selects_its_whole_directory(self, catalog):
+    def test_drill_family_enumerates_the_drill_modules_and_not_the_session_guard(
+        self, catalog
+    ):
         members = catalog.family("dev.lifecycle_drill_surface").members
-        assert [member.id for member in members] == ["pytest:Gepetto/E3/tests"]
+        assert [member.id for member in members] == [
+            f"pytest:{module}" for module in DRILL_MODULES
+        ]
         assert Path("Gepetto/E3/tests").is_dir()
+        for module in DRILL_MODULES:
+            assert Path(module).is_file(), module
+        # The whole point of the enumeration (BL-138 AP-10 WO-C): the repo-wide
+        # observer is not in it. A directory member cannot express that.
+        assert not any(
+            WRITE_BOUNDARY_MODULE in member.id for member in members
+        )
 
-    def test_hook_family_names_live_hook_drills_and_nothing_else(self, catalog):
+    def test_session_guard_family_binds_both_halves_with_honest_roles(self, catalog):
+        family = catalog.family("dev.session_write_boundary")
+        assert family.non_vacuity_required is True
+        roles = {
+            member.id.removeprefix("pytest:"): (member.role, member.deselected_markers)
+            for member in family.members
+        }
+        assert roles == {
+            WRITE_BOUNDARY_ORACLE: (MemberRole.ORACLE, ("process",)),
+            WRITE_BOUNDARY_SENTINEL: (MemberRole.NON_VACUITY, ("process",)),
+        }
+        # Both Families trigger on the same prefix, deliberately: the guard
+        # observes every session, so a change to any drill module is a reason to
+        # re-run it -- and did re-run it before the split, through the directory
+        # member. Narrowing this trigger to the guard's own file would lose that.
+        assert family.triggers == ("Gepetto/E3/tests/**",)
+        assert catalog.family("dev.lifecycle_drill_surface").triggers == family.triggers
+
+    def test_hook_family_names_the_hook_drill_module_and_nothing_else(self, catalog):
+        """BL-138 AP-10 WO-E: one module, not four node ids inside a module the
+        drill surface binds whole.
+
+        The four cases are unchanged and still the only hook evidence; naming
+        their module instead of their node ids is what lets a T3 omit the drill
+        surface without deleting this `cross` Family's evidence with it.
+        """
         family = catalog.family("dev.master_guard_hooks")
-        module = Path("Gepetto/E3/tests/test_lifecycle_drills.py")
+        module = Path(HOOK_DRILLS)
         defined = {
             line.partition("(")[0].removeprefix("def ")
             for line in module.read_text(encoding="utf-8").splitlines()
-            if line.startswith("def ")
+            if line.startswith("def test_")
         }
-        # The .githooks trigger covers .gitattributes too, and the bytes
-        # contract it governs is proven in the dev-lanes matrix, not in the drill
-        # module -- so the Family names one case from each body. That module is in
-        # the triggers because provenance gates the case on this Family's
-        # triggers, so an edit to the case itself has to reach this Family.
-        checkout_contract = (
-            f"{DEV_LANES_HOOKS}"
-            "::TestHookCheckoutContract::test_fresh_autocrlf_clone_keeps_posix_hook_bytes"
-        )
-        assert family.triggers == tuple(sorted((
-            ".githooks/**", DEV_LANES_HOOKS, DEV_LANES_HARNESS,
-        )))
-        selected = []
-        for member in family.members:
-            selector = member.id.removeprefix("pytest:")
-            # Every member drives a real hook through a real shell, so every one
-            # of them declares the marker (the drill tree carries it since D26).
-            assert member.deselected_markers == ("process",), member.id
-            if selector == checkout_contract:
-                continue
-            path, separator, node = selector.partition("::")
-            # A node id that no longer resolves would silently select nothing and the
-            # gate would pass vacuously, so the function must be proven present.
-            assert separator == "::", member.id
-            assert Path(path) == module
-            assert node in defined, node
-            selected.append(node)
-        # Exactly the hook drills: the target-integrity and dependency-surface
-        # drills in the same module prove nothing about hook behaviour.
-        assert selected == [
+        assert defined == {
             "test_hook_self_test_writes_no_audit_log_on_master_with_break_glass",
             "test_the_same_conditions_do_write_when_the_hook_runs_for_real",
             "test_direct_master_commit_is_still_blocked_by_the_real_hook",
             "test_hook_self_test_mode_is_wired_into_both_hooks",
-        ]
-        assert checkout_contract in {
-            member.id.removeprefix("pytest:") for member in family.members
         }
+        # The .githooks trigger covers .gitattributes too, and the bytes
+        # contract it governs is proven in the dev-lanes matrix, not in the drill
+        # module -- so the Family names one case from that body as well.
+        checkout_contract = (
+            f"{DEV_LANES_HOOKS}"
+            "::TestHookCheckoutContract::test_fresh_autocrlf_clone_keeps_posix_hook_bytes"
+        )
+        # WO-E keeps the drill tree in the triggers although the Family now names
+        # only one module inside it: before the split, ANY edit under that prefix
+        # ran these four cases through the drill Family's file member, and
+        # `drill_harness.py` is shared, so dropping it would be a real reduction.
+        assert family.triggers == tuple(sorted((
+            ".githooks/**", DEV_LANES_HOOKS, DEV_LANES_HARNESS, "Gepetto/E3/tests/**",
+        )))
+        assert sorted(member.id.removeprefix("pytest:") for member in family.members) == [
+            checkout_contract, HOOK_DRILLS,
+        ]
+        for member in family.members:
+            # Every member drives a real hook through a real shell, so every one
+            # of them declares the marker (the drill tree carries it since D26).
+            assert member.deselected_markers == ("process",), member.id
 
     def test_hook_family_covers_every_hook_in_the_directory(self, catalog):
         triggers = tuple(catalog.family("dev.master_guard_hooks").triggers)
@@ -715,43 +1181,99 @@ class TestDirectoryScopedFamilies:
                 for trigger in triggers
             ), path
 
-    def test_reporting_family_enumerates_modules_and_excludes_the_live_smoke(self, catalog):
-        """Module-level for the files that are wholly offline, node-level for the
-        one that is not (D22-b). Every selector still resolves to a real file."""
-        selectors = [
-            member.id.removeprefix("pytest:")
-            for member in catalog.family("epoptis.dependency_reporting").members
+    REPORTING_OFFLINE = "Gepetto/Epoptis/dependency_reporting/tests"
+    REPORTING_LIVE = "Gepetto/Epoptis/dependency_reporting/live_tests"
+
+    def test_reporting_family_selects_its_whole_offline_directory(self, catalog):
+        """BL-138 AP-X-3-FIX (F138-11). The shape that replaced the enumeration.
+
+        This Family used to name eight modules and twenty-six node ids, because
+        `test_world_state.py` mixed three `live` tests among its offline ones
+        and D22-b forbids crediting a member for evidence a marker deselection
+        drops. Two things followed from that list and neither was wanted: a new
+        offline test in the mixed module joined the evidence only if someone
+        remembered to add it, and a new module in the package failed the
+        equality check outright -- a `CATALOG_CHANGE` gate for writing a test.
+
+        The mixing is gone rather than described. One member, one directory, and
+        a test written later is covered the day it lands.
+        """
+        members = catalog.family("epoptis.dependency_reporting").members
+        assert [member.id for member in members] == [
+            f"pytest:{self.REPORTING_OFFLINE}"
         ]
-        directory = Path("Gepetto/Epoptis/dependency_reporting/tests")
-        assert all(Path(selector.partition("::")[0]).is_file() for selector in selectors)
-        # The host smoke is wholly live, so it is named nowhere at all.
-        assert not any(
-            selector.startswith(f"{directory.as_posix()}/test_live_smoke.py")
-            for selector in selectors
+        assert Path(self.REPORTING_OFFLINE).is_dir()
+        assert all(member.deselected_markers == () for member in members)
+
+    def test_the_offline_directory_carries_no_live_node_at_all(self, catalog):
+        """Why the directory member is legal here, measured not asserted.
+
+        The persistence tree earns its directory member by carrying no marker.
+        This one earns it the same way, and only because the live nodes were
+        moved out: a directory member cannot exclude a file, which is exactly
+        why AP-10 WO-C gave one up for the drill tree rather than keep one that
+        swallowed `test_write_boundary.py`.
+        """
+        everything = collect(self.REPORTING_OFFLINE)
+        assert everything, "the offline tree must still collect, or this proves nothing"
+        assert collect(self.REPORTING_OFFLINE, "-m", "live") == set()
+        assert collect(self.REPORTING_OFFLINE, "-m", "not live") == everything
+
+    def test_the_two_directories_partition_the_package(self, catalog):
+        """Both directions, over a real collection.
+
+        Nothing was lost in the move -- every node in the package is in exactly
+        one of the two directories -- and the split is by marker, not by
+        convenience: everything offline is owned, everything live is not.
+        """
+        package = collect("Gepetto/Epoptis/dependency_reporting")
+        offline = collect(self.REPORTING_OFFLINE)
+        live = collect(self.REPORTING_LIVE)
+        assert len(package) > 250, (
+            f"only {len(package)} nodes collected; the partition would be thin"
         )
-        # Every offline module in the directory is covered, at one granularity
-        # or the other, and no module is missed.
-        covered = {selector.partition("::")[0] for selector in selectors}
-        offline_modules = {
-            path.as_posix() for path in directory.glob("test_*.py")
-            if path.name != "test_live_smoke.py"
-        }
-        assert covered == offline_modules
-        # Only the mixed module is broken down; the rest stay module-level.
-        mixed = f"{directory.as_posix()}/test_world_state.py"
-        assert {s for s in selectors if "::" in s} == {
-            s for s in selectors if s.startswith(mixed + "::")
-        }
-        assert mixed not in selectors, "the mixed module must not also be named whole"
+        assert offline | live == package
+        assert offline & live == set()
+
+        # The live directory is wholly live, which is what makes it excludable.
+        assert collect(self.REPORTING_LIVE, "-m", "live") == live
+
+        selector = f"{self.REPORTING_OFFLINE}"
+        assert all(selects(selector, node) for node in offline)
+        assert not any(selects(selector, node) for node in live)
+
+    def test_no_family_claims_the_live_directory(self, catalog):
+        """The other half of the honesty condition.
+
+        These nodes never run in a gate, so no required member may be credited
+        with them. They are unowned on purpose and carried in
+        `ownership_inventory.json`, where the ratchet keeps the count from
+        drifting upward.
+        """
+        claimed = [
+            (family.id, member.id)
+            for family in catalog.families
+            for member in family.members
+            if member.required
+            and member.id.removeprefix("pytest:").startswith(self.REPORTING_LIVE)
+        ]
+        assert claimed == [], claimed
 
     def test_persistence_family_selects_its_whole_directory(self, catalog):
         """Directory-level, like the drill Family: a persistence test written
         later is covered the moment it lands, with no catalog edit and therefore
-        no CATALOG_CHANGE gate to pay for it."""
+        no CATALOG_CHANGE gate to pay for it.
+
+        BL-138 AP-3c WO-4 added four WIRING consumers alongside it. The property
+        this test guards is the ORACLE: it must stay the whole directory and not
+        decay into an enumeration. The consumers are asserted separately, by
+        `test_the_persistence_consumers_are_wiring_and_run_the_bounded_internals`.
+        """
         members = catalog.family("persistence.managed_database_lifecycle").members
-        assert [member.id for member in members] == ["pytest:Gepetto/persistence/tests"]
+        oracles = [m for m in members if m.role is MemberRole.ORACLE]
+        assert [member.id for member in oracles] == ["pytest:Gepetto/persistence/tests"]
         assert Path("Gepetto/persistence/tests").is_dir()
-        assert members[0].deselected_markers == ()
+        assert all(member.deselected_markers == () for member in members)
 
     def test_the_persistence_tree_carries_no_marker_to_deselect(self, catalog):
         """Why the directory member is safe, measured rather than asserted.
@@ -782,23 +1304,112 @@ class TestDirectoryScopedFamilies:
         UNMAPPED_CHANGED_PATH and fell closed to GLOBAL -- 56 of 56 Families and
         a full-pytest batch, for a change to one connection helper. The WO-2
         change is replayed here as the regression case.
+
+        BL-138 AP-3c WO-2 split the replay. Two of the five WO-2 paths --
+        `runner.py` and `__init__.py` -- are consumed outside the package and are
+        now triggers of `cross.persistence_library_surface`, so they broaden on
+        purpose; the assertion for them is the test below. The three that nothing
+        outside the package imports still plan exactly what this Family was
+        registered for, which is the property that was at stake.
         """
-        wo2 = (
+        wo2_internal = (
             "Gepetto/persistence/_db.py",
-            "Gepetto/persistence/runner.py",
             "Gepetto/persistence/recovery.py",
-            "Gepetto/persistence/__init__.py",
             "Gepetto/persistence/tests/test_sqlite_floor_and_wal.py",
         )
         plan = plan_development(
-            changeset(catalog, *(entry(path) for path in wo2)), catalog
+            changeset(catalog, *(entry(path) for path in wo2_internal)), catalog
         )
         assert plan.requested_gate is GateLevel.T1
-        assert plan.family_ids == ("persistence.managed_database_lifecycle",)
+        # BL-138 AP-10 WO-B: the third path is a `test_*.py`, so the ownership
+        # ratchet joins. Supplemental -- it adds a Family without answering the
+        # mapping question, which is what this test is about and what still holds.
+        assert plan.family_ids == (
+            "dev.ownership_ratchet", "persistence.managed_database_lifecycle",
+        )
         assert plan.reasons == ()
         assert not any(
             reason.code is ReasonCode.UNMAPPED_CHANGED_PATH for reason in plan.reasons
         )
+
+    def test_the_persistence_consumers_are_wiring_and_run_the_bounded_internals(
+        self, catalog
+    ):
+        """BL-138 AP-3c WO-4, the other half of WO-2.
+
+        `cross.persistence_library_surface` put the eight modules consumed
+        outside the package back on the full run. Three stayed bounded --
+        `_db.py`, `cli.py`, `resilience_policy.py` -- and each still had a direct
+        consumer the plan dropped: measured with WO-2 in the tree, `_db.py` ran 0
+        of 1, `resilience_policy.py` 7 of 9, `cli.py` 8 of 9. These four members
+        close that, and they are WIRING: they read the framework, they do not
+        prove the lifecycle property.
+        """
+        family = catalog.family("persistence.managed_database_lifecycle")
+        wiring = {
+            member.id.removeprefix("pytest:")
+            for member in family.members if member.role is MemberRole.WIRING
+        }
+        assert wiring == {
+            "Gepetto/EC/registry/tests/test_import_baseline.py",
+            "Gepetto/Epoptis/dependency_reporting/tests/test_runtime_context.py",
+            "Gepetto/MK/governance/tests/test_baseline_export.py",
+            "Gepetto/MK/governance/tests/test_persistence_integration.py",
+        }
+        for member in family.members:
+            if member.role is not MemberRole.WIRING:
+                continue
+            assert member.derivation is MemberDerivation.INDEPENDENT
+            assert member.required
+            assert member.deselected_markers == ()
+            assert Path(member.id.removeprefix("pytest:")).exists()
+
+        expected = {
+            "Gepetto/persistence/_db.py": (
+                "Gepetto/Epoptis/dependency_reporting/tests/test_runtime_context.py",
+            ),
+            "Gepetto/persistence/cli.py": (
+                "Gepetto/MK/governance/tests/test_persistence_integration.py",
+            ),
+            "Gepetto/persistence/resilience_policy.py": (
+                "Gepetto/EC/registry/tests/test_import_baseline.py",
+                "Gepetto/MK/governance/tests/test_baseline_export.py",
+            ),
+        }
+        for module, consumers in expected.items():
+            plan = plan_development(changeset(catalog, entry(module)), catalog)
+            # Bounded, still: the internals must not join the library surface.
+            assert plan.requested_gate is GateLevel.T1, module
+            assert plan.family_ids == ("persistence.managed_database_lifecycle",)
+            selectors = {
+                reference.member_id.removeprefix("pytest:")
+                for batch in plan.batches for reference in batch.members
+            }
+            missing = [c for c in consumers if c not in selectors]
+            assert missing == [], (module, missing)
+
+    def test_a_consumed_persistence_module_broadens_by_declaration_not_by_hole(
+        self, catalog
+    ):
+        """The other two WO-2 paths, and the distinction that matters.
+
+        BL-133 broadened because nothing owned the path -- a hole. AP-3c WO-2
+        broadens because a Family says so: measured on `fd1739a0`, an edit to
+        `persistence/__init__.py` ran 5 of its 36 test consumers while six
+        production modules across S1, EC.Registry, M2 and MK import it. The
+        reason code is what separates the two: `SHARED_GLOBAL_SURFACE` from a
+        declared library surface, never `UNMAPPED_CHANGED_PATH`.
+        """
+        consumed = ("Gepetto/persistence/__init__.py", "Gepetto/persistence/runner.py")
+        plan = plan_development(
+            changeset(catalog, *(entry(path) for path in consumed)), catalog
+        )
+        assert plan.requested_gate is GateLevel.T2
+        assert {reason.code for reason in plan.reasons} == {
+            ReasonCode.SHARED_GLOBAL_SURFACE
+        }
+        assert "cross.persistence_library_surface" in plan.triggered_family_ids
+        assert "persistence.managed_database_lifecycle" in plan.triggered_family_ids
 
     def test_a_persistence_module_that_does_not_exist_yet_is_already_bounded(
         self, catalog
@@ -811,19 +1422,33 @@ class TestDirectoryScopedFamilies:
         assert plan.family_ids == ("persistence.managed_database_lifecycle",)
 
     def test_glob_triggers_reach_paths_that_do_not_exist_yet(self, catalog):
+        # BL-138 AP-10 WO-C: the drill prefix is the one glob two Families share.
+        # The session guard observes every test session, so it triggers on every
+        # edit under the tree it lives in -- exactly what the drill Family's
+        # directory member used to buy it.
+        # BL-138 AP-10 WO-E: four Families now glob this prefix. The drill
+        # surface and the session guard prove properties OF the tree; the two
+        # `cross` Families keep the prefix because their moved modules live in
+        # it and a shared `drill_harness.py` change must still re-run them.
+        drill_tree = {
+            "dev.dependency_surface_preflight", "dev.lifecycle_drill_surface",
+            "dev.master_guard_hooks", "dev.session_write_boundary",
+        }
         expected = {
-            "Gepetto/E3/tests/drill_harness.py": "dev.lifecycle_drill_surface",
-            "Gepetto/E3/tests/nested/test_future_drill.py": "dev.lifecycle_drill_surface",
+            "Gepetto/E3/tests/drill_harness.py": drill_tree,
+            "Gepetto/E3/tests/nested/test_future_drill.py": drill_tree,
             ".githooks/pre-commit": "dev.master_guard_hooks",
             ".githooks/nested/helper.sh": "dev.master_guard_hooks",
             "Gepetto/Epoptis/dependency_reporting/observe.py": "epoptis.dependency_reporting",
             "Gepetto/Epoptis/dependency_reporting/tests/test_future.py":
                 "epoptis.dependency_reporting",
+            "Gepetto/E3/assessment/nested/future_eval.py": "assessment.evaluation_pipeline",
+            "Gepetto/E3/comms_harness/nested/future_probe.py": "e3.comms_harness_capture",
             "Gepetto/persistence/_db.py": "persistence.managed_database_lifecycle",
             "Gepetto/persistence/nested/future_engine.py":
                 "persistence.managed_database_lifecycle",
         }
-        for path, family_id in expected.items():
+        for path, family_ids in expected.items():
             matched = {
                 family.id for family in catalog.families
                 if any(
@@ -831,12 +1456,15 @@ class TestDirectoryScopedFamilies:
                     for trigger in family.triggers
                 )
             }
-            assert matched == {family_id}, path
+            want = family_ids if isinstance(family_ids, set) else {family_ids}
+            assert matched == want, path
 
     def test_neighbouring_surfaces_stay_outside_the_globs(self, catalog):
         for path in (
             "Gepetto/E3/devtools/tests/test_dev_lanes.py",
             "Gepetto/E3/testsuite/test_x.py",
+            "Gepetto/E3/assessments/test_x.py",
+            "Gepetto/E3/comms_harness_legacy/thing.py",
             "Gepetto/Epoptis/other_module/thing.py",
             ".github/workflows/ci.yml",
             ".githooks.disabled/pre-push",
@@ -849,25 +1477,54 @@ class TestDirectoryScopedFamilies:
             ), path
 
     @pytest.mark.parametrize(
-        ("path", "family_id"),
+        ("path", "family_ids"),
         [
-            ("Gepetto/E3/tests/test_drill_harness.py", "dev.lifecycle_drill_surface"),
-            ("Gepetto/E3/tests/nested/test_future_drill.py", "dev.lifecycle_drill_surface"),
-            (".githooks/pre-push", "dev.master_guard_hooks"),
-            (".githooks/prepare-commit-msg", "dev.master_guard_hooks"),
-            (".githooks/pre-commit", "dev.master_guard_hooks"),
-            ("Gepetto/Epoptis/dependency_reporting/observe.py", "epoptis.dependency_reporting"),
+            # The drill tree selects two Families since BL-138 AP-10 WO-C, and is
+            # still one bounded T1 on one pytest batch: the split moved evidence
+            # between Families, it did not broaden the gate.
+            # BL-138 AP-10 WO-B: every `test_*.py` here also selects the
+            # ownership ratchet, supplementally -- it adds a Family and settles
+            # nothing about the mapping, which is what these rows assert. The
+            # `.githooks/` and `observe.py` rows are not test modules and are
+            # unchanged, which is the contrast worth keeping in one table.
+            # WO-E: the two `cross` Families glob this prefix too, so a drill
+            # module selects six Families and is still one bounded T1 on one
+            # pytest batch -- the split moved evidence between Families, it did
+            # not broaden the gate.
+            (
+                "Gepetto/E3/tests/test_drill_harness.py",
+                (
+                    "dev.dependency_surface_preflight", "dev.lifecycle_drill_surface",
+                    "dev.master_guard_hooks", "dev.ownership_ratchet",
+                    "dev.session_write_boundary",
+                ),
+            ),
+            (
+                "Gepetto/E3/tests/nested/test_future_drill.py",
+                (
+                    "dev.dependency_surface_preflight", "dev.lifecycle_drill_surface",
+                    "dev.master_guard_hooks", "dev.ownership_ratchet",
+                    "dev.session_write_boundary",
+                ),
+            ),
+            (".githooks/pre-push", ("dev.master_guard_hooks",)),
+            (".githooks/prepare-commit-msg", ("dev.master_guard_hooks",)),
+            (".githooks/pre-commit", ("dev.master_guard_hooks",)),
+            (
+                "Gepetto/Epoptis/dependency_reporting/observe.py",
+                ("epoptis.dependency_reporting",),
+            ),
             (
                 "Gepetto/Epoptis/dependency_reporting/tests/test_world_state.py",
-                "epoptis.dependency_reporting",
+                ("dev.ownership_ratchet", "epoptis.dependency_reporting"),
             ),
         ],
     )
     @pytest.mark.parametrize("kind", [ChangeKind.MODIFIED, ChangeKind.UNTRACKED])
-    def test_scoped_change_derives_bounded_t1(self, catalog, path, family_id, kind):
+    def test_scoped_change_derives_bounded_t1(self, catalog, path, family_ids, kind):
         plan = plan_development(changeset(catalog, entry(path, kind=kind)), catalog)
         assert plan.requested_gate is GateLevel.T1
-        assert plan.family_ids == (family_id,)
+        assert plan.family_ids == family_ids
         assert plan.reasons == ()
         assert len(plan.batches) == 1
         batch = plan.batches[0]
@@ -886,7 +1543,9 @@ class TestDirectoryScopedFamilies:
         assert plan.reasons == ()
         assert len(plan.batches) == 1
         assert plan.batches[0].provider == "pytest"
-        assert len(plan.batches[0].members) == 5
+        # BL-138 AP-10 WO-E: two members, not five -- the four hook drills became
+        # one module member. Same four cases, same executed nodes.
+        assert len(plan.batches[0].members) == 2
 
     def test_hooks_plus_dev_lanes_is_now_bounded_t1(self, catalog):
         """The same changeset used to be GLOBAL: every Family
@@ -1163,7 +1822,14 @@ class TestProcessDeselectionInvariant:
         assert exempt, "the exemption must have members, or the mechanism is untested"
         assert {family_id for family_id, _ in exempt} == set(
             LANE_LIFECYCLE_FAMILY_IDS
-        ) | {"dev.master_guard_hooks", "dev.lifecycle_drill_surface"}
+        ) | {
+            "dev.master_guard_hooks",
+            "dev.lifecycle_drill_surface",
+            # BL-138 AP-10 WO-C. The session guard was always part of this
+            # exemption; it was carried by the drill Family's directory member and
+            # now claims it in its own name. Same body, same nodes, same cost.
+            "dev.session_write_boundary",
+        }
         bodies = set(DEV_LANES_MATRIX) | {"Gepetto/E3/tests"}
         for _family, member_id in exempt:
             path = member_id.removeprefix("pytest:").partition("::")[0]
@@ -1267,6 +1933,7 @@ PROCESS_FAMILY_IDS = (
     "dev.lifecycle_drill_surface",
     "dev.master_guard_hooks",
     "dev.mutation_sentinel",
+    "dev.session_write_boundary",
 )
 CATALOG_MODULES = (
     "Gepetto/E3/quality/catalog.py",
@@ -1322,7 +1989,15 @@ class TestSelectionProvenance:
     run."""
 
     def test_a_routine_module_change_claims_no_subprocess_evidence(self, catalog):
-        plan = plan_development(changeset(catalog, entry("Gepetto/M2/service.py")), catalog)
+        # The subject was `Gepetto/M2/service.py` until BL-138 AP-3d promoted the
+        # M2 boundary, which is exactly the point of promoting it: that path is
+        # contained now, not GLOBAL. What this proves is about a GLOBAL plan, so
+        # it moved to a path that still is one -- `access_service.py`, under the
+        # S1 boundary, which remains incomplete.
+        plan = plan_development(
+            changeset(catalog, entry("Gepetto/EC/file_service/access_service.py")),
+            catalog,
+        )
         assert plan.requested_gate is GateLevel.T2
         assert set(plan.family_ids) == {family.id for family in catalog.families}
         # Every process Family is selected -- GLOBAL selects everything -- and
@@ -1387,19 +2062,41 @@ class TestSelectionProvenance:
             changeset(catalog, entry(LIFECYCLE_DRILL_MODULE)), catalog
         )
         assert plan.requested_gate is GateLevel.T1
-        assert plan.family_ids == ("dev.lifecycle_drill_surface",)
-        assert plan.triggered_family_ids == ("dev.lifecycle_drill_surface",)
+        # BL-138 AP-10 WO-E: five Families glob this tree now. The drill surface
+        # and the session guard prove properties of it; the two `cross` Families
+        # keep the prefix so a shared-harness change still re-runs the nine cases
+        # the split moved out; the ownership ratchet is supplemental (WO-B).
+        both = (
+            "dev.dependency_surface_preflight", "dev.lifecycle_drill_surface",
+            "dev.master_guard_hooks", "dev.ownership_ratchet",
+            "dev.session_write_boundary",
+        )
+        assert plan.family_ids == both
+        assert plan.triggered_family_ids == both
         assert [batch.provider for batch in plan.batches] == ["pytest"]
-        assert [reference.member_id for reference in plan.batches[0].members] == [
-            "pytest:Gepetto/E3/tests"
-        ]
-        # The dev-lanes matrix is not pulled in by a drill edit -- the whole point
-        # of leaving the drill modules out of the lane-lifecycle triggers.
-        bound_files = {
-            reference.member_id.removeprefix("pytest:").partition("::")[0]
+        bound = {
+            reference.member_id.removeprefix("pytest:")
             for reference in plan.batches[0].members
         }
-        assert set(DEV_LANES_MATRIX).isdisjoint(bound_files)
+        # Every drill module, the guard's two halves, the ratchet's oracle, and
+        # the two `cross` Families' evidence -- including the modules WO-E carved
+        # out, which is what keeps this gate's executed set what it always was.
+        assert bound >= set(DRILL_MODULES) | {HOOK_DRILLS, DEPENDENCY_DRILLS}
+        # "nothing heavier" is now a measured statement rather than a blanket
+        # one, and WO-E is what changed it. The two `cross` Families glob this
+        # tree so that a shared-harness change still re-runs the nine cases the
+        # split moved out -- and they name evidence in the dev-lanes matrix as
+        # well, so two of its six modules come in with them. Measured cost on
+        # `drill_harness.py`: +25 test functions, +31.9 s, and nothing lost.
+        # The four heavy lane-lifecycle matrix modules stay out, which is the
+        # part the original assertion was written to protect.
+        bound_files = {selector.partition("::")[0] for selector in bound}
+        assert bound_files & set(DEV_LANES_MATRIX) == {
+            DEV_LANES_DEPENDENCY, DEV_LANES_HOOKS,
+        }
+        assert not bound_files & {
+            DEV_LANES_STATE, DEV_LANES_GATE, DEV_LANES_MUTATION, DEV_LANES_FORBIDDEN,
+        }
 
     @pytest.mark.parametrize("path", CATALOG_MODULES + MACHINERY_MODULES)
     def test_every_forcing_condition_sweeps_every_process_family(self, catalog, path):
@@ -1448,8 +2145,12 @@ class TestSelectionProvenance:
         """The other direction of the invariant, enforced where a plan is bound to
         the live catalog. A hand-written plan that runs an untriggered Family's
         matrix would attest under a completeness claim it never made."""
+        # `access_service.py` rather than `M2/service.py` since AP-3d: the
+        # smuggling has to be attempted against a GLOBAL plan, and M2 is
+        # contained now.
         swept = plan_development(
-            changeset(catalog, entry("Gepetto/M2/service.py")), catalog
+            changeset(catalog, entry("Gepetto/EC/file_service/access_service.py")),
+            catalog,
         )
         validate_development_plan(swept, catalog)
         forced = plan_development(
@@ -1518,6 +2219,8 @@ class TestMarkerLegality:
             property="A property whose evidence no trigger can reach.",
             owner="E3",
             category="stranded",
+            evidence_category=EvidenceCategory.DEVINFRA,
+            observation_scope=ObservationScope.BOUNDED,
             triggers=("tools/dev-lanes.ps1",),
             edge_quality=EdgeQuality.DERIVABLE_COMPLETE,
             fallback="OWNER:E3",
@@ -1538,6 +2241,7 @@ class TestMarkerLegality:
             catalog.provider_contexts,
             catalog.owner_boundaries,
             catalog.irrelevant_surfaces,
+            catalog.machine_consumed_documents,
         )
         # ...and refused the moment it is not.
         without_drills = tuple(
@@ -1559,4 +2263,5 @@ class TestMarkerLegality:
                     ) for boundary in catalog.owner_boundaries
                 ),
                 catalog.irrelevant_surfaces,
+                catalog.machine_consumed_documents,
             )

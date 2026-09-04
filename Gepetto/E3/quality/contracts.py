@@ -25,6 +25,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
+from fnmatch import fnmatch
 from typing import Any, ClassVar, Self
 
 from .identity import (
@@ -81,7 +82,21 @@ def trigger_matches(trigger: str, path: str) -> bool:
     The one definition, shared by planning and by the catalog's own guards, so a
     Family cannot be selected under one reading of its triggers and audited under
     another.
+
+    Three shapes, and deliberately only three:
+
+    * ``<prefix>/**`` -- any path under a directory.
+    * ``**/<glob>``   -- any path whose FILE NAME matches the glob, wherever it
+      lives (BL-138 AP-10 WO-B). It exists for the ownership invariant: a node
+      can appear anywhere a ``test_*.py`` can be written, so the Family that
+      proves every collected node is owned has to be reachable from a change to
+      any of them. A directory prefix cannot say that -- the test trees are
+      scattered across every package -- and enumerating them would be the
+      hand-maintained list this BL watched drift three times.
+    * anything else   -- exact equality.
     """
+    if trigger.startswith("**/"):
+        return fnmatch(path.rsplit("/", 1)[-1], trigger[3:])
     if trigger.endswith("/**"):
         return path.startswith(trigger[:-2])
     return path == trigger
@@ -95,6 +110,8 @@ def trigger_covers_member(trigger: str, selector_path: str) -> bool:
     not a *changed path* the trigger would ever see and so has no business
     widening the planner's matcher.
     """
+    if trigger.startswith("**/"):
+        return fnmatch(selector_path.rsplit("/", 1)[-1], trigger[3:])
     if trigger.endswith("/**"):
         prefix = trigger[:-2]
         return selector_path == prefix.rstrip("/") or selector_path.startswith(prefix)
@@ -187,6 +204,57 @@ class EdgeQuality(_ClosedEnum):
     INCOMPLETE = "INCOMPLETE"
 
 
+class EvidenceCategory(_ClosedEnum):
+    """`master.md` 6.7's evidence category. Structurally derived, never a label.
+
+    Distinct from `EvidenceFamily.category`, which is an older free-form topical
+    slug (84 distinct values over 88 Families, equal to the id suffix in 76 of
+    them) and keeps its meaning untouched. The two are unrelated; the name
+    collision is historical and was measured at BL-138 AP-10 WO-1 (F138-12).
+
+    `mixed` and `unknown` are deliberately absent: 6.7 says they behave as
+    `CROSS`, so the catalog offers no way to spell them and a Family that cannot
+    be classified is declared `CROSS` outright.
+    """
+
+    PRODUCT = "product"
+    DEVINFRA = "devinfra"
+    CROSS = "cross"
+
+
+class ObservationScope(_ClosedEnum):
+    """What a Family's oracle observes -- not what its code imports.
+
+    BL-138 AP-10 WO-1 measured why this cannot be the import graph: all four
+    Families whose oracles read the whole repository are `DEVINFRA` by import
+    reach and only refutable by observation. `dev.quality_engine_surface` runs
+    `git ls-files -- Gepetto/M2/` and collects `Gepetto` at the live repo root,
+    so a product-only change moves what it observes.
+
+    `BOUNDED` means the oracle observes only surfaces of its own category --
+    for a `DEVINFRA` Family that is what 6.7 calls `devinfra-only`, and it is
+    the only combination an omission may ever rest on. `REPO_WIDE` means it
+    collects, walks or enumerates the repository.
+
+    `NOT_ASSESSED` is the honest answer for every Family 6.7 includes
+    fail-closed anyway. A `PRODUCT` or `CROSS` Family is never omitted whatever
+    it observes, so assessing its scope would decide nothing -- and 61 unchecked
+    declarations nobody maintains are worse than one that says so. It is not a
+    default: `__post_init__` refuses `NOT_ASSESSED` on a `DEVINFRA` Family and
+    refuses anything else on the others, so a Family whose category later becomes
+    `DEVINFRA` cannot keep an unassessed scope.
+
+    Declared, not inferred. Detection may **refute** a `BOUNDED` declaration and
+    may never grant one: over-declaring `REPO_WIDE` costs an omission and is
+    harmless, under-declaring is caught by the detector in
+    `tests/test_evidence_category.py`.
+    """
+
+    BOUNDED = "bounded"
+    REPO_WIDE = "repo_wide"
+    NOT_ASSESSED = "not_assessed"
+
+
 class GateLevel(_ClosedEnum):
     T1 = "T1"
     T2 = "T2"
@@ -199,6 +267,11 @@ class PlanLifecycle(_ClosedEnum):
 
 
 class ReasonCode(_ClosedEnum):
+    # BL-138 AP-10 WO-B. Not a broadening reason like the others: this one is
+    # recorded when 6.7's proportionality rule NARROWS a T3 plan, so the plan
+    # says why evidence is missing rather than leaving it to be inferred from a
+    # shorter member list.
+    DEVINFRA_ONLY_OMITTED = "DEVINFRA_ONLY_OMITTED"
     UNMAPPED_CHANGED_PATH = "UNMAPPED_CHANGED_PATH"
     INCOMPLETE_EDGE = "INCOMPLETE_EDGE"
     UNKNOWN_SEMANTIC_OWNER = "UNKNOWN_SEMANTIC_OWNER"
@@ -333,6 +406,8 @@ class EvidenceFamily:
     property: str
     owner: str
     category: str
+    evidence_category: EvidenceCategory
+    observation_scope: ObservationScope
     triggers: tuple[str, ...]
     edge_quality: EdgeQuality
     fallback: str | None
@@ -346,6 +421,32 @@ class EvidenceFamily:
         require_text(self.property, field="family.property")
         require_text(self.owner, field="family.owner")
         require_text(self.category, field="family.category")
+        if not isinstance(self.evidence_category, EvidenceCategory):
+            raise ContractError("family.evidence_category must be an EvidenceCategory")
+        if not isinstance(self.observation_scope, ObservationScope):
+            raise ContractError("family.observation_scope must be an ObservationScope")
+        # 6.7 lets an omission rest only on a DEVINFRA Family whose oracle stays
+        # inside devinfra. Every other category is fail-closed included whatever
+        # it observes, so assessing its scope decides nothing -- and a
+        # declaration that decides nothing is one nobody maintains. The scope is
+        # therefore assessed exactly where it is load-bearing, and the pairing is
+        # enforced both ways so that a Family which later becomes DEVINFRA cannot
+        # carry an unassessed scope into an omission.
+        assessed = self.observation_scope is not ObservationScope.NOT_ASSESSED
+        devinfra = self.evidence_category is EvidenceCategory.DEVINFRA
+        if devinfra and not assessed:
+            raise ContractError(
+                f"family {self.id!r} is devinfra and must declare an observation "
+                f"scope of {ObservationScope.BOUNDED.value!r} or "
+                f"{ObservationScope.REPO_WIDE.value!r}; its scope is what an "
+                f"omission would rest on"
+            )
+        if assessed and not devinfra:
+            raise ContractError(
+                f"family {self.id!r} is {self.evidence_category.value} and must "
+                f"declare {ObservationScope.NOT_ASSESSED.value!r}; only a devinfra "
+                f"Family's observation scope can carry an omission"
+            )
         if not self.triggers or not isinstance(self.triggers, tuple) or not all(
             isinstance(trigger, str) and trigger for trigger in self.triggers
         ):
@@ -395,10 +496,12 @@ class EvidenceFamily:
         return {
             "category": self.category,
             "edge_quality": self.edge_quality.value,
+            "evidence_category": self.evidence_category.value,
             "fallback": self.fallback,
             "id": self.id,
             "members": [member.to_dict() for member in sorted(self.members, key=lambda item: item.id)],
             "non_vacuity_required": self.non_vacuity_required,
+            "observation_scope": self.observation_scope.value,
             "owner": self.owner,
             "property": self.property,
             "schema_version": self.schema_version,
@@ -411,7 +514,8 @@ class EvidenceFamily:
         item = strict_object(
             value,
             required=(
-                "schema_version", "id", "property", "owner", "category", "triggers",
+                "schema_version", "id", "property", "owner", "category",
+                "evidence_category", "observation_scope", "triggers",
                 "edge_quality", "fallback", "semantic_proof_required",
                 "non_vacuity_required", "members",
             ),
@@ -423,6 +527,12 @@ class EvidenceFamily:
             property=require_text(item["property"], field="family.property"),
             owner=require_text(item["owner"], field="family.owner"),
             category=require_text(item["category"], field="family.category"),
+            evidence_category=EvidenceCategory.parse(
+                item["evidence_category"], field="evidence category"
+            ),
+            observation_scope=ObservationScope.parse(
+                item["observation_scope"], field="observation scope"
+            ),
             triggers=tuple(_sequence(item["triggers"], field="family.triggers")),
             edge_quality=EdgeQuality.parse(item["edge_quality"], field="edge quality"),
             fallback=(
@@ -725,11 +835,35 @@ class ProviderBatch:
     provider: str
     members: tuple[MemberRef, ...]
     required_context: ExecutionContext
+    # BL-138 AP-10 WO-B. Selectors this batch's provider must NOT execute.
+    #
+    # 6.7 requires an omission to reduce execution, not only the claim. Binding
+    # fewer members while running the same command saves nothing and weakens the
+    # attestation, so an omission is expressed here -- on the batch, which is the
+    # execution authority (6.2) -- and the invocation is built from it. A batch
+    # is then self-describing in both directions: what it claims, and what it
+    # deliberately does not run.
+    #
+    # Deselection, never path surgery. `_FULL_PYTEST_SCOPE` stays `("Gepetto",)`
+    # and keeps D21's polarity: the scope names what enters and this names what
+    # leaves, so a tree added later is executed the day it lands rather than
+    # silently dropped by an enumeration nobody updated.
+    deselected_selectors: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         require_schema(self.schema_version, contract="ProviderBatch")
         require_text(self.id, field="provider_batch.id")
         require_text(self.provider, field="provider_batch.provider")
+        if not isinstance(self.deselected_selectors, tuple) or not all(
+            isinstance(item, str) and item for item in self.deselected_selectors
+        ):
+            raise ContractError(
+                "provider_batch.deselected_selectors must be a tuple of non-empty strings"
+            )
+        _unique(self.deselected_selectors, field="provider_batch.deselected_selectors")
+        object.__setattr__(
+            self, "deselected_selectors", tuple(sorted(self.deselected_selectors))
+        )
         if not self.members or not isinstance(self.members, tuple) or not all(
             isinstance(member, MemberRef) for member in self.members
         ):
@@ -742,6 +876,7 @@ class ProviderBatch:
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            "deselected_selectors": list(self.deselected_selectors),
             "id": self.id,
             "members": [member.to_dict() for member in sorted(
                 self.members, key=lambda item: (item.family_id, item.member_id)
@@ -755,7 +890,10 @@ class ProviderBatch:
     def from_dict(cls, value: Any) -> Self:
         item = strict_object(
             value,
-            required=("schema_version", "id", "provider", "members", "required_context"),
+            required=(
+                "schema_version", "id", "provider", "members", "required_context",
+                "deselected_selectors",
+            ),
             contract="ProviderBatch",
         )
         return cls(
@@ -766,6 +904,9 @@ class ProviderBatch:
                 item["members"], field="provider_batch.members"
             )),
             ExecutionContext.from_dict(item["required_context"]),
+            tuple(_sequence(
+                item["deselected_selectors"], field="provider_batch.deselected_selectors"
+            )),
         )
 
 

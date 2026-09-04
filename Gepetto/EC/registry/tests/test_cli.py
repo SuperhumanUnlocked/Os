@@ -454,11 +454,9 @@ class TestDeleteInstance:
         rc = main(["--db", str(store.db_path), "delete-instance", "nope"])
         assert rc == 1
 
-    def test_delete_writes_pre_backup(self, store, tmp_path, monkeypatch):
-        """Auto-backup must fire before delete."""
-        import Gepetto.EC.registry.tooling as tooling_mod
+    def test_delete_writes_pre_backup(self, store, tmp_path):
+        """Auto-backup must fire before delete, beside the DB in use."""
         backup_dir = tmp_path / "backups"
-        monkeypatch.setattr(tooling_mod, "_BACKUP_DIR", backup_dir)
 
         store.add_instance(_make_instance(runtime_profile_id="d2"))
         main(["--db", str(store.db_path), "delete-instance", "d2"])
@@ -559,11 +557,9 @@ class TestExportImport:
         assert store.get_instance("new1") is not None
         assert store.get_instance("old1") is None
 
-    def test_import_writes_pre_backup(self, store, tmp_path, monkeypatch):
+    def test_import_writes_pre_backup(self, store, tmp_path):
         """Auto pre-backup must fire before destructive import."""
-        import Gepetto.EC.registry.tooling as tooling_mod
         backup_dir = tmp_path / "backups"
-        monkeypatch.setattr(tooling_mod, "_BACKUP_DIR", backup_dir)
 
         store.add_instance(_make_instance(runtime_profile_id="b1"))
         export_file = tmp_path / "exp.json"

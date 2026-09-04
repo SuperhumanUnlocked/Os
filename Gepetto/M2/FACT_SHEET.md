@@ -190,7 +190,7 @@ uv run --locked python -m Gepetto.M2.service
 
 ```powershell
 cd D:\Gepetto_Os
-uv run --locked python -m pytest Gepetto\M2 -v --basetemp=D:\Temp\pytest-exec-lane-1
+uv run --frozen --no-sync python -m pytest Gepetto\M2 -v --basetemp=D:\Temp\pytest-manual
 
 curl http://127.0.0.1:8200/health
 curl http://127.0.0.1:8200/api/profiles

@@ -31,9 +31,16 @@
     redirect it.
 
         -Gate T0     -> D:\Temp\pytest-scoped-lane-<Lane>
-        -Gate T1     -> D:\Temp\pytest-exec-lane-<Lane>
-        -Gate T2     -> D:\Temp\pytest-exec-lane-<Lane>
+        -Gate T1     -> D:\Temp\pytest-exec-t1-lane-<Lane>
+        -Gate T2     -> D:\Temp\pytest-exec-t2-lane-<Lane>
         -Gate NoTest -> no basetemp, PYTEST_ADDOPTS left untouched
+
+    T1 and T2 have SEPARATE leaves (BL-138). They shared `pytest-exec-lane-<Lane>`
+    until this AP, and section 5 below deletes the leaf it is given: a T1 child
+    spawned from a suite running under the T2 gate of the same lane therefore
+    targeted the directory that suite was keeping its tmp_paths in. The test
+    that exercises the T1 path had to skip rather than delete it, and a skip is
+    not evidence. Separating the leaf removes the collision at its source.
 
     An ELEVATED caller gets the same name with "-elevated" appended, and the
     printed basetemp line always states which one was chosen.
@@ -143,11 +150,113 @@ $BasetempRoot = 'D:\Temp'
 # Set-StrictMode 2.0 an unassigned variable would throw inside the exit path.
 $Basetemp = ''
 
+# BL-138 AP-6. Same rule, same reason: Complete-Run reads both, and it is
+# reachable before the gate is even parsed. L4 - the GATE TOTAL - is the wall
+# clock of this whole script, which is deliberately NOT any batch's wall time:
+# it also covers provenance, shell resolution and basetemp removal, which no
+# batch owns.
+$PlanBoundExecution = $false
+$RunStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+
 # D8: one identity per run, minted here so it exists on every terminal path -
 # including the ones that refuse before any child is spawned. A plan-bound run
 # hands the same value to the execution module (`--run-id`), so the wrapper's
 # block and the child's block name one run rather than two.
 $RunId = 'run:' + [guid]::NewGuid().ToString('N')
+
+function Get-T0ParallelDecision {
+    <#
+        D12. Whether a T0 -Command deserves the wrapper's `-n auto`.
+
+        WHY THIS EXISTS. T0 is the only serial pytest path this repo offers, and
+        AP-5 measured what that costs: every one of the 35 archived gate receipts
+        ran parallel, and the 319-461 s "serial suite" figures came from T0
+        commands that no receipt records. An executor timing the suite through T0
+        measures roughly 4.5x the gate and has no way to know it.
+
+        WHAT IT MAY NOT DO. -Command is never rewritten - that rule predates this
+        and survives it. The wrapper already OWNS PYTEST_ADDOPTS for T0 (it puts
+        the basetemp there), so the only thing added is one more token in a
+        variable this script already writes. The caller's string is untouched.
+
+        THE RULE. Parallel when the command targets a whole tree - a directory,
+        several paths, or no path at all (which means pytest's rootdir, i.e. the
+        whole suite, and is the case that produced the 4.5x). Serial when it
+        targets one file or one node id, where xdist's worker startup costs more
+        than it saves. Never when the caller has already spoken: an explicit
+        -n / --numprocesses / -p no:xdist is a decision, not an omission.
+
+        Returns a hashtable: Parallel (bool) and Reason (string, for the line
+        printed to the operator).
+    #>
+    param([string]$CommandText, [string]$Root)
+
+    $decision = @{ Parallel = $false; Reason = 'not a pytest command' }
+    if (-not ($CommandText -match '(?i)(?:^|\s)(?:[^\s]*[\\/])?pytest(?:\.exe)?(?=\s|$)')) {
+        return $decision
+    }
+
+    # Quoted segments survive as single tokens; anything else splits on space.
+    $tokens = @()
+    foreach ($match in [regex]::Matches($CommandText, '"[^"]*"|''[^'']*''|\S+')) {
+        $tokens += $match.Value.Trim('"', "'")
+    }
+
+    if ($tokens -match '^(?:-n|--numprocesses(?:=.*)?|--dist(?:=.*)?)$' -or
+        ($tokens -join ' ') -match '(?i)(?:^|\s)-p\s+no:xdist(?:\s|$)' -or
+        ($tokens -join ' ') -match '(?i)--numprocesses') {
+        return @{ Parallel = $false; Reason = 'the command already states its own xdist policy' }
+    }
+
+    # Options that consume the NEXT token, so an expression like `-k not_slow`
+    # is never mistaken for a path.
+    $valueOptions = @('-k', '-m', '-p', '-c', '-o', '-W', '--rootdir', '--dist', '--junitxml')
+    $targets = @()
+    $skipNext = $false
+    $seenPytest = $false
+    foreach ($token in $tokens) {
+        if ($skipNext) { $skipNext = $false; continue }
+        if (-not $seenPytest) {
+            if ($token -match '(?i)^(?:[^\s]*[\\/])?pytest(?:\.exe)?$') { $seenPytest = $true }
+            continue
+        }
+        if ($valueOptions -contains $token) { $skipNext = $true; continue }
+        if ($token.StartsWith('-')) { continue }
+        $targets += $token
+    }
+
+    if ($targets.Count -eq 0) {
+        return @{ Parallel = $true; Reason = 'no path given, so pytest collects the whole rootdir' }
+    }
+    if ($targets.Count -gt 1) {
+        return @{ Parallel = $true; Reason = "$($targets.Count) paths" }
+    }
+
+    $only = $targets[0]
+    if ($only.Contains('::')) {
+        return @{ Parallel = $false; Reason = 'a single node id' }
+    }
+    # Disk first, because it is the truth when it is available. Then a lexical
+    # fallback, because it often is not: a path is resolved against the LANE
+    # root, and the same command is legitimately run against a disposable lane
+    # that carries only a fraction of the tree. Deciding purely on existence
+    # would make one command parallel in one lane and serial in another, which
+    # is the kind of invisible difference this whole BL exists to remove.
+    $resolved = $only
+    if (-not [System.IO.Path]::IsPathRooted($resolved)) {
+        $resolved = Join-Path $Root $only
+    }
+    if (Test-Path -LiteralPath $resolved -PathType Container) {
+        return @{ Parallel = $true; Reason = 'a directory' }
+    }
+    if (Test-Path -LiteralPath $resolved -PathType Leaf) {
+        return @{ Parallel = $false; Reason = 'a single file' }
+    }
+    if ($only -match '(?i)\.py$') {
+        return @{ Parallel = $false; Reason = 'a single file' }
+    }
+    return @{ Parallel = $true; Reason = 'a directory' }
+}
 
 function Write-ResultLine {
     <#
@@ -214,6 +323,30 @@ function Complete-Run {
         [string]$ReceiptPath = ''
     )
     if ($Basetemp) { Remove-Item -LiteralPath 'env:PYTEST_ADDOPTS' -ErrorAction SilentlyContinue }
+
+    # L4, BL-138 AP-6. ABOVE the block and never inside it: the four lines below
+    # are asserted byte for byte, ANSI-free and CRLF-terminated, and nothing may
+    # join them. Uncoloured for the same reason - a single escape byte anywhere
+    # in this stream fails assert_block_bytes.
+    #
+    # The whole emission is wrapped, and the persist half is guarded further,
+    # because this function is reachable from the very first argument refusal:
+    # an unvalidated interpreter or a store defect must not make a BLOCKED run
+    # die inside its own exit path. A gate total that cannot be recorded is
+    # simply not recorded.
+    try {
+        $RunStopwatch.Stop()
+        $GateSeconds = [math]::Round($RunStopwatch.Elapsed.TotalSeconds, 2)
+        Write-Host "[*] Gate total: $GateSeconds s"
+        if ($PlanBoundExecution -and $CanonicalPython -and
+            (Test-Path -LiteralPath $CanonicalPython -PathType Leaf)) {
+            & $CanonicalPython -m Gepetto.E3.quality.gate_timing `
+                --close --run-id $RunId --seconds $GateSeconds 2>$null | Out-Null
+        }
+    } catch {
+        # Recorded or not, the verdict below is unaffected.
+    }
+
     Write-ResultLine -Result $Result
     Write-Host "EXIT_CODE=$ExitCode"
     Write-Host "RUN_ID=$RunId"
@@ -357,7 +490,13 @@ $env:PYTHONPATH = $LaneRoot
 # === 5. own the basetemp ===
 $Basetemp = ''
 if ($TestGates -contains $GateName) {
-    $leaf = if ($GateName -eq 'T0') { "pytest-scoped-lane-$LaneGiven" } else { "pytest-exec-lane-$LaneGiven" }
+    # The GATE is part of the name too (BL-138), so T1 and T2 of one lane never
+    # share a directory that section 5 is about to delete.
+    $leaf = if ($GateName -eq 'T0') {
+        "pytest-scoped-lane-$LaneGiven"
+    } else {
+        "pytest-exec-$($GateName.ToLowerInvariant())-lane-$LaneGiven"
+    }
     # The privilege level is part of the NAME, which is what keeps an elevated
     # run from ever leaving a directory in the executor's path (F31). Nothing
     # downstream has to check privilege again.
@@ -394,6 +533,18 @@ if ($TestGates -contains $GateName) {
     # D:Temp... The quotes are load-bearing, not decoration.
     $env:PYTEST_ADDOPTS = '--basetemp="' + $Basetemp + '"'
     if ($ParallelPytest) { $env:PYTEST_ADDOPTS += ' -n auto' }
+    # D12 (BL-138 AP-6). T0 is caller-selected, so its xdist policy is a
+    # HEURISTIC over the command rather than a plan-derived fact - which is why
+    # it announces itself on a line of its own instead of applying silently.
+    if ($GateName -eq 'T0') {
+        $t0 = Get-T0ParallelDecision -CommandText $Command -Root $LaneRoot
+        if ($t0.Parallel) {
+            $env:PYTEST_ADDOPTS += ' -n auto'
+            Write-Host "[*] T0 parallel: -n auto applied ($($t0.Reason))"
+        } else {
+            Write-Host "[*] T0 serial: no -n auto ($($t0.Reason))"
+        }
+    }
     Write-Host "[*] PYTEST_ADDOPTS: $env:PYTEST_ADDOPTS" -ForegroundColor Cyan
 } else {
     Write-Host "[*] Gate: NoTest ($PrivilegeLabel; no basetemp owned, PYTEST_ADDOPTS untouched)" -ForegroundColor Cyan

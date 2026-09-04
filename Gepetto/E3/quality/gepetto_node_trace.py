@@ -11,14 +11,14 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "Stdlib-only pytest plugin that records pytest_runtest_logreport.nodeid into one invocation-bound trace; loaded by -p, never as a pytest11 entry point."
+# Summary: "Stdlib-only pytest plugin that records pytest_runtest_logreport.nodeid, outcome and duration into one invocation-bound trace; loaded by -p, never as a pytest11 entry point."
 # DocID: "bl136-quality-node-trace-plugin-v1"
 # Visibility: "Visible"
 # Calls: []
 # DependsOn: []
 # ---
 
-"""Record exact reported pytest node ids for one provider invocation.
+"""Record exact reported pytest node ids, outcomes and durations for one invocation.
 
 Imported as the top-level module ``gepetto_node_trace`` (the quality directory is
 put on PYTHONPATH by the provider runner) so a stub ``Gepetto`` tree in cwd
@@ -28,68 +28,330 @@ cannot shadow the plugin.
 from __future__ import annotations
 
 import json
+import math
 import os
+import time
 from pathlib import Path
 
 TRACE_OPTION = "--gepetto-node-trace"
-TRACE_SCHEMA = "gepetto-node-trace-v1"
+TRACE_SCHEMA = "gepetto-node-trace-v3"
+PROGRESS_SCHEMA = "gepetto-node-progress-v1"
 PLUGIN_MODULE = "gepetto_node_trace"
 
+# BL-138. v1 recorded node ids and nothing else, so a member whose every node
+# skipped was indistinguishable from one that really ran: `owned_basetemps` in
+# test_lane_exec.py skips to protect the live session's basetemp, the node was
+# still reported, and coverage read that as evidence. v2 records the OUTCOME
+# beside the id, which is the whole difference between attesting and pretending.
+#
+# v3 (AP-6) adds the two numbers a gate-cost measurement needs and that no
+# artifact carried: the DURATION of each node, and the session's worker count
+# and wall time. `report.duration` survives xdist's report serialisation
+# verbatim (`_pytest/reports.py::_report_to_json`), so the number a worker
+# measured is the number the controller merges -- there is no second producer
+# and no terminal text is parsed anywhere.
+#
+# No v1 or v2 compatibility, deliberately. `prepare_node_trace` unlinks a stale
+# trace before every invocation, so an older file can only reach a v3 reader by
+# accident -- and accepting one would report a measured duration of zero, which
+# is worse than refusing to report at all. An older file is malformed to a v3
+# reader, which is the same fail-closed treatment any other unknown schema
+# already gets.
+PASSED = "passed"
+FAILED = "failed"
+SKIPPED = "skipped"
+OUTCOMES: tuple[str, ...] = (PASSED, FAILED, SKIPPED)
 
-def _write_trace(path: Path, nodeids: list[str]) -> None:
+# Worst-wins, evaluated across the setup/call/teardown reports of one node.
+# `failed` beats `skipped` beats `passed`: a node whose teardown failed did not
+# pass, and a node skipped at setup did not run even though its teardown report
+# says `passed`. An xfail arrives as `skipped` and is counted as such -- it
+# produced no evidence either.
+_RANK = {PASSED: 0, SKIPPED: 1, FAILED: 2}
+
+# Two different additions, and confusing them costs a factor of two.
+#
+# WITHIN one process the three phase reports of one node are three real spans of
+# that node's cost, so they SUM.
+#
+# ACROSS sources at merge time they do NOT. xdist forwards every worker's report
+# to the controller, so the controller's own accumulation is already a complete
+# echo of every shard -- summing the two counted every node twice and reported a
+# 0.30 s test as 0.60 s. The merge therefore takes the MAX of the per-source
+# totals, which is exact for the ordinary case (one worker owns a node, and the
+# controller's echo equals its shard) and still correct for a rerun distributed
+# across two workers, where the controller's echo is the complete sum and is the
+# larger of the three. Outcomes already merge by worst-wins, which is the same
+# shape.
+_SECONDS_PRECISION = 6
+
+# The controller re-writes the progress file when either bound is reached, so a
+# fast batch stays responsive on count and a slow one stays responsive on time.
+# The 445 s `process` batch reports ~325 nodes, where 25 reports is over half a
+# minute -- there the clock is what keeps the display alive.
+_PROGRESS_INTERVAL_SECONDS = 2.0
+_PROGRESS_INTERVAL_REPORTS = 25
+
+
+def _worst(left: str, right: str) -> str:
+    return left if _RANK.get(left, 0) >= _RANK.get(right, 0) else right
+
+
+def _seconds(value: object) -> float:
+    """A duration that can be stored: finite, non-negative, rounded.
+
+    pytest sets `report.duration` from a monotonic span, but a plugin ahead of
+    this one may replace a report, and a NaN or a negative would poison every
+    aggregate downstream. Coerced here, once, rather than defended for at every
+    reader.
+    """
+    try:
+        number = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return 0.0
+    if not math.isfinite(number) or number < 0.0:
+        return 0.0
+    return round(number, _SECONDS_PRECISION)
+
+
+def progress_path(trace: Path) -> Path:
+    """Where the controller publishes live counts for this invocation."""
+    return trace.with_name(trace.name + ".progress")
+
+
+def collected_path(trace: Path, worker_id: str) -> Path:
+    """A worker's one-time report of how many nodes the session collected.
+
+    The xdist controller never collects -- `DSession.pytest_collection` returns
+    True to prohibit it -- so `session.items` is empty there and the controller
+    cannot know the denominator on its own. Every worker DOES collect the whole
+    set, so each drops this marker once and the controller reads it. Written as
+    a file rather than an xdist hook because this plugin is stdlib-only: naming
+    an xdist hookspec would make it unregisterable wherever xdist is absent,
+    which is every serial run.
+    """
+    return trace.with_name(f"{trace.name}.collected.{worker_id}")
+
+
+def shard_path(trace: Path, worker_id: str) -> Path:
+    return trace.with_name(f"{trace.name}.shard.{worker_id}")
+
+
+def _write_json(path: Path, payload: dict[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    payload = json.dumps(
-        {"nodeids": sorted(set(nodeids)), "schema": TRACE_SCHEMA},
-        separators=(",", ":"),
-    ).encode("utf-8")
+    data = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
     temporary = path.with_name(path.name + f".{os.getpid()}.tmp")
     try:
-        temporary.write_bytes(payload)
+        temporary.write_bytes(data)
         os.replace(temporary, path)
     finally:
         if temporary.exists():
             temporary.unlink()
 
 
-def _read_shard(path: Path) -> set[str]:
+def _write_trace(
+    path: Path,
+    nodes: dict[str, str],
+    seconds: dict[str, float],
+    *,
+    workers: int,
+    wall: float,
+) -> None:
+    _write_json(path, {
+        "nodes": {
+            nodeid: {"outcome": outcome, "seconds": _seconds(seconds.get(nodeid, 0.0))}
+            for nodeid, outcome in sorted(nodes.items())
+        },
+        "schema": TRACE_SCHEMA,
+        "session": {"wall": _seconds(wall), "workers": int(workers)},
+    })
+
+
+def _read_shard(path: Path) -> tuple[dict[str, str], dict[str, float], int]:
+    """One shard's nodes, durations and worker count; empty on anything odd.
+
+    A shard is written by a sibling process that may have been killed mid-write.
+    It is read defensively and skipped rather than raised on -- the merged file
+    is where fail-closed validation belongs, and `require_bound_member_coverage`
+    already refuses a batch whose members went unreported for any reason.
+    """
+    empty: tuple[dict[str, str], dict[str, float], int] = ({}, {}, 0)
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError):
-        return set()
+        return empty
     if not isinstance(raw, dict) or raw.get("schema") != TRACE_SCHEMA:
-        return set()
-    nodeids = raw.get("nodeids")
-    if not isinstance(nodeids, list):
-        return set()
-    return {item for item in nodeids if isinstance(item, str) and item}
+        return empty
+    nodes = raw.get("nodes")
+    if not isinstance(nodes, dict):
+        return empty
+    outcomes: dict[str, str] = {}
+    seconds: dict[str, float] = {}
+    for key, record in nodes.items():
+        if not (isinstance(key, str) and key and isinstance(record, dict)):
+            continue
+        outcome = record.get("outcome")
+        if outcome not in OUTCOMES:
+            continue
+        outcomes[key] = outcome
+        seconds[key] = _seconds(record.get("seconds", 0.0))
+    session = raw.get("session")
+    workers = 0
+    if isinstance(session, dict) and isinstance(session.get("workers"), int):
+        workers = max(0, session["workers"])
+    return outcomes, seconds, workers
+
+
+def _merge(
+    into_nodes: dict[str, str],
+    into_seconds: dict[str, float],
+    other_nodes: dict[str, str],
+    other_seconds: dict[str, float],
+) -> None:
+    for nodeid, outcome in other_nodes.items():
+        into_nodes[nodeid] = _worst(into_nodes.get(nodeid, PASSED), outcome)
+        into_seconds[nodeid] = max(
+            into_seconds.get(nodeid, 0.0), other_seconds.get(nodeid, 0.0)
+        )
 
 
 class _NodeTracePlugin:
-    """Accumulate ``pytest_runtest_logreport.report.nodeid`` for one invocation."""
+    """Accumulate one outcome and one duration per reported node id."""
 
-    def __init__(self, path: Path, worker_id: str | None) -> None:
+    def __init__(self, path: Path, worker_id: str | None, workers: int) -> None:
         self.path = path
         self.worker_id = worker_id
-        self.nodeids: set[str] = set()
+        # R18. The worker count is RECORDED and nothing else: this plugin never
+        # warns and never refuses on it. A batch that declared itself parallel
+        # and ran with one worker is a slow batch, not a wrong one, and letting
+        # a measurement decide a verdict is the failure the whole capture exists
+        # to avoid. 0 means "no xdist", not "unknown".
+        self.workers = workers
+        self.nodes: dict[str, str] = {}
+        self.seconds: dict[str, float] = {}
+        self.collected = 0
+        self.started = time.monotonic()
+        self._reports = 0
+        self._progress_at = 0.0
+        self._progress_reports = 0
+        self._resolved_collected = 0
+
+    # --- collection ------------------------------------------------------
+
+    def pytest_collection_finish(self, session: object) -> None:
+        items = getattr(session, "items", None)
+        self.collected = len(items) if items is not None else 0
+        if self.worker_id is not None and self.collected:
+            _write_json(
+                collected_path(self.path, self.worker_id),
+                {"collected": self.collected, "schema": PROGRESS_SCHEMA},
+            )
+
+    # --- reporting -------------------------------------------------------
 
     def pytest_runtest_logreport(self, report: object) -> None:
         nodeid = getattr(report, "nodeid", "")
-        if nodeid:
-            self.nodeids.add(str(nodeid))
+        if not nodeid:
+            return
+        outcome = str(getattr(report, "outcome", PASSED))
+        if outcome not in OUTCOMES:
+            # An unknown outcome must never read as evidence. Recorded as the
+            # worst thing it could be rather than silently as `passed`.
+            outcome = FAILED
+        nodeid = str(nodeid)
+        self.nodes[nodeid] = _worst(self.nodes.get(nodeid, PASSED), outcome)
+        self.seconds[nodeid] = self.seconds.get(nodeid, 0.0) + _seconds(
+            getattr(report, "duration", 0.0)
+        )
+        self._reports += 1
+        if self.worker_id is None:
+            self._maybe_write_progress()
+
+    # --- progress --------------------------------------------------------
+
+    def _known_collected(self) -> int:
+        """The denominator: this process's own count, else the workers'."""
+        if self.collected:
+            return self.collected
+        if self._resolved_collected:
+            return self._resolved_collected
+        best = 0
+        for marker in self.path.parent.glob(self.path.name + ".collected.*"):
+            try:
+                raw = json.loads(marker.read_text(encoding="utf-8"))
+            except (OSError, UnicodeError, json.JSONDecodeError):
+                continue
+            if isinstance(raw, dict) and isinstance(raw.get("collected"), int):
+                best = max(best, raw["collected"])
+        self._resolved_collected = best
+        return best
+
+    def _write_progress(self) -> None:
+        now = time.monotonic()
+        _write_json(progress_path(self.path), {
+            "collected": self._known_collected(),
+            "elapsed": _seconds(now - self.started),
+            "reported": len(self.nodes),
+            "schema": PROGRESS_SCHEMA,
+        })
+        self._progress_at = now
+        self._progress_reports = self._reports
+
+    def _maybe_write_progress(self) -> None:
+        now = time.monotonic()
+        due = (
+            self._reports - self._progress_reports >= _PROGRESS_INTERVAL_REPORTS
+            or now - self._progress_at >= _PROGRESS_INTERVAL_SECONDS
+        )
+        if not due:
+            return
+        try:
+            self._write_progress()
+        except OSError:
+            # Progress is a convenience for a watching operator. It may never
+            # influence an invocation, so a failed write is dropped rather than
+            # raised into the run that is producing the evidence.
+            self._progress_at = now
+            self._progress_reports = self._reports
+
+    # --- close -----------------------------------------------------------
 
     def pytest_sessionfinish(self, session: object, exitstatus: object) -> None:
+        wall = time.monotonic() - self.started
         if self.worker_id is not None:
-            shard = self.path.with_name(f"{self.path.name}.shard.{self.worker_id}")
-            _write_trace(shard, sorted(self.nodeids))
+            _write_trace(
+                shard_path(self.path, self.worker_id),
+                self.nodes,
+                self.seconds,
+                workers=self.workers,
+                wall=wall,
+            )
             return
-        merged = set(self.nodeids)
+        merged_nodes = dict(self.nodes)
+        merged_seconds = dict(self.seconds)
+        workers = self.workers
         for shard in self.path.parent.glob(self.path.name + ".shard.*"):
-            merged.update(_read_shard(shard))
+            shard_nodes, shard_seconds, shard_workers = _read_shard(shard)
+            _merge(merged_nodes, merged_seconds, shard_nodes, shard_seconds)
+            workers = max(workers, shard_workers)
             try:
                 shard.unlink()
             except OSError:
                 pass
-        _write_trace(self.path, sorted(merged))
+        # The controller's own span is the session's span; a shard's is only
+        # that worker's slice of it, so `wall` is never merged from shards.
+        _write_trace(
+            self.path, merged_nodes, merged_seconds, workers=workers, wall=wall,
+        )
+        for marker in self.path.parent.glob(self.path.name + ".collected.*"):
+            try:
+                marker.unlink()
+            except OSError:
+                pass
+        try:
+            self._write_progress()
+        except OSError:
+            pass
 
 
 def pytest_addoption(parser: object) -> None:
@@ -102,13 +364,36 @@ def pytest_addoption(parser: object) -> None:
     )
 
 
+def _worker_identity(config: object) -> tuple[str | None, int]:
+    """This process's xdist worker id and the session's worker count.
+
+    `workerinput` is xdist's own handover and carries both, so it is read first;
+    the environment variables it also exports are the fallback for a worker that
+    reaches this plugin before `config.workerinput` is attached. A controller
+    and a serial run have neither, and report 0 workers.
+    """
+    workerinput = getattr(config, "workerinput", None)
+    worker_id = None
+    workers = 0
+    if isinstance(workerinput, dict):
+        worker_id = str(workerinput.get("workerid") or "") or None
+        count = workerinput.get("workercount")
+        if isinstance(count, int):
+            workers = max(0, count)
+    if worker_id is None:
+        worker_id = os.environ.get("PYTEST_XDIST_WORKER") or None
+    if not workers:
+        try:
+            workers = max(0, int(os.environ.get("PYTEST_XDIST_WORKER_COUNT", "0")))
+        except ValueError:
+            workers = 0
+    return worker_id, workers
+
+
 def pytest_configure(config: object) -> None:
     path_text = config.getoption("gepetto_node_trace", default=None)  # type: ignore[attr-defined]
     if not path_text:
         return
-    workerinput = getattr(config, "workerinput", None)
-    worker_id = None
-    if isinstance(workerinput, dict):
-        worker_id = str(workerinput.get("workerid") or "") or None
-    plugin = _NodeTracePlugin(Path(path_text), worker_id)
+    worker_id, workers = _worker_identity(config)
+    plugin = _NodeTracePlugin(Path(path_text), worker_id, workers)
     config.pluginmanager.register(plugin, "gepetto-node-trace")  # type: ignore[attr-defined]

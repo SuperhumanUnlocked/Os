@@ -58,6 +58,7 @@ from Gepetto.E3.quality import (
     EdgeQuality,
     ExecutionContext,
     GateLevel,
+    MemberRole,
     PrivilegeLevel,
     ReasonCode,
     SnapshotArea,
@@ -71,16 +72,43 @@ from Gepetto.E3.quality.catalog_bootstrap import (
     BOOTSTRAP_PREFIX,
     BOOTSTRAP_ROOT,
 )
+from Gepetto.E3.quality.catalog_capabilities import CAPABILITY_PREFIXES
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 
-# The three boundaries this AP must leave alone (BL-138 fence). Their repair is
-# BL-138 scope; pinned here so a well-meant edit to one of them fails in the AP
-# that introduced the fence rather than silently later.
+# The boundaries this AP must leave alone (BL-138 fence). Their repair is BL-138
+# scope; pinned here so a well-meant edit to one of them fails in the AP that
+# introduced the fence rather than silently later.
+#
+# M2 left the fence in BL-138 AP-3d (PL ruling E4): it was repaired, not edited
+# around. AP-3b WO-9 closed its ownership gap, AP-3c closed the consumer losses
+# the containment audit found, and AP-3d added the last five members and earned
+# `complete=True` with a measured two-directional partition -- the proof is
+# `test_m2_catalog.py::TestM2CompletenessPartition`. Leaving it in this dict as
+# `False` would now assert the opposite of what was proved.
+#: The fence is on `complete`, which is the containment claim. BL-138
+#: AP-X-3-FIX (F138-08) widened E3's prefix list -- the map of what the owner is
+#: named for -- while leaving `complete=False` untouched, which is exactly the
+#: distinction this table exists to hold: a boundary may learn which trees it
+#: owns without claiming to have proven them.
 FENCED_BOUNDARIES = {
     "S1": (("Gepetto/EC/file_service/",), False),
-    "M2": (("Gepetto/M2/",), False),
-    "E3": (("Gepetto/E3/assessment/", "Gepetto/E3/devtools/", "tools/"), False),
+    "E3": (
+        (
+            "Gepetto/E3/assessment/",
+            "Gepetto/E3/comms_harness/",
+            "Gepetto/E3/devtools/",
+            "Gepetto/E3/tests/",
+            "Gepetto/Epoptis/",
+            "Gepetto/persistence/",
+            "tools/",
+        ),
+        False,
+    ),
+}
+#: Repaired and promoted, so it is neither fenced nor a capability registration.
+PROMOTED_BOUNDARIES = {
+    "M2": (("Gepetto/M2/",), True),
 }
 
 
@@ -188,12 +216,31 @@ class TestBoundaryRegistration:
         ) == BOOTSTRAP_FAMILY_IDS
 
     def test_the_family_set_is_the_smallest_sufficient_one(self, catalog):
-        # One Family, one required member. Recorded as a decision, not an
-        # accident: splitting would multiply Families without changing a single
-        # test that executes.
-        assert len(BOOTSTRAP_FAMILY_IDS) == 1
-        family = catalog.family(BOOTSTRAP_FAMILY_IDS[0])
-        assert len([m for m in family.members if m.required]) == 1
+        """Two Families, and the second one earns its place by refusing.
+
+        It was one until BL-138 AP-7b, recorded as a decision: splitting would
+        multiply Families without changing a single test that executes. That
+        argument still holds for `real_observation_contract` -- every selector it
+        names is already inside the whole-tree member below, so it adds no node
+        to any run. What it adds is the ability to FAIL. Its NON_VACUITY members
+        select only host-guarded classes, so a host that cannot answer makes them
+        report only SKIPPED and coverage refuses; the whole-tree member cannot
+        express that, because one passing unit test anywhere satisfies it.
+        """
+        assert len(BOOTSTRAP_FAMILY_IDS) == 2
+
+        start = catalog.family("ec_bootstrap.start_decision_core")
+        assert len([m for m in start.members if m.required]) == 1
+
+        real = catalog.family("ec_bootstrap.real_observation_contract")
+        assert real.non_vacuity_required is True
+        roles = [member.role for member in real.members]
+        assert roles.count(MemberRole.ORACLE) == roles.count(MemberRole.NON_VACUITY) == 5
+
+        # No node is added: the second Family re-selects what the first already runs.
+        tree = "Gepetto/EC/bootstrap"
+        for member in real.members:
+            assert member.id.removeprefix("pytest:").startswith(f"{tree}/")
 
 
 class TestCompletenessPartition:
@@ -247,18 +294,40 @@ class TestStructuralCompleteness:
     """`complete=True` must not decay on the next file added to the module."""
 
     def test_the_trigger_is_a_prefix_not_an_enumeration(self, catalog):
-        for family in owner_families(catalog):
-            assert family.triggers == (f"{BOOTSTRAP_ROOT}/**",)
+        """The completeness claim rests on ONE Family keeping the prefix.
+
+        `real_observation_contract` enumerates three modules on purpose and must
+        not be read as a second completeness claim -- so it is asserted to be a
+        strict subset of what the prefix already covers, never an extension of
+        it. A trigger there that fell outside this tree would be a boundary
+        violation wearing a Family's clothes.
+        """
+        start = catalog.family("ec_bootstrap.start_decision_core")
+        assert start.triggers == (f"{BOOTSTRAP_ROOT}/**",)
+
+        real = catalog.family("ec_bootstrap.real_observation_contract")
+        assert real.triggers and all(
+            trigger.startswith(BOOTSTRAP_PREFIX) and not trigger.endswith("/**")
+            for trigger in real.triggers
+        ), real.triggers
 
     def test_the_member_selects_the_module_root_not_just_the_test_directory(self, catalog):
-        selectors = {
-            member.id.removeprefix("pytest:")
-            for family in owner_families(catalog)
-            for member in family.members
-        }
         # The whole tree: a suite added in a future subpackage is then covered
         # without a catalog edit, and therefore without a CATALOG_CHANGE gate.
-        assert selectors == {BOOTSTRAP_ROOT}
+        # This is the member `complete=True` rests on, and exactly one Family may
+        # carry it -- the enumerated one must never grow into a second.
+        start = catalog.family("ec_bootstrap.start_decision_core")
+        assert {
+            member.id.removeprefix("pytest:") for member in start.members
+        } == {BOOTSTRAP_ROOT}
+
+        whole_tree = [
+            (family.id, member.id)
+            for family in owner_families(catalog)
+            for member in family.members
+            if member.id.removeprefix("pytest:") == BOOTSTRAP_ROOT
+        ]
+        assert len(whole_tree) == 1, whole_tree
 
     @pytest.mark.parametrize(
         "future_path",
@@ -273,10 +342,19 @@ class TestStructuralCompleteness:
         triggers = [t for family in owner_families(catalog) for t in family.triggers]
         assert any(trigger_matches(trigger, future_path) for trigger in triggers)
 
-    def test_the_family_edge_is_derivable_complete(self, catalog):
-        # Only EXPLICIT / DERIVABLE_COMPLETE avoid broadening in the planner.
+    def test_no_owned_family_carries_a_broadening_edge(self, catalog):
+        # Only EXPLICIT / DERIVABLE_COMPLETE avoid broadening in the planner, and
+        # the two Families take the two shapes for the two reasons: the prefix
+        # Family derives its members from the trigger, the enumerated one states
+        # them.
         for family in owner_families(catalog):
-            assert family.edge_quality is EdgeQuality.DERIVABLE_COMPLETE
+            assert family.edge_quality is not EdgeQuality.INCOMPLETE
+        assert catalog.family(
+            "ec_bootstrap.start_decision_core"
+        ).edge_quality is EdgeQuality.DERIVABLE_COMPLETE
+        assert catalog.family(
+            "ec_bootstrap.real_observation_contract"
+        ).edge_quality is EdgeQuality.EXPLICIT
 
     def test_no_conftest_is_required_under_the_boundary(self):
         # The bootstrap suite deliberately uses tests/support.py: a conftest is
@@ -318,10 +396,26 @@ class TestContainment:
         return plan_development(changeset, catalog)
 
     def test_modifying_a_bootstrap_source_file_plans_bounded(self, catalog):
+        # A module that reads no OS binds the prefix Family alone -- which is the
+        # point of enumerating the second one rather than triggering it on `**`.
         plan = self._plan(catalog, [f"{BOOTSTRAP_PREFIX}plan.py"])
+        assert plan.requested_gate is GateLevel.T1
+        assert tuple(plan.family_ids) == ("ec_bootstrap.start_decision_core",)
+        assert plan.reasons == ()
+
+    def test_modifying_an_os_reading_module_binds_the_observation_family_too(
+        self, catalog
+    ):
+        plan = self._plan(catalog, [f"{BOOTSTRAP_PREFIX}probes.py"])
         assert plan.requested_gate is GateLevel.T1
         assert tuple(plan.family_ids) == BOOTSTRAP_FAMILY_IDS
         assert plan.reasons == ()
+        bound = {
+            member.member_id for batch in plan.batches for member in batch.members
+        }
+        assert any("TestProcessAncestryLive" in member for member in bound), (
+            "the live half of the process-table seam is not bound"
+        )
 
     def test_adding_a_new_bootstrap_module_plans_bounded(self, catalog):
         # The AP-1 case: this exact shape planned GLOBAL 58/58 before.
@@ -330,13 +424,21 @@ class TestContainment:
         assert tuple(plan.family_ids) == BOOTSTRAP_FAMILY_IDS
 
     def test_adding_a_nested_subpackage_plans_bounded(self, catalog):
+        # Nested paths, so the enumerated triggers do not match -- the prefix
+        # Family alone is what keeps this bounded, which is the property
+        # `complete=True` needs and the reason it must stay a prefix.
         plan = self._plan(
             catalog,
             [f"{BOOTSTRAP_PREFIX}apply/spawn.py", f"{BOOTSTRAP_PREFIX}apply/tests/test_spawn.py"],
             ChangeKind.ADDED,
         )
         assert plan.requested_gate is GateLevel.T1
-        assert tuple(plan.family_ids) == BOOTSTRAP_FAMILY_IDS
+        # BL-138 AP-10 WO-B: the ownership ratchet is selected by every
+        # `test_*.py` in the changeset -- supplemental, so it adds a Family
+        # without answering the mapping question the rest of this asserts.
+        assert tuple(plan.family_ids) == (
+            "dev.ownership_ratchet", "ec_bootstrap.start_decision_core",
+        )
 
     def test_a_bounded_plan_selects_one_ordinary_pytest_batch(self, catalog):
         plan = self._plan(catalog, [f"{BOOTSTRAP_PREFIX}plan.py"])
@@ -369,22 +471,54 @@ class TestNeighbourBoundaryFence:
         assert boundary.path_prefixes == prefixes
         assert boundary.complete is complete
 
-    def test_exactly_four_boundaries_exist(self, catalog):
+    @pytest.mark.parametrize(("owner", "expected"), sorted(PROMOTED_BOUNDARIES.items()))
+    def test_a_promoted_boundary_keeps_its_prefix_and_its_promise(
+        self, catalog, owner, expected
+    ):
+        """A boundary may leave the fence only by being repaired.
+
+        The prefix is unchanged -- promotion is a claim about evidence, never a
+        widening of what the boundary owns -- and `complete` is now True.
+        """
+        boundary = catalog.boundary(owner)
+        prefixes, complete = expected
+        assert boundary.path_prefixes == prefixes
+        assert boundary.complete is complete
+
+    def test_exactly_the_declared_boundaries_exist(self, catalog):
+        # Four until BL-138 AP-3.2 WO-2, which registered Registry, Router and
+        # runtime Config on the same provable footing as EC.Bootstrap. The list
+        # is enumerated rather than counted so a boundary cannot appear by
+        # accident and still satisfy an arithmetic check.
         assert {b.owner for b in catalog.owner_boundaries} == {
-            *FENCED_BOUNDARIES, BOOTSTRAP_OWNER
+            *FENCED_BOUNDARIES, *PROMOTED_BOUNDARIES,
+            BOOTSTRAP_OWNER, *CAPABILITY_PREFIXES
         }
 
-    def test_bootstrap_is_the_only_complete_boundary(self, catalog):
+    def test_every_complete_boundary_has_a_measured_partition(self, catalog):
+        # `complete=True` is a promise the planner acts on, so the set of
+        # boundaries making it is pinned here and each one owes the
+        # two-directional partition proof: EC.Bootstrap in TestCompletenessPartition
+        # below, the seven capabilities in test_capability_catalog.py, and M2 --
+        # promoted in BL-138 AP-3d -- in test_m2_catalog.py.
         complete = {b.owner for b in catalog.owner_boundaries if b.complete}
-        assert complete == {BOOTSTRAP_OWNER}
+        assert complete == {
+            BOOTSTRAP_OWNER, *CAPABILITY_PREFIXES, *PROMOTED_BOUNDARIES
+        }
+        assert not complete.intersection(FENCED_BOUNDARIES)
 
-    def test_no_prefix_authority_overlaps_the_new_boundary(self, catalog):
-        others = [
-            prefix
+    def test_no_prefix_authority_overlaps_any_other(self, catalog):
+        # Widened from "does not overlap the bootstrap prefix" to the whole
+        # matrix: with seven boundaries, `owner_for_path` picking the longest
+        # match is only unambiguous while no prefix is a prefix of another.
+        prefixes = [
+            (boundary.owner, prefix)
             for boundary in catalog.owner_boundaries
-            if boundary.owner != BOOTSTRAP_OWNER
             for prefix in boundary.path_prefixes
         ]
-        for prefix in others:
-            assert not BOOTSTRAP_PREFIX.startswith(prefix)
-            assert not prefix.startswith(BOOTSTRAP_PREFIX)
+        for owner, prefix in prefixes:
+            for other_owner, other in prefixes:
+                if owner == other_owner:
+                    continue
+                assert not prefix.startswith(other), (owner, prefix, other_owner, other)
+                assert not other.startswith(prefix), (owner, prefix, other_owner, other)

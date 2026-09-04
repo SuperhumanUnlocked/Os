@@ -31,11 +31,21 @@ import os
 import tempfile
 from collections.abc import Sequence
 from pathlib import Path
+from typing import NamedTuple
 
 from .catalog import FULL_PYTEST_PROVIDER, PYTEST_PROVIDER
 from .catalog_devinfra import ELEVATED_PYTEST_PROVIDER
 from .contracts import EvidencePlan, ProviderBatch, ProviderOutcome
-from .gepetto_node_trace import PLUGIN_MODULE, TRACE_OPTION, TRACE_SCHEMA
+from .gepetto_node_trace import (
+    OUTCOMES,
+    PASSED,
+    PLUGIN_MODULE,
+    PROGRESS_SCHEMA,
+    SKIPPED,
+    TRACE_OPTION,
+    TRACE_SCHEMA,
+    progress_path,
+)
 from .identity import ContractError
 
 PLUGIN_DIR = Path(__file__).resolve().parent
@@ -71,7 +81,13 @@ def trace_plugin_argv(plan: EvidencePlan, batch: ProviderBatch) -> tuple[str, ..
 
 
 def prepare_node_trace(plan: EvidencePlan, batch: ProviderBatch) -> Path | None:
-    """Drop a stale trace so a previous PASS cannot cover this invocation."""
+    """Drop a stale trace so a previous PASS cannot cover this invocation.
+
+    The progress file and the workers' collected markers are cleared for the
+    same reason the trace is: a previous run's completed 100% left in place
+    would be read as this invocation's, and a stale denominator is a worse
+    display than none at all.
+    """
     if batch.provider not in PYTEST_FAMILY_PROVIDERS:
         return None
     path = node_trace_path(plan, batch)
@@ -80,6 +96,11 @@ def prepare_node_trace(plan: EvidencePlan, batch: ProviderBatch) -> Path | None:
         path.unlink()
     for shard in path.parent.glob(path.name + ".shard.*"):
         shard.unlink()
+    progress = progress_path(path)
+    if progress.is_file():
+        progress.unlink()
+    for marker in path.parent.glob(path.name + ".collected.*"):
+        marker.unlink()
     return path
 
 
@@ -134,11 +155,36 @@ def member_selectors(batch: ProviderBatch) -> tuple[str, ...]:
     )
 
 
-def write_node_trace(path: Path, nodeids: Sequence[str]) -> None:
+def write_node_trace(
+    path: Path,
+    nodeids: Sequence[str],
+    outcome: str = PASSED,
+    *,
+    seconds: float = 0.0,
+    workers: int = 0,
+    wall: float = 0.0,
+) -> None:
+    """Write a v3 trace giving every listed node the same outcome and duration.
+
+    The uniform outcome is what a mocked run wants; a real run writes per-node
+    outcomes and durations from the plugin instead. The duration defaults to
+    zero because a mocked run measured nothing, and a fabricated number would
+    enter the timing store indistinguishable from one that was observed.
+    """
+    if outcome not in OUTCOMES:
+        raise ContractError(f"pytest node trace outcome {outcome!r} is not declarable")
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = json.dumps(
-        {"nodeids": sorted(set(nodeids)), "schema": TRACE_SCHEMA},
+        {
+            "nodes": {
+                nodeid: {"outcome": outcome, "seconds": float(seconds)}
+                for nodeid in sorted(set(nodeids))
+            },
+            "schema": TRACE_SCHEMA,
+            "session": {"wall": float(wall), "workers": int(workers)},
+        },
         separators=(",", ":"),
+        sort_keys=True,
     ).encode("utf-8")
     temporary = path.with_name(path.name + f".{os.getpid()}.tmp")
     try:
@@ -157,7 +203,46 @@ def write_covering_trace_from_argv(argv: Sequence[str], batch: ProviderBatch) ->
     write_node_trace(path, member_selectors(batch))
 
 
-def load_reported_nodeids(path: Path) -> tuple[str, ...]:
+class NodeRecord(NamedTuple):
+    """One reported node: what it did, and how long it took doing it."""
+
+    outcome: str
+    seconds: float
+
+
+class TraceSession(NamedTuple):
+    """Invocation-level facts. ``workers`` is 0 when the run was serial.
+
+    R18: both numbers are RECORDED and neither is judged here. A batch that
+    declared itself parallel and ran with one worker is a slow batch, not an
+    invalid one, and no coverage decision reads these fields.
+    """
+
+    workers: int
+    wall: float
+
+
+class NodeTrace(NamedTuple):
+    session: TraceSession
+    nodes: dict[str, NodeRecord]
+
+
+def _finite(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    if number != number or number in (float("inf"), float("-inf")) or number < 0.0:
+        return None
+    return number
+
+
+def load_node_trace(path: Path) -> NodeTrace:
+    """The invocation's whole trace: session facts and one record per node.
+
+    Fail-closed on every shape that is not exactly v3. A v1 or v2 file is
+    malformed here for the same reason a v1 file was malformed to a v2 reader:
+    it carries no duration, and admitting one would report a measured zero.
+    """
     if not path.is_file():
         raise ContractError(f"pytest node trace is missing: {path}")
     try:
@@ -166,31 +251,133 @@ def load_reported_nodeids(path: Path) -> tuple[str, ...]:
         raise ContractError(f"pytest node trace is unreadable: {error}") from error
     if not isinstance(raw, dict) or raw.get("schema") != TRACE_SCHEMA:
         raise ContractError("pytest node trace is malformed")
-    nodeids = raw.get("nodeids")
-    if not isinstance(nodeids, list) or not all(
-        isinstance(item, str) and item for item in nodeids
+
+    session = raw.get("session")
+    workers = session.get("workers") if isinstance(session, dict) else None
+    wall = _finite(session.get("wall")) if isinstance(session, dict) else None
+    if (
+        not isinstance(session, dict)
+        or set(session) != {"wall", "workers"}
+        or isinstance(workers, bool)
+        or not isinstance(workers, int)
+        or workers < 0
+        or wall is None
     ):
-        raise ContractError("pytest node trace nodeids are malformed")
-    return tuple(nodeids)
+        raise ContractError("pytest node trace session is malformed")
+
+    nodes = raw.get("nodes")
+    if not isinstance(nodes, dict):
+        raise ContractError("pytest node trace nodes are malformed")
+    records: dict[str, NodeRecord] = {}
+    for key, value in nodes.items():
+        seconds = _finite(value.get("seconds")) if isinstance(value, dict) else None
+        if (
+            not (isinstance(key, str) and key)
+            or not isinstance(value, dict)
+            or set(value) != {"outcome", "seconds"}
+            or value["outcome"] not in OUTCOMES
+            or seconds is None
+        ):
+            raise ContractError("pytest node trace nodes are malformed")
+        records[key] = NodeRecord(value["outcome"], seconds)
+    return NodeTrace(TraceSession(workers, wall), records)
+
+
+def load_reported_nodes(path: Path) -> dict[str, str]:
+    """The invocation's reported nodes, each mapped to its outcome.
+
+    A projection of the v3 trace, kept because it is what the coverage refusal
+    consumes -- that rule is about whether a member ran, never about how long.
+    """
+    return {
+        nodeid: record.outcome
+        for nodeid, record in load_node_trace(path).nodes.items()
+    }
+
+
+def load_reported_durations(path: Path) -> dict[str, float]:
+    """Seconds per node, keyed by the EXACT reported node id.
+
+    The same string `selector_matches_nodeid` consumes, so a caller folding
+    these into members and families uses one identity throughout and never
+    reconciles two producers' spellings of one node.
+    """
+    return {
+        nodeid: record.seconds
+        for nodeid, record in load_node_trace(path).nodes.items()
+    }
+
+
+def load_reported_nodeids(path: Path) -> tuple[str, ...]:
+    return tuple(sorted(load_node_trace(path).nodes))
+
+
+def load_trace_progress(path: Path) -> tuple[int, int, float]:
+    """Live ``(reported, collected, elapsed)`` for a running invocation.
+
+    Best-effort by design and never raising: it is read while a child process is
+    writing it, and a display that could refuse a run would be worse than no
+    display. ``(0, 0, 0.0)`` means "nothing to show yet".
+    """
+    try:
+        raw = json.loads(progress_path(path).read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return (0, 0, 0.0)
+    if not isinstance(raw, dict) or raw.get("schema") != PROGRESS_SCHEMA:
+        return (0, 0, 0.0)
+    reported = raw.get("reported")
+    collected = raw.get("collected")
+    elapsed = _finite(raw.get("elapsed"))
+    if not isinstance(reported, int) or not isinstance(collected, int):
+        return (0, 0, 0.0)
+    return (max(0, reported), max(0, collected), elapsed or 0.0)
 
 
 def require_bound_member_coverage(plan: EvidencePlan, batch: ProviderBatch) -> None:
-    """Refuse PASS when any bound pytest-family member reported zero nodes."""
+    """Refuse PASS when a bound member reported no node, or only skipped ones.
+
+    Two refusals, one rule: a member satisfies its Family only by really running.
+
+    The second is BL-138's. A member every one of whose nodes skipped executed
+    nothing, and pytest still exits 0 -- so before v2 it was attested PASS. The
+    rule is deliberately COARSE: one non-skipped node is enough. A per-node rule
+    would refuse `TestEvidencePlanCutover`, whose two basetemp cases skip by
+    design to protect the live session's tmp tree while its other five really
+    run, and refusing that is a green gate blocked for the wrong reason.
+    Narrowing it further needs plan-time applicability, not a stricter count.
+    """
     if batch.provider not in PYTEST_FAMILY_PROVIDERS:
         return
-    reported = load_reported_nodeids(node_trace_path(plan, batch))
-    uncovered = [
-        reference.member_id
-        for reference in batch.members
-        if not any(
-            selector_matches_nodeid(member_selector(reference.member_id), node)
-            for node in reported
-        )
-    ]
+    reported = load_reported_nodes(node_trace_path(plan, batch))
+    uncovered: list[str] = []
+    all_skipped: list[str] = []
+    for reference in batch.members:
+        selector = member_selector(reference.member_id)
+        seen = False
+        live = False
+        for node, outcome in reported.items():
+            if not selector_matches_nodeid(selector, node):
+                continue
+            seen = True
+            if outcome != SKIPPED:
+                # One non-skipped node settles this member; a full-pytest batch
+                # scans 142 selectors against thousands of nodes, so stop here
+                # exactly as the pre-BL-138 `any(...)` did.
+                live = True
+                break
+        if not seen:
+            uncovered.append(reference.member_id)
+        elif not live:
+            all_skipped.append(reference.member_id)
     if uncovered:
         raise ContractError(
             "bound pytest-family members reported no pytest node: "
             + ", ".join(uncovered)
+        )
+    if all_skipped:
+        raise ContractError(
+            "bound pytest-family members reported only SKIPPED pytest nodes and "
+            "cannot satisfy their Family: " + ", ".join(all_skipped)
         )
 
 

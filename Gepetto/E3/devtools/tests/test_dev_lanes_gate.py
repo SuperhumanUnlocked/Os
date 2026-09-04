@@ -26,12 +26,12 @@ import sys
 import pytest
 
 from Gepetto.E3.devtools.tests.dev_lanes_harness import (
-    EXIT_BLOCKED,
-    EXIT_ILLEGAL,
-    EXIT_OK,
     _ELEVATED,
     _PWSH,
     _TOOL,
+    EXIT_BLOCKED,
+    EXIT_ILLEGAL,
+    EXIT_OK,
 )
 from Gepetto.E3.quality import EvidencePlan, PrivilegeLevel
 

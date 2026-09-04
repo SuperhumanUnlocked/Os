@@ -11,7 +11,7 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "Frozen eleven-Family E3 development-process evidence mapping with member-level privilege context classification."
+# Summary: "Frozen E3 development-process evidence mapping with member-level privilege context classification."
 # DocID: "bl118-e3-devinfra-catalog-v1"
 # Visibility: "Visible"
 # Calls: ["Gepetto.E3.QualityContracts"]
@@ -26,10 +26,12 @@ from ..devtools.dep_surface import DEPENDENCY_CONTRACT_FILES
 from .contracts import (
     SCHEMA_VERSION,
     EdgeQuality,
+    EvidenceCategory,
     EvidenceFamily,
     EvidenceMember,
     MemberDerivation,
     MemberRole,
+    ObservationScope,
 )
 
 # The six dependency-contract artifacts, imported rather than restated. A second
@@ -55,20 +57,42 @@ DEV_INFRA_FAMILY_IDS: tuple[str, ...] = (
     "dev.gate_evidence_verified",
     "dev.mutation_sentinel",
     "dev.lanes_fact_sheet_consistency",
+    "dev.ownership_ratchet",
+    "dev.mirror_parity",
+    # BL-138 AP-3c WO-5. `dev.t0_parallel_policy` takes back the twelve cases
+    # AP-6 WO-4 parked inside `TestBasetempCollisions` to avoid a catalog edit;
+    # `dev.quality_engine_surface` names the 595 engine nodes that ran under
+    # every GLOBAL sweep and were claimed by nothing.
+    "dev.t0_parallel_policy",
+    "dev.quality_engine_surface",
+    # BL-138 AP-7b. `dev.quality_engine_surface` claims every node under
+    # `E3/quality/tests`; this one claims a property instead -- the one place the
+    # changeset stops describing bytes and starts describing the operating
+    # system.
+    "dev.worktree_mode_observation",
 )
+
+# BL-138 AP-7b. `source.py` maps live inode state onto Git's mode vocabulary,
+# and the module that proves it. Both are triggers so an edit to either re-runs
+# the proof: every other field in a snapshot is a digest of content this code
+# already holds, and these three modes are the only claim it makes about the
+# machine it is running on.
+WORKTREE_SOURCE = "Gepetto/E3/quality/source.py"
+WORKTREE_MODE_TESTS = "Gepetto/E3/quality/tests/test_source_modes.py"
 
 
 def _member(
     selector: str,
     *,
     provider: str = PYTEST_PROVIDER,
+    role: MemberRole = MemberRole.ORACLE,
     deselected_markers: tuple[str, ...] = (),
 ) -> EvidenceMember:
     prefix = "pytest-elevated" if provider == ELEVATED_PYTEST_PROVIDER else "pytest"
     return EvidenceMember(
         f"{prefix}:{selector}",
         provider,
-        MemberRole.ORACLE,
+        role,
         MemberDerivation.INDEPENDENT,
         deselected_markers=deselected_markers,
     )
@@ -95,6 +119,20 @@ def _family(
     triggers: tuple[str, ...],
     edge_quality: EdgeQuality,
     members: tuple[EvidenceMember, ...],
+    *,
+    fallback: str = "OWNER:E3",
+    non_vacuity_required: bool = False,
+    # BL-138 AP-10 WO-A. Sixteen of the seventeen Families here prove the Test
+    # Center itself; `dev.dependency_surface_preflight` overrides to CROSS
+    # because its triggers reach `pyproject.toml`, `uv.lock`, `.python-version`
+    # and `EC/device_agents/*`.
+    evidence_category: EvidenceCategory = EvidenceCategory.DEVINFRA,
+    # Declared, and refutable. BOUNDED is the default because thirteen of the
+    # sixteen devinfra Families here observe only a `tmp_path` mirror or their
+    # own package; the three whose oracles read the live repository say so.
+    # `tests/test_evidence_category.py` runs the detector against every BOUNDED
+    # claim and goes red on one it can refute -- it can never grant one.
+    observation_scope: ObservationScope = ObservationScope.BOUNDED,
 ) -> EvidenceFamily:
     return EvidenceFamily(
         schema_version=SCHEMA_VERSION,
@@ -102,16 +140,61 @@ def _family(
         property=property,
         owner="E3",
         category=category,
+        evidence_category=evidence_category,
+        observation_scope=observation_scope,
         triggers=triggers,
         edge_quality=edge_quality,
-        fallback="OWNER:E3",
+        fallback=fallback,
         semantic_proof_required=True,
-        non_vacuity_required=False,
+        non_vacuity_required=non_vacuity_required,
         members=members,
     )
 
 
 LANE_EXEC_TESTS = "Gepetto/E3/devtools/tests/test_lane_exec.py"
+
+# BL-138. The ratchet is a pair: the guard measures, the inventory records what
+# the measurement is allowed to find. Both are triggers so an edit to either
+# re-runs the guard, and the guard is the only member because it IS the proof.
+# Deliberately under `E3/devtools/` and NOT under `E3/quality/`: anything there
+# is SHARED_GLOBAL_SURFACE, so routine inventory maintenance would plan GLOBAL.
+# The name must never start with `catalog_` either -- `planner._CATALOG_MODULE`
+# prefix-matches it and would force the full sweep on every edit.
+# The lane-lifecycle drill tree. Named once, used by every Family that keeps a
+# re-run relationship with it after the WO-E split.
+DRILL_TREE = "Gepetto/E3/tests/**"
+
+OWNERSHIP_INVENTORY = "Gepetto/E3/devtools/ownership_inventory.json"
+OWNERSHIP_RATCHET_TESTS = "Gepetto/E3/devtools/tests/test_ownership_ratchet.py"
+
+# BL-138 AP-10 WO-B, PL ownership invariant. Every newly collected node must be
+# Family-owned before acceptance, and the ratchet is what measures that -- but
+# until now it was triggered by exactly two paths, so adding an unowned test
+# anywhere else planned a bounded T1 that never ran it. The debt then surfaced at
+# the next GLOBAL sweep, which is the wrong place and the wrong AP.
+#
+# A basename trigger rather than a directory prefix: test trees are scattered
+# across every package, so a prefix cannot say "wherever a node can appear" and
+# an enumeration of them would be the hand-maintained list this BL has watched
+# drift three times. Implemented as catalog data on purpose -- the alternative
+# was a planner-side collection on every plan, which would charge every change
+# for a guard that only test-touching changes need.
+#
+# Measured cost: the ratchet module runs in 7.61 s serial, all of it one
+# `--collect-only` over `_FULL_PYTEST_SCOPE` in a module-scoped fixture. That is
+# what a test-touching T1 now pays; the escalation bar for this WO was 60 s.
+ANY_TEST_MODULE = "**/test_*.py"
+
+# BL-138 AP-3b wave 2. The AP-4 mirror guard: three hand-maintained lists name
+# the `Gepetto/E3/quality` modules a disposable lane root imports, and the guard
+# proves each list is complete and each listed module closes its imports inside
+# it. Its eight nodes were owned by nothing and triggered by nothing -- the one
+# unregistered surface in `E3/devtools/` -- so an edit to any of the three list
+# holders re-ran nothing that checks them. All three holders are triggers for
+# that reason; the guard is the only member because it IS the proof, the same
+# pair-shape as `dev.ownership_ratchet` above.
+MIRROR_PARITY_TESTS = "Gepetto/E3/devtools/tests/test_mirror_parity.py"
+DRILL_HARNESS = "Gepetto/E3/tests/drill_harness.py"
 DEV_LANES_CONTROLLER: tuple[str, ...] = (
     "tools/dev-lanes.ps1",
     "tools/dev-lanes.core.ps1",
@@ -123,6 +206,39 @@ DEV_LANES_CONTROLLER: tuple[str, ...] = (
     "tools/dev-lanes.recover.ps1",
 )
 DEV_LANES_FACT_SHEET = "tools/dev-lanes.FACT_SHEET.md"
+
+# BL-138 AP-10 WO-D. Documents a machine really reads, and the module that reads
+# each one. `master.md` 6.1 exempts documentation that is non-executable, not
+# machine-consumed and not catalogued; a `/**` prefix does not catalogue (PL
+# ruling 2026-09-03), so this pair-list and the exact-trigger set are the only
+# two things that keep a document triggerable.
+#
+# Measured at AP-10 WO-1 over all 19 tracked doc files: exactly one has a real
+# consumer. Every other apparent one was the shared basename `FACT_SHEET.md`
+# (eight paths) or a mention in a comment. The consumer named here is asserted
+# to read it by `test_devinfra_catalog.py`, so the claim is checked rather than
+# declared -- a doc listed here whose consumer stops reading it fails the suite.
+DOCUMENTATION_CONSUMERS: tuple[tuple[str, str], ...] = (
+    (DEV_LANES_FACT_SHEET, "Gepetto/E3/devtools/tests/test_dev_lanes_fact_sheet.py"),
+    # The generated catalog map: `tests/test_catalog_map.py` re-renders it from
+    # the live catalog and refuses any difference, so a hand-edit really does
+    # break a gate -- exactly the condition 6.1 keeps triggerable. It does NOT
+    # get the documentation-only exemption, and an edit to it still costs its
+    # ~245 s sweep.
+    #
+    # WO-D declared `Gepetto/E3/quality/FACT_SHEET.md` here, because the map was
+    # a section INSIDE that sheet. That made the whole sheet machine-consumed:
+    # documenting the Test Center cost a sweep per edit, for a guard that has
+    # nothing to say about the prose. AP-X-4 moved the map into its own
+    # generated file, so the declaration follows the guarded content and the
+    # sheet is documentation-only again. The map moves only when the catalog
+    # moves, and that is already a CATALOG_CHANGE sweep -- the gate here is
+    # paid by nothing that was not paying it anyway.
+    (
+        "Gepetto/E3/quality/CATALOG_MAP.md",
+        "Gepetto/E3/quality/tests/test_catalog_map.py",
+    ),
+)
 DEV_LANES_HARNESS = "Gepetto/E3/devtools/tests/dev_lanes_harness.py"
 DEV_LANES_STATE = "Gepetto/E3/devtools/tests/test_dev_lanes_state.py"
 DEV_LANES_GATE = "Gepetto/E3/devtools/tests/test_dev_lanes_gate.py"
@@ -146,6 +262,13 @@ CONTROL_STATE_DRILLS = "Gepetto/E3/tests/test_control_state_drills.py"
 PARK_DRILLS = "Gepetto/E3/tests/test_park_drills.py"
 SELFCHECK_DRILLS = "Gepetto/E3/tests/test_selfcheck_drills.py"
 T3_ORCHESTRATION_DRILLS = "Gepetto/E3/tests/test_t3_orchestration_drills.py"
+# BL-138 AP-3c WO-5. The engine's own package and its own suite. The prefix is a
+# capability root, and naming one is normally refused -- PL ruling E3 allows it
+# here for exactly one reason: `planner._special_global_reason` already forces
+# this prefix to GLOBAL unconditionally, so the trigger cannot broaden anything
+# and the Family is measured plan- and batch-neutral.
+QUALITY_PACKAGE = "Gepetto/E3/quality"
+QUALITY_TESTS = "Gepetto/E3/quality/tests"
 QUALITY_EXECUTION = "Gepetto/E3/quality/execution.py"
 QUALITY_INTEGRATION = "Gepetto/E3/quality/integration.py"
 
@@ -177,13 +300,15 @@ _DEPENDENCY_SURFACE_EVIDENCE: tuple[str, ...] = (
     f"{DEV_LANES_DEPENDENCY}::TestReturnBranchFreshness::test_maintenance_word_in_bl_name_does_not_authorize",
     f"{DEV_LANES_DEPENDENCY}::TestReturnBranchFreshness::test_verdict_follows_the_named_branch_not_the_worktree",
 )
-_DEPENDENCY_SURFACE_DRILLS: tuple[str, ...] = (
-    f"{LIFECYCLE_DRILLS}::test_dependency_moved_by_master_is_not_charged_to_the_target",
-    f"{LIFECYCLE_DRILLS}::test_target_authored_dependency_change_is_still_detected",
-    f"{LIFECYCLE_DRILLS}::test_lane_authored_dependency_change_is_undeclared",
-    f"{LIFECYCLE_DRILLS}::test_a_maintenance_lane_declares_the_same_change",
-    f"{LIFECYCLE_DRILLS}::test_master_authored_dependency_change_is_not_charged_to_the_lane",
-)
+# BL-138 AP-10 WO-E. One module, not five node ids inside a module another
+# Family binds whole. The five cases are unchanged and still the same five: they
+# moved file, not meaning. What moved with them is deselectability -- while they
+# sat inside `test_lifecycle_drills.py`, no T3 could omit the drill surface
+# without deleting this `cross` Family's evidence along with it, because
+# `--deselect` matches by node-id prefix. Measured cost of that entanglement at
+# WO-B: 5553 s of 5893 s blocked.
+DEPENDENCY_DRILLS = "Gepetto/E3/tests/test_dependency_drills.py"
+_DEPENDENCY_SURFACE_DRILLS: tuple[str, ...] = (DEPENDENCY_DRILLS,)
 
 # The control state itself: which phases exist, which transitions are legal, what
 # happens to the lane when one fails, and who may move master at the end. The
@@ -288,6 +413,28 @@ def devinfra_families() -> tuple[EvidenceFamily, ...]:
     lane_exec = LANE_EXEC_TESTS
     return (
         _family(
+            "dev.ownership_ratchet",
+            "Every collected pytest node is either claimed by a catalog Family member or listed in the shrink-only ownership inventory with a disposition.",
+            "ownership_ratchet",
+            (OWNERSHIP_INVENTORY, OWNERSHIP_RATCHET_TESTS, ANY_TEST_MODULE),
+            EdgeQuality.DERIVABLE_COMPLETE,
+            (_member(OWNERSHIP_RATCHET_TESTS),),
+            # BL-138 AP-10 WO-A. The oracle IS a repo-wide observation: a real
+            # `--collect-only` over `execution._FULL_PYTEST_SCOPE` at the live
+            # repo root (`test_ownership_ratchet.py:135-136`). A product-only
+            # change that adds a test node moves what it sees, so it can never
+            # be omitted from a T3 that reaches no devinfra surface.
+            observation_scope=ObservationScope.REPO_WIDE,
+        ),
+        _family(
+            "dev.mirror_parity",
+            "The three hand-maintained mirror lists name every Gepetto/E3/quality module a disposable lane root will import, and every listed module closes its imports inside the list.",
+            "mirror_parity",
+            (DEV_LANES_HARNESS, LANE_EXEC_TESTS, MIRROR_PARITY_TESTS, DRILL_HARNESS),
+            EdgeQuality.DERIVABLE_COMPLETE,
+            (_member(MIRROR_PARITY_TESTS),),
+        ),
+        _family(
             "dev.lane_provenance",
             "Development commands execute from the assigned lane and canonical package origin.",
             "execution_process_integrity",
@@ -308,6 +455,11 @@ def devinfra_families() -> tuple[EvidenceFamily, ...]:
                 _member(f"{lane_exec}::TestChildEdition"),
                 _member(f"{lane_exec}::TestNoFallback"),
                 _member(f"{lane_exec}::TestWrapperContract"),
+                # BL-138. `-PowerShellPath` is the override half of "binds a
+                # resolved PowerShell 7 child without fallback", and it sits at
+                # module level rather than in one of the classes above, which is
+                # the only reason it was owned by nothing.
+                _member(f"{lane_exec}::test_override_selects_the_given_executable"),
             ),
         ),
         _family(
@@ -319,6 +471,14 @@ def devinfra_families() -> tuple[EvidenceFamily, ...]:
             (
                 _member(f"{lane_exec}::TestGateDeclaration"),
                 _member(f"{lane_exec}::TestNoTestDeclaration"),
+                # BL-138. The plan-bound half of the same property: T1/T2 refuse
+                # without a plan, refuse a free-form command, and T0/NoTest
+                # cannot claim plan-bound evidence. Registrable only since
+                # AP-3.1 -- two of its seven nodes skipped invisibly to protect
+                # the live session's basetemp, so binding it before the trace
+                # recorded outcomes would have banked a member that could be
+                # attested PASS while contributing nothing.
+                _member(f"{lane_exec}::TestEvidencePlanCutover"),
             ),
         ),
         _family(
@@ -334,7 +494,53 @@ def devinfra_families() -> tuple[EvidenceFamily, ...]:
                     provider=ELEVATED_PYTEST_PROVIDER,
                 ),
                 _member(f"{lane_exec}::TestBasetempCollisions"),
+                # BL-138. Lane binding IS basetemp isolation: both cases assert
+                # `basetemp_reported(r) is None`, i.e. that a mislabelled lane
+                # is refused before section 5 touches any directory.
+                _member(f"{lane_exec}::TestLaneConsistency"),
             ),
+        ),
+        _family(
+            "dev.t0_parallel_policy",
+            "The wrapper owns PYTEST_ADDOPTS for T0: it decides parallel or serial from the command it is given, states the reason, emits exactly the tokens that decision implies, and never rewrites the caller's command.",
+            "t0_parallel_policy",
+            ("tools/lane-exec.ps1", lane_exec),
+            EdgeQuality.DERIVABLE_COMPLETE,
+            (_member(f"{lane_exec}::TestT0ParallelPolicy"),),
+        ),
+        _family(
+            "dev.quality_engine_surface",
+            "A change to the evidence engine is attested by the engine suite that proves catalog, planner, execution and integration behaviour, instead of running unclaimed inside the conservative sweep.",
+            "quality_engine_surface",
+            (f"{QUALITY_PACKAGE}/**",),
+            # INCOMPLETE with a GLOBAL fallback, and that is the honest edge
+            # rather than a weaker one. `planner._special_global_reason` broadens
+            # every path under this prefix to GLOBAL before it ever looks at a
+            # trigger, so this Family can never bound anything, and claiming
+            # DERIVABLE_COMPLETE would assert a containment it never provides.
+            # Measured plan-neutral: gate, family selection and batch composition
+            # are identical with and without it -- including the 64-member
+            # `process` batch, because the member carries no marker and is
+            # therefore substituted into the Full-pytest run.
+            #
+            # What it changes is provenance. Before it, an edit to `gate_timing.py`
+            # or `member_coverage.py` triggered ZERO Families, so under D26 the run
+            # claimed nothing bound to the change: 595 collected nodes executed by
+            # every sweep, attested by no plan, and carried in
+            # `ownership_inventory.json` as permanently `exempt`. With it, one
+            # Family is triggered and those nodes are claimed, attested and timed.
+            EdgeQuality.INCOMPLETE,
+            (_member(QUALITY_TESTS),),
+            fallback="GLOBAL",
+            # BL-138 AP-10 WO-A, F138-13. The most expensive devinfra Family is
+            # not devinfra-only. Its partition proofs run `git ls-files --
+            # Gepetto/M2/` and `pytest --collect-only Gepetto/M2` with
+            # `cwd=REPO_ROOT` (`test_m2_catalog.py:428,440`), the same for
+            # `EC/bootstrap` and the six capability roots, and
+            # `collect("Gepetto")` asserting `len > 1000`
+            # (`test_devinfra_catalog.py:1285,1321`). Adding a file under
+            # `Gepetto/M2/` changes what this oracle observes.
+            observation_scope=ObservationScope.REPO_WIDE,
         ),
         _family(
             "dev.child_sequencing",
@@ -382,6 +588,15 @@ def devinfra_families() -> tuple[EvidenceFamily, ...]:
                 *DEV_LANES_CONTROLLER,
                 DEV_LANES_HARNESS,
                 DEV_LANES_DEPENDENCY,
+                # BL-138 AP-10 WO-E. The drill tree, kept as a trigger although
+                # this Family now names only one module inside it. Before the
+                # split, ANY edit under this prefix ran these five cases -- the
+                # drill Family's file member swept them in -- and dropping that
+                # would be a real loss: `drill_harness.py` is shared, so a change
+                # to it can break them. The prefix reproduces exactly what the
+                # file member used to buy, which is what WO-C did for the same
+                # tree and the same reason.
+                DRILL_TREE,
             ),
             EdgeQuality.DERIVABLE_COMPLETE,
             (
@@ -389,6 +604,14 @@ def devinfra_families() -> tuple[EvidenceFamily, ...]:
                 *(_process_member(selector) for selector in _DEPENDENCY_SURFACE_EVIDENCE),
                 *(_process_member(selector) for selector in _DEPENDENCY_SURFACE_DRILLS),
             ),
+            # BL-138 AP-10 WO-A. The one Family in this module that is not
+            # Test Center evidence: `DEPENDENCY_CONTRACT_TRIGGERS` reaches
+            # `pyproject.toml`, `uv.lock` and `.python-version` at the repo root
+            # -- a subtree holding both regions -- and `EC/device_agents/*`,
+            # which is product. Fail-closed CROSS, so it is never omitted; its
+            # oracle scope is therefore never assessed.
+            evidence_category=EvidenceCategory.CROSS,
+            observation_scope=ObservationScope.NOT_ASSESSED,
         ),
         _family(
             "dev.environment_mutation",
@@ -458,5 +681,36 @@ def devinfra_families() -> tuple[EvidenceFamily, ...]:
             ),
             EdgeQuality.DERIVABLE_COMPLETE,
             (_member(DEV_LANES_FACT_SHEET_TESTS),),
+        ),
+        # BL-138 AP-7b. The S16 seam. `source.py` reads `lstat` and maps what it
+        # finds onto `120000` / `100755` / `100644`; that mapping is the only
+        # thing in a snapshot that is a claim about the host rather than a digest
+        # of content, and nothing asserted it. The claim is not portable, which is
+        # the point: on Windows the execute bit is derived from the file
+        # extension, so the mode recorded for an untracked file is a host fact.
+        #
+        # The `120000` branch is live on POSIX and unreachable on every Windows
+        # lane (`core.symlinks=false`, no symlink-mode file tracked). The
+        # NON_VACUITY member records that precondition rather than asserting the
+        # branch, and fails if either fact changes.
+        _family(
+            "dev.worktree_mode_observation",
+            "The development snapshot translates live inode state into Git's mode vocabulary exactly as this host reports it: an untracked regular file is 100644, an untracked executable is 100755, a tracked path keeps the mode Git recorded, a deletion carries no mode at all, and an ignored path is not observed.",
+            "real_observation",
+            (WORKTREE_SOURCE, WORKTREE_MODE_TESTS),
+            EdgeQuality.EXPLICIT,
+            (
+                _member(f"{WORKTREE_MODE_TESTS}::TestWorktreeModesAreReal"),
+                _member(
+                    f"{WORKTREE_MODE_TESTS}::TestWorktreeModesLive",
+                    role=MemberRole.NON_VACUITY,
+                ),
+            ),
+            non_vacuity_required=True,
+            # BL-138 AP-10 WO-A. `_git(Path.cwd(), "ls-files", "-s")` enumerates
+            # the mode of every tracked file in the live repository
+            # (`test_source_modes.py:165`), so a symlink-mode file added
+            # anywhere -- product included -- changes its verdict.
+            observation_scope=ObservationScope.REPO_WIDE,
         ),
     )

@@ -37,6 +37,7 @@ from Gepetto.E3.quality import (
     ContractError,
     EdgeQuality,
     EvidenceCatalog,
+    EvidenceCategory,
     EvidenceFamily,
     EvidenceMember,
     ExecutionContext,
@@ -45,6 +46,7 @@ from Gepetto.E3.quality import (
     IntegrationPolicy,
     MemberDerivation,
     MemberRole,
+    ObservationScope,
     OwnerBoundary,
     PlanLifecycle,
     PrivilegeLevel,
@@ -96,6 +98,8 @@ def family(
         f"property:{family_id}",
         "E3",
         "integration_test",
+        EvidenceCategory.DEVINFRA,
+        ObservationScope.BOUNDED,
         (trigger,),
         # D26: marker-exempt evidence is legal only on a complete edge, because
         # provenance gates it on this Family's own triggers.
@@ -905,8 +909,8 @@ class TestIntegrationMarkerDeselection:
         outright -- so the refusal is proven against a catalog that does."""
         dropped = family(
             "bounded.live",
-            "Gepetto/Epoptis/dependency_reporting/tests/test_live_smoke.py",
-            "pytest:Gepetto/Epoptis/dependency_reporting/tests/test_live_smoke.py",
+            "Gepetto/Epoptis/dependency_reporting/live_tests/test_live_smoke.py",
+            "pytest:Gepetto/Epoptis/dependency_reporting/live_tests/test_live_smoke.py",
             deselected_markers=("live",),
         )
         extended = EvidenceCatalog(
@@ -916,7 +920,7 @@ class TestIntegrationMarkerDeselection:
             catalog.owner_boundaries,
         )
         plan = plan_integration(
-            changeset(extended, "Gepetto/Epoptis/dependency_reporting/tests/test_live_smoke.py"),
+            changeset(extended, "Gepetto/Epoptis/dependency_reporting/live_tests/test_live_smoke.py"),
             extended, CANDIDATE, policy=IntegrationPolicy.REQUIRE_FULL_PYTEST,
         )
         with pytest.raises(ContractError, match="cannot attest member"):

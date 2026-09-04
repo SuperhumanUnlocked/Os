@@ -11,7 +11,7 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "Frozen eight-Family Stage-2 cross-domain catalog proofs for ownership, roles, fallback, boundaries, and identity."
+# Summary: "Frozen Stage-2 cross-domain catalog proofs for ownership, roles, fallback, boundaries, and identity, including the library-surface Families."
 # DocID: "bl118-e3-cross-domain-catalog-tests-v1"
 # Visibility: "Visible"
 # Calls: ["Gepetto.E3.QualityCatalog", "Gepetto.E3.QualityPlanner"]
@@ -48,7 +48,11 @@ from Gepetto.E3.quality import (
     representative_catalog,
     serialize,
 )
-from Gepetto.E3.quality.tests import assert_global_substitution_shape
+from Gepetto.E3.quality.tests import (
+    assert_boundary_shape,
+    assert_catalog_owners,
+    assert_global_substitution_shape,
+)
 
 EXPECTED_IDS = (
     "cross.tool_catalog",
@@ -58,6 +62,13 @@ EXPECTED_IDS = (
     "cross.failure_vocabulary",
     "cross.governance_diagnostics",
     "cross.ui_dto_discipline",
+    "cross.ui_endpoint_dto_discipline",
+    "cross.worker_tool_surface",
+    "cross.governance_library_surface",
+    "cross.contract_declaration_surface",
+    "cross.tool_failure_surface",
+    "cross.runtime_config_surface",
+    "cross.persistence_library_surface",
     "cross.target_smoke",
 )
 
@@ -69,6 +80,13 @@ EXPECTED_OWNERS = {
     "cross.failure_vocabulary": "M2",
     "cross.governance_diagnostics": "M2",
     "cross.ui_dto_discipline": "M2",
+    "cross.ui_endpoint_dto_discipline": "M2",
+    "cross.worker_tool_surface": "S1",
+    "cross.governance_library_surface": "M2",
+    "cross.contract_declaration_surface": "S1",
+    "cross.tool_failure_surface": "S1",
+    "cross.runtime_config_surface": "S1",
+    "cross.persistence_library_surface": "S1",
     "cross.target_smoke": "E3",
 }
 
@@ -80,6 +98,13 @@ EXPECTED_PROPERTIES = {
     "cross.failure_vocabulary": "M2 failure classes, issue codes, remediation, and projection policy remain total and fail closed across S1 and worker seams.",
     "cross.governance_diagnostics": "M2 governance diagnostics are retained for audit/debug seams and excluded from default model-facing payloads.",
     "cross.ui_dto_discipline": "M2 orchestration-facing UI DTOs preserve required fields, types, examples, and domain separation across producer peers.",
+    "cross.ui_endpoint_dto_discipline": "Every UI-stable endpoint across S1, the Router and M2 declares a response_model resolving to an allowed dtos.ui DTO.",
+    "cross.worker_tool_surface": "The WorkerBee modules consumed outside its boundary keep the tool-catalogue and result-projection contract their consumers read.",
+    "cross.governance_library_surface": "The MK governance modules consumed across S1, M2, the Router, persistence and E3 keep the identity, binding and reconstruction contract those consumers read.",
+    "cross.contract_declaration_surface": "The declaration modules consumed outside the contracts package keep the vocabulary, domain and package surface their S1, M2, WorkerBee and comms-harness consumers import.",
+    "cross.tool_failure_surface": "The failure-contract module consumed outside the contracts package keeps the issue code, failure class, remediation and projection vocabulary its WorkerBee, M2 and S1 consumers read.",
+    "cross.runtime_config_surface": "The runtime-configuration modules consumed outside Gepetto/config keep the precedence, schema and environment-key resolution their bootstrap, Router, WorkerBee, M2 and S1 consumers depend on.",
+    "cross.persistence_library_surface": "The persistence modules consumed outside Gepetto/persistence keep the database registry, identity, classification, seed and baseline contracts their S1, Registry, M2 and MK consumers depend on.",
     "cross.target_smoke": "Configured Workbench targets expose the declared health endpoints; reachability is diagnostic only.",
 }
 
@@ -110,6 +135,27 @@ EXPECTED_INDEPENDENT_ORACLES = {
     "cross.ui_dto_discipline": {
         "pytest:Gepetto/M2/tests/test_dtos_ui_profiles.py::TestUnifiedProfileDTOConstruction",
         "pytest:Gepetto/M2/tests/test_dtos_ui_profiles.py::TestWorkerModelDTOConstruction",
+    },
+    "cross.ui_endpoint_dto_discipline": {
+        "pytest:Gepetto/tests/test_dto_discipline.py::test_dto_discipline",
+    },
+    "cross.worker_tool_surface": {
+        "pytest:Gepetto/EC/contracts/tests/test_tool_catalog.py::TestChannelMembership",
+    },
+    "cross.governance_library_surface": {
+        "pytest:Gepetto/EC/file_service/tests/test_identity_resolver.py::TestLifecycleAndIdentity",
+    },
+    "cross.contract_declaration_surface": {
+        "pytest:Gepetto/EC/file_service/tests/test_bounds.py::TestBoundsParity",
+    },
+    "cross.tool_failure_surface": {
+        "pytest:Gepetto/EC/workerbee/tests/test_tool_decode.py::test_decoded_from_class_parity_with_wire",
+    },
+    "cross.runtime_config_surface": {
+        "pytest:Gepetto/EC/workerbee/tests/test_config_resolution.py::TestEnvOverride",
+    },
+    "cross.persistence_library_surface": {
+        "pytest:Gepetto/MK/governance/tests/test_persistence_integration.py::TestGovernanceMigration",
     },
 }
 
@@ -157,9 +203,9 @@ def changeset(catalog: EvidenceCatalog, *entries: SnapshotEntry) -> ChangeSet:
 
 
 class TestCrossDomainFamilies:
-    def test_exact_frozen_eight_family_set_and_architectural_owners(self, catalog):
+    def test_exact_frozen_family_set_and_architectural_owners(self, catalog):
         assert CROSS_DOMAIN_FAMILY_IDS == EXPECTED_IDS
-        assert len(CROSS_DOMAIN_FAMILY_IDS) == len(set(CROSS_DOMAIN_FAMILY_IDS)) == 8
+        assert len(CROSS_DOMAIN_FAMILY_IDS) == len(set(CROSS_DOMAIN_FAMILY_IDS)) == 15
         assert {
             family_id: catalog.family(family_id).owner
             for family_id in CROSS_DOMAIN_FAMILY_IDS
@@ -173,7 +219,7 @@ class TestCrossDomainFamilies:
     def test_no_cross_domain_pseudo_owner_is_introduced(self, catalog):
         forbidden = {"Shared", "CrossDomain", "Cross-Domain", "DevelopmentInfrastructure"}
         assert not forbidden.intersection(family.owner for family in catalog.families)
-        assert {family.owner for family in catalog.families} == {"S1", "M2", "E3", "EC.Bootstrap"}
+        assert_catalog_owners(catalog)
 
     def test_all_required_members_resolve_to_current_evidence(self, catalog):
         for family_id in CROSS_DOMAIN_FAMILY_IDS:
@@ -259,30 +305,73 @@ class TestCrossDomainPlanning:
         assert "cross.target_smoke" in plan.family_ids
 
     def test_bounded_complete_relation_selects_exact_evidence(self, catalog):
-        path = "Gepetto/EC/contracts/tool_failure_contract.py"
+        # BL-138 AP-3b wave 2: the path is also inside the `EC.Contracts`
+        # capability prefix, so two DERIVABLE_COMPLETE Families match it and both
+        # are selected. Still T1 and still exact — the cross-domain oracle is
+        # joined by the declaring package's own suite, not replaced by GLOBAL.
+        #
+        # BL-138 AP-3c WO-2: the subject moved from `tool_failure_contract.py` to
+        # `facet_model.py`, because the audit measured nine production modules
+        # outside the package importing the former and `cross.tool_failure_surface`
+        # now puts it back on the full run (see the test below). `facet_model.py`
+        # is the module of the package nothing outside it imports, so it is what
+        # a bounded-complete cross-domain relation still looks like.
+        path = "Gepetto/EC/contracts/facet_model.py"
         plan = plan_development(changeset(catalog, entry(path)), catalog)
         assert plan.requested_gate is GateLevel.T1
-        assert plan.family_ids == ("cross.failure_vocabulary",)
+        assert plan.family_ids == (
+            "cross.action_parameter_parity", "ec_contracts.declaration_authority",
+        )
         assert {reference.member_id for batch in plan.batches for reference in batch.members} == {
-            member.id for member in catalog.family("cross.failure_vocabulary").members
+            member.id
+            for family_id in plan.family_ids
+            for member in catalog.family(family_id).members
             if member.required
         }
 
+    def test_a_consumed_declaration_module_is_no_longer_bounded(self, catalog):
+        """The other half of the move above, asserted rather than implied.
+
+        Until AP-3c an edit to `tool_failure_contract.py` planned T1 over the 566
+        nodes `cross.failure_vocabulary` and `ec_contracts.declaration_authority`
+        name, while 21 of its 24 test consumers — the whole WorkerBee suite among
+        them — went unexercised. `cross.tool_failure_surface` is INCOMPLETE with
+        a GLOBAL fallback, so the module is back on the full run.
+        """
+        path = "Gepetto/EC/contracts/tool_failure_contract.py"
+        plan = plan_development(changeset(catalog, entry(path)), catalog)
+        assert plan.requested_gate is GateLevel.T2
+        assert set(plan.family_ids) == {family.id for family in catalog.families}
+        assert {batch.provider for batch in plan.batches} == {
+            "full_pytest", "pytest_elevated"
+        }
+        assert "cross.tool_failure_surface" in plan.triggered_family_ids
+        assert_global_substitution_shape(catalog, plan)
+
     def test_delete_and_rename_of_complete_relation_remain_covered(self, catalog):
-        production = "Gepetto/EC/contracts/tool_failure_contract.py"
-        evidence = "Gepetto/EC/contracts/tests/test_tool_failure_contract.py"
+        production = "Gepetto/EC/contracts/facet_model.py"
+        evidence = "Gepetto/EC/contracts/tests/test_conformance_matrix.py"
+        covered = ("cross.action_parameter_parity", "ec_contracts.declaration_authority")
         deleted = plan_development(changeset(
             catalog, entry(production, kind=ChangeKind.DELETED)
         ), catalog)
         assert deleted.requested_gate is GateLevel.T1
-        assert deleted.family_ids == ("cross.failure_vocabulary",)
+        assert deleted.family_ids == covered
 
         renamed = plan_development(changeset(
             catalog,
             entry(evidence, kind=ChangeKind.RENAMED, old_path=production),
         ), catalog)
         assert renamed.requested_gate is GateLevel.T1
-        assert renamed.family_ids == ("cross.failure_vocabulary",)
+        # BL-138 AP-10 WO-B: only the RENAME names a `test_*.py`, so only it
+        # picks up the ownership ratchet. The delete above is unchanged, which
+        # is the sharpest available statement that the trigger is a basename
+        # rule and not a broadening one.
+        assert renamed.family_ids == (
+            "cross.action_parameter_parity",
+            "dev.ownership_ratchet",
+            "ec_contracts.declaration_authority",
+        )
 
     def test_structural_cross_domain_addition_fails_closed(self, catalog):
         path = "Gepetto/EC/contracts/provider/new_contract.py"
@@ -301,18 +390,19 @@ class TestCrossDomainPlanning:
 
 class TestCrossDomainCatalogInvariants:
     def test_owner_boundaries_grow_without_completeness_regression(self, catalog):
+        """Growth is expected; a quiet completeness claim is not.
+
+        The three pins live in `tests/__init__.OWNER_BOUNDARY_SHAPE` since
+        BL-138 AP-X-4 -- they were the same numbers written out here, in
+        `test_s1_catalog`, `test_m2_catalog` and `test_devinfra_catalog`, each
+        with its own copy of the reasoning. The invariant, and the M2 promotion
+        that proves it earns its keep, are recorded there once.
+        """
+        for owner in ("S1", "M2", "E3"):
+            assert_boundary_shape(catalog, owner)
         s1 = catalog.boundary("S1")
         m2 = catalog.boundary("M2")
         e3 = catalog.boundary("E3")
-        assert (len(s1.blocking_family_ids), s1.complete) == (13, False)
-        assert (len(m2.blocking_family_ids), m2.complete) == (27, False)
-        # 17 since BL-133 AP-4.7 WO-2: `dev.run_result_contract` took ownership of
-        # the D8 block evidence, which until then belonged to no Family at all.
-        # (16 since AP-4.5 WO-3, when `persistence.managed_database_lifecycle`
-        # joined the E3-owned scoped set.) The invariant this test guards is the
-        # second half of the tuple -- a boundary may grow, it may not quietly
-        # start claiming completeness it has not earned.
-        assert (len(e3.blocking_family_ids), e3.complete) == (17, False)
         assert {
             family_id for family_id, owner in EXPECTED_OWNERS.items() if owner == "S1"
         }.issubset(s1.blocking_family_ids)
@@ -335,6 +425,7 @@ class TestCrossDomainCatalogInvariants:
                 catalog.provider_contexts,
                 tuple(invalid if item.owner == "E3" else item for item in catalog.owner_boundaries),
                 catalog.irrelevant_surfaces,
+                catalog.machine_consumed_documents,
             )
 
     def test_catalog_ordering_digest_and_plan_identity_are_deterministic(self, catalog):
@@ -344,6 +435,7 @@ class TestCrossDomainCatalogInvariants:
             tuple(reversed(catalog.provider_contexts)),
             tuple(reversed(catalog.owner_boundaries)),
             tuple(reversed(catalog.irrelevant_surfaces)),
+            tuple(reversed(catalog.machine_consumed_documents)),
         )
         assert serialize(reordered) == serialize(catalog)
         path = "Gepetto/EC/contracts/tool_failure_contract.py"
@@ -360,6 +452,7 @@ class TestCrossDomainCatalogInvariants:
                 catalog.provider_contexts,
                 catalog.owner_boundaries,
                 catalog.irrelevant_surfaces,
+                catalog.machine_consumed_documents,
             )
         boundaries = tuple(
             replace(
@@ -375,6 +468,7 @@ class TestCrossDomainCatalogInvariants:
                 catalog.provider_contexts,
                 boundaries,
                 catalog.irrelevant_surfaces,
+                catalog.machine_consumed_documents,
             )
 
     def test_module_split_preserves_public_api_and_serialized_round_trip(self, catalog):

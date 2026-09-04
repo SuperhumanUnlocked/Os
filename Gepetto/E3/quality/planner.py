@@ -29,9 +29,12 @@ from .contracts import (
     ChangeKind,
     ChangeSet,
     EdgeQuality,
+    EvidenceCategory,
+    EvidenceFamily,
     EvidencePlan,
     GateLevel,
     MemberRef,
+    ObservationScope,
     PlanLifecycle,
     PlanReason,
     ProviderBatch,
@@ -93,6 +96,70 @@ def _exact_trigger(trigger: str, path: str) -> bool:
     return not trigger.endswith("/**") and trigger == path
 
 
+# BL-138 AP-10 WO-D. `master.md` 6.1: a documentation-only surface --
+# non-executable, not machine-consumed, not catalogued -- requires no T1/T2 gate,
+# because the correctness of documentation is owned by the documentation/closure
+# contract and not by a test gate.
+# `.md` only, and deliberately not `.txt`. Every one of the 19 tracked documents
+# measured at AP-10 WO-1 is Markdown, and the repository tracks no `.txt` or
+# `.rst` at all -- but `.txt` is a data extension as much as a prose one, and the
+# drill harness writes exactly such a file as its candidate. Including it made a
+# lane-lifecycle drill's whole candidate documentation-only, which emptied the
+# reached set and let a T3 omit evidence on a candidate that had reached nothing.
+# The suffix list is the wrong place to be generous.
+_DOCUMENTATION_SUFFIXES = frozenset({".md"})
+
+
+def documentation_only(catalog: EvidenceCatalog, path: str) -> bool:
+    """Whether 6.1 exempts this changed path from a gate. Three conditions.
+
+    1. **Non-executable.** A documentation suffix, and nothing else: no provider
+       in the catalog can execute one, so no evidence exists that a change to it
+       could invalidate.
+    2. **Not machine-consumed.** `catalog.machine_consumed_documents` names the
+       documents something reads, with the reader named beside the declaration
+       and asserted by the catalog suite. Measured over all 19 tracked documents
+       at AP-10 WO-1: exactly one.
+    3. **Not catalogued** -- and a `/**` prefix trigger does NOT catalogue it
+       (PL ruling 2026-09-03). A prefix sweeps a document in because of where it
+       sits, which is not a decision anybody took about that document; an EXACT
+       trigger is. Fourteen of the nineteen were catalogued only by a prefix, at
+       roughly 245 s per edit, and `Gepetto/E3/quality/FACT_SHEET.md` was the
+       worst of them: `_special_global_reason` broadens that prefix to GLOBAL
+       before triggers are consulted, so documenting the Test Center cost a full
+       sweep every time. That sheet then failed condition 2 instead, because the
+       generated catalog map inside it made it machine-consumed; AP-X-4 moved the
+       map to `CATALOG_MAP.md`, which is where the gate belongs, and the sheet
+       became documentation-only under all three conditions.
+
+    Unclassifiable fails closed by construction: anything that is not a
+    documentation suffix is gated exactly as before.
+    """
+    suffix = path[path.rfind("."):].lower() if "." in path.rsplit("/", 1)[-1] else ""
+    if suffix not in _DOCUMENTATION_SUFFIXES:
+        return False
+    if path in catalog.machine_consumed_documents:
+        return False
+    return not any(
+        _exact_trigger(trigger, path)
+        for family in catalog.families for trigger in family.triggers
+    )
+
+
+def _bounds_surface(family: "EvidenceFamily", path: str) -> bool:
+    """Whether this Family's match ANSWERS the mapping question for `path`.
+
+    An exact or `<prefix>/**` trigger is a statement about a place, so a Family
+    carrying one maps the surface and the planner may stop looking. A `**/<glob>`
+    trigger is a statement about a KIND of file wherever it lives; it adds a
+    Family that has something to prove, and settles nothing about ownership.
+    """
+    return any(
+        trigger_matches(trigger, path) and not trigger.startswith("**/")
+        for trigger in family.triggers
+    )
+
+
 def _structural(path: str) -> bool:
     if path.startswith("Gepetto/E3/quality/"):
         return True
@@ -127,15 +194,182 @@ def _special_global_reason(path: str) -> ReasonCode | None:
     return None
 
 
-def _batch_id(provider: str, references: tuple[MemberRef, ...], context: object) -> str:
-    identity = digest_payload(
-        "provider-batch-selection-v1",
-        {
-            "context": context.to_dict(),
-            "members": [reference.to_dict() for reference in references],
-            "provider": provider,
-        },
+def supplemental_only_family_ids(
+    catalog: EvidenceCatalog, changeset: ChangeSet
+) -> frozenset[str]:
+    """Families this changeset selects WITHOUT touching a surface they map.
+
+    A `**/<glob>` trigger adds a Family that has something to prove about a kind
+    of file; it says nothing about where that file belongs. The ownership ratchet
+    is the case that matters: it triggers on every `test_*.py` in the repository,
+    so without this a product candidate touching its own test module would be
+    read as reaching devinfra and could never omit anything -- which is nearly
+    every real candidate, and would make 6.7 dead letter.
+
+    Selected and executed all the same. Only the question "which categories does
+    this candidate reach" excludes them, because that question is about surfaces.
+    """
+    surfaces = _surfaces(changeset)
+    supplemental = set()
+    for family in catalog.families:
+        matched = [
+            surface for surface in surfaces
+            if surface.path not in catalog.irrelevant_surfaces
+            and any(trigger_matches(trigger, surface.path) for trigger in family.triggers)
+        ]
+        if matched and not any(
+            _bounds_surface(family, surface.path) for surface in matched
+        ):
+            supplemental.add(family.id)
+    return frozenset(supplemental)
+
+
+def omissible_family_ids(
+    catalog: EvidenceCatalog, reached_family_ids: "frozenset[str] | set[str] | tuple[str, ...]"
+) -> tuple[str, ...]:
+    """The Families `master.md` 6.7 permits a candidate to omit. Fail-closed.
+
+    6.7 lets T3 drop devinfra-only supplemental evidence when the candidate
+    reaches neither devinfra nor a cross-category dependency. Three conditions,
+    all necessary, and every one of them a refusal rather than a permission:
+
+    1. **The candidate reaches product only.** Measured from what the change
+       actually selected, not from the paths: a path that triggers no Family
+       broadens to GLOBAL and selects all of them, so an unmapped or shared
+       surface puts devinfra back in the reached set and no omission survives.
+       There is deliberately no path-to-category map -- categories live on
+       Families, and a surface no Family claims is exactly the surface whose
+       category is unknown.
+    2. **The Family is `devinfra` and its observation scope is `BOUNDED`.**
+       The declaration WO-A added, refutable by the detector in
+       `tests/test_evidence_category.py` and never granted by it. This is 6.7's
+       closure proof: an oracle that reads the repository is not devinfra-only
+       however its imports look, which is what all four REPO_WIDE Families are.
+    3. **Every required member runs on the plain `pytest` provider.** The
+       narrowing can only reduce what the Full-pytest batch executes. A Family
+       with an elevated or PowerShell member also runs somewhere the narrowing
+       cannot reach, so omitting it would drop the claim while the evidence
+       still ran -- attribution loss with no saving, which is the trade 6.7
+       forbids. Today that excludes exactly `dev.basetemp_privilege_isolation`,
+       measured at 30 s of the 3069 s otherwise available.
+    """
+    reached = {
+        catalog.family(family_id).evidence_category for family_id in reached_family_ids
+    }
+    # Fail closed on an EMPTY reach as firmly as on a devinfra one. A candidate
+    # that reaches no Family has not been shown to be product-only -- it has been
+    # shown to be unclassified, which 6.7 treats as `cross`. Measured the hard
+    # way: while `.txt` counted as documentation, a drill candidate consisting of
+    # one `.txt` file skipped every surface, reached nothing, and was read as
+    # product-only.
+    if not reached or reached - {EvidenceCategory.PRODUCT}:
+        return ()
+    return eligible_for_omission(catalog)
+
+
+def eligible_for_omission(catalog: EvidenceCatalog) -> tuple[str, ...]:
+    """Conditions 2-4 of `omissible_family_ids`, independent of any candidate.
+
+    Split out for `validate_integration_plan`: the validator holds a plan, not a
+    changeset, so it cannot recompute what the candidate reached -- but it can
+    and must recompute whether each Family the plan claims to have omitted was
+    ever eligible to be. Without that, a forged plan could omit anything and the
+    policy batch would still validate.
+    """
+    candidates = {
+        family.id for family in catalog.families
+        if family.evidence_category is EvidenceCategory.DEVINFRA
+        and family.observation_scope is ObservationScope.BOUNDED
+        and all(
+            member.provider == PYTEST_PROVIDER
+            for member in family.members if member.required
+        )
+    }
+    return _narrowable(catalog, candidates)
+
+
+def _selectors(catalog: EvidenceCatalog, family_ids: "set[str]") -> dict[str, set[str]]:
+    return {
+        family_id: {
+            member.id.partition(":")[2]
+            for member in catalog.family(family_id).members if member.required
+        }
+        for family_id in family_ids
+    }
+
+
+def _overlaps(one: str, other: str) -> bool:
+    """Whether two pytest selectors can pick up the same node.
+
+    `--deselect` matches by node-id prefix, so a file selector swallows every
+    node selector inside that file. Symmetric on purpose: it does not matter
+    which side is broader, only that deselecting one would remove the other.
+    """
+    return (
+        one == other
+        or one.startswith(other + "::") or other.startswith(one + "::")
+        or one.startswith(other + "/") or other.startswith(one + "/")
     )
+
+
+def _narrowable(catalog: EvidenceCatalog, candidates: "set[str]") -> tuple[str, ...]:
+    """The candidates whose omission can actually be executed, by fixed point.
+
+    6.7 allows an omission only if the invocation narrows correspondingly, and
+    the narrowing is `--deselect` over the omitted members' selectors. A selector
+    matches by prefix, so deselecting a Family that names a whole file also
+    removes any node inside that file which a RETAINED Family still binds --
+    leaving that Family claimed and unexecuted. Measured on this catalog before
+    the rule existed: omitting `dev.lifecycle_drill_surface` deleted nine nodes
+    of `test_lifecycle_drills.py` belonging to `dev.master_guard_hooks` and
+    `dev.dependency_surface_preflight`, both `cross` and both retained.
+    Unnarrowable therefore means no omission, per 6.7, and the Family stays.
+
+    A fixed point rather than one pass because dropping a Family moves it into
+    the retained set, which can make a second Family unnarrowable in turn.
+    """
+    omitted = set(candidates)
+    while True:
+        retained = {
+            selector
+            for family_id, selectors in _selectors(
+                catalog, {family.id for family in catalog.families} - omitted
+            ).items()
+            for selector in selectors
+        }
+        blocked = {
+            family_id
+            for family_id, selectors in _selectors(catalog, omitted).items()
+            if any(
+                _overlaps(selector, other)
+                for selector in selectors for other in retained
+            )
+        }
+        if not blocked:
+            return tuple(sorted(omitted))
+        omitted -= blocked
+
+
+def _batch_id(
+    provider: str,
+    references: tuple[MemberRef, ...],
+    context: object,
+    deselected: tuple[str, ...] = (),
+) -> str:
+    # BL-138 AP-10 WO-B. The narrowing enters the identity only when there IS
+    # one. A batch that deselects nothing is the batch that existed before this
+    # WO, and giving it a new id would move every batch id in the catalog for a
+    # field it does not use. When a narrowing exists it is identity-bearing: two
+    # batches binding the same members but running different amounts of evidence
+    # are not the same batch, and a receipt must not be reusable across them.
+    payload = {
+        "context": context.to_dict(),
+        "members": [reference.to_dict() for reference in references],
+        "provider": provider,
+    }
+    if deselected:
+        payload["deselected"] = list(deselected)
+    identity = digest_payload("provider-batch-selection-v1", payload)
     return f"batch:{identity.partition(':')[2][:20]}"
 
 
@@ -224,11 +458,19 @@ def plan_development(changeset: ChangeSet, catalog: EvidenceCatalog) -> Evidence
         for family in catalog.families
         for surface in surfaces
         if surface.path not in catalog.irrelevant_surfaces
+        and not documentation_only(catalog, surface.path)
         and any(trigger_matches(trigger, surface.path) for trigger in family.triggers)
     }
 
     for surface in surfaces:
         if surface.path in catalog.irrelevant_surfaces:
+            continue
+        # Before every other rule, including the special global reasons: a
+        # documentation-only surface is not gated at all, so nothing downstream
+        # may broaden on it. Every `.md` under `Gepetto/E3/quality/` is the case
+        # that makes the order load-bearing -- `_special_global_reason` would
+        # send `FACT_SHEET.md` to GLOBAL before any trigger was consulted.
+        if documentation_only(catalog, surface.path):
             continue
 
         special = _special_global_reason(surface.path)
@@ -241,35 +483,61 @@ def plan_development(changeset: ChangeSet, catalog: EvidenceCatalog) -> Evidence
             family for family in catalog.families
             if any(trigger_matches(trigger, surface.path) for trigger in family.triggers)
         )
-        if matching:
+        # BL-138 AP-10 WO-B. A `**/<glob>` trigger says "this Family has
+        # something to prove about any file named like that", NOT "this Family
+        # maps this path". The distinction is load-bearing: without it the
+        # ownership ratchet, whose trigger matches every `test_*.py` in the
+        # repository, would answer the mapping question for all of them and
+        # DISPLACE the owner's evidence. Measured before the split existed:
+        # `Gepetto/M2/tests/test_profiles.py` planned `['dev.ownership_ratchet']`
+        # alone, having silently dropped the M2 containment it used to get.
+        #
+        # Supplemental Families are therefore selected on their own merits and
+        # then stood down: the surface carries on to its real owner exactly as if
+        # they had not matched.
+        supplemental = tuple(
+            family for family in matching
+            if not _bounds_surface(family, surface.path)
+        )
+        bounding = tuple(family for family in matching if family not in supplemental)
+
+        def _account(family: object) -> None:
+            """Select the Family, or record why its edge cannot bound anything."""
+            nonlocal global_fallback
+            if family.edge_quality in (EdgeQuality.EXPLICIT, EdgeQuality.DERIVABLE_COMPLETE):
+                selected.add(family.id)
+                return
+            if family.owner == "Shared" or family.fallback == "GLOBAL":
+                reasons.add(PlanReason(ReasonCode.SHARED_GLOBAL_SURFACE, surface.path))
+                global_fallback = True
+                return
+            boundary = catalog.boundary(family.owner)
+            if boundary is None:
+                reasons.add(PlanReason(ReasonCode.UNKNOWN_SEMANTIC_OWNER, surface.path))
+                global_fallback = True
+            elif boundary.complete:
+                affected_owners.add(family.owner)
+                reasons.add(PlanReason(ReasonCode.INCOMPLETE_EDGE, surface.path))
+            else:
+                reasons.add(PlanReason(ReasonCode.INCOMPLETE_EDGE, surface.path))
+                global_fallback = True
+
+        for family in supplemental:
+            _account(family)
+
+        if bounding:
             introduced_complete = any(
                 family.edge_quality in (EdgeQuality.EXPLICIT, EdgeQuality.DERIVABLE_COMPLETE)
                 and any(_exact_trigger(trigger, surface.path) for trigger in family.triggers)
-                for family in matching
+                for family in bounding
             )
             if surface.introduced and _structural(surface.path) and not introduced_complete:
                 reasons.add(PlanReason(ReasonCode.STRUCTURAL_EXPANSION, surface.path))
                 global_fallback = True
                 continue
 
-            for family in matching:
-                if family.edge_quality in (EdgeQuality.EXPLICIT, EdgeQuality.DERIVABLE_COMPLETE):
-                    selected.add(family.id)
-                    continue
-                if family.owner == "Shared" or family.fallback == "GLOBAL":
-                    reasons.add(PlanReason(ReasonCode.SHARED_GLOBAL_SURFACE, surface.path))
-                    global_fallback = True
-                    continue
-                boundary = catalog.boundary(family.owner)
-                if boundary is None:
-                    reasons.add(PlanReason(ReasonCode.UNKNOWN_SEMANTIC_OWNER, surface.path))
-                    global_fallback = True
-                elif boundary.complete:
-                    affected_owners.add(family.owner)
-                    reasons.add(PlanReason(ReasonCode.INCOMPLETE_EDGE, surface.path))
-                else:
-                    reasons.add(PlanReason(ReasonCode.INCOMPLETE_EDGE, surface.path))
-                    global_fallback = True
+            for family in bounding:
+                _account(family)
             continue
 
         owner = catalog.owner_for_path(surface.path)

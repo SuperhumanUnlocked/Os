@@ -40,6 +40,8 @@ interpreter answers; the rest inject a reader.
 from __future__ import annotations
 
 import json
+import os
+import sys
 from dataclasses import replace
 from pathlib import Path
 
@@ -585,10 +587,104 @@ def test_a_host_row_that_is_actually_a_governed_interpreter_is_contradicted(tmp_
 
 
 # The live counterparts of these tests -- the ones that generate a real report
-# against this host -- live in `test_live_smoke.py`, which is wholly live and is
-# named nowhere in the evidence catalog. Splitting them out is not tidiness: a
-# module that mixes the two can only be a catalog member at node granularity, and
-# the family's shape (BL-129 D22-b) keeps exactly one such module. This one is
-# offline end to end, so it is a file-level member and nothing it holds can be
-# silently dropped by `-m "not live"`.
+# against this host -- live in `../live_tests/test_live_smoke.py`, which is
+# wholly live and is named nowhere in the evidence catalog. Splitting them out is
+# not tidiness: a module that mixes the two can only be a catalog member at node
+# granularity, and BL-138 AP-X-3-FIX (F138-11) removed the last such module by
+# moving every `live` node in this package into that sibling directory. This
+# directory is now offline end to end, which is what lets the Family claim it
+# whole -- and nothing it holds can be silently dropped by `-m "not live"`.
 
+
+# --------------------------------------------------------------------------
+# S14 -- where the host row's probe binary actually is
+# --------------------------------------------------------------------------
+
+WINDOWS_ONLY = pytest.mark.skipif(
+    os.name != "nt", reason="PATHEXT resolution of an extension-less name is Windows"
+)
+
+
+def _inventory(bin_declaration, *, governed=(), version="3.14.7"):
+    """One host-inventory row, restated the way `observe_host_inventory` does."""
+    rows = ({"id": "python", "version_check": {"bin": bin_declaration}},)
+    observations = [{"id": "python", "installed_version": version}]
+    governed_rows = [{"interpreter_path": str(p)} for p in governed]
+    out = rt.observe_host_inventory(rows, observations, governed_rows, {})
+    return out[0] if out else None
+
+
+class TestHostInventoryResolvesItsProbeBinary:
+    """The block says where the row's interpreter came from, and how it knows.
+
+    Its whole value is the honesty of one sentence: whether the version in the
+    host row is a fact about this machine or a fact about whichever interpreter
+    led PATH in the launching environment. That distinction is computed here,
+    from a real `shutil.which`, and nothing asserted it.
+    """
+
+    def test_an_absolute_declaration_is_not_called_a_path_lookup(self):
+        row = _inventory(sys.executable)
+        assert row["resolved_probe_binary"] is not None
+        assert row["probe_binary_resolution"] == "absolute path from the declaration"
+
+    def test_a_bare_name_is_stated_as_path_dependent(self):
+        row = _inventory("python")
+        assert "PATH lookup" in row["probe_binary_resolution"], (
+            "a bare name's reading depends on PATH; the report must say so"
+        )
+
+    def test_a_binary_that_cannot_be_located_claims_nothing(self, tmp_path):
+        row = _inventory(str(tmp_path / "no-such-interpreter.exe"))
+        assert row["resolved_probe_binary"] is None
+        assert row["is_governed_runtime"] is False
+        assert row["conflicting_sources"] == []
+
+    def test_a_row_with_no_observation_is_skipped_rather_than_invented(self):
+        rows = ({"id": "python", "version_check": {"bin": sys.executable}},)
+        assert rt.observe_host_inventory(rows, [], [], {}) == []
+
+    def test_the_row_names_its_category_and_its_sources(self):
+        row = _inventory(sys.executable)
+        assert row["category"] == rt.HOST_INVENTORY_CATEGORY
+        assert row["installed_version_source"] == "observations[id=python].installed_version"
+        assert row["probe_binary"] == sys.executable
+
+
+class TestHostInventoryLive:
+    """Resolution against the real filesystem and the real PATH.
+
+    The class above would pass against a `shutil.which` that answered from a
+    dictionary. These two cannot: one resolves a path the operating system has
+    to agree exists, the other finds a file through PATHEXT that `CreateProcess`
+    alone would not.
+    """
+
+    def test_a_governed_interpreter_is_recognised_through_the_real_filesystem(
+        self, tmp_path
+    ):
+        governed = _inventory(sys.executable, governed=[sys.executable])
+        assert governed["is_governed_runtime"] is True
+        assert governed["conflicting_sources"], (
+            "a host row pointing at a governed interpreter must say so"
+        )
+        assert "governed world interpreter" in governed["conflicting_sources"][0]
+
+        # Same row, a governed set it is not in: the check has to be able to say
+        # no, or saying yes above proves nothing.
+        elsewhere = _inventory(sys.executable, governed=[tmp_path / "other" / "python.exe"])
+        assert elsewhere["is_governed_runtime"] is False
+        assert elsewhere["conflicting_sources"] == []
+
+    @WINDOWS_ONLY
+    def test_a_pathext_shim_is_located_through_the_real_path(self, tmp_path, monkeypatch):
+        shim = tmp_path / "gepetto-runtime-shim.cmd"
+        shim.write_text("@echo off\r\necho shim\r\n", encoding="utf-8")
+        monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+
+        row = _inventory("gepetto-runtime-shim")
+        assert row["resolved_probe_binary"] is not None, (
+            "PATHEXT resolution is gone; the row can no longer say where it read"
+        )
+        assert Path(row["resolved_probe_binary"]) == shim
+        assert "PATH lookup" in row["probe_binary_resolution"]

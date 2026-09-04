@@ -216,6 +216,13 @@ Real limits, so nobody discovers them at 2 a.m.
   leaves it detached and integration-ineligible until a valid successor/non-master
   branch is assigned or checked out. `retire` stays occupancy-detection-only and never
   auto-parks.
+- **A WO that changes T3 planning runs `-m process` in its inner loop** (BL-138 AP-10
+  WO-D). The drills that exercise the orchestration this controller drives —
+  `Gepetto/E3/tests/test_t3_orchestration_drills.py`, the `integrate start | elevated |
+  continue` paths of §9 — are `process`-marked, and neither a module-scoped T0 loop nor
+  a development Full-pytest batch (which runs `-m "not live and not process"`) reaches
+  them. Left to the gate, a T3 planning defect surfaces during an integration run, which
+  is the one place recovery costs a controller abort.
 - **`retire` is grammar-only.** It refuses any branch that does not match
   `Lane<n>_<Type>_BL<number>_<Name>`. Branches created before that grammar existed are
   **explicit PL manual work** — the tool will not delete them, by design.
@@ -224,6 +231,55 @@ Real limits, so nobody discovers them at 2 a.m.
   -ExecutionOwner`. The D9 handoff removes transported values from the **T3 integrate**
   path only, because it is bound to a run's control state and a development gate has no
   run.
+- **The wrapper owns the basetemp, and the map is separated per gate, lane and
+  privilege.** Verified against the live `tools\lane-exec.ps1`:
+
+  | gate | basetemp |
+  |---|---|
+  | `T0` | `D:\Temp\pytest-scoped-lane-<Lane>` |
+  | `T1` | `D:\Temp\pytest-exec-t1-lane-<Lane>` |
+  | `T2` | `D:\Temp\pytest-exec-t2-lane-<Lane>` |
+  | `NoTest` | none; `PYTEST_ADDOPTS` untouched |
+
+  An **elevated** caller gets the same name with `-elevated` appended. T1 and T2 have
+  had separate leaves since BL-138: the wrapper *deletes* the leaf before the run, and
+  a shared name meant a T1 child could delete the tmp tree of a suite running under T2.
+- **T0 now gets `-n auto` when the command targets a whole tree (D12, BL-138 AP-6).**
+  Every one of the 35 archived gate receipts ran parallel; the 319–461 s "serial suite"
+  figures came from **T0** commands, which no receipt records. T0 is caller-selected, so
+  its policy is a heuristic over `-Command` and the wrapper **says which way it went** on
+  a line of its own:
+
+  | `-Command` targets | `-n auto`? |
+  |---|---|
+  | a directory (`… pytest Gepetto\M2 -q`) | **yes** |
+  | more than one path | **yes** |
+  | no path at all (`… pytest -q`) — pytest collects the whole rootdir | **yes** |
+  | a single file | no |
+  | a single node id (`file.py::TestX::test_y`) | no |
+  | an explicit `-n` / `--numprocesses` / `-p no:xdist` | no — the caller has decided |
+  | not a pytest command | no |
+
+  **`-Command` is never rewritten.** The wrapper already owns `PYTEST_ADDOPTS` for T0
+  (that is where the basetemp goes), so this adds one token to a variable the script
+  already writes. A path is resolved against the lane root when it exists on disk and
+  read lexically when it does not, so one command decides the same way in a full lane
+  and in a disposable one. T1/T2 are untouched: they forbid `-Command` outright, so
+  their xdist policy still has exactly one authority.
+- **The gate total is printed above the result block, never inside it.**
+  `[*] Gate total: <n> s` is the wrapper's own wall clock — it also covers provenance,
+  shell resolution and basetemp removal, which no batch owns, so it is deliberately not
+  any batch's time. It is uncoloured and wrapped in `try`, because the exit path it
+  lives on is reachable from the very first argument refusal: a gate total that cannot
+  be taken is simply not taken, and the four block lines are unaffected. For a
+  plan-bound run it is also persisted against the `RUN_ID`; for T0/NoTest it is printed
+  only.
+- **`PYTEST_XDIST_AUTO_NUM_WORKERS` is not guarded by the wrapper.** The wrapper refuses
+  an inherited `PYTEST_ADDOPTS`, but nothing refuses this variable, and it overrides
+  `-n auto` outright. Provider children are protected only **incidentally**, by the
+  `PYTEST_XDIST_` prefix sweep in `member_coverage.provider_environment`, whose stated
+  purpose is a different one (never inheriting an outer worker id). A T0 `-Command`
+  child is not protected at all. Clear it if a run's worker count ever looks wrong.
 - **`release` prints its return switch, it does not run it.** After `RELEASED` the tool
   prints `git switch <return branch>`; leaving master is the operator's step.
 - **`selfcheck` is a cross-check, not an authority.** It compares the production status

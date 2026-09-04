@@ -31,20 +31,10 @@ producer + coalesce mechanics live in persistence/tests/test_snapshot.py.
 """
 from __future__ import annotations
 
-import pytest
-
 from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.EC.registry.store import RegistryStore
 from Gepetto.EC.registry.test_support import apply_registry_migrations
 from Gepetto.EC.registry.tooling import RegistryTooling
-
-
-@pytest.fixture(autouse=True)
-def _redirect_backups(tmp_path, monkeypatch):
-    """Keep _auto_export (delete/import pre-backup) off the real backups dir."""
-    monkeypatch.setattr(
-        "Gepetto.EC.registry.tooling._BACKUP_DIR", tmp_path / "backups"
-    )
 
 
 def _inst(i: int) -> RuntimeInstance:

@@ -1,0 +1,424 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "Evidence-Category Proportionality at T3"
+# DocType: "Code"
+# CodeType: "Test"
+# System: "Gepetto"
+# Component: "Gepetto.E3.Quality.Tests.Proportionality"
+# FilePath: "Gepetto/E3/quality/tests/test_evidence_proportionality.py"
+# Layer: "Test"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: "Proves master.md 6.7 omission is coupled to invocation narrowing: a product candidate omits proven devinfra-only evidence and deselects it from the Full-pytest argv, while a devinfra, cross, dependency-file or refuted-declaration candidate omits nothing."
+# DocID: "bl138-ap10-proportionality-v1"
+# Visibility: "Visible"
+# Calls: ["Gepetto.E3.QualityPlanner", "Gepetto.E3.QualityIntegration"]
+# DependsOn: []
+# ---
+
+"""`master.md` 6.7 proportionality, and the rule that makes it honest.
+
+An omission that reduces the claim without reducing the run saves nothing and
+attests less, so 6.7 requires the two to move together. Every test here asserts
+the pair: what the plan stops binding, and what the invocation stops running.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from Gepetto.E3.quality import (
+    ChangeKind,
+    ChangeSet,
+    ContractError,
+    EvidenceCategory,
+    ExecutionContext,
+    ObservationScope,
+    PlanReason,
+    PrivilegeLevel,
+    ReasonCode,
+    SnapshotArea,
+    SnapshotEntry,
+    digest_content,
+    representative_catalog,
+)
+from Gepetto.E3.quality.catalog import EvidenceCatalog
+from Gepetto.E3.quality.execution import build_provider_invocation
+from Gepetto.E3.quality.integration import IntegrationPolicy, plan_integration
+from Gepetto.E3.quality.planner import omissible_family_ids
+
+REPO_ROOT = Path(__file__).resolve().parents[4]
+FINGERPRINT = hashlib.sha256(b"bl138-ap10-wo-b").hexdigest()
+
+PRODUCT_CANDIDATE = (
+    "Gepetto/EC/bootstrap/lock.py",
+    "Gepetto/EC/bootstrap/tests/test_lock.py",
+)
+DEVINFRA_CANDIDATE = ("Gepetto/E3/devtools/tests/test_lane_exec.py",)
+CROSS_CANDIDATE = ("Gepetto/smoke_test.ps1",)
+DEPENDENCY_CANDIDATE = ("Gepetto/EC/bootstrap/lock.py", "pyproject.toml", "uv.lock")
+
+
+def context() -> ExecutionContext:
+    return ExecutionContext(
+        lane_id="1", worktree_identity="wt", privilege=PrivilegeLevel.STANDARD,
+        interpreter_identity="py", execution_owner="EX1", serialized=False,
+    )
+
+
+@pytest.fixture(scope="module")
+def catalog():
+    return representative_catalog(context())
+
+
+def changeset(catalog, paths):
+    return ChangeSet.create(
+        base_identity="f240fc5d", head_identity="f240fc5d",
+        entries=tuple(
+            SnapshotEntry(
+                path, SnapshotArea.WORKTREE, ChangeKind.MODIFIED,
+                digest_content(path.encode()), "100644",
+            ) for path in paths
+        ),
+        catalog_digest=catalog.digest,
+    )
+
+
+def t3(catalog, paths):
+    return plan_integration(
+        changeset(catalog, paths), catalog, FINGERPRINT,
+        policy=IntegrationPolicy.REQUIRE_FULL_PYTEST,
+    )
+
+
+def full_batch(plan):
+    return next(batch for batch in plan.batches if batch.provider == "full_pytest")
+
+
+def argv_of(catalog, plan):
+    batch = full_batch(plan)
+    return build_provider_invocation(
+        plan=plan, batch=batch,
+        actual_context=catalog.provider_context("full_pytest"),
+        lane_root=REPO_ROOT, canonical_python=Path("python"),
+        powershell_path=Path("pwsh"), parallel_pytest=True,
+    ).argv
+
+
+def omitted_of(plan):
+    return sorted(
+        reason.affected_surface for reason in plan.reasons
+        if reason.code is ReasonCode.DEVINFRA_ONLY_OMITTED
+    )
+
+
+class TestProductCandidateOmitsAndNarrows:
+    """MUST-2 case 1. The only case in which anything is omitted at all."""
+
+    def test_devinfra_only_evidence_is_omitted(self, catalog):
+        plan = t3(catalog, PRODUCT_CANDIDATE)
+        omitted = omitted_of(plan)
+        assert omitted, "a product-only candidate must be able to omit something"
+        for family_id in omitted:
+            family = catalog.family(family_id)
+            assert family.evidence_category is EvidenceCategory.DEVINFRA
+            assert family.observation_scope is ObservationScope.BOUNDED
+
+    def test_the_omitted_families_stop_being_bound(self, catalog):
+        plan = t3(catalog, PRODUCT_CANDIDATE)
+        bound = {reference.family_id for reference in full_batch(plan).members}
+        assert not bound & set(omitted_of(plan))
+
+    def test_the_invocation_narrows_by_exactly_what_was_omitted(self, catalog):
+        """The coupling 6.7 asks for, asserted as an equality rather than as a
+        direction: every omitted required member is deselected, and nothing else
+        is. A narrowing that dropped more would delete evidence still claimed."""
+        plan = t3(catalog, PRODUCT_CANDIDATE)
+        expected = {
+            member.id.partition(":")[2]
+            for family_id in omitted_of(plan)
+            for member in catalog.family(family_id).members
+            if member.required
+        }
+        assert set(full_batch(plan).deselected_selectors) == expected
+
+        argv = argv_of(catalog, plan)
+        deselected = {
+            argv[index + 1] for index, item in enumerate(argv) if item == "--deselect"
+        }
+        assert deselected == expected
+        # The scope itself is untouched: 6.7 narrows by naming what leaves, never
+        # by shrinking what enters, so a tree added later still runs.
+        assert "Gepetto" in argv
+
+    def test_a_plan_that_omits_nothing_produces_no_deselect_arguments(self, catalog):
+        plan = t3(catalog, DEVINFRA_CANDIDATE)
+        assert full_batch(plan).deselected_selectors == ()
+        assert "--deselect" not in argv_of(catalog, plan)
+
+
+class TestCandidatesThatMayNotOmit:
+    """MUST-2 cases 2, 3 and 4. Each one fail-closed for its own reason."""
+
+    def test_a_devinfra_touching_candidate_omits_nothing(self, catalog):
+        plan = t3(catalog, DEVINFRA_CANDIDATE)
+        assert omitted_of(plan) == []
+        assert full_batch(plan).deselected_selectors == ()
+
+    def test_a_cross_touching_candidate_omits_nothing(self, catalog):
+        plan = t3(catalog, CROSS_CANDIDATE)
+        assert omitted_of(plan) == []
+
+    def test_a_dependency_file_candidate_omits_nothing(self, catalog):
+        """`pyproject.toml` and `uv.lock` reach `dev.dependency_surface_preflight`,
+        which is `cross`. A dependency bump legitimately reaches everything and
+        this is the ruling working, not a defect to engineer around."""
+        plan = t3(catalog, DEPENDENCY_CANDIDATE)
+        assert omitted_of(plan) == []
+        assert full_batch(plan).deselected_selectors == ()
+
+    def test_a_candidate_that_reaches_nothing_omits_nothing(self, catalog):
+        """Fail closed on an EMPTY reach, not only on a devinfra one.
+
+        A candidate that reaches no Family has not been shown to be product-only;
+        it has been shown to be unclassified, which 6.7 treats as `cross`.
+        Measured the hard way at WO-D: while `.txt` counted as documentation, a
+        lane-lifecycle drill whose candidate is one `.txt` file skipped every
+        surface, reached nothing, and was read as product-only -- which omitted
+        evidence on a T3 that had classified nothing at all.
+        """
+        assert omissible_family_ids(catalog, set()) == ()
+        assert omissible_family_ids(catalog, frozenset()) == ()
+
+    def test_a_documentation_only_candidate_is_not_a_product_candidate(self, catalog):
+        """The same rule through the planner: a pure-documentation changeset is
+        not gated, so it reaches nothing, so it omits nothing."""
+        plan = t3(catalog, ("CLAUDE.md",))
+        assert omitted_of(plan) == []
+        assert full_batch(plan).deselected_selectors == ()
+
+    def test_no_cross_family_is_ever_omissible(self, catalog):
+        """Stated over the catalog, not over one candidate: there is no reachable
+        set for which a `cross` Family becomes omissible."""
+        for family in catalog.families:
+            if family.evidence_category is EvidenceCategory.CROSS:
+                assert family.id not in omissible_family_ids(
+                    catalog, {"ec_bootstrap.start_decision_core"}
+                )
+
+
+class TestRefutedDeclarationIsNotOmitted:
+    """MUST-2 case 5. The declaration is what the planner reads, so moving it to
+    `REPO_WIDE` -- which is what a detector refutation forces an author to do --
+    must remove the Family from the omissible set immediately."""
+
+    def test_a_family_redeclared_repo_wide_stops_being_omissible(self, catalog):
+        omissible = omissible_family_ids(catalog, {"ec_bootstrap.start_decision_core"})
+        assert omissible, "the fixture must have something to lose"
+        target = omissible[0]
+        refuted = EvidenceCatalog(
+            catalog.schema_version,
+            tuple(
+                replace(family, observation_scope=ObservationScope.REPO_WIDE)
+                if family.id == target else family
+                for family in catalog.families
+            ),
+            catalog.provider_contexts, catalog.owner_boundaries,
+            catalog.irrelevant_surfaces,
+            catalog.machine_consumed_documents,
+        )
+        assert target not in omissible_family_ids(
+            refuted, {"ec_bootstrap.start_decision_core"}
+        )
+
+    def test_the_live_repo_wide_families_are_never_omissible(self, catalog):
+        for family in catalog.families:
+            if family.observation_scope is ObservationScope.REPO_WIDE:
+                assert family.id not in omissible_family_ids(
+                    catalog, {"ec_bootstrap.start_decision_core"}
+                )
+
+
+class TestNarrowingNeverDeletesRetainedEvidence:
+    """The rule the first implementation of this WO did not have, and the defect
+    it cost: `--deselect` matches by node-id prefix, so omitting a Family that
+    names a whole file also removes any node inside it that a RETAINED Family
+    binds. Measured before the rule existed -- omitting
+    `dev.lifecycle_drill_surface` deleted nine nodes of `test_lifecycle_drills.py`
+    belonging to `dev.master_guard_hooks` and `dev.dependency_surface_preflight`,
+    both `cross` and both retained, leaving them claimed and unexecuted."""
+
+    @staticmethod
+    def _overlap(one: str, other: str) -> bool:
+        return (
+            one == other
+            or one.startswith(other + "::") or other.startswith(one + "::")
+            or one.startswith(other + "/") or other.startswith(one + "/")
+        )
+
+    def test_no_deselected_selector_can_reach_a_bound_member(self, catalog):
+        plan = t3(catalog, PRODUCT_CANDIDATE)
+        batch = full_batch(plan)
+        bound = {
+            reference.member_id.partition(":")[2] for reference in batch.members
+        }
+        collisions = [
+            (deselected, kept)
+            for deselected in batch.deselected_selectors
+            for kept in bound
+            if self._overlap(deselected, kept)
+        ]
+        assert collisions == []
+
+    def test_the_disentangled_drill_families_are_now_omissible(self, catalog):
+        """WO-B measured these two as unnarrowable and kept them; WO-E removed
+        the reason and they are omissible again.
+
+        `test_lifecycle_drills.py` used to host evidence for four Families across
+        three categories, two of them `cross`, so no `--deselect` over it could
+        be made exact. WO-E moved the nine `cross`-owned cases into
+        `test_hook_drills.py` and `test_dependency_drills.py`; the drill surface
+        and the two `cross` Families no longer share a deselectable unit, and
+        with the drill surface free the state-machine Family follows -- it was
+        only ever blocked by the cascade. Worth 3039 s of the 4188 s a T3 runs.
+        """
+        omissible = set(omissible_family_ids(
+            catalog, {"ec_bootstrap.start_decision_core"}
+        ))
+        for family_id in (
+            "dev.lifecycle_drill_surface", "dev.integration_candidate_state_machine",
+        ):
+            family = catalog.family(family_id)
+            assert family.evidence_category is EvidenceCategory.DEVINFRA
+            assert family.observation_scope is ObservationScope.BOUNDED
+            assert family_id in omissible, family_id
+
+    def test_a_family_with_evidence_outside_full_pytest_is_kept(self, catalog):
+        """`dev.basetemp_privilege_isolation` also runs on the elevated batch,
+        which the Full-pytest narrowing cannot reach. Omitting it would drop the
+        claim while the evidence still ran."""
+        family = catalog.family("dev.basetemp_privilege_isolation")
+        assert any(
+            member.provider != "pytest"
+            for member in family.members if member.required
+        )
+        assert family.id not in omissible_family_ids(
+            catalog, {"ec_bootstrap.start_decision_core"}
+        )
+
+
+class TestBatchIdentityCarriesTheNarrowing:
+    def test_two_batches_binding_the_same_members_differ_by_their_narrowing(
+        self, catalog
+    ):
+        product = full_batch(t3(catalog, PRODUCT_CANDIDATE))
+        devinfra = full_batch(t3(catalog, DEVINFRA_CANDIDATE))
+        assert product.deselected_selectors
+        assert not devinfra.deselected_selectors
+        assert product.id != devinfra.id
+
+    def test_an_empty_narrowing_leaves_batch_identity_untouched(self, catalog):
+        """The compatibility half: a batch that deselects nothing is the batch
+        that existed before this WO, and must keep its id."""
+        plan = t3(catalog, DEVINFRA_CANDIDATE)
+        batch = full_batch(plan)
+        assert batch.deselected_selectors == ()
+        assert batch.id == replace(batch, deselected_selectors=()).id
+
+    def test_a_deselected_selector_outside_the_scope_is_refused(self, catalog):
+        plan = t3(catalog, PRODUCT_CANDIDATE)
+        batch = replace(
+            full_batch(plan), deselected_selectors=("tools/lane-exec.ps1",)
+        )
+        with pytest.raises(ContractError, match="does not cover deselected selectors"):
+            build_provider_invocation(
+                plan=plan, batch=batch,
+                actual_context=catalog.provider_context("full_pytest"),
+                lane_root=REPO_ROOT, canonical_python=Path("python"),
+                powershell_path=Path("pwsh"),
+            )
+
+
+class TestTheValidatorAcceptsAndRechecksAnOmission:
+    """The half WO-B left out, found by WO-D's acceptance run.
+
+    `validate_integration_plan` demanded that the policy batch bind the COMPLETE
+    catalog, so the moment the planner omitted anything the plan it had just
+    built was refused -- and 45 dev-lanes drills went red at T3, not at T1 where
+    the omission was decided. Fixed by teaching the validator the rule, and by
+    making it re-derive eligibility instead of trusting the plan that asserts it.
+    """
+
+    @staticmethod
+    def _validate(catalog, plan):
+        from Gepetto.E3.quality.integration import validate_integration_plan
+
+        validate_integration_plan(
+            plan, catalog, FINGERPRINT, policy=IntegrationPolicy.REQUIRE_FULL_PYTEST
+        )
+
+    def test_a_plan_that_omits_validates(self, catalog):
+        plan = t3(catalog, PRODUCT_CANDIDATE)
+        assert omitted_of(plan), "the fixture must actually omit something"
+        self._validate(catalog, plan)
+
+    def test_a_plan_that_omits_nothing_still_validates(self, catalog):
+        plan = t3(catalog, DEVINFRA_CANDIDATE)
+        assert omitted_of(plan) == []
+        self._validate(catalog, plan)
+
+    @staticmethod
+    def _rebuild(plan, *, reasons=None, batches=None):
+        """A plan is digest-bound, so a forged one has to be BUILT, not mutated:
+        `dataclass.replace` leaves `plan_digest` describing the original and the
+        validator refuses it for that instead of for the thing under test."""
+        from Gepetto.E3.quality import EvidencePlan
+
+        return EvidencePlan.create(
+            requested_gate=plan.requested_gate,
+            lifecycle=plan.lifecycle,
+            source_identity=plan.source_identity,
+            catalog_digest=plan.catalog_digest,
+            family_ids=plan.family_ids,
+            triggered_family_ids=plan.triggered_family_ids,
+            reasons=plan.reasons if reasons is None else reasons,
+            batches=plan.batches if batches is None else batches,
+        )
+
+    def test_the_validator_refuses_an_omission_of_ineligible_evidence(self, catalog):
+        """A forged plan cannot omit whatever it likes: eligibility is recomputed
+        from the catalog, not read off the plan."""
+        plan = t3(catalog, PRODUCT_CANDIDATE)
+        forged = self._rebuild(plan, reasons=tuple(sorted(
+            plan.reasons + (
+                # a `cross` Family, which 6.7 never permits omitting
+                PlanReason(ReasonCode.DEVINFRA_ONLY_OMITTED, "dev.master_guard_hooks"),
+            ),
+            key=lambda item: item.sort_key(),
+        )))
+        with pytest.raises(ContractError, match="does not permit it to omit"):
+            self._validate(catalog, forged)
+
+    def test_the_validator_refuses_a_narrowing_that_does_not_match(self, catalog):
+        """The execution half. A plan that binds fewer members but deselects
+        something else would attest less and run the same, which is the trade
+        6.7 exists to forbid."""
+        from dataclasses import replace as dataclass_replace
+
+        from Gepetto.E3.quality.execution import _batch_identity
+
+        plan = t3(catalog, PRODUCT_CANDIDATE)
+        batch = full_batch(plan)
+        stripped = dataclass_replace(batch, deselected_selectors=())
+        stripped = dataclass_replace(stripped, id=_batch_identity(stripped))
+        crippled = self._rebuild(plan, batches=tuple(
+            stripped if item is batch else item for item in plan.batches
+        ))
+        with pytest.raises(ContractError, match="narrowing does not match"):
+            self._validate(catalog, crippled)

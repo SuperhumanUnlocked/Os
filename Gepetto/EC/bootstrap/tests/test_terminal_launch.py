@@ -91,6 +91,85 @@ WINDOWS_ONLY = pytest.mark.skipif(os.name != "nt", reason="App Execution Aliases
 # --------------------------------------------------------------------------- #
 
 class TestTerminalResolution:
+    """The resolver's contract, provable on any host.
+
+    The three nodes that need a real App Execution Alias moved to
+    `TestTerminalResolutionLive` (BL-138 AP-7b): they are the non-vacuity half,
+    and a member made only of them refuses on a host that cannot answer instead
+    of passing quietly. What stays here is what must hold everywhere.
+    """
+
+    def test_a_zero_byte_file_is_not_an_alias(self, tmp_path):
+        """Size is a symptom, the reparse tag is the fact.
+
+        Every alias this resolver exists for is zero bytes, which makes `size ==
+        0` a tempting shortcut -- and a wrong one: it would resolve away any
+        empty file that happened to be on PATH, and it would stop resolving the
+        day Microsoft ships a non-empty stub. `appexeclink_target` reads
+        `FSCTL_GET_REPARSE_POINT`; this is the node that notices if it ever
+        stops.
+        """
+        empty = tmp_path / "wt.exe"
+        empty.write_bytes(b"")
+        assert appexeclink_target(empty) is None
+
+    def test_an_explicit_terminal_still_wins(self):
+        """Injection must survive the resolver, or every test double breaks."""
+        assert resolve_terminal("fake-wt.exe") == "fake-wt.exe"
+
+    def test_a_plain_executable_is_not_mistaken_for_an_alias(self, tmp_path):
+        ordinary = tmp_path / "notanalias.exe"
+        ordinary.write_bytes(b"MZ")
+        assert appexeclink_target(ordinary) is None
+
+    def test_a_missing_path_resolves_to_none(self, tmp_path):
+        assert appexeclink_target(tmp_path / "absent.exe") is None
+
+    def test_resolution_never_raises(self, monkeypatch):
+        """Best-effort by contract: a host this does not understand must start
+        exactly as it did before, not fail to start."""
+        monkeypatch.setattr(spawn_module.shutil, "which", lambda name: None)
+        assert resolve_terminal() == "wt.exe"
+
+    def test_the_resolver_swallows_its_own_failures(self, monkeypatch, tmp_path):
+        """`appexeclink_target` promises never to raise. Proven by making the
+        Win32 layer it depends on unavailable, not by stubbing the function
+        itself -- stubbing would only test the stub."""
+        alias = tmp_path / "wt.exe"
+        alias.write_bytes(b"")
+
+        import builtins
+
+        real_import = builtins.__import__
+
+        def refuse_ctypes(name, *args, **kwargs):
+            if name == "ctypes":
+                raise ImportError("no ctypes here")
+            return real_import(name, *args, **kwargs)
+
+        monkeypatch.setattr(builtins, "__import__", refuse_ctypes)
+        assert appexeclink_target(alias) is None
+
+        monkeypatch.setattr(spawn_module.shutil, "which", lambda name: str(alias))
+        assert resolve_terminal() == str(alias), "must fall back to the alias"
+
+
+class TestTerminalResolutionLive:
+    """The alias, read off this machine.
+
+    This is the substitute evidence for a seam no automated test can reach.
+    Explorer-parent activation cannot be synthesised from a console: a test runs
+    under the parent it was given, and manufacturing the other one means
+    `explorer.exe <lnk>` -- a detached, window-owning spawn with no in-band
+    result. What *can* be read is the thing the activation turns on: the alias
+    is a zero-byte APPEXECLINK reparse point, the resolved target is an ordinary
+    PE image, and only the second is what `CreateProcess` accepts from any
+    parent.
+
+    Each node skips with its reason rather than passing on a host with no
+    Windows Terminal, so an all-skipped run says so instead of reading green.
+    """
+
     @WINDOWS_ONLY
     def test_the_alias_on_path_is_not_an_executable(self):
         """The premise. If this ever stops holding, the fix is moot -- and the
@@ -141,46 +220,6 @@ class TestTerminalResolution:
         assert appexeclink_target(resolved) is None, "the resolved target is still an alias"
         with resolved.open("rb") as handle:
             assert handle.read(2) == b"MZ", "the resolved target is not a PE image"
-
-    def test_an_explicit_terminal_still_wins(self):
-        """Injection must survive the resolver, or every test double breaks."""
-        assert resolve_terminal("fake-wt.exe") == "fake-wt.exe"
-
-    def test_a_plain_executable_is_not_mistaken_for_an_alias(self, tmp_path):
-        ordinary = tmp_path / "notanalias.exe"
-        ordinary.write_bytes(b"MZ")
-        assert appexeclink_target(ordinary) is None
-
-    def test_a_missing_path_resolves_to_none(self, tmp_path):
-        assert appexeclink_target(tmp_path / "absent.exe") is None
-
-    def test_resolution_never_raises(self, monkeypatch):
-        """Best-effort by contract: a host this does not understand must start
-        exactly as it did before, not fail to start."""
-        monkeypatch.setattr(spawn_module.shutil, "which", lambda name: None)
-        assert resolve_terminal() == "wt.exe"
-
-    def test_the_resolver_swallows_its_own_failures(self, monkeypatch, tmp_path):
-        """`appexeclink_target` promises never to raise. Proven by making the
-        Win32 layer it depends on unavailable, not by stubbing the function
-        itself -- stubbing would only test the stub."""
-        alias = tmp_path / "wt.exe"
-        alias.write_bytes(b"")
-
-        import builtins
-
-        real_import = builtins.__import__
-
-        def refuse_ctypes(name, *args, **kwargs):
-            if name == "ctypes":
-                raise ImportError("no ctypes here")
-            return real_import(name, *args, **kwargs)
-
-        monkeypatch.setattr(builtins, "__import__", refuse_ctypes)
-        assert appexeclink_target(alias) is None
-
-        monkeypatch.setattr(spawn_module.shutil, "which", lambda name: str(alias))
-        assert resolve_terminal() == str(alias), "must fall back to the alias"
 
 
 # --------------------------------------------------------------------------- #

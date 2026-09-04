@@ -61,9 +61,6 @@ GUARDED_SITE_PACKAGES = (
     "Gepetto/EC/device_agents/.venv/Lib/site-packages",
 )
 
-FIELD_COUNT = len(GUARDED_FILES) + len(GUARDED_VENVS) + len(GUARDED_SITE_PACKAGES) + 4
-
-
 def _sha(path: Path) -> str | None:
     try:
         return hashlib.sha256(path.read_bytes()).hexdigest()

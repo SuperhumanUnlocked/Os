@@ -24,12 +24,12 @@ import sys
 import pytest
 
 from Gepetto.E3.devtools.tests.dev_lanes_harness import (
+    _PWSH,
+    _TOOL,
     EXIT_BLOCKED,
     EXIT_CONFLICT,
     EXIT_ILLEGAL,
     EXIT_OK,
-    _PWSH,
-    _TOOL,
     _git,
     _posix_sh,
     _result_block,

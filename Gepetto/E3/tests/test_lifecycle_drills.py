@@ -13,8 +13,10 @@
 # Status: "Active"
 # Summary: >
 #   Drives tools/dev-lanes.ps1 against disposable repositories to prove the D14
-#   target-integrity gate, the post-fetch dependency-surface base, and the D12
-#   hook self-test mode -- including that every blocked run mutates nothing.
+#   target-integrity gate and the lane-state projection `status` reports --
+#   including that every blocked run mutates nothing. The dependency-surface and
+#   master-guard drills that used to share this module were split out by BL-138
+#   AP-10 WO-E into test_dependency_drills.py and test_hook_drills.py.
 # DocID: "bl129-lifecycle-drills-v1"
 # Visibility: "Visible"
 # Calls: ["Gepetto.E3.DrillHarness"]
@@ -31,7 +33,6 @@ import pytest
 
 from Gepetto.E3.tests.drill_harness import (
     DEFAULT_BRANCH,
-    HOOKS_PATH,
     DrillRepo,
     Upstream,
     build_drill_repo,
@@ -51,9 +52,11 @@ from Gepetto.E3.tests.drill_harness import (
 # D26/E2. The drill tree measures 409.7 s standalone: every case here builds a
 # throwaway repository and drives tools/dev-lanes.ps1 through a real PowerShell
 # child, exactly as the dev-lanes matrix does. Same production cost, same marker.
-# Module-level and tree-wide, because dev.lifecycle_drill_surface binds this
-# directory as one member -- a tree where only some modules carried the marker
-# would be a member the substituting run executes in part and attests in whole.
+# Module-level, because dev.lifecycle_drill_surface binds this module as one
+# member -- a module where only some cases carried the marker would be a member
+# the substituting run executes in part and attests in whole. (BL-138 AP-10 WO-C
+# replaced that Family's directory member with a per-module enumeration; the
+# marker reasoning is unchanged, the unit it applies to is now the file.)
 pytestmark = [pytest.mark.process, requires_git, requires_powershell]
 
 EXIT_OK = 0
@@ -182,132 +185,6 @@ def test_clean_target_passes_the_gate_and_control_moves_on(lane: DrillRepo) -> N
     assert "[BLOCK] target" not in text
     # Proof that control left the gate: the next step is return-branch freshness.
     assert f"[*] classify return branch against {ORIGIN_MASTER}" in text
-
-
-# --- (f) dependency surface no longer decided on a stale local master ------
-
-def _stale_local_master_with_dependency_move(repo: DrillRepo) -> None:
-    """origin/master gains a dependency-contract commit; local master stays behind."""
-    side = repo._ensure_side()
-    repo.git(side, "switch", "-C", DEFAULT_BRANCH, "--no-track", f"refs/remotes/{ORIGIN_MASTER}")
-    (side / "pyproject.toml").write_text(
-        '[project]\nname = "drill-lane-root"\nversion = "0"\ndependencies = ["packaging"]\n',
-        encoding="utf-8",
-    )
-    repo.git(side, "add", "-A")
-    repo.git(side, "commit", "-m", "master moves a dependency contract",
-             env_extra={"GIT_AUTHOR_DATE": "1767300000 +0000",
-                        "GIT_COMMITTER_DATE": "1767300000 +0000"})
-    repo.git(side, "push", "origin", DEFAULT_BRANCH)
-    repo.fetch()
-
-
-def test_dependency_moved_by_master_is_not_charged_to_the_target(lane: DrillRepo) -> None:
-    _stale_local_master_with_dependency_move(lane)
-    # The lane syncs, so it carries master's dependency commit but authored none.
-    lane.git(lane.root, "switch", TARGET)
-    lane.git(lane.root, "merge", "--no-ff", "--no-edit", f"refs/remotes/{ORIGIN_MASTER}")
-    lane.git(lane.root, "push", "origin", TARGET)
-    lane.git(lane.root, "switch", RETURN_BRANCH)
-    lane.git(lane.root, "merge", "--ff-only", f"refs/remotes/{ORIGIN_MASTER}")
-    lane.git(lane.root, "push", "origin", RETURN_BRANCH)
-
-    # The discriminator: the retired base still attributes the file to the lane.
-    stale = lane.out(lane.root, "diff", "--name-only", f"{DEFAULT_BRANCH}..{TARGET}")
-    assert "pyproject.toml" in stale.splitlines()
-
-    result = lane.run_dev_lanes("preflight", "-Branch", TARGET)
-    text = _output(result)
-
-    assert f"[OK] dependency surface CLEAN ({ORIGIN_MASTER}..{TARGET})" in text
-    assert "UNDECLARED_DEPENDENCY_MAINTENANCE" not in text
-    assert result.returncode == EXIT_OK, text
-
-
-def test_target_authored_dependency_change_is_still_detected(lane: DrillRepo) -> None:
-    _stale_local_master_with_dependency_move(lane)
-    lane.git(lane.root, "switch", TARGET)
-    lane.write("pyproject.toml", '[project]\nname = "drill-lane-root"\nversion = "0.0.1"\n')
-    lane.commit("target edits its own dependency contract")
-    lane.git(lane.root, "push", "origin", TARGET)
-    lane.git(lane.root, "switch", RETURN_BRANCH)
-    before = _snapshot(lane)
-
-    result = _prepare(lane)
-    text = _output(result)
-
-    assert result.returncode == EXIT_BLOCKED, text
-    assert (
-        f"[BLOCK] UNDECLARED_DEPENDENCY_MAINTENANCE on {ORIGIN_MASTER}..{TARGET} "
-        "(use a Lane<n>_Maintenance_... branch)"
-    ) in text
-    _assert_no_mutation(lane, before)
-
-
-# --- (g) hook self-test writes nothing ------------------------------------
-
-def test_hook_self_test_writes_no_audit_log_on_master_with_break_glass(lane: DrillRepo) -> None:
-    audit = lane.common_dir / "gepetto-master-guard.audit.log"
-    lane.git(lane.root, "switch", DEFAULT_BRANCH)
-    assert not audit.exists()
-
-    result = lane.run_dev_lanes(
-        "preflight", "-Branch", TARGET,
-        env_extra={
-            "GEPETTO_MASTER_GUARD": "break-glass",
-            "GEPETTO_MASTER_GUARD_REASON": "drill",
-        },
-    )
-    text = _output(result)
-
-    assert "[OK] master guards active (.githooks, self-test mode)" in text
-    assert not audit.exists(), audit.read_text(encoding="utf-8", errors="replace")
-
-
-def test_the_same_conditions_do_write_when_the_hook_runs_for_real(lane: DrillRepo) -> None:
-    """Non-vacuity: without the self-test marker the audit path is genuinely live."""
-    audit = lane.common_dir / "gepetto-master-guard.audit.log"
-    lane.git(lane.root, "switch", DEFAULT_BRANCH)
-    lane.write("audited.txt", "audited\n")
-    lane.git(lane.root, "add", "-A")
-
-    committed = lane.git(
-        lane.root, "commit", "-m", "break-glass commit on master", check=False,
-        env_extra={
-            "GEPETTO_MASTER_GUARD": "break-glass",
-            "GEPETTO_MASTER_GUARD_REASON": "drill non-vacuity",
-            "GIT_AUTHOR_DATE": "1767400000 +0000",
-            "GIT_COMMITTER_DATE": "1767400000 +0000",
-        },
-    )
-    assert committed.returncode == 0, committed.stdout + committed.stderr
-    assert audit.is_file()
-    assert "hook=prepare-commit-msg" in audit.read_text(encoding="utf-8")
-
-
-# --- (h) real enforcement still fires -------------------------------------
-
-def test_direct_master_commit_is_still_blocked_by_the_real_hook(lane: DrillRepo) -> None:
-    lane.git(lane.root, "switch", DEFAULT_BRANCH)
-    tip = lane.sha(DEFAULT_BRANCH)
-    lane.write("forbidden.txt", "direct commit\n")
-    lane.git(lane.root, "add", "-A")
-
-    blocked = lane.git(lane.root, "commit", "-m", "direct master commit", check=False)
-    text = blocked.stdout + blocked.stderr
-
-    assert blocked.returncode != 0, text
-    assert "BLOCK: direct master commit; only the prepared merge source is allowed" in text
-    assert lane.sha(DEFAULT_BRANCH) == tip
-
-
-def test_hook_self_test_mode_is_wired_into_both_hooks(lane: DrillRepo) -> None:
-    for name in ("prepare-commit-msg", "pre-push"):
-        source = (lane.root / HOOKS_PATH / name).read_text(encoding="utf-8")
-        assert 'if [ "${GEPETTO_HOOK_SELFTEST:-}" = 1 ]; then' in source
-        # The marker must be reported before any policy branch or audit write.
-        marker = source.index("GEPETTO_HOOK_SELFTEST ok")
-        assert marker < source.index("audit_break_glass()")
 
 
 # --- (i) status: the lane-state projection --------------------------------
@@ -516,67 +393,6 @@ def test_branch_type_comes_from_the_name_token(
     # The token, not an authorization: master.md 2.10.5 reads the <Type> segment.
     assert branch.split("_")[1] == expected
     assert fields["BRANCH_TYPE"] == expected
-
-
-def test_lane_authored_dependency_change_is_undeclared(lane: DrillRepo) -> None:
-    branch = "Lane9_Feature_BL907_Deps"
-    lane.lane_branch(branch)
-    lane.write(
-        "pyproject.toml",
-        '[project]\nname = "drill-lane-root"\nversion = "1"\n',
-    )
-    lane.git(lane.root, "add", "-A")
-    lane.commit("lane-authored dependency change")
-
-    fields = _lane_block(_status(lane), branch)
-
-    changed = lane.out(
-        lane.root, "diff", "--name-only", f"{ORIGIN_MASTER}..refs/heads/{branch}"
-    ).splitlines()
-    assert "pyproject.toml" in changed
-    assert _verdict(fields, "DEP_SURFACE") == "UNDECLARED"
-
-
-def test_a_maintenance_lane_declares_the_same_change(lane: DrillRepo) -> None:
-    """Same diff, different branch type -- the token is the whole difference."""
-    branch = "Lane9_Maintenance_BL908_Deps"
-    lane.lane_branch(branch)
-    lane.write(
-        "pyproject.toml",
-        '[project]\nname = "drill-lane-root"\nversion = "2"\n',
-    )
-    lane.git(lane.root, "add", "-A")
-    lane.commit("maintenance dependency change")
-
-    fields = _lane_block(_status(lane), branch)
-
-    assert _verdict(fields, "DEP_SURFACE") == "DECLARED_MAINTENANCE"
-
-
-def test_master_authored_dependency_change_is_not_charged_to_the_lane(
-    lane: DrillRepo,
-) -> None:
-    """The same fixture, read through status: a dependency commit that came
-    from master must not appear on the lane's surface (concept 2.3)."""
-    branch = "Lane9_Feature_BL909_Clean"
-    lane.lane_branch(branch)
-    _stale_local_master_with_dependency_move(lane)
-    # The lane syncs, so it now CARRIES master's dependency commit while having
-    # authored none -- the exact shape that made the stale base misfire.
-    lane.git(lane.root, "switch", branch)
-    lane.git(lane.root, "merge", "--no-ff", "--no-edit", f"refs/remotes/{ORIGIN_MASTER}")
-
-    fields = _lane_block(_status(lane), branch)
-
-    # The discriminator: measured against the stale local master the file is the
-    # lane's; measured against origin/master it is master's, which it is.
-    assert "pyproject.toml" in lane.out(
-        lane.root, "diff", "--name-only", f"{DEFAULT_BRANCH}..refs/heads/{branch}"
-    ).splitlines()
-    assert "pyproject.toml" not in lane.out(
-        lane.root, "diff", "--name-only", f"{ORIGIN_MASTER}..refs/heads/{branch}"
-    ).splitlines()
-    assert _verdict(fields, "DEP_SURFACE") == "CLEAN"
 
 
 # --- (i.e) a stale local master falsifies nothing --------------------------

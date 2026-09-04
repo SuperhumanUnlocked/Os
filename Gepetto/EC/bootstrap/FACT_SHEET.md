@@ -19,8 +19,8 @@
 
 **Component:** Gepetto.EC.Bootstrap
 **Fact Sheet Version:** v1.0.0
-**Describes Code Version:** v0.1.0-dev (`__version__`), branch state after BL-085 AP-X-3
-**Last Updated:** 2026-08-31
+**Describes Code Version:** v0.1.0-dev (`__version__`), branch state after BL-138 AP-7a
+**Last Updated:** 2026-09-04
 **Maintainer:** Mirko Kubin
 **Status:** Active — decision core, apply, entry wrappers and operator CLI all delivered. The legacy PowerShell launcher no longer exists.
 
@@ -261,11 +261,45 @@ removes a lock that is no longer ours.
 **Never use `os.kill(pid, 0)` on Windows** to test liveness. CPython maps
 signal 0 to `CTRL_C_EVENT` and calls `GenerateConsoleCtrlEvent`, delivering a
 Ctrl+C to the whole console process group — it interrupts the caller's own
-toolchain instead of answering the question. `lock.process_is_live` splits on
-platform: Win32 `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` +
-`GetExitCodeProcess` through stdlib `ctypes`. No `psutil` — it is dev-group
-only, and promoting it touches the MX surface. A regression test asserts
+toolchain instead of answering the question. A regression test asserts
 `os.kill` is never reached on win32.
+
+`lock.process_is_live` splits on platform, and reads `sys.platform` **per
+call** rather than at import — a module constant would freeze the branch and
+make the other one untestable:
+
+| Platform | Probe | Access denied |
+|---|---|---|
+| win32 | `psutil.pid_exists(pid)` | reported **live** — psutil answers `True` when it may not open the process |
+| POSIX | `os.kill(pid, 0)` | `EPERM` → **live**; `ESRCH` → dead |
+
+`psutil>=6` is a **runtime** dependency (`pyproject.toml` `[project]
+dependencies`, not a group). It has no transitive dependencies and ships
+wheels for the pinned interpreter; it was already installed as a dev dependency
+and is what `pytest -n auto` resolves workers through. The stdlib `ctypes`
+`OpenProcess`/`GetExitCodeProcess` binding that first repaired this
+(BL-085) was declared temporary and is **gone**; a test asserts each of its
+symbols is absent from the module. `ctypes` elsewhere in this package
+(`spawn.py`, reparse points) is unrelated and stays.
+
+Two degradations, both fail-safe and both `False`/`""` rather than an
+exception — raising here would wedge every future campaign:
+
+- `pid <= 0` is refused before the platform split. Windows reports pid 0 (the
+  System Idle Process) as existing, but no campaign is ever held by it, so a
+  lockfile naming it is corrupt, not live.
+- psutil hands the pid to the OS as a C `long`, so on Windows anything above
+  `2**31-1` raises instead of answering. Such a pid cannot name a live process.
+
+`lock.process_start_marker` reads the same way — `psutil.Process(pid)
+.create_time()`, Windows-only, `""` when it cannot be measured. Reading it
+through psutil **widened** what is measurable: the handle-based form had to
+answer "cannot tell" for every process this user cannot open, which downgraded
+those locks to a bare pid check. The marker's *format* changed with it (epoch
+seconds, not a Win32 `FILETIME` integer), so a lockfile written by a
+pre-promotion build compares unequal and reads as stale. That only matters for
+a lock left behind by a crash whose pid was since reused — the ordinary case
+is a dead pid, which was already stale.
 
 ### The browser
 
@@ -380,7 +414,7 @@ triggers Gepetto/EC/bootstrap/**
 member   pytest:Gepetto/EC/bootstrap        ORACLE / INDEPENDENT
 ```
 
-A change confined to `Gepetto/EC/bootstrap/**` therefore plans **T1, 1 of 59
+A change confined to `Gepetto/EC/bootstrap/**` therefore plans **T1, 1 of 88
 families, no GLOBAL reason**. That containment is why this module is cheap to
 change — and why a stray edit outside the prefix is expensive.
 `Gepetto/bin/**` is **not** catalogued: any wrapper edit is
