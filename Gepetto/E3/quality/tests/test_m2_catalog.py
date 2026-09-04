@@ -11,7 +11,7 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "Frozen twenty-Family M2 catalog proofs for ownership, evidence, containment, planning, and deterministic identity."
+# Summary: "Frozen M2 catalog proofs for ownership, evidence, containment, planning, and deterministic identity."
 # DocID: "bl118-e3-m2-catalog-tests-v1"
 # Visibility: "Visible"
 # Calls: ["Gepetto.E3.QualityCatalog", "Gepetto.E3.QualityPlanner"]
@@ -51,7 +51,12 @@ from Gepetto.E3.quality import (
     trigger_matches,
 )
 from Gepetto.E3.quality.member_coverage import member_selector, selector_matches_nodeid
-from Gepetto.E3.quality.tests import assert_global_substitution_shape
+from Gepetto.E3.quality.tests import (
+    assert_boundary_shape,
+    assert_catalog_owners,
+    assert_global_substitution_shape,
+    owner_family_ids,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 M2_PREFIX = "Gepetto/M2/"
@@ -325,22 +330,8 @@ def incomplete_m2_boundary(catalog: EvidenceCatalog) -> EvidenceCatalog:
     )
 
 
-def complete_m2_boundary(catalog: EvidenceCatalog) -> EvidenceCatalog:
-    return EvidenceCatalog(
-        catalog.schema_version,
-        catalog.families,
-        catalog.provider_contexts,
-        tuple(
-            replace(boundary, complete=True) if boundary.owner == "M2" else boundary
-            for boundary in catalog.owner_boundaries
-        ),
-        catalog.irrelevant_surfaces,
-        catalog.machine_consumed_documents,
-    )
-
-
 class TestM2Families:
-    def test_exact_frozen_twenty_family_set_and_semantic_owners(self, catalog):
+    def test_exact_frozen_family_set_and_semantic_owners(self, catalog):
         # Twenty until BL-138 AP-3b WO-9 closed the ownership gap with four
         # more: 119 of M2's 634 collected nodes were claimed by no required
         # member. Gap closure only -- the boundary is still `complete=False`.
@@ -349,7 +340,7 @@ class TestM2Families:
         # half of the boundary promotion.
         assert len(M2_FAMILY_IDS) == len(set(M2_FAMILY_IDS)) == 25
         assert all(catalog.family(family_id).owner == "M2" for family_id in M2_FAMILY_IDS)
-        assert {family.owner for family in catalog.families} == {"S1", "M2", "E3", "EC.Bootstrap", "EC.Registry", "EC.Router", "Gepetto.Config", "EC.WorkerBee", "EC.DeviceAgents", "MK", "EC.Contracts"}
+        assert_catalog_owners(catalog)
 
     def test_every_required_member_resolves_to_existing_evidence(self, catalog):
         for family_id in M2_FAMILY_IDS:
@@ -753,12 +744,8 @@ class TestM2Planning:
 class TestM2CatalogInvariants:
     def test_s1_boundary_does_not_regress(self, catalog):
         boundary = catalog.boundary("S1")
-        assert boundary.complete is False
-        # 18 since BL-138 AP-3c WO-2 (three S1-owned library-surface Families).
-        assert len(boundary.blocking_family_ids) == 18
-        assert boundary.blocking_family_ids == tuple(sorted(
-            family.id for family in catalog.families if family.owner == "S1"
-        ))
+        assert_boundary_shape(catalog, "S1")
+        assert boundary.blocking_family_ids == owner_family_ids(catalog, "S1")
         assert not set(M2_FAMILY_IDS).intersection(boundary.blocking_family_ids)
 
     def test_reordered_catalog_and_changeset_preserve_catalog_and_plan_identity(self, catalog):

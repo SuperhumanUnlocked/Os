@@ -35,16 +35,14 @@ from .catalog_capabilities import (
     capability_families,
 )
 from .catalog_devinfra import (
-    DEV_INFRA_FAMILY_IDS,
     DOCUMENTATION_CONSUMERS,
     ELEVATED_PYTEST_PROVIDER,
     devinfra_families,
 )
 from .catalog_m2 import m2_families as _m2_families
 from .catalog_s1 import s1_families as _s1_families
-from .catalog_scoped import SCOPED_FAMILY_IDS, scoped_families
+from .catalog_scoped import scoped_families
 from .catalog_shared import (
-    CROSS_DOMAIN_FAMILY_IDS,
     POWERSHELL_SMOKE_PROVIDER,
     cross_domain_families,
 )

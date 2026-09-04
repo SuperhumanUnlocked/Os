@@ -1069,6 +1069,15 @@ def execute_plan_batch(
 
     # Resolved BEFORE the run, not left to the child's environment: the argv
     # this receipt attests must itself carry the isolation it claims.
+    basetemp = resolve_provider_basetemp(batch.provider, pytest_basetemp)
+    if basetemp is not None:
+        # pytest creates the basetemp leaf itself and does NOT create its parent
+        # (`_pytest.tmpdir`: `basetemp.mkdir(mode=0o700)`), so a resolved path
+        # whose parent does not exist yet fails inside the child, after argv, as
+        # an unreadable provider error. `integration.py` has always created it
+        # (`integration.py:579`) and this path did not -- the same isolation
+        # policy holding on T3 and not on the development gate.
+        basetemp.parent.mkdir(parents=True, exist_ok=True)
     invocation = build_provider_invocation(
         plan=plan,
         batch=batch,
@@ -1077,7 +1086,7 @@ def execute_plan_batch(
         canonical_python=canonical_python,
         powershell_path=powershell_path,
         parallel_pytest=False,
-        pytest_basetemp=resolve_provider_basetemp(batch.provider, pytest_basetemp),
+        pytest_basetemp=basetemp,
     )
     prepare_node_trace(plan, batch)
     outcome = ProviderOutcome.EXECUTION_ERROR

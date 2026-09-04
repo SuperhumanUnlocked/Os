@@ -11,7 +11,7 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "E3-owned evidence Families triggered by a path prefix: the lane-lifecycle drill surface, the repository git-hook surface, the Epoptis dependency-reporting surface, the managed persistence lifecycle, the assessment evaluation pipeline, and the comms-harness capture surface."
+# Summary: "E3-owned evidence Families triggered by a path prefix: the lane-lifecycle drill surface, the session write boundary, the repository git-hook surface, the Epoptis dependency-reporting and real-observation surfaces, the managed persistence lifecycle, the assessment evaluation pipeline, and the comms-harness capture surface."
 # DocID: "bl129-e3-scoped-catalog-v1"
 # Visibility: "Visible"
 # Calls: ["Gepetto.E3.QualityContracts"]
@@ -107,7 +107,6 @@ OBSERVATION_MODULES: tuple[str, ...] = (
     f"{_REPORTING_ROOT}/worlds.py",
 )
 
-_LIFECYCLE_DRILLS = "Gepetto/E3/tests/test_lifecycle_drills.py"
 # BL-138 AP-10 WO-E: the master-guard drills, in their own module so that this
 # `cross` Family and the omissible drill surface are separately deselectable.
 HOOK_DRILLS = "Gepetto/E3/tests/test_hook_drills.py"
@@ -191,7 +190,7 @@ def _family(
     process_non_vacuity: tuple[str, ...] = (),
     non_vacuity_required: bool = False,
     extra_triggers: tuple[str, ...] = (),
-    consumers: tuple[str, ...] = (),
+    wiring: tuple[str, ...] = (),
     # BL-138 AP-10 WO-A. This module is the one with no majority: five of its
     # eight Families are CROSS, two DEVINFRA and one PRODUCT, so the category is
     # required per call rather than defaulted. `tests/test_evidence_category.py`
@@ -199,12 +198,17 @@ def _family(
     evidence_category: EvidenceCategory,
     observation_scope: ObservationScope = ObservationScope.NOT_ASSESSED,
 ) -> EvidenceFamily:
-    """`selectors` are the Family's own oracles; `consumers` its callers.
+    """`selectors` are the Family's own oracles; `wiring` its callers.
 
     BL-138 AP-3c WO-4, the same split `_m2_family` names for M2. A scoped Family
     covers a directory, and a suite that lives outside it and imports the module
     proves the module still serves that caller -- WIRING. Calling it an ORACLE of
     the directory's property would overstate what it checks.
+
+    The parameter was `consumers=` until AP-X-4, which is the same concept under
+    a second name: `_m2_family` and `_capability_family` both spell it `wiring`,
+    and all three build `MemberRole.WIRING` members. One concept reading as two
+    is how a reader concludes the scoped set does something the other two do not.
 
     BL-138 AP-10 WO-C added `process_non_vacuity`: a `process`-marked member whose
     role is NON_VACUITY rather than ORACLE. It exists for
@@ -227,7 +231,7 @@ def _family(
         non_vacuity_required=non_vacuity_required,
         members=(
             *(_member(selector) for selector in selectors),
-            *(_member(selector, MemberRole.WIRING) for selector in consumers),
+            *(_member(selector, MemberRole.WIRING) for selector in wiring),
             *(
                 _member(selector, deselected_markers=("process",))
                 for selector in process_selectors
@@ -243,7 +247,7 @@ def _family(
 
 
 def scoped_families() -> tuple[EvidenceFamily, ...]:
-    """Eight Families whose trigger is a prefix, with deliberately different evidence shapes.
+    """The prefix-triggered Families, with deliberately different evidence shapes.
 
     The drill Family enumerates the modules under its prefix rather than selecting the
     directory whole, and pays a real price for it: a drill written later is NOT covered
@@ -491,7 +495,7 @@ def scoped_families() -> tuple[EvidenceFamily, ...]:
             # its 1 direct consumer, `resilience_policy.py` 7 of 9, `cli.py` 8
             # of 9. WIRING: they read the framework, they do not prove the
             # lifecycle property.
-            consumers=(
+            wiring=(
                 "Gepetto/EC/registry/tests/test_import_baseline.py",
                 "Gepetto/Epoptis/dependency_reporting/tests/test_runtime_context.py",
                 "Gepetto/MK/governance/tests/test_baseline_export.py",

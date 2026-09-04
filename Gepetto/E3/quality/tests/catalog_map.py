@@ -11,7 +11,7 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "Renders the live evidence catalog as the FACT_SHEET's map section: one row per Family, grouped by owner, carrying category, observation scope, declared property, trigger surface, edge quality and fallback."
+# Summary: "Renders the live evidence catalog into CATALOG_MAP.md: one row per Family, grouped by owner, carrying category, observation scope, declared property, trigger surface, edge quality and fallback."
 # DocID: "bl138-ap10-catalog-map-v1"
 # Visibility: "Visible"
 # Calls: ["Gepetto.E3.QualityCatalog"]
@@ -35,7 +35,17 @@ change the map is to change the catalog and re-run the generator.
 What the map does NOT do is vouch for the property texts. They are declarations
 by their authors; AP-10 WO-1 measured all 88 as substantive but found 32 that
 attest vocabulary their text never names. The map shows what a Family says about
-itself, and the FACT_SHEET header says so.
+itself, and the header of the generated section says so.
+
+WHY ITS OWN FILE. The map lived inside `FACT_SHEET.md` until AP-X-4, and
+having it there made the sheet machine-consumed: `master.md` 6.1 keeps such a
+document triggerable, `_special_global_reason` broadens anything under
+`Gepetto/E3/quality/` to GLOBAL, and documenting the Test Center therefore
+cost a full ~245 s sweep per edit. The map itself earns that gate -- it is
+guarded content and its parity really can break -- but the prose around it
+does not, and one file could only have one answer. Split, each gets the right
+one: the sheet is documentation-only, and the map moves only when the catalog
+moves, which is already a CATALOG_CHANGE sweep on its own.
 """
 
 from __future__ import annotations
@@ -50,7 +60,7 @@ from Gepetto.E3.quality import (
 )
 from Gepetto.E3.quality.catalog import EvidenceCatalog
 
-FACT_SHEET = Path(__file__).resolve().parents[1] / "FACT_SHEET.md"
+CATALOG_MAP = Path(__file__).resolve().parents[1] / "CATALOG_MAP.md"
 BEGIN = "<!-- BEGIN GENERATED CATALOG MAP -->"
 END = "<!-- END GENERATED CATALOG MAP -->"
 
@@ -130,24 +140,29 @@ def context() -> ExecutionContext:
     )
 
 
-def splice(sheet: str, section: str) -> str:
-    """Replace the delimited section, or append it if the sheet has none yet."""
-    if BEGIN in sheet:
-        head, _, rest = sheet.partition(BEGIN)
+def splice(document: str, section: str) -> str:
+    """Replace the delimited section, or append it if the document has none yet.
+
+    The preamble above BEGIN is hand-written and survives every regeneration;
+    everything between the delimiters belongs to the generator and to nothing
+    else.
+    """
+    if BEGIN in document:
+        head, _, rest = document.partition(BEGIN)
         _, _, tail = rest.partition(END)
         return head + section.rstrip("\n") + tail
-    return sheet.rstrip("\n") + "\n\n---\n\n## 10. Catalog map\n\n" + section
+    return document.rstrip("\n") + "\n\n" + section
 
 
 def main(argv: list[str] | None = None) -> int:
     arguments = sys.argv[1:] if argv is None else argv
     section = render(representative_catalog(context()))
     if "--write" in arguments:
-        FACT_SHEET.write_text(
-            splice(FACT_SHEET.read_text(encoding="utf-8"), section),
+        CATALOG_MAP.write_text(
+            splice(CATALOG_MAP.read_text(encoding="utf-8"), section),
             encoding="utf-8", newline="\n",
         )
-        print(f"wrote {FACT_SHEET}")
+        print(f"wrote {CATALOG_MAP}")
     else:
         sys.stdout.write(section)
     return 0

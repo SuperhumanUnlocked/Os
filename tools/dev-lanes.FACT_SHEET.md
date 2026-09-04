@@ -216,6 +216,13 @@ Real limits, so nobody discovers them at 2 a.m.
   leaves it detached and integration-ineligible until a valid successor/non-master
   branch is assigned or checked out. `retire` stays occupancy-detection-only and never
   auto-parks.
+- **A WO that changes T3 planning runs `-m process` in its inner loop** (BL-138 AP-10
+  WO-D). The drills that exercise the orchestration this controller drives —
+  `Gepetto/E3/tests/test_t3_orchestration_drills.py`, the `integrate start | elevated |
+  continue` paths of §9 — are `process`-marked, and neither a module-scoped T0 loop nor
+  a development Full-pytest batch (which runs `-m "not live and not process"`) reaches
+  them. Left to the gate, a T3 planning defect surfaces during an integration run, which
+  is the one place recovery costs a controller abort.
 - **`retire` is grammar-only.** It refuses any branch that does not match
   `Lane<n>_<Type>_BL<number>_<Name>`. Branches created before that grammar existed are
   **explicit PL manual work** — the tool will not delete them, by design.

@@ -803,6 +803,37 @@ class TestDevelopmentBasetempIsolation:
         ).argv
         assert self.basetemp_of(argv) == [str((tmp_path / "basetemp").resolve())]
 
+    def test_the_resolved_basetemp_parent_exists_before_the_provider_runs(
+        self, catalog, tmp_path
+    ):
+        """BL-138 AP-6 WO-3 anomaly, closed at AP-X-4.
+
+        `integration.py` has always created it (`integration.py:579`) and this
+        path did not, so one isolation policy held on T3 and not on the
+        development gate. pytest makes the basetemp LEAF itself with
+        `basetemp.mkdir(mode=0o700)` and no `parents=True`, so a resolved path
+        whose parent is absent fails inside the child -- after the argv this
+        receipt attests was already built, and reported as an unreadable
+        provider error rather than as the missing directory it is.
+
+        The leaf is deliberately still absent afterwards: the wrapper removes
+        and pytest creates it, and this module does not become a third owner.
+        """
+        plan = plan_for(catalog)
+        basetemp = tmp_path / "gepetto-basetemp" / "lane-1"
+        assert not basetemp.parent.exists(), "the fixture must start absent"
+        seen = []
+        execute(
+            plan, catalog, basetemp=basetemp,
+            runner=lambda argv, cwd: (
+                seen.append(basetemp.parent.is_dir())
+                or write_covering_trace_from_argv(argv, plan.batches[0])
+                or passing()
+            ),
+        )
+        assert seen == [True], "the parent must exist by the time the child runs"
+        assert not basetemp.exists(), "the leaf stays pytest's to create"
+
     def test_a_non_pytest_provider_needs_no_basetemp(self, catalog, monkeypatch):
         """The PowerShell smoke provider writes no basetemp, so it owes none."""
         monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)

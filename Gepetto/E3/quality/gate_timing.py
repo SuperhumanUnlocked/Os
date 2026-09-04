@@ -601,6 +601,25 @@ def read_report(timing: BatchTiming, *, path: Path | None = None) -> BatchReport
         connection.close()
 
 
+def _trend_value(seconds: float) -> str:
+    """One stored trend entry, printed so that a real measurement never reads as
+    a missing one.
+
+    BL-138 AP-6 WO-5: an ELEVATED line printed `trend 0.00 / 0.00 / 0.00`
+    beside `not comparable`. The three rows were real -- 0.002519, 0.002040 and
+    0.002202 s, stored at the six decimals the store keeps -- and `.2f`
+    flattened every one of them to a value the store uses for nothing. An
+    operator reading that block cannot tell a sub-millisecond window from an
+    empty one, which is the single thing the trend exists to show.
+
+    So the two-decimal form is kept for everything a gate can feel, and
+    anything below a centisecond falls back to significant digits. The line is
+    either absent (no window) or the stored numbers; it is never a row of
+    zeros.
+    """
+    return f"{seconds:.2f}" if abs(seconds) >= 0.01 else f"{seconds:.3g}"
+
+
 def render(report: BatchReport, *, label: str = "") -> str:
     """The operator-facing block. Plain text, no ANSI: it goes to stderr next to
     a D8 result block whose bytes are asserted, and an escape sequence anywhere
@@ -621,7 +640,9 @@ def render(report: BatchReport, *, label: str = "") -> str:
             f"  {report.delta.seconds:+.2f} s  {report.delta.percent:+.1f} %)"
         )
     if report.trend:
-        lines.append("    trend " + " / ".join(f"{item:.2f}" for item in report.trend))
+        lines.append(
+            "    trend " + " / ".join(_trend_value(item) for item in report.trend)
+        )
     for item in report.families[:5]:
         line = f"      {item.family_id:<42} {item.seconds:8.2f} s"
         if item.delta is not None:
@@ -658,7 +679,16 @@ def _cli(argv: Sequence[str] | None = None) -> int:
             return 1
         try:
             payload["batches"] = [
-                dict(zip(("basis", "gate", "provider", "wall_seconds", "workers"), row))
+                # `strict` is not decoration: the key tuple and the SELECT
+                # below are two hand-kept lists of the same five columns, and
+                # a silent `zip` would answer a widened SELECT by dropping
+                # the extra column from every row of a diagnostic report
+                # nobody re-derives. Refusing is the cheaper failure.
+                dict(zip(
+                    ("basis", "gate", "provider", "wall_seconds", "workers"),
+                    row,
+                    strict=True,
+                ))
                 for row in connection.execute(
                     "SELECT basis, gate, provider, wall_seconds, workers FROM batch_run"
                     " ORDER BY batch_run_id DESC LIMIT 30"

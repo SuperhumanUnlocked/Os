@@ -30,7 +30,10 @@ from Gepetto.Epoptis.dependency_reporting.adapters import (
     STATUS_PARSE_FAILED,
     STATUS_SOURCE_UNAVAILABLE,
 )
-from Gepetto.Epoptis.dependency_reporting.constraints import DeclaredConstraint, evaluate_declared
+from Gepetto.Epoptis.dependency_reporting.constraints import (
+    DeclaredConstraint,
+    evaluate_declared,
+)
 from Gepetto.Epoptis.dependency_reporting.observe import (
     compare_upstream,
     evaluate_integrity,

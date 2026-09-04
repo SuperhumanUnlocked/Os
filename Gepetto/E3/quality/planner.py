@@ -127,7 +127,10 @@ def documentation_only(catalog: EvidenceCatalog, path: str) -> bool:
        roughly 245 s per edit, and `Gepetto/E3/quality/FACT_SHEET.md` was the
        worst of them: `_special_global_reason` broadens that prefix to GLOBAL
        before triggers are consulted, so documenting the Test Center cost a full
-       sweep every time.
+       sweep every time. That sheet then failed condition 2 instead, because the
+       generated catalog map inside it made it machine-consumed; AP-X-4 moved the
+       map to `CATALOG_MAP.md`, which is where the gate belongs, and the sheet
+       became documentation-only under all three conditions.
 
     Unclassifiable fails closed by construction: anything that is not a
     documentation suffix is gated exactly as before.
@@ -464,9 +467,9 @@ def plan_development(changeset: ChangeSet, catalog: EvidenceCatalog) -> Evidence
             continue
         # Before every other rule, including the special global reasons: a
         # documentation-only surface is not gated at all, so nothing downstream
-        # may broaden on it. `Gepetto/E3/quality/FACT_SHEET.md` is the case that
-        # makes the order load-bearing -- `_special_global_reason` would send it
-        # to GLOBAL before any trigger was consulted.
+        # may broaden on it. Every `.md` under `Gepetto/E3/quality/` is the case
+        # that makes the order load-bearing -- `_special_global_reason` would
+        # send `FACT_SHEET.md` to GLOBAL before any trigger was consulted.
         if documentation_only(catalog, surface.path):
             continue
 

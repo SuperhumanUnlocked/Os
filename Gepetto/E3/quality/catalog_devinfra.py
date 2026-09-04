@@ -11,7 +11,7 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "Frozen eleven-Family E3 development-process evidence mapping with member-level privilege context classification."
+# Summary: "Frozen E3 development-process evidence mapping with member-level privilege context classification."
 # DocID: "bl118-e3-devinfra-catalog-v1"
 # Visibility: "Visible"
 # Calls: ["Gepetto.E3.QualityContracts"]
@@ -220,16 +220,22 @@ DEV_LANES_FACT_SHEET = "tools/dev-lanes.FACT_SHEET.md"
 # declared -- a doc listed here whose consumer stops reading it fails the suite.
 DOCUMENTATION_CONSUMERS: tuple[tuple[str, str], ...] = (
     (DEV_LANES_FACT_SHEET, "Gepetto/E3/devtools/tests/test_dev_lanes_fact_sheet.py"),
-    # WO-D made this one machine-consumed by giving it a generated section: the
-    # catalog map is spliced into it and `tests/test_catalog_map.py` regenerates
-    # and compares it. A hand-edit of that section would therefore break a gate,
-    # which is exactly the condition 6.1 keeps triggerable -- so this document
-    # does NOT get the documentation-only exemption, and an edit to it still
-    # costs its ~245 s sweep. The map was judged worth that; it is the one
-    # document in the repository whose content a test depends on besides the
-    # dev-lanes sheet.
+    # The generated catalog map: `tests/test_catalog_map.py` re-renders it from
+    # the live catalog and refuses any difference, so a hand-edit really does
+    # break a gate -- exactly the condition 6.1 keeps triggerable. It does NOT
+    # get the documentation-only exemption, and an edit to it still costs its
+    # ~245 s sweep.
+    #
+    # WO-D declared `Gepetto/E3/quality/FACT_SHEET.md` here, because the map was
+    # a section INSIDE that sheet. That made the whole sheet machine-consumed:
+    # documenting the Test Center cost a sweep per edit, for a guard that has
+    # nothing to say about the prose. AP-X-4 moved the map into its own
+    # generated file, so the declaration follows the guarded content and the
+    # sheet is documentation-only again. The map moves only when the catalog
+    # moves, and that is already a CATALOG_CHANGE sweep -- the gate here is
+    # paid by nothing that was not paying it anyway.
     (
-        "Gepetto/E3/quality/FACT_SHEET.md",
+        "Gepetto/E3/quality/CATALOG_MAP.md",
         "Gepetto/E3/quality/tests/test_catalog_map.py",
     ),
 )

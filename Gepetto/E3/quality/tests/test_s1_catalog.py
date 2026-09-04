@@ -11,7 +11,7 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "Relocation and frozen thirteen-Family S1 catalog proofs for ownership, selectors, bounded planning, fallback, and deterministic identity."
+# Summary: "Relocation and frozen S1 catalog proofs for ownership, selectors, bounded planning, fallback, and deterministic identity."
 # DocID: "bl118-e3-s1-catalog-tests-v1"
 # Visibility: "Visible"
 # Calls: ["Gepetto.E3.QualityCatalog", "Gepetto.E3.QualityPlanner"]
@@ -49,7 +49,12 @@ from Gepetto.E3.quality import (
     representative_catalog,
     serialize,
 )
-from Gepetto.E3.quality.tests import assert_global_substitution_shape
+from Gepetto.E3.quality.tests import (
+    assert_boundary_shape,
+    assert_catalog_owners,
+    assert_global_substitution_shape,
+    owner_family_ids,
+)
 
 EXPECTED_OWNERS = {
     "s1.workspace_path_containment": "S1",
@@ -311,17 +316,13 @@ class TestRelocation:
 
 
 class TestFrozenFamilies:
-    def test_exact_thirteen_family_set_uses_only_architecture_owners(self, catalog):
+    def test_exact_family_set_uses_only_architecture_owners(self, catalog):
         assert len(S1_FAMILY_IDS) == 13
         assert len(set(S1_FAMILY_IDS)) == 13
         assert {family_id: catalog.family(family_id).owner for family_id in S1_FAMILY_IDS} == (
             EXPECTED_OWNERS
         )
-        assert {family.owner for family in catalog.families} == {
-            "S1", "M2", "E3", "EC.Bootstrap",
-            "EC.Registry", "EC.Router", "Gepetto.Config",
-            "EC.WorkerBee", "EC.DeviceAgents", "MK", "EC.Contracts",
-        }
+        assert_catalog_owners(catalog)
         assert catalog.family("m2.identity_binding").owner == "M2"
         assert catalog.family("shared.input_bound_parity").owner == "S1"
         assert catalog.family("governance.ops_authorization").owner == "M2"
@@ -351,15 +352,8 @@ class TestFrozenFamilies:
 
     def test_s1_boundary_is_incomplete_and_names_every_s1_owned_family(self, catalog):
         boundary = catalog.boundary("S1")
-        expected = tuple(sorted(
-            family.id for family in catalog.families if family.owner == "S1"
-        ))
-        assert boundary.complete is False
-        assert boundary.blocking_family_ids == expected
-        # 18 since BL-138 AP-3c WO-2: the three library-surface Families are
-        # S1-owned, so they join this set. The boundary grew and stayed
-        # incomplete, which is the invariant.
-        assert len(boundary.blocking_family_ids) == 18
+        assert boundary.blocking_family_ids == owner_family_ids(catalog, "S1")
+        assert_boundary_shape(catalog, "S1")
         assert not {
             family_id for family_id in S1_FAMILY_IDS
             if catalog.family(family_id).owner == "M2"

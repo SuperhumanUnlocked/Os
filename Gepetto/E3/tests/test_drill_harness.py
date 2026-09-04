@@ -41,8 +41,8 @@ from Gepetto.E3.tests.drill_harness import (
     build_drill_repo,
     current_owner,
     foreign_owner,
-    resolve_pwsh,
     requires_git,
+    resolve_pwsh,
 )
 
 # D26/E2. The drill tree measures 409.7 s standalone: every case here builds a

@@ -23,10 +23,10 @@ import subprocess
 import pytest
 
 from Gepetto.E3.devtools.tests.dev_lanes_harness import (
-    EXIT_OK,
     _HOOKS,
     _PWSH,
     _TOOL,
+    EXIT_OK,
     _posix_sh,
 )
 

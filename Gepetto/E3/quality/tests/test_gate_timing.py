@@ -22,6 +22,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import threading
 
@@ -34,6 +35,7 @@ from Gepetto.E3.quality.gate_timing import (
     SCHEMA_ID,
     WINDOW,
     BatchTiming,
+    _cli,
     basis_fingerprint,
     close_run,
     connect,
@@ -538,3 +540,77 @@ class TestRender:
         assert "\r" not in text
         assert "+30.00 s" in text and "+30.0 %" in text
         assert "trend 100.00" in text
+
+    def test_a_sub_millisecond_window_prints_its_numbers_and_not_zeros(self, db):
+        """BL-138 AP-X-4 item 6, from the AP-6 WO-5 report.
+
+        The elevated line there read `trend 0.00 / 0.00 / 0.00` beside `not
+        comparable`. Those are the three stored `pytest_elevated` rows -- real
+        measurements at 0.002519, 0.002040 and 0.002202 s -- flattened by a
+        two-decimal format into a value the store never held. The window and
+        the empty window became indistinguishable in the one line that exists
+        to tell them apart.
+        """
+        for wall in (0.002519, 0.002040, 0.002202):
+            record_batch_unguarded(
+                timing(wall, workers=0, serialized=True, run_id=f"run:{wall}"),
+                path=db,
+            )
+        report = record_batch_unguarded(timing(7.584101, workers=12), path=db)
+        assert report.comparable is False, "the shape really did change"
+        assert report.trend == (0.002519, 0.00204, 0.002202)
+        text = render(report, label="batch:x pytest_elevated")
+        assert "trend 0.00 / 0.00 / 0.00" not in text
+        assert "trend 0.00252 / 0.00204 / 0.0022" in text
+        assert "not comparable" in text
+
+    def test_a_window_a_gate_can_feel_keeps_its_two_decimals(self, db):
+        """The fallback is for the sub-centisecond end only; nothing an operator
+        reads as a duration changes shape."""
+        record_batch_unguarded(timing(100.0), path=db)
+        record_batch_unguarded(timing(0.5), path=db)
+        text = render(record_batch_unguarded(timing(130.0), path=db))
+        assert "trend 100.00 / 0.50" in text
+
+
+class TestReportCli:
+    """`--report` is the diagnostic dump; it decides nothing and is re-derived
+    by nobody, which is exactly why a silently truncated row would survive."""
+
+    def test_every_selected_column_reaches_the_payload(self, db, capsys):
+        record_batch_unguarded(timing(72.0, provider="pytest", gate="T2"), path=db)
+        assert _cli(["--report", "--db", str(db)]) == 0
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["schema"] == SCHEMA_ID
+        assert [set(row) for row in payload["batches"]] == [
+            {"basis", "gate", "provider", "wall_seconds", "workers"}
+        ]
+        assert payload["batches"][0] == {
+            "basis": "basis-a", "gate": "T2", "provider": "pytest",
+            "wall_seconds": 72.0, "workers": 12,
+        }
+
+    def test_a_row_that_stopped_matching_the_keys_is_refused_not_trimmed(
+        self, db, monkeypatch
+    ):
+        """`master.md` 6.6 B905, and the reason it is in the zero-baseline.
+
+        A non-strict `zip` answers a SELECT that has grown a column by dropping
+        it from every row -- the report stays well-formed and stops being
+        complete, which is the failure a diagnostic dump cannot detect in
+        itself.
+        """
+        class _ShortRows:
+            def execute(self, _sql):
+                return iter([("basis-a", "T2", "pytest", 72.0, 12, "extra")])
+
+            def close(self):
+                self.closed = True
+
+        stub = _ShortRows()
+        monkeypatch.setattr(
+            "Gepetto.E3.quality.gate_timing._open_or_rebuild", lambda _path: stub
+        )
+        with pytest.raises(ValueError):
+            _cli(["--report", "--db", str(db)])
+        assert stub.closed is True, "the connection is closed on the refusal too"

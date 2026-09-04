@@ -48,7 +48,11 @@ from Gepetto.E3.quality import (
     representative_catalog,
     serialize,
 )
-from Gepetto.E3.quality.tests import assert_global_substitution_shape
+from Gepetto.E3.quality.tests import (
+    assert_boundary_shape,
+    assert_catalog_owners,
+    assert_global_substitution_shape,
+)
 
 EXPECTED_IDS = (
     "cross.tool_catalog",
@@ -199,7 +203,7 @@ def changeset(catalog: EvidenceCatalog, *entries: SnapshotEntry) -> ChangeSet:
 
 
 class TestCrossDomainFamilies:
-    def test_exact_frozen_eight_family_set_and_architectural_owners(self, catalog):
+    def test_exact_frozen_family_set_and_architectural_owners(self, catalog):
         assert CROSS_DOMAIN_FAMILY_IDS == EXPECTED_IDS
         assert len(CROSS_DOMAIN_FAMILY_IDS) == len(set(CROSS_DOMAIN_FAMILY_IDS)) == 15
         assert {
@@ -215,7 +219,7 @@ class TestCrossDomainFamilies:
     def test_no_cross_domain_pseudo_owner_is_introduced(self, catalog):
         forbidden = {"Shared", "CrossDomain", "Cross-Domain", "DevelopmentInfrastructure"}
         assert not forbidden.intersection(family.owner for family in catalog.families)
-        assert {family.owner for family in catalog.families} == {"S1", "M2", "E3", "EC.Bootstrap", "EC.Registry", "EC.Router", "Gepetto.Config", "EC.WorkerBee", "EC.DeviceAgents", "MK", "EC.Contracts"}
+        assert_catalog_owners(catalog)
 
     def test_all_required_members_resolve_to_current_evidence(self, catalog):
         for family_id in CROSS_DOMAIN_FAMILY_IDS:
@@ -386,49 +390,19 @@ class TestCrossDomainPlanning:
 
 class TestCrossDomainCatalogInvariants:
     def test_owner_boundaries_grow_without_completeness_regression(self, catalog):
+        """Growth is expected; a quiet completeness claim is not.
+
+        The three pins live in `tests/__init__.OWNER_BOUNDARY_SHAPE` since
+        BL-138 AP-X-4 -- they were the same numbers written out here, in
+        `test_s1_catalog`, `test_m2_catalog` and `test_devinfra_catalog`, each
+        with its own copy of the reasoning. The invariant, and the M2 promotion
+        that proves it earns its keep, are recorded there once.
+        """
+        for owner in ("S1", "M2", "E3"):
+            assert_boundary_shape(catalog, owner)
         s1 = catalog.boundary("S1")
         m2 = catalog.boundary("M2")
         e3 = catalog.boundary("E3")
-        # 15 since BL-138 AP-3b WO-7: `cross.contract_declaration_surface` is
-        # S1-owned, like the other library-surface Family it is modelled on, so
-        # it joins this blocking set. The boundary grew; it did not start
-        # claiming completeness, which is what the tuple guards.
-        # 18 since BL-138 AP-3c WO-2: `cross.tool_failure_surface`,
-        # `cross.runtime_config_surface` and `cross.persistence_library_surface`
-        # are S1-owned for the same reason, and join it the same way.
-        assert (len(s1.blocking_family_ids), s1.complete) == (18, False)
-        # 33 since BL-138 AP-3b WO-9: the four gap-closure Families. The boundary
-        # grew by four and stayed incomplete -- promotion was a separate decision
-        # (PL ruling 2026-09-02: KEEP), and this tuple is what would have caught
-        # it being taken quietly.
-        #
-        # (34, True) since BL-138 AP-3d, PL ruling E4: it was taken openly, with
-        # a measured two-directional partition. The proof is
-        # `test_m2_catalog.py::TestM2CompletenessPartition`, and the
-        # thirty-fourth Family, `m2.package_surface`, is what closes its mapped
-        # half. This tuple still catches the thing it was written for: a
-        # boundary that starts claiming completeness without one.
-        assert (len(m2.blocking_family_ids), m2.complete) == (34, True)
-        # 17 since BL-133 AP-4.7 WO-2: `dev.run_result_contract` took ownership of
-        # the D8 block evidence, which until then belonged to no Family at all.
-        # (16 since AP-4.5 WO-3, when `persistence.managed_database_lifecycle`
-        # joined the E3-owned scoped set.) The invariant this test guards is the
-        # second half of the tuple -- a boundary may grow, it may not quietly
-        # start claiming completeness it has not earned.
-        # 21 since BL-138 AP-3b WO-8: `assessment.evaluation_pipeline` and
-        # `e3.comms_harness_capture` in the scoped set, `dev.mirror_parity` in the
-        # dev-infra set. The E3 boundary grew by three and stayed incomplete.
-        # 23 since BL-138 AP-3c WO-5: `dev.t0_parallel_policy` and
-        # `dev.quality_engine_surface` joined the dev-infra set. The boundary grew
-        # by two and stayed incomplete.
-        # 25 since BL-138 AP-7b: `dev.worktree_mode_observation` (dev-infra) and
-        # `epoptis.real_observation_contract` (scoped). Two more, still incomplete
-        # -- and deliberately so: neither claims a partition of the E3 tree.
-        # 26 since BL-138 AP-10 WO-C: `dev.session_write_boundary` (scoped), split
-        # out of `dev.lifecycle_drill_surface`. No evidence entered or left the
-        # catalog -- the same nodes are claimed by two Families instead of one, so
-        # the boundary grew by one and, again, claims no partition of the E3 tree.
-        assert (len(e3.blocking_family_ids), e3.complete) == (26, False)
         assert {
             family_id for family_id, owner in EXPECTED_OWNERS.items() if owner == "S1"
         }.issubset(s1.blocking_family_ids)

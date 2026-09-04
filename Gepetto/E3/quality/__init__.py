@@ -23,17 +23,17 @@
 from importlib import import_module
 
 from .catalog import (
-    CROSS_DOMAIN_FAMILY_IDS,
-    DEV_INFRA_FAMILY_IDS,
-    SCOPED_FAMILY_IDS,
     EvidenceCatalog,
     OwnerBoundary,
     ProviderContext,
     representative_catalog,
 )
 from .catalog_bootstrap import BOOTSTRAP_FAMILY_IDS
+from .catalog_devinfra import DEV_INFRA_FAMILY_IDS
 from .catalog_m2 import M2_FAMILY_IDS
 from .catalog_s1 import S1_FAMILY_IDS
+from .catalog_scoped import SCOPED_FAMILY_IDS
+from .catalog_shared import CROSS_DOMAIN_FAMILY_IDS
 from .contracts import (
     DESELECTABLE_MARKERS,
     PLAN_SCHEMA_VERSION,

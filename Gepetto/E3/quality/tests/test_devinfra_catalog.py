@@ -11,7 +11,7 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "Frozen eleven-Family DevInfra catalog proofs for ownership, context isolation, containment, identity, and refactor stability."
+# Summary: "Frozen DevInfra catalog proofs for ownership, context isolation, containment, identity, and refactor stability."
 # DocID: "bl118-e3-devinfra-catalog-tests-v1"
 # Visibility: "Visible"
 # Calls: ["Gepetto.E3.QualityCatalog", "Gepetto.E3.QualityPlanner"]
@@ -85,6 +85,8 @@ from Gepetto.E3.quality.catalog_scoped import (
 )
 from Gepetto.E3.quality.contracts import trigger_matches
 from Gepetto.E3.quality.tests import (
+    assert_boundary_shape,
+    assert_catalog_owners,
     assert_global_substitution_shape,
     marker_exempt_members,
 )
@@ -185,7 +187,7 @@ class TestDevInfraFamilies:
         # -- the Git file mode it derives from live inode state.
         assert len(DEV_INFRA_FAMILY_IDS) == len(set(DEV_INFRA_FAMILY_IDS)) == 17
         assert all(catalog.family(family_id).owner == "E3" for family_id in EXPECTED_IDS)
-        assert {family.owner for family in catalog.families} == {"S1", "M2", "E3", "EC.Bootstrap", "EC.Registry", "EC.Router", "Gepetto.Config", "EC.WorkerBee", "EC.DeviceAgents", "MK", "EC.Contracts"}
+        assert_catalog_owners(catalog)
 
     def test_every_required_member_resolves_to_current_evidence(self, catalog):
         for family_id in DEV_INFRA_FAMILY_IDS:
@@ -565,15 +567,10 @@ class TestDevInfraCatalogInvariants:
         assert e3.blocking_family_ids == tuple(sorted(
             DEV_INFRA_FAMILY_IDS + ("assessment.contracts",) + SCOPED_FAMILY_IDS
         ))
-        assert catalog.boundary("S1").complete is False
-        # 18 since BL-138 AP-3c WO-2 (three S1-owned library-surface Families).
-        assert len(catalog.boundary("S1").blocking_family_ids) == 18
         # M2 is complete since BL-138 AP-3d (PL ruling E4) and is no longer a
-        # neighbour that must not regress -- it is one that was repaired. 34
-        # blocking Families: `m2.package_surface` closes the mapped half of its
-        # partition proof.
-        assert catalog.boundary("M2").complete is True
-        assert len(catalog.boundary("M2").blocking_family_ids) == 34
+        # neighbour that must not regress -- it is one that was repaired.
+        assert_boundary_shape(catalog, "S1")
+        assert_boundary_shape(catalog, "M2")
 
     def test_catalog_refactor_preserves_public_shape_and_hygiene(self, catalog):
         provenance = catalog.family("dev.lane_provenance")

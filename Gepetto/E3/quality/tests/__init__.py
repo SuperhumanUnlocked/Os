@@ -4,6 +4,60 @@ from __future__ import annotations
 
 from typing import Any
 
+#: Every semantic owner the catalog declares. Pinned here and asserted from four
+#: modules (`test_s1_catalog`, `test_m2_catalog`, `test_cross_domain_catalog`,
+#: `test_devinfra_catalog`), because a new owner is a change every one of them
+#: has an interest in and none of them owns. It was the same eleven-name set
+#: literal copied into all four until BL-138 AP-X-4: four edits for one fact, and
+#: four chances for three of them to agree while the fourth quietly did not.
+CATALOG_OWNERS: frozenset[str] = frozenset({
+    "S1", "M2", "E3", "EC.Bootstrap", "EC.Registry", "EC.Router",
+    "Gepetto.Config", "EC.WorkerBee", "EC.DeviceAgents", "MK", "EC.Contracts",
+})
+
+#: `owner -> (blocking Family count, complete)` for the three architectural
+#: boundaries every catalog suite cross-checks.
+#:
+#: THE INVARIANT IS THE SECOND HALF. A boundary may grow -- it does, constantly,
+#: and a test that forbade growth would be edited into meaninglessness. What it
+#: may not do is quietly start claiming a completeness it has not earned, because
+#: `complete=True` is a promise the planner acts on: it turns a GLOBAL fallback
+#: into owner containment. So the pair is asserted together, and the count is
+#: here only to make the pair specific.
+#:
+#: M2 is the case that proves the guard was worth writing. It stood at
+#: `(33, False)` and the promotion to `(34, True)` was taken openly at BL-138
+#: AP-3d (PL ruling E4) with a measured two-directional partition --
+#: `test_m2_catalog.py::TestM2CompletenessPartition` -- and `m2.package_surface`
+#: closing its mapped half. This pin is what would have caught it being taken
+#: any other way.
+OWNER_BOUNDARY_SHAPE: dict[str, tuple[int, bool]] = {
+    "S1": (18, False),
+    "M2": (34, True),
+    "E3": (26, False),
+}
+
+
+def assert_catalog_owners(catalog: Any) -> None:
+    """The catalog declares exactly the owners `CATALOG_OWNERS` names."""
+    assert {family.owner for family in catalog.families} == set(CATALOG_OWNERS)
+
+
+def assert_boundary_shape(catalog: Any, owner: str) -> None:
+    """One owner boundary's `(blocking count, complete)` against the pin."""
+    boundary = catalog.boundary(owner)
+    assert boundary is not None, owner
+    assert (len(boundary.blocking_family_ids), boundary.complete) == (
+        OWNER_BOUNDARY_SHAPE[owner]
+    ), owner
+
+
+def owner_family_ids(catalog: Any, owner: str) -> tuple[str, ...]:
+    """Every Family this owner owns, in the order a boundary stores them."""
+    return tuple(sorted(
+        family.id for family in catalog.families if family.owner == owner
+    ))
+
 
 def marker_exempt_members(catalog: Any) -> set[tuple[str, str]]:
     """Required members no substituting development Full-pytest run may absorb.
