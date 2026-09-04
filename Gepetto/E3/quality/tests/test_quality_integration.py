@@ -909,8 +909,8 @@ class TestIntegrationMarkerDeselection:
         outright -- so the refusal is proven against a catalog that does."""
         dropped = family(
             "bounded.live",
-            "Gepetto/Epoptis/dependency_reporting/tests/test_live_smoke.py",
-            "pytest:Gepetto/Epoptis/dependency_reporting/tests/test_live_smoke.py",
+            "Gepetto/Epoptis/dependency_reporting/live_tests/test_live_smoke.py",
+            "pytest:Gepetto/Epoptis/dependency_reporting/live_tests/test_live_smoke.py",
             deselected_markers=("live",),
         )
         extended = EvidenceCatalog(
@@ -920,7 +920,7 @@ class TestIntegrationMarkerDeselection:
             catalog.owner_boundaries,
         )
         plan = plan_integration(
-            changeset(extended, "Gepetto/Epoptis/dependency_reporting/tests/test_live_smoke.py"),
+            changeset(extended, "Gepetto/Epoptis/dependency_reporting/live_tests/test_live_smoke.py"),
             extended, CANDIDATE, policy=IntegrationPolicy.REQUIRE_FULL_PYTEST,
         )
         with pytest.raises(ContractError, match="cannot attest member"):

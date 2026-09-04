@@ -519,21 +519,39 @@ def m2_families() -> tuple[EvidenceFamily, ...]:
             "m2.config_dynamic_endpoint",
             "M2 configuration and dynamic endpoint resolution obey precedence, normalization, and deterministic selection.",
             "config_dynamic_endpoint",
+            # BL-138 AP-X-3-FIX (F138-10) drops the bootstrap claim AP-3b WO-9
+            # added here -- `Gepetto/EC/bootstrap/tests/test_ports.py`, as both
+            # a trigger and a WIRING member.
+            #
+            # It was not a consumer. Measured: that module imports nothing from
+            # `Gepetto.M2`; M2 appears in it only as the literal
+            # `-m Gepetto.M2.service` and a port constant, both owned by
+            # `EC/bootstrap/facts.py` and already proven by the EC.Bootstrap
+            # Family that selects that module root. As WIRING evidence it could
+            # not fail for an M2 reason, so nothing this Family asserts was
+            # resting on it.
+            #
+            # The trigger was the expensive half. `m2.config_dynamic_endpoint`
+            # is INCOMPLETE, so naming a path here pulls it into M2's
+            # containment: editing `test_ports.py` planned T2 over 36 Families
+            # and 2107 nodes, while every one of its siblings in the same
+            # directory planned T1 over 2. A bootstrap test paid an M2 gate for
+            # a claim M2 did not need.
+            #
+            # The property itself keeps both of its halves: the bootstrap side
+            # in `test_ports.py` under its own owner, and the M2 side in
+            # `test_service_config.py`, which is an ORACLE of this Family two
+            # lines below and covers `GEPETTO_M2_PORT` precedence directly.
             (
                 "Gepetto/M2/service.py",
                 "Gepetto/M2/tests/test_dynamic_endpoint.py",
                 "Gepetto/M2/tests/test_service_config.py",
-                # WO-9: the third outside `service.py` consumer. It resolves the
-                # dynamic endpoint through the bootstrap port allocator, which is
-                # exactly this Family's property seen from the caller.
-                "Gepetto/EC/bootstrap/tests/test_ports.py",
             ),
             (
                 "Gepetto/M2/tests/test_dynamic_endpoint.py",
                 "Gepetto/M2/tests/test_service_config.py",
             ),
             EdgeQuality.INCOMPLETE,
-            wiring=("Gepetto/EC/bootstrap/tests/test_ports.py",),
         ),
         _m2_family(
             "m2.discovery",

@@ -18,11 +18,25 @@
 # DependsOn: ["pip:pytest"]
 # ---
 
-"""Local marker registration for the lane-lifecycle drill package."""
+"""Local marker registration and temp-root isolation for the drill package."""
 
 from __future__ import annotations
 
 import pytest
+
+# BL-138 AP-X-3-FIX (F138-06). The temp-root redirect, imported rather than
+# restated. It was declared in `E3/quality/tests/conftest.py` alone, so the two
+# other packages that reach the same machine-global roots -- `%TEMP%`'s
+# `gepetto-node-trace`, `gepetto-t3` and `gepetto-gate-timing` -- were never
+# covered. Importing the fixture functions into this conftest registers them for
+# this package, the pattern the dev-lanes
+# harness fixtures use in the sibling devtools package; one definition means the two copies cannot drift, which is the shape of the
+# defect being closed. `real_temp_root` travels with it: without the opt-out
+# fixture present, a test that needs the true root has no way to ask.
+from Gepetto.E3.quality.tests.conftest import (  # noqa: F401
+    isolated_temp_root,
+    real_temp_root,
+)
 
 
 def pytest_configure(config: pytest.Config) -> None:

@@ -587,12 +587,13 @@ def test_a_host_row_that_is_actually_a_governed_interpreter_is_contradicted(tmp_
 
 
 # The live counterparts of these tests -- the ones that generate a real report
-# against this host -- live in `test_live_smoke.py`, which is wholly live and is
-# named nowhere in the evidence catalog. Splitting them out is not tidiness: a
-# module that mixes the two can only be a catalog member at node granularity, and
-# the family's shape (BL-129 D22-b) keeps exactly one such module. This one is
-# offline end to end, so it is a file-level member and nothing it holds can be
-# silently dropped by `-m "not live"`.
+# against this host -- live in `../live_tests/test_live_smoke.py`, which is
+# wholly live and is named nowhere in the evidence catalog. Splitting them out is
+# not tidiness: a module that mixes the two can only be a catalog member at node
+# granularity, and BL-138 AP-X-3-FIX (F138-11) removed the last such module by
+# moving every `live` node in this package into that sibling directory. This
+# directory is now offline end to end, which is what lets the Family claim it
+# whole -- and nothing it holds can be silently dropped by `-m "not live"`.
 
 
 # --------------------------------------------------------------------------

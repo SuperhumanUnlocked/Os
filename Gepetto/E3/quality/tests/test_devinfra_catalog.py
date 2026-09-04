@@ -557,12 +557,125 @@ class TestAssessmentContractMapping:
         assert_global_substitution_shape(catalog, plan)
 
 
+class TestFallbackOwnersAreReachable:
+    """BL-138 AP-X-3-FIX, F138-08. A declared fallback owner must be an owner
+    `owner_for_path` can actually return for the tree the Family claims.
+
+    Measured before the fix: `persistence.managed_database_lifecycle` and
+    `epoptis.dependency_reporting` both declared `fallback=OWNER:E3` over trees
+    the E3 boundary listed no prefix for, so `owner_for_path` returned None for
+    every path in them. Latent, because both Families bind their whole prefix
+    and the planner only consults `owner_for_path` for a path no Family bounds.
+    The day one of those bindings narrowed, an edit in the tree would have
+    planned `UNMAPPED_CHANGED_PATH` -- a GLOBAL sweep charged to nobody --
+    while the catalog said in writing who owned it.
+
+    Writing the rule down found three more: `Gepetto/E3/tests/` and
+    `Gepetto/E3/comms_harness/` carried five Families between them, all
+    `OWNER:E3`, and neither tree was mapped either.
+
+    **Subtree triggers only, and no exemption list.** A Family that claims a
+    whole directory is making an ownership statement about a tree; a Family
+    triggering on a single file in someone else's tree is making a wiring
+    statement and is expected to disagree with `owner_for_path` --
+    `m2.displaced_s1_evidence` is the name of that case. And a surface with no
+    owner at all declares `fallback=GLOBAL`, which this rule asks nothing of:
+    that is how `Gepetto/E3/quality/` stays deliberately unmapped without an
+    exemption anyone has to maintain.
+    """
+
+    @staticmethod
+    def _subtree_claims(catalog):
+        """(family_id, prefix, declared owner) for every subtree claim."""
+        return [
+            (family.id, trigger[:-2], family.fallback.removeprefix("OWNER:"))
+            for family in catalog.families
+            if (family.fallback or "").startswith("OWNER:")
+            for trigger in family.triggers
+            if trigger.startswith("Gepetto/") and trigger.endswith("/**")
+        ]
+
+    def test_every_subtree_claim_resolves_to_the_owner_it_declares(self, catalog):
+        claims = self._subtree_claims(catalog)
+        assert len(claims) > 10, (
+            f"only {len(claims)} subtree claims found; the rule would be vacuous"
+        )
+        wrong = [
+            (family_id, prefix, declared, catalog.owner_for_path(prefix))
+            for family_id, prefix, declared in claims
+            if catalog.owner_for_path(prefix) != declared
+        ]
+        assert wrong == [], (
+            "a Family claims a subtree and declares an owner the boundary map "
+            "cannot produce for it:\n"
+            + "\n".join(
+                f"  {family_id}: {prefix} declares {declared!r}, "
+                f"owner_for_path gives {actual!r}"
+                for family_id, prefix, declared, actual in wrong
+            )
+            + "\n\nAdd the prefix to that owner's boundary, or -- if the tree "
+              "genuinely has no owner -- declare `fallback=GLOBAL` instead of "
+              "naming one."
+        )
+
+    def test_the_rule_would_catch_the_defect_it_was_written_for(self, catalog):
+        """Non-vacuity: restate the pre-fix catalog and watch the rule fail."""
+        stripped = replace(
+            catalog,
+            owner_boundaries=tuple(
+                replace(boundary, path_prefixes=tuple(
+                    prefix for prefix in boundary.path_prefixes
+                    if prefix not in ("Gepetto/Epoptis/", "Gepetto/persistence/")
+                )) if boundary.owner == "E3" else boundary
+                for boundary in catalog.owner_boundaries
+            ),
+        )
+        broken = [
+            (family_id, prefix) for family_id, prefix, declared
+            in self._subtree_claims(stripped)
+            if stripped.owner_for_path(prefix) != declared
+        ]
+        assert sorted(prefix for _, prefix in broken) == [
+            "Gepetto/Epoptis/dependency_reporting/",
+            "Gepetto/persistence/",
+        ]
+
+    def test_a_wiring_trigger_into_another_tree_is_not_a_subtree_claim(
+        self, catalog
+    ):
+        """The exclusion, stated as the case it exists for.
+
+        `m2.displaced_s1_evidence` triggers on four paths inside S1's tree and
+        declares `OWNER:M2`. That is correct and must stay legal: the evidence
+        is M2's, the files sit where the code they observe sits. None of those
+        triggers is a subtree, so none is a claim of ownership.
+        """
+        displaced = catalog.family("m2.displaced_s1_evidence")
+        assert displaced.fallback == "OWNER:M2"
+        assert any(
+            trigger.startswith("Gepetto/EC/file_service/")
+            for trigger in displaced.triggers
+        )
+        assert not any(trigger.endswith("/**") for trigger in displaced.triggers)
+        assert catalog.owner_for_path("Gepetto/EC/file_service/x.py") == "S1"
+
+
 class TestDevInfraCatalogInvariants:
     def test_e3_boundary_is_incomplete_and_s1_m2_boundaries_do_not_regress(self, catalog):
         e3 = catalog.boundary("E3")
         assert e3.complete is False
+        # BL-138 AP-X-3-FIX (F138-08): four prefixes added, `complete` untouched.
+        # The map grows to match what E3 already owned; the containment claim
+        # does not, and this assertion is where a future edit that confused the
+        # two would be seen.
         assert e3.path_prefixes == (
-            "Gepetto/E3/assessment/", "Gepetto/E3/devtools/", "tools/"
+            "Gepetto/E3/assessment/",
+            "Gepetto/E3/comms_harness/",
+            "Gepetto/E3/devtools/",
+            "Gepetto/E3/tests/",
+            "Gepetto/Epoptis/",
+            "Gepetto/persistence/",
+            "tools/",
         )
         assert e3.blocking_family_ids == tuple(sorted(
             DEV_INFRA_FAMILY_IDS + ("assessment.contracts",) + SCOPED_FAMILY_IDS
@@ -728,30 +841,33 @@ class TestLiveDeselectionInteraction:
         }
         assert sorted(file_members & live_files) == []
 
-    def test_the_mixed_module_attests_exactly_what_it_executes(self, catalog):
-        """The D22-b property, measured rather than counted.
+    def test_no_module_mixes_live_and_offline_tests_any_more(self, catalog):
+        """BL-138 AP-X-3-FIX (F138-11) replaced the D22-b exception with its
+        absence.
 
-        The family's selectors for the mixed module must resolve to precisely the
-        tests that survive `-m "not live"` -- no more (nothing attested that was
-        dropped) and no fewer (no offline evidence quietly abandoned).
+        This used to assert that `test_world_state.py`'s node-level selectors
+        resolved to exactly the tests surviving `-m "not live"` -- the honest
+        way to live with one mixed module. There is now no mixed module to live
+        with: every `live` node in the repository sits in a file that is wholly
+        live, so a member is either credited with everything its selector picks
+        up or with nothing, and the twenty-six node ids that stood between those
+        two cases are gone.
+
+        Stated over the whole tree rather than over the one module the exception
+        used to name, because the property is now general and a NEW mixed module
+        is the thing that has to be noticed.
         """
-        module = "Gepetto/Epoptis/dependency_reporting/tests/test_world_state.py"
-        selectors = [
-            member.id.removeprefix("pytest:")
-            for member in catalog.family("epoptis.dependency_reporting").members
-            if member.id.removeprefix("pytest:").startswith(module)
-        ]
-        assert selectors, "the mixed module must still be covered"
-
-        selected = self.collect(*selectors)
-        offline = self.collect(module, "-m", "not live")
-        live = self.collect(module, "-m", "live")
-
-        assert live, "this module must still hold live tests, or the proof is empty"
-        assert selected == offline
-        assert selected & live == set()
-        # The arithmetic the WO asks for, derived rather than hardcoded.
-        assert len(selected) == len(self.collect(module)) - len(live)
+        live_nodes = self.collect("Gepetto", "-m", "live")
+        assert live_nodes, "no live tests collected; this proof would be vacuous"
+        live_files = {node.split("::")[0] for node in live_nodes}
+        mixed = sorted(
+            path for path in live_files if self.collect(path, "-m", "not live")
+        )
+        assert mixed == [], (
+            "these modules mix live and offline tests, so any file- or "
+            "directory-level member covering them is credited with evidence the "
+            f"gate never runs: {mixed}"
+        )
 
 
 class TestOwnershipInvariantIsReachable:
@@ -1065,34 +1181,83 @@ class TestDirectoryScopedFamilies:
                 for trigger in triggers
             ), path
 
-    def test_reporting_family_enumerates_modules_and_excludes_the_live_smoke(self, catalog):
-        """Module-level for the files that are wholly offline, node-level for the
-        one that is not (D22-b). Every selector still resolves to a real file."""
-        selectors = [
-            member.id.removeprefix("pytest:")
-            for member in catalog.family("epoptis.dependency_reporting").members
+    REPORTING_OFFLINE = "Gepetto/Epoptis/dependency_reporting/tests"
+    REPORTING_LIVE = "Gepetto/Epoptis/dependency_reporting/live_tests"
+
+    def test_reporting_family_selects_its_whole_offline_directory(self, catalog):
+        """BL-138 AP-X-3-FIX (F138-11). The shape that replaced the enumeration.
+
+        This Family used to name eight modules and twenty-six node ids, because
+        `test_world_state.py` mixed three `live` tests among its offline ones
+        and D22-b forbids crediting a member for evidence a marker deselection
+        drops. Two things followed from that list and neither was wanted: a new
+        offline test in the mixed module joined the evidence only if someone
+        remembered to add it, and a new module in the package failed the
+        equality check outright -- a `CATALOG_CHANGE` gate for writing a test.
+
+        The mixing is gone rather than described. One member, one directory, and
+        a test written later is covered the day it lands.
+        """
+        members = catalog.family("epoptis.dependency_reporting").members
+        assert [member.id for member in members] == [
+            f"pytest:{self.REPORTING_OFFLINE}"
         ]
-        directory = Path("Gepetto/Epoptis/dependency_reporting/tests")
-        assert all(Path(selector.partition("::")[0]).is_file() for selector in selectors)
-        # The host smoke is wholly live, so it is named nowhere at all.
-        assert not any(
-            selector.startswith(f"{directory.as_posix()}/test_live_smoke.py")
-            for selector in selectors
+        assert Path(self.REPORTING_OFFLINE).is_dir()
+        assert all(member.deselected_markers == () for member in members)
+
+    def test_the_offline_directory_carries_no_live_node_at_all(self, catalog):
+        """Why the directory member is legal here, measured not asserted.
+
+        The persistence tree earns its directory member by carrying no marker.
+        This one earns it the same way, and only because the live nodes were
+        moved out: a directory member cannot exclude a file, which is exactly
+        why AP-10 WO-C gave one up for the drill tree rather than keep one that
+        swallowed `test_write_boundary.py`.
+        """
+        everything = collect(self.REPORTING_OFFLINE)
+        assert everything, "the offline tree must still collect, or this proves nothing"
+        assert collect(self.REPORTING_OFFLINE, "-m", "live") == set()
+        assert collect(self.REPORTING_OFFLINE, "-m", "not live") == everything
+
+    def test_the_two_directories_partition_the_package(self, catalog):
+        """Both directions, over a real collection.
+
+        Nothing was lost in the move -- every node in the package is in exactly
+        one of the two directories -- and the split is by marker, not by
+        convenience: everything offline is owned, everything live is not.
+        """
+        package = collect("Gepetto/Epoptis/dependency_reporting")
+        offline = collect(self.REPORTING_OFFLINE)
+        live = collect(self.REPORTING_LIVE)
+        assert len(package) > 250, (
+            f"only {len(package)} nodes collected; the partition would be thin"
         )
-        # Every offline module in the directory is covered, at one granularity
-        # or the other, and no module is missed.
-        covered = {selector.partition("::")[0] for selector in selectors}
-        offline_modules = {
-            path.as_posix() for path in directory.glob("test_*.py")
-            if path.name != "test_live_smoke.py"
-        }
-        assert covered == offline_modules
-        # Only the mixed module is broken down; the rest stay module-level.
-        mixed = f"{directory.as_posix()}/test_world_state.py"
-        assert {s for s in selectors if "::" in s} == {
-            s for s in selectors if s.startswith(mixed + "::")
-        }
-        assert mixed not in selectors, "the mixed module must not also be named whole"
+        assert offline | live == package
+        assert offline & live == set()
+
+        # The live directory is wholly live, which is what makes it excludable.
+        assert collect(self.REPORTING_LIVE, "-m", "live") == live
+
+        selector = f"{self.REPORTING_OFFLINE}"
+        assert all(selects(selector, node) for node in offline)
+        assert not any(selects(selector, node) for node in live)
+
+    def test_no_family_claims_the_live_directory(self, catalog):
+        """The other half of the honesty condition.
+
+        These nodes never run in a gate, so no required member may be credited
+        with them. They are unowned on purpose and carried in
+        `ownership_inventory.json`, where the ratchet keeps the count from
+        drifting upward.
+        """
+        claimed = [
+            (family.id, member.id)
+            for family in catalog.families
+            for member in family.members
+            if member.required
+            and member.id.removeprefix("pytest:").startswith(self.REPORTING_LIVE)
+        ]
+        assert claimed == [], claimed
 
     def test_persistence_family_selects_its_whole_directory(self, catalog):
         """Directory-level, like the drill Family: a persistence test written

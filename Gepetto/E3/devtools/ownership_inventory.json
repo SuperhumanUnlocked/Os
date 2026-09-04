@@ -1,10 +1,10 @@
 {
   "schema": "gepetto-ownership-inventory-v1",
-  "recorded_at": "2026-09-03",
+  "recorded_at": "2026-09-04",
   "scope": [
     "Gepetto"
   ],
-  "collected": 6589,
+  "collected": 6620,
   "counts": {
     "exempt": 0,
     "unregistered": 11,
@@ -14,17 +14,17 @@
   "exempt": {},
   "unregistered": {
     "Gepetto/Epoptis/": [
-      "Gepetto/Epoptis/dependency_reporting/tests/test_live_smoke.py::test_launcher_is_present_and_uses_no_uv",
-      "Gepetto/Epoptis/dependency_reporting/tests/test_live_smoke.py::test_live_report_carries_the_runtime_context_block",
-      "Gepetto/Epoptis/dependency_reporting/tests/test_live_smoke.py::test_live_run_observes_both_worlds_with_three_checks_each",
-      "Gepetto/Epoptis/dependency_reporting/tests/test_live_smoke.py::test_live_run_observes_the_declared_packages_upstream",
-      "Gepetto/Epoptis/dependency_reporting/tests/test_live_smoke.py::test_live_run_succeeds_and_mutates_nothing",
-      "Gepetto/Epoptis/dependency_reporting/tests/test_live_smoke.py::test_live_run_writes_both_views",
-      "Gepetto/Epoptis/dependency_reporting/tests/test_live_smoke.py::test_the_governed_runtimes_are_asked_not_the_host",
-      "Gepetto/Epoptis/dependency_reporting/tests/test_live_smoke.py::test_the_pre_existing_report_shape_is_unchanged",
-      "Gepetto/Epoptis/dependency_reporting/tests/test_world_state.py::test_a_diverging_world_expands_to_packages_in_the_markdown",
-      "Gepetto/Epoptis/dependency_reporting/tests/test_world_state.py::test_a_stale_lock_is_reported_as_not_current",
-      "Gepetto/Epoptis/dependency_reporting/tests/test_world_state.py::test_observing_a_drifting_world_changes_nothing_on_the_canonical_one"
+      "Gepetto/Epoptis/dependency_reporting/live_tests/test_live_smoke.py::test_launcher_is_present_and_uses_no_uv",
+      "Gepetto/Epoptis/dependency_reporting/live_tests/test_live_smoke.py::test_live_report_carries_the_runtime_context_block",
+      "Gepetto/Epoptis/dependency_reporting/live_tests/test_live_smoke.py::test_live_run_observes_both_worlds_with_three_checks_each",
+      "Gepetto/Epoptis/dependency_reporting/live_tests/test_live_smoke.py::test_live_run_observes_the_declared_packages_upstream",
+      "Gepetto/Epoptis/dependency_reporting/live_tests/test_live_smoke.py::test_live_run_succeeds_and_mutates_nothing",
+      "Gepetto/Epoptis/dependency_reporting/live_tests/test_live_smoke.py::test_live_run_writes_both_views",
+      "Gepetto/Epoptis/dependency_reporting/live_tests/test_live_smoke.py::test_the_governed_runtimes_are_asked_not_the_host",
+      "Gepetto/Epoptis/dependency_reporting/live_tests/test_live_smoke.py::test_the_pre_existing_report_shape_is_unchanged",
+      "Gepetto/Epoptis/dependency_reporting/live_tests/test_world_state_live.py::test_a_diverging_world_expands_to_packages_in_the_markdown",
+      "Gepetto/Epoptis/dependency_reporting/live_tests/test_world_state_live.py::test_a_stale_lock_is_reported_as_not_current",
+      "Gepetto/Epoptis/dependency_reporting/live_tests/test_world_state_live.py::test_observing_a_drifting_world_changes_nothing_on_the_canonical_one"
     ]
   },
   "notes": {

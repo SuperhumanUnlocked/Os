@@ -71,19 +71,45 @@ def real_temp_root() -> str:
     return REAL_TEMP_ROOT
 
 
+#: The environment variables `tempfile.gettempdir()` consults in a FRESH
+#: process, in its own order. A child does not inherit `tempfile.tempdir` --
+#: that is an in-process global -- so a test that spawns one needs these too.
+_TEMPDIR_VARIABLES = ("TMPDIR", "TEMP", "TMP")
+
+
 @pytest.fixture(autouse=True)
-def isolated_temp_root(request, tmp_path, monkeypatch):
-    """Point `tempfile.gettempdir()` at this test's own directory.
+def isolated_temp_root(request, tmp_path_factory, monkeypatch):
+    """Point `tempfile.gettempdir()` at a directory of this test's own.
 
     Autouse and opt-out rather than opt-in: the collision is between tests that
     never reference each other, so any module left out reintroduces it for every
     module that opted in. `tempfile.tempdir` is the documented override and is
     consulted on every `gettempdir()` call, so every derivation follows without
     a single production import being patched. `monkeypatch` restores it.
+
+    BL-138 AP-X-3-FIX (F138-06) adds the environment half. Patching
+    `tempfile.tempdir` alone redirects this interpreter and nothing it spawns:
+    measured, `E3/devtools/tests/test_lane_exec.py` drove three real gate
+    batches per run whose CHILDREN resolved the true `%TEMP%`, writing six node
+    traces and six rows into the operator's gate-timing store on every run. The
+    store keeps a window of three per basis, and one of those bases is shared
+    with real elevated gate runs -- so a mocked 0.0027 s batch sat in the same
+    three-row window as two genuine 7 s ones, displacing a real measurement.
+    Setting the variables the child reads closes that half. The basetemp roots
+    the wrapper owns are hard-coded literals, never `%TEMP%`, so nothing that
+    asserts on those moves.
     """
     if "real_temp_root" in request.fixturenames:
         return None
-    root = tmp_path / "systemp"
-    root.mkdir(parents=True, exist_ok=True)
+    # From the factory, not from `tmp_path`: a test's own `tmp_path` is
+    # something tests look INSIDE -- `test_drill_harness.py` asserts the exact
+    # entry list of the directory its fixtures built there -- and a redirect
+    # that leaves a `systemp/` in it fails those for a reason that has nothing
+    # to do with what they check. The factory hands out a sibling under the
+    # session basetemp instead, so the redirect is invisible to every test that
+    # is not asking for it.
+    root = tmp_path_factory.mktemp("systemp")
     monkeypatch.setattr(tempfile, "tempdir", str(root))
+    for variable in _TEMPDIR_VARIABLES:
+        monkeypatch.setenv(variable, str(root))
     return root

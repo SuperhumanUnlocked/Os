@@ -33,7 +33,7 @@ re-derived structurally and the scope is refutable, both by
 `tests/test_evidence_category.py`.
 
 
-88 Families over 353 members and 11 owner boundaries.
+88 Families over 319 members and 11 owner boundaries.
 
 
 ### E3 — boundary incomplete
@@ -127,7 +127,7 @@ re-derived structurally and the scope is refutable, both by
 | `m2.batch_preflight` | product | — | INCOMPLETE | OWNER:M2 | 3 exact | M2 validates every batch item before dispatch and preserves whole-read batch constraints. |
 | `m2.caller_gate` | product | — | EXPLICIT | OWNER:M2 | 2 exact | M2 UI execution and result endpoints fail closed unless effective origin and governed caller binding agree. |
 | `m2.component_journey` | product | — | INCOMPLETE | OWNER:M2 | 4 exact | The M2 execute component journey preserves routing, governance, response, and unavailable-state behavior. |
-| `m2.config_dynamic_endpoint` | product | — | INCOMPLETE | OWNER:M2 | 4 exact | M2 configuration and dynamic endpoint resolution obey precedence, normalization, and deterministic selection. |
+| `m2.config_dynamic_endpoint` | product | — | INCOMPLETE | OWNER:M2 | 3 exact | M2 configuration and dynamic endpoint resolution obey precedence, normalization, and deterministic selection. |
 | `m2.confirmation_lifecycle` | product | — | EXPLICIT | OWNER:M2 | 2 exact | M2 confirmation requests transition deterministically through pending, execution, rejection, and expiry. |
 | `m2.correlation` | product | — | DERIVABLE_COMPLETE | OWNER:M2 | 3 exact | M2 requires canonical correlation identity and preserves it across execute and result boundaries. |
 | `m2.discovery` | product | — | INCOMPLETE | OWNER:M2 | 2 exact | M2 worker discovery filters runtime capability and carries governed worker metadata without legacy sources. |

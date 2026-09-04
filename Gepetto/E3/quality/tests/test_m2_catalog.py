@@ -205,9 +205,11 @@ WIRING_MEMBERS = {
         "Gepetto/EC/workerbee/tests/integration/test_e2e.py",
         "Gepetto/E3/comms_harness/tests/test_comms_harness.py",
     ),
-    "m2.config_dynamic_endpoint": (
-        "Gepetto/EC/bootstrap/tests/test_ports.py",
-    ),
+    # `m2.config_dynamic_endpoint` used to sit here with
+    # `Gepetto/EC/bootstrap/tests/test_ports.py`. BL-138 AP-X-3-FIX (F138-10)
+    # removed it: that module imports nothing from `Gepetto.M2`, so it was never
+    # a consumer, and naming it also made it a trigger of an INCOMPLETE Family.
+    # See `TestPortsIsNoLongerAnM2Surface` below for the cost that bought.
 }
 
 # The measured direct consumer set of every module the repair touches: each test
@@ -615,6 +617,73 @@ class TestM2ConsumerMembers:
         assert plan.requested_gate is GateLevel.T2
         assert set(plan.family_ids) == set(boundary.blocking_family_ids)
         assert [batch.provider for batch in plan.batches] == ["pytest"]
+
+
+class TestPortsIsNoLongerAnM2Surface:
+    """BL-138 AP-X-3-FIX, F138-10. The probe, and the arithmetic behind it.
+
+    `Gepetto/EC/bootstrap/tests/test_ports.py` was a trigger and a WIRING member
+    of `m2.config_dynamic_endpoint`, which is INCOMPLETE. Naming a path in an
+    INCOMPLETE Family pulls that path into M2's containment, so editing this one
+    bootstrap test planned **T2 over 36 Families and 2107 nodes**, while every
+    sibling module in the same directory planned **T1 over 2**. The 113 bound
+    members it paid for included no M2 evidence that the Family's own oracles
+    did not already carry.
+
+    Both directions are asserted. A future edit that re-adds the claim fails the
+    first; one that quietly drops the M2 property's real coverage fails the last.
+    """
+
+    PORTS = "Gepetto/EC/bootstrap/tests/test_ports.py"
+    SIBLING = "Gepetto/EC/bootstrap/tests/test_startup_facts.py"
+
+    def test_the_bootstrap_test_plans_like_its_siblings(self, catalog):
+        ports = plan_development(changeset(catalog, entry(self.PORTS)), catalog)
+        sibling = plan_development(changeset(catalog, entry(self.SIBLING)), catalog)
+        assert ports.requested_gate is GateLevel.T1
+        assert ports.family_ids == sibling.family_ids, (
+            f"{self.PORTS} still plans differently from its own directory: "
+            f"{ports.family_ids} vs {sibling.family_ids}"
+        )
+        assert sum(len(batch.members) for batch in ports.batches) == sum(
+            len(batch.members) for batch in sibling.batches
+        )
+
+    def test_no_m2_family_names_the_bootstrap_prefix_at_all(self, catalog):
+        """Trigger and member both, because either one alone reintroduces half
+        the defect: the member costs an M2 change a foreign suite, the trigger
+        costs a foreign change the whole M2 gate."""
+        offenders = [
+            (family.id, claim)
+            for family in catalog.families
+            if family.id in M2_FAMILY_IDS
+            for claim in tuple(family.triggers) + tuple(
+                member.id.removeprefix("pytest:") for member in family.members
+            )
+            if claim.startswith("Gepetto/EC/bootstrap/")
+        ]
+        assert offenders == [], offenders
+
+    def test_the_m2_half_of_the_port_contract_is_still_proven(self, catalog):
+        """What the removal must not have cost.
+
+        The property is `GEPETTO_M2_PORT` precedence, and it is proven on the M2
+        side by an ORACLE of this very Family -- which is why the bootstrap
+        claim was removable rather than merely expensive.
+        """
+        family = catalog.family("m2.config_dynamic_endpoint")
+        oracles = {
+            member.id.removeprefix("pytest:") for member in family.members
+            if member.role is MemberRole.ORACLE and member.required
+        }
+        assert "Gepetto/M2/tests/test_service_config.py" in oracles
+        plan = plan_development(
+            changeset(catalog, entry("Gepetto/M2/service.py")), catalog
+        )
+        assert runs(
+            bound_selectors(catalog, plan),
+            "Gepetto/M2/tests/test_service_config.py",
+        )
 
 
 class TestM2Planning:

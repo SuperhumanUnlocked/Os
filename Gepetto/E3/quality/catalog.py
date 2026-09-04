@@ -470,8 +470,40 @@ def representative_catalog(required_context: ExecutionContext) -> EvidenceCatalo
                 "M2", ("Gepetto/M2/",),
                 m2_blocking, (), True,
             ),
+            # BL-138 AP-X-3-FIX (F138-08) adds four prefixes. E3 owns
+            # `persistence.managed_database_lifecycle` and
+            # `epoptis.dependency_reporting`, and both declare `fallback=OWNER:E3`
+            # -- but `owner_for_path` returned None for the trees they trigger on,
+            # so the fallback named an owner the boundary did not reach. Latent
+            # only because both Families bound their prefixes completely: the day
+            # one stopped, an edit there would have fallen to
+            # UNMAPPED_CHANGED_PATH and a GLOBAL sweep attributed to nobody,
+            # rather than to the owner that had declared itself.
+            #
+            # `Gepetto/E3/tests/` and `Gepetto/E3/comms_harness/` were the same
+            # defect, found by writing the invariant down: five more E3 Families
+            # declared `OWNER:E3` over subtrees this boundary did not reach.
+            # `Gepetto/E3/quality/` is deliberately NOT here -- its Family
+            # declares `fallback=GLOBAL`, which is the honest form for a surface
+            # the planner broadens by rule, and the invariant asks nothing of it.
+            #
+            # The gate does not move: this boundary is `complete=False`, so an
+            # owned path still broadens to GLOBAL, and every path added here is
+            # bound by a Family trigger, which `owner_for_path` is never reached
+            # for. What changes is that the reason code and the owner become
+            # true. `test_devinfra_catalog.py::TestFallbackOwnersAreReachable`
+            # holds the rule with no exemption list.
             OwnerBoundary(
-                "E3", ("Gepetto/E3/assessment/", "Gepetto/E3/devtools/", "tools/"),
+                "E3",
+                (
+                    "Gepetto/E3/assessment/",
+                    "Gepetto/E3/comms_harness/",
+                    "Gepetto/E3/devtools/",
+                    "Gepetto/E3/tests/",
+                    "Gepetto/Epoptis/",
+                    "Gepetto/persistence/",
+                    "tools/",
+                ),
                 e3_blocking, (), False,
             ),
             # complete=True, and unlike its three neighbours that claim is

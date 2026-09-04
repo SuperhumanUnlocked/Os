@@ -32,7 +32,7 @@ exactly `T1`/`T2`/`T3` (`contracts.py:190`), `plan_development` sets only the fi
 
 | Source | Where | What it is authoritative for |
 |---|---|---|
-| **Catalog** | `catalog.py:362` `representative_catalog(ctx)` | Families, triggers, members, provider contexts, owner boundaries, irrelevant surfaces. Assembled in-process from eight modules (`catalog.py:365-377`); there is no catalog file to read. |
+| **Catalog** | `catalog.py:396` `representative_catalog(ctx)` | Families, triggers, members, provider contexts, owner boundaries, irrelevant surfaces. Assembled in-process from eight modules (`catalog.py:398-410`); there is no catalog file to read. |
 | **Ownership inventory** | `Gepetto/E3/devtools/ownership_inventory.json` | The declared debt of nodes no Family claims. Shrink-only. |
 | **Timing store** | `%TEMP%\gepetto-gate-timing\gate-timing.sqlite3` (`gate_timing.py:64-70`) | Rolling gate cost. **Diagnostic only** — never gate-relevant. |
 
@@ -41,12 +41,12 @@ every receipt, so a catalog edit invalidates a plan built before it
 (`planner.py:207-208`, `execution.py:470`).
 
 **Live shape on this branch** (`representative_catalog`, standard context): 88 Families,
-353 members, 11 owner boundaries, 4 provider contexts
+319 members, 11 owner boundaries, 4 provider contexts
 (`pytest`, `pytest_elevated`, `full_pytest`, `powershell_smoke`), **no** irrelevant
 surfaces, and two machine-consumed documents. The full per-Family map is §10, generated.
 
 Edge quality across those 88: `DERIVABLE_COMPLETE` 45, `INCOMPLETE` 31, `EXPLICIT` 12.
-Member roles: `oracle` 238, `wiring` 88, `non_vacuity` 26, `diagnostic` 1
+Member roles: `oracle` 205, `wiring` 87, `non_vacuity` 26, `diagnostic` 1
 (`contracts.py:172-176`).
 
 **Every Family carries an evidence category and an observation scope** (BL-138 AP-10):
@@ -66,7 +66,7 @@ them does not load.
 
 **Boundaries with `complete=True`:** `M2`, `EC.Bootstrap`, `EC.Contracts`,
 `EC.DeviceAgents`, `EC.Registry`, `EC.Router`, `EC.WorkerBee`, `Gepetto.Config`, `MK`.
-`complete=False`: `S1`, `E3` (`catalog.py:410-460`). Only a `complete=True` boundary can
+`complete=False`: `S1`, `E3` (`catalog.py:443-526`). Only a `complete=True` boundary can
 contain a T2; the rest fall through to GLOBAL (§4).
 
 **The capability contract** (`catalog_capabilities.py:167-190`): one Family per
@@ -82,7 +82,7 @@ cross-domain Family for its outside consumers — `cross.worker_tool_surface`,
 
 ## 3. Entry points
 
-    representative_catalog(required_context)      catalog.py:362
+    representative_catalog(required_context)      catalog.py:396
     collect_development_changeset(...)            source.py  (via __init__.py:71)
     plan_development(changeset, catalog)          planner.py:201
     validate_development_plan(plan, catalog)      execution.py:460
@@ -320,9 +320,9 @@ rather than failing (`gate_timing.py:31-34`, `gate_timing.py:59-61`).
 **Partition proofs** — two-directional, measured rather than declared, each failing the
 moment either half stops holding:
 
-- `tests/test_m2_catalog.py::TestM2CompletenessPartition` (M2, `catalog.py:417-419`)
-- `tests/test_bootstrap_catalog.py::TestCompletenessPartition` (`catalog.py:446-449`)
-- `tests/test_capability_catalog.py::TestCompletenessPartition` (`catalog.py:453-458`)
+- `tests/test_m2_catalog.py::TestM2CompletenessPartition` (M2, `catalog.py:469-472`)
+- `tests/test_bootstrap_catalog.py::TestCompletenessPartition` (`catalog.py:515-518`)
+- `tests/test_capability_catalog.py::TestCompletenessPartition` (`catalog.py:421-430`)
 
 **Ownership ratchet** — `Gepetto/E3/devtools/tests/test_ownership_ratchet.py::TestOwnershipRatchet`.
 Two set inclusions asserted separately, because their failure messages mean opposite
@@ -366,15 +366,18 @@ root and copies out only.
 
 ---
 
-## 9. Documented limits
+## 9. Documented limits and hard-won rules
 
-Real limits, so nobody rediscovers them under a red gate.
+Real limits, so nobody rediscovers them under a red gate — and beside them the rules
+that were bought by discovering one. An entry naming a `F138-*` finding with
+*AP-X-3-FIX* is the second kind: the defect is closed, and what remains is the invariant
+that keeps it closed and the test that holds it.
 
 - **T0 makes no completeness claim and no plan.** It is a wrapper label with a basetemp
   and a heuristic, nothing more. It cannot satisfy T1/T2.
-- **`peer_family_ids` is read but never populated.** `planner.py:314` unions it into the
+- **`peer_family_ids` is read but never populated.** `planner.py:582` unions it into the
   selection, and every `OwnerBoundary` the live catalog constructs passes `()`
-  (`catalog.py:412`, `:437`, `:441`, `:451`, and `catalog.py:392` for the seven capability
+  (`catalog.py:444`, `:469`, `:496`, `:515`, and `catalog.py:422` for the seven capability
   boundaries). It is dead weight today, not a second containment mechanism.
 - **`ReasonCode.POLICY_REQUIRED_GLOBAL_FALLBACK` is declared and never emitted.** It
   exists in the closed enum (`contracts.py:209`) and appears only in that enum's own
@@ -389,23 +392,57 @@ Real limits, so nobody rediscovers them under a red gate.
 - **`live` is deselected from every development and integration gate**
   (`execution.py:109-119`). Evidence that only runs under `live` is asserted by no gate —
   the Epoptis OS-observation seam is currently in exactly that position (F138-09).
-- **`epoptis.dependency_reporting` is closed to new evidence in both directions**: an
-  equality ratchet over its covered set means any Epoptis test addition costs a
-  `CATALOG_CHANGE` sweep rather than a T1 (F138-11). The 11 unregistered nodes in the
-  inventory sit under the same prefix.
-- **The write-boundary guard does not see the process-temp roots.** It snapshots inside
-  the repo; node traces, T3 basetemps and the timing store are all machine-global under
-  `%TEMP%`, and only `E3/quality/tests/` redirects `tempfile.tempdir` — `E3/tests/` and
-  `devtools/tests/` do not (F138-06).
+- **The write-boundary guard also watches the three `%TEMP%` roots** (BL-138 AP-X-3-FIX,
+  F138-06). `gepetto-node-trace`, `gepetto-t3` and `gepetto-gate-timing` are
+  machine-global and outside every worktree, so the in-repo snapshot could not see them.
+  The guard now snapshots them too, one-directionally: a new entry is an alarm, a
+  disappearing one is not, since a real gate running on the same host prunes its own
+  timing window. It reads them at `tempfile.gettempdir()`, which the package conftest has
+  already redirected, so the check is safe to run beside a real gate.
+- **The `tempfile.tempdir` redirect covers all three E3 test packages, environment
+  included.** It was declared only in `E3/quality/tests/`; `E3/tests/` and
+  `devtools/tests/` now import the same fixture rather than restating it. Patching
+  `tempfile.tempdir` alone redirects the interpreter and nothing it spawns —
+  `devtools/tests/test_lane_exec.py` drove three real gate batches per run whose children
+  resolved the true `%TEMP%`, writing six node traces and three rows into the operator's
+  timing store, and evicting three real rows because the store keeps a window of 3. The
+  fixture sets `TMPDIR`/`TEMP`/`TMP` as well; a test whose subject is the true root opts
+  out by requesting `real_temp_root`.
 - **`dev.basetemp_privilege_isolation` attests more than its property text names**: the T0
   parallel heuristic tests live in a class that family owns (F138-07).
-- **Two E3-owned families have no matching E3 boundary prefix.** Latent only — both are
-  bounded, so the planner never reaches the boundary test (F138-08).
+- **A Family's declared fallback owner must be an owner `owner_for_path` can return for
+  the subtree it claims** (BL-138 AP-X-3-FIX, F138-08). Two E3-owned families declared
+  `OWNER:E3` over trees the boundary listed no prefix for; writing the rule down found
+  three more. The E3 boundary now names `Gepetto/Epoptis/`, `Gepetto/persistence/`,
+  `Gepetto/E3/tests/` and `Gepetto/E3/comms_harness/` as well. `complete` is untouched
+  and no plan moved — every added path is bound by a Family trigger, which
+  `owner_for_path` is never reached for; what changed is that the reason code and the
+  owner are true if a binding ever narrows. A surface with no owner declares
+  `fallback=GLOBAL`, which is how `Gepetto/E3/quality/` stays deliberately unmapped
+  without an exemption list. Held by
+  `test_devinfra_catalog.py::TestFallbackOwnersAreReachable`.
 - **Some bounded families do not execute their consumers.** `DERIVABLE_COMPLETE` is a
   claim that has not been audited by import analysis across the board (F138-05); a green
   bounded gate on those modules can still hide consumer breakage.
-- **`test_ports.py` carries an M2 cross-claim**, so one `EC/bootstrap/` file plans T2
-  where every sibling plans T1 (F138-10).
+- **A Family claim on another owner's test file is a real cost, and must be a real
+  consumer** (BL-138 AP-X-3-FIX, F138-10). `m2.config_dynamic_endpoint` named
+  `EC/bootstrap/tests/test_ports.py` as trigger and WIRING member; that module imports
+  nothing from `Gepetto.M2`, so it could not fail for an M2 reason, while the trigger
+  made one bootstrap test plan T2 over 36 Families and 2107 nodes where every sibling
+  planned T1 over 2. Both were removed; the M2 half of the port contract stays proven by
+  `test_service_config.py`, an ORACLE of the same Family. Held by
+  `test_m2_catalog.py::TestPortsIsNoLongerAnM2Surface`.
+- **`epoptis.dependency_reporting` selects its whole offline test directory** (BL-138
+  AP-X-3-FIX, F138-11). It used to enumerate eight modules and twenty-six node ids,
+  because `test_world_state.py` mixed three `live` tests among its offline ones and a
+  file-level member of a mixed module is credited with evidence the gate never runs
+  (D22-b). The mixing was removed rather than described: every `live` node in the package
+  now sits in `dependency_reporting/live_tests/`, so the offline directory can be claimed
+  by one member the way the persistence and drill trees are, and a test written later is
+  covered the day it lands. The 11 unregistered nodes in the inventory are that live
+  directory, and no required member claims them. Held by
+  `test_devinfra_catalog.py::TestDirectoryScopedFamilies` (partition, both directions)
+  and `::TestLiveDeselectionInteraction::test_no_module_mixes_live_and_offline_tests_any_more`.
 - **`PYTEST_XDIST_AUTO_NUM_WORKERS` is not guarded by the wrapper**, and it overrides
   `-n auto`. Provider children are protected only incidentally, by the `PYTEST_XDIST_`
   prefix sweep in `provider_environment` (`member_coverage.py:485-487`), whose stated

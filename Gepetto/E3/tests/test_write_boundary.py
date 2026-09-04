@@ -58,6 +58,7 @@ import hashlib
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -77,6 +78,15 @@ KNOWN_DATA_DIRS = (
     "Gepetto/EC/registry/data",
     "Gepetto/MK/governance/data",
 )
+
+# BL-138 AP-X-3-FIX (F138-06). The second class of live state: three roots the
+# quality machinery derives from `tempfile.gettempdir()`. Unlike the data
+# directories these are MACHINE-GLOBAL and outside every worktree, so nothing
+# above this line could ever see them and a suite writing there left no trace
+# any guard read. Enumerated rather than discovered, because the root also holds
+# every unrelated temporary file on the host: a discovery rule wide enough to
+# find these would alarm on the operating system.
+TEMP_ROOTS = ("gepetto-node-trace", "gepetto-t3", "gepetto-gate-timing")
 
 pytestmark = pytest.mark.process
 
@@ -106,6 +116,35 @@ def snapshot() -> dict[str, str]:
             except OSError as error:                    # locked by another process
                 out[relative] = f"unreadable:{error.errno}"
     return out
+
+
+def temp_residue(base: Path) -> dict[str, str]:
+    """Entry name -> owning root, for everything under the three temp roots.
+
+    Names only, never content: these are append-mostly working directories, and
+    the property is that a run leaves nothing behind, not that what is already
+    there is unchanged.
+    """
+    out: dict[str, str] = {}
+    for name in TEMP_ROOTS:
+        directory = base / name
+        if not directory.is_dir():
+            continue
+        for path in directory.iterdir():
+            out[f"{name}/{path.name}"] = name
+    return out
+
+
+def residue_difference(before: dict[str, str], after: dict[str, str]) -> list[str]:
+    """New entries only.
+
+    Deliberately one-directional, unlike `difference`. A real gate running on
+    this host at the same moment may legitimately write into these roots, and
+    the timing store prunes to a window as it does so -- so a DISAPPEARING entry
+    is not evidence of anything. An entry that appeared while a plain pytest run
+    was the only thing executing is.
+    """
+    return [f"created:   {name}" for name in sorted(set(after) - set(before))]
 
 
 def difference(before: dict[str, str], after: dict[str, str]) -> list[str]:
@@ -161,14 +200,63 @@ class TestSentinelCoverage:
         assert difference(before, {"a": "1"}) == ["removed:   b"]
         assert difference(before, {"a": "1", "b": "2", "c": "3"}) == ["created:   c"]
 
+    def test_the_residue_check_notices_an_injected_temp_root_write(self, tmp_path):
+        """Non-vacuity for the temp-root half, against a real injected write.
+
+        On a scratch base rather than the live roots: the check exists to catch
+        a write nobody meant to make, and a proof that makes one to prove it
+        would be the same defect wearing a test's name.
+        """
+        base = tmp_path / "systemp-scratch"
+        for name in TEMP_ROOTS:
+            (base / name).mkdir(parents=True)
+        before = temp_residue(base)
+        assert before == {}
+        assert residue_difference(before, temp_residue(base)) == []
+
+        (base / "gepetto-node-trace" / "abc-def.nodeids").write_text("x", encoding="utf-8")
+        assert residue_difference(before, temp_residue(base)) == [
+            "created:   gepetto-node-trace/abc-def.nodeids"
+        ]
+
+        # An entry that leaves is not an alarm: a real gate prunes its own
+        # timing window, and this guard must not fire on somebody else's run.
+        assert residue_difference(temp_residue(base), before) == []
+
 
 class TestWriteBoundary:
     def test_the_gate_scope_writes_nothing_outside_its_basetemp(self, tmp_path):
-        """The alarm. A difference here means some test wrote live state."""
+        """The alarm. A difference here means some test wrote live state.
+
+        Both classes in one child run, because they are one property and a
+        second full-scope run would double the most expensive test in the tree.
+
+        The temp roots are read at `tempfile.gettempdir()`, which the package
+        conftest has already pointed at this test's own directory -- so the
+        child inherits that root and a leak lands there instead of in the
+        operator's `%TEMP%`. That is what makes the check both non-vacuous and
+        safe to run beside a real gate: an uncovered suite still writes outside
+        its `tmp_path` and is still caught, while a genuine gate executing on
+        this host at the same moment writes somewhere this assertion cannot see.
+        """
+        temp_base = Path(tempfile.gettempdir())
         before = snapshot()
+        residue_before = temp_residue(temp_base)
         completed = run_gate_scope(tmp_path / "child-basetemp")
         after = snapshot()
+        residue = residue_difference(residue_before, temp_residue(temp_base))
         drift = difference(before, after)
+        assert residue == [], (
+            "the development-gate scope wrote into a machine-global temp root:\n"
+            + "\n".join(f"  {line}" for line in residue)
+            + f"\n\nroot: {temp_base}\n"
+            + "A suite outside `E3/quality/tests` reached "
+              "`tempfile.gettempdir()`. The redirect is a package conftest "
+              "importing `isolated_temp_root`; add it to the package that "
+              "leaked rather than to the test.\n"
+            + f"child exit: {completed.returncode}\n"
+            + completed.stdout[-1500:]
+        )
         assert drift == [], (
             "the development-gate scope wrote outside its basetemp:\n"
             + "\n".join(f"  {line}" for line in drift)

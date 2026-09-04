@@ -86,9 +86,25 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 # `complete=True` with a measured two-directional partition -- the proof is
 # `test_m2_catalog.py::TestM2CompletenessPartition`. Leaving it in this dict as
 # `False` would now assert the opposite of what was proved.
+#: The fence is on `complete`, which is the containment claim. BL-138
+#: AP-X-3-FIX (F138-08) widened E3's prefix list -- the map of what the owner is
+#: named for -- while leaving `complete=False` untouched, which is exactly the
+#: distinction this table exists to hold: a boundary may learn which trees it
+#: owns without claiming to have proven them.
 FENCED_BOUNDARIES = {
     "S1": (("Gepetto/EC/file_service/",), False),
-    "E3": (("Gepetto/E3/assessment/", "Gepetto/E3/devtools/", "tools/"), False),
+    "E3": (
+        (
+            "Gepetto/E3/assessment/",
+            "Gepetto/E3/comms_harness/",
+            "Gepetto/E3/devtools/",
+            "Gepetto/E3/tests/",
+            "Gepetto/Epoptis/",
+            "Gepetto/persistence/",
+            "tools/",
+        ),
+        False,
+    ),
 }
 #: Repaired and promoted, so it is neither fenced nor a capability registration.
 PROMOTED_BOUNDARIES = {

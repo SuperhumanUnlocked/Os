@@ -3,8 +3,8 @@
 # Title: "Live ProArt Smoke Test"
 # DocType: "Test"
 # System: "Gepetto"
-# Component: "Gepetto.Epoptis.DependencyReporting.Tests"
-# FilePath: "Gepetto/Epoptis/dependency_reporting/tests/test_live_smoke.py"
+# Component: "Gepetto.Epoptis.DependencyReporting.LiveTests"
+# FilePath: "Gepetto/Epoptis/dependency_reporting/live_tests/test_live_smoke.py"
 # Layer: "Validation"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
@@ -24,6 +24,10 @@ thing it observes — a stray ``uv sync``, a ``winget upgrade`` without
 by fingerprinting the machine before and after a full run.
 
 It is marked ``live`` so the offline suite stays offline; run it explicitly.
+
+BL-138 AP-X-3-FIX (F138-11) moved it here from ``../tests/``. Nothing about
+the test changed: the move is what lets the offline directory be claimed by a
+single catalog selector, since a directory member cannot exclude a file.
 """
 
 from __future__ import annotations
@@ -35,9 +39,12 @@ import pytest
 
 from Gepetto.Epoptis.dependency_reporting.adapters import STATUS_OK
 from Gepetto.Epoptis.dependency_reporting.report import generate_report, write_report
+from Gepetto.Epoptis.dependency_reporting.tests.fingerprint import (
+    REPO_ROOT,
+    drift,
+    fingerprint,
+)
 from Gepetto.Epoptis.dependency_reporting.worlds import WORLD_CHECKS
-
-from .fingerprint import REPO_ROOT, drift, fingerprint
 
 
 @pytest.mark.live

@@ -110,7 +110,6 @@ OBSERVATION_MODULES: tuple[str, ...] = (
 # BL-138 AP-10 WO-E: the master-guard drills, in their own module so that this
 # `cross` Family and the omissible drill surface are separately deselectable.
 HOOK_DRILLS = "Gepetto/E3/tests/test_hook_drills.py"
-_WORLD_STATE = f"{_REPORTING_TESTS}/test_world_state.py"
 # The hook Family triggers on the whole .githooks directory, and
 # .gitattributes lives in it: the bytes contract for the hooks is part of what a
 # change there can break, so the case that proves it has to be a member. It was
@@ -120,48 +119,26 @@ _HOOK_CHECKOUT_CONTRACT = (
     f"{DEV_LANES_HOOKS}::TestHookCheckoutContract::test_fresh_autocrlf_clone_keeps_posix_hook_bytes"
 )
 
-# D22-b. `test_world_state.py` holds three `live`-marked tests alongside its
-# offline ones, and D21's provider runs with `-m "not live"`. A file-level member
-# would therefore be credited with evidence the run never produced: the receipt
-# attests the whole file while pytest silently drops three of its tests. Naming
-# the offline tests instead makes the member set and the executed set the same
-# set, so nothing is attested that did not run.
+# BL-138 AP-X-3-FIX (F138-11) retired `_WORLD_STATE_OFFLINE`, the 26 node ids
+# that used to sit here, and the eight file selectors beside them.
 #
-# FUNCTION-level node ids, deliberately, not the 50 parametrised ones: a node id
-# carrying a parametrise argument (`[3.14-3.14.7-True]`) breaks the catalog every
-# time a case is added or a value is renamed, and each break costs a full
-# CATALOG_CHANGE gate. The live/offline split is clean at function granularity --
-# no function has both live and offline cases -- so these 26 select exactly the
-# 50 offline nodes and none of the 3 live ones. The catalog test proves that
-# against the live markers rather than trusting this comment.
-_WORLD_STATE_OFFLINE: tuple[str, ...] = (
-    "test_a_call_carrying_both_lock_modes_is_refused",
-    "test_a_call_with_neither_frozen_nor_locked_is_refused",
-    "test_a_conforming_environment_names_the_groups_it_was_projected_against",
-    "test_a_less_specific_pin_is_satisfied_by_any_matching_micro",
-    "test_a_missing_side_is_never_equal",
-    "test_a_non_uv_argv_is_refused",
-    "test_a_pin_the_environment_does_not_satisfy_violates",
-    "test_a_projection_that_could_not_be_taken_is_unknown_not_conforming",
-    "test_an_exact_environment_does_not_diverge",
-    "test_an_unreadable_version_gives_cannot_tell_not_no",
-    "test_every_argv_this_module_builds_passes_its_own_guard",
-    "test_every_reconciling_verb_is_refused",
-    "test_extraneous_is_reported_not_swallowed",
-    "test_flags_that_could_change_the_observed_state_are_refused",
-    "test_installed_distributions_reads_name_and_version_only",
-    "test_output_with_no_document_is_an_error_not_a_guess",
-    "test_pyvenv_contradiction_is_reported_rather_than_resolved",
-    "test_run_uv_cannot_bypass_the_guard",
-    "test_the_allowed_shape_passes",
-    "test_the_document_is_found_whichever_side_the_chatter_lands_on",
-    "test_the_four_sets_partition_the_union",
-    "test_the_null_observer_declines_loudly",
-    "test_the_required_flags_are_required",
-    "test_the_world_row_no_longer_reads_its_own_declaration_source",
-    "test_uv_lock_check_specifically_is_refused",
-    "test_versions_are_compared_by_pep_440_not_by_text",
-)
+# They existed for D22-b: `test_world_state.py` held three `live`-marked tests
+# among its offline ones, and D21's provider runs with `-m "not live"`, so a
+# file-level member would have been credited with evidence the run never
+# produced. Naming the offline tests kept the member set and the executed set
+# the same set -- but at the cost of a hand-maintained enumeration that a new
+# offline test in that module joined only if someone remembered, and that a new
+# module in the package did not join at all: the equality ratchet in
+# `test_devinfra_catalog.py` failed, and paying it cost a CATALOG_CHANGE gate.
+#
+# The mixing is gone instead of being described. Every `live` node in the
+# package now lives in `Gepetto/Epoptis/dependency_reporting/live_tests/`, a
+# sibling of the offline tests rather than a file among them, so the offline
+# directory can be claimed whole the way the persistence and drill trees are:
+# one member, no enumeration, and a test written later is covered the day it
+# lands. A directory member cannot exclude a file -- that is exactly why AP-10
+# WO-C gave one up for the drill tree -- so the file that had to be excluded was
+# moved out of the directory instead.
 
 
 def _member(
@@ -423,33 +400,11 @@ def scoped_families() -> tuple[EvidenceFamily, ...]:
             "Dependency observation, declaration loading, world state, and rendering stay contract-bound and free of observation interference; a lockfile change re-proves declaration truth, lock currency, environment population and interpreter conformity in both worlds, and proves nothing about the consumer impact of the versions it moved.",
             "dependency_reporting",
             "Gepetto/Epoptis/dependency_reporting",
-            (
-                f"{_REPORTING_TESTS}/test_adapters.py",
-                f"{_REPORTING_TESTS}/test_declarations.py",
-                # BL-138 AP-7b. Two modules the AP added, both file-level: each
-                # is wholly offline -- measured 0 nodes carrying `live` or
-                # `process` -- so a file member attests exactly what it executes,
-                # which is the D22-b condition the enumeration below exists to
-                # honour. They assert the transport every probe runs through and
-                # the cache three offline suites replay it from; neither had an
-                # assertion of its own before.
-                f"{_REPORTING_TESTS}/test_host_observation_cache.py",
-                f"{_REPORTING_TESTS}/test_liveness_and_output.py",
-                f"{_REPORTING_TESTS}/test_manifest_loader.py",
-                f"{_REPORTING_TESTS}/test_observation.py",
-                f"{_REPORTING_TESTS}/test_probes.py",
-                # BL-133 AP-2. The runtime-context module arrived in AP-1 carrying
-                # three live tests of its own, which would have forced a second
-                # node-level member set. They were moved into `test_live_smoke.py`
-                # instead — wholly live, named nowhere here — leaving this module
-                # offline end to end and file-level like its five neighbours. One
-                # mixed module is a documented exception (D22-b); two would be a
-                # shape.
-                f"{_REPORTING_TESTS}/test_runtime_context.py",
-                # File-level for the six modules that carry no live tests;
-                # node-level only where a file mixes the two (D22-b).
-                *(f"{_WORLD_STATE}::{name}" for name in _WORLD_STATE_OFFLINE),
-            ),
+            # One directory, holding every offline test in the package and no
+            # live one. `live_tests/` beside it is triggered by this Family (the
+            # trigger is the whole package root) and claimed by no member, which
+            # is the honest statement: its nodes never run in a gate.
+            (_REPORTING_TESTS,),
             # The two lockfiles, exactly — not the whole dependency-contract set.
             # This Family answers "do both worlds still read consistently", and a
             # lock is the file that decides that: `test_world_state.py` checks lock
@@ -558,11 +513,17 @@ def scoped_families() -> tuple[EvidenceFamily, ...]:
                     "::TestObservationCacheTakesALiveObservation",
                     MemberRole.NON_VACUITY,
                 ),
+                # BL-138 AP-X-3-FIX (F138-11). These two moved with S13 from
+                # `test_declarations.py` to `test_world_state.py`: they exercise
+                # `worlds.installed_distributions` and `worlds.site_packages`,
+                # which is that module's subject. They sat beside the
+                # upstream-declaration tests only because the AP that wrote them
+                # happened to be working in that file.
                 _member(
-                    f"{_REPORTING_TESTS}/test_declarations.py::TestInstalledMetadataIsRead"
+                    f"{_REPORTING_TESTS}/test_world_state.py::TestInstalledMetadataIsRead"
                 ),
                 _member(
-                    f"{_REPORTING_TESTS}/test_declarations.py::TestInstalledMetadataLive",
+                    f"{_REPORTING_TESTS}/test_world_state.py::TestInstalledMetadataLive",
                     MemberRole.NON_VACUITY,
                 ),
                 _member(
