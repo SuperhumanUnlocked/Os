@@ -32,6 +32,7 @@ DependsOn:
 
 import asyncio
 import logging
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from functools import partial
 from typing import TYPE_CHECKING, Optional
@@ -99,6 +100,26 @@ def _agent_refusal_codes(payload: object) -> str:
             f"{code}({field})" if isinstance(field, str) and field else code
         )
     return f" [{', '.join(codes)}]" if codes else ""
+
+
+@dataclass(frozen=True)
+class RefreshOutcome:
+    """Result of one operator-triggered refresh.
+
+    Frozen: a settled record of what the refresh found, not a handle onto
+    manager state that could drift after the fact.
+
+    ok=False means the refresh was REFUSED (an operation was in flight) and
+    nothing was observed, written or changed; `reason` says why.
+    """
+
+    ok: bool
+    control_state: str
+    readiness: str
+    attached_profile_id: Optional[str]
+    instance_id: Optional[str]
+    diagnostics: tuple[str, ...] = ()
+    reason: Optional[str] = None
 
 
 class RuntimeManager:
@@ -428,10 +449,21 @@ class RuntimeManager:
         return _instance_to_profile(instance, self.config.runtime_target)
 
     def _unresolved(self, diagnostic: str) -> ControlState:
-        """Settle as UNRESOLVED, publishing nothing."""
+        """Settle as UNRESOLVED, publishing nothing and keeping nothing.
+
+        Any previously published attach is dropped. At startup this is a no-op
+        (nothing is attached before the first verdict), but a re-reconciliation
+        can reach here with an attach already published — and an attach we can
+        no longer vouch for is worse than none: it names a profile and an
+        incarnation that may both be stale. Consistent with the readiness and
+        stop paths, which drop the same memory for the same reason.
+        """
         self._control_state = ControlState.UNRESOLVED
         self._control_diagnostic = diagnostic
         self._readiness = ReadinessState.INDETERMINATE
+        self._active_profile = None
+        self._instance_id = None
+        self._set_state(HeavyState.STOPPED)
         logger.warning("Control unresolved: %s", diagnostic)
         return self._control_state
 
@@ -686,6 +718,160 @@ class RuntimeManager:
         self._set_state(HeavyState.STOPPED)
         logger.warning("Readiness unresolved: %s", diagnostic)
         return self._readiness
+
+    # =========================================================================
+    # Refresh + Command Availability (BL-143 AP-2B WO-7b)
+    # =========================================================================
+
+    async def refresh(self) -> "RefreshOutcome":
+        """Operator-triggered re-reconciliation of the whole Heavy scope.
+
+        The same three steps startup runs — observe, settle control, evaluate
+        readiness — made available on demand. Deliberately NOT periodic: a
+        background loop would re-observe a device nobody asked about and turn a
+        transient agent outage into repeated writes. Refresh happens because
+        somebody asked.
+
+        Exclusive for its duration: it registers as the active operation, so a
+        concurrent load is refused with the same 409 a concurrent load gets, and
+        a second refresh is refused too. Refused refreshes change nothing.
+
+        Ends CONTROLLED or UNRESOLVED — never RECONCILING, which is a transient
+        "asking now" and would otherwise persist as a permanent unknown. Never
+        raises.
+        """
+        if self.is_operation_in_progress():
+            reason = "Another operation in progress"
+            logger.info("Refresh refused: %s", reason)
+            return self._refresh_outcome(ok=False, reason=reason)
+
+        task = asyncio.current_task()
+        self._active_task = task
+        try:
+            async with self._operation_lock:
+                return await self._refresh_locked()
+        finally:
+            # Only clear what we claimed; a nested owner keeps its own.
+            if self._active_task is task:
+                self._active_task = None
+
+    async def _refresh_locked(self) -> "RefreshOutcome":
+        """The refresh body. Holds _operation_lock; never raises."""
+        self._control_state = ControlState.RECONCILING
+        self._control_diagnostic = None
+        logger.info("Refresh: re-observing the Heavy scope")
+
+        try:
+            rows = self._heavy_rows()
+        except Exception as e:  # noqa: BLE001
+            self._unresolved(
+                f"refresh could not read the Registry ({type(e).__name__}: {e})"
+            )
+            return self._refresh_outcome()
+
+        try:
+            results = await reconcile_heavy_scope(
+                rows, self._observe, self._lifecycle_store,
+            )
+        except Exception as e:  # noqa: BLE001 — the reconciler is total, but a
+            self._unresolved(   # refresh must not depend on that to stay total
+                f"refresh observation failed ({type(e).__name__}: {e})"
+            )
+            return self._refresh_outcome()
+
+        try:
+            control_state = self.reconcile_control(results)
+            if (
+                control_state is ControlState.CONTROLLED
+                and self._active_profile is not None
+            ):
+                await self.evaluate_readiness()
+        except Exception as e:  # noqa: BLE001
+            self._unresolved(
+                f"refresh could not settle control ({type(e).__name__}: {e})"
+            )
+            return self._refresh_outcome()
+
+        # A refresh that ends still "asking" would be a permanent unknown.
+        if self._control_state is ControlState.RECONCILING:
+            self._unresolved("refresh ended without a verdict")
+
+        return self._refresh_outcome(results=results)
+
+    def _heavy_rows(self) -> list:
+        """The Heavy subset, drawn by the same helper startup uses so the two
+        paths cannot disagree about what Heavy means."""
+        # Local import: bootstrap imports from core/, so importing it at module
+        # scope here would couple the two directions for no benefit.
+        from ..bootstrap import select_heavy_rows
+        from Gepetto.EC.registry.store import RegistryStore
+
+        if self._registry_store is not None:
+            instances = self._registry_store.list_instances()
+        else:
+            with RegistryStore() as store:
+                instances = store.list_instances()
+        return select_heavy_rows(instances)
+
+    def _refresh_outcome(
+        self, *, ok: bool = True, reason: Optional[str] = None, results=None,
+    ) -> "RefreshOutcome":
+        """Snapshot the settled facts plus one diagnostic line per row."""
+        diagnostics: list[str] = []
+        for result in results or ():
+            line = f"{result.runtime_profile_id}[{result.action.value}]"
+            if result.diagnostic:
+                line += f": {result.diagnostic}"
+            diagnostics.append(line)
+        if self._control_diagnostic:
+            diagnostics.append(self._control_diagnostic)
+
+        return RefreshOutcome(
+            ok=ok,
+            control_state=self._control_state.value,
+            readiness=self._readiness.value,
+            attached_profile_id=self.get_attached_profile_id(),
+            instance_id=self._instance_id,
+            diagnostics=tuple(diagnostics),
+            reason=reason,
+        )
+
+    # --- Command availability: backend truth, rendered (never derived) by UI --
+
+    def can_start(self) -> bool:
+        """A start is offerable only when the scope is known, nothing is
+        attached and nothing else is running.
+
+        UNRESOLVED deliberately blocks it: starting a runtime while the scope
+        is unknown risks a second live Heavy in an exclusive slot.
+        """
+        return (
+            self._control_state is ControlState.CONTROLLED
+            and self._active_profile is None
+            and not self.is_operation_in_progress()
+        )
+
+    def can_stop(self) -> bool:
+        """A stop is offerable whenever a canonical target resolves — in ANY
+        control state.
+
+        This is the point of resolving from persisted facts: UNRESOLVED is
+        exactly when an operator most needs to stop something, and refusing
+        then would strand the runtime the Router lost track of.
+        """
+        return (
+            not self.is_operation_in_progress()
+            and self.resolve_stop_target() is not None
+        )
+
+    def can_refresh(self) -> bool:
+        """Refresh is offerable unless one is already running. RECONCILING
+        means a reconciliation is in flight, so asking again would only race
+        it."""
+        return (
+            self._control_state is not ControlState.RECONCILING
+            and not self.is_operation_in_progress()
+        )
 
     # =========================================================================
     # Profile Lookup

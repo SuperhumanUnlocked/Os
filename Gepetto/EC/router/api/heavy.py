@@ -28,10 +28,11 @@ DependsOn:
 
 import asyncio
 import logging
-from typing import Optional
+from typing import List, Optional
 
 import httpx2
 from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
 
 from ..config.runtimes_schema import (
     HeavyChatRequest,
@@ -289,6 +290,67 @@ async def stop_profile():
         ok=result["ok"],
         was_running=result["was_running"],
         was_cancelled=result["was_cancelled"],
+    )
+
+
+# =============================================================================
+# POST /api/heavy/refresh
+# =============================================================================
+
+class HeavyRefreshResponse(BaseModel):
+    """Response model for POST /api/heavy/refresh.
+
+    Defined next to its endpoint, per the DTO package contract: `dtos/ui/` is
+    reserved for the published UI contract, and request/response models bound
+    to FastAPI endpoints live here. This is NOT the heavy status DTO — surfacing
+    control facts on that contract is AP-3's decision.
+    """
+
+    control_state: str = Field(..., description="CONTROLLED | UNRESOLVED")
+    readiness: str = Field(..., description="READY | NOT_READY | INDETERMINATE")
+    attached_profile_id: Optional[str] = Field(
+        None, description="Profile currently attached, if any"
+    )
+    instance_id: Optional[str] = Field(
+        None, description="Incarnation identity of the attached runtime, if any"
+    )
+    diagnostics: List[str] = Field(
+        default_factory=list,
+        description="One line per observed row, plus the control diagnostic",
+    )
+
+
+@router.post("/refresh", response_model=HeavyRefreshResponse)
+async def refresh_runtime_state():
+    """
+    Re-reconcile the Heavy scope: observe, settle control, evaluate readiness.
+
+    Operator-triggered only — there is no background loop and no watchdog.
+
+    Errors:
+    - 409: another operation is in progress; nothing was observed or changed.
+    """
+    manager = _get_manager()
+
+    outcome = await manager.refresh()
+
+    if not outcome.ok:
+        logger.info("Refresh refused: %s", outcome.reason)
+        raise HTTPException(status_code=409, detail=outcome.reason)
+
+    logger.info(
+        "Refresh completed: control_state=%s readiness=%s attached=%s",
+        outcome.control_state, outcome.readiness, outcome.attached_profile_id,
+    )
+
+    # Field-by-field: `ok` and `reason` are transport concerns already expressed
+    # by the status code, and must not leak into the response contract.
+    return HeavyRefreshResponse(
+        control_state=outcome.control_state,
+        readiness=outcome.readiness,
+        attached_profile_id=outcome.attached_profile_id,
+        instance_id=outcome.instance_id,
+        diagnostics=list(outcome.diagnostics),
     )
 
 
