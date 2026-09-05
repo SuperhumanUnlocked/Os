@@ -261,18 +261,35 @@ async def load_profile(request: HeavyLoadRequest):
 @router.post("/stop", response_model=HeavyStopResponse)
 async def stop_profile():
     """
-    Stop current Heavy profile.
-    
-    If load is in progress, cancels it first.
-    Always returns 200 (idempotent).
+    Stop the canonical Heavy target.
+
+    If a load is in progress, cancels it first.
+
+    Errors:
+    - 409: no canonical stop target could be resolved, so nothing was
+      attempted. The detail names why. This replaces the former silent
+      200/ok:true, which reported success for a request that did nothing.
     """
     manager = _get_manager()
-    
+
     result = await manager.stop(cancel=True)
-    
-    logger.info(f"Stop completed: was_running={result['was_running']}, was_cancelled={result['was_cancelled']}")
-    
-    return HeavyStopResponse(**result)
+
+    if not result["ok"]:
+        logger.info("Stop refused: %s", result["reason"])
+        raise HTTPException(status_code=409, detail=result["reason"])
+
+    logger.info(
+        "Stop completed: was_running=%s, was_cancelled=%s, reason=%s",
+        result["was_running"], result["was_cancelled"], result["reason"],
+    )
+
+    # Field-by-field: `reason` is manager-side diagnostic detail and is not part
+    # of the published response contract (AP-3 owns any DTO change).
+    return HeavyStopResponse(
+        ok=result["ok"],
+        was_running=result["was_running"],
+        was_cancelled=result["was_cancelled"],
+    )
 
 
 # =============================================================================

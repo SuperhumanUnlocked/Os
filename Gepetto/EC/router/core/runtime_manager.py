@@ -57,7 +57,12 @@ from ._health import (
     health_poll,
     warmup,
 )
-from ._observation import ReadinessState, observe_runtime
+from ._observation import (
+    PresenceState,
+    ReadinessState,
+    indeterminate,
+    observe_runtime,
+)
 from ._reconciler import reconcile_heavy_scope
 
 if TYPE_CHECKING:
@@ -65,6 +70,10 @@ if TYPE_CHECKING:
     from Gepetto.EC.registry.store import RegistryStore
 
 logger = logging.getLogger(__name__)
+
+# Persisted statuses that claim something should be running, and therefore
+# make a row a candidate for the canonical stop target.
+_STOPPABLE_STATUSES = frozenset({"LOADING", "RUNNING"})
 
 
 def _agent_refusal_codes(payload: object) -> str:
@@ -458,6 +467,10 @@ class RuntimeManager:
     # Backstop around warmup. httpx's own timeout is the one that should fire;
     # this only catches a call that never returns at all.
     READINESS_WARMUP_GRACE_SEC = 2.0
+
+    # Per-observation timeout on the stop path. Short: a stop already ran
+    # its script and is only asking what is physically left.
+    STOP_OBSERVE_TIMEOUT_SEC = 5.0
 
     async def evaluate_readiness(self) -> ReadinessState:
         """Bounded readiness check for an attached runtime. Never raises.
@@ -1069,11 +1082,13 @@ class RuntimeManager:
 
     async def stop(self, cancel: bool = False) -> dict:
         """
-        Stop current Heavy profile. If a load is in progress and cancel=True,
-        sets cancel flag and waits for graceful termination.
-        Returns {"ok": True, "was_running": bool, "was_cancelled": bool}.
+        Stop the canonical Heavy target. If a load is in progress and
+        cancel=True, sets cancel flag and waits for graceful termination.
+
+        Returns {"ok": bool, "was_running": bool, "was_cancelled": bool,
+                 "reason": str | None}. ok=False means no canonical target
+        could be resolved, so nothing was attempted.
         """
-        was_running = self._active_profile is not None
         was_cancelled = False
 
         if cancel and self._active_task is not None and not self._active_task.done():
@@ -1087,47 +1102,274 @@ class RuntimeManager:
                 logger.warning("Load task did not finish within 10s after cancel")
 
         async with self._operation_lock:
-            await self._stop_internal()
+            outcome = await self._stop_internal()
 
-        return {"ok": True, "was_running": was_running, "was_cancelled": was_cancelled}
+        outcome["was_cancelled"] = was_cancelled
+        return outcome
 
-    async def _stop_internal(self) -> None:
+    def resolve_stop_target(self) -> Optional[ProfileConfig]:
+        """The canonical managed Heavy target, from PERSISTED facts only.
+
+        Never derived from observation: a stop must act on the runtime this
+        system is responsible for, not on whichever process happens to answer a
+        probe. Selecting by observation is how a foreign container of the same
+        name gets killed.
+
+        Resolution order:
+          1. the attached profile, if one is attached;
+          2. otherwise the single Heavy row persisted as LOADING or RUNNING.
+
+        Zero such rows means there is nothing to stop; more than one means the
+        exclusive-slot assumption is already broken and guessing between them
+        would be worse than refusing. Both answer None.
         """
-        Internal stop logic (must hold operation_lock).
+        if self._active_profile is not None:
+            return self._active_profile
+
+        try:
+            candidates = self._persisted_stop_candidates()
+        except Exception as e:  # noqa: BLE001 — a stop must not raise on a read
+            logger.warning(
+                "Stop target resolution could not read the Registry (%s: %s)",
+                type(e).__name__, e,
+            )
+            return None
+
+        if len(candidates) != 1:
+            logger.info(
+                "No canonical stop target: %d Heavy row(s) persisted as %s",
+                len(candidates), sorted(_STOPPABLE_STATUSES),
+            )
+            return None
+
+        try:
+            return self._project_row(candidates[0])
+        except Exception as e:  # noqa: BLE001
+            logger.warning(
+                "Stop target %s could not be projected from its Registry row "
+                "(%s: %s)", candidates[0], type(e).__name__, e,
+            )
+            return None
+
+    def _persisted_stop_candidates(self) -> list[str]:
+        """Heavy profile ids whose persisted status says something should be
+        running. Ollama is excluded by the same boundary the reconciler uses."""
+        from Gepetto.EC.registry.store import ALWAYS_ON_RUNTIMES, RegistryStore
+
+        if self._registry_store is not None:
+            instances = self._registry_store.list_instances()
+        else:
+            with RegistryStore() as store:
+                instances = store.list_instances()
+
+        return [
+            inst.runtime_profile_id
+            for inst in instances
+            if inst.runtime not in ALWAYS_ON_RUNTIMES
+            and inst.runtime_status in _STOPPABLE_STATUSES
+        ]
+
+    async def _stop_internal(self) -> dict:
         """
-        if not self._active_profile:
-            self._set_state(HeavyState.STOPPED)
-            return
+        Stop the canonical target and write OFF only on verified absence.
 
-        profile = self._active_profile
-        logger.info(f"Stopping profile {profile.id}")
+        Must hold operation_lock (see stop() and _pre_start_cleanup).
 
+        Sequence:
+          1. resolve the canonical target from persisted facts;
+          2. if attached with an incarnation identity, observe first — an ALIVE
+             runtime carrying a DIFFERENT identity is not the child we attached,
+             so the attach memory is dropped before anything is stopped;
+          3. run the stop script;
+          4. observe again, typed;
+          5. only a verified ABSENT reaches the reconciler, which owns the OFF
+             write. Anything else leaves the row exactly as it was.
+
+        There is deliberately NO unconditional OFF write: reporting a runtime
+        as stopped because a script exited zero is how a Registry row starts
+        lying about a container that is still serving.
+        """
+        target = self.resolve_stop_target()
+        if target is None:
+            reason = (
+                "no canonical Heavy stop target: nothing is attached and the "
+                "Registry does not persist exactly one LOADING/RUNNING row"
+            )
+            logger.info("Stop refused — %s", reason)
+            return {"ok": False, "was_running": False, "reason": reason}
+
+        was_running = self._active_profile is not None
+
+        # (2) Identity check before we act on anything.
+        if self._active_profile is not None and self._instance_id is not None:
+            target = await self._verify_attached_incarnation(target)
+            if target is None:
+                reason = (
+                    "attached incarnation was replaced and no canonical target "
+                    "remains"
+                )
+                logger.info("Stop refused — %s", reason)
+                return {"ok": False, "was_running": was_running, "reason": reason}
+
+        logger.info("Stopping canonical target %s", target.id)
         self._set_state(HeavyState.STOPPING, "Stopping container...")
 
+        # (3) Run the stop script. Its exit code is a hint, never a verdict.
+        await self._run_stop_script(target)
+
+        # (4) Ask what is physically there now.
+        observation = await self._observe_target(target)
+
+        # (5) Only verified absence may demote the row.
+        if observation.presence is PresenceState.ABSENT:
+            return await self._confirm_stopped(target, was_running)
+
+        return self._stop_unverified(target, observation, was_running)
+
+    async def _verify_attached_incarnation(
+        self, target: ProfileConfig
+    ) -> Optional[ProfileConfig]:
+        """Refuse to treat a replacement as the child we attached.
+
+        A live runtime under the same name but a different incarnation identity
+        is somebody else's process as far as this Router is concerned. The
+        attach memory is dropped and the target is re-resolved from persisted
+        facts, so the stop still proceeds against the row — but never on the
+        false premise that we are stopping our own child.
+        """
+        observation = await self._observe_target(target)
+        if observation.presence is not PresenceState.ALIVE:
+            return target
+        if observation.instance_id == self._instance_id:
+            return target
+
+        diagnostic = (
+            f"{target.id}: attached incarnation {self._instance_id} was replaced "
+            f"by {observation.instance_id}; the attach no longer describes the "
+            "running runtime"
+        )
+        logger.warning("Incarnation mismatch on stop: %s", diagnostic)
+        self._active_profile = None
+        self._instance_id = None
+        self._readiness = ReadinessState.INDETERMINATE
+        self._control_state = ControlState.UNRESOLVED
+        self._control_diagnostic = diagnostic
+
+        return self.resolve_stop_target()
+
+    async def _run_stop_script(self, target: ProfileConfig) -> None:
+        """Best-effort stop script. Never raises: the verdict comes from the
+        observation that follows, not from this."""
         try:
             result = await agent_post(
                 self._agent_url,
                 "/runtime/exec-script",
-                {"script": profile.stop_script, "argv": [profile.container_name]},
+                {"script": target.stop_script, "argv": [target.container_name]},
                 timeout=30.0,
             )
-            # Log but don't fail on stop errors (idempotent)
             if result.get("returncode", -1) != 0:
                 logger.warning(
-                    f"Stop script returned {result.get('returncode')}: "
-                    f"{result.get('stderr', '')[:100]}"
+                    "Stop script returned %s: %s",
+                    result.get("returncode"), result.get("stderr", "")[:100],
                 )
         except httpx2.HTTPError as e:
-            logger.warning(f"Agent2 stop error (continuing): {e}")
-        except Exception as e:
-            # Catch-all for JSON decode errors etc.
-            logger.warning(f"Stop error (continuing): {e}")
+            logger.warning("Agent2 stop error (continuing): %s", e)
+        except Exception as e:  # noqa: BLE001 — JSON decode etc.
+            logger.warning("Stop error (continuing): %s", e)
 
-        self._registry_write_status(profile.id, "OFF")
+    async def _observe_target(self, target: ProfileConfig):
+        """Typed observation of the target's workload. Total."""
+        name = (target.container_name or "").strip()
+        if not name:
+            return indeterminate(
+                workload_name="",
+                diagnostic=f"{target.id}: row carries no workload name to observe",
+            )
+        try:
+            return await self._observe(name, timeout=self.STOP_OBSERVE_TIMEOUT_SEC)
+        except Exception as e:  # noqa: BLE001
+            return indeterminate(
+                workload_name=name,
+                diagnostic=f"observer raised: {type(e).__name__}: {e}",
+            )
 
+    async def _confirm_stopped(
+        self, target: ProfileConfig, was_running: bool
+    ) -> dict:
+        """Verified absent: hand the row to the one component allowed to write
+        OFF, and act on its typed verdict."""
+        try:
+            row = self._read_row(target.id)
+        except Exception as e:  # noqa: BLE001
+            return self._stop_unresolved(
+                target, was_running,
+                f"{target.id}: stopped but its Registry row could not be read "
+                f"({type(e).__name__}: {e})",
+            )
+
+        try:
+            results = await reconcile_heavy_scope(
+                [row], self._observe, self._lifecycle_store,
+            )
+        except Exception as e:  # noqa: BLE001
+            return self._stop_unresolved(
+                target, was_running,
+                f"{target.id}: reconciliation after stop failed "
+                f"({type(e).__name__}: {e})",
+            )
+
+        if not results:
+            return self._stop_unresolved(
+                target, was_running, f"{target.id}: reconciliation returned no verdict"
+            )
+
+        action = results[0].action.value
+        if action in ("WROTE_OFF", "NOOP_OFF"):
+            self._active_profile = None
+            self._instance_id = None
+            self._control_state = ControlState.CONTROLLED
+            self._control_diagnostic = None
+            self._readiness = ReadinessState.INDETERMINATE
+            self._cancel_requested = False
+            self._health_attempted = 0
+            self._health_max = 0
+            self._effective_max_seq_len = None
+            self._set_state(HeavyState.STOPPED)
+            logger.info("Stop verified for %s (%s)", target.id, action)
+            return {"ok": True, "was_running": was_running, "reason": None}
+
+        return self._stop_unresolved(
+            target, was_running,
+            f"{target.id}: stop could not be confirmed [{action}]"
+            + (f": {results[0].diagnostic}" if results[0].diagnostic else ""),
+        )
+
+    def _stop_unverified(
+        self, target: ProfileConfig, observation, was_running: bool
+    ) -> dict:
+        """The script ran but the runtime is still there, or could not be seen."""
+        if observation.presence is PresenceState.ALIVE:
+            diagnostic = (
+                f"{target.id}: stop script ran but the runtime is still alive "
+                f"(instance_id={observation.instance_id})"
+            )
+        else:
+            diagnostic = (
+                f"{target.id}: stop could not be verified — "
+                f"{observation.physical_evidence.diagnostic or 'no observation'}"
+            )
+        return self._stop_unresolved(target, was_running, diagnostic)
+
+    def _stop_unresolved(
+        self, target: ProfileConfig, was_running: bool, diagnostic: str
+    ) -> dict:
+        """No OFF is written and the attach memory is dropped: we can no longer
+        vouch for what we hold. control_state carries the real answer."""
         self._active_profile = None
-        self._cancel_requested = False
-        self._health_attempted = 0
-        self._health_max = 0
-        self._effective_max_seq_len = None
+        self._instance_id = None
+        self._readiness = ReadinessState.INDETERMINATE
+        self._control_state = ControlState.UNRESOLVED
+        self._control_diagnostic = diagnostic
         self._set_state(HeavyState.STOPPED)
+        logger.warning("Stop unresolved: %s", diagnostic)
+        return {"ok": True, "was_running": was_running, "reason": diagnostic}
