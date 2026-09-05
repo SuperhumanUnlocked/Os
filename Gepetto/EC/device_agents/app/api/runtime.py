@@ -69,6 +69,17 @@ SCRIPTS_DIR = os.getenv("GEPETTO_SCRIPTS_DIR", "/opt/gepetto/profiles")
 
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
 
+EXEC_SCRIPT_TIMEOUT_SEC = 120
+
+# Injectable process runner — the SAME seam shape the docker probe uses
+# (platform/linux/container_inspector.py: `runner=subprocess.run`), placed on the
+# module instead of on the handler because a FastAPI handler cannot carry an
+# extra default argument: it would be parsed as a request parameter. Production
+# keeps `subprocess.run`; the route resolves this name at call time, so a test
+# displaces the one OS touchpoint and runs the whole route — script resolution,
+# argv construction, response mapping — on any platform.
+SCRIPT_RUNNER = subprocess.run
+
 
 def _validate_script_name(script: str) -> Path:
     """
@@ -108,11 +119,11 @@ async def exec_script(request: ExecScriptRequest) -> ExecScriptResponse:
 
     # IC-4: subprocess in asyncio.to_thread, shell=False, args as array
     result = await asyncio.to_thread(
-        subprocess.run,
+        SCRIPT_RUNNER,
         [str(script_path)] + request.argv,
         capture_output=True,
         text=True,
-        timeout=120,
+        timeout=EXEC_SCRIPT_TIMEOUT_SEC,
     )
 
     return ExecScriptResponse(

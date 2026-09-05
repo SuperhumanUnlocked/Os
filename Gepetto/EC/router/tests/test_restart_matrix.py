@@ -13,15 +13,16 @@ Owner: "Mirko Kubin"
 Maturity: "2 - Draft"
 Status: "Active"
 Summary: >
-  BL-143 AP-4 WO-11: a restart harness with a REAL wire. The real Device Agent
-  app is served by uvicorn on a loopback socket alongside a health endpoint and
-  an OpenAI-shaped warmup endpoint; docker is displaced behind the two
-  container_inspector seams by an in-memory device table; the Registry is a
-  migrated temp DB whose rows address the harness. restart() drives the real
-  startup chain of service.py on a fresh RuntimeManager. Nothing in the Router's
-  HTTP path is patched: health_poll, warmup, observe_runtime and
-  httpx2.AsyncClient are the shipped originals, and a request log proves the
-  traffic was real.
+  BL-143 AP-4 WO-11 (+ WO-15): a restart harness with a REAL wire. The real
+  Device Agent app is served by uvicorn on a loopback socket alongside a health
+  endpoint and an OpenAI-shaped warmup endpoint; the Agent's OS touchpoints are
+  displaced at their own seams by an in-memory device table -- docker behind the
+  two container_inspector seams, the profile script behind runtime.SCRIPT_RUNNER
+  -- so NO Agent route is shadowed; the Registry is a migrated temp DB whose
+  rows address the harness. restart() drives the real startup chain of
+  service.py on a fresh RuntimeManager. Nothing in the Router's HTTP path is
+  patched: health_poll, warmup, observe_runtime and httpx2.AsyncClient are the
+  shipped originals, and a request log proves the traffic was real.
 DocID: "router-test-restart-matrix-001"
 Visibility: "Visible"
 DependsOn:
@@ -38,11 +39,11 @@ from __future__ import annotations
 
 import inspect
 import json
+import subprocess
 import threading
 import time
 import unittest.mock
 from dataclasses import dataclass, field
-from functools import partial
 from pathlib import Path
 
 import httpx2
@@ -50,6 +51,7 @@ import pytest
 import uvicorn
 from fastapi import FastAPI, Request, Response
 
+from Gepetto.EC.device_agents.app.api import runtime as agent_runtime
 from Gepetto.EC.device_agents.app.core.models import (
     PresenceState as AgentPresenceState,
 )
@@ -123,14 +125,18 @@ class _Harness:
 
       GET  /runtime/workload/{name}/observation  the REAL device_agents route
       GET  /runtime/container/{name}/running     the REAL device_agents route
+      POST /runtime/exec-script                  the REAL device_agents route
       GET  /h                                    the profile's health_url
       POST /v1/chat/completions                  the profile's warmup endpoint
 
-    The first two are the shipped Agent app, mounted whole. Only its docker
-    touchpoint is displaced — `container_inspector.observe_container` and
-    `.container_running` read `devices` instead of shelling out, which is the
-    same seam the Agent's own suite uses (test_runtime_observation.py:310-315,
-    :365). Everything above that seam is production code.
+    The first three are the shipped Agent app, mounted whole — NO Agent route is
+    shadowed. Only the Agent's OS touchpoints are displaced, each at the seam
+    the Agent's own suite uses: `container_inspector.observe_container` and
+    `.container_running` read `devices` instead of shelling out
+    (test_runtime_observation.py:310-315, :365), and `runtime.SCRIPT_RUNNER`
+    runs `devices` instead of a profile script (test_runtime.py). Everything
+    above those seams — routing, request validation, script-path resolution
+    inside the bundle, response mapping — is production code.
     """
 
     base_url: str
@@ -200,11 +206,13 @@ class _Harness:
 
 
 def _build_app(harness_box: dict) -> FastAPI:
-    """The parent app: our two endpoints, then the whole real Agent beneath.
+    """The parent app: the profile's two endpoints, then the whole real Agent.
 
-    Route order matters and is the reason the mount comes last — Starlette
-    matches in registration order, and a `Mount("/")` matches everything, so
-    it has to be the fallback rather than the first thing tried.
+    The parent carries ONLY what the profile owns (`/h` and the warmup path) —
+    nothing under `/runtime/` — so every Agent route the Router calls is the
+    shipped one. The mount still comes last because a `Mount("/")` matches
+    everything and Starlette matches in registration order, so it has to be the
+    fallback rather than the first thing tried.
     """
     app = FastAPI()
 
@@ -230,33 +238,6 @@ def _build_app(harness_box: dict) -> FastAPI:
             media_type="application/json",
         )
 
-    @app.post(EXEC_SCRIPT_PATH)
-    async def exec_script(body: dict) -> Response:
-        """The ONE route that is a test double rather than the real Agent.
-
-        The Agent's own `/runtime/exec-script` shells out to a profile script
-        and is POSIX-only (device_agents/tests/test_runtime.py:48 skips it on
-        win32), so it cannot run here. Registering it on the parent shadows the
-        mounted app's copy — Starlette matches in registration order — while
-        `/runtime/workload/{name}/observation` and
-        `/runtime/container/{name}/running` still fall through to the real
-        Agent. The stop path's VERDICT therefore stays real: it comes from the
-        observation after this call, never from this call's return code
-        (runtime_manager.py:1631-1634, "its exit code is a hint, never a
-        verdict"), which is exactly the property the M6 variant exercises.
-        """
-        harness = harness_box["harness"]
-        harness.exec_calls.append(body)
-        if harness.stop_script_kills:
-            harness.kill_device(harness.stop_script_kills)
-        return Response(
-            content=json.dumps(
-                {"returncode": 0, "stdout": "stopped", "stderr": ""}
-            ).encode("utf-8"),
-            status_code=200,
-            media_type="application/json",
-        )
-
     @app.post(WARMUP_PATH)
     async def warmup_endpoint(_body: dict) -> Response:
         harness = harness_box["harness"]
@@ -270,8 +251,15 @@ def _build_app(harness_box: dict) -> FastAPI:
     return app
 
 
+# The profile scripts the Registry rows name. The REAL exec-script route
+# resolves and stat()s them inside the bundle before it runs anything, so they
+# have to exist as files — what they CONTAIN is irrelevant, because the injected
+# runner is what stands where the process would be.
+_PROFILE_SCRIPTS = ("vllm_start.sh", "vllm_stop.sh")
+
+
 @pytest.fixture(scope="module")
-def harness():
+def harness(tmp_path_factory):
     """One socket and one set of seam patches for the whole module.
 
     Module-scoped and thread-backed on purpose. `uvicorn.Server.run()` builds
@@ -309,9 +297,35 @@ def harness():
         device = state.devices.get(name)
         return bool(device and device.running)
 
+    def _run_script(argv, **_kwargs):
+        """Stands where the profile script's process would be (WO-15).
+
+        Called by the REAL exec-script route from its worker thread, with the
+        script path the route resolved inside the bundle. Recorded by script
+        NAME so the record stays about the profile rather than about a temp
+        directory, and so it reads the same as when a double served this route.
+
+        Returns 0 unconditionally: the stop path's verdict comes from the
+        observation that FOLLOWS this call, never from its exit code
+        (runtime_manager.py:1631-1634, "its exit code is a hint, never a
+        verdict"), which is exactly what the M6 variant exercises.
+        """
+        state.exec_calls.append(
+            {"script": Path(argv[0]).name, "argv": [str(a) for a in argv[1:]]}
+        )
+        if state.stop_script_kills:
+            state.kill_device(state.stop_script_kills)
+        return subprocess.CompletedProcess(argv, 0, "stopped", "")
+
+    bundle = tmp_path_factory.mktemp("agent-profiles")
+    for script in _PROFILE_SCRIPTS:
+        (bundle / script).write_text("#!/bin/sh")
+
     patcher = pytest.MonkeyPatch()
     patcher.setattr(container_inspector, "observe_container", _observe_container)
     patcher.setattr(container_inspector, "container_running", _container_running)
+    patcher.setattr(agent_runtime, "SCRIPTS_DIR", str(bundle))
+    patcher.setattr(agent_runtime, "SCRIPT_RUNNER", _run_script)
 
     config = uvicorn.Config(
         _build_app(box), host="127.0.0.1", port=0, log_level="warning",
@@ -1157,13 +1171,19 @@ class TestHarnessDiscipline:
         assert harness.base_url.startswith("http://127.0.0.1:")
         assert harness.base_url != CLOSED_AGENT_URL
 
-    def test_the_exec_script_double_is_the_only_shadowed_agent_route(self):
-        """Everything else under /runtime/ must reach the real Agent, or the
-        matrix would be grading a stub against itself."""
+    def test_no_agent_route_is_shadowed(self):
+        """Every route under /runtime/ must reach the real Agent, or the matrix
+        would be grading a stub against itself.
+
+        WO-15 emptied this set: `/runtime/exec-script` was the last shadow, kept
+        only because the route shelled out unconditionally. With the process
+        behind an injected runner the route runs here like the other two, so the
+        parent app owns nothing under /runtime/ at all.
+        """
         from Gepetto.EC.router.tests import test_restart_matrix as module
 
         shadowed = {
             route.path for route in module._build_app({"harness": None}).routes
             if getattr(route, "path", "").startswith("/runtime/")
         }
-        assert shadowed == {EXEC_SCRIPT_PATH}
+        assert shadowed == set()

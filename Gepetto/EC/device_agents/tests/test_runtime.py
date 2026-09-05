@@ -12,8 +12,8 @@
 # Status: "Active"
 # Summary: >
 #   Unit tests for device-agent runtime endpoints (exec-script, container
-#   status, Ollama lifecycle/discovery). Mocks subprocess.run and httpx2 for
-#   isolation; no real systemctl/docker invocation.
+#   status, Ollama lifecycle/discovery). Displaces the injected process runner
+#   and httpx2 for isolation; no real systemctl/docker invocation.
 # DocID: "da-test-runtime-001"
 # Visibility: "Visible"
 # Calls:
@@ -25,18 +25,19 @@
 # ---
 """
 Tests for Agent2 runtime endpoints.
-Mocks subprocess.run and httpx2 for isolation.
+Displaces the injected process runner and httpx2 for isolation.
 """
 
-import os
 import subprocess
 import sys
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
+from Gepetto.EC.device_agents.app.api import runtime as runtime_api
 from Gepetto.EC.device_agents.app.main import app
 from Gepetto.EC.device_agents.app.platform.linux import service_manager
 
@@ -44,44 +45,177 @@ client = TestClient(app)
 
 
 # === exec-script ===
+#
+# The route's ONE OS touchpoint is `runtime.SCRIPT_RUNNER`. Displacing it (the
+# same seam idiom as the docker probe) leaves script resolution, argv
+# construction, the thread offload and the response mapping running for real, so
+# these cases are route-level evidence on every platform rather than a POSIX
+# rehearsal. The real-execution case at the end keeps UNMOCKED execution covered
+# where a `#!` script is actually executable.
 
-@pytest.mark.skipif(sys.platform == "win32", reason="posix-only: hardcodes /tmp scripts dir and asserts a POSIX-resolved script path (exec-script endpoint is orthogonal to the platform seam)")
-@patch("Gepetto.EC.device_agents.app.api.runtime.asyncio.to_thread")
-@patch("Gepetto.EC.device_agents.app.api.runtime.SCRIPTS_DIR", "/tmp/test-scripts")
-def test_exec_script_success(mock_to_thread):
-    """Successful script execution returns stdout/stderr/returncode."""
-    scripts_dir = "/tmp/test-scripts"
-    os.makedirs(scripts_dir, exist_ok=True)
-    script_path = os.path.join(scripts_dir, "start.sh")
-    with open(script_path, "w") as f:
-        f.write("#!/bin/bash\n")
 
-    mock_result = MagicMock()
-    mock_result.returncode = 0
-    mock_result.stdout = "container started"
-    mock_result.stderr = ""
-    mock_to_thread.return_value = mock_result
+class _RecordingRunner:
+    """Stands in for `subprocess.run` at the route's process boundary.
+
+    Returns a real `subprocess.CompletedProcess` rather than a MagicMock: the
+    route reads `.returncode/.stdout/.stderr`, and a mock would answer to a
+    misspelled attribute just as happily as to the right one.
+    """
+
+    def __init__(self, *, returncode=0, stdout="", stderr="", raises=None):
+        self.returncode = returncode
+        self.stdout = stdout
+        self.stderr = stderr
+        self.raises = raises
+        self.calls = []
+
+    def __call__(self, argv, **kwargs):
+        self.calls.append((list(argv), dict(kwargs)))
+        if self.raises is not None:
+            raise self.raises
+        return subprocess.CompletedProcess(
+            argv, self.returncode, self.stdout, self.stderr
+        )
+
+    def _only_call(self):
+        assert len(self.calls) == 1, f"expected exactly one run, got {len(self.calls)}"
+        return self.calls[0]
+
+    @property
+    def argv(self):
+        return self._only_call()[0]
+
+    @property
+    def kwargs(self):
+        return self._only_call()[1]
+
+
+@pytest.fixture
+def scripts_dir(tmp_path, monkeypatch):
+    """A real bundle directory on THIS platform, installed as SCRIPTS_DIR.
+
+    tmp_path instead of a hardcoded POSIX path: the latter resolves to a drive
+    root on Windows, which is what made the expected script path
+    platform-dependent and forced the old success case to skip on win32.
+    """
+    bundle = tmp_path / "profiles"
+    bundle.mkdir()
+    monkeypatch.setattr(runtime_api, "SCRIPTS_DIR", str(bundle))
+    return bundle
+
+
+def _install(bundle, name):
+    """Put a script in the bundle; return the path the route must resolve to."""
+    (bundle / name).write_text("#!/bin/sh\n")
+    return Path(runtime_api.SCRIPTS_DIR).resolve() / name
+
+
+def test_exec_script_production_runner_is_subprocess_run():
+    """The seam's default is the real thing — injection is a test affordance,
+    not a production indirection."""
+    assert runtime_api.SCRIPT_RUNNER is subprocess.run
+
+
+def test_exec_script_success(scripts_dir, monkeypatch):
+    """rc 0 -> 200 carrying the process's returncode/stdout/stderr."""
+    _install(scripts_dir, "start.sh")
+    runner = _RecordingRunner(returncode=0, stdout="container started", stderr="")
+    monkeypatch.setattr(runtime_api, "SCRIPT_RUNNER", runner)
 
     resp = client.post("/runtime/exec-script", json={"script": "start.sh", "argv": ["0.85"]})
+
     assert resp.status_code == 200
-    data = resp.json()
-    assert data["returncode"] == 0
-    assert data["stdout"] == "container started"
-    assert data["stderr"] == ""
-
-    # Verify subprocess called correctly (IC-4: shell=False, args as array)
-    mock_to_thread.assert_called_once()
-    call_args = mock_to_thread.call_args
-    assert call_args[0][0] is subprocess.run
-    assert call_args[0][1] == [script_path, "0.85"]
-
-    os.remove(script_path)
+    assert resp.json() == {
+        "returncode": 0,
+        "stdout": "container started",
+        "stderr": "",
+    }
 
 
-@patch("Gepetto.EC.device_agents.app.api.runtime.SCRIPTS_DIR", "/tmp/test-scripts-empty")
-def test_exec_script_not_found():
+def test_exec_script_argv_is_resolved_script_plus_request_argv(scripts_dir, monkeypatch):
+    """IC-4: shell=False, args as an array — the path resolved inside the bundle
+    first, the request's argv appended in order, nothing else."""
+    expected = _install(scripts_dir, "start.sh")
+    runner = _RecordingRunner()
+    monkeypatch.setattr(runtime_api, "SCRIPT_RUNNER", runner)
+
+    resp = client.post(
+        "/runtime/exec-script", json={"script": "start.sh", "argv": ["0.85", "--flag"]}
+    )
+
+    assert resp.status_code == 200
+    assert runner.argv == [str(expected), "0.85", "--flag"]
+
+
+def test_exec_script_empty_argv_runs_the_bare_script(scripts_dir, monkeypatch):
+    """No argv -> the script alone, not an empty string argument."""
+    expected = _install(scripts_dir, "start.sh")
+    runner = _RecordingRunner()
+    monkeypatch.setattr(runtime_api, "SCRIPT_RUNNER", runner)
+
+    resp = client.post("/runtime/exec-script", json={"script": "start.sh"})
+
+    assert resp.status_code == 200
+    assert runner.argv == [str(expected)]
+
+
+def test_exec_script_propagates_capture_and_timeout(scripts_dir, monkeypatch):
+    """The bounded timeout and the capture settings reach the process: an
+    uncapped runtime script would hold an Agent worker thread indefinitely."""
+    _install(scripts_dir, "start.sh")
+    runner = _RecordingRunner()
+    monkeypatch.setattr(runtime_api, "SCRIPT_RUNNER", runner)
+
+    resp = client.post("/runtime/exec-script", json={"script": "start.sh"})
+
+    assert resp.status_code == 200
+    assert runner.kwargs == {
+        "capture_output": True,
+        "text": True,
+        "timeout": runtime_api.EXEC_SCRIPT_TIMEOUT_SEC,
+    }
+    # Pinned literally as well, so a silent retune of the constant fails here.
+    assert runtime_api.EXEC_SCRIPT_TIMEOUT_SEC == 120
+
+
+def test_exec_script_nonzero_exit(scripts_dir, monkeypatch):
+    """A failing script is a reported outcome, not an HTTP error: the Router
+    reads the return code and decides (exit code is a hint, never a verdict)."""
+    _install(scripts_dir, "fail.sh")
+    runner = _RecordingRunner(returncode=1, stdout="", stderr="error occurred")
+    monkeypatch.setattr(runtime_api, "SCRIPT_RUNNER", runner)
+
+    resp = client.post("/runtime/exec-script", json={"script": "fail.sh"})
+
+    assert resp.status_code == 200
+    assert resp.json() == {"returncode": 1, "stdout": "", "stderr": "error occurred"}
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        subprocess.TimeoutExpired(cmd="start.sh", timeout=120),
+        OSError("Exec format error"),
+    ],
+    ids=["timeout", "oserror"],
+)
+def test_exec_script_runner_failure_is_not_swallowed(scripts_dir, monkeypatch, failure):
+    """The route has NO handler for a failing process launch, and that is the
+    shipped contract. Pinned in both readings: the exception propagates (nothing
+    quietly turns a launch failure into rc 0) and the caller meets a 500 on the
+    wire, which is a different fact from "the script ran and failed"."""
+    _install(scripts_dir, "start.sh")
+    monkeypatch.setattr(runtime_api, "SCRIPT_RUNNER", _RecordingRunner(raises=failure))
+
+    with pytest.raises(type(failure)):
+        client.post("/runtime/exec-script", json={"script": "start.sh"})
+
+    wire = TestClient(app, raise_server_exceptions=False)
+    assert wire.post("/runtime/exec-script", json={"script": "start.sh"}).status_code == 500
+
+
+def test_exec_script_not_found(scripts_dir):
     """Missing script returns 404."""
-    os.makedirs("/tmp/test-scripts-empty", exist_ok=True)
     resp = client.post("/runtime/exec-script", json={"script": "nonexistent.sh"})
     assert resp.status_code == 404
 
@@ -99,28 +233,25 @@ def test_exec_script_path_traversal_backslash():
     assert resp.status_code == 400
 
 
-@patch("Gepetto.EC.device_agents.app.api.runtime.asyncio.to_thread")
-@patch("Gepetto.EC.device_agents.app.api.runtime.SCRIPTS_DIR", "/tmp/test-scripts")
-def test_exec_script_nonzero_exit(mock_to_thread):
-    """Script with non-zero exit still returns 200 with returncode."""
-    os.makedirs("/tmp/test-scripts", exist_ok=True)
-    script_path = os.path.join("/tmp/test-scripts", "fail.sh")
-    with open(script_path, "w") as f:
-        f.write("#!/bin/bash\n")
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="posix-only: executes a real `#!` script. The cases above prove the "
+           "route on every platform; this one proves the seam's production "
+           "default actually runs a process on the deploy platform.",
+)
+def test_exec_script_executes_a_real_script_posix(scripts_dir):
+    """No injection: the shipped `subprocess.run` runs an executable script."""
+    script = scripts_dir / "echo.sh"
+    script.write_text('#!/bin/sh\necho "ran $1"\nprintf noise >&2\n')
+    script.chmod(0o755)
 
-    mock_result = MagicMock()
-    mock_result.returncode = 1
-    mock_result.stdout = ""
-    mock_result.stderr = "error occurred"
-    mock_to_thread.return_value = mock_result
+    resp = client.post("/runtime/exec-script", json={"script": "echo.sh", "argv": ["once"]})
 
-    resp = client.post("/runtime/exec-script", json={"script": "fail.sh"})
     assert resp.status_code == 200
     data = resp.json()
-    assert data["returncode"] == 1
-    assert data["stderr"] == "error occurred"
-
-    os.remove(script_path)
+    assert data["returncode"] == 0
+    assert data["stdout"].strip() == "ran once"
+    assert data["stderr"] == "noise"
 
 
 # === container status ===
