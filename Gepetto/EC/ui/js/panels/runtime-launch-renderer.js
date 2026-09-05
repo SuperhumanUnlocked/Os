@@ -163,6 +163,7 @@ const RuntimeLaunchRenderer = {
         <div class="runtime-state-display">
           <span class="state-text"></span>
         </div>
+        ${isOllama ? '' : this.renderControlAxis(slot, runtimeId)}
         ${infoSection}
         <div class="runtime-params">
           ${groups}
@@ -225,34 +226,64 @@ const RuntimeLaunchRenderer = {
   },
 
   renderButtons(slot, runtimeId, state) {
-    // Initial recovery-state-aware paint; updateButtonStates() keeps these in sync live.
+    // Initial paint. The state-name ladder that used to live here is gone
+    // (BL-143 AP-3): gating comes from the backend can_* flags through the one
+    // shared helper, so this paint and the live repaint in
+    // runtime-launch-panel.js `updateButtonStates()` cannot diverge again.
+    // `state` is no longer read for gating and is kept only for the signature.
+    const heavy = this.store && this.store.getActiveHeavy
+      ? this.store.getActiveHeavy()
+      : null;
     const stale = this.store && this.store.getStatusQuality
       ? this.store.getStatusQuality() === 'UNKNOWN_STATUS_STALE'
       : false;
-    const recovery = state === 'UNKNOWN_RUNNING_PROFILE';
 
-    let startDisabled = ['STARTING', 'CHECKING', 'WARMING', 'READY',
-                         'RECOVERY_RUNNING', 'UNKNOWN_RUNNING_PROFILE'].includes(state);
-    let stopDisabled = ['OFF', 'STOPPED', 'STOPPING', 'UNKNOWN'].includes(state);
-    let stopLabel = 'Stop';
-
-    if (stale) {
-      startDisabled = true;
-      stopDisabled = true;
-    } else if (recovery) {
-      startDisabled = true;
-      stopDisabled = false;
-      stopLabel = 'Recovery stop';
-    } else if (state === 'RECOVERY_RUNNING') {
-      stopDisabled = false;
-    }
+    const gate = window.RuntimeControlGating.decide(heavy, { stale });
+    const why = window.RuntimeControlGating.explain(heavy, { stale });
 
     return `
-      <div class="runtime-buttons">
-        <button id="btn-start-${slot}-${runtimeId}" class="btn-start" ${startDisabled ? 'disabled' : ''}>Start</button>
-        <button id="btn-stop-${slot}-${runtimeId}" class="btn-stop" ${stopDisabled ? 'disabled' : ''}>${stopLabel}</button>
+      <div class="runtime-buttons" title="${this.escapeHtml(why)}">
+        <button id="btn-start-${slot}-${runtimeId}" class="btn-start" ${gate.start.disabled ? 'disabled' : ''}>${gate.start.label}</button>
+        <button id="btn-stop-${slot}-${runtimeId}" class="btn-stop" ${gate.stop.disabled ? 'disabled' : ''}>${gate.stop.label}</button>
+        <button id="btn-refresh-${slot}-${runtimeId}" class="btn-refresh" ${gate.refresh.disabled ? 'disabled' : ''}>${gate.refresh.label}</button>
       </div>
     `;
+  },
+
+  /**
+   * Control-axis readout: what the Router knows it controls.
+   *
+   * Rendered OVER the lifecycle state, not beside it — `control_state` is the
+   * fact that decides whether commands are offered, and it is invisible in
+   * `state`. An UNRESOLVED scope while `state` reads STOPPED is precisely the
+   * case the operator must see, and precisely the one the old UI hid.
+   */
+  renderControlAxis(slot, runtimeId) {
+    const heavy = this.store && this.store.getActiveHeavy
+      ? this.store.getActiveHeavy()
+      : null;
+    if (!heavy) return '';
+
+    const control = heavy.controlState || 'UNKNOWN';
+    const readiness = heavy.readiness || 'UNKNOWN';
+    const cssClass = `control-state-${String(control).toLowerCase()}`;
+
+    const parts = [
+      `<span class="control-state ${cssClass}">${this.escapeHtml(control)}</span>`,
+      `<span class="control-readiness">readiness: ${this.escapeHtml(readiness)}</span>`,
+    ];
+
+    // Short form: the incarnation identity is for recognising a RESTART, not
+    // for reading in full. Full value stays available as the title.
+    if (heavy.instanceId) {
+      const full = String(heavy.instanceId);
+      const short = full.length > 12 ? `${full.slice(0, 12)}…` : full;
+      parts.push(
+        `<span class="control-instance" title="${this.escapeHtml(full)}">instance: ${this.escapeHtml(short)}</span>`
+      );
+    }
+
+    return `<div class="control-axis" id="control-axis-${slot}-${runtimeId}">${parts.join(' ')}</div>`;
   },
 
   renderOllamaInfo(runtimeSpec) {

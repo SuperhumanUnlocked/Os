@@ -18,8 +18,8 @@
 #   read-only view used by `/router/api/clients/{slot_id}/status`.
 #   RuntimeStatusUiDTO is the response_model for `/router/api/heavy/status`.
 #   HeavyProfileResponse / HeavyProfilesResponse / HeavyLoadResponse /
-#   HeavyStopResponse / HeavyResolvePreviewResponse are response wrappers
-#   for `/router/api/heavy/*`.
+#   HeavyStopResponse / HeavyRefreshResponse / HeavyResolvePreviewResponse
+#   are response wrappers for `/router/api/heavy/*`.
 #   OllamaModelResponse / OllamaModelsResponse / OllamaDaemonStartResponse /
 #   OllamaDaemonStopResponse / OllamaDaemonStatusResponse cover
 #   `/router/api/ollama/*`.
@@ -196,22 +196,32 @@ class ClientRuntimeStatusDTO(BaseModel):
 class RuntimeStatusUiDTO(BaseModel):
     """Response model for `GET /router/api/heavy/status`.
 
-    The legacy heavy-slot state machine (lower-case states like
-    ``"idle"`` / ``"loading"``) is intentionally NOT mapped onto
-    the per-profile `RuntimeStatusLiteral` (uppercase) — these are
-    two distinct state machines.
+    Two axes, deliberately separate (BL-143 AP-3).
 
-    `state` is kept as `str` rather than `Literal[...]`: the legacy
-    heavy state machine is broader than the per-profile one and a
-    precise enum here would be a contract tightening that the current
-    UI contract did not need to take on.
+    `state` is the heavy-slot lifecycle (`HeavyState`, uppercase:
+    STOPPED / STARTING / CHECKING / WARMING / READY / RUNNING /
+    STOPPING / ERROR). It is intentionally NOT mapped onto the
+    per-profile `RuntimeStatusLiteral` — these are two distinct state
+    machines. It stays `str` rather than `Literal[...]`: the heavy
+    state machine is broader than the per-profile one and a precise
+    enum here would be a contract tightening the UI contract did not
+    need to take on.
+
+    `control_state` / `readiness` / `instance_id` and the three `can_*`
+    flags are the control axis: what this Router KNOWS it controls, and
+    which commands it will therefore accept. They are backend truth that
+    the UI renders — never derives. `control_state` in particular is a
+    scope-global fact and is not a function of `state`: a RUNNING
+    runtime can sit under an UNRESOLVED scope, which is exactly the
+    re-acquisition case the third example shows.
     """
 
     model_config = ConfigDict(
         json_schema_extra={
             "examples": [
+                # Router-started runtime, scope resolved, serving.
                 {
-                    "state": "running",
+                    "state": "READY",
                     "active_profile_id": "vllm-qwen3-8b-fp4",
                     "active_runtime": "vllm",
                     "since": "2026-05-03T12:14:08+00:00",
@@ -219,9 +229,16 @@ class RuntimeStatusUiDTO(BaseModel):
                     "activity": "serving",
                     "health_checks": {"http_ready": True, "model_loaded": True},
                     "warnings": [],
+                    "control_state": "CONTROLLED",
+                    "readiness": "READY",
+                    "instance_id": "vllm-qwen3-8b-fp4@7f3c1a",
+                    "can_start": False,
+                    "can_stop": True,
+                    "can_refresh": True,
                 },
+                # Nothing attached, scope resolved: the only startable case.
                 {
-                    "state": "idle",
+                    "state": "STOPPED",
                     "active_profile_id": None,
                     "active_runtime": None,
                     "since": "2026-05-03T09:02:11+00:00",
@@ -229,11 +246,37 @@ class RuntimeStatusUiDTO(BaseModel):
                     "activity": None,
                     "health_checks": None,
                     "warnings": [],
+                    "control_state": "CONTROLLED",
+                    "readiness": "NOT_READY",
+                    "instance_id": None,
+                    "can_start": True,
+                    "can_stop": False,
+                    "can_refresh": True,
+                },
+                # Re-acquired at startup: attached and alive, but this process
+                # never ran the health poll, so readiness is INDETERMINATE and
+                # the scope stayed UNRESOLVED. Start is refused, stop is not.
+                {
+                    "state": "RUNNING",
+                    "active_profile_id": "vllm-qwen3-8b-fp4",
+                    "active_runtime": "vllm",
+                    "since": "2026-05-03T08:41:52+00:00",
+                    "last_error": None,
+                    "activity": None,
+                    "health_checks": None,
+                    "warnings": [],
+                    "control_state": "UNRESOLVED",
+                    "readiness": "INDETERMINATE",
+                    "instance_id": "vllm-qwen3-8b-fp4@2b90de",
+                    "can_start": False,
+                    "can_stop": True,
+                    "can_refresh": True,
                 },
             ]
         }
     )
 
+    # --- Lifecycle axis (unchanged since BL-051) -----------------------------
     state: str
     active_profile_id: Optional[str]
     active_runtime: Optional[str]
@@ -242,6 +285,34 @@ class RuntimeStatusUiDTO(BaseModel):
     activity: Optional[str]
     health_checks: Optional[dict]
     warnings: List[dict]
+
+    # --- Control axis (BL-143 AP-3) ------------------------------------------
+    # Required, no defaults: a control fact the producer forgot to supply must
+    # fail loudly here rather than reach the UI as a plausible-looking default.
+    control_state: str = Field(
+        ...,
+        description="Scope-global control state: RECONCILING | CONTROLLED | UNRESOLVED",
+    )
+    readiness: str = Field(
+        ...,
+        description=(
+            "Readiness axis, independent of control state and of `state`: "
+            "READY | NOT_READY | INDETERMINATE"
+        ),
+    )
+    instance_id: Optional[str] = Field(
+        ...,
+        description="Incarnation identity of the attached runtime, if any",
+    )
+    can_start: bool = Field(
+        ..., description="Backend truth: a start is offerable. Render, never derive."
+    )
+    can_stop: bool = Field(
+        ..., description="Backend truth: a stop is offerable. Render, never derive."
+    )
+    can_refresh: bool = Field(
+        ..., description="Backend truth: a refresh is offerable. Render, never derive."
+    )
 
 
 # ============================================
@@ -277,10 +348,48 @@ class HeavyLoadResponse(BaseModel):
 
 
 class HeavyStopResponse(BaseModel):
-    """Response model for POST /api/heavy/stop."""
+    """Response model for POST /api/heavy/stop.
+
+    `reason` carries the manager's own account of what the stop did on an
+    ``ok: true`` result — notably the unverified stop, where the command was
+    issued but the runtime's disappearance could not be confirmed. Optional
+    because an ordinary verified stop has nothing to add. A refusal never
+    arrives here: ``ok: false`` is a 409 whose detail is the reason.
+    """
     ok: bool
     was_running: bool
     was_cancelled: bool
+    reason: Optional[str] = Field(
+        None,
+        description="Manager account of an ok stop (e.g. an unverified stop); None when unremarkable.",
+    )
+
+
+class HeavyRefreshResponse(BaseModel):
+    """Response model for POST /api/heavy/refresh.
+
+    Published here rather than beside its endpoint (BL-143 AP-3): the control
+    facts it carries are UI contract, and `dtos/ui/` is where the UI contract
+    lives. Deliberately NOT the heavy status DTO — `/status` answers with
+    :class:`RuntimeStatusUiDTO`, which carries the same control axis as part
+    of a full status snapshot; this is the narrower reconcile receipt, and it
+    adds `diagnostics`, which status does not carry.
+    """
+
+    control_state: str = Field(
+        ..., description="RECONCILING | CONTROLLED | UNRESOLVED"
+    )
+    readiness: str = Field(..., description="READY | NOT_READY | INDETERMINATE")
+    attached_profile_id: Optional[str] = Field(
+        None, description="Profile currently attached, if any"
+    )
+    instance_id: Optional[str] = Field(
+        None, description="Incarnation identity of the attached runtime, if any"
+    )
+    diagnostics: List[str] = Field(
+        default_factory=list,
+        description="One line per observed row, plus the control diagnostic",
+    )
 
 
 class HeavyResolvePreviewResponse(BaseModel):

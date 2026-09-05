@@ -42,30 +42,36 @@ const RSS_RUNTIMES = ['vllm', 'tensorrt', 'ollama'];
 const RSS_HEAVY_RUNTIMES = ['vllm', 'tensorrt'];
 
 // Lifecycle states that mean "up or coming up" — used for isRunning /
-// isSelectorLocked. Superset of the legacy panel lock condition
-// ({READY,STARTING,CHECKING,WARMING}) by two store-owned sentinels:
-//   RECOVERY_RUNNING       — Heavy manager idle but the registry still lists
-//                            this runtime RUNNING (cold backend after S2 restart)
-//   UNKNOWN_RUNNING_PROFILE — Heavy reports active but the running runtime can
-//                            not be attributed to a (slot, profile)
-// This is an intentional, documented widening of the selector lock.
+// isSelectorLocked.
+//
+// BL-143 AP-3: RUNNING is a real backend state (HeavyState.RUNNING — a runtime
+// this Router did NOT start, verified alive and attached at startup), and it
+// was missing from every set in this file. It read as "not active", so the
+// selector stayed unlocked over a live runtime. It is a first-class member now.
+//
+// The UI-invented recovery sentinel is gone with it: it stood in for exactly
+// this case while the backend had no word for it. The backend has one now.
+//
+// UNKNOWN_RUNNING_PROFILE survives as an ATTRIBUTION marker only — Heavy
+// reports active but the runtime cannot be tied to a (slot, profile). It says
+// nothing about control, and no button reads it.
 const RSS_ACTIVE_STATES = new Set([
   'READY', 'STARTING', 'CHECKING', 'WARMING',
-  'RECOVERY_RUNNING', 'UNKNOWN_RUNNING_PROFILE',
+  'RUNNING', 'UNKNOWN_RUNNING_PROFILE',
 ]);
 
 // Runtimes a slot may reconcile TO — a runtime whose actual (attributed)
 // runtime is known. Excludes UNKNOWN_RUNNING_PROFILE (the runtime is unknown by
 // definition, so the selector must not be repointed at a phantom).
 const RSS_RECONCILE_STATES = new Set([
-  'READY', 'STARTING', 'CHECKING', 'WARMING', 'RECOVERY_RUNNING',
+  'READY', 'STARTING', 'CHECKING', 'WARMING', 'RUNNING',
 ]);
 
 // Heavy-attributed live states — the Heavy lane genuinely owns the runtime, so a
 // registry seed must not override it. STOPPING is included (still heavy-owned)
 // but is deliberately NOT in RSS_ACTIVE_STATES (legacy never locked on STOPPING).
 const RSS_HEAVY_ATTRIBUTED_STATES = new Set([
-  'READY', 'STARTING', 'CHECKING', 'WARMING', 'STOPPING',
+  'READY', 'STARTING', 'CHECKING', 'WARMING', 'RUNNING', 'STOPPING',
 ]);
 
 // Heavy lane is "idle" (no runtime owning it) for these DTO states.
@@ -109,6 +115,14 @@ class RuntimeStatusStore {
       activeProfileId: null,
       healthChecks: null,
       lastError: null,
+      // Control axis before the first poll answers: nothing is known, so
+      // nothing is offerable. Fail closed (BL-143 AP-3).
+      controlState: 'UNKNOWN',
+      readiness: 'UNKNOWN',
+      instanceId: null,
+      canStart: false,
+      canStop: false,
+      canRefresh: false,
     };
     this._ollama = { active: false, models: [] };
     this._statusQuality = RSS_QUALITY_INIT;
@@ -399,7 +413,7 @@ class RuntimeStatusStore {
    *   (1) heavy/status  → wins live active_runtime / state / health_checks
    *   (2) clients/{slot}/status → seeds bootstrap only (cold backend after S2 restart)
    *   (3) profiles.runtime_status → metadata, never overrides live
-   *   (4) heavy idle + registry RUNNING → state RECOVERY_RUNNING
+   *   (4) heavy idle + registry RUNNING → the registry's own state, unchanged
    *
    * @param {object} [opts]
    * @param {number} [opts.timeoutMs=4000] per-request soft timeout
@@ -473,9 +487,12 @@ class RuntimeStatusStore {
       if (r && r.ok) this._seedFromRegistry(slot_id, r.value?.active_profiles || []);
     });
 
-    // Quality: LIVE if the Heavy lane or any registry seed answered; else stale.
-    const anyLive = heavyR.ok || clientStatusR.some(r => r && r.ok) || ollamaR.ok;
-    this._statusQuality = anyLive ? RSS_QUALITY_LIVE : RSS_QUALITY_STALE;
+    // Quality is a statement about the HEAVY lane, and about nothing else
+    // (BL-143 AP-3). It used to go LIVE if the Ollama daemon or any registry
+    // seed answered, so a dead heavy/status behind a healthy Ollama read as
+    // LIVE and the stale guard never fired — the operator was shown control
+    // state from a snapshot nobody had refreshed.
+    this._statusQuality = heavyR.ok ? RSS_QUALITY_LIVE : RSS_QUALITY_STALE;
 
     this._reconcileAll();
     this._notify();
@@ -524,8 +541,9 @@ class RuntimeStatusStore {
     // -> inactive->active edge; or a raced-empty hydrate). Store-owned one-shot.
     this._ensureOllamaModels();
 
-    if (heavyR.ok || ollamaR.ok) this._statusQuality = RSS_QUALITY_LIVE;
-    else this._statusQuality = RSS_QUALITY_STALE;
+    // Heavy lane only — see hydrate(). A healthy Ollama says nothing about
+    // whether the control axis on screen is current.
+    this._statusQuality = heavyR.ok ? RSS_QUALITY_LIVE : RSS_QUALITY_STALE;
 
     this._reconcileAll();
     this._notify();
@@ -574,9 +592,14 @@ class RuntimeStatusStore {
     }
 
     if (!status) {
+      // No status: the control axis is UNKNOWN, and every command is refused.
+      // Fail closed — offering Start because we could not read the backend is
+      // exactly the mistake the can_* flags exist to prevent.
       this._heavy = {
         state: 'UNKNOWN', activeRuntime: null, activeProfileId: null,
         healthChecks: null, lastError: null,
+        controlState: 'UNKNOWN', readiness: 'UNKNOWN', instanceId: null,
+        canStart: false, canStop: false, canRefresh: false,
       };
       this._prevHeavyState = 'UNKNOWN';
       return;
@@ -597,6 +620,17 @@ class RuntimeStatusStore {
       activeProfileId,
       healthChecks: status.health_checks || null,
       lastError: status.last_error || null,
+      // Control axis, passed through UNTOUCHED (BL-143 AP-3). Not defaulted,
+      // not combined with `state`, not second-guessed: these are the backend's
+      // answers and the UI renders them. `?? false` on the flags applies only
+      // when the field is absent entirely (an older Router), and it fails
+      // closed — an absent flag must never read as "offerable".
+      controlState: status.control_state || 'UNKNOWN',
+      readiness: status.readiness || 'UNKNOWN',
+      instanceId: status.instance_id ?? null,
+      canStart: status.can_start ?? false,
+      canStop: status.can_stop ?? false,
+      canRefresh: status.can_refresh ?? false,
     };
 
     // ERROR edge → one profiles refresh (metadata may have shifted). Independent
@@ -604,7 +638,7 @@ class RuntimeStatusStore {
     this._maybeErrorEdgeRefresh(state);
 
     // Affirmed idle → leave runtimes OFF; the registry seed may still recover a
-    // RECOVERY_RUNNING. A fresh idle re-arms the one-shot unknown-profile retry.
+    // live runtime. A fresh idle re-arms the one-shot unknown-profile retry.
     if (RSS_HEAVY_IDLE_STATES.has(state)) {
       this._unknownProfileRetryDone = false;
       return;
@@ -740,10 +774,21 @@ class RuntimeStatusStore {
   /**
    * Seed a slot's runtimes from the registry (clients/{slot}/status), bootstrap
    * only. Applies ONLY where the Heavy lane left the runtime idle (heavy wins).
-   * heavy-idle + registry RUNNING → RECOVERY_RUNNING (priority rule 4).
+   *
+   * BL-143 AP-3: this no longer INVENTS a Heavy state. The old table mapped
+   * registry RUNNING onto a UI-only sentinel that the backend never emits, to
+   * paper over a cold Router that had lost track of a live runtime. That is now
+   * the backend's own job: it re-acquires at startup and says RUNNING, and it
+   * says UNRESOLVED on `control_state` when it could not settle the scope.
+   * Seeding a phantom lifecycle state on top of that would be a second truth.
+   *
+   * What survives is the registry's own vocabulary, passed through unchanged:
+   * a registry row that says RUNNING seeds RUNNING, LOADING seeds STARTING (the
+   * registry's word for the same phase), ERROR seeds ERROR. No translation
+   * invents a state that no producer emits.
    */
   _seedFromRegistry(slot, activeProfiles) {
-    const seedState = { RUNNING: 'RECOVERY_RUNNING', LOADING: 'STARTING', ERROR: 'ERROR' };
+    const seedState = { RUNNING: 'RUNNING', LOADING: 'STARTING', ERROR: 'ERROR' };
     for (const entry of activeProfiles) {
       const profileId = entry.profile_id;
       const dto = this._profiles.find(p => p.profile_id === profileId);
@@ -751,9 +796,9 @@ class RuntimeStatusStore {
       if (!rt || !RSS_HEAVY_RUNTIMES.includes(rt)) continue;
 
       const current = this._runtimeStates[slot]?.[rt];
-      // (1) Heavy wins only where it genuinely attributed the runtime. An
-      // UNKNOWN_RUNNING_PROFILE mark is NOT ownership — registry may resolve it
-      // to a concrete RECOVERY_RUNNING, which is strictly better.
+      // Heavy wins only where it genuinely attributed the runtime. An
+      // UNKNOWN_RUNNING_PROFILE mark is NOT ownership — the registry may
+      // resolve it to a concrete runtime, which is strictly better.
       const heavyOwnsIt = current && RSS_HEAVY_ATTRIBUTED_STATES.has(current.state);
       if (heavyOwnsIt) continue;
 

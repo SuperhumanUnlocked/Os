@@ -68,6 +68,9 @@
   <!-- Pure reconcile helper MUST load before governance-panel.js (defines window.PendingReconcile) -->
   <script src="js/panels/reconcile-pending.js"></script>
   <script src="js/panels/governance-panel.js"></script>
+  <!-- Pure gating helper MUST load before the renderer and the panel
+       (defines window.RuntimeControlGating; single source for can_* gating) -->
+  <script src="js/panels/runtime-control-gating.js"></script>
   <script src="js/panels/runtime-launch-renderer.js"></script>
   <script src="js/panels/runtime-launch-overrides.js"></script>
   <script src="js/panels/runtime-launch-panel.js"></script>

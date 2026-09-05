@@ -28,11 +28,10 @@ DependsOn:
 
 import asyncio
 import logging
-from typing import List, Optional
+from typing import Optional
 
 import httpx2
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field
 
 from ..config.runtimes_schema import (
     HeavyChatRequest,
@@ -44,6 +43,7 @@ from ..dtos.ui import (
     HeavyLoadResponse,
     HeavyProfileResponse,
     HeavyProfilesResponse,
+    HeavyRefreshResponse,
     HeavyResolvePreviewResponse,
     HeavyStopResponse,
     RuntimeStatusUiDTO,
@@ -198,11 +198,14 @@ async def get_status():
     """
     Get current Heavy Slot status.
 
-    Returns state, active profile, timing, and health check progress.
+    Returns the lifecycle axis (state, active profile, timing, health check
+    progress) and, since BL-143 AP-3, the control axis: control_state,
+    readiness, instance_id and the three ``can_*`` command flags.
 
-    Response model is the published ``RuntimeStatusUiDTO`` mediator;
-    the field set is identical to the legacy ``HeavyStatusResponse``
-    (pinned by mirror test in ``test_dtos_ui.py``).
+    Response model is the published ``RuntimeStatusUiDTO`` mediator; the field
+    set is pinned by the mirror test in ``test_dtos_ui.py``. The handler stays
+    a pure projection — ``get_status()`` is the single producer, and no control
+    fact is computed here.
     """
     manager = _get_manager()
     status = manager.get_status()
@@ -292,12 +295,14 @@ async def stop_profile():
         result["was_running"], result["was_cancelled"], result["reason"],
     )
 
-    # Field-by-field: `reason` is manager-side diagnostic detail and is not part
-    # of the published response contract (AP-3 owns any DTO change).
+    # Field-by-field, and `reason` now among them: AP-3 published it on the
+    # response contract, because an ok-but-unverified stop is precisely the
+    # outcome an operator must be told about rather than left to infer.
     return HeavyStopResponse(
         ok=result["ok"],
         was_running=result["was_running"],
         was_cancelled=result["was_cancelled"],
+        reason=result["reason"],
     )
 
 
@@ -305,27 +310,9 @@ async def stop_profile():
 # POST /api/heavy/refresh
 # =============================================================================
 
-class HeavyRefreshResponse(BaseModel):
-    """Response model for POST /api/heavy/refresh.
-
-    Defined next to its endpoint, per the DTO package contract: `dtos/ui/` is
-    reserved for the published UI contract, and request/response models bound
-    to FastAPI endpoints live here. This is NOT the heavy status DTO — surfacing
-    control facts on that contract is AP-3's decision.
-    """
-
-    control_state: str = Field(..., description="CONTROLLED | UNRESOLVED")
-    readiness: str = Field(..., description="READY | NOT_READY | INDETERMINATE")
-    attached_profile_id: Optional[str] = Field(
-        None, description="Profile currently attached, if any"
-    )
-    instance_id: Optional[str] = Field(
-        None, description="Incarnation identity of the attached runtime, if any"
-    )
-    diagnostics: List[str] = Field(
-        default_factory=list,
-        description="One line per observed row, plus the control diagnostic",
-    )
+# `HeavyRefreshResponse` now lives in `dtos/ui/runtime.py` (BL-143 AP-3): the
+# control facts it carries became UI contract when `/status` began publishing
+# the same axis, and the published UI contract has one home.
 
 
 @router.post("/refresh", response_model=HeavyRefreshResponse)

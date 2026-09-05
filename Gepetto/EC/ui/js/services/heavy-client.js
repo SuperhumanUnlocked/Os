@@ -11,6 +11,33 @@ class HeavyClient extends GepettoApiClient {
   // /router/api/profiles (RuntimeClient.getProfiles).
 
   /**
+   * Read the server's own account of a failure off the response body.
+   *
+   * BL-143 AP-3: the Router answers a refusal as FastAPI's
+   * `{"detail": <reason>}` — the START gate's refusal, the stop that resolved
+   * no target, the refresh that raced another operation. The old paths built
+   * an Error from the status code alone (load) or read a `data.error` key that
+   * FastAPI never sends (stop), so every one of those reasons was discarded in
+   * transit and the operator saw a generic literal. The reason IS the message.
+   *
+   * @param {Response} response - non-2xx response
+   * @param {string} fallback - message when the body carries no usable detail
+   * @returns {Promise<Error>} error carrying .status and .detail
+   */
+  async _errorFromResponse(response, fallback) {
+    const data = await response.json().catch(() => ({}));
+    // `detail` is FastAPI's shape; `error` and `message` are tolerated so a
+    // non-FastAPI hop (a proxy, a gateway) is not silently reduced to fallback.
+    const raw = data.detail ?? data.error ?? data.message ?? null;
+    const detail = typeof raw === 'string' && raw.trim() ? raw.trim() : null;
+
+    const error = new Error(detail || fallback);
+    error.status = response.status;
+    error.detail = detail;
+    return error;
+  }
+
+  /**
    * Get current Heavy runtime status
    * @returns {Promise<object>} { state, profile_id, activity, health_checks, last_error }
    */
@@ -56,32 +83,53 @@ class HeavyClient extends GepettoApiClient {
   async load(profileId, overrides = null) {
     const body = { profile_id: profileId };
     if (overrides && Object.keys(overrides).length > 0) body.overrides = overrides;
-    
+
     const response = await this.request('POST', '/api/heavy/load', body);
-    
-    if (response.status === 409) {
-      const error = new Error('Another operation in progress');
-      error.status = 409;
-      throw error;
-    }
-    
+
     if (!response.ok) {
-      const data = await response.json().catch(() => ({}));
-      throw new Error(data.detail || data.error || 'Load failed');
+      // 409 included: its detail is the START gate's own refusal reason
+      // (e.g. an unresolved scope), which is strictly more useful than the
+      // generic "another operation in progress" this used to invent.
+      throw await this._errorFromResponse(response, 'Load failed');
     }
-    
+
     return await response.json();
   }
 
   /**
-   * Stop current Heavy runtime (idempotent)
-   * @returns {Promise<object>} { status: "stopped" }
+   * Stop the canonical Heavy target (no id — the slot is a singleton).
+   *
+   * @returns {Promise<object>} HeavyStopResponse
+   *   { ok, was_running, was_cancelled, reason }. `reason` is the manager's
+   *   account of an ok stop — notably an UNVERIFIED stop, where the command
+   *   was issued but the runtime's disappearance could not be confirmed. The
+   *   caller must surface it; `ok: true` alone does not mean "gone".
+   * @throws {Error} carrying .status and .detail; 409 means no stop target
+   *   resolved and nothing was attempted.
    */
   async stop() {
     const response = await this.request('POST', '/api/heavy/stop');
     if (!response.ok) {
-      const data = await response.json().catch(() => ({}));
-      throw new Error(data.error || 'Stop failed');
+      throw await this._errorFromResponse(response, 'Stop failed');
+    }
+    return await response.json();
+  }
+
+  /**
+   * Re-reconcile the Heavy scope: observe, settle control, evaluate readiness.
+   *
+   * Operator-triggered only — there is no background loop and no watchdog on
+   * either side. This is the third control operation, alongside start and stop.
+   *
+   * @returns {Promise<object>} HeavyRefreshResponse
+   *   { control_state, readiness, attached_profile_id, instance_id, diagnostics }
+   * @throws {Error} carrying .status and .detail; 409 means another operation
+   *   was in progress and nothing was observed or changed.
+   */
+  async refresh() {
+    const response = await this.request('POST', '/api/heavy/refresh');
+    if (!response.ok) {
+      throw await this._errorFromResponse(response, 'Refresh failed');
     }
     return await response.json();
   }

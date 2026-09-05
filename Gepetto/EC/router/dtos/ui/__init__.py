@@ -17,7 +17,8 @@
 #   `/router/api/clients/{slot_id}/status`), the heavy-status response
 #   (`/router/api/heavy/status`), the heavy lifecycle responses
 #   (`/router/api/heavy/profiles`, `/router/api/heavy/load`,
-#   `/router/api/heavy/stop`, `/router/api/heavy/resolve-preview`), plus the Ollama daemon surface
+#   `/router/api/heavy/stop`, `/router/api/heavy/refresh`,
+#   `/router/api/heavy/resolve-preview`), plus the Ollama daemon surface
 #   (`/router/api/ollama/*`) and the models surface
 #   (`/router/api/models`). UI consumes these DTOs; it never
 #   imports internal Pydantic models from `api/` or
@@ -39,6 +40,7 @@ from Gepetto.EC.router.dtos.ui.runtime import (
     HeavyLoadResponse,
     HeavyProfileResponse,
     HeavyProfilesResponse,
+    HeavyRefreshResponse,
     HeavyResolvePreviewResponse,
     HeavyStopResponse,
     ModelsResponse,
@@ -59,6 +61,7 @@ __all__ = [
     "HeavyLoadResponse",
     "HeavyProfileResponse",
     "HeavyProfilesResponse",
+    "HeavyRefreshResponse",
     "HeavyResolvePreviewResponse",
     "HeavyStopResponse",
     "ModelsResponse",

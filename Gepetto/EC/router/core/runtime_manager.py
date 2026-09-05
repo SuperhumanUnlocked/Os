@@ -268,7 +268,13 @@ class RuntimeManager:
         logger.error(f"Heavy ERROR: {error}")
 
     def get_status(self) -> dict:
-        """Return status dict (HeavyStatus API schema)."""
+        """Return status dict (HeavyStatus API schema).
+
+        Two axes in one snapshot (BL-143 AP-3): the lifecycle fields, and the
+        control fields read straight off the explicit accessors and the pure
+        `can_*` predicates. Read here rather than derived so the UI renders one
+        consistent snapshot instead of recomputing control truth from `state`.
+        """
         return {
             "state": self._state.value,
             "active_profile_id": self._active_profile.id if self._active_profile else None,
@@ -280,7 +286,13 @@ class RuntimeManager:
                 "attempted": self._health_attempted,
                 "max": self._health_max
             } if self._health_max > 0 else None,
-            "warnings": self._warnings
+            "warnings": self._warnings,
+            "control_state": self.get_control_state().value,
+            "readiness": self.get_readiness().value,
+            "instance_id": self.get_instance_id(),
+            "can_start": self.can_start(),
+            "can_stop": self.can_stop(),
+            "can_refresh": self.can_refresh(),
         }
 
     def get_active_profile(self) -> Optional[ProfileConfig]:

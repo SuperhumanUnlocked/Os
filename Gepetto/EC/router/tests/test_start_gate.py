@@ -727,9 +727,12 @@ class TestFence:
     MODULE = Path(__file__).resolve().parents[1] / "core" / "runtime_manager.py"
     ROOT = Path(__file__).resolve().parents[4]
 
+    # `get_status` left this list at BL-143 AP-3 WO-9a, which publishes the
+    # control axis (control_state / readiness / instance_id / can_*) on the
+    # status projection. The five that remain are still fenced: AP-3 changes
+    # what get_status() REPORTS, never what the commands DO.
     @pytest.mark.parametrize("name", [
         "_stop_internal", "refresh", "can_start", "can_stop", "can_refresh",
-        "get_status",
     ])
     def test_fenced_functions_are_ast_identical(self, name):
         head = subprocess.run(
@@ -746,15 +749,17 @@ class TestFence:
 
         assert body(head) == body(self.MODULE.read_text(encoding="utf-8"))
 
+    # `dtos/ui/runtime.py` and `Gepetto/EC/ui` left this list at BL-143 AP-3
+    # (WO-9a and WO-9b respectively): the DTO carries the published control
+    # axis, and the workbench renders it. Each was the deliverable of the WO
+    # that retired it. The six that remain are what AP-3 must not touch.
     @pytest.mark.parametrize("fenced", [
         "Gepetto/EC/router/core/_health.py",
         "Gepetto/EC/router/core/_reconciler.py",
         "Gepetto/EC/router/bootstrap.py",
         "Gepetto/EC/router/service.py",
-        "Gepetto/EC/router/dtos/ui/runtime.py",
         "Gepetto/EC/device_agents/targets/dgx_spark/scripts",
         "Gepetto/EC/registry",
-        "Gepetto/EC/ui",
     ])
     def test_fenced_paths_are_untouched(self, fenced):
         diff = subprocess.run(

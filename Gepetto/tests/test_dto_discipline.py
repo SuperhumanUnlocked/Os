@@ -196,6 +196,18 @@ UI_STABLE_ENDPOINTS = {
         "function": "stop_profile",
         "expected": "HeavyStopResponse",
     },
+    # BL-143 AP-3. Absent from this map while `HeavyRefreshResponse` was
+    # defined beside its endpoint: the oracle requires an allowed `dtos.ui`
+    # module, so listing it then would have failed. The DTO moved to
+    # `dtos/ui/runtime.py` with the control axis it publishes, and the
+    # endpoint became checkable.
+    "EC.router POST /api/heavy/refresh": {
+        "method": "POST",
+        "path": "/api/heavy/refresh",
+        "file": "Gepetto/EC/router/api/heavy.py",
+        "function": "refresh_runtime_state",
+        "expected": "HeavyRefreshResponse",
+    },
     "EC.router GET /api/ollama/models": {
         "method": "GET",
         "path": "/api/ollama/models",
@@ -259,7 +271,9 @@ UI_STABLE_ENDPOINTS = {
 }
 
 
-EXPECTED_CLASS_A_ENDPOINT_COUNT = 26
+# 26 → 27 at BL-143 AP-3 WO-9a: POST /api/heavy/refresh joined the map once
+# `HeavyRefreshResponse` moved into `dtos/ui/runtime.py`.
+EXPECTED_CLASS_A_ENDPOINT_COUNT = 27
 
 
 # =============================================================================

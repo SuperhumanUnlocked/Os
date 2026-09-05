@@ -587,34 +587,67 @@ class TestActiveTaskLifecycle:
 
 
 # ---------------------------------------------------------------------------
-# M6 (re-decided): control facts on the manager, NOT in the status DTO
+# M6, completed by AP-3: control facts published ON the status projection
 # ---------------------------------------------------------------------------
 
-class TestControlAttributesAreManagerOnly:
-    """M6 as re-decided: the three control facts live on the manager, readable
-    by tests and by whatever consumer AP-3 wires. They are deliberately NOT in
-    get_status(), so the published UI DTO is untouched in this WO.
+class TestControlFactsArePublishedOnGetStatus:
+    """AP-3 completes what AP-2B deferred.
+
+    WO-6a pinned these facts as ABSENT from get_status(), because M6 had moved
+    to AP-3 and the published UI DTO was to stay untouched in that WO. Those
+    negative pins are reversed here deliberately: get_status() is now the single
+    producer of both axes, and the UI renders the control facts instead of
+    deriving them (concept AC7/D8). The manager-side accessors below are
+    unchanged — this class now asserts that the projection carries them too.
     """
 
-    STATUS_KEYS = {
+    LIFECYCLE_KEYS = {
         "state", "active_profile_id", "active_runtime", "since",
         "last_error", "activity", "health_checks", "warnings",
     }
+    CONTROL_KEYS = {
+        "control_state", "readiness", "instance_id",
+        "can_start", "can_stop", "can_refresh",
+    }
+    STATUS_KEYS = LIFECYCLE_KEYS | CONTROL_KEYS
 
     # --- the projection boundary ---
 
-    def test_get_status_is_unchanged(self):
-        """The status projection keeps exactly its pre-AP-2B key set. M6 moved
-        to AP-3, so no consumer sees the control facts yet."""
-        assert set(_manager().get_status()) == self.STATUS_KEYS
-
-    def test_control_facts_are_absent_from_get_status(self):
+    def test_get_status_carries_both_axes(self):
+        """The lifecycle key set is preserved exactly and the control axis is
+        added — additive, so no existing consumer field disappears."""
         keys = set(_manager().get_status())
-        for field in ("control_state", "readiness", "instance_id"):
-            assert field not in keys
+        assert keys == self.STATUS_KEYS
+        assert self.LIFECYCLE_KEYS <= keys
 
-    def test_get_status_stays_unchanged_after_attach(self, tmp_path):
-        """Attaching must not leak the new facts into the projection either."""
+    def test_control_facts_are_present_in_get_status(self):
+        """Reversal of the WO-6a negative pin, stated as such."""
+        status = _manager().get_status()
+        for field in self.CONTROL_KEYS:
+            assert field in status, field
+
+    def test_control_facts_match_the_manager_accessors(self):
+        """The projection must not be a second source of truth: every control
+        value is the accessor's own answer, not a recomputation."""
+        m = _manager()
+        status = m.get_status()
+        assert status["control_state"] == m.get_control_state().value
+        assert status["readiness"] == m.get_readiness().value
+        assert status["instance_id"] == m.get_instance_id()
+        assert status["can_start"] == m.can_start()
+        assert status["can_stop"] == m.can_stop()
+        assert status["can_refresh"] == m.can_refresh()
+
+    def test_initial_projection_reports_reconciling_and_refuses_start(self):
+        """Fail-closed at startup: the scope is not yet known, so no start is
+        offered — the same rule `can_start` enforces on the manager."""
+        status = _manager().get_status()
+        assert status["control_state"] == ControlState.RECONCILING.value
+        assert status["readiness"] == ReadinessState.INDETERMINATE.value
+        assert status["can_start"] is False
+
+    def test_get_status_key_set_is_stable_after_attach(self, tmp_path):
+        """Attaching changes values, never the key set."""
         store = _real_store(tmp_path, status="RUNNING")
         m = _manager(RuntimeLifecycleStore(store), registry_store=store,
                      config=_real_config())

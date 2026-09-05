@@ -541,13 +541,43 @@ class TestRefreshEndpoint:
         finally:
             heavy_module.set_runtime_manager(None)
 
-    def test_response_model_is_not_the_published_ui_dto(self):
+    def test_response_model_is_a_distinct_dto_from_the_status_dto(self):
+        """Both are published UI DTOs since AP-3, and they stay separate.
+
+        `/status` carries the control axis as part of a full snapshot; this is
+        the narrower reconcile receipt, and it alone carries `diagnostics`.
+        """
         from Gepetto.EC.router.dtos.ui.runtime import RuntimeStatusUiDTO
         assert heavy_module.HeavyRefreshResponse is not RuntimeStatusUiDTO
         assert set(heavy_module.HeavyRefreshResponse.model_fields) == {
             "control_state", "readiness", "attached_profile_id",
             "instance_id", "diagnostics",
         }
+        # The distinguishing field, stated rather than implied.
+        assert "diagnostics" not in RuntimeStatusUiDTO.model_fields
+
+    def test_response_model_is_published_from_the_ui_dto_package(self):
+        """AP-3 moved it out of `api/heavy.py`: the control facts it carries are
+        UI contract, and the published UI contract has one home."""
+        from Gepetto.EC.router.dtos.ui import HeavyRefreshResponse as Exported
+        from Gepetto.EC.router.dtos.ui import runtime as runtime_module
+        import Gepetto.EC.router.dtos.ui as ui_package
+
+        assert heavy_module.HeavyRefreshResponse is Exported
+        assert Exported is runtime_module.HeavyRefreshResponse
+        assert Exported.__module__ == "Gepetto.EC.router.dtos.ui.runtime"
+        assert "HeavyRefreshResponse" in ui_package.__all__
+
+    def test_control_state_description_names_every_control_state(self):
+        """The field described only `CONTROLLED | UNRESOLVED` while
+        `ControlState` also defines `RECONCILING` — the startup value. A UI
+        written from that description would have had no case for it."""
+        description = (
+            heavy_module.HeavyRefreshResponse
+            .model_fields["control_state"].description
+        )
+        for member in ControlState:
+            assert member.value in description, member.value
 
 
 # ---------------------------------------------------------------------------
@@ -665,14 +695,22 @@ class TestCommandAvailability:
         finally:
             store.close()
 
-    def test_can_methods_are_not_in_get_status(self, tmp_path):
-        """Surfacing them on the status contract is AP-3's decision."""
+    def test_can_methods_are_published_on_get_status(self, tmp_path):
+        """AP-3 took the decision this pin was holding open.
+
+        WO-7 asserted the `can_*` flags were ABSENT from the status contract,
+        because surfacing them was AP-3's call. AP-3 made it: they are published,
+        and the values on the projection are the predicates' own answers.
+        """
         m, store = self._m(tmp_path, control=ControlState.CONTROLLED,
                            attached=False, busy=False)
         try:
-            keys = set(m.get_status())
+            status = m.get_status()
             for field in ("can_start", "can_stop", "can_refresh"):
-                assert field not in keys
+                assert field in status
+            assert status["can_start"] == m.can_start()
+            assert status["can_stop"] == m.can_stop()
+            assert status["can_refresh"] == m.can_refresh()
         finally:
             store.close()
 
@@ -724,11 +762,16 @@ class TestNoBackgroundWorkAndFence:
         source = self.HEAVY.read_text(encoding="utf-8")
         assert source.count("asyncio.create_task") == 1
 
+    # The fence tracks the WO in flight, not history. `dtos/ui/runtime.py` left
+    # it at WO-9a, which publishes the control axis on the UI contract, and
+    # `Gepetto/EC/ui` left it at WO-9b, which spends that contract in the
+    # workbench. Both were the deliverable of the WO that retired them. What
+    # remains is what BL-143 AP-3 must not touch at all.
     @pytest.mark.parametrize("fenced", [
         "Gepetto/EC/router/core/_health.py",
         "Gepetto/EC/router/core/_reconciler.py",
         "Gepetto/EC/router/bootstrap.py",
-        "Gepetto/EC/router/dtos/ui/runtime.py",
+        "Gepetto/EC/registry",
     ])
     def test_fenced_files_are_untouched(self, fenced):
         root = Path(__file__).resolve().parents[4]
@@ -738,10 +781,12 @@ class TestNoBackgroundWorkAndFence:
         )
         assert diff.stdout.strip() == "", f"{fenced} changed: {diff.stdout}"
 
-    # load_profile is deliberately absent: BL-143 AP-2B WO-7c adds the
-    # START observation gate to it. _stop_internal and get_status remain
-    # fenced and are still pinned here.
-    @pytest.mark.parametrize("name", ["_stop_internal", "get_status"])
+    # load_profile is deliberately absent: BL-143 AP-2B WO-7c adds the START
+    # observation gate to it. `get_status` left this list at AP-3 WO-9a, which
+    # extends it with the control axis — the one manager change that WO permits.
+    # `_stop_internal` stays fenced: publishing `reason` is a handler and DTO
+    # change, and must not become a stop-behaviour change.
+    @pytest.mark.parametrize("name", ["_stop_internal"])
     def test_fenced_functions_are_byte_identical(self, name):
         root = Path(__file__).resolve().parents[4]
         head = subprocess.run(

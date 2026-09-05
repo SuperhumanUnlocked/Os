@@ -52,6 +52,7 @@ from Gepetto.EC.router.core._observation import (
 )
 from Gepetto.EC.router.core._reconciler import ReconcileAction, RowReconcileResult
 from Gepetto.EC.router.core.runtime_manager import RuntimeManager
+from Gepetto.EC.router.dtos.ui import HeavyStopResponse
 
 _MANAGER = "Gepetto.EC.router.core.runtime_manager"
 _CAPABILITIES = json.dumps({
@@ -328,11 +329,19 @@ class TestStopWithoutTarget:
             assert response.ok is True
             assert response.was_running is True
             assert response.was_cancelled is False
+            # An unremarkable verified stop has nothing to add.
+            assert response.reason is None
         finally:
             heavy_module.set_runtime_manager(None)
 
-    async def test_api_does_not_leak_reason_into_the_response_model(self):
-        """`reason` stays manager-side; the published DTO is AP-3's to change."""
+    async def test_api_publishes_the_reason_on_an_unverified_stop(self):
+        """Reversal of the WO-7 pin, by AP-3.
+
+        `reason` used to stay manager-side because the published DTO was not
+        that WO's to change. It is now on the contract: an ok-but-unverified
+        stop is exactly the outcome an operator must be told about rather than
+        left to infer from `ok: true`.
+        """
         manager = MagicMock()
         manager.stop = AsyncMock(return_value={
             "ok": True, "was_running": True, "was_cancelled": False,
@@ -341,9 +350,18 @@ class TestStopWithoutTarget:
         heavy_module.set_runtime_manager(manager)
         try:
             response = await heavy_module.stop_profile()
-            assert not hasattr(response, "reason")
+            assert response.ok is True
+            assert response.reason == "stop could not be confirmed"
         finally:
             heavy_module.set_runtime_manager(None)
+
+    async def test_reason_is_on_the_published_dto_and_defaults_to_none(self):
+        """Additive and optional: `reason` is published, but an older producer
+        that omits it still constructs."""
+        assert "reason" in HeavyStopResponse.model_fields
+        assert not HeavyStopResponse.model_fields["reason"].is_required()
+        bare = HeavyStopResponse(ok=True, was_running=True, was_cancelled=False)
+        assert bare.reason is None
 
 
 # ---------------------------------------------------------------------------
