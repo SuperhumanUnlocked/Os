@@ -29,6 +29,7 @@ DependsOn:
 from __future__ import annotations
 
 import ast
+import asyncio
 import json
 import subprocess
 from pathlib import Path
@@ -794,3 +795,318 @@ class TestFence:
             if isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute)
         ]
         assert called.index("_start_observation_gate") < called.index("_start_phase")
+
+
+# ---------------------------------------------------------------------------
+# WO-7d M1 — the load endpoint enforces the control truth it publishes
+# ---------------------------------------------------------------------------
+
+def _blocked_manager(*, control="CONTROLLED", attached=None, in_flight=False):
+    """A manager whose cheap pre-flight passes but whose `can_start()` is false.
+
+    `start_refusal` deliberately returns None here. On the real manager it
+    already covers two of the three blocking facts, so driving them through it
+    would prove nothing about the new check. What WO-7d adds is a handler that
+    refuses on the published predicate itself and names the fact — including
+    attachment, which `start_refusal` never covered and which is exactly what
+    the AP-4a S7 smoke walked into.
+    """
+    manager = MagicMock()
+    manager.start_refusal.return_value = None
+    manager.can_start.return_value = False
+    manager.get_control_state.return_value = control
+    manager.get_attached_profile_id.return_value = attached
+    manager.is_operation_in_progress.return_value = in_flight
+    return manager
+
+
+async def _load_expecting_refusal(manager):
+    """Drive POST /api/heavy/load and return the HTTPException it raises."""
+    heavy_module.set_runtime_manager(manager)
+    try:
+        before = len(asyncio.all_tasks())
+        with pytest.raises(HTTPException) as excinfo:
+            await heavy_module.load_profile(
+                heavy_module.HeavyLoadRequest(profile_id=PROFILE)
+            )
+        # Nothing was scheduled: no task created, and the two calls that would
+        # have created one were never reached.
+        assert len(asyncio.all_tasks()) == before
+        manager.try_begin_load.assert_not_called()
+        manager.set_active_task.assert_not_called()
+        manager.load_profile.assert_not_called()
+        return excinfo.value
+    finally:
+        heavy_module.set_runtime_manager(None)
+
+
+class TestLoadRefusesWhatStatusAlreadyRefuses:
+    """AP-4a S7: `/status` said can_start:false and `/load` still said 202."""
+
+    async def test_attached_runtime_is_refused_by_name(self):
+        exc = await _load_expecting_refusal(
+            _blocked_manager(attached="vllm-nemotron-nano30b")
+        )
+        assert exc.status_code == 409
+        assert "vllm-nemotron-nano30b" in exc.detail
+        assert "already attached" in exc.detail
+
+    @pytest.mark.parametrize("control", [
+        "UNRESOLVED", ControlState.UNRESOLVED,
+        "RECONCILING", ControlState.RECONCILING,
+    ])
+    async def test_non_controlled_scope_is_refused_by_state(self, control):
+        """Enum or string: the DI seam admits both, and the body must never
+        leak `ControlState.UNRESOLVED` for one of them."""
+        exc = await _load_expecting_refusal(_blocked_manager(control=control))
+        assert exc.status_code == 409
+        assert heavy_module._control_state_value(control) in exc.detail
+        assert "not CONTROLLED" in exc.detail
+        assert "ControlState." not in exc.detail
+
+    async def test_operation_in_flight_is_refused(self):
+        exc = await _load_expecting_refusal(_blocked_manager(in_flight=True))
+        assert exc.status_code == 409
+        assert exc.detail == "Another operation in progress"
+
+    async def test_control_state_is_named_before_attachment(self):
+        """Same clause order as `can_start()` itself, so the message and the
+        verdict can never disagree about which fact is the blocking one."""
+        exc = await _load_expecting_refusal(
+            _blocked_manager(control="UNRESOLVED", attached="vllm-real",
+                             in_flight=True)
+        )
+        assert "UNRESOLVED" in exc.detail
+
+    async def test_detail_is_total_when_no_named_fact_applies(self):
+        """A message builder must never be the thing that turns a refusal into
+        a 500."""
+        exc = await _load_expecting_refusal(_blocked_manager())
+        assert exc.status_code == 409
+        assert isinstance(exc.detail, str) and exc.detail
+
+    async def test_can_start_true_still_reaches_202(self):
+        """The happy path is untouched: the new check is a gate, not a wall."""
+        manager = MagicMock()
+        manager.start_refusal.return_value = None
+        manager.can_start.return_value = True
+        manager.try_begin_load.return_value = True
+        manager.load_profile = AsyncMock(return_value={"ok": True, "reason": None})
+
+        heavy_module.set_runtime_manager(manager)
+        try:
+            response = await heavy_module.load_profile(
+                heavy_module.HeavyLoadRequest(profile_id=PROFILE)
+            )
+            assert response.ok is True
+            assert PROFILE in response.message
+            manager.try_begin_load.assert_called_once_with(PROFILE)
+            manager.set_active_task.assert_called_once()
+            await manager.set_active_task.call_args[0][0]
+        finally:
+            heavy_module.set_runtime_manager(None)
+
+    async def test_start_refusal_still_wins_when_both_would_refuse(self):
+        """Order is unchanged: the pre-flight reason is the more specific one,
+        so it must not be replaced by the generic predicate message."""
+        manager = MagicMock()
+        manager.start_refusal.return_value = "Scope is UNRESOLVED, not CONTROLLED"
+        manager.can_start.return_value = False
+        heavy_module.set_runtime_manager(manager)
+        try:
+            with pytest.raises(HTTPException) as excinfo:
+                await heavy_module.load_profile(
+                    heavy_module.HeavyLoadRequest(profile_id=PROFILE)
+                )
+            assert excinfo.value.detail == "Scope is UNRESOLVED, not CONTROLLED"
+            manager.can_start.assert_not_called()
+        finally:
+            heavy_module.set_runtime_manager(None)
+
+
+# ---------------------------------------------------------------------------
+# WO-7d M2 — a task-level refusal reaches the status projection
+# ---------------------------------------------------------------------------
+
+class TestTaskRefusalIsVisibleOnStatus:
+    """AP-4a S7: the refusal existed only as a WARNING line. `last_error` was
+    null and `activity` still read "Ready", so the caller had no signal."""
+
+    @pytest.mark.parametrize("presence,diagnostic,expected", [
+        (PresenceState.ALIVE, None, "a live incarnation"),
+        (PresenceState.INDETERMINATE, "unreachable", "could not verify"),
+    ])
+    async def test_gate_refusal_surfaces_in_get_status(
+        self, tmp_path, monkeypatch, presence, diagnostic, expected
+    ):
+        agent = _Agent()
+        _wire_launch(monkeypatch, agent)
+        store = _store(tmp_path)
+        m = _manager(store, observe=_observer(
+            presence, instance_id=ID_A, diagnostic=diagnostic))
+        try:
+            before = m.get_status()
+            result = await m.load_profile(PROFILE)
+
+            assert result["ok"] is False
+            after = m.get_status()
+
+            # The refusal is now readable off the published projection.
+            assert after["last_error"] == result["reason"]
+            assert expected in after["last_error"]
+            assert after["activity"] == RuntimeManager.REFUSAL_ACTIVITY
+
+            # ...and nothing else moved.
+            for field in ("state", "control_state", "readiness",
+                          "active_profile_id", "instance_id"):
+                assert after[field] == before[field], field
+            assert agent.scripts == []
+        finally:
+            store.close()
+
+    async def test_unverified_cleanup_abort_surfaces_in_get_status(
+        self, tmp_path, monkeypatch
+    ):
+        """The WO-7c M3 abort: the scope was lost during cleanup, so the start
+        never happened. That is a refusal, and it must be visible."""
+        agent = _Agent()
+        _wire_launch(monkeypatch, agent)
+        store = _store(tmp_path)
+        m = _manager(store, observe=_observer(PresenceState.ABSENT))
+        try:
+            m._active_profile = MagicMock(id="other-profile")
+
+            async def unverified_stop():
+                m._control_state = ControlState.UNRESOLVED
+                m._control_diagnostic = "stop could not be confirmed"
+                m._active_profile = None
+
+            monkeypatch.setattr(m, "_stop_internal", unverified_stop)
+
+            result = await m.load_profile(PROFILE)
+            status = m.get_status()
+
+            assert result["ok"] is False
+            assert status["last_error"] == result["reason"]
+            assert "UNRESOLVED" in status["last_error"]
+            assert status["activity"] == RuntimeManager.REFUSAL_ACTIVITY
+            assert agent.scripts == []
+        finally:
+            store.close()
+
+    async def test_entry_gate_refusal_surfaces_in_get_status(self, tmp_path):
+        """The third task-level refusal — a scope that stopped being CONTROLLED
+        between scheduling and execution. Same class of defect, same fix."""
+        store = _store(tmp_path)
+        m = _manager(store, control=ControlState.UNRESOLVED)
+        try:
+            result = await m.load_profile(PROFILE)
+            status = m.get_status()
+
+            assert result["ok"] is False
+            assert status["last_error"] == result["reason"]
+            assert "not CONTROLLED" in status["last_error"]
+            assert status["activity"] == RuntimeManager.REFUSAL_ACTIVITY
+        finally:
+            store.close()
+
+    async def test_a_refusal_is_not_an_error_state(self, tmp_path, monkeypatch):
+        """`_set_refusal`, not `_set_error`: a load that correctly declined to
+        run must not drive the manager into ERROR."""
+        agent = _Agent()
+        _wire_launch(monkeypatch, agent)
+        store = _store(tmp_path)
+        m = _manager(store, observe=_observer(
+            PresenceState.ALIVE, instance_id=ID_A))
+        try:
+            await m.load_profile(PROFILE)
+            assert m.get_status()["state"] != HeavyState.ERROR.value
+        finally:
+            store.close()
+
+    async def test_the_next_successful_operation_clears_the_refusal(
+        self, tmp_path, monkeypatch
+    ):
+        """No sticky message: `_set_state` clears it exactly as it clears any
+        other non-ERROR text."""
+        agent = _Agent()
+        _wire_launch(monkeypatch, agent)
+        store = _store(tmp_path)
+        m = _manager(store, observe=_observer(
+            PresenceState.ALIVE, instance_id=ID_A))
+        try:
+            await m.load_profile(PROFILE)
+            assert m.get_status()["last_error"] is not None
+
+            # A full successful load: verified absent at the gate, then alive
+            # with an identity for the incarnation capture.
+            m._observe = _observer(
+                PresenceState.ABSENT, PresenceState.ALIVE, instance_id=ID_A)
+            result = await m.load_profile(PROFILE)
+            assert result == {"ok": True, "reason": None}
+
+            status = m.get_status()
+            assert status["last_error"] is None
+            assert status["activity"] != RuntimeManager.REFUSAL_ACTIVITY
+        finally:
+            store.close()
+
+
+# ---------------------------------------------------------------------------
+# WO-7d fence
+# ---------------------------------------------------------------------------
+
+class TestLoadHandlerFence:
+
+    HANDLER = Path(heavy_module.__file__).resolve()
+    ROOT = Path(__file__).resolve().parents[4]
+
+    def _load_handler(self) -> ast.AsyncFunctionDef:
+        tree = ast.parse(self.HANDLER.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.AsyncFunctionDef) and node.name == "load_profile":
+                return node
+        raise AssertionError("load_profile not found in api/heavy.py")
+
+    def _calls(self) -> list[str]:
+        """Attribute calls in the handler BODY, in source order.
+
+        Two things `ast.walk` alone gets wrong here, and both would make an
+        ordering assertion lie: it yields breadth-first, so its sequence is
+        nesting depth rather than source position, and it descends into the
+        `@router.post(...)` decorator, which is not code the handler runs.
+        """
+        found = [
+            (call.lineno, call.col_offset, call.func.attr)
+            for statement in self._load_handler().body
+            for call in ast.walk(statement)
+            if isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
+        ]
+        return [attr for _, _, attr in sorted(found)]
+
+    def test_can_start_is_consulted_before_try_begin_load(self):
+        """The ordering IS the fix: consulted after `try_begin_load` it would
+        refuse a start that had already claimed the slot."""
+        calls = self._calls()
+        assert "can_start" in calls, "the load handler does not consult can_start"
+        assert calls.index("can_start") < calls.index("try_begin_load")
+
+    def test_can_start_is_consulted_after_start_refusal(self):
+        """The pre-flight reason is the more specific one and keeps priority."""
+        calls = self._calls()
+        assert calls.index("start_refusal") < calls.index("can_start")
+
+    def test_the_refusal_precedes_any_scheduling(self):
+        calls = self._calls()
+        assert calls.index("can_start") < calls.index("create_task")
+        assert calls.index("can_start") < calls.index("set_active_task")
+
+    def test_the_published_dto_is_untouched(self):
+        """M3: the reason travels in the existing `last_error` / `activity`
+        fields. A DTO change here would broaden the gate to GLOBAL."""
+        diff = subprocess.run(
+            ["git", "diff", "--stat", "HEAD", "--",
+             "Gepetto/EC/router/dtos/ui/runtime.py", "Gepetto/EC/ui"],
+            cwd=self.ROOT, capture_output=True, text=True, encoding="utf-8",
+        )
+        assert diff.stdout.strip() == "", f"DTO/UI changed:\n{diff.stdout}"

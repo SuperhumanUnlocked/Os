@@ -34,6 +34,7 @@ import httpx2
 from fastapi import APIRouter, HTTPException
 
 from ..config.runtimes_schema import (
+    ControlState,
     HeavyChatRequest,
     HeavyChatResponse,
     HeavyLoadRequest,
@@ -217,19 +218,62 @@ async def get_status():
 # POST /api/heavy/load
 # =============================================================================
 
+def _control_state_value(state) -> str:
+    """Render a control state whether it arrives as the enum or as its value.
+
+    `get_control_state()` answers the enum on RuntimeManager; the module-DI
+    seam admits stand-ins that mirror `get_status()`, where the same fact is
+    already a string. Normalising here keeps the refusal message identical
+    either way instead of printing `ControlState.UNRESOLVED` for one of them.
+    """
+    return getattr(state, "value", state)
+
+
+def _start_block_detail(manager) -> str:
+    """Name the fact behind `can_start() is False`, for the 409 body.
+
+    `can_start()` is a bare predicate: the UI renders it, but an API refusal
+    has to say WHY, or the caller is no better off than with the silent 202
+    this check replaces. Read in the same clause order `can_start()` itself
+    uses — control state, then attachment, then an operation in flight — so
+    the message and the verdict can never disagree about which fact blocks.
+
+    Total by construction: a message builder must never be the thing that
+    turns a refusal into a 500.
+    """
+    control_state = _control_state_value(manager.get_control_state())
+    if control_state != ControlState.CONTROLLED.value:
+        return (
+            f"Scope is {control_state}, not CONTROLLED - "
+            "refresh before starting a runtime"
+        )
+
+    attached = manager.get_attached_profile_id()
+    if attached is not None:
+        return (
+            f"{attached} is already attached - stop it, or refresh, before "
+            "starting another runtime"
+        )
+
+    if manager.is_operation_in_progress():
+        return "Another operation in progress"
+
+    return "Start is not available right now"
+
+
 @router.post("/load", status_code=202, response_model=HeavyLoadResponse)
 async def load_profile(request: HeavyLoadRequest):
     """
     Load a Heavy profile.
-    
+
     Returns 202 Accepted immediately. Poll /status for progress.
-    
+
     Errors:
     - 400: Profile not found
-    - 409: Another operation in progress
+    - 409: the start was refused. The detail names the blocking fact.
     """
     manager = _get_manager()
-    
+
     # Start preconditions first, so a refusal carries its own reason instead of
     # a generic "in progress". BL-143 AP-2B: an unresolved scope may not be
     # started into, because the start script destroys any container of that
@@ -243,6 +287,18 @@ async def load_profile(request: HeavyLoadRequest):
     if refusal is not None:
         logger.info("Load refused: %s", refusal)
         raise HTTPException(status_code=409, detail=refusal)
+
+    # WO-7d M1: enforce the truth this same API publishes. `/status` says
+    # can_start:false, and until now `/load` still answered 202 and let the
+    # task refuse in a log line nobody reads (AP-4a S7: an attached READY
+    # runtime, 202 Accepted, container untouched, caller none the wiser).
+    # `start_refusal` above does not cover attachment, which is exactly the
+    # case the smoke hit. Consulted BEFORE try_begin_load so a refusal
+    # schedules nothing and changes no state.
+    if not manager.can_start():
+        detail = _start_block_detail(manager)
+        logger.info("Load refused (can_start is false): %s", detail)
+        raise HTTPException(status_code=409, detail=detail)
 
     if not manager.try_begin_load(request.profile_id):
         raise HTTPException(

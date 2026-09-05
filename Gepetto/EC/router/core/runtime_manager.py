@@ -253,6 +253,31 @@ class RuntimeManager:
         logger.info(f"State: {old_state.value} → {state.value}" +
                    (f" ({activity})" if activity else ""))
 
+    # Short, stable activity label for every task-level start refusal. One
+    # value rather than one per cause: the cause is already spelled out in
+    # last_error, and a UI that renders activity wants a caption, not a essay.
+    REFUSAL_ACTIVITY = "Start refused"
+
+    def _set_refusal(self, reason: str) -> None:
+        """Publish a task-level start refusal on the status projection.
+
+        A refusal is NOT an error: nothing was attempted, nothing broke, and
+        the runtime the operator already has is untouched. So HeavyState, the
+        control axis, readiness, `_since` and the attach memory all stay
+        exactly as the refusing gate found them — `test_refusal_changes_no_state`
+        pins that — and this is deliberately not `_set_error`, which would
+        drive the manager into ERROR for a load that correctly declined to run.
+
+        What changes is only what the operator can SEE. A refusal reported to
+        the log alone is a refusal the caller of POST /api/heavy/load never
+        learns about: AP-4a S7 observed 202 Accepted, state READY, last_error
+        null, and the refusal visible nowhere but a WARNING line.
+
+        Cleared by the next `_set_state`, like any other non-ERROR message.
+        """
+        self._last_error = reason[:200]
+        self._activity = self.REFUSAL_ACTIVITY
+
     def _set_error(self, error: str) -> None:
         """Set error state (message truncated to 200 chars)."""
         self._state = HeavyState.ERROR
@@ -1047,6 +1072,7 @@ class RuntimeManager:
                 f"{self._control_state.value}, not CONTROLLED - refresh first"
             )
             logger.warning("%s", reason)
+            self._set_refusal(reason)
             return {"ok": False, "reason": reason}
 
         overrides = overrides or {}
@@ -1071,11 +1097,17 @@ class RuntimeManager:
                         f"({self._control_diagnostic})"
                     )
                     logger.warning("%s", reason)
+                    self._set_refusal(reason)
                     return {"ok": False, "reason": reason}
 
                 # M2: the last check before the destructive Agent call.
                 refusal = await self._start_observation_gate(profile)
                 if refusal is not None:
+                    # WO-7d M2: the gate stays a pure predicate — it observes
+                    # and answers, it does not touch state. Surfacing the
+                    # refusal is the orchestrator's job, alongside every other
+                    # outcome it publishes.
+                    self._set_refusal(refusal)
                     return {"ok": False, "reason": refusal}
 
                 argv = await self._start_phase(profile, profile_id, exec_config)
