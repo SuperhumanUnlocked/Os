@@ -90,7 +90,6 @@ const RuntimeLaunchRenderer = {
           <summary class="runtime-header">
             <span class="runtime-lamp ${lampClass}"></span>
             <span class="runtime-name" id="rtl-title-${slot}">${this.escapeHtml(initialTitle)}</span>
-            <span class="state-text-inline"></span>
           </summary>
           <div class="runtime-card-body">
             ${runtimeSelector}
@@ -283,7 +282,20 @@ const RuntimeLaunchRenderer = {
       );
     }
 
-    return `<div class="control-axis" id="control-axis-${slot}-${runtimeId}">${parts.join(' ')}</div>`;
+    // BL-143 AP-X: WHY, not just that. An UNRESOLVED badge with no reason
+    // leaves the operator with the one question the state cannot answer, and
+    // until now the reason existed only in a refresh response they may never
+    // have asked for. Rendered only in that state — the backend sends null
+    // otherwise, and a stale reason beside CONTROLLED would be worse than none.
+    let diagnostic = '';
+    if (control === 'UNRESOLVED' && heavy.controlDiagnostic) {
+      diagnostic =
+        `<div class="control-diagnostic" title="${this.escapeHtml(heavy.controlDiagnostic)}">`
+        + this.escapeHtml(heavy.controlDiagnostic)
+        + '</div>';
+    }
+
+    return `<div class="control-axis" id="control-axis-${slot}-${runtimeId}">${parts.join(' ')}${diagnostic}</div>`;
   },
 
   renderOllamaInfo(runtimeSpec) {

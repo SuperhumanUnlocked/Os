@@ -331,6 +331,17 @@ class RuntimeManager:
             "can_start": self.can_start(),
             "can_stop": self.can_stop(),
             "can_refresh": self.can_refresh(),
+            # BL-143 AP-X: WHY the scope is unresolved, not just that it is.
+            # Held here since AP-2B but published only on the refresh response,
+            # so an operator who had not just pressed Refresh could see the
+            # UNRESOLVED badge and never the reason. Reported only in that
+            # state — carrying a stale reason next to CONTROLLED would be a
+            # worse lie than carrying none.
+            "control_diagnostic": (
+                self._control_diagnostic
+                if self._control_state is ControlState.UNRESOLVED
+                else None
+            ),
         }
 
     def get_active_profile(self) -> Optional[ProfileConfig]:
@@ -925,18 +936,43 @@ class RuntimeManager:
             and not self.is_operation_in_progress()
         )
 
+    # The lifecycle states a LOAD passes through. `refresh` is the only other
+    # operation that claims `_active_task`, and it never enters any of them, so
+    # "one of these AND an operation in flight" identifies a load in flight and
+    # nothing else.
+    _LOAD_IN_FLIGHT_STATES = frozenset({
+        HeavyState.STARTING, HeavyState.CHECKING, HeavyState.WARMING,
+    })
+
     def can_stop(self) -> bool:
         """A stop is offerable whenever a canonical target resolves — in ANY
-        control state.
+        control state — and also while a load is in flight, where stopping
+        means CANCELLING it.
 
         This is the point of resolving from persisted facts: UNRESOLVED is
         exactly when an operator most needs to stop something, and refusing
         then would strand the runtime the Router lost track of.
+
+        The cancellation clause restores a capability BL-143 removed by
+        accident. `stop(cancel=True)` has always cancelled an in-flight load
+        (WO-7a M4 kept that path intact), but since WO-7b this predicate
+        answered False for the whole of STARTING/CHECKING/WARMING — so a UI
+        that renders `can_stop` faithfully, which is the whole point of the
+        flag, greyed Stop out until the load reached READY. Before BL-143 an
+        operator could abandon a load the moment they saw it was wrong; a
+        900-second warmup made that a long wait to get the ability back.
+
+        No target is required in that case, deliberately: the cancellation IS
+        the action, and it is worth offering whether or not a container exists
+        yet to stop afterwards.
+
+        A refresh in flight still answers False. It holds `_active_task` too,
+        but there is nothing to cancel — it observes and settles, and a stop
+        that waited for it would only be the idle stop one moment later.
         """
-        return (
-            not self.is_operation_in_progress()
-            and self.resolve_stop_target() is not None
-        )
+        if self.is_operation_in_progress():
+            return self._state in self._LOAD_IN_FLIGHT_STATES
+        return self.resolve_stop_target() is not None
 
     def can_refresh(self) -> bool:
         """Refresh is offerable unless one is already running. RECONCILING
@@ -1504,7 +1540,8 @@ class RuntimeManager:
 
         Returns {"ok": bool, "was_running": bool, "was_cancelled": bool,
                  "reason": str | None}. ok=False means no canonical target
-        could be resolved, so nothing was attempted.
+        could be resolved AND nothing else was achieved, so the caller should
+        treat the request as refused.
         """
         was_cancelled = False
 
@@ -1522,6 +1559,57 @@ class RuntimeManager:
             outcome = await self._stop_internal()
 
         outcome["was_cancelled"] = was_cancelled
+        return self._settle_cancelled_stop(outcome, was_cancelled)
+
+    # Reason reported when a stop's whole effect was cancelling a load that
+    # then cleaned up after itself. Named rather than inlined so the tests and
+    # the operator read the same words.
+    CANCELLED_AND_CONVERGED_REASON = "load cancelled; runtime converged to OFF"
+
+    def _settle_cancelled_stop(self, outcome: dict, was_cancelled: bool) -> dict:
+        """Report a cancellation that fully succeeded as a success.
+
+        BL-143 AP-X addendum 2 (PL ruling). A stop issued mid-load cancels the
+        load task, and the cancelled task cleans up after ITSELF — `_health_phase`
+        runs `_stop_internal()` on CANCELLED, which walks the verified sequence
+        and converges the row to OFF. By the time this method's caller runs
+        `_stop_internal()` a second time there is legitimately nothing left to
+        stop, and it says so with ok=False — which the API turned into a 409
+        for a request whose intent had succeeded completely.
+
+        So the refusal is re-read, and ONLY in the one case where every fact
+        says the work is done:
+
+          - this call actually cancelled an in-flight load, and
+          - the second pass found no canonical target, and
+          - the scope is CONTROLLED — the Router VERIFIED there is nothing
+            there, rather than having lost track of it, and
+          - nothing is attached and the lifecycle state is STOPPED.
+
+        The CONTROLLED clause is what makes this safe: a cleanup that could not
+        verify leaves the scope UNRESOLVED, and an unverified stop must never be
+        reported as a success. An idle stop with no target keeps ok=False and
+        its own reason — nothing was cancelled and nothing was achieved.
+
+        Result construction only: no phase of the stop sequence, no
+        cancellation mechanic and no persisted state is touched here.
+        """
+        if not was_cancelled or outcome.get("ok"):
+            return outcome
+        if (
+            self._control_state is ControlState.CONTROLLED
+            and self._state is HeavyState.STOPPED
+            and self._active_profile is None
+        ):
+            logger.info(
+                "Stop cancelled an in-flight load and the scope converged: %s",
+                self.CANCELLED_AND_CONVERGED_REASON,
+            )
+            return {
+                **outcome,
+                "ok": True,
+                "reason": self.CANCELLED_AND_CONVERGED_REASON,
+            }
         return outcome
 
     def resolve_stop_target(self) -> Optional[ProfileConfig]:

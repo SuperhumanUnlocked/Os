@@ -631,6 +631,10 @@ class RuntimeStatusStore {
       canStart: status.can_start ?? false,
       canStop: status.can_stop ?? false,
       canRefresh: status.can_refresh ?? false,
+      // BL-143 AP-X: the reason behind an UNRESOLVED scope. Backend-supplied
+      // and null in every other state, so it is passed through with the same
+      // discipline as the rest of the axis — not defaulted to a placeholder.
+      controlDiagnostic: status.control_diagnostic ?? null,
     };
 
     // ERROR edge → one profiles refresh (metadata may have shifted). Independent

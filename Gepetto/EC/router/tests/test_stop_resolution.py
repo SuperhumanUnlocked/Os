@@ -50,6 +50,7 @@ from Gepetto.EC.router.core._observation import (
     ReadinessState,
     RuntimeObservation,
 )
+from Gepetto.EC.router.core._agent_helpers import AgentResolveResult
 from Gepetto.EC.router.core._reconciler import ReconcileAction, RowReconcileResult
 from Gepetto.EC.router.core.runtime_manager import RuntimeManager
 from Gepetto.EC.router.dtos.ui import HeavyStopResponse
@@ -712,3 +713,326 @@ class TestSingleOffPath:
         path must not become a second caller."""
         source = self.MODULE.read_text(encoding="utf-8")
         assert "mark_dead_runtime_off" not in source
+
+
+# ---------------------------------------------------------------------------
+# BL-143 AP-X WO-14a addendum — Stop stays offerable while a load is in flight
+# ---------------------------------------------------------------------------
+
+class TestStopIsOfferableDuringALoad:
+    """PL finding, 2026-09-05.
+
+    `stop(cancel=True)` has always cancelled an in-flight load — WO-7a M4 kept
+    that path intact — but since WO-7b `can_stop()` answered False for the
+    whole of STARTING/CHECKING/WARMING. A UI that renders the flag faithfully,
+    which is the entire point of publishing it, therefore greyed Stop out until
+    the load reached READY. Before BL-143 an operator could abandon a wrong
+    load immediately; with a 900 s warmup budget that became a long wait to get
+    an existing capability back.
+    """
+
+    @staticmethod
+    def _wire_launch(monkeypatch, *, health):
+        """A resolve that validates and an agent that accepts the script."""
+        payload = {
+            "validated": True,
+            "warnings": [],
+            "effective_launch": {
+                "preview": {
+                    "profile_id": "vllm-real",
+                    "runtime": "vllm",
+                    "effective": {
+                        "container_name": "vllm_real",
+                        "max_context": 32768,
+                    },
+                },
+                "exec": {"script_name": "s.sh", "argv": ["0.85"]},
+            },
+        }
+        monkeypatch.setattr(
+            f"{_MANAGER}._resolve_via_agent",
+            AsyncMock(return_value=AgentResolveResult(ok=True, payload=payload)),
+        )
+
+        async def _agent_post(agent_url, path, json_data, timeout=10.0):
+            return {"returncode": 0, "stdout": "", "stderr": ""}
+
+        monkeypatch.setattr(f"{_MANAGER}.agent_post", _agent_post)
+        monkeypatch.setattr(f"{_MANAGER}.health_poll", health)
+
+    async def _start_load(self, manager, monkeypatch, health):
+        """Drive the real load protocol: try_begin_load -> task -> register."""
+        self._wire_launch(monkeypatch, health=health)
+        assert manager.try_begin_load("vllm-real") is True
+        task = asyncio.create_task(manager.load_profile("vllm-real"))
+        manager.set_active_task(task)
+        return task
+
+    async def test_can_stop_is_true_while_a_load_is_checking(
+        self, tmp_path, monkeypatch
+    ):
+        """The truth-table row this finding adds: mid-load, stop is the CANCEL
+        affordance and must be offered; start and refresh stay refused."""
+        in_checking = asyncio.Event()
+        release = asyncio.Event()
+
+        async def health(**kwargs):
+            in_checking.set()
+            await release.wait()
+            return "CANCELLED", 0, 0
+
+        store = _store(tmp_path, [("vllm-real", "OFF", {})])
+        manager = _manager(store, observe=_observer(PresenceState.ABSENT))
+        manager._control_state = ControlState.CONTROLLED
+        task = await self._start_load(manager, monkeypatch, health)
+        try:
+            await asyncio.wait_for(in_checking.wait(), timeout=5)
+
+            assert manager._state is HeavyState.CHECKING
+            assert manager.is_operation_in_progress() is True
+
+            assert manager.can_stop() is True, "Stop must stay offerable mid-load"
+            assert manager.can_start() is False
+            assert manager.can_refresh() is False
+        finally:
+            release.set()
+            manager._cancel_requested = True
+            await asyncio.wait_for(task, timeout=10)
+            store.close()
+
+    async def test_a_refresh_in_flight_still_refuses_stop(self, tmp_path):
+        """The discriminating twin. A refresh claims `_active_task` too, but
+        there is nothing to cancel — a stop that waited for it would only be
+        the idle stop one moment later, so the flag must not be a blanket
+        "any operation in flight means cancellable"."""
+        store = _store(tmp_path, [("vllm-real", "RUNNING", {})])
+        manager = _manager(store, observe=_observer(PresenceState.ALIVE,
+                                                    instance_id=ID_A))
+        try:
+            # Idle with a resolvable target: the baseline is True.
+            assert manager.can_stop() is True
+
+            # Now simulate a refresh holding the operation slot. Its lifecycle
+            # state is never one of the load states.
+            busy = MagicMock()
+            busy.done.return_value = False
+            manager._active_task = busy
+            manager._state = HeavyState.READY
+
+            assert manager.is_operation_in_progress() is True
+            assert manager.can_stop() is False
+            assert manager.can_refresh() is False
+        finally:
+            manager._active_task = None
+            store.close()
+
+    @pytest.mark.parametrize("state", [
+        HeavyState.STARTING, HeavyState.CHECKING, HeavyState.WARMING,
+    ])
+    def test_every_load_state_offers_the_cancel(self, tmp_path, state):
+        store = _store(tmp_path, [("vllm-real", "LOADING", {})])
+        manager = _manager(store)
+        try:
+            busy = MagicMock()
+            busy.done.return_value = False
+            manager._active_task = busy
+            manager._state = state
+            assert manager.can_stop() is True, state
+        finally:
+            manager._active_task = None
+            store.close()
+
+    async def test_stop_mid_load_cancels_and_converges_the_row(
+        self, tmp_path, monkeypatch
+    ):
+        """End to end on the real store: the load is cancelled, the row it had
+        already written LOADING is converged to OFF through the reconciler —
+        never left as a stale LOADING claim — and the scope ends resolved with
+        Start offerable again."""
+        in_checking = asyncio.Event()
+
+        async def health(*, cancel_fn, **kwargs):
+            in_checking.set()
+            # Honour the real contract: poll until the manager says cancel.
+            for _ in range(200):
+                if cancel_fn():
+                    return "CANCELLED", 1, 1
+                await asyncio.sleep(0.01)
+            return "READY", 1, 1
+
+        store = _store(tmp_path, [("vllm-real", "OFF", {})])
+        manager = _manager(store, observe=_observer(PresenceState.ABSENT))
+        manager._control_state = ControlState.CONTROLLED
+        task = await self._start_load(manager, monkeypatch, health)
+        try:
+            await asyncio.wait_for(in_checking.wait(), timeout=5)
+
+            # The load has claimed the row.
+            assert store.get_instance("vllm-real").runtime_status == "LOADING"
+            assert manager.can_stop() is True
+
+            result = await asyncio.wait_for(manager.stop(cancel=True), timeout=15)
+
+            assert result["was_cancelled"] is True
+            assert task.done()
+
+            # The verified sequence ran and the projection converged.
+            assert store.get_instance("vllm-real").runtime_status == "OFF"
+            assert manager._state is HeavyState.STOPPED
+            assert manager.get_control_state() is ControlState.CONTROLLED
+            assert manager.get_attached_profile_id() is None
+
+            # And the operator can start again.
+            assert manager.can_start() is True
+        finally:
+            manager._cancel_requested = True
+            if not task.done():
+                await asyncio.wait_for(task, timeout=10)
+            store.close()
+
+    async def test_a_fully_succeeded_cancel_is_reported_as_success(
+        self, tmp_path, monkeypatch
+    ):
+        """BL-143 AP-X addendum 2 (PL ruling). Formerly pinned the opposite.
+
+        The cancelled load cleans up after itself, so `stop()`'s own second
+        `_stop_internal()` pass legitimately finds nothing left and used to
+        report ok=False — a 409 for a request whose intent had succeeded
+        completely. It is now re-read as the success it was, and only when
+        every fact agrees: a load really was cancelled, the scope is
+        CONTROLLED (verified, not merely quiet), nothing is attached and the
+        lifecycle state is STOPPED.
+        """
+        in_checking = asyncio.Event()
+
+        async def health(*, cancel_fn, **kwargs):
+            in_checking.set()
+            for _ in range(300):
+                if cancel_fn():
+                    return "CANCELLED", 1, 1
+                await asyncio.sleep(0.01)
+            return "READY", 1, 1
+
+        store = _store(tmp_path, [("vllm-real", "OFF", {})])
+        manager = _manager(store, observe=_observer(PresenceState.ABSENT))
+        manager._control_state = ControlState.CONTROLLED
+        task = await self._start_load(manager, monkeypatch, health)
+        try:
+            await asyncio.wait_for(in_checking.wait(), timeout=5)
+            assert store.get_instance("vllm-real").runtime_status == "LOADING"
+
+            result = await asyncio.wait_for(manager.stop(cancel=True), timeout=15)
+
+            assert result["ok"] is True
+            assert result["was_cancelled"] is True
+            assert result["reason"] == RuntimeManager.CANCELLED_AND_CONVERGED_REASON
+
+            # The facts the success claim rests on.
+            assert store.get_instance("vllm-real").runtime_status == "OFF"
+            assert manager._state is HeavyState.STOPPED
+            assert manager.get_control_state() is ControlState.CONTROLLED
+            assert manager.get_attached_profile_id() is None
+            assert manager.can_start() is True
+        finally:
+            manager._cancel_requested = True
+            if not task.done():
+                await asyncio.wait_for(task, timeout=10)
+            store.close()
+
+    async def test_an_idle_targetless_stop_is_still_refused(self, tmp_path):
+        """The discriminating twin. Nothing was cancelled and nothing was
+        achieved, so the refusal stands — the re-read must not become a blanket
+        "a stop that found nothing is a success"."""
+        store = _store(tmp_path, [("vllm-real", "OFF", {})])
+        manager = _manager(store, observe=_observer(PresenceState.ABSENT))
+        manager._control_state = ControlState.CONTROLLED
+        try:
+            result = await manager.stop(cancel=True)
+
+            assert result["ok"] is False
+            assert result["was_cancelled"] is False
+            assert "no canonical Heavy stop target" in result["reason"]
+        finally:
+            store.close()
+
+    async def test_an_unverified_cleanup_is_not_reported_as_success(
+        self, tmp_path, monkeypatch
+    ):
+        """The clause that makes the re-read safe. If the cancelled load's
+        cleanup could NOT verify, the scope is UNRESOLVED — the Router has lost
+        track rather than confirmed absence — and that must never read as a
+        completed stop."""
+        in_checking = asyncio.Event()
+
+        async def health(*, cancel_fn, **kwargs):
+            in_checking.set()
+            for _ in range(300):
+                if cancel_fn():
+                    return "CANCELLED", 1, 1
+                await asyncio.sleep(0.01)
+            return "READY", 1, 1
+
+        store = _store(tmp_path, [("vllm-real", "OFF", {})])
+        manager = _manager(store, observe=_observer(PresenceState.ABSENT))
+        manager._control_state = ControlState.CONTROLLED
+        task = await self._start_load(manager, monkeypatch, health)
+        try:
+            await asyncio.wait_for(in_checking.wait(), timeout=5)
+
+            # The stop path runs, but the scope ends UNRESOLVED.
+            outcome = {"ok": False, "was_running": False, "reason": "no target"}
+            manager._control_state = ControlState.UNRESOLVED
+            settled = manager._settle_cancelled_stop(outcome, True)
+
+            assert settled["ok"] is False
+            assert settled["reason"] == "no target"
+        finally:
+            manager._cancel_requested = True
+            manager._control_state = ControlState.CONTROLLED
+            if not task.done():
+                await asyncio.wait_for(task, timeout=10)
+            store.close()
+
+    async def test_the_api_answers_200_for_a_mid_load_stop(
+        self, tmp_path, monkeypatch
+    ):
+        """End of the chain: what the operator's workbench actually receives.
+
+        This is the finding in its original form — press Stop mid-load,
+        everything works, and the UI showed a red 409.
+        """
+        in_checking = asyncio.Event()
+
+        async def health(*, cancel_fn, **kwargs):
+            in_checking.set()
+            for _ in range(300):
+                if cancel_fn():
+                    return "CANCELLED", 1, 1
+                await asyncio.sleep(0.01)
+            return "READY", 1, 1
+
+        store = _store(tmp_path, [("vllm-real", "OFF", {})])
+        manager = _manager(store, observe=_observer(PresenceState.ABSENT))
+        manager._control_state = ControlState.CONTROLLED
+        task = await self._start_load(manager, monkeypatch, health)
+        heavy_module.set_runtime_manager(manager)
+        try:
+            await asyncio.wait_for(in_checking.wait(), timeout=5)
+
+            response = await heavy_module.stop_profile()
+
+            assert isinstance(response, HeavyStopResponse)
+            assert response.ok is True
+            assert response.was_cancelled is True
+            assert response.reason == RuntimeManager.CANCELLED_AND_CONVERGED_REASON
+
+            status = manager.get_status()
+            assert status["state"] == HeavyState.STOPPED.value
+            assert status["control_state"] == ControlState.CONTROLLED.value
+            assert status["can_start"] is True
+        finally:
+            heavy_module.set_runtime_manager(None)
+            manager._cancel_requested = True
+            if not task.done():
+                await asyncio.wait_for(task, timeout=10)
+            store.close()

@@ -122,14 +122,6 @@ DependsOn: []
 .runtime-card-details[open] > summary.runtime-header::before {
   transform: rotate(90deg);
 }
-.state-text-inline {
-  font-size: 0.8rem;
-  color: #888;
-  margin-left: auto;
-  margin-right: 0.5rem;
-  font-weight: 500;
-}
-
 .runtime-header {
   display: flex;
   align-items: center;
@@ -226,6 +218,17 @@ DependsOn: []
   font-size: 0.8rem;
   color: #888;
   margin-bottom: 0.75rem;
+}
+
+/* BL-143 AP-X: the UNRESOLVED reason. Full width under the badge row, since
+   a reconciler diagnostic names a profile and an action and does not fit
+   beside them. Wraps rather than truncates -- the tail carries the cause. */
+.control-axis .control-diagnostic {
+  flex-basis: 100%;
+  font-size: 0.75rem;
+  color: #b08000;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
 }
 
 .control-axis .control-state {

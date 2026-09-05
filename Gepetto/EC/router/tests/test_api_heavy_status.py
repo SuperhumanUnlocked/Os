@@ -108,6 +108,7 @@ class TestHeavyStatusEndpointSwap:
             "can_start": False,
             "can_stop": True,
             "can_refresh": True,
+            "control_diagnostic": None,
         }
         heavy_module.set_runtime_manager(_FakeRuntimeManager(status))
 
@@ -143,6 +144,7 @@ class TestHeavyStatusEndpointSwap:
             "can_start": True,
             "can_stop": False,
             "can_refresh": True,
+            "control_diagnostic": None,
         }
         heavy_module.set_runtime_manager(_FakeRuntimeManager(status))
 
@@ -170,6 +172,7 @@ class TestHeavyStatusEndpointSwap:
             "can_start": False,
             "can_stop": True,
             "can_refresh": True,
+            "control_diagnostic": "vllm-qwen3-8b-fp4[NO_WRITE_INDETERMINATE]: agent unreachable",
         }
         heavy_module.set_runtime_manager(_FakeRuntimeManager(status))
 
@@ -185,6 +188,37 @@ class TestHeavyStatusEndpointSwap:
         assert body["can_start"] is False
         assert body["can_stop"] is True
         assert body["can_refresh"] is True
+        # BL-143 AP-X: WHY the scope is unresolved has to survive the wire too.
+        # An UNRESOLVED badge the operator cannot act on is the finding this
+        # field closes.
+        assert body["control_diagnostic"] == (
+            "vllm-qwen3-8b-fp4[NO_WRITE_INDETERMINATE]: agent unreachable"
+        )
+
+    def test_a_resolved_scope_serves_no_diagnostic(self):
+        """The negative twin: a reason beside CONTROLLED would be a stale claim
+        about a scope that is no longer in doubt."""
+        status = {
+            "state": "STOPPED",
+            "active_profile_id": None,
+            "active_runtime": None,
+            "since": "2026-05-04T09:02:11+00:00",
+            "last_error": None,
+            "activity": None,
+            "health_checks": None,
+            "warnings": [],
+            "control_state": "CONTROLLED",
+            "readiness": "NOT_READY",
+            "instance_id": None,
+            "can_start": True,
+            "can_stop": False,
+            "can_refresh": True,
+            "control_diagnostic": None,
+        }
+        heavy_module.set_runtime_manager(_FakeRuntimeManager(status))
+
+        body = TestClient(_make_app()).get("/api/heavy/status").json()
+        assert body["control_diagnostic"] is None
 
     def test_missing_control_axis_from_producer_is_not_served(self):
         """A producer that drops the control axis must fail, not serve a

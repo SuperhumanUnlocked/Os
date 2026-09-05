@@ -419,6 +419,11 @@ class ChatView {
         state: heavy.state,
         active_runtime: heavy.activeRuntime,
         active_profile_id: heavy.activeProfileId,
+        // BL-143 AP-X (smoke finding 2): the renderer reads `health_checks`
+        // to show "Health check n/m" while a runtime comes up. The store has
+        // carried it all along; this view dropped it, so the counter never
+        // rendered. Passed through under the backend's own spelling.
+        health_checks: heavy.healthChecks || null,
         last_error: heavy.lastError,
       };
     }

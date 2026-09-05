@@ -109,6 +109,18 @@ const ChatViewRenderer = {
     };
     lamp.textContent = lamps[state] || '\u26AA';
 
+    // BL-143 AP-X (smoke finding 2): the load indicator blinks again.
+    //
+    // It reads the BACKEND lifecycle state and nothing else. WO-9b retired the
+    // derived UI states this used to key off, and the blink went with them --
+    // so the fix is not to bring a derived state back but to key the animation
+    // on the three states the Router actually emits while a runtime is coming
+    // up. READY is steady on; everything else is off. No new poll: `state`
+    // arrives on the store snapshot this render already runs from.
+    const LOADING_STATES = ['STARTING', 'CHECKING', 'WARMING'];
+    lamp.classList.toggle('lamp-loading', LOADING_STATES.includes(state));
+    lamp.classList.toggle('lamp-steady', state === 'READY');
+
     let statusText = '';
     let isClickable = true;
 

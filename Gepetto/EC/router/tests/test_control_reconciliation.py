@@ -608,6 +608,11 @@ class TestControlFactsArePublishedOnGetStatus:
     CONTROL_KEYS = {
         "control_state", "readiness", "instance_id",
         "can_start", "can_stop", "can_refresh",
+        # BL-143 AP-X: the reason behind an UNRESOLVED scope. Held on the
+        # manager since AP-2B and published only on the refresh response, so
+        # an operator who had not just pressed Refresh saw the state and never
+        # the cause.
+        "control_diagnostic",
     }
     STATUS_KEYS = LIFECYCLE_KEYS | CONTROL_KEYS
 
@@ -625,6 +630,19 @@ class TestControlFactsArePublishedOnGetStatus:
         status = _manager().get_status()
         for field in self.CONTROL_KEYS:
             assert field in status, field
+
+    def test_the_diagnostic_is_published_only_while_unresolved(self):
+        """BL-143 AP-X. `control_diagnostic` answers "why is the scope
+        unresolved". Carrying a reason next to CONTROLLED would be a claim
+        about a doubt that no longer exists — worse than carrying none."""
+        m = _manager()
+        m._control_state = ControlState.UNRESOLVED
+        m._control_diagnostic = "p1[NO_WRITE_INDETERMINATE]: agent unreachable"
+        assert m.get_status()["control_diagnostic"] == m._control_diagnostic
+
+        for resolved in (ControlState.CONTROLLED, ControlState.RECONCILING):
+            m._control_state = resolved
+            assert m.get_status()["control_diagnostic"] is None, resolved
 
     def test_control_facts_match_the_manager_accessors(self):
         """The projection must not be a second source of truth: every control

@@ -214,6 +214,12 @@ class RuntimeStatusUiDTO(BaseModel):
     scope-global fact and is not a function of `state`: a RUNNING
     runtime can sit under an UNRESOLVED scope, which is exactly the
     re-acquisition case the third example shows.
+
+    `control_diagnostic` is the reason behind an UNRESOLVED scope and is
+    None in every other state. Until BL-143 AP-X it existed only on the
+    manager and on the refresh response, so an operator who had not just
+    pressed Refresh could see THAT the scope was unresolved and never
+    why — the one question the state itself cannot answer.
     """
 
     model_config = ConfigDict(
@@ -235,6 +241,7 @@ class RuntimeStatusUiDTO(BaseModel):
                     "can_start": False,
                     "can_stop": True,
                     "can_refresh": True,
+                    "control_diagnostic": None,
                 },
                 # Nothing attached, scope resolved: the only startable case.
                 {
@@ -252,6 +259,7 @@ class RuntimeStatusUiDTO(BaseModel):
                     "can_start": True,
                     "can_stop": False,
                     "can_refresh": True,
+                    "control_diagnostic": None,
                 },
                 # Re-acquired at startup: attached and alive, but this process
                 # never ran the health poll, so readiness is INDETERMINATE and
@@ -271,6 +279,10 @@ class RuntimeStatusUiDTO(BaseModel):
                     "can_start": False,
                     "can_stop": True,
                     "can_refresh": True,
+                    "control_diagnostic": (
+                        "vllm-qwen3-8b-fp4[NO_WRITE_INDETERMINATE]: "
+                        "observation request timed out after 10.0s"
+                    ),
                 },
             ]
         }
@@ -312,6 +324,13 @@ class RuntimeStatusUiDTO(BaseModel):
     )
     can_refresh: bool = Field(
         ..., description="Backend truth: a refresh is offerable. Render, never derive."
+    )
+    control_diagnostic: Optional[str] = Field(
+        ...,
+        description=(
+            "Why the scope is UNRESOLVED, in the Router's own words. None "
+            "whenever control_state is not UNRESOLVED."
+        ),
     )
 
 

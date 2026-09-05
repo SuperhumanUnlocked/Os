@@ -558,7 +558,17 @@ class RuntimeLaunchPanel {
     const hasOverrides = Object.keys(overrides).length > 0;
 
     if (state?.lastResolved?.status !== 'ok' || state?.lastResolved?.validated !== true) {
-      this.showFeedback(slot, runtimeId, 'error', 'Device launch validation is unavailable');
+      // BL-143 AP-X (smoke finding 3): the gate itself is unchanged — server
+      // truth still decides, and no Start goes out without a validated
+      // preview. What changes is what the operator is told. "Unavailable"
+      // described a dead end; in practice the preview is simply absent or was
+      // captured while the Agent was down, and asking for one fixes it. So
+      // say that, and ask.
+      this.renewResolvePreviews();
+      this.showFeedback(
+        slot, runtimeId, 'info',
+        'Validating launch parameters… try Start again in a moment.',
+      );
       return;
     }
 
@@ -654,6 +664,13 @@ class RuntimeLaunchPanel {
         console.info('[RuntimeLaunchPanel] Refresh diagnostics:', result.diagnostics);
       }
 
+      // BL-143 AP-X (smoke finding 3): a preview cached while the Agent was
+      // down never renewed itself, so Start kept refusing with "Device launch
+      // validation is unavailable" long after the Agent came back. A refresh
+      // is the operator saying "look again" — the launch preview is part of
+      // what has to be looked at.
+      this.renewResolvePreviews();
+
     } catch (e) {
       console.error(`[RuntimeLaunchPanel] Refresh failed:`, e);
       this.showFeedback(
@@ -741,6 +758,51 @@ class RuntimeLaunchPanel {
     this.updateAccordionTitles();
     this.updateCardNotices();
     this.updateOllamaDropdown();
+    this.renewPreviewsOnRecovery();
+  }
+
+  /**
+   * Renew the launch preview when the Heavy lane comes back (BL-143 AP-X).
+   *
+   * The second half of smoke finding 3. A refresh is one way the Agent returns;
+   * the other is the poll simply succeeding again after a stale window, with
+   * nobody pressing anything. Both leave the same wreckage — a `lastResolved`
+   * captured while the Agent was unreachable — so both have to clear it.
+   *
+   * Edge-triggered on stale -> live. Level-triggering would re-resolve on every
+   * 2 s snapshot, which is a preview storm, and the first paint (INIT) is not a
+   * recovery.
+   */
+  renewPreviewsOnRecovery() {
+    const store = this._getStore();
+    if (!store) return;
+    const quality = store.getStatusQuality();
+    const wasStale = this._lastStatusQuality === 'UNKNOWN_STATUS_STALE';
+    this._lastStatusQuality = quality;
+    if (wasStale && quality !== 'UNKNOWN_STATUS_STALE') {
+      console.log('[RuntimeLaunchPanel] Heavy lane recovered — renewing previews');
+      this.renewResolvePreviews();
+    }
+  }
+
+  /**
+   * Re-resolve the selected Heavy profile of every slot.
+   *
+   * Drops `lastResolved` first: a stale preview must not answer the Start gate
+   * while the new one is in flight, and `executeResolvePreview` is what makes
+   * the fresh answer. Ollama has no preview and is skipped.
+   */
+  renewResolvePreviews() {
+    for (const { slot_id: slot } of this._clientSlots) {
+      for (const rt of RUNTIME_OPTIONS) {
+        if (rt === 'ollama') continue;
+        const state = this.overrideState[slot]?.[rt];
+        if (!state) continue;
+        if (!this.selectedProfiles[slot]?.[rt]) continue;
+        state.lastResolved = null;
+        this.executeResolvePreview(slot, rt);
+      }
+    }
   }
 
   /**
@@ -843,11 +905,14 @@ class RuntimeLaunchPanel {
       const accordion = document.getElementById(`rtl-accordion-${slot}`);
       if (!accordion) continue;
 
+      // BL-143 AP-X (smoke finding 1): ONE status readout, in the Active
+      // Profile block. The summary line used to carry a second copy of this
+      // exact string directly beneath the Start button — the pre-BL placement,
+      // kept alive after the control axis started saying the same thing a few
+      // pixels lower. The lamp still encodes state in the collapsed header.
       const text = this.getSmartStateText(state);
       const bodyText = accordion.querySelector('.state-text');
-      const inlineText = accordion.querySelector('.state-text-inline');
       if (bodyText) bodyText.textContent = text;
-      if (inlineText) inlineText.textContent = text;
     }
   }
 
@@ -1033,6 +1098,28 @@ class RuntimeLaunchPanel {
           } else {
             instEl.hidden = true;
           }
+        }
+
+        // BL-143 AP-X: the UNRESOLVED reason, created and removed live.
+        //
+        // The initial paint only emits this element when the scope is ALREADY
+        // unresolved, and the interesting case is the scope that BECOMES
+        // unresolved while the operator is watching. So it is created on
+        // demand here and removed the moment the scope resolves — the reason
+        // must not outlive the state it explains.
+        const showDiagnostic =
+          control === 'UNRESOLVED' && !!heavy.controlDiagnostic;
+        let diagEl = host.querySelector('.control-diagnostic');
+        if (showDiagnostic) {
+          if (!diagEl) {
+            diagEl = document.createElement('div');
+            diagEl.className = 'control-diagnostic';
+            host.appendChild(diagEl);
+          }
+          diagEl.textContent = heavy.controlDiagnostic;
+          diagEl.title = heavy.controlDiagnostic;
+        } else if (diagEl) {
+          diagEl.remove();
         }
       }
     }

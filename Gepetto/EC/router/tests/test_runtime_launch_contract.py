@@ -209,3 +209,154 @@ def test_gating_helper_is_loaded_before_its_consumers():
     gating = html.index("runtime-control-gating.js")
     assert gating < html.index("runtime-launch-renderer.js")
     assert gating < html.index("runtime-launch-panel.js")
+
+
+# ---------------------------------------------------------------------------
+# BL-143 AP-X WO-14a — the four smoke findings, pinned
+# ---------------------------------------------------------------------------
+#
+# Same nature as the guards above: static reads of the shipped JS. They cannot
+# execute the workbench, so they cannot prove it behaves — what they pin is
+# that each specific regression the 2026-09-05 smoke found stays fixed.
+
+_CHAT_VIEW = "js/panels/chat-view.js"
+_CHAT_RENDERER = "js/panels/chat-view-renderer.js"
+_CHAT_CSS = "css/chat.css"
+_LAUNCH_CSS = "css/runtime-launch.css"
+
+
+def test_no_second_status_readout_beneath_the_start_button():
+    """Finding 1: the pre-BL status text survived in the accordion summary,
+    directly beneath the Start button, repeating verbatim what the Active
+    Profile block already said a few pixels lower.
+
+    The keeper is `.state-text` in the Active Profile block; the duplicate that
+    hung off the summary is gone from markup, updater and stylesheet.
+    """
+    for path in (_RENDERER, _PANEL, _LAUNCH_CSS):
+        assert "state-text-inline" not in _read(path), path
+
+    # The surviving readout, and the block it belongs to, are untouched.
+    renderer = _read(_RENDERER)
+    assert 'class="state-text"' in renderer
+    assert "runtime-state-display" in renderer
+    assert "Active Profile:" in renderer
+    assert "renderControlAxis" in renderer
+
+
+def test_refusal_feedback_is_not_rendered_beneath_the_start_button():
+    """Finding 1, the other half: removing the status block must not take the
+    refusal text with it. 409 details and stop reasons stay visible — inside
+    the accordion body, which the feedback path opens on its own."""
+    panel = _read(_PANEL)
+    assert "showFeedback" in panel
+    assert "accordion.querySelector('.profile-selector')" in panel
+    assert "accordion.open = true" in panel
+    # Still reading the server's own words (WO-9b), not a fixed string.
+    assert "_commandFailureText" in panel
+    assert "result.reason" in panel
+    # And never mounted into the button row.
+    assert ".runtime-buttons'" not in panel.split("showFeedback")[1][:1200]
+
+
+def test_chat_load_indicator_reads_the_backend_state_vocabulary():
+    """Finding 2: the chat status light stopped blinking when WO-9b retired the
+    derived UI states it keyed off.
+
+    The fix keys on the three states the Router actually emits while a runtime
+    comes up — no derived state is reintroduced, and READY is stated explicitly
+    rather than implied by the absence of a class.
+    """
+    renderer = _read(_CHAT_RENDERER)
+    assert "const LOADING_STATES = ['STARTING', 'CHECKING', 'WARMING'];" in renderer
+    assert "lamp.classList.toggle('lamp-loading', LOADING_STATES.includes(state));" in renderer
+    assert "lamp.classList.toggle('lamp-steady', state === 'READY');" in renderer
+
+    css = _read(_CHAT_CSS)
+    assert ".status-lamp.lamp-loading" in css
+    assert "@keyframes chat-lamp-blink" in css
+
+    # No UI-invented state came back with it.
+    assert "RECOVERY_RUNNING" not in renderer
+
+
+def test_chat_status_is_fed_from_the_store_without_a_new_poll():
+    """The indicator must derive from the shared snapshot, not from a private
+    timer — ChatView is a pure consumer of the store (WO-9b)."""
+    view = _read(_CHAT_VIEW)
+    assert "_onStoreStatus" in view
+    assert "health_checks: heavy.healthChecks || null," in view, (
+        "the renderer reads health_checks; the derived view must carry it"
+    )
+    # setInterval belongs to the rehydrate poll alone, which predates this WO.
+    assert view.count("setInterval(") == 0
+
+
+def test_preview_is_renewed_on_refresh_and_on_recovery():
+    """Finding 3: a preview cached while the Agent was down was never renewed,
+    so Start kept refusing with "Device launch validation is unavailable" long
+    after the Agent came back.
+
+    Both ways the Agent returns must clear it: an operator pressing Refresh,
+    and the poll simply going live again after a stale window.
+    """
+    panel = _read(_PANEL)
+    assert "renewResolvePreviews()" in panel
+    assert "renewPreviewsOnRecovery()" in panel
+
+    # Wired into the refresh success path...
+    refresh_body = panel.split("async handleRefresh(", 1)[1].split("\n  async ", 1)[0]
+    assert "this.renewResolvePreviews();" in refresh_body
+
+    # ...and into the repaint the store already drives, edge-triggered.
+    recovery = panel.split("renewPreviewsOnRecovery() {", 1)[1].split("\n  }", 1)[0]
+    assert "UNKNOWN_STATUS_STALE" in recovery
+    assert "wasStale" in recovery
+
+    # The renewal drops the stale answer before asking for a new one.
+    renew = panel.split("renewResolvePreviews() {", 1)[1].split("\n  }", 1)[0]
+    assert "state.lastResolved = null;" in renew
+    assert "this.executeResolvePreview(slot, rt);" in renew
+
+
+def test_start_says_validating_instead_of_unavailable():
+    """Finding 3, operator-facing half. The GATE is unchanged — server truth
+    still decides and no Start goes out without a validated preview — but a
+    missing preview is a wait, not a dead end, so it reads as one."""
+    panel = _read(_PANEL)
+    assert "Validating launch parameters" in panel
+    assert "Device launch validation is unavailable" not in panel
+    # The gate condition itself is untouched.
+    assert (
+        "if (state?.lastResolved?.status !== 'ok' "
+        "|| state?.lastResolved?.validated !== true) {"
+    ) in panel
+
+
+def test_control_diagnostic_is_rendered_only_while_unresolved():
+    """Finding 4: the UNRESOLVED reason existed on the manager and on the
+    refresh response, so an operator who had not just pressed Refresh could see
+    THAT the scope was unresolved and never why."""
+    store = _read(_STORE)
+    assert "controlDiagnostic: status.control_diagnostic ?? null," in store
+
+    renderer = _read(_RENDERER)
+    assert "control-diagnostic" in renderer
+    assert "control === 'UNRESOLVED' && heavy.controlDiagnostic" in renderer
+
+    # Repainted live, and REMOVED when the scope resolves: the reason must not
+    # outlive the state it explains.
+    panel = _read(_PANEL)
+    assert "control === 'UNRESOLVED' && !!heavy.controlDiagnostic" in panel
+    assert "diagEl.remove();" in panel
+
+    assert ".control-axis .control-diagnostic" in _read(_LAUNCH_CSS)
+
+
+def test_the_control_axis_still_carries_everything_it_carried_before():
+    """Additive, not a redesign: the AP-3 readout is unchanged and the
+    diagnostic joins it."""
+    for field in ("control_state", "readiness", "instance_id",
+                  "can_start", "can_stop", "can_refresh",
+                  "control_diagnostic"):
+        assert f"status.{field}" in _read(_STORE), field

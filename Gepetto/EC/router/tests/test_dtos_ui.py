@@ -249,7 +249,8 @@ class TestClientRuntimeStatusDTO:
 class TestRuntimeStatusUiDTO:
     """Response model for /router/api/heavy/status."""
 
-    # Lifecycle axis (BL-051) + control axis (BL-143 AP-3). Fourteen names.
+    # Lifecycle axis (BL-051) + control axis (BL-143 AP-3, extended by AP-X
+    # with `control_diagnostic`). Fifteen names.
     EXPECTED_INPUT_FIELDS = {
         "state",
         "active_profile_id",
@@ -265,6 +266,7 @@ class TestRuntimeStatusUiDTO:
         "can_start",
         "can_stop",
         "can_refresh",
+        "control_diagnostic",
     }
 
     CONTROL_FIELDS = {
@@ -274,10 +276,12 @@ class TestRuntimeStatusUiDTO:
         "can_start",
         "can_stop",
         "can_refresh",
+        "control_diagnostic",
     }
 
     def test_input_fields_match_contract(self):
         assert set(RuntimeStatusUiDTO.model_fields.keys()) == self.EXPECTED_INPUT_FIELDS
+        assert len(self.EXPECTED_INPUT_FIELDS) == 15
 
     def test_state_is_plain_str(self):
         """State stays `str` (not Literal[...]) — see runtime.py docstring."""
@@ -354,6 +358,7 @@ class TestRuntimeStatusUiDTO:
             can_start=True,
             can_stop=False,
             can_refresh=True,
+            control_diagnostic=None,
         )
         assert dto.warnings == []
 
@@ -363,6 +368,23 @@ class TestRuntimeStatusUiDTO:
         for example in examples:
             dto = RuntimeStatusUiDTO(**example)
             assert dto.model_dump() == example
+
+    def test_control_diagnostic_is_optional_str(self):
+        hints = get_type_hints(RuntimeStatusUiDTO)
+        assert type(None) in hints["control_diagnostic"].__args__
+        assert str in hints["control_diagnostic"].__args__
+
+    def test_only_the_unresolved_example_carries_a_diagnostic(self):
+        """BL-143 AP-X. The field answers "why is the scope unresolved", so it
+        is text in exactly the example that is UNRESOLVED and None in the rest.
+        A reason sitting beside CONTROLLED would be a stale claim, which is
+        worse than no claim at all."""
+        for example in _examples(RuntimeStatusUiDTO):
+            if example["control_state"] == "UNRESOLVED":
+                assert example["control_diagnostic"], example
+                assert isinstance(example["control_diagnostic"], str)
+            else:
+                assert example["control_diagnostic"] is None, example
 
     def test_examples_use_the_uppercase_heavy_state_vocabulary(self):
         """The examples ARE the shape contract the UI reads (see dtos/ui docstring).

@@ -585,7 +585,7 @@ class TestRefreshEndpoint:
 
 class TestCommandAvailability:
 
-    def _m(self, tmp_path, *, control, attached, busy, rows=None):
+    def _m(self, tmp_path, *, control, attached, busy, rows=None, state=None):
         store = _store(tmp_path, rows if rows is not None
                        else [("vllm-x", "OFF", {})])
         m = _manager(store)
@@ -595,6 +595,8 @@ class TestCommandAvailability:
             m._instance_id = ID_A
         if busy:
             m._active_task = _busy_task()
+        if state is not None:
+            m._state = state
         return m, store
 
     # can_start
@@ -638,12 +640,37 @@ class TestCommandAvailability:
         finally:
             store.close()
 
-    def test_cannot_stop_while_busy(self, tmp_path):
+    def test_cannot_stop_while_a_refresh_is_in_flight(self, tmp_path):
+        """An operation holding the slot in a NON-load state is a refresh, and
+        there is nothing to cancel: a stop that waited for it would only be the
+        idle stop one moment later."""
         m, store = self._m(tmp_path, control=ControlState.CONTROLLED,
                            attached=False, busy=True,
-                           rows=[("vllm-x", "RUNNING", {})])
+                           rows=[("vllm-x", "RUNNING", {})],
+                           state=HeavyState.READY)
         try:
             assert m.can_stop() is False
+        finally:
+            store.close()
+
+    @pytest.mark.parametrize("state", [
+        HeavyState.STARTING, HeavyState.CHECKING, HeavyState.WARMING,
+    ])
+    def test_can_stop_while_a_load_is_in_flight(self, tmp_path, state):
+        """BL-143 AP-X addendum (PL finding). Mid-load, Stop is the CANCEL
+        affordance — `stop(cancel=True)` has always cancelled an in-flight load
+        — so the flag the UI renders must offer it. Since WO-7b it answered
+        False for the whole of STARTING/CHECKING/WARMING, which greyed the
+        button out until the load reached READY."""
+        m, store = self._m(tmp_path, control=ControlState.CONTROLLED,
+                           attached=False, busy=True,
+                           rows=[("vllm-x", "LOADING", {})],
+                           state=state)
+        try:
+            assert m.can_stop() is True
+            # The other two are unchanged by this finding.
+            assert m.can_start() is False
+            assert m.can_refresh() is False
         finally:
             store.close()
 

@@ -244,6 +244,24 @@ DependsOn: []
   line-height: 1;
 }
 
+/* BL-143 AP-X: the load indicator, driven by the backend lifecycle state.
+   `lamp-loading` is applied for STARTING / CHECKING / WARMING and for nothing
+   else; `lamp-steady` marks READY explicitly so "on" is a stated fact rather
+   than the absence of a class. */
+.status-lamp.lamp-loading {
+  animation: chat-lamp-blink 1s ease-in-out infinite;
+}
+
+.status-lamp.lamp-steady {
+  animation: none;
+  opacity: 1;
+}
+
+@keyframes chat-lamp-blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
 .status-text {
   font-size: 13px;
   color: #aaa;
