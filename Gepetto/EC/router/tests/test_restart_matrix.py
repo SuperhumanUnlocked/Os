@@ -73,8 +73,23 @@ ID_X = "a17c" + "0" * 60
 
 HEALTH_PATH = "/h"
 WARMUP_PATH = "/v1/chat/completions"
+EXEC_SCRIPT_PATH = "/runtime/exec-script"
 OBSERVATION_PATH = f"/runtime/workload/{CONTAINER}/observation"
 ALIVE_GUARD_PATH = f"/runtime/container/{CONTAINER}/running"
+
+# A second Heavy row, for the exclusive-slot cases (M2).
+PROFILE_B = "vllm-restart-b"
+CONTAINER_B = "vllm_restart_b"
+ID_Y = "b28d" + "0" * 60
+
+# Port 1 is privileged and never listening, so a connect fails immediately and
+# deterministically — no bind-then-close race to pick an unused high port.
+CLOSED_AGENT_URL = "http://127.0.0.1:1"
+
+# Every seeded row starts with this exact lifecycle timestamp, so "the write
+# refreshed it" and "the write was a no-op" are decided by comparison against a
+# sentinel rather than by whether the clock ticked between two fast writes.
+SEEDED_SINCE = "2020-01-01T00:00:00+00:00"
 
 _CAPABILITIES = json.dumps({
     "openai_chat": True, "openai_models": True, "tools": True, "json_mode": True,
@@ -125,6 +140,26 @@ class _Harness:
     warmup_body: dict = field(default_factory=lambda: dict(VALID_WARMUP_BODY))
     warmup_status: int = 200
 
+    # --- WO-12 controls ---------------------------------------------------
+    # Where the Router should look for the Agent. Read at call time by the
+    # observer `restart()` installs, so a test can take the Agent away and
+    # bring it back between two operations on the SAME manager (M5).
+    agent_url: str = ""
+    # The docker probe behind GET /runtime/container/{name}/running blows up.
+    # The REAL Agent route then 500s and the Router's alive-guard sees an HTTP
+    # error, which is a different fact from "the container is gone" (M4b).
+    alive_guard_raises: bool = False
+    # The observation probe blows up the same way (M5 variant material).
+    observation_raises: bool = False
+    # Serving /h kills the device first, so the alive-guard that FOLLOWS a
+    # failed poll finds it gone. This is how process-loss is made to happen
+    # mid-readiness rather than before it (M4a).
+    kill_device_on_health: str | None = None
+    # What the stop script does to the device. None = nothing (the "script
+    # exited zero but the runtime is still there" case, M6b).
+    stop_script_kills: str | None = None
+    exec_calls: list[dict] = field(default_factory=list)
+
     def reset(self) -> None:
         """Per-test state. The socket and the seams outlive it."""
         self.devices.clear()
@@ -132,9 +167,30 @@ class _Harness:
         self.health_status = 200
         self.warmup_body = dict(VALID_WARMUP_BODY)
         self.warmup_status = 200
+        self.agent_url = self.base_url
+        self.alive_guard_raises = False
+        self.observation_raises = False
+        self.kill_device_on_health = None
+        self.stop_script_kills = None
+        self.exec_calls.clear()
 
     def set_device(self, name: str, *, running: bool, instance_id: str | None) -> None:
         self.devices[name] = _Device(running=running, instance_id=instance_id)
+
+    def kill_device(self, name: str) -> None:
+        """The workload goes away, as `docker rm -f` would leave it."""
+        self.devices.pop(name, None)
+
+    def replace_device(self, name: str, instance_id: str) -> None:
+        """Same name, different incarnation — a recreate (M6)."""
+        self.set_device(name, running=True, instance_id=instance_id)
+
+    def take_agent_away(self) -> None:
+        """Point the Router at a port nothing listens on."""
+        self.agent_url = CLOSED_AGENT_URL
+
+    def bring_agent_back(self) -> None:
+        self.agent_url = self.base_url
 
     def paths(self) -> list[str]:
         return [path for _method, path in self.requests]
@@ -162,9 +218,42 @@ def _build_app(harness_box: dict) -> FastAPI:
     @app.get(HEALTH_PATH)
     async def health() -> Response:
         harness = harness_box["harness"]
+        if harness.kill_device_on_health:
+            # Ordering is the whole point: the alive-guard runs AFTER a failed
+            # poll, so killing the device while serving the poll is what puts
+            # the loss strictly between the two.
+            harness.kill_device(harness.kill_device_on_health)
+            harness.kill_device_on_health = None
         return Response(
             content=b'{"status":"ok"}' if harness.health_status == 200 else b"{}",
             status_code=harness.health_status,
+            media_type="application/json",
+        )
+
+    @app.post(EXEC_SCRIPT_PATH)
+    async def exec_script(body: dict) -> Response:
+        """The ONE route that is a test double rather than the real Agent.
+
+        The Agent's own `/runtime/exec-script` shells out to a profile script
+        and is POSIX-only (device_agents/tests/test_runtime.py:48 skips it on
+        win32), so it cannot run here. Registering it on the parent shadows the
+        mounted app's copy — Starlette matches in registration order — while
+        `/runtime/workload/{name}/observation` and
+        `/runtime/container/{name}/running` still fall through to the real
+        Agent. The stop path's VERDICT therefore stays real: it comes from the
+        observation after this call, never from this call's return code
+        (runtime_manager.py:1631-1634, "its exit code is a hint, never a
+        verdict"), which is exactly the property the M6 variant exercises.
+        """
+        harness = harness_box["harness"]
+        harness.exec_calls.append(body)
+        if harness.stop_script_kills:
+            harness.kill_device(harness.stop_script_kills)
+        return Response(
+            content=json.dumps(
+                {"returncode": 0, "stdout": "stopped", "stderr": ""}
+            ).encode("utf-8"),
+            status_code=200,
             media_type="application/json",
         )
 
@@ -199,6 +288,8 @@ def harness():
     box["harness"] = state
 
     def _observe_container(name: str):
+        if state.observation_raises:
+            raise RuntimeError("docker inspect failed on the device")
         device = state.devices.get(name)
         if device is None:
             return new_observation(
@@ -213,6 +304,8 @@ def harness():
         )
 
     def _container_running(name: str) -> bool:
+        if state.alive_guard_raises:
+            raise RuntimeError("docker inspect failed on the device")
         device = state.devices.get(name)
         return bool(device and device.running)
 
@@ -237,6 +330,7 @@ def harness():
 
     port = server.servers[0].sockets[0].getsockname()[1]
     state.base_url = f"http://127.0.0.1:{port}"
+    state.agent_url = state.base_url
 
     try:
         yield state
@@ -307,6 +401,7 @@ def _registry(tmp_path: Path, base_url: str, rows) -> RegistryStore:
             warmup_max_tokens=8,
             warmup_timeout_sec=5,
             runtime_status="OFF",
+            runtime_status_since=SEEDED_SINCE,
         )
         fields.update(extra)
         store.add_instance(RuntimeInstance(**fields))
@@ -316,8 +411,13 @@ def _registry(tmp_path: Path, base_url: str, rows) -> RegistryStore:
             "RUNNING": ("LOADING", "RUNNING"),
             "ERROR": ("LOADING", "ERROR"),
         }[status]:
-            store.update_status(profile_id, step)
-        assert store.get_instance(profile_id).runtime_status == status
+            # Every edge is stamped with the sentinel, so the row arrives at its
+            # target status with a lifecycle timestamp that no later write could
+            # coincidentally reproduce.
+            store.update_status(profile_id, step, status_since=SEEDED_SINCE)
+        row = store.get_instance(profile_id)
+        assert row.runtime_status == status
+        assert row.runtime_status_since == SEEDED_SINCE
     return store
 
 
@@ -340,26 +440,54 @@ def _config(base_url: str):
     return config
 
 
-async def restart(store: RegistryStore, base_url: str) -> RuntimeManager:
+def _late_bound_observer(harness: _Harness):
+    """The real `observe_runtime`, with the Agent address read at CALL time.
+
+    `partial(observe_runtime, url)` freezes the address at construction, which
+    is right for production — `service.py` binds it once from config — but it
+    cannot express "the Agent went away, then came back" against ONE manager,
+    which is exactly what a refresh case is (M5). Only the address is late; the
+    observer, the client and the socket are the shipped ones.
+    """
+    async def observe(workload_name, *, timeout=10.0):
+        return await observe_runtime(harness.agent_url, workload_name, timeout=timeout)
+
+    return observe
+
+
+async def restart(
+    harness: _Harness,
+    store: RegistryStore,
+    *,
+    lifecycle=None,
+) -> RuntimeManager:
     """One Router restart: a brand-new process's startup, minus the web server.
 
     This is service.py:224-233 executed against real collaborators. A fresh
     RuntimeManager begins RECONCILING and knows nothing; everything it ends up
     believing is established here, over the wire, from the Registry rows and
     the device the Agent reports.
+
+    `lifecycle` is injectable so a test can wrap the real writer and make it
+    fail, which is the only way to reach the commit-before-publish branch
+    without patching product code (M3).
+
+    `agent_url` is a construction-time snapshot, mirroring production where it
+    comes from config once at startup; the OBSERVER is late-bound so a test can
+    move the Agent between operations.
     """
-    lifecycle_store = RuntimeLifecycleStore(store)
+    lifecycle_store = RuntimeLifecycleStore(store) if lifecycle is None else lifecycle
     manager = RuntimeManager(
-        config=_config(base_url),
-        agent_url=base_url,
+        config=_config(harness.base_url),
+        agent_url=harness.agent_url,
         registry_store=store,
         lifecycle_store=lifecycle_store,
-        observe=partial(observe_runtime, base_url),
+        observe=_late_bound_observer(harness),
     )
     assert manager.get_control_state() is ControlState.RECONCILING
 
     results = await reconcile_runtime_state_at_startup(
-        store, lifecycle_store, partial(observe_runtime, base_url),
+        store, lifecycle_store, _late_bound_observer(harness),
     )
     control_state = manager.reconcile_control(results)
     if (
@@ -389,7 +517,7 @@ class TestLiveRuntimeIsReAcquiredAcrossRestart:
             assert before.runtime_status == "RUNNING"
 
             started = time.monotonic()
-            manager = await restart(store, harness.base_url)
+            manager = await restart(harness, store)
             elapsed = time.monotonic() - started
 
             # --- control axis -------------------------------------------------
@@ -448,7 +576,7 @@ class TestTheWireIsReal:
         harness.set_device(CONTAINER, running=True, instance_id=ID_X)
         store = _registry(tmp_path, harness.base_url, [(PROFILE, "RUNNING", {})])
         try:
-            await restart(store, harness.base_url)
+            await restart(harness, store)
 
             paths = harness.paths()
             assert OBSERVATION_PATH in paths, paths
@@ -514,3 +642,528 @@ class TestTheWireIsReal:
         assert observation.instance_id == ID_X
         assert observation.workload_name == CONTAINER
         assert ("GET", OBSERVATION_PATH) in harness.requests
+
+
+# ---------------------------------------------------------------------------
+# WO-12 M1 — persisted status x observed presence, on the real store and wire
+# ---------------------------------------------------------------------------
+
+def _row(store: RegistryStore, profile_id: str = PROFILE):
+    return store.get_instance(profile_id)
+
+
+class TestPersistedTimesObservedMatrix:
+    """The eleven combinations the live system cannot be walked through safely.
+
+    Each is the same question asked once: a Router process starts, finds a
+    persisted claim, and asks the device whether that claim is still true. The
+    persisted status is what the LAST process believed; the observation is what
+    is actually there now.
+    """
+
+    @pytest.mark.parametrize("persisted", ["OFF", "LOADING", "RUNNING", "ERROR"])
+    async def test_alive_device_converges_the_row_to_running_and_attaches(
+        self, tmp_path, harness, persisted
+    ):
+        """ALIVE is the attach verdict, from any persisted status."""
+        harness.set_device(CONTAINER, running=True, instance_id=ID_X)
+        store = _registry(tmp_path, harness.base_url, [(PROFILE, persisted, {})])
+        try:
+            manager = await restart(harness, store)
+
+            assert manager.get_control_state() is ControlState.CONTROLLED
+            assert manager.get_attached_profile_id() == PROFILE
+            assert manager.get_instance_id() == ID_X
+
+            row = _row(store)
+            assert row.runtime_status == "RUNNING"
+
+            # Negative twin (M8): a silent no-op would leave the row where it
+            # started. For three of the four inputs that is a DIFFERENT status,
+            # so this assertion has teeth exactly where it can.
+            if persisted != "RUNNING":
+                assert row.runtime_status != persisted
+                assert row.runtime_status_since != SEEDED_SINCE
+            else:
+                # RUNNING -> RUNNING is a documented no-op that preserves the
+                # lifecycle timestamp: a runtime that never stopped was not
+                # re-acquired (store.py:620-621).
+                assert row.runtime_status_since == SEEDED_SINCE
+        finally:
+            store.close()
+
+    @pytest.mark.parametrize("persisted", ["OFF", "LOADING", "RUNNING", "ERROR"])
+    async def test_absent_device_converges_the_row_to_off_and_attaches_nothing(
+        self, tmp_path, harness, persisted
+    ):
+        """ABSENT is the demote verdict. The scope is still CONTROLLED — the
+        Router knows exactly what is there, namely nothing."""
+        # No device registered at all: `docker inspect` proves it missing.
+        store = _registry(tmp_path, harness.base_url, [(PROFILE, persisted, {})])
+        try:
+            manager = await restart(harness, store)
+
+            assert manager.get_control_state() is ControlState.CONTROLLED
+            assert manager.get_attached_profile_id() is None
+            assert manager.get_instance_id() is None
+            assert manager.get_status()["state"] == HeavyState.STOPPED.value
+
+            row = _row(store)
+            assert row.runtime_status == "OFF"
+
+            # Negative twin (M8): the row must NOT still claim a runtime.
+            assert row.runtime_status != "RUNNING"
+            if persisted == "OFF":
+                assert row.runtime_status_since == SEEDED_SINCE  # NOOP_OFF
+            else:
+                assert row.runtime_status_since != SEEDED_SINCE  # WROTE_OFF
+        finally:
+            store.close()
+
+    @pytest.mark.parametrize("persisted", ["LOADING", "RUNNING", "ERROR"])
+    async def test_indeterminate_observation_changes_nothing_and_is_unresolved(
+        self, tmp_path, harness, persisted
+    ):
+        """The Agent cannot be reached, so nothing is known and nothing is
+        written. Absence is never inferred from a failure to look."""
+        harness.take_agent_away()
+        store = _registry(tmp_path, harness.base_url, [(PROFILE, persisted, {})])
+        try:
+            manager = await restart(harness, store)
+
+            assert manager.get_control_state() is ControlState.UNRESOLVED
+            assert manager.get_attached_profile_id() is None
+            assert manager.get_instance_id() is None
+
+            row = _row(store)
+            assert row.runtime_status == persisted
+            assert row.runtime_status_since == SEEDED_SINCE
+
+            # Negative twin (M8): the two verdicts an unreachable Agent must
+            # never be mistaken for.
+            assert row.runtime_status != "OFF" or persisted == "OFF"
+            assert manager.get_control_state() is not ControlState.CONTROLLED
+        finally:
+            store.close()
+
+
+# ---------------------------------------------------------------------------
+# WO-12 M2 — more than one live runtime in an exclusive slot
+# ---------------------------------------------------------------------------
+
+class TestMoreThanOneLiveRuntime:
+
+    async def test_two_live_rows_leave_the_scope_unresolved_and_unwritten(
+        self, tmp_path, harness
+    ):
+        """Two runtimes in a slot that admits one is not a state to pick a
+        winner from. Both rows keep whatever they said; nothing is attached."""
+        harness.set_device(CONTAINER, running=True, instance_id=ID_X)
+        harness.set_device(CONTAINER_B, running=True, instance_id=ID_Y)
+        store = _registry(tmp_path, harness.base_url, [
+            (PROFILE, "RUNNING", {}),
+            (PROFILE_B, "LOADING", {"container_name": CONTAINER_B}),
+        ])
+        try:
+            manager = await restart(harness, store)
+
+            assert manager.get_control_state() is ControlState.UNRESOLVED
+            assert manager.get_attached_profile_id() is None
+            assert manager.get_instance_id() is None
+
+            a, b = _row(store), _row(store, PROFILE_B)
+            assert (a.runtime_status, a.runtime_status_since) == (
+                "RUNNING", SEEDED_SINCE)
+            assert (b.runtime_status, b.runtime_status_since) == (
+                "LOADING", SEEDED_SINCE)
+
+            # Negative twin (M8): neither row was converged, and in particular
+            # the LOADING one was not quietly promoted to RUNNING.
+            assert b.runtime_status != "RUNNING"
+
+            # Both were really observed — the verdict is not a short-circuit.
+            paths = harness.paths()
+            assert f"/runtime/workload/{CONTAINER}/observation" in paths
+            assert f"/runtime/workload/{CONTAINER_B}/observation" in paths
+        finally:
+            store.close()
+
+    async def test_one_live_and_one_absent_still_attaches_the_live_one(
+        self, tmp_path, harness
+    ):
+        """The discriminating twin: a second ROW is not what blocks the attach —
+        a second LIVE runtime is."""
+        harness.set_device(CONTAINER, running=True, instance_id=ID_X)
+        store = _registry(tmp_path, harness.base_url, [
+            (PROFILE, "RUNNING", {}),
+            (PROFILE_B, "RUNNING", {"container_name": CONTAINER_B}),
+        ])
+        try:
+            manager = await restart(harness, store)
+
+            assert manager.get_control_state() is ControlState.CONTROLLED
+            assert manager.get_attached_profile_id() == PROFILE
+            assert manager.get_instance_id() == ID_X
+            assert _row(store).runtime_status == "RUNNING"
+            assert _row(store, PROFILE_B).runtime_status == "OFF"
+        finally:
+            store.close()
+
+
+# ---------------------------------------------------------------------------
+# WO-12 M3 — the lifecycle writer refuses, on the wire
+# ---------------------------------------------------------------------------
+
+class _FailingAttachWriter:
+    """The real writer, except that the attach commit fails.
+
+    Wraps rather than replaces: every other method is the real one, so the
+    reconciler's OFF writes still work and only the commit under test is
+    broken. No product code is patched — `RuntimeLifecycleStore` is a
+    constructor argument.
+    """
+
+    def __init__(self, inner):
+        self._inner = inner
+        self.attempts = 0
+
+    def mark_alive_runtime_running(self, runtime_profile_id: str) -> bool:
+        self.attempts += 1
+        raise RuntimeError("registry write refused")
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+
+class TestWriterFailureOnAttach:
+
+    async def test_a_refused_commit_publishes_nothing(self, tmp_path, harness):
+        """Commit-before-publish, proved on the real wire: the runtime IS alive
+        and the Router still refuses to claim it, because the Registry never
+        recorded the attach. The other order would leave this process serving a
+        profile the Registry disagrees with, and the next restart would not
+        recover it."""
+        harness.set_device(CONTAINER, running=True, instance_id=ID_X)
+        store = _registry(tmp_path, harness.base_url, [(PROFILE, "LOADING", {})])
+        writer = _FailingAttachWriter(RuntimeLifecycleStore(store))
+        try:
+            manager = await restart(harness, store, lifecycle=writer)
+
+            assert writer.attempts == 1, "the commit was never attempted"
+            assert manager.get_control_state() is ControlState.UNRESOLVED
+            assert manager.get_attached_profile_id() is None
+            assert manager.get_instance_id() is None
+            assert manager.get_readiness() is ReadinessState.INDETERMINATE
+
+            row = _row(store)
+            assert row.runtime_status == "LOADING"
+            assert row.runtime_status_since == SEEDED_SINCE
+
+            # Negative twin (M8): the observation DID say ALIVE, so a harness
+            # that silently failed to observe would produce the same UNRESOLVED
+            # for the wrong reason.
+            assert OBSERVATION_PATH in harness.paths()
+            assert "write" in (manager._control_diagnostic or "").lower()
+        finally:
+            store.close()
+
+    async def test_the_same_row_attaches_when_the_writer_works(
+        self, tmp_path, harness
+    ):
+        """Discriminating twin: identical inputs, real writer, attach happens."""
+        harness.set_device(CONTAINER, running=True, instance_id=ID_X)
+        store = _registry(tmp_path, harness.base_url, [(PROFILE, "LOADING", {})])
+        try:
+            manager = await restart(harness, store)
+            assert manager.get_control_state() is ControlState.CONTROLLED
+            assert _row(store).runtime_status == "RUNNING"
+        finally:
+            store.close()
+
+
+# ---------------------------------------------------------------------------
+# WO-12 M4 — the runtime dies between the attach and the readiness verdict
+# ---------------------------------------------------------------------------
+
+class TestProcessLossDuringReadiness:
+
+    async def test_a_death_between_poll_and_guard_demotes_the_row(
+        self, tmp_path, harness
+    ):
+        """The attach was correct when it was made and wrong moments later.
+
+        The health poll fails, the alive-guard that follows it finds the
+        workload gone, and CONTAINER_EXITED goes back through the ONE component
+        allowed to write OFF rather than being turned into absence here.
+        """
+        harness.set_device(CONTAINER, running=True, instance_id=ID_X)
+        harness.health_status = 503
+        harness.kill_device_on_health = CONTAINER  # dies while serving the poll
+        store = _registry(tmp_path, harness.base_url, [(PROFILE, "RUNNING", {})])
+        try:
+            manager = await restart(harness, store)
+
+            assert manager.get_control_state() is ControlState.CONTROLLED
+            assert manager.get_attached_profile_id() is None
+            assert manager.get_instance_id() is None
+            assert manager.get_readiness() is ReadinessState.INDETERMINATE
+            assert manager.get_status()["state"] == HeavyState.STOPPED.value
+
+            row = _row(store)
+            assert row.runtime_status == "OFF"
+            assert row.runtime_status_since != SEEDED_SINCE
+
+            # The guard really ran, and the row was demoted by a re-observation
+            # rather than by the guard's own opinion.
+            assert harness.count(ALIVE_GUARD_PATH) >= 1
+            assert harness.count(OBSERVATION_PATH) >= 2
+        finally:
+            store.close()
+
+    async def test_an_unreadable_guard_keeps_the_attach(self, tmp_path, harness):
+        """Negative twin, and the more important half: the guard FAILING is not
+        the runtime dying. The attach is kept, the row is untouched, and the
+        verdict is NOT_READY — attached, known not to be serving."""
+        harness.set_device(CONTAINER, running=True, instance_id=ID_X)
+        harness.health_status = 503
+        harness.alive_guard_raises = True
+        store = _registry(tmp_path, harness.base_url, [(PROFILE, "RUNNING", {})])
+        try:
+            manager = await restart(harness, store)
+
+            assert manager.get_control_state() is ControlState.CONTROLLED
+            assert manager.get_attached_profile_id() == PROFILE
+            assert manager.get_instance_id() == ID_X
+            assert manager.get_readiness() is ReadinessState.NOT_READY
+
+            row = _row(store)
+            assert row.runtime_status == "RUNNING"
+            assert row.runtime_status_since == SEEDED_SINCE
+            assert row.runtime_status != "OFF"
+
+            assert harness.count(ALIVE_GUARD_PATH) >= 1
+        finally:
+            store.close()
+
+
+# ---------------------------------------------------------------------------
+# WO-12 M5 — the Agent goes away and comes back
+# ---------------------------------------------------------------------------
+
+class TestAgentDownThenRefresh:
+
+    async def test_refresh_across_an_agent_outage_and_recovery(
+        self, tmp_path, harness
+    ):
+        """One manager, three phases: attached, blind, attached again.
+
+        The outage must not be allowed to demote anything — an unreachable
+        Agent is the state in which a wrong write is least recoverable — and
+        the recovery must re-establish the SAME incarnation, not merely some
+        healthy state.
+        """
+        harness.set_device(CONTAINER, running=True, instance_id=ID_X)
+        store = _registry(tmp_path, harness.base_url, [(PROFILE, "RUNNING", {})])
+        try:
+            # Phase 1 — a normal restart.
+            manager = await restart(harness, store)
+            assert manager.get_control_state() is ControlState.CONTROLLED
+            assert manager.get_instance_id() == ID_X
+            assert manager.get_readiness() is ReadinessState.READY
+
+            # Phase 2 — the Agent goes away; the operator asks for a refresh.
+            harness.take_agent_away()
+            outcome = await manager.refresh()
+
+            assert outcome.ok is True, outcome.reason
+            assert manager.get_control_state() is ControlState.UNRESOLVED
+            assert manager.get_attached_profile_id() is None
+            assert manager.get_instance_id() is None
+
+            row = _row(store)
+            assert row.runtime_status == "RUNNING"
+            assert row.runtime_status_since == SEEDED_SINCE, (
+                "an unreachable Agent must not move the row"
+            )
+
+            # Phase 3 — the Agent comes back.
+            harness.bring_agent_back()
+            outcome = await manager.refresh()
+
+            assert outcome.ok is True, outcome.reason
+            assert manager.get_control_state() is ControlState.CONTROLLED
+            assert manager.get_attached_profile_id() == PROFILE
+            assert manager.get_instance_id() == ID_X
+            assert manager.get_readiness() is ReadinessState.READY
+            assert _row(store).runtime_status == "RUNNING"
+        finally:
+            store.close()
+
+    async def test_an_unreadable_observation_is_also_unresolved_not_absent(
+        self, tmp_path, harness
+    ):
+        """The other shape of 'cannot tell': the Agent answers, but its probe
+        failed. Same verdict — uncertainty is never absence."""
+        harness.set_device(CONTAINER, running=True, instance_id=ID_X)
+        store = _registry(tmp_path, harness.base_url, [(PROFILE, "RUNNING", {})])
+        try:
+            manager = await restart(harness, store)
+            assert manager.get_control_state() is ControlState.CONTROLLED
+
+            harness.observation_raises = True
+            outcome = await manager.refresh()
+
+            assert outcome.ok is True, outcome.reason
+            assert manager.get_control_state() is ControlState.UNRESOLVED
+            row = _row(store)
+            assert row.runtime_status == "RUNNING"
+            assert row.runtime_status != "OFF"
+            assert row.runtime_status_since == SEEDED_SINCE
+        finally:
+            store.close()
+
+
+# ---------------------------------------------------------------------------
+# WO-12 M6 — the incarnation under the name is not ours any more
+# ---------------------------------------------------------------------------
+
+class TestIncarnationMismatchAtStop:
+
+    async def test_a_replaced_incarnation_is_not_stopped_as_our_child(
+        self, tmp_path, harness
+    ):
+        """A container with our name and a different id is somebody else's
+        process. The attach is dropped BEFORE anything is stopped, the stop then
+        proceeds against the persisted row, and only a verified absence writes
+        OFF."""
+        harness.set_device(CONTAINER, running=True, instance_id=ID_X)
+        store = _registry(tmp_path, harness.base_url, [(PROFILE, "RUNNING", {})])
+        try:
+            manager = await restart(harness, store)
+            assert manager.get_instance_id() == ID_X
+
+            # The runtime is recreated behind our back.
+            harness.replace_device(CONTAINER, ID_Y)
+            harness.stop_script_kills = CONTAINER
+
+            result = await manager.stop()
+
+            assert result["ok"] is True, result
+            assert manager.get_control_state() is ControlState.CONTROLLED
+            assert manager.get_attached_profile_id() is None
+            assert manager.get_instance_id() is None
+            assert manager.get_status()["state"] == HeavyState.STOPPED.value
+
+            row = _row(store)
+            assert row.runtime_status == "OFF"
+            assert row.runtime_status_since != SEEDED_SINCE
+
+            # The stop script really ran, against the row's own container.
+            assert harness.exec_calls, "the stop script was never invoked"
+            assert harness.exec_calls[0]["argv"] == [CONTAINER]
+            assert EXEC_SCRIPT_PATH in harness.paths()
+        finally:
+            store.close()
+
+    async def test_a_stop_script_that_leaves_the_runtime_alive_writes_no_off(
+        self, tmp_path, harness
+    ):
+        """Negative twin: the script exits zero and the runtime is still there.
+
+        A zero exit is a hint, never a verdict — reporting a runtime as stopped
+        because a script succeeded is how a Registry row starts lying about a
+        container that is still serving.
+        """
+        harness.set_device(CONTAINER, running=True, instance_id=ID_X)
+        store = _registry(tmp_path, harness.base_url, [(PROFILE, "RUNNING", {})])
+        try:
+            manager = await restart(harness, store)
+
+            harness.stop_script_kills = None  # the script does nothing
+            result = await manager.stop()
+
+            assert result["ok"] is True
+            assert "still alive" in (result["reason"] or "")
+            assert manager.get_control_state() is ControlState.UNRESOLVED
+            assert manager.get_attached_profile_id() is None
+
+            row = _row(store)
+            assert row.runtime_status == "RUNNING"
+            assert row.runtime_status != "OFF"
+            assert row.runtime_status_since == SEEDED_SINCE
+
+            assert harness.exec_calls, "the stop script was never invoked"
+        finally:
+            store.close()
+
+
+    async def test_the_mismatch_branch_itself_drops_the_attach(
+        self, tmp_path, harness
+    ):
+        """The discriminating twin the end-to-end case cannot be.
+
+        A stop against a replaced incarnation and a stop against our own child
+        END in the same place — row OFF, CONTROLLED, nothing attached — so the
+        case above cannot tell them apart, and on its own it would pass just as
+        well if the mismatch branch never ran. What is unique to a mismatch is
+        what happens BEFORE the script: the attach memory is dropped and the
+        scope goes UNRESOLVED, naming both incarnations. That is asserted here,
+        on the real observation, against the real target resolution.
+        """
+        harness.set_device(CONTAINER, running=True, instance_id=ID_X)
+        store = _registry(tmp_path, harness.base_url, [(PROFILE, "RUNNING", {})])
+        try:
+            manager = await restart(harness, store)
+            target = manager._active_profile
+            assert manager.get_instance_id() == ID_X
+
+            # --- our own child: the attach survives untouched ----------------
+            kept = await manager._verify_attached_incarnation(target)
+            assert kept is target
+            assert manager.get_attached_profile_id() == PROFILE
+            assert manager.get_instance_id() == ID_X
+            assert manager.get_control_state() is ControlState.CONTROLLED
+
+            # --- a replacement: the attach is dropped before anything is run --
+            harness.replace_device(CONTAINER, ID_Y)
+            re_resolved = await manager._verify_attached_incarnation(target)
+
+            assert manager.get_attached_profile_id() is None
+            assert manager.get_instance_id() is None
+            assert manager.get_control_state() is ControlState.UNRESOLVED
+
+            diagnostic = manager._control_diagnostic or ""
+            assert ID_X in diagnostic and ID_Y in diagnostic, diagnostic
+            assert "replaced" in diagnostic
+
+            # The stop is not abandoned: the target is re-resolved from the
+            # persisted row, so the replacement still gets stopped — just never
+            # on the false premise that it is ours.
+            assert re_resolved is not None
+            assert re_resolved.id == PROFILE
+            assert _row(store).runtime_status == "RUNNING"
+        finally:
+            store.close()
+
+# ---------------------------------------------------------------------------
+# WO-12 M7 — the file stays cheap and the server stays single
+# ---------------------------------------------------------------------------
+
+class TestHarnessDiscipline:
+
+    def test_one_server_per_module(self, harness):
+        """The socket is module-scoped; a per-test server would multiply the
+        cost of every case above by a process start."""
+        assert harness.base_url.startswith("http://127.0.0.1:")
+        assert harness.base_url != CLOSED_AGENT_URL
+
+    def test_the_exec_script_double_is_the_only_shadowed_agent_route(self):
+        """Everything else under /runtime/ must reach the real Agent, or the
+        matrix would be grading a stub against itself."""
+        from Gepetto.EC.router.tests import test_restart_matrix as module
+
+        shadowed = {
+            route.path for route in module._build_app({"harness": None}).routes
+            if getattr(route, "path", "").startswith("/runtime/")
+        }
+        assert shadowed == {EXEC_SCRIPT_PATH}
