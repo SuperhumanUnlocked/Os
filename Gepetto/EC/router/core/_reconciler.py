@@ -245,7 +245,9 @@ async def reconcile_heavy_scope(
 
     return tuple(
         _apply_one(row, observation, lifecycle_store)
-        for row, observation in zip(scope, observations)
+        # strict: `observations` is gather() over `scope`, so the lengths are
+        # equal by construction — strict=True asserts that rather than assuming it.
+        for row, observation in zip(scope, observations, strict=True)
     )
 
 

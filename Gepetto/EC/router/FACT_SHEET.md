@@ -1,9 +1,10 @@
 # Router vNext - Fact Sheet
 
 **Component:** Gepetto.EC.Router  
-**Fact Sheet Version:** v2.2.0
-**Describes Code Version:** BL-143 AP-1 WO-1
-**Last Updated:** 2026-09-04
+**Fact Sheet Version:** v2.3.0
+**Describes Code Version:** BL-143 complete (AP-1 .. AP-X-4)
+**Verified against:** `27d20679`
+**Last Updated:** 2026-09-05
 **Maintainer:** Mirko Kubin
 **Status:** Stable
 
@@ -23,9 +24,10 @@
 | Endpoint | Method | Purpose | Response |
 |----------|--------|---------|----------|
 | `/api/heavy/profiles` | GET | List Heavy profiles (live from Registry) | `{"profiles": [{"id", "runtime", "display", "model_name", "max_seq_len", "capabilities"}]}` |
-| `/api/heavy/status` | GET | Current slot state | `{"state", "active_profile_id", "since", "activity", "warnings"}` |
-| `/api/heavy/load` | POST | Start profile (async, 202) | `{"ok": true, "message": "..."}` |
-| `/api/heavy/stop` | POST | Stop profile (idempotent) | `{"ok": true, "was_running", "was_cancelled"}` |
+| `/api/heavy/status` | GET | Lifecycle + control snapshot | `RuntimeStatusUiDTO` — 15 required fields, see Reconciliation |
+| `/api/heavy/load` | POST | Start profile (async, 202) | `HeavyLoadResponse`; 400 unknown profile, 409 refused |
+| `/api/heavy/stop` | POST | Stop the canonical target | `HeavyStopResponse{ok, was_running, was_cancelled, reason}`; 409 when no target resolves |
+| `/api/heavy/refresh` | POST | Operator re-reconciliation | `HeavyRefreshResponse{control_state, readiness, attached_profile_id, instance_id, diagnostics}`; 409 when busy |
 | `/api/heavy/resolve-preview` | POST | Preview parameter resolution | `HeavyResolvePreviewResponse` (ok/agent_down/agent_error via `status`, all 200; `effective_launch`/`ui_schema` opaque pass-through) |
 | `/api/heavy/chat` | POST | Chat with Heavy runtime | `{"content", "model", "tokens", "context_trimmed", "messages_dropped"}` |
 
@@ -51,40 +53,88 @@ not project writable `*_ui_value` fields or other launch/UI-value columns.
 | `/api/ollama/stop` | POST | Stop Ollama daemon via Agent2 | `{"status": "stopped"}` |
 | `/api/ollama/status` | GET | Ollama daemon status via Agent2 | `{"active": true|false}` |
 
-### Quick Examples
-
-```bash
-# Health
-curl http://127.0.0.1:8000/api/health
-
-# Heavy: Load profile
-curl -X POST http://127.0.0.1:8000/api/heavy/load \
-  -H "Content-Type: application/json" \
-  -d '{"profile_id": "vllm-qwen32b-fp4"}'
-
-# Heavy: Chat
-curl -X POST http://127.0.0.1:8000/api/heavy/chat \
-  -H "Content-Type: application/json" \
-  -d '{"messages": [{"role": "user", "content": "Hello"}], "temperature": 0.7, "max_tokens": 2048}'
-
-# Ollama: Lifecycle (via Agent2)
-curl -X POST http://127.0.0.1:8000/api/ollama/start
-curl http://127.0.0.1:8000/api/ollama/status
-```
-
 ---
 
 ## State
 
-**No persistent state.** All state is in-memory, reset on restart.
+**No persistent Router state.** Memory is not carried across a restart; it is
+RECONSTRUCTED from Registry rows plus a fresh device observation (below).
 
 | State | Location | Details |
 |-------|----------|---------|
-| Heavy Slot | `RuntimeManager` | STOPPED → STARTING → CHECKING → WARMING → READY → STOPPING → STOPPED; ERROR from any |
+| Heavy Slot | `RuntimeManager` | STOPPED → STARTING → CHECKING → WARMING → READY → STOPPING → STOPPED; ERROR from any; RUNNING from re-acquisition |
+| Control axis | `RuntimeManager` | `ControlState` + `ReadinessState` + `instance_id` — transient, never persisted |
 | Health Cache | `HealthProber._cache` | TTL-based, exponential backoff (30s → 600s cap) |
 | Profiles | S0 Registry DB | Per-request fresh `RegistryStore` (WAL-safe, no startup cache) |
 
 **Exclusivity:** Max 1 Heavy profile active. `try_begin_load()` gates concurrency. S0 enforces exclusive slot atomically.
+
+---
+
+## Runtime State Reconciliation (BL-143)
+
+Control is not persisted; it is reconstructed at startup from Registry rows + a fresh device observation. Chain (`service.py` lifespan):
+`bootstrap.reconcile_runtime_state_at_startup` → `core/_reconciler.reconcile_heavy_scope` → `RuntimeManager.reconcile_control` → `.evaluate_readiness`
+
+| Step | Contract |
+|---|---|
+| `bootstrap.select_heavy_rows` | subset = `runtime not in ALWAYS_ON_RUNTIMES`; no status filter; never raises |
+| `_reconciler.reconcile_heavy_scope` | observe concurrently (bound 8), write serially; one `RowReconcileResult` per row, input order; writes only `ABSENT → OFF`; imports no config/Registry |
+| `.reconcile_control` | scope-global verdict; Registry commit precedes memory publish |
+| `.evaluate_readiness` | pure `_health.health_poll`/`warmup`; never gates or rolls back the attach |
+
+`ReconcileAction` = `WROTE_OFF` · `NOOP_OFF` · `NO_WRITE_ALIVE` · `NO_WRITE_INDETERMINATE` · `WRITE_FAILED`
+
+| Rows | Verdict |
+|---|---|
+| 1 × `NO_WRITE_ALIVE`, rest conclusively absent | attach → `RUNNING` + `CONTROLLED` |
+| 0 live, all conclusive | `STOPPED` + `CONTROLLED` |
+| any inconclusive · unknown action · >1 live | `UNRESOLVED`, no attach |
+
+**Axes.** `HeavyState` (`config/runtimes_schema.py`) STOPPED·STARTING·CHECKING·WARMING·READY·**RUNNING**·STOPPING·ERROR · `ControlState` (same file) RECONCILING·CONTROLLED·UNRESOLVED, transient, never persisted · `ReadinessState` (`core/_observation.py`) READY·NOT_READY·INDETERMINATE
+
+| HeavyState | ControlState | Readiness | Meaning |
+|---|---|---|---|
+| `RUNNING` | `CONTROLLED` | `INDETERMINATE` | re-acquired, readiness pending |
+| `RUNNING` | `CONTROLLED` | `NOT_READY` | alive, controllable, not serving |
+| `READY` | `CONTROLLED` | `READY` | fully serving |
+| any | `UNRESOLVED` | any | control truth insufficient |
+
+**Commands** (`api/heavy.py` → `core/runtime_manager.py`)
+
+| | Sequence | Refusal |
+|---|---|---|
+| START `/load` | `start_refusal` → `can_start()` → `try_begin_load` → `_pre_start_cleanup` → `_start_observation_gate` (proceeds only on verified `ABSENT`) → `_start_phase` → health → warmup → `_capture_started_incarnation` | 400 unknown profile · 409 refusal, busy, `can_start` false · gate refusal changes no state |
+| STOP `/stop` | `resolve_stop_target` (persisted facts only) → `_verify_attached_incarnation` → stop script (exit code = hint, not verdict) → `_observe_target` → `ABSENT` only → reconciler writes OFF | 409 no target, replaced incarnation · non-`ABSENT` → `UNRESOLVED`, no write · no unconditional OFF write |
+| REFRESH `/refresh` | claims `_active_task` → `RECONCILING` → observe → verdict → readiness | 409 busy · terminal state never `RECONCILING` · no background loop |
+
+| Predicate | True when |
+|---|---|
+| `can_start` | `CONTROLLED` ∧ nothing attached ∧ idle |
+| `can_stop` | busy → `_state ∈ {STARTING, CHECKING, WARMING}` (stop = cancel); else `resolve_stop_target() is not None`, any `ControlState` |
+| `can_refresh` | not `RECONCILING` ∧ idle |
+
+`_settle_cancelled_stop` re-reads `ok:false` → `ok:true` + `reason` iff: this call cancelled a load ∧ no target remains ∧ `CONTROLLED` ∧ nothing attached ∧ `STOPPED`.
+
+**Contracts** (`dtos/ui/runtime.py`)
+
+| Response | Fields |
+|---|---|
+| `RuntimeStatusUiDTO` (15, all required) | `state` `active_profile_id` `active_runtime` `since` `last_error` `activity` `health_checks` `warnings` `control_state` `readiness` `instance_id` `can_start` `can_stop` `can_refresh` `control_diagnostic` (set only while `UNRESOLVED`) |
+| `HeavyStopResponse` | `ok` `was_running` `was_cancelled` `reason` |
+| `HeavyRefreshResponse` | `control_state` `readiness` `attached_profile_id` `instance_id` `diagnostics` |
+
+**Test evidence**
+
+| File | Pins |
+|---|---|
+| `test_runtime_observation_client.py` | passthrough; every client failure → `INDETERMINATE`; alive-guard confinement |
+| `test_runtime_reconciler.py` · `test_bootstrap.py` | status × presence matrix; only `ABSENT` writes; write-failure isolation; N rows = 1 timeout; scope selection; migrated-Registry walk |
+| `test_control_reconciliation.py` · `test_readiness_evaluation.py` | verdict matrix; commit-before-publish; attach from every status; readiness bound; process loss via reconciler |
+| `test_start_gate.py` · `test_stop_resolution.py` | refusals before any Agent call; gate over all three presences; incarnation capture + mismatch; OFF only after `ABSENT` |
+| `test_refresh_and_availability.py` | refresh both directions; 200/409; `can_*` truth table |
+| `test_restart_matrix.py` | real Agent on loopback, zero routes shadowed; 11-cell matrix, multi-live, writer failure, loss mid-readiness, Agent-down, mismatch, `since` |
+| `test_dtos_ui.py` · `test_api_heavy_status.py` · `test_runtime_launch_contract.py` | DTO field sets; UI gating |
 
 ---
 
@@ -107,9 +157,10 @@ Heavy profiles and Ollama models come from S0 Registry DB
 `RegistryStore`. Registry owns Heavy `max_seq_len`, all four known capability
 flags, and warmup values. Router validates those facts and projects them
 directly: missing/invalid sequence length or capability data raises sanitized
-`RegistryProfileProjectionError`; malformed capability JSON first fails the
-Registry semantic boundary. Router supplies no `8192`, capability, or warmup
-fallback. Status write-back remains fire-and-forget.
+`RegistryProfileProjectionError`. Router supplies no `8192`, capability, or
+warmup fallback. Ordinary status write-back stays fire-and-forget; BL-143
+reconciliation writes do NOT — an attach commits and is checked before memory
+is published.
 
 | ENV Variable | Overrides | Purpose |
 |---|---|---|
@@ -145,8 +196,8 @@ context; Registry Heavy port/path/health facts remain unchanged.
 - **Heavy Slot:** Exclusive GPU slot — only one vLLM/TRT container at a time
 - **ProfileConfig:** strict projection model; Registry-owned `max_seq_len`,
   `WarmupConfig`, and all known `CapabilitiesConfig` flags are required
-- **Alive-Guard:** Agent2 container liveness check (`/runtime/container/{name}/running`); aborts health poll early if container exited. Boolean compatibility probe — NOT a BL-143 reconciliation observer (no uncertainty, no incarnation identity)
-- **Physical Runtime Observation (BL-143):** `core/_observation.observe_runtime(agent_url, workload_name)` → `RuntimeObservation` from Agent `GET /runtime/workload/{name}/observation`. Device-neutral and typed: `presence` (`ALIVE`/`ABSENT`/`INDETERMINATE`), `instance_id` (opaque incarnation identity, present **iff** `ALIVE`, exact-comparison, differs after a recreate), `readiness` (independent axis, never derived from presence), `physical_evidence` (`facts` + `diagnostic`), `observed_at`. TOTAL: transport error, timeout, HTTP error, non-JSON body, schema violation and a reply about the wrong workload all yield `INDETERMINATE` with a diagnostic — never `ABSENT`, and no exception escapes. The contract is MIRRORED from the Device Agent (separate deployables) and must change in lockstep
+- **Alive-Guard:** `_health.is_container_running` (`/runtime/container/{name}/running`) aborts a health poll early when the container exited. Boolean compatibility probe, NOT a reconciliation observer: no incarnation identity, so a workload recreated between two polls reads as one uninterrupted run. Kept and structurally confined — one caller inside `_health.py` (`health_poll`), and no other `core/` module may address the boolean endpoint in code
+- **Physical Runtime Observation (BL-143):** `core/_observation.observe_runtime(agent_url, workload_name)` → `RuntimeObservation` from Agent `GET /runtime/workload/{name}/observation`. Typed, device-neutral: `presence` · `instance_id` (present **iff** `ALIVE`, exact-comparison, differs after a recreate) · `readiness` · `physical_evidence` · `observed_at`. TOTAL — every failure (transport, timeout, HTTP, non-JSON, schema, wrong workload) yields `INDETERMINATE` with a diagnostic, never `ABSENT`, and no exception escapes. MIRRORED from the Device Agent (separate deployables); the two change in lockstep
 - **Context Truncation:** Drops oldest messages (keeps system + last) to fit `max_seq_len`
 - **Agent Resolve:** Agent2 must return a complete validated launch; only
   `kv_cache_budget` may be overridden. Agent unavailability, invalid/incomplete
@@ -176,6 +227,9 @@ context; Registry Heavy port/path/health facts remain unchanged.
 - `ALIVE` MUST carry an incarnation identity; a name or a port is never an
   identity (both survive a recreate). `ALIVE` without one is `INDETERMINATE`
 - Readiness MUST NOT be derived from presence
+- ONE sanctioned Heavy reconciliation writer (`core/_reconciler.py`); only a
+  verified `ABSENT` may demote a row to OFF, and the Registry write MUST commit
+  before reconstructed memory is published
 
 ---
 
@@ -192,10 +246,11 @@ context; Registry Heavy port/path/health facts remain unchanged.
 
 ```
 Gepetto/EC/router/
-├── service.py                          # FastAPI app, lifespan
+├── service.py                          # FastAPI app, lifespan, observer injection
+├── bootstrap.py                        # BL-143 startup reconciliation entry
 ├── api/
 │   ├── routes.py                       # /api/models, /api/health
-│   ├── heavy.py                        # /api/heavy/* (6 endpoints)
+│   ├── heavy.py                        # /api/heavy/* (7 endpoints incl. refresh)
 │   ├── ollama.py                       # /api/ollama/* (5 endpoints)
 │   └── models.py                       # Shared Pydantic models
 ├── core/
@@ -203,12 +258,13 @@ Gepetto/EC/router/
 │   ├── _agent_helpers.py               # Agent2 HTTP (resolve, start, stop, failure)
 │   ├── _health.py                      # Health polling, warmup, alive-guard
 │   ├── _observation.py                 # BL-143 typed runtime observation client
-│   ├── engine.py                       # Legacy engine selection + fallback
+│   ├── _reconciler.py                  # BL-143 sole Heavy reconciliation writer
 │   └── health.py                       # HealthProber (legacy backends)
 ├── config/
 │   ├── router.yaml                     # Legacy engine config
 │   ├── loader.py, schema.py            # router.yaml loader + schema
 │   └── runtimes_loader.py, runtimes_schema.py  # Registry mapping + Pydantic
+├── dtos/ui/                            # Published UI contract (status/stop/refresh)
 └── tests/
 ```
 
@@ -218,7 +274,7 @@ Gepetto/EC/router/
 
 ```powershell
 cd D:\Gepetto_Os
-uv run --locked python -m pytest Gepetto\EC\router\tests\ -v
+.\.venv\Scripts\python.exe -m pytest Gepetto\EC\router\tests\ -v
 
 curl http://127.0.0.1:8000/api/health
 curl http://127.0.0.1:8000/api/heavy/status
@@ -237,5 +293,5 @@ Gepetto\bin\gepetto.cmd start
 # Standalone
 cd D:\Gepetto_Os\Gepetto
 $env:PYTHONPATH = "D:\Gepetto_Os"
-uv run --locked python -m Gepetto.EC.router.service
+D:\Gepetto_Os\.venv\Scripts\python.exe -m Gepetto.EC.router.service
 ```

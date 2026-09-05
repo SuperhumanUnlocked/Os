@@ -21,7 +21,7 @@
 
 **Component:** `Gepetto.EC.Registry`
 **Path:** `Gepetto/EC/registry/`
-**Last refreshed:** 2026-08-31
+**Last refreshed:** 2026-09-05 · **Verified against:** `27d20679`
 
 ---
 
@@ -39,13 +39,19 @@ Choosing the right class matters — using `RegistryStore` directly for writes b
 
 | Class | File | Purpose | Who uses it |
 |-------|------|---------|-------------|
-| `RegistryStore` | `store.py` | Low-level SQLite CRUD. No validation. Lifecycle SQL writers (`update_status`, `reconcile_dead_runtime_to_off`). | Reads everywhere; writes only via the wrappers below |
+| `RegistryStore` | `store.py` | Low-level SQLite CRUD. No validation. Lifecycle SQL writers (`update_status`, `reconcile_dead_runtime_to_off`, `reconcile_alive_runtime_to_running`). | Reads everywhere; writes only via the wrappers below |
 | `RegistryTooling` | `tooling.py` | Validated write surface: Pydantic invariants + cross-DB FK to `governance.db.clients`. Reduced auto-backup (pre-import + pre-delete only). | Currently only `cli.py`. Other validated writers should also go through here |
-| `RuntimeLifecycleStore` | `runtime_lifecycle_store.py` | Lifecycle write/read surface for S2 (Single-Writer). Delegates to `RegistryStore.update_status` / `reconcile_dead_runtime_to_off`. | S2 router (cutover in progress) |
+| `RuntimeLifecycleStore` | `runtime_lifecycle_store.py` | Lifecycle write/read surface for S2 (Single-Writer). **5 methods**: `update_runtime_lifecycle` and `mark_runtime_off` → `update_status`; `mark_dead_runtime_off` → `reconcile_dead_runtime_to_off`; `mark_alive_runtime_running` → `reconcile_alive_runtime_to_running`; `read_lifecycle_for_client` (read-only). | S2 Router, per the sanctioned-caller pins below |
 
 Cross-DB import isolation enforced by `tests/test_import_guard.py`:
 - `Gepetto.MK.**` must NOT import `RuntimeLifecycleStore`
 - `Gepetto.EC.file_service.**` must NOT import `RuntimeLifecycleStore`
+
+`store.RAW_WRITE_METHODS` is the machine-checkable list of raw writers
+(`add_instance`, `update_instance`, `delete_instance`, `update_status`,
+`reconcile_dead_runtime_to_off`, `reconcile_alive_runtime_to_running`,
+`update_runtime_bounds`); `tests/test_registry_write_surface_guard.py` reads it
+as SSOT and refuses any call outside the sanctioned origins.
 
 ---
 
@@ -130,27 +136,62 @@ OFF → LOADING → RUNNING → OFF
 
 Status writes target only the named instance; no cross-instance side-effects. Single-active per device is a UI-state-machine concern, not a DB invariant.
 
-### Dead-runtime reconciliation
+### Reconciliation contracts (BL-143)
 
-`reconcile_dead_runtime_to_off()` converges a runtime whose container is
-confirmed absent (S2 bootstrap probe) to `OFF`. It adds **no** edge: a stale
-`LOADING` walks the existing `LOADING → ERROR → OFF` — a load that never reached
-`RUNNING` did not stop cleanly, it failed — while `RUNNING` keeps its direct
-`RUNNING → OFF`. `DEAD_RUNTIME_RECONCILE_PATH` names which existing edges are
-walked, so the walk cannot drift from `VALID_TRANSITIONS`.
+Two symmetric contracts converge a row to physical reality. **Neither adds an
+edge**: each names which existing `VALID_TRANSITIONS` edges a reconciliation
+walks, so the walk cannot drift from the graph above, and
+`test_store.py` walks both tables against `VALID_TRANSITIONS`.
 
-The walk is **one transaction**: the row reaches `OFF`, or rolls back to exactly
-the status it had. It never comes to rest in the intermediate `ERROR`, which
-matters because `ERROR` has no edge back to `LOADING`/`RUNNING` and the bootstrap
-probe never revisits it.
+| Contract | Table | Walk |
+|---|---|---|
+| **Dead → OFF** `reconcile_dead_runtime_to_off` | `DEAD_RUNTIME_RECONCILE_PATH` | `LOADING → (ERROR, OFF)` · `RUNNING → (OFF,)` · `ERROR → (OFF,)` · already OFF = no-op |
+| **Alive → RUNNING** `reconcile_alive_runtime_to_running` | `ALIVE_ATTACH_RECONCILE_PATH` | `OFF → (LOADING, RUNNING)` · `LOADING → (RUNNING,)` · `RUNNING → ()` · `ERROR → (OFF, LOADING, RUNNING)` |
+
+A stale `LOADING` walks `LOADING → ERROR → OFF`: a load that never reached
+RUNNING did not stop cleanly, it failed. `ERROR` takes the long way to RUNNING
+because it has no direct edge to either — a row reading ERROR while its runtime
+is provably alive is a **stale projection** of a past failure, not a live fault.
+
+Both share `RegistryStore._reconcile_along`, so **atomicity lives in one place**:
+one `with self._conn:` transaction per walk, and `_apply_edge` deliberately opens
+none. The row reaches its target or rolls back to exactly the status it had; it
+never comes to rest in an intermediate state, and the intermediates are never
+observable. The RUNNING endpoint invariant still applies — a non-Ollama row with
+an empty `endpoint` cannot reach RUNNING and raises, leaving the row untouched.
+
+**`runtime_status_since` moves only when an edge is actually walked.** Reaching
+the target already is a no-op that preserves it: a runtime that never stopped was
+*recognised*, not *re-acquired*. Same rule in `update_status` for same-status
+writes.
+
+**Sanctioned callers** — one writer per semantic operation, pinned by file path
+in `tests/test_registry_write_surface_guard.py`:
+
+| Facade method | Sole production caller |
+|---|---|
+| `mark_dead_runtime_off` | `EC/router/core/_reconciler.py` |
+| `mark_alive_runtime_running` | `EC/router/core/runtime_manager.py` (the startup attach path) |
+| `mark_runtime_off` | *none* — empty set is a deliberate tripwire; a first caller must be classified |
+
+The Router never selects a facade method from a previously read status: it
+states the physical fact, and the lifecycle layer owns which edges that requires.
+
+**Guard tests:** `test_registry_write_surface_guard.py` (raw-writer allow-list,
+facade-caller pins, guarded-method existence, caller-path existence) ·
+`test_runtime_lifecycle_store.py` (facade semantics, `since` preservation,
+`test_already_running_is_a_noop_preserving_since`) · `test_store.py`
+(`test_since_marks_the_reacquisition_instant`, `test_already_running_is_a_noop_and_preserves_since`,
+`test_off_is_a_noop_and_preserves_since`, atomicity and intermediate invisibility).
 
 ---
 
 ## CLI
 
 ```powershell
+cd D:\Gepetto_Os
 $env:PYTHONPATH = "D:\Gepetto_Os"
-uv run --locked python -m Gepetto.EC.registry.cli <subcommand>
+.\.venv\Scripts\python.exe -m Gepetto.EC.registry.cli <subcommand>
 ```
 
 Subcommands:
@@ -190,7 +231,8 @@ External imports of registry classes (all read-only or status-write):
 | `EC/router/api/profiles.py` | `RegistryStore` | Read-only productive profile/status DTO composition |
 | `EC/router/config/runtimes_loader.py` | `RegistryStore` | Runtime config materialisation |
 | `M2/policy/governance_bundle.py` | `RuntimeInstance` | Read-only semantic capability and worker-governance projection |
-| `EC/router/*` (cutover pending) | `RuntimeLifecycleStore` | Lifecycle writes via facade |
+| `EC/router/core/_reconciler.py` | `RuntimeLifecycleStore` | `mark_dead_runtime_off` — sole dead-runtime writer |
+| `EC/router/core/runtime_manager.py` | `RuntimeLifecycleStore` | `mark_alive_runtime_running` — sole attach writer |
 
 `RegistryTooling` is currently used only by `cli.py`. No production write path beyond CLI exists today.
 
@@ -217,6 +259,6 @@ Test-prep helper: `test_support.apply_registry_migrations(db_path)` runs all mig
 Test path: `Gepetto/EC/registry/tests/`. Run from `D:\Gepetto_Os`:
 
 ```powershell
-uv run --frozen --no-sync python -m pytest Gepetto/EC/registry -v --basetemp=D:\Temp\pytest-manual
+.\.venv\Scripts\python.exe -m pytest Gepetto/EC/registry -v --basetemp=D:\Temp\pytest-manual
 ```
 Basetemp authority is master.md §3 (lane-private names); the value above is the lane-1 example.

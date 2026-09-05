@@ -5,6 +5,7 @@
 # Title: "Device Agent — Fact Sheet & Deploy Guide"
 # Version: "1.0.7"
 # Status: "Production (live on spark-509a)"
+# VerifiedAgainst: "27d20679"
 # Summary: >
 #   Authoritative component doc for the device agent: structure, API, deploy
 #   channel (build/deploy/bootstrap), versioning, lock procedure, invariants.
@@ -22,7 +23,7 @@
 | 2 Target type | `targets/dgx_spark/` | product-class artifacts: `manifest.yaml` (platform/arch/port/layout/prereqs — NO hosts/users), `specs/` (6), `scripts/` (6 start + 2 family stops). Spec→script link = spec's `exec_template.script_name` (authoritative, NOT name-derived). |
 | 3 Identity | `deployment_targets.local.yaml` (gitignored, at THIS package root) | deploy-time inputs per machine. Template: `deploy/deployment_targets.local.yaml.template`. Runtime identity truth = `identity.json` on device (bootstrap-written, `/info`-reported, **never authz input** — D-8). |
 
-`deploy/` = CLI (build/deploy/bootstrap, ops, binding, unit template, `remote/activate.sh` + `remote/bundle_verify.py`). `tests/` in suite (win32 skip: `test_exec_script_success`, POSIX paths — runs for real on device).
+`deploy/` = CLI (build/deploy/bootstrap, ops, binding, unit template, `remote/activate.sh` + `remote/bundle_verify.py`). `tests/` in suite. Exactly one win32 skip remains — `test_exec_script_executes_a_real_script_posix`, which runs an actual `#!` script; every other exec-script case is platform-neutral through the runner seam (WO-15).
 
 ## API
 `/health` (liveness: status, version = `app.__version__`, specs_path, specs_count) · `/info` (inventory, 9 nullable fields from three sources: release-manifest code-adjacent, profile-manifest at parent of `GEPETTO_SCRIPTS_DIR`, identity at `GEPETTO_IDENTITY_FILE`) · `/resolve` (qualified launch contract below) · `/report-failure` (classification + Capability Store) · `/runtime/*` (script execution, container status, workload observation, Ollama lifecycle).
@@ -54,7 +55,10 @@ Field names and enum values carry **no** runtime-technology vocabulary; the Dock
 
 Two invariants carry the contract: **absence is never inferred from failure** (only a successful inspect, or docker's own proof of non-existence, yields `ABSENT`), and **`ALIVE` without an incarnation identity is `INDETERMINATE`** — a name or a port survives a recreate and is therefore never an identity. The latter is enforced structurally in the model on both ends of the wire (demote, never raise). Readiness has no probe yet and is always `INDETERMINATE`.
 
-`GET /runtime/container/{name}/running` (bool) remains for the existing S2 alive-guard and bootstrap callers and is **not** a legal reconciliation observer: it cannot express uncertainty and carries no identity.
+`GET /runtime/container/{name}/running` (bool) has exactly **one** remaining consumer: the S2 health-poll alive-guard (`router/core/_health.is_container_running`, structurally confined to its single caller `health_poll`). Bootstrap no longer uses it — startup reconciliation goes through the observation endpoint above. It is **not** a legal reconciliation observer: it cannot express uncertainty and carries no incarnation identity.
+
+## Script execution seam (WO-15)
+`POST /runtime/exec-script` runs a bundle script through the module-level `SCRIPT_RUNNER` (`app/api/runtime.py`), defaulting to `subprocess.run`, with `EXEC_SCRIPT_TIMEOUT_SEC = 120`; argv is `[<path resolved inside SCRIPTS_DIR>, *request.argv]`, `capture_output=True`, `text=True`, `shell=False` (IC-4). The seam is the module attribute rather than a handler default, because an extra handler argument would be parsed by FastAPI as a request parameter. Production behaviour is unchanged by its presence; a test displaces the attribute and exercises the whole route — script resolution, argv, response mapping — on any platform. The route has **no** handler for a failing process launch: the exception propagates and the caller receives 500, which is a different fact from "the script ran and failed" (non-zero exit is a normal 200 body).
 
 ## Qualified launch contract
 Each of the six shipped Device Specs owns its model/runtime/image facts and a
@@ -94,10 +98,14 @@ Agent: SemVer `__version__` in `app/__init__.py` — **bump on any agent-code ch
 ## Deploy channel (Golden Path: master.md §3)
 ```powershell
 cd D:\Gepetto_Os; $env:PYTHONPATH="D:\Gepetto_Os"
-uv run --locked python -m Gepetto.EC.device_agents.deploy build --target-type dgx_spark [--output <path>] [--bundle-version YYYY.MM.DD.N]
-uv run --locked python -m Gepetto.EC.device_agents.deploy deploy --target spark --bundle <path>
+.\.venv\Scripts\python.exe -m Gepetto.EC.device_agents.deploy build --target-type dgx_spark [--output <path>] [--bundle-version YYYY.MM.DD.N]
+.\.venv\Scripts\python.exe -m Gepetto.EC.device_agents.deploy deploy --target spark --bundle <path>
 curl http://192.168.50.151:8000/info
 ```
+- **Host-side invocation:** the canonical form is the direct interpreter call above.
+  `uv run` is not part of the host path — `--locked` silently resyncs the `.venv`,
+  and the `--frozen --no-sync` form is no longer canonical
+  (`Epoptis/dependency_reporting/report.py:38`). Golden Path authority: `Core/Runbook.md`.
 - **Bundle output:** `--output` defaults to `Gepetto/var/dist/bundle-<release_id>.tar.gz`. `Gepetto/var/` is gitignored, so a build never dirties the worktree; `*.tar.gz` is ignored too for explicit outputs elsewhere.
 - **Source provenance (AP-6):** every bundle records `source` in `release-manifest.json` — `branch`, full `commit`, `dirty`, `built_at` (UTC ISO). **Final deploys originate from verified `master`.** A build from a feature branch is a TEST deploy and is self-identifying through that block; a dirty worktree is allowed but sets `dirty=true` and prints a WARN. The field is additive-optional — bundles built before AP-6 carry no `source` and stay valid.
 - **`~/.gepetto-deploy` is a machine-wide singleton** on the device: one deploy at a time, `SERIAL_GLOBAL`. Two lanes must not deploy concurrently — the staging directory is shared and would be overwritten mid-flight (registry entry lands in AP-9c).
@@ -110,11 +118,14 @@ curl http://192.168.50.151:8000/info
 ## Dependency lock (uv)
 `pyproject.toml` (direct deps + `requires-python=">=3.14,<3.15"` + `[tool.uv] required-version=">=0.12.2"` — a minimum, never an exact pin, because winget keeps uv current on the machine and reproducibility comes from `uv.lock`, not from the uv binary version (D28), `package=false`) + `uv.lock` (universal — plain `uv lock`, carries linux-aarch64 cp314 wheels) + `.python-version=3.14.7` (exact pin). On-device install = `uv sync --locked --no-build` (BL-111). Regeneration: edit `pyproject.toml` → `uv lock` → validate via the agent tests → commit. Lesson retained: the lock is authoritative precisely because a live `pip freeze` once carried 51 phantom packages / ~4.7G torch-CUDA contamination. Refresh cadence: BL-039 andock.
 
-## Device state (spark-509a, 2026-07-14)
-Unit `gepetto-device-agent.service` (enabled/active), agent 1.0.2 @ bundle 2026.07.14.1, **Python 3.14.6 under uv** (BL-111). Loop = uvloop 0.22.1 interim, `GEPETTO_LOOP=auto` (one-line asyncio fallback via `config/agent.env`); `PYTHONASYNCIODEBUG` unset by the unit (uvloop#715 debug-path barred). Layout: `/opt/gepetto/device-agent/{releases,current,previous,config,cache}`, `/opt/gepetto/profiles/{releases,current}`. Run manifests: `/tmp/gepetto_run_<container>.json` (ephemeral).
+## Observed version & device state
+**In-tree (live code, verified @ `27d20679`):** `app/__init__.py` `__version__ = "1.0.7"`. `release_id = agent-<agent_version>_profiles-<bundle_version>` (`deploy/build.py`).
 
-### Delta since that snapshot (2026-08-21, BL-132 AP-4)
-The interpreter moved: a **TEST**-provenance deployment took the productive Agent from uv-managed **3.14.6 to 3.14.7**, discovered through uv's own project semantics from the bundled `.python-version` rather than a duplicated patch literal, with device uv upgraded `0.12.1 → 0.12.5` to supply it. The prior 3.14.6 release and its interpreter remain on the device as the rollback target, so both are present under `releases/`. Only this delta is evidenced — the snapshot above keeps its own date because agent/bundle identity and the rest of the device state were not re-observed; refreshing those needs a live device observation, not an edit here.
+**On spark-509a:** agent **1.0.7**, deployed 2026-09-04 with **TEST provenance** — the bundle's `release-manifest.json` `source` block names the BL-143 feature branch, not `master`. This is expected and self-identifying; the **final deploy originates from verified `master` after release**. Attested by the AP-1 deploy and the AP-4a operator smoke (2026-09-05, profile `vllm-nemotron-nano30b`), not re-observed by this edit.
+
+**Platform (BL-132 AP-4, 2026-08-21, not re-observed):** unit `gepetto-device-agent.service` enabled/active; **Python 3.14.7 under uv** (moved from 3.14.6 through the bundled `.python-version`, device uv `0.12.1 → 0.12.5`); the 3.14.6 release remains on the device as the rollback target. Loop = uvloop 0.22.1 interim, `GEPETTO_LOOP=auto` via `config/agent.env`; `PYTHONASYNCIODEBUG` unset by the unit (uvloop#715). Layout: `/opt/gepetto/device-agent/{releases,current,previous,config,cache}`, `/opt/gepetto/profiles/{releases,current}`. Run manifests: `/tmp/gepetto_run_<container>.json` (ephemeral).
+
+Refreshing the platform lines needs a live device observation, not an edit here.
 
 ## Invariants
 IDs formed at assignment, never derived after (device_id ≠ hostname mechanism; conventions owned by BL-106). identity.json = EC-owned advisory, never authorization. Uniform unit name across all devices (C-12); host selects the device, not the service name. New tool for worker clients ≠ this component (see worker_policy). σ-Pivot honored: every artifact here has a live consumer.

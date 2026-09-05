@@ -819,7 +819,7 @@ class TestRefreshDiagnosticsAreNotDuplicated:
             assert len(outcome.diagnostics) == len(rows), outcome.diagnostics
 
             for entry, (profile_id, _status, _extra) in zip(
-                sorted(outcome.diagnostics), sorted(rows)
+                sorted(outcome.diagnostics), sorted(rows), strict=True
             ):
                 assert entry.startswith(profile_id)
 
