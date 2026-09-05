@@ -570,10 +570,16 @@ class RuntimeManager:
         return self._readiness
 
     async def _readiness_health(self, profile: ProfileConfig) -> str:
-        """Bounded health poll. Returns health_poll's verdict, or TIMEOUT when
-        the wall-clock budget runs out first."""
+        """Bounded health poll. Returns health_poll's VERDICT, or TIMEOUT when
+        the wall-clock budget runs out first.
+
+        health_poll returns (verdict, attempted, max_attempts); only the verdict
+        is a readiness answer. Returning the tuple whole made every comparison
+        against a verdict string false, so readiness could never be READY and
+        the process-loss branch could never fire.
+        """
         try:
-            return await asyncio.wait_for(
+            verdict, _attempted, _max_attempts = await asyncio.wait_for(
                 health_poll(
                     health_url=profile.health_url,
                     container_name=profile.container_name,
@@ -584,6 +590,7 @@ class RuntimeManager:
                 ),
                 timeout=self.READINESS_HEALTH_BUDGET_SEC,
             )
+            return verdict
         except asyncio.TimeoutError:
             logger.info(
                 "Readiness health budget of %.0fs exhausted for %s",
@@ -967,24 +974,68 @@ class RuntimeManager:
 
     _ABORT = object()  # Sentinel for phase abort
 
+    def start_refusal(self, profile_id: str) -> Optional[str]:
+        """Why a start must not be attempted, or None if it may be.
+
+        Pure and side-effect-free, so the API can refuse synchronously with a
+        409 before a task is ever created. Checked again inside load_profile:
+        this is the cheap pre-flight, not the authority.
+
+        Raises ValueError for an unknown profile (a 400, not a 409).
+        """
+        if not self._find_profile(profile_id):
+            raise ValueError(f"Profile not found: {profile_id}")
+
+        if self._control_state is not ControlState.CONTROLLED:
+            return (
+                f"Scope is {self._control_state.value}, not CONTROLLED - "
+                "refresh before starting a runtime"
+            )
+
+        if self.is_operation_in_progress():
+            return "Another operation in progress"
+
+        return None
+
     async def load_profile(
         self,
         profile_id: str,
         overrides: dict = None
-    ) -> None:
+    ) -> dict:
         """
         Load a Heavy profile with C3 parameter resolution.
 
-        Lifecycle phases: resolve → cleanup → start → health → warmup → ready.
-        Each phase returns a success/abort signal; load_profile orchestrates.
+        Lifecycle phases: resolve -> cleanup -> START GATE -> start -> health ->
+        warmup -> ready -> identity capture. Each phase returns a success/abort
+        signal; load_profile orchestrates.
+
+        The start gate exists because every start script runs `docker rm -f`
+        before `docker run`: once the Agent call is made, a live container of
+        that name is already destroyed and the Router cannot intervene. So the
+        last thing before that call is a fresh observation, and only a verified
+        ABSENT gets through.
+
+        Returns {"ok": bool, "reason": str | None} - the same shape stop() uses.
+        ok=False means the load was refused or failed; nothing was started when
+        a gate refused.
 
         Note:
             Call try_begin_load() first to ensure exclusivity.
         """
         profile = self._find_profile(profile_id)
         if not profile:
-            self._set_error(f"Profile not found: {profile_id}")
-            return
+            reason = f"Profile not found: {profile_id}"
+            self._set_error(reason)
+            return {"ok": False, "reason": reason}
+
+        # M1: a scope we do not understand is not a scope we may start into.
+        if self._control_state is not ControlState.CONTROLLED:
+            reason = (
+                f"Refusing to start {profile_id}: scope is "
+                f"{self._control_state.value}, not CONTROLLED - refresh first"
+            )
+            logger.warning("%s", reason)
+            return {"ok": False, "reason": reason}
 
         overrides = overrides or {}
         self._warnings = []
@@ -993,35 +1044,127 @@ class RuntimeManager:
             try:
                 exec_config = await self._resolve_phase(profile, overrides)
                 if exec_config is self._ABORT:
-                    return
+                    return {"ok": False, "reason": self._last_error}
 
                 if not await self._pre_start_cleanup(profile_id):
-                    return
+                    return {"ok": False, "reason": self._last_error}
+
+                # M3: the cleanup stop may have failed to verify. Starting on
+                # top of a scope we just lost track of is the exact scenario
+                # the gate exists to prevent.
+                if self._control_state is not ControlState.CONTROLLED:
+                    reason = (
+                        f"Refusing to start {profile_id}: pre-start cleanup left "
+                        f"the scope {self._control_state.value} "
+                        f"({self._control_diagnostic})"
+                    )
+                    logger.warning("%s", reason)
+                    return {"ok": False, "reason": reason}
+
+                # M2: the last check before the destructive Agent call.
+                refusal = await self._start_observation_gate(profile)
+                if refusal is not None:
+                    return {"ok": False, "reason": refusal}
 
                 argv = await self._start_phase(profile, profile_id, exec_config)
                 if argv is self._ABORT:
-                    return
+                    return {"ok": False, "reason": self._last_error}
 
                 if not await self._health_phase(profile, profile_id, argv):
-                    return
+                    return {"ok": False, "reason": self._last_error}
 
                 if not await self._warmup_phase(profile, profile_id, argv):
-                    return
+                    return {"ok": False, "reason": self._last_error}
 
                 self._set_state(HeavyState.READY, "Ready")
                 self._registry_write_status(profile_id, "RUNNING")
                 logger.info("Profile %s is READY", profile_id)
 
+                # M4: capture the incarnation we just started, so the identity
+                # check on a later stop works for started runtimes too.
+                if not await self._capture_started_incarnation(profile):
+                    return {"ok": False, "reason": self._last_error}
+
+                return {"ok": True, "reason": None}
+
             except httpx2.HTTPError as e:
                 logger.exception("Agent2 HTTP error loading profile %s", profile_id)
                 self._set_error(f"Agent2 error: {e}")
                 self._registry_write_status(profile_id, "ERROR")
+                return {"ok": False, "reason": self._last_error}
             except Exception as e:
                 logger.exception("Error loading profile %s", profile_id)
                 self._set_error(str(e))
                 self._registry_write_status(profile_id, "ERROR")
+                return {"ok": False, "reason": self._last_error}
             finally:
                 self._active_task = None
+
+    async def _start_observation_gate(self, profile: ProfileConfig) -> Optional[str]:
+        """Fresh observation immediately before the start script. Returns a
+        refusal reason, or None to proceed.
+
+        Only a VERIFIED ABSENT proceeds. ALIVE is refused because the start
+        script would destroy that container; INDETERMINATE is refused because
+        "I could not tell" is not permission - and the cost of being wrong is a
+        destroyed runtime somebody is using, not a retry.
+
+        Nothing here changes state: a refusal leaves the manager exactly as it
+        found it, so the operator can refresh or stop and try again.
+        """
+        observation = await self._observe_target(profile)
+        presence = observation.presence
+
+        if presence is PresenceState.ABSENT:
+            logger.info("Start gate: %s is verified absent, proceeding", profile.id)
+            return None
+
+        if presence is PresenceState.ALIVE:
+            reason = (
+                f"Refusing to start {profile.id}: a live incarnation "
+                f"({observation.instance_id}) already runs as "
+                f"{profile.container_name!r}. Stop it first, or refresh to "
+                "attach to it."
+            )
+        else:
+            reason = (
+                f"Refusing to start {profile.id}: could not verify that "
+                f"{profile.container_name!r} is absent - "
+                f"{observation.physical_evidence.diagnostic or 'no observation'}"
+            )
+
+        logger.warning("%s", reason)
+        return reason
+
+    async def _capture_started_incarnation(self, profile: ProfileConfig) -> bool:
+        """Observe what we just started and hold its identity.
+
+        A start that cannot name its own incarnation leaves control incomplete:
+        a later stop could not tell our child from a replacement. Returns False
+        (with the existing ERROR handling applied) when the identity cannot be
+        established. No absence is inferred here - the row keeps whatever the
+        lifecycle path already wrote.
+        """
+        observation = await self._observe_target(profile)
+
+        if observation.presence is PresenceState.ALIVE and observation.instance_id:
+            self._instance_id = observation.instance_id
+            self._control_state = ControlState.CONTROLLED
+            self._control_diagnostic = None
+            self._readiness = ReadinessState.READY
+            logger.info(
+                "Start captured incarnation %s for %s",
+                observation.instance_id, profile.id,
+            )
+            return True
+
+        self._set_error(
+            f"Started {profile.id} but could not establish its incarnation "
+            f"identity ({observation.presence.value}: "
+            f"{observation.physical_evidence.diagnostic or 'no identity'})"
+        )
+        self._registry_write_status(profile.id, "ERROR")
+        return False
 
     # -- Phase methods --------------------------------------------------------
 

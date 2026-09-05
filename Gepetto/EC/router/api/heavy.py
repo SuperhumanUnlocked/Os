@@ -227,13 +227,21 @@ async def load_profile(request: HeavyLoadRequest):
     """
     manager = _get_manager()
     
+    # Start preconditions first, so a refusal carries its own reason instead of
+    # a generic "in progress". BL-143 AP-2B: an unresolved scope may not be
+    # started into, because the start script destroys any container of that
+    # name before it runs a new one.
     try:
-        can_load = manager.try_begin_load(request.profile_id)
+        refusal = manager.start_refusal(request.profile_id)
     except ValueError as e:
         # Profile not found
         raise HTTPException(status_code=400, detail=str(e)) from e
-    
-    if not can_load:
+
+    if refusal is not None:
+        logger.info("Load refused: %s", refusal)
+        raise HTTPException(status_code=409, detail=refusal)
+
+    if not manager.try_begin_load(request.profile_id):
         raise HTTPException(
             status_code=409,
             detail="Another operation in progress"

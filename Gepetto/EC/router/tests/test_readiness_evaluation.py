@@ -150,12 +150,15 @@ def _attached(tmp_path, *, status="RUNNING", observe=None,
 
 
 def _patch_health(monkeypatch, verdict, *, delay=0.0, record=None):
+    """Returns the REAL contract: health_poll answers
+    (verdict, attempted, max_attempts). A bare string here once hid a defect
+    where the manager compared the whole tuple against a verdict."""
     async def fake(**kwargs):
         if record is not None:
             record.append(kwargs)
         if delay:
             await asyncio.sleep(delay)
-        return verdict
+        return verdict, 1, 1
     monkeypatch.setattr(f"{_MANAGER}.health_poll", fake)
 
 
@@ -376,6 +379,42 @@ class TestStateVocabulary:
 # ---------------------------------------------------------------------------
 # Bounds (M2)
 # ---------------------------------------------------------------------------
+
+class TestHealthPollContract:
+    """The verdict is one field of a 3-tuple, not the tuple."""
+
+    def test_health_poll_returns_verdict_attempted_max(self):
+        import inspect
+
+        from Gepetto.EC.router.core import _health
+
+        annotation = inspect.signature(_health.health_poll).return_annotation
+        assert str(annotation) == "tuple[str, int, int]"
+
+    async def test_readiness_health_returns_only_the_verdict(
+        self, tmp_path, monkeypatch
+    ):
+        _patch_health(monkeypatch, "READY")
+        m, store = _attached(tmp_path)
+        try:
+            verdict = await m._readiness_health(m._active_profile)
+            assert verdict == "READY"
+            assert not isinstance(verdict, tuple)
+        finally:
+            store.close()
+
+    async def test_container_exited_verdict_reaches_the_process_loss_path(
+        self, tmp_path, monkeypatch
+    ):
+        """The branch that a tuple comparison made unreachable."""
+        _patch_health(monkeypatch, "CONTAINER_EXITED")
+        m, store = _attached(tmp_path, observe=_observer(PresenceState.ABSENT))
+        try:
+            await m.evaluate_readiness()
+            assert store.get_instance("vllm-real").runtime_status == "OFF"
+        finally:
+            store.close()
+
 
 class TestBounds:
 

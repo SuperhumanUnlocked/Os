@@ -129,7 +129,8 @@ def _patch_readiness(monkeypatch, health="READY", warm=True, record=None):
     async def fake_health(**kwargs):
         if record is not None:
             record.append("health")
-        return health
+        # health_poll's real contract: (verdict, attempted, max_attempts).
+        return health, 1, 1
 
     async def fake_warmup(**kwargs):
         if record is not None:
@@ -737,7 +738,10 @@ class TestNoBackgroundWorkAndFence:
         )
         assert diff.stdout.strip() == "", f"{fenced} changed: {diff.stdout}"
 
-    @pytest.mark.parametrize("name", ["load_profile", "_stop_internal", "get_status"])
+    # load_profile is deliberately absent: BL-143 AP-2B WO-7c adds the
+    # START observation gate to it. _stop_internal and get_status remain
+    # fenced and are still pinned here.
+    @pytest.mark.parametrize("name", ["_stop_internal", "get_status"])
     def test_fenced_functions_are_byte_identical(self, name):
         root = Path(__file__).resolve().parents[4]
         head = subprocess.run(
