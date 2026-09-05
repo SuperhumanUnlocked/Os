@@ -29,11 +29,14 @@ DependsOn:
 ---
 """
 
+import ast
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import httpx2
 import pytest
 
+from Gepetto.EC.router.core import _observation
 from Gepetto.EC.router.core._health import is_container_running
 from Gepetto.EC.router.core._observation import (
     OBSERVATION_PATH,
@@ -327,3 +330,196 @@ async def test_alive_guard_still_uses_the_boolean_endpoint():
 async def test_alive_guard_still_returns_none_on_error(exc):
     with patch("Gepetto.EC.router.core._health.agent_get", AsyncMock(side_effect=exc)):
         assert await is_container_running(AGENT, NAME) is None
+
+
+# ===========================================================================
+# BL-143 AP-X — the mirrored contract, compared rather than described
+# ===========================================================================
+
+def _type_name(annotation) -> str:
+    """A comparable spelling of a field type across two deployables.
+
+    The two sides declare their OWN `PresenceState`, `ReadinessState` and
+    `PhysicalEvidence`, so the annotations are different objects by
+    construction and identity would always differ. What must agree is the
+    shape: the same names in the same optionality.
+    """
+    return (
+        getattr(annotation, "__name__", None)
+        or str(annotation).replace(
+            "Gepetto.EC.device_agents.app.core.models.", ""
+        ).replace("Gepetto.EC.router.core._observation.", "")
+    )
+
+
+def test_the_router_mirror_is_field_for_field_the_agent_contract():
+    """The Router MIRRORS `RuntimeObservation` rather than importing it: the
+    two are separate deployables and the Router must not depend on the Agent
+    package. That is a deliberate duplication, and until now each side was
+    pinned only against its own literal — so both could have been edited to
+    agree with their own test and disagree with each other.
+
+    This compares the two directly. It is the only test that fails when the
+    contract drifts rather than when one side's pin is forgotten.
+    """
+    from Gepetto.EC.device_agents.app.core import models as agent
+
+    agent_fields = agent.RuntimeObservation.model_fields
+    router_fields = RuntimeObservation.model_fields
+
+    missing = set(agent_fields) - set(router_fields)
+    extra = set(router_fields) - set(agent_fields)
+    assert not missing and not extra, (
+        "RuntimeObservation drifted between the Agent and the Router mirror: "
+        f"missing from the Router {sorted(missing)}, "
+        f"absent from the Agent {sorted(extra)}"
+    )
+
+    for name in agent_fields:
+        expected = _type_name(agent_fields[name].annotation)
+        actual = _type_name(router_fields[name].annotation)
+        assert expected == actual, (
+            f"RuntimeObservation.{name} drifted: the Agent declares "
+            f"{expected!r}, the Router mirror declares {actual!r}"
+        )
+
+    agent_evidence = set(agent.PhysicalEvidence.model_fields)
+    router_evidence = set(PhysicalEvidence.model_fields)
+    assert agent_evidence == router_evidence, (
+        "PhysicalEvidence drifted: Agent "
+        f"{sorted(agent_evidence)} vs Router {sorted(router_evidence)}"
+    )
+
+
+@pytest.mark.parametrize("enum_name", ["PresenceState", "ReadinessState"])
+def test_the_two_sides_speak_the_same_vocabulary(enum_name):
+    """Enum VALUES travel on the wire, so a rename on one side is a protocol
+    break even though both sides still compile."""
+    from Gepetto.EC.device_agents.app.core import models as agent
+    from Gepetto.EC.router.core import _observation as router
+
+    agent_values = {m.value for m in getattr(agent, enum_name)}
+    router_values = {m.value for m in getattr(router, enum_name)}
+    assert agent_values == router_values, (
+        f"{enum_name} vocabulary drifted: the Agent emits "
+        f"{sorted(agent_values)}, the Router accepts {sorted(router_values)}"
+    )
+
+
+# ===========================================================================
+# BL-143 AP-X — the legacy boolean observer stays confined
+# ===========================================================================
+
+_ROUTER_ROOT = Path(_observation.__file__).resolve().parents[1]
+_CORE = _ROUTER_ROOT / "core"
+_LEGACY_PATH_FRAGMENT = "/runtime/container/"
+
+
+def _addresses_legacy_endpoint(path: Path) -> bool:
+    """True when the module BUILDS the legacy path, not merely mentions it.
+
+    Comments never reach the AST and docstrings are skipped, so a module that
+    names the endpoint to explain what it is NOT stays clean while one that
+    formats a request to it does not.
+    """
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    docstrings = {
+        node.body[0].value
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.Module, ast.ClassDef,
+                             ast.FunctionDef, ast.AsyncFunctionDef))
+        and node.body
+        and isinstance(node.body[0], ast.Expr)
+        and isinstance(node.body[0].value, ast.Constant)
+        and isinstance(node.body[0].value.value, str)
+    }
+    return any(
+        isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and _LEGACY_PATH_FRAGMENT in node.value
+        and node not in docstrings
+        for node in ast.walk(tree)
+    )
+
+
+def _product_modules():
+    """Every Router product module — the tree minus its own test package."""
+    return [
+        path for path in _ROUTER_ROOT.rglob("*.py")
+        if "tests" not in path.parts and "__pycache__" not in path.parts
+    ]
+
+
+class TestLegacyBooleanObserverIsConfined:
+    """`is_container_running` is kept, not removed: `health_poll`'s alive-guard
+    is a real contract and the Agent endpoint behind it stays.
+
+    What must not happen is a SECOND caller. The probe answers True/False/None
+    with no incarnation identity, so it cannot tell a container from its
+    replacement — which is exactly why it is not a legal BL-143 reconciliation
+    observer, and why anything that needs to know what is running must use
+    `_observation.observe_runtime` instead. Its own docstring says so; these
+    tests are what make that sentence enforceable.
+    """
+
+    def _references(self, path: Path, symbol: str) -> bool:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Name) and node.id == symbol:
+                return True
+            if isinstance(node, ast.Attribute) and node.attr == symbol:
+                return True
+            if isinstance(node, ast.alias) and node.name == symbol:
+                return True
+        return False
+
+    def test_only_health_declares_or_uses_the_boolean_probe(self):
+        offenders = sorted(
+            str(path.relative_to(_ROUTER_ROOT))
+            for path in _product_modules()
+            if path.name != "_health.py"
+            and self._references(path, "is_container_running")
+        )
+        assert offenders == [], (
+            "the legacy boolean observer gained a caller outside _health.py: "
+            f"{offenders}. It carries no incarnation identity; use "
+            "_observation.observe_runtime instead."
+        )
+
+    def test_health_poll_is_its_only_caller(self):
+        source = (_CORE / "_health.py").read_text(encoding="utf-8")
+        callers = sorted(
+            node.name
+            for node in ast.walk(ast.parse(source))
+            if isinstance(node, (ast.AsyncFunctionDef, ast.FunctionDef))
+            and any(
+                isinstance(call, ast.Call)
+                and getattr(call.func, "id", None) == "is_container_running"
+                for call in ast.walk(node)
+            )
+        )
+        assert callers == ["health_poll"], (
+            f"the alive-guard gained callers inside _health.py: {callers}"
+        )
+
+    def test_no_other_core_module_addresses_the_boolean_endpoint(self):
+        offenders = sorted(
+            path.name for path in _CORE.glob("*.py")
+            if path.name != "_health.py" and _addresses_legacy_endpoint(path)
+        )
+        assert offenders == [], (
+            f"{offenders} address {_LEGACY_PATH_FRAGMENT!r} in code; the "
+            "boolean endpoint has one client and it is the alive-guard."
+        )
+
+    def test_the_probe_is_still_there(self):
+        """Confined, not deleted — the non-vacuity half.
+
+        Also proves the detector above is not blind: it must find the ONE real
+        client. `_observation.py` names the same path in a comment, to say that
+        the boolean endpoint is explicitly not the reconciliation observer —
+        prose the confinement wants to keep, so the check reads string literals
+        in code rather than raw file text.
+        """
+        assert callable(is_container_running)
+        assert _addresses_legacy_endpoint(_CORE / "_health.py")

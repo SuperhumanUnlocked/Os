@@ -31,7 +31,6 @@ from __future__ import annotations
 import ast
 import asyncio
 import json
-import subprocess
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
@@ -43,7 +42,6 @@ from Gepetto.EC.registry.runtime_lifecycle_store import RuntimeLifecycleStore
 from Gepetto.EC.registry.store import RegistryStore
 from Gepetto.EC.registry.test_support import apply_registry_migrations
 from Gepetto.EC.router.api import heavy as heavy_module
-from Gepetto.EC.router.config.runtimes_loader import _instance_to_profile
 from Gepetto.EC.router.config.runtimes_schema import ControlState, HeavyState
 from Gepetto.EC.router.core._agent_helpers import AgentResolveResult
 from Gepetto.EC.router.core._observation import (
@@ -150,18 +148,6 @@ def _manager(store, *, observe=None, control=ControlState.CONTROLLED):
         observe=observe if observe is not None else _observer(PresenceState.ABSENT),
     )
     m._control_state = control
-
-    # _get_live_profiles opens a DEFAULT RegistryStore rather than the injected
-    # one, so without this a test row is invisible to _find_profile (and the
-    # read would reach the operator's real database). Bound to this store.
-    def _live():
-        return [
-            _instance_to_profile(inst, m.config.runtime_target)
-            for inst in store.list_instances()
-            if inst.runtime != "ollama"
-        ]
-
-    m._get_live_profiles = _live
     return m
 
 
@@ -720,59 +706,48 @@ class TestHappyPath:
 
 
 # ---------------------------------------------------------------------------
-# M6 — fence
+# Structural invariants of the start path
+#
+# The two HEAD-relative pins that used to live here (a `git show` AST compare
+# of five functions, and a `git diff --stat` over six paths) were retired at
+# BL-143 AP-X. They asserted "this WO did not touch that", which is evidence
+# ABOUT a work order rather than a property of the system: they passed or
+# failed depending on what HEAD happened to be, went green the moment their own
+# change was committed, and broke WO-9c for a reason that had nothing to do
+# with the code. What remains below is true of the source alone.
 # ---------------------------------------------------------------------------
 
-class TestFence:
+def _attribute_calls_in_source_order(node: ast.AST) -> list[str]:
+    """Attribute-call names inside a function BODY, in SOURCE order.
+
+    `ast.walk` alone gets two things wrong here and both make an ordering
+    assertion lie: it yields breadth-first, so its sequence is nesting depth
+    rather than position in the file, and it descends into decorators, which
+    are not code the function runs. Sorting by `(lineno, col_offset)` over the
+    body is what makes "A is called before B" mean what it says.
+    """
+    found = [
+        (call.lineno, call.col_offset, call.func.attr)
+        for statement in node.body
+        for call in ast.walk(statement)
+        if isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
+    ]
+    return [attr for _lineno, _col, attr in sorted(found)]
+
+
+def _function_named(source: str, name: str) -> ast.AST:
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, (ast.AsyncFunctionDef, ast.FunctionDef)) \
+                and node.name == name:
+            return node
+    raise AssertionError(f"{name} not found")
+
+
+class TestNoStartPathBypassesTheGate:
 
     MODULE = Path(__file__).resolve().parents[1] / "core" / "runtime_manager.py"
-    ROOT = Path(__file__).resolve().parents[4]
 
-    # `get_status` left this list at BL-143 AP-3 WO-9a, which publishes the
-    # control axis (control_state / readiness / instance_id / can_*) on the
-    # status projection. The five that remain are still fenced: AP-3 changes
-    # what get_status() REPORTS, never what the commands DO.
-    @pytest.mark.parametrize("name", [
-        "_stop_internal", "refresh", "can_start", "can_stop", "can_refresh",
-    ])
-    def test_fenced_functions_are_ast_identical(self, name):
-        head = subprocess.run(
-            ["git", "show", "HEAD:Gepetto/EC/router/core/runtime_manager.py"],
-            cwd=self.ROOT, capture_output=True, text=True, encoding="utf-8",
-        ).stdout
-
-        def body(source):
-            for node in ast.walk(ast.parse(source)):
-                if isinstance(node, (ast.AsyncFunctionDef, ast.FunctionDef)) \
-                        and node.name == name:
-                    return ast.dump(node, include_attributes=False)
-            raise AssertionError(f"{name} not found")
-
-        assert body(head) == body(self.MODULE.read_text(encoding="utf-8"))
-
-    # `dtos/ui/runtime.py` and `Gepetto/EC/ui` left this list at BL-143 AP-3
-    # (WO-9a and WO-9b respectively): the DTO carries the published control
-    # axis, and the workbench renders it. Each was the deliverable of the WO
-    # that retired it. The six that remain are what AP-3 must not touch.
-    @pytest.mark.parametrize("fenced", [
-        "Gepetto/EC/router/core/_health.py",
-        "Gepetto/EC/router/core/_reconciler.py",
-        "Gepetto/EC/router/bootstrap.py",
-        "Gepetto/EC/router/service.py",
-        "Gepetto/EC/device_agents/targets/dgx_spark/scripts",
-        "Gepetto/EC/registry",
-    ])
-    def test_fenced_paths_are_untouched(self, fenced):
-        diff = subprocess.run(
-            ["git", "diff", "--stat", "HEAD", "--", fenced],
-            cwd=self.ROOT, capture_output=True, text=True, encoding="utf-8",
-        )
-        assert diff.stdout.strip() == "", f"{fenced} changed:\n{diff.stdout}"
-
-    def test_no_start_path_bypasses_the_gate(self):
-        """Every route to the start script goes through the observation gate:
-        _start_phase is called from exactly one place, and that place calls the
-        gate first."""
+    def test_start_phase_has_exactly_one_caller(self):
         tree = ast.parse(self.MODULE.read_text(encoding="utf-8"))
         callers = [
             node.name for node in ast.walk(tree)
@@ -786,15 +761,46 @@ class TestFence:
         ]
         assert callers == ["load_profile"]
 
-        load = next(
-            n for n in ast.walk(tree)
-            if isinstance(n, ast.AsyncFunctionDef) and n.name == "load_profile"
+    def test_the_gate_is_called_before_the_start_phase(self):
+        """The destructive call is the start script: once it runs, a live
+        container of that name is already gone. So the observation has to come
+        first, and 'first' has to be measured in source order."""
+        load = _function_named(
+            self.MODULE.read_text(encoding="utf-8"), "load_profile"
         )
-        called = [
-            c.func.attr for c in ast.walk(load)
-            if isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute)
-        ]
+        called = _attribute_calls_in_source_order(load)
         assert called.index("_start_observation_gate") < called.index("_start_phase")
+
+    def test_the_ordering_check_discriminates(self):
+        """The check has to be able to FAIL, and the old one could not be
+        trusted to: it ordered by `ast.walk`'s breadth-first traversal and
+        passed by depth coincidence, so a reordering at equal nesting depth
+        would not have moved it. Run it against a deliberately inverted copy.
+        """
+        inverted = (
+            "async def load_profile(self):\n"
+            "    argv = await self._start_phase(p, pid, cfg)\n"
+            "    refusal = await self._start_observation_gate(p)\n"
+        )
+        called = _attribute_calls_in_source_order(
+            _function_named(inverted, "load_profile")
+        )
+        assert called.index("_start_phase") < called.index(
+            "_start_observation_gate"
+        ), "the inverted source was not detected as inverted"
+
+    def test_source_order_is_not_walk_order(self):
+        """The specific defect the fix addresses: on the real function, a
+        breadth-first traversal does NOT reproduce source order, so the two
+        orderings are genuinely different and the sort is load-bearing."""
+        load = _function_named(
+            self.MODULE.read_text(encoding="utf-8"), "load_profile"
+        )
+        walk_order = [
+            call.func.attr for call in ast.walk(load)
+            if isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
+        ]
+        assert walk_order != _attribute_calls_in_source_order(load)
 
 
 # ---------------------------------------------------------------------------
@@ -1053,36 +1059,18 @@ class TestTaskRefusalIsVisibleOnStatus:
 
 
 # ---------------------------------------------------------------------------
-# WO-7d fence
+# WO-7d — the load handler consults the control truth it publishes
 # ---------------------------------------------------------------------------
 
-class TestLoadHandlerFence:
+class TestLoadHandlerOrdering:
 
     HANDLER = Path(heavy_module.__file__).resolve()
-    ROOT = Path(__file__).resolve().parents[4]
-
-    def _load_handler(self) -> ast.AsyncFunctionDef:
-        tree = ast.parse(self.HANDLER.read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.AsyncFunctionDef) and node.name == "load_profile":
-                return node
-        raise AssertionError("load_profile not found in api/heavy.py")
 
     def _calls(self) -> list[str]:
-        """Attribute calls in the handler BODY, in source order.
-
-        Two things `ast.walk` alone gets wrong here, and both would make an
-        ordering assertion lie: it yields breadth-first, so its sequence is
-        nesting depth rather than source position, and it descends into the
-        `@router.post(...)` decorator, which is not code the handler runs.
-        """
-        found = [
-            (call.lineno, call.col_offset, call.func.attr)
-            for statement in self._load_handler().body
-            for call in ast.walk(statement)
-            if isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
-        ]
-        return [attr for _, _, attr in sorted(found)]
+        return _attribute_calls_in_source_order(
+            _function_named(self.HANDLER.read_text(encoding="utf-8"),
+                            "load_profile")
+        )
 
     def test_can_start_is_consulted_before_try_begin_load(self):
         """The ordering IS the fix: consulted after `try_begin_load` it would
@@ -1100,13 +1088,3 @@ class TestLoadHandlerFence:
         calls = self._calls()
         assert calls.index("can_start") < calls.index("create_task")
         assert calls.index("can_start") < calls.index("set_active_task")
-
-    def test_the_published_dto_is_untouched(self):
-        """M3: the reason travels in the existing `last_error` / `activity`
-        fields. A DTO change here would broaden the gate to GLOBAL."""
-        diff = subprocess.run(
-            ["git", "diff", "--stat", "HEAD", "--",
-             "Gepetto/EC/router/dtos/ui/runtime.py", "Gepetto/EC/ui"],
-            cwd=self.ROOT, capture_output=True, text=True, encoding="utf-8",
-        )
-        assert diff.stdout.strip() == "", f"DTO/UI changed:\n{diff.stdout}"

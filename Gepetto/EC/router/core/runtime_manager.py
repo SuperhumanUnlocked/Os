@@ -278,6 +278,19 @@ class RuntimeManager:
         self._last_error = reason[:200]
         self._activity = self.REFUSAL_ACTIVITY
 
+    def _reset_health_progress(self) -> None:
+        """Drop the health-poll counters along with the attach they described.
+
+        `health_checks` on the status projection is progress through ONE load's
+        poll. Once the attach memory is gone the counters describe a runtime
+        this process no longer claims, and they are stale rather than merely
+        old: AP-4a S5 observed `attempted: 29` still being served next to
+        STOPPED/UNRESOLVED, which reads as an operation in flight. Every site
+        that clears `_active_profile` clears these too (BL-143 AP-X).
+        """
+        self._health_attempted = 0
+        self._health_max = 0
+
     def _set_error(self, error: str) -> None:
         """Set error state (message truncated to 200 chars)."""
         self._state = HeavyState.ERROR
@@ -398,6 +411,7 @@ class RuntimeManager:
             self._readiness = ReadinessState.INDETERMINATE
             self._instance_id = None
             self._active_profile = None
+            self._reset_health_progress()
             self._set_state(HeavyState.STOPPED)
             logger.info(
                 "Control reconciled: %d row(s), none alive -> STOPPED/CONTROLLED",
@@ -500,6 +514,7 @@ class RuntimeManager:
         self._readiness = ReadinessState.INDETERMINATE
         self._active_profile = None
         self._instance_id = None
+        self._reset_health_progress()
         self._set_state(HeavyState.STOPPED)
         logger.warning("Control unresolved: %s", diagnostic)
         return self._control_state
@@ -699,6 +714,7 @@ class RuntimeManager:
             self._control_state = ControlState.CONTROLLED
             self._control_diagnostic = None
             self._readiness = ReadinessState.INDETERMINATE
+            self._reset_health_progress()
             self._set_state(HeavyState.STOPPED)
             logger.info(
                 "Attached runtime %s confirmed gone (%s) -> STOPPED/CONTROLLED",
@@ -755,6 +771,7 @@ class RuntimeManager:
         self._readiness = ReadinessState.INDETERMINATE
         self._control_state = ControlState.UNRESOLVED
         self._control_diagnostic = diagnostic
+        self._reset_health_progress()
         # HeavyState is the legacy lane; leaving it RUNNING with no attached
         # profile reproduces exactly the "running but nothing to act on" trap.
         # It is made consistent with the cleared memory, and the authoritative
@@ -860,14 +877,27 @@ class RuntimeManager:
     def _refresh_outcome(
         self, *, ok: bool = True, reason: Optional[str] = None, results=None,
     ) -> "RefreshOutcome":
-        """Snapshot the settled facts plus one diagnostic line per row."""
+        """Snapshot the settled facts plus one diagnostic line per row.
+
+        ONE entry per row and nothing else. The aggregate the UNRESOLVED
+        verdict carries is built by `_aggregate` from these same rows, so
+        appending it here printed every offending row twice — AP-4a S5 observed
+        six rows rendered as six lines plus a seventh repeating all six. The
+        aggregate keeps its own home on `_control_diagnostic`, which is what
+        the UNRESOLVED verdict is written from.
+
+        It is still used as the FALLBACK when there are no per-row results —
+        the three early exits in `_refresh_locked` (registry unreadable,
+        observation raised, control would not settle) have no rows to report,
+        and an empty diagnostics list would tell the operator nothing at all.
+        """
         diagnostics: list[str] = []
         for result in results or ():
             line = f"{result.runtime_profile_id}[{result.action.value}]"
             if result.diagnostic:
                 line += f": {result.diagnostic}"
             diagnostics.append(line)
-        if self._control_diagnostic:
+        if not diagnostics and self._control_diagnostic:
             diagnostics.append(self._control_diagnostic)
 
         return RefreshOutcome(
@@ -924,15 +954,29 @@ class RuntimeManager:
     def _get_live_profiles(self) -> list[ProfileConfig]:
         """Read Heavy profiles live from Registry DB.
 
-        Opens a fresh RegistryStore per call to avoid WAL staleness.
+        Reads through the INJECTED store when there is one, and opens the
+        default only when this manager was built without one — the same shape
+        `_project_row`, `_read_row`, `_heavy_rows` and
+        `_persisted_stop_candidates` already use. This method was the last read
+        path that ignored the injection and always opened the default: harmless
+        in `service.py`, where the two are the same database, but it meant a
+        manager built against a temp store still reached the operator's, and
+        tests had to rebind it to stay off that file (BL-143 AP-X).
+
+        Every call still reads live rather than caching, so a profile added
+        after construction is visible without a restart.
+
         Returns empty list if Registry is unavailable (fail-closed).
         """
         from Gepetto.EC.registry.store import RegistryStore
 
         runtime_target = self.config.runtime_target
         try:
-            with RegistryStore() as store:
-                all_instances = store.list_instances()
+            if self._registry_store is not None:
+                all_instances = self._registry_store.list_instances()
+            else:
+                with RegistryStore() as store:
+                    all_instances = store.list_instances()
         except Exception as e:
             logger.warning("Registry DB unavailable for profile read: %s", e)
             return []
@@ -1704,8 +1748,7 @@ class RuntimeManager:
             self._control_diagnostic = None
             self._readiness = ReadinessState.INDETERMINATE
             self._cancel_requested = False
-            self._health_attempted = 0
-            self._health_max = 0
+            self._reset_health_progress()
             self._effective_max_seq_len = None
             self._set_state(HeavyState.STOPPED)
             logger.info("Stop verified for %s (%s)", target.id, action)
@@ -1743,6 +1786,7 @@ class RuntimeManager:
         self._readiness = ReadinessState.INDETERMINATE
         self._control_state = ControlState.UNRESOLVED
         self._control_diagnostic = diagnostic
+        self._reset_health_progress()
         self._set_state(HeavyState.STOPPED)
         logger.warning("Stop unresolved: %s", diagnostic)
         return {"ok": True, "was_running": was_running, "reason": diagnostic}

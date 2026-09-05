@@ -31,7 +31,6 @@ from __future__ import annotations
 import ast
 import asyncio
 import json
-import subprocess
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
@@ -716,10 +715,17 @@ class TestCommandAvailability:
 
 
 # ---------------------------------------------------------------------------
-# M5 / M6 — structural pins
+# M5 — structural pins
+#
+# The two HEAD-relative pins that used to close this class (a `git diff
+# --stat` over four paths and a `git show` AST compare of `_stop_internal`)
+# were retired at BL-143 AP-X: they asserted what a work order did not touch,
+# which is evidence about a WO rather than a property of the system, and they
+# went green the moment their own change was committed. What remains is true
+# of the source alone.
 # ---------------------------------------------------------------------------
 
-class TestNoBackgroundWorkAndFence:
+class TestRefreshSpawnsNoBackgroundWork:
 
     MODULE = Path(__file__).resolve().parents[1] / "core" / "runtime_manager.py"
     HEAVY = Path(__file__).resolve().parents[1] / "api" / "heavy.py"
@@ -762,45 +768,163 @@ class TestNoBackgroundWorkAndFence:
         source = self.HEAVY.read_text(encoding="utf-8")
         assert source.count("asyncio.create_task") == 1
 
-    # The fence tracks the WO in flight, not history. `dtos/ui/runtime.py` left
-    # it at WO-9a, which publishes the control axis on the UI contract, and
-    # `Gepetto/EC/ui` left it at WO-9b, which spends that contract in the
-    # workbench. Both were the deliverable of the WO that retired them. What
-    # remains is what BL-143 AP-3 must not touch at all.
-    @pytest.mark.parametrize("fenced", [
-        "Gepetto/EC/router/core/_health.py",
-        "Gepetto/EC/router/core/_reconciler.py",
-        "Gepetto/EC/router/bootstrap.py",
-        "Gepetto/EC/registry",
-    ])
-    def test_fenced_files_are_untouched(self, fenced):
-        root = Path(__file__).resolve().parents[4]
-        diff = subprocess.run(
-            ["git", "diff", "--stat", "HEAD", "--", fenced],
-            cwd=root, capture_output=True, text=True, encoding="utf-8",
-        )
-        assert diff.stdout.strip() == "", f"{fenced} changed: {diff.stdout}"
 
-    # load_profile is deliberately absent: BL-143 AP-2B WO-7c adds the START
-    # observation gate to it. `get_status` left this list at AP-3 WO-9a, which
-    # extends it with the control axis — the one manager change that WO permits.
-    # `_stop_internal` stays fenced: publishing `reason` is a handler and DTO
-    # change, and must not become a stop-behaviour change.
-    @pytest.mark.parametrize("name", ["_stop_internal"])
-    def test_fenced_functions_are_byte_identical(self, name):
-        root = Path(__file__).resolve().parents[4]
-        head = subprocess.run(
-            ["git", "show", f"HEAD:Gepetto/EC/router/core/runtime_manager.py"],
-            cwd=root, capture_output=True, text=True, encoding="utf-8",
-        ).stdout
-        current = self.MODULE.read_text(encoding="utf-8")
+# ---------------------------------------------------------------------------
+# BL-143 AP-X — the refresh response says each thing once
+# ---------------------------------------------------------------------------
 
-        def body(source):
-            tree = ast.parse(source)
-            for node in ast.walk(tree):
-                if isinstance(node, (ast.AsyncFunctionDef, ast.FunctionDef)) \
-                        and node.name == name:
-                    return ast.dump(node, include_attributes=False)
-            raise AssertionError(f"{name} not found")
+class TestRefreshDiagnosticsAreNotDuplicated:
+    """AP-4a S5 read a six-row refresh as six per-row lines plus a seventh
+    repeating all six. The aggregate is built from the same rows by
+    `_aggregate`, so carrying it in the list too was the same information
+    twice — and the longer the scope, the worse it read."""
 
-        assert body(head) == body(current), f"{name} changed"
+    async def test_one_entry_per_row_and_no_aggregate(self, tmp_path):
+        rows = [(f"p{i}", "RUNNING", {}) for i in range(6)]
+        store = _store(tmp_path, rows)
+        try:
+            # Every row indeterminate: the scope cannot resolve, which is the
+            # state that used to append the aggregate.
+            m = _manager(store, observe=_observer({}))
+            outcome = await m.refresh()
+
+            assert m.get_control_state() is ControlState.UNRESOLVED
+            assert len(outcome.diagnostics) == len(rows), outcome.diagnostics
+
+            for entry, (profile_id, _status, _extra) in zip(
+                sorted(outcome.diagnostics), sorted(rows)
+            ):
+                assert entry.startswith(profile_id)
+
+            # The aggregate would repeat every row id inside ONE entry.
+            assert not any(
+                sum(entry.count(f"p{i}") for i in range(6)) > 1
+                for entry in outcome.diagnostics
+            ), f"an entry repeats the whole scope: {outcome.diagnostics}"
+        finally:
+            store.close()
+
+    async def test_the_aggregate_still_reaches_the_operator(self, tmp_path):
+        """Dropped from the list, not lost: it is what the UNRESOLVED verdict
+        is written from."""
+        store = _store(tmp_path, [("p1", "RUNNING", {})])
+        try:
+            m = _manager(store, observe=_observer({}))
+            await m.refresh()
+
+            assert m.get_control_state() is ControlState.UNRESOLVED
+            assert "p1" in (m._control_diagnostic or "")
+        finally:
+            store.close()
+
+    async def test_a_refresh_with_no_rows_to_report_still_says_why(self, tmp_path):
+        """The early exits have no per-row results. An empty diagnostics list
+        would tell the operator nothing, so the aggregate is the fallback."""
+        store = _store(tmp_path, [("p1", "RUNNING", {})])
+        try:
+            m = _manager(store, observe=_observer({}))
+
+            async def _explode(*a, **kw):
+                raise RuntimeError("observation subsystem down")
+
+            m._observe = _explode
+            outcome = await m.refresh()
+
+            assert m.get_control_state() is ControlState.UNRESOLVED
+            assert outcome.diagnostics, "a failed refresh reported nothing"
+            assert any(
+                "observation" in entry for entry in outcome.diagnostics
+            ), outcome.diagnostics
+        finally:
+            store.close()
+
+
+# ---------------------------------------------------------------------------
+# BL-143 AP-X — stale health progress does not outlive the attach
+# ---------------------------------------------------------------------------
+
+class TestHealthProgressIsClearedWithTheAttach:
+    """AP-4a S5 served `health_checks: {attempted: 29, max: 60}` next to
+    STOPPED/UNRESOLVED. Those counters are progress through ONE load's poll;
+    once the attach they described is gone they do not read as history, they
+    read as an operation still running."""
+
+    @staticmethod
+    def _with_progress(m):
+        """A manager carrying the counters a load would have left behind."""
+        m._health_attempted = 29
+        m._health_max = 60
+        assert m.get_status()["health_checks"] == {"attempted": 29, "max": 60}
+        return m
+
+    async def test_an_unresolved_refresh_clears_them(self, tmp_path):
+        store = _store(tmp_path, [("p1", "RUNNING", {})])
+        try:
+            m = self._with_progress(_manager(store, observe=_observer({})))
+            await m.refresh()
+
+            assert m.get_control_state() is ControlState.UNRESOLVED
+            assert m.get_status()["health_checks"] is None
+        finally:
+            store.close()
+
+    async def test_a_resolved_empty_scope_clears_them(self, tmp_path):
+        """Nothing alive is a legitimate CONTROLLED verdict, and it clears the
+        attach memory just as UNRESOLVED does."""
+        store = _store(tmp_path, [("p1", "RUNNING", {})])
+        try:
+            m = self._with_progress(_manager(
+                store, observe=_observer({}, default=PresenceState.ABSENT)
+            ))
+            await m.refresh()
+
+            assert m.get_control_state() is ControlState.CONTROLLED
+            assert m.get_attached_profile_id() is None
+            assert m.get_status()["health_checks"] is None
+        finally:
+            store.close()
+
+    async def test_a_verified_stop_clears_them(self, tmp_path, monkeypatch):
+        # Readiness is not what this test is about, and an unreachable health
+        # endpoint would otherwise spend the full 10 s budget proving it.
+        _patch_readiness(monkeypatch)
+        store = _store(tmp_path, [("p1", "RUNNING", {})])
+        try:
+            m = _manager(store, observe=_observer(
+                {"ctr_p1": (PresenceState.ALIVE, ID_A)}
+            ))
+            await m.refresh()
+            assert m.get_attached_profile_id() == "p1"
+
+            self._with_progress(m)
+            m._observe = _observer({}, default=PresenceState.ABSENT)
+
+            async def _script(*a, **kw):
+                return {"returncode": 0, "stdout": "", "stderr": ""}
+
+            m._run_stop_script = _script
+            result = await m.stop()
+
+            assert result["ok"] is True
+            assert m.get_attached_profile_id() is None
+            assert m.get_status()["health_checks"] is None
+        finally:
+            store.close()
+
+    async def test_a_kept_attach_keeps_its_progress(self, tmp_path, monkeypatch):
+        """The negative twin: the counters belong to the attach, so an attach
+        that SURVIVES keeps them. Clearing unconditionally would be a
+        different bug wearing the same fix."""
+        _patch_readiness(monkeypatch)
+        store = _store(tmp_path, [("p1", "RUNNING", {})])
+        try:
+            m = _manager(store, observe=_observer(
+                {"ctr_p1": (PresenceState.ALIVE, ID_A)}
+            ))
+            await m.refresh()
+            assert m.get_attached_profile_id() == "p1"
+
+            self._with_progress(m)
+            assert m.get_status()["health_checks"] == {"attempted": 29, "max": 60}
+        finally:
+            store.close()

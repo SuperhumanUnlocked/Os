@@ -670,18 +670,16 @@ class TestLiveRegistryReads:
             lifecycle_store=RuntimeLifecycleStore(store),
         )
 
-    def test_get_profiles_returns_heavy_only(self, store, monkeypatch):
+    def test_get_profiles_returns_heavy_only(self, store):
         """get_profiles returns Heavy profiles, not Ollama."""
-        monkeypatch.setattr("Gepetto.EC.registry.store._DEFAULT_DB_PATH", store._db_path)
         mgr = self._make_manager(store)
         profiles = mgr.get_profiles()
         runtimes = {p.runtime for p in profiles}
         assert "ollama" not in runtimes
         assert len(profiles) == 3
 
-    def test_new_profile_visible_without_restart(self, store, monkeypatch):
+    def test_new_profile_visible_without_restart(self, store):
         """Profile added after RuntimeManager creation is immediately visible."""
-        monkeypatch.setattr("Gepetto.EC.registry.store._DEFAULT_DB_PATH", store._db_path)
         mgr = self._make_manager(store)
         assert len(mgr.get_profiles()) == 3
 
@@ -694,9 +692,8 @@ class TestLiveRegistryReads:
         ids = [p.id for p in profiles]
         assert "vllm-new" in ids
 
-    def test_find_profile_finds_new_profile(self, store, monkeypatch):
+    def test_find_profile_finds_new_profile(self, store):
         """_find_profile finds a profile added after creation."""
-        monkeypatch.setattr("Gepetto.EC.registry.store._DEFAULT_DB_PATH", store._db_path)
         mgr = self._make_manager(store)
         assert mgr._find_profile("vllm-new") is None
 
@@ -710,12 +707,36 @@ class TestLiveRegistryReads:
         assert p.model_name == "test/new-model"
 
     def test_store_unavailable_returns_empty(self, store, monkeypatch):
-        """If Registry DB can't be opened, get_profiles returns empty list."""
-        monkeypatch.setattr("Gepetto.EC.registry.store._DEFAULT_DB_PATH", store._db_path)
+        """A Registry that cannot be read fails CLOSED: no profiles, not stale
+        ones.
+
+        The unavailability is injected at `list_instances` rather than at the
+        `RegistryStore` constructor. Since BL-143 AP-X `_get_live_profiles`
+        reads through the INJECTED store, so a manager built with one never
+        calls that constructor and breaking it would prove nothing — the read
+        would sail past and the fail-closed contract would go untested.
+        """
         mgr = self._make_manager(store)
         assert len(mgr.get_profiles()) == 3
 
-        # Make RegistryStore constructor raise on next call
+        def _broken():
+            raise RuntimeError("DB unavailable")
+
+        monkeypatch.setattr(store, "list_instances", _broken)
+        assert mgr.get_profiles() == []
+        assert mgr._find_profile("vllm-qwen32b-fp4") is None
+
+    def test_a_manager_without_an_injected_store_still_fails_closed(
+        self, store, monkeypatch
+    ):
+        """The default-path branch keeps its own fail-closed behaviour: that is
+        the branch `service.py` does not use but a bare RuntimeManager does."""
+        from Gepetto.EC.router.core.runtime_manager import RuntimeManager
+
+        _seed(store)
+        cfg = load_from_registry(store, RUNTIME_JSON)
+        mgr = RuntimeManager(cfg, "http://127.0.0.1:8000")
+
         class BrokenStore:
             def __init__(self, *a, **kw):
                 raise RuntimeError("DB unavailable")
@@ -723,3 +744,89 @@ class TestLiveRegistryReads:
         monkeypatch.setattr("Gepetto.EC.registry.store.RegistryStore", BrokenStore)
         assert mgr.get_profiles() == []
         assert mgr._find_profile("vllm-qwen32b-fp4") is None
+
+
+class TestInjectedStoreDiscipline:
+    """A manager built against a store reads THAT store, and no other.
+
+    Before BL-143 AP-X, `_get_live_profiles` ignored the injection and always
+    opened `_DEFAULT_DB_PATH`. In `service.py` the two are the same file so
+    nothing misbehaved, but every test that touched profile lookup had to
+    rebind the method to stay off the operator's live database — and a test
+    that forgot left a suite silently reading production state.
+    """
+
+    def test_a_manager_with_an_injected_store_never_opens_the_default(
+        self, store, monkeypatch
+    ):
+        """The default path is pointed at a file that does not exist. Opening
+        it would CREATE an empty database and answer zero profiles, so a
+        regression shows up as a wrong answer, not just as a stray file."""
+        from Gepetto.EC.registry.runtime_lifecycle_store import (
+            RuntimeLifecycleStore,
+        )
+        from Gepetto.EC.router.core.runtime_manager import RuntimeManager
+
+        _seed(store)
+        cfg = load_from_registry(store, RUNTIME_JSON)
+        mgr = RuntimeManager(
+            cfg, "http://127.0.0.1:8000",
+            registry_store=store,
+            lifecycle_store=RuntimeLifecycleStore(store),
+        )
+
+        missing = Path(store._db_path).parent / "no-such-directory" / "absent.db"
+        monkeypatch.setattr(
+            "Gepetto.EC.registry.store._DEFAULT_DB_PATH", missing
+        )
+        opened: list[object] = []
+        real_init = RegistryStore.__init__
+
+        def _recording_init(self, db_path=None):
+            opened.append(db_path)
+            real_init(self, db_path)
+
+        monkeypatch.setattr(RegistryStore, "__init__", _recording_init)
+
+        assert len(mgr.get_profiles()) == 3
+        assert mgr._find_profile("vllm-qwen32b-fp4") is not None
+
+        assert opened == [], (
+            f"a RegistryStore was constructed during a profile read: {opened}. "
+            "The injected store is the one to read."
+        )
+        assert not missing.exists(), "the default database path was touched"
+
+    def test_the_other_registry_reads_also_use_the_injected_store(
+        self, store, monkeypatch
+    ):
+        """`_get_live_profiles` was the last outlier; the sibling read paths
+        already obeyed the injection and must keep doing so."""
+        from Gepetto.EC.registry.runtime_lifecycle_store import (
+            RuntimeLifecycleStore,
+        )
+        from Gepetto.EC.router.core.runtime_manager import RuntimeManager
+
+        _seed(store)
+        cfg = load_from_registry(store, RUNTIME_JSON)
+        mgr = RuntimeManager(
+            cfg, "http://127.0.0.1:8000",
+            registry_store=store,
+            lifecycle_store=RuntimeLifecycleStore(store),
+        )
+
+        opened: list[object] = []
+        real_init = RegistryStore.__init__
+
+        def _recording_init(self, db_path=None):
+            opened.append(db_path)
+            real_init(self, db_path)
+
+        monkeypatch.setattr(RegistryStore, "__init__", _recording_init)
+
+        assert mgr._project_row("vllm-qwen32b-fp4") is not None
+        assert mgr._read_row("vllm-qwen32b-fp4") is not None
+        assert mgr._heavy_rows()
+        mgr.resolve_stop_target()
+
+        assert opened == [], f"these reads bypassed the injected store: {opened}"
