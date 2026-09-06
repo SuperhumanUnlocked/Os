@@ -103,11 +103,15 @@ _INSTANCE_COLUMNS = [
     # Lifecycle scripts
     "start_script", "stop_script",
     # Capabilities
-    "max_seq_len", "capabilities", "worker_capable", "fc_parser",
-    # KV-cache + Profile-Start (bounds + UI-values)
+    "max_seq_len", "capabilities", "worker_capable",
+    # Canonical launch schema (BL-050 AP-2, migration 010)
+    "model_revision", "dtype", "tool_parser", "reasoning_parser",
+    "chat_template", "served_model_name",
+    # KV-cache + Profile-Start (bounds + default + UI-values)
     "context_max_technical", "context_ui_max",
     "max_context_ui_value", "max_context_ui_min",
     "kv_cache_budget_max_technical", "kv_cache_budget_ui_max",
+    "kv_cache_budget_default",
     "kv_cache_budget_ui_value", "kv_cache_budget_ui_min",
     "kv_cache_dtype", "kv_cache_dtype_allowed", "kv_cache_dtype_ui_value",
     # Worker Governance
@@ -142,13 +146,21 @@ _UPDATABLE_INSTANCE_FIELDS = {
     # Lifecycle scripts
     "start_script", "stop_script",
     # Capabilities
-    "max_seq_len", "capabilities", "worker_capable", "fc_parser",
-    # KV-cache + Profile-Start (bounds + UI-values)
+    "max_seq_len", "capabilities", "worker_capable",
+    # Canonical launch schema (BL-050 AP-2, migration 010)
+    "model_revision", "dtype", "tool_parser", "reasoning_parser",
+    "chat_template", "served_model_name",
+    # KV-cache + Profile-Start (bounds + default).
+    # The five retained legacy UI columns — max_context_ui_value,
+    # max_context_ui_min, kv_cache_budget_ui_value, kv_cache_budget_ui_min,
+    # kv_cache_dtype_ui_value — are deliberately ABSENT from this set
+    # (BL-050 AP-2 R5). Their writer is retired, so update_instance() must
+    # not offer a way to write them; the columns, the dataclass fields and
+    # the backup DTO all stay so a full Registry backup round-trips.
     "context_max_technical", "context_ui_max",
-    "max_context_ui_value", "max_context_ui_min",
     "kv_cache_budget_max_technical", "kv_cache_budget_ui_max",
-    "kv_cache_budget_ui_value", "kv_cache_budget_ui_min",
-    "kv_cache_dtype", "kv_cache_dtype_allowed", "kv_cache_dtype_ui_value",
+    "kv_cache_budget_default",
+    "kv_cache_dtype", "kv_cache_dtype_allowed",
     # Worker Governance
     "worker_status", "default_max_tokens", "default_temperature",
     "worker_context_limit", "worker_context_ui_value",
@@ -229,14 +241,21 @@ def _row_to_instance(row: sqlite3.Row) -> RuntimeInstance:
         max_seq_len=row["max_seq_len"],
         capabilities=row["capabilities"] or "{}",
         worker_capable=bool(row["worker_capable"]),
-        fc_parser=row["fc_parser"],
-        # KV-cache + Profile-Start (bounds + UI-values)
+        # Canonical launch schema (BL-050 AP-2, migration 010)
+        model_revision=row["model_revision"],
+        dtype=row["dtype"],
+        tool_parser=row["tool_parser"],
+        reasoning_parser=row["reasoning_parser"],
+        chat_template=row["chat_template"],
+        served_model_name=row["served_model_name"],
+        # KV-cache + Profile-Start (bounds + default + UI-values)
         context_max_technical=row["context_max_technical"],
         context_ui_max=row["context_ui_max"],
         max_context_ui_value=row["max_context_ui_value"],
         max_context_ui_min=row["max_context_ui_min"],
         kv_cache_budget_max_technical=row["kv_cache_budget_max_technical"],
         kv_cache_budget_ui_max=row["kv_cache_budget_ui_max"],
+        kv_cache_budget_default=row["kv_cache_budget_default"],
         kv_cache_budget_ui_value=row["kv_cache_budget_ui_value"],
         kv_cache_budget_ui_min=row["kv_cache_budget_ui_min"],
         kv_cache_dtype=row["kv_cache_dtype"],

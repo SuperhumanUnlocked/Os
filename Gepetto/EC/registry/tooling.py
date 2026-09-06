@@ -25,7 +25,8 @@ Three responsibilities:
        - value <= max_technical (context, kv_cache_budget)
        - worker_context_limit <= context_ui_max
        - cli_flags / quirks / kv_cache_dtype_allowed parseable as JSON
-       - enum echo for worker_status, fc_parser, created_via
+       - enum echo for worker_status, created_via, tool_parser,
+         reasoning_parser
   2. CRUD wrappers around RegistryStore that run validation before any
      write reaches the DB.
   3. Reduced auto-backup: pre-import + pre-delete only. INSERT and
@@ -48,6 +49,10 @@ from typing import Any, Callable, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from Gepetto.EC.registry.launch_schema import (
+    LaunchVocabularyError,
+    validate_parser_token,
+)
 from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.EC.registry.store import RegistryStore
 
@@ -61,10 +66,10 @@ logger = logging.getLogger(__name__)
 WORKER_STATUS_VALUES = {"recommended", "supported", "experimental", "paused"}
 CREATED_VIA_VALUES = {"assessment", "admin_bootstrap", "admin_hotfix", "migration"}
 
-# fc_parser is operator-set without a Phase-1 source; the allowed set is
-# the live universe of supported parsers as of 2026-04-27. Adding a new
-# parser is a deliberate code change here, mirroring the runtime support.
-FC_PARSER_VALUES = {"hermes", "qwen3_xml", "llama3_json", "mistral", "pythonic"}
+# Parser tokens are NOT redefined here. The single allowlist for both
+# tool_parser and reasoning_parser lives in launch_schema.PARSER_TOKENS;
+# this module validates against it. The former FC_PARSER_VALUES set and
+# the fc_parser column it guarded were dropped in migration 010.
 
 CLIENT_TYPE_INTERNAL = "internal"
 CLIENT_TYPE_EXTERNAL = "external"
@@ -196,7 +201,7 @@ def _auto_export(
 def _instance_to_dict(inst: RuntimeInstance) -> dict[str, Any]:
     """Render a RuntimeInstance to a JSON-serializable dict.
 
-    Preserves all 55 columns. Used by auto-backup and CLI export.
+    Preserves all 61 columns. Used by auto-backup and CLI export.
     """
     return {
         # Identity
@@ -223,14 +228,21 @@ def _instance_to_dict(inst: RuntimeInstance) -> dict[str, Any]:
         "max_seq_len": inst.max_seq_len,
         "capabilities": inst.capabilities,
         "worker_capable": inst.worker_capable,
-        "fc_parser": inst.fc_parser,
-        # KV-cache + Profile-Start (bounds + UI-values)
+        # Canonical launch schema (BL-050 AP-2, migration 010)
+        "model_revision": inst.model_revision,
+        "dtype": inst.dtype,
+        "tool_parser": inst.tool_parser,
+        "reasoning_parser": inst.reasoning_parser,
+        "chat_template": inst.chat_template,
+        "served_model_name": inst.served_model_name,
+        # KV-cache + Profile-Start (bounds + default + UI-values)
         "context_max_technical": inst.context_max_technical,
         "context_ui_max": inst.context_ui_max,
         "max_context_ui_value": inst.max_context_ui_value,
         "max_context_ui_min": inst.max_context_ui_min,
         "kv_cache_budget_max_technical": inst.kv_cache_budget_max_technical,
         "kv_cache_budget_ui_max": inst.kv_cache_budget_ui_max,
+        "kv_cache_budget_default": inst.kv_cache_budget_default,
         "kv_cache_budget_ui_value": inst.kv_cache_budget_ui_value,
         "kv_cache_budget_ui_min": inst.kv_cache_budget_ui_min,
         "kv_cache_dtype": inst.kv_cache_dtype,
@@ -332,7 +344,17 @@ class InstanceWriteModel(BaseModel):
     max_seq_len: Optional[int] = Field(default=None, ge=1)
     capabilities: Optional[str] = None
     worker_capable: Optional[bool] = None
-    fc_parser: Optional[str] = None
+
+    # --- Canonical launch schema (BL-050 AP-2, migration 010) ---------
+    # None means UNRECORDED. The parser tokens are checked against the
+    # single allowlist in launch_schema; 'none' there is the explicit
+    # "evidenced to use no parser" value, which None does not express.
+    model_revision: Optional[str] = None
+    dtype: Optional[str] = None
+    tool_parser: Optional[str] = None
+    reasoning_parser: Optional[str] = None
+    chat_template: Optional[str] = None
+    served_model_name: Optional[str] = None
 
     # --- KV-cache + Profile-Start -------------------------------------
     # *_ui_max bounds are tooling-authored. The *_ui_value / *_ui_min are
@@ -345,6 +367,10 @@ class InstanceWriteModel(BaseModel):
     max_context_ui_min: Optional[int] = None
     kv_cache_budget_max_technical: Optional[float] = Field(default=None, gt=0.0, le=1.0)
     kv_cache_budget_ui_max: Optional[float] = Field(default=None, gt=0.0, le=1.0)
+    # The operator default is bounded like the ceilings it sits under; the
+    # ordering relation against them is not asserted here because a partial
+    # UPDATE may supply the default without the ceilings.
+    kv_cache_budget_default: Optional[float] = Field(default=None, gt=0.0, le=1.0)
     kv_cache_budget_ui_value: Optional[float] = None
     kv_cache_budget_ui_min: Optional[float] = None
     kv_cache_dtype: Optional[str] = None
@@ -414,16 +440,19 @@ class InstanceWriteModel(BaseModel):
             )
         return v
 
-    @field_validator("fc_parser")
+    @field_validator("tool_parser", "reasoning_parser")
     @classmethod
-    def _check_fc_parser(cls, v: Optional[str]) -> Optional[str]:
-        if v is None:
-            return v
-        if v not in FC_PARSER_VALUES:
-            raise ValueError(
-                f"fc_parser must be one of {sorted(FC_PARSER_VALUES)}, got '{v}'"
-            )
-        return v
+    def _check_parser_token(cls, v: Optional[str], info) -> Optional[str]:
+        """Both parser columns share one allowlist (launch_schema).
+
+        None stays UNRECORDED; 'none' is the explicit-absence token. The
+        vocabulary error is re-raised as a plain ValueError so Pydantic
+        reports it as a field error like every other rule here.
+        """
+        try:
+            return validate_parser_token(info.field_name, v)
+        except LaunchVocabularyError as error:
+            raise ValueError(str(error)) from None
 
     @field_validator("runtime_status")
     @classmethod

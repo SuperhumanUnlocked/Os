@@ -249,13 +249,15 @@ class TestAddInstance:
             "add-instance", "vllm-cap", "model/x", "vllm",
             "--client-id", "internal_2",
             "--worker-capable",
-            "--fc-parser", "hermes",
+            "--tool-parser", "hermes",
+            "--reasoning-parser", "qwen3",
             "--max-seq-len", "32768",
         ])
         assert rc == 0
         inst = store.get_instance("vllm-cap")
         assert inst.worker_capable is True
-        assert inst.fc_parser == "hermes"
+        assert inst.tool_parser == "hermes"
+        assert inst.reasoning_parser == "qwen3"
         assert inst.max_seq_len == 32768
 
     def test_add_custom_device(self, store):
@@ -305,13 +307,13 @@ class TestAddInstance:
         ])
         assert rc == 1
 
-    def test_add_with_invalid_fc_parser_returns_error(self, store):
-        """fc_parser is enum-checked by Pydantic -> rc=1 (validation)."""
+    def test_add_with_invalid_tool_parser_returns_error(self, store):
+        """tool_parser is enum-checked by Pydantic -> rc=1 (validation)."""
         rc = main([
             "--db", str(store.db_path),
             "add-instance", "vllm-bad", "model/x", "vllm",
             "--client-id", "internal_2",
-            "--fc-parser", "totally_invalid_parser",
+            "--tool-parser", "totally_invalid_parser",
         ])
         assert rc == 1
 
@@ -610,7 +612,8 @@ class TestEdgeCases:
             parameter_count="32B",
             quantization="NVFP4",
             worker_capable=True,
-            fc_parser="hermes",
+            tool_parser="hermes",
+            reasoning_parser="qwen3",
             worker_status="recommended",
             default_max_tokens=2048,
             default_temperature=0.7,
@@ -641,7 +644,8 @@ class TestEdgeCases:
             got = s.get_instance("rich1")
             assert got.model_family == "Qwen3"
             assert got.worker_capable is True
-            assert got.fc_parser == "hermes"
+            assert got.tool_parser == "hermes"
+            assert got.reasoning_parser == "qwen3"
             assert got.kv_cache_dtype == "fp8_e5m2"
             assert got.cli_flags_dict == {"foo": "bar"}
             assert got.quirks_dict == {"baz": 1}

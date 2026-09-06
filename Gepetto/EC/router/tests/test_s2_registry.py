@@ -133,6 +133,10 @@ def _add_instance(store, pid, model_id, runtime="vllm", **kw):
                 "json_mode": False,
             }),
         )
+    # The projection reads context_ui_max since BL-050 AP-2; mirror whatever
+    # max_seq_len the caller asked for so a test that states one ceiling gets
+    # that ceiling, including the None/0/-1 cases the negative tests pass.
+    kw.setdefault("context_ui_max", kw.get("max_seq_len"))
     store.add_instance(RuntimeInstance(
         runtime_profile_id=pid,
         model_id=model_id,
@@ -304,26 +308,54 @@ class TestHeavyProfileFields:
         p = _find_profile(cfg, "vllm-qwen32b-fp4")
         assert p.max_seq_len == 32768
 
-    def test_missing_max_seq_len_is_explicit(self, store):
+    def test_context_ceiling_comes_from_context_ui_max(self, store):
+        """BL-050 AP-2: the projected ceiling is context_ui_max, not
+        max_seq_len. Live rows have the two equal, so the only way to state
+        which column is actually read is to make them disagree."""
+        _add_instance(
+            store, "vllm-divergent", "test/model", runtime="vllm",
+            container_name="c", start_script="s.sh", stop_script="stop.sh",
+            max_seq_len=32768, context_ui_max=131072,
+        )
+        cfg = load_from_registry(store, RUNTIME_JSON)
+        p = _find_profile(cfg, "vllm-divergent")
+        assert p.max_seq_len == 131072
+
+    def test_a_row_with_only_the_legacy_ceiling_does_not_project(self, store):
+        """max_seq_len alone is no longer sufficient: it has no writer tied to
+        launch evidence, so silently falling back to it would restore the
+        second source of truth this change removed."""
+        _add_instance(
+            store, "vllm-legacy-only", "test/model", runtime="vllm",
+            container_name="c", start_script="s.sh", stop_script="stop.sh",
+            max_seq_len=32768, context_ui_max=None,
+        )
+        with pytest.raises(
+            RegistryProfileProjectionError,
+            match=r"REGISTRY_PROFILE_PROJECTION_ERROR\[vllm-legacy-only\.context_ui_max\]",
+        ):
+            load_from_registry(store, RUNTIME_JSON)
+
+    def test_missing_context_ceiling_is_explicit(self, store):
         """Router must not invent a sequence length for an incomplete row."""
         _add_instance(store, "vllm-test", "test/model",
                       runtime="vllm", container_name="c", start_script="s.sh",
                       stop_script="stop.sh", max_seq_len=None)
         with pytest.raises(
             RegistryProfileProjectionError,
-            match=r"REGISTRY_PROFILE_PROJECTION_ERROR\[vllm-test\.max_seq_len\]",
+            match=r"REGISTRY_PROFILE_PROJECTION_ERROR\[vllm-test\.context_ui_max\]",
         ):
             load_from_registry(store, RUNTIME_JSON)
 
     @pytest.mark.parametrize("invalid", [0, -1])
-    def test_invalid_max_seq_len_is_explicit(self, store, invalid):
+    def test_invalid_context_ceiling_is_explicit(self, store, invalid):
         _add_instance(
             store, "vllm-test", "test/model", runtime="vllm",
             max_seq_len=invalid,
         )
         with pytest.raises(
             RegistryProfileProjectionError,
-            match=r"REGISTRY_PROFILE_PROJECTION_ERROR\[vllm-test\.max_seq_len\]",
+            match=r"REGISTRY_PROFILE_PROJECTION_ERROR\[vllm-test\.context_ui_max\]",
         ):
             load_from_registry(store, RUNTIME_JSON)
 

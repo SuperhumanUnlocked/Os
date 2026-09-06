@@ -1,0 +1,314 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "S0 Registry Canonical Launch Schema"
+# DocType: "Code"
+# CodeType: "Library"
+# System: "Gepetto"
+# Component: "Gepetto.EC.Registry"
+# FilePath: "Gepetto/EC/registry/launch_schema.py"
+# Layer: "Infrastructure"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: "Canonical launch vocabulary (parser/quantization/runtime-family tokens) and the generator-relevant profile revision digest."
+# DocID: "c3d4e5f6a7b8901234567890123cdef1"
+# Visibility: "Visible"
+# Calls: ["Gepetto.EC.Registry"]
+# DependsOn: []
+# ---
+"""
+Canonical EC launch vocabulary — the single definition of the token sets
+that describe how a Model x Runtime profile is launched, plus the
+deterministic revision digest over the launch-relevant profile fields.
+
+Why this module exists:
+  Before BL-050 AP-2 the same launch fact was spelled three different
+  ways — once in the Registry column, once in the hand-written Agent
+  Spec, once in the BL-052 evidence manifest. Each spelling was defined
+  at its point of use, so nothing could tell a rename from a real
+  disagreement. Every token set below is defined exactly once, here, and
+  imported by every writer and validator.
+
+Scope boundary:
+  Vocabulary and digest only. This module emits nothing — no YAML, no
+  scripts, no Registry writes. The emitters are BL-050 AP-2 WO-2-B2 and
+  import from here.
+
+NULL vs 'none':
+  Throughout the canonical launch columns, SQL NULL means UNRECORDED:
+  BL-052 has not persisted authoritative evidence for that field, and it
+  must not be inferred from legacy defaults (manifest rule L18). The
+  parser columns additionally carry the token ``none``, which is the
+  positive statement that the profile is evidenced to use no parser.
+  Those are different facts and are deliberately not collapsed.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from typing import Any, Iterable
+
+# ======================================================================
+# Parser tokens (one allowlist, both parser columns)
+# ======================================================================
+
+# tool_parser and reasoning_parser share one allowlist because a token is
+# a parser name, not a slot name: 'qwen3' is the reasoning parser of one
+# profile and the tool parser of another (BL-052 manifest L262-263). Two
+# lists would have to be kept identical by hand for no gain.
+#
+# Membership rules:
+#   * NULL (absent) is always allowed and means UNRECORDED.
+#   * 'none' is the explicit-absence token: evidenced to use no parser.
+#   * 'runtime_native_harmony' is retained: GPT-OSS reasoning/tool
+#     handling is runtime-native and the manifest is explicit that no
+#     external parser flag may be invented for it (L231). It is a real
+#     evidenced value, not a placeholder.
+#   * Any other non-NULL token is rejected.
+#
+# Sources: BL-052 frozen launch manifest tool_parser/reasoning_parser
+# values (incl. the Llama-4-Scout qualification candidate), plus the
+# tokens carried by the retired fc_parser column so no historic operator
+# value becomes unspellable.
+PARSER_TOKENS: frozenset[str] = frozenset({
+    # explicit absence / runtime-native
+    "none",
+    "runtime_native_harmony",
+    # manifest-evidenced
+    "openai",
+    "openai_gptoss",
+    "hermes",
+    "llama3_json",
+    "llama4_pythonic",
+    "qwen3",
+    "qwen3_coder",
+    "nemotron_v3",
+    # retained from the dropped fc_parser allowlist
+    "qwen3_xml",
+    "mistral",
+    "pythonic",
+})
+
+
+class LaunchVocabularyError(ValueError):
+    """Named sanitized failure for a token outside a canonical set."""
+
+    def __init__(self, field: str, value: object, allowed: Iterable[str]) -> None:
+        super().__init__(
+            f"LAUNCH_VOCABULARY_ERROR[{field}]: {value!r} is not canonical; "
+            f"allowed: {sorted(allowed)}"
+        )
+
+
+def validate_parser_token(field: str, value: str | None) -> str | None:
+    """Return ``value`` unchanged if it is a canonical parser token.
+
+    ``None`` passes through as UNRECORDED. Any other non-member raises.
+    No case-folding: a token differing only in case is a different token
+    and is rejected, so a spelling drift cannot be silently absorbed.
+    """
+    if value is None:
+        return None
+    if value not in PARSER_TOKENS:
+        raise LaunchVocabularyError(field, value, PARSER_TOKENS)
+    return value
+
+
+# ======================================================================
+# Quantization tokens
+# ======================================================================
+
+# The canonical spelling of each quantization scheme. Lowercase snake
+# case is the house spelling; the mapping below is what makes that
+# choice lossless rather than a rename.
+CANONICAL_QUANTIZATIONS: frozenset[str] = frozenset({
+    "mxfp4",
+    "modelopt_fp4",
+    "modelopt_nvfp4",
+    "fp8_checkpoint",
+    "compressed_tensors_nvfp4",
+})
+
+# Explicit, literal ingest mapping from the BL-052 manifest spellings to
+# the canonical set. Every key is a token that actually appears in the
+# frozen manifest; there is no case-folding and no pattern matching, so
+# a manifest token that is not listed here is rejected rather than
+# guessed. Adding a scheme is a deliberate edit of this table.
+#
+# Identity entries are listed explicitly (not synthesised) so that the
+# table reads as the complete set of accepted inputs.
+QUANTIZATION_INGEST_MAP: dict[str, str] = {
+    # manifest model.quantization, six retained + candidate profiles
+    "MXFP4": "mxfp4",
+    "ModelOpt_NVFP4": "modelopt_nvfp4",
+    "modelopt_nvfp4": "modelopt_nvfp4",
+    "modelopt_fp4": "modelopt_fp4",
+    "FP8_checkpoint": "fp8_checkpoint",
+    # Llama-4-Scout qualification candidate (manifest L282)
+    "compressed_tensors_NVFP4": "compressed_tensors_nvfp4",
+}
+
+
+def canonical_quantization(value: str | None) -> str | None:
+    """Map a manifest quantization token to its canonical spelling.
+
+    ``None`` passes through as UNRECORDED. An unmapped token raises
+    rather than being passed through or case-folded: the legacy Registry
+    and Agent-Spec spellings ('FP4', 'NVFP4', 'FP8', 'modelopt', 'nvfp4')
+    are ambiguous against this set — 'FP4' alone cannot decide between
+    modelopt_fp4 and modelopt_nvfp4 — and resolving them by inference is
+    exactly what manifest rule L18 forbids.
+    """
+    if value is None:
+        return None
+    try:
+        return QUANTIZATION_INGEST_MAP[value]
+    except KeyError:
+        raise LaunchVocabularyError(
+            "quantization", value, QUANTIZATION_INGEST_MAP
+        ) from None
+
+
+# ======================================================================
+# Runtime family tokens
+# ======================================================================
+
+# The Registry column keeps 'tensorrt'; the manifest says 'tensorrt_llm'.
+# The column spelling is load-bearing across the Router, the device
+# agents and the Agent Specs, so the manifest spelling is normalised on
+# ingest rather than the column being renamed.
+RUNTIME_FAMILIES: frozenset[str] = frozenset({
+    "vllm", "tensorrt", "ollama", "sglang",
+})
+
+RUNTIME_FAMILY_INGEST_MAP: dict[str, str] = {
+    "tensorrt_llm": "tensorrt",
+}
+
+
+def canonical_runtime_family(value: str | None) -> str | None:
+    """Normalise a manifest runtime family to the Registry spelling.
+
+    ``None`` passes through. A value already in ``RUNTIME_FAMILIES`` is
+    returned unchanged; a mapped alias is translated; anything else
+    raises. No case-folding.
+    """
+    if value is None:
+        return None
+    if value in RUNTIME_FAMILIES:
+        return value
+    mapped = RUNTIME_FAMILY_INGEST_MAP.get(value)
+    if mapped is None:
+        raise LaunchVocabularyError(
+            "runtime",
+            value,
+            set(RUNTIME_FAMILIES) | set(RUNTIME_FAMILY_INGEST_MAP),
+        )
+    return mapped
+
+
+# ======================================================================
+# Generator-relevant profile fields + revision digest
+# ======================================================================
+
+# The exact set of RuntimeInstance fields that are semantic launch
+# input: change one and the generated Agent Spec or start invocation
+# changes. Defined once here and consumed by profile_revision() and by
+# the WO-2-B2 emitters, so "what the generator reads" has one answer.
+#
+# Deliberately EXCLUDED, and why:
+#   * runtime_status, runtime_status_since, last_updated, registered_at
+#       -- lifecycle/state. A profile does not become a different
+#          profile because its runtime stopped.
+#   * created_via, created_by, created_at -- provenance.
+#   * model_display_name, model_family, parameter_count, quantization,
+#     training_language, strengths, reasoning_depth, notes,
+#     work_quality, response_time_avg -- sedcard. NOTE: quantization is
+#     a genuine launch fact that currently lives in a sedcard column
+#     with three-way token divergence across Registry, Agent Spec and
+#     manifest; it is excluded here per the AP-2 field rule and is
+#     tracked as an open item, not an oversight.
+#   * max_context_ui_value, max_context_ui_min, kv_cache_budget_ui_value,
+#     kv_cache_budget_ui_min, kv_cache_dtype_ui_value -- retained legacy
+#     UI columns whose writer is retired (models.py).
+#   * max_seq_len -- superseded as the context source by context_ui_max
+#     (BL-050 AP-2 M5). The column stays for backup round-trip; reading
+#     it here would re-create the productive reader that move removed.
+#   * capabilities, worker_capable, worker_status, default_max_tokens,
+#     default_temperature, worker_context_limit, worker_context_ui_value
+#       -- Router/worker governance, not launch input.
+#   * client_id -- provider binding.
+#   * endpoint, health_url -- projections of port for the Router; the
+#     launch itself is parameterised by port.
+#   * warmup_* -- post-launch health probe, not a launch argument.
+GENERATOR_RELEVANT_PROFILE_FIELDS: frozenset[str] = frozenset({
+    # identity of the thing being launched
+    "runtime_profile_id",
+    "model_id",
+    "model_revision",
+    "runtime",
+    "device",
+    # container + version
+    "container_image",
+    "container_name",
+    "runtime_version",
+    "port",
+    # lifecycle scripts
+    "start_script",
+    "stop_script",
+    # canonical launch facts
+    "dtype",
+    "tool_parser",
+    "reasoning_parser",
+    "chat_template",
+    "served_model_name",
+    # context ceilings
+    "context_max_technical",
+    "context_ui_max",
+    # kv-cache budget: two ceilings + the operator default
+    "kv_cache_budget_max_technical",
+    "kv_cache_budget_ui_max",
+    "kv_cache_budget_default",
+    "kv_cache_dtype",
+    "kv_cache_dtype_allowed",
+    # runtime extras that reach the command line
+    "cli_flags",
+    "quirks",
+})
+
+# Bumped when GENERATOR_RELEVANT_PROFILE_FIELDS changes shape. It is part
+# of the digested document, so widening the field set invalidates every
+# previously computed revision instead of silently returning the same
+# digest for a now-different contract.
+REVISION_SCHEMA_TAG = "bl050.ap2.v1"
+
+
+def profile_revision(instance: Any) -> str:
+    """Deterministic digest over exactly the generator-relevant fields.
+
+    Two instances that agree on every field in
+    ``GENERATOR_RELEVANT_PROFILE_FIELDS`` produce the same digest;
+    changing any one of them produces a different digest. Fields outside
+    that set — lifecycle, sedcard, provenance, legacy UI — do not move
+    it, which is the point: the revision answers "would the generated
+    artefacts differ?", not "was the row touched?".
+
+    Serialization is canonical JSON (sorted keys, no insignificant
+    whitespace, ASCII-escaped) so the digest is stable across processes
+    and platforms. No ``default=`` coercion: an unexpected value type
+    raises here rather than being stringified into a digest that quietly
+    conflates 1 and "1".
+    """
+    payload = {
+        name: getattr(instance, name)
+        for name in GENERATOR_RELEVANT_PROFILE_FIELDS
+    }
+    document = {"schema": REVISION_SCHEMA_TAG, "fields": payload}
+    encoded = json.dumps(
+        document,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+    )
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()

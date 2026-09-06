@@ -98,7 +98,7 @@ def _real_store(tmp_path, *, status="RUNNING", profile_id="vllm-real", **row_kw)
         endpoint="http://127.0.0.1:8001",
         health_url="http://127.0.0.1:8001/health",
         container_name="vllm_real", start_script="s.sh", stop_script="x.sh",
-        max_seq_len=32768, capabilities=_CAPABILITIES,
+        max_seq_len=32768, context_ui_max=32768, capabilities=_CAPABILITIES,
         model_display_name="Test Model", warmup_timeout_sec=2,
         runtime_status="OFF",
     )

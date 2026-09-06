@@ -19,7 +19,7 @@
 # ---
 """
 S0 Registry Data Models — the unified RuntimeInstance dataclass for the
-runtime_instances table (55 columns).
+runtime_instances table (61 columns).
 
 Lifecycle states (canonical): OFF, LOADING, RUNNING, ERROR.
 Lowercase values are forbidden.
@@ -46,7 +46,7 @@ class RuntimeInstance:
     happen at the SQL layer (see RegistryStore.update_status), the dataclass
     is a read-only snapshot of DB state.
 
-    Field count matches runtime_instances live schema (55 columns).
+    Field count matches runtime_instances live schema (61 columns).
     """
 
     # --- Identity -----------------------------------------------------
@@ -75,12 +75,29 @@ class RuntimeInstance:
     stop_script: Optional[str] = None
 
     # --- Capabilities -------------------------------------------------
+    # max_seq_len is RETAINED but no longer read: the Router context
+    # projection reads context_ui_max since BL-050 AP-2 (migration 010).
+    # The column survives so a full Registry backup still round-trips.
     max_seq_len: Optional[int] = None
     capabilities: str = "{}"                # JSON string
     worker_capable: bool = False
-    # fc_parser is currently not backfilled — all rows NULL. Pending
-    # BL-050 (Profile Generator) reactivation for productive worker-FC use.
-    fc_parser: Optional[str] = None         # operator-set: hermes | qwen3_xml | ...
+
+    # --- Canonical launch schema (BL-050 AP-2, migration 010) ---------
+    # NULL means UNRECORDED: BL-052 persisted no authoritative evidence
+    # for this field on this row, and it must not be inferred from legacy
+    # defaults. The parser columns additionally accept the token 'none',
+    # which positively states "evidenced to use no parser" — a different
+    # fact from UNRECORDED. Token sets live in launch_schema.py.
+    #
+    # tool_parser replaces the dropped single-slot fc_parser: the frozen
+    # manifest carries two orthogonal parser facts per profile, and they
+    # genuinely differ (e.g. tool 'hermes' with reasoning 'qwen3').
+    model_revision: Optional[str] = None    # artefact revision, evidence identity
+    dtype: Optional[str] = None             # compute dtype, e.g. "bfloat16"
+    tool_parser: Optional[str] = None       # ∈ launch_schema.PARSER_TOKENS
+    reasoning_parser: Optional[str] = None  # ∈ launch_schema.PARSER_TOKENS
+    chat_template: Optional[str] = None     # in-container template path
+    served_model_name: Optional[str] = None # name the runtime serves under
 
     # --- KV-cache + Profile-Start -------------------------------------
     # *_max_technical / *_ui_max are bounds (Assessment-Center-written);
@@ -95,6 +112,10 @@ class RuntimeInstance:
     max_context_ui_min: Optional[int] = None
     kv_cache_budget_max_technical: Optional[float] = None
     kv_cache_budget_ui_max: Optional[float] = None
+    # The operator DEFAULT — the value a launch uses when nothing is
+    # overridden (Agent Spec `defaults.kv_cache_budget`). Distinct from
+    # both ceilings above: a tested ceiling is not a default ruling.
+    kv_cache_budget_default: Optional[float] = None
     kv_cache_budget_ui_value: Optional[float] = None
     kv_cache_budget_ui_min: Optional[float] = None
     kv_cache_dtype: Optional[str] = None

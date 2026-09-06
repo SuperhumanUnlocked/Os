@@ -152,7 +152,8 @@ def _format_show(store: RegistryStore, profile_id: str) -> str:
     lines.append("")
     lines.append("  -- Capabilities --")
     lines.append(line("Worker capable:", inst.worker_capable))
-    lines.append(line("FC parser:", inst.fc_parser))
+    lines.append(line("Tool parser:", inst.tool_parser))
+    lines.append(line("Reasoning parser:", inst.reasoning_parser))
     lines.append(line("Max seq len:", inst.max_seq_len))
     lines.append(line("Capabilities:", inst.capabilities))
     lines.append("")
@@ -247,7 +248,8 @@ def cmd_add_instance(args: argparse.Namespace) -> int:
                 # Capabilities
                 max_seq_len=args.max_seq_len,
                 worker_capable=args.worker_capable,
-                fc_parser=args.fc_parser,
+                tool_parser=args.tool_parser,
+                reasoning_parser=args.reasoning_parser,
                 # Sedcard
                 model_display_name=args.display_name,
                 model_family=args.family,
@@ -292,7 +294,8 @@ def cmd_update_instance(args: argparse.Namespace) -> int:
         "stop_script": args.stop_script,
         "max_seq_len": args.max_seq_len,
         "worker_capable": args.worker_capable,
-        "fc_parser": args.fc_parser,
+        "tool_parser": args.tool_parser,
+        "reasoning_parser": args.reasoning_parser,
         "context_max_technical": args.context_max_technical,
         "context_ui_max": args.context_ui_max,
         "kv_cache_budget_max_technical": args.kv_cache_budget_max_technical,
@@ -679,8 +682,10 @@ def build_parser() -> argparse.ArgumentParser:
     ai_p.add_argument("--worker-capable", dest="worker_capable",
                       action="store_true", default=False,
                       help="Mark as worker-capable")
-    ai_p.add_argument("--fc-parser", dest="fc_parser",
-                      help="Function-calling parser (hermes|qwen3_xml|llama3_json|mistral|pythonic)")
+    ai_p.add_argument("--tool-parser", dest="tool_parser",
+                      help="Tool/function-calling parser token (launch_schema.PARSER_TOKENS)")
+    ai_p.add_argument("--reasoning-parser", dest="reasoning_parser",
+                      help="Reasoning-channel parser token (launch_schema.PARSER_TOKENS)")
     # Sedcard
     ai_p.add_argument("--display-name", dest="display_name", help="Model display name")
     ai_p.add_argument("--family", help="Model family (e.g. Qwen3)")
@@ -711,7 +716,8 @@ def build_parser() -> argparse.ArgumentParser:
     up_p.add_argument("--worker-capable", dest="worker_capable",
                       type=lambda s: s.lower() in ("1", "true", "yes", "on"),
                       help="Boolean as 1|true|yes|on or 0|false|no|off")
-    up_p.add_argument("--fc-parser", dest="fc_parser")
+    up_p.add_argument("--tool-parser", dest="tool_parser")
+    up_p.add_argument("--reasoning-parser", dest="reasoning_parser")
     up_p.add_argument("--context-max-technical", dest="context_max_technical", type=int)
     up_p.add_argument("--context-ui-max", dest="context_ui_max", type=int)
     up_p.add_argument("--kv-cache-budget-max-technical",

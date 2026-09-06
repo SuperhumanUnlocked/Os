@@ -55,7 +55,7 @@ as SSOT and refuses any call outside the sanctioned origins.
 
 ---
 
-## Data model — `runtime_instances` (55 columns)
+## Data model — `runtime_instances` (61 columns)
 
 PK = `runtime_profile_id` (e.g. `vllm-qwen32b-fp4`). Dataclass: `RuntimeInstance` in `models.py`, frozen + kw_only.
 
@@ -68,7 +68,8 @@ Field groups, condensed:
 | Container | `container_image`, `container_name`, `runtime_version` | |
 | Network | `endpoint`, `health_url`, `port` | Endpoint required when `runtime_status = RUNNING` (invariant, see lifecycle below) |
 | Lifecycle scripts | `start_script`, `stop_script` | Today hand-maintained; BL-050 will generate them |
-| Capabilities | `max_seq_len`, `capabilities` (JSON), `worker_capable`, `fc_parser` | `fc_parser` is 22/22 NULL pending BL-050 reactivation |
+| Capabilities | `max_seq_len`, `capabilities` (JSON), `worker_capable` | `max_seq_len` is retained for backup round-trip only — the Router context projection reads `context_ui_max` since BL-050 AP-2 (migration 010) |
+| Canonical launch (BL-050 AP-2) | `model_revision`, `dtype`, `tool_parser`, `reasoning_parser`, `chat_template`, `served_model_name`, `kv_cache_budget_default` | NULL = UNRECORDED (no BL-052 evidence); parser tokens additionally admit `none` = evidenced absence. Token sets in `launch_schema.py`. `tool_parser`/`reasoning_parser` replace the dropped single-slot `fc_parser` |
 | KV-cache + Profile-Start | `*_max_technical`, `*_ui_max`, retained legacy `*_ui_value`/`*_ui_min` columns; `kv_cache_dtype`, `kv_cache_dtype_allowed` (JSON array), retained `kv_cache_dtype_ui_value` | `kv_cache_budget_ui_max` is the Assessment-owned read-only RuntimeLaunch operator ceiling. Legacy UI-value columns remain in the 55-column schema for compatibility/round-trip only; RuntimeLaunch does not read or write them. |
 | Worker Governance | `worker_status` (enum), `default_max_tokens`, `default_temperature`, `worker_context_limit`, retained `worker_context_ui_value` | The UI-value column is not RuntimeLaunch authority or transport. |
 | Runtime extras | `cli_flags` (JSON object), `quirks` (JSON object) | Pydantic-validated in Tooling |
@@ -88,7 +89,7 @@ existing JSON-string owner default lives.
 
 ### AP-4 profile authority boundary
 
-- Registry owns `max_seq_len`, capability flags, and warmup values.
+- Registry owns the context ceiling (`context_ui_max`), capability flags, and warmup values.
 - Router validates and projects those facts without inventing a sequence
   length, capability flags, or warmup defaults.
 - Router's known-capability model requires all four current flags
@@ -243,7 +244,7 @@ External imports of registry classes (all read-only or status-write):
 | Item | What |
 |------|------|
 | `spec_generator.py` | Three public functions (`generate_spec`, `generate_specs`, `verify_specs`) raise `NotImplementedError` pending BL-050 reactivation. Helper functions + result dataclasses preserved. |
-| `fc_parser` backfill / wiring | 22/22 NULL rows, no productive reader. Decision absorbed into BL-050 Concept Pass. |
+| `fc_parser` backfill / wiring | CLOSED by BL-050 AP-2: column dropped in migration 010, superseded by `tool_parser` + `reasoning_parser`. |
 | `RegistryTooling` adoption | Today only `cli.py` writes through Tooling. Other write-needing consumers either don't exist yet (BL-050 will be one) or bypass validation. Worth a watch. |
 
 ---

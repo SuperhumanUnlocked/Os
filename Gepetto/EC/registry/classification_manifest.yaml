@@ -31,7 +31,7 @@
 # Class vocabulary is the MK resilience policy's classification_vocabulary;
 # this file assigns columns to those names, it does not define them.
 #
-# Partition (58 columns): 44 seedable-public, 6 seedable-local,
+# Partition (64 columns): 50 seedable-public, 6 seedable-local,
 # 8 runtime-never-seed, 0 secret-never-seed. registry.db holds no secrets.
 #
 # Two tables: runtime_instances (durable-curated, seeded) and
@@ -48,7 +48,7 @@ classification_manifest:
     - table: runtime_instances
       table_class: durable-curated
       columns:
-        # --- seedable-public (44): curated config / capabilities / sedcard ---
+        # --- seedable-public (50): curated config / launch / capabilities / sedcard ---
         # Shared git baseline. Portable, machine-independent.
         - { column: runtime_profile_id,            column_class: seedable-public }
         - { column: model_id,                      column_class: seedable-public }
@@ -60,13 +60,23 @@ classification_manifest:
         - { column: max_seq_len,                   column_class: seedable-public }
         - { column: capabilities,                  column_class: seedable-public }
         - { column: worker_capable,                column_class: seedable-public }
-        - { column: fc_parser,                     column_class: seedable-public }
+        # Canonical launch schema (BL-050 AP-2, migration 010). Portable
+        # evidence-backed launch facts; chat_template is a path *inside*
+        # the container image, so it is machine-independent like the rest.
+        # fc_parser was dropped by 010 and is superseded by tool_parser.
+        - { column: model_revision,                column_class: seedable-public }
+        - { column: dtype,                         column_class: seedable-public }
+        - { column: tool_parser,                   column_class: seedable-public }
+        - { column: reasoning_parser,              column_class: seedable-public }
+        - { column: chat_template,                 column_class: seedable-public }
+        - { column: served_model_name,             column_class: seedable-public }
         - { column: context_max_technical,         column_class: seedable-public }
         - { column: context_ui_max,                column_class: seedable-public }
         - { column: max_context_ui_value,          column_class: seedable-public }
         - { column: max_context_ui_min,            column_class: seedable-public }
         - { column: kv_cache_budget_max_technical, column_class: seedable-public }
         - { column: kv_cache_budget_ui_max,        column_class: seedable-public }
+        - { column: kv_cache_budget_default,       column_class: seedable-public }
         - { column: kv_cache_budget_ui_value,      column_class: seedable-public }
         - { column: kv_cache_budget_ui_min,        column_class: seedable-public }
         - { column: kv_cache_dtype,                column_class: seedable-public }

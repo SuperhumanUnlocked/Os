@@ -91,7 +91,8 @@ def _store(tmp_path, rows):
             endpoint="http://127.0.0.1:8001",
             health_url="http://127.0.0.1:8001/health",
             container_name=f"ctr_{profile_id}", start_script="s.sh",
-            stop_script="x.sh", max_seq_len=32768, capabilities=_CAPABILITIES,
+            stop_script="x.sh", max_seq_len=32768, context_ui_max=32768,
+            capabilities=_CAPABILITIES,
             model_display_name="Test", warmup_timeout_sec=1,
             runtime_status="OFF",
         )
