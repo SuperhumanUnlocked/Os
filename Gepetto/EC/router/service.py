@@ -134,7 +134,8 @@ async def lifespan(app: FastAPI):
 
     Startup: Registry DB mandatory (fail-fast), init RuntimeManager
     (Agent2 HTTP + RegistryStore), inject deps into API modules.
-    Shutdown: stop Heavy profile, close Registry store.
+    Shutdown: release Router-local runtime work without stopping Heavy;
+    close Registry store.
     """
     global _runtime_manager, _runtimes_config, _registry_store
     global _ollama_desired_state_store
@@ -254,10 +255,10 @@ async def lifespan(app: FastAPI):
 
     if _runtime_manager is not None:
         try:
-            await _runtime_manager.stop(cancel=True)
-            logger.info("Heavy profile stopped")
+            await _runtime_manager.release_host_work()
+            logger.info("Router-local runtime work released")
         except Exception as e:
-            logger.warning(f"Error stopping Heavy profile: {e}")
+            logger.warning("Error releasing Router-local runtime work: %s", e)
 
     if _registry_store is not None:
         try:
