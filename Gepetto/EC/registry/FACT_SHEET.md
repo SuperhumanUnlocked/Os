@@ -124,10 +124,51 @@ existing JSON-string owner default lives.
 ## Launch manifest ingest (BL-050 AP-2)
 
 `manifest_ingest.py` writes BL-052 frozen launch truth onto the six canonical
-rows. CLI: `ingest-manifest <manifest.yaml> [--profile KEY]` — the path is a
-required positional, never defaulted, so no run can ingest a manifest nobody
-named. Every write goes through `RegistryTooling.update_instance`; the module
-holds no `RegistryStore` reference.
+rows. CLI: `ingest-manifest <manifest.yaml> [--addendum <overlay.yaml>]
+[--profile KEY]` — the manifest path is a required positional, never defaulted,
+so no run can ingest a manifest nobody named. Every write goes through
+`RegistryTooling.update_instance`; the module holds no `RegistryStore`
+reference.
+
+**Two inputs (BL-050 AP-2 WO-2-B2b).** The frozen base manifest is byte-stable
+by ruling and is never edited. Facts recovered *after* the freeze live in an
+additive overlay (`D:\Gepetto_PM\BL-050_Evidence\bl052_freeze_launch_addendum.yaml`),
+whose entries are `{value, source, base_line?, note?}` — a `source` is
+mandatory, because a value without provenance is indistinguishable from a
+guess. Merge rule per key: base evidenced wins; base `UNRECORDED` is filled by
+the overlay; **both evidenced and different refuses the profile**
+(`OVERLAY_CONFLICT`) rather than picking a winner. An overlay profile the base
+does not carry as `FROZEN` is refused by name. The report states each filled
+key's origin as `BASE` or `OVERLAY:<source>`.
+
+Overlay keys naming a *flag form* rather than a fact — `revision_flag_form`,
+`parser_flag_forms`, `extra_llm_api_config` — are reported as
+`PROJECTION_EVIDENCE` and never written: `--revision` vs `--hf_revision` is one
+fact under two spellings, and which spelling a runtime wants is the emitter's
+problem (WO-2-B3), not a Registry column.
+
+**`cli_flags` contract.** Two namespaces, validated on the write path by
+`launch_schema.validate_cli_flags` (not merely produced by the ingest — the
+column is free-form JSON and the next writer must not be able to reintroduce a
+flat key):
+
+```json
+{"runtime": {...}, "container": {"env_names": [...], "mounts": {...}}}
+```
+
+`runtime` carries evidenced `launch.*` scalars that reach the serve command
+line, under manifest key names verbatim. `container` carries how the container
+is built around it: `mounts` as `name -> "host:container[:ro]"`, and
+environment variable **names only** — never values. A name matching
+`*TOKEN*|*SECRET*|*KEY*|*PASSWORD*` (case-insensitive substring) is refused by
+the validator and dropped-with-report by the ingest. Empty namespaces are
+omitted; a profile with neither is `{}`.
+
+A `mounts` mapping is normalised to its mount-string entries. The base
+manifest also uses that mapping for a *negative* assertion
+(`external_tiktoken_cache: false`, L57-58); such non-string entries are
+dropped and reported, never coerced — admitting them would make the map
+polymorphic to say something it already says by not containing the entry.
 
 Three manifest value kinds, deliberately never collapsed:
 

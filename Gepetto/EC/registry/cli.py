@@ -629,7 +629,9 @@ def cmd_ingest_manifest(args: argparse.Namespace) -> int:
                 store, snapshot_hook=make_auto_snapshot_hook("registry", store.db_path)
             )
             report = ingest_launch_manifest(
-                tooling, Path(args.manifest), profile_keys=args.profile or None
+                tooling, Path(args.manifest),
+                profile_keys=args.profile or None,
+                addendum_path=Path(args.addendum) if args.addendum else None,
             )
         except ManifestIngestError as e:
             print(f"Refusing ingest: {e}", file=sys.stderr)
@@ -652,8 +654,18 @@ def cmd_ingest_manifest(args: argparse.Namespace) -> int:
                 print(f"  set    {name} = {result.written[name]!r}")
         if result.nulled:
             print(f"  NULLed {', '.join(result.nulled)}")
+        if result.sources:
+            for name in sorted(result.sources):
+                print(f"  source {name} <- {result.sources[name]}")
         if result.cli_flag_keys:
             print(f"  cli_flags: {', '.join(result.cli_flag_keys)}")
+        if result.cli_flags_before != result.cli_flags_after:
+            print(f"  cli_flags before: {result.cli_flags_before}")
+            print(f"  cli_flags after : {result.cli_flags_after}")
+        if result.projection_evidence:
+            for name in sorted(result.projection_evidence):
+                print(f"  PROJECTION_EVIDENCE {name} = "
+                      f"{result.projection_evidence[name]!r}")
         if result.not_persisted:
             print(f"  NOT_PERSISTED: {', '.join(result.not_persisted)}")
         if result.unmapped:
@@ -832,6 +844,13 @@ def build_parser() -> argparse.ArgumentParser:
     ing_p.add_argument(
         "--profile", action="append", default=[],
         help="Restrict to this profile_key (repeatable)",
+    )
+    ing_p.add_argument(
+        "--addendum", type=Path, default=None,
+        help=(
+            "Additive BL-050 evidence overlay YAML. Fills only facts the base "
+            "manifest marks UNRECORDED; never overrides the base"
+        ),
     )
 
     return parser

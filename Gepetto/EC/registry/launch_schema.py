@@ -325,3 +325,120 @@ def profile_revision(instance: Any) -> str:
         ensure_ascii=True,
     )
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+# ======================================================================
+# cli_flags shape (BL-050 AP-2 WO-2-B2b)
+# ======================================================================
+
+# cli_flags carries two structurally different kinds of launch fact, and
+# flattening them into one namespace lost that distinction (WO-2-B2 wrote
+# `mounts.external_tiktoken_cache` beside `max_batch_size` as if they were
+# the same kind of thing). They are not:
+#
+#   runtime   -- tokens that reach the serve command line. Manifest key
+#                names verbatim, so a flag reads back as the fact it came
+#                from.
+#   container -- how the container is built around that command: which
+#                paths are bound in, which environment variable NAMES are
+#                set. Mechanical launch configuration, never CLI flags.
+#
+# Empty namespaces are omitted; a profile with neither is `{}`.
+CLI_FLAGS_NAMESPACES: frozenset[str] = frozenset({"runtime", "container"})
+CLI_FLAGS_CONTAINER_KEYS: frozenset[str] = frozenset({"env_names", "mounts"})
+
+# Environment variable names whose VALUE would be a secret. Only names are
+# ever recorded, but a name alone is enough to point at a credential, and
+# recording one invites the next change to record its value beside it. The
+# match is a case-insensitive substring test, so `HF_TOKEN`, `hf_token` and
+# `MY_API_KEY_2` are all rejected.
+SECRET_NAME_MARKERS: tuple[str, ...] = ("TOKEN", "SECRET", "KEY", "PASSWORD")
+
+
+class CliFlagsShapeError(ValueError):
+    """Named sanitized failure for a cli_flags payload of the wrong shape."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(f"CLI_FLAGS_SHAPE_ERROR: {reason}")
+
+
+def is_secret_name(name: str) -> bool:
+    """True when an environment variable name looks like a credential."""
+    upper = name.upper()
+    return any(marker in upper for marker in SECRET_NAME_MARKERS)
+
+
+def validate_cli_flags(value: str | None) -> str | None:
+    """Validate a cli_flags JSON string against the two-namespace contract.
+
+    ``None`` passes through. Anything else must parse to a JSON object whose
+    keys are a subset of {runtime, container}; ``container`` may carry only
+    ``env_names`` (a list of non-secret names) and ``mounts`` (a mapping of
+    name -> "host:container[:ro]"). Returns the value unchanged.
+
+    The shape is enforced rather than merely documented because cli_flags is
+    a free-form JSON column: without this, the next writer's flat key would
+    be accepted and the namespaces would quietly stop meaning anything.
+    """
+    if value is None:
+        return None
+    try:
+        parsed = json.loads(value)
+    except (TypeError, ValueError):
+        raise CliFlagsShapeError("must be parseable JSON") from None
+    if not isinstance(parsed, dict):
+        raise CliFlagsShapeError("must be a JSON object")
+
+    unknown = set(parsed) - CLI_FLAGS_NAMESPACES
+    if unknown:
+        raise CliFlagsShapeError(
+            f"unknown namespace(s) {sorted(unknown)}; allowed: "
+            f"{sorted(CLI_FLAGS_NAMESPACES)}"
+        )
+
+    runtime = parsed.get("runtime")
+    if runtime is not None:
+        if not isinstance(runtime, dict):
+            raise CliFlagsShapeError("'runtime' must be a JSON object")
+        if not runtime:
+            raise CliFlagsShapeError("'runtime' must be omitted when empty")
+        for key, item in runtime.items():
+            if isinstance(item, (dict, list)):
+                raise CliFlagsShapeError(
+                    f"runtime.{key} must be a scalar; nested structure belongs "
+                    "in its own namespace"
+                )
+
+    container = parsed.get("container")
+    if container is not None:
+        if not isinstance(container, dict):
+            raise CliFlagsShapeError("'container' must be a JSON object")
+        if not container:
+            raise CliFlagsShapeError("'container' must be omitted when empty")
+        unknown_container = set(container) - CLI_FLAGS_CONTAINER_KEYS
+        if unknown_container:
+            raise CliFlagsShapeError(
+                f"unknown container key(s) {sorted(unknown_container)}; allowed: "
+                f"{sorted(CLI_FLAGS_CONTAINER_KEYS)}"
+            )
+        env_names = container.get("env_names")
+        if env_names is not None:
+            if not isinstance(env_names, list) or not all(
+                isinstance(name, str) for name in env_names
+            ):
+                raise CliFlagsShapeError("container.env_names must be a list of names")
+            secrets = sorted(name for name in env_names if is_secret_name(name))
+            if secrets:
+                raise CliFlagsShapeError(
+                    f"container.env_names names a credential: {secrets}. Only "
+                    "non-secret variable names may be recorded."
+                )
+        mounts = container.get("mounts")
+        if mounts is not None:
+            if not isinstance(mounts, dict) or not all(
+                isinstance(k, str) and isinstance(v, str) for k, v in mounts.items()
+            ):
+                raise CliFlagsShapeError(
+                    "container.mounts must map name -> 'host:container[:ro]'"
+                )
+    return value

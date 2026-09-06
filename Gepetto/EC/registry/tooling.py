@@ -50,7 +50,9 @@ from typing import Any, Callable, Optional
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from Gepetto.EC.registry.launch_schema import (
+    CliFlagsShapeError,
     LaunchVocabularyError,
+    validate_cli_flags,
     validate_parser_token,
 )
 from Gepetto.EC.registry.models import RuntimeInstance
@@ -480,6 +482,20 @@ class InstanceWriteModel(BaseModel):
                 "Field must be a parseable JSON object literal (e.g. '{}' or '{\"k\":\"v\"}')."
             )
         return v
+
+    @field_validator("cli_flags")
+    @classmethod
+    def _check_cli_flags_shape(cls, v: Optional[str]) -> Optional[str]:
+        """cli_flags carries the two-namespace contract (launch_schema).
+
+        The generic JSON-object check above only proves it parses; without
+        this, a flat key from an older writer would still be accepted and
+        the runtime/container split would stop meaning anything.
+        """
+        try:
+            return validate_cli_flags(v)
+        except CliFlagsShapeError as error:
+            raise ValueError(str(error)) from None
 
     @field_validator("kv_cache_dtype_allowed")
     @classmethod

@@ -199,21 +199,28 @@ class TestMapping:
         allowed = json.loads(tooling.get_instance("vllm-x").kv_cache_dtype_allowed)
         assert "fp8" in allowed and "auto" in allowed
 
-    def test_other_launch_scalars_go_to_cli_flags_verbatim(self, tooling, tmp_path):
-        ingest_launch_manifest(tooling, _write(tmp_path, [_profile()]))
-        flags = json.loads(tooling.get_instance("vllm-x").cli_flags)
-        assert flags == {"enable_auto_tool_choice": True}
-        # UNRECORDED never becomes a flag.
-        assert "tensor_parallel_size" not in flags
-
-    def test_nested_launch_mapping_is_flattened_with_manifest_key_names(
+    def test_other_launch_scalars_go_to_the_runtime_namespace_verbatim(
         self, tooling, tmp_path
     ):
-        ingest_launch_manifest(tooling, _write(tmp_path, [
+        ingest_launch_manifest(tooling, _write(tmp_path, [_profile()]))
+        flags = json.loads(tooling.get_instance("vllm-x").cli_flags)
+        assert flags == {"runtime": {"enable_auto_tool_choice": True}}
+        # UNRECORDED never becomes a flag.
+        assert "tensor_parallel_size" not in flags["runtime"]
+
+    def test_a_negative_mount_assertion_is_not_a_mount(self, tooling, tmp_path):
+        """Base manifest L57-58 uses the mounts mapping for the negative
+        assertion `external_tiktoken_cache: false`. Admitting it would make
+        container.mounts polymorphic (str | bool) to say something the map
+        already says by not containing the entry."""
+        report = ingest_launch_manifest(tooling, _write(tmp_path, [
             _profile(mounts={"external_tiktoken_cache": False}),
         ]))
         flags = json.loads(tooling.get_instance("vllm-x").cli_flags)
-        assert flags["mounts.external_tiktoken_cache"] is False
+        assert "container" not in flags
+        assert "launch.mounts.external_tiktoken_cache" in (
+            report.written[0].not_persisted
+        )
 
     def test_port_carries_the_urls_with_it(self, tooling, tmp_path):
         ingest_launch_manifest(
@@ -458,3 +465,236 @@ class TestReport:
         assert "port" in result.nulled
         assert "chat_template" not in result.nulled
         assert "chat_template" in result.resolution_required
+
+
+# =====================================================================
+# Evidence overlay (BL-050 AP-2 WO-2-B2b)
+# =====================================================================
+
+def _addendum(tmp_path, profiles, name="addendum.yaml"):
+    path = tmp_path / name
+    path.write_text(
+        yaml.safe_dump({"schema_version": "0.1", "profiles": profiles}),
+        encoding="utf-8",
+    )
+    return path
+
+
+def _overlay(**launch) -> dict:
+    return {"profile_key": "vllm-x", "launch": launch}
+
+
+class TestOverlayMerge:
+    """The overlay is additive evidence recovered after the base manifest was
+    frozen. It fills UNRECORDED facts and may never override the base."""
+
+    def test_overlay_fills_an_unrecorded_fact(self, tooling, tmp_path):
+        ingest_launch_manifest(
+            tooling, _write(tmp_path, [_profile()]),
+            addendum_path=_addendum(tmp_path, [_overlay(
+                served_model_name={"value": "openai/gpt-oss-120b",
+                                   "source": "INSPECT"},
+            )]),
+        )
+        assert tooling.get_instance("vllm-x").served_model_name == (
+            "openai/gpt-oss-120b"
+        )
+
+    def test_base_wins_when_it_is_evidenced_and_agrees(self, tooling, tmp_path):
+        report = ingest_launch_manifest(
+            tooling, _write(tmp_path, [_profile()]),
+            addendum_path=_addendum(tmp_path, [_overlay(
+                dtype={"value": "bfloat16", "source": "E3"},
+            )]),
+        )
+        assert tooling.get_instance("vllm-x").dtype == "bfloat16"
+        assert report.written[0].sources["dtype"] == "BASE"
+
+    def test_disagreement_refuses_the_profile(self, tooling, tmp_path):
+        """An overlay that contradicts the frozen manifest is a governance
+        problem, not a merge problem: neither side may silently win."""
+        report = ingest_launch_manifest(
+            tooling, _write(tmp_path, [_profile()]),
+            addendum_path=_addendum(tmp_path, [_overlay(
+                dtype={"value": "float16", "source": "E3"},
+            )]),
+        )
+        assert not report.ok
+        assert "OVERLAY_CONFLICT" in report.refused[0].reason
+        assert tooling.get_instance("vllm-x").dtype is None
+
+    def test_overlay_for_a_non_frozen_profile_is_refused(self, tooling, tmp_path):
+        report = ingest_launch_manifest(
+            tooling, _write(tmp_path, [_profile()]),
+            addendum_path=_addendum(tmp_path, [
+                {"profile_key": "not-in-base",
+                 "launch": {"dtype": {"value": "x", "source": "E3"}}},
+            ]),
+        )
+        assert not report.ok
+        assert any(r.profile_key == "not-in-base" for r in report.refused)
+
+    def test_sources_are_reported_per_key(self, tooling, tmp_path):
+        report = ingest_launch_manifest(
+            tooling, _write(tmp_path, [_profile()]),
+            addendum_path=_addendum(tmp_path, [_overlay(
+                served_model_name={"value": "srv", "source": "INSPECT"},
+                trust_remote_code={"value": True, "source": "E3"},
+            )]),
+        )
+        sources = report.written[0].sources
+        assert sources["served_model_name"] == "OVERLAY:INSPECT"
+        assert sources["trust_remote_code"] == "OVERLAY:E3"
+
+    def test_entry_without_a_source_is_refused(self, tooling, tmp_path):
+        """An overlay value with no provenance is indistinguishable from a
+        guess, which is the one thing this file must not contain."""
+        with pytest.raises(ManifestIngestError, match="source"):
+            ingest_launch_manifest(
+                tooling, _write(tmp_path, [_profile()]),
+                addendum_path=_addendum(tmp_path, [_overlay(
+                    dtype={"value": "float16"},
+                )]),
+            )
+
+    def test_no_addendum_behaves_exactly_as_before(self, tooling, tmp_path):
+        report = ingest_launch_manifest(tooling, _write(tmp_path, [_profile()]))
+        assert report.ok
+        assert report.written[0].sources == {}
+
+    def test_projection_evidence_is_reported_never_written(self, tooling, tmp_path):
+        """Flag FORMS describe how a fact reaches a command line. They are
+        WO-2-B3's input, not Registry columns."""
+        report = ingest_launch_manifest(
+            tooling, _write(tmp_path, [_profile()]),
+            addendum_path=_addendum(tmp_path, [_overlay(
+                revision_flag_form={"value": "--hf_revision", "source": "INSPECT"},
+                parser_flag_forms={"value": {"tool_parser": "--tool_parser"},
+                                   "source": "INSPECT"},
+            )]),
+        )
+        result = report.written[0]
+        assert result.projection_evidence["revision_flag_form"] == "--hf_revision"
+        flags = json.loads(tooling.get_instance("vllm-x").cli_flags)
+        assert "revision_flag_form" not in flags.get("runtime", {})
+
+
+class TestCliFlagsNamespaces:
+
+    def test_container_mounts_land_in_the_container_namespace(
+        self, tooling, tmp_path
+    ):
+        ingest_launch_manifest(
+            tooling, _write(tmp_path, [_profile()]),
+            addendum_path=_addendum(tmp_path, [_overlay(
+                mounts={"value": {"hf_cache": "/host/cache:/root/.cache"},
+                        "source": "INSPECT"},
+            )]),
+        )
+        flags = json.loads(tooling.get_instance("vllm-x").cli_flags)
+        assert flags["container"]["mounts"] == {
+            "hf_cache": "/host/cache:/root/.cache"
+        }
+        assert "mounts" not in flags["runtime"]
+
+    def test_environment_contributes_names_only(self, tooling, tmp_path):
+        ingest_launch_manifest(
+            tooling, _write(tmp_path, [_profile()]),
+            addendum_path=_addendum(tmp_path, [_overlay(
+                environment={"value": {"MY_CACHE_DIR": "/x", "OTHER_VAR": "y"},
+                             "source": "INSPECT"},
+            )]),
+        )
+        flags = json.loads(tooling.get_instance("vllm-x").cli_flags)
+        assert flags["container"]["env_names"] == ["MY_CACHE_DIR", "OTHER_VAR"]
+        # The VALUES never reach the Registry.
+        assert "/x" not in tooling.get_instance("vllm-x").cli_flags
+
+    def test_a_secret_named_variable_is_dropped_and_reported(
+        self, tooling, tmp_path
+    ):
+        report = ingest_launch_manifest(
+            tooling, _write(tmp_path, [_profile()]),
+            addendum_path=_addendum(tmp_path, [_overlay(
+                environment={"value": {"HF_TOKEN": "x", "PLAIN_VAR": "y"},
+                             "source": "INSPECT"},
+            )]),
+        )
+        flags = json.loads(tooling.get_instance("vllm-x").cli_flags)
+        assert flags["container"]["env_names"] == ["PLAIN_VAR"]
+        assert any(
+            "HF_TOKEN" in item for item in report.written[0].not_persisted
+        )
+
+    def test_empty_namespaces_are_omitted(self, tooling, tmp_path):
+        profile = _profile()
+        del profile["launch"]["enable_auto_tool_choice"]
+        ingest_launch_manifest(tooling, _write(tmp_path, [profile]))
+        assert tooling.get_instance("vllm-x").cli_flags == "{}"
+
+    def test_old_flat_keys_are_replaced_on_reingest(self, tooling, tmp_path):
+        """A row carrying WO-2-B2's flat shape must come out namespaced, not
+        merged with its own history."""
+        tooling.update_instance("vllm-x", cli_flags="{}")
+        ingest_launch_manifest(tooling, _write(tmp_path, [_profile()]))
+        flags = json.loads(tooling.get_instance("vllm-x").cli_flags)
+        assert set(flags) <= {"runtime", "container"}
+
+
+class TestCliFlagsValidator:
+    """The shape is enforced on the write path, not merely produced by the
+    ingest: cli_flags is a free-form JSON column and the next writer must
+    not be able to reintroduce a flat key."""
+
+    def test_flat_key_is_rejected_by_the_write_path(self, tooling):
+        with pytest.raises(Exception, match="CLI_FLAGS_SHAPE_ERROR"):
+            tooling.update_instance(
+                "vllm-x", cli_flags=json.dumps({"max_batch_size": 1})
+            )
+
+    def test_secret_env_name_is_rejected_by_the_write_path(self, tooling):
+        with pytest.raises(Exception, match="credential"):
+            tooling.update_instance(
+                "vllm-x",
+                cli_flags=json.dumps(
+                    {"container": {"env_names": ["AWS_SECRET_ACCESS"]}}
+                ),
+            )
+
+    def test_the_namespaced_shape_is_accepted(self, tooling):
+        payload = json.dumps(
+            {"container": {"mounts": {"a": "b:c"}}, "runtime": {"x": 1}}
+        )
+        assert tooling.update_instance("vllm-x", cli_flags=payload)
+
+    def test_empty_object_is_accepted(self, tooling):
+        assert tooling.update_instance("vllm-x", cli_flags="{}")
+
+
+class TestOverlayIdempotency:
+
+    def test_second_run_with_overlay_writes_nothing(self, tooling, tmp_path):
+        manifest = _write(tmp_path, [_profile()])
+        addendum = _addendum(tmp_path, [_overlay(
+            served_model_name={"value": "srv", "source": "INSPECT"},
+            mounts={"value": {"hf_cache": "/a:/b"}, "source": "INSPECT"},
+        )])
+        first = ingest_launch_manifest(
+            tooling, manifest, addendum_path=addendum)
+        second = ingest_launch_manifest(
+            tooling, manifest, addendum_path=addendum)
+        assert len(first.written) == 1
+        assert len(second.written) == 0
+        assert len(second.unchanged) == 1
+
+    def test_port_from_overlay_carries_the_urls(self, tooling, tmp_path):
+        ingest_launch_manifest(
+            tooling, _write(tmp_path, [_profile()]),
+            addendum_path=_addendum(tmp_path, [_overlay(
+                endpoint_port={"value": 8103, "source": "INSPECT"},
+            )]),
+        )
+        row = tooling.get_instance("vllm-x")
+        assert row.port == 8103
+        assert row.endpoint == "http://127.0.0.1:8103"
+        assert row.health_url == "http://127.0.0.1:8103/v1/models"

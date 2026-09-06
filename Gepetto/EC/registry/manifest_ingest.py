@@ -63,6 +63,7 @@ from Gepetto.EC.registry.launch_schema import (
     LaunchVocabularyError,
     canonical_quantization,
     canonical_runtime_family,
+    is_secret_name,
     profile_revision,
 )
 
@@ -111,6 +112,16 @@ _LAUNCH_COLUMN_MAPPED = frozenset({
 # same fact; the manifest's own rule is that legacy scripts are not authority.
 _LAUNCH_NOT_PERSISTED = frozenset({"command"})
 
+# Overlay keys that describe how an EC fact is PROJECTED onto a command
+# line, not what the fact is. `--revision` vs `--hf_revision` is one fact
+# under two flag names; which of them a runtime wants is the emitter's
+# problem (WO-2-B3), not a Registry column. Reported, never written.
+_PROJECTION_EVIDENCE_KEYS = frozenset({
+    "revision_flag_form",
+    "parser_flag_forms",
+    "extra_llm_api_config",
+})
+
 # Top-level profile keys the ingest consumes rather than stores: the key
 # selects the row, the state gates it. Listing them as "not persisted"
 # would be misleading — they are read and acted on.
@@ -148,6 +159,14 @@ class ProfileIngestResult:
     not_persisted: tuple[str, ...] = ()
     unmapped: tuple[str, ...] = ()
     resolution_required: tuple[str, ...] = ()
+    # Per launch key: "BASE" or "OVERLAY:<source>". Only the keys the
+    # overlay could have supplied are listed — a report of every base key
+    # would bury the six facts that came from somewhere new.
+    sources: dict[str, str] = field(default_factory=dict)
+    # Overlay keys describing a flag form rather than a fact (M4).
+    projection_evidence: dict[str, Any] = field(default_factory=dict)
+    cli_flags_before: Optional[str] = None
+    cli_flags_after: Optional[str] = None
 
 
 @dataclass
@@ -232,9 +251,153 @@ def load_manifest(manifest_path: Path) -> dict[str, Any]:
     return raw
 
 
+def load_addendum(addendum_path: Path) -> dict[str, dict[str, Any]]:
+    """Parse the BL-050 evidence overlay into ``profile_key -> {key: entry}``.
+
+    The overlay is additive evidence recovered after the base manifest was
+    frozen (ruling 2026-09-06: the frozen manifest stays byte-stable). Each
+    entry is ``{value, source, base_line?, note?}``; ``source`` is mandatory
+    because an overlay value with no provenance is indistinguishable from a
+    guess, which is the one thing this file exists not to be.
+    """
+    try:
+        raw = yaml.safe_load(Path(addendum_path).read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as error:
+        raise ManifestIngestError(f"addendum unreadable: {error}") from None
+    if not isinstance(raw, dict):
+        raise ManifestIngestError("addendum root must be a mapping")
+    profiles = raw.get("profiles")
+    if not isinstance(profiles, list) or not profiles:
+        raise ManifestIngestError("addendum carries no 'profiles' list")
+
+    overlay: dict[str, dict[str, Any]] = {}
+    for profile in profiles:
+        key = profile.get("profile_key")
+        if not key:
+            raise ManifestIngestError("addendum profile without profile_key")
+        launch = profile.get("launch") or {}
+        if not isinstance(launch, dict):
+            raise ManifestIngestError(f"addendum '{key}': launch must be a mapping")
+        for name, entry in launch.items():
+            if not isinstance(entry, dict) or "value" not in entry:
+                raise ManifestIngestError(
+                    f"addendum '{key}.{name}': entry must be a mapping with 'value'"
+                )
+            if not entry.get("source"):
+                raise ManifestIngestError(
+                    f"addendum '{key}.{name}': entry must state a 'source'"
+                )
+        overlay[key] = launch
+    return overlay
+
+
+def _normalise_mounts(value: Any) -> tuple[dict[str, str], list[str]]:
+    """Split a manifest ``mounts`` mapping into real mounts and assertions.
+
+    Returns (mounts, dropped_keys). A mount is ``name -> "host:container[:ro]"``.
+    The base manifest also uses this mapping for a NEGATIVE assertion —
+    ``external_tiktoken_cache: false``, i.e. "the legacy mount is not
+    required" (L57-58). That is not a mount: admitting it would make the
+    mapping polymorphic (str | bool) for no gain, since its entire positive
+    content is already expressed by the mounts map not containing a tiktoken
+    entry. Such keys are dropped and reported, never coerced.
+    """
+    if not isinstance(value, dict):
+        return {}, []
+    mounts: dict[str, str] = {}
+    dropped: list[str] = []
+    for name, spec in value.items():
+        if isinstance(spec, str) and _is_evidenced(spec):
+            mounts[name] = spec
+        else:
+            dropped.append(name)
+    return mounts, dropped
+
+
+def _merge_launch(
+    base_launch: dict[str, Any], overlay_launch: dict[str, Any]
+) -> tuple[dict[str, Any], dict[str, str], dict[str, Any]]:
+    """Merge base manifest launch facts with the additive overlay.
+
+    Rule (M1), per key:
+      * base evidenced            -> base wins, source BASE
+      * base UNRECORDED/absent    -> overlay value, source OVERLAY:<source>
+      * both evidenced and equal  -> base wins, no conflict
+      * both evidenced, different -> ManifestIngestError (OVERLAY_CONFLICT)
+
+    ``mounts`` is compared after normalisation: a base mapping carrying only
+    a negative assertion evidences no mount, so there is nothing for the
+    overlay to contradict. Projection-evidence keys are removed here and
+    handled by the caller — they are not launch facts at all.
+
+    Returns (merged_launch, sources, projection_evidence).
+    """
+    merged = dict(base_launch)
+    sources: dict[str, str] = {}
+    projection: dict[str, Any] = {}
+
+    for name, entry in overlay_launch.items():
+        value = entry["value"]
+        origin = f"OVERLAY:{entry['source']}"
+        if name in _PROJECTION_EVIDENCE_KEYS:
+            projection[name] = value
+            continue
+
+        base_value = base_launch.get(name)
+        if name == "mounts":
+            base_mounts, _ = _normalise_mounts(base_value)
+            base_evidenced = bool(base_mounts)
+            base_comparable: Any = base_mounts
+            overlay_comparable, _ = _normalise_mounts(value)
+        else:
+            base_evidenced = _is_evidenced(base_value)
+            base_comparable = base_value
+            overlay_comparable = value
+
+        if base_evidenced:
+            if base_comparable != overlay_comparable:
+                raise ManifestIngestError(
+                    f"OVERLAY_CONFLICT on launch.{name}: base {base_comparable!r} "
+                    f"!= overlay {overlay_comparable!r}. The overlay is additive "
+                    "and may only fill UNRECORDED facts."
+                )
+            sources[name] = "BASE"
+            continue
+
+        merged[name] = value
+        sources[name] = origin
+    return merged, sources, projection
+
+
+def _derive_endpoint(
+    existing: Optional[str], port: Optional[int], template: Optional[str]
+) -> Optional[str]:
+    """Re-point an existing URL at ``port``, or build one from a sibling.
+
+    B2 rule first: when the row already states a URL, only the port moves —
+    the host is machine topology the manifest does not own. When the row
+    states none (B2 nulled it because the base manifest had no port), the
+    host and path are taken from ``template``, a sibling row of the same
+    client that does state one. With no sibling the URL stays NULL rather
+    than being invented: a fabricated host is unfalsifiable, and a NULL is
+    a visible gap.
+    """
+    if port is None:
+        return None
+    if existing:
+        return _swap_port(existing, port)
+    if template:
+        return _swap_port(template, port)
+    return None
+
+
 def _build_patch(
-    profile: dict[str, Any], current: Any
-) -> tuple[dict[str, Any], list[str], list[str], list[str]]:
+    profile: dict[str, Any],
+    current: Any,
+    overlay_launch: Optional[dict[str, Any]] = None,
+    endpoint_template: Optional[str] = None,
+    health_template: Optional[str] = None,
+) -> tuple[dict[str, Any], list[str], list[str], list[str], dict[str, str], dict[str, Any]]:
     """Map one manifest profile to a column patch.
 
     Returns (patch, cli_flag_keys, not_persisted, unmapped). Raises
@@ -243,7 +406,9 @@ def _build_patch(
     """
     model = profile.get("model") or {}
     runtime = profile.get("runtime") or {}
-    launch = profile.get("launch") or {}
+    launch, sources, projection = _merge_launch(
+        profile.get("launch") or {}, overlay_launch or {}
+    )
     patch: dict[str, Any] = {}
     not_persisted: list[str] = []
     unmapped: list[str] = []
@@ -348,13 +513,21 @@ def _build_patch(
     # --- launch.* : port and the URLs derived from it -------------------
     port = launch.get("endpoint_port")
     patch["port"] = port if _is_evidenced(port) else None
-    patch["endpoint"] = _swap_port(current.endpoint, patch["port"])
-    patch["health_url"] = _swap_port(current.health_url, patch["port"])
+    patch["endpoint"] = _derive_endpoint(
+        current.endpoint, patch["port"], endpoint_template
+    )
+    patch["health_url"] = _derive_endpoint(
+        current.health_url, patch["port"], health_template
+    )
 
     # --- launch.* : everything else evidenced -> cli_flags --------------
-    cli_flags: dict[str, Any] = {}
+    # Two namespaces, because these are two kinds of fact (see
+    # launch_schema.CLI_FLAGS_NAMESPACES): `runtime` is what the serve
+    # command says, `container` is how the container is built around it.
+    runtime_flags: dict[str, Any] = {}
+    container: dict[str, Any] = {}
     for key, value in launch.items():
-        if key in _LAUNCH_COLUMN_MAPPED:
+        if key in _LAUNCH_COLUMN_MAPPED or key in _PROJECTION_EVIDENCE_KEYS:
             continue
         if key in _LAUNCH_NOT_PERSISTED:
             if _is_evidenced(value):
@@ -362,14 +535,53 @@ def _build_patch(
             continue
         if not _is_evidenced(value):
             continue
-        if isinstance(value, dict):
-            # Flattened one level with the manifest's own key names, so a
-            # cli_flags key reads back as the manifest path it came from.
-            for inner_key, inner_value in value.items():
-                if _is_evidenced(inner_value):
-                    cli_flags[f"{key}.{inner_key}"] = inner_value
+
+        if key == "mounts":
+            mounts, dropped = _normalise_mounts(value)
+            for name in dropped:
+                # A negative assertion, not a mount. Its content is already
+                # carried by the mount simply not being present.
+                not_persisted.append(f"launch.mounts.{name}")
+            if mounts:
+                container["mounts"] = dict(sorted(mounts.items()))
             continue
-        cli_flags[key] = value
+
+        if key == "environment":
+            if not isinstance(value, dict):
+                unmapped.append(f"launch.{key}")
+                continue
+            # NAMES only, and never a credential's name. The value of an
+            # environment variable is never recorded here; the shape
+            # validator refuses the payload if a secret-looking name is.
+            names = sorted(
+                name for name in value if not is_secret_name(name)
+            )
+            skipped = sorted(name for name in value if is_secret_name(name))
+            for name in skipped:
+                # Says what the rule did, not what the variable is: the match
+                # is a conservative substring test, so a name can be dropped
+                # without being a credential (TIKTOKEN_RS_CACHE_DIR contains
+                # TOKEN). False positives cost a reported fact; a false
+                # negative would record a pointer to a secret.
+                not_persisted.append(
+                    f"launch.environment.{name} (matches secret-name pattern)"
+                )
+            if names:
+                container["env_names"] = names
+            continue
+
+        if isinstance(value, (dict, list)):
+            # No rule for a nested launch value outside the two handled
+            # above; reported rather than flattened into a runtime flag.
+            unmapped.append(f"launch.{key}")
+            continue
+        runtime_flags[key] = value
+
+    cli_flags: dict[str, Any] = {}
+    if runtime_flags:
+        cli_flags["runtime"] = dict(sorted(runtime_flags.items()))
+    if container:
+        cli_flags["container"] = dict(sorted(container.items()))
     patch["cli_flags"] = json.dumps(cli_flags, sort_keys=True)
 
     # --- derived lifecycle scripts (R7) ---------------------------------
@@ -390,7 +602,33 @@ def _build_patch(
         else:
             unmapped.append(key)
 
-    return patch, tuple(sorted(cli_flags)), not_persisted, unmapped
+    # Reported as dotted paths so a report line names where the flag sits.
+    flag_paths = [f"runtime.{k}" for k in sorted(runtime_flags)]
+    flag_paths += [f"container.{k}" for k in sorted(container)]
+    return patch, flag_paths, not_persisted, unmapped, sources, projection
+
+
+def _endpoint_templates(
+    tooling: Any, current: Any
+) -> tuple[Optional[str], Optional[str]]:
+    """Find a sibling row of the same client that states a URL.
+
+    Used only when a row gains a port but has no URL of its own to re-point.
+    The sibling supplies host and path; the manifest supplies the port. A
+    same-client row is the narrowest defensible donor — client_id is what
+    binds a set of rows to one machine.
+    """
+    endpoint = health = None
+    for other in tooling.list_instances():
+        if other.runtime_profile_id == current.runtime_profile_id:
+            continue
+        if other.client_id != current.client_id:
+            continue
+        endpoint = endpoint or other.endpoint
+        health = health or other.health_url
+        if endpoint and health:
+            break
+    return endpoint, health
 
 
 def ingest_launch_manifest(
@@ -398,19 +636,43 @@ def ingest_launch_manifest(
     manifest_path: Path,
     *,
     profile_keys: Optional[list[str]] = None,
+    addendum_path: Optional[Path] = None,
 ) -> IngestReport:
     """Write BL-052 frozen launch truth onto the canonical Registry rows.
 
     ``tooling`` is a RegistryTooling — the sanctioned validated write path.
     ``manifest_path`` is explicit; there is no default, because a default
     would let a run silently ingest a manifest nobody named.
+    ``addendum_path`` is the optional BL-050 evidence overlay: additive
+    facts recovered after the base manifest was frozen. It may only FILL
+    values the base marks UNRECORDED — it never overrides the base, and a
+    disagreement refuses the profile rather than picking a winner.
     ``profile_keys`` restricts the run to those profile_keys.
 
     Rows are never created or deleted. A FROZEN profile whose row is absent
     is refused, not inserted: the Registry PK set is owned elsewhere.
     """
     manifest = load_manifest(manifest_path)
+    overlay = load_addendum(addendum_path) if addendum_path else {}
     report = IngestReport(manifest_path=str(manifest_path))
+
+    # An overlay profile that the base does not carry as FROZEN has nothing
+    # to be additive to. Refused by name rather than silently ignored: a
+    # typo'd profile_key would otherwise look like a successful no-op.
+    frozen_keys = {
+        p.get("profile_key") for p in manifest["profiles"]
+        if p.get("state") == INGESTIBLE_STATE
+    }
+    for key in sorted(set(overlay) - frozen_keys):
+        if profile_keys is not None and key not in profile_keys:
+            continue
+        report.results.append(ProfileIngestResult(
+            profile_key=key, status="REFUSED",
+            reason=(
+                "overlay names a profile that the base manifest does not carry "
+                f"as {INGESTIBLE_STATE}; the overlay is additive only"
+            ),
+        ))
 
     for profile in manifest["profiles"]:
         key = profile.get("profile_key")
@@ -433,8 +695,13 @@ def ingest_launch_manifest(
             ))
             continue
 
+        endpoint_template, health_template = _endpoint_templates(tooling, current)
         try:
-            patch, cli_keys, not_persisted, unmapped = _build_patch(profile, current)
+            (patch, cli_keys, not_persisted, unmapped, sources,
+             projection) = _build_patch(
+                profile, current, overlay.get(key),
+                endpoint_template, health_template,
+            )
         except (ManifestIngestError, LaunchVocabularyError) as error:
             report.results.append(ProfileIngestResult(
                 profile_key=key, status="REFUSED", reason=str(error),
@@ -442,6 +709,7 @@ def ingest_launch_manifest(
             continue
 
         revision_before = profile_revision(current)
+        cli_flags_before = current.cli_flags
 
         # Idempotence: send only what actually differs. A second run finds
         # nothing to send and issues no write at all.
@@ -455,10 +723,14 @@ def ingest_launch_manifest(
                 profile_key=key, status="UNCHANGED",
                 revision_before=revision_before,
                 revision_after=profile_revision(after),
-                cli_flag_keys=cli_keys,
+                cli_flag_keys=tuple(cli_keys),
                 not_persisted=tuple(sorted(not_persisted)),
                 unmapped=tuple(sorted(unmapped)),
                 resolution_required=_resolution_required(after),
+                sources=sources,
+                projection_evidence=projection,
+                cli_flags_before=cli_flags_before,
+                cli_flags_after=after.cli_flags,
             ))
             continue
 
@@ -479,10 +751,14 @@ def ingest_launch_manifest(
             revision_after=profile_revision(after),
             written={k: v for k, v in changed.items() if v is not None},
             nulled=tuple(sorted(k for k, v in changed.items() if v is None)),
-            cli_flag_keys=cli_keys,
+            cli_flag_keys=tuple(cli_keys),
             not_persisted=tuple(sorted(not_persisted)),
             unmapped=tuple(sorted(unmapped)),
             resolution_required=_resolution_required(after),
+            sources=sources,
+            projection_evidence=projection,
+            cli_flags_before=cli_flags_before,
+            cli_flags_after=after.cli_flags,
         ))
         logger.info(
             "manifest ingest: '%s' updated (%d columns)", key, len(changed)

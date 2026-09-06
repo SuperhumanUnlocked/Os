@@ -622,7 +622,7 @@ class TestEdgeCases:
             kv_cache_budget_max_technical=0.95,
             kv_cache_budget_ui_max=0.85,
             kv_cache_dtype="fp8_e5m2",
-            cli_flags='{"foo": "bar"}',
+            cli_flags='{"runtime": {"foo": "bar"}}',
             quirks='{"baz": 1}',
         )
         store.add_instance(rich_inst)
@@ -647,7 +647,7 @@ class TestEdgeCases:
             assert got.tool_parser == "hermes"
             assert got.reasoning_parser == "qwen3"
             assert got.kv_cache_dtype == "fp8_e5m2"
-            assert got.cli_flags_dict == {"foo": "bar"}
+            assert got.cli_flags_dict == {"runtime": {"foo": "bar"}}
             assert got.quirks_dict == {"baz": 1}
         finally:
             s.close()
