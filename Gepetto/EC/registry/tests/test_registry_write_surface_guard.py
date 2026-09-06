@@ -82,11 +82,18 @@ _DEFINITION_HOME = _REGISTRY / "store.py"
 _TOOLING = _REGISTRY / "tooling.py"
 _CLI = _REGISTRY / "cli.py"
 _LIFECYCLE = _REGISTRY / "runtime_lifecycle_store.py"
+# BL-050 AP-2 WO-2-B2: the manifest ingest. It calls
+# RegistryTooling.update_instance, never RegistryStore.update_instance --
+# but this scan matches on the method name, not the receiver, so the
+# facade call is indistinguishable from a raw one and has to be named
+# here. The module holds no RegistryStore reference at all: it reads via
+# tooling.get_instance and writes via tooling.update_instance.
+_MANIFEST_INGEST = _REGISTRY / "manifest_ingest.py"
 
 _SANCTIONED_WRITE_ORIGINS: dict[str, set[Path]] = {
     # Facade-backed: validated CRUD via RegistryTooling (the CLI drives it).
     "add_instance": {_TOOLING, _CLI},
-    "update_instance": {_TOOLING, _CLI},
+    "update_instance": {_TOOLING, _CLI, _MANIFEST_INGEST},
     "delete_instance": {_TOOLING, _CLI},
     # Facade-backed: S2 lifecycle via RuntimeLifecycleStore.
     "update_status": {_LIFECYCLE},

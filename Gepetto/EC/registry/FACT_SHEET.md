@@ -40,7 +40,7 @@ Choosing the right class matters — using `RegistryStore` directly for writes b
 | Class | File | Purpose | Who uses it |
 |-------|------|---------|-------------|
 | `RegistryStore` | `store.py` | Low-level SQLite CRUD. No validation. Lifecycle SQL writers (`update_status`, `reconcile_dead_runtime_to_off`, `reconcile_alive_runtime_to_running`). | Reads everywhere; writes only via the wrappers below |
-| `RegistryTooling` | `tooling.py` | Validated write surface: Pydantic invariants + cross-DB FK to `governance.db.clients`. Reduced auto-backup (pre-import + pre-delete only). | Currently only `cli.py`. Other validated writers should also go through here |
+| `RegistryTooling` | `tooling.py` | Validated write surface: Pydantic invariants + cross-DB FK to `governance.db.clients`. Reduced auto-backup (pre-import + pre-delete only). | `cli.py` and `manifest_ingest.py`. Other validated writers should also go through here |
 | `RuntimeLifecycleStore` | `runtime_lifecycle_store.py` | Lifecycle write/read surface for S2 (Single-Writer). **5 methods**: `update_runtime_lifecycle` and `mark_runtime_off` → `update_status`; `mark_dead_runtime_off` → `reconcile_dead_runtime_to_off`; `mark_alive_runtime_running` → `reconcile_alive_runtime_to_running`; `read_lifecycle_for_client` (read-only). | S2 Router, per the sanctioned-caller pins below |
 
 Cross-DB import isolation enforced by `tests/test_import_guard.py`:
@@ -118,6 +118,42 @@ existing JSON-string owner default lives.
 - The legacy schema columns and baseline values are intentionally retained;
   AP-6 performs no migration or drop-column work. RegistryTooling accepts them
   only so complete backup/import round-trips remain possible.
+
+---
+
+## Launch manifest ingest (BL-050 AP-2)
+
+`manifest_ingest.py` writes BL-052 frozen launch truth onto the six canonical
+rows. CLI: `ingest-manifest <manifest.yaml> [--profile KEY]` — the path is a
+required positional, never defaulted, so no run can ingest a manifest nobody
+named. Every write goes through `RegistryTooling.update_instance`; the module
+holds no `RegistryStore` reference.
+
+Three manifest value kinds, deliberately never collapsed:
+
+| Manifest | Meaning | Written as |
+|---|---|---|
+| a value | evidenced | the value (canonicalised via `launch_schema` where a token set exists) |
+| `UNRECORDED` | BL-052 evidenced nothing | SQL `NULL` — including over a stale legacy value, because a wrong value is worse than an absent one |
+| YAML `null` | evidenced ABSENCE | the explicit-absence token where the column has one (`none` for the parsers), else `NULL` |
+
+Rows are never created or deleted: a `FROZEN` key without a row is refused, and
+a `model.artifact` or `runtime.family` that disagrees with the row refuses that
+profile rather than rewriting either identity. `QUALIFICATION_CANDIDATE`
+profiles are skipped and reported. The patch is diffed against the live row, so
+a second run issues zero writes.
+
+Never written by the ingest: `max_seq_len` (retired, R4), the legacy
+`*_ui_value`/`*_ui_min` columns, sedcard fields other than `quantization`,
+worker governance, and `kv_cache_budget_default` — a tested ceiling is not a
+default ruling (manifest L16/L63), so the operator default is AP-5's call.
+
+The report carries, per profile, `profile_revision` before/after, columns
+written/NULLed, `cli_flags` keys, `NOT_PERSISTED` (evidenced but deliberately
+dropped), `UNMAPPED` (evidenced with no rule — escalates rather than being
+guessed into a column), and `RESOLUTION_REQUIRED`: launch-relevant columns still
+NULL, derived from `GENERATOR_RELEVANT_PROFILE_FIELDS` so the worklist cannot
+drift from what the generator reads. A non-empty worklist is not a failure.
 
 ---
 
@@ -248,7 +284,8 @@ External imports of registry classes (all read-only or status-write):
 |------|------|
 | `spec_generator.py` | Three public functions (`generate_spec`, `generate_specs`, `verify_specs`) raise `NotImplementedError` pending BL-050 reactivation. Helper functions + result dataclasses preserved. |
 | `fc_parser` backfill / wiring | CLOSED by BL-050 AP-2: column dropped in migration 010, superseded by `tool_parser` + `reasoning_parser`. |
-| `RegistryTooling` adoption | Today only `cli.py` writes through Tooling. Other write-needing consumers either don't exist yet (BL-050 will be one) or bypass validation. Worth a watch. |
+| `RegistryTooling` adoption | `cli.py` and `manifest_ingest.py` (BL-050 AP-2 WO-2-B2) write through Tooling. Other write-needing consumers either don't exist yet or bypass validation. Worth a watch. |
+| Seed baseline vs ingested state | The manifest ingest deliberately does NOT refresh `seeds/registry_baseline.json` — a curated write never auto-refreshes the git baseline (pinned by the write-surface guard). After an ingest the seed is behind the DB until an operator runs `export-baseline`. |
 
 ---
 

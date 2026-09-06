@@ -60,6 +60,10 @@ from Gepetto.EC.registry.tooling import (
 )
 from Gepetto.persistence import applied_schema_version
 from Gepetto.persistence.classification import ManifestParseError, load_manifest
+from Gepetto.EC.registry.manifest_ingest import (
+    ManifestIngestError,
+    ingest_launch_manifest,
+)
 from Gepetto.persistence.db_registry import make_auto_snapshot_hook
 from Gepetto.persistence.identity import verify_identity
 
@@ -610,6 +614,61 @@ def restore_baseline_into(
     )
 
 
+def cmd_ingest_manifest(args: argparse.Namespace) -> int:
+    """Ingest the BL-052 frozen launch manifest into the canonical columns.
+
+    The manifest path is a required positional: there is no default,
+    because a defaulted path lets a run ingest a manifest nobody named.
+    Exit 0 when nothing was refused, 1 otherwise. A non-empty
+    RESOLUTION_REQUIRED worklist is NOT a failure — it is the AP-5 list of
+    facts BL-052 never evidenced.
+    """
+    with RegistryStore(args.db) as store:
+        try:
+            tooling = RegistryTooling(
+                store, snapshot_hook=make_auto_snapshot_hook("registry", store.db_path)
+            )
+            report = ingest_launch_manifest(
+                tooling, Path(args.manifest), profile_keys=args.profile or None
+            )
+        except ManifestIngestError as e:
+            print(f"Refusing ingest: {e}", file=sys.stderr)
+            return 1
+        except Exception as e:
+            print(f"Error: {e}", file=sys.stderr)
+            return 1
+
+    print(f"Manifest: {report.manifest_path}")
+    for result in report.results:
+        print()
+        print(f"[{result.status}] {result.profile_key}")
+        if result.reason:
+            print(f"  reason: {result.reason}")
+        if result.revision_before:
+            print(f"  revision: {result.revision_before[:12]} -> "
+                  f"{(result.revision_after or '')[:12]}")
+        if result.written:
+            for name in sorted(result.written):
+                print(f"  set    {name} = {result.written[name]!r}")
+        if result.nulled:
+            print(f"  NULLed {', '.join(result.nulled)}")
+        if result.cli_flag_keys:
+            print(f"  cli_flags: {', '.join(result.cli_flag_keys)}")
+        if result.not_persisted:
+            print(f"  NOT_PERSISTED: {', '.join(result.not_persisted)}")
+        if result.unmapped:
+            print(f"  UNMAPPED (escalate): {', '.join(result.unmapped)}")
+        if result.resolution_required:
+            print(f"  RESOLUTION_REQUIRED: {', '.join(result.resolution_required)}")
+
+    print()
+    print(
+        f"written={len(report.written)} unchanged={len(report.unchanged)} "
+        f"skipped={len(report.skipped)} refused={len(report.refused)}"
+    )
+    return 0 if report.ok else 1
+
+
 def cmd_import_baseline(args: argparse.Namespace) -> int:
     """CLI wrapper over ``restore_baseline_into``.
 
@@ -762,6 +821,19 @@ def build_parser() -> argparse.ArgumentParser:
         help="Baseline JSON (default: the configured registry baseline)",
     )
 
+    ing_p = subparsers.add_parser(
+        "ingest-manifest",
+        help="Ingest a frozen launch manifest into the canonical launch columns",
+    )
+    ing_p.add_argument(
+        "manifest", type=Path,
+        help="Path to the frozen launch manifest YAML (no default, by design)",
+    )
+    ing_p.add_argument(
+        "--profile", action="append", default=[],
+        help="Restrict to this profile_key (repeatable)",
+    )
+
     return parser
 
 
@@ -787,6 +859,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         "export": cmd_export,
         "import": cmd_import,
         "import-baseline": cmd_import_baseline,
+        "ingest-manifest": cmd_ingest_manifest,
     }
 
     handler = dispatch.get(args.command)
