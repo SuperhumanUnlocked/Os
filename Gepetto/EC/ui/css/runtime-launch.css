@@ -122,14 +122,6 @@ DependsOn: []
 .runtime-card-details[open] > summary.runtime-header::before {
   transform: rotate(90deg);
 }
-.state-text-inline {
-  font-size: 0.8rem;
-  color: #888;
-  margin-left: auto;
-  margin-right: 0.5rem;
-  font-weight: 500;
-}
-
 .runtime-header {
   display: flex;
   align-items: center;
@@ -202,6 +194,61 @@ DependsOn: []
 
 .runtime-buttons .btn-stop:not(:disabled):hover {
   background: #c82333;
+}
+
+/* Refresh — the third control operation (BL-143 AP-3). Deliberately neutral:
+   it observes and reconciles, it does not start or stop anything. */
+.runtime-buttons .btn-refresh:not(:disabled) {
+  background: #4a5568;
+  color: white;
+}
+
+.runtime-buttons .btn-refresh:not(:disabled):hover {
+  background: #2d3748;
+}
+
+/* Control axis (BL-143 AP-3) — control_state / readiness / instance_id.
+   Rendered OVER the lifecycle state: an UNRESOLVED scope is invisible in
+   `state`, and it is what decides whether commands are offered at all. */
+.control-axis {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: baseline;
+  font-size: 0.8rem;
+  color: #888;
+  margin-bottom: 0.75rem;
+}
+
+/* BL-143 AP-X: the UNRESOLVED reason. Full width under the badge row, since
+   a reconciler diagnostic names a profile and an action and does not fit
+   beside them. Wraps rather than truncates -- the tail carries the cause. */
+.control-axis .control-diagnostic {
+  flex-basis: 100%;
+  font-size: 0.75rem;
+  color: #b08000;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.control-axis .control-state {
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  padding: 0.05rem 0.4rem;
+  border-radius: 3px;
+  border: 1px solid currentColor;
+}
+
+.control-axis .control-state-controlled { color: #2f9e44; }
+/* Both non-CONTROLLED scopes read as a warning: the Router is telling the
+   operator it cannot vouch for what it controls. */
+.control-axis .control-state-unresolved { color: #e8590c; }
+.control-axis .control-state-reconciling { color: #f0a020; }
+.control-axis .control-state-unknown { color: #888; }
+
+.control-axis .control-instance {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  opacity: 0.85;
 }
 
 /* Profile */

@@ -1,0 +1,204 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "Physical Runtime Observation Client"
+# DocType: "Code"
+# CodeType: "Component"
+# System: "Gepetto"
+# Component: "Gepetto.EC.Router.Core.Observation"
+# FilePath: "Gepetto/EC/router/core/_observation.py"
+# Layer: "Infrastructure"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: >
+#   Router-side mirror of the BL-143 device-neutral physical runtime
+#   observation contract, plus observe_runtime: the typed Device Agent client
+#   that returns a RuntimeObservation and never raises. Transport, HTTP and
+#   payload failures become INDETERMINATE with a diagnostic — never ABSENT.
+# DocID: "runtime-observation-client-001"
+# Visibility: "Visible"
+# Calls:
+#   - "Device Agent HTTP API (/runtime/workload/*/observation)"
+# DependsOn:
+#   - "pip:httpx2"
+#   - "pip:pydantic"
+# ---
+
+"""
+Typed physical runtime observation — Router client for the Device Agent.
+
+The Router and the Device Agent are separate deployables, so the contract is
+MIRRORED here rather than imported: field names, enum values and the
+identity invariant are duplicated on purpose and must be changed in lockstep
+with `device_agents/app/core/models.py`.
+"""
+
+from datetime import UTC, datetime
+from enum import Enum
+from typing import Dict, Optional
+
+import httpx2
+from pydantic import BaseModel, Field, ValidationError, model_validator
+
+from ._agent_helpers import agent_get
+
+# Path template for the Device Agent's reconciliation observer. The legacy
+# boolean /runtime/container/{name}/running endpoint is NOT this and is not a
+# legal observer — see is_container_running in _health.py.
+OBSERVATION_PATH = "/runtime/workload/{name}/observation"
+
+
+class PresenceState(str, Enum):
+    """Whether a live incarnation of the workload physically exists.
+
+    ALIVE          — a live incarnation exists AND was identified.
+    ABSENT         — proven to have no live incarnation.
+    INDETERMINATE  — could not be established. The ONLY legal answer for any
+                     failure to observe. Absence is never inferred from failure.
+    """
+
+    ALIVE = "ALIVE"
+    ABSENT = "ABSENT"
+    INDETERMINATE = "INDETERMINATE"
+
+
+class ReadinessState(str, Enum):
+    """Whether the workload is able to serve — an INDEPENDENT axis, never
+    derived from presence."""
+
+    READY = "READY"
+    NOT_READY = "NOT_READY"
+    INDETERMINATE = "INDETERMINATE"
+
+
+class PhysicalEvidence(BaseModel):
+    """Raw observations plus a human-readable reason. `diagnostic` is always
+    populated when presence is INDETERMINATE."""
+
+    facts: Dict[str, str] = Field(default_factory=dict)
+    diagnostic: Optional[str] = None
+
+
+class RuntimeObservation(BaseModel):
+    """One typed physical observation of one workload at one instant.
+
+    Invariant: an incarnation identity is present IFF presence is ALIVE.
+    """
+
+    workload_name: str
+    instance_id: Optional[str] = Field(
+        default=None,
+        description=(
+            "Opaque incarnation identity, present iff ALIVE. Exact-comparison "
+            "only. Differs after a recreate, which is how the Router tells a "
+            "restarted workload from one that never stopped. A name or a port "
+            "is never an identity."
+        ),
+    )
+    presence: PresenceState
+    readiness: ReadinessState = ReadinessState.INDETERMINATE
+    physical_evidence: PhysicalEvidence = Field(default_factory=PhysicalEvidence)
+    observed_at: str
+
+    @model_validator(mode="after")
+    def _enforce_identity_invariant(self) -> "RuntimeObservation":
+        """Demote, never raise. An Agent claiming ALIVE without an identity has
+        told us something unusable, and the Router's answer to unusable is
+        INDETERMINATE — not a crash, and emphatically not ABSENT."""
+        if self.presence is PresenceState.ALIVE and not (self.instance_id or "").strip():
+            self.presence = PresenceState.INDETERMINATE
+            self.instance_id = None
+            reason = "ALIVE without incarnation identity is not a legal observation"
+            existing = self.physical_evidence.diagnostic
+            self.physical_evidence = self.physical_evidence.model_copy(
+                update={"diagnostic": f"{existing}; {reason}" if existing else reason}
+            )
+        elif self.presence is not PresenceState.ALIVE and self.instance_id is not None:
+            self.instance_id = None
+        return self
+
+
+def indeterminate(
+    workload_name: str,
+    diagnostic: str,
+    facts: Optional[Dict[str, str]] = None,
+) -> RuntimeObservation:
+    """Build the Router's own uncertainty verdict, stamped with the instant the
+    Router gave up rather than the instant the Agent observed."""
+    return RuntimeObservation(
+        workload_name=workload_name,
+        presence=PresenceState.INDETERMINATE,
+        readiness=ReadinessState.INDETERMINATE,
+        physical_evidence=PhysicalEvidence(facts=facts or {}, diagnostic=diagnostic),
+        observed_at=datetime.now(UTC).isoformat(),
+    )
+
+
+async def observe_runtime(
+    agent_url: str,
+    workload_name: str,
+    timeout: float = 10.0,
+) -> RuntimeObservation:
+    """Ask the Device Agent for a typed physical observation of one workload.
+
+    TOTAL: no exception escapes. Unreachable agent, timeout, HTTP error,
+    non-JSON body, schema violation and a reply about the wrong workload all
+    resolve to INDETERMINATE carrying a diagnostic. The caller therefore has
+    exactly three cases to handle and never has to guess what an exception
+    meant — the guess would be "absent", and acting on a wrong "absent" is how
+    a healthy runtime gets torn down.
+    """
+    path = OBSERVATION_PATH.format(name=workload_name)
+    observer_facts = {"observer_url": f"{agent_url}{path}"}
+
+    try:
+        payload = await agent_get(agent_url, path, timeout=timeout)
+    except httpx2.TimeoutException as e:
+        return indeterminate(
+            workload_name,
+            f"observation request timed out after {timeout}s: {e}",
+            observer_facts,
+        )
+    except httpx2.HTTPError as e:
+        # Covers transport errors AND raise_for_status HTTP status errors.
+        return indeterminate(
+            workload_name,
+            f"observation request failed: {type(e).__name__}: {e}",
+            observer_facts,
+        )
+    except Exception as e:
+        # agent_get raises ValueError for a non-JSON body; anything else here is
+        # unforeseen and is still uncertainty, not absence.
+        return indeterminate(
+            workload_name,
+            f"observation request error: {type(e).__name__}: {e}",
+            observer_facts,
+        )
+
+    if not isinstance(payload, dict):
+        return indeterminate(
+            workload_name,
+            f"unexpected observation payload type: {type(payload).__name__}",
+            observer_facts,
+        )
+
+    try:
+        observation = RuntimeObservation.model_validate(payload)
+    except ValidationError as e:
+        return indeterminate(
+            workload_name,
+            f"unexpected observation payload: {e.error_count()} schema violation(s): "
+            f"{e.errors(include_url=False)[:3]}",
+            observer_facts,
+        )
+
+    if observation.workload_name != workload_name:
+        return indeterminate(
+            workload_name,
+            "observation identifies a different workload: "
+            f"asked for {workload_name!r}, received {observation.workload_name!r}",
+            observer_facts,
+        )
+
+    return observation

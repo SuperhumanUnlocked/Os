@@ -28,6 +28,11 @@ tests/test_import_guard.py).
 Delegates to RegistryStore.update_status, which enforces the canonical status
 set {OFF, LOADING, RUNNING, ERROR}, valid transitions, idempotency on
 same-status writes, and the endpoint invariant for RUNNING.
+
+The two reconciliation methods (mark_dead_runtime_off, mark_alive_runtime_running)
+are mirror contracts: the caller states a verified physical fact and this layer
+owns which existing edges that fact requires, walked atomically. Neither method
+establishes the fact it is told.
 """
 from __future__ import annotations
 
@@ -76,6 +81,39 @@ class RuntimeLifecycleStore:
         status has no defined dead-runtime path.
         """
         return self._registry_store.reconcile_dead_runtime_to_off(
+            runtime_profile_id
+        )
+
+    def mark_alive_runtime_running(self, runtime_profile_id: str) -> bool:
+        """Converge a runtime whose physical presence is confirmed to RUNNING.
+
+        The mirror of mark_dead_runtime_off (concept D5b). By calling this the
+        caller ASSERTS three things it has already established:
+
+          - the runtime was observed ALIVE (not merely not-absent),
+          - the observed incarnation MATCHES this row (identity, not name —
+            a name survives a recreate and proves nothing),
+          - the row is a legitimate attach candidate.
+
+        None of that is checked here. This layer owns only the edges: which
+        existing transitions a confirmed-alive runtime must walk, and the
+        guarantee that it walks them atomically. A caller that writes on a
+        weaker fact than the three above silently corrupts the row, and no
+        assertion downstream will catch it.
+
+        ERROR is treated as a stale projection of a past failure rather than a
+        live fault, so it converges too (via OFF -> LOADING). The persisted
+        endpoint satisfies the RUNNING invariant; a non-Ollama row with an empty
+        endpoint cannot reach RUNNING and raises, leaving the row untouched.
+
+        Atomic: the row ends at RUNNING or stays exactly as it was. Already
+        RUNNING is a no-op and preserves runtime_status_since — re-observing a
+        runtime that never stopped is not a re-acquisition.
+
+        Returns True if the instance existed. Raises ValueError if an edge is
+        rejected.
+        """
+        return self._registry_store.reconcile_alive_runtime_to_running(
             runtime_profile_id
         )
 

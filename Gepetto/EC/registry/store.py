@@ -64,6 +64,23 @@ VALID_TRANSITIONS = {
 DEAD_RUNTIME_RECONCILE_PATH: dict[str, tuple[str, ...]] = {
     "LOADING": ("ERROR", "OFF"),
     "RUNNING": ("OFF",),
+    "ERROR":   ("OFF",),
+}
+
+# The mirror contract (BL-143 AP-2B, concept D5b): which existing edges a
+# runtime CONFIRMED alive walks forward to RUNNING. Adds no edge either — every
+# step below is already in VALID_TRANSITIONS, and the guard test walks both
+# tables against it so neither can drift.
+#
+# ERROR takes the long way round (OFF -> LOADING -> RUNNING) because ERROR has
+# no direct edge to either: a row reading ERROR while its runtime is provably
+# alive is a STALE PROJECTION of a past failure, not a live fault, and the graph
+# already says the only way out of ERROR is OFF.
+ALIVE_ATTACH_RECONCILE_PATH: dict[str, tuple[str, ...]] = {
+    "OFF":     ("LOADING", "RUNNING"),
+    "LOADING": ("RUNNING",),
+    "RUNNING": (),
+    "ERROR":   ("OFF", "LOADING", "RUNNING"),
 }
 
 # Runtimes considered always-on. The endpoint invariant in update_status()
@@ -163,7 +180,8 @@ _BOUNDS_FIELDS = {
 #   add/update/delete_instance, update_runtime_bounds
 #       -> durable-curated state (snapshot-worthy; written by their sanctioned
 #          owner, see the write-surface guard's per-method origins)
-#   update_status, reconcile_dead_runtime_to_off
+#   update_status, reconcile_dead_runtime_to_off,
+#   reconcile_alive_runtime_to_running
 #       -> runtime-lifecycle / transient (never a snapshot trigger)
 RAW_WRITE_METHODS = frozenset({
     "add_instance",
@@ -171,6 +189,7 @@ RAW_WRITE_METHODS = frozenset({
     "delete_instance",
     "update_status",
     "reconcile_dead_runtime_to_off",
+    "reconcile_alive_runtime_to_running",
     "update_runtime_bounds",
 })
 
@@ -567,6 +586,70 @@ class RegistryStore:
         Returns True if the instance existed, False if it did not.
         Raises ValueError if the current status has no defined dead-runtime path.
         """
+        return self._reconcile_along(
+            runtime_profile_id,
+            target="OFF",
+            path_table=DEAD_RUNTIME_RECONCILE_PATH,
+            contract="dead-runtime",
+        )
+
+    def reconcile_alive_runtime_to_running(self, runtime_profile_id: str) -> bool:
+        """Converge a runtime whose physical presence is confirmed to RUNNING.
+
+        The mirror of reconcile_dead_runtime_to_off (concept D5b). The caller
+        states the physical fact — this runtime is verifiably alive and is the
+        row's own incarnation — and the lifecycle layer decides which existing
+        edges that requires. Establishing the fact is emphatically NOT this
+        method's job: it writes on the caller's assertion, so a caller that has
+        not verified both liveness and identity will corrupt the row.
+
+        Adds no edge. ERROR walks the long way round (OFF -> LOADING -> RUNNING)
+        because the graph gives ERROR no other exit: a row reading ERROR while
+        its runtime is provably alive is a stale projection of a past failure,
+        not a live fault.
+
+        The whole walk is ONE transaction: the row ends at RUNNING or, if any
+        step fails, rolls back to exactly the status it had. It never comes to
+        rest in an intermediate OFF or LOADING, which would be a worse lie than
+        the status it replaced.
+
+        The RUNNING endpoint invariant is enforced by _apply_edge as on any
+        other path — a non-Ollama row with an empty endpoint cannot reach
+        RUNNING, and the ValueError rolls the traversal back.
+
+        Already RUNNING is a no-op: no write, runtime_status_since preserved,
+        because re-observing a runtime that never stopped did not re-acquire it.
+
+        Returns True if the instance existed, False if it did not.
+        Raises ValueError if an edge is rejected (illegal transition, or the
+        endpoint invariant), leaving the row exactly as it was.
+        """
+        return self._reconcile_along(
+            runtime_profile_id,
+            target="RUNNING",
+            path_table=ALIVE_ATTACH_RECONCILE_PATH,
+            contract="alive-attach",
+        )
+
+    def _reconcile_along(
+        self,
+        runtime_profile_id: str,
+        *,
+        target: str,
+        path_table: dict[str, tuple[str, ...]],
+        contract: str,
+    ) -> bool:
+        """One atomic reconciliation walk to `target` over existing legal edges.
+
+        Shared by both reconciliation contracts so the ATOMICITY rule lives in
+        exactly one place: the outer `with self._conn:` here is the only
+        transaction, and _apply_edge deliberately opens none — sqlite3 would
+        commit at each inner exit and publish the intermediate states the whole
+        design exists to hide.
+
+        Reaching `target` already is a no-op, so the lifecycle timestamp is
+        preserved rather than refreshed on a status that did not change.
+        """
         now = _now_iso()
         with self._conn:
             cur = self._conn.execute(
@@ -579,15 +662,15 @@ class RegistryStore:
                 return False
 
             current_status = row["runtime_status"] or "OFF"
-            if current_status == "OFF":
+            if current_status == target:
                 return True
 
-            path = DEAD_RUNTIME_RECONCILE_PATH.get(current_status)
+            path = path_table.get(current_status)
             if path is None:
                 raise ValueError(
-                    f"No dead-runtime reconciliation path from '{current_status}' "
+                    f"No {contract} reconciliation path from '{current_status}' "
                     f"for '{runtime_profile_id}'. "
-                    f"Defined from: {sorted(DEAD_RUNTIME_RECONCILE_PATH)}"
+                    f"Defined from: {sorted(path_table)}"
                 )
 
             for step in path:

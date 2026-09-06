@@ -13,7 +13,8 @@
 # Status: "Active"
 # Summary: >
 #   Stateless health polling and warmup functions extracted from RuntimeManager.
-#   is_container_running: Agent2 alive-guard check.
+#   is_container_running: Agent2 alive-guard check (boolean compatibility probe,
+#   not a BL-143 reconciliation observer — see core/_observation.py).
 #   health_poll: Backoff-based health endpoint polling with alive-guard.
 #   warmup: OpenAI-compatible warmup request to verify model readiness.
 # DocID: "health-helpers-001"
@@ -57,6 +58,14 @@ async def is_container_running(
         True  — container running (coldstart OK, keep waiting)
         False — container exited or removed (crash, abort immediately)
         None  — check failed (Agent2 error, keep polling)
+
+    NOT a BL-143 reconciliation observer. Its three values line up exactly with
+    presence (True/False/None <-> ALIVE/ABSENT/INDETERMINATE), but it carries no
+    incarnation identity, so it cannot tell a container apart from its
+    replacement: a workload that crashed and was restarted between two polls
+    reads as one uninterrupted run. Reconcilers use
+    _observation.observe_runtime; this stays as-is for the alive-guard below
+    and the bootstrap/service callers, whose semantics must not shift.
     """
     try:
         result = await agent_get(

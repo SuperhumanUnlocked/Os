@@ -34,6 +34,7 @@ import httpx2
 from fastapi import APIRouter, HTTPException
 
 from ..config.runtimes_schema import (
+    ControlState,
     HeavyChatRequest,
     HeavyChatResponse,
     HeavyLoadRequest,
@@ -43,6 +44,7 @@ from ..dtos.ui import (
     HeavyLoadResponse,
     HeavyProfileResponse,
     HeavyProfilesResponse,
+    HeavyRefreshResponse,
     HeavyResolvePreviewResponse,
     HeavyStopResponse,
     RuntimeStatusUiDTO,
@@ -197,11 +199,14 @@ async def get_status():
     """
     Get current Heavy Slot status.
 
-    Returns state, active profile, timing, and health check progress.
+    Returns the lifecycle axis (state, active profile, timing, health check
+    progress) and, since BL-143 AP-3, the control axis: control_state,
+    readiness, instance_id and the three ``can_*`` command flags.
 
-    Response model is the published ``RuntimeStatusUiDTO`` mediator;
-    the field set is identical to the legacy ``HeavyStatusResponse``
-    (pinned by mirror test in ``test_dtos_ui.py``).
+    Response model is the published ``RuntimeStatusUiDTO`` mediator; the field
+    set is pinned by the mirror test in ``test_dtos_ui.py``. The handler stays
+    a pure projection — ``get_status()`` is the single producer, and no control
+    fact is computed here.
     """
     manager = _get_manager()
     status = manager.get_status()
@@ -213,26 +218,89 @@ async def get_status():
 # POST /api/heavy/load
 # =============================================================================
 
+def _control_state_value(state) -> str:
+    """Render a control state whether it arrives as the enum or as its value.
+
+    `get_control_state()` answers the enum on RuntimeManager; the module-DI
+    seam admits stand-ins that mirror `get_status()`, where the same fact is
+    already a string. Normalising here keeps the refusal message identical
+    either way instead of printing `ControlState.UNRESOLVED` for one of them.
+    """
+    return getattr(state, "value", state)
+
+
+def _start_block_detail(manager) -> str:
+    """Name the fact behind `can_start() is False`, for the 409 body.
+
+    `can_start()` is a bare predicate: the UI renders it, but an API refusal
+    has to say WHY, or the caller is no better off than with the silent 202
+    this check replaces. Read in the same clause order `can_start()` itself
+    uses — control state, then attachment, then an operation in flight — so
+    the message and the verdict can never disagree about which fact blocks.
+
+    Total by construction: a message builder must never be the thing that
+    turns a refusal into a 500.
+    """
+    control_state = _control_state_value(manager.get_control_state())
+    if control_state != ControlState.CONTROLLED.value:
+        return (
+            f"Scope is {control_state}, not CONTROLLED - "
+            "refresh before starting a runtime"
+        )
+
+    attached = manager.get_attached_profile_id()
+    if attached is not None:
+        return (
+            f"{attached} is already attached - stop it, or refresh, before "
+            "starting another runtime"
+        )
+
+    if manager.is_operation_in_progress():
+        return "Another operation in progress"
+
+    return "Start is not available right now"
+
+
 @router.post("/load", status_code=202, response_model=HeavyLoadResponse)
 async def load_profile(request: HeavyLoadRequest):
     """
     Load a Heavy profile.
-    
+
     Returns 202 Accepted immediately. Poll /status for progress.
-    
+
     Errors:
     - 400: Profile not found
-    - 409: Another operation in progress
+    - 409: the start was refused. The detail names the blocking fact.
     """
     manager = _get_manager()
-    
+
+    # Start preconditions first, so a refusal carries its own reason instead of
+    # a generic "in progress". BL-143 AP-2B: an unresolved scope may not be
+    # started into, because the start script destroys any container of that
+    # name before it runs a new one.
     try:
-        can_load = manager.try_begin_load(request.profile_id)
+        refusal = manager.start_refusal(request.profile_id)
     except ValueError as e:
         # Profile not found
         raise HTTPException(status_code=400, detail=str(e)) from e
-    
-    if not can_load:
+
+    if refusal is not None:
+        logger.info("Load refused: %s", refusal)
+        raise HTTPException(status_code=409, detail=refusal)
+
+    # WO-7d M1: enforce the truth this same API publishes. `/status` says
+    # can_start:false, and until now `/load` still answered 202 and let the
+    # task refuse in a log line nobody reads (AP-4a S7: an attached READY
+    # runtime, 202 Accepted, container untouched, caller none the wiser).
+    # `start_refusal` above does not cover attachment, which is exactly the
+    # case the smoke hit. Consulted BEFORE try_begin_load so a refusal
+    # schedules nothing and changes no state.
+    if not manager.can_start():
+        detail = _start_block_detail(manager)
+        logger.info("Load refused (can_start is false): %s", detail)
+        raise HTTPException(status_code=409, detail=detail)
+
+    if not manager.try_begin_load(request.profile_id):
         raise HTTPException(
             status_code=409,
             detail="Another operation in progress"
@@ -261,18 +329,80 @@ async def load_profile(request: HeavyLoadRequest):
 @router.post("/stop", response_model=HeavyStopResponse)
 async def stop_profile():
     """
-    Stop current Heavy profile.
-    
-    If load is in progress, cancels it first.
-    Always returns 200 (idempotent).
+    Stop the canonical Heavy target.
+
+    If a load is in progress, cancels it first.
+
+    Errors:
+    - 409: no canonical stop target could be resolved, so nothing was
+      attempted. The detail names why. This replaces the former silent
+      200/ok:true, which reported success for a request that did nothing.
     """
     manager = _get_manager()
-    
+
     result = await manager.stop(cancel=True)
-    
-    logger.info(f"Stop completed: was_running={result['was_running']}, was_cancelled={result['was_cancelled']}")
-    
-    return HeavyStopResponse(**result)
+
+    if not result["ok"]:
+        logger.info("Stop refused: %s", result["reason"])
+        raise HTTPException(status_code=409, detail=result["reason"])
+
+    logger.info(
+        "Stop completed: was_running=%s, was_cancelled=%s, reason=%s",
+        result["was_running"], result["was_cancelled"], result["reason"],
+    )
+
+    # Field-by-field, and `reason` now among them: AP-3 published it on the
+    # response contract, because an ok-but-unverified stop is precisely the
+    # outcome an operator must be told about rather than left to infer.
+    return HeavyStopResponse(
+        ok=result["ok"],
+        was_running=result["was_running"],
+        was_cancelled=result["was_cancelled"],
+        reason=result["reason"],
+    )
+
+
+# =============================================================================
+# POST /api/heavy/refresh
+# =============================================================================
+
+# `HeavyRefreshResponse` now lives in `dtos/ui/runtime.py` (BL-143 AP-3): the
+# control facts it carries became UI contract when `/status` began publishing
+# the same axis, and the published UI contract has one home.
+
+
+@router.post("/refresh", response_model=HeavyRefreshResponse)
+async def refresh_runtime_state():
+    """
+    Re-reconcile the Heavy scope: observe, settle control, evaluate readiness.
+
+    Operator-triggered only — there is no background loop and no watchdog.
+
+    Errors:
+    - 409: another operation is in progress; nothing was observed or changed.
+    """
+    manager = _get_manager()
+
+    outcome = await manager.refresh()
+
+    if not outcome.ok:
+        logger.info("Refresh refused: %s", outcome.reason)
+        raise HTTPException(status_code=409, detail=outcome.reason)
+
+    logger.info(
+        "Refresh completed: control_state=%s readiness=%s attached=%s",
+        outcome.control_state, outcome.readiness, outcome.attached_profile_id,
+    )
+
+    # Field-by-field: `ok` and `reason` are transport concerns already expressed
+    # by the status code, and must not leak into the response contract.
+    return HeavyRefreshResponse(
+        control_state=outcome.control_state,
+        readiness=outcome.readiness,
+        attached_profile_id=outcome.attached_profile_id,
+        instance_id=outcome.instance_id,
+        diagnostics=list(outcome.diagnostics),
+    )
 
 
 # =============================================================================

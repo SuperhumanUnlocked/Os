@@ -41,18 +41,26 @@ class RuntimeClient extends GepettoApiClient {
    * GET /api/heavy/status
    * Heavy-lane runtime daemon status as RuntimeStatusUiDTO (mediator DTO).
    *
-   * Mirrors the legacy heavy-slot state machine. `state` is uppercase
+   * Mirrors the heavy-slot state machine. `state` is uppercase
    * (HeavyState enum: STOPPED, STARTING, CHECKING, WARMING, READY,
-   * STOPPING, ERROR — see Gepetto/EC/router/config/runtimes_schema.py).
+   * RUNNING, STOPPING, ERROR — see
+   * Gepetto/EC/router/config/runtimes_schema.py). RUNNING is the
+   * re-acquisition state: a runtime this Router did NOT start, verified
+   * alive and attached at startup, and deliberately NOT READY because
+   * this process never ran the health poll for that incarnation. It was
+   * missing from this list, and from every state set in the UI, until
+   * BL-143 AP-3.
    * Intentionally distinct from the per-profile uppercase enum on
    * RuntimeProfileDTO (OFF/LOADING/RUNNING/ERROR). Two state machines,
-   * see Gepetto/EC/router/dtos/ui/runtime.py docstring. The DTO
-   * example payload in runtime.py uses lowercase — the live endpoint
-   * returns uppercase per HeavyState enum.
+   * see Gepetto/EC/router/dtos/ui/runtime.py docstring.
    *
-   * @returns {Promise<object>} RuntimeStatusUiDTO. Carries:
+   * @returns {Promise<object>} RuntimeStatusUiDTO. Carries the lifecycle axis:
    *   state, active_profile_id, active_runtime, since, last_error,
-   *   activity, health_checks, warnings.
+   *   activity, health_checks, warnings — and the control axis (AP-3):
+   *   control_state (RECONCILING|CONTROLLED|UNRESOLVED),
+   *   readiness (READY|NOT_READY|INDETERMINATE), instance_id,
+   *   can_start, can_stop, can_refresh. The control axis is rendered by
+   *   the UI, never derived from it.
    * @throws {Error} On non-2xx response.
    */
   async getHeavyStatus() {

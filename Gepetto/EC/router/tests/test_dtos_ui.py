@@ -249,6 +249,8 @@ class TestClientRuntimeStatusDTO:
 class TestRuntimeStatusUiDTO:
     """Response model for /router/api/heavy/status."""
 
+    # Lifecycle axis (BL-051) + control axis (BL-143 AP-3, extended by AP-X
+    # with `control_diagnostic`). Fifteen names.
     EXPECTED_INPUT_FIELDS = {
         "state",
         "active_profile_id",
@@ -258,15 +260,78 @@ class TestRuntimeStatusUiDTO:
         "activity",
         "health_checks",
         "warnings",
+        "control_state",
+        "readiness",
+        "instance_id",
+        "can_start",
+        "can_stop",
+        "can_refresh",
+        "control_diagnostic",
+    }
+
+    CONTROL_FIELDS = {
+        "control_state",
+        "readiness",
+        "instance_id",
+        "can_start",
+        "can_stop",
+        "can_refresh",
+        "control_diagnostic",
     }
 
     def test_input_fields_match_contract(self):
         assert set(RuntimeStatusUiDTO.model_fields.keys()) == self.EXPECTED_INPUT_FIELDS
+        assert len(self.EXPECTED_INPUT_FIELDS) == 15
 
     def test_state_is_plain_str(self):
         """State stays `str` (not Literal[...]) — see runtime.py docstring."""
         hints = get_type_hints(RuntimeStatusUiDTO)
         assert hints["state"] is str
+
+    def test_control_axis_is_required_with_no_defaults(self):
+        """A control fact the producer forgot must fail loudly, not default.
+
+        BL-143 AP-3: these six are the backend truth the UI renders instead of
+        deriving. A default here would let a stale or missing value reach the
+        operator looking exactly like a real one.
+        """
+        for name in self.CONTROL_FIELDS:
+            assert RuntimeStatusUiDTO.model_fields[name].is_required(), (
+                f"{name} must be required"
+            )
+
+    def test_can_flags_are_strictly_bool(self):
+        hints = get_type_hints(RuntimeStatusUiDTO)
+        for name in ("can_start", "can_stop", "can_refresh"):
+            assert hints[name] is bool, f"{name} should be bool"
+
+    def test_control_state_and_readiness_are_plain_str(self):
+        """Same reasoning as `state`: str, not Literal[...].
+
+        The vocabularies are documented on the field descriptions; pinning them
+        as enums here would tighten the contract the UI consumes.
+        """
+        hints = get_type_hints(RuntimeStatusUiDTO)
+        assert hints["control_state"] is str
+        assert hints["readiness"] is str
+
+    def test_instance_id_is_optional(self):
+        hints = get_type_hints(RuntimeStatusUiDTO)
+        assert type(None) in hints["instance_id"].__args__
+
+    def test_control_axis_omission_is_a_validation_error(self):
+        """Constructing without the control axis must raise, not silently pass."""
+        with pytest.raises(ValidationError):
+            RuntimeStatusUiDTO(
+                state="STOPPED",
+                active_profile_id=None,
+                active_runtime=None,
+                since="2026-05-03T09:00:00+00:00",
+                last_error=None,
+                activity=None,
+                health_checks=None,
+                warnings=[],
+            )
 
     def test_optional_string_fields(self):
         hints = get_type_hints(RuntimeStatusUiDTO)
@@ -279,7 +344,7 @@ class TestRuntimeStatusUiDTO:
 
     def test_warnings_default_is_constructible_as_list(self):
         dto = RuntimeStatusUiDTO(
-            state="idle",
+            state="STOPPED",
             active_profile_id=None,
             active_runtime=None,
             since="2026-05-03T09:00:00+00:00",
@@ -287,6 +352,13 @@ class TestRuntimeStatusUiDTO:
             activity=None,
             health_checks=None,
             warnings=[],
+            control_state="CONTROLLED",
+            readiness="NOT_READY",
+            instance_id=None,
+            can_start=True,
+            can_stop=False,
+            can_refresh=True,
+            control_diagnostic=None,
         )
         assert dto.warnings == []
 
@@ -296,3 +368,56 @@ class TestRuntimeStatusUiDTO:
         for example in examples:
             dto = RuntimeStatusUiDTO(**example)
             assert dto.model_dump() == example
+
+    def test_control_diagnostic_is_optional_str(self):
+        hints = get_type_hints(RuntimeStatusUiDTO)
+        assert type(None) in hints["control_diagnostic"].__args__
+        assert str in hints["control_diagnostic"].__args__
+
+    def test_only_the_unresolved_example_carries_a_diagnostic(self):
+        """BL-143 AP-X. The field answers "why is the scope unresolved", so it
+        is text in exactly the example that is UNRESOLVED and None in the rest.
+        A reason sitting beside CONTROLLED would be a stale claim, which is
+        worse than no claim at all."""
+        for example in _examples(RuntimeStatusUiDTO):
+            if example["control_state"] == "UNRESOLVED":
+                assert example["control_diagnostic"], example
+                assert isinstance(example["control_diagnostic"], str)
+            else:
+                assert example["control_diagnostic"] is None, example
+
+    def test_examples_use_the_uppercase_heavy_state_vocabulary(self):
+        """The examples ARE the shape contract the UI reads (see dtos/ui docstring).
+
+        They carried lowercase `running` / `idle` while `get_status()` has always
+        emitted `HeavyState` values, which are uppercase. BL-143 AP-3 corrected
+        them; this pins the correction so the drift cannot return.
+        """
+        allowed = {
+            "STOPPED", "STARTING", "CHECKING", "WARMING",
+            "READY", "RUNNING", "STOPPING", "ERROR",
+        }
+        for example in _examples(RuntimeStatusUiDTO):
+            assert example["state"] in allowed, example["state"]
+
+    def test_examples_carry_the_control_axis(self):
+        allowed_control = {"RECONCILING", "CONTROLLED", "UNRESOLVED"}
+        allowed_readiness = {"READY", "NOT_READY", "INDETERMINATE"}
+        for example in _examples(RuntimeStatusUiDTO):
+            assert self.CONTROL_FIELDS <= set(example)
+            assert example["control_state"] in allowed_control
+            assert example["readiness"] in allowed_readiness
+
+    def test_examples_cover_the_re_acquired_runtime(self):
+        """The case AP-3 exists for: RUNNING under an UNRESOLVED scope.
+
+        Start refused, stop offered — the combination a UI deriving control
+        truth from `state` alone would get wrong.
+        """
+        examples = _examples(RuntimeStatusUiDTO)
+        reacquired = [ex for ex in examples if ex["state"] == "RUNNING"]
+        assert reacquired, "expected an example for the re-acquisition case"
+        for example in reacquired:
+            assert example["control_state"] == "UNRESOLVED"
+            assert example["can_start"] is False
+            assert example["can_stop"] is True

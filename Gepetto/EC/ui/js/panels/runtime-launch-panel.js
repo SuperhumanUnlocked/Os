@@ -38,10 +38,10 @@ DependsOn: []
 //     explicit operator pick is store.setManualRuntime(slot, rt).
 //   * the selector lock is store.isSelectorLocked(slot) (congruent with the
 //     legacy {READY,STARTING,CHECKING,WARMING} condition, widened by the store
-//     to also lock on RECOVERY_RUNNING / UNKNOWN_RUNNING_PROFILE).
+//     to also lock on the store's attribution sentinels).
 //   * ALL runtime-launch localStorage lives behind the store's preference API.
 //   * recovery/stale states (UNKNOWN_RUNNING_PROFILE / UNKNOWN_STATUS_STALE /
-//     RECOVERY_RUNNING / OFF) replace the old silent force-OFF branch.
+//     re-acquired / OFF) replace the old silent force-OFF branch.
 // activate() = render + subscribe; deactivate() = unsubscribe (pairing is
 // mandatory — a leaked subscription breeds a renderer per tab switch).
 //
@@ -90,8 +90,15 @@ class RuntimeLaunchPanel {
     // Composite key `${slot}-${runtime}` for all per-slot-per-runtime handlers.
     this.boundStartHandlers = {};
     this.boundStopHandlers = {};
+    this.boundRefreshHandlers = {};
     this.boundProfileChangeHandlers = {};
     this.boundLowLevelHandlers = {};
+
+    // Controls with a request in flight ('start' | 'stop' | 'refresh'). Purely
+    // a transport affordance: the gating helper turns these into a temporary
+    // refusal, and the next snapshot-driven repaint clears them. It can never
+    // enable a control the backend refused.
+    this._busyControls = new Set();
     // Composite key `${slot}` for runtime-selector dropdowns.
     this.boundRuntimeSelectHandlers = {};
     // Composite keys: `card-${slot}`, `pg-${slot}-${runtime}`.
@@ -445,6 +452,14 @@ class RuntimeLaunchPanel {
           stopBtn.addEventListener('click', this.boundStopHandlers[key]);
         }
 
+        const refreshBtn = document.getElementById(`btn-refresh-${slot}-${rt}`);
+        if (refreshBtn) {
+          this.boundRefreshHandlers[key] = (e) => {
+            e.preventDefault(); e.stopPropagation(); this.handleRefresh(slot, rt);
+          };
+          refreshBtn.addEventListener('click', this.boundRefreshHandlers[key]);
+        }
+
         const selector = document.getElementById(`profile-select-${slot}-${rt}`);
         if (selector) {
           this.boundProfileChangeHandlers[key] = (e) => this.handleProfileChange(slot, rt, e);
@@ -463,16 +478,21 @@ class RuntimeLaunchPanel {
       const btn = document.getElementById(`btn-stop-${key}`);
       if (btn && handler) btn.removeEventListener('click', handler);
     }
+    for (const [key, handler] of Object.entries(this.boundRefreshHandlers)) {
+      const btn = document.getElementById(`btn-refresh-${key}`);
+      if (btn && handler) btn.removeEventListener('click', handler);
+    }
     for (const [key, handler] of Object.entries(this.boundProfileChangeHandlers)) {
       const sel = document.getElementById(`profile-select-${key}`);
       if (sel && handler) sel.removeEventListener('change', handler);
     }
     this.boundStartHandlers = {};
     this.boundStopHandlers = {};
+    this.boundRefreshHandlers = {};
     this.boundProfileChangeHandlers = {};
   }
 
-  // === Start/Stop ===
+  // === Start/Stop/Refresh ===
   // Handlers call the Heavy/Ollama clients exactly as before, then poke the
   // store for an immediate status refresh — no optimistic local state writes
   // (the store is the single source of runtime status).
@@ -488,6 +508,36 @@ class RuntimeLaunchPanel {
       btn.disabled = true;
       btn.textContent = '…';
     }
+  }
+
+  /**
+   * Mark a control in flight and repaint through the gating helper, so the
+   * in-flight refusal and the backend's refusals are applied by one code path.
+   */
+  _beginControl(name, btnId) {
+    this._busyControls.add(name);
+    this._markButtonBusy(btnId);
+  }
+
+  /** Release the in-flight latch; the next repaint reconciles from truth. */
+  _endControl(name) {
+    this._busyControls.delete(name);
+  }
+
+  /**
+   * Operator-facing text for a failed command.
+   *
+   * The server's `detail` IS the message (BL-143 AP-3): the START gate's
+   * refusal, the stop that resolved no target, the refresh that raced another
+   * operation. A 409 is a refusal with a reason, not an anonymous conflict, so
+   * it is shown as such rather than replaced with a fixed literal.
+   */
+  _commandFailureText(verb, error) {
+    const detail = error && error.detail ? error.detail : null;
+    if (error && error.status === 409) {
+      return detail ? `${verb} refused: ${detail}` : `${verb} refused (409)`;
+    }
+    return `${verb} failed: ${detail || (error && error.message) || 'unknown error'}`;
   }
 
   async handleStart(slot, runtimeId) {
@@ -508,27 +558,40 @@ class RuntimeLaunchPanel {
     const hasOverrides = Object.keys(overrides).length > 0;
 
     if (state?.lastResolved?.status !== 'ok' || state?.lastResolved?.validated !== true) {
-      this.showFeedback(slot, runtimeId, 'error', 'Device launch validation is unavailable');
+      // BL-143 AP-X (smoke finding 3): the gate itself is unchanged — server
+      // truth still decides, and no Start goes out without a validated
+      // preview. What changes is what the operator is told. "Unavailable"
+      // described a dead end; in practice the preview is simply absent or was
+      // captured while the Agent was down, and asking for one fixes it. So
+      // say that, and ask.
+      this.renewResolvePreviews();
+      this.showFeedback(
+        slot, runtimeId, 'info',
+        'Validating launch parameters… try Start again in a moment.',
+      );
       return;
     }
 
     console.log(`[RuntimeLaunchPanel] Starting ${slot}/${runtimeId}:`, profileId, 'overrides:', overrides);
 
-    this._markButtonBusy(`btn-start-${slot}-${runtimeId}`);
+    this._beginControl('start', `btn-start-${slot}-${runtimeId}`);
     try {
       await this.heavyClient.load(profileId, hasOverrides ? overrides : null);
 
       this.showFeedback(slot, runtimeId, 'info', `Loading ${profileId}...`);
 
-      if (store) store.pokePoll();
-
     } catch (e) {
       console.error(`[RuntimeLaunchPanel] Start failed:`, e);
-      if (e.status === 409) {
-        this.showFeedback(slot, runtimeId, 'warning', 'Operation in progress');
-      } else {
-        this.showFeedback(slot, runtimeId, 'error', `Start failed: ${e.message}`);
-      }
+      // 409 carries the START gate's own refusal reason (an unresolved scope,
+      // an operation already running). Show it — the operator cannot act on
+      // "Operation in progress", which is what this used to say regardless.
+      this.showFeedback(
+        slot, runtimeId,
+        e.status === 409 ? 'warning' : 'error',
+        this._commandFailureText('Start', e),
+      );
+    } finally {
+      this._endControl('start');
       if (store) store.pokePoll();
     }
   }
@@ -541,17 +604,82 @@ class RuntimeLaunchPanel {
     const store = this._getStore();
     console.log(`[RuntimeLaunchPanel] Stopping ${slot}/${runtimeId}`);
 
-    this._markButtonBusy(`btn-stop-${slot}-${runtimeId}`);
+    this._beginControl('stop', `btn-stop-${slot}-${runtimeId}`);
     try {
       // POST /api/heavy/stop takes no id — stops the singleton heavy runtime.
-      // This is also the Recovery-stop path for UNKNOWN_RUNNING_PROFILE.
-      await this.heavyClient.stop();
-      this.showFeedback(slot, runtimeId, 'info', 'Stopping...');
-      if (store) store.pokePoll();
+      const result = await this.heavyClient.stop();
+
+      // `ok: true` does NOT mean "gone". The manager reports an UNVERIFIED
+      // stop — command issued, disappearance unconfirmed — through `reason`,
+      // and the operator must be told rather than left to infer it from a
+      // green "Stopping...". The whole response used to be discarded here.
+      if (result && result.reason) {
+        this.showFeedback(slot, runtimeId, 'warning', `Stop: ${result.reason}`);
+      } else {
+        this.showFeedback(slot, runtimeId, 'info', 'Stopping...');
+      }
 
     } catch (e) {
       console.error(`[RuntimeLaunchPanel] Stop failed:`, e);
-      this.showFeedback(slot, runtimeId, 'error', `Stop failed: ${e.message}`);
+      // 409: no canonical stop target resolved, so nothing was attempted. The
+      // detail names why.
+      this.showFeedback(
+        slot, runtimeId,
+        e.status === 409 ? 'warning' : 'error',
+        this._commandFailureText('Stop', e),
+      );
+    } finally {
+      this._endControl('stop');
+      if (store) store.pokePoll();
+    }
+  }
+
+  /**
+   * Refresh: the third control operation (BL-143 AP-3).
+   *
+   * Re-reconciles the Heavy scope — observe, settle control, evaluate
+   * readiness. Operator-triggered only; there is no background loop on either
+   * side, so this is the ONLY way an UNRESOLVED scope becomes CONTROLLED
+   * without a restart. The endpoint existed since AP-2B and had no UI at all.
+   */
+  async handleRefresh(slot, runtimeId) {
+    if (runtimeId === 'ollama') return;
+
+    const store = this._getStore();
+    console.log(`[RuntimeLaunchPanel] Refreshing ${slot}/${runtimeId}`);
+
+    this._beginControl('refresh', `btn-refresh-${slot}-${runtimeId}`);
+    try {
+      const result = await this.heavyClient.refresh();
+      const control = result?.control_state || 'UNKNOWN';
+      const readiness = result?.readiness || 'UNKNOWN';
+      const level = control === 'CONTROLLED' ? 'info' : 'warning';
+      this.showFeedback(
+        slot, runtimeId, level,
+        `Refreshed: ${control} / readiness ${readiness}`,
+      );
+      if (Array.isArray(result?.diagnostics) && result.diagnostics.length) {
+        // Diagnostics are one line per observed row — useful when the scope
+        // stayed UNRESOLVED, too long for the inline feedback strip.
+        console.info('[RuntimeLaunchPanel] Refresh diagnostics:', result.diagnostics);
+      }
+
+      // BL-143 AP-X (smoke finding 3): a preview cached while the Agent was
+      // down never renewed itself, so Start kept refusing with "Device launch
+      // validation is unavailable" long after the Agent came back. A refresh
+      // is the operator saying "look again" — the launch preview is part of
+      // what has to be looked at.
+      this.renewResolvePreviews();
+
+    } catch (e) {
+      console.error(`[RuntimeLaunchPanel] Refresh failed:`, e);
+      this.showFeedback(
+        slot, runtimeId,
+        e.status === 409 ? 'warning' : 'error',
+        this._commandFailureText('Refresh', e),
+      );
+    } finally {
+      this._endControl('refresh');
       if (store) store.pokePoll();
     }
   }
@@ -630,6 +758,51 @@ class RuntimeLaunchPanel {
     this.updateAccordionTitles();
     this.updateCardNotices();
     this.updateOllamaDropdown();
+    this.renewPreviewsOnRecovery();
+  }
+
+  /**
+   * Renew the launch preview when the Heavy lane comes back (BL-143 AP-X).
+   *
+   * The second half of smoke finding 3. A refresh is one way the Agent returns;
+   * the other is the poll simply succeeding again after a stale window, with
+   * nobody pressing anything. Both leave the same wreckage — a `lastResolved`
+   * captured while the Agent was unreachable — so both have to clear it.
+   *
+   * Edge-triggered on stale -> live. Level-triggering would re-resolve on every
+   * 2 s snapshot, which is a preview storm, and the first paint (INIT) is not a
+   * recovery.
+   */
+  renewPreviewsOnRecovery() {
+    const store = this._getStore();
+    if (!store) return;
+    const quality = store.getStatusQuality();
+    const wasStale = this._lastStatusQuality === 'UNKNOWN_STATUS_STALE';
+    this._lastStatusQuality = quality;
+    if (wasStale && quality !== 'UNKNOWN_STATUS_STALE') {
+      console.log('[RuntimeLaunchPanel] Heavy lane recovered — renewing previews');
+      this.renewResolvePreviews();
+    }
+  }
+
+  /**
+   * Re-resolve the selected Heavy profile of every slot.
+   *
+   * Drops `lastResolved` first: a stale preview must not answer the Start gate
+   * while the new one is in flight, and `executeResolvePreview` is what makes
+   * the fresh answer. Ollama has no preview and is skipped.
+   */
+  renewResolvePreviews() {
+    for (const { slot_id: slot } of this._clientSlots) {
+      for (const rt of RUNTIME_OPTIONS) {
+        if (rt === 'ollama') continue;
+        const state = this.overrideState[slot]?.[rt];
+        if (!state) continue;
+        if (!this.selectedProfiles[slot]?.[rt]) continue;
+        state.lastResolved = null;
+        this.executeResolvePreview(slot, rt);
+      }
+    }
   }
 
   /**
@@ -732,11 +905,14 @@ class RuntimeLaunchPanel {
       const accordion = document.getElementById(`rtl-accordion-${slot}`);
       if (!accordion) continue;
 
+      // BL-143 AP-X (smoke finding 1): ONE status readout, in the Active
+      // Profile block. The summary line used to carry a second copy of this
+      // exact string directly beneath the Start button — the pre-BL placement,
+      // kept alive after the control axis started saying the same thing a few
+      // pixels lower. The lamp still encodes state in the collapsed header.
       const text = this.getSmartStateText(state);
       const bodyText = accordion.querySelector('.state-text');
-      const inlineText = accordion.querySelector('.state-text-inline');
       if (bodyText) bodyText.textContent = text;
-      if (inlineText) inlineText.textContent = text;
     }
   }
 
@@ -799,8 +975,15 @@ class RuntimeLaunchPanel {
           : 'Health Check...';
       case 'WARMING': return 'Warming up...';
       case 'READY': return 'Ready';
+      // HeavyState.RUNNING — a runtime this Router did NOT start, verified
+      // alive and attached at startup. It has no health-poll result for this
+      // incarnation, so it is deliberately NOT "Ready". Before BL-143 AP-3 it
+      // had no case at all and fell through to `default`, rendering the raw
+      // token "RUNNING".
+      case 'RUNNING': return 'Running (re-acquired)';
       case 'STOPPING': return 'Stopping...';
-      case 'RECOVERY_RUNNING': return 'Recovered (registry)';
+      // Attribution fallback only: the runtime is live but cannot be tied to a
+      // (slot, profile). It gates nothing — the can_* flags do that.
       case 'UNKNOWN_RUNNING_PROFILE': return 'Running (profile unresolved)';
       case 'UNKNOWN': return 'Checking...';
       case 'ERROR': return state.last_error
@@ -811,18 +994,28 @@ class RuntimeLaunchPanel {
   }
 
   /**
-   * Single-active-per-client UI rule + recovery/stale states. Selector lock and per-runtime
-   * running indication come from the store (isSelectorLocked / getRuntimeState).
-   * Recovery/stale overrides sit on top of the legacy button conditions:
-   *   UNKNOWN_STATUS_STALE    → Start+Stop disabled
-   *   UNKNOWN_RUNNING_PROFILE → Start disabled, Stop enabled "Recovery stop"
-   *   RECOVERY_RUNNING        → Stop enabled
-   *   OFF                     → Start enabled, Stop disabled
+   * Paint the controls from backend truth.
+   *
+   * BL-143 AP-3: the state-name ladder is gone. Start/Stop/Refresh come from
+   * `can_start` / `can_stop` / `can_refresh` through the one shared helper
+   * (runtime-control-gating.js), which the renderer's initial paint uses too —
+   * there is no second copy to diverge. No button path reads a state name, so
+   * a state the UI does not know (HeavyState.RUNNING was exactly that) can no
+   * longer read as "startable".
+   *
+   * The selector lock and the profile dropdown still read lifecycle state:
+   * those are not control decisions, they are "is this runtime busy" questions,
+   * and the store answers them from its own state sets.
    */
   updateButtonStates() {
     const store = this._getStore();
     if (!store) return;
     const stale = store.getStatusQuality() === 'UNKNOWN_STATUS_STALE';
+    const heavy = store.getActiveHeavy();
+    const gate = window.RuntimeControlGating.decide(heavy, {
+      stale, busy: this._busyControls,
+    });
+    const why = window.RuntimeControlGating.explain(heavy, { stale });
 
     for (const { slot_id: slot } of this._clientSlots) {
       const locked = store.isSelectorLocked(slot);
@@ -831,39 +1024,25 @@ class RuntimeLaunchPanel {
 
       for (const rt of RUNTIME_OPTIONS) {
         const state = store.getRuntimeState(slot, rt).state;
-        const thisActive = [
-          'READY', 'STARTING', 'CHECKING', 'WARMING',
-          'RECOVERY_RUNNING', 'UNKNOWN_RUNNING_PROFILE',
-        ].includes(state);
-        const otherActive = locked && !thisActive;
 
-        // Legacy base conditions (congruent with the pre-store panel).
-        let startDisabled = thisActive || state === 'UNKNOWN' || otherActive;
-        let stopDisabled = ['OFF', 'STOPPED', 'STOPPING', 'UNKNOWN'].includes(state);
-        let stopLabel = 'Stop';
+        const apply = (id, decision) => {
+          const btn = document.getElementById(id);
+          if (!btn) return;
+          btn.disabled = decision.disabled;
+          // Reconciled from truth each repaint — this is what clears the
+          // in-flight '…' affordance.
+          btn.textContent = decision.label;
+        };
 
-        // Recovery/stale overrides.
-        if (stale) {
-          startDisabled = true;
-          stopDisabled = true;
-        } else if (state === 'UNKNOWN_RUNNING_PROFILE') {
-          startDisabled = true;
-          stopDisabled = false;
-          stopLabel = 'Recovery stop';
-        } else if (state === 'RECOVERY_RUNNING') {
-          stopDisabled = false;
-        }
+        apply(`btn-start-${slot}-${rt}`, gate.start);
+        apply(`btn-stop-${slot}-${rt}`, gate.stop);
+        apply(`btn-refresh-${slot}-${rt}`, gate.refresh);
 
-        const startBtn = document.getElementById(`btn-start-${slot}-${rt}`);
-        if (startBtn) {
-          startBtn.disabled = startDisabled;
-          startBtn.textContent = 'Start';   // reconcile from truth; clears the F-C press affordance
-        }
-
-        const stopBtn = document.getElementById(`btn-stop-${slot}-${rt}`);
-        if (stopBtn) {
-          stopBtn.disabled = stopDisabled;
-          stopBtn.textContent = stopLabel;   // already reconciled each repaint (clears '…')
+        const group = document.querySelector(
+          `#btn-start-${slot}-${rt}`
+        )?.parentElement;
+        if (group && group.classList.contains('runtime-buttons')) {
+          group.title = why;
         }
 
         const profileSel = document.getElementById(`profile-select-${slot}-${rt}`);
@@ -876,17 +1055,90 @@ class RuntimeLaunchPanel {
         }
       }
     }
+
+    this.updateControlAxisDisplay();
   }
 
   /**
-   * Inline per-card notices: recovery/stale conditions + reconcile UX. Priority:
-   * stale > unattributable-running > recovered-from-registry > reconcile-restored
-   * > "other runtime still running" hint.
+   * Repaint the control-axis readout (control_state / readiness / instance_id).
+   *
+   * Rendered OVER the lifecycle state: an UNRESOLVED scope is invisible in
+   * `state`, and it is exactly what an operator needs to see before deciding
+   * whether to trust what the workbench is showing.
+   */
+  updateControlAxisDisplay() {
+    const store = this._getStore();
+    if (!store) return;
+    const heavy = store.getActiveHeavy();
+    const control = heavy.controlState || 'UNKNOWN';
+    const readiness = heavy.readiness || 'UNKNOWN';
+
+    for (const { slot_id: slot } of this._clientSlots) {
+      for (const rt of RUNTIME_OPTIONS) {
+        if (rt === 'ollama') continue;
+        const host = document.getElementById(`control-axis-${slot}-${rt}`);
+        if (!host) continue;
+
+        const stateEl = host.querySelector('.control-state');
+        if (stateEl) {
+          stateEl.textContent = control;
+          stateEl.className = `control-state control-state-${String(control).toLowerCase()}`;
+        }
+        const readyEl = host.querySelector('.control-readiness');
+        if (readyEl) readyEl.textContent = `readiness: ${readiness}`;
+
+        const instEl = host.querySelector('.control-instance');
+        if (instEl) {
+          const full = heavy.instanceId ? String(heavy.instanceId) : '';
+          if (full) {
+            const short = full.length > 12 ? `${full.slice(0, 12)}…` : full;
+            instEl.textContent = `instance: ${short}`;
+            instEl.title = full;
+            instEl.hidden = false;
+          } else {
+            instEl.hidden = true;
+          }
+        }
+
+        // BL-143 AP-X: the UNRESOLVED reason, created and removed live.
+        //
+        // The initial paint only emits this element when the scope is ALREADY
+        // unresolved, and the interesting case is the scope that BECOMES
+        // unresolved while the operator is watching. So it is created on
+        // demand here and removed the moment the scope resolves — the reason
+        // must not outlive the state it explains.
+        const showDiagnostic =
+          control === 'UNRESOLVED' && !!heavy.controlDiagnostic;
+        let diagEl = host.querySelector('.control-diagnostic');
+        if (showDiagnostic) {
+          if (!diagEl) {
+            diagEl = document.createElement('div');
+            diagEl.className = 'control-diagnostic';
+            host.appendChild(diagEl);
+          }
+          diagEl.textContent = heavy.controlDiagnostic;
+          diagEl.title = heavy.controlDiagnostic;
+        } else if (diagEl) {
+          diagEl.remove();
+        }
+      }
+    }
+  }
+
+  /**
+   * Inline per-card notices. Priority (BL-143 AP-3):
+   * stale > unresolved scope > reconciling scope > unattributable-running >
+   * reconcile-restored > "other runtime still running" hint.
+   *
+   * The two control-state notices outrank the lifecycle ones deliberately: a
+   * scope the Router cannot vouch for is a more important thing to say than
+   * anything `state` can express.
    */
   updateCardNotices() {
     const store = this._getStore();
     if (!store) return;
     const stale = store.getStatusQuality() === 'UNKNOWN_STATUS_STALE';
+    const heavy = store.getActiveHeavy();
 
     for (const { slot_id: slot } of this._clientSlots) {
       const card = document.querySelector(`.runtime-card[data-slot="${slot}"]`);
@@ -902,10 +1154,14 @@ class RuntimeLaunchPanel {
 
       if (stale) {
         html = '⚠️ Runtime status unavailable (stale) — controls disabled until it recovers.';
+      } else if (heavy.controlState === 'UNRESOLVED') {
+        // The scope fact, over the lifecycle state. Start is refused here and
+        // Stop is not, which is the backend's decision, not a UI heuristic.
+        html = '⚠️ The Heavy scope is unresolved — Start is refused. Use <strong>Refresh</strong> to re-observe, or <strong>Stop</strong>.';
+      } else if (heavy.controlState === 'RECONCILING') {
+        html = 'ℹ️ Startup reconciliation has not concluded — controls stay refused until the scope is known.';
       } else if (effState === 'UNKNOWN_RUNNING_PROFILE') {
-        html = '⚠️ A runtime is running but its profile is unresolved. Use <strong>Recovery stop</strong>.';
-      } else if (effState === 'RECOVERY_RUNNING') {
-        html = 'ℹ️ Recovered from registry — runtime may be orphaned.';
+        html = '⚠️ A runtime is running but its profile is unresolved.';
       } else {
         const pref = store.getPreference(slot);
         if (pref && pref !== effRt && store.isRunning(slot, effRt) && !this._reconcileDismissed[slot]) {
@@ -951,7 +1207,8 @@ class RuntimeLaunchPanel {
   getLampClass(state) {
     switch (state) {
       case 'READY': return 'lamp-ready';
-      case 'RECOVERY_RUNNING': return 'lamp-ready';
+      // Re-acquired and alive, but this process never health-polled it.
+      case 'RUNNING': return 'lamp-ready';
       case 'STARTING':
       case 'CHECKING':
       case 'WARMING': return 'lamp-starting';

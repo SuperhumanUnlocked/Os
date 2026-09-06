@@ -41,7 +41,14 @@ import sqlite3
 import pytest
 
 from Gepetto.EC.registry.models import RegistrySemanticError, RuntimeInstance
-from Gepetto.EC.registry.store import RUNNING_STATUS, VALID_STATUSES, RegistryStore
+from Gepetto.EC.registry.store import (
+    ALIVE_ATTACH_RECONCILE_PATH,
+    DEAD_RUNTIME_RECONCILE_PATH,
+    RUNNING_STATUS,
+    VALID_STATUSES,
+    VALID_TRANSITIONS,
+    RegistryStore,
+)
 from Gepetto.EC.registry.test_support import apply_registry_migrations
 
 # =====================================================================
@@ -911,3 +918,325 @@ class TestRuntimeInstanceProperties:
         assert "vllm-qwen32b-fp4" in inst.profile_display
         assert "spark" in inst.profile_display
         assert "vllm" in inst.profile_display
+
+
+# =====================================================================
+# 8. Dead-runtime reconciliation (BL-143)
+# =====================================================================
+
+class TestDeadRuntimeReconciliation:
+    """reconcile_dead_runtime_to_off: converge a confirmed-absent runtime to OFF.
+
+    The caller states the physical fact; which existing edges that requires is
+    the store's business. Every non-OFF status must reach OFF, because a status
+    the reconciler cannot converge is a row that stays wrong forever.
+    """
+
+    def _at(self, store, ts, status):
+        """Add a row and walk it to `status` along legal edges."""
+        store.add_instance(_make_instance(ts=ts))
+        for step in {
+            "OFF": (),
+            "LOADING": ("LOADING",),
+            "RUNNING": ("LOADING", "RUNNING"),
+            "ERROR": ("LOADING", "ERROR"),
+        }[status]:
+            store.update_status("vllm-qwen32b-fp4", step)
+        assert store.get_instance("vllm-qwen32b-fp4").runtime_status == status
+        return "vllm-qwen32b-fp4"
+
+    # --- every source status converges ---
+
+    @pytest.mark.parametrize("status", ["LOADING", "RUNNING", "ERROR"])
+    def test_converges_to_off(self, store, ts, status):
+        pid = self._at(store, ts, status)
+        assert store.reconcile_dead_runtime_to_off(pid) is True
+        assert store.get_instance(pid).runtime_status == "OFF"
+
+    def test_off_is_a_noop_and_preserves_since(self, store, ts):
+        """Already OFF: no write at all, so the lifecycle timestamp must not move."""
+        pid = self._at(store, ts, "OFF")
+        before = store.get_instance(pid)
+        assert store.reconcile_dead_runtime_to_off(pid) is True
+        after = store.get_instance(pid)
+        assert after.runtime_status == "OFF"
+        assert after.runtime_status_since == before.runtime_status_since
+        assert after.last_updated == before.last_updated
+
+    def test_missing_row_returns_false(self, store):
+        assert store.reconcile_dead_runtime_to_off("nope") is False
+
+    # --- the ERROR edge this AP added ---
+
+    def test_error_path_uses_the_existing_error_to_off_edge(self, store, ts):
+        """ERROR->OFF is already legal in VALID_TRANSITIONS; the reconcile map
+        only names it. Pinned separately so the two cannot drift apart."""
+        assert "OFF" in VALID_TRANSITIONS["ERROR"]
+        assert DEAD_RUNTIME_RECONCILE_PATH["ERROR"] == ("OFF",)
+        pid = self._at(store, ts, "ERROR")
+        store.reconcile_dead_runtime_to_off(pid)
+        assert store.get_instance(pid).runtime_status == "OFF"
+
+    def test_every_non_off_status_has_a_path(self, store):
+        """A status with no path raises, which would strand the row. OFF is the
+        only status legitimately absent from the map."""
+        assert set(DEAD_RUNTIME_RECONCILE_PATH) == VALID_STATUSES - {"OFF"}
+
+    def test_every_step_is_a_legal_transition(self, store):
+        """The walk must never invent an edge: each hop is in VALID_TRANSITIONS."""
+        for source, path in DEAD_RUNTIME_RECONCILE_PATH.items():
+            current = source
+            for step in path:
+                assert step in VALID_TRANSITIONS[current], (
+                    f"{current} -> {step} is not a legal transition"
+                )
+                current = step
+            assert current == "OFF"
+
+    # --- atomicity ---
+
+    def test_loading_walk_is_atomic_and_never_rests_in_error(self, store, ts):
+        """LOADING goes through ERROR to reach OFF. If the second hop fails the
+        row must return to LOADING — resting in ERROR would strand it, because
+        ERROR has no edge back to LOADING or RUNNING."""
+        pid = self._at(store, ts, "LOADING")
+        real_apply = store._apply_edge
+        calls = []
+
+        def failing_apply(profile_id, status, **kw):
+            calls.append(status)
+            if status == "OFF":
+                raise RuntimeError("injected failure on the second hop")
+            return real_apply(profile_id, status, **kw)
+
+        store._apply_edge = failing_apply
+        try:
+            with pytest.raises(RuntimeError, match="injected failure"):
+                store.reconcile_dead_runtime_to_off(pid)
+        finally:
+            store._apply_edge = real_apply
+
+        assert calls == ["ERROR", "OFF"]  # it really did attempt both hops
+        assert store.get_instance(pid).runtime_status == "LOADING"
+
+    def test_loading_walk_commits_both_hops_together(self, store, ts):
+        """Success case of the same walk: ERROR is traversed, not rested in."""
+        pid = self._at(store, ts, "LOADING")
+        assert store.reconcile_dead_runtime_to_off(pid) is True
+        assert store.get_instance(pid).runtime_status == "OFF"
+
+    # --- the transition graph itself is unchanged by this AP ---
+
+    def test_valid_transitions_verbatim(self):
+        """BL-143 adds no edge. Pinned verbatim so a reconcile-map change can
+        never quietly widen the state machine."""
+        assert VALID_TRANSITIONS == {
+            "OFF":     {"LOADING"},
+            "LOADING": {"RUNNING", "ERROR"},
+            "RUNNING": {"OFF", "ERROR"},
+            "ERROR":   {"OFF"},
+        }
+
+
+# =====================================================================
+# 9. Alive-attach reconciliation (BL-143 AP-2B, concept D5b)
+# =====================================================================
+
+class TestAliveAttachReconciliation:
+    """reconcile_alive_runtime_to_running: converge a confirmed-alive runtime
+    to RUNNING.
+
+    The mirror of the dead contract. The store writes on the caller's asserted
+    physical fact and owns only the edges — but it still refuses any row that
+    cannot legally be RUNNING, which is what keeps the endpoint invariant real.
+    """
+
+    def _at(self, store, ts, status, **row_kw):
+        """Add a row and walk it to `status` along legal edges."""
+        pid = row_kw.pop("runtime_profile_id", "vllm-qwen32b-fp4")
+        store.add_instance(_make_instance(runtime_profile_id=pid, ts=ts, **row_kw))
+        for step in {
+            "OFF": (),
+            "LOADING": ("LOADING",),
+            "RUNNING": ("LOADING", "RUNNING"),
+            "ERROR": ("LOADING", "ERROR"),
+        }[status]:
+            store.update_status(pid, step)
+        assert store.get_instance(pid).runtime_status == status
+        return pid
+
+    # --- every source status converges ---
+
+    @pytest.mark.parametrize("status", ["OFF", "LOADING", "ERROR"])
+    def test_converges_to_running(self, store, ts, status):
+        pid = self._at(store, ts, status)
+        assert store.reconcile_alive_runtime_to_running(pid) is True
+        assert store.get_instance(pid).runtime_status == "RUNNING"
+
+    @pytest.mark.parametrize("status", ["OFF", "LOADING", "ERROR"])
+    def test_since_marks_the_reacquisition_instant(self, store, ts, status):
+        """runtime_status_since must move: reaching RUNNING from anywhere else
+        IS the re-acquisition, and a stale timestamp would misdate it."""
+        pid = self._at(store, ts, status)
+        before = store.get_instance(pid).runtime_status_since
+        store.reconcile_alive_runtime_to_running(pid)
+        after = store.get_instance(pid)
+        assert after.runtime_status == "RUNNING"
+        assert after.runtime_status_since != before
+        assert after.runtime_status_since is not None
+
+    def test_already_running_is_a_noop_and_preserves_since(self, store, ts):
+        """Re-observing a runtime that never stopped is not a re-acquisition,
+        so the timestamp must not move."""
+        pid = self._at(store, ts, "RUNNING")
+        before = store.get_instance(pid)
+        assert store.reconcile_alive_runtime_to_running(pid) is True
+        after = store.get_instance(pid)
+        assert after.runtime_status == "RUNNING"
+        assert after.runtime_status_since == before.runtime_status_since
+        assert after.last_updated == before.last_updated
+
+    def test_missing_row_returns_false(self, store):
+        assert store.reconcile_alive_runtime_to_running("nope") is False
+
+    # --- the path table itself ---
+
+    def test_path_table_is_total_over_the_status_set(self, store):
+        """Unlike the dead table, every status has an entry — RUNNING as the
+        explicit empty walk."""
+        assert set(ALIVE_ATTACH_RECONCILE_PATH) == VALID_STATUSES
+        assert ALIVE_ATTACH_RECONCILE_PATH["RUNNING"] == ()
+
+    def test_every_step_is_a_legal_transition(self, store):
+        """The walk must never invent an edge: each hop is in VALID_TRANSITIONS
+        and every path ends at RUNNING."""
+        for source, path in ALIVE_ATTACH_RECONCILE_PATH.items():
+            current = source
+            for step in path:
+                assert step in VALID_TRANSITIONS[current], (
+                    f"{current} -> {step} is not a legal transition"
+                )
+                current = step
+            assert current == "RUNNING"
+
+    def test_error_takes_the_long_way_round(self, store):
+        """ERROR has no direct edge to LOADING or RUNNING, so the only exit the
+        graph allows is through OFF."""
+        assert ALIVE_ATTACH_RECONCILE_PATH["ERROR"] == ("OFF", "LOADING", "RUNNING")
+        assert "LOADING" not in VALID_TRANSITIONS["ERROR"]
+        assert "RUNNING" not in VALID_TRANSITIONS["ERROR"]
+
+    # --- atomicity ---
+
+    def test_error_walk_never_exposes_an_intermediate(self, store, ts, db_path):
+        """The ERROR walk passes through OFF and LOADING. Neither may be
+        externally observable: a reader that caught the row at OFF would
+        conclude the runtime is gone while it is provably alive."""
+        pid = self._at(store, ts, "ERROR")
+        seen = []
+        real_apply = store._apply_edge
+
+        def spy(profile_id, status, **kw):
+            result = real_apply(profile_id, status, **kw)
+            # Separate connection: an uncommitted intermediate must be invisible
+            # outside the transaction that wrote it.
+            with sqlite3.connect(str(db_path)) as observer:
+                observer.row_factory = sqlite3.Row
+                seen.append(observer.execute(
+                    "SELECT runtime_status FROM runtime_instances "
+                    "WHERE runtime_profile_id = ?", (profile_id,),
+                ).fetchone()["runtime_status"])
+            return result
+
+        store._apply_edge = spy
+        try:
+            store.reconcile_alive_runtime_to_running(pid)
+        finally:
+            store._apply_edge = real_apply
+
+        assert "OFF" not in seen and "LOADING" not in seen, (
+            f"an intermediate status was externally observable: {seen}"
+        )
+        assert store.get_instance(pid).runtime_status == "RUNNING"
+
+    def test_failure_mid_walk_rolls_back_to_the_original_status(self, store, ts):
+        """If a later hop fails, the earlier ones must not survive — a row left
+        resting in OFF would claim the runtime is gone when it is alive."""
+        pid = self._at(store, ts, "ERROR")
+        real_apply = store._apply_edge
+        attempted = []
+
+        def failing_apply(profile_id, status, **kw):
+            attempted.append(status)
+            if status == "RUNNING":
+                raise RuntimeError("injected failure on the last hop")
+            return real_apply(profile_id, status, **kw)
+
+        store._apply_edge = failing_apply
+        try:
+            with pytest.raises(RuntimeError, match="injected failure"):
+                store.reconcile_alive_runtime_to_running(pid)
+        finally:
+            store._apply_edge = real_apply
+
+        assert attempted == ["OFF", "LOADING", "RUNNING"]
+        assert store.get_instance(pid).runtime_status == "ERROR"
+
+    # --- the RUNNING endpoint invariant still governs this path ---
+
+    @pytest.mark.parametrize("status", ["OFF", "ERROR"])
+    def test_empty_endpoint_blocks_running_and_rolls_back(self, store, ts, status):
+        """A Heavy row with no endpoint cannot serve, so it cannot be RUNNING —
+        no matter how alive its container is. The refusal must leave the row
+        exactly as it was, not parked in an intermediate."""
+        pid = self._at(store, ts, status,
+                       runtime_profile_id="vllm-noep", endpoint=None)
+        with pytest.raises(ValueError, match="endpoint is empty"):
+            store.reconcile_alive_runtime_to_running(pid)
+        assert store.get_instance(pid).runtime_status == status
+
+    def test_empty_string_endpoint_also_blocks_running(self, store, ts):
+        pid = self._at(store, ts, "OFF",
+                       runtime_profile_id="vllm-emptyep", endpoint="")
+        with pytest.raises(ValueError, match="endpoint is empty"):
+            store.reconcile_alive_runtime_to_running(pid)
+        assert store.get_instance(pid).runtime_status == "OFF"
+
+    def test_always_on_runtime_reaches_running_without_endpoint(self, store, ts):
+        """The invariant exemption is preserved on this path: Ollama has no
+        endpoint by design and must still converge."""
+        pid = self._at(store, ts, "OFF", runtime_profile_id="ollama-q",
+                       runtime="ollama", endpoint=None)
+        assert store.reconcile_alive_runtime_to_running(pid) is True
+        assert store.get_instance(pid).runtime_status == "RUNNING"
+
+    # --- the two contracts coexist ---
+
+    def test_dead_and_alive_contracts_are_inverses(self, store, ts):
+        """Round-trip: alive attaches, dead releases, alive re-attaches."""
+        pid = self._at(store, ts, "OFF")
+        store.reconcile_alive_runtime_to_running(pid)
+        assert store.get_instance(pid).runtime_status == "RUNNING"
+        store.reconcile_dead_runtime_to_off(pid)
+        assert store.get_instance(pid).runtime_status == "OFF"
+        store.reconcile_alive_runtime_to_running(pid)
+        assert store.get_instance(pid).runtime_status == "RUNNING"
+
+    def test_the_two_path_tables_stay_distinct(self):
+        """A shared traversal helper backs both; the tables must not merge."""
+        assert DEAD_RUNTIME_RECONCILE_PATH is not ALIVE_ATTACH_RECONCILE_PATH
+        assert DEAD_RUNTIME_RECONCILE_PATH == {
+            "LOADING": ("ERROR", "OFF"),
+            "RUNNING": ("OFF",),
+            "ERROR":   ("OFF",),
+        }
+
+    def test_valid_transitions_verbatim(self):
+        """AP-2B adds no edge either. Pinned verbatim beside the alive table so
+        a path change can never quietly widen the state machine."""
+        assert VALID_TRANSITIONS == {
+            "OFF":     {"LOADING"},
+            "LOADING": {"RUNNING", "ERROR"},
+            "RUNNING": {"OFF", "ERROR"},
+            "ERROR":   {"OFF"},
+        }

@@ -1,6 +1,6 @@
 # ---
 # Header_Standard: "V1.4"
-# Title: "S2 Bootstrap Stale-State Cleanup"
+# Title: "S2 Bootstrap Runtime State Reconciliation"
 # DocType: "Code"
 # CodeType: "Component"
 # System: "Gepetto"
@@ -9,35 +9,37 @@
 # Layer: "Application"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
+# Maturity: "2 - Draft"
 # Status: "Active"
 # Summary: >
-#   Bootstrap-time stale-state cleanup for runtime_instances.
-#   Probes Spark-Agent for live containers on profiles claiming
-#   LOADING/RUNNING and asks RuntimeLifecycleStore to reconcile confirmed-dead
-#   ones to OFF over existing lifecycle edges.
-#   Conservative: only confirmed-dead containers are reconciled; probe
-#   failures, missing container_name, and exceptions leave the row
-#   untouched. Best-effort — never blocks bootstrap beyond the
-#   configured per-probe timeout budget.
+#   Bootstrap-time runtime state reconciliation for runtime_instances.
+#   Draws the Heavy row subset (ALWAYS_ON_RUNTIMES exclusion), hands it to
+#   core._reconciler.reconcile_heavy_scope with the caller-supplied observer,
+#   and logs one summary line. Every write decision lives in the reconciler;
+#   this module owns scope selection and reporting only.
+#   Best-effort — never raises, never blocks bootstrap.
 # DocID: "router-bootstrap-001"
 # Visibility: "Visible"
 # Calls:
 #   - "Gepetto.EC.Registry.RegistryStore.list_instances"
-#   - "Gepetto.EC.Registry.RuntimeLifecycleStore.mark_dead_runtime_off"
-#   - "Gepetto.EC.Router.Core.Health.is_container_running"
+#   - "Gepetto.EC.Router.Core.Reconciler.reconcile_heavy_scope"
 # DependsOn:
 #   - "Gepetto.EC.Registry"
-#   - "Gepetto.EC.Router.Core.Health"
+#   - "Gepetto.EC.Router.Core.Reconciler"
 # ---
 
 """
-S2 Bootstrap stale-state cleanup.
+S2 bootstrap runtime state reconciliation.
 
-On every S2 startup, runtime_instances rows may carry stale LOADING/RUNNING
-status from a crashed previous run. A hybrid probe asks the Spark-Agent
-whether each claimed container is alive and demotes only confirmed-dead
-rows to OFF before the router starts serving requests.
+After a crash, runtime_instances rows can claim a status no physical runtime
+backs. On every S2 startup the Heavy rows are observed and every VERIFIED-absent
+one is converged to OFF before the router serves requests.
+
+Scope is deliberately NOT filtered by status. A row claiming OFF while a
+container is in fact alive is just as wrong as the reverse, and a status filter
+would decide, before observing anything, which disagreements are allowed to
+exist. Observing the whole Heavy subset costs one timeout, because the
+reconciler observes concurrently.
 
 Audit-event emission is out-of-scope (NEEDS-EPOPTIS-CONTRACT); structured
 logging stands in as the pre-Epoptis form.
@@ -48,7 +50,16 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from .core._health import is_container_running
+from Gepetto.EC.registry.store import ALWAYS_ON_RUNTIMES
+
+from .core._reconciler import (
+    DEFAULT_OBSERVATION_TIMEOUT,
+    ObserverFn,
+    ReconcilableRow,
+    RowReconcileResult,
+    reconcile_heavy_scope,
+    summarize,
+)
 
 if TYPE_CHECKING:
     from Gepetto.EC.registry.runtime_lifecycle_store import RuntimeLifecycleStore
@@ -56,119 +67,69 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-
-# Status values that may be stale after a crash and require a liveness probe.
-# OFF and ERROR are terminal-from-S2-perspective and never demoted by cleanup.
-STALE_RUNTIME_STATUSES = frozenset({"LOADING", "RUNNING"})
-
-# Per-probe HTTP timeout for the bootstrap cleanup. Kept short so a dead
-# agent does not stall startup beyond N_active * BOOTSTRAP_PROBE_TIMEOUT.
+# Per-observation timeout for the bootstrap pass. Kept short so an unreachable
+# agent costs startup one timeout in total, not one per row.
 BOOTSTRAP_PROBE_TIMEOUT_SECONDS: float = 3.0
 
 
-async def cleanup_stale_runtime_state(
+def select_heavy_rows(instances: "list[ReconcilableRow]") -> list[ReconcilableRow]:
+    """The Heavy subset, drawn here rather than inside the reconciler.
+
+    Heavy is expressed by exclusion against ALWAYS_ON_RUNTIMES — the single
+    in-tree spelling of that boundary. runtime_instances holds only Heavy rows
+    today (migrations 008/009 moved Ollama to its own table), so this filter is
+    currently a no-op; it stays because the reconciler must be handed an
+    explicitly scoped subset, never left to infer one.
+    """
+    return [
+        inst for inst in instances
+        if getattr(inst, "runtime", None) not in ALWAYS_ON_RUNTIMES
+    ]
+
+
+async def reconcile_runtime_state_at_startup(
     registry_store: "RegistryStore",
     lifecycle_store: "RuntimeLifecycleStore",
-    agent_url: str,
+    observe: ObserverFn,
     probe_timeout: float = BOOTSTRAP_PROBE_TIMEOUT_SECONDS,
-) -> dict[str, int]:
-    """Probe-based stale cleanup for runtime_instances at S2 startup.
+) -> tuple[RowReconcileResult, ...]:
+    """Reconcile persisted Heavy status against physical reality at startup.
 
-    For each instance with a stale runtime_status, asks the Spark-Agent
-    whether the named container is alive; only confirmed-dead rows are
-    demoted to OFF via lifecycle_store (the single-writer surface).
+    Best-effort contract: never raises. A failure to read the registry yields an
+    empty result rather than an exception, because reconciliation is a
+    correction pass — it must never be the reason the router fails to start.
 
-    Returns a counter dict where
-        checked == marked_off + left_running + probe_failed +
-                   reconcile_failed + missing_container_name
-    and checked + skipped_status == total rows.
-
-    `probe_failed` means the liveness question went unanswered.
-    `reconcile_failed` means it WAS answered "dead" and the lifecycle write then
-    failed — a different fault, in a different component, and folding it into
-    probe_failed reported a deterministic contract violation as a flaky agent.
-
-    Best-effort contract: never raises. Any per-instance failure is logged,
-    counted, and the loop continues so one bad row cannot block bootstrap.
+    Returns one typed result per Heavy row.
     """
-    counters = {
-        "checked": 0,
-        "marked_off": 0,
-        "left_running": 0,
-        "probe_failed": 0,
-        "reconcile_failed": 0,
-        "missing_container_name": 0,
-        "skipped_status": 0,
-    }
+    try:
+        instances = registry_store.list_instances()
+    except Exception as exc:  # noqa: BLE001 — best-effort, log and continue
+        logger.warning(
+            "runtime_state_reconcile: could not read registry rows (%s: %s); "
+            "skipping reconciliation",
+            type(exc).__name__, exc,
+        )
+        return ()
 
-    instances = registry_store.list_instances()
+    rows = select_heavy_rows(instances)
 
-    for inst in instances:
-        if inst.runtime_status not in STALE_RUNTIME_STATUSES:
-            counters["skipped_status"] += 1
-            continue
+    results = await reconcile_heavy_scope(
+        rows, observe, lifecycle_store, timeout=probe_timeout,
+    )
 
-        counters["checked"] += 1
-
-        if not inst.container_name:
-            logger.warning(
-                "stale_state_cleanup: profile=%s status=%s has no "
-                "container_name; cannot probe, leaving as-is",
-                inst.runtime_profile_id,
-                inst.runtime_status,
-            )
-            counters["missing_container_name"] += 1
-            continue
-
-        try:
-            running = await is_container_running(
-                agent_url,
-                inst.container_name,
-                timeout=probe_timeout,
-            )
-        except Exception as exc:  # noqa: BLE001 — best-effort, log and continue
-            logger.warning(
-                "stale_state_cleanup: profile=%s status=%s probe raised "
-                "%s: %s; leaving as-is (best-effort)",
-                inst.runtime_profile_id,
-                inst.runtime_status,
-                type(exc).__name__,
-                exc,
-            )
-            counters["probe_failed"] += 1
-            continue
-
-        if running is False:
+    logger.info(
+        "runtime_state_reconcile: %d Heavy row(s) observed; %s",
+        len(results), summarize(results),
+    )
+    for result in results:
+        if result.action.value in ("WROTE_OFF", "WRITE_FAILED"):
             logger.info(
-                "stale_state_cleanup: profile=%s old_status=%s "
-                "reason=container_not_running -> OFF",
-                inst.runtime_profile_id,
-                inst.runtime_status,
+                "runtime_state_reconcile: profile=%s %s -> %s (%s) reason=%s",
+                result.runtime_profile_id,
+                result.persisted_status,
+                "OFF" if result.action.value == "WROTE_OFF" else result.persisted_status,
+                result.action.value,
+                result.diagnostic,
             )
-            try:
-                lifecycle_store.mark_dead_runtime_off(inst.runtime_profile_id)
-                counters["marked_off"] += 1
-            except Exception as exc:  # noqa: BLE001
-                logger.warning(
-                    "stale_state_cleanup: profile=%s status=%s probe said "
-                    "container is dead but reconciliation raised %s: %s; "
-                    "leaving as-is (best-effort)",
-                    inst.runtime_profile_id,
-                    inst.runtime_status,
-                    type(exc).__name__,
-                    exc,
-                )
-                counters["reconcile_failed"] += 1
-        elif running is True:
-            counters["left_running"] += 1
-        else:  # None — probe completed but result was indeterminate
-            logger.warning(
-                "stale_state_cleanup: profile=%s status=%s probe failed; "
-                "leaving as-is (best-effort)",
-                inst.runtime_profile_id,
-                inst.runtime_status,
-            )
-            counters["probe_failed"] += 1
 
-    logger.info("stale_state_cleanup completed: %s", counters)
-    return counters
+    return results

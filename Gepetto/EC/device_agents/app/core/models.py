@@ -16,6 +16,9 @@ Summary: >
   Pydantic models for /resolve and /health endpoints. Defines
   ResolveRequest, ResolveResponse, EffectiveLaunch (preview + exec),
   UiSchema (dynamic UI constraints), and HealthResponse.
+  Also defines the BL-143 device-neutral physical runtime observation
+  contract: PresenceState, ReadinessState, PhysicalEvidence and
+  RuntimeObservation (incarnation identity present iff ALIVE).
 DocID: "agent-models-2964-001"
 Visibility: "Visible"
 Calls: []
@@ -25,9 +28,11 @@ Phase: "2.9.6.4"
 ---
 """
 
+from datetime import UTC, datetime
+from enum import Enum
 from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 # === Request Models ===
 
@@ -123,7 +128,14 @@ class ExecScriptResponse(BaseModel):
 
 
 class ContainerStatusResponse(BaseModel):
-    """GET /runtime/container/{name}/running response."""
+    """GET /runtime/container/{name}/running response.
+
+    COMPATIBILITY ONLY. A bool cannot express uncertainty and carries no
+    incarnation identity, so this endpoint collapses "not there" and "could not
+    tell" into the same False. It is NOT a legal BL-143 reconciliation observer;
+    reconcilers use RuntimeObservation. Retained unchanged for the existing
+    Router alive-guard and bootstrap callers.
+    """
     name: str
     running: bool
 
@@ -144,6 +156,145 @@ class OllamaModelsResponse(BaseModel):
     """GET /runtime/ollama/models response."""
     models: List[Dict[str, Any]] = Field(default_factory=list)
     reachable: bool
+
+
+# === Physical Runtime Observation (BL-143) ===
+#
+# Device-neutral observation contract. Field names and enum values carry NO
+# runtime-technology vocabulary (no docker/container/systemd/spark): the same
+# DTO must describe a workload observed by any future device backend. The
+# Docker adapter that produces it lives behind platform/linux/container_inspector.
+
+
+class PresenceState(str, Enum):
+    """Whether a live incarnation of the workload physically exists.
+
+    ALIVE          — a live incarnation exists AND was identified.
+    ABSENT         — proven not to exist as a live incarnation (the probe
+                     succeeded and said so, or proved the workload is unknown).
+    INDETERMINATE  — the observer could not establish either. This is the ONLY
+                     legal answer for probe failure, timeout, non-zero exit and
+                     malformed output. Absence is never inferred from failure.
+    """
+
+    ALIVE = "ALIVE"
+    ABSENT = "ABSENT"
+    INDETERMINATE = "INDETERMINATE"
+
+
+class ReadinessState(str, Enum):
+    """Whether the workload is able to serve.
+
+    Readiness is an INDEPENDENT axis and is never derived from presence: a live
+    incarnation may be unable to serve, and readiness of an absent workload is
+    unknown, not negative. Establishing READY/NOT_READY requires a dedicated
+    readiness probe, which this AP does not introduce — the Docker observer
+    therefore always reports INDETERMINATE, and the field exists so consumers
+    bind to the final shape now.
+    """
+
+    READY = "READY"
+    NOT_READY = "NOT_READY"
+    INDETERMINATE = "INDETERMINATE"
+
+
+class PhysicalEvidence(BaseModel):
+    """Why the observer concluded what it concluded.
+
+    facts: raw physical observations, probe-defined keys, all values strings and
+    truncated. Machine-readable-ish, never parsed for the verdict — the verdict
+    is already in `presence`.
+    diagnostic: human-readable reason. ALWAYS populated for INDETERMINATE, so an
+    uncertain observation can never be silent about its cause.
+    """
+
+    facts: Dict[str, str] = Field(
+        default_factory=dict,
+        description="Raw probe observations (probe-defined keys, truncated string values)",
+    )
+    diagnostic: Optional[str] = Field(
+        default=None,
+        description="Human-readable reason; always set when presence is INDETERMINATE",
+    )
+
+
+class RuntimeObservation(BaseModel):
+    """GET /runtime/workload/{name}/observation response — one typed physical
+    observation of one workload at one instant.
+
+    Invariant (enforced below): an incarnation identity is present IFF presence
+    is ALIVE. A claim of ALIVE that carries no identity is NOT a weaker ALIVE,
+    it is INDETERMINATE: without identity the observer cannot tell one
+    incarnation from its replacement, which is the whole point of the contract.
+    """
+
+    workload_name: str = Field(..., description="Name the observation was requested for")
+    presence: PresenceState
+    instance_id: Optional[str] = Field(
+        default=None,
+        description=(
+            "Opaque incarnation identity. Present iff presence is ALIVE. Compared "
+            "by exact equality only — never parsed, never ordered. Stable for the "
+            "life of one incarnation and DIFFERENT after a recreate, which is how "
+            "a restart is distinguished from an uninterrupted run. A name or a "
+            "port is never an identity: both survive a recreate."
+        ),
+    )
+    readiness: ReadinessState = Field(
+        default=ReadinessState.INDETERMINATE,
+        description="Independent readiness axis; never derived from presence",
+    )
+    physical_evidence: PhysicalEvidence = Field(default_factory=PhysicalEvidence)
+    observed_at: str = Field(..., description="ISO-8601 UTC instant the probe returned")
+
+    @model_validator(mode="after")
+    def _enforce_identity_invariant(self) -> "RuntimeObservation":
+        """Structurally guarantee `instance_id present iff ALIVE`.
+
+        Demotes rather than raises, on both ends of the wire: the producer must
+        never emit a nonsense observation, and the Router parsing one must not
+        crash on it. Demotion is recorded in the diagnostic, so it is visible,
+        not silent.
+        """
+        if self.presence is PresenceState.ALIVE and not (self.instance_id or "").strip():
+            self.presence = PresenceState.INDETERMINATE
+            self.instance_id = None
+            self.physical_evidence = self.physical_evidence.model_copy(
+                update={
+                    "diagnostic": _with_reason(
+                        self.physical_evidence.diagnostic,
+                        "ALIVE without incarnation identity is not a legal observation",
+                    )
+                }
+            )
+        elif self.presence is not PresenceState.ALIVE and self.instance_id is not None:
+            self.instance_id = None
+        return self
+
+
+def _with_reason(existing: Optional[str], reason: str) -> str:
+    """Append a reason without discarding one already recorded."""
+    return f"{existing}; {reason}" if existing else reason
+
+
+def new_observation(
+    workload_name: str,
+    presence: PresenceState,
+    instance_id: Optional[str] = None,
+    facts: Optional[Dict[str, str]] = None,
+    diagnostic: Optional[str] = None,
+    readiness: ReadinessState = ReadinessState.INDETERMINATE,
+) -> RuntimeObservation:
+    """Build an observation, stamping observed_at. Shared by every producer so
+    the timestamp format is decided in exactly one place."""
+    return RuntimeObservation(
+        workload_name=workload_name,
+        presence=presence,
+        instance_id=instance_id,
+        readiness=readiness,
+        physical_evidence=PhysicalEvidence(facts=facts or {}, diagnostic=diagnostic),
+        observed_at=datetime.now(UTC).isoformat(),
+    )
 
 
 # === Health Models ===

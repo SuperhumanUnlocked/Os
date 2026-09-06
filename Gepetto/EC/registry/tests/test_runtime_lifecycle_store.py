@@ -202,10 +202,72 @@ class TestReadLifecycleForClient:
         assert all(r[1] == "OFF" for r in result)
 
 
+# mark_alive_runtime_running (BL-143 AP-2B, concept D5b)
+
+class TestMarkAliveRuntimeRunning:
+    """The facade states a verified physical fact; the store owns the edges."""
+
+    def _at(self, store, lifecycle, profile_id, status, **seed_kw):
+        _seed(store, profile_id, **seed_kw)
+        for step in {
+            "OFF": (),
+            "LOADING": ("LOADING",),
+            "RUNNING": ("LOADING", "RUNNING"),
+            "ERROR": ("LOADING", "ERROR"),
+        }[status]:
+            lifecycle.update_runtime_lifecycle(profile_id, step)
+        assert store.get_instance(profile_id).runtime_status == status
+        return profile_id
+
+    @pytest.mark.parametrize("status", ["OFF", "LOADING", "ERROR"])
+    def test_converges_to_running(self, lifecycle, store, status):
+        pid = self._at(store, lifecycle, "p1", status)
+        assert lifecycle.mark_alive_runtime_running(pid) is True
+        assert store.get_instance(pid).runtime_status == "RUNNING"
+
+    def test_already_running_is_a_noop_preserving_since(self, lifecycle, store):
+        pid = self._at(store, lifecycle, "p1", "RUNNING")
+        before = store.get_instance(pid).runtime_status_since
+        assert lifecycle.mark_alive_runtime_running(pid) is True
+        after = store.get_instance(pid)
+        assert after.runtime_status == "RUNNING"
+        assert after.runtime_status_since == before
+
+    def test_returns_false_for_missing_instance(self, lifecycle):
+        assert lifecycle.mark_alive_runtime_running("nope") is False
+
+    def test_delegates_to_the_store_contract(self, lifecycle, store, monkeypatch):
+        """Thin by design: the facade must add no logic of its own, or the two
+        mirror contracts could drift apart."""
+        seen = []
+        monkeypatch.setattr(
+            store, "reconcile_alive_runtime_to_running",
+            lambda pid: seen.append(pid) or True,
+        )
+        assert lifecycle.mark_alive_runtime_running("p1") is True
+        assert seen == ["p1"]
+
+    def test_endpoint_invariant_propagates_and_leaves_the_row(self, lifecycle, store):
+        """A Heavy row that cannot serve must not be marked RUNNING, however
+        alive its container is — and the refusal must not park it mid-walk."""
+        pid = self._at(store, lifecycle, "p-noep", "ERROR", endpoint="")
+        with pytest.raises(ValueError, match="endpoint is empty"):
+            lifecycle.mark_alive_runtime_running(pid)
+        assert store.get_instance(pid).runtime_status == "ERROR"
+
+    def test_mirrors_mark_dead_runtime_off(self, lifecycle, store):
+        """Round-trip through both facade contracts."""
+        pid = self._at(store, lifecycle, "p1", "OFF")
+        lifecycle.mark_alive_runtime_running(pid)
+        assert store.get_instance(pid).runtime_status == "RUNNING"
+        lifecycle.mark_dead_runtime_off(pid)
+        assert store.get_instance(pid).runtime_status == "OFF"
+
+
 # Public surface allow-list (method-encapsulation test)
 
 class TestPublicSurface:
-    """RuntimeLifecycleStore exposes exactly the three documented methods.
+    """RuntimeLifecycleStore exposes exactly the documented methods.
 
     The class must not surface UI-value, bounds, or trust write methods.
     Reflection enforces this mechanically.
@@ -215,6 +277,7 @@ class TestPublicSurface:
         "update_runtime_lifecycle",
         "mark_runtime_off",
         "mark_dead_runtime_off",
+        "mark_alive_runtime_running",
         "read_lifecycle_for_client",
     }
 
