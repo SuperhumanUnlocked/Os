@@ -13,7 +13,8 @@
 # Status: "Active"
 # Summary: >
 #   Service start knowledge as data (D3): identity, launch spec, cwd anchor,
-#   ENV requirements, port, startup evidence, bootstrap_required, depends_on.
+#   ENV requirements, port, startup evidence, bootstrap_required, depends_on,
+#   and the BL-145 lifecycle resource fact consumed by MainHost lifecycle.
 #   Config-dependent values are declarative {dotted.path} placeholders resolved
 #   generically, so no consumer ever branches on a service name.
 # DocID: "ec-bootstrap-facts-001"
@@ -53,7 +54,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
@@ -94,6 +95,33 @@ class CwdAnchor(StrEnum):
 
     REPO_ROOT = "repo_root"
     LAUNCH_TARGET_DIR = "launch_target_dir"
+
+
+class LifecycleResourceKind(StrEnum):
+    """Declared lifecycle resource for one managed service.
+
+    Stage-4 MainHost services are TCP listeners. The concrete port remains the
+    existing `ServiceFact.port` placeholder; this kind is the lifecycle fact
+    so a consumer never infers the resource type from the service name.
+    """
+
+    TCP_LISTENER = "tcp_listener"
+
+
+@dataclass(frozen=True, slots=True)
+class LifecycleFact:
+    """Lifecycle facts consumed by MainHost lifecycle authority (BL-145).
+
+    Owner-signature evidence stays on `LaunchSpec` — duplicating it here would
+    be a second identity. Stop timing is not declared until a measured
+    service-specific variation exists.
+    """
+
+    resource_kind: LifecycleResourceKind = LifecycleResourceKind.TCP_LISTENER
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.resource_kind, LifecycleResourceKind):
+            raise ValueError("lifecycle.resource_kind must be a LifecycleResourceKind")
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,6 +188,7 @@ class ServiceFact:
     env_requirements: tuple[str, ...] = ()
     depends_on: tuple[str, ...] = ()
     display_name: str = ""
+    lifecycle: LifecycleFact = field(default_factory=LifecycleFact)
 
     def __post_init__(self) -> None:
         if not self.identity or not isinstance(self.identity, str):
@@ -170,6 +199,8 @@ class ServiceFact:
             raise ValueError("service.port must be a non-empty placeholder path")
         if not isinstance(self.bootstrap_required, bool):
             raise ValueError("service.bootstrap_required must be a bool")
+        if not isinstance(self.lifecycle, LifecycleFact):
+            raise ValueError("service.lifecycle must be a LifecycleFact")
         for name, value in (
             ("env_requirements", self.env_requirements),
             ("depends_on", self.depends_on),
@@ -220,6 +251,15 @@ def fact_for(identity: str, facts: tuple[ServiceFact, ...] | None = None) -> Ser
         if item.identity == identity:
             return item
     raise KeyError(f"unknown service identity {identity!r}")
+
+
+def managed_identities(facts: tuple[ServiceFact, ...] | None = None) -> tuple[str, ...]:
+    """Declared managed-set identities, in SERVICE_FACTS order.
+
+    This is the sole inventory MainHost lifecycle may own. Heavy, Ollama and
+    Device Agent are not members and must not be projected in.
+    """
+    return tuple(item.identity for item in (facts if facts is not None else SERVICE_FACTS))
 
 
 # ---------------------------------------------------------------------------

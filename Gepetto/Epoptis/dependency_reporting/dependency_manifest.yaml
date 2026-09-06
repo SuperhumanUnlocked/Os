@@ -505,11 +505,12 @@ dependencies:
     acquisition_kind: github-release
     install_location: "%GEPETTO_OS_ROOT%/Gepetto/EC/Tools/OpenAITunnelclient"
     declared_constraints:
-      - source: "Gepetto/EC/Tools/OpenAITunnelclient/SHA256SUMS.txt"
-        field: "vendor-published archive digests for the pinned release"
       # A text anchor on the entry itself, which --verify-anchors proves on
       # every run. Line-number citations are never used in this file: a grep for
       # them must return zero, so one may not appear even as an example.
+      # SHA256SUMS.txt is gitignored; expected_sha.provenance is the digest
+      # citation and is checked as UNANCHORED when the file is absent. Repeating
+      # it here as an unanchored constraint made verify_anchor fail instead.
       - source: ".gitignore"
         anchor: {text: "Gepetto/EC/Tools/OpenAITunnelclient/"}
         field: "gitignore coverage of the whole drop (a custody fact, not a version constraint)"

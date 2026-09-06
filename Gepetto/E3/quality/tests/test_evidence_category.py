@@ -391,7 +391,7 @@ class TestEvidenceCategoryIsDerivedNotLabelled:
             family.evidence_category for family in catalog.families
         )
         assert counts == {
-            EvidenceCategory.PRODUCT: 61,
+            EvidenceCategory.PRODUCT: 62,
             EvidenceCategory.DEVINFRA: 18,
             EvidenceCategory.CROSS: 9,
         }

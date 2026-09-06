@@ -237,22 +237,23 @@ converged. Concurrency changes when answers arrive, never what they say.
 ### The campaign lock (L1)
 
 Path: `<logs_dir>/bootstrap-campaign.lock` (`lock.LOCK_FILENAME`). JSON,
-created with `O_CREAT|O_EXCL`. `LockOutcome.path` is carried onto every report
+created with `O_CREAT|O_EXCL`. Implementation is the MainHost lifecycle
+mutation guard (`Gepetto.EC.mainhost_lifecycle.guard`); this package keeps the
+filename and START import path. `LockOutcome.path` is carried onto every report
 as `lock_path` and printed — an operator cannot act on a lock failure that does
 not name the file.
 
-**Deliberate asymmetry.** Staleness needs **pid + `start_marker`** (process
-creation time), because the OS reuses pids. When identity **cannot be
-confirmed, the lock reads as live**: one refused campaign is the safe failure,
-two concurrent campaigns is not. The exceptions are narrow, and each is a
-distinct `LockOutcome`:
+**Fail-closed identity.** Staleness needs **pid + `start_marker`** (process
+creation time), because the OS reuses pids. There is no TTL. A boolean live/dead
+probe cannot represent an unverifiable holder:
 
 | Situation | Result |
 |---|---|
 | created | acquired |
-| existing holder confirmed live | `FAILED(cause=CONFLICT)` — **nothing else is touched**: no ENV write, no DB run, no spawn, and above all no release of their lock |
-| existing holder not live | cleared once, retried, reported as a warning |
-| lock file unreadable or vanished mid-race | treated as stale, one clear + retry, then refuse |
+| existing holder confirmed live (pid live + matching marker) | `FAILED(cause=CONFLICT)` — **nothing else is touched**: no ENV write, no DB run, no spawn, and above all no release of their lock |
+| existing holder pid absent, or live pid with marker mismatch | cleared once, retried, reported as a warning; the next mutation must re-observe |
+| holder malformed or current identity cannot be established | `UNKNOWN_LOCK_OWNER` — no reclaim |
+| lock file vanished mid-race | retry create |
 | the *file* could not be created at all (e.g. unwritable directory) | refuse and **name the real OS error and the path** — this is not contention, and none of the contention handling applies |
 
 `release()` runs in a `finally` on **every** terminal outcome, and never

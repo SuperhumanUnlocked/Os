@@ -33,9 +33,11 @@ from Gepetto.EC.bootstrap.facts import (
     EvidenceKind,
     LaunchKind,
     LaunchSpec,
+    LifecycleResourceKind,
     ServiceFact,
     StartupEvidence,
     fact_for,
+    managed_identities,
     placeholder_paths,
     resolve_placeholders,
 )
@@ -140,6 +142,23 @@ class TestDeclaredContract:
     def test_fact_for_rejects_an_unknown_identity(self):
         with pytest.raises(KeyError):
             fact_for("tunnel")
+
+    def test_managed_identities_are_the_five_workbench_services(self):
+        assert managed_identities() == (
+            "access",
+            "router",
+            "workerbee",
+            "m2",
+            "caddy",
+        )
+
+    def test_every_managed_service_declares_a_tcp_lifecycle_resource(self):
+        for item in SERVICE_FACTS:
+            assert item.lifecycle.resource_kind is LifecycleResourceKind.TCP_LISTENER
+
+    def test_heavy_ollama_and_device_agent_are_not_in_service_facts(self):
+        known = set(managed_identities())
+        assert not known & {"heavy", "ollama", "device-agent", "spark"}
 
 
 class TestValidation:

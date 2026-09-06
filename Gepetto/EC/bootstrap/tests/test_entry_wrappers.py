@@ -68,6 +68,14 @@ MCP_WRAPPER = BIN_DIR / "gepetto-mcp.cmd"
 # runtime so that this evidence file does not itself become a second tracked
 # place that spells out the productive interpreter path (M4/D1).
 INTERPRETER_FRAGMENT = str(Path(".venv") / "Scripts" / "python.exe")
+_LOCAL_INTERPRETER = REPO_ROOT / INTERPRETER_FRAGMENT
+requires_local_interpreter = pytest.mark.skipif(
+    not _LOCAL_INTERPRETER.is_file(),
+    reason=(
+        "NonPrimary worktrees have no local .venv; the real wrapper's AC6(a) "
+        "check cannot succeed here"
+    ),
+)
 
 # AC6(a) failures are the wrapper's own verdict and share one exit code, chosen
 # so an operator can tell "the entry is unusable" from "the program ran and
@@ -305,6 +313,7 @@ class TestEntryCheckFailureModes:
 # --------------------------------------------------------------------------- #
 
 class TestMcpStdioDiscipline:
+    @requires_local_interpreter
     def test_no_banner_or_echo_on_the_success_path(self):
         """The real adapter, on its documented no-op surface.
 
@@ -318,6 +327,7 @@ class TestMcpStdioDiscipline:
         assert result.stdout == "", f"stdout must carry only JSON-RPC, got {result.stdout!r}"
         assert "ACCESS_CLIENT_ID" in result.stderr
 
+    @requires_local_interpreter
     def test_the_wrapper_itself_contributes_nothing_to_stdout(self):
         """Everything on stdout came from the adapter, never from the wrapper.
 
@@ -376,6 +386,7 @@ class TestShellMatrix:
         assert f"{name}: the Gepetto interpreter is missing" in result.stderr
 
     @pytest.mark.parametrize("invoke", SHELLS)
+    @requires_local_interpreter
     def test_exit_code_passes_through_the_shell_unchanged(self, invoke):
         """The adapter exits 1; every shell must report 1, not its own code.
 
@@ -416,6 +427,7 @@ class TestCwdIndependence:
         }
         assert len(roots) == 1, f"CWD changed the resolved root: {roots}"
 
+    @requires_local_interpreter
     def test_real_wrapper_resolves_the_real_root_from_anywhere(self, tmp_path):
         """The productive address, exercised for real from a foreign CWD.
 
@@ -440,6 +452,7 @@ class TestOperatorWrapperReachesTheInterpreter:
     across that landing, which is the property the design was for.
     """
 
+    @requires_local_interpreter
     def test_ac6a_passes_against_the_real_repository(self):
         result = via_cmd(OPERATOR_WRAPPER, "--help")
         assert "cannot resolve the Gepetto repository root" not in result.stderr
@@ -459,6 +472,7 @@ class TestOperatorWrapperReachesTheInterpreter:
             pytest.param(["bogus"], id="unknown-verb"),
         ],
     )
+    @requires_local_interpreter
     def test_control_reaches_the_configured_interpreter(self, argv: list[str]):
         """Whatever the module entry answers, the answer comes from our venv.
 
@@ -475,6 +489,7 @@ class TestOperatorWrapperReachesTheInterpreter:
         assert through.stdout == direct.stdout
         assert through.stderr == direct.stderr
 
+    @requires_local_interpreter
     def test_the_wrapper_forwards_argv_rather_than_interpreting_it(self):
         """The wrapper adds no verb of its own (AP-3 F4, AP-4 F3).
 

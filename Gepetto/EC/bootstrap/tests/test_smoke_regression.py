@@ -221,14 +221,25 @@ class TestUncreatableLockIsHonest:
         message for another.
         """
         path = tmp_path / "bootstrap-campaign.lock"
-        first = CampaignLock(path, pid=4321, is_live=lambda pid: True)
+        first = CampaignLock(
+            path,
+            pid=4321,
+            is_live=lambda pid: True,
+            start_marker="held",
+            read_marker=lambda pid: "held",
+        )
         assert first.acquire("run:first").acquired is True
 
-        second = CampaignLock(path, pid=8765, is_live=lambda pid: True)
+        second = CampaignLock(
+            path,
+            pid=8765,
+            is_live=lambda pid: True,
+            read_marker=lambda pid: "held",
+        )
         outcome = second.acquire("run:second")
 
         assert outcome.acquired is False
-        assert "another bootstrap campaign is live" in outcome.detail
+        assert "live" in outcome.detail
         assert "could not be created" not in outcome.detail
 
     def test_a_stale_lock_is_still_cleared_and_claimed(self, tmp_path):

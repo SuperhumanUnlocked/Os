@@ -13,6 +13,7 @@ from typing import Any
 CATALOG_OWNERS: frozenset[str] = frozenset({
     "S1", "M2", "E3", "EC.Bootstrap", "EC.Registry", "EC.Router",
     "Gepetto.Config", "EC.WorkerBee", "EC.DeviceAgents", "MK", "EC.Contracts",
+    "EC.MainHostLifecycle",
 })
 
 #: `owner -> (blocking Family count, complete)` for the three architectural

@@ -250,10 +250,15 @@ def _apply(
 
     assert runtime.lock is not None  # established in Runtime.__post_init__
     runtime.progress("acquiring the campaign lock")
-    outcome = runtime.lock.acquire(runtime.run_id)
+    outcome = runtime.lock.acquire(
+        runtime.run_id,
+        verb="START",
+        scope=tuple(item.identity for item in slice_),
+    )
     if not outcome.acquired:
-        # A live foreign campaign. Refuse and change nothing: no ENV write, no
-        # persistence run, no spawn, and above all no release of their lock.
+        # A live holder or an unverifiable lock. Refuse and change nothing:
+        # no ENV write, no persistence run, no spawn, and above all no release
+        # of a lock that is not ours.
         return _finish(
             capture,
             CampaignReport(

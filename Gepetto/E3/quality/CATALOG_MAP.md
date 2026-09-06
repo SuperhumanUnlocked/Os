@@ -33,7 +33,7 @@ re-derived structurally and the scope is refutable, both by
 `tests/test_evidence_category.py`.
 
 
-88 Families over 319 members and 11 owner boundaries.
+89 Families over 321 members and 12 owner boundaries.
 
 
 ### E3 — boundary incomplete
@@ -86,6 +86,12 @@ re-derived structurally and the scope is refutable, both by
 | family | evidence category | observation scope | edge quality | fallback | trigger surface | protected property |
 |---|---|---|---|---|---|---|
 | `ec_device_agents.target_launch_contract` | product | — | DERIVABLE_COMPLETE | OWNER:EC.DeviceAgents | `Gepetto/EC/device_agents/**` | The device agent turns a qualified launch request into a target operation: spec resolution, override validation and failure reporting are deterministic in the request and the target's declared specs, and no outcome is unexplained. |
+
+### EC.MainHostLifecycle — boundary complete
+
+| family | evidence category | observation scope | edge quality | fallback | trigger surface | protected property |
+|---|---|---|---|---|---|---|
+| `ec_mainhost_lifecycle.process_lifecycle_authority` | product | — | DERIVABLE_COMPLETE | OWNER:EC.MainHostLifecycle | `Gepetto/EC/mainhost_lifecycle/**` | MainHost lifecycle authority observes physical presence and ownership as separate axes, serializes mutating operations through one reclaimable guard, and never mutates on a stale, foreign, or unverifiable holder. |
 
 ### EC.Registry — boundary complete
 

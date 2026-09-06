@@ -137,8 +137,9 @@ def test_no_package_channel_at_all_is_a_different_state_from_undated():
     assert dec.liveness_is_undated(None) is False
 
 
-def test_undated_liveness_does_not_downgrade_a_good_version_verdict(tmp_path):
+def test_undated_liveness_does_not_downgrade_a_good_version_verdict(tmp_path, monkeypatch):
     """The version axis answered. Only the dates did not, and only that degrades."""
+    _inject_installed_distributions(monkeypatch)
 
     class _Undated(ad.AdapterSet):
         def lookup(self, row, installed, roots):  # noqa: ARG002
@@ -323,7 +324,8 @@ def test_no_verdict_field_was_added_to_the_record(tmp_path):
         assert forbidden not in declaration, forbidden
 
 
-def test_both_views_show_a_capped_row(tmp_path):
+def test_both_views_show_a_capped_row(tmp_path, monkeypatch):
+    _inject_installed_distributions(monkeypatch)
     report = _stub_report(tmp_path, capped=True)
     declarations = [d for o in report["observations"] for d in (o["direct_declarations"] or [])]
     capped = dec.capped_declarations(declarations)
@@ -343,6 +345,68 @@ def test_both_views_show_a_capped_row(tmp_path):
 # --------------------------------------------------------------------------
 # MUST 8 / 9 / 10 — two artifacts, atomic, and nothing ever deleted
 # --------------------------------------------------------------------------
+
+
+def _version_inside(specifier: str) -> str:
+    """A version the declaration already permits.
+
+    The lower bound is deterministic and stays inside any upper bound these
+    worlds declare, so a micro-bump remains behind-but-permitted.
+    """
+    from packaging.specifiers import SpecifierSet
+    from packaging.version import Version
+
+    if not specifier:
+        return "1.0.0"
+    spec = SpecifierSet(specifier)
+    candidates: list[str] = []
+    for clause in spec:
+        if clause.operator in (">=", "==", "~=", "==="):
+            candidates.append(clause.version)
+        elif clause.operator == ">":
+            release = list(Version(clause.version).release) or [0]
+            while len(release) < 3:
+                release.append(0)
+            release[-1] += 1
+            candidates.append(".".join(str(part) for part in release))
+    for version in candidates:
+        if spec.contains(version, prereleases=True):
+            return version
+    if spec.contains("1.0.0", prereleases=True):
+        return "1.0.0"
+    raise AssertionError(f"no installed version satisfies {specifier!r}")
+
+
+def _declared_installed_versions(world_root: Path) -> dict[str, str]:
+    """Installed versions derived from one world's declarations, not a host .venv."""
+    return {
+        declaration.name: _version_inside(declaration.specifier)
+        for declaration in dec.enumerate_declarations(world_root)
+    }
+
+
+def _inject_installed_distributions(monkeypatch) -> None:
+    """Fire the existing site-packages read with deterministic installed facts.
+
+    `observe_declarations` skips `installed_distributions` when no site-packages
+    directory exists. Answering that read per world from the world's own
+    specifiers keeps enumeration, adapters and report assembly on the
+    production path.
+    """
+    from Gepetto.Epoptis.dependency_reporting import declarations as declarations_mod
+
+    monkeypatch.setattr(
+        declarations_mod,
+        "site_packages",
+        lambda venv_dir: Path(venv_dir) / "Lib" / "site-packages",
+    )
+
+    def _installed(packages_dir: Path) -> dict[str, str]:
+        # packages_dir is world_root / ".venv" / "Lib" / "site-packages"
+        world_root = Path(packages_dir).parent.parent.parent
+        return _declared_installed_versions(world_root)
+
+    monkeypatch.setattr(declarations_mod, "installed_distributions", _installed)
 
 
 def _next_micro(installed: str | None) -> str:

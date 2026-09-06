@@ -140,7 +140,7 @@ class TestLocation:
         against this repo's own root, which is the worktree that would break.
         """
         repo_root = __import__("pathlib").Path(__file__).resolve().parents[4]
-        assert repo_root.name == "Gepetto_Os", repo_root
+        assert (repo_root / "pyproject.toml").is_file() and (repo_root / "Gepetto").is_dir(), repo_root
         assert repo_root not in store_path().parents, store_path()
 
     def test_the_root_is_the_sibling_of_the_t3_archive_root(self, real_temp_root):
