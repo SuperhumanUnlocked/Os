@@ -5,7 +5,7 @@
   "classes": [
     "seedable-public"
   ],
-  "exported_at": "2026-09-06T19:27:11.537319+00:00",
+  "exported_at": "2026-09-06T20:14:52.686965+00:00",
   "tables": {
     "runtime_instances": {
       "columns": [
@@ -95,7 +95,7 @@
           "default_temperature": null,
           "worker_context_limit": 32768,
           "worker_context_ui_value": 0,
-          "cli_flags": "{\"container\": {\"mounts\": {\"hf_cache\": \"/home/gepetto/trtllm/hf-cache:/root/.cache/huggingface\", \"tiktoken_cache\": \"/home/gepetto/trtllm/tiktoken-cache:/tiktoken-cache\"}}, \"runtime\": {\"max_batch_size\": 1, \"max_num_tokens\": 131072, \"trust_remote_code\": true}}",
+          "cli_flags": "{\"container\": {\"env_names\": [\"TIKTOKEN_RS_CACHE_DIR\"], \"mounts\": {\"hf_cache\": \"/home/gepetto/trtllm/hf-cache:/root/.cache/huggingface\", \"tiktoken_cache\": \"/home/gepetto/trtllm/tiktoken-cache:/tiktoken-cache\"}}, \"runtime\": {\"max_batch_size\": 1, \"max_num_tokens\": 131072, \"trust_remote_code\": true}}",
           "quirks": "{}",
           "model_display_name": "gpt-oss-120b",
           "model_family": "gpt",

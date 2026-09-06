@@ -50,6 +50,7 @@ from typing import Any, Callable, Optional
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from Gepetto.EC.registry.launch_schema import (
+    CANONICAL_QUANTIZATIONS,
     CliFlagsShapeError,
     LaunchVocabularyError,
     validate_cli_flags,
@@ -480,6 +481,25 @@ class InstanceWriteModel(BaseModel):
         if not _is_parseable_json_object(v):
             raise ValueError(
                 "Field must be a parseable JSON object literal (e.g. '{}' or '{\"k\":\"v\"}')."
+            )
+        return v
+
+    @field_validator("quantization")
+    @classmethod
+    def _check_quantization(cls, v: Optional[str]) -> Optional[str]:
+        """quantization is launch truth, not a free-text sedcard label.
+
+        NULL stays UNRECORDED. Any other value must be a canonical token —
+        the legacy spellings ('FP4', 'NVFP4', 'modelopt') are ambiguous
+        against the canonical set and were the reason the column could not
+        be trusted before BL-050 AP-2.
+        """
+        if v is None:
+            return v
+        if v not in CANONICAL_QUANTIZATIONS:
+            raise ValueError(
+                f"quantization must be one of {sorted(CANONICAL_QUANTIZATIONS)} "
+                f"or NULL, got '{v}'"
             )
         return v
 

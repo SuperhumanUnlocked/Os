@@ -234,14 +234,14 @@ class TestAddInstance:
             "--display-name", "Qwen3-32B-FP4",
             "--family", "Qwen3",
             "--params", "32B",
-            "--quantization", "NVFP4",
+            "--quantization", "modelopt_nvfp4",
         ])
         assert rc == 0
         inst = store.get_instance("vllm-sed")
         assert inst.model_display_name == "Qwen3-32B-FP4"
         assert inst.model_family == "Qwen3"
         assert inst.parameter_count == "32B"
-        assert inst.quantization == "NVFP4"
+        assert inst.quantization == "modelopt_nvfp4"
 
     def test_add_with_capabilities(self, store):
         rc = main([
@@ -610,7 +610,7 @@ class TestEdgeCases:
             runtime_profile_id="rich1",
             model_family="Qwen3",
             parameter_count="32B",
-            quantization="NVFP4",
+            quantization="modelopt_nvfp4",
             worker_capable=True,
             tool_parser="hermes",
             reasoning_parser="qwen3",

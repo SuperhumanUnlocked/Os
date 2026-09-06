@@ -198,6 +198,76 @@ drift from what the generator reads. A non-empty worklist is not a failure.
 
 ---
 
+## Client release generator (BL-050 AP-2 WO-2-B3)
+
+`generator/` turns canonical rows into the artefacts a Device Agent runs.
+CLI: `generate --client <id> --out <dir> [--dry-run]`. Exit 0 only when every
+selected profile generated.
+
+| Piece | Where | What |
+|---|---|---|
+| orchestration | `generator/core.py` | emitter dispatch, required-field refusal, collision guard, all-or-nothing write, `verify_specs` |
+| vLLM emitter | `generator/vllm.py` | Spec + start script; `required_fields`; quantization flag lookup |
+| script frame | `generator/scripts.py` | docker anatomy, labels, run manifest, family stop script |
+| serialisation | `spec_generator.py` | `_derive_filename` (PK + `.yaml`), `_spec_to_yaml` |
+
+**Refusal over invention.** An emitter declares the fields it cannot produce a
+correct artefact without; a NULL among them refuses that profile by name and
+field. No legacy default, no runtime default, no plausible number — each would
+yield a file that looks launchable and is not. vLLM requires
+`kv_cache_budget_default, context_ui_max, kv_cache_budget_ui_max,
+container_name, container_image, port, dtype, kv_cache_dtype, tool_parser,
+reasoning_parser`. `quantization`, `model_revision` and `served_model_name` are
+optional: their flags are simply omitted when NULL. A runtime with no
+registered emitter refuses loudly rather than being skipped.
+
+**Determinism.** Same rows in, same bytes out: sorted emission, fixed key
+order, no timestamp/hostname/run-id anywhere in the output. That is what makes
+`metadata.profile_revision` an honest claim — a changed generator-relevant
+field must change the bytes, and a test asserts it.
+
+**All-or-nothing.** Files reach disk only after every selected profile emitted
+and the collision check passed. Two profiles deriving the same filename fail
+the **whole** set: a release where one script silently overwrote another is
+not partially correct, and the operator cannot see which half survived.
+
+**Verification uses the real contract.** `verify_specs(out_dir)` calls the
+Device Agent's own `_validate_spec` and its `resolve` (pointing the loader's
+`SPECS_DIR` at the release) rather than restating the rules. A local copy would
+drift and would prove only that the generator agrees with itself. The resolver
+dry-run runs on the Spec's own `defaults.kv_cache_budget`, which additionally
+proves the default survives the constraints that same Spec declares.
+
+**Emitter constants (no canonical column carries them).**
+`constraints.kv_cache_budget.base_range.min = 0.5`, `step = 0.05` — the
+unanimous precedent of the four hand-written vLLM Specs. The *ceiling* is not a
+constant: it is the row's `kv_cache_budget_ui_max`.
+
+**Quantization is a lookup, not a transformation.** `modelopt_nvfp4` projects
+to `--quantization modelopt` while `modelopt_fp4` projects to itself; `mxfp4`
+and `fp8_checkpoint` emit no flag at all (self-describing checkpoints). No rule
+derives one from the other — the table is evidenced per profile (WO-2-C).
+
+**One fact, one source.** `--trust-remote-code` and `--enable-auto-tool-choice`
+are *not* hardcoded despite appearing in every evidenced launch: they are
+evidenced facts living in `cli_flags.runtime`. Emitting them from a template as
+well would be two spellings of one fact. Conversely `-e HF_TOKEN` *is* family
+anatomy — present in all three freeze containers, and a credential the Registry
+deliberately never stores.
+
+**Secrets are sourced, never inlined.** Generated scripts `.`-source
+`$HOME/.config/gepetto/secrets.env` and forward variables by name
+(`--env NAME`). No value ever reaches a generated file.
+
+**Provenance that outlives the container.** Every launch carries
+`--label gepetto.profile_id` / `--label gepetto.profile_revision` and writes
+`/tmp/gepetto_run_<container>.json` including the revision. WO-2-C's lesson:
+every fact recoverable two weeks after the BL-052 freeze came from
+`docker inspect`; every fact lost came from a file. No `--rm`, so the container
+survives its own exit and stays inspectable.
+
+---
+
 ## Lifecycle state machine
 
 Canonical states (uppercase only, lowercase rejected):
@@ -323,7 +393,7 @@ External imports of registry classes (all read-only or status-write):
 
 | Item | What |
 |------|------|
-| `spec_generator.py` | Three public functions (`generate_spec`, `generate_specs`, `verify_specs`) raise `NotImplementedError` pending BL-050 reactivation. Helper functions + result dataclasses preserved. |
+| `spec_generator.py` | CLOSED by BL-050 AP-2 WO-2-B3: the stubs are gone and generation lives in `generator/`. The module keeps `_derive_filename` / `_spec_to_yaml` (imported by the generator) and the reference-comparison helpers. |
 | `fc_parser` backfill / wiring | CLOSED by BL-050 AP-2: column dropped in migration 010, superseded by `tool_parser` + `reasoning_parser`. |
 | `RegistryTooling` adoption | `cli.py` and `manifest_ingest.py` (BL-050 AP-2 WO-2-B2) write through Tooling. Other write-needing consumers either don't exist yet or bypass validation. Worth a watch. |
 | Seed baseline vs ingested state | The manifest ingest deliberately does NOT refresh `seeds/registry_baseline.json` — a curated write never auto-refreshes the git baseline (pinned by the write-surface guard). After an ingest the seed is behind the DB until an operator runs `export-baseline`. |

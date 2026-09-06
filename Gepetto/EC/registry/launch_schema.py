@@ -349,10 +349,17 @@ CLI_FLAGS_CONTAINER_KEYS: frozenset[str] = frozenset({"env_names", "mounts"})
 
 # Environment variable names whose VALUE would be a secret. Only names are
 # ever recorded, but a name alone is enough to point at a credential, and
-# recording one invites the next change to record its value beside it. The
-# match is a case-insensitive substring test, so `HF_TOKEN`, `hf_token` and
-# `MY_API_KEY_2` are all rejected.
-SECRET_NAME_MARKERS: tuple[str, ...] = ("TOKEN", "SECRET", "KEY", "PASSWORD")
+# recording one invites the next change to record its value beside it.
+#
+# Matching is SEGMENT-wise, not substring (BL-050 AP-2 WO-2-B3 M1): the name
+# is split on underscores and a segment must EQUAL a marker. A substring test
+# rejected `TIKTOKEN_RS_CACHE_DIR` — a real, non-secret launch fact — because
+# "TIKTOKEN" contains "TOKEN". Segments keep `HF_TOKEN`, `MY_API_KEY` and
+# `DB_PASS` rejected while letting a word that merely spells a marker inside
+# it through.
+SECRET_NAME_MARKERS: frozenset[str] = frozenset({
+    "TOKEN", "SECRET", "KEY", "PASSWORD", "PASS", "CREDENTIAL",
+})
 
 
 class CliFlagsShapeError(ValueError):
@@ -363,9 +370,14 @@ class CliFlagsShapeError(ValueError):
 
 
 def is_secret_name(name: str) -> bool:
-    """True when an environment variable name looks like a credential."""
-    upper = name.upper()
-    return any(marker in upper for marker in SECRET_NAME_MARKERS)
+    """True when an environment variable name names a credential.
+
+    Segment-wise: ``HF_TOKEN`` -> {HF, TOKEN} is rejected;
+    ``TIKTOKEN_RS_CACHE_DIR`` -> {TIKTOKEN, RS, CACHE, DIR} is not, because no
+    segment equals a marker. Case-insensitive.
+    """
+    segments = {segment for segment in name.upper().split("_") if segment}
+    return bool(segments & SECRET_NAME_MARKERS)
 
 
 def validate_cli_flags(value: str | None) -> str | None:

@@ -681,6 +681,81 @@ def cmd_ingest_manifest(args: argparse.Namespace) -> int:
     return 0 if report.ok else 1
 
 
+def cmd_generate(args: argparse.Namespace) -> int:
+    """Generate the client release (Agent Specs + lifecycle scripts).
+
+    Reads canonical rows for one client and emits one Spec and one start
+    script per profile, plus the family stop script. A profile whose
+    emitter-required fields are NULL is REFUSED by name and field rather
+    than generated with a substituted default — a file that looks
+    launchable and is not is worse than no file.
+
+    Exit 0 only when every selected profile generated. `--dry-run` runs
+    every check and renders every byte without writing.
+    """
+    from Gepetto.EC.registry.generator import (
+        GenerationError,
+        generate_client_release,
+        verify_specs,
+    )
+    import Gepetto.EC.registry.generator.vllm  # noqa: F401 - registers emitter
+
+    with RegistryStore(args.db) as store:
+        rows = [
+            inst for inst in store.list_instances()
+            if inst.client_id == args.client
+        ]
+    if not rows:
+        print(f"No rows for client '{args.client}'.", file=sys.stderr)
+        return 1
+
+    out_dir = Path(args.out)
+    try:
+        result = generate_client_release(
+            rows, out_dir, client_id=args.client, dry_run=args.dry_run,
+        )
+    except GenerationError as e:
+        print(f"Refusing release: {e}", file=sys.stderr)
+        return 1
+
+    mode = "DRY-RUN" if args.dry_run else "WRITE"
+    print(f"Client: {args.client}  |  rows: {len(rows)}  |  mode: {mode}")
+    print(f"Out:    {out_dir}")
+
+    if result.generated_profiles:
+        print()
+        print(f"GENERATED ({len(result.generated_profiles)} profile(s)):")
+        for profile_id in result.generated_profiles:
+            print(f"  {profile_id}")
+        for item in result.files:
+            marker = "x" if item.executable else "-"
+            print(f"    [{marker}] {item.path}  ({len(item.content)} bytes)")
+
+    if result.refusals:
+        print()
+        print(f"REFUSED ({len(result.refusals)} profile(s)):")
+        for refusal in result.refusals:
+            print(f"  {refusal}")
+
+    if not args.dry_run and result.files:
+        print()
+        print("VERIFY (real Device-Agent _validate_spec + resolver dry-run):")
+        for check in verify_specs(out_dir):
+            if check.valid:
+                print(f"  OK   {check.filename}  argv={list(check.argv)}  "
+                      f"script={check.script_name}")
+            else:
+                print(f"  FAIL {check.filename}: {check.error}", file=sys.stderr)
+                return 1
+
+    print()
+    print(
+        f"generated={len(result.generated_profiles)} "
+        f"refused={len(result.refusals)} files={len(result.files)}"
+    )
+    return 0 if result.ok else 1
+
+
 def cmd_import_baseline(args: argparse.Namespace) -> int:
     """CLI wrapper over ``restore_baseline_into``.
 
@@ -761,7 +836,8 @@ def build_parser() -> argparse.ArgumentParser:
     ai_p.add_argument("--display-name", dest="display_name", help="Model display name")
     ai_p.add_argument("--family", help="Model family (e.g. Qwen3)")
     ai_p.add_argument("--params", help="Parameter count (e.g. 32B)")
-    ai_p.add_argument("--quantization", help="Quantization (e.g. NVFP4)")
+    ai_p.add_argument("--quantization",
+                      help="Canonical quantization token (launch_schema.CANONICAL_QUANTIZATIONS)")
     # Provenance
     ai_p.add_argument("--created-via", dest="created_via", default="admin_bootstrap",
                       choices=["assessment", "admin_bootstrap", "admin_hotfix", "migration"],
@@ -853,6 +929,23 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
 
+    gen_p = subparsers.add_parser(
+        "generate",
+        help="Generate the client release (Agent Specs + lifecycle scripts)",
+    )
+    gen_p.add_argument(
+        "--client", required=True,
+        help="client_id whose rows are generated",
+    )
+    gen_p.add_argument(
+        "--out", type=Path, required=True,
+        help="Release output directory",
+    )
+    gen_p.add_argument(
+        "--dry-run", dest="dry_run", action="store_true",
+        help="Run every check and render every byte, write nothing",
+    )
+
     return parser
 
 
@@ -879,6 +972,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         "import": cmd_import,
         "import-baseline": cmd_import_baseline,
         "ingest-manifest": cmd_ingest_manifest,
+        "generate": cmd_generate,
     }
 
     handler = dispatch.get(args.command)

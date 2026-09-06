@@ -1,0 +1,433 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "vLLM Client Release Generator Tests"
+# DocType: "Test"
+# System: "Gepetto"
+# Component: "Gepetto.EC.Registry.Tests"
+# FilePath: "Gepetto/EC/registry/tests/test_generator_vllm.py"
+# Layer: "Infrastructure"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: "Tests for the generator core and the vLLM emitter: determinism, refusal, collision, shell syntax, real-contract verification."
+# DocID: "e8f9a0b1c2d3456789012345678ef016"
+# Visibility: "Visible"
+# Calls: ["Gepetto.EC.Registry"]
+# DependsOn: ["pip:pytest", "pip:pyyaml"]
+# ---
+"""
+Generator tests.
+
+The two properties worth the most here:
+
+  * **Determinism.** Same row, same bytes — asserted by generating twice
+    into different directories and comparing. Without it `profile_revision`
+    is a claim about the row that the artefacts do not honour.
+  * **Verification against the REAL contract.** The Specs are checked with
+    the Device Agent's own ``_validate_spec`` and its resolver, not with a
+    local restatement of the rules. A local copy would prove only that the
+    generator agrees with itself.
+"""
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+import yaml
+
+import Gepetto.EC.registry.generator.vllm  # noqa: F401 - registers the emitter
+from Gepetto.EC.registry.generator import (
+    GenerationError,
+    generate_client_release,
+    verify_specs,
+)
+from Gepetto.EC.registry.generator.vllm import QUANTIZATION_FLAG, build_start_script
+from Gepetto.EC.registry.models import RuntimeInstance
+
+TS = "2026-09-06T00:00:00+00:00"
+
+_CLI_FLAGS = json.dumps({
+    "runtime": {"enable_auto_tool_choice": True, "trust_remote_code": True},
+    "container": {
+        "env_names": ["TIKTOKEN_RS_CACHE_DIR"],
+        "mounts": {"hf_cache": "/home/gepetto/trtllm/hf-cache:/root/.cache/huggingface"},
+    },
+})
+
+
+def _row(**kw) -> RuntimeInstance:
+    """A complete vLLM row — every emitter-required field populated."""
+    base = dict(
+        runtime_profile_id="vllm-qwen32b-fp4",
+        model_id="nvidia/Qwen3-32B-NVFP4",
+        runtime="vllm",
+        device="spark",
+        last_updated=TS,
+        registered_at=TS,
+        client_id="internal_2",
+        container_name="vllm_qwen32b",
+        container_image="bl052/vllm:26.07-xgrammar0.2.1",
+        runtime_version="26.07",
+        port=8101,
+        context_max_technical=40960,
+        context_ui_max=40960,
+        kv_cache_budget_max_technical=0.9,
+        kv_cache_budget_ui_max=0.85,
+        kv_cache_budget_default=0.85,
+        kv_cache_dtype="fp8",
+        kv_cache_dtype_allowed='["auto", "fp8"]',
+        dtype="bfloat16",
+        quantization="modelopt_nvfp4",
+        tool_parser="hermes",
+        reasoning_parser="qwen3",
+        model_revision="16426c6eb87be9e27c14cc9fb318f9c7a5f8588c",
+        served_model_name="bl052-qwen32b",
+        cli_flags=_CLI_FLAGS,
+    )
+    base.update(kw)
+    return RuntimeInstance(**base)
+
+
+def _spec(out_dir: Path, name="vllm-qwen32b-fp4.yaml") -> dict:
+    return yaml.safe_load((out_dir / name).read_text(encoding="utf-8"))
+
+
+# =====================================================================
+# Determinism
+# =====================================================================
+
+class TestDeterminism:
+
+    def test_two_runs_produce_identical_bytes(self, tmp_path):
+        """Same row in, same bytes out — including file order and content."""
+        a, b = tmp_path / "a", tmp_path / "b"
+        generate_client_release([_row()], a)
+        generate_client_release([_row()], b)
+        names = sorted(p.name for p in a.iterdir())
+        assert names == sorted(p.name for p in b.iterdir())
+        for name in names:
+            assert (a / name).read_bytes() == (b / name).read_bytes(), name
+
+    def test_changing_a_generator_relevant_field_changes_the_bytes(self, tmp_path):
+        """If the revision moves, the artefacts must move with it — otherwise
+        the revision describes a row nobody can see in the release."""
+        a, b = tmp_path / "a", tmp_path / "b"
+        generate_client_release([_row()], a)
+        generate_client_release([_row(dtype="float16")], b)
+        assert (a / "vllm-qwen32b-fp4.yaml").read_bytes() != (
+            b / "vllm-qwen32b-fp4.yaml"
+        ).read_bytes()
+        assert (a / "vllm_qwen32b_start.sh").read_bytes() != (
+            b / "vllm_qwen32b_start.sh"
+        ).read_bytes()
+
+    def test_the_spec_records_the_revision(self, tmp_path):
+        generate_client_release([_row()], tmp_path)
+        revision = _spec(tmp_path)["metadata"]["profile_revision"]
+        assert len(revision) == 64
+        assert revision in (tmp_path / "vllm_qwen32b_start.sh").read_text(
+            encoding="utf-8"
+        )
+
+    def test_no_timestamp_leaks_into_the_output(self, tmp_path):
+        """A generation timestamp would make every run differ and would make
+        determinism untestable."""
+        generate_client_release([_row()], tmp_path)
+        for path in tmp_path.iterdir():
+            text = path.read_text(encoding="utf-8")
+            assert "2026-09" not in text
+            assert TS not in text
+
+
+# =====================================================================
+# Refusal
+# =====================================================================
+
+class TestRefusal:
+
+    @pytest.mark.parametrize("field", [
+        "kv_cache_budget_default", "context_ui_max", "kv_cache_budget_ui_max",
+        "container_name", "container_image", "port", "dtype",
+        "kv_cache_dtype", "tool_parser", "reasoning_parser",
+    ])
+    def test_null_required_field_refuses_by_name(self, tmp_path, field):
+        result = generate_client_release([_row(**{field: None})], tmp_path)
+        assert not result.ok
+        refusal = result.refusals[0]
+        assert refusal.code == "REQUIRED_FIELD_NULL"
+        assert field in refusal.missing_fields
+        assert refusal.runtime_profile_id == "vllm-qwen32b-fp4"
+
+    def test_a_refusal_writes_no_partial_file(self, tmp_path):
+        generate_client_release([_row(kv_cache_budget_default=None)], tmp_path)
+        assert not list(tmp_path.glob("*")) or not any(tmp_path.iterdir())
+
+    def test_the_dev_state_refuses_on_the_missing_operator_default(self, tmp_path):
+        """`kv_cache_budget_default` is AP-5's ruling and is NULL on every dev
+        row. Generation must refuse rather than substitute a ceiling as a
+        default — a tested ceiling is not a default ruling."""
+        result = generate_client_release([_row(kv_cache_budget_default=None)], tmp_path)
+        assert result.refusals[0].missing_fields == ("kv_cache_budget_default",)
+
+    def test_optional_fields_may_be_null(self, tmp_path):
+        """quantization, model_revision and served_model_name simply omit
+        their flags; they must not block a release."""
+        result = generate_client_release([_row(
+            quantization=None, model_revision=None, served_model_name=None,
+        )], tmp_path)
+        assert result.ok
+        script = (tmp_path / "vllm_qwen32b_start.sh").read_text(encoding="utf-8")
+        assert "--quantization" not in script
+        assert "--revision" not in script
+        assert "--served-model-name" not in script
+
+    def test_unsupported_runtime_refuses_rather_than_skipping(self, tmp_path):
+        """TensorRT-LLM is WO-2-B4. Until then it must refuse loudly — a
+        silently skipped profile looks like a successful release."""
+        result = generate_client_release([_row(runtime="tensorrt")], tmp_path)
+        assert not result.ok
+        assert result.refusals[0].code == "UNSUPPORTED_RUNTIME"
+
+    def test_a_false_boolean_flag_refuses(self, tmp_path):
+        """No evidenced vLLM launch carries one, and 'omit' vs '--no-<flag>'
+        is not evidenced. Guessing is what BL-052 forbids."""
+        flags = json.dumps({"runtime": {"prefix_caching": False}})
+        result = generate_client_release([_row(cli_flags=flags)], tmp_path)
+        assert not result.ok
+        assert result.refusals[0].code == "EMITTER_REFUSED"
+
+    def test_unknown_quantization_token_refuses(self, tmp_path):
+        result = generate_client_release(
+            [_row(quantization="compressed_tensors_nvfp4")], tmp_path,
+        )
+        assert not result.ok
+        assert "no evidenced vLLM flag projection" in result.refusals[0].detail
+
+
+class TestCollision:
+
+    def test_two_profiles_sharing_a_container_name_fail_the_whole_set(
+        self, tmp_path
+    ):
+        """One start script silently overwriting another is not partially
+        correct — the operator cannot see which half survived."""
+        rows = [
+            _row(),
+            _row(runtime_profile_id="vllm-other", model_id="nvidia/Other"),
+        ]
+        with pytest.raises(GenerationError, match="collision"):
+            generate_client_release(rows, tmp_path)
+        assert not any(tmp_path.iterdir())
+
+    def test_distinct_container_names_do_not_collide(self, tmp_path):
+        rows = [
+            _row(),
+            _row(runtime_profile_id="vllm-other", container_name="vllm_other"),
+        ]
+        result = generate_client_release(rows, tmp_path)
+        assert result.ok
+        assert len(result.generated_profiles) == 2
+        # One family stop script, not one per profile.
+        assert (tmp_path / "vllm_stop.sh").exists()
+
+
+# =====================================================================
+# Spec content
+# =====================================================================
+
+class TestSpecContent:
+
+    def test_spec_fields_come_from_the_canonical_columns(self, tmp_path):
+        generate_client_release([_row()], tmp_path)
+        spec = _spec(tmp_path)
+        assert spec["profile"]["id"] == "vllm-qwen32b-fp4"
+        assert spec["profile"]["aliases"] == ["vllm-qwen32b-fp4"]
+        assert spec["profile"]["port"] == 8101
+        assert spec["defaults"] == {"kv_cache_budget": 0.85}
+        assert spec["qualified"]["max_context"] == 40960
+        assert spec["qualified"]["parser"] == "hermes"
+        assert spec["qualified"]["kv_cache_dtype"] == "fp8"
+        assert spec["overridables"] == ["kv_cache_budget"]
+        assert spec["constraints"]["kv_cache_budget"]["base_range"]["max"] == 0.85
+        assert spec["exec_template"]["script_name"] == "vllm_qwen32b_start.sh"
+        assert spec["exec_template"]["argv"] == [
+            "{kv_cache_budget}", "{max_context}", "{kv_cache_dtype}",
+        ]
+
+    def test_context_ceiling_is_the_ui_max_not_the_technical_one(self, tmp_path):
+        """The Spec states the operator ceiling; the technical ceiling is a
+        different fact and must not leak into it."""
+        generate_client_release(
+            [_row(context_max_technical=131072, context_ui_max=40960)], tmp_path,
+        )
+        assert _spec(tmp_path)["qualified"]["max_context"] == 40960
+
+    def test_exec_template_carries_no_env(self, tmp_path):
+        """`exec_template.env` is forbidden by the Device-Spec contract."""
+        generate_client_release([_row()], tmp_path)
+        assert "env" not in _spec(tmp_path)["exec_template"]
+
+
+# =====================================================================
+# Start script
+# =====================================================================
+
+class TestStartScript:
+
+    def test_argv_is_positional_in_the_documented_order(self, tmp_path):
+        generate_client_release([_row()], tmp_path)
+        script = (tmp_path / "vllm_qwen32b_start.sh").read_text(encoding="utf-8")
+        assert 'KV_CACHE_BUDGET="${1:?' in script
+        assert 'MAX_CONTEXT="${2:?' in script
+        assert 'KV_CACHE_DTYPE="${3:?' in script
+
+    @pytest.mark.parametrize("token,expected", [
+        ("modelopt_fp4", "--quantization modelopt_fp4"),
+        ("modelopt_nvfp4", "--quantization modelopt"),
+    ])
+    def test_quantization_uses_the_evidenced_lookup(self, token, expected):
+        """Not a transformation: modelopt_nvfp4 projects to `modelopt` while
+        modelopt_fp4 projects to itself. No rule derives one from the other."""
+        assert expected in build_start_script(_row(quantization=token))
+
+    @pytest.mark.parametrize("token", ["mxfp4", "fp8_checkpoint"])
+    def test_self_describing_quantization_emits_no_flag(self, token):
+        assert "--quantization" not in build_start_script(_row(quantization=token))
+
+    def test_the_lookup_covers_every_canonical_token_it_claims(self):
+        from Gepetto.EC.registry.launch_schema import CANONICAL_QUANTIZATIONS
+
+        unknown = set(QUANTIZATION_FLAG) - set(CANONICAL_QUANTIZATIONS)
+        assert not unknown, f"lookup names non-canonical token(s): {unknown}"
+
+    def test_explicit_absence_parser_omits_the_flag(self):
+        """'none' is the evidenced 'uses no parser' token, distinct from
+        NULL, and it means no flag rather than `--reasoning-parser none`."""
+        script = build_start_script(_row(reasoning_parser="none"))
+        assert "--reasoning-parser" not in script
+        assert "--tool-call-parser hermes" in script
+
+    def test_runtime_flags_render_bools_bare_and_scalars_with_a_value(self):
+        flags = json.dumps({"runtime": {"trust_remote_code": True, "max_num_seqs": 4}})
+        script = build_start_script(_row(cli_flags=flags))
+        assert "--trust-remote-code" in script
+        assert "--max-num-seqs 4" in script
+
+    def test_container_mounts_and_env_names_reach_docker(self):
+        script = build_start_script(_row())
+        assert '--volume "/home/gepetto/trtllm/hf-cache:/root/.cache/huggingface"' in script
+        assert "--env TIKTOKEN_RS_CACHE_DIR" in script
+
+    def test_secret_values_are_sourced_never_inlined(self):
+        script = build_start_script(_row())
+        assert ".config/gepetto/secrets.env" in script
+        assert "--env HF_TOKEN" in script
+        # The forwarding form carries no value.
+        assert "HF_TOKEN=" not in script.split("secrets.env")[-1]
+
+    def test_labels_bind_the_container_to_the_revision(self):
+        """WO-2-C's lesson: every fact recoverable two weeks later came from
+        `docker inspect`; every fact lost came from a file."""
+        script = build_start_script(_row())
+        assert '--label "gepetto.profile_id=$PROFILE_ID"' in script
+        assert '--label "gepetto.profile_revision=$PROFILE_REVISION"' in script
+
+    def test_run_manifest_records_the_revision(self):
+        script = build_start_script(_row())
+        assert "/tmp/gepetto_run_${CONTAINER_NAME}.json" in script
+        assert '"profile_revision"' in script
+
+    def test_container_is_not_auto_removed(self):
+        """No `--rm`: the container must survive its own exit or the argv is
+        unrecoverable after a failure."""
+        script = build_start_script(_row())
+        assert "--rm" not in script
+
+    @pytest.mark.skipif(shutil.which("bash") is None, reason="bash unavailable")
+    def test_generated_scripts_are_valid_shell(self, tmp_path):
+        """Syntax-check via stdin, never by path.
+
+        `bash` on this host may resolve to the WSL shim, which cannot read a
+        Windows path and silently reports 'No such file'. Piping the file in
+        checks the same thing and is independent of which bash answers.
+
+        RAW BYTES, not text: `text=True` would re-encode the LF the generator
+        wrote as CRLF on a Windows host, and bash would then reject its own
+        input. Bytes check exactly what the device will read.
+        """
+        generate_client_release([_row()], tmp_path)
+        for name in ("vllm_qwen32b_start.sh", "vllm_stop.sh"):
+            proc = subprocess.run(
+                [shutil.which("bash"), "-n"],
+                input=(tmp_path / name).read_bytes(),
+                capture_output=True,
+            )
+            assert proc.returncode == 0, f"{name}: {proc.stderr.decode()}"
+
+    def test_scripts_use_lf_newlines(self, tmp_path):
+        """The scripts run on Linux; a CRLF from a Windows executor breaks the
+        shebang there, not here."""
+        generate_client_release([_row()], tmp_path)
+        raw = (tmp_path / "vllm_qwen32b_start.sh").read_bytes()
+        assert b"\r\n" not in raw
+
+
+# =====================================================================
+# Verification against the real Device-Agent contract
+# =====================================================================
+
+class TestVerifySpecs:
+
+    def test_generated_specs_pass_the_agents_own_validator(self, tmp_path):
+        generate_client_release([_row()], tmp_path)
+        checks = verify_specs(tmp_path)
+        assert len(checks) == 1
+        assert checks[0].valid, checks[0].error
+
+    def test_resolver_dry_run_yields_the_declared_argv(self, tmp_path):
+        """The resolver builds argv only from `exec_template.argv` over the
+        Spec's own facts, so this proves the template references nothing the
+        Spec fails to state."""
+        generate_client_release([_row()], tmp_path)
+        check = verify_specs(tmp_path)[0]
+        assert check.argv == ("0.85", "40960", "fp8")
+        assert check.script_name == "vllm_qwen32b_start.sh"
+
+    def test_the_default_budget_survives_its_own_constraints(self, tmp_path):
+        """defaults.kv_cache_budget must sit inside the constraint range the
+        same Spec declares — otherwise the resolver clamps or aborts on a
+        Spec the generator called complete."""
+        generate_client_release(
+            [_row(kv_cache_budget_default=0.85, kv_cache_budget_ui_max=0.85)],
+            tmp_path,
+        )
+        check = verify_specs(tmp_path)[0]
+        assert check.valid, check.error
+        assert check.argv[0] == "0.85"
+
+    def test_a_hand_broken_spec_is_reported_not_ignored(self, tmp_path):
+        generate_client_release([_row()], tmp_path)
+        target = tmp_path / "vllm-qwen32b-fp4.yaml"
+        spec = yaml.safe_load(target.read_text(encoding="utf-8"))
+        del spec["qualified"]["dtype"]
+        target.write_text(yaml.safe_dump(spec), encoding="utf-8")
+        check = verify_specs(tmp_path)[0]
+        assert not check.valid
+        assert "dtype" in check.error
+
+    def test_multiple_profiles_all_verify(self, tmp_path):
+        rows = [_row(), _row(
+            runtime_profile_id="vllm-nemotron-nano30b",
+            model_id="nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-FP8",
+            container_name="vllm_nemotron_nano30b",
+            tool_parser="qwen3_coder", reasoning_parser="nemotron_v3",
+            quantization="fp8_checkpoint", context_ui_max=262144,
+        )]
+        generate_client_release(rows, tmp_path)
+        checks = verify_specs(tmp_path)
+        assert len(checks) == 2
+        assert all(c.valid for c in checks), [c.error for c in checks]
