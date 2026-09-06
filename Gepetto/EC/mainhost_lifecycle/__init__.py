@@ -13,20 +13,20 @@
 # Status: "Active"
 # Summary: >
 #   Bounded MainHost lifecycle authority for the five Workbench services:
-#   typed observation, one reclaimable mutation guard, and pure controller
-#   decisions. Windows termination and productive verbs are out of this package
-#   until later APs.
+#   typed observation, one reclaimable mutation guard, pure controller
+#   decisions, and measured Windows leaf control. Productive STOP/RESTART
+#   verbs are out of this package until later APs.
 # DocID: "ec-mainhost-lifecycle-pkg-001"
 # Visibility: "Visible"
 # Calls: ["Gepetto.EC.Bootstrap.Facts"]
 # DependsOn: []
 # ---
 
-"""MainHost lifecycle authority foundation (BL-145 AP-1).
+"""MainHost lifecycle authority (BL-145).
 
-Managed scope is exactly the identities in `SERVICE_FACTS`. This package does
-not start, stop, or signal processes; it owns the typed state, the single
-mutation guard, and the decisions that later APs execute.
+Managed scope is exactly the identities in `SERVICE_FACTS`. Typed state, the
+single mutation guard, and controller decisions live here. Windows leaf
+control is the measured STOP mechanism; productive STOP/RESTART verbs are not.
 """
 
 from __future__ import annotations
@@ -68,6 +68,29 @@ from .models import (
     StatusState,
     new_observation,
 )
+from .win_process import (
+    BreakResult,
+    BreakStatus,
+    DiscoveryVerdict,
+    LeafDiscovery,
+    ProcessIncarnation,
+    ResourceProof,
+    StopHooks,
+    StopKind,
+    StopResult,
+    TerminateResult,
+    TerminateStatus,
+    discover_leaf,
+    discover_service_leaf,
+    mutation_allowed,
+    prove_incarnation,
+    prove_resource_reusable,
+    retire_pane,
+    same_incarnation,
+    send_ctrl_break,
+    stop_leaf,
+    terminate_if_same,
+)
 
 __all__ = [
     "LOCK_FILENAME",
@@ -88,17 +111,38 @@ __all__ = [
     "PresenceState",
     "ScopeError",
     "StatusState",
+    "StopHooks",
+    "StopKind",
+    "StopResult",
+    "TerminateResult",
+    "TerminateStatus",
+    "BreakResult",
+    "BreakStatus",
+    "DiscoveryVerdict",
+    "LeafDiscovery",
+    "ProcessIncarnation",
+    "ResourceProof",
     "classify_holder",
+    "discover_leaf",
+    "discover_service_leaf",
     "decide_mutation",
     "derive_lifecycle_state",
     "holder_is_live",
     "managed_facts",
+    "mutation_allowed",
     "mutation_permitted",
     "new_observation",
     "process_is_live",
     "process_start_marker",
     "project_observation",
     "project_scope",
+    "prove_incarnation",
+    "prove_resource_reusable",
     "resolve_scope",
+    "retire_pane",
+    "same_incarnation",
+    "send_ctrl_break",
     "standalone_status",
+    "stop_leaf",
+    "terminate_if_same",
 ]

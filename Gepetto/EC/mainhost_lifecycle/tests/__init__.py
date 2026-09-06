@@ -10,7 +10,7 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "Test package for MainHost lifecycle models, guard and controller decisions."
+# Summary: "Test package for MainHost lifecycle models, guard, controller decisions and Windows leaf control."
 # DocID: "ec-mainhost-lifecycle-test-pkg-001"
 # Visibility: "Visible"
 # Calls: []
