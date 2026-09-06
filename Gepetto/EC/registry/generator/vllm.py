@@ -50,8 +50,10 @@ from Gepetto.EC.registry.generator.core import (
 )
 from Gepetto.EC.registry.generator.scripts import (
     SECRETS_ENV_PATH,
+    container_block,
     docker_frame,
     run_manifest_block,
+    runtime_flags,
     script_header,
     stop_script,
 )
@@ -85,37 +87,12 @@ SPEC_SCHEMA_VERSION = "1.1"
 _NO_PARSER = "none"
 
 
-def _kebab(name: str) -> str:
-    return name.replace("_", "-")
-
-
 def _runtime_flags(row: Any) -> list[str]:
-    """Render cli_flags.runtime into serve-command tokens.
-
-    A true boolean is a bare flag. A false boolean REFUSES: no evidenced vLLM
-    launch carries one, and the two plausible projections (omit it, or invent
-    `--no-<flag>`) are not the same thing. Guessing which one a runtime means
-    is exactly the flag-form invention BL-052 forbids.
-    """
-    flags = json.loads(row.cli_flags or "{}").get("runtime", {})
-    rendered: list[str] = []
-    for name in sorted(flags):
-        value = flags[name]
-        if isinstance(value, bool):
-            if not value:
-                raise GenerationError(
-                    f"cli_flags.runtime.{name} is false; no evidenced vLLM "
-                    "launch carries a false boolean and the projection "
-                    "(omit vs --no-<flag>) is not evidenced"
-                )
-            rendered.append(f"--{_kebab(name)}")
-        else:
-            rendered.append(f"--{_kebab(name)} {value}")
-    return rendered
-
-
-def _container(row: Any) -> dict[str, Any]:
-    return json.loads(row.cli_flags or "{}").get("container", {})
+    """vLLM spells its flags with hyphens; see scripts.runtime_flags."""
+    try:
+        return runtime_flags(row, kebab_case=True)
+    except ValueError as error:
+        raise GenerationError(str(error)) from None
 
 
 def _fixed_flags(row: Any) -> list[str]:
@@ -194,7 +171,7 @@ def build_spec(row: Any) -> dict[str, Any]:
 
 def build_start_script(row: Any) -> str:
     """The start script for one row. Positional argv: $1 $2 $3."""
-    container = _container(row)
+    container = container_block(row)
     revision = profile_revision(row)
 
     serve = [
@@ -268,7 +245,10 @@ def build_start_script(row: Any) -> str:
     lines.append("")
     lines.append("set -e")
     lines.append("")
-    lines.extend(run_manifest_block(row, revision, runtime="vllm"))
+    lines.extend(run_manifest_block(
+        row, revision, runtime="vllm",
+        third_param="kv_cache_dtype", third_quoted=True,
+    ))
     lines.append("")
     lines.append("docker run \\")
     lines.extend(docker_frame(container))

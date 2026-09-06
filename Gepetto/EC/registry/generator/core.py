@@ -41,6 +41,7 @@ All-or-nothing write:
 """
 from __future__ import annotations
 
+import json
 import logging
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -50,6 +51,14 @@ from typing import Any, Optional, Protocol
 import yaml
 
 logger = logging.getLogger(__name__)
+
+
+# A release directory holds YAML that is NOT an Agent Spec: the
+# TensorRT-LLM emitter writes a derived `<container>.llmargs.yaml`
+# alongside each Spec. Verification excludes them by suffix rather than by
+# "has no profile section", so a genuinely broken Spec still fails loudly
+# instead of being quietly reclassified as not-a-Spec.
+NON_SPEC_YAML_SUFFIXES: tuple[str, ...] = (".llmargs.yaml",)
 
 
 class GenerationError(ValueError):
@@ -93,6 +102,10 @@ class ReleaseResult:
     generated_profiles: tuple[str, ...] = ()
     written: tuple[str, ...] = ()
     dry_run: bool = False
+    # Facts an emitter deliberately projected NOWHERE, with the reason. A
+    # dropped fact must be visible: silence here would be the generator
+    # quietly deciding a row carries something no artefact needs.
+    notes: list[str] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
@@ -116,6 +129,9 @@ class Emitter(Protocol):
     def family_files(self) -> list[GeneratedFile]:
         """Artefacts shared by every profile of the family (stop script)."""
 
+    def notes(self, row: Any) -> list[str]:
+        """Optional: facts deliberately projected nowhere, and why."""
+
 
 _EMITTERS: dict[str, Emitter] = {}
 
@@ -130,9 +146,36 @@ def register_emitter(emitter: Emitter) -> None:
     _EMITTERS[emitter.runtime] = emitter
 
 
+def resolve_field(row: Any, name: str) -> Any:
+    """Read a required field, following a dotted path into a JSON column.
+
+    ``port`` is a column; ``cli_flags.runtime.max_batch_size`` is a fact
+    living inside one. Both are things an emitter cannot produce a correct
+    artefact without, so both have to be expressible in ``required_fields``
+    — otherwise a nested fact could only be checked by the emitter, and its
+    absence would surface as a crash rather than a named refusal.
+    """
+    head, _, rest = name.partition(".")
+    value = getattr(row, head, None)
+    if not rest:
+        return value
+    if isinstance(value, str):
+        try:
+            value = json.loads(value or "{}")
+        except ValueError:
+            return None
+    for key in rest.split("."):
+        if not isinstance(value, dict):
+            return None
+        value = value.get(key)
+        if value is None:
+            return None
+    return value
+
+
 def _missing_required(row: Any, required: tuple[str, ...]) -> tuple[str, ...]:
     return tuple(
-        name for name in required if getattr(row, name, None) is None
+        name for name in required if resolve_field(row, name) is None
     )
 
 
@@ -198,6 +241,9 @@ def generate_client_release(
         files.extend(emitted)
         generated.append(row.runtime_profile_id)
         families.add(row.runtime)
+        emit_notes = getattr(emitter, "notes", None)
+        if emit_notes is not None:
+            result.notes.extend(emit_notes(row))
 
     # Family-level artefacts (one stop script per family actually generated).
     for runtime in sorted(families):
@@ -306,6 +352,8 @@ def verify_specs(out_dir: Path) -> list[SpecVerification]:
     out_dir = Path(out_dir)
     results: list[SpecVerification] = []
     for path in sorted(out_dir.glob("*.yaml")):
+        if path.name.endswith(NON_SPEC_YAML_SUFFIXES):
+            continue
         raw = yaml.safe_load(path.read_text(encoding="utf-8"))
         profile_id = ((raw or {}).get("profile") or {}).get("id", path.stem)
         try:

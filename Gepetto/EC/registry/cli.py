@@ -698,7 +698,11 @@ def cmd_generate(args: argparse.Namespace) -> int:
         generate_client_release,
         verify_specs,
     )
-    import Gepetto.EC.registry.generator.vllm  # noqa: F401 - registers emitter
+    # Importing an emitter module registers it. Explicit, not discovered:
+    # a family whose module is not imported must refuse loudly rather than
+    # be silently absent from the release.
+    import Gepetto.EC.registry.generator.tensorrt  # noqa: F401
+    import Gepetto.EC.registry.generator.vllm  # noqa: F401
 
     with RegistryStore(args.db) as store:
         rows = [
@@ -730,6 +734,12 @@ def cmd_generate(args: argparse.Namespace) -> int:
         for item in result.files:
             marker = "x" if item.executable else "-"
             print(f"    [{marker}] {item.path}  ({len(item.content)} bytes)")
+
+    if result.notes:
+        print()
+        print("NOT PROJECTED (reported, never guessed onto a side):")
+        for note in result.notes:
+            print(f"  {note}")
 
     if result.refusals:
         print()

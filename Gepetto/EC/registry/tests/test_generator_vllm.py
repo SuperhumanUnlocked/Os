@@ -186,9 +186,13 @@ class TestRefusal:
         assert "--served-model-name" not in script
 
     def test_unsupported_runtime_refuses_rather_than_skipping(self, tmp_path):
-        """TensorRT-LLM is WO-2-B4. Until then it must refuse loudly — a
-        silently skipped profile looks like a successful release."""
-        result = generate_client_release([_row(runtime="tensorrt")], tmp_path)
+        """A family with no registered emitter must refuse loudly — a
+        silently skipped profile looks like a successful release.
+
+        `sglang` is a canonical runtime family with no emitter; `tensorrt`
+        stopped being an example of this when WO-2-B4 registered one.
+        """
+        result = generate_client_release([_row(runtime="sglang")], tmp_path)
         assert not result.ok
         assert result.refusals[0].code == "UNSUPPORTED_RUNTIME"
 

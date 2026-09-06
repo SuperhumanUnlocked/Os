@@ -52,6 +52,51 @@ GENERATED_BANNER = (
 )
 
 
+def kebab(name: str) -> str:
+    """`enable_auto_tool_choice` -> `enable-auto-tool-choice`."""
+    return name.replace("_", "-")
+
+
+def runtime_flags(row: Any, *, kebab_case: bool, skip: frozenset[str] = frozenset()) -> list[str]:
+    """Render `cli_flags.runtime` into serve-command tokens.
+
+    ``kebab_case`` is the family's flag spelling: vLLM uses hyphens
+    (`--max-num-seqs`), TensorRT-LLM uses underscores (`--max_num_tokens`).
+    The two are genuinely different vocabularies, so the caller states which
+    one it wants rather than a shared default silently picking wrong.
+
+    ``skip`` names keys the family projects elsewhere — a fact must reach
+    the command line exactly once.
+
+    A true boolean is a bare flag. A false boolean RAISES: no evidenced
+    launch of either family carries one, and the two plausible projections
+    (omit it, or invent `--no-<flag>`) are not the same thing.
+    """
+    flags = json.loads(row.cli_flags or "{}").get("runtime", {})
+    rendered: list[str] = []
+    for name in sorted(flags):
+        if name in skip:
+            continue
+        value = flags[name]
+        spelling = kebab(name) if kebab_case else name
+        if isinstance(value, bool):
+            if not value:
+                raise ValueError(
+                    f"cli_flags.runtime.{name} is false; no evidenced launch "
+                    "carries a false boolean and the projection (omit vs "
+                    "--no-<flag>) is not evidenced"
+                )
+            rendered.append(f"--{spelling}")
+        else:
+            rendered.append(f"--{spelling} {value}")
+    return rendered
+
+
+def container_block(row: Any) -> dict[str, Any]:
+    """The `cli_flags.container` namespace, or an empty mapping."""
+    return json.loads(row.cli_flags or "{}").get("container", {})
+
+
 def script_header(
     *, title: str, summary: str, profile_id: str, revision: str, usage: str
 ) -> str:
@@ -100,7 +145,9 @@ def docker_frame(container: dict[str, Any]) -> list[str]:
     return lines
 
 
-def run_manifest_block(row: Any, revision: str, *, runtime: str) -> list[str]:
+def run_manifest_block(
+    row: Any, revision: str, *, runtime: str, third_param: str, third_quoted: bool
+) -> list[str]:
     """Emit the run manifest write.
 
     Post-mortem provenance that outlives the container's `/tmp` only as long
@@ -118,15 +165,18 @@ def run_manifest_block(row: Any, revision: str, *, runtime: str) -> list[str]:
     }
     # Rendered as a shell heredoc with the three argv values substituted at
     # launch, so the manifest states what this run used, not what the row
-    # said at generation time.
+    # said at generation time. The third positional differs by family —
+    # kv_cache_dtype on vLLM, batch_size on TensorRT-LLM — so it is named by
+    # the caller rather than assumed.
     static = json.dumps(manifest, sort_keys=True)[1:-1]
+    third_value = f'"${third_param.upper()}"' if third_quoted else f"${third_param.upper()}"
     return [
         'MANIFEST_PATH="/tmp/gepetto_run_${CONTAINER_NAME}.json"',
         'cat > "$MANIFEST_PATH" <<EOF',
         "{"
         + static
         + ',"effective_params":{"kv_cache_budget":$KV_CACHE_BUDGET,'
-        + '"max_context":$MAX_CONTEXT,"kv_cache_dtype":"$KV_CACHE_DTYPE"}}',
+        + f'"max_context":$MAX_CONTEXT,"{third_param}":{third_value}}}}}',
         "EOF",
     ]
 

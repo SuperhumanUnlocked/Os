@@ -208,6 +208,7 @@ selected profile generated.
 |---|---|---|
 | orchestration | `generator/core.py` | emitter dispatch, required-field refusal, collision guard, all-or-nothing write, `verify_specs` |
 | vLLM emitter | `generator/vllm.py` | Spec + start script; `required_fields`; quantization flag lookup |
+| TensorRT-LLM emitter | `generator/tensorrt.py` | Spec + start script + derived `LlmArgs` config; argv/config split |
 | script frame | `generator/scripts.py` | docker anatomy, labels, run manifest, family stop script |
 | serialisation | `spec_generator.py` | `_derive_filename` (PK + `.yaml`), `_spec_to_yaml` |
 
@@ -265,6 +266,67 @@ deliberately never stores.
 every fact recoverable two weeks after the BL-052 freeze came from
 `docker inspect`; every fact lost came from a file. No `--rm`, so the container
 survives its own exit and stays inspectable.
+
+---
+
+### TensorRT-LLM emitter (WO-2-B4)
+
+`generator/tensorrt.py`, registered for `runtime == "tensorrt"`. Emits three
+artefacts per profile — Spec, `<container_name>.llmargs.yaml`,
+`<container_name>_start.sh` — plus the family `trt_stop.sh`.
+
+**One mechanism, not two.** The frozen BL-052 launches disagreed with each
+other: `trt-gptoss120b` put every LlmArgs value on argv; `trt-qwen30b-moe-fp4`
+split four into a mounted `--config` YAML and pinned the revision under
+`--hf_revision`. Ruling D7 R8-R12 collapses that, and the emitter implements
+it: **every** profile gets a derived config and a `--config`; `--revision` is
+the one canonical revision flag; quantization is never projected (TensorRT-LLM
+reads it from the checkpoint — evidenced by its absence from both frozen argv,
+including the NVFP4 profile).
+
+**argv vs config is a contract, not a style.** The three positionals are the
+Agent's runtime-overridable surface, so `free_gpu_memory_fraction`,
+`max_seq_len` and `max_batch_size` stay on the command line where `$1 $2 $3`
+reach them. Everything else the row carries goes in the config. **No fact is
+written in both places** — a value present twice is a value that will
+eventually disagree with itself, and the config silently wins, so the argv
+would lie. A test asserts the two sets are disjoint for both fixtures.
+
+| Fact | Projection |
+|---|---|
+| `kv_cache_budget_default` / operator override | `--free_gpu_memory_fraction $1` |
+| `context_ui_max` | `--max_seq_len $2` |
+| `cli_flags.runtime.max_batch_size` | `--max_batch_size $3`, and Spec `qualified.batch_size` |
+| `cli_flags.runtime.trust_remote_code` | `--trust_remote_code`, iff true |
+| other `cli_flags.runtime` scalars/bools | the derived config YAML |
+| `model_revision` | `--revision`, omitted when NULL |
+| `tool_parser` / `reasoning_parser` | `--tool_parser` / `--reasoning_parser` (underscores, unlike vLLM); `none` and `runtime_native_harmony` emit nothing |
+| `quantization` | never projected |
+| `dtype`, `kv_cache_dtype` | never written — absent means "let LlmArgs default"; emitting the `auto` the runtime resolved to would record a runtime default as evidence |
+
+Spec differences from vLLM: `qualified.batch_size` replaces
+`qualified.kv_cache_dtype` (the Agent's own rule for non-vLLM specs), and
+`exec_template.argv` is `['{kv_cache_budget}','{max_context}','{batch_size}']`.
+
+The config is mounted from the release directory the script ships in
+(`$(dirname "$0")`) to a fixed container path, and the script aborts before
+`docker run` if it is missing. `verify_specs` excludes `*.llmargs.yaml` by
+name, so a genuinely broken Spec still fails loudly rather than being quietly
+reclassified as not-a-Spec.
+
+**Required fields** (NULL ⇒ refuse): `kv_cache_budget_default`,
+`context_ui_max`, `kv_cache_budget_ui_max`, `container_name`,
+`container_image`, `port`, `tool_parser`, `reasoning_parser`, and the nested
+`cli_flags.runtime.max_batch_size`. Nested paths are resolved by
+`core.resolve_field`, so a fact living inside a JSON column refuses by name
+instead of crashing the emitter.
+
+**Facts projected nowhere are reported, not dropped.**
+`model_native_max_position_embeddings` is a property *of the model* that
+WO-2-B2 filed under `cli_flags.runtime`; it appears in neither frozen argv nor
+the evidenced config `carried_keys`, and writing it into the config would hand
+`trtllm-serve` a key it does not define. It is emitted nowhere and surfaced in
+`ReleaseResult.notes`.
 
 ---
 
