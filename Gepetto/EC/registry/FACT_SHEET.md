@@ -68,12 +68,12 @@ Field groups, condensed:
 | Container | `container_image`, `container_name`, `runtime_version` | |
 | Network | `endpoint`, `health_url`, `port` | Endpoint required when `runtime_status = RUNNING` (invariant, see lifecycle below) |
 | Lifecycle scripts | `start_script`, `stop_script` | Today hand-maintained; BL-050 will generate them |
-| Capabilities | `max_seq_len`, `capabilities` (JSON), `worker_capable` | `max_seq_len` is retained for backup round-trip only — the Router context projection reads `context_ui_max` since BL-050 AP-2 (migration 010) |
-| Canonical launch (BL-050 AP-2) | `model_revision`, `dtype`, `tool_parser`, `reasoning_parser`, `chat_template`, `served_model_name`, `kv_cache_budget_default` | NULL = UNRECORDED (no BL-052 evidence); parser tokens additionally admit `none` = evidenced absence. Token sets in `launch_schema.py`. `tool_parser`/`reasoning_parser` replace the dropped single-slot `fc_parser` |
+| Capabilities | `max_seq_len`, `capabilities` (JSON), `worker_capable` | `max_seq_len` is retained for backup round-trip only and has **no semantic reader**: the Router projection (`runtimes_loader`) and M² (`service`, `governance_bundle`) both read `context_ui_max` since BL-050 AP-2 (migration 010 / R4). Only the CLI display and the backup export still touch the column |
+| Canonical launch (BL-050 AP-2) | `model_revision`, `dtype`, `tool_parser`, `reasoning_parser`, `chat_template`, `served_model_name`, `kv_cache_budget_default` (+ `quantization`, stored in the sedcard block but classified launch truth) | NULL = UNRECORDED (no BL-052 evidence); parser tokens additionally admit `none` = evidenced absence. Token sets in `launch_schema.py`. `tool_parser`/`reasoning_parser` replace the dropped single-slot `fc_parser` |
 | KV-cache + Profile-Start | `*_max_technical`, `*_ui_max`, retained legacy `*_ui_value`/`*_ui_min` columns; `kv_cache_dtype`, `kv_cache_dtype_allowed` (JSON array), retained `kv_cache_dtype_ui_value` | `kv_cache_budget_ui_max` is the Assessment-owned read-only RuntimeLaunch operator ceiling. Legacy UI-value columns remain in the 55-column schema for compatibility/round-trip only; RuntimeLaunch does not read or write them. |
 | Worker Governance | `worker_status` (enum), `default_max_tokens`, `default_temperature`, `worker_context_limit`, retained `worker_context_ui_value` | The UI-value column is not RuntimeLaunch authority or transport. |
 | Runtime extras | `cli_flags` (JSON object), `quirks` (JSON object) | Pydantic-validated in Tooling |
-| Sedcard (denormalised) | `model_display_name`, `model_family`, `parameter_count`, `quantization`, `training_language`, `strengths`, `reasoning_depth`, `notes`, `work_quality`, `response_time_avg` | |
+| Sedcard (denormalised) | `model_display_name`, `model_family`, `parameter_count`, `quantization`, `training_language`, `strengths`, `reasoning_depth`, `notes`, `work_quality`, `response_time_avg` | Descriptive, except `quantization`: it is stored here but reaches the vLLM command line, so it is classified launch truth and is revision-relevant (see above) |
 | Warmup | `warmup_prompt`, `warmup_max_tokens`, `warmup_timeout_sec` | |
 | State | `runtime_status`, `runtime_status_since` | See lifecycle below |
 | Provenance | `created_via` (enum), `created_by`, `created_at` | `created_via ∈ {assessment, admin_bootstrap, admin_hotfix, migration}` |
@@ -90,6 +90,9 @@ existing JSON-string owner default lives.
 ### AP-4 profile authority boundary
 
 - Registry owns the context ceiling (`context_ui_max`), capability flags, and warmup values.
+- `profile_revision()` (`launch_schema.py`) digests the 26 generator-relevant
+  fields under tag `bl050.ap2.v2`. Membership follows a field's role, not its
+  column block: `quantization` counts, `model_display_name` does not.
 - Router validates and projects those facts without inventing a sequence
   length, capability flags, or warmup defaults.
 - Router's known-capability model requires all four current flags

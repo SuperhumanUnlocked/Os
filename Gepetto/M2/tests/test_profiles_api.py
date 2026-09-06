@@ -45,13 +45,15 @@ def _ri(
     model_id: str,
     runtime: str = "vllm",
     model_display_name: str = "",
-    max_seq_len: int = 32768,
     worker_capable: bool = True,
     runtime_status: str = "idle",
     worker_status: str | None = None,
     default_max_tokens: int | None = None,
     worker_context_limit: int | None = None,
     context_ui_max: int | None = 32768,
+    # Retained legacy column. M2 does not read it (BL-050 AP-2 R4); it is a
+    # parameter only so a test about that column can state a divergent value.
+    max_seq_len: int | None = None,
     client_id: str = "internal_2",
 ) -> RuntimeInstance:
     """`client_id` defaults to `internal_2` (Spark slot) since Migration 005
@@ -67,7 +69,6 @@ def _ri(
         registered_at="2026-03-22T00:00:00Z",
         client_id=client_id,
         endpoint="http://127.0.0.1:8001" if runtime != "ollama" else None,
-        max_seq_len=max_seq_len,
         capabilities=json.dumps(caps),
         runtime_status=runtime_status,
         model_display_name=model_display_name or model_id,
@@ -76,6 +77,7 @@ def _ri(
         default_max_tokens=default_max_tokens,
         worker_context_limit=worker_context_limit,
         context_ui_max=context_ui_max,
+        max_seq_len=max_seq_len,
     )
 
 
@@ -251,3 +253,21 @@ class TestEdgeCases:
         ])
         result = _build_profiles_from_registry(store, s5_online=False)
         assert result == []
+
+
+class TestProfileMaxSeqLenSource:
+    """BL-050 AP-2 R4: UnifiedProfileDTO.max_seq_len keeps its wire name but
+    is sourced from context_ui_max. The DTO field name is runtime vocabulary,
+    like the Router's ProfileConfig.max_seq_len."""
+
+    def test_dto_max_seq_len_comes_from_context_ui_max(self):
+        store = _make_store([_ri("vllm-x", "nvidia/X",
+                                 context_ui_max=131072, max_seq_len=32768)])
+        profiles = _build_profiles_from_registry(store, s5_online=False)
+        assert profiles[0].max_seq_len == 131072
+
+    def test_dto_max_seq_len_is_none_when_only_the_legacy_column_is_set(self):
+        store = _make_store([_ri("vllm-x", "nvidia/X",
+                                 context_ui_max=None, max_seq_len=32768)])
+        profiles = _build_profiles_from_registry(store, s5_online=False)
+        assert profiles[0].max_seq_len is None

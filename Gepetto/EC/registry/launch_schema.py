@@ -222,13 +222,20 @@ def canonical_runtime_family(value: str | None) -> str | None:
 #       -- lifecycle/state. A profile does not become a different
 #          profile because its runtime stopped.
 #   * created_via, created_by, created_at -- provenance.
-#   * model_display_name, model_family, parameter_count, quantization,
+#   * model_display_name, model_family, parameter_count,
 #     training_language, strengths, reasoning_depth, notes,
-#     work_quality, response_time_avg -- sedcard. NOTE: quantization is
-#     a genuine launch fact that currently lives in a sedcard column
-#     with three-way token divergence across Registry, Agent Spec and
-#     manifest; it is excluded here per the AP-2 field rule and is
-#     tracked as an open item, not an oversight.
+#     work_quality, response_time_avg -- sedcard: how a model is
+#     DESCRIBED, not how it is launched.
+#
+# quantization is INCLUDED (BL-050 AP-2 WO-2-B1b). It is stored in the
+# sedcard block for historical reasons, but it is not a description: it
+# is `qualified.quantization` in the Agent Spec and reaches the command
+# line as the vLLM --quantization flag, so two rows differing only in
+# quantization generate different artefacts. Classifying it by its
+# storage neighbourhood rather than its meaning made a corrected token
+# invisible to the revision, which is precisely the case the digest
+# exists to catch. Membership follows the field's role, not its column
+# block.
 #   * max_context_ui_value, max_context_ui_min, kv_cache_budget_ui_value,
 #     kv_cache_budget_ui_min, kv_cache_dtype_ui_value -- retained legacy
 #     UI columns whose writer is retired (models.py).
@@ -259,6 +266,9 @@ GENERATOR_RELEVANT_PROFILE_FIELDS: frozenset[str] = frozenset({
     "stop_script",
     # canonical launch facts
     "dtype",
+    # Stored in the sedcard block, but a launch fact: qualified.quantization
+    # in the Agent Spec, --quantization on the vLLM command line.
+    "quantization",
     "tool_parser",
     "reasoning_parser",
     "chat_template",
@@ -281,7 +291,7 @@ GENERATOR_RELEVANT_PROFILE_FIELDS: frozenset[str] = frozenset({
 # of the digested document, so widening the field set invalidates every
 # previously computed revision instead of silently returning the same
 # digest for a now-different contract.
-REVISION_SCHEMA_TAG = "bl050.ap2.v1"
+REVISION_SCHEMA_TAG = "bl050.ap2.v2"
 
 
 def profile_revision(instance: Any) -> str:
@@ -290,9 +300,12 @@ def profile_revision(instance: Any) -> str:
     Two instances that agree on every field in
     ``GENERATOR_RELEVANT_PROFILE_FIELDS`` produce the same digest;
     changing any one of them produces a different digest. Fields outside
-    that set — lifecycle, sedcard, provenance, legacy UI — do not move
-    it, which is the point: the revision answers "would the generated
-    artefacts differ?", not "was the row touched?".
+    that set — lifecycle, provenance, descriptive sedcard, legacy UI —
+    do not move it, which is the point: the revision answers "would the
+    generated artefacts differ?", not "was the row touched?". Membership
+    follows a field's role, not the column block it is stored in: that is
+    why quantization, a sedcard-stored column that reaches the command
+    line, counts and model_display_name does not.
 
     Serialization is canonical JSON (sorted keys, no insignificant
     whitespace, ASCII-escaped) so the digest is stable across processes

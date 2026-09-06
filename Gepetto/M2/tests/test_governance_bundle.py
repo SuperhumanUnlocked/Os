@@ -49,7 +49,6 @@ def _ri_worker(**overrides) -> RuntimeInstance:
         registered_at="2026-03-22T00:00:00Z",
         client_id="internal_2",
         endpoint="http://127.0.0.1:8001",
-        max_seq_len=32768,
         capabilities='{"openai_chat": true, "tools": true, "json_mode": true}',
         runtime_status=RUNNING_STATUS,
         model_display_name="Qwen3-8B-NVFP4",
@@ -262,3 +261,34 @@ class TestAssembleBundle:
             "max_identical_signature": 3,
             "max_empty_turns": 2,
         }
+
+
+class TestRuntimeContextCeilingSource:
+    """BL-050 AP-2 R4: the ceiling is read from context_ui_max, not from the
+    retained legacy max_seq_len column. Live rows carry the two equal, so the
+    only way to state which one is read is to make them disagree."""
+
+    def test_ceiling_comes_from_context_ui_max(self):
+        bundle = assemble_governance_bundle(
+            _ri_worker(context_ui_max=131072, max_seq_len=32768),
+            WORKER_POLICY,
+        )
+        assert bundle["profile"]["runtime_context_ceiling"] == 131072
+
+    def test_legacy_column_alone_states_no_ceiling(self):
+        """A row carrying only max_seq_len must report no ceiling rather than
+        silently falling back to the unmaintained column."""
+        bundle = assemble_governance_bundle(
+            _ri_worker(context_ui_max=None, max_seq_len=32768),
+            WORKER_POLICY,
+        )
+        assert bundle["profile"]["runtime_context_ceiling"] is None
+
+    def test_ceiling_is_still_running_only(self):
+        """The RUNNING guard is unchanged by the source switch."""
+        bundle = assemble_governance_bundle(
+            _ri_worker(context_ui_max=131072, max_seq_len=32768,
+                       runtime_status="OFF"),
+            WORKER_POLICY,
+        )
+        assert bundle["profile"]["runtime_context_ceiling"] is None

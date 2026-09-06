@@ -254,7 +254,6 @@ def _worker_row(profile_id: str, runtime: str, status: str) -> RuntimeInstance:
         registered_at=TS,
         client_id="internal_2",
         endpoint="http://127.0.0.1:8001",
-        max_seq_len=32768,
         capabilities=json.dumps({"openai_chat": True, "tools": True}),
         runtime_status=status,
         model_display_name=f"Qwen3-8B-NVFP4 ({runtime})",

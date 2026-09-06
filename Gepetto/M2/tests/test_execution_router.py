@@ -75,7 +75,6 @@ def _ri_worker(**overrides) -> RuntimeInstance:
         registered_at="2026-03-22T00:00:00Z",
         client_id="internal_2",
         endpoint="http://127.0.0.1:8001",
-        max_seq_len=32768,
         capabilities='{"openai_chat": true, "tools": true, "json_mode": true}',
         runtime_status=RUNNING_STATUS,
         model_display_name="Qwen3-8B-NVFP4",

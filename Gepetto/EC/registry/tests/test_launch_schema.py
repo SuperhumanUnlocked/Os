@@ -29,6 +29,8 @@ generator-relevant field set, and insensitivity to everything else.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import replace
 
 import pytest
@@ -38,6 +40,7 @@ from Gepetto.EC.registry.launch_schema import (
     GENERATOR_RELEVANT_PROFILE_FIELDS,
     PARSER_TOKENS,
     QUANTIZATION_INGEST_MAP,
+    REVISION_SCHEMA_TAG,
     LaunchVocabularyError,
     canonical_quantization,
     canonical_runtime_family,
@@ -224,7 +227,7 @@ class TestGeneratorRelevantFields:
         # provenance
         "created_via", "created_by", "created_at",
         # sedcard
-        "model_display_name", "model_family", "parameter_count", "quantization",
+        "model_display_name", "model_family", "parameter_count",
         "notes", "work_quality",
         # retained legacy UI columns
         "max_context_ui_value", "max_context_ui_min",
@@ -239,7 +242,7 @@ class TestGeneratorRelevantFields:
     @pytest.mark.parametrize("included", [
         "model_revision", "dtype", "tool_parser", "reasoning_parser",
         "chat_template", "served_model_name", "kv_cache_budget_default",
-        "context_ui_max", "container_image", "start_script",
+        "context_ui_max", "container_image", "start_script", "quantization",
     ])
     def test_launch_fields_are_included(self, included):
         assert included in GENERATOR_RELEVANT_PROFILE_FIELDS
@@ -262,6 +265,7 @@ class TestProfileRevision:
     @pytest.mark.parametrize("field,value", [
         ("model_revision", "0" * 40),
         ("dtype", "float16"),
+        ("quantization", "modelopt_nvfp4"),
         ("tool_parser", "qwen3_coder"),
         ("reasoning_parser", "none"),
         ("chat_template", "/opt/other.jinja"),
@@ -299,7 +303,6 @@ class TestProfileRevision:
         ("created_via", "admin_hotfix"),
         ("model_display_name", "Renamed For The UI"),
         ("notes", "an operator note"),
-        ("quantization", "NVFP4"),
         ("max_seq_len", 1),
         ("max_context_ui_value", 999),
         ("kv_cache_budget_ui_value", 0.1),
@@ -344,3 +347,53 @@ class TestProfileRevision:
             client_id="internal_2",
         )
         assert len(profile_revision(bare)) == 64
+
+
+# =====================================================================
+# Revision schema tag (BL-050 AP-2 WO-2-B1b)
+# =====================================================================
+
+class TestRevisionSchemaTag:
+    """The tag is inside the digested document precisely so that changing
+    the field set invalidates every revision computed under the old one.
+    These tests prove that mechanism actually fires for the v1 -> v2 move,
+    rather than trusting that it would."""
+
+    # What v1 was: the same 25 fields, without quantization.
+    _V1_TAG = "bl050.ap2.v1"
+    _V1_FIELDS = GENERATOR_RELEVANT_PROFILE_FIELDS - {"quantization"}
+
+    def _v1_revision(self, instance) -> str:
+        """Reconstruct the pre-B1b digest exactly as v1 computed it."""
+        payload = {name: getattr(instance, name) for name in self._V1_FIELDS}
+        document = {"schema": self._V1_TAG, "fields": payload}
+        encoded = json.dumps(
+            document, sort_keys=True, separators=(",", ":"), ensure_ascii=True
+        )
+        return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+    def test_tag_is_v2(self):
+        assert REVISION_SCHEMA_TAG == "bl050.ap2.v2"
+
+    def test_v1_and_v2_disagree_on_the_same_row(self):
+        """Same row, same values, different contract -> different digest. A
+        cached artefact keyed on a v1 revision must not be mistaken for
+        current."""
+        inst = _instance()
+        assert self._v1_revision(inst) != profile_revision(inst)
+
+    def test_they_disagree_even_when_quantization_is_unrecorded(self):
+        """The tag alone carries the invalidation, so the digests differ even
+        for a row where the newly included field is NULL and contributes no
+        value of its own."""
+        inst = _instance(quantization=None)
+        assert self._v1_revision(inst) != profile_revision(inst)
+
+    def test_v1_was_blind_to_quantization(self):
+        """States the defect the bump repairs: under v1 two rows differing
+        only in quantization — a value that reaches the vLLM command line —
+        produced the same revision."""
+        one = _instance(quantization="modelopt_nvfp4")
+        other = _instance(quantization="mxfp4")
+        assert self._v1_revision(one) == self._v1_revision(other)
+        assert profile_revision(one) != profile_revision(other)
