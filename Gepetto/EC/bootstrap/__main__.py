@@ -12,11 +12,10 @@
 # Maturity: "2 - Draft"
 # Status: "Active"
 # Summary: >
-#   The productive operator entry behind Gepetto/bin/gepetto.cmd. Two verbs --
-#   `start` and `--help` -- and nothing else. Composes the AP-2 library into one
-#   campaign, prints the L4 final report to the console, and maps the campaign
-#   terminal onto the PL-ruled exit codes 0 / 3 / 1, with 2 reserved for entry
-#   and usage errors. Owns no decision the library already owns.
+#   The productive operator entry behind Gepetto/bin/gepetto.cmd. Verbs
+#   start|status|stop|restart [--service <id>] plus --help. Invokes
+#   MainHostOperations, prints the operation report, and returns
+#   OperationResult.exit_code. Owns no lifecycle decision the core already owns.
 # DocID: "ec-bootstrap-main-001"
 # Visibility: "Visible"
 # Calls:
@@ -27,36 +26,21 @@
 
 """`python -m Gepetto.EC.bootstrap` — the operator entry.
 
-This module is the **impure edge and nothing more**. It composes what AP-1 and
-AP-2 already own:
+This module is the **impure edge and nothing more**. Lifecycle verbs invoke
+`MainHostOperations`; this file parses argv, prints the operation report, and
+returns `OperationResult.exit_code`. It does not reimplement observation, STOP,
+RESTART, guard, scope or exit classification.
 
-    probes (impure)  ->  run_preflight (pure)  ->  plan (pure)  ->  apply (impure)
+Dispatch is hand-written rather than `argparse`, which would add `-h` and its
+own usage conventions. There is no `--force`.
 
-and then turns one campaign terminal into one process exit code. It contains no
-service name, no port, no policy and no second opinion about any verdict: every
-outcome printed and every code returned is the library's, merely transported.
+**Exit codes** come from `OperationResult.exit_code` (D7). `2` stays on this
+side for usage/entry failure, matching `gepetto.cmd` AC6(a).
 
-**The verb set is closed (F1).** `start` and `--help`, nothing else, no flags.
-Dispatch is therefore written by hand rather than with `argparse`, which would
-add `-h`, its own usage-on-stderr conventions and its own exit code 2 for parse
-errors -- three behaviours nobody ruled on. Ten lines of explicit dispatch keep
-the public contract exactly the size it was ruled to be.
-
-**Exit codes (F1).** `0` READY · `3` DEGRADED_USABLE · `1` FAILED · `2` entry or
-usage error. `2` is deliberately the same code `gepetto.cmd` returns for a
-failed AC6(a) check: from the operator's side both mean "the entry could not be
-used", and one meaning should not need two codes.
-
-The verdict -> code map is **not** here. `CampaignReport.exit_code` owns it and
-this module consumes it: a campaign terminal and its exit code are one fact, and
-two places answering it is how they drift apart. `2` stays on this side because
-it means "the entry could not be used", which no campaign that produced a
-report can be.
-
-After a successful terminal this module also opens the Workbench UI in the
-default browser -- parity with the launcher it replaces. Config owns both the
-address and whether it happens at all, and a browser that will not open is a
-warning on stderr, never a failed campaign.
+After a successful START that actually started something, this module opens the
+Workbench UI in the default browser. Config owns the address and whether it
+happens; a browser that will not open is a warning on stderr, never a failed
+operation.
 """
 
 from __future__ import annotations
@@ -70,6 +54,13 @@ from pathlib import Path
 from typing import Any, Callable, TextIO
 
 from Gepetto.config.models import RuntimeConfig
+from Gepetto.EC.mainhost_lifecycle.operations import (
+    ExitClass,
+    LifecycleVerb,
+    MainHostOperations,
+    OperationResult,
+)
+from Gepetto.EC.mainhost_lifecycle.report import render_operation
 
 from . import probes
 from .campaign import apply, default_runtime, internal_failure
@@ -89,28 +80,31 @@ EXIT_FAILED = 1
 EXIT_USAGE = 2
 EXIT_DEGRADED_USABLE = 3
 
-# The four names state the ruled operator contract in one readable place, which
-# `USAGE` below prints verbatim. Only two of them are *decided* here -- `--help`
-# returns READY and a misuse returns USAGE; the terminal codes belong to
-# `CampaignReport.exit_code`, which is the single authority for mapping a
-# verdict, and this module consumes it rather than repeating it.
+# `--help` returns SUCCESS and a misuse returns USAGE. Lifecycle terminals
+# belong to OperationResult.exit_code; this module consumes that code.
 
-USAGE = """Gepetto Workbench bootstrap
+_VERBS = ("start", "status", "stop", "restart")
+
+USAGE = """Gepetto Workbench lifecycle
 
 usage:
-  gepetto start      run one start campaign and print the final report
-  gepetto --help     show this message
+  gepetto start [--service <id>]     start the requested MainHost scope
+  gepetto status [--service <id>]    observe the requested MainHost scope
+  gepetto stop [--service <id>]      stop the requested MainHost scope
+  gepetto restart [--service <id>]   verified stop then start
+  gepetto --help                     show this message
+
+Default scope is the five managed Workbench services. Unknown identities and
+invalid arguments exit 2. There is no --force.
 
 exit codes:
-  0  READY             every required service is up
-  3  DEGRADED_USABLE   the required set is up; an optional service is not
-  1  FAILED            the campaign did not reach a usable system
-  2  usage error, or the entry itself could not be used
+  0  SUCCESS           START/RESTART READY; STOP all STOPPED; STATUS all READY or STOPPED
+  3  DEGRADED          START/RESTART DEGRADED_USABLE; STATUS BLOCKED without CONFLICT/UNKNOWN
+  1  FAILED            refused or failed lifecycle outcome; STATUS CONFLICT/UNKNOWN
+  2  USAGE             the entry could not be used
 
-The campaign is one-shot: it starts what the plan says to start, reports, and
-exits. It never stops a service, never tears anything down and never waits for
-input. A failed campaign leaves whatever it already started running -- the
-report names those services so you can close their windows."""
+A failed START leaves whatever it already started running. Use gepetto stop
+to stop MainHost services. HelperHost Heavy lifecycle is a separate scope."""
 
 
 # --- the impure edge --------------------------------------------------------
@@ -256,22 +250,29 @@ def _logs_dir(config: RuntimeConfig | None, bundle_root: str) -> Path:
 # --- browser parity (IST 2.2) ----------------------------------------------
 
 # Terminals after which the operator wants a Workbench in front of them.
-# DEGRADED_USABLE is included because it is a success: the required set is up,
+# DEGRADED is included because it is a success: the required set is up,
 # the UI works, and one optional service is missing.
-_UI_TERMINALS = frozenset({CampaignVerdict.READY, CampaignVerdict.DEGRADED_USABLE})
+_UI_CAMPAIGN = frozenset({CampaignVerdict.READY, CampaignVerdict.DEGRADED_USABLE})
+_UI_OPERATION = frozenset({ExitClass.SUCCESS, ExitClass.DEGRADED})
 
 
-def _should_open_ui(report: CampaignReport) -> bool:
-    """Whether this campaign should put a Workbench in front of the operator.
+def _should_open_ui(result: CampaignReport | OperationResult) -> bool:
+    """Whether START should put a Workbench in front of the operator.
 
-    A successful terminal is necessary but not sufficient: the campaign must
+    A successful terminal is necessary but not sufficient: the operation must
     also have actually started something. An operator running `start` against a
     stack that is already up is converging, and already has the UI open; opening
     a second window at them is noise, not service.
     """
-    if report.verdict not in _UI_TERMINALS:
+    if isinstance(result, OperationResult):
+        if result.verb is not LifecycleVerb.START:
+            return False
+        if result.exit_class not in _UI_OPERATION:
+            return False
+        return any(item.started_here for item in result.services)
+    if result.verdict not in _UI_CAMPAIGN:
         return False
-    return any(service.started_by_this_campaign for service in report.living)
+    return any(service.started_by_this_campaign for service in result.living)
 
 
 def workbench_url(config: RuntimeConfig | None) -> str:
@@ -315,17 +316,63 @@ def open_workbench_ui() -> str:
 
 
 def _invoke(campaign: Callable[..., CampaignReport], progress: Progress) -> CampaignReport:
-    """Call the campaign seam, passing the recorder only if it takes one.
-
-    Decided by signature rather than by catching `TypeError`: a genuine
-    `TypeError` raised *inside* a campaign would otherwise look like an arity
-    mismatch and get the whole campaign run a second time.
-    """
+    """Call a test/legacy campaign seam, passing the recorder only if it takes one."""
     try:
         takes_argument = bool(inspect.signature(campaign).parameters)
     except (TypeError, ValueError):
         takes_argument = False
     return campaign(progress) if takes_argument else campaign()
+
+
+def _adapt_start(
+    campaign: Callable[..., CampaignReport],
+) -> Callable[..., CampaignReport]:
+    """Preserve zero-arg test campaigns while START passes facts/lock."""
+    def adapted(
+        progress: Progress | None = None,
+        *,
+        facts: Sequence[ServiceFact] | None = None,
+        lock: CampaignLock | None = None,
+    ) -> CampaignReport:
+        try:
+            params = inspect.signature(campaign).parameters
+        except (TypeError, ValueError):
+            params = {}
+        if not params:
+            return campaign()
+        if "facts" in params or "lock" in params:
+            return campaign(progress, facts=facts, lock=lock)
+        return _invoke(campaign, progress or Progress())
+
+    return adapted
+
+
+def parse_argv(args: Sequence[str]) -> tuple[str | None, tuple[str, ...], str | None]:
+    """Split argv into (verb, scope, error). error set means usage failure."""
+    if not args:
+        return None, (), "gepetto: no verb given."
+    if args[0] == "--help":
+        if len(args) != 1:
+            extra = " ".join(args[1:])
+            return None, (), f"gepetto: '--help' takes no arguments (got: {extra})."
+        return "--help", (), None
+    verb = args[0]
+    if verb not in _VERBS:
+        return None, (), f"gepetto: unknown verb '{verb}'."
+    rest = list(args[1:])
+    if not rest:
+        return verb, (), None
+    if rest[0] == "--force":
+        return None, (), "gepetto: there is no --force."
+    if rest[0] != "--service":
+        extra = " ".join(rest)
+        return None, (), f"gepetto: '{verb}' takes no arguments (got: {extra})."
+    if len(rest) < 2 or not rest[1] or rest[1].startswith("-"):
+        return None, (), "gepetto: --service requires a service identity."
+    if len(rest) > 2:
+        extra = " ".join(rest[2:])
+        return None, (), f"gepetto: '{verb}' got unexpected arguments (got: {extra})."
+    return verb, (rest[1],), None
 
 
 def main(
@@ -334,63 +381,59 @@ def main(
     stdout: TextIO | None = None,
     stderr: TextIO | None = None,
     campaign: Callable[..., CampaignReport] = run_campaign,
+    lifecycle: Callable[..., OperationResult] | None = None,
     open_ui: Callable[[], str] = open_workbench_ui,
 ) -> int:
     """Run one verb. Returns the process exit code; never calls `sys.exit`.
 
-    `campaign` and `open_ui` are the seams: the productive versions by default,
-    stubs in tests, so the exit-code contract is provable without spawning
-    anything and without a browser window opening during a test run.
+    `lifecycle`, `campaign` and `open_ui` are seams. Productive `lifecycle`
+    is MainHostOperations; tests inject either a full operation fake or a
+    START campaign stub. The browser opener is stubbed in tests.
     """
     args = list(sys.argv[1:] if argv is None else argv)
     out = sys.stdout if stdout is None else stdout
     err = sys.stderr if stderr is None else stderr
 
-    if args == ["--help"]:
+    verb, scope, error = parse_argv(args)
+    if error is not None:
+        print(error, file=err)
+        print("", file=err)
+        print(USAGE, file=err)
+        return EXIT_USAGE
+    if verb == "--help":
         print(USAGE, file=out)
         return EXIT_READY
 
-    if args == ["start"]:
-        # One line per phase, on stdout with the report, because the operator is
-        # watching this stream and the pre-spawn phases are otherwise silent.
-        progress = Progress(announce=lambda message: print(f"[*] {message}", file=out, flush=True))
-        try:
-            report = _invoke(campaign, progress)
-        except Exception as exc:  # noqa: BLE001 - the operator path never shows a traceback
-            # `apply()` has its own boundary, so reaching this one means the
-            # failure was earlier: config, probes, preflight, or building the
-            # runtime itself. No runtime exists to release a lock or write a
-            # log, hence the reduced form.
-            report = internal_failure(exc, stage="start")
-        # M2/L4: the operator-facing final report goes to the console, in
-        # addition to the transition log apply() already wrote. Never a prompt
-        # -- this process is one-shot and no one may be watching it.
+    if lifecycle is None:
+        start_fn = campaign if campaign is run_campaign else _adapt_start(campaign)
+        operations = MainHostOperations(start_campaign=start_fn)
+
+        def lifecycle(
+            name: str,
+            requested: Sequence[str] = (),
+            progress: Progress | None = None,
+        ) -> OperationResult:
+            return operations.run(name, requested, progress=progress)
+
+    assert verb is not None
+    progress = None
+    if verb in ("start", "restart"):
+        progress = Progress(
+            announce=lambda message: print(f"[*] {message}", file=out, flush=True)
+        )
+    try:
+        result = lifecycle(verb, scope, progress)
+    except Exception as exc:  # noqa: BLE001 - the operator path never shows a traceback
+        report = internal_failure(exc, stage=verb)
         print(render(report), file=out)
-
-        # M2: browser parity, AFTER the report is on screen, so the operator
-        # reads the verdict rather than a browser stealing focus first. Whether
-        # it opens at all is `_should_open_ui`'s decision, not this one: a
-        # converging run already has a Workbench in front of the operator.
-        if _should_open_ui(report):
-            warning = open_ui()
-            if warning:
-                print(f"[!] {warning}", file=err)
-
-        # M4: the report is the single authority for the terminal -> code map.
         return report.exit_code
 
-    # Everything else is a usage error, on stderr, with the reason first so it
-    # is not lost above a wall of usage text.
-    if not args:
-        print("gepetto: no verb given.", file=err)
-    elif args[0] in ("start", "--help"):
-        extra = " ".join(args[1:])
-        print(f"gepetto: '{args[0]}' takes no arguments (got: {extra}).", file=err)
-    else:
-        print(f"gepetto: unknown verb '{args[0]}'.", file=err)
-    print("", file=err)
-    print(USAGE, file=err)
-    return EXIT_USAGE
+    print(render_operation(result), file=out)
+    if _should_open_ui(result):
+        warning = open_ui()
+        if warning:
+            print(f"[!] {warning}", file=err)
+    return result.exit_code
 
 
 if __name__ == "__main__":

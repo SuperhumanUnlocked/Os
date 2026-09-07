@@ -204,9 +204,11 @@ class TestFactResolution:
             assert isinstance(expected_port(fact, context), int)
             assert owner_signature(fact, context)
 
-    def test_caddy_signature_resolves_to_the_configured_binary(self):
+    def test_caddy_signature_is_worktree_neutral(self):
+        """Image identity, not an absolute worktree path, so STOP can re-acquire
+        the live Workbench Caddy the same way Python services match `-m` argv."""
         signature = owner_signature(fact_for("caddy"), make_context())
-        assert signature.endswith("caddy.exe")
+        assert signature == "caddy.exe"
         assert "{" not in signature
 
     def test_python_module_argv_uses_the_interpreter_and_dash_m(self):

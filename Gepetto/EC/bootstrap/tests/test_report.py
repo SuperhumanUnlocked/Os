@@ -13,8 +13,8 @@
 # Summary: >
 #   Unit tests for the final report (amended L4): rendering for every terminal
 #   incl. DEGRADED_USABLE and partial FAILED, the classified-cause invariant,
-#   the living-services block a failed campaign must print, and the D2
-#   authority-vacuum statement.
+#   the living-services block a failed campaign must print, and that
+#   window-close is not claimed as the lifecycle mechanism.
 # DocID: "ec-bootstrap-test-report-001"
 # Visibility: "Visible"
 # Calls:
@@ -30,7 +30,6 @@ import pytest
 from Gepetto.EC.bootstrap.capture import TransitionRecord
 from Gepetto.EC.bootstrap.planning import CampaignCause, CampaignVerdict
 from Gepetto.EC.bootstrap.report import (
-    AUTHORITY_VACUUM,
     STOP_HINT,
     CampaignReport,
     LivingService,
@@ -135,18 +134,16 @@ class TestRendering:
     def test_every_failure_cause_reaches_the_headline(self, cause):
         assert cause.value in render(report(CampaignVerdict.FAILED, cause))
 
-    def test_every_terminal_states_the_authority_vacuum(self):
-        # D2: stated in every report so no later AP quietly grows a monitor.
+    def test_no_terminal_claims_an_authority_vacuum(self):
         for verdict, cause in (
             (CampaignVerdict.READY, CampaignCause.NONE),
             (CampaignVerdict.DEGRADED_USABLE, CampaignCause.NONE),
             (CampaignVerdict.FAILED, CampaignCause.BLOCKED),
         ):
-            assert AUTHORITY_VACUUM in render(report(verdict, cause))
-
-    def test_the_vacuum_statement_names_window_close_as_operator_destruction(self):
-        assert "not a recorded lifecycle transition" in AUTHORITY_VACUUM
-        assert "not supervised" in AUTHORITY_VACUUM
+            text = render(report(verdict, cause))
+            assert "No lifecycle authority exists" not in text
+            assert "window-close" not in text
+            assert "not a recorded lifecycle transition" not in text
 
     def test_per_service_outcomes_are_listed_with_causes_and_logs(self):
         text = render(
@@ -214,6 +211,8 @@ class TestLivingServices:
         assert "Access:8100" in text
         assert STOP_HINT in text
         assert "NOT torn down" in text
+        assert "gepetto stop" in text
+        assert "pane windows" not in text
 
     def test_the_report_distinguishes_started_here_from_already_running(self):
         text = render(
@@ -265,7 +264,7 @@ class TestLivingServices:
 
 
 class TestSerialisation:
-    def test_the_payload_carries_the_terminal_and_the_vacuum_statement(self):
+    def test_the_payload_carries_the_terminal_without_a_vacuum_statement(self):
         payload = report(
             CampaignVerdict.FAILED,
             CampaignCause.CONFLICT,
@@ -274,6 +273,6 @@ class TestSerialisation:
         ).to_dict()
         assert payload["verdict"] == "FAILED"
         assert payload["cause"] == "CONFLICT"
-        assert payload["authority_vacuum"] == AUTHORITY_VACUUM
+        assert "authority_vacuum" not in payload
         assert payload["transitions"][0]["cause"] == "FOREIGN_OWNER"
         assert payload["living"][0]["started_by_this_campaign"] is False

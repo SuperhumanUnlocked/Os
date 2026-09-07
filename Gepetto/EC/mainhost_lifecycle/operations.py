@@ -119,6 +119,7 @@ class ServiceOutcome:
     presence: PresenceState | None = None
     ownership: OwnershipState | None = None
     instance_id: str | None = None
+    started_here: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -313,6 +314,9 @@ def _campaign_state(outcome: str) -> LifecycleState:
 
 def _from_campaign(report: CampaignReport, scope: Sequence[str]) -> tuple[ServiceOutcome, ...]:
     by_id = {item.identity: item for item in report.transitions}
+    started = {
+        item.identity: item.started_by_this_campaign for item in report.living
+    }
     services: list[ServiceOutcome] = []
     for identity in scope:
         record = by_id.get(identity)
@@ -323,6 +327,7 @@ def _from_campaign(report: CampaignReport, scope: Sequence[str]) -> tuple[Servic
                     LifecycleState.UNKNOWN,
                     cause=report.cause.value,
                     detail=report.detail,
+                    started_here=started.get(identity, False),
                 )
             )
             continue
@@ -332,6 +337,7 @@ def _from_campaign(report: CampaignReport, scope: Sequence[str]) -> tuple[Servic
                 _campaign_state(record.outcome),
                 cause=record.cause or record.outcome,
                 detail=record.detail,
+                started_here=started.get(identity, False),
             )
         )
     return tuple(services)
@@ -374,6 +380,8 @@ class MainHostOperations:
         self,
         verb: LifecycleVerb | str,
         scope: Sequence[str] = (),
+        *,
+        progress: Any = None,
     ) -> OperationResult:
         try:
             operation = verb if isinstance(verb, LifecycleVerb) else LifecycleVerb(str(verb).upper())
@@ -386,10 +394,10 @@ class MainHostOperations:
         if operation is LifecycleVerb.STATUS:
             return self._status(resolved)
         if operation is LifecycleVerb.START:
-            return self._start(resolved)
+            return self._start(resolved, progress)
         if operation is LifecycleVerb.STOP:
             return self._stop(resolved)
-        return self._restart(resolved)
+        return self._restart(resolved, progress)
 
     def status(self, scope: Sequence[str] = ()) -> OperationResult:
         return self.run(LifecycleVerb.STATUS, scope)
@@ -494,10 +502,10 @@ class MainHostOperations:
             steps=("OBSERVE",),
         )
 
-    def _start(self, scope: tuple[str, ...]) -> OperationResult:
+    def _start(self, scope: tuple[str, ...], progress: Any = None) -> OperationResult:
         # Standalone START does not acquire here: apply() still owns lock
         # acquire/release so BL-085 preflight-before-lock behaviour is unchanged.
-        report = self.start_campaign(None, facts=self._facts(scope), lock=None)
+        report = self.start_campaign(progress, facts=self._facts(scope), lock=None)
         services = _from_campaign(report, scope)
         return _outcome(
             verb=LifecycleVerb.START,
@@ -721,7 +729,7 @@ class MainHostOperations:
                 return False, f"{identity}: {proof.detail}"
         return True, ""
 
-    def _restart(self, scope: tuple[str, ...]) -> OperationResult:
+    def _restart(self, scope: tuple[str, ...], progress: Any = None) -> OperationResult:
         def body(
             guard: CampaignLock,
             outcome: LockOutcome,
@@ -794,7 +802,7 @@ class MainHostOperations:
                     lock_reason=outcome.detail,
                     reclaimed=outcome.reclaimed,
                 )
-            report = self.start_campaign(None, facts=self._facts(scope), lock=guard)
+            report = self.start_campaign(progress, facts=self._facts(scope), lock=guard)
             started = _from_campaign(report, scope)
             return _outcome(
                 verb=LifecycleVerb.RESTART,

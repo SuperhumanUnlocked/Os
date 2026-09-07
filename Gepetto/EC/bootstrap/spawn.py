@@ -24,9 +24,9 @@
 
 """Pane spawn (P2 preserved, AC5 satisfied).
 
-The pane model is the operator's diagnosis surface and window-close is the stop
-path, so services keep running in visible Windows Terminal panes that own their
-lifetimes. What changes against the legacy launcher is everything around that:
+The pane is the operator's diagnosis surface. MainHost lifecycle stop is
+`gepetto stop`, not window-close. Services still start in visible Windows
+Terminal panes. What changes against the legacy launcher is everything around that:
 
   * **No shell in the middle.** The legacy path built one `cmd /c wt.exe ... ;
     split-pane ...` *string*, which is where the quoting fragility of the
@@ -80,7 +80,7 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 # process, which must stay non-interactive.
 _PANE_TAIL = """
 Write-Host ''
-Write-Host '[!] Service stopped. This pane stays open; close the window to finish.' -ForegroundColor Yellow
+Write-Host '[!] Service process exited. This pane stays open for diagnosis.' -ForegroundColor Yellow
 while ($true) { Start-Sleep -Seconds 3600 }
 """
 

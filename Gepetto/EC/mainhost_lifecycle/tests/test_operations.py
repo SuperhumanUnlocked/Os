@@ -508,3 +508,22 @@ class TestHeavyUnchanged:
         result = engine(tmp_path).stop(("access",))
         assert result.heavy_unchanged is True
         assert HEAVY_UNCHANGED in result.warnings
+
+
+class TestOperationReport:
+    def test_render_includes_verb_state_evidence_and_heavy_statement(self, tmp_path):
+        from Gepetto.EC.mainhost_lifecycle.models import PresenceState
+        from Gepetto.EC.mainhost_lifecycle.report import render_operation
+
+        result = engine(
+            tmp_path,
+            observe=lambda context, facts=None: observations(present=("access",)),
+        ).status(("access",))
+        text = render_operation(result)
+        assert "STATUS" in text
+        assert "access" in text
+        assert PresenceState.ALIVE.value in text or "READY" in text
+        assert HEAVY_UNCHANGED in text
+        assert "window-close" not in text
+        assert "No lifecycle authority exists" not in text
+        assert result.exit_code == result.exit_class.exit_code

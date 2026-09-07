@@ -35,7 +35,8 @@ otherwise become an `if service.id == ...` branch is expressed here as data:
   * `owner_signature` is declared per service rather than computed from the
     launch spec, because the signature that identifies a *running* process is
     not mechanically derivable from the argv used to start it (S2 starts via
-    `-m uvicorn` but must be identified by the app it serves, not by uvicorn);
+    `-m uvicorn` but must be identified by the app it serves, not by uvicorn;
+    Caddy is identified by `caddy.exe`, not the worktree-absolute launch path);
   * `evidence_requires` records that proxied evidence is only meaningful once
     the proxied-to services are themselves evaluable — a data relation, not an
     orchestration rule.
@@ -378,7 +379,7 @@ SERVICE_FACTS: tuple[ServiceFact, ...] = (
             kind=LaunchKind.EXECUTABLE,
             target="{paths.caddy_bin}",
             args=("run", "--config", "{paths.caddyfile}"),
-            owner_signature="{paths.caddy_bin}",
+            owner_signature="caddy.exe",
         ),
         cwd=CwdAnchor.LAUNCH_TARGET_DIR,
         port="services.caddy.port",

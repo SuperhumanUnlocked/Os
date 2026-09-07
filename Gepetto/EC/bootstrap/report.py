@@ -13,9 +13,9 @@
 # Status: "Active"
 # Summary: >
 #   The campaign's final report (amended L4): READY | DEGRADED_USABLE |
-#   FAILED(cause), per-service outcomes with classified causes, the living
-#   services a failed campaign leaves running, and the authority-vacuum
-#   statement (D2). Rendering is pure; nothing here stops anything.
+#   FAILED(cause), per-service outcomes with classified causes, and the
+#   living services a failed campaign leaves running. Lifecycle stop is
+#   gepetto stop. Rendering is pure; nothing here stops anything.
 # DocID: "ec-bootstrap-report-001"
 # Visibility: "Visible"
 # Calls: []
@@ -33,10 +33,9 @@ name them, with their ports, and say plainly how to stop them. A failed
 campaign that silently left processes behind would be worse than the teardown
 it replaced.
 
-**The authority vacuum.** After the bootstrap exits, nothing supervises these
-services. Window-close is the operator destroying them, not a lifecycle
-transition anybody recorded. Saying so in the report is what keeps a later AP
-from quietly growing a mini-monitor to fill the gap.
+**Living leftovers are not a stop path.** A failed START leaves what it
+started running. The operator report names those services and points at
+`gepetto stop`. Window-close is not the lifecycle mechanism.
 """
 
 from __future__ import annotations
@@ -48,16 +47,7 @@ from typing import Any
 from .capture import PhaseMark, TransitionRecord
 from .planning import CampaignCause, CampaignVerdict
 
-# Stated verbatim in every report, terminal or not. D2 makes this an invariant
-# of the design, not a courtesy note.
-AUTHORITY_VACUUM = (
-    "No lifecycle authority exists after this process exits. These services are "
-    "not supervised: nothing will restart, stop or observe them. Closing a "
-    "service's pane window is the operator destroying that process -- it is not "
-    "a recorded lifecycle transition."
-)
-
-STOP_HINT = "window-close = stop"
+STOP_HINT = "gepetto stop = stop"
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,7 +150,6 @@ class CampaignReport:
                 for item in self.living
             ],
             "phases": [mark.to_dict() for mark in self.phases],
-            "authority_vacuum": AUTHORITY_VACUUM,
         }
 
 
@@ -216,8 +205,8 @@ def render(report: CampaignReport) -> str:
             lines.append(f"  {item.display_name or item.identity}{port}  ({origin})")
         if started and report.verdict is CampaignVerdict.FAILED:
             lines.append(
-                "  The campaign failed but these were NOT torn down. Close their "
-                "pane windows to stop them."
+                "  The campaign failed but these were NOT torn down. Use "
+                "`gepetto stop` to stop them."
             )
         lines.append("")
 
@@ -233,7 +222,6 @@ def render(report: CampaignReport) -> str:
     if report.campaign_path:
         lines.append(f"Campaign record: {report.campaign_path}")
     lines.append("")
-    lines.append(AUTHORITY_VACUUM)
     lines.append("=" * width)
     return "\n".join(lines)
 

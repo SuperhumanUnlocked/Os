@@ -111,7 +111,7 @@ from .preflight import (
     required_env_keys,
     run_preflight,
 )
-from .report import AUTHORITY_VACUUM, CampaignReport, LivingService, render
+from .report import CampaignReport, LivingService, render
 from .spawn import (
     DirectSpawner,
     ServiceLaunch,
@@ -124,7 +124,7 @@ __version__ = "0.1.0-dev"
 
 __all__ = [
     "apply",
-    "AUTHORITY_VACUUM",
+
     "BlockReason",
     "caddyfile_env_keys",
     "campaign_outcome",
