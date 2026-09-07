@@ -35,11 +35,13 @@ three and not two:
     0  converged — every client ACTIVATED, UNCHANGED or UNBOUND. Startup
        proceeds.
     2  DEGRADED — a device was unreachable, busy, or its activation could not
-       be confirmed. Nothing is wrong with the release; the run should be
-       repeated when the device is back. Startup continues, degraded.
-    3  precondition failure — a release refused to generate, the state root is
-       not external, a binding file is malformed, or a rollback failed.
-       Retrying changes nothing until someone acts. Startup fails.
+       be confirmed; the host is not provisioned yet; or the state root is
+       inside a checkout, so the dev-lane guard held. Nothing is wrong with
+       the release and nothing was deployed; the run should be repeated when
+       the condition clears. Startup continues, degraded.
+    3  precondition failure — a release refused to generate, a binding file is
+       malformed, a release did not validate on the device, or a rollback
+       failed. Retrying changes nothing until someone acts. Startup fails.
 
 The split matters at boot: exit 2 must not stop a MainHost from starting
 because a device is offline, and exit 3 must stop it, because the desired state

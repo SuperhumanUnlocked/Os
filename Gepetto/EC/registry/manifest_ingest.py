@@ -127,6 +127,18 @@ _LAUNCH_NOT_PERSISTED = frozenset({
     "model_native_max_position_embeddings",
 })
 
+# Mounts the freeze observed and BL-050 deliberately does not carry forward.
+# `trt-qwen30b-moe-fp4` bound `/tmp/bl052-qwen3-30b-a3b.yaml` to pass LlmArgs
+# into the container; the generated `<container_name>.llmargs.yaml` supersedes
+# it, and the host file no longer exists -- projecting it would make docker
+# create an empty directory at that path and bind it read-only.
+#
+# It is a separate manifest key rather than an omission because the two
+# statements differ: "no such mount was observed" and "this mount was observed
+# and is not carried forward" need different answers from a future reader.
+_HISTORICAL_MOUNTS_KEY = "historical_mounts"
+HISTORICAL_NOT_PROJECTED = "HISTORICAL_NOT_PROJECTED"
+
 # Overlay keys that describe how an EC fact is PROJECTED onto a command
 # line, not what the fact is. `--revision` vs `--hf_revision` is one fact
 # under two flag names; which of them a runtime wants is the emitter's
@@ -267,14 +279,46 @@ def load_manifest(manifest_path: Path) -> dict[str, Any]:
     return raw
 
 
-def load_addendum(addendum_path: Path) -> dict[str, dict[str, Any]]:
-    """Parse the BL-050 evidence overlay into ``profile_key -> {key: entry}``.
+@dataclass(frozen=True)
+class TargetCommonFrame:
+    """Target anatomy that holds for every retained profile of one client.
+
+    PL/PM2 ruling 2026-09-07. Some launch facts are neither per-profile
+    evidence nor runtime-family anatomy: the HF cache bind is a property of
+    the Spark TARGET, identical on all three surviving freeze containers and
+    stated by the PRP common frame. Recording it six times, once per
+    profile, would make six independently-editable copies of one fact and
+    guarantee that a seventh profile is added without it -- which is exactly
+    how three rows arrived at AP-5 with no cache mount at all.
+
+    Scoped by ``client_id`` because that is what a target binding is keyed
+    by here; a profile of another client is left untouched.
+    """
+
+    client_id: str
+    mounts: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Addendum:
+    """The parsed BL-050 evidence overlay."""
+
+    profiles: dict[str, dict[str, Any]] = field(default_factory=dict)
+    common_frame: Optional[TargetCommonFrame] = None
+
+
+def load_addendum(addendum_path: Path) -> Addendum:
+    """Parse the BL-050 evidence overlay.
 
     The overlay is additive evidence recovered after the base manifest was
     frozen (ruling 2026-09-06: the frozen manifest stays byte-stable). Each
-    entry is ``{value, source, base_line?, note?}``; ``source`` is mandatory
-    because an overlay value with no provenance is indistinguishable from a
-    guess, which is the one thing this file exists not to be.
+    per-profile entry is ``{value, source, base_line?, note?}``; ``source``
+    is mandatory because an overlay value with no provenance is
+    indistinguishable from a guess, which is the one thing this file exists
+    not to be.
+
+    ``target_common_frame`` is optional and carries the same entry shape,
+    so a target-level fact is as provenanced as a per-profile one.
     """
     try:
         raw = yaml.safe_load(Path(addendum_path).read_text(encoding="utf-8"))
@@ -295,16 +339,43 @@ def load_addendum(addendum_path: Path) -> dict[str, dict[str, Any]]:
         if not isinstance(launch, dict):
             raise ManifestIngestError(f"addendum '{key}': launch must be a mapping")
         for name, entry in launch.items():
-            if not isinstance(entry, dict) or "value" not in entry:
-                raise ManifestIngestError(
-                    f"addendum '{key}.{name}': entry must be a mapping with 'value'"
-                )
-            if not entry.get("source"):
-                raise ManifestIngestError(
-                    f"addendum '{key}.{name}': entry must state a 'source'"
-                )
+            _require_entry(entry, f"addendum '{key}.{name}'")
         overlay[key] = launch
-    return overlay
+    return Addendum(profiles=overlay, common_frame=_load_common_frame(raw))
+
+
+def _require_entry(entry: Any, where: str) -> Any:
+    """Validate one ``{value, source}`` overlay entry and return its value."""
+    if not isinstance(entry, dict) or "value" not in entry:
+        raise ManifestIngestError(f"{where}: entry must be a mapping with 'value'")
+    if not entry.get("source"):
+        raise ManifestIngestError(f"{where}: entry must state a 'source'")
+    return entry["value"]
+
+
+def _load_common_frame(raw: dict[str, Any]) -> Optional[TargetCommonFrame]:
+    """Parse the optional ``target_common_frame`` block."""
+    frame = raw.get("target_common_frame")
+    if frame is None:
+        return None
+    if not isinstance(frame, dict):
+        raise ManifestIngestError("target_common_frame must be a mapping")
+    client_id = frame.get("client_id")
+    if not client_id or not isinstance(client_id, str):
+        raise ManifestIngestError(
+            "target_common_frame must state the client_id it applies to; a "
+            "frame with no scope would silently reach every client"
+        )
+    mounts: dict[str, str] = {}
+    for name, entry in (frame.get("mounts") or {}).items():
+        value = _require_entry(entry, f"target_common_frame.mounts.{name}")
+        if not isinstance(value, str) or not _is_evidenced(value):
+            raise ManifestIngestError(
+                f"target_common_frame.mounts.{name} must be a "
+                "'host:container[:ro]' string"
+            )
+        mounts[name] = value
+    return TargetCommonFrame(client_id=client_id, mounts=mounts)
 
 
 def _normalise_mounts(value: Any) -> tuple[dict[str, str], list[str]]:
@@ -385,16 +456,48 @@ def _merge_launch(
     return merged, sources, projection
 
 
+def _merge_mounts(
+    common: dict[str, str], profile_mounts: dict[str, str]
+) -> dict[str, str]:
+    """Union the target common frame with one profile's own mounts.
+
+    Same name + same value is the expected case, not a collision: the frame
+    states what the target binds and the freeze evidence for a profile that
+    ran on that target necessarily shows the same bind. Same name + a
+    different value is a genuine disagreement about one target, and neither
+    side may quietly win -- so the merge order is deliberately NOT
+    load-bearing, and "profile on top" is only ever reachable for values
+    that are already equal.
+    """
+    merged = dict(common)
+    for name, spec in profile_mounts.items():
+        existing = merged.get(name)
+        if existing is not None and existing != spec:
+            raise ManifestIngestError(
+                f"MOUNT_CONFLICT on {name}: target common frame says "
+                f"{existing!r}, profile evidence says {spec!r}"
+            )
+        merged[name] = spec
+    return merged
+
+
 def _build_patch(
     profile: dict[str, Any],
     current: Any,
     overlay_launch: Optional[dict[str, Any]] = None,
+    common_frame: Optional[TargetCommonFrame] = None,
 ) -> tuple[dict[str, Any], list[str], list[str], list[str], dict[str, str], dict[str, Any]]:
     """Map one manifest profile to a column patch.
 
     Returns (patch, cli_flag_keys, not_persisted, unmapped). Raises
     ManifestIngestError for the identity mismatches that must refuse the
     profile rather than rewrite an identity.
+
+    ``common_frame`` is target anatomy: its mounts are applied to every
+    profile of its ``client_id``, including profiles the overlay says
+    nothing about at all -- which is the whole point, since the three rows
+    that reached AP-5 without an HF-cache mount are exactly the three the
+    freeze recorded no mounts for.
     """
     model = profile.get("model") or {}
     runtime = profile.get("runtime") or {}
@@ -547,6 +650,14 @@ def _build_patch(
     # command says, `container` is how the container is built around it.
     runtime_flags: dict[str, Any] = {}
     container: dict[str, Any] = {}
+    # Seeded from the target common frame, so a profile whose freeze recorded
+    # no mounts at all still receives the target's anatomy. The per-profile
+    # `mounts` key merges into this below.
+    mounts: dict[str, str] = (
+        dict(common_frame.mounts)
+        if common_frame is not None and common_frame.client_id == current.client_id
+        else {}
+    )
     for key, value in launch.items():
         if key in _LAUNCH_COLUMN_MAPPED:
             continue
@@ -566,38 +677,63 @@ def _build_patch(
         if not _is_evidenced(value):
             continue
 
+        if key == _HISTORICAL_MOUNTS_KEY:
+            # Observed at freeze time, deliberately not carried forward.
+            # Reported by name so the drop is a stated decision rather than a
+            # gap someone later "fixes" by re-adding a dead host path.
+            historical, _ = _normalise_mounts(value)
+            for name in sorted(historical):
+                not_persisted.append(
+                    f"launch.{_HISTORICAL_MOUNTS_KEY}.{name} "
+                    f"({HISTORICAL_NOT_PROJECTED})"
+                )
+            continue
+
         if key == "mounts":
-            mounts, dropped = _normalise_mounts(value)
+            profile_mounts, dropped = _normalise_mounts(value)
             for name in dropped:
                 # A negative assertion, not a mount. Its content is already
                 # carried by the mount simply not being present.
                 not_persisted.append(f"launch.mounts.{name}")
-            if mounts:
-                container["mounts"] = dict(sorted(mounts.items()))
+            mounts = _merge_mounts(mounts, profile_mounts)
             continue
 
         if key == "environment":
             if not isinstance(value, dict):
                 unmapped.append(f"launch.{key}")
                 continue
-            # NAMES only, and never a credential's name. The value of an
-            # environment variable is never recorded here; the shape
-            # validator refuses the payload if a secret-looking name is.
-            names = sorted(
-                name for name in value if not is_secret_name(name)
-            )
-            skipped = sorted(name for name in value if is_secret_name(name))
-            for name in skipped:
-                # Says what the rule did, not what the variable is: the match
-                # is a conservative substring test, so a name can be dropped
-                # without being a credential (TIKTOKEN_RS_CACHE_DIR contains
-                # TOKEN). False positives cost a reported fact; a false
-                # negative would record a pointer to a secret.
-                not_persisted.append(
-                    f"launch.environment.{name} (matches secret-name pattern)"
+            # BL-050 AP-5 WO-5-B0 M1. `environment` now carries VALUES, and
+            # a non-secret value is the launch fact itself: without
+            # TIKTOKEN_RS_CACHE_DIR=/tiktoken-cache the generated script
+            # emitted a bare `--env TIKTOKEN_RS_CACHE_DIR` that forwarded
+            # nothing, because no device sets it.
+            #
+            # A secret NAME here refuses the profile instead of being
+            # filtered past. Under the old names-only rule dropping it was
+            # safe -- no value existed to leak. Now the mapping holds values,
+            # so a secret name means an evidence file has a credential in it,
+            # and the honest answer is to fail rather than to quietly ingest
+            # the rest of the mapping and leave the credential sitting in a
+            # file nobody was told about.
+            secrets = sorted(name for name in value if is_secret_name(name))
+            if secrets:
+                raise ManifestIngestError(
+                    f"SECRET_IN_ENVIRONMENT: launch.environment names {secrets}, "
+                    "whose value must never be recorded. Remove it from the "
+                    "evidence file; a credential reaches the container through "
+                    "the family env mechanism, not the Registry."
                 )
-            if names:
-                container["env_names"] = names
+            bad = sorted(
+                name for name, item in value.items() if not isinstance(item, str)
+            )
+            if bad:
+                raise ManifestIngestError(
+                    f"launch.environment values must be strings; {bad} are not. "
+                    "The value is rendered verbatim into a shell command line, "
+                    "so there is no safe coercion to guess."
+                )
+            if value:
+                container["env"] = dict(sorted(value.items()))
             continue
 
         if isinstance(value, (dict, list)):
@@ -606,6 +742,12 @@ def _build_patch(
             unmapped.append(f"launch.{key}")
             continue
         runtime_flags[key] = value
+
+    # Assembled after the loop, not inside the `mounts` branch: the frame
+    # must reach a profile whose launch block carries no `mounts` key at all
+    # (UNRECORDED), and that profile never enters the branch.
+    if mounts:
+        container["mounts"] = dict(sorted(mounts.items()))
 
     cli_flags: dict[str, Any] = {}
     if runtime_flags:
@@ -661,7 +803,8 @@ def ingest_launch_manifest(
     is refused, not inserted: the Registry PK set is owned elsewhere.
     """
     manifest = load_manifest(manifest_path)
-    overlay = load_addendum(addendum_path) if addendum_path else {}
+    addendum = load_addendum(addendum_path) if addendum_path else Addendum()
+    overlay = addendum.profiles
     report = IngestReport(manifest_path=str(manifest_path))
 
     # An overlay profile that the base does not carry as FROZEN has nothing
@@ -706,7 +849,7 @@ def ingest_launch_manifest(
         try:
             (patch, cli_keys, not_persisted, unmapped, sources,
              projection, unrecorded) = _build_patch(
-                profile, current, overlay.get(key)
+                profile, current, overlay.get(key), addendum.common_frame
             )
         except (ManifestIngestError, LaunchVocabularyError) as error:
             report.results.append(ProfileIngestResult(

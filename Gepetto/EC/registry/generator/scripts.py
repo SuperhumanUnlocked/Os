@@ -33,6 +33,7 @@ dependency and a second place where whitespace decisions live.
 from __future__ import annotations
 
 import json
+import shlex
 from typing import Any
 
 # Operator secrets live here on the device, shell-format (`export NAME=...`).
@@ -136,11 +137,39 @@ def docker_frame(container: dict[str, Any]) -> list[str]:
         '  --label "gepetto.profile_id=$PROFILE_ID" \\',
         '  --label "gepetto.profile_revision=$PROFILE_REVISION" \\',
     ]
+
+    # Environment, in one pass over three sources, first writer wins.
+    # The family names come first because they are the mechanism a secret
+    # travels by and must not be shadowed by a row that names the same
+    # variable; the validator already forbids the row from doing so, and
+    # this makes the projection safe even if that guard is ever relaxed.
+    seen_env: set[str] = set()
     for name in FAMILY_ENV_NAMES:
-        lines.append(f'  --env {name} \\')
-    for name in sorted(container.get("env_names", [])):
+        seen_env.add(name)
         lines.append(f"  --env {name} \\")
+    for name, value in sorted(container.get("env", {}).items()):
+        if name in seen_env:
+            continue
+        seen_env.add(name)
+        # shlex.quote applies POSIX rules on every host, which is what a
+        # generated bash script needs regardless of where it was generated.
+        lines.append(f"  --env {name}={shlex.quote(value)} \\")
+    for name in sorted(container.get("env_names", [])):
+        if name in seen_env:
+            continue
+        seen_env.add(name)
+        lines.append(f"  --env {name} \\")
+
+    # Mounts are deduplicated on the BIND SPEC, not on the key. A target
+    # common frame and a profile's own evidence can name the same bind under
+    # different keys (`hf_cache` / `cache`); emitting `--volume` twice for one
+    # host:container pair is not an error docker reports, it is just a second
+    # identical bind in the run record that reads like two different facts.
+    seen_specs: set[str] = set()
     for _, spec in sorted(container.get("mounts", {}).items()):
+        if spec in seen_specs:
+            continue
+        seen_specs.add(spec)
         lines.append(f'  --volume "{spec}" \\')
     return lines
 

@@ -326,6 +326,62 @@ class TestStartScript:
         assert '--volume "/home/gepetto/trtllm/hf-cache:/root/.cache/huggingface"' in script
         assert "--env TIKTOKEN_RS_CACHE_DIR" in script
 
+    # --- container.env (BL-050 AP-5 WO-5-B0 M3) --------------------------
+
+    def test_container_env_reaches_docker_with_its_value(self):
+        """WO-5-A E3: a bare `--env NAME` forwards nothing when no device sets
+        the variable. The valued form is what makes the fact reach the run."""
+        flags = json.dumps({"container": {
+            "env": {"TIKTOKEN_RS_CACHE_DIR": "/tiktoken-cache"},
+        }})
+        script = build_start_script(_row(cli_flags=flags))
+        assert "--env TIKTOKEN_RS_CACHE_DIR=/tiktoken-cache" in script
+
+    def test_an_env_value_needing_quotes_is_shell_quoted(self):
+        flags = json.dumps({"container": {"env": {"OPTS": "a b;rm -rf /"}}})
+        script = build_start_script(_row(cli_flags=flags))
+        assert "--env OPTS='a b;rm -rf /'" in script
+
+    def test_an_env_value_with_a_quote_is_still_safe(self):
+        flags = json.dumps({"container": {"env": {"MSG": "it's"}}})
+        script = build_start_script(_row(cli_flags=flags))
+        assert """--env MSG='it'"'"'s'""" in script
+
+    def test_env_and_env_names_both_render_in_one_run(self):
+        flags = json.dumps({"container": {
+            "env": {"CACHE_DIR": "/c"},
+            "env_names": ["PASSTHROUGH_VAR"],
+        }})
+        script = build_start_script(_row(cli_flags=flags))
+        assert "--env CACHE_DIR=/c" in script
+        assert "--env PASSTHROUGH_VAR \\" in script
+
+    def test_a_family_env_name_is_never_emitted_twice(self):
+        """HF_TOKEN is the family mechanism; a row naming it again must not
+        produce a second, contradictory projection."""
+        flags = json.dumps({"container": {"env_names": ["HF_TOKEN"]}})
+        script = build_start_script(_row(cli_flags=flags))
+        assert script.count("--env HF_TOKEN") == 1
+
+    def test_the_same_bind_under_two_keys_is_emitted_once(self):
+        """A target common frame and a profile's own evidence can name one
+        bind under different keys; two identical --volume lines read like two
+        different facts."""
+        hf = "/home/gepetto/trtllm/hf-cache:/root/.cache/huggingface"
+        flags = json.dumps({"container": {"mounts": {"hf_cache": hf, "cache": hf}}})
+        script = build_start_script(_row(cli_flags=flags))
+        assert script.count(f'--volume "{hf}"') == 1
+
+    def test_distinct_binds_are_both_emitted(self):
+        """Dedupe is on the spec, not a blanket one-mount rule."""
+        flags = json.dumps({"container": {"mounts": {
+            "hf_cache": "/a:/root/.cache",
+            "tiktoken": "/b:/tiktoken-cache",
+        }}})
+        script = build_start_script(_row(cli_flags=flags))
+        assert '--volume "/a:/root/.cache"' in script
+        assert '--volume "/b:/tiktoken-cache"' in script
+
     def test_secret_values_are_sourced_never_inlined(self):
         script = build_start_script(_row())
         assert ".config/gepetto/secrets.env" in script

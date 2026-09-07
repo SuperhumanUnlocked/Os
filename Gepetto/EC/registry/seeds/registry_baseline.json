@@ -5,7 +5,7 @@
   "classes": [
     "seedable-public"
   ],
-  "exported_at": "2026-09-07T13:18:23.142795+00:00",
+  "exported_at": "2026-09-07T19:31:30.015025+00:00",
   "tables": {
     "runtime_instances": {
       "columns": [
@@ -95,7 +95,7 @@
           "default_temperature": null,
           "worker_context_limit": 32768,
           "worker_context_ui_value": 0,
-          "cli_flags": "{\"container\": {\"env_names\": [\"TIKTOKEN_RS_CACHE_DIR\"], \"mounts\": {\"hf_cache\": \"/home/gepetto/trtllm/hf-cache:/root/.cache/huggingface\", \"tiktoken_cache\": \"/home/gepetto/trtllm/tiktoken-cache:/tiktoken-cache\"}}, \"runtime\": {\"max_batch_size\": 1, \"max_num_tokens\": 131072, \"trust_remote_code\": true}}",
+          "cli_flags": "{\"container\": {\"env\": {\"TIKTOKEN_RS_CACHE_DIR\": \"/tiktoken-cache\"}, \"mounts\": {\"hf_cache\": \"/home/gepetto/trtllm/hf-cache:/root/.cache/huggingface\", \"tiktoken_cache\": \"/home/gepetto/trtllm/tiktoken-cache:/tiktoken-cache\"}}, \"runtime\": {\"max_batch_size\": 1, \"max_num_tokens\": 131072, \"trust_remote_code\": true}}",
           "quirks": "{}",
           "model_display_name": "gpt-oss-120b",
           "model_family": "gpt",
@@ -147,7 +147,7 @@
           "default_temperature": null,
           "worker_context_limit": 32768,
           "worker_context_ui_value": 0,
-          "cli_flags": "{\"container\": {\"mounts\": {\"hf_cache\": \"/home/gepetto/trtllm/hf-cache:/root/.cache/huggingface\", \"llm_api_config\": \"/tmp/bl052-qwen3-30b-a3b.yaml:/tmp/qwen3.yaml:ro\"}}, \"runtime\": {\"max_batch_size\": 1, \"max_num_tokens\": 40960, \"moe_expert_parallel_size\": 1, \"trust_remote_code\": true}}",
+          "cli_flags": "{\"container\": {\"mounts\": {\"hf_cache\": \"/home/gepetto/trtllm/hf-cache:/root/.cache/huggingface\"}}, \"runtime\": {\"max_batch_size\": 1, \"max_num_tokens\": 40960, \"moe_expert_parallel_size\": 1, \"trust_remote_code\": true}}",
           "quirks": "{}",
           "model_display_name": "Qwen3-30B-A3B-FP4",
           "model_family": "Qwen3",
@@ -251,7 +251,7 @@
           "default_temperature": null,
           "worker_context_limit": 32768,
           "worker_context_ui_value": 0,
-          "cli_flags": "{\"runtime\": {\"enable_auto_tool_choice\": true, \"trust_remote_code\": true}}",
+          "cli_flags": "{\"container\": {\"mounts\": {\"hf_cache\": \"/home/gepetto/trtllm/hf-cache:/root/.cache/huggingface\"}}, \"runtime\": {\"enable_auto_tool_choice\": true, \"trust_remote_code\": true}}",
           "quirks": "{}",
           "model_display_name": "Llama-3.3-70B-Instruct-NVFP4",
           "model_family": "Llama",
@@ -303,7 +303,7 @@
           "default_temperature": 0.0,
           "worker_context_limit": 32768,
           "worker_context_ui_value": 0,
-          "cli_flags": "{\"runtime\": {\"enable_auto_tool_choice\": true, \"trust_remote_code\": true}}",
+          "cli_flags": "{\"container\": {\"mounts\": {\"hf_cache\": \"/home/gepetto/trtllm/hf-cache:/root/.cache/huggingface\"}}, \"runtime\": {\"enable_auto_tool_choice\": true, \"trust_remote_code\": true}}",
           "quirks": "{}",
           "model_display_name": "NVIDIA-Nemotron-3-Nano-30B-A3B-FP8",
           "model_family": "Nemotron",
@@ -355,7 +355,7 @@
           "default_temperature": 0.0,
           "worker_context_limit": 32768,
           "worker_context_ui_value": 0,
-          "cli_flags": "{\"runtime\": {\"enable_auto_tool_choice\": true}}",
+          "cli_flags": "{\"container\": {\"mounts\": {\"hf_cache\": \"/home/gepetto/trtllm/hf-cache:/root/.cache/huggingface\"}}, \"runtime\": {\"enable_auto_tool_choice\": true}}",
           "quirks": "{}",
           "model_display_name": "Qwen3-32B-NVFP4",
           "model_family": "Qwen3",

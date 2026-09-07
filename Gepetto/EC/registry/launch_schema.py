@@ -242,6 +242,15 @@ def canonical_runtime_family(value: str | None) -> str | None:
 #   * max_seq_len -- superseded as the context source by context_ui_max
 #     (BL-050 AP-2 M5). The column stays for backup round-trip; reading
 #     it here would re-create the productive reader that move removed.
+#   * chat_template -- REMOVED at BL-050 AP-5 WO-5-B0 M4. It is a real
+#     launch fact and the column stays (dormant), but no emitter reads it:
+#     neither family projects a --chat-template, so two rows differing only
+#     in chat_template generate byte-identical artefacts. Digesting it made
+#     the revision answer "was the row touched?" where it is defined to
+#     answer "would the generated artefacts differ?" -- the first operator
+#     to fill the column would have invalidated every bundle on every device
+#     while changing nothing that launches. Re-add it here in the same
+#     change that teaches an emitter to project it, never before.
 #   * capabilities, worker_capable, worker_status, default_max_tokens,
 #     default_temperature, worker_context_limit, worker_context_ui_value
 #       -- Router/worker governance, not launch input.
@@ -271,7 +280,6 @@ GENERATOR_RELEVANT_PROFILE_FIELDS: frozenset[str] = frozenset({
     "quantization",
     "tool_parser",
     "reasoning_parser",
-    "chat_template",
     "served_model_name",
     # context ceilings
     "context_max_technical",
@@ -290,8 +298,11 @@ GENERATOR_RELEVANT_PROFILE_FIELDS: frozenset[str] = frozenset({
 # Bumped when GENERATOR_RELEVANT_PROFILE_FIELDS changes shape. It is part
 # of the digested document, so widening the field set invalidates every
 # previously computed revision instead of silently returning the same
-# digest for a now-different contract.
-REVISION_SCHEMA_TAG = "bl050.ap2.v2"
+# digest for a now-different contract. Narrowing it invalidates them too,
+# and must: v2 and v3 read the same row differently, so they are not
+# allowed to agree on a digest.
+#   v2 -> v3 (AP-5 WO-5-B0): chat_template removed.
+REVISION_SCHEMA_TAG = "bl050.ap2.v3"
 
 
 def profile_revision(instance: Any) -> str:
@@ -340,12 +351,28 @@ def profile_revision(instance: Any) -> str:
 #                names verbatim, so a flag reads back as the fact it came
 #                from.
 #   container -- how the container is built around that command: which
-#                paths are bound in, which environment variable NAMES are
-#                set. Mechanical launch configuration, never CLI flags.
+#                paths are bound in, which environment variables are set.
+#                Mechanical launch configuration, never CLI flags.
+#
+# The container namespace carries environment facts in two shapes, and the
+# split is about SECRECY, not convenience (BL-050 AP-5 WO-5-B0 M2):
+#
+#   env_names -- a NAME whose value the Registry must never hold. Projected
+#                as a bare `--env NAME`, so docker forwards whatever the
+#                device's environment already holds. This is how a
+#                credential reaches a container without being recorded.
+#   env       -- a NAME=VALUE pair whose value is not a secret and IS the
+#                launch fact (`TIKTOKEN_RS_CACHE_DIR=/tiktoken-cache`
+#                points at a bind mount; it is anatomy, not a credential).
+#                Projected as `--env NAME=value`.
+#
+# A name may appear in exactly one of them. Both projections at once would
+# emit `--env NAME` and `--env NAME=value` for the same variable, and which
+# one docker keeps is an ordering accident, not a decision.
 #
 # Empty namespaces are omitted; a profile with neither is `{}`.
 CLI_FLAGS_NAMESPACES: frozenset[str] = frozenset({"runtime", "container"})
-CLI_FLAGS_CONTAINER_KEYS: frozenset[str] = frozenset({"env_names", "mounts"})
+CLI_FLAGS_CONTAINER_KEYS: frozenset[str] = frozenset({"env", "env_names", "mounts"})
 
 # Environment variable names whose VALUE would be a secret. Only names are
 # ever recorded, but a name alone is enough to point at a credential, and
@@ -385,8 +412,10 @@ def validate_cli_flags(value: str | None) -> str | None:
 
     ``None`` passes through. Anything else must parse to a JSON object whose
     keys are a subset of {runtime, container}; ``container`` may carry only
-    ``env_names`` (a list of non-secret names) and ``mounts`` (a mapping of
-    name -> "host:container[:ro]"). Returns the value unchanged.
+    ``env_names`` (a list of non-secret names, forwarded value-less),
+    ``env`` (a mapping of non-secret NAME -> value, disjoint from
+    ``env_names``) and ``mounts`` (a mapping of name -> "host:container[:ro]").
+    Returns the value unchanged.
 
     The shape is enforced rather than merely documented because cli_flags is
     a free-form JSON column: without this, the next writer's flat key would
@@ -444,6 +473,29 @@ def validate_cli_flags(value: str | None) -> str | None:
                 raise CliFlagsShapeError(
                     f"container.env_names names a credential: {secrets}. Only "
                     "non-secret variable names may be recorded."
+                )
+        env = container.get("env")
+        if env is not None:
+            if not isinstance(env, dict) or not all(
+                isinstance(k, str) and isinstance(v, str) for k, v in env.items()
+            ):
+                raise CliFlagsShapeError("container.env must map NAME -> value, both strings")
+            # Stricter than env_names, and deliberately so: this shape holds
+            # the VALUE. A secret name here is not a dropped fact, it is a
+            # credential in the Registry, so it fails the write rather than
+            # being filtered on the way past.
+            secrets = sorted(name for name in env if is_secret_name(name))
+            if secrets:
+                raise CliFlagsShapeError(
+                    f"container.env names a credential: {secrets}. A secret's "
+                    "value is never recorded; use container.env_names, which "
+                    "forwards the device's own value without storing it."
+                )
+            both = sorted(set(env) & set(env_names or []))
+            if both:
+                raise CliFlagsShapeError(
+                    f"container.env and container.env_names both name {both}; a "
+                    "variable is forwarded (env_names) or valued (env), never both"
                 )
         mounts = container.get("mounts")
         if mounts is not None:

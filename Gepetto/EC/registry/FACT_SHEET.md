@@ -129,9 +129,18 @@ existing JSON-string owner default lives.
 ### AP-4 profile authority boundary
 
 - Registry owns the context ceiling (`context_ui_max`), capability flags, and warmup values.
-- `profile_revision()` (`launch_schema.py`) digests the 26 generator-relevant
-  fields under tag `bl050.ap2.v2`. Membership follows a field's role, not its
-  column block: `quantization` counts, `model_display_name` does not.
+- `profile_revision()` (`launch_schema.py`) digests the 25 generator-relevant
+  fields under tag `bl050.ap2.v3`. Membership follows a field's role, not its
+  column block: `quantization` counts, `model_display_name` does not, and
+  since AP-5 WO-5-B0 `chat_template` does not either — it is a real launch
+  fact, but no emitter projects it, so two rows differing only in
+  `chat_template` generate byte-identical artefacts. The column stays
+  (dormant) and the ingest still writes it; it is simply not something a
+  generated Spec can be missing, so it also left `RESOLUTION_REQUIRED`.
+  Re-add it to the set in the same change that teaches an emitter to project
+  it, never before. Narrowing the set bumps the tag exactly as widening it
+  does — v2 and v3 read the same row differently and must not agree on a
+  digest.
 - Router validates and projects those facts without inventing a sequence
   length, capability flags, or warmup defaults.
 - Router's known-capability model requires all four current flags
@@ -240,15 +249,30 @@ column is free-form JSON and the next writer must not be able to reintroduce a
 flat key):
 
 ```json
-{"runtime": {...}, "container": {"env_names": [...], "mounts": {...}}}
+{"runtime": {...},
+ "container": {"env": {...}, "env_names": [...], "mounts": {...}}}
 ```
 
 `runtime` carries evidenced `launch.*` scalars that reach the serve command
 line, under manifest key names verbatim. `container` carries how the container
-is built around it: `mounts` as `name -> "host:container[:ro]"`, and
-environment variable **names only** — never values. A name matching
-`*TOKEN*|*SECRET*|*KEY*|*PASSWORD*` (case-insensitive substring) is refused by
-the validator and dropped-with-report by the ingest. Empty namespaces are
+is built around it: `mounts` as `name -> "host:container[:ro]"`, plus two
+environment shapes that differ by **secrecy**, not convenience (AP-5 WO-5-B0):
+
+| Key | Holds | Emitted as | Why |
+|---|---|---|---|
+| `env_names` | a NAME only | `--env NAME` | the variable's value is a credential; docker forwards whatever the device already holds, and the Registry never records it |
+| `env` | `NAME -> value` (both `str`) | `--env NAME=value` (shell-quoted) | the value IS the launch fact — `TIKTOKEN_RS_CACHE_DIR=/tiktoken-cache` points at a bind mount; it is anatomy, not a credential |
+
+A name matching a secret marker segment-wise (`TOKEN|SECRET|KEY|PASSWORD|PASS|
+CREDENTIAL`, split on `_`, case-insensitive) is refused by the validator in
+either shape. The two shapes must be **disjoint**: a name in both would emit
+`--env NAME` and `--env NAME=value` for one variable, and which docker keeps is
+an ordering accident. The ingest maps manifest `launch.environment` to `env`
+and **refuses the profile** on a secret name there — under the old names-only
+rule dropping it was safe because no value existed to leak; this shape holds
+values, so a secret name means the evidence file itself contains a credential.
+A non-`str` value refuses too: the value is rendered verbatim into a shell
+command line and there is no safe coercion to guess. Empty namespaces are
 omitted; a profile with neither is `{}`.
 
 A `mounts` mapping is normalised to its mount-string entries. The base
@@ -256,6 +280,31 @@ manifest also uses that mapping for a *negative* assertion
 (`external_tiktoken_cache: false`, L57-58); such non-string entries are
 dropped and reported, never coerced — admitting them would make the map
 polymorphic to say something it already says by not containing the entry.
+
+**`target_common_frame` (AP-5 WO-5-B0, PL/PM2 ruling 2026-09-07).** The
+addendum may carry a top-level block scoped by `client_id`, whose `mounts`
+apply to every FROZEN profile of that client — including profiles the overlay
+says nothing about at all, which is the case that matters: the three rows that
+reached AP-5 with no HF-cache mount are exactly the three whose freeze recorded
+no mounts. The HF cache bind is Spark **target** anatomy (PRP §1 common docker
+frame, identical on all three surviving freeze containers), not runtime-family
+anatomy and not per-profile evidence; recording it six times would make six
+independently-editable copies of one fact. Frame and per-profile mounts are
+**unioned**: the same name with the same value is the expected case, not a
+collision, and the same name with a different value raises `MOUNT_CONFLICT` and
+refuses the profile — so the merge order is deliberately not load-bearing. A
+frame without a `client_id`, or a frame mount without a `source`, refuses the
+run.
+
+**`historical_mounts`.** A per-profile overlay key listing mounts the freeze
+observed and BL-050 does **not** carry forward. Never ingested, never
+projected; reported per mount name as `NOT_PERSISTED ... (HISTORICAL_NOT_
+PROJECTED)`. The live case is `trt-qwen30b-moe-fp4`'s
+`/tmp/bl052-qwen3-30b-a3b.yaml`, superseded by the generated
+`<container_name>.llmargs.yaml` and whose host file no longer exists — docker
+would bind an empty directory over it. It is a distinct key rather than an
+omission because "no such mount was observed" and "this mount was observed and
+is not carried forward" need different answers from a future reader.
 
 Three manifest value kinds, deliberately never collapsed:
 
@@ -362,8 +411,25 @@ anatomy — present in all three freeze containers, and a credential the Registr
 deliberately never stores.
 
 **Secrets are sourced, never inlined.** Generated scripts `.`-source
-`$HOME/.config/gepetto/secrets.env` and forward variables by name
-(`--env NAME`). No value ever reaches a generated file.
+`$HOME/.config/gepetto/secrets.env` and forward secret-valued variables by
+name (`--env NAME`, from `cli_flags.container.env_names` and the family
+`HF_TOKEN`). No credential value ever reaches a generated file.
+
+**Non-secret env values are emitted, because forwarding them forwards
+nothing.** `cli_flags.container.env` renders as `--env NAME=value`, the value
+passed through `shlex.quote` (POSIX rules on every host — the script is bash
+wherever it was generated). WO-5-A E3 is the case: `trt-gptoss120b` declared
+`TIKTOKEN_RS_CACHE_DIR` under `env_names`, so the script emitted a bare
+`--env TIKTOKEN_RS_CACHE_DIR` that forwarded nothing, because no device sets
+that variable — while the cache it names *was* bind-mounted at
+`/tiktoken-cache`. Emission order is family names, then `env`, then
+`env_names`, first writer wins, so a row naming a family variable cannot
+shadow the mechanism a secret travels by.
+
+**Mounts deduplicate on the bind spec, not the key.** A `target_common_frame`
+and a profile's own evidence can name one bind under different keys
+(`hf_cache` / `cache`); two identical `--volume` lines are not an error docker
+reports, they just read like two different facts in the run record.
 
 **Provenance that outlives the container.** Every launch carries
 `--label gepetto.profile_id` / `--label gepetto.profile_revision` and writes

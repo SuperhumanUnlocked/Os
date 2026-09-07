@@ -507,9 +507,13 @@ class TestReport:
         report = ingest_launch_manifest(tooling, _write(tmp_path, [_profile()]))
         worklist = report.written[0].resolution_required
         assert "served_model_name" in worklist
-        assert "chat_template" in worklist
         # ...and never a column the ingest just populated.
         assert "dtype" not in worklist
+        # M4: chat_template left the revision field set, and the worklist is
+        # derived from it -- so a NULL chat_template is no longer an AP-5 task.
+        # It is still written when the manifest evidences it; it is simply not
+        # a thing a generated Spec can be missing.
+        assert "chat_template" not in worklist
         # `port` is generator-relevant, so a NULL one is still worklisted --
         # but the fixture row carries the operator's 8001 and the ingest no
         # longer clears it (M7), so it is not outstanding here.
@@ -575,7 +579,7 @@ class TestReport:
         """The manifest states both facts side by side. Dropping the model
         property must not take the operational ceiling with it — that one is
         a launch fact and lands in `context_max_technical`."""
-        report = ingest_launch_manifest(
+        ingest_launch_manifest(
             tooling,
             _write(tmp_path, [_profile(
                 model_native_max_position_embeddings=40960,
@@ -639,13 +643,24 @@ class TestReport:
 # Evidence overlay (BL-050 AP-2 WO-2-B2b)
 # =====================================================================
 
-def _addendum(tmp_path, profiles, name="addendum.yaml"):
+def _addendum(tmp_path, profiles, name="addendum.yaml", common_frame=None):
     path = tmp_path / name
-    path.write_text(
-        yaml.safe_dump({"schema_version": "0.1", "profiles": profiles}),
-        encoding="utf-8",
-    )
+    document = {"schema_version": "0.1", "profiles": profiles}
+    if common_frame is not None:
+        document["target_common_frame"] = common_frame
+    path.write_text(yaml.safe_dump(document), encoding="utf-8")
     return path
+
+
+def _frame(client_id="c1", **mounts):
+    """A target_common_frame whose mounts carry the mandatory provenance."""
+    return {
+        "client_id": client_id,
+        "mounts": {
+            name: {"value": spec, "source": "INSPECT+PRP"}
+            for name, spec in mounts.items()
+        },
+    }
 
 
 def _overlay(**launch) -> dict:
@@ -765,7 +780,12 @@ class TestCliFlagsNamespaces:
         }
         assert "mounts" not in flags["runtime"]
 
-    def test_environment_contributes_names_only(self, tooling, tmp_path):
+    def test_environment_carries_values_into_container_env(
+        self, tooling, tmp_path
+    ):
+        """WO-5-B0 M1. A non-secret env value IS the launch fact: the old
+        names-only rule emitted `--env TIKTOKEN_RS_CACHE_DIR` with nothing
+        behind it, because no device sets that variable."""
         ingest_launch_manifest(
             tooling, _write(tmp_path, [_profile()]),
             addendum_path=_addendum(tmp_path, [_overlay(
@@ -774,13 +794,17 @@ class TestCliFlagsNamespaces:
             )]),
         )
         flags = json.loads(tooling.get_instance("vllm-x").cli_flags)
-        assert flags["container"]["env_names"] == ["MY_CACHE_DIR", "OTHER_VAR"]
-        # The VALUES never reach the Registry.
-        assert "/x" not in tooling.get_instance("vllm-x").cli_flags
+        assert flags["container"]["env"] == {
+            "MY_CACHE_DIR": "/x", "OTHER_VAR": "y",
+        }
+        assert "env_names" not in flags["container"]
 
-    def test_a_secret_named_variable_is_dropped_and_reported(
+    def test_a_secret_named_variable_refuses_the_profile(
         self, tooling, tmp_path
     ):
+        """Fail-closed. Under the names-only rule dropping it was safe: no
+        value existed to leak. This shape holds values, so a secret name means
+        the evidence file itself contains a credential."""
         report = ingest_launch_manifest(
             tooling, _write(tmp_path, [_profile()]),
             addendum_path=_addendum(tmp_path, [_overlay(
@@ -788,11 +812,35 @@ class TestCliFlagsNamespaces:
                              "source": "INSPECT"},
             )]),
         )
-        flags = json.loads(tooling.get_instance("vllm-x").cli_flags)
-        assert flags["container"]["env_names"] == ["PLAIN_VAR"]
-        assert any(
-            "HF_TOKEN" in item for item in report.written[0].not_persisted
+        assert not report.ok
+        assert "SECRET_IN_ENVIRONMENT" in report.refused[0].reason
+        # Nothing was written at all -- not even the innocent half. A partial
+        # ingest here would leave a row the manifest never described.
+        assert "PLAIN_VAR" not in (tooling.get_instance("vllm-x").cli_flags or "")
+
+    def test_a_non_string_environment_value_refuses(self, tooling, tmp_path):
+        """The value is rendered verbatim into a shell command line; there is
+        no safe coercion from 1 or True to guess at."""
+        report = ingest_launch_manifest(
+            tooling, _write(tmp_path, [_profile()]),
+            addendum_path=_addendum(tmp_path, [_overlay(
+                environment={"value": {"OFFLINE": 1}, "source": "INSPECT"},
+            )]),
         )
+        assert not report.ok
+        assert "must be strings" in report.refused[0].reason
+
+    def test_an_empty_environment_writes_no_env_key(self, tooling, tmp_path):
+        """`environment: {}` is evidenced absence -- the freeze saw only the
+        secret name it does not record. It must not create an empty mapping."""
+        ingest_launch_manifest(
+            tooling, _write(tmp_path, [_profile()]),
+            addendum_path=_addendum(tmp_path, [_overlay(
+                environment={"value": {}, "source": "INSPECT"},
+            )]),
+        )
+        flags = json.loads(tooling.get_instance("vllm-x").cli_flags)
+        assert "env" not in flags.get("container", {})
 
     def test_empty_namespaces_are_omitted(self, tooling, tmp_path):
         profile = _profile()
@@ -807,6 +855,202 @@ class TestCliFlagsNamespaces:
         ingest_launch_manifest(tooling, _write(tmp_path, [_profile()]))
         flags = json.loads(tooling.get_instance("vllm-x").cli_flags)
         assert set(flags) <= {"runtime", "container"}
+
+
+# =====================================================================
+# Target common frame + historical mounts (BL-050 AP-5 WO-5-B0 M1)
+# =====================================================================
+
+def _mounts(tooling, key="vllm-x") -> dict:
+    return json.loads(
+        tooling.get_instance(key).cli_flags or "{}"
+    ).get("container", {}).get("mounts", {})
+
+
+class TestTargetCommonFrame:
+    """Target anatomy, applied per client. The three rows that reached AP-5
+    with no HF-cache mount are exactly the three whose freeze recorded no
+    mounts at all, so the frame has to reach a profile the overlay says
+    nothing about -- that is the case that matters, not the merge."""
+
+    HF = "/home/gepetto/trtllm/hf-cache:/root/.cache/huggingface"
+
+    def test_frame_reaches_a_profile_with_no_mount_evidence(
+        self, tooling, tmp_path
+    ):
+        ingest_launch_manifest(
+            tooling, _write(tmp_path, [_profile()]),
+            addendum_path=_addendum(
+                tmp_path, [_overlay()],
+                common_frame=_frame("internal_2", hf_cache=self.HF),
+            ),
+        )
+        assert _mounts(tooling) == {"hf_cache": self.HF}
+
+    def test_frame_reaches_a_profile_with_no_overlay_entry_at_all(
+        self, tooling, tmp_path
+    ):
+        """The strongest form: nothing in the addendum names this profile."""
+        ingest_launch_manifest(
+            tooling, _write(tmp_path, [_profile()]),
+            addendum_path=_addendum(
+                tmp_path, [{"profile_key": "vllm-x", "launch": {}}],
+                common_frame=_frame("internal_2", hf_cache=self.HF),
+            ),
+        )
+        assert _mounts(tooling) == {"hf_cache": self.HF}
+
+    def test_another_clients_frame_is_not_applied(self, tooling, tmp_path):
+        """Scope is the whole point of carrying a client_id."""
+        ingest_launch_manifest(
+            tooling, _write(tmp_path, [_profile()]),
+            addendum_path=_addendum(
+                tmp_path, [_overlay()],
+                common_frame=_frame("some_other_client", hf_cache=self.HF),
+            ),
+        )
+        assert _mounts(tooling) == {}
+
+    def test_profile_mounts_union_with_the_frame(self, tooling, tmp_path):
+        ingest_launch_manifest(
+            tooling, _write(tmp_path, [_profile()]),
+            addendum_path=_addendum(
+                tmp_path,
+                [_overlay(mounts={"value": {"tiktoken": "/host/tk:/tk"},
+                                  "source": "INSPECT"})],
+                common_frame=_frame("internal_2", hf_cache=self.HF),
+            ),
+        )
+        assert _mounts(tooling) == {
+            "hf_cache": self.HF, "tiktoken": "/host/tk:/tk",
+        }
+
+    def test_the_same_mount_stated_twice_is_not_a_conflict(
+        self, tooling, tmp_path
+    ):
+        """The expected case: a profile that ran on this target necessarily
+        shows the target's own bind in its freeze evidence."""
+        ingest_launch_manifest(
+            tooling, _write(tmp_path, [_profile()]),
+            addendum_path=_addendum(
+                tmp_path,
+                [_overlay(mounts={"value": {"hf_cache": self.HF},
+                                  "source": "INSPECT"})],
+                common_frame=_frame("internal_2", hf_cache=self.HF),
+            ),
+        )
+        assert _mounts(tooling) == {"hf_cache": self.HF}
+
+    def test_the_same_key_with_a_different_value_refuses(
+        self, tooling, tmp_path
+    ):
+        """Two answers about one target. Neither side may quietly win, which
+        is why the merge order is not load-bearing."""
+        report = ingest_launch_manifest(
+            tooling, _write(tmp_path, [_profile()]),
+            addendum_path=_addendum(
+                tmp_path,
+                [_overlay(mounts={
+                    "value": {"hf_cache": "/elsewhere:/root/.cache"},
+                    "source": "INSPECT"})],
+                common_frame=_frame("internal_2", hf_cache=self.HF),
+            ),
+        )
+        assert not report.ok
+        assert "MOUNT_CONFLICT" in report.refused[0].reason
+        assert _mounts(tooling) == {}
+
+    def test_a_frame_without_a_client_id_refuses_the_run(self, tooling, tmp_path):
+        """An unscoped frame would silently reach every client."""
+        frame = _frame("internal_2", hf_cache=self.HF)
+        del frame["client_id"]
+        with pytest.raises(ManifestIngestError, match="client_id"):
+            ingest_launch_manifest(
+                tooling, _write(tmp_path, [_profile()]),
+                addendum_path=_addendum(
+                    tmp_path, [_overlay()], common_frame=frame,
+                ),
+            )
+
+    def test_a_frame_mount_without_provenance_refuses(self, tooling, tmp_path):
+        """Target-level facts are as provenanced as per-profile ones."""
+        with pytest.raises(ManifestIngestError, match="source"):
+            ingest_launch_manifest(
+                tooling, _write(tmp_path, [_profile()]),
+                addendum_path=_addendum(
+                    tmp_path, [_overlay()],
+                    common_frame={"client_id": "internal_2",
+                                  "mounts": {"hf_cache": {"value": self.HF}}},
+                ),
+            )
+
+    def test_no_frame_leaves_behaviour_unchanged(self, tooling, tmp_path):
+        ingest_launch_manifest(
+            tooling, _write(tmp_path, [_profile()]),
+            addendum_path=_addendum(tmp_path, [_overlay(
+                mounts={"value": {"hf_cache": self.HF}, "source": "INSPECT"},
+            )]),
+        )
+        assert _mounts(tooling) == {"hf_cache": self.HF}
+
+
+class TestHistoricalMounts:
+    """Observed at freeze time, deliberately not carried forward. The live
+    case is trt-qwen30b's `/tmp/bl052-qwen3-30b-a3b.yaml`, whose host file no
+    longer exists -- docker would bind an empty directory over it."""
+
+    GONE = "/tmp/gone.yaml:/tmp/x:ro"
+
+    def _run(self, tooling, tmp_path, **extra):
+        return ingest_launch_manifest(
+            tooling, _write(tmp_path, [_profile()]),
+            addendum_path=_addendum(tmp_path, [_overlay(
+                historical_mounts={"value": {"llm_api_config": self.GONE},
+                                   "source": "INSPECT"},
+            )], **extra),
+        )
+
+    def test_historical_mounts_are_never_projected(self, tooling, tmp_path):
+        self._run(tooling, tmp_path)
+        assert _mounts(tooling) == {}
+        assert "/tmp/gone.yaml" not in (
+            tooling.get_instance("vllm-x").cli_flags or ""
+        )
+
+    def test_they_are_reported_by_name(self, tooling, tmp_path):
+        """A silent drop would read as a gap someone later 'fixes' by
+        re-adding a dead host path."""
+        report = self._run(tooling, tmp_path)
+        assert any(
+            "HISTORICAL_NOT_PROJECTED" in item and "llm_api_config" in item
+            for item in report.results[0].not_persisted
+        )
+
+    def test_they_do_not_land_in_unmapped(self, tooling, tmp_path):
+        """Before M1 the key fell through to `unmapped`, which says 'no rule
+        for this' -- the opposite of a stated decision."""
+        report = self._run(tooling, tmp_path)
+        assert not any(
+            "historical" in item for item in report.results[0].unmapped
+        )
+
+    def test_a_historical_mount_does_not_conflict_with_a_live_one(
+        self, tooling, tmp_path
+    ):
+        """It is not a mount at all, so it cannot disagree with the frame."""
+        hf = TestTargetCommonFrame.HF
+        report = ingest_launch_manifest(
+            tooling, _write(tmp_path, [_profile()]),
+            addendum_path=_addendum(
+                tmp_path,
+                [_overlay(historical_mounts={
+                    "value": {"hf_cache": "/old:/root/.cache"},
+                    "source": "INSPECT"})],
+                common_frame=_frame("internal_2", hf_cache=hf),
+            ),
+        )
+        assert report.ok
+        assert _mounts(tooling) == {"hf_cache": hf}
 
 
 class TestCliFlagsValidator:
@@ -837,6 +1081,64 @@ class TestCliFlagsValidator:
 
     def test_empty_object_is_accepted(self, tooling):
         assert tooling.update_instance("vllm-x", cli_flags="{}")
+
+    # --- container.env (BL-050 AP-5 WO-5-B0 M2) ---------------------------
+
+    def test_container_env_is_accepted(self, tooling):
+        payload = json.dumps(
+            {"container": {"env": {"TIKTOKEN_RS_CACHE_DIR": "/tiktoken-cache"}}}
+        )
+        assert tooling.update_instance("vllm-x", cli_flags=payload)
+
+    def test_container_env_values_must_be_strings(self, tooling):
+        with pytest.raises(Exception, match="NAME -> value"):
+            tooling.update_instance(
+                "vllm-x",
+                cli_flags=json.dumps({"container": {"env": {"OFFLINE": 1}}}),
+            )
+
+    def test_container_env_must_be_a_mapping(self, tooling):
+        with pytest.raises(Exception, match="NAME -> value"):
+            tooling.update_instance(
+                "vllm-x",
+                cli_flags=json.dumps({"container": {"env": ["NAME=value"]}}),
+            )
+
+    def test_a_secret_name_in_container_env_is_rejected(self, tooling):
+        """Stricter than env_names, and deliberately: this shape holds the
+        VALUE, so a secret name here is a credential in the Registry."""
+        with pytest.raises(Exception, match="credential"):
+            tooling.update_instance(
+                "vllm-x",
+                cli_flags=json.dumps({"container": {"env": {"HF_TOKEN": "hf_x"}}}),
+            )
+
+    def test_env_and_env_names_may_not_overlap(self, tooling):
+        """Both projections at once emit `--env NAME` and `--env NAME=value`
+        for one variable; which docker keeps is an ordering accident."""
+        with pytest.raises(Exception, match="never both"):
+            tooling.update_instance(
+                "vllm-x",
+                cli_flags=json.dumps({"container": {
+                    "env": {"CACHE_DIR": "/x"},
+                    "env_names": ["CACHE_DIR"],
+                }}),
+            )
+
+    def test_env_and_env_names_may_coexist_on_different_names(self, tooling):
+        payload = json.dumps({"container": {
+            "env": {"CACHE_DIR": "/x"},
+            "env_names": ["OTHER_VAR"],
+        }})
+        assert tooling.update_instance("vllm-x", cli_flags=payload)
+
+    def test_an_unknown_container_key_is_still_rejected(self, tooling):
+        """Adding `env` widened the allow-list; it did not open it."""
+        with pytest.raises(Exception, match="unknown container key"):
+            tooling.update_instance(
+                "vllm-x",
+                cli_flags=json.dumps({"container": {"envs": {"A": "b"}}}),
+            )
 
 
 class TestOverlayIdempotency:

@@ -278,6 +278,41 @@ class TestConfigMount:
         guard = script.index('if [ ! -f "$CONFIG_FILE" ]')
         assert guard < script.index("docker run")
 
+    def test_trt_gptoss_shape_carries_its_tiktoken_value(self):
+        """The live trt-gptoss120b shape after WO-5-B0: the cache dir arrives
+        as a value, not as a name whose value nothing supplies."""
+        flags = json.dumps({
+            "runtime": {"max_batch_size": 1, "trust_remote_code": True},
+            "container": {
+                "env": {"TIKTOKEN_RS_CACHE_DIR": "/tiktoken-cache"},
+                "mounts": {
+                    "hf_cache": "/home/gepetto/trtllm/hf-cache:/root/.cache/huggingface",
+                    "tiktoken_cache": "/home/gepetto/trtllm/tiktoken-cache:/tiktoken-cache",
+                },
+            },
+        })
+        script = build_start_script(_gptoss(cli_flags=flags))
+        assert "--env TIKTOKEN_RS_CACHE_DIR=/tiktoken-cache" in script
+        assert '--volume "/home/gepetto/trtllm/tiktoken-cache:/tiktoken-cache"' in script
+        assert "--env HF_TOKEN" in script
+
+    def test_container_env_value_is_shell_quoted(self):
+        flags = json.dumps({
+            "runtime": {"max_batch_size": 1},
+            "container": {"env": {"OPTS": "a b"}},
+        })
+        script = build_start_script(_gptoss(cli_flags=flags))
+        assert "--env OPTS='a b'" in script
+
+    def test_the_same_bind_under_two_keys_is_emitted_once(self):
+        hf = "/home/gepetto/trtllm/hf-cache:/root/.cache/huggingface"
+        flags = json.dumps({
+            "runtime": {"max_batch_size": 1},
+            "container": {"mounts": {"hf_cache": hf, "cache": hf}},
+        })
+        script = build_start_script(_gptoss(cli_flags=flags))
+        assert script.count(f'--volume "{hf}"') == 1
+
     def test_container_mounts_and_env_names_reach_docker(self):
         script = build_start_script(_gptoss())
         assert '--volume "/home/gepetto/trtllm/tiktoken-cache:/tiktoken-cache"' in script
