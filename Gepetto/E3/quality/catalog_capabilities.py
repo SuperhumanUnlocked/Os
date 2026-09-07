@@ -117,6 +117,7 @@ WORKERBEE_OWNER = "EC.WorkerBee"
 DEVICE_AGENTS_OWNER = "EC.DeviceAgents"
 MK_OWNER = "MK"
 CONTRACTS_OWNER = "EC.Contracts"
+PROFILES_OWNER = "EC.Profiles"
 
 # The one path prefix each boundary owns. Trailing slash: `owner_for_path` does a
 # plain `startswith`, and without it a sibling `Gepetto/EC/routerkit/` would be
@@ -128,6 +129,7 @@ WORKERBEE_PREFIX = "Gepetto/EC/workerbee/"
 DEVICE_AGENTS_PREFIX = "Gepetto/EC/device_agents/"
 MK_PREFIX = "Gepetto/MK/"
 CONTRACTS_PREFIX = "Gepetto/EC/contracts/"
+PROFILES_PREFIX = "Gepetto/EC/profiles/"
 
 # The module roots, used as the member selectors. Deliberately the whole tree and
 # not `.../tests`: a suite added in a future subpackage is then covered without a
@@ -139,11 +141,13 @@ WORKERBEE_ROOT = "Gepetto/EC/workerbee"
 DEVICE_AGENTS_ROOT = "Gepetto/EC/device_agents"
 MK_ROOT = "Gepetto/MK"
 CONTRACTS_ROOT = "Gepetto/EC/contracts"
+PROFILES_ROOT = "Gepetto/EC/profiles"
 
 CAPABILITY_FAMILY_IDS: tuple[str, ...] = (
     "config.runtime_configuration_contract",
     "ec_contracts.declaration_authority",
     "ec_device_agents.target_launch_contract",
+    "ec_profiles.desired_release_convergence",
     "ec_registry.instance_lifecycle_authority",
     "ec_router.runtime_orchestration",
     "ec_workerbee.tool_execution_contract",
@@ -156,6 +160,7 @@ CAPABILITY_PREFIXES: dict[str, str] = {
     CONFIG_OWNER: CONFIG_PREFIX,
     WORKERBEE_OWNER: WORKERBEE_PREFIX,
     DEVICE_AGENTS_OWNER: DEVICE_AGENTS_PREFIX,
+    PROFILES_OWNER: PROFILES_PREFIX,
     MK_OWNER: MK_PREFIX,
     CONTRACTS_OWNER: CONTRACTS_PREFIX,
 }
@@ -312,6 +317,33 @@ def capability_families() -> tuple[EvidenceFamily, ...]:
             "operation: spec resolution, override validation and failure "
             "reporting are deterministic in the request and the target's "
             "declared specs, and no outcome is unexplained.",
+        ),
+        _capability_family(
+            "ec_profiles.desired_release_convergence",
+            PROFILES_OWNER,
+            "desired_release_convergence",
+            PROFILES_ROOT,
+            "The profile reconciler is the single converger of Registry truth "
+            "onto devices: the client universe is exactly bindings u EC, a "
+            "release that does not fully generate reaches no device, a state "
+            "root inside a checkout mutates nothing, and repeating a run on an "
+            "unchanged world changes nothing.",
+            # BL-050 AP-3 WO-3-B2. The two productive compositions that build a
+            # `reconcile_hook` and would therefore call this package on every
+            # sanctioned Registry write. They cannot be ORACLEs -- they prove
+            # the reconciler still serves its caller, not that convergence
+            # holds -- and both lie outside the prefix, as a WIRING member must:
+            # anything inside is already covered by the root ORACLE.
+            #
+            # `registry/cli.py` composes the hook in `_write_tooling`; the
+            # ingest CLI drives `manifest_ingest.py` through the same helper.
+            # These are the suites that would fail if this package stopped
+            # importing, stopped exposing `make_reconcile_hook`, or changed the
+            # shape of what a hook returns to a writer.
+            wiring=(
+                "Gepetto/EC/registry/tests/test_tooling_client_fk.py",
+                "Gepetto/EC/registry/tests/test_tooling_reconcile_hook.py",
+            ),
         ),
         _capability_family(
             "mk.governance_authority",

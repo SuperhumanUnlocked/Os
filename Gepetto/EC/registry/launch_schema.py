@@ -1,0 +1,509 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "S0 Registry Canonical Launch Schema"
+# DocType: "Code"
+# CodeType: "Library"
+# System: "Gepetto"
+# Component: "Gepetto.EC.Registry"
+# FilePath: "Gepetto/EC/registry/launch_schema.py"
+# Layer: "Infrastructure"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: "Canonical launch vocabulary (parser/quantization/runtime-family tokens) and the generator-relevant profile revision digest."
+# DocID: "c3d4e5f6a7b8901234567890123cdef1"
+# Visibility: "Visible"
+# Calls: ["Gepetto.EC.Registry"]
+# DependsOn: []
+# ---
+"""
+Canonical EC launch vocabulary — the single definition of the token sets
+that describe how a Model x Runtime profile is launched, plus the
+deterministic revision digest over the launch-relevant profile fields.
+
+Why this module exists:
+  Before BL-050 AP-2 the same launch fact was spelled three different
+  ways — once in the Registry column, once in the hand-written Agent
+  Spec, once in the BL-052 evidence manifest. Each spelling was defined
+  at its point of use, so nothing could tell a rename from a real
+  disagreement. Every token set below is defined exactly once, here, and
+  imported by every writer and validator.
+
+Scope boundary:
+  Vocabulary and digest only. This module emits nothing — no YAML, no
+  scripts, no Registry writes. The emitters are BL-050 AP-2 WO-2-B2 and
+  import from here.
+
+NULL vs 'none':
+  Throughout the canonical launch columns, SQL NULL means UNRECORDED:
+  BL-052 has not persisted authoritative evidence for that field, and it
+  must not be inferred from legacy defaults (manifest rule L18). The
+  parser columns additionally carry the token ``none``, which is the
+  positive statement that the profile is evidenced to use no parser.
+  Those are different facts and are deliberately not collapsed.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from typing import Any, Iterable
+
+# ======================================================================
+# Parser tokens (one allowlist, both parser columns)
+# ======================================================================
+
+# tool_parser and reasoning_parser share one allowlist because a token is
+# a parser name, not a slot name: 'qwen3' is the reasoning parser of one
+# profile and the tool parser of another (BL-052 manifest L262-263). Two
+# lists would have to be kept identical by hand for no gain.
+#
+# Membership rules:
+#   * NULL (absent) is always allowed and means UNRECORDED.
+#   * 'none' is the explicit-absence token: evidenced to use no parser.
+#   * 'runtime_native_harmony' is retained: GPT-OSS reasoning/tool
+#     handling is runtime-native and the manifest is explicit that no
+#     external parser flag may be invented for it (L231). It is a real
+#     evidenced value, not a placeholder.
+#   * Any other non-NULL token is rejected.
+#
+# Sources: BL-052 frozen launch manifest tool_parser/reasoning_parser
+# values (incl. the Llama-4-Scout qualification candidate), plus the
+# tokens carried by the retired fc_parser column so no historic operator
+# value becomes unspellable.
+PARSER_TOKENS: frozenset[str] = frozenset({
+    # explicit absence / runtime-native
+    "none",
+    "runtime_native_harmony",
+    # manifest-evidenced
+    "openai",
+    "openai_gptoss",
+    "hermes",
+    "llama3_json",
+    "llama4_pythonic",
+    "qwen3",
+    "qwen3_coder",
+    "nemotron_v3",
+    # retained from the dropped fc_parser allowlist
+    "qwen3_xml",
+    "mistral",
+    "pythonic",
+})
+
+
+class LaunchVocabularyError(ValueError):
+    """Named sanitized failure for a token outside a canonical set."""
+
+    def __init__(self, field: str, value: object, allowed: Iterable[str]) -> None:
+        super().__init__(
+            f"LAUNCH_VOCABULARY_ERROR[{field}]: {value!r} is not canonical; "
+            f"allowed: {sorted(allowed)}"
+        )
+
+
+def validate_parser_token(field: str, value: str | None) -> str | None:
+    """Return ``value`` unchanged if it is a canonical parser token.
+
+    ``None`` passes through as UNRECORDED. Any other non-member raises.
+    No case-folding: a token differing only in case is a different token
+    and is rejected, so a spelling drift cannot be silently absorbed.
+    """
+    if value is None:
+        return None
+    if value not in PARSER_TOKENS:
+        raise LaunchVocabularyError(field, value, PARSER_TOKENS)
+    return value
+
+
+# ======================================================================
+# Quantization tokens
+# ======================================================================
+
+# The canonical spelling of each quantization scheme. Lowercase snake
+# case is the house spelling; the mapping below is what makes that
+# choice lossless rather than a rename.
+CANONICAL_QUANTIZATIONS: frozenset[str] = frozenset({
+    "mxfp4",
+    "modelopt_fp4",
+    "modelopt_nvfp4",
+    "fp8_checkpoint",
+    "compressed_tensors_nvfp4",
+})
+
+# Explicit, literal ingest mapping from the BL-052 manifest spellings to
+# the canonical set. Every key is a token that actually appears in the
+# frozen manifest; there is no case-folding and no pattern matching, so
+# a manifest token that is not listed here is rejected rather than
+# guessed. Adding a scheme is a deliberate edit of this table.
+#
+# Identity entries are listed explicitly (not synthesised) so that the
+# table reads as the complete set of accepted inputs.
+QUANTIZATION_INGEST_MAP: dict[str, str] = {
+    # manifest model.quantization, six retained + candidate profiles
+    "MXFP4": "mxfp4",
+    "ModelOpt_NVFP4": "modelopt_nvfp4",
+    "modelopt_nvfp4": "modelopt_nvfp4",
+    "modelopt_fp4": "modelopt_fp4",
+    "FP8_checkpoint": "fp8_checkpoint",
+    # Llama-4-Scout qualification candidate (manifest L282)
+    "compressed_tensors_NVFP4": "compressed_tensors_nvfp4",
+}
+
+
+def canonical_quantization(value: str | None) -> str | None:
+    """Map a manifest quantization token to its canonical spelling.
+
+    ``None`` passes through as UNRECORDED. An unmapped token raises
+    rather than being passed through or case-folded: the legacy Registry
+    and Agent-Spec spellings ('FP4', 'NVFP4', 'FP8', 'modelopt', 'nvfp4')
+    are ambiguous against this set — 'FP4' alone cannot decide between
+    modelopt_fp4 and modelopt_nvfp4 — and resolving them by inference is
+    exactly what manifest rule L18 forbids.
+    """
+    if value is None:
+        return None
+    try:
+        return QUANTIZATION_INGEST_MAP[value]
+    except KeyError:
+        raise LaunchVocabularyError(
+            "quantization", value, QUANTIZATION_INGEST_MAP
+        ) from None
+
+
+# ======================================================================
+# Runtime family tokens
+# ======================================================================
+
+# The Registry column keeps 'tensorrt'; the manifest says 'tensorrt_llm'.
+# The column spelling is load-bearing across the Router, the device
+# agents and the Agent Specs, so the manifest spelling is normalised on
+# ingest rather than the column being renamed.
+RUNTIME_FAMILIES: frozenset[str] = frozenset({
+    "vllm", "tensorrt", "ollama", "sglang",
+})
+
+RUNTIME_FAMILY_INGEST_MAP: dict[str, str] = {
+    "tensorrt_llm": "tensorrt",
+}
+
+
+def canonical_runtime_family(value: str | None) -> str | None:
+    """Normalise a manifest runtime family to the Registry spelling.
+
+    ``None`` passes through. A value already in ``RUNTIME_FAMILIES`` is
+    returned unchanged; a mapped alias is translated; anything else
+    raises. No case-folding.
+    """
+    if value is None:
+        return None
+    if value in RUNTIME_FAMILIES:
+        return value
+    mapped = RUNTIME_FAMILY_INGEST_MAP.get(value)
+    if mapped is None:
+        raise LaunchVocabularyError(
+            "runtime",
+            value,
+            set(RUNTIME_FAMILIES) | set(RUNTIME_FAMILY_INGEST_MAP),
+        )
+    return mapped
+
+
+# ======================================================================
+# Generator-relevant profile fields + revision digest
+# ======================================================================
+
+# The exact set of RuntimeInstance fields that are semantic launch
+# input: change one and the generated Agent Spec or start invocation
+# changes. Defined once here and consumed by profile_revision() and by
+# the WO-2-B2 emitters, so "what the generator reads" has one answer.
+#
+# Deliberately EXCLUDED, and why:
+#   * runtime_status, runtime_status_since, last_updated, registered_at
+#       -- lifecycle/state. A profile does not become a different
+#          profile because its runtime stopped.
+#   * created_via, created_by, created_at -- provenance.
+#   * model_display_name, model_family, parameter_count,
+#     training_language, strengths, reasoning_depth, notes,
+#     work_quality, response_time_avg -- sedcard: how a model is
+#     DESCRIBED, not how it is launched.
+#
+# quantization is INCLUDED (BL-050 AP-2 WO-2-B1b). It is stored in the
+# sedcard block for historical reasons, but it is not a description: it
+# is `qualified.quantization` in the Agent Spec and reaches the command
+# line as the vLLM --quantization flag, so two rows differing only in
+# quantization generate different artefacts. Classifying it by its
+# storage neighbourhood rather than its meaning made a corrected token
+# invisible to the revision, which is precisely the case the digest
+# exists to catch. Membership follows the field's role, not its column
+# block.
+#   * max_context_ui_value, max_context_ui_min, kv_cache_budget_ui_value,
+#     kv_cache_budget_ui_min, kv_cache_dtype_ui_value -- retained legacy
+#     UI columns whose writer is retired (models.py).
+#   * max_seq_len -- superseded as the context source by context_ui_max
+#     (BL-050 AP-2 M5) and DROPPED in migration 011 (AP-X). Listed here
+#     as history: this set is why it could be dropped at all -- nothing
+#     read it, so nothing digested it, so removing it moves no revision.
+#   * chat_template -- REMOVED at BL-050 AP-5 WO-5-B0 M4. It is a real
+#     launch fact and the column stays (dormant), but no emitter reads it:
+#     neither family projects a --chat-template, so two rows differing only
+#     in chat_template generate byte-identical artefacts. Digesting it made
+#     the revision answer "was the row touched?" where it is defined to
+#     answer "would the generated artefacts differ?" -- the first operator
+#     to fill the column would have invalidated every bundle on every device
+#     while changing nothing that launches. Re-add it here in the same
+#     change that teaches an emitter to project it, never before.
+#   * capabilities, worker_capable, worker_status, default_max_tokens,
+#     default_temperature, worker_context_limit, worker_context_ui_value
+#       -- Router/worker governance, not launch input.
+#   * client_id -- provider binding.
+#   * endpoint, health_url -- projections of port for the Router; the
+#     launch itself is parameterised by port.
+#   * warmup_* -- post-launch health probe, not a launch argument.
+GENERATOR_RELEVANT_PROFILE_FIELDS: frozenset[str] = frozenset({
+    # identity of the thing being launched
+    "runtime_profile_id",
+    "model_id",
+    "model_revision",
+    "runtime",
+    "device",
+    # container + version
+    "container_image",
+    "container_name",
+    "runtime_version",
+    "port",
+    # lifecycle scripts
+    "start_script",
+    "stop_script",
+    # canonical launch facts
+    "dtype",
+    # Stored in the sedcard block, but a launch fact: qualified.quantization
+    # in the Agent Spec, --quantization on the vLLM command line.
+    "quantization",
+    "tool_parser",
+    "reasoning_parser",
+    "served_model_name",
+    # context ceilings
+    "context_max_technical",
+    "context_ui_max",
+    # kv-cache budget: two ceilings + the operator default
+    "kv_cache_budget_max_technical",
+    "kv_cache_budget_ui_max",
+    "kv_cache_budget_default",
+    "kv_cache_dtype",
+    "kv_cache_dtype_allowed",
+    # runtime extras that reach the command line
+    "cli_flags",
+    "quirks",
+})
+
+# Bumped when GENERATOR_RELEVANT_PROFILE_FIELDS changes shape. It is part
+# of the digested document, so widening the field set invalidates every
+# previously computed revision instead of silently returning the same
+# digest for a now-different contract. Narrowing it invalidates them too,
+# and must: v2 and v3 read the same row differently, so they are not
+# allowed to agree on a digest.
+#   v2 -> v3 (AP-5 WO-5-B0): chat_template removed.
+REVISION_SCHEMA_TAG = "bl050.ap2.v3"
+
+
+def profile_revision(instance: Any) -> str:
+    """Deterministic digest over exactly the generator-relevant fields.
+
+    Two instances that agree on every field in
+    ``GENERATOR_RELEVANT_PROFILE_FIELDS`` produce the same digest;
+    changing any one of them produces a different digest. Fields outside
+    that set — lifecycle, provenance, descriptive sedcard, legacy UI —
+    do not move it, which is the point: the revision answers "would the
+    generated artefacts differ?", not "was the row touched?". Membership
+    follows a field's role, not the column block it is stored in: that is
+    why quantization, a sedcard-stored column that reaches the command
+    line, counts and model_display_name does not.
+
+    Serialization is canonical JSON (sorted keys, no insignificant
+    whitespace, ASCII-escaped) so the digest is stable across processes
+    and platforms. No ``default=`` coercion: an unexpected value type
+    raises here rather than being stringified into a digest that quietly
+    conflates 1 and "1".
+    """
+    payload = {
+        name: getattr(instance, name)
+        for name in GENERATOR_RELEVANT_PROFILE_FIELDS
+    }
+    document = {"schema": REVISION_SCHEMA_TAG, "fields": payload}
+    encoded = json.dumps(
+        document,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+    )
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+# ======================================================================
+# cli_flags shape (BL-050 AP-2 WO-2-B2b)
+# ======================================================================
+
+# cli_flags carries two structurally different kinds of launch fact, and
+# flattening them into one namespace lost that distinction (WO-2-B2 wrote
+# `mounts.external_tiktoken_cache` beside `max_batch_size` as if they were
+# the same kind of thing). They are not:
+#
+#   runtime   -- tokens that reach the serve command line. Manifest key
+#                names verbatim, so a flag reads back as the fact it came
+#                from.
+#   container -- how the container is built around that command: which
+#                paths are bound in, which environment variables are set.
+#                Mechanical launch configuration, never CLI flags.
+#
+# The container namespace carries environment facts in two shapes, and the
+# split is about SECRECY, not convenience (BL-050 AP-5 WO-5-B0 M2):
+#
+#   env_names -- a NAME whose value the Registry must never hold. Projected
+#                as a bare `--env NAME`, so docker forwards whatever the
+#                device's environment already holds. This is how a
+#                credential reaches a container without being recorded.
+#   env       -- a NAME=VALUE pair whose value is not a secret and IS the
+#                launch fact (`TIKTOKEN_RS_CACHE_DIR=/tiktoken-cache`
+#                points at a bind mount; it is anatomy, not a credential).
+#                Projected as `--env NAME=value`.
+#
+# A name may appear in exactly one of them. Both projections at once would
+# emit `--env NAME` and `--env NAME=value` for the same variable, and which
+# one docker keeps is an ordering accident, not a decision.
+#
+# Empty namespaces are omitted; a profile with neither is `{}`.
+CLI_FLAGS_NAMESPACES: frozenset[str] = frozenset({"runtime", "container"})
+CLI_FLAGS_CONTAINER_KEYS: frozenset[str] = frozenset({"env", "env_names", "mounts"})
+
+# Environment variable names whose VALUE would be a secret. Only names are
+# ever recorded, but a name alone is enough to point at a credential, and
+# recording one invites the next change to record its value beside it.
+#
+# Matching is SEGMENT-wise, not substring (BL-050 AP-2 WO-2-B3 M1): the name
+# is split on underscores and a segment must EQUAL a marker. A substring test
+# rejected `TIKTOKEN_RS_CACHE_DIR` — a real, non-secret launch fact — because
+# "TIKTOKEN" contains "TOKEN". Segments keep `HF_TOKEN`, `MY_API_KEY` and
+# `DB_PASS` rejected while letting a word that merely spells a marker inside
+# it through.
+SECRET_NAME_MARKERS: frozenset[str] = frozenset({
+    "TOKEN", "SECRET", "KEY", "PASSWORD", "PASS", "CREDENTIAL",
+})
+
+
+class CliFlagsShapeError(ValueError):
+    """Named sanitized failure for a cli_flags payload of the wrong shape."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(f"CLI_FLAGS_SHAPE_ERROR: {reason}")
+
+
+def is_secret_name(name: str) -> bool:
+    """True when an environment variable name names a credential.
+
+    Segment-wise: ``HF_TOKEN`` -> {HF, TOKEN} is rejected;
+    ``TIKTOKEN_RS_CACHE_DIR`` -> {TIKTOKEN, RS, CACHE, DIR} is not, because no
+    segment equals a marker. Case-insensitive.
+    """
+    segments = {segment for segment in name.upper().split("_") if segment}
+    return bool(segments & SECRET_NAME_MARKERS)
+
+
+def validate_cli_flags(value: str | None) -> str | None:
+    """Validate a cli_flags JSON string against the two-namespace contract.
+
+    ``None`` passes through. Anything else must parse to a JSON object whose
+    keys are a subset of {runtime, container}; ``container`` may carry only
+    ``env_names`` (a list of non-secret names, forwarded value-less),
+    ``env`` (a mapping of non-secret NAME -> value, disjoint from
+    ``env_names``) and ``mounts`` (a mapping of name -> "host:container[:ro]").
+    Returns the value unchanged.
+
+    The shape is enforced rather than merely documented because cli_flags is
+    a free-form JSON column: without this, the next writer's flat key would
+    be accepted and the namespaces would quietly stop meaning anything.
+    """
+    if value is None:
+        return None
+    try:
+        parsed = json.loads(value)
+    except (TypeError, ValueError):
+        raise CliFlagsShapeError("must be parseable JSON") from None
+    if not isinstance(parsed, dict):
+        raise CliFlagsShapeError("must be a JSON object")
+
+    unknown = set(parsed) - CLI_FLAGS_NAMESPACES
+    if unknown:
+        raise CliFlagsShapeError(
+            f"unknown namespace(s) {sorted(unknown)}; allowed: "
+            f"{sorted(CLI_FLAGS_NAMESPACES)}"
+        )
+
+    runtime = parsed.get("runtime")
+    if runtime is not None:
+        if not isinstance(runtime, dict):
+            raise CliFlagsShapeError("'runtime' must be a JSON object")
+        if not runtime:
+            raise CliFlagsShapeError("'runtime' must be omitted when empty")
+        for key, item in runtime.items():
+            if isinstance(item, (dict, list)):
+                raise CliFlagsShapeError(
+                    f"runtime.{key} must be a scalar; nested structure belongs "
+                    "in its own namespace"
+                )
+
+    container = parsed.get("container")
+    if container is not None:
+        if not isinstance(container, dict):
+            raise CliFlagsShapeError("'container' must be a JSON object")
+        if not container:
+            raise CliFlagsShapeError("'container' must be omitted when empty")
+        unknown_container = set(container) - CLI_FLAGS_CONTAINER_KEYS
+        if unknown_container:
+            raise CliFlagsShapeError(
+                f"unknown container key(s) {sorted(unknown_container)}; allowed: "
+                f"{sorted(CLI_FLAGS_CONTAINER_KEYS)}"
+            )
+        env_names = container.get("env_names")
+        if env_names is not None:
+            if not isinstance(env_names, list) or not all(
+                isinstance(name, str) for name in env_names
+            ):
+                raise CliFlagsShapeError("container.env_names must be a list of names")
+            secrets = sorted(name for name in env_names if is_secret_name(name))
+            if secrets:
+                raise CliFlagsShapeError(
+                    f"container.env_names names a credential: {secrets}. Only "
+                    "non-secret variable names may be recorded."
+                )
+        env = container.get("env")
+        if env is not None:
+            if not isinstance(env, dict) or not all(
+                isinstance(k, str) and isinstance(v, str) for k, v in env.items()
+            ):
+                raise CliFlagsShapeError("container.env must map NAME -> value, both strings")
+            # Stricter than env_names, and deliberately so: this shape holds
+            # the VALUE. A secret name here is not a dropped fact, it is a
+            # credential in the Registry, so it fails the write rather than
+            # being filtered on the way past.
+            secrets = sorted(name for name in env if is_secret_name(name))
+            if secrets:
+                raise CliFlagsShapeError(
+                    f"container.env names a credential: {secrets}. A secret's "
+                    "value is never recorded; use container.env_names, which "
+                    "forwards the device's own value without storing it."
+                )
+            both = sorted(set(env) & set(env_names or []))
+            if both:
+                raise CliFlagsShapeError(
+                    f"container.env and container.env_names both name {both}; a "
+                    "variable is forwarded (env_names) or valued (env), never both"
+                )
+        mounts = container.get("mounts")
+        if mounts is not None:
+            if not isinstance(mounts, dict) or not all(
+                isinstance(k, str) and isinstance(v, str) for k, v in mounts.items()
+            ):
+                raise CliFlagsShapeError(
+                    "container.mounts must map name -> 'host:container[:ro]'"
+                )
+    return value

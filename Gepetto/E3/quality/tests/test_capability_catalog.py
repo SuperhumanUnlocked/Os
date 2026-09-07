@@ -82,6 +82,8 @@ from Gepetto.E3.quality.catalog_capabilities import (
     DEVICE_AGENTS_ROOT,
     MK_OWNER,
     MK_ROOT,
+    PROFILES_OWNER,
+    PROFILES_ROOT,
     REGISTRY_OWNER,
     REGISTRY_ROOT,
     ROUTER_OWNER,
@@ -108,6 +110,8 @@ CAPABILITIES = {
                "Gepetto/MKII/thing.py"),
     CONTRACTS_OWNER: (CAPABILITY_PREFIXES[CONTRACTS_OWNER], CONTRACTS_ROOT,
                       "Gepetto/EC/contractskit/thing.py"),
+    PROFILES_OWNER: (CAPABILITY_PREFIXES[PROFILES_OWNER], PROFILES_ROOT,
+                     "Gepetto/EC/profileskit/thing.py"),
 }
 OWNERS = sorted(CAPABILITIES)
 

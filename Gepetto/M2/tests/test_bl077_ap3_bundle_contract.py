@@ -63,7 +63,6 @@ def _instance(
         registered_at=TS,
         client_id="internal_2",
         endpoint="http://127.0.0.1:8001",
-        max_seq_len=32768,
         capabilities=json.dumps({"openai_chat": True, "tools": True}),
         runtime_status=runtime_status,
         model_display_name="Qwen3-8B-NVFP4",

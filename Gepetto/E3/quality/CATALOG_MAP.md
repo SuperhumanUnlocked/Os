@@ -33,7 +33,7 @@ re-derived structurally and the scope is refutable, both by
 `tests/test_evidence_category.py`.
 
 
-88 Families over 319 members and 11 owner boundaries.
+89 Families over 322 members and 12 owner boundaries.
 
 
 ### E3 — boundary incomplete
@@ -86,6 +86,12 @@ re-derived structurally and the scope is refutable, both by
 | family | evidence category | observation scope | edge quality | fallback | trigger surface | protected property |
 |---|---|---|---|---|---|---|
 | `ec_device_agents.target_launch_contract` | product | — | DERIVABLE_COMPLETE | OWNER:EC.DeviceAgents | `Gepetto/EC/device_agents/**` | The device agent turns a qualified launch request into a target operation: spec resolution, override validation and failure reporting are deterministic in the request and the target's declared specs, and no outcome is unexplained. |
+
+### EC.Profiles — boundary complete
+
+| family | evidence category | observation scope | edge quality | fallback | trigger surface | protected property |
+|---|---|---|---|---|---|---|
+| `ec_profiles.desired_release_convergence` | product | — | DERIVABLE_COMPLETE | OWNER:EC.Profiles | `Gepetto/EC/profiles/**` | The profile reconciler is the single converger of Registry truth onto devices: the client universe is exactly bindings u EC, a release that does not fully generate reaches no device, a state root inside a checkout mutates nothing, and repeating a run on an unchanged world changes nothing. |
 
 ### EC.Registry — boundary complete
 

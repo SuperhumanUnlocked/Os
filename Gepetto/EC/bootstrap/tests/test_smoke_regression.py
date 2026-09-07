@@ -280,6 +280,7 @@ class TestLockFailureNamesThePath:
             spawner=None,
             evidence_probe=lambda fact, ctx: (True, ""),
             persistence=lambda: (0, ()),
+            profile_reconcile=lambda: (0, ()),
         )
         outcome = runtime.lock.acquire("run:probe")
         assert outcome.path == str(runtime.lock.path)

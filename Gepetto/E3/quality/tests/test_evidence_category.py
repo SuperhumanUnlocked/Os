@@ -384,6 +384,13 @@ class TestEvidenceCategoryIsDerivedNotLabelled:
         Not a second source of truth -- the derivation above is -- but a tripwire
         for a change that moves many Families at once, which is what a broken
         entry-root harvest looks like.
+
+        BL-050 AP-3 WO-3-B2: 61 -> 62 product. `ec_profiles.desired_release_
+        convergence` registers `Gepetto/EC/profiles/**`, and the derivation
+        above independently classes it PRODUCT -- the reconciler is reached
+        from the Registry CLI's write path, so its evidence lies inside the
+        shipped import closure. One Family moved, which is what this tripwire
+        is meant to let through; the derivation is what proved the category.
         """
         from collections import Counter
 
@@ -391,7 +398,7 @@ class TestEvidenceCategoryIsDerivedNotLabelled:
             family.evidence_category for family in catalog.families
         )
         assert counts == {
-            EvidenceCategory.PRODUCT: 61,
+            EvidenceCategory.PRODUCT: 62,
             EvidenceCategory.DEVINFRA: 18,
             EvidenceCategory.CROSS: 9,
         }

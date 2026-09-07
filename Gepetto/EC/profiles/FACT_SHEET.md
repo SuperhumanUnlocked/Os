@@ -1,0 +1,282 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "EC Profiles — Fact Sheet"
+# DocType: "Spec"
+# System: "Gepetto"
+# Component: "Gepetto.EC.Profiles"
+# FilePath: "Gepetto/EC/profiles/FACT_SHEET.md"
+# Layer: "Infrastructure"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: "EC Profiles — the profile-reconcile seam: trigger contracts, the one reconciler, and its CLI."
+# DocID: "1d9e0f1a2b3c456789012345678de1d9"
+# Visibility: "Visible"
+# Calls: []
+# DependsOn: []
+# ---
+
+# EC Profiles — Fact Sheet
+
+**Component:** `Gepetto.EC.Profiles`
+**Path:** `Gepetto/EC/profiles/`
+**Last refreshed:** 2026-09-07 (BL-050 AP-5 WO-5-B2) · **Verified against:** `bf06adba` + working tree
+
+---
+
+## What it is
+
+The **profile-reconcile seam**: the package that converges the Registry's
+desired profile releases onto the devices that serve them. Four files.
+
+| File | What |
+|------|------|
+| `contracts.py` | The vocabulary the seam speaks. Dependency-free by design |
+| `reconcile.py` | The one reconciler, plus the `reconcile_hook` factory |
+| `__main__.py` | `python -m Gepetto.EC.profiles reconcile --all\|--client` |
+| `tests/` | The ORACLE of the `ec_profiles.desired_release_convergence` Family |
+
+Direction is one-way and deliberate: `EC/registry` imports `EC/profiles`, never
+the reverse. The Registry is the authority for what a profile *is* and must be
+able to announce a committed change without knowing who converges it.
+`persistence` is on neither side of it (concept R14).
+
+---
+
+## The convergence rule
+
+For one client: read its productive rows, generate the **complete** desired
+artefact set, hand it to the deploy port. Not a diff, not an incremental patch
+— D6's complete immutable release is what closes ADD, UPDATE, DELETE,
+client-move and orphan cases with one mechanism. A profile deleted from the
+Registry disappears from the next release because it was never generated into
+it, not because anything computed a deletion.
+
+```
+reconcile_client(client_id, *, store, bindings, budget, allow_dev_root=False)
+
+    generate → refusals?  → REFUSED                no remote call
+                          | PROVISIONING_REQUIRED  no remote call
+             → binding?   → UNBOUND                no remote call
+             → root?      → ROOT_NOT_EXTERNAL      no remote call
+             → deploy_profiles(...)                the port's class, verbatim
+```
+
+### `PROVISIONING_REQUIRED` — the expected slice of `REFUSED` (WO-3-B2b)
+
+A refused release is classified `PROVISIONING_REQUIRED` iff **every** refusal is
+`REQUIRED_FIELD_NULL` **and** every missing field is in
+`PROVISIONABLE_FIELDS` = `{port, kv_cache_budget_default, container_name}`.
+Anything else stays `REFUSED`.
+
+All three are per-**host** operator decisions, not facts about a model: the port
+is deployment convention (WO-3-B1b M7 removed it from the ingest precisely
+because no manifest owns it), the KV budget default is a ruling on a qualified
+ceiling, and `container_name` is the docker name this host runs the profile
+under. A fresh MainHost restored from the seed baseline has NULLs in `port` and
+`container_name` by construction — neither is `seedable-public`, so no restore
+supplies them — which made **every first boot** exit 3 and fail startup on the
+one condition a first boot is guaranteed to have.
+
+**`container_name` joined the set in AP-5 (WO-5-B2, PM ruling A), and the reason
+is that the degrade had never once fired on a real fresh host.** WO-5-B1
+provisioned a scratch state root end to end and the baseline-restored client
+answered `REFUSED`, exit 3 — because `container_name` was NULL alongside `port`
+and the classification is all-or-nothing per client. With only the original two
+members the set described a state no restore actually produces. Of those two,
+`kv_cache_budget_default` **is** seedable-public and comes back populated, so
+`port` was the only member that was ever genuinely NULL after a restore, and it
+never appeared alone.
+
+Degrading instead means the boot continues and the report says what is
+outstanding, per profile and per field:
+
+```
+  internal_2  PROVISIONING_REQUIRED   6 profile(s)  -
+                refused: vllm-gptoss120b: container_name, port
+                refused: trt-qwen30b-moe-fp4: container_name, kv_cache_budget_default, port
+```
+
+The classification is all-or-nothing **per client**, matching the release it
+describes: one non-provisionable field means the Registry does not know what to
+launch, and a client two thirds provisioned still deploys nothing. Neither class
+makes a remote call, and both are decided before the binding and the root guard,
+so a dev lane and a production host report the same actionable thing.
+
+**Order matters, and generation comes first.** That is why an UNBOUND client
+still reports a `profile_bundle_id`: an operator can see what a device *would*
+receive before there is any device to send it to, and a refusal is found on a
+dev lane exactly as it would be in production rather than hiding behind a
+missing binding.
+
+**The universe** (D5/R15) is `bindings ∪ EC clients`, and the two halves fail
+differently:
+
+| Case | Outcome |
+|------|---------|
+| binding, no EC rows | an **empty release**, deployed. A complete release with zero files (R19) — and deploying it is how a decommissioned client's last profile actually leaves the device |
+| EC rows, no binding | `UNBOUND`. The profiles are real; this machine has no deployment configured for them. Not an error, and not a remote call |
+| MK only | not a case. The reconciler never asks MK |
+| `runtime = ollama` | excluded from the universe. Served by its own daemon, carries none of the fields an emitter needs |
+
+**Fail-closed on the state root.** A remote mutation happens only when
+`is_external_state_root()` says the live state is genuinely outside every
+checkout, or when an operator passes `--allow-dev-root` in as many words. A dev
+lane holds test rows; without this gate, running a suite could deploy them to a
+real device.
+
+`ROOT_NOT_EXTERNAL` **degrades** (exit 2); it is not a precondition failure
+(BL-050 AP-3 WO-3-B3, PM ruling — this corrects the WO-3-B2 note that grouped
+it with `REFUSED`). The guard *held*: nothing was deployed and nothing is
+corrupt, and a state root inside a checkout is the permanent and correct
+condition of every dev host. As exit 3 it made the startup campaign fail on
+every dev host that has a binding — a guard punishing the situation it exists
+to protect. Exit 3 stays for `REFUSED` and binding errors, which say the
+desired state cannot be produced at all.
+
+**Sequential** (R18). One Agent in scope: clients run in sorted order with a
+finite budget each, and a client that times out is classified while the run
+continues. Stopping at the first unreachable device would let one offline
+machine block every other client's convergence.
+
+**Idempotent by construction.** Each leg regenerates the complete desired set,
+and the deploy port answers `UNCHANGED` when the device already holds that
+bundle id. Two runs on an unchanged world report only `UNCHANGED` and
+`UNBOUND` — asserted by test, not assumed.
+
+---
+
+## Two vocabularies, kept apart
+
+D8 is explicit that `DEGRADED` "is an AP-3 aggregate, never a leg result", so
+the leg and aggregate vocabularies are different enums. A single enum spanning
+both would let a reconciler write `DEGRADED` against one client, which reads as
+a fact about that device when it is really a fact about the run.
+
+| | Type | Members |
+|---|---|---|
+| leg | `ClientSyncStatus` | the seven `deploy.ops` D8 classes **verbatim**, plus `UNBOUND`, `REFUSED`, `PROVISIONING_REQUIRED`, `ROOT_NOT_EXTERNAL` (all four mean *no remote call was made*) and `FAILED` |
+| aggregate | `ProfileSyncStatus` | `SYNCED`, `UNCHANGED`, `ACTIVATION_UNVERIFIED`, `DEGRADED`, `FAILED`, `REGISTRY_COMMITTED_PROFILE_SYNC_FAILED` |
+
+The deploy classes are carried through rather than re-spelled: the reconciler
+adds no judgement to what the port observed, and a translation table would be a
+second vocabulary to keep in step with the first. `tests/test_contracts.py`
+pins every `deploy.ops` class against a `ClientSyncStatus` member — without it,
+a class added to the port becomes a `ValueError` deep inside a live
+reconciliation, against a real device, in the state hardest to reproduce.
+
+### Aggregation (F3, worst-first)
+
+| Any leg in | Aggregate | CLI exit | What the operator does |
+|---|---|---|---|
+| `REFUSED`, `INVALID_RELEASE_ROLLED_BACK`, `ROLLBACK_FAILED`, `FAILED` | `FAILED` | **3** | act now — retrying changes nothing |
+| `UNREACHABLE`, `ACTIVATION_UNVERIFIED`, `DEPLOYMENT_BUSY`, `PROVISIONING_REQUIRED`, `ROOT_NOT_EXTERNAL` | `DEGRADED` | **2** | retry when the device is back, once the host is provisioned, or from a productive root |
+| any `ACTIVATED` | `SYNCED` | 0 | nothing |
+| only `UNCHANGED` / `UNBOUND` / empty | `UNCHANGED` | 0 | nothing |
+
+A precondition failure **outranks** a degradation: the two ask different things,
+and reporting the milder of them on a run containing both would send someone
+away to wait for a device when a refusal needs them now.
+
+`INVALID_RELEASE_ROLLED_BACK` and `ROLLBACK_FAILED` are remote but *semantic*,
+not *unavailable* — neither is fixed by retrying later, which is what `DEGRADED`
+implies, so neither belongs there.
+
+---
+
+## Entry points
+
+**Post-commit trigger.** `make_reconcile_hook(*, store, bindings_loader, budget,
+allow_dev_root)` returns the `ReconcileHook` that `registry/cli.py` wires into
+`RegistryTooling` beside the snapshot hook. It reconciles
+`old_clients ∪ new_clients` (D5) and converts **every** exception into
+`REGISTRY_COMMITTED_PROFILE_SYNC_FAILED`: the Registry write is committed by the
+time it runs, and the one thing it must never do is make a successful write look
+failed.
+
+`bindings_loader` is a **callable**, not a loaded mapping. The hook outlives the
+composition that built it, so a long-running writer must see a binding file the
+operator edited since startup.
+
+**Operator / campaign.** `python -m Gepetto.EC.profiles reconcile --all` is a
+module entry point rather than a function the campaign imports, because the
+bootstrap campaign must hold no `RegistryStore`, no binding and no deploy code
+(R17 way 1) — and a subprocess boundary is the only way to guarantee that. The
+exit classes are the whole interface at boot: **2 must not stop a MainHost
+because a device is offline, and 3 must stop it** because the desired state
+cannot currently be produced.
+
+Wired since BL-050 AP-3 WO-3-B3 as `campaign.default_profile_reconcile`, run
+with `--json` after the mutating DB preflight and before ENV export and any
+spawn. `EC/bootstrap/FACT_SHEET.md` carries the campaign side; the contract
+this package owes it is the exit classes above and a `--json` document that
+stays parseable.
+
+```
+python -m Gepetto.EC.profiles reconcile --all [--allow-dev-root] [--json]
+python -m Gepetto.EC.profiles reconcile --client internal_2
+```
+
+`--all` and `--client` are mutually exclusive and one is required: neither
+default is safe to guess, since `--all` touches every device and `--client`
+touches none of the others.
+
+**Opt-out.** Every registry subcommand that performs a sanctioned
+generator-relevant write carries `--no-reconcile` (and `--allow-dev-root`). An
+operator editing six rows in sequence should converge once at the end rather
+than six times, and a curation session on a host whose device is down should not
+report a degraded sync per write. The write still commits; converge later with
+`reconcile --all`.
+
+---
+
+## Catalog registration
+
+`ec_profiles.desired_release_convergence`, owner `EC.Profiles`, prefix trigger
+`Gepetto/EC/profiles/**`, module-root ORACLE `pytest:Gepetto/EC/profiles`,
+**`complete=True`** — earned on the same footing as the other capabilities, with
+the two-directional partition measured in
+`E3/quality/tests/test_capability_catalog.py`.
+
+WIRING members (outside the prefix, as a WIRING member must be):
+`registry/tests/test_tooling_client_fk.py` and
+`registry/tests/test_tooling_reconcile_hook.py` — the two suites that would fail
+if this package stopped importing, stopped exposing `make_reconcile_hook`, or
+changed the shape of what a hook returns to a writer.
+
+Before this registration the package was unmapped, so **every** WO touching it
+planned T2 GLOBAL on `UNMAPPED_CHANGED_PATH` alone. That is now closed.
+
+---
+
+## Not here
+
+- **No device or transport code.** Every remote leg is `deploy.ops`
+  (AP-4/R24/R25); this package classifies and aggregates, it does not ssh.
+- **No generator.** Artefacts come from `registry.generator`; this package
+  chooses the rows and the destination.
+- **No campaign code.** The startup step lives in `EC/bootstrap/campaign.py`
+  (`default_profile_reconcile`, wired since BL-050 AP-3 WO-3-B3) and calls this
+  package as a SUBPROCESS. That boundary is the point: the campaign holds no
+  `RegistryStore`, no binding and no deploy code, and only a process boundary
+  guarantees it rather than intending it. Nothing here knows about the
+  campaign; the contract owed to it is the exit classes and a parseable
+  `--json` document.
+- **No scheduler.** Sequential by ruling (R18) while the scope is one Agent.
+
+---
+
+## Tests
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest Gepetto/EC/profiles -v --basetemp=D:\Temp\pytest-manual
+```
+
+100 nodes. The deploy port and the root predicate are **injected**, so every
+branch of the convergence rule is reachable in-process — and the branch that
+must never be reachable by accident, a remote mutation from a dev lane, is
+proved by counting calls a fake never received. The generator and
+`RegistryStore` are real: a fake generator would let the release identity be
+anything, and `profile_bundle_id` stability across two runs is exactly what
+makes the second run `UNCHANGED` rather than a redeploy.

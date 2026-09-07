@@ -60,10 +60,90 @@ from Gepetto.EC.registry.tooling import (
 )
 from Gepetto.persistence import applied_schema_version
 from Gepetto.persistence.classification import ManifestParseError, load_manifest
-from Gepetto.persistence.db_registry import make_auto_snapshot_hook
+from Gepetto.EC.registry.manifest_ingest import (
+    ManifestIngestError,
+    ingest_launch_manifest,
+)
+from Gepetto.EC.profiles.reconcile import (
+    load_bindings_or_empty,
+    make_reconcile_hook,
+)
+from Gepetto.MK.governance.store import MKStore
+from Gepetto.persistence.db_registry import (
+    DEFAULT_DB_REGISTRY,
+    make_auto_snapshot_hook,
+)
 from Gepetto.persistence.identity import verify_identity
 
 logger = logging.getLogger(__name__)
+
+
+def _write_tooling(
+    store: RegistryStore, *, reconcile: bool = True,
+    allow_dev_root: bool = False,
+) -> RegistryTooling:
+    """The productive Registry write composition (BL-050 AP-3, ruling R20).
+
+    Every operator write goes through this one function, so "a productive
+    write validates client_id against MK and snapshots afterwards" is a
+    single fact rather than six copies that can drift apart. Read-only
+    commands compose `RegistryTooling(store)` directly — they need neither
+    hook and should not open governance.db to print a table.
+
+    The MK path comes from the governance DbSpec, not a hand-built
+    repo-relative path: the DbSpec is where a database's location is
+    decided, and a second derivation here is a second thing to move when
+    governance follows the registry onto the state root.
+
+    MKStore raises FileNotFoundError when governance.db is absent, and that
+    is left to propagate to the command's error handler. A productive write
+    composition that cannot check its foreign key is broken, not degraded;
+    the exception names the bootstrap command that fixes it.
+
+    The reconcile hook is wired here too (BL-050 AP-3 WO-3-B2), beside the
+    snapshot hook and with the opposite failure contract: a snapshot failure
+    is swallowed, a sync failure is returned to the operator. `reconcile` is
+    False for `--no-reconcile`, which exists because an operator editing six
+    rows in sequence should be able to converge once at the end rather than
+    six times — and because a curation session on a host whose device is down
+    should not report a degraded sync per write.
+
+    The binding loader is passed as a CALLABLE, not a loaded mapping: the hook
+    outlives this call, and a mapping read here would pin the process to
+    whatever bindings existed when the command started.
+    """
+    return RegistryTooling(
+        store,
+        snapshot_hook=make_auto_snapshot_hook("registry", store.db_path),
+        mk_store=MKStore(DEFAULT_DB_REGISTRY["governance"].db_path),
+        reconcile_hook=(
+            make_reconcile_hook(
+                store=store,
+                bindings_loader=load_bindings_or_empty,
+                allow_dev_root=allow_dev_root,
+            )
+            if reconcile else None
+        ),
+    )
+
+
+def _print_sync(result: Any) -> None:
+    """Print the `sync` half of a WriteResult, or say why there is none.
+
+    Printed after every sanctioned write because D10's two answers are only
+    useful together: "Updated instance" alone lets an operator believe the
+    device now serves it. A `None` sync is stated rather than omitted --
+    silence there is indistinguishable from a sync that reported nothing.
+    """
+    sync = getattr(result, "sync", None)
+    if sync is None:
+        print("  sync: not run (no generator-relevant change, or --no-reconcile)")
+        return
+    print(f"  sync: {sync.status.value}")
+    for client_id, status in sorted(sync.per_client.items()):
+        print(f"    {client_id}: {status.value}")
+    if sync.message:
+        print(f"    {sync.message}")
 
 _MANIFEST_PATH = (
     Path(__file__).resolve().parent / "classification_manifest.yaml"
@@ -152,8 +232,8 @@ def _format_show(store: RegistryStore, profile_id: str) -> str:
     lines.append("")
     lines.append("  -- Capabilities --")
     lines.append(line("Worker capable:", inst.worker_capable))
-    lines.append(line("FC parser:", inst.fc_parser))
-    lines.append(line("Max seq len:", inst.max_seq_len))
+    lines.append(line("Tool parser:", inst.tool_parser))
+    lines.append(line("Reasoning parser:", inst.reasoning_parser))
     lines.append(line("Capabilities:", inst.capabilities))
     lines.append("")
     lines.append("  -- KV-cache & Context --")
@@ -216,9 +296,10 @@ def cmd_show(args: argparse.Namespace) -> int:
 def cmd_add_instance(args: argparse.Namespace) -> int:
     """Add a new runtime instance with optional sedcard + capability fields.
 
-    No MKStore is wired in this CLI command — operator is trusted to supply
-    a valid client_id slot (e.g. internal_2 for Spark). FK validation can
-    be enabled later by wiring an MKStore, see RegistryTooling.__init__.
+    client_id is validated against MK governance (BL-050 AP-3, R20): the
+    slot must exist and be active. An unknown or retired client is exit 2,
+    distinct from exit 1 for every other refusal, because it is the one
+    failure an operator fixes in MK rather than in the command line.
     """
     with RegistryStore(args.db) as store:
         try:
@@ -245,9 +326,9 @@ def cmd_add_instance(args: argparse.Namespace) -> int:
                 start_script=args.start_script,
                 stop_script=args.stop_script,
                 # Capabilities
-                max_seq_len=args.max_seq_len,
                 worker_capable=args.worker_capable,
-                fc_parser=args.fc_parser,
+                tool_parser=args.tool_parser,
+                reasoning_parser=args.reasoning_parser,
                 # Sedcard
                 model_display_name=args.display_name,
                 model_family=args.family,
@@ -258,11 +339,14 @@ def cmd_add_instance(args: argparse.Namespace) -> int:
                 created_by=args.created_by,
                 created_at=now,
             )
-            tooling = RegistryTooling(
-                store, snapshot_hook=make_auto_snapshot_hook("registry", store.db_path)
+            tooling = _write_tooling(
+                store,
+                reconcile=not getattr(args, "no_reconcile", False),
+                allow_dev_root=getattr(args, "allow_dev_root", False),
             )
-            tooling.add_instance(inst)
+            result = tooling.add_instance(inst)
             print(f"Added instance: {inst.runtime_profile_id}")
+            _print_sync(result)
         except ClientFKError as e:
             print(f"Error: {e}", file=sys.stderr)
             return 2
@@ -290,13 +374,14 @@ def cmd_update_instance(args: argparse.Namespace) -> int:
         "port": args.port,
         "start_script": args.start_script,
         "stop_script": args.stop_script,
-        "max_seq_len": args.max_seq_len,
         "worker_capable": args.worker_capable,
-        "fc_parser": args.fc_parser,
+        "tool_parser": args.tool_parser,
+        "reasoning_parser": args.reasoning_parser,
         "context_max_technical": args.context_max_technical,
         "context_ui_max": args.context_ui_max,
         "kv_cache_budget_max_technical": args.kv_cache_budget_max_technical,
         "kv_cache_budget_ui_max": args.kv_cache_budget_ui_max,
+        "kv_cache_budget_default": args.kv_cache_budget_default,
         "kv_cache_dtype": args.kv_cache_dtype,
         "kv_cache_dtype_allowed": args.kv_cache_dtype_allowed,
         "worker_status": args.worker_status,
@@ -317,14 +402,17 @@ def cmd_update_instance(args: argparse.Namespace) -> int:
 
     with RegistryStore(args.db) as store:
         try:
-            tooling = RegistryTooling(
-                store, snapshot_hook=make_auto_snapshot_hook("registry", store.db_path)
+            tooling = _write_tooling(
+                store,
+                reconcile=not getattr(args, "no_reconcile", False),
+                allow_dev_root=getattr(args, "allow_dev_root", False),
             )
-            ok = tooling.update_instance(args.profile_id, **fields)
-            if not ok:
+            result = tooling.update_instance(args.profile_id, **fields)
+            if not result:
                 print(f"Instance not found: {args.profile_id}", file=sys.stderr)
                 return 1
             print(f"Updated instance: {args.profile_id} ({len(fields)} fields)")
+            _print_sync(result)
         except ClientFKError as e:
             print(f"Error: {e}", file=sys.stderr)
             return 2
@@ -338,14 +426,17 @@ def cmd_delete_instance(args: argparse.Namespace) -> int:
     """Delete an instance with auto pre-backup."""
     with RegistryStore(args.db) as store:
         try:
-            tooling = RegistryTooling(
-                store, snapshot_hook=make_auto_snapshot_hook("registry", store.db_path)
+            tooling = _write_tooling(
+                store,
+                reconcile=not getattr(args, "no_reconcile", False),
+                allow_dev_root=getattr(args, "allow_dev_root", False),
             )
-            ok = tooling.delete_instance(args.profile_id)
-            if not ok:
+            result = tooling.delete_instance(args.profile_id)
+            if not result:
                 print(f"Instance not found: {args.profile_id}", file=sys.stderr)
                 return 1
             print(f"Deleted instance: {args.profile_id}")
+            _print_sync(result)
         except Exception as e:
             print(f"Error: {e}", file=sys.stderr)
             return 1
@@ -395,14 +486,17 @@ def cmd_import(args: argparse.Namespace) -> int:
 
     with RegistryStore(args.db) as store:
         try:
-            tooling = RegistryTooling(
-                store, snapshot_hook=make_auto_snapshot_hook("registry", store.db_path)
+            tooling = _write_tooling(
+                store,
+                reconcile=not getattr(args, "no_reconcile", False),
+                allow_dev_root=getattr(args, "allow_dev_root", False),
             )
             result = tooling.import_instances(instances, clear_first=True)
             print(
-                f"Imported: {result['instances']} instances "
-                f"(cleared={result['cleared']}) from {source}"
+                f"Imported: {len(result.profile_ids)} instances "
+                f"(cleared={result.cleared}) from {source}"
             )
+            _print_sync(result)
         except ClientFKError as e:
             print(f"Error: {e}", file=sys.stderr)
             return 2
@@ -503,7 +597,8 @@ class BaselineRestoreResult:
 
 
 def restore_baseline_into(
-    db_path: Optional[Path], source: Path
+    db_path: Optional[Path], source: Path,
+    *, reconcile: bool = True, allow_dev_root: bool = False,
 ) -> BaselineRestoreResult:
     """Restore the curated public baseline at ``source`` into the registry DB.
 
@@ -511,6 +606,12 @@ def restore_baseline_into(
     both by the operator CLI (``cmd_import_baseline``) and by the
     recovery orchestrator's seed-fallback. ``persistence`` never imports this;
     the CLI layer injects it as the registry seed-restore callback.
+
+    ``reconcile`` is an explicit parameter rather than something read off an
+    argparse Namespace, because the recovery orchestrator calls this with no
+    Namespace at all. It defaults to True: a restore rewrites every row, so the
+    devices serving them are owed the restored release. The dev-root guard
+    still applies, so a recovery on a dev lane converges nothing.
 
     Pre-restore guards (all before any write): source present + valid JSON,
     envelope/format, live L0 identity, schema present + exact version match.
@@ -586,8 +687,10 @@ def restore_baseline_into(
             )
 
         try:
-            tooling = RegistryTooling(
-                store, snapshot_hook=make_auto_snapshot_hook("registry", store.db_path)
+            tooling = _write_tooling(
+                store,
+                reconcile=reconcile,
+                allow_dev_root=allow_dev_root,
             )
             result = tooling.import_instances(instances, clear_first=True)
         except ClientFKError as e:
@@ -599,12 +702,170 @@ def restore_baseline_into(
 
     return BaselineRestoreResult(
         True,
-        f"Baseline restored: {result['instances']} instances "
-        f"(cleared={result['cleared']}) from {source}",
-        instances=result["instances"],
-        cleared=bool(result["cleared"]),
+        f"Baseline restored: {len(result.profile_ids)} instances "
+        f"(cleared={result.cleared}) from {source}",
+        instances=len(result.profile_ids),
+        cleared=bool(result.cleared),
         backup=backup,
     )
+
+
+def cmd_ingest_manifest(args: argparse.Namespace) -> int:
+    """Ingest the BL-052 frozen launch manifest into the canonical columns.
+
+    The manifest path is a required positional: there is no default,
+    because a defaulted path lets a run ingest a manifest nobody named.
+    Exit 0 when nothing was refused, 1 otherwise. A non-empty
+    RESOLUTION_REQUIRED worklist is NOT a failure — it is the AP-5 list of
+    facts BL-052 never evidenced.
+    """
+    with RegistryStore(args.db) as store:
+        try:
+            tooling = _write_tooling(
+                store,
+                reconcile=not getattr(args, "no_reconcile", False),
+                allow_dev_root=getattr(args, "allow_dev_root", False),
+            )
+            report = ingest_launch_manifest(
+                tooling, Path(args.manifest),
+                profile_keys=args.profile or None,
+                addendum_path=Path(args.addendum) if args.addendum else None,
+            )
+        except ManifestIngestError as e:
+            print(f"Refusing ingest: {e}", file=sys.stderr)
+            return 1
+        except Exception as e:
+            print(f"Error: {e}", file=sys.stderr)
+            return 1
+
+    print(f"Manifest: {report.manifest_path}")
+    for result in report.results:
+        print()
+        print(f"[{result.status}] {result.profile_key}")
+        if result.reason:
+            print(f"  reason: {result.reason}")
+        if result.revision_before:
+            print(f"  revision: {result.revision_before[:12]} -> "
+                  f"{(result.revision_after or '')[:12]}")
+        if result.written:
+            for name in sorted(result.written):
+                print(f"  set    {name} = {result.written[name]!r}")
+        if result.nulled:
+            print(f"  NULLed {', '.join(result.nulled)}")
+        if result.sources:
+            for name in sorted(result.sources):
+                print(f"  source {name} <- {result.sources[name]}")
+        if result.cli_flag_keys:
+            print(f"  cli_flags: {', '.join(result.cli_flag_keys)}")
+        if result.cli_flags_before != result.cli_flags_after:
+            print(f"  cli_flags before: {result.cli_flags_before}")
+            print(f"  cli_flags after : {result.cli_flags_after}")
+        if result.projection_evidence:
+            for name in sorted(result.projection_evidence):
+                print(f"  PROJECTION_EVIDENCE {name} = "
+                      f"{result.projection_evidence[name]!r}")
+        if result.unrecorded_skipped:
+            print(
+                f"  UNRECORDED_SKIPPED: {', '.join(result.unrecorded_skipped)}"
+            )
+        if result.not_persisted:
+            print(f"  NOT_PERSISTED: {', '.join(result.not_persisted)}")
+        if result.unmapped:
+            print(f"  UNMAPPED (escalate): {', '.join(result.unmapped)}")
+        if result.resolution_required:
+            print(f"  RESOLUTION_REQUIRED: {', '.join(result.resolution_required)}")
+
+    print()
+    print(
+        f"written={len(report.written)} unchanged={len(report.unchanged)} "
+        f"skipped={len(report.skipped)} refused={len(report.refused)}"
+    )
+    return 0 if report.ok else 1
+
+
+def cmd_generate(args: argparse.Namespace) -> int:
+    """Generate the client release (Agent Specs + lifecycle scripts).
+
+    Reads canonical rows for one client and emits one Spec and one start
+    script per profile, plus the family stop script. A profile whose
+    emitter-required fields are NULL is REFUSED by name and field rather
+    than generated with a substituted default — a file that looks
+    launchable and is not is worse than no file.
+
+    Exit 0 only when every selected profile generated. `--dry-run` runs
+    every check and renders every byte without writing.
+    """
+    from Gepetto.EC.registry.generator import (
+        GenerationError,
+        generate_client_release,
+        verify_specs,
+    )
+    # Importing an emitter module registers it. Explicit, not discovered:
+    # a family whose module is not imported must refuse loudly rather than
+    # be silently absent from the release.
+    import Gepetto.EC.registry.generator.tensorrt  # noqa: F401
+    import Gepetto.EC.registry.generator.vllm  # noqa: F401
+
+    with RegistryStore(args.db) as store:
+        rows = [
+            inst for inst in store.list_instances()
+            if inst.client_id == args.client
+        ]
+    if not rows:
+        print(f"No rows for client '{args.client}'.", file=sys.stderr)
+        return 1
+
+    out_dir = Path(args.out)
+    try:
+        result = generate_client_release(
+            rows, out_dir, client_id=args.client, dry_run=args.dry_run,
+        )
+    except GenerationError as e:
+        print(f"Refusing release: {e}", file=sys.stderr)
+        return 1
+
+    mode = "DRY-RUN" if args.dry_run else "WRITE"
+    print(f"Client: {args.client}  |  rows: {len(rows)}  |  mode: {mode}")
+    print(f"Out:    {out_dir}")
+
+    if result.generated_profiles:
+        print()
+        print(f"GENERATED ({len(result.generated_profiles)} profile(s)):")
+        for profile_id in result.generated_profiles:
+            print(f"  {profile_id}")
+        for item in result.files:
+            marker = "x" if item.executable else "-"
+            print(f"    [{marker}] {item.path}  ({len(item.content)} bytes)")
+
+    if result.notes:
+        print()
+        print("NOT PROJECTED (reported, never guessed onto a side):")
+        for note in result.notes:
+            print(f"  {note}")
+
+    if result.refusals:
+        print()
+        print(f"REFUSED ({len(result.refusals)} profile(s)):")
+        for refusal in result.refusals:
+            print(f"  {refusal}")
+
+    if not args.dry_run and result.files:
+        print()
+        print("VERIFY (real Device-Agent _validate_spec + resolver dry-run):")
+        for check in verify_specs(out_dir):
+            if check.valid:
+                print(f"  OK   {check.filename}  argv={list(check.argv)}  "
+                      f"script={check.script_name}")
+            else:
+                print(f"  FAIL {check.filename}: {check.error}", file=sys.stderr)
+                return 1
+
+    print()
+    print(
+        f"generated={len(result.generated_profiles)} "
+        f"refused={len(result.refusals)} files={len(result.files)}"
+    )
+    return 0 if result.ok else 1
 
 
 def cmd_import_baseline(args: argparse.Namespace) -> int:
@@ -613,7 +874,11 @@ def cmd_import_baseline(args: argparse.Namespace) -> int:
     Maps the structured result onto operator output + exit codes: 0 success,
     2 cross-DB client FK violation, 1 any other refusal/error.
     """
-    outcome = restore_baseline_into(args.db, Path(args.source))
+    outcome = restore_baseline_into(
+        args.db, Path(args.source),
+        reconcile=not getattr(args, "no_reconcile", False),
+        allow_dev_root=getattr(args, "allow_dev_root", False),
+    )
     if outcome.backup is not None:
         print(f"Pre-restore backup: {outcome.backup}")
     if outcome.ok:
@@ -674,18 +939,19 @@ def build_parser() -> argparse.ArgumentParser:
     ai_p.add_argument("--start-script", dest="start_script", help="Start script name")
     ai_p.add_argument("--stop-script", dest="stop_script", help="Stop script name")
     # Capabilities
-    ai_p.add_argument("--max-seq-len", dest="max_seq_len", type=int,
-                      help="Max sequence length")
     ai_p.add_argument("--worker-capable", dest="worker_capable",
                       action="store_true", default=False,
                       help="Mark as worker-capable")
-    ai_p.add_argument("--fc-parser", dest="fc_parser",
-                      help="Function-calling parser (hermes|qwen3_xml|llama3_json|mistral|pythonic)")
+    ai_p.add_argument("--tool-parser", dest="tool_parser",
+                      help="Tool/function-calling parser token (launch_schema.PARSER_TOKENS)")
+    ai_p.add_argument("--reasoning-parser", dest="reasoning_parser",
+                      help="Reasoning-channel parser token (launch_schema.PARSER_TOKENS)")
     # Sedcard
     ai_p.add_argument("--display-name", dest="display_name", help="Model display name")
     ai_p.add_argument("--family", help="Model family (e.g. Qwen3)")
     ai_p.add_argument("--params", help="Parameter count (e.g. 32B)")
-    ai_p.add_argument("--quantization", help="Quantization (e.g. NVFP4)")
+    ai_p.add_argument("--quantization",
+                      help="Canonical quantization token (launch_schema.CANONICAL_QUANTIZATIONS)")
     # Provenance
     ai_p.add_argument("--created-via", dest="created_via", default="admin_bootstrap",
                       choices=["assessment", "admin_bootstrap", "admin_hotfix", "migration"],
@@ -707,17 +973,21 @@ def build_parser() -> argparse.ArgumentParser:
     up_p.add_argument("--port", type=int)
     up_p.add_argument("--start-script", dest="start_script")
     up_p.add_argument("--stop-script", dest="stop_script")
-    up_p.add_argument("--max-seq-len", dest="max_seq_len", type=int)
     up_p.add_argument("--worker-capable", dest="worker_capable",
                       type=lambda s: s.lower() in ("1", "true", "yes", "on"),
                       help="Boolean as 1|true|yes|on or 0|false|no|off")
-    up_p.add_argument("--fc-parser", dest="fc_parser")
+    up_p.add_argument("--tool-parser", dest="tool_parser")
+    up_p.add_argument("--reasoning-parser", dest="reasoning_parser")
     up_p.add_argument("--context-max-technical", dest="context_max_technical", type=int)
     up_p.add_argument("--context-ui-max", dest="context_ui_max", type=int)
     up_p.add_argument("--kv-cache-budget-max-technical",
                       dest="kv_cache_budget_max_technical", type=float)
     up_p.add_argument("--kv-cache-budget-ui-max",
                       dest="kv_cache_budget_ui_max", type=float)
+    up_p.add_argument("--kv-cache-budget-default",
+                      dest="kv_cache_budget_default", type=float,
+                      help="FROZEN launch value for kv_cache_budget (D7). "
+                           "Never derived from a ui_max ceiling.")
     up_p.add_argument("--kv-cache-dtype", dest="kv_cache_dtype")
     up_p.add_argument("--kv-cache-dtype-allowed", dest="kv_cache_dtype_allowed",
                       help="JSON array literal, e.g. '[\"fp8_e5m2\",\"auto\"]'")
@@ -756,6 +1026,64 @@ def build_parser() -> argparse.ArgumentParser:
         help="Baseline JSON (default: the configured registry baseline)",
     )
 
+    ing_p = subparsers.add_parser(
+        "ingest-manifest",
+        help="Ingest a frozen launch manifest into the canonical launch columns",
+    )
+    ing_p.add_argument(
+        "manifest", type=Path,
+        help="Path to the frozen launch manifest YAML (no default, by design)",
+    )
+    ing_p.add_argument(
+        "--profile", action="append", default=[],
+        help="Restrict to this profile_key (repeatable)",
+    )
+    ing_p.add_argument(
+        "--addendum", type=Path, default=None,
+        help=(
+            "Additive BL-050 evidence overlay YAML. Fills only facts the base "
+            "manifest marks UNRECORDED; never overrides the base"
+        ),
+    )
+
+    # BL-050 AP-3 WO-3-B2. Registered on every subcommand that performs a
+    # sanctioned generator-relevant write, rather than globally, because the
+    # read-only commands would then advertise an opt-out from something they
+    # never do.
+    for writer in (ai_p, up_p, del_p, imp_p, imb_p, ing_p):
+        writer.add_argument(
+            "--no-reconcile", action="store_true",
+            help=(
+                "Skip the post-commit profile reconciliation. The write still "
+                "commits; converge later with "
+                "`python -m Gepetto.EC.profiles reconcile --all`"
+            ),
+        )
+        writer.add_argument(
+            "--allow-dev-root", action="store_true",
+            help=(
+                "Let the reconciliation mutate a device even though the state "
+                "root is inside a checkout. Fail-closed by default"
+            ),
+        )
+
+    gen_p = subparsers.add_parser(
+        "generate",
+        help="Generate the client release (Agent Specs + lifecycle scripts)",
+    )
+    gen_p.add_argument(
+        "--client", required=True,
+        help="client_id whose rows are generated",
+    )
+    gen_p.add_argument(
+        "--out", type=Path, required=True,
+        help="Release output directory",
+    )
+    gen_p.add_argument(
+        "--dry-run", dest="dry_run", action="store_true",
+        help="Run every check and render every byte, write nothing",
+    )
+
     return parser
 
 
@@ -781,6 +1109,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         "export": cmd_export,
         "import": cmd_import,
         "import-baseline": cmd_import_baseline,
+        "ingest-manifest": cmd_ingest_manifest,
+        "generate": cmd_generate,
     }
 
     handler = dispatch.get(args.command)

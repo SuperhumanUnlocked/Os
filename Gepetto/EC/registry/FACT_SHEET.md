@@ -21,13 +21,13 @@
 
 **Component:** `Gepetto.EC.Registry`
 **Path:** `Gepetto/EC/registry/`
-**Last refreshed:** 2026-09-05 · **Verified against:** `27d20679`
+**Last refreshed:** 2026-09-07 (BL-050 AP-5 WO-5-B1) · **Verified against:** `b8736aea` + working tree
 
 ---
 
 ## What it is
 
-**Shared library, no HTTP service.** Single source of truth for runtime profile data: which model runs on which device with which container, network endpoint, KV-cache settings, worker-governance limits, and lifecycle state. Backed by SQLite (`data/registry.db`, WAL mode). All consumers import a store class directly — no IPC.
+**Shared library, no HTTP service.** Single source of truth for runtime profile data: which model runs on which device with which container, network endpoint, KV-cache settings, worker-governance limits, and lifecycle state. Backed by SQLite (`<state root>/registry/registry.db`, WAL mode; the state root is `paths.data_dir` — BL-050 AP-3, resolved by `Gepetto.persistence.state_root`, `var/data` in a worktree). All consumers import a store class directly — no IPC.
 
 `runtime_instances` is the only productive table.
 
@@ -40,7 +40,7 @@ Choosing the right class matters — using `RegistryStore` directly for writes b
 | Class | File | Purpose | Who uses it |
 |-------|------|---------|-------------|
 | `RegistryStore` | `store.py` | Low-level SQLite CRUD. No validation. Lifecycle SQL writers (`update_status`, `reconcile_dead_runtime_to_off`, `reconcile_alive_runtime_to_running`). | Reads everywhere; writes only via the wrappers below |
-| `RegistryTooling` | `tooling.py` | Validated write surface: Pydantic invariants + cross-DB FK to `governance.db.clients`. Reduced auto-backup (pre-import + pre-delete only). | Currently only `cli.py`. Other validated writers should also go through here |
+| `RegistryTooling` | `tooling.py` | Validated write surface: Pydantic invariants + cross-DB FK to *active* `governance.db.clients`. Reduced auto-backup (pre-import + pre-delete + pre-bounds). Five writers return `WriteResult`. | `cli.py` and `manifest_ingest.py`. Other validated writers should also go through here |
 | `RuntimeLifecycleStore` | `runtime_lifecycle_store.py` | Lifecycle write/read surface for S2 (Single-Writer). **5 methods**: `update_runtime_lifecycle` and `mark_runtime_off` → `update_status`; `mark_dead_runtime_off` → `reconcile_dead_runtime_to_off`; `mark_alive_runtime_running` → `reconcile_alive_runtime_to_running`; `read_lifecycle_for_client` (read-only). | S2 Router, per the sanctioned-caller pins below |
 
 Cross-DB import isolation enforced by `tests/test_import_guard.py`:
@@ -53,9 +53,53 @@ Cross-DB import isolation enforced by `tests/test_import_guard.py`:
 `update_runtime_bounds`); `tests/test_registry_write_surface_guard.py` reads it
 as SSOT and refuses any call outside the sanctioned origins.
 
+### Trigger seam and `WriteResult` (BL-050 AP-3 WO-3-B1b)
+
+Five writers are *generator-relevant*: `add_instance`, `update_instance`,
+`delete_instance`, `import_instances`, and `update_runtime_bounds` — which
+gained a `RegistryTooling` facade in this WO, so the raw bounds writer is no
+longer callable outside it. All five return a `WriteResult`:
+
+| Field | Meaning |
+|-------|---------|
+| `committed` | the EC write applied. `bool(result)` is this, so the old boolean return still reads the same |
+| `profile_ids` | the rows the write touched (the whole batch for an import) |
+| `cleared` | rows removed before an import's insert; 0 elsewhere |
+| `sync` | the reconciliation answer, or `None` when none was owed |
+
+`sync` is a `ProfileSyncResult` from `Gepetto/EC/profiles/contracts.py` —
+`EC/profiles` is the profile-reconcile seam, and `registry` imports it, never
+the reverse. Two vocabularies stay apart (concept D10): the EC write is
+committed either way, and a failed sync never rolls it back. A hook that
+*raises* is caught and reported as
+`REGISTRY_COMMITTED_PROFILE_SYNC_FAILED`, because the row is already written
+by the time it runs.
+
+The hook fires **at most once per write** (one call for a whole
+`import_instances` batch, not one per row) and only when the write actually
+left something to converge — either a generator-relevant column changed
+value, or the profile changed client. The second ground matters because
+`client_id` is deliberately *not* in `GENERATOR_RELEVANT_PROFILE_FIELDS` (it
+is a target dimension and must not move `profile_revision`, R21), yet a move
+changes two clients' desired releases. Membership is a **diff**, not the
+patch's key set: the NULL→NULL rewrite an idempotent ingest performs on every
+unevidenced fact moves no revision and owes no reconcile.
+
+The reconciler is wired. `cli._write_tooling` composes `RegistryTooling` with
+`make_reconcile_hook(...)`, so a generator-relevant write converges the device
+before the command returns and the CLI prints the `sync` block. Proven live in
+BL-050 AP-5 WO-5-B2: five hook-driven profiles-only deploys onto the Spark —
+update, revert, delete, restore and offline recovery — each flipping
+`profiles/current` with the Agent process untouched. `--no-reconcile` is the
+opt-out and is the only way a write still returns `sync=None`.
+
+`RegistryTooling`'s two hooks have deliberately opposite failure contracts:
+`snapshot_hook` is best-effort and swallowed; `reconcile_hook` is surfaced.
+Neither can break the other.
+
 ---
 
-## Data model — `runtime_instances` (55 columns)
+## Data model — `runtime_instances` (61 columns)
 
 PK = `runtime_profile_id` (e.g. `vllm-qwen32b-fp4`). Dataclass: `RuntimeInstance` in `models.py`, frozen + kw_only.
 
@@ -64,15 +108,16 @@ Field groups, condensed:
 | Group | Notable fields | Notes |
 |-------|----------------|-------|
 | Identity | `runtime_profile_id`, `model_id`, `runtime`, `device`, `last_updated`, `registered_at` | `model_id` is a denormalized handle, no SQL FK |
-| Provider binding | `client_id` (NOT NULL) | Cross-DB FK to `governance.db.clients`, validated in `RegistryTooling` only |
+| Provider binding | `client_id` (NOT NULL) | Cross-DB FK to `governance.db.clients`, validated in `RegistryTooling` only. Since BL-050 AP-3 the client must also be **active**: a profile on a retired client is a desired release with no target. The productive CLI composition (`cli._write_tooling`) wires `MKStore` from the `governance` DbSpec, so the FK is live rather than merely available; `mk_store=None` still skips it for bootstrap and fixtures (R20) |
 | Container | `container_image`, `container_name`, `runtime_version` | |
 | Network | `endpoint`, `health_url`, `port` | Endpoint required when `runtime_status = RUNNING` (invariant, see lifecycle below) |
-| Lifecycle scripts | `start_script`, `stop_script` | Today hand-maintained; BL-050 will generate them |
-| Capabilities | `max_seq_len`, `capabilities` (JSON), `worker_capable`, `fc_parser` | `fc_parser` is 22/22 NULL pending BL-050 reactivation |
+| Lifecycle scripts | `start_script`, `stop_script` | Generated by `generator/` (BL-050 AP-2); the checked-in device-agent copies were **deleted** in AP-4 WO-4-B2 — the Registry rows are the only source |
+| Capabilities | `max_seq_len`, `capabilities` (JSON), `worker_capable` | `max_seq_len` is retained for backup round-trip only and has **no semantic reader**: the Router projection (`runtimes_loader`) and M² (`service`, `governance_bundle`) both read `context_ui_max` since BL-050 AP-2 (migration 010 / R4). Only the CLI display and the backup export still touch the column |
+| Canonical launch (BL-050 AP-2) | `model_revision`, `dtype`, `tool_parser`, `reasoning_parser`, `chat_template`, `served_model_name`, `kv_cache_budget_default` (+ `quantization`, stored in the sedcard block but classified launch truth) | NULL = UNRECORDED (no BL-052 evidence); parser tokens additionally admit `none` = evidenced absence. Token sets in `launch_schema.py`. `tool_parser`/`reasoning_parser` replace the dropped single-slot `fc_parser` |
 | KV-cache + Profile-Start | `*_max_technical`, `*_ui_max`, retained legacy `*_ui_value`/`*_ui_min` columns; `kv_cache_dtype`, `kv_cache_dtype_allowed` (JSON array), retained `kv_cache_dtype_ui_value` | `kv_cache_budget_ui_max` is the Assessment-owned read-only RuntimeLaunch operator ceiling. Legacy UI-value columns remain in the 55-column schema for compatibility/round-trip only; RuntimeLaunch does not read or write them. |
 | Worker Governance | `worker_status` (enum), `default_max_tokens`, `default_temperature`, `worker_context_limit`, retained `worker_context_ui_value` | The UI-value column is not RuntimeLaunch authority or transport. |
 | Runtime extras | `cli_flags` (JSON object), `quirks` (JSON object) | Pydantic-validated in Tooling |
-| Sedcard (denormalised) | `model_display_name`, `model_family`, `parameter_count`, `quantization`, `training_language`, `strengths`, `reasoning_depth`, `notes`, `work_quality`, `response_time_avg` | |
+| Sedcard (denormalised) | `model_display_name`, `model_family`, `parameter_count`, `quantization`, `training_language`, `strengths`, `reasoning_depth`, `notes`, `work_quality`, `response_time_avg` | Descriptive, except `quantization`: it is stored here but reaches the vLLM command line, so it is classified launch truth and is revision-relevant (see above) |
 | Warmup | `warmup_prompt`, `warmup_max_tokens`, `warmup_timeout_sec` | |
 | State | `runtime_status`, `runtime_status_since` | See lifecycle below |
 | Provenance | `created_via` (enum), `created_by`, `created_at` | `created_via ∈ {assessment, admin_bootstrap, admin_hotfix, migration}` |
@@ -88,7 +133,19 @@ existing JSON-string owner default lives.
 
 ### AP-4 profile authority boundary
 
-- Registry owns `max_seq_len`, capability flags, and warmup values.
+- Registry owns the context ceiling (`context_ui_max`), capability flags, and warmup values.
+- `profile_revision()` (`launch_schema.py`) digests the 25 generator-relevant
+  fields under tag `bl050.ap2.v3`. Membership follows a field's role, not its
+  column block: `quantization` counts, `model_display_name` does not, and
+  since AP-5 WO-5-B0 `chat_template` does not either — it is a real launch
+  fact, but no emitter projects it, so two rows differing only in
+  `chat_template` generate byte-identical artefacts. The column stays
+  (dormant) and the ingest still writes it; it is simply not something a
+  generated Spec can be missing, so it also left `RESOLUTION_REQUIRED`.
+  Re-add it to the set in the same change that teaches an emitter to project
+  it, never before. Narrowing the set bumps the tag exactly as widening it
+  does — v2 and v3 read the same row differently and must not agree on a
+  digest.
 - Router validates and projects those facts without inventing a sequence
   length, capability flags, or warmup defaults.
 - Router's known-capability model requires all four current flags
@@ -114,6 +171,348 @@ existing JSON-string owner default lives.
 - The legacy schema columns and baseline values are intentionally retained;
   AP-6 performs no migration or drop-column work. RegistryTooling accepts them
   only so complete backup/import round-trips remain possible.
+
+---
+
+## Launch manifest ingest (BL-050 AP-2)
+
+`manifest_ingest.py` writes BL-052 frozen launch truth onto the six canonical
+rows. CLI: `ingest-manifest <manifest.yaml> [--addendum <overlay.yaml>]
+[--profile KEY]` — the manifest path is a required positional, never defaulted,
+so no run can ingest a manifest nobody named. Every write goes through
+`RegistryTooling.update_instance`; the module holds no `RegistryStore`
+reference.
+
+**Two inputs (BL-050 AP-2 WO-2-B2b).** The frozen base manifest is byte-stable
+by ruling and is never edited. Facts recovered *after* the freeze live in an
+additive overlay (`D:\Gepetto_PM\BL-050_Evidence\bl052_freeze_launch_addendum.yaml`),
+whose entries are `{value, source, base_line?, note?}` — a `source` is
+mandatory, because a value without provenance is indistinguishable from a
+guess. Merge rule per key: base evidenced wins; base `UNRECORDED` is filled by
+the overlay; **both evidenced and different refuses the profile**
+(`OVERLAY_CONFLICT`) rather than picking a winner. An overlay profile the base
+does not carry as `FROZEN` is refused by name. The report states each filled
+key's origin as `BASE` or `OVERLAY:<source>`.
+
+Keys naming a *flag form* rather than a fact — `revision_flag_form`,
+`parser_flag_forms`, `extra_llm_api_config` — are reported as
+`PROJECTION_EVIDENCE` and never written: `--revision` vs `--hf_revision` is one
+fact under two spellings, and which spelling a runtime wants is the emitter's
+problem (WO-2-B3), not a Registry column. A key the base evidences and the
+overlay does not is reported the same way; nothing in this ingest is dropped in
+silence.
+
+**`UNRECORDED` = NO WRITE** (BL-050 AP-3 WO-3-B2b, concept D7). The ingest owns
+a column only when the manifest states an authoritative value for it. "BL-052
+recorded nothing here" is not a value, and writing NULL for it made the ingest
+an authority on the absence as well as on the fact.
+
+The earlier rule — `UNRECORDED` clears the column, because "a wrong value is
+worse than an absent one" — was right for its one job: the 26.03 purge in
+WO-2-B2, which cleared the stale legacy defaults **once**. That purge stands and
+does not need repeating on every run. What the rule cost afterwards was every
+operator value in a column the freeze happens to be silent about, erased by a
+re-ingest that was supposed to be idempotent; WO-3-B1b M7 removed `port` from
+the ingest for exactly this reason, and this generalises the fix instead of
+naming one more column.
+
+YAML `null` is unchanged: an evidenced absence **is** evidence, and where the
+column has an explicit-absence token (the parsers' `none`) that token is
+written.
+
+The report therefore carries three distinct classes, and collapsing any two of
+them is what let an evidence gap read as a schema decision:
+
+| Class | Meaning |
+|---|---|
+| `written` | the manifest stated it and the Registry holds it |
+| `UNRECORDED_SKIPPED` | the manifest was silent; nothing was written, and the column keeps whatever it held |
+| `NOT_PERSISTED` | the manifest stated it and the Registry deliberately does not store it |
+
+`nulled` is now empty by construction — the ingest no longer clears a column on
+silence, so it has nothing to report. A column that is still NULL after the run
+appears in `RESOLUTION_REQUIRED`, which is where it always belonged.
+
+**The ingest never writes `port`, `endpoint` or `health_url`** (BL-050 AP-3
+WO-3-B1b M7, PM1 + PL 2026-09-07). The LLM port is deployment convention the
+operator owns — one LLM per device, one port per runtime family (vLLM 8001,
+TensorRT 8002) — not a launch fact, and WO-2-B2's `endpoint_port -> port`
+mapping over-reached. The cost was measured, not argued: a dev re-ingest
+overwrote an operator-written 8001 with the manifest's 8101 on two rows and
+**NULLed it entirely** on two more, because those profiles' `endpoint_port` is
+`UNRECORDED` in the freeze — which left them refusing generation on
+`REQUIRED_FIELD_NULL: port`. An evidenced `endpoint_port` is now
+`PROJECTION_EVIDENCE` on both the base and the overlay path: the manifest still
+says what the freeze observed, it just is not authority over what the row
+serves on now. Ports are written by `cli update-instance --port/--endpoint/
+--health-url`. A NULL port is still named in the `RESOLUTION_REQUIRED`
+worklist — M7 stopped the ingest *writing* the column, not *asking* about it.
+
+**`cli_flags` contract.** Two namespaces, validated on the write path by
+`launch_schema.validate_cli_flags` (not merely produced by the ingest — the
+column is free-form JSON and the next writer must not be able to reintroduce a
+flat key):
+
+```json
+{"runtime": {...},
+ "container": {"env": {...}, "env_names": [...], "mounts": {...}}}
+```
+
+`runtime` carries evidenced `launch.*` scalars that reach the serve command
+line, under manifest key names verbatim. `container` carries how the container
+is built around it: `mounts` as `name -> "host:container[:ro]"`, plus two
+environment shapes that differ by **secrecy**, not convenience (AP-5 WO-5-B0):
+
+| Key | Holds | Emitted as | Why |
+|---|---|---|---|
+| `env_names` | a NAME only | `--env NAME` | the variable's value is a credential; docker forwards whatever the device already holds, and the Registry never records it |
+| `env` | `NAME -> value` (both `str`) | `--env NAME=value` (shell-quoted) | the value IS the launch fact — `TIKTOKEN_RS_CACHE_DIR=/tiktoken-cache` points at a bind mount; it is anatomy, not a credential |
+
+A name matching a secret marker segment-wise (`TOKEN|SECRET|KEY|PASSWORD|PASS|
+CREDENTIAL`, split on `_`, case-insensitive) is refused by the validator in
+either shape. The two shapes must be **disjoint**: a name in both would emit
+`--env NAME` and `--env NAME=value` for one variable, and which docker keeps is
+an ordering accident. The ingest maps manifest `launch.environment` to `env`
+and **refuses the profile** on a secret name there — under the old names-only
+rule dropping it was safe because no value existed to leak; this shape holds
+values, so a secret name means the evidence file itself contains a credential.
+A non-`str` value refuses too: the value is rendered verbatim into a shell
+command line and there is no safe coercion to guess. Empty namespaces are
+omitted; a profile with neither is `{}`.
+
+A `mounts` mapping is normalised to its mount-string entries. The base
+manifest also uses that mapping for a *negative* assertion
+(`external_tiktoken_cache: false`, L57-58); such non-string entries are
+dropped and reported, never coerced — admitting them would make the map
+polymorphic to say something it already says by not containing the entry.
+
+**`target_common_frame` (AP-5 WO-5-B0, PL/PM2 ruling 2026-09-07).** The
+addendum may carry a top-level block scoped by `client_id`, whose `mounts`
+apply to every FROZEN profile of that client — including profiles the overlay
+says nothing about at all, which is the case that matters: the three rows that
+reached AP-5 with no HF-cache mount are exactly the three whose freeze recorded
+no mounts. The HF cache bind is Spark **target** anatomy (PRP §1 common docker
+frame, identical on all three surviving freeze containers), not runtime-family
+anatomy and not per-profile evidence; recording it six times would make six
+independently-editable copies of one fact. Frame and per-profile mounts are
+**unioned**: the same name with the same value is the expected case, not a
+collision, and the same name with a different value raises `MOUNT_CONFLICT` and
+refuses the profile — so the merge order is deliberately not load-bearing. A
+frame without a `client_id`, or a frame mount without a `source`, refuses the
+run.
+
+**`historical_mounts`.** A per-profile overlay key listing mounts the freeze
+observed and BL-050 does **not** carry forward. Never ingested, never
+projected; reported per mount name as `NOT_PERSISTED ... (HISTORICAL_NOT_
+PROJECTED)`. The live case is `trt-qwen30b-moe-fp4`'s
+`/tmp/bl052-qwen3-30b-a3b.yaml`, superseded by the generated
+`<container_name>.llmargs.yaml` and whose host file no longer exists — docker
+would bind an empty directory over it. It is a distinct key rather than an
+omission because "no such mount was observed" and "this mount was observed and
+is not carried forward" need different answers from a future reader.
+
+Three manifest value kinds, deliberately never collapsed:
+
+| Manifest | Meaning | Written as |
+|---|---|---|
+| a value | evidenced | the value (canonicalised via `launch_schema` where a token set exists) |
+| `UNRECORDED` | BL-052 evidenced nothing | SQL `NULL` — including over a stale legacy value, because a wrong value is worse than an absent one |
+| YAML `null` | evidenced ABSENCE | the explicit-absence token where the column has one (`none` for the parsers), else `NULL` |
+
+Rows are never created or deleted: a `FROZEN` key without a row is refused, and
+a `model.artifact` or `runtime.family` that disagrees with the row refuses that
+profile rather than rewriting either identity. `QUALIFICATION_CANDIDATE`
+profiles are skipped and reported. The patch is diffed against the live row, so
+a second run issues zero writes.
+
+Never written by the ingest: `max_seq_len` (retired, R4), the legacy
+`*_ui_value`/`*_ui_min` columns, sedcard fields other than `quantization`,
+worker governance, and `kv_cache_budget_default` — a tested ceiling is not a
+default ruling (manifest L16/L63). **Ruled in AP-4 (D7):** the default is a
+FROZEN launch value written by the operator through
+`update-instance --kv-cache-budget-default`; `*_ui_max` is a ceiling and is
+never a default source. `update-instance` no longer offers `--max-seq-len`
+(reader-less column, R4); `add-instance` still sets it at insert.
+
+The report carries, per profile, `profile_revision` before/after, columns
+written/NULLed, `cli_flags` keys, `NOT_PERSISTED` (evidenced but deliberately
+dropped), `UNMAPPED` (evidenced with no rule — escalates rather than being
+guessed into a column), and `RESOLUTION_REQUIRED`: launch-relevant columns still
+NULL, derived from `GENERATOR_RELEVANT_PROFILE_FIELDS` so the worklist cannot
+drift from what the generator reads. A non-empty worklist is not a failure.
+
+---
+
+## Client release generator (BL-050 AP-2 WO-2-B3)
+
+`generator/` turns canonical rows into the artefacts a Device Agent runs.
+CLI: `generate --client <id> --out <dir> [--dry-run]`. Exit 0 only when every
+selected profile generated.
+
+Output is FLAT: `<profile_id>.yaml` Specs, `<container>_start.sh`,
+`<container>.llmargs.yaml` (TensorRT only), `<family>_stop.sh`. The deploy build
+consumes exactly this directory and splits it into `profiles/specs` +
+`profiles/scripts`.
+
+`ReleaseResult.profile_bundle_id` (BL-050 AP-4) is the full sha256 identity of
+the artefact set — sorted relative paths + exact bytes, length-framed. Computed
+from `files`, so a dry run reports the id the written release would carry and an
+operator can see whether a release would change before anything touches disk. It
+equals `manifests.compute_profile_bundle_id()` over the written directory, which
+is what the bundle builder stamps into `profile-manifest.json`; the digest
+contract lives in `deploy/manifests.py` and is imported lazily, as `verify_specs`
+already does.
+
+| Piece | Where | What |
+|---|---|---|
+| orchestration | `generator/core.py` | emitter dispatch, required-field refusal, collision guard, all-or-nothing write, `verify_specs` |
+| vLLM emitter | `generator/vllm.py` | Spec + start script; `required_fields`; quantization flag lookup |
+| TensorRT-LLM emitter | `generator/tensorrt.py` | Spec + start script + derived `LlmArgs` config; argv/config split |
+| script frame | `generator/scripts.py` | docker anatomy, labels, run manifest, family stop script |
+| serialisation | `spec_generator.py` | `_derive_filename` (PK + `.yaml`), `_spec_to_yaml` |
+
+**Refusal over invention.** An emitter declares the fields it cannot produce a
+correct artefact without; a NULL among them refuses that profile by name and
+field. No legacy default, no runtime default, no plausible number — each would
+yield a file that looks launchable and is not. vLLM requires
+`kv_cache_budget_default, context_ui_max, kv_cache_budget_ui_max,
+container_name, container_image, port, dtype, kv_cache_dtype, tool_parser,
+reasoning_parser`. `quantization`, `model_revision` and `served_model_name` are
+optional: their flags are simply omitted when NULL. A runtime with no
+registered emitter refuses loudly rather than being skipped.
+
+**Determinism.** Same rows in, same bytes out: sorted emission, fixed key
+order, no timestamp/hostname/run-id anywhere in the output. That is what makes
+`metadata.profile_revision` an honest claim — a changed generator-relevant
+field must change the bytes, and a test asserts it.
+
+**All-or-nothing.** Files reach disk only after every selected profile emitted
+and the collision check passed. Two profiles deriving the same filename fail
+the **whole** set: a release where one script silently overwrote another is
+not partially correct, and the operator cannot see which half survived.
+
+**Verification uses the real contract.** `verify_specs(out_dir)` calls the
+Device Agent's own `_validate_spec` and its `resolve` (pointing the loader's
+`SPECS_DIR` at the release) rather than restating the rules. A local copy would
+drift and would prove only that the generator agrees with itself. The resolver
+dry-run runs on the Spec's own `defaults.kv_cache_budget`, which additionally
+proves the default survives the constraints that same Spec declares.
+
+**Emitter constants (no canonical column carries them).**
+`constraints.kv_cache_budget.base_range.min = 0.5`, `step = 0.05` — the
+unanimous precedent of the four hand-written vLLM Specs. The *ceiling* is not a
+constant: it is the row's `kv_cache_budget_ui_max`.
+
+**Quantization is a lookup, not a transformation.** `modelopt_nvfp4` projects
+to `--quantization modelopt` while `modelopt_fp4` projects to itself; `mxfp4`
+and `fp8_checkpoint` emit no flag at all (self-describing checkpoints). No rule
+derives one from the other — the table is evidenced per profile (WO-2-C).
+
+**One fact, one source.** `--trust-remote-code` and `--enable-auto-tool-choice`
+are *not* hardcoded despite appearing in every evidenced launch: they are
+evidenced facts living in `cli_flags.runtime`. Emitting them from a template as
+well would be two spellings of one fact. Conversely `-e HF_TOKEN` *is* family
+anatomy — present in all three freeze containers, and a credential the Registry
+deliberately never stores.
+
+**Secrets are sourced, never inlined.** Generated scripts `.`-source
+`$HOME/.config/gepetto/secrets.env` and forward secret-valued variables by
+name (`--env NAME`, from `cli_flags.container.env_names` and the family
+`HF_TOKEN`). No credential value ever reaches a generated file.
+
+**Non-secret env values are emitted, because forwarding them forwards
+nothing.** `cli_flags.container.env` renders as `--env NAME=value`, the value
+passed through `shlex.quote` (POSIX rules on every host — the script is bash
+wherever it was generated). WO-5-A E3 is the case: `trt-gptoss120b` declared
+`TIKTOKEN_RS_CACHE_DIR` under `env_names`, so the script emitted a bare
+`--env TIKTOKEN_RS_CACHE_DIR` that forwarded nothing, because no device sets
+that variable — while the cache it names *was* bind-mounted at
+`/tiktoken-cache`. Emission order is family names, then `env`, then
+`env_names`, first writer wins, so a row naming a family variable cannot
+shadow the mechanism a secret travels by.
+
+**Mounts deduplicate on the bind spec, not the key.** A `target_common_frame`
+and a profile's own evidence can name one bind under different keys
+(`hf_cache` / `cache`); two identical `--volume` lines are not an error docker
+reports, they just read like two different facts in the run record.
+
+**Provenance that outlives the container.** Every launch carries
+`--label gepetto.profile_id` / `--label gepetto.profile_revision` and writes
+`/tmp/gepetto_run_<container>.json` including the revision. WO-2-C's lesson:
+every fact recoverable two weeks after the BL-052 freeze came from
+`docker inspect`; every fact lost came from a file. No `--rm`, so the container
+survives its own exit and stays inspectable.
+
+---
+
+### TensorRT-LLM emitter (WO-2-B4)
+
+`generator/tensorrt.py`, registered for `runtime == "tensorrt"`. Emits three
+artefacts per profile — Spec, `<container_name>.llmargs.yaml`,
+`<container_name>_start.sh` — plus the family `trt_stop.sh`.
+
+**One mechanism, not two.** The frozen BL-052 launches disagreed with each
+other: `trt-gptoss120b` put every LlmArgs value on argv; `trt-qwen30b-moe-fp4`
+split four into a mounted `--config` YAML and pinned the revision under
+`--hf_revision`. Ruling D7 R8-R12 collapses that, and the emitter implements
+it: **every** profile gets a derived config and a `--config`; `--revision` is
+the one canonical revision flag; quantization is never projected (TensorRT-LLM
+reads it from the checkpoint — evidenced by its absence from both frozen argv,
+including the NVFP4 profile).
+
+**argv vs config is a contract, not a style.** The three positionals are the
+Agent's runtime-overridable surface, so `free_gpu_memory_fraction`,
+`max_seq_len` and `max_batch_size` stay on the command line where `$1 $2 $3`
+reach them. Everything else the row carries goes in the config. **No fact is
+written in both places** — a value present twice is a value that will
+eventually disagree with itself, and the config silently wins, so the argv
+would lie. A test asserts the two sets are disjoint for both fixtures.
+
+| Fact | Projection |
+|---|---|
+| `kv_cache_budget_default` / operator override | `--free_gpu_memory_fraction $1` |
+| `context_ui_max` | `--max_seq_len $2` |
+| `cli_flags.runtime.max_batch_size` | `--max_batch_size $3`, and Spec `qualified.batch_size` |
+| `cli_flags.runtime.trust_remote_code` | `--trust_remote_code`, iff true |
+| other `cli_flags.runtime` scalars/bools | the derived config YAML |
+| `model_revision` | `--revision`, omitted when NULL |
+| `tool_parser` / `reasoning_parser` | `--tool_parser` / `--reasoning_parser` (underscores, unlike vLLM); `none` and `runtime_native_harmony` emit nothing |
+| `quantization` | never projected |
+| `dtype`, `kv_cache_dtype` | never written — absent means "let LlmArgs default"; emitting the `auto` the runtime resolved to would record a runtime default as evidence |
+
+Spec differences from vLLM: `qualified.batch_size` replaces
+`qualified.kv_cache_dtype` (the Agent's own rule for non-vLLM specs), and
+`exec_template.argv` is `['{kv_cache_budget}','{max_context}','{batch_size}']`.
+
+The config is mounted from the release directory the script ships in
+(`$(dirname "$0")`) to a fixed container path, and the script aborts before
+`docker run` if it is missing. `verify_specs` excludes `*.llmargs.yaml` by
+name, so a genuinely broken Spec still fails loudly rather than being quietly
+reclassified as not-a-Spec.
+
+**Required fields** (NULL ⇒ refuse): `kv_cache_budget_default`,
+`context_ui_max`, `kv_cache_budget_ui_max`, `container_name`,
+`container_image`, `port`, `tool_parser`, `reasoning_parser`, and the nested
+`cli_flags.runtime.max_batch_size`. Nested paths are resolved by
+`core.resolve_field`, so a fact living inside a JSON column refuses by name
+instead of crashing the emitter.
+
+**Facts projected nowhere are reported, not dropped.**
+`model_native_max_position_embeddings` is a property *of the model*, not a
+launch argument: it appears in neither frozen argv nor the evidenced config
+`carried_keys`, and writing it into the config would hand `trtllm-serve` a key
+it does not define.
+
+WO-2-B4 filed it under `cli_flags.runtime` and excluded it again at emit time,
+so it surfaced through `ReleaseResult.notes` on every run. BL-050 AP-3
+WO-3-B1b reclassified it **NOT_PERSISTED** at ingest (`_LAUNCH_NOT_PERSISTED`
+in `manifest_ingest.py`): it is reported as
+`launch.model_native_max_position_embeddings` and never written, so the column
+carries no second spelling of a fact and the notes channel is silent. The
+emitter's `_NOT_A_LAUNCH_ARG` guard stays — a legacy row still holding the key
+must not project it. The operational ceiling the manifest states beside it
+(`max_seq_len` / `max_model_len`) is unaffected and still lands in
+`context_max_technical`.
 
 ---
 
@@ -212,10 +611,125 @@ Before each destructive operation (import, delete, baseline restore) `tooling._a
 
 | Property | Rule |
 |---|---|
-| Location | `store.db_path.parent / "backups"`, derived **per call** from the store in use — a `RegistryStore` on a non-default `db_path` backs itself up beside *that* database, not beside the default one. For the default store that is `Gepetto/EC/registry/data/backups/`. |
+| Location | `store.db_path.parent / "backups"`, derived **per call** from the store in use — a `RegistryStore` on a non-default `db_path` backs itself up beside *that* database, not beside the default one. For the default store that is `state_root.registry_backups_dir()` (BL-050 AP-3: the default `db_path` now resolves from `paths.data_dir`, so this per-call derivation follows it there without changing). |
 | Name | `registry_<YYYYmmdd>_<HHMMSS>_<operation>.json`, UTC |
 | Retention | The newest `tooling.BACKUP_KEEP_LAST` = **20** survive, ordered by the timestamp in the name with mtime breaking ties. Rotation runs after a successful write and can never remove the snapshot just written. Files not matching the name pattern are never removed. |
 | Failure | A failed *write* returns `None`; `cli.cmd_import_baseline` treats that as fail-closed and refuses to clear the registry. A failed *rotation* is logged and swallowed — housekeeping must not turn a successful backup into a refused restore. |
+
+---
+
+## Fresh-host provisioning
+
+The sequence that takes a machine with a checkout and no live state to a host
+that can generate a release and converge it onto a device. Every step below was
+replayed against a scratch state root (BL-050 AP-5 WO-5-B1); the outputs quoted
+are that replay's, not a reconstruction.
+
+Prerequisite: `.venv` provisioned, `$env:PYTHONPATH = "D:\Gepetto_Os"`, all
+commands run from the repository root with `.\.venv\Scripts\python.exe`.
+
+**1 — Name the state root.** `paths.data_dir` in `runtime.local.json`
+(gitignored), an **absolute path outside every worktree of this repository**.
+Nothing below works from the dev default: `is_external_state_root()` answers
+`False` inside a checkout and every remote leg refuses. Verify before going on —
+the predicate judges a not-yet-existing root by its nearest existing ancestor,
+so it answers correctly here:
+
+```
+resolve_state_root()      -> D:\Gepetto_State
+is_external_state_root()  -> True
+```
+
+Contract and the full truth table: `Gepetto/config/FACT_SHEET.md` § *State root*.
+
+**2 — Classify.** `python -m Gepetto.persistence status` names the gap and its
+own recovery command; there is no auto-create and no auto-migrate at boot.
+
+```
+registry | db_missing | current=- | expected=10
+  failure_class: missing_empty | boot: yes
+  recovery: python -m Gepetto.persistence migrate up --db registry
+```
+
+**3 — Create the schema.** `python -m Gepetto.persistence migrate up --db registry`
+→ `registry: applied 001, 002, ... 010`. The store creates the parent directory;
+the state root does not have to exist beforehand.
+
+**4 — Stamp identity.** `python -m Gepetto.persistence stamp --db registry`.
+Without it the next step refuses:
+
+```
+Refusing import: No identity stamp (...\registry.db). Expected role='registry' owner='EC'.
+```
+
+Pass `--db registry`. The bare form stamps **every** managed DB (governance,
+access) — idempotent for an identical identity, but it is not this host's
+registry provisioning talking.
+
+**5 — Restore the curated baseline.**
+`python -m Gepetto.EC.registry.cli import-baseline --no-reconcile` → *Baseline
+restored: 6 instances*, with a pre-restore auto-backup written beside the new
+database. `--no-reconcile` because there is no binding yet and nothing to
+converge onto.
+
+**6 — Provision the per-host operator fields.** ⚠ **This is the step a fresh
+host cannot skip.** `container_name` and `port` are not `seedable-public`, so no
+restore supplies them, and the release generator refuses a row without either:
+
+```
+python -m Gepetto.EC.registry.cli update-instance <profile_id> \
+    --container-name <name> --port <port> --no-reconcile
+```
+
+`--no-reconcile` on each write, then converge once at the end. Run
+`reconcile --all` before this step and the answer is **`REFUSED`, exit 3** —
+not `PROVISIONING_REQUIRED` — because `container_name` is outside
+`PROVISIONABLE_FIELDS` (`{port, kv_cache_budget_default}`) and the
+classification is all-or-nothing per client. Exit 3 stops a startup campaign.
+`kv_cache_budget_default` *is* carried by the baseline and is non-NULL after a
+restore; set it only where the ruled ceiling differs from the seeded one.
+
+**7 — Ingest the frozen launch manifest**, if this host owns one:
+`python -m Gepetto.EC.registry.cli ingest-manifest <manifest.yaml> [--addendum <overlay.yaml>] --no-reconcile`.
+This is what fills `cli_flags` (mounts, env, launch args); a baseline-only host
+generates valid artefacts without it, but not the ones a real device was
+observed running. The ingest deliberately does not refresh
+`seeds/registry_baseline.json` — see *Pending architectural items*.
+
+**8 — Place the deployment binding.** `deployment_targets.yaml` on the **state
+root** (`deployment_binding_path()`), not beside the device-agent code — it is
+operator state. Template:
+`Gepetto/EC/device_agents/deploy/deployment_targets.yaml.template`.
+Mandatory keys: `target_type`, `host`, `ssh_user`, `client_id`, `agent_id`,
+`device_id`, `device_name`, `uv_bin`. `device_id` is a provisioned value, never
+derived from the hostname.
+
+Until the file exists, `reconcile --all` reports `UNBOUND` **with** a
+`profile_bundle_id` — generation runs before the binding is consulted, so an
+operator sees what the device *would* receive before there is a device:
+
+```
+  internal_2  UNBOUND   6 profile(s)  2d3b18214325
+                no deployment binding configured for this client
+```
+
+**9 — First deploy.** Generate, build, push:
+
+```powershell
+python -m Gepetto.EC.registry.cli generate --client <client_id> --out <release_dir>
+python -m Gepetto.EC.device_agents.deploy build --kind full `
+    --profiles-dir <release_dir> --client-id <client_id> --target-type <type>
+python -m Gepetto.EC.device_agents.deploy deploy --target <binding_name> --bundle <tar.gz>
+```
+
+`deploy bootstrap --target … --bundle …` replaces the last line for a device
+that has never been provisioned (one-time, interactive: it writes
+`identity.json` from the binding's identity inputs).
+
+**10 — Prove convergence.** `python -m Gepetto.EC.profiles reconcile --all --json`
+must answer `UNCHANGED` for the client with the same `profile_bundle_id` the
+build carried. Anything else after a successful deploy is bundle-id drift, not a
+provisioning step that was missed.
 
 ---
 
@@ -234,7 +748,7 @@ External imports of registry classes (all read-only or status-write):
 | `EC/router/core/_reconciler.py` | `RuntimeLifecycleStore` | `mark_dead_runtime_off` — sole dead-runtime writer |
 | `EC/router/core/runtime_manager.py` | `RuntimeLifecycleStore` | `mark_alive_runtime_running` — sole attach writer |
 
-`RegistryTooling` is currently used only by `cli.py`. No production write path beyond CLI exists today.
+`RegistryTooling` is used by `cli.py` and by `manifest_ingest.py`, which the CLI drives. `EC/profiles` is the trigger seam's consumer: it never writes to the Registry, it is *called* by the post-commit hook the CLI composition wires in (BL-050 AP-3 WO-3-B2, live since AP-5). Direction stays one-way — `EC/registry` imports `EC/profiles`, never the reverse.
 
 ---
 
@@ -242,9 +756,12 @@ External imports of registry classes (all read-only or status-write):
 
 | Item | What |
 |------|------|
-| `spec_generator.py` | Three public functions (`generate_spec`, `generate_specs`, `verify_specs`) raise `NotImplementedError` pending BL-050 reactivation. Helper functions + result dataclasses preserved. |
-| `fc_parser` backfill / wiring | 22/22 NULL rows, no productive reader. Decision absorbed into BL-050 Concept Pass. |
-| `RegistryTooling` adoption | Today only `cli.py` writes through Tooling. Other write-needing consumers either don't exist yet (BL-050 will be one) or bypass validation. Worth a watch. |
+| `spec_generator.py` | CLOSED by BL-050 AP-2 WO-2-B3: the stubs are gone and generation lives in `generator/`. The module keeps `_derive_filename` / `_spec_to_yaml` (imported by the generator) and the reference-comparison helpers. |
+| `fc_parser` backfill / wiring | CLOSED by BL-050 AP-2: column dropped in migration 010, superseded by `tool_parser` + `reasoning_parser`. |
+| `RegistryTooling` adoption | `cli.py` and `manifest_ingest.py` (BL-050 AP-2 WO-2-B2) write through Tooling, and since AP-X the write-surface guard resolves the RECEIVER rather than the method name — so a facade call is no longer indistinguishable from a raw one and the two files are no longer allowlisted. Other write-needing consumers either don't exist yet or bypass validation. Worth a watch. |
+| `max_seq_len` retained column | CLOSED by BL-050 AP-X: dropped in migration 011 once it had no semantic reader left. The downstream DTO field names (`ProfileConfig.max_seq_len`, `UnifiedProfileDTO.max_seq_len`) keep the name and are fed from `context_ui_max`. |
+| Seed baseline vs ingested state | The manifest ingest deliberately does NOT refresh `seeds/registry_baseline.json` — a curated write never auto-refreshes the git baseline (pinned by the write-surface guard). After an ingest the seed is behind the DB until an operator runs `python -m Gepetto.persistence export-baseline --db registry`. |
+| `port` is not in the baseline | `port`/`endpoint`/`health_url` are not classified `seedable-public`, so they are absent from `seeds/registry_baseline.json` and an `import-baseline` neither carries nor restores them. Since M7 the ingest does not write them either: they are purely operator-local state, set once per host through `update-instance`. Moving `port` from per-row to client/binding level stays an AP-X-4 candidate. |
 
 ---
 

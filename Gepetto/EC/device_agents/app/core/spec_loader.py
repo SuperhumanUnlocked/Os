@@ -35,11 +35,22 @@ import yaml
 
 logger = logging.getLogger("spark-agent.spec_loader")
 
-# Specs dir: GEPETTO_SPECS_DIR wins (the deployed unit always sets it); otherwise the
-# repo-local dev default. Single dev target (dgx_spark), so the checked-in target bundle
-# is the default and local runs need no per-machine config.
+# Specs dir: GEPETTO_SPECS_DIR wins (the deployed unit always sets it); otherwise a
+# repo-local dev default under var/, which is gitignored and is already where the
+# build writes its artefacts.
+#
+# There are no checked-in Specs any more (BL-050 AP-4): they are GENERATED from the
+# Registry, so a hand-maintained copy in the tree could only drift from the rows that
+# are their source of truth. A dev run therefore either sets GEPETTO_SPECS_DIR or
+# generates a release into this path:
+#
+#     python -m Gepetto.EC.registry.cli generate --client <id> --out Gepetto/var/dev-release
+#
+# When neither has happened the directory simply does not exist, and load_spec raises
+# SpecsDirNotFoundError naming the variable to set -- the same behaviour it always had
+# for a missing directory.
 _DEV_DEFAULT_SPECS_DIR = (
-    Path(__file__).parent.parent.parent / "targets" / "dgx_spark" / "specs"
+    Path(__file__).parent.parent.parent.parent.parent / "var" / "dev-release"
 )
 SPECS_DIR = (
     Path(os.environ["GEPETTO_SPECS_DIR"])

@@ -185,14 +185,25 @@ def _instance_to_profile(
             RuntimeCapability.HEAVY_INFERENCE, health_url
         ).endpoint
 
-    max_seq_len = inst.max_seq_len
+    # Context ceiling source: context_ui_max, the Assessment-Center-written
+    # bound, since BL-050 AP-2. The legacy source max_seq_len is retained as
+    # a column for backup round-trip but is no longer read here — it had no
+    # writer tied to the launch evidence, so two columns claimed to be the
+    # context ceiling and only one of them was maintained.
+    #
+    # ProfileConfig.max_seq_len keeps its name deliberately: it is the
+    # Router's own vocabulary for the projected ceiling, consumed by the
+    # truncation budget and by runtime_manager's resolved-context check.
+    # Renaming the projection field would be a Router API change, which
+    # this is not.
+    max_seq_len = inst.context_ui_max
     if (
         isinstance(max_seq_len, bool)
         or not isinstance(max_seq_len, int)
         or max_seq_len < 1
     ):
         raise RegistryProfileProjectionError(
-            inst.runtime_profile_id, "max_seq_len"
+            inst.runtime_profile_id, "context_ui_max"
         )
 
     try:

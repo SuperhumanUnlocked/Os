@@ -14,23 +14,41 @@ Maturity: "3 - Review"
 Status: "Active"
 Summary: >
   Loads a machine-local deployment binding (host/ssh/service users + identity
-  inputs) from deployment_targets.local.yaml, applies documented defaults, and
-  reads the target-type manifest. Structured errors name exactly what is missing.
+  inputs) from deployment_targets.yaml on the configured state root, applies
+  documented defaults, enumerates all bindings by client_id, and reads the
+  target-type manifest. Structured errors name exactly what is missing.
 DocID: "da-binding-001"
 Visibility: "Visible"
-Calls: []
+Calls: ["Gepetto.Persistence"]
 DependsOn:
   - "pip:pyyaml"
+  - "Gepetto.Persistence"
 ---
+
+Runs on the MainHost only: `deploy/` drives a deployment, and the device bundle
+carries `app/` alone (`build.py`), so the state-root import below never has to
+resolve on a device.
 """
 
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Optional
 
 import yaml
 
+from Gepetto.persistence.state_root import deployment_binding_path
+
+# Still the anchor for target-type MANIFESTS, which are source artifacts that
+# travel with the checkout (`load_target_manifest` below).
 _DA_ROOT = Path(__file__).resolve().parents[1]
-_DEFAULT_BINDING_PATH = _DA_ROOT / "deployment_targets.local.yaml"
+
+# BL-050 AP-3: the binding file is operator state (hosts, users, provisioned
+# ids), not a source artifact, and it moved from `<device_agents>/` onto the
+# configured state root. As in `EC/registry/store`, the name survives as an
+# OVERRIDE SLOT rather than a value: `None` means "ask the resolver", which
+# happens per call, so importing this module still reads no config. The two
+# `test_deploy_ops` cases that point it at an absent file keep working.
+_DEFAULT_BINDING_PATH: Optional[Path] = None
 
 # Deploy-time INPUT only. Runtime identity truth is identity.json on the device
 # (D-8); device_id is provisioned, NEVER derived from hostname.
@@ -57,17 +75,34 @@ class Binding:
     defaults_applied: list = field(default_factory=list)
 
 
-def load_binding(target_name: str, path=None) -> Binding:
-    path = Path(path) if path else _DEFAULT_BINDING_PATH
+def _resolve_binding_path(path=None) -> Path:
+    """The binding file to read: explicit argument, else the override slot,
+    else the configured state root. Resolved per call, never at import."""
+    if path:
+        return Path(path)
+    if _DEFAULT_BINDING_PATH is not None:
+        return Path(_DEFAULT_BINDING_PATH)
+    return deployment_binding_path()
+
+
+def _read_binding_doc(path: Path) -> dict:
+    """Parse the binding file into its raw `{name: entry}` mapping.
+
+    Shared by `load_binding` and `list_bindings` so both report a missing or
+    malformed file in exactly the same words — an enumeration that failed
+    differently from the load would send an operator looking for two faults.
+    """
     if not path.is_file():
         raise BindingError(f"binding file not found: {path}")
     doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    if target_name not in doc:
-        raise BindingError(
-            f"unknown target '{target_name}'; known targets: {sorted(doc) or '(none)'}"
-        )
-    entry = doc[target_name] or {}
+    if not isinstance(doc, dict):
+        raise BindingError(f"binding file is not a mapping of targets: {path}")
+    return doc
 
+
+def _build_binding(target_name: str, entry: dict) -> Binding:
+    """Validate one raw entry and apply the documented defaults."""
+    entry = entry or {}
     missing = [f for f in _MANDATORY if not entry.get(f)]
     if missing:
         raise BindingError(
@@ -97,6 +132,49 @@ def load_binding(target_name: str, path=None) -> Binding:
         uv_bin=entry["uv_bin"],
         defaults_applied=defaults,
     )
+
+
+def load_binding(target_name: str, path=None) -> Binding:
+    path = _resolve_binding_path(path)
+    doc = _read_binding_doc(path)
+    if target_name not in doc:
+        raise BindingError(
+            f"unknown target '{target_name}'; known targets: {sorted(doc) or '(none)'}"
+        )
+    return _build_binding(target_name, doc[target_name])
+
+
+def list_bindings(path=None) -> dict:
+    """Every binding in the file, keyed by ``client_id``.
+
+    Keyed by `client_id` rather than by target name because the callers this
+    exists for (BL-050 WO-3-B2: reconciler and CLI) start from a client
+    identity observed in the registry and need the deployment that owns it —
+    the target name is a local label, and looking one up by scanning would put
+    the same loop in every consumer.
+
+    A duplicate `client_id` is a `BindingError`, not a silent last-wins
+    overwrite: two deployments claiming one client is a provisioning fault the
+    operator must see, and the collapsed mapping would hide exactly the
+    deployment that got dropped. The message names both target names.
+
+    Every entry is validated through the same path as `load_binding`, so an
+    enumeration cannot yield a `Binding` that a direct load would reject.
+    """
+    doc = _read_binding_doc(_resolve_binding_path(path))
+    bindings: dict[str, Binding] = {}
+    owner: dict[str, str] = {}
+    for target_name in sorted(doc):
+        binding = _build_binding(target_name, doc[target_name])
+        previous = owner.get(binding.client_id)
+        if previous is not None:
+            raise BindingError(
+                f"duplicate client_id '{binding.client_id}' in {_resolve_binding_path(path)}: "
+                f"claimed by targets '{previous}' and '{target_name}'"
+            )
+        owner[binding.client_id] = target_name
+        bindings[binding.client_id] = binding
+    return bindings
 
 
 def load_target_manifest(target_type: str) -> dict:

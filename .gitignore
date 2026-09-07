@@ -2,6 +2,8 @@
 # Created: 2025-10-09
 
 # Machine-local device-agent deployment bindings (host/user/ids); use the .template
+# BL-050 AP-3: moved onto the state root (paths.data_dir); the old path stays
+# ignored so a stale copy in a long-lived worktree is never committed.
 Gepetto/EC/device_agents/deployment_targets.local.yaml
 
 
@@ -100,6 +102,11 @@ Gepetto/EC/caddy/runtime/
 # Gepetto Portability (Phase 2.10)
 # ============================================
 Gepetto/config/runtime.local.json
+# Also the Productive-State-Root in dev/test (BL-050 AP-3): paths.data_dir
+# resolves to Gepetto/var/data, holding the registry database with its
+# backups and snapshots and the deployment binding. Live operator state,
+# never a source artifact -- a productive runtime.local.json points it
+# outside every worktree instead.
 Gepetto/var/
 Gepetto/Epoptis/dependency_reporting/reports/
 Gepetto/Epoptis/dependency_reporting/.upstream_cache/

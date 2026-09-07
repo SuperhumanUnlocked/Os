@@ -900,7 +900,11 @@ def _build_profiles_from_registry(
             device=inst.device,
             runtime_profile_id=inst.runtime_profile_id,
             runtime_status=inst.runtime_status,
-            max_seq_len=inst.max_seq_len,
+            # DTO field name is wire vocabulary and stays; the value comes from
+            # context_ui_max since BL-050 AP-2 R4. The legacy max_seq_len column
+            # is retained for backup round-trip only and has no writer tied to
+            # launch evidence.
+            max_seq_len=inst.context_ui_max,
             capabilities=semantic_caps,
             governance_status=inst.worker_status,
             # One ceiling rule, one owner: resolve_context_limit is the canonical

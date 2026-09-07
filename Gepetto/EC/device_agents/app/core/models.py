@@ -313,6 +313,11 @@ class InfoResponse(BaseModel):
     No status field (liveness lives on /health)."""
     agent_version: Optional[str] = None
     profile_bundle_version: Optional[str] = None
+    # Content identity of the linked profile release (BL-050 AP-4). The deploy
+    # asks for exactly this after a profiles-only flip; null means the release
+    # predates the field, which the caller must treat as "cannot verify" rather
+    # than as a mismatch.
+    profile_bundle_id: Optional[str] = None
     release_id: Optional[str] = None
     platform: Optional[str] = None
     target_type: Optional[str] = None

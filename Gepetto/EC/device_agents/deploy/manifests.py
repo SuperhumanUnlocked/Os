@@ -13,9 +13,10 @@ Owner: "Mirko Kubin"
 Maturity: "3 - Review"
 Status: "Active"
 Summary: >
-  Deploy-side manifest models (ReleaseManifest, ProfileManifest) and pure
-  validators: spec/start-script pairing, sha256 compute/verify over a root,
-  and a min-agent-version gate. No side effects beyond reading given paths.
+  Deploy-side manifest models (ReleaseManifest, ProfileManifest), the split
+  release identities (profile_bundle_id / agent_payload_id / release_id), and
+  pure validators: spec/start-script pairing, sha256 compute/verify over a
+  root, and a min-agent-version gate. No side effects beyond reading paths.
 DocID: "da-deploy-manifests-001"
 Visibility: "Visible"
 Calls: []
@@ -56,6 +57,14 @@ class AgentInfo(BaseModel):
     target_type: str
 
 
+DEFAULT_MIN_AGENT_VERSION = "1.0.8"
+
+# How much of agent_payload_id goes into the human-facing release_id. The full
+# digest always travels in the manifest; this prefix exists only so a directory
+# name stays readable. Never compare on the prefix.
+RELEASE_ID_DIGEST_CHARS = 12
+
+
 class SourceProvenance(BaseModel):
     """Where a bundle came from. Metadata only — never part of file hashing."""
 
@@ -72,6 +81,12 @@ class ReleaseManifest(BaseModel):
     # Additive-optional: bundles built before AP-6 carry no source block and
     # must keep parsing. None also covers a build outside a git checkout.
     source: SourceProvenance | None = None
+    # Full digest of the agent payload (BL-050 AP-4). release_id carries only
+    # its first RELEASE_ID_DIGEST_CHARS, so the manifest is the only place the
+    # comparable value exists. Additive-optional for the same reason as
+    # `source`: a manifest already installed on a device predates this field
+    # and must keep parsing.
+    agent_payload_id: str | None = None
 
 
 class ProfileEntry(BaseModel):
@@ -79,13 +94,93 @@ class ProfileEntry(BaseModel):
     spec: str
     start_script: str
     stop_script: str
+    # TensorRT profiles carry a derived LlmArgs config alongside the start
+    # script; vLLM profiles carry none, so this stays optional rather than
+    # forcing an empty string onto the families that have no such file.
+    config: str | None = None
 
 
 class ProfileManifest(BaseModel):
+    # Metadata, not identity: a rebuild on a later day moves bundle_version
+    # while identical content leaves profile_bundle_id where it was.
     bundle_version: str
-    min_agent_version: str
+    min_agent_version: str = DEFAULT_MIN_AGENT_VERSION
     entries: list[ProfileEntry]
     files: list[FileEntry]
+    # Identity of exactly this profile set (BL-050 AP-4). Additive-optional so
+    # a profile manifest already on a device keeps parsing; every manifest this
+    # module's builders emit carries both.
+    profile_bundle_id: str | None = None
+    client_id: str | None = None
+
+
+# === Release identity (BL-050 AP-4) ===
+#
+# Two independent identities, so a profile change and an agent change move
+# different values:
+#
+#   profile_bundle_id  content of the generated profile release (paths + bytes)
+#   agent_payload_id   content of the agent part (paths + their sha256 entries)
+#
+# Both are FULL sha256 hex. release_id embeds only a prefix of agent_payload_id
+# and exists to name a directory; identity comparisons use the full digest from
+# the manifest, never the prefix and never release_id.
+#
+# Framing: each element contributes its length as an 8-byte big-endian prefix
+# before its bytes. Without that, ("ab", "c") and ("a", "bc") would hash alike,
+# and a path/content boundary would be forgeable by renaming a file.
+
+
+def _frame(hasher, path: str, payload: bytes) -> None:
+    encoded = path.encode("utf-8")
+    hasher.update(len(encoded).to_bytes(8, "big"))
+    hasher.update(encoded)
+    hasher.update(len(payload).to_bytes(8, "big"))
+    hasher.update(payload)
+
+
+def content_id(entries) -> str:
+    """Full sha256 over (path, payload) pairs, order-independent by sorting.
+
+    ``entries`` is any iterable of ``(relative_posix_path, bytes)``. An empty
+    iterable yields the sha256 of empty input -- a real, comparable digest, so
+    an empty release has an identity rather than a null.
+    """
+    hasher = hashlib.sha256()
+    for path, payload in sorted(entries, key=lambda item: item[0]):
+        _frame(hasher, path, payload)
+    return hasher.hexdigest()
+
+
+def compute_profile_bundle_id(root) -> str:
+    """Identity of a generated profile release: every file under ``root``, by
+    relative posix path and exact bytes.
+
+    Reads bytes rather than reusing compute_hashes so the digest cannot be
+    spoofed by a manifest that lists the wrong hash for a file.
+    """
+    root = Path(root)
+    return content_id(
+        (path.relative_to(root).as_posix(), path.read_bytes())
+        for path in root.rglob("*")
+        if path.is_file()
+    )
+
+
+def compute_agent_payload_id(files) -> str:
+    """Identity of an agent part, over its already-hashed manifest entries.
+
+    Takes ``list[FileEntry]`` rather than a directory: the entries are the
+    authoritative record of what the part contains, and they are computed once
+    at build time over exactly the files that ship.
+    """
+    return content_id((entry.path, entry.sha256.encode("ascii")) for entry in files)
+
+
+def make_release_id(agent_version: str, agent_payload_id: str) -> str:
+    """Directory / display name for an agent release. Carries the agent version
+    and a short digest prefix -- and, deliberately, nothing about profiles."""
+    return f"agent-{agent_version}-{agent_payload_id[:RELEASE_ID_DIGEST_CHARS]}"
 
 
 # === Validators (pure: read only the given paths, no writes) ===

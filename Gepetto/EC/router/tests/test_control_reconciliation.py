@@ -117,7 +117,8 @@ def _real_store(tmp_path, *, status, profile_id="vllm-real", **row_kw):
         container_name="vllm_real",
         start_script="vllm_start.sh",
         stop_script="vllm_stop.sh",
-        max_seq_len=32768,
+        # The projection reads context_ui_max since BL-050 AP-2.
+        context_ui_max=32768,
         # All four flags: CapabilitiesConfig requires every known one, so "{}"
         # would fail projection before the contract under test is reached.
         capabilities=_CAPABILITIES,
@@ -392,9 +393,9 @@ class TestCommitBeforePublish:
             store.close()
 
     def test_unprojectable_row_is_unresolved_without_committing(self, tmp_path):
-        """max_seq_len is required by the projection; a row that cannot become a
-        ProfileConfig must not be written to RUNNING either."""
-        store = _real_store(tmp_path, status="RUNNING", max_seq_len=None)
+        """context_ui_max is required by the projection; a row that cannot become
+        a ProfileConfig must not be written to RUNNING either."""
+        store = _real_store(tmp_path, status="RUNNING", context_ui_max=None)
         lifecycle = _RecordingLifecycle()
         m = _manager(lifecycle, registry_store=store, config=_real_config())
         try:
@@ -493,7 +494,7 @@ class TestAttachAgainstRealStore:
             device="spark", last_updated="2026-09-01T00:00:00Z",
             registered_at="2026-09-01T00:00:00Z", client_id="internal_2",
             endpoint="http://127.0.0.1:8002", container_name="broken_ctr",
-            max_seq_len=None, capabilities=_CAPABILITIES, runtime_status="OFF",
+            context_ui_max=None, capabilities=_CAPABILITIES, runtime_status="OFF",
         ))
         m = _manager(RuntimeLifecycleStore(store), registry_store=store,
                      config=_real_config())

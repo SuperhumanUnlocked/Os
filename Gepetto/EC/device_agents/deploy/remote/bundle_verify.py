@@ -14,8 +14,10 @@ Maturity: "3 - Review"
 Status: "Active"
 Summary: >
   On-target verifier: sha256 check of a bundle (or a single part) against its
-  manifest, minimal-SemVer min-agent gate, uv-version gate read from the
-  bundle's own dependency policy, and health polling. Stdlib only.
+  manifest with optional exact membership, minimal-SemVer min-agent gate against
+  the incoming or the INSTALLED agent, uv-version gate read from a dependency
+  policy, health polling, and the profiles-only activation probes
+  (wait-info-bundle, resolve-check). Stdlib only.
 DocID: "da-bundle-verify-001"
 Visibility: "Visible"
 Calls: []
@@ -41,6 +43,13 @@ from pathlib import Path
 RELEASE_MANIFEST_NAME = "release-manifest.json"
 PROFILE_MANIFEST_NAME = "profile-manifest.json"
 
+# Probe outcome that is neither pass nor fail: the agent could not be asked, or
+# answered without the field the probe needs. activate.sh turns this into
+# ACTIVATION_UNVERIFIED rather than into a rollback-worthy failure -- "I could
+# not check" and "I checked and it is wrong" are different facts, and a caller
+# that conflates them either rolls back a good release or keeps a bad one.
+EXIT_UNVERIFIABLE = 3
+
 
 # === sha256 verification ===
 
@@ -52,14 +61,24 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def verify_part(part_dir, manifest_path) -> list:
+def verify_part(part_dir, manifest_path, exact=False) -> list:
     """Recompute sha256 of every file listed in `manifest_path` under `part_dir`.
     Returns an error list ([] == valid). The manifest is never in its own file
-    list, so it is self-excluded."""
+    list, so it is self-excluded.
+
+    With ``exact=True`` the check also runs the other way: any file present under
+    `part_dir` and absent from the manifest is an error, named individually. The
+    listed-only walk cannot see an extra file, so without this a profile set that
+    gained a stray artefact verifies clean and the device runs something the
+    manifest never described.
+    """
     part_dir = Path(part_dir)
-    data = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+    manifest_path = Path(manifest_path)
+    data = json.loads(manifest_path.read_text(encoding="utf-8"))
     errors = []
+    listed = set()
     for entry in data.get("files", []):
+        listed.add(entry["path"])
         target = part_dir / entry["path"]
         if not target.is_file():
             errors.append("missing file: " + entry["path"])
@@ -70,16 +89,32 @@ def verify_part(part_dir, manifest_path) -> list:
                 "sha256 mismatch for %s: expected %s, got %s"
                 % (entry["path"], entry["sha256"], actual)
             )
+    if exact:
+        for path in sorted(part_dir.rglob("*")):
+            if not path.is_file() or path == manifest_path:
+                continue
+            relative = path.relative_to(part_dir).as_posix()
+            # The manifest is self-excluded wherever it sits inside the part.
+            if relative in (RELEASE_MANIFEST_NAME, PROFILE_MANIFEST_NAME):
+                continue
+            if relative not in listed:
+                errors.append("unlisted file: " + relative)
     return errors
 
 
-def verify_bundle(bundle_dir) -> list:
-    """Verify both parts of an extracted bundle (agent/ + profiles/)."""
+def verify_bundle(bundle_dir, profiles_only=False, exact=False) -> list:
+    """Verify an extracted bundle. Both parts by default; with
+    ``profiles_only`` the profiles part alone, which is what a profiles-only
+    bundle carries -- it has no agent/ to verify."""
     b = Path(bundle_dir)
-    return (
-        verify_part(b / "agent", b / "agent" / RELEASE_MANIFEST_NAME)
-        + verify_part(b / "profiles", b / "profiles" / PROFILE_MANIFEST_NAME)
+    errors = verify_part(
+        b / "profiles", b / "profiles" / PROFILE_MANIFEST_NAME, exact=exact
     )
+    if profiles_only:
+        return errors
+    return verify_part(
+        b / "agent", b / "agent" / RELEASE_MANIFEST_NAME, exact=exact
+    ) + errors
 
 
 # === minimal SemVer (dotted-int tuples; 1.10.0 > 1.9.0) ===
@@ -105,6 +140,26 @@ def check_version(bundle_dir, agent_version: str) -> bool:
         (Path(bundle_dir) / "profiles" / PROFILE_MANIFEST_NAME).read_text(encoding="utf-8")
     )
     return version_ge(agent_version, pm["min_agent_version"])
+
+
+def installed_agent_version(release_manifest_path) -> str:
+    """Agent version from an INSTALLED release manifest.
+
+    A profiles-only bundle carries no agent part, so the version the min-agent
+    gate must compare against is the one already on the device -- not one read
+    out of the incoming payload, which in that mode does not exist.
+    """
+    path = Path(release_manifest_path)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except OSError as e:
+        raise ValueError("cannot read installed release manifest %s: %s" % (path, e)) from e
+    except ValueError as e:
+        raise ValueError("malformed installed release manifest %s: %s" % (path, e)) from e
+    version = (data.get("agent") or {}).get("version")
+    if not version:
+        raise ValueError("no agent.version in installed release manifest %s" % (path,))
+    return version
 
 
 # === uv version gate ===
@@ -203,17 +258,107 @@ def wait_health(url: str, timeout: float, interval: float = 2.0, opener=None) ->
         time.sleep(interval)
 
 
+# === activation probes (profiles-only mode) ===
+#
+# Both probes ask the LIVE agent whether the flip actually took effect. They are
+# deliberately tri-state: pass, fail, or "could not establish". A profiles-only
+# activation performs no restart, so a probe that cannot reach the agent says
+# nothing about the flip -- and rolling back on that would be acting on absence
+# of evidence.
+
+
+def _http_json(url, payload=None, timeout=5, opener=None):
+    """GET (payload None) or POST JSON, returning the decoded body.
+
+    Raises on transport/HTTP/decode failure; callers classify. `opener` is
+    injectable so tests never open a socket.
+    """
+    import urllib.request
+
+    if opener is None:
+        opener = urllib.request.urlopen
+    if payload is None:
+        request = url
+    else:
+        request = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+    with opener(request, timeout=timeout) as response:
+        return json.loads(response.read().decode("utf-8"))
+
+
+def wait_info_bundle(url, expected_id, timeout, interval=2.0, opener=None):
+    """Poll /info until profile_bundle_id equals `expected_id`.
+
+    Returns 0 on match, 1 on a mismatch that persisted to the deadline, and
+    EXIT_UNVERIFIABLE when the agent never answered or answers without the
+    field at all. The last case is an agent too old to report it (the field
+    arrives with 1.0.8); refusing to guess is the point.
+    """
+    deadline = time.monotonic() + timeout
+    saw_response = False
+    saw_field = False
+    while True:
+        try:
+            body = _http_json(url, timeout=5, opener=opener)
+        except Exception:
+            body = None
+        if isinstance(body, dict):
+            saw_response = True
+            if "profile_bundle_id" in body:
+                saw_field = True
+                if body.get("profile_bundle_id") == expected_id:
+                    return 0
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(interval)
+    if not saw_response or not saw_field:
+        return EXIT_UNVERIFIABLE
+    return 1
+
+
+def resolve_check(url, profile_id, timeout=10, opener=None):
+    """POST /resolve for one profile; require a validated result.
+
+    Returns 0 when the agent validated the profile, 1 when it answered that it
+    did not, and EXIT_UNVERIFIABLE when it could not be asked -- an unreachable
+    agent is not evidence that the profile is bad.
+    """
+    try:
+        body = _http_json(
+            url, payload={"profile_id": profile_id, "overrides": {}},
+            timeout=timeout, opener=opener,
+        )
+    except Exception as e:
+        print("resolve-check %s: unverifiable: %s" % (profile_id, e), file=sys.stderr)
+        return EXIT_UNVERIFIABLE
+    if not isinstance(body, dict):
+        print("resolve-check %s: unverifiable: non-object body" % (profile_id,), file=sys.stderr)
+        return EXIT_UNVERIFIABLE
+    if body.get("validated") is True:
+        return 0
+    print(
+        "resolve-check %s: not validated: %s"
+        % (profile_id, body.get("errors") or body),
+        file=sys.stderr,
+    )
+    return 1
+
+
 # === CLI (set_defaults leaf dispatch) ===
 
 def _cmd_verify(args) -> int:
-    errors = verify_bundle(args.bundle)
+    errors = verify_bundle(args.bundle, profiles_only=args.profiles, exact=args.profiles)
     for e in errors:
         print(e, file=sys.stderr)
     return 0 if not errors else 1
 
 
 def _cmd_verify_part(args) -> int:
-    errors = verify_part(args.dir, args.manifest)
+    errors = verify_part(args.dir, args.manifest, exact=args.exact)
     for e in errors:
         print(e, file=sys.stderr)
     return 0 if not errors else 1
@@ -221,11 +366,22 @@ def _cmd_verify_part(args) -> int:
 
 def _cmd_check_version(args) -> int:
     try:
-        ok = check_version(args.bundle, args.agent_version)
+        agent_version = args.agent_version
+        if agent_version is None:
+            agent_version = installed_agent_version(args.installed)
+        ok = check_version(args.bundle, agent_version)
     except ValueError as e:
         print(str(e), file=sys.stderr)
         return 2
     return 0 if ok else 1
+
+
+def _cmd_wait_info_bundle(args) -> int:
+    return wait_info_bundle(args.url, args.bundle_id, args.timeout)
+
+
+def _cmd_resolve_check(args) -> int:
+    return resolve_check(args.url, args.profile_id)
 
 
 def _cmd_check_uv_version(args) -> int:
@@ -258,17 +414,43 @@ def _build_parser() -> argparse.ArgumentParser:
 
     p_verify = subs.add_parser("verify", help="sha256-verify an extracted bundle.")
     p_verify.add_argument("--bundle", required=True)
+    p_verify.add_argument("--profiles", action="store_true",
+                          help="Verify the profiles part only, with exact membership "
+                               "(a profiles-only bundle has no agent part).")
     p_verify.set_defaults(func=_cmd_verify)
 
     p_part = subs.add_parser("verify-part", help="sha256-verify one dir against a manifest file.")
     p_part.add_argument("--dir", required=True)
     p_part.add_argument("--manifest", required=True, help="Path to the manifest JSON.")
+    p_part.add_argument("--exact", action="store_true",
+                        help="Also fail on any file under --dir the manifest does not list.")
     p_part.set_defaults(func=_cmd_verify_part)
 
     p_ver = subs.add_parser("check-version", help="Gate: agent-version >= bundle min_agent_version.")
     p_ver.add_argument("--bundle", required=True)
-    p_ver.add_argument("--agent-version", dest="agent_version", required=True)
+    group = p_ver.add_mutually_exclusive_group(required=True)
+    group.add_argument("--agent-version", dest="agent_version", default=None)
+    group.add_argument("--installed", default=None,
+                       help="Path to the INSTALLED release-manifest.json; the agent "
+                            "version is read from it (profiles-only mode ships none).")
     p_ver.set_defaults(func=_cmd_check_version)
+
+    p_info = subs.add_parser(
+        "wait-info-bundle",
+        help="Poll /info until profile_bundle_id matches (exit 3 = unverifiable).",
+    )
+    p_info.add_argument("--url", required=True)
+    p_info.add_argument("--bundle-id", dest="bundle_id", required=True)
+    p_info.add_argument("--timeout", type=float, required=True)
+    p_info.set_defaults(func=_cmd_wait_info_bundle)
+
+    p_resolve = subs.add_parser(
+        "resolve-check",
+        help="POST /resolve for one profile; require validated (exit 3 = unverifiable).",
+    )
+    p_resolve.add_argument("--url", required=True)
+    p_resolve.add_argument("--profile-id", dest="profile_id", required=True)
+    p_resolve.set_defaults(func=_cmd_resolve_check)
 
     p_uv = subs.add_parser(
         "check-uv-version",

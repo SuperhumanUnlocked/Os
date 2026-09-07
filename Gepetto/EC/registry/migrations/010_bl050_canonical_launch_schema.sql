@@ -1,0 +1,105 @@
+-- ============================================================
+-- S0 Registry: BL-050 AP-2 — Canonical EC launch schema
+-- ============================================================
+-- Adds the seven canonical launch/identity columns that BL-052's
+-- frozen launch manifest evidences but runtime_instances could not
+-- hold, and drops the superseded single-slot fc_parser column.
+--
+-- Background (WO-2-A field delta):
+--   The BL-052 handoff manifest
+--   (D:\Gepetto_PM\Finished\BL-052_Frozen_Launch_Manifest.yaml)
+--   carries 28 evidenced launch/model/runtime facts with no column
+--   in runtime_instances. This migration lands the subset that is
+--   required to generate a valid Agent Spec and to name the model
+--   artefact by its evidence identity. The remainder (image digests,
+--   tensor_parallel_size, mounts, docker/compilation config, ...)
+--   is deliberately NOT added here: no consumer exists yet and an
+--   unused column is a worse contract than an absent one.
+--
+-- New columns on runtime_instances (all NULL-able):
+--   * model_revision        TEXT  -- model artefact revision (evidence identity,
+--                                    e.g. a HuggingFace commit sha). Never
+--                                    rewritten to match a profile name.
+--   * dtype                 TEXT  -- compute dtype, e.g. 'bfloat16'
+--   * tool_parser           TEXT  -- function-calling parser (replaces fc_parser)
+--   * reasoning_parser      TEXT  -- reasoning-channel parser; orthogonal to
+--                                    tool_parser and genuinely different per
+--                                    profile, hence a second column
+--   * chat_template         TEXT  -- in-container chat template path
+--   * served_model_name     TEXT  -- name the runtime serves the model under
+--   * kv_cache_budget_default REAL -- operator DEFAULT, distinct from both
+--                                    ceilings (manifest rules L16/L63)
+--
+-- NULL means UNRECORDED throughout: BL-052 has not persisted
+-- authoritative evidence for that field on that row, and BL-050 must
+-- not infer it from legacy defaults (manifest rule L18). For the two
+-- parser columns the explicit-absence case has its own token, 'none',
+-- so "evidenced as having no parser" is distinguishable from "unknown".
+-- The token allowlist is owned in Python by
+-- Gepetto/EC/registry/launch_schema.py, not by a CHECK constraint:
+-- the set is expected to grow with runtime support, and a CHECK would
+-- require a table rebuild every time.
+--
+-- kv_cache_budget_default vs the two existing ceilings:
+--   kv_cache_budget_max_technical -- tested technical ceiling
+--   kv_cache_budget_ui_max        -- read-only RuntimeLaunch operator ceiling
+--   kv_cache_budget_default       -- the value a launch uses when the operator
+--                                    overrides nothing (Agent Spec
+--                                    `defaults.kv_cache_budget`)
+--   The manifest states these are distinct facts (rule L16) and that a
+--   tested ceiling is not a default ruling (L63). Before this column the
+--   Agent Spec default had no Registry home at all; the only
+--   default-shaped column, kv_cache_budget_ui_value, is retired legacy.
+--
+-- Dropped column:
+--   * fc_parser TEXT -- superseded by tool_parser. All 6 live rows are
+--     NULL (never backfilled, see models.py "pending BL-050"), so the
+--     drop loses no evidenced data. It was a single slot and the
+--     manifest carries two orthogonal parser facts per profile, so it
+--     could not be widened in place.
+--
+-- DROP COLUMN mechanics:
+--   Native ALTER TABLE ... DROP COLUMN, supported since SQLite 3.35
+--   (2021); this workspace runs 3.53. Migration 005 used the
+--   CREATE/INSERT-SELECT/DROP/RENAME rebuild and its comment states
+--   SQLite "cannot DROP a column" — that was true when 005 was
+--   written and is no longer. A rebuild here would mean hand-
+--   transcribing 61 columns twice for one dropped column, which is
+--   strictly more risk than the native statement. Preconditions for
+--   native DROP COLUMN all hold: fc_parser is not a PRIMARY KEY, not
+--   UNIQUE, carries no CHECK constraint, and is named by none of the
+--   five indices on this table.
+--
+-- Column count:
+--   runtime_instances before 010: 55 columns
+--   runtime_instances after  010: 61 columns (+7 added, -1 dropped)
+--
+-- Pre-conditions verified on the live dev DB 2026-09-06:
+--   * 6 rows; fc_parser IS NULL: 6/6
+--   * no index, CHECK or view references fc_parser
+--
+-- Migration runner contract:
+--   The Gepetto persistence MigrationRunner owns transactions and FK
+--   pragmas. This file therefore contains plain DDL only -- no
+--   BEGIN/COMMIT/ROLLBACK, no PRAGMA foreign_keys, no CREATE TRIGGER.
+--   See Gepetto/persistence/runner.py docstring "Migration format
+--   restrictions".
+--
+-- Concept reference: BL-050 AP-2 (Profile Generator), WO-2-B1.
+-- ============================================================
+
+-- ------------------------------------------------------------
+-- Step 1: Add the canonical launch/identity columns.
+-- ------------------------------------------------------------
+ALTER TABLE runtime_instances ADD COLUMN model_revision TEXT;
+ALTER TABLE runtime_instances ADD COLUMN dtype TEXT;
+ALTER TABLE runtime_instances ADD COLUMN tool_parser TEXT;
+ALTER TABLE runtime_instances ADD COLUMN reasoning_parser TEXT;
+ALTER TABLE runtime_instances ADD COLUMN chat_template TEXT;
+ALTER TABLE runtime_instances ADD COLUMN served_model_name TEXT;
+ALTER TABLE runtime_instances ADD COLUMN kv_cache_budget_default REAL;
+
+-- ------------------------------------------------------------
+-- Step 2: Drop the superseded single-slot parser column.
+-- ------------------------------------------------------------
+ALTER TABLE runtime_instances DROP COLUMN fc_parser;

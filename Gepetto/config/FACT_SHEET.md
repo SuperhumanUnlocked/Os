@@ -19,9 +19,9 @@
 # Config Layer — Fact Sheet
 
 **Component:** Gepetto.Config
-**Fact Sheet Version:** v1.3.0
-**Describes Code Version:** BL-139 AP-3 candidate
-**Last Updated:** 2026-08-31
+**Fact Sheet Version:** v1.4.0
+**Describes Code Version:** BL-050 AP-5 WO-5-B1 (state root + externality gate)
+**Last Updated:** 2026-09-07
 **Maintainer:** Mirko Kubin
 **Status:** Stable
 
@@ -64,7 +64,7 @@ sanitized `ConfigValidationError` failures rather than silently ignored.
 | Key | Purpose | Default |
 |-----|---------|---------|
 | `paths.logs_dir` | Log directory | `var/log` |
-| `paths.data_dir` | Data directory | `var/data` |
+| `paths.data_dir` | **Productive state root** — the one directory every live-state path derives from (see *State root* below) | `var/data` |
 | `paths.caddy_bin` | Caddy executable | `EC/caddy/caddy.exe` |
 | `paths.caddyfile` | Caddyfile path | `EC/caddy/Caddyfile` |
 | `paths.ui_root` | UI files directory | `EC/ui` |
@@ -99,6 +99,68 @@ sanitized `ConfigValidationError` failures rather than silently ignored.
 
 ---
 
+## State root — what `paths.data_dir` decides
+
+`paths.data_dir` is not one directory among five. Since BL-050 AP-3 it is the
+**productive state root**: the single value `Gepetto/persistence/state_root.py`
+derives every live-state location from, replacing two independent
+`__file__`-relative derivations that pinned live operator state inside the
+source tree.
+
+| Derived by | Path |
+|---|---|
+| `resolve_state_root()` | `paths.data_dir`, absolute (lazy, memoized per process) |
+| `registry_db_path()` | `<root>/registry/registry.db` |
+| `registry_backups_dir()` | `<root>/registry/backups` |
+| `registry_snapshots_dir()` | `<root>/registry/snapshots` |
+| `deployment_binding_path()` | `<root>/deployment_targets.yaml` |
+
+Config is read on **first use, never at import**: `store.py` and
+`db_registry.py` import `state_root` at module scope, so the import must stay
+free of config machinery. `reset_state_root_cache()` is the test seam; nothing
+in production calls it, because the state root does not move while a process
+runs. Resolution failure is not defaultable — the only fallback would be the
+code-relative location the module exists to remove.
+
+### `is_external_state_root()` — the fail-closed gate
+
+`is_external_state_root(*, bundle_root=None) -> bool` answers **True iff the
+resolved root lies outside every worktree of this repository**. It is what
+remote-mutating operations gate on: `EC/profiles` refuses to deploy to a real
+device from a root inside a checkout (leg class `ROOT_NOT_EXTERNAL`, degrading
+to exit 2), because there an operator's `git clean` or branch switch is a
+data-loss event and a dev lane's test rows would reach production hardware.
+
+The predicate is deliberately conservative — **every uncertainty answers
+`False`** (not external, therefore refuse):
+
+- repository identity is compared by `git rev-parse --git-common-dir`, not by
+  toplevel, so a *linked worktree of this same repo* is correctly judged
+  internal;
+- a root that does not exist yet is judged by its nearest existing ancestor —
+  the directory a first write would create it under is the honest subject of
+  the question, and answering `True` for an absent path would let the gate open
+  on a typo;
+- a root outside version control entirely is the productive case → `True`.
+
+| `paths.data_dir` | Resolves to | `is_external_state_root()` | Remote mutation |
+|---|---|---|---|
+| unset (runtime.json default `var/data`) | `<BundleRoot>/var/data`, inside the checkout | `False` | refused (`--allow-dev-root` overrides, explicitly) |
+| relative, e.g. `var/data-alt` | under BundleRoot, still inside the checkout | `False` | refused |
+| absolute inside another worktree of this repo | that worktree | `False` | refused |
+| **absolute outside every worktree**, e.g. `D:/Gepetto_State` | as given | **`True`** | permitted |
+
+Set it in `runtime.local.json` (gitignored) — never in `runtime.json`, which is
+committed and shared by every machine. `runtime.local.template.json` carries the
+key **disabled** as `paths._data_dir`: the merge skips `_`-prefixed keys at
+every level, so `setup.ps1`'s copy-if-absent cannot silently hand a fresh
+install a productive root; an operator enables it by dropping the underscore.
+
+Fresh-host provisioning sequence (create the root, restore the baseline, place
+the binding, generate, deploy): `Gepetto/EC/registry/FACT_SHEET.md`.
+
+---
+
 ## Key Concepts
 
 - **BundleRoot:** Auto-detected by walking up from `__file__` looking for `config/runtime.json` marker. Overridable via `GEPETTO_ROOT`.
@@ -125,6 +187,7 @@ independent child hydration must agree with that fingerprint before use.
 ## Gotchas
 
 - **`runtime.local.json` gitignored** — must be created per machine from `runtime.local.template.json`.
+- **`paths.data_dir` is a gate, not just a location** — leaving it unset keeps live state inside the checkout, which makes `is_external_state_root()` `False` and every profile reconcile refuse the device. A productive host must point it at an absolute path outside every worktree.
 - **Safe default `127.0.0.1`** — without Spark connectivity, services run in degraded mode.
 - **ENV wins** — the bootstrap campaign exports ENV from config; ENV overrides everything.
 - **`GEPETTO_UI_ROOT` must be absolute** — relative path raises `ValueError` at load time.

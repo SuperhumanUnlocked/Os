@@ -115,7 +115,7 @@ def _store(tmp_path, rows=((PROFILE, "OFF", {}),)):
             endpoint="http://127.0.0.1:8001",
             health_url="http://127.0.0.1:8001/health",
             container_name=CONTAINER, start_script="vllm_start.sh",
-            stop_script="vllm_stop.sh", max_seq_len=32768,
+            stop_script="vllm_stop.sh", context_ui_max=32768,
             capabilities=_CAPABILITIES, model_display_name="Test",
             warmup_timeout_sec=1, runtime_status="OFF",
         )

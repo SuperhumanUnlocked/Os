@@ -102,10 +102,15 @@ def assemble_governance_bundle(
         # Identity of the row this bundle was built from. Without it a
         # diagnostics record cannot name its own source.
         "runtime_profile_id": s0_instance.runtime_profile_id,
-        # Registry max_seq_len is launch-conformant only after the lifecycle
-        # owner records RUNNING (resolve + exec + health + warmup succeeded).
+        # The ceiling is context_ui_max, the Assessment-Center-written bound
+        # (BL-050 AP-2 R4). The legacy max_seq_len is retained as a column for
+        # backup round-trip but has no writer tied to launch evidence, so
+        # reading it here would have reported a second, unmaintained ceiling
+        # the moment the two diverge. It is launch-conformant only after the
+        # lifecycle owner records RUNNING (resolve + exec + health + warmup
+        # succeeded), hence the guard.
         "runtime_context_ceiling": (
-            s0_instance.max_seq_len
+            s0_instance.context_ui_max
             if s0_instance.runtime_status == RUNNING_STATUS
             else None
         ),
