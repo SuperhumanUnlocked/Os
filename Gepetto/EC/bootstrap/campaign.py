@@ -43,8 +43,7 @@ Fixed order, and every step of it is a constraint rather than a preference:
 
 What apply deliberately does NOT do: stop anything, tear anything down, retry a
 spawn, or keep running after the campaign. On a failed campaign the services it
-already started stay up (D2); the report names them and the operator closes
-their windows.
+already started stay up; the report names them. Stop is `gepetto stop`.
 
 Genericity is the Cap-B claim under test: this module reads `SERVICE_FACTS` and
 a `StartPlan` and contains no service name. Everything that would otherwise be
@@ -68,14 +67,13 @@ from .capture import CaptureStore, Progress, TransitionRecord
 from .facts import (
     SERVICE_FACTS,
     CwdAnchor,
-    EvidenceKind,
     ServiceFact,
     resolve_placeholders,
 )
 from .lock import LOCK_FILENAME, CampaignLock, GuardReason, LockOutcome
 from .planning import CampaignCause, CampaignVerdict, PlanAction, StartPlan
 from .ports import launch_argv
-from .report import CampaignReport, living_from, render
+from .report import CampaignReport, living_from
 from .spawn import (
     NO_WINDOW,
     ServiceLaunch,
@@ -752,11 +750,6 @@ def default_runtime(
     )
 
 
-def evidence_kind_is_http(fact: ServiceFact) -> bool:
-    """Whether a service's declared evidence is an HTTP request of any shape."""
-    return fact.startup_evidence.kind in (EvidenceKind.URL, EvidenceKind.PROXIED_URL)
-
-
 __all__ = [
     "DEFAULT_EVIDENCE_TIMEOUT",
     "DEFAULT_POLL_INTERVAL",
@@ -772,7 +765,5 @@ __all__ = [
     "campaign_outcome",
     "default_persistence",
     "default_runtime",
-    "evidence_kind_is_http",
     "export_env",
-    "render",
 ]

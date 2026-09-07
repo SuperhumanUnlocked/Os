@@ -21,6 +21,7 @@
 # Calls:
 #   - "Gepetto.EC.Bootstrap.Campaign"
 #   - "Gepetto.EC.Bootstrap.Probes"
+#   - "Gepetto.EC.MainHostLifecycle.Operations"
 # DependsOn: []
 # ---
 

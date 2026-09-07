@@ -24,9 +24,8 @@
 """Campaign lock — cutover re-export of the single lifecycle mutation guard.
 
 The implementation was promoted to `Gepetto.EC.mainhost_lifecycle.guard`.
-This module keeps the START import path and the lock filename stable so a
-running bootstrap campaign and a new lifecycle mutation contend on one file.
-There is no second lock implementation.
+This module keeps the START import path and the lock filename stable so
+START and STOP/RESTART contend on one file. There is no second lock.
 """
 
 from __future__ import annotations

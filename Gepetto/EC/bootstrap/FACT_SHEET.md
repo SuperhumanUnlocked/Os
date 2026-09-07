@@ -382,9 +382,9 @@ that never starts.
 | Artefact | Path | Retention |
 |---|---|---|
 | Per-service transition log | `<logs_dir>/bootstrap/<service>.log` | **truncated per campaign** — that truncation *is* the current retention policy |
-| Machine-readable campaign record (phase timings, `authority_vacuum`, lock path) | `<logs_dir>/bootstrap/campaign.json` | overwritten per campaign |
+| Machine-readable campaign record (phase timings, lock path) | `<logs_dir>/bootstrap/campaign.json` | overwritten per campaign |
 | Pane scripts | `<logs_dir>/bootstrap/panes/` | overwritten per campaign; kept so a failed spawn stays inspectable |
-| Campaign lock | `<logs_dir>/bootstrap-campaign.lock` | exists only while a campaign runs |
+| Lifecycle mutation lock | `<logs_dir>/bootstrap-campaign.lock` | exists only while a mutating START/STOP/RESTART holds it |
 
 `logs_dir` comes from config `paths.logs_dir` and is always resolved absolute.
 Pane scripts **tee**, so output reaches the file *and* stays live on screen —

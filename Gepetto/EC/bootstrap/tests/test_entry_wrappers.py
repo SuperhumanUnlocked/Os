@@ -39,13 +39,10 @@ Cataloguing `Gepetto/bin/` is routed to BL-138; nothing here anticipates it.
 test infrastructure to the evidence planner (`GLOBAL_TEST_INFRA_CHANGE`) and
 would broaden every future plan that touches it.
 
-**What is deliberately not asserted.** Nothing here depends on what
-`-m Gepetto.EC.bootstrap` does. That module entry is AP-2/AP-4 territory and is
-absent from the current tree (reported as an in-WO discovery); asserting its
-`--help` would either fail today or fail the day it lands. The wrapper contract
--- resolve, check, exec, pass the code back -- is provable without it, and the
-MCP adapter supplies a real, stable, non-productive exec target for the
-end-to-end passthrough proof.
+**What is deliberately not asserted.** Verb semantics of
+`-m Gepetto.EC.bootstrap` are owned by the lifecycle CLI tests. This suite
+proves the wrapper contract: resolve, check, exec, return the child exit.
+The MCP adapter supplies a real, non-productive exec target for passthrough.
 """
 
 from __future__ import annotations
