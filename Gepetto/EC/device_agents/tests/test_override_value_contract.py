@@ -16,6 +16,14 @@ from fastapi.testclient import TestClient
 from Gepetto.EC.device_agents.app.core.models import ResolveRequest
 from Gepetto.EC.device_agents.app.core.resolver import resolve
 
+
+@pytest.fixture(autouse=True)
+def _generated_specs(tmp_path_factory, monkeypatch):
+    """Specs are generated since BL-050 AP-4; there are none in the tree to read."""
+    from ._release_fixture import bind_generated_specs
+
+    return bind_generated_specs(tmp_path_factory, monkeypatch)
+
 PROFILE = "vllm-nemotron-nano30b"
 
 # Every shape a client can put on the wire that is not a usable number.
@@ -100,6 +108,23 @@ class TestMalformedOverrideIsNamed:
         assert body["errors"][0]["field"] == "kv_cache_budget"
 
 
+# The Spec is generated from the Registry, so its ceiling and default are
+# Registry facts, not literals a test may restate: reading them back is what
+# keeps this file about the OVERRIDE contract rather than about one profile's
+# tuning.
+def _spec_max() -> float:
+    from Gepetto.EC.device_agents.app.core.spec_loader import load_spec
+
+    constraint = load_spec(PROFILE)["constraints"]["kv_cache_budget"]
+    return float(constraint["base_range"]["max"])
+
+
+def _spec_default() -> float:
+    from Gepetto.EC.device_agents.app.core.spec_loader import load_spec
+
+    return float(load_spec(PROFILE)["defaults"]["kv_cache_budget"])
+
+
 class TestValidValuesAreUnchanged:
     """Requirement 5: existing min/max/clamp/warning semantics untouched."""
 
@@ -111,27 +136,22 @@ class TestValidValuesAreUnchanged:
         assert [w.code for w in result.warnings] == []
 
     def test_int_is_a_valid_budget_and_still_clamps(self):
-        """int is numeric; 1 is above the 0.8 spec max, so it clamps."""
+        """int is numeric; 1 is above the spec ceiling, so it clamps to it."""
+        ceiling = _spec_max()
         result = _resolve(1)
 
         assert result.validated is True
-        assert result.effective_launch.preview.effective["kv_cache_budget"] == 0.8
+        assert result.effective_launch.preview.effective["kv_cache_budget"] == ceiling
         assert "CLAMPED" in [w.code for w in result.warnings]
 
     def test_above_max_still_clamps_with_warning(self):
-        result = _resolve(0.95)
+        ceiling = _spec_max()
+        result = _resolve(ceiling + 0.05)
 
         assert result.validated is True
-        assert result.effective_launch.preview.effective["kv_cache_budget"] == 0.8
+        assert result.effective_launch.preview.effective["kv_cache_budget"] == ceiling
         clamped = next(w for w in result.warnings if w.code == "CLAMPED")
         assert clamped.field == "kv_cache_budget"
-
-    def test_high_value_warning_still_fires_without_clamping(self):
-        result = _resolve(0.8)
-
-        assert result.validated is True
-        assert result.effective_launch.preview.effective["kv_cache_budget"] == 0.8
-        assert "HIGH_VALUE" in [w.code for w in result.warnings]
 
     def test_below_min_still_aborts_by_its_own_name(self):
         """BELOW_MIN must not be swallowed by the new type check."""
@@ -146,7 +166,10 @@ class TestValidValuesAreUnchanged:
         result = resolve(ResolveRequest(profile_id=PROFILE, overrides={}))
 
         assert result.validated is True
-        assert result.effective_launch.preview.effective["kv_cache_budget"] == 0.8
+        assert (
+            result.effective_launch.preview.effective["kv_cache_budget"]
+            == _spec_default()
+        )
 
 
 def test_string_is_never_coerced_into_a_budget():

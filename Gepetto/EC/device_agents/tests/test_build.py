@@ -119,7 +119,7 @@ def test_build_and_verify(tmp_path, release_dir):
     # release_id names the AGENT alone: version + agent_payload_id prefix, and
     # nothing about profiles. That is the whole point of the split.
     assert rel.release_id == summary["release_id"]
-    assert rel.release_id == f"agent-1.0.7-{rel.agent_payload_id[:12]}"
+    assert rel.release_id == f"agent-1.0.8-{rel.agent_payload_id[:12]}"
     assert "profiles" not in rel.release_id
     assert rel.agent.platform == "linux"
     assert rel.agent.target_type == "dgx_spark"
@@ -214,8 +214,8 @@ def test_version_defaults(tmp_path, release_dir):
         client_id=CLIENT_ID, today=FIXED_DAY,
     )
     assert summary["bundle_version"] == "2026.07.11.1"
-    assert summary["agent_version"] == "1.0.7"
-    assert summary["min_agent_version"] == "1.0.7"  # floor defaults to paired agent
+    assert summary["agent_version"] == "1.0.8"
+    assert summary["min_agent_version"] == "1.0.8"  # floor defaults to paired agent
 
 
 def test_version_overrides(tmp_path, release_dir):

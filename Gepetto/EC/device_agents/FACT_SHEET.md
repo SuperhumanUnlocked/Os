@@ -3,7 +3,7 @@
 # Component: "Gepetto.EC.DeviceAgents"
 # FilePath: "Gepetto/EC/device_agents/FACT_SHEET.md"
 # Title: "Device Agent — Fact Sheet & Deploy Guide"
-# Version: "1.0.7"
+# Version: "1.0.8"
 # Status: "Production (live on spark-509a)"
 # VerifiedAgainst: "27d20679"
 # Summary: >
@@ -20,13 +20,13 @@
 | Level | Path | Content |
 |---|---|---|
 | 1 Code | `app/` | platform-neutral core; `app/platform/linux/` = seam (service_manager: systemctl; container_inspector: docker CLI; injectable runners). Seam lives UNDER `app/` — deployed launch `uvicorn app.main:app` makes every agent-root sibling a top-level package (F3: sibling `platform/` shadowed stdlib). Guards: bundle-root-purity + launch-sim tests. |
-| 2 Target type | `targets/dgx_spark/` | `manifest.yaml` (platform/arch/port/layout/prereqs — NO hosts/users) is still a build input. `specs/` and `scripts/` are **no longer read by the build** (BL-050 AP-4): profiles come from a generated release. The files remain in place; removal is WO-4-B2. Spec→script link = spec's `exec_template.script_name` (authoritative, NOT name-derived). |
+| 2 Target type | `targets/dgx_spark/` | `manifest.yaml` only (platform/arch/port/layout/prereqs — NO hosts/users). `specs/` and `scripts/` are **gone** (BL-050 AP-4 WO-4-B2): Specs and lifecycle scripts are GENERATED from Registry rows, so a hand-maintained copy could only drift from its own source of truth. Nothing reads them; the dev fallback for `GEPETTO_SPECS_DIR` is now `Gepetto/var/dev-release`, which a developer fills with `registry.cli generate --out`. Spec→script link = spec's `exec_template.script_name` (authoritative, NOT name-derived). |
 | 3 Identity | `deployment_targets.local.yaml` (gitignored, at THIS package root) | deploy-time inputs per machine. Template: `deploy/deployment_targets.local.yaml.template`. Runtime identity truth = `identity.json` on device (bootstrap-written, `/info`-reported, **never authz input** — D-8). |
 
 `deploy/` = CLI (build/deploy/bootstrap, ops, binding, unit template, `remote/activate.sh` + `remote/bundle_verify.py`). `tests/` in suite. Device scripts are tested by **running them on Linux under WSL** (`tests/device_sim/`): Git Bash has no `flock` and turns `ln -s` into a copy, so `[[ -L ]]` is false there and the whole current/previous mechanism would pass vacuously. The module skips when WSL is absent rather than pretending. Exactly one win32 skip remains — `test_exec_script_executes_a_real_script_posix`, which runs an actual `#!` script; every other exec-script case is platform-neutral through the runner seam (WO-15).
 
 ## API
-`/health` (liveness: status, version = `app.__version__`, specs_path, specs_count) · `/info` (inventory, 9 nullable fields from three sources: release-manifest code-adjacent, profile-manifest at parent of `GEPETTO_SCRIPTS_DIR`, identity at `GEPETTO_IDENTITY_FILE`) · `/resolve` (qualified launch contract below) · `/report-failure` (classification + Capability Store) · `/runtime/*` (script execution, container status, workload observation, Ollama lifecycle).
+`/health` (liveness: status, version = `app.__version__`, specs_path, specs_count) · `/info` (inventory, **10** nullable fields from three sources: release-manifest code-adjacent, profile-manifest at parent of `GEPETTO_SCRIPTS_DIR`, identity at `GEPETTO_IDENTITY_FILE`). `profile_bundle_id` (1.0.8) is the profile release's content identity and is what a profiles-only activation is verified against; `null` means the release predates the field, which the probe reads as *cannot verify*, never as a mismatch · `/resolve` (qualified launch contract below) · `/report-failure` (classification + Capability Store) · `/runtime/*` (script execution, container status, workload observation, Ollama lifecycle).
 
 ## Physical runtime observation contract (BL-143)
 `GET /runtime/workload/{name}/observation` → `RuntimeObservation`: the device-neutral, typed observation a reconciler is allowed to act on. Always HTTP 200 — an inability to observe is reported *inside* the contract, never as a transport error.
@@ -90,7 +90,7 @@ adapters; tracked model/image/context facts conform. Script-local secret and
 environment handling remains owned by the execution adapters.
 
 ## Env contract (bound by the systemd unit)
-`GEPETTO_SPECS_DIR` → `<profiles_root>/current/specs` · `GEPETTO_SCRIPTS_DIR` → `<profiles_root>/current/scripts` · `GEPETTO_IDENTITY_FILE` → `<agent_root>/config/identity.json`. Loop: `GEPETTO_LOOP` (unit default `auto`; `EnvironmentFile=-<agent_root>/config/agent.env` override; ExecStart `--loop $GEPETTO_LOOP`); `UnsetEnvironment=PYTHONASYNCIODEBUG`. Dev default (env unset): repo-local `targets/dgx_spark/specs`.
+`GEPETTO_SPECS_DIR` → `<profiles_root>/current/specs` · `GEPETTO_SCRIPTS_DIR` → `<profiles_root>/current/scripts` · `GEPETTO_IDENTITY_FILE` → `<agent_root>/config/identity.json`. Loop: `GEPETTO_LOOP` (unit default `auto`; `EnvironmentFile=-<agent_root>/config/agent.env` override; ExecStart `--loop $GEPETTO_LOOP`); `UnsetEnvironment=PYTHONASYNCIODEBUG`. Dev default (env unset): `Gepetto/var/dev-release` (gitignored; fill it with `registry.cli generate --out`) — there are no checked-in Specs since AP-4.
 
 ## Versioning
 Agent: SemVer `__version__` in `app/__init__.py` — **bump on any agent-code change**.
@@ -150,15 +150,34 @@ curl http://192.168.50.151:8000/info
   stray artefact verifies clean. Used on the profiles idempotency short-circuit and on the
   stage-reuse path, so a staged release that gained a file is an `INTEGRITY_CONFLICT`
   rather than a silent reuse.
+- **`deploy-profiles --target <t> --release <dir>`** (`ops.deploy_profiles`): builds a
+  profiles-only bundle from a generated release and activates it. Three bounded legs —
+  build (local), transfer, activate — and the outcome is always a `ProfileDeployResult`,
+  never a traceback. `RemoteBudget` defaults: **transfer 60 s** (a profiles bundle is tens
+  of KB, so a minute means a network fault, not slowness) and **activate 180 s** (no
+  `uv sync` in this mode, so it sits far below the full deploy's 900 s).
+- **Phase decides the class, not the symptom.** The same timeout means different things per
+  leg: during transfer `activate.sh` provably never ran, so the device is untouched →
+  `UNREACHABLE`; one leg later it provably did, so the outcome is genuinely unknown →
+  `ACTIVATION_UNVERIFIED`. Exit codes map 10/11/14 → `INVALID_RELEASE_ROLLED_BACK`,
+  12 → `DEPLOYMENT_BUSY`, 13/15 → `ROLLBACK_FAILED`, 16 → `ACTIVATION_UNVERIFIED`; an
+  **undeclared** code is reported as `ACTIVATION_UNVERIFIED` naming itself rather than
+  guessed into the nearest class. CLI exit codes: 0 ok/unchanged, 3 binding, 4 bootstrap
+  step, 5 unreachable, 12 busy, 14 rolled back, 15 rollback failed, 16 unverified.
+- **Every remote leg is finite and checked.** The `scp` legs (deploy and bootstrap
+  provisioning) previously had no ceiling at all; `git` provenance reads are bounded at 30 s
+  and a timeout drops the block rather than failing the build. Bootstrap legs 3–6 used to
+  discard their return values — they now **fail closed** (`BootstrapStepFailed`, exit 4),
+  because every later step assumes the state an earlier one was supposed to establish.
 - Rollback = redeploy the previous bundle (bidirectional flip, proven live).
 
 ## Dependency lock (uv)
 `pyproject.toml` (direct deps + `requires-python=">=3.14,<3.15"` + `[tool.uv] required-version=">=0.12.2"` — a minimum, never an exact pin, because winget keeps uv current on the machine and reproducibility comes from `uv.lock`, not from the uv binary version (D28), `package=false`) + `uv.lock` (universal — plain `uv lock`, carries linux-aarch64 cp314 wheels) + `.python-version=3.14.7` (exact pin). On-device install = `uv sync --locked --no-build` (BL-111). Regeneration: edit `pyproject.toml` → `uv lock` → validate via the agent tests → commit. Lesson retained: the lock is authoritative precisely because a live `pip freeze` once carried 51 phantom packages / ~4.7G torch-CUDA contamination. Refresh cadence: BL-039 andock.
 
 ## Observed version & device state
-**In-tree (live code, verified @ `27d20679`):** `app/__init__.py` `__version__ = "1.0.7"`. `release_id = agent-<agent_version>_profiles-<bundle_version>` (`deploy/build.py`).
+**In-tree (live code):** `app/__init__.py` `__version__ = "1.0.8"` — bumped with `/info.profile_bundle_id` (BL-050 AP-4), which is why `DEFAULT_MIN_AGENT_VERSION` is `1.0.8`: a generated profile bundle needs an agent that can report the id its activation is verified by. `release_id = agent-<version>-<agent_payload_id[:12]>` (`deploy/build.py`).
 
-**On spark-509a:** agent **1.0.7**, deployed 2026-09-04 with **TEST provenance** — the bundle's `release-manifest.json` `source` block names the BL-143 feature branch, not `master`. This is expected and self-identifying; the **final deploy originates from verified `master` after release**. Attested by the AP-1 deploy and the AP-4a operator smoke (2026-09-05, profile `vllm-nemotron-nano30b`), not re-observed by this edit.
+**On spark-509a:** agent **1.0.7** (pre-AP-4; live proof of 1.0.8 is AP-5), deployed 2026-09-04 with **TEST provenance** — the bundle's `release-manifest.json` `source` block names the BL-143 feature branch, not `master`. This is expected and self-identifying; the **final deploy originates from verified `master` after release**. Attested by the AP-1 deploy and the AP-4a operator smoke (2026-09-05, profile `vllm-nemotron-nano30b`), not re-observed by this edit.
 
 **Platform (BL-132 AP-4, 2026-08-21, not re-observed):** unit `gepetto-device-agent.service` enabled/active; **Python 3.14.7 under uv** (moved from 3.14.6 through the bundled `.python-version`, device uv `0.12.1 → 0.12.5`); the 3.14.6 release remains on the device as the rollback target. Loop = uvloop 0.22.1 interim, `GEPETTO_LOOP=auto` via `config/agent.env`; `PYTHONASYNCIODEBUG` unset by the unit (uvloop#715). Layout: `/opt/gepetto/device-agent/{releases,current,previous,config,cache}`, `/opt/gepetto/profiles/{releases,current}`. Run manifests: `/tmp/gepetto_run_<container>.json` (ephemeral).
 

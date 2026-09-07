@@ -16,6 +16,14 @@ from Gepetto.EC.device_agents.app.core.models import ResolveRequest
 from Gepetto.EC.device_agents.app.core.resolver import resolve
 from Gepetto.EC.device_agents.app.core.spec_loader import load_spec
 
+
+@pytest.fixture(autouse=True)
+def _generated_specs(tmp_path_factory, monkeypatch):
+    """Specs are generated since BL-050 AP-4; there are none in the tree to read."""
+    from ._release_fixture import bind_generated_specs
+
+    return bind_generated_specs(tmp_path_factory, monkeypatch)
+
 # The literal payload the browser sent, recovered from the deployed Agent's own
 # request log for the three failed 2026-09-01 09:18–09:20 attempts.
 STALE_CLIENT_OVERRIDES = {"kv_cache_budget": 0.9, "max_context": 32768}
@@ -78,8 +86,10 @@ def test_registry_context_conforms_to_resolved_spec_context(profile_id):
     )
     result = resolve(ResolveRequest(profile_id=profile_id, overrides={}))
 
-    assert result.effective_launch.preview.effective["max_context"] == row["max_seq_len"]
-    assert load_spec(profile_id)["qualified"]["max_context"] == row["max_seq_len"]
+    # context_ui_max, not the retired max_seq_len: it is the column the Router,
+    # M2 and the generator all read since BL-050 AP-2.
+    assert result.effective_launch.preview.effective["max_context"] == row["context_ui_max"]
+    assert load_spec(profile_id)["qualified"]["max_context"] == row["context_ui_max"]
 
 
 @pytest.mark.parametrize("profile_id", VLLM_PROFILES)

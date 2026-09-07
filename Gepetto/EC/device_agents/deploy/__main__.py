@@ -76,6 +76,44 @@ def cmd_deploy(args: argparse.Namespace) -> int:
     return ops.deploy(binding, manifest, args.bundle, timeout=args.timeout)
 
 
+# Result class -> process exit code. Distinct codes so a caller (an operator,
+# or AP-3's reconciler) can branch without parsing prose.
+_PROFILE_EXIT = {
+    ops.ACTIVATED: 0,
+    ops.UNCHANGED: 0,
+    ops.UNREACHABLE: 5,
+    ops.DEPLOYMENT_BUSY: 12,
+    ops.INVALID_RELEASE_ROLLED_BACK: 14,
+    ops.ROLLBACK_FAILED: 15,
+    ops.ACTIVATION_UNVERIFIED: 16,
+}
+
+
+def cmd_deploy_profiles(args: argparse.Namespace) -> int:
+    try:
+        binding = load_binding(args.target)
+    except BindingError as e:
+        print(f"binding error: {e}", file=sys.stderr)
+        return 3
+
+    budget = ops.RemoteBudget(
+        transfer_s=args.transfer_timeout, activate_s=args.activate_timeout,
+    )
+    result = ops.deploy_profiles(binding, args.release, budget=budget)
+
+    print(json.dumps({
+        "status": result.status,
+        "phase": result.phase,
+        "profile_bundle_id": result.profile_bundle_id,
+        "returncode": result.returncode,
+        "detail": result.detail,
+    }, indent=2))
+    if result.stdout_tail:
+        print(result.stdout_tail, file=sys.stderr)
+    # An unmapped status would be a contract gap; 1 rather than a silent 0.
+    return _PROFILE_EXIT.get(result.status, 1)
+
+
 def cmd_bootstrap(args: argparse.Namespace) -> int:
     try:
         binding = load_binding(args.target)
@@ -119,6 +157,26 @@ def _build_parser() -> argparse.ArgumentParser:
     p_deploy.add_argument("--timeout", type=int, default=ops.DEFAULT_TIMEOUT,
                           help=f"ssh activate timeout seconds (default: {ops.DEFAULT_TIMEOUT}).")
 
+    p_profiles = subs.add_parser(
+        "deploy-profiles",
+        help="Build a profiles-only bundle from a generated release and activate it.",
+    )
+    p_profiles.add_argument("--target", required=True,
+                            help="Deployment name in deployment_targets.local.yaml.")
+    p_profiles.add_argument("--release", required=True,
+                            help="Generated release directory "
+                                 "(registry.cli generate --out).")
+    p_profiles.add_argument(
+        "--transfer-timeout", dest="transfer_timeout", type=float,
+        default=ops.RemoteBudget().transfer_s,
+        help=f"Seconds for the scp leg (default: {ops.RemoteBudget().transfer_s:g}).",
+    )
+    p_profiles.add_argument(
+        "--activate-timeout", dest="activate_timeout", type=float,
+        default=ops.RemoteBudget().activate_s,
+        help=f"Seconds for the activate leg (default: {ops.RemoteBudget().activate_s:g}).",
+    )
+
     p_bootstrap = subs.add_parser("bootstrap", help="One-time interactive device provisioning + first deploy.")
     p_bootstrap.add_argument("--target", required=True, help="Deployment name in deployment_targets.local.yaml.")
     p_bootstrap.add_argument("--bundle", required=True, help="Path to the built bundle (.tar.gz).")
@@ -130,6 +188,7 @@ def _build_parser() -> argparse.ArgumentParser:
     # cannot express that conditional, so it is checked at parse time here.
     p_build.set_defaults(_validate=_validate_build_args)
     p_deploy.set_defaults(func=cmd_deploy)
+    p_profiles.set_defaults(func=cmd_deploy_profiles)
     p_bootstrap.set_defaults(func=cmd_bootstrap)
     return parser
 
@@ -140,13 +199,30 @@ def _validate_build_args(parser: argparse.ArgumentParser, args) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Entry point. Exit 0 success, 1 build refusal, 2 argparse usage error."""
+    """Entry point.
+
+    Exit codes: 0 success/unchanged, 1 build refusal or an unclassified fault,
+    2 argparse usage, 3 binding error, 4 bootstrap step failed, 5 unreachable,
+    12 deployment busy, 14 invalid release rolled back, 15 rollback failed,
+    16 activation unverified.
+
+    Nothing reaches the shell as a traceback: a remote leg that times out or
+    cannot spawn is a classified outcome, and an unexpected fault is still
+    reported as one line naming its type rather than forty naming its frames.
+    """
     parser = _build_parser()
     args = parser.parse_args(argv)
     validate = getattr(args, "_validate", None)
     if validate is not None:
         validate(parser, args)
-    return args.func(args)
+    try:
+        return args.func(args)
+    except KeyboardInterrupt:
+        print("interrupted", file=sys.stderr)
+        return 130
+    except Exception as e:  # noqa: BLE001 - the CLI boundary reports, never dumps
+        print(f"deploy failed: {type(e).__name__}: {e}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

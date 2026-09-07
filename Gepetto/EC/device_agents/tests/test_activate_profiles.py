@@ -176,6 +176,7 @@ class Device:
             info_body = {"agent_version": INSTALLED_AGENT_VERSION,
                          "profile_bundle_id": "0" * 64}
         elif info == "no-field":
+            # An agent predating profile_bundle_id (the field arrives in 1.0.8).
             info_body = {"agent_version": "1.0.7"}
         else:
             info_body = info

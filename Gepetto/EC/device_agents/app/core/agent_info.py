@@ -14,7 +14,7 @@ Maturity: "3 - Review"
 Status: "Active"
 Summary: >
   Builds the /info inventory from three deploy sources (release-manifest,
-  profile-manifest, identity file). Tolerant reads: any source absent or
+  profile-manifest incl. profile_bundle_id, identity file). Tolerant reads: any source absent or
   malformed yields nulls for its fields, never an exception. Read live per
   request (files change only via deploy/provisioning; matches spec_loader).
 DocID: "da-agent-info-001"
@@ -68,11 +68,25 @@ def _agent_fields() -> dict:
 
 
 def _profile_fields() -> dict:
+    """Identity of the profile release currently linked at profiles/current.
+
+    Both fields come from the SAME manifest, reached through the `current`
+    symlink, so a profiles-only flip moves them without a restart -- which is
+    exactly what the activation probe checks. profile_bundle_id is the content
+    identity (full sha256); profile_bundle_version is calendar metadata and can
+    repeat across different content, so it is not usable as an identity.
+    """
+    empty = {"profile_bundle_version": None, "profile_bundle_id": None}
     scripts_dir = os.environ.get("GEPETTO_SCRIPTS_DIR")
     if not scripts_dir:
-        return {"profile_bundle_version": None}
+        return empty
     data = _load_json(Path(scripts_dir).parent / PROFILE_MANIFEST_NAME) or {}
-    return {"profile_bundle_version": data.get("bundle_version")}
+    return {
+        "profile_bundle_version": data.get("bundle_version"),
+        # None for a profile release built before BL-050 AP-4: the field is
+        # absent there, and reporting null is honest where guessing is not.
+        "profile_bundle_id": data.get("profile_bundle_id"),
+    }
 
 
 def _identity_fields() -> dict:

@@ -161,10 +161,21 @@ def test_pairing_missing_family_stop(tmp_path):
     assert any("vllm_stop.sh" in e for e in errors)
 
 
-def test_pairing_real_target():
-    # IST anchor: the shipped dgx_spark bundle must be internally consistent.
-    specs = DA_ROOT / "targets" / "dgx_spark" / "specs"
-    scripts = DA_ROOT / "targets" / "dgx_spark" / "scripts"
+def test_pairing_accepts_a_generated_release(tmp_path):
+    """IST anchor, moved to its new source.
+
+    There is no checked-in target bundle to anchor against any more (BL-050
+    AP-4): what must be internally consistent is whatever the generator emits,
+    so the anchor is a staged generated release rather than a hand-maintained
+    directory that could only drift from the Registry rows behind it.
+    """
+    from Gepetto.EC.device_agents.deploy.build import _stage_release
+
+    from ._release_fixture import write_release
+
+    specs, scripts = _stage_release(
+        write_release(tmp_path / "release"), tmp_path / "staged"
+    )
     assert validate_pairing(specs, scripts) == []
 
 

@@ -100,7 +100,7 @@ def test_deploy_command_construction(bundle):
     # The two ids travel separately and neither mentions the other's part:
     # --release-id names the agent, --bundle-id the profile content.
     release_id, profile_bundle_id = ops.read_bundle_ids(bundle)
-    assert release_id == "agent-1.0.7-" + release_id.rsplit("-", 1)[1]
+    assert release_id == "agent-1.0.8-" + release_id.rsplit("-", 1)[1]
     assert "profiles" not in release_id
     assert f"--release-id {release_id}" in remote
     assert f"--bundle-id {profile_bundle_id}" in remote
