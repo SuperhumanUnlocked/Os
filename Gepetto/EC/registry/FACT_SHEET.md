@@ -21,7 +21,7 @@
 
 **Component:** `Gepetto.EC.Registry`
 **Path:** `Gepetto/EC/registry/`
-**Last refreshed:** 2026-09-07 (BL-050 AP-3 WO-3-B2b) · **Verified against:** `8966417c` + working tree
+**Last refreshed:** 2026-09-07 (BL-050 AP-5 WO-5-B1) · **Verified against:** `b8736aea` + working tree
 
 ---
 
@@ -610,6 +610,121 @@ Before each destructive operation (import, delete, baseline restore) `tooling._a
 | Name | `registry_<YYYYmmdd>_<HHMMSS>_<operation>.json`, UTC |
 | Retention | The newest `tooling.BACKUP_KEEP_LAST` = **20** survive, ordered by the timestamp in the name with mtime breaking ties. Rotation runs after a successful write and can never remove the snapshot just written. Files not matching the name pattern are never removed. |
 | Failure | A failed *write* returns `None`; `cli.cmd_import_baseline` treats that as fail-closed and refuses to clear the registry. A failed *rotation* is logged and swallowed — housekeeping must not turn a successful backup into a refused restore. |
+
+---
+
+## Fresh-host provisioning
+
+The sequence that takes a machine with a checkout and no live state to a host
+that can generate a release and converge it onto a device. Every step below was
+replayed against a scratch state root (BL-050 AP-5 WO-5-B1); the outputs quoted
+are that replay's, not a reconstruction.
+
+Prerequisite: `.venv` provisioned, `$env:PYTHONPATH = "D:\Gepetto_Os"`, all
+commands run from the repository root with `.\.venv\Scripts\python.exe`.
+
+**1 — Name the state root.** `paths.data_dir` in `runtime.local.json`
+(gitignored), an **absolute path outside every worktree of this repository**.
+Nothing below works from the dev default: `is_external_state_root()` answers
+`False` inside a checkout and every remote leg refuses. Verify before going on —
+the predicate judges a not-yet-existing root by its nearest existing ancestor,
+so it answers correctly here:
+
+```
+resolve_state_root()      -> D:\Gepetto_State
+is_external_state_root()  -> True
+```
+
+Contract and the full truth table: `Gepetto/config/FACT_SHEET.md` § *State root*.
+
+**2 — Classify.** `python -m Gepetto.persistence status` names the gap and its
+own recovery command; there is no auto-create and no auto-migrate at boot.
+
+```
+registry | db_missing | current=- | expected=10
+  failure_class: missing_empty | boot: yes
+  recovery: python -m Gepetto.persistence migrate up --db registry
+```
+
+**3 — Create the schema.** `python -m Gepetto.persistence migrate up --db registry`
+→ `registry: applied 001, 002, ... 010`. The store creates the parent directory;
+the state root does not have to exist beforehand.
+
+**4 — Stamp identity.** `python -m Gepetto.persistence stamp --db registry`.
+Without it the next step refuses:
+
+```
+Refusing import: No identity stamp (...\registry.db). Expected role='registry' owner='EC'.
+```
+
+Pass `--db registry`. The bare form stamps **every** managed DB (governance,
+access) — idempotent for an identical identity, but it is not this host's
+registry provisioning talking.
+
+**5 — Restore the curated baseline.**
+`python -m Gepetto.EC.registry.cli import-baseline --no-reconcile` → *Baseline
+restored: 6 instances*, with a pre-restore auto-backup written beside the new
+database. `--no-reconcile` because there is no binding yet and nothing to
+converge onto.
+
+**6 — Provision the per-host operator fields.** ⚠ **This is the step a fresh
+host cannot skip.** `container_name` and `port` are not `seedable-public`, so no
+restore supplies them, and the release generator refuses a row without either:
+
+```
+python -m Gepetto.EC.registry.cli update-instance <profile_id> \
+    --container-name <name> --port <port> --no-reconcile
+```
+
+`--no-reconcile` on each write, then converge once at the end. Run
+`reconcile --all` before this step and the answer is **`REFUSED`, exit 3** —
+not `PROVISIONING_REQUIRED` — because `container_name` is outside
+`PROVISIONABLE_FIELDS` (`{port, kv_cache_budget_default}`) and the
+classification is all-or-nothing per client. Exit 3 stops a startup campaign.
+`kv_cache_budget_default` *is* carried by the baseline and is non-NULL after a
+restore; set it only where the ruled ceiling differs from the seeded one.
+
+**7 — Ingest the frozen launch manifest**, if this host owns one:
+`python -m Gepetto.EC.registry.cli ingest-manifest <manifest.yaml> [--addendum <overlay.yaml>] --no-reconcile`.
+This is what fills `cli_flags` (mounts, env, launch args); a baseline-only host
+generates valid artefacts without it, but not the ones a real device was
+observed running. The ingest deliberately does not refresh
+`seeds/registry_baseline.json` — see *Pending architectural items*.
+
+**8 — Place the deployment binding.** `deployment_targets.yaml` on the **state
+root** (`deployment_binding_path()`), not beside the device-agent code — it is
+operator state. Template:
+`Gepetto/EC/device_agents/deploy/deployment_targets.local.yaml.template`.
+Mandatory keys: `target_type`, `host`, `ssh_user`, `client_id`, `agent_id`,
+`device_id`, `device_name`, `uv_bin`. `device_id` is a provisioned value, never
+derived from the hostname.
+
+Until the file exists, `reconcile --all` reports `UNBOUND` **with** a
+`profile_bundle_id` — generation runs before the binding is consulted, so an
+operator sees what the device *would* receive before there is a device:
+
+```
+  internal_2  UNBOUND   6 profile(s)  2d3b18214325
+                no deployment binding configured for this client
+```
+
+**9 — First deploy.** Generate, build, push:
+
+```powershell
+python -m Gepetto.EC.registry.cli generate --client <client_id> --out <release_dir>
+python -m Gepetto.EC.device_agents.deploy build --kind full `
+    --profiles-dir <release_dir> --client-id <client_id> --target-type <type>
+python -m Gepetto.EC.device_agents.deploy deploy --target <binding_name> --bundle <tar.gz>
+```
+
+`deploy bootstrap --target … --bundle …` replaces the last line for a device
+that has never been provisioned (one-time, interactive: it writes
+`identity.json` from the binding's identity inputs).
+
+**10 — Prove convergence.** `python -m Gepetto.EC.profiles reconcile --all --json`
+must answer `UNCHANGED` for the client with the same `profile_bundle_id` the
+build carried. Anything else after a successful deploy is bundle-id drift, not a
+provisioning step that was missed.
 
 ---
 
