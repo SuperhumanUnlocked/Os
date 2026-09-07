@@ -27,7 +27,7 @@
 
 ## What it is
 
-**Shared library, no HTTP service.** Single source of truth for runtime profile data: which model runs on which device with which container, network endpoint, KV-cache settings, worker-governance limits, and lifecycle state. Backed by SQLite (`data/registry.db`, WAL mode). All consumers import a store class directly — no IPC.
+**Shared library, no HTTP service.** Single source of truth for runtime profile data: which model runs on which device with which container, network endpoint, KV-cache settings, worker-governance limits, and lifecycle state. Backed by SQLite (`<state root>/registry/registry.db`, WAL mode; the state root is `paths.data_dir` — BL-050 AP-3, resolved by `Gepetto.persistence.state_root`, `var/data` in a worktree). All consumers import a store class directly — no IPC.
 
 `runtime_instances` is the only productive table.
 
@@ -443,7 +443,7 @@ Before each destructive operation (import, delete, baseline restore) `tooling._a
 
 | Property | Rule |
 |---|---|
-| Location | `store.db_path.parent / "backups"`, derived **per call** from the store in use — a `RegistryStore` on a non-default `db_path` backs itself up beside *that* database, not beside the default one. For the default store that is `Gepetto/EC/registry/data/backups/`. |
+| Location | `store.db_path.parent / "backups"`, derived **per call** from the store in use — a `RegistryStore` on a non-default `db_path` backs itself up beside *that* database, not beside the default one. For the default store that is `state_root.registry_backups_dir()` (BL-050 AP-3: the default `db_path` now resolves from `paths.data_dir`, so this per-call derivation follows it there without changing). |
 | Name | `registry_<YYYYmmdd>_<HHMMSS>_<operation>.json`, UTC |
 | Retention | The newest `tooling.BACKUP_KEEP_LAST` = **20** survive, ordered by the timestamp in the name with mtime breaking ties. Rotation runs after a successful write and can never remove the snapshot just written. Files not matching the name pattern are never removed. |
 | Failure | A failed *write* returns `None`; `cli.cmd_import_baseline` treats that as fail-closed and refuses to clear the registry. A failed *rotation* is logged and swallowed — housekeeping must not turn a successful backup into a refused restore. |

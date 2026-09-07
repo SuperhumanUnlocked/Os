@@ -20,8 +20,8 @@
 
 **Component:** Gepetto.Persistence
 **Fact Sheet Version:** v1.0.1
-**Describes Code Version:** BL-139 AP-7
-**Last Updated:** 2026-08-31
+**Describes Code Version:** BL-050 AP-3
+**Last Updated:** 2026-09-06
 **Maintainer:** Mirko Kubin
 **Status:** Stable
 
@@ -35,20 +35,38 @@ Currently managed:
 
 | DB | Role / Owner | File | Migrations | Seeds | Baseline |
 |----|--------------|------|------------|-------|----------|
-| `registry` | `registry` / EC | `Gepetto/EC/registry/data/registry.db` | `Gepetto/EC/registry/migrations/` | — | `EC/registry/seeds/registry_baseline.json` |
+| `registry` | `registry` / EC | `state_root.registry_db_path()` (BL-050 AP-3) | `Gepetto/EC/registry/migrations/` | — | `EC/registry/seeds/registry_baseline.json` |
 | `governance` | `governance` / MK | `Gepetto/MK/governance/data/governance.db` | `Gepetto/MK/governance/migrations/` | `Gepetto/MK/governance/seeds/` | `MK/governance/seeds/governance_baseline.json` |
 | `access` | `access` / EC | `Gepetto/EC/file_service/data/access.db` | `Gepetto/EC/file_service/migrations/` | — | — |
 
-DB registry lives in `db_registry.py` as `_DEFAULT_DB_REGISTRY: dict[str, DbSpec]` (neutral seam; moved out of `cli.py` 2026-07-10 — domain code must never import the CLI, enforced by `tests/test_db_registry_guard.py`).
+DB registry lives in `db_registry.py` as `_DEFAULT_DB_REGISTRY: Mapping[str, DbSpec]` (neutral seam; moved out of `cli.py` 2026-07-10 — domain code must never import the CLI, enforced by `tests/test_db_registry_guard.py`). A read-only `Mapping` rather than a `dict` since BL-050 AP-3: the `registry` spec is built on access so its `db_path` can come from the state root, while `governance` and `access` stay import-time constants. Every consumer form is unchanged (`reg[name]`, `name in reg`, `sorted(reg)`, passing it whole into `main(db_registry=...)`); only mutation is withdrawn, which nothing did.
 
 ### Configuration Boundary
 
-Persistence has no local runtime config file, no production ENV reads, and no
-dependency on `Gepetto.config`. That does not mean it has no configuration:
+Persistence has no local runtime config file and no production ENV reads. Since
+BL-050 AP-3 it has exactly ONE dependency on `Gepetto.config`, and it is
+deliberately narrow:
 
-- `db_registry.py` owns repository-relative database, migration, seed,
-  classification and baseline locations for the three registered database
-  roles. `expected_version()` derives its value from the migration files.
+- `state_root.py` resolves `paths.data_dir` — the Productive-State-Root — and
+  derives every live-state location from it: `registry_db_path()`,
+  `registry_backups_dir()`, `registry_snapshots_dir()`,
+  `deployment_binding_path()`. `load_config` is imported *inside*
+  `resolve_state_root`, never at module scope, so `db_registry` and
+  `EC/registry/store` stay import-light: importing them pulls in no config
+  machinery (proved by `tests/test_state_root.py::TestImportDiscipline`). The
+  answer is memoized per process with an explicit `reset_state_root_cache()`
+  for tests. There is no fallback — an unresolvable root raises, because the
+  only fallback available would be the code-relative location this module
+  exists to remove.
+- `is_external_state_root()` answers whether the resolved root lies outside
+  every worktree of this repo. Fail-closed: every uncertainty answers `False`.
+  It is the predicate remote-mutating operations gate on, so that a state root
+  inside a checkout — where `git clean` or a branch switch is a data-loss
+  event — refuses rather than proceeds.
+- `db_registry.py` owns repository-relative migration, seed, classification and
+  baseline locations for the three registered database roles, and the `db_path`
+  of `governance` and `access`. `expected_version()` derives its value from the
+  migration files.
 - `Gepetto/MK/policies/resilience_policy.yaml` is the MK-owned resilience
   policy contract consumed directly by Persistence during preflight. A missing
   or invalid policy produces the named fail-closed fallback and visible faults;

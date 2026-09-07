@@ -41,7 +41,7 @@ true and the thing nothing else says.
 **Sentinels are discovered, not enumerated.** Any `Gepetto/**/data/` directory
 counts, so a database added under a new capability is covered the day it lands
 rather than the day someone remembers this file. The three that exist today —
-`EC/file_service/data/`, `EC/registry/data/`, `MK/governance/data/` — are
+`EC/file_service/data/`, `var/data/`, `MK/governance/data/` — are
 asserted present so the proof cannot go vacuous.
 
 **`process`-marked deliberately.** It spawns a full pytest matrix and costs
@@ -75,7 +75,11 @@ GATE_DESELECT = ("-m", "not live and not process")
 # anything. Discovery finds these plus any that appear later.
 KNOWN_DATA_DIRS = (
     "Gepetto/EC/file_service/data",
-    "Gepetto/EC/registry/data",
+    # BL-050 AP-3: the registry's live state left EC/registry/data for the
+    # configured state root (paths.data_dir), which in a worktree resolves to
+    # Gepetto/var/data. Still discovered by the Gepetto/**/data glob below, so
+    # the database, its backups and its snapshots stay inside this proof.
+    "Gepetto/var/data",
     "Gepetto/MK/governance/data",
 )
 

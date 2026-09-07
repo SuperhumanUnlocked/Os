@@ -36,10 +36,20 @@ from pathlib import Path
 from typing import Any, Optional
 
 from Gepetto.EC.registry.models import RuntimeInstance
+from Gepetto.persistence.state_root import registry_db_path
 
-# Default DB location: Gepetto/EC/registry/data/registry.db
-_DEFAULT_DB_DIR = Path(__file__).parent / "data"
-_DEFAULT_DB_PATH = _DEFAULT_DB_DIR / "registry.db"
+# Default DB location: resolved from the configured state root
+# (`paths.data_dir`), not from this file's directory. BL-050 AP-3: the
+# `__file__`-relative constant that used to live here put live operator state
+# inside the source tree and gave a productive deployment no way to move it.
+#
+# The name survives as an OVERRIDE SLOT rather than a value. `None` means "ask
+# the resolver", which happens per construction, not at import — so importing
+# this module still pulls in no config machinery. Tests keep setting the name
+# to a tmp_path (the package conftest does it autouse, and two Router modules
+# do it as a net); those all keep working unchanged, and each is now the only
+# thing that can point the default anywhere but the configured root.
+_DEFAULT_DB_PATH: Optional[Path] = None
 
 # Valid status values and transitions (canonical uppercase, lowercase forbidden).
 VALID_STATUSES = {"OFF", "LOADING", "RUNNING", "ERROR"}
@@ -320,7 +330,12 @@ class RegistryStore:
 
     def __init__(self, db_path: str | Path | None = None):
         if db_path is None:
-            db_path = _DEFAULT_DB_PATH
+            # Read at call time, so a `monkeypatch.setattr` on the module
+            # attribute is visible to stores constructed after it.
+            db_path = (
+                _DEFAULT_DB_PATH if _DEFAULT_DB_PATH is not None
+                else registry_db_path()
+            )
         self._db_path = Path(db_path)
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
 
