@@ -362,3 +362,29 @@ def test_determinism_manifest_files(tmp_path, release_dir):
 
     assert [f.model_dump() for f in pm1.files] == [f.model_dump() for f in pm2.files]
     assert [f.model_dump() for f in rel1.files] == [f.model_dump() for f in rel2.files]
+
+
+_CRLF = b"\x0d\x0a"
+
+
+def test_bundled_shell_scripts_are_lf(tmp_path, release_dir):
+    """Every .sh in a bundle must use LF.
+
+    .gitattributes forces LF on checkout, but the build copies WORKING-COPY
+    bytes: any tool that rewrites a script with CRLF between checkout and build
+    ships it, and the device's bash fails on the CR with a syntax error that
+    names the wrong line. Cheap to assert here, expensive to diagnose there.
+    """
+    out = tmp_path / "b.tar.gz"
+    build.build_bundle(
+        "dgx_spark", out, profiles_dir=release_dir, client_id=CLIENT_ID,
+        today=FIXED_DAY,
+    )
+    with tarfile.open(out, "r:gz") as tar:
+        scripts = [n for n in tar.getnames() if n.endswith(".sh")]
+        assert scripts, "a bundle with no shell scripts would make this vacuous"
+        offenders = [
+            name for name in scripts
+            if _CRLF in tar.extractfile(name).read()
+        ]
+    assert offenders == []

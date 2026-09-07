@@ -23,7 +23,7 @@
 | 2 Target type | `targets/dgx_spark/` | `manifest.yaml` (platform/arch/port/layout/prereqs — NO hosts/users) is still a build input. `specs/` and `scripts/` are **no longer read by the build** (BL-050 AP-4): profiles come from a generated release. The files remain in place; removal is WO-4-B2. Spec→script link = spec's `exec_template.script_name` (authoritative, NOT name-derived). |
 | 3 Identity | `deployment_targets.local.yaml` (gitignored, at THIS package root) | deploy-time inputs per machine. Template: `deploy/deployment_targets.local.yaml.template`. Runtime identity truth = `identity.json` on device (bootstrap-written, `/info`-reported, **never authz input** — D-8). |
 
-`deploy/` = CLI (build/deploy/bootstrap, ops, binding, unit template, `remote/activate.sh` + `remote/bundle_verify.py`). `tests/` in suite. Exactly one win32 skip remains — `test_exec_script_executes_a_real_script_posix`, which runs an actual `#!` script; every other exec-script case is platform-neutral through the runner seam (WO-15).
+`deploy/` = CLI (build/deploy/bootstrap, ops, binding, unit template, `remote/activate.sh` + `remote/bundle_verify.py`). `tests/` in suite. Device scripts are tested by **running them on Linux under WSL** (`tests/device_sim/`): Git Bash has no `flock` and turns `ln -s` into a copy, so `[[ -L ]]` is false there and the whole current/previous mechanism would pass vacuously. The module skips when WSL is absent rather than pretending. Exactly one win32 skip remains — `test_exec_script_executes_a_real_script_posix`, which runs an actual `#!` script; every other exec-script case is platform-neutral through the runner seam (WO-15).
 
 ## API
 `/health` (liveness: status, version = `app.__version__`, specs_path, specs_count) · `/info` (inventory, 9 nullable fields from three sources: release-manifest code-adjacent, profile-manifest at parent of `GEPETTO_SCRIPTS_DIR`, identity at `GEPETTO_IDENTITY_FILE`) · `/resolve` (qualified launch contract below) · `/report-failure` (classification + Capability Store) · `/runtime/*` (script execution, container status, workload observation, Ollama lifecycle).
@@ -125,7 +125,31 @@ curl http://192.168.50.151:8000/info
 - **Binding loader search path:** `deploy/binding.py` resolves `deployment_targets.local.yaml` at the **device_agents package root** (`parents[1]` of `deploy/`) — NOT inside `deploy/`, where only the template lives.
 - `deploy` is non-interactive (ssh BatchMode); precondition on device: 3 NOPASSWD rules `systemctl stop|start|restart gepetto-device-agent` (set at bootstrap time via `sudoers.d/gepetto-device-agent`).
 - `bootstrap --target <n> --bundle <b>`: one-time interactive provisioning (layout+chown, identity.json, unit install, first deploy). Port 8000 must be free first. **sudo over ssh needs `-t`.**
-- On-target `activate.sh` (ships in every bundle, exit codes 0/10–15 in its header): flock, idempotent UNCHANGED short-circuit, hash+version validation (`bundle_verify.py`, stdlib-only), staged per-release venv via `uv python install --project` + `uv sync --locked --managed-python --no-build` (the interpreter comes from the staged bundle's own `.python-version`; activate.sh carries no version literal, BL-132 AP-4), `UV_BIN` passed via `--uv-bin`, `UV_PROJECT_ENVIRONMENT=venv`, device-scoped `UV_CACHE_DIR`), atomic dual current/previous flip, health gate (`HEALTH_TIMEOUT` env, default 60), dual rollback, first-deploy semantics, retention current+previous.
+- On-target `activate.sh` **`--mode full`** (default; ships in every bundle, exit codes 0/10–16 in its header): flock, idempotent UNCHANGED short-circuit, hash+version validation (`bundle_verify.py`, stdlib-only), staged per-release venv via `uv python install --project` + `uv sync --locked --managed-python --no-build` (the interpreter comes from the staged bundle's own `.python-version`; activate.sh carries no version literal, BL-132 AP-4), `UV_BIN` passed via `--uv-bin`, `UV_PROJECT_ENVIRONMENT=venv`, device-scoped `UV_CACHE_DIR`), atomic dual current/previous flip, health gate (`HEALTH_TIMEOUT` env, default 60), dual rollback, first-deploy semantics, retention current+previous.
+- On-target `activate.sh` **`--mode profiles`** (BL-050 AP-4): the same lock, stage,
+  flip, previous and prune machinery over the profiles part alone. Requires
+  `--bundle-id <profile_bundle_id>` and **refuses `--release-id`**. It touches nothing
+  under `agent_current`, runs **no `uv sync`** and **no `systemctl`** — the unit points
+  `GEPETTO_SPECS_DIR`/`GEPETTO_SCRIPTS_DIR` at `<profiles_root>/current/...`, so the
+  symlink flip alone publishes new Specs to a running agent. Gates read the **installed**
+  agent (`$AGENT_ROOT/current/release-manifest.json` version vs the bundle's
+  `min_agent_version`; the uv floor from the installed `pyproject.toml`, checked only when
+  a `--uv-bin` is supplied), because the bundle carries no agent part.
+- **Post-flip verification is through the live agent, and is tri-state.**
+  `wait-info-bundle` polls `/info.profile_bundle_id` and `resolve-check` POSTs `/resolve`
+  for every entry in the manifest. Pass → `ACTIVATED bundle=<id>`. A real disagreement
+  (wrong id, or a profile the agent will not validate) → relink the previous release and
+  exit **14 `ACTIVATION_FAILED_ROLLED_BACK`**. Could-not-ask (agent unreachable, or too old
+  to report `profile_bundle_id` — the field arrives with Agent 1.0.8) → relink and exit
+  **16 `ACTIVATION_UNVERIFIED`**. The split exists because "I could not check" and "I
+  checked and it is wrong" are different facts; conflating them either rolls back a good
+  release or keeps a bad one. `STATUS_MAP` in `deploy/ops.py` mirrors all seven codes.
+- **Exact membership.** `verify-part --exact` (and `verify --profiles`) additionally fail
+  on any file under the part that the manifest does not list, naming each offender. The
+  listed-only walk cannot see an extra file, so without it a profile set that gained a
+  stray artefact verifies clean. Used on the profiles idempotency short-circuit and on the
+  stage-reuse path, so a staged release that gained a file is an `INTEGRITY_CONFLICT`
+  rather than a silent reuse.
 - Rollback = redeploy the previous bundle (bidirectional flip, proven live).
 
 ## Dependency lock (uv)

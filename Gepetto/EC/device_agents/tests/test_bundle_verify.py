@@ -276,3 +276,197 @@ def test_wait_health_timeout():
         raise OSError("connection refused")
 
     assert bv.wait_health("http://x", timeout=0.0, interval=0.01, opener=opener) is False
+
+
+# =====================================================================
+# Exact membership (BL-050 AP-4 WO-4-B1b)
+# =====================================================================
+
+def test_exact_flags_an_unlisted_file(tmp_path):
+    """The listed-only walk cannot see an extra file, so without --exact a part
+    that gained a stray artefact verifies clean and the device runs something
+    the manifest never described."""
+    root = _make_bundle(tmp_path)
+    (root / "profiles" / "scripts" / "stowaway.sh").write_bytes(b"#!/bin/bash\n")
+
+    assert bv.verify_part(root / "profiles", root / "profiles" / "profile-manifest.json") == []
+    errors = bv.verify_part(
+        root / "profiles", root / "profiles" / "profile-manifest.json", exact=True,
+    )
+    assert errors == ["unlisted file: scripts/stowaway.sh"]
+
+
+def test_exact_names_every_offender(tmp_path):
+    root = _make_bundle(tmp_path)
+    (root / "profiles" / "a.txt").write_bytes(b"a")
+    (root / "profiles" / "specs" / "b.yaml").parent.mkdir(parents=True, exist_ok=True)
+    (root / "profiles" / "specs" / "b.yaml").write_bytes(b"b")
+    errors = bv.verify_part(
+        root / "profiles", root / "profiles" / "profile-manifest.json", exact=True,
+    )
+    assert errors == ["unlisted file: a.txt", "unlisted file: specs/b.yaml"]
+
+
+def test_exact_does_not_flag_the_manifest_itself(tmp_path):
+    root = _make_bundle(tmp_path)
+    assert bv.verify_part(
+        root / "profiles", root / "profiles" / "profile-manifest.json", exact=True,
+    ) == []
+
+
+def test_verify_profiles_only_ignores_a_missing_agent_part(tmp_path):
+    """A profiles-only bundle has no agent/ at all; verifying it must not go
+    looking for one."""
+    root = _make_bundle(tmp_path)
+    import shutil
+    shutil.rmtree(root / "agent")
+    assert bv.verify_bundle(root, profiles_only=True) == []
+
+
+def test_cli_verify_profiles_exit_codes(tmp_path):
+    root = _make_bundle(tmp_path)
+    assert bv.main(["verify", "--bundle", str(root), "--profiles"]) == 0
+    (root / "profiles" / "scripts" / "stowaway.sh").write_bytes(b"x")
+    assert bv.main(["verify", "--bundle", str(root), "--profiles"]) == 1
+
+
+def test_cli_verify_part_exact_flag(tmp_path):
+    root = _make_bundle(tmp_path)
+    (root / "profiles" / "stowaway").write_bytes(b"x")
+    args = ["verify-part", "--dir", str(root / "profiles"),
+            "--manifest", str(root / "profiles" / "profile-manifest.json")]
+    assert bv.main(args) == 0
+    assert bv.main(args + ["--exact"]) == 1
+
+
+# =====================================================================
+# Installed-agent version source
+# =====================================================================
+
+def test_installed_agent_version_is_read_from_the_device(tmp_path):
+    root = _make_bundle(tmp_path)
+    assert bv.installed_agent_version(root / "agent" / "release-manifest.json") == "1.0.0"
+
+
+@pytest.mark.parametrize("payload,fragment", [
+    ({"release_id": "r", "files": []}, "no agent.version"),
+    ({"agent": {}}, "no agent.version"),
+])
+def test_installed_agent_version_refuses_a_manifest_without_one(tmp_path, payload, fragment):
+    path = tmp_path / "release-manifest.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(ValueError, match=fragment):
+        bv.installed_agent_version(path)
+
+
+def test_installed_agent_version_refuses_a_missing_file(tmp_path):
+    with pytest.raises(ValueError, match="cannot read"):
+        bv.installed_agent_version(tmp_path / "nope.json")
+
+
+def test_cli_check_version_against_installed(tmp_path):
+    root = _make_bundle(tmp_path)
+    installed = str(root / "agent" / "release-manifest.json")
+    # profile-manifest min_agent_version is 1.0.0, installed agent is 1.0.0.
+    assert bv.main(["check-version", "--bundle", str(root), "--installed", installed]) == 0
+
+    data = json.loads((root / "profiles" / "profile-manifest.json").read_text(encoding="utf-8"))
+    data["min_agent_version"] = "1.0.8"
+    (root / "profiles" / "profile-manifest.json").write_text(json.dumps(data), encoding="utf-8")
+    assert bv.main(["check-version", "--bundle", str(root), "--installed", installed]) == 1
+
+
+def test_cli_check_version_requires_exactly_one_source(tmp_path):
+    root = _make_bundle(tmp_path)
+    with pytest.raises(SystemExit):
+        bv.main(["check-version", "--bundle", str(root)])
+    with pytest.raises(SystemExit):
+        bv.main(["check-version", "--bundle", str(root),
+                 "--agent-version", "1.0.0", "--installed", "x"])
+
+
+# =====================================================================
+# Activation probes: tri-state by design
+# =====================================================================
+
+# resolve_check builds a urllib Request, which validates the URL string before
+# any opener is consulted -- so these need a real scheme even though nothing
+# ever reaches the network.
+_URL = "http://127.0.0.1:9/resolve"
+
+
+class _Response:
+    def __init__(self, body):
+        self._body = json.dumps(body).encode("utf-8")
+
+    def read(self):
+        return self._body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def _opener(body=None, raises=None):
+    def open_it(request, timeout=None):
+        if raises is not None:
+            raise raises
+        return _Response(body)
+    return open_it
+
+
+class TestWaitInfoBundle:
+
+    def test_matching_id_passes(self):
+        assert bv.wait_info_bundle(
+            "u", "abc", timeout=0, opener=_opener({"profile_bundle_id": "abc"}),
+        ) == 0
+
+    def test_absent_field_is_unverifiable_not_a_mismatch(self):
+        """An agent too old to report the field cannot confirm the flip. Saying
+        'wrong' there would roll back a release that is very likely fine."""
+        assert bv.wait_info_bundle(
+            "u", "abc", timeout=0, opener=_opener({"agent_version": "1.0.7"}),
+        ) == bv.EXIT_UNVERIFIABLE
+
+    def test_unreachable_agent_is_unverifiable(self):
+        assert bv.wait_info_bundle(
+            "u", "abc", timeout=0, opener=_opener(raises=OSError("refused")),
+        ) == bv.EXIT_UNVERIFIABLE
+
+    def test_present_but_different_id_is_a_real_mismatch(self):
+        assert bv.wait_info_bundle(
+            "u", "abc", timeout=0, opener=_opener({"profile_bundle_id": "zzz"}),
+        ) == 1
+
+
+class TestResolveCheck:
+
+    def test_validated_passes(self):
+        assert bv.resolve_check(_URL, "p", opener=_opener({"validated": True})) == 0
+
+    def test_not_validated_fails(self):
+        assert bv.resolve_check(_URL, "p", opener=_opener({"validated": False})) == 1
+
+    def test_unreachable_is_unverifiable(self):
+        assert bv.resolve_check(
+            _URL, "p", opener=_opener(raises=OSError("refused")),
+        ) == bv.EXIT_UNVERIFIABLE
+
+    def test_non_object_body_is_unverifiable(self):
+        assert bv.resolve_check(_URL, "p", opener=_opener([1, 2])) == bv.EXIT_UNVERIFIABLE
+
+    def test_posts_the_profile_id(self):
+        seen = {}
+
+        def open_it(request, timeout=None):
+            seen["url"] = request.full_url
+            seen["body"] = json.loads(request.data.decode("utf-8"))
+            seen["method"] = request.get_method()
+            return _Response({"validated": True})
+
+        assert bv.resolve_check("http://x/resolve", "vllm-beta", opener=open_it) == 0
+        assert seen["method"] == "POST"
+        assert seen["body"] == {"profile_id": "vllm-beta", "overrides": {}}
