@@ -113,7 +113,7 @@ _INSTANCE_COLUMNS = [
     # Lifecycle scripts
     "start_script", "stop_script",
     # Capabilities
-    "max_seq_len", "capabilities", "worker_capable",
+    "capabilities", "worker_capable",
     # Canonical launch schema (BL-050 AP-2, migration 010)
     "model_revision", "dtype", "tool_parser", "reasoning_parser",
     "chat_template", "served_model_name",
@@ -156,7 +156,7 @@ _UPDATABLE_INSTANCE_FIELDS = {
     # Lifecycle scripts
     "start_script", "stop_script",
     # Capabilities
-    "max_seq_len", "capabilities", "worker_capable",
+    "capabilities", "worker_capable",
     # Canonical launch schema (BL-050 AP-2, migration 010)
     "model_revision", "dtype", "tool_parser", "reasoning_parser",
     "chat_template", "served_model_name",
@@ -248,7 +248,6 @@ def _row_to_instance(row: sqlite3.Row) -> RuntimeInstance:
         start_script=row["start_script"],
         stop_script=row["stop_script"],
         # Capabilities
-        max_seq_len=row["max_seq_len"],
         capabilities=row["capabilities"] or "{}",
         worker_capable=bool(row["worker_capable"]),
         # Canonical launch schema (BL-050 AP-2, migration 010)

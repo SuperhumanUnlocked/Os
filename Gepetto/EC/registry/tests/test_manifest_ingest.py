@@ -58,7 +58,6 @@ def _row(**kw) -> RuntimeInstance:
         endpoint="http://127.0.0.1:8001",
         health_url="http://127.0.0.1:8001/v1/models",
         port=8001,
-        max_seq_len=32768,
         context_max_technical=32768,
         context_ui_max=32768,
         kv_cache_dtype_allowed='["auto"]',
@@ -354,12 +353,56 @@ class TestMapping:
 
 class TestUntouchedColumns:
 
-    def test_retired_max_seq_len_is_never_written(self, tooling, tmp_path):
-        """R4 retired the column as a reader; the ingest must not resurrect
-        it as a writer either."""
-        before = tooling.get_instance("vllm-x").max_seq_len
+    def test_cli_flags_is_not_written_when_nothing_is_evidenced(
+        self, tooling, tmp_path
+    ):
+        """Ruling F4 (BL-050 AP-X): NO WRITE, not `{}`.
+
+        An empty result means no evidenced `launch.*` key contributed -- the
+        absence of evidence. Writing `{}` for it makes the ingest delete an
+        operator's curated flags on a profile it has nothing to say about,
+        which is the same class of error as writing NULL over an unevidenced
+        column. Every launch key below is either UNRECORDED, column-mapped, or
+        on the not-persisted list, so nothing reaches cli_flags.
+        """
+        curated = '{"runtime": {"--enforce-eager": true}}'
+        tooling.update_instance("vllm-x", cli_flags=curated)
+
+        empty = _profile(
+            command="vllm serve",              # not persisted
+            max_model_len=131072,              # -> context_max_technical
+            gpu_memory_utilization="UNRECORDED",
+            kv_cache_dtype="UNRECORDED",
+            dtype="UNRECORDED",
+            tool_parser="UNRECORDED",
+            reasoning_parser="UNRECORDED",
+            chat_template="UNRECORDED",
+            served_model_name="UNRECORDED",
+            endpoint_port="UNRECORDED",
+            enable_auto_tool_choice="UNRECORDED",
+            tensor_parallel_size="UNRECORDED",
+        )
+        ingest_launch_manifest(tooling, _write(tmp_path, [empty]))
+
+        assert tooling.get_instance("vllm-x").cli_flags == curated
+
+    def test_cli_flags_is_still_written_when_something_is_evidenced(
+        self, tooling, tmp_path
+    ):
+        """The other side of F4, so the rule cannot pass by never writing.
+
+        One evidenced runtime flag is enough, and it REPLACES the curated
+        value -- the ingest is authority for cli_flags whenever it has
+        evidence, and only silent when it has none.
+        """
+        tooling.update_instance(
+            "vllm-x", cli_flags='{"runtime": {"--enforce-eager": true}}'
+        )
         ingest_launch_manifest(tooling, _write(tmp_path, [_profile()]))
-        assert tooling.get_instance("vllm-x").max_seq_len == before
+
+        after = json.loads(tooling.get_instance("vllm-x").cli_flags)
+        assert "--enforce-eager" not in after.get("runtime", {})
+        assert after["runtime"]["enable_auto_tool_choice"] is True
 
     def test_legacy_ui_columns_are_never_written(self, tooling, tmp_path):
         ingest_launch_manifest(tooling, _write(tmp_path, [_profile()]))

@@ -240,8 +240,9 @@ def canonical_runtime_family(value: str | None) -> str | None:
 #     kv_cache_budget_ui_min, kv_cache_dtype_ui_value -- retained legacy
 #     UI columns whose writer is retired (models.py).
 #   * max_seq_len -- superseded as the context source by context_ui_max
-#     (BL-050 AP-2 M5). The column stays for backup round-trip; reading
-#     it here would re-create the productive reader that move removed.
+#     (BL-050 AP-2 M5) and DROPPED in migration 011 (AP-X). Listed here
+#     as history: this set is why it could be dropped at all -- nothing
+#     read it, so nothing digested it, so removing it moves no revision.
 #   * chat_template -- REMOVED at BL-050 AP-5 WO-5-B0 M4. It is a real
 #     launch fact and the column stays (dormant), but no emitter reads it:
 #     neither family projects a --chat-template, so two rows differing only

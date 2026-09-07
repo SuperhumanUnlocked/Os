@@ -37,11 +37,18 @@ raw write methods do not share one write contract:
     it gained a RegistryTooling facade in BL-050 AP-3 (merged-row validation,
     pre-backup, snapshot + reconcile hooks). The facade is its only origin.
 
-The guard flags any call to a raw method from a file outside that method's
-origin set. It is a drift sensor over a small, enumerable surface, not a formal
-type proof: a foreign object with a like-named method could in principle
-false-positive, which is why the scan is scoped (EC / M2 / MK) and per-method
-allowlisted. SSOT for the method names is RAW_WRITE_METHODS in store.py;
+The guard flags any call to a raw method, ON A RECEIVER THAT RESOLVES TO A
+`RegistryStore`, from a file outside that method's origin set. Receiver
+resolution (BL-050 AP-X) is what separates `store.update_instance(...)` from
+`tooling.update_instance(...)`: the two carry the same method name and opposite
+contracts, and while the scan matched names alone every facade caller had to be
+allowlisted -- which sanctioned its future raw calls too.
+
+Resolution is positive and small: a parameter annotated `RegistryStore`, a
+direct `RegistryStore(...)`, and `self.<attr>` assigned from either. Anything
+that resolves to neither a store nor a known facade is reported as UNRESOLVED
+and fails the guard, so the rule stays fail-closed rather than quietly ignoring
+what it cannot read. SSOT for the method names is RAW_WRITE_METHODS in store.py;
 _SANCTIONED_WRITE_ORIGINS must cover exactly those names.
 
 Distinct from test_import_guard.py, which guards the cross-domain *import* axis
@@ -82,21 +89,22 @@ _DEFINITION_HOME = _REGISTRY / "store.py"
 # Per-method sanctioned production origins. A raw call from anywhere else is a
 # write-surface violation. store.py and test files are globally exempt.
 _TOOLING = _REGISTRY / "tooling.py"
-_CLI = _REGISTRY / "cli.py"
 _LIFECYCLE = _REGISTRY / "runtime_lifecycle_store.py"
-# BL-050 AP-2 WO-2-B2: the manifest ingest. It calls
-# RegistryTooling.update_instance, never RegistryStore.update_instance --
-# but this scan matches on the method name, not the receiver, so the
-# facade call is indistinguishable from a raw one and has to be named
-# here. The module holds no RegistryStore reference at all: it reads via
-# tooling.get_instance and writes via tooling.update_instance.
-_MANIFEST_INGEST = _REGISTRY / "manifest_ingest.py"
+# BL-050 AP-X: `manifest_ingest.py` and `cli.py` are NO LONGER listed.
+# Neither ever held a RegistryStore -- both read via `tooling.get_instance`
+# and write via `tooling.update_instance` -- but while the scan matched on
+# the method name alone, a facade call was indistinguishable from a raw one
+# and the files had to be allowlisted to keep the guard green. Allowlisting
+# a file that makes no raw write is the failure mode this guard exists to
+# prevent, applied to the guard itself: it silently sanctioned every future
+# raw call from those files too. The scan now resolves the receiver, so the
+# entries could go, and the surface the guard actually protects got smaller.
 
 _SANCTIONED_WRITE_ORIGINS: dict[str, set[Path]] = {
-    # Facade-backed: validated CRUD via RegistryTooling (the CLI drives it).
-    "add_instance": {_TOOLING, _CLI},
-    "update_instance": {_TOOLING, _CLI, _MANIFEST_INGEST},
-    "delete_instance": {_TOOLING, _CLI},
+    # Facade-backed: validated CRUD via RegistryTooling.
+    "add_instance": {_TOOLING},
+    "update_instance": {_TOOLING},
+    "delete_instance": {_TOOLING},
     # Facade-backed: S2 lifecycle via RuntimeLifecycleStore.
     "update_status": {_LIFECYCLE},
     "reconcile_dead_runtime_to_off": {_LIFECYCLE},
@@ -133,22 +141,189 @@ def _iter_production_files(root: Path) -> list[Path]:
     )
 
 
-def _raw_write_calls(py_file: Path) -> list[tuple[str, int]]:
-    """Return (method, lineno) for each raw-mutator attribute-call.
+_STORE_TYPE = "RegistryStore"
 
-    Matches ``<expr>.<name>(...)`` where <name> is in RAW_WRITE_METHODS. A
-    name-based scan, deliberately not resolving the receiver type.
+
+def _annotation_names(node) -> set[str]:
+    """Every bare name mentioned in an annotation, incl. string annotations.
+
+    `Optional[RegistryStore]`, `"RegistryStore"` and `RegistryStore | None`
+    must all resolve, so the annotation is flattened to the set of identifiers
+    it mentions rather than pattern-matched shape by shape.
+    """
+    if node is None:
+        return set()
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        try:
+            node = ast.parse(node.value, mode="eval").body
+        except SyntaxError:
+            return set()
+    return {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
+
+
+def _is_store_expr(node) -> bool:
+    """`RegistryStore(...)` — a store produced right here."""
+    return (
+        isinstance(node, ast.Call)
+        and (
+            (isinstance(node.func, ast.Name) and node.func.id == _STORE_TYPE)
+            or (isinstance(node.func, ast.Attribute) and node.func.attr == _STORE_TYPE)
+        )
+    )
+
+
+def _store_bindings(tree: ast.AST) -> tuple[set[str], set[str]]:
+    """Names and `self.<attr>` slots that provably hold a `RegistryStore`.
+
+    Three sources, which is what the live code actually uses:
+      * a parameter annotated `RegistryStore` (tooling and the lifecycle store
+        both take one),
+      * `<name> = RegistryStore(...)` — direct construction,
+      * `self.<attr> = <one of the above>` — the store kept on an instance.
+
+    Deliberately *positive*: a receiver is only called raw if it resolves to a
+    store. Unresolved receivers are handled by the caller, which reports them
+    rather than assuming either way.
+    """
+    names: set[str] = set()
+    attrs: set[str] = set()
+
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            a = node.args
+            for arg in [*a.posonlyargs, *a.args, *a.kwonlyargs]:
+                if _STORE_TYPE in _annotation_names(arg.annotation):
+                    names.add(arg.arg)
+        elif isinstance(node, ast.AnnAssign):
+            if _STORE_TYPE in _annotation_names(node.annotation):
+                if isinstance(node.target, ast.Name):
+                    names.add(node.target.id)
+                elif _is_self_attr(node.target):
+                    attrs.add(node.target.attr)
+
+    # Two passes over assignments so `self._store = store` resolves regardless
+    # of whether the parameter was seen first.
+    for _ in range(2):
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Assign):
+                continue
+            rhs_is_store = (
+                _is_store_expr(node.value)
+                or (isinstance(node.value, ast.Name) and node.value.id in names)
+                or (_is_self_attr(node.value) and node.value.attr in attrs)
+            )
+            if not rhs_is_store:
+                continue
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    names.add(target.id)
+                elif _is_self_attr(target):
+                    attrs.add(target.attr)
+
+    return names, attrs
+
+
+def _is_self_attr(node) -> bool:
+    return (
+        isinstance(node, ast.Attribute)
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "self"
+    )
+
+
+def _raw_write_calls(py_file: Path) -> list[tuple[str, int]]:
+    """Return (method, lineno) for each call that is a RAW store write.
+
+    Matches ``<receiver>.<name>(...)`` where <name> is in RAW_WRITE_METHODS
+    **and the receiver resolves to a `RegistryStore`**. A facade call —
+    `tooling.update_instance(...)` — carries the same method name and is not a
+    raw write; before BL-050 AP-X this scan could not tell the two apart and
+    had to allowlist whole files that never touch a `RegistryStore` at all.
+    """
+    calls, _ = _classify_write_calls(py_file)
+    return calls
+
+
+def _classify_write_calls(py_file: Path) -> tuple[list[tuple[str, int]], list[str]]:
+    """(raw calls, unresolved receivers) for one file.
+
+    The second half is what keeps the positive rule fail-closed: a receiver
+    that resolves to neither a store nor a known facade is *reported*, never
+    assumed benign. A guard that silently ignored what it could not classify
+    would weaken every time the code got harder to read.
     """
     tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
-    hits: list[tuple[str, int]] = []
+    names, attrs = _store_bindings(tree)
+    facades = _facade_bindings(tree)
+
+    raw: list[tuple[str, int]] = []
+    unresolved: list[str] = []
     for node in ast.walk(tree):
-        if (
+        if not (
             isinstance(node, ast.Call)
             and isinstance(node.func, ast.Attribute)
             and node.func.attr in RAW_WRITE_METHODS
         ):
-            hits.append((node.func.attr, node.lineno))
-    return hits
+            continue
+        recv = node.func.value
+        if (isinstance(recv, ast.Name) and recv.id in names) or (
+            _is_self_attr(recv) and recv.attr in attrs
+        ):
+            raw.append((node.func.attr, node.lineno))
+        elif (isinstance(recv, ast.Name) and recv.id in facades) or (
+            _is_self_attr(recv) and recv.attr in facades
+        ):
+            continue  # facade call: RegistryTooling / RuntimeLifecycleStore
+        else:
+            unresolved.append(
+                f"{py_file.name}:{node.lineno}: "
+                f"{ast.unparse(recv)}.{node.func.attr}()"
+            )
+    return raw, unresolved
+
+
+_FACADE_TYPES = {"RegistryTooling", "RuntimeLifecycleStore"}
+# Factories whose return value is a facade. `cli._write_tooling` builds a
+# RegistryTooling with the hooks wired; naming it here is narrower than
+# exempting the file, which is what the name-based scan had to do.
+_FACADE_FACTORIES = {"_write_tooling"}
+
+
+def _facade_bindings(tree: ast.AST) -> set[str]:
+    """Names / `self.<attr>` slots holding a validated facade, not a store."""
+    out: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            a = node.args
+            for arg in [*a.posonlyargs, *a.args, *a.kwonlyargs]:
+                if _annotation_names(arg.annotation) & _FACADE_TYPES:
+                    out.add(arg.arg)
+                # `tooling: Any` in manifest_ingest: the name states the role
+                # where the annotation cannot. Accepted only for a parameter
+                # literally named `tooling`, so it cannot spread to a store.
+                elif arg.arg == "tooling":
+                    out.add(arg.arg)
+        elif isinstance(node, ast.Assign):
+            value = node.value
+            is_facade = (
+                isinstance(value, ast.Call)
+                and (
+                    (isinstance(value.func, ast.Name)
+                     and (value.func.id in _FACADE_TYPES
+                          or value.func.id in _FACADE_FACTORIES))
+                    or (isinstance(value.func, ast.Attribute)
+                        and (value.func.attr in _FACADE_TYPES
+                             or value.func.attr in _FACADE_FACTORIES))
+                )
+            )
+            if not is_facade:
+                continue
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    out.add(target.id)
+                elif _is_self_attr(target):
+                    out.add(target.attr)
+    return out
 
 
 def _imported_modules(py_file: Path) -> set[str]:
@@ -193,6 +368,81 @@ class TestNoRawWriteOutsideOrigins:
         assert any(method == "update_runtime_bounds" for method, _ in hits), (
             f"{_TOOLING.name} is the sanctioned origin for update_runtime_bounds "
             "but never calls it -- the guard would then be vacuous."
+        )
+
+    def test_every_receiver_in_the_scan_resolves(self):
+        """Fail-closed half of receiver resolution.
+
+        A raw-method call whose receiver resolves to neither a store nor a
+        known facade is not benign-by-default -- it is a receiver this guard
+        cannot read, and a guard that ignored those would weaken silently every
+        time the code got harder to follow. If this fires, either annotate the
+        receiver or teach `_facade_bindings` the new shape; do not delete the
+        assertion.
+        """
+        unresolved: list[str] = []
+        for root in _SCAN_ROOTS:
+            if not root.is_dir():
+                continue
+            for py in _iter_production_files(root):
+                if py == _DEFINITION_HOME:
+                    continue
+                unresolved.extend(_classify_write_calls(py)[1])
+        assert not unresolved, (
+            "Raw-write method called on a receiver whose type this guard "
+            "cannot resolve:\n" + "\n".join(f"  {u}" for u in unresolved)
+        )
+
+    def test_the_scan_still_sees_the_known_raw_writes(self):
+        """Non-vacuity. Receiver resolution is the load-bearing part now, so a
+        silent regression in it would empty the scan and leave every test in
+        this class passing over nothing. The two production files that DO hold
+        a `RegistryStore` must keep showing up."""
+        assert _raw_write_calls(_TOOLING), (
+            "tooling.py holds the store and writes through it; an empty scan "
+            "means receiver resolution broke, not that the calls went away."
+        )
+        assert _raw_write_calls(_LIFECYCLE), (
+            "runtime_lifecycle_store.py holds the store and writes through it."
+        )
+
+    def test_a_planted_raw_call_is_caught_despite_the_facade_name(self, tmp_path):
+        """The case F2 named: same method name, opposite contract.
+
+        Both modules below call `.update_instance(...)`. One receiver is a
+        `RegistryStore` and bypasses every validation the facade adds; the
+        other is a `RegistryTooling`. A name-based scan cannot tell them apart
+        and had to allowlist the file — which is exactly how a real raw call
+        would have slipped through afterwards.
+        """
+        raw = tmp_path / "planted_raw.py"
+        raw.write_text(
+            "from Gepetto.EC.registry.store import RegistryStore\n"
+            "def go():\n"
+            # named like a facade, is a store
+            "    tooling = RegistryStore()\n"
+            "    tooling.update_instance('x', {})\n",
+            encoding="utf-8",
+        )
+        calls, unresolved = _classify_write_calls(raw)
+        assert ("update_instance", 4) in calls, (
+            "a RegistryStore call must be caught even when the variable is "
+            f"named `tooling` (calls={calls}, unresolved={unresolved})"
+        )
+
+        facade = tmp_path / "planted_facade.py"
+        facade.write_text(
+            "from Gepetto.EC.registry.tooling import RegistryTooling\n"
+            "def go(store):\n"
+            # named like a store, is a facade
+            "    store = RegistryTooling(store)\n"
+            "    store.update_instance('x', {})\n",
+            encoding="utf-8",
+        )
+        calls, unresolved = _classify_write_calls(facade)
+        assert calls == [] and unresolved == [], (
+            "a RegistryTooling call is not a raw write even when the variable "
+            f"is named `store` (calls={calls}, unresolved={unresolved})"
         )
 
     def test_no_raw_registry_write_outside_origins(self):
@@ -252,16 +502,34 @@ class TestGuardSelfCheck:
     """Without this, a regression that always returns [] passes vacuously."""
 
     def test_detects_raw_write_call(self, tmp_path):
+        """A resolvable store receiver is a raw write."""
         f = tmp_path / "victim.py"
-        f.write_text("store.add_instance(inst)\n", encoding="utf-8")
-        assert _raw_write_calls(f) == [("add_instance", 1)]
+        f.write_text(
+            "def go(store: RegistryStore):\n"
+            "    store.add_instance(inst)\n",
+            encoding="utf-8",
+        )
+        assert _raw_write_calls(f) == [("add_instance", 2)]
 
     def test_detects_distinctive_mutator(self, tmp_path):
         f = tmp_path / "victim.py"
         f.write_text(
-            "s.update_runtime_bounds(pid, context_ui_max=1)\n", encoding="utf-8"
+            "def go():\n"
+            "    s = RegistryStore()\n"
+            "    s.update_runtime_bounds(pid, context_ui_max=1)\n",
+            encoding="utf-8",
         )
-        assert _raw_write_calls(f) == [("update_runtime_bounds", 1)]
+        assert _raw_write_calls(f) == [("update_runtime_bounds", 3)]
+
+    def test_a_bare_receiver_is_unresolved_not_ignored(self, tmp_path):
+        """The fail-closed edge. `s.add_instance(...)` with no binding in
+        sight is not a raw write and not a facade call -- it is a receiver the
+        guard cannot read, and it must surface as such rather than vanish."""
+        f = tmp_path / "victim.py"
+        f.write_text("s.add_instance(inst)\n", encoding="utf-8")
+        calls, unresolved = _classify_write_calls(f)
+        assert calls == []
+        assert len(unresolved) == 1 and "add_instance" in unresolved[0]
 
     def test_ignores_read_and_unrelated_calls(self, tmp_path):
         f = tmp_path / "ok.py"

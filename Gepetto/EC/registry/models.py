@@ -75,10 +75,12 @@ class RuntimeInstance:
     stop_script: Optional[str] = None
 
     # --- Capabilities -------------------------------------------------
-    # max_seq_len is RETAINED but no longer read: the Router context
-    # projection reads context_ui_max since BL-050 AP-2 (migration 010).
-    # The column survives so a full Registry backup still round-trips.
-    max_seq_len: Optional[int] = None
+    # The context ceiling is context_ui_max, below. `max_seq_len` was
+    # retained here through AP-2 for backup round-trip and was dropped in
+    # migration 011 once it had no reader left (BL-050 AP-X). Downstream
+    # DTOs that still carry the NAME -- Router ProfileConfig.max_seq_len,
+    # M2 UnifiedProfileDTO.max_seq_len -- are fed from context_ui_max and
+    # are UI contracts, not this table's.
     capabilities: str = "{}"                # JSON string
     worker_capable: bool = False
 

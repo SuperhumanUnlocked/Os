@@ -167,7 +167,6 @@ class TestInstanceAdd:
             port=8001,
             start_script="vllm_qwen32b_start.sh",
             stop_script="vllm_stop.sh",
-            max_seq_len=32768,
             capabilities=caps,
             worker_capable=True,
             tool_parser="hermes",
@@ -395,12 +394,12 @@ class TestInstanceUpdate:
         store.update_instance(
             "vllm-qwen32b-fp4",
             port=9001,
-            max_seq_len=16384,
+            context_ui_max=16384,
             warmup_timeout_sec=60,
         )
         got = store.get_instance("vllm-qwen32b-fp4")
         assert got.port == 9001
-        assert got.max_seq_len == 16384
+        assert got.context_ui_max == 16384
         assert got.warmup_timeout_sec == 60
 
 

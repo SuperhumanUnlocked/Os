@@ -256,8 +256,13 @@ planned T2 GLOBAL on `UNMAPPED_CHANGED_PATH` alone. That is now closed.
   (AP-4/R24/R25); this package classifies and aggregates, it does not ssh.
 - **No generator.** Artefacts come from `registry.generator`; this package
   chooses the rows and the destination.
-- **No campaign wiring.** `EC/bootstrap/campaign.py` is BL-145 surface and the
-  step is added only when the lanes are serialized.
+- **No campaign code.** The startup step lives in `EC/bootstrap/campaign.py`
+  (`default_profile_reconcile`, wired since BL-050 AP-3 WO-3-B3) and calls this
+  package as a SUBPROCESS. That boundary is the point: the campaign holds no
+  `RegistryStore`, no binding and no deploy code, and only a process boundary
+  guarantees it rather than intending it. Nothing here knows about the
+  campaign; the contract owed to it is the exit classes and a parseable
+  `--json` document.
 - **No scheduler.** Sequential by ruling (R18) while the scope is one Agent.
 
 ---

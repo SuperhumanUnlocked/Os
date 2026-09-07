@@ -123,7 +123,7 @@ def _add_instance(store, pid, model_id, runtime="vllm", **kw):
     kw.setdefault("model_display_name", model_id)
     kw.setdefault("client_id", "internal_2")
     if runtime != "ollama":
-        kw.setdefault("max_seq_len", 32768)
+        kw.setdefault("context_ui_max", 32768)
         kw.setdefault(
             "capabilities",
             json.dumps({
@@ -133,10 +133,11 @@ def _add_instance(store, pid, model_id, runtime="vllm", **kw):
                 "json_mode": False,
             }),
         )
-    # The projection reads context_ui_max since BL-050 AP-2; mirror whatever
-    # max_seq_len the caller asked for so a test that states one ceiling gets
-    # that ceiling, including the None/0/-1 cases the negative tests pass.
-    kw.setdefault("context_ui_max", kw.get("max_seq_len"))
+    # The projection reads context_ui_max, and since BL-050 AP-X that is the
+    # only context column on the row: `max_seq_len` was dropped in migration
+    # 011. The helper used to seed it and mirror it into context_ui_max; now
+    # callers state context_ui_max directly, including the None/0/-1 cases the
+    # negative tests pass (which is why the default above is a setdefault).
     store.add_instance(RuntimeInstance(
         runtime_profile_id=pid,
         model_id=model_id,
@@ -159,7 +160,7 @@ def _seed(store):
                   container_name="vllm_qwen32b",
                   start_script="vllm_qwen32b_start.sh",
                   stop_script="vllm_stop.sh",
-                  max_seq_len=32768,
+                  context_ui_max=32768,
                   capabilities=(
                       '{"openai_chat": true, "openai_models": true, '
                       '"tools": true, "json_mode": false}'
@@ -178,7 +179,7 @@ def _seed(store):
                   container_name="trt_qwen32b",
                   start_script="trt_qwen32b_start.sh",
                   stop_script="trt_stop.sh",
-                  max_seq_len=32768,
+                  context_ui_max=32768,
                   model_display_name="Qwen3-32B-FP4")
     _add_instance(store, "vllm-qwen8b-fp4", "nvidia/Qwen3-8B-FP4",
                   runtime="vllm",
@@ -187,7 +188,7 @@ def _seed(store):
                   container_name="vllm_qwen8b",
                   start_script="vllm_qwen8b_start.sh",
                   stop_script="vllm_stop.sh",
-                  max_seq_len=32768,
+                  context_ui_max=32768,
                   model_display_name="Qwen3-8B-FP4")
     _add_instance(store, "ollama-qwen2.5:32b", "qwen2.5:32b",
                   runtime="ollama",
@@ -309,26 +310,34 @@ class TestHeavyProfileFields:
         assert p.max_seq_len == 32768
 
     def test_context_ceiling_comes_from_context_ui_max(self, store):
-        """BL-050 AP-2: the projected ceiling is context_ui_max, not
-        max_seq_len. Live rows have the two equal, so the only way to state
-        which column is actually read is to make them disagree."""
+        """BL-050 AP-2: the projected ceiling is context_ui_max.
+
+        The disagreement this test used to stage -- context_ui_max 131072
+        against a retired max_seq_len 32768 -- is no longer constructible:
+        migration 011 dropped the second column (AP-X). What survives is the
+        half that still has content: the projection reads context_ui_max and
+        carries a value that is NOT the fixture default, so a hard-coded
+        ceiling anywhere in the projection would still fail here."""
         _add_instance(
             store, "vllm-divergent", "test/model", runtime="vllm",
             container_name="c", start_script="s.sh", stop_script="stop.sh",
-            max_seq_len=32768, context_ui_max=131072,
+            context_ui_max=131072,
         )
         cfg = load_from_registry(store, RUNTIME_JSON)
         p = _find_profile(cfg, "vllm-divergent")
         assert p.max_seq_len == 131072
 
-    def test_a_row_with_only_the_legacy_ceiling_does_not_project(self, store):
-        """max_seq_len alone is no longer sufficient: it has no writer tied to
-        launch evidence, so silently falling back to it would restore the
-        second source of truth this change removed."""
+    def test_a_row_without_a_context_ceiling_does_not_project(self, store):
+        """A NULL context_ui_max refuses rather than falling back.
+
+        AP-2 phrased this as "max_seq_len alone is not sufficient"; with that
+        column dropped in migration 011 there is nothing left to fall back TO,
+        and the assertion becomes the simpler and stronger one: no ceiling, no
+        projection, named error."""
         _add_instance(
             store, "vllm-legacy-only", "test/model", runtime="vllm",
             container_name="c", start_script="s.sh", stop_script="stop.sh",
-            max_seq_len=32768, context_ui_max=None,
+            context_ui_max=None,
         )
         with pytest.raises(
             RegistryProfileProjectionError,
@@ -340,7 +349,7 @@ class TestHeavyProfileFields:
         """Router must not invent a sequence length for an incomplete row."""
         _add_instance(store, "vllm-test", "test/model",
                       runtime="vllm", container_name="c", start_script="s.sh",
-                      stop_script="stop.sh", max_seq_len=None)
+                      stop_script="stop.sh", context_ui_max=None)
         with pytest.raises(
             RegistryProfileProjectionError,
             match=r"REGISTRY_PROFILE_PROJECTION_ERROR\[vllm-test\.context_ui_max\]",
@@ -351,7 +360,7 @@ class TestHeavyProfileFields:
     def test_invalid_context_ceiling_is_explicit(self, store, invalid):
         _add_instance(
             store, "vllm-test", "test/model", runtime="vllm",
-            max_seq_len=invalid,
+            context_ui_max=invalid,
         )
         with pytest.raises(
             RegistryProfileProjectionError,

@@ -36,7 +36,8 @@ import pytest
 
 from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.EC.registry.store import _INSTANCE_COLUMNS, RegistryStore
-from Gepetto.EC.registry.test_support import apply_registry_migrations
+from Gepetto.EC.registry.test_support import _MIGRATIONS_DIR
+from Gepetto.persistence.runner import MigrationRunner
 
 NEW_LAUNCH_COLUMNS = {
     "model_revision",
@@ -53,8 +54,18 @@ TS = "2026-09-06T00:00:00+00:00"
 
 @pytest.fixture
 def migrated_db(tmp_path):
+    """The schema **as migration 010 leaves it**, not the current schema.
+
+    Pinned with `target=10`. Before BL-050 AP-X this fixture applied every
+    migration, so "what 010 did" and "what the schema is now" were the same
+    assertion -- and migration 011, which drops a column 010 deliberately
+    retained, made five tests here fail for describing 010 correctly. A
+    migration's test states what that migration did; the current schema is
+    asserted in the newest migration's test and in the column-parity test
+    beside it.
+    """
     db = tmp_path / "registry_010.db"
-    apply_registry_migrations(db)
+    MigrationRunner(db, _MIGRATIONS_DIR).migrate_up(target=10)
     return db
 
 
@@ -98,15 +109,11 @@ class TestMigration010Columns:
         assert len(_columns(migrated_db)) == 61
 
     def test_max_seq_len_is_retained(self, migrated_db):
-        """M5 retires the *reader*, not the column — a full Registry backup
-        still has to round-trip it."""
+        """M5 retired the *reader*, not the column — at 010 a full Registry
+        backup still had to round-trip it. Migration 011 dropped it once the
+        last reader was gone (AP-X); this assertion is the historical record
+        of what 010 chose, and `test_migration_011.py` carries the sequel."""
         assert "max_seq_len" in _columns(migrated_db)
-
-    def test_live_schema_and_column_list_agree(self, migrated_db):
-        """Both directions. A column added to the DB but not to
-        _INSTANCE_COLUMNS would never be selected; one added to the list but
-        not the DB raises at the first SELECT."""
-        assert _columns(migrated_db) == set(_INSTANCE_COLUMNS)
 
     def test_column_list_matches_dataclass_fields(self):
         from dataclasses import fields
@@ -126,8 +133,14 @@ class TestMigration010DataSurvival:
             assert got.model_id == "model-vllm-legacy"
             assert got.runtime == "vllm"
             assert got.device == "spark"
-            assert got.max_seq_len == 32768
             assert got.client_id == "internal_2"
+            # The row was written with a `max_seq_len` this dataclass no
+            # longer has (migration 011 dropped it, AP-X). The point of the
+            # assertions above is unchanged: a DROP COLUMN rebuilds the table
+            # and every surviving value must come back in its own field
+            # rather than shifted by one.
+            assert got.last_updated == TS
+            assert got.registered_at == TS
         finally:
             store.close()
 

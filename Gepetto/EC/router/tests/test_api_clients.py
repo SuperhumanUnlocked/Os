@@ -66,7 +66,6 @@ def _make_instance(**overrides) -> RuntimeInstance:
         last_updated="2026-05-03T12:14:08+00:00",
         registered_at="2026-05-01T09:00:00+00:00",
         client_id="internal_2",
-        max_seq_len=32768,
         worker_capable=True,
         context_max_technical=32768,
         context_ui_max=32768,

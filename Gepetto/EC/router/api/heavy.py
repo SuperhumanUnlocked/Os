@@ -514,7 +514,12 @@ async def chat(request: HeavyChatRequest):
             )
         
         choice = data["choices"][0]
-        content = choice.get("message", {}).get("content", "")
+        # `or ""`, not a `.get` default: the key is PRESENT and null whenever a
+        # reasoning-parser profile hits max_tokens inside its reasoning block,
+        # so the default never fires and `HeavyChatResponse.content: str` used
+        # to reject its own payload -- a 502 for an upstream that answered 200
+        # (BL-050 AP-5 WO-5-B1, ruling F5). Observed live on both qwen3 profiles.
+        content = choice.get("message", {}).get("content") or ""
         
         return HeavyChatResponse(
             content=content,

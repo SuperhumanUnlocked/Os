@@ -51,9 +51,6 @@ def _ri(
     default_max_tokens: int | None = None,
     worker_context_limit: int | None = None,
     context_ui_max: int | None = 32768,
-    # Retained legacy column. M2 does not read it (BL-050 AP-2 R4); it is a
-    # parameter only so a test about that column can state a divergent value.
-    max_seq_len: int | None = None,
     client_id: str = "internal_2",
 ) -> RuntimeInstance:
     """`client_id` defaults to `internal_2` (Spark slot) since Migration 005
@@ -77,7 +74,6 @@ def _ri(
         default_max_tokens=default_max_tokens,
         worker_context_limit=worker_context_limit,
         context_ui_max=context_ui_max,
-        max_seq_len=max_seq_len,
     )
 
 
@@ -256,18 +252,20 @@ class TestEdgeCases:
 
 
 class TestProfileMaxSeqLenSource:
-    """BL-050 AP-2 R4: UnifiedProfileDTO.max_seq_len keeps its wire name but
+    """BL-050 AP-2 R4: UnifiedProfileDTO.max_seq_len keeps its WIRE NAME but
     is sourced from context_ui_max. The DTO field name is runtime vocabulary,
-    like the Router's ProfileConfig.max_seq_len."""
+    like the Router's ProfileConfig.max_seq_len -- and since migration 011
+    (AP-X) dropped the Registry column, the name exists only on the wire.
+    Nothing to disambiguate any more; the source is simply the one column."""
 
     def test_dto_max_seq_len_comes_from_context_ui_max(self):
-        store = _make_store([_ri("vllm-x", "nvidia/X",
-                                 context_ui_max=131072, max_seq_len=32768)])
+        store = _make_store([_ri("vllm-x", "nvidia/X", context_ui_max=131072)])
         profiles = _build_profiles_from_registry(store, s5_online=False)
         assert profiles[0].max_seq_len == 131072
 
-    def test_dto_max_seq_len_is_none_when_only_the_legacy_column_is_set(self):
-        store = _make_store([_ri("vllm-x", "nvidia/X",
-                                 context_ui_max=None, max_seq_len=32768)])
+    def test_dto_max_seq_len_is_none_without_a_context_ceiling(self):
+        """No ceiling on the row, no ceiling on the wire -- M2 does not
+        invent one, and there is no longer a legacy column to fall back to."""
+        store = _make_store([_ri("vllm-x", "nvidia/X", context_ui_max=None)])
         profiles = _build_profiles_from_registry(store, s5_online=False)
         assert profiles[0].max_seq_len is None

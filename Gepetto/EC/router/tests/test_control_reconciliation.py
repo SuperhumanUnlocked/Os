@@ -117,7 +117,6 @@ def _real_store(tmp_path, *, status, profile_id="vllm-real", **row_kw):
         container_name="vllm_real",
         start_script="vllm_start.sh",
         stop_script="vllm_stop.sh",
-        max_seq_len=32768,
         # The projection reads context_ui_max since BL-050 AP-2.
         context_ui_max=32768,
         # All four flags: CapabilitiesConfig requires every known one, so "{}"

@@ -264,22 +264,27 @@ class TestAssembleBundle:
 
 
 class TestRuntimeContextCeilingSource:
-    """BL-050 AP-2 R4: the ceiling is read from context_ui_max, not from the
-    retained legacy max_seq_len column. Live rows carry the two equal, so the
-    only way to state which one is read is to make them disagree."""
+    """BL-050 AP-2 R4: the ceiling is read from context_ui_max.
+
+    AP-2 stated this against a second, retained column (max_seq_len) and
+    proved it by making the two disagree. Migration 011 (AP-X) dropped that
+    column once it had no reader left, so the disagreement is no longer
+    constructible and the remaining content is: the ceiling comes from
+    context_ui_max, a NULL there means no ceiling rather than a fallback, and
+    the RUNNING guard still gates it."""
 
     def test_ceiling_comes_from_context_ui_max(self):
         bundle = assemble_governance_bundle(
-            _ri_worker(context_ui_max=131072, max_seq_len=32768),
+            _ri_worker(context_ui_max=131072),
             WORKER_POLICY,
         )
         assert bundle["profile"]["runtime_context_ceiling"] == 131072
 
-    def test_legacy_column_alone_states_no_ceiling(self):
-        """A row carrying only max_seq_len must report no ceiling rather than
-        silently falling back to the unmaintained column."""
+    def test_no_context_ceiling_states_no_ceiling(self):
+        """A row with a NULL context_ui_max must report no ceiling rather
+        than inventing one."""
         bundle = assemble_governance_bundle(
-            _ri_worker(context_ui_max=None, max_seq_len=32768),
+            _ri_worker(context_ui_max=None),
             WORKER_POLICY,
         )
         assert bundle["profile"]["runtime_context_ceiling"] is None
@@ -287,8 +292,7 @@ class TestRuntimeContextCeilingSource:
     def test_ceiling_is_still_running_only(self):
         """The RUNNING guard is unchanged by the source switch."""
         bundle = assemble_governance_bundle(
-            _ri_worker(context_ui_max=131072, max_seq_len=32768,
-                       runtime_status="OFF"),
+            _ri_worker(context_ui_max=131072, runtime_status="OFF"),
             WORKER_POLICY,
         )
         assert bundle["profile"]["runtime_context_ceiling"] is None

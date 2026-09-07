@@ -234,7 +234,6 @@ def _format_show(store: RegistryStore, profile_id: str) -> str:
     lines.append(line("Worker capable:", inst.worker_capable))
     lines.append(line("Tool parser:", inst.tool_parser))
     lines.append(line("Reasoning parser:", inst.reasoning_parser))
-    lines.append(line("Max seq len:", inst.max_seq_len))
     lines.append(line("Capabilities:", inst.capabilities))
     lines.append("")
     lines.append("  -- KV-cache & Context --")
@@ -327,7 +326,6 @@ def cmd_add_instance(args: argparse.Namespace) -> int:
                 start_script=args.start_script,
                 stop_script=args.stop_script,
                 # Capabilities
-                max_seq_len=args.max_seq_len,
                 worker_capable=args.worker_capable,
                 tool_parser=args.tool_parser,
                 reasoning_parser=args.reasoning_parser,
@@ -941,8 +939,6 @@ def build_parser() -> argparse.ArgumentParser:
     ai_p.add_argument("--start-script", dest="start_script", help="Start script name")
     ai_p.add_argument("--stop-script", dest="stop_script", help="Stop script name")
     # Capabilities
-    ai_p.add_argument("--max-seq-len", dest="max_seq_len", type=int,
-                      help="Max sequence length")
     ai_p.add_argument("--worker-capable", dest="worker_capable",
                       action="store_true", default=False,
                       help="Mark as worker-capable")

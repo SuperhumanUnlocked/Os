@@ -215,6 +215,7 @@ Tests in `Gepetto/persistence/tests/` deliberately keep direct `sqlite3.connect`
 ## Gotchas
 
 - **No down-migrations.** Downgrade = restore from backup. Linear history only.
+- **Restoring an older snapshot of the registry rolls the DEVICE back at the next reconcile.** A snapshot is not an inert archive: the Registry is the desired state, so replacing it with an earlier one makes that earlier content authoritative, and `EC/profiles` converges the device onto it — a profile added since the snapshot disappears from the next generated release, and a ceiling that was raised comes back down. Nothing warns first; the reconcile is doing exactly its job. Before restoring, decide whether the device should follow, and if not, converge deliberately afterwards. The safety net is that every *sanctioned* write already snapshots (`make_auto_snapshot_hook`, plus the pre-migration snapshot the runner takes), so the state you are leaving is itself recoverable — a restore is reversible in the same way it is dangerous.
 - **`current_version()` is strictly read-only** — does not create the DB file, does not create `_schema_version`. Required so `bootstrap.check` can call it against pre-framework DBs without side-effects.
 - **Fingerprint comparison excludes framework + SQLite tables.** Only domain tables and indexes are compared. The exclusion rule is `name.startswith("sqlite_") or name.startswith("_")`.
 - **Empty migrations directory** = development-state error, reported as `ERROR | No migrations configured (migrations_dir is empty)`. Not a runtime failure.

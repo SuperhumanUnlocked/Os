@@ -238,7 +238,6 @@ def _instance_to_dict(inst: RuntimeInstance) -> dict[str, Any]:
         "start_script": inst.start_script,
         "stop_script": inst.stop_script,
         # Capabilities
-        "max_seq_len": inst.max_seq_len,
         "capabilities": inst.capabilities,
         "worker_capable": inst.worker_capable,
         # Canonical launch schema (BL-050 AP-2, migration 010)
@@ -354,7 +353,6 @@ class InstanceWriteModel(BaseModel):
     stop_script: Optional[str] = None
 
     # --- Capabilities -------------------------------------------------
-    max_seq_len: Optional[int] = Field(default=None, ge=1)
     capabilities: Optional[str] = None
     worker_capable: Optional[bool] = None
 

@@ -85,8 +85,13 @@ changes two clients' desired releases. Membership is a **diff**, not the
 patch's key set: the NULL→NULL rewrite an idempotent ingest performs on every
 unevidenced fact moves no revision and owes no reconcile.
 
-No reconciler is wired yet — it is WO-3-B2 — so the CLI composition passes no
-`reconcile_hook` and every write returns `sync=None`.
+The reconciler is wired. `cli._write_tooling` composes `RegistryTooling` with
+`make_reconcile_hook(...)`, so a generator-relevant write converges the device
+before the command returns and the CLI prints the `sync` block. Proven live in
+BL-050 AP-5 WO-5-B2: five hook-driven profiles-only deploys onto the Spark —
+update, revert, delete, restore and offline recovery — each flipping
+`profiles/current` with the Agent process untouched. `--no-reconcile` is the
+opt-out and is the only way a write still returns `sync=None`.
 
 `RegistryTooling`'s two hooks have deliberately opposite failure contracts:
 `snapshot_hook` is best-effort and swallowed; `reconcile_hook` is surfaced.
@@ -743,7 +748,7 @@ External imports of registry classes (all read-only or status-write):
 | `EC/router/core/_reconciler.py` | `RuntimeLifecycleStore` | `mark_dead_runtime_off` — sole dead-runtime writer |
 | `EC/router/core/runtime_manager.py` | `RuntimeLifecycleStore` | `mark_alive_runtime_running` — sole attach writer |
 
-`RegistryTooling` is currently used only by `cli.py` (and by `manifest_ingest.py`, which the CLI drives). No production write path beyond CLI exists today; `EC/profiles` will become the first non-writing consumer of the trigger seam in WO-3-B2.
+`RegistryTooling` is used by `cli.py` and by `manifest_ingest.py`, which the CLI drives. `EC/profiles` is the trigger seam's consumer: it never writes to the Registry, it is *called* by the post-commit hook the CLI composition wires in (BL-050 AP-3 WO-3-B2, live since AP-5). Direction stays one-way — `EC/registry` imports `EC/profiles`, never the reverse.
 
 ---
 
@@ -753,7 +758,8 @@ External imports of registry classes (all read-only or status-write):
 |------|------|
 | `spec_generator.py` | CLOSED by BL-050 AP-2 WO-2-B3: the stubs are gone and generation lives in `generator/`. The module keeps `_derive_filename` / `_spec_to_yaml` (imported by the generator) and the reference-comparison helpers. |
 | `fc_parser` backfill / wiring | CLOSED by BL-050 AP-2: column dropped in migration 010, superseded by `tool_parser` + `reasoning_parser`. |
-| `RegistryTooling` adoption | `cli.py` and `manifest_ingest.py` (BL-050 AP-2 WO-2-B2) write through Tooling. Other write-needing consumers either don't exist yet or bypass validation. Worth a watch. |
+| `RegistryTooling` adoption | `cli.py` and `manifest_ingest.py` (BL-050 AP-2 WO-2-B2) write through Tooling, and since AP-X the write-surface guard resolves the RECEIVER rather than the method name — so a facade call is no longer indistinguishable from a raw one and the two files are no longer allowlisted. Other write-needing consumers either don't exist yet or bypass validation. Worth a watch. |
+| `max_seq_len` retained column | CLOSED by BL-050 AP-X: dropped in migration 011 once it had no semantic reader left. The downstream DTO field names (`ProfileConfig.max_seq_len`, `UnifiedProfileDTO.max_seq_len`) keep the name and are fed from `context_ui_max`. |
 | Seed baseline vs ingested state | The manifest ingest deliberately does NOT refresh `seeds/registry_baseline.json` — a curated write never auto-refreshes the git baseline (pinned by the write-surface guard). After an ingest the seed is behind the DB until an operator runs `python -m Gepetto.persistence export-baseline --db registry`. |
 | `port` is not in the baseline | `port`/`endpoint`/`health_url` are not classified `seedable-public`, so they are absent from `seeds/registry_baseline.json` and an `import-baseline` neither carries nor restores them. Since M7 the ingest does not write them either: they are purely operator-local state, set once per host through `update-instance`. Moving `port` from per-row to client/binding level stays an AP-X-4 candidate. |
 

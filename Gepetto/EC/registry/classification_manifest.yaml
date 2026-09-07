@@ -57,7 +57,6 @@ classification_manifest:
         - { column: container_image,               column_class: seedable-public }
         - { column: runtime_version,               column_class: seedable-public }
         - { column: client_id,                     column_class: seedable-public }
-        - { column: max_seq_len,                   column_class: seedable-public }
         - { column: capabilities,                  column_class: seedable-public }
         - { column: worker_capable,                column_class: seedable-public }
         # Canonical launch schema (BL-050 AP-2, migration 010). Portable

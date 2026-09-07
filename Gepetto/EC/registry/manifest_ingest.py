@@ -37,9 +37,9 @@ Three values, three meanings — never collapsed:
     otherwise it degrades to NULL, and the report says so.
 
 What it never does:
-  Create or delete rows. Write ``max_seq_len`` (retired, BL-050 AP-2 R4),
-  the legacy ``*_ui_value``/``*_ui_min`` columns, sedcard fields other than
-  ``quantization`` (which is launch truth, see launch_schema), or worker
+  Create or delete rows. Write the legacy ``*_ui_value``/``*_ui_min``
+  columns, sedcard fields other than ``quantization`` (which is launch
+  truth, see launch_schema), or worker
   governance. Write ``port``, ``endpoint`` or ``health_url``: the LLM port is
   deployment convention the operator owns (BL-050 AP-3 WO-3-B1b M7), and an
   evidenced ``endpoint_port`` is reported as projection evidence about the
@@ -754,7 +754,21 @@ def _build_patch(
         cli_flags["runtime"] = dict(sorted(runtime_flags.items()))
     if container:
         cli_flags["container"] = dict(sorted(container.items()))
-    patch["cli_flags"] = json.dumps(cli_flags, sort_keys=True)
+    # NO WRITE when nothing was evidenced (BL-050 AP-X, ruling F4). An empty
+    # dict is the ABSENCE of evidence, not evidence of absence, and the two
+    # differ in exactly the case that matters: a row whose `cli_flags` an
+    # operator curated by hand, against a manifest profile that evidences no
+    # `launch.*` key this ingest maps here. Writing `{}` there is the ingest
+    # deleting a fact it never had an opinion about -- the same class of error
+    # as writing NULL over an unevidenced column, which every other field in
+    # this function is already careful not to do.
+    #
+    # Deliberately `if cli_flags` and not `if cli_flags != current.cli_flags`:
+    # a genuinely evidenced empty result cannot occur (each of the two
+    # namespaces is added only when non-empty), so emptiness here always means
+    # "no evidenced key contributed" and never "evidence says: nothing".
+    if cli_flags:
+        patch["cli_flags"] = json.dumps(cli_flags, sort_keys=True)
 
     # --- derived lifecycle scripts (R7) ---------------------------------
     if current.container_name:

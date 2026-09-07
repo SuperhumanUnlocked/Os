@@ -251,14 +251,12 @@ class TestAddInstance:
             "--worker-capable",
             "--tool-parser", "hermes",
             "--reasoning-parser", "qwen3",
-            "--max-seq-len", "32768",
         ])
         assert rc == 0
         inst = store.get_instance("vllm-cap")
         assert inst.worker_capable is True
         assert inst.tool_parser == "hermes"
         assert inst.reasoning_parser == "qwen3"
-        assert inst.max_seq_len == 32768
 
     def test_add_custom_device(self, store):
         rc = main([

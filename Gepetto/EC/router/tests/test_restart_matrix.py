@@ -408,7 +408,6 @@ def _registry(tmp_path: Path, base_url: str, rows) -> RegistryStore:
             container_name=CONTAINER,
             start_script="vllm_start.sh",
             stop_script="vllm_stop.sh",
-            max_seq_len=32768,
             context_ui_max=32768,
             capabilities=_CAPABILITIES,
             model_display_name="Restart Test",
