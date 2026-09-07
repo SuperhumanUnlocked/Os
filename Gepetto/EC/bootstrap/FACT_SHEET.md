@@ -10,7 +10,7 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "MainHost bootstrap — the one-shot start campaign behind gepetto.cmd: facts, preflight, port classification, plan, apply, report."
+# Summary: "MainHost bootstrap — the one-shot start campaign behind gepetto.cmd: facts, preflight, port classification, plan, apply, profile reconcile, report."
 # DocID: "ec-bootstrap-sheet-001"
 # Visibility: "Visible"
 # ---
@@ -203,8 +203,9 @@ probes (impure) -> run_preflight (pure) -> plan (pure) -> apply (impure) -> Camp
 | 3 | `observing ports and current service state` | `__main__.observe` — skipped when preflight produced no context |
 | 4 | `acquiring the campaign lock` | `campaign._apply` |
 | 5 | `checking the databases` | `campaign._run` — the **mutating** `-m Gepetto.persistence preflight` |
-| 6 | `starting N service(s)` / `nothing to start; every service is already accounted for` | `campaign._run` |
-| 7 | `waiting for startup evidence (up to 15s each)` | `campaign._run` (`DEFAULT_EVIDENCE_TIMEOUT = 15.0`, `DEFAULT_POLL_INTERVAL = 0.5`) |
+| 6 | `reconciling device profiles` | `campaign._run` — `-m Gepetto.EC.profiles reconcile --all --json` (BL-050 AP-3) |
+| 7 | `starting N service(s)` / `nothing to start; every service is already accounted for` | `campaign._run` |
+| 8 | `waiting for startup evidence (up to 15s each)` | `campaign._run` (`DEFAULT_EVIDENCE_TIMEOUT = 15.0`, `DEFAULT_POLL_INTERVAL = 0.5`) |
 
 Phase marks (`capture.PhaseMark`: name, wall-clock, elapsed) are carried onto
 `CampaignReport.phases` and written into `campaign.json`. One recorder spans
@@ -212,11 +213,48 @@ the CLI and apply halves, so the record is one timeline rather than two that
 cannot be compared.
 
 Order inside `apply` is a constraint, not a preference: **lock → mutating DB
-preflight → ENV export → spawns → bounded evidence waits → report → release**.
-ENV must precede the Caddy spawn (P5) because the Caddyfile dereferences
-`GEPETTO_*` at process start; Caddy is verified after the backends (P6, its
-evidence is proxied because it keeps no admin endpoint). A terminally-failed
-plan is answered **before** the lock is taken (L1, v1.4).
+preflight → profile reconcile → ENV export → spawns → bounded evidence waits →
+report → release**. ENV must precede the Caddy spawn (P5) because the Caddyfile
+dereferences `GEPETTO_*` at process start; Caddy is verified after the backends
+(P6, its evidence is proxied because it keeps no admin endpoint). A
+terminally-failed plan is answered **before** the lock is taken (L1, v1.4).
+
+### The profile reconcile (BL-050 AP-3 WO-3-B3)
+
+`runtime.profile_reconcile` is a subprocess seam, not an import, and that is
+the design rather than an implementation detail: the campaign holds **no**
+`RegistryStore`, no deployment binding and no deploy code (concept D5/R17), and
+a process boundary is the only way to guarantee that instead of merely
+intending it. `tests/test_campaign_reconcile.py::TestIsolation` asserts it
+against the import graph.
+
+Its position is bounded on both sides. It runs **after** the DB preflight
+because it reads the Registry, and running it against databases that just
+failed their preflight would report a fault that is really the preflight's. It
+runs **before** ENV export and every spawn, because a service coming up against
+profiles the devices do not have is exactly the divergence the step closes.
+
+Exit classes are the whole interface (R17), and the branch on them is the
+operator's next action:
+
+| Exit | `apply` does | Why |
+|---|---|---|
+| `0` | continues, silently | converged |
+| `2` | continues, appends a `profile reconcile DEGRADED: …` warning plus a line per client | a device is offline, or the host is not provisioned yet. Refusing to boot a MainHost because one device is unreachable is the opposite of resilient |
+| `3` | `FAILED`, `cause=PROFILE_RECONCILE_FAILED`, nothing spawned | the desired state cannot be produced: a release that will not generate, or a malformed binding file |
+| `-1` | `FAILED`, same cause | the step could not be run, or did not answer within 600 s. A timeout is FAILED and not degraded on purpose — a step that never answered is not evidence that the devices are merely stale |
+
+`PROFILE_RECONCILE_FAILED` is distinct from `PREFLIGHT_FAILED` although the two
+steps sit next to each other: same verdict, different thing to go and fix.
+
+The 600 s budget: the reconcile generates a release and then walks its clients
+sequentially, each bounded by `RemoteBudget` at 60 s transfer + 180 s activate.
+One Agent is the current scope (R18), so ~240 s of remote work plus generation;
+600 leaves room for a second client without letting a hung run hold a boot open.
+
+The `--json` document is read **only** for the summary line. A shape that moved
+degrades to the document's last line rather than raising: the exit code is the
+contract, and a JSON change is not worth failing a startup over.
 
 ### Observation is cheap on purpose
 
@@ -527,7 +565,7 @@ answer a different question than the service's own bind.
 | `preflight.py` | pure | prerequisite verdict incl. the L3 ENV mapping |
 | `planning.py` | pure | plan generation + campaign verdict (L4) |
 | `probes.py` | **impure** | the sanctioned read-only edge: port table, bind proof, evidence, config, persistence dry-run |
-| `campaign.py` | **impure** | `apply()` — lock, DB preflight, ENV export, spawn, evidence waits, report |
+| `campaign.py` | **impure** | `apply()` — lock, DB preflight, profile reconcile, ENV export, spawn, evidence waits, report |
 | `spawn.py` | **impure** | pane spawn seams + alias resolution |
 | `lock.py` | **impure** | campaign lock, process liveness |
 | `capture.py` | **impure** | transition logs, phase marks, `campaign.json` |

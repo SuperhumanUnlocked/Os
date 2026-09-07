@@ -99,7 +99,6 @@ _EXCLUDED_RUNTIMES = frozenset({"ollama"})
 # helped by hearing that four other clients were fine.
 _PRECONDITION_FAILURES = frozenset({
     ClientSyncStatus.REFUSED,
-    ClientSyncStatus.ROOT_NOT_EXTERNAL,
     # Remote, but semantic rather than unavailable: the release itself did not
     # validate, or a rollback did not complete. Neither is fixed by retrying
     # later, which is what DEGRADED implies, so neither belongs there.
@@ -117,6 +116,15 @@ _DEGRADING = frozenset({
     # guaranteed to have. The operator still has work to do -- the run says so,
     # per profile and per field -- but it is provisioning work, not a repair.
     ClientSyncStatus.PROVISIONING_REQUIRED,
+    # BL-050 AP-3 WO-3-B3 (PM ruling). Degrading, not a precondition failure,
+    # because the guard HELD: nothing was deployed, nothing is corrupt, and the
+    # state root being inside a checkout is the permanent and correct condition
+    # of every dev host. Exit 3 here meant every dev host with a binding failed
+    # to start, which is a guard punishing the situation it exists to protect.
+    #
+    # The CLI keeps exit 3 for REFUSED and binding errors: those say the
+    # desired state cannot be produced, which no amount of waiting fixes.
+    ClientSyncStatus.ROOT_NOT_EXTERNAL,
 })
 
 # The generator's code for "this column is NULL and I need it". The only

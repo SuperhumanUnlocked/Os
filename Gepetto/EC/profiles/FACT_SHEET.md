@@ -21,7 +21,7 @@
 
 **Component:** `Gepetto.EC.Profiles`
 **Path:** `Gepetto/EC/profiles/`
-**Last refreshed:** 2026-09-07 (BL-050 AP-3 WO-3-B2b) · **Verified against:** `8966417c` + working tree
+**Last refreshed:** 2026-09-07 (BL-050 AP-3 WO-3-B3) · **Verified against:** `908e56bb` + working tree
 
 ---
 
@@ -115,6 +115,15 @@ checkout, or when an operator passes `--allow-dev-root` in as many words. A dev
 lane holds test rows; without this gate, running a suite could deploy them to a
 real device.
 
+`ROOT_NOT_EXTERNAL` **degrades** (exit 2); it is not a precondition failure
+(BL-050 AP-3 WO-3-B3, PM ruling — this corrects the WO-3-B2 note that grouped
+it with `REFUSED`). The guard *held*: nothing was deployed and nothing is
+corrupt, and a state root inside a checkout is the permanent and correct
+condition of every dev host. As exit 3 it made the startup campaign fail on
+every dev host that has a binding — a guard punishing the situation it exists
+to protect. Exit 3 stays for `REFUSED` and binding errors, which say the
+desired state cannot be produced at all.
+
 **Sequential** (R18). One Agent in scope: clients run in sorted order with a
 finite budget each, and a client that times out is classified while the run
 continues. Stopping at the first unreachable device would let one offline
@@ -150,8 +159,8 @@ reconciliation, against a real device, in the state hardest to reproduce.
 
 | Any leg in | Aggregate | CLI exit | What the operator does |
 |---|---|---|---|
-| `REFUSED`, `ROOT_NOT_EXTERNAL`, `INVALID_RELEASE_ROLLED_BACK`, `ROLLBACK_FAILED`, `FAILED` | `FAILED` | **3** | act now — retrying changes nothing |
-| `UNREACHABLE`, `ACTIVATION_UNVERIFIED`, `DEPLOYMENT_BUSY`, `PROVISIONING_REQUIRED` | `DEGRADED` | **2** | retry when the device is back, or once the host is provisioned |
+| `REFUSED`, `INVALID_RELEASE_ROLLED_BACK`, `ROLLBACK_FAILED`, `FAILED` | `FAILED` | **3** | act now — retrying changes nothing |
+| `UNREACHABLE`, `ACTIVATION_UNVERIFIED`, `DEPLOYMENT_BUSY`, `PROVISIONING_REQUIRED`, `ROOT_NOT_EXTERNAL` | `DEGRADED` | **2** | retry when the device is back, once the host is provisioned, or from a productive root |
 | any `ACTIVATED` | `SYNCED` | 0 | nothing |
 | only `UNCHANGED` / `UNBOUND` / empty | `UNCHANGED` | 0 | nothing |
 
@@ -186,6 +195,12 @@ bootstrap campaign must hold no `RegistryStore`, no binding and no deploy code
 exit classes are the whole interface at boot: **2 must not stop a MainHost
 because a device is offline, and 3 must stop it** because the desired state
 cannot currently be produced.
+
+Wired since BL-050 AP-3 WO-3-B3 as `campaign.default_profile_reconcile`, run
+with `--json` after the mutating DB preflight and before ENV export and any
+spawn. `EC/bootstrap/FACT_SHEET.md` carries the campaign side; the contract
+this package owes it is the exit classes above and a `--json` document that
+stays parseable.
 
 ```
 python -m Gepetto.EC.profiles reconcile --all [--allow-dev-root] [--json]
@@ -242,7 +257,7 @@ planned T2 GLOBAL on `UNMAPPED_CHANGED_PATH` alone. That is now closed.
 .\.venv\Scripts\python.exe -m pytest Gepetto/EC/profiles -v --basetemp=D:\Temp\pytest-manual
 ```
 
-97 nodes. The deploy port and the root predicate are **injected**, so every
+100 nodes. The deploy port and the root predicate are **injected**, so every
 branch of the convergence rule is reachable in-process — and the branch that
 must never be reachable by accident, a remote mutation from a dev lane, is
 proved by counting calls a fake never received. The generator and

@@ -202,6 +202,47 @@ class TestRootGuard:
         # production run would send without this run sending anything.
         assert result.profile_bundle_id
 
+    def test_a_held_guard_degrades_the_run_rather_than_failing_it(self, store):
+        """BL-050 AP-3 WO-3-B3 (PM ruling). The guard HELD: nothing was
+        deployed and nothing is corrupt, and a state root inside a checkout is
+        the permanent, correct condition of every dev host.
+
+        As a precondition failure this was exit 3, so every dev host with a
+        binding failed to start at the campaign step -- a guard punishing the
+        situation it exists to protect. It degrades instead; REFUSED and
+        binding errors keep exit 3, because those say the desired state cannot
+        be produced at all.
+        """
+        store.add_instance(_row("vllm-a", client_id="internal_2"))
+        deploy = _FakeDeploy()
+        result = reconcile_all(
+            store=store, bindings={"internal_2": _Binding("internal_2")},
+            deploy=deploy, is_external_root=_internal,
+        )
+        assert result.per_client["internal_2"] is ClientSyncStatus.ROOT_NOT_EXTERNAL
+        assert result.status is ProfileSyncStatus.DEGRADED
+        assert deploy.calls == []
+        # The report says which condition held, so a boot log explains itself.
+        assert "internal_2=ROOT_NOT_EXTERNAL" in result.message
+        assert "state root is inside a checkout" in result.clients[0].detail
+
+    def test_a_refusal_still_outranks_a_held_guard(self, store):
+        """The two are no longer the same class, so a run carrying both must
+        report the one that needs an operator now."""
+        store.add_instance(_row("vllm-a", client_id="internal_2"))
+        store.add_instance(_row("vllm-b", client_id="internal_0", dtype=None))
+        result = reconcile_all(
+            store=store,
+            bindings={
+                "internal_2": _Binding("internal_2"),
+                "internal_0": _Binding("internal_0"),
+            },
+            deploy=_FakeDeploy(), is_external_root=_internal,
+        )
+        assert result.per_client["internal_2"] is ClientSyncStatus.ROOT_NOT_EXTERNAL
+        assert result.per_client["internal_0"] is ClientSyncStatus.REFUSED
+        assert result.status is ProfileSyncStatus.FAILED
+
     def test_allow_dev_root_is_the_only_way_past_it(self, store):
         store.add_instance(_row("vllm-a", client_id="internal_2"))
         deploy = _FakeDeploy()

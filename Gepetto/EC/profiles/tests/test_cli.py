@@ -221,11 +221,23 @@ class TestEndToEnd:
         code = self._run(
             monkeypatch,
             _result(ProfileSyncStatus.FAILED, (
-                ClientSyncResult("internal_2", ClientSyncStatus.ROOT_NOT_EXTERNAL),
+                ClientSyncResult("internal_2", ClientSyncStatus.REFUSED),
             )),
             ["reconcile", "--client", "internal_2"],
         )
         assert code == 3
+
+    def test_a_held_root_guard_exits_two_not_three(self, monkeypatch, capsys):
+        """WO-3-B3: the campaign step treats 2 as "continue, degraded". A dev
+        host whose state root is its own checkout must not fail to boot."""
+        code = self._run(
+            monkeypatch,
+            _result(ProfileSyncStatus.DEGRADED, (
+                ClientSyncResult("internal_2", ClientSyncStatus.ROOT_NOT_EXTERNAL),
+            )),
+            ["reconcile", "--all"],
+        )
+        assert code == 2
 
     def test_a_binding_fault_is_a_precondition_failure_not_a_traceback(
         self, monkeypatch, capsys
