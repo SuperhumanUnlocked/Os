@@ -237,7 +237,7 @@ class ClientSyncStatus(str, Enum):
 #: The fields a profile can be missing and still be merely *unprovisioned*
 #: rather than *unevidenced* (BL-050 AP-3 WO-3-B2b).
 #:
-#: Both are per-HOST operator decisions, not facts about a model:
+#: All three are per-HOST operator decisions, not facts about a model:
 #:
 #:   port                       deployment convention — one LLM per device,
 #:                              one port per runtime family. WO-3-B1b M7
@@ -246,6 +246,23 @@ class ClientSyncStatus(str, Enum):
 #:                              fresh host with NULLs here.
 #:   kv_cache_budget_default    the operator's chosen operating point on a
 #:                              qualified ceiling. A ruling, made per host.
+#:   container_name             the docker name this host runs the profile
+#:                              under. Not `seedable-public` either, so a
+#:                              baseline restore leaves it NULL exactly as it
+#:                              leaves `port` NULL, and one operator naming
+#:                              convention per host is the whole content of
+#:                              the decision.
+#:
+#: `container_name` joined the set in BL-050 AP-5 (WO-5-B2, PM ruling A) after
+#: WO-5-B1 replayed a real fresh host and found the degrade did not fire: with
+#: only the first two members, a baseline-restored client answered `REFUSED`
+#: (exit 3) rather than `PROVISIONING_REQUIRED` (exit 2), because the
+#: classification is all-or-nothing per client and `container_name` was NULL
+#: alongside `port`. Exit 3 stops a startup campaign -- so the set that existed
+#: to keep first boot alive did nothing on the one state first boot is
+#: guaranteed to be in. Of the original two, only `port` is ever actually NULL
+#: after a restore: `kv_cache_budget_default` IS seedable-public and comes back
+#: populated.
 #:
 #: Anything else missing is a real evidence gap: the Registry does not know
 #: what to launch, and no amount of provisioning fixes it. That is the line
@@ -254,6 +271,7 @@ class ClientSyncStatus(str, Enum):
 PROVISIONABLE_FIELDS: frozenset[str] = frozenset({
     "port",
     "kv_cache_budget_default",
+    "container_name",
 })
 
 

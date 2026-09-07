@@ -27,6 +27,8 @@ they come from. The one real fixture -- an open `RegistryStore` on `tmp_path`
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 from Gepetto.EC.registry.models import RuntimeInstance
 
 TS = "2026-09-07T00:00:00+00:00"
@@ -61,9 +63,17 @@ class _FakeDeploy:
         self.answers = answers or {}
         self.default = default
         self.calls: list[str] = []
+        # The release's file names as the port SAW them. The reconciler builds
+        # the release in a temporary tree and removes it on the way out, so a
+        # test that listed the path after the call would be listing nothing --
+        # the contents have to be snapshotted here, inside the call.
+        self.release_contents: list[tuple[str, ...]] = []
 
     def __call__(self, binding, release_dir, *, budget=None):
         self.calls.append(binding.client_id)
+        self.release_contents.append(
+            tuple(sorted(p.name for p in Path(release_dir).iterdir()))
+        )
         status = self.answers.get(binding.client_id, self.default)
         return _DeployResult(status)
 

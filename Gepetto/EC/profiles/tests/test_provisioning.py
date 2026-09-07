@@ -130,17 +130,43 @@ class TestClassification:
     def test_the_constant_is_a_closed_enumeration(self):
         """A new required field is a deliberate decision about which side of
         this line it falls on, so the set is enumerated rather than derived."""
-        assert PROVISIONABLE_FIELDS == {"port", "kv_cache_budget_default"}
+        assert PROVISIONABLE_FIELDS == {
+            "port", "kv_cache_budget_default", "container_name",
+        }
+
+
+#: The columns a `seedable-public` baseline restore does NOT supply, so a row
+#: built from the seed alone has them NULL. Measured against
+#: `EC/registry/seeds/registry_baseline.json` in WO-5-B1's fresh-host replay:
+#: `port` and `container_name` are absent from its column list, while
+#: `kv_cache_budget_default` is present and comes back populated.
+_SEED_ONLY_NULLS = {
+    "port": None,
+    "container_name": None,
+    # Not classified seedable-public either, and NULL on a restored row for the
+    # same reason. They are not provisionable and not required, so they do not
+    # change the classification -- included so the fixture is the real shape.
+    "endpoint": None,
+    "health_url": None,
+}
 
 
 class TestThroughTheReconciler:
     def test_a_fresh_host_degrades_rather_than_failing(self, store):
-        """The seed-only case: rows restored from the baseline carry no port,
-        because `port` is not `seedable-public` and WO-3-B1b M7 stopped the
-        ingest writing it. Every fresh MainHost starts exactly here."""
+        """The seed-only case, in the shape a baseline restore actually leaves.
+
+        WO-5-B1 replayed this against a real scratch state root and the
+        reconciler answered `REFUSED` (exit 3), not `PROVISIONING_REQUIRED`:
+        the fixture here used to null `port` alone, while a restore nulls
+        `container_name` with it, and one non-provisionable field takes the
+        whole client back to REFUSED. Exit 3 stops a startup campaign, so the
+        degrade did nothing on the one state first boot is guaranteed to be in.
+        Ruling A (WO-5-B2) put `container_name` in the set; this fixture is now
+        the restore's real column shape rather than a subset of it.
+        """
         for i in range(3):
             store.add_instance(_row(f"vllm-{i}", client_id="internal_2",
-                                    port=None, endpoint=None, health_url=None))
+                                    **_SEED_ONLY_NULLS))
         deploy = _FakeDeploy()
         result = reconcile_all(
             store=store, bindings={"internal_2": _Binding("internal_2")},
@@ -151,8 +177,26 @@ class TestThroughTheReconciler:
         )
         # Degraded, not failed: the boot continues and says what is outstanding.
         assert result.status is ProfileSyncStatus.DEGRADED
+        # Exit 2, which is the whole point -- exit 3 would fail the boot.
+        from Gepetto.EC.profiles import __main__ as cli
+
+        assert cli.exit_code_for(result.status) == 2
         # And nothing was sent anywhere.
         assert deploy.calls == []
+
+    def test_container_name_alone_still_degrades(self, store):
+        """The narrowest form of ruling A: every other host fact provisioned,
+        only the docker name outstanding. Before the ruling this one field was
+        enough to refuse the client."""
+        store.add_instance(_row("vllm-a", client_id="internal_2",
+                                container_name=None))
+        leg = reconcile_client(
+            "internal_2", store=store,
+            bindings={"internal_2": _Binding("internal_2")},
+            deploy=_FakeDeploy(), is_external_root=_external,
+        )
+        assert leg.status is ClientSyncStatus.PROVISIONING_REQUIRED
+        assert set(leg.refusals) == {"vllm-a: container_name"}
 
     def test_the_report_names_every_profile_and_its_missing_fields(self, store):
         store.add_instance(_row("vllm-a", client_id="internal_2", port=None,

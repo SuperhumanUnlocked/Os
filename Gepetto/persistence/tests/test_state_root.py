@@ -290,9 +290,22 @@ class TestExternality:
     where `git clean` or a branch switch would destroy it.
     """
 
-    def test_a_root_inside_this_worktree_is_not_external(self):
-        """The dev case, and the live configuration of this lane."""
-        assert sr.is_external_state_root() is False
+    def test_a_root_inside_this_worktree_is_not_external(self, tmp_path):
+        """The dev case: `paths.data_dir` left at the committed `var/data`.
+
+        The state root under test is this repository's own `Gepetto/var/data`,
+        which is inside the worktree this file is checked out in — so the
+        predicate must refuse. The *config* is a scratch bundle carrying that
+        path, deliberately: reading the ambient `runtime.local.json` instead
+        would make this assertion a fact about the operator's machine rather
+        than about the code, and it failed exactly that way on the productive
+        MainHost of BL-050 AP-5 (WO-5-B1 Finding C, ruling C in WO-5-B2). The
+        four cases below already build their configs this way; this one was
+        the outlier.
+        """
+        in_repo = Path(sr.__file__).resolve().parents[1] / "var" / "data"
+        bundle = _scratch_bundle(tmp_path, in_repo.as_posix())
+        assert sr.is_external_state_root(bundle_root=bundle) is False
 
     def test_a_root_outside_every_worktree_is_external(self, tmp_path):
         """The productive case: an absolute data_dir under no repository."""

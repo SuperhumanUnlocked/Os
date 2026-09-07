@@ -152,7 +152,7 @@ def _build_parser() -> argparse.ArgumentParser:
                          help="Override min_agent_version (default: the paired agent version).")
 
     p_deploy = subs.add_parser("deploy", help="Push a bundle and activate it (non-interactive).")
-    p_deploy.add_argument("--target", required=True, help="Deployment name in deployment_targets.local.yaml.")
+    p_deploy.add_argument("--target", required=True, help="Deployment name in <state_root>/deployment_targets.yaml.")
     p_deploy.add_argument("--bundle", required=True, help="Path to the built bundle (.tar.gz).")
     p_deploy.add_argument("--timeout", type=int, default=ops.DEFAULT_TIMEOUT,
                           help=f"ssh activate timeout seconds (default: {ops.DEFAULT_TIMEOUT}).")
@@ -162,7 +162,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Build a profiles-only bundle from a generated release and activate it.",
     )
     p_profiles.add_argument("--target", required=True,
-                            help="Deployment name in deployment_targets.local.yaml.")
+                            help="Deployment name in <state_root>/deployment_targets.yaml.")
     p_profiles.add_argument("--release", required=True,
                             help="Generated release directory "
                                  "(registry.cli generate --out).")
@@ -178,7 +178,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
 
     p_bootstrap = subs.add_parser("bootstrap", help="One-time interactive device provisioning + first deploy.")
-    p_bootstrap.add_argument("--target", required=True, help="Deployment name in deployment_targets.local.yaml.")
+    p_bootstrap.add_argument("--target", required=True, help="Deployment name in <state_root>/deployment_targets.yaml.")
     p_bootstrap.add_argument("--bundle", required=True, help="Path to the built bundle (.tar.gz).")
 
     # Leaf dispatch (BL-097): each leaf binds its handler; no if/elif ladder.

@@ -83,6 +83,41 @@ class TestUniverse:
         assert leg.status is ClientSyncStatus.ACTIVATED
         assert leg.profile_ids == ()
 
+    def test_the_empty_release_has_a_stable_identity_and_no_files(self, store):
+        """The empty release is content-addressed like any other (AP-5 M6).
+
+        Two properties the case above does not reach. **The id is stable**:
+        zero rows always digest to the same value, so a client that is empty
+        today and empty tomorrow answers `UNCHANGED` on the second run instead
+        of redeploying nothing — which is what makes decommissioning
+        idempotent rather than a redeploy every boot. **And the part really is
+        empty**: the directory handed to the deploy port contains no spec and
+        no script, so `activate.sh` flips onto a release whose whole content is
+        the manifest. Asserting the id alone would pass for a release that
+        still carried the previous client's files.
+        """
+        first = _FakeDeploy()
+        second = _FakeDeploy()
+        ids = []
+        for deploy in (first, second):
+            leg = reconcile_client(
+                "internal_9", store=store,
+                bindings={"internal_9": _Binding("internal_9")},
+                deploy=deploy, is_external_root=_external,
+            )
+            assert leg.status is ClientSyncStatus.ACTIVATED
+            assert leg.profile_ids == ()
+            ids.append(leg.profile_bundle_id)
+
+        assert ids[0] == ids[1], "an empty release must digest to one identity"
+        assert ids[0], "even an empty release carries an identity"
+
+        # The port was entered with a release that has no artefacts in it.
+        # Snapshotted inside the call: the temporary tree is gone by now.
+        for deploy in (first, second):
+            assert deploy.calls == ["internal_9"]
+            assert deploy.release_contents == [()]
+
     def test_ec_rows_without_a_binding_are_unbound_and_never_deployed(self, store):
         store.add_instance(_row("vllm-a", client_id="internal_2"))
         deploy = _FakeDeploy()

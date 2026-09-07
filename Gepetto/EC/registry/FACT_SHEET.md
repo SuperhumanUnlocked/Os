@@ -694,7 +694,7 @@ observed running. The ingest deliberately does not refresh
 **8 — Place the deployment binding.** `deployment_targets.yaml` on the **state
 root** (`deployment_binding_path()`), not beside the device-agent code — it is
 operator state. Template:
-`Gepetto/EC/device_agents/deploy/deployment_targets.local.yaml.template`.
+`Gepetto/EC/device_agents/deploy/deployment_targets.yaml.template`.
 Mandatory keys: `target_type`, `host`, `ssh_user`, `client_id`, `agent_id`,
 `device_id`, `device_name`, `uv_bin`. `device_id` is a provisioned value, never
 derived from the hostname.

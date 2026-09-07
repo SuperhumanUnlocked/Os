@@ -21,7 +21,7 @@
 
 **Component:** `Gepetto.EC.Profiles`
 **Path:** `Gepetto/EC/profiles/`
-**Last refreshed:** 2026-09-07 (BL-050 AP-3 WO-3-B3) · **Verified against:** `908e56bb` + working tree
+**Last refreshed:** 2026-09-07 (BL-050 AP-5 WO-5-B2) · **Verified against:** `bf06adba` + working tree
 
 ---
 
@@ -67,24 +67,35 @@ reconcile_client(client_id, *, store, bindings, budget, allow_dev_root=False)
 
 A refused release is classified `PROVISIONING_REQUIRED` iff **every** refusal is
 `REQUIRED_FIELD_NULL` **and** every missing field is in
-`PROVISIONABLE_FIELDS` = `{port, kv_cache_budget_default}`. Anything else stays
-`REFUSED`.
+`PROVISIONABLE_FIELDS` = `{port, kv_cache_budget_default, container_name}`.
+Anything else stays `REFUSED`.
 
-Both fields are per-**host** operator decisions, not facts about a model: the
-port is deployment convention (WO-3-B1b M7 removed it from the ingest precisely
-because no manifest owns it), and the KV budget default is a ruling on a
-qualified ceiling. A fresh MainHost restored from the seed baseline has NULLs in
-both by construction — `port` is not `seedable-public`, so no restore supplies
-it — which made **every first boot** exit 3 and fail startup on the one
-condition a first boot is guaranteed to have.
+All three are per-**host** operator decisions, not facts about a model: the port
+is deployment convention (WO-3-B1b M7 removed it from the ingest precisely
+because no manifest owns it), the KV budget default is a ruling on a qualified
+ceiling, and `container_name` is the docker name this host runs the profile
+under. A fresh MainHost restored from the seed baseline has NULLs in `port` and
+`container_name` by construction — neither is `seedable-public`, so no restore
+supplies them — which made **every first boot** exit 3 and fail startup on the
+one condition a first boot is guaranteed to have.
+
+**`container_name` joined the set in AP-5 (WO-5-B2, PM ruling A), and the reason
+is that the degrade had never once fired on a real fresh host.** WO-5-B1
+provisioned a scratch state root end to end and the baseline-restored client
+answered `REFUSED`, exit 3 — because `container_name` was NULL alongside `port`
+and the classification is all-or-nothing per client. With only the original two
+members the set described a state no restore actually produces. Of those two,
+`kv_cache_budget_default` **is** seedable-public and comes back populated, so
+`port` was the only member that was ever genuinely NULL after a restore, and it
+never appeared alone.
 
 Degrading instead means the boot continues and the report says what is
 outstanding, per profile and per field:
 
 ```
   internal_2  PROVISIONING_REQUIRED   6 profile(s)  -
-                refused: vllm-gptoss120b: port
-                refused: trt-qwen30b-moe-fp4: port, kv_cache_budget_default
+                refused: vllm-gptoss120b: container_name, port
+                refused: trt-qwen30b-moe-fp4: container_name, kv_cache_budget_default, port
 ```
 
 The classification is all-or-nothing **per client**, matching the release it

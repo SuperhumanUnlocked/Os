@@ -40,7 +40,7 @@ _MANDATORY = ["target_type", "host", "ssh_user", "client_id", "agent_id", "devic
 
 
 def _write(tmp_path, targets):
-    p = tmp_path / "deployment_targets.local.yaml"
+    p = tmp_path / "deployment_targets.yaml"
     p.write_text(yaml.safe_dump(targets), encoding="utf-8")
     return p
 

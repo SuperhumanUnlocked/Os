@@ -1,5 +1,9 @@
 # Machine-local deployment bindings for `python -m Gepetto.EC.device_agents.deploy`.
-# Copy to `deployment_targets.local.yaml` (gitignored) and fill in per machine.
+# Copy to `<state_root>/deployment_targets.yaml` and fill in per machine.
+# <state_root> is `paths.data_dir` from the runtime config -- resolve it with
+# `Gepetto.persistence.state_root.deployment_binding_path()`. Operator state,
+# outside every worktree on a productive host, so it is not gitignored here:
+# it does not live here at all -- BL-050 AP-3 moved it off this package root.
 # These are DEPLOY-TIME INPUTS only; runtime identity truth is identity.json on
 # the device (D-8). device_id is provisioned, NEVER derived from the hostname.
 

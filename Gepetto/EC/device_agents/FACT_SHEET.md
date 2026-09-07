@@ -21,7 +21,7 @@
 |---|---|---|
 | 1 Code | `app/` | platform-neutral core; `app/platform/linux/` = seam (service_manager: systemctl; container_inspector: docker CLI; injectable runners). Seam lives UNDER `app/` — deployed launch `uvicorn app.main:app` makes every agent-root sibling a top-level package (F3: sibling `platform/` shadowed stdlib). Guards: bundle-root-purity + launch-sim tests. |
 | 2 Target type | `targets/dgx_spark/` | `manifest.yaml` only (platform/arch/port/layout/prereqs — NO hosts/users). `specs/` and `scripts/` are **gone** (BL-050 AP-4 WO-4-B2): Specs and lifecycle scripts are GENERATED from Registry rows, so a hand-maintained copy could only drift from its own source of truth. Nothing reads them; the dev fallback for `GEPETTO_SPECS_DIR` is now `Gepetto/var/dev-release`, which a developer fills with `registry.cli generate --out`. Spec→script link = spec's `exec_template.script_name` (authoritative, NOT name-derived). |
-| 3 Identity | `deployment_targets.yaml` on the state root (`paths.data_dir`; gitignored — BL-050 AP-3, was `deployment_targets.local.yaml` at THIS package root) | deploy-time inputs per machine. Template: `deploy/deployment_targets.local.yaml.template`. Runtime identity truth = `identity.json` on device (bootstrap-written, `/info`-reported, **never authz input** — D-8). |
+| 3 Identity | `deployment_targets.yaml` on the state root (`paths.data_dir`; operator state outside the worktree — BL-050 AP-3 moved it off THIS package root) | deploy-time inputs per machine. Template: `deploy/deployment_targets.yaml.template`. Runtime identity truth = `identity.json` on device (bootstrap-written, `/info`-reported, **never authz input** — D-8). |
 
 `deploy/` = CLI (build/deploy/bootstrap, ops, binding, unit template, `remote/activate.sh` + `remote/bundle_verify.py`). `tests/` in suite. Device scripts are tested by **running them on Linux under WSL** (`tests/device_sim/`): Git Bash has no `flock` and turns `ln -s` into a copy, so `[[ -L ]]` is false there and the whole current/previous mechanism would pass vacuously. The module skips when WSL is absent rather than pretending. Exactly one win32 skip remains — `test_exec_script_executes_a_real_script_posix`, which runs an actual `#!` script; every other exec-script case is platform-neutral through the runner seam (WO-15).
 
@@ -122,7 +122,7 @@ curl http://192.168.50.151:8000/info
 - **Bundle output:** `--output` defaults to `Gepetto/var/dist/bundle-<release_id>.tar.gz`, or `profiles-<client_id>-<profile_bundle_id[:12]>.tar.gz` for a profiles bundle. `Gepetto/var/` is gitignored, so a build never dirties the worktree; `*.tar.gz` is ignored too for explicit outputs elsewhere.
 - **Source provenance (AP-6):** every bundle records `source` in `release-manifest.json` — `branch`, full `commit`, `dirty`, `built_at` (UTC ISO). **Final deploys originate from verified `master`.** A build from a feature branch is a TEST deploy and is self-identifying through that block; a dirty worktree is allowed but sets `dirty=true` and prints a WARN. The field is additive-optional — bundles built before AP-6 carry no `source` and stay valid.
 - **`~/.gepetto-deploy` is a machine-wide singleton** on the device: one deploy at a time, `SERIAL_GLOBAL`. Two lanes must not deploy concurrently — the staging directory is shared and would be overwritten mid-flight (registry entry lands in AP-9c).
-- **Binding loader search path:** `deploy/binding.py` resolves `deployment_targets.yaml` on the **configured state root** via `state_root.deployment_binding_path()` (BL-050 AP-3) — it is operator state, not a source artifact. `_DEFAULT_BINDING_PATH` survives as a test override slot (`None` = ask the resolver). The template stays in `deploy/`. `deploy/` runs on the MainHost only — the device bundle carries `app/` alone — so the state-root import never has to resolve on a device.
+- **Binding loader search path:** `deploy/binding.py` resolves `deployment_targets.yaml` on the **configured state root** via `state_root.deployment_binding_path()` (BL-050 AP-3) — it is operator state, not a source artifact. `_DEFAULT_BINDING_PATH` survives as a test override slot (`None` = ask the resolver). The template stays in `deploy/` as `deployment_targets.yaml.template`, named for what it becomes rather than for where it sits. `deploy/` runs on the MainHost only — the device bundle carries `app/` alone — so the state-root import never has to resolve on a device.
 - **Enumeration:** `list_bindings(path=None)` returns every binding keyed by `client_id` (BL-050 AP-3, for the WO-3-B2 reconciler/CLI). A duplicate `client_id` raises `BindingError` naming both targets rather than last-wins; entries are validated through the same path as `load_binding`.
 - `deploy` is non-interactive (ssh BatchMode); precondition on device: 3 NOPASSWD rules `systemctl stop|start|restart gepetto-device-agent` (set at bootstrap time via `sudoers.d/gepetto-device-agent`).
 - `bootstrap --target <n> --bundle <b>`: one-time interactive provisioning (layout+chown, identity.json, unit install, first deploy). Port 8000 must be free first. **sudo over ssh needs `-t`.**
@@ -136,6 +136,15 @@ curl http://192.168.50.151:8000/info
   agent (`$AGENT_ROOT/current/release-manifest.json` version vs the bundle's
   `min_agent_version`; the uv floor from the installed `pyproject.toml`, checked only when
   a `--uv-bin` is supplied), because the bundle carries no agent part.
+- **"Touches nothing under `agent_current`" is measured, not asserted** (BL-050 AP-5
+  WO-5-B2). Across five hook-driven profiles-only activations on the live Spark — update,
+  revert, delete, restore, offline-recovery — `readlink -f agent-root/current` and its
+  `stat` mtime were byte-identical throughout, and `systemctl show -p MainPID` held one
+  PID across all of them. `/info` kept `agent_version 1.0.8` and its `release_id` while
+  `profile_bundle_id` moved four times, and a `/resolve` issued seconds after a flip
+  returned the new `max_context` — the running process picked up new Specs through the
+  symlink without a restart, which is the whole claim of this mode. The only PID change in
+  the WO was the operator's own `systemctl stop`/`start` for the offline case.
 - **Post-flip verification is through the live agent, and is tri-state.**
   `wait-info-bundle` polls `/info.profile_bundle_id` and `resolve-check` POSTs `/resolve`
   for every entry in the manifest. Pass → `ACTIVATED bundle=<id>`. A real disagreement
