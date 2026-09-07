@@ -76,6 +76,29 @@ def resolve_scope(
     return tuple(seen)
 
 
+def scoped_facts(
+    scope: Sequence[str] = (),
+    facts: tuple[ServiceFact, ...] | None = None,
+) -> tuple[ServiceFact, ...]:
+    """Facts for a resolved scope, in inventory order. Unknown identities fail closed."""
+    requested = set(resolve_scope(scope, facts))
+    source = SERVICE_FACTS if facts is None else facts
+    return tuple(item for item in source if item.identity in requested)
+
+
+def stop_order(
+    scope: Sequence[str] = (),
+    facts: tuple[ServiceFact, ...] | None = None,
+) -> tuple[str, ...]:
+    """STOP order is reverse inventory order among the resolved scope."""
+    requested = set(resolve_scope(scope, facts))
+    return tuple(
+        identity
+        for identity in reversed(managed_identities(facts))
+        if identity in requested
+    )
+
+
 def project_observation(
     fact: ServiceFact,
     observation: PortObservation | None,

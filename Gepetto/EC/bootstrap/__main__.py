@@ -74,7 +74,8 @@ from Gepetto.config.models import RuntimeConfig
 from . import probes
 from .campaign import apply, default_runtime, internal_failure
 from .capture import Progress
-from .facts import SERVICE_FACTS, WORKBENCH_UI, resolve_placeholders
+from .facts import SERVICE_FACTS, WORKBENCH_UI, ServiceFact, resolve_placeholders
+from .lock import CampaignLock
 from .observations import CampaignObservations, EvidenceObservation
 from .planning import CampaignVerdict, plan
 from .ports import expected_port
@@ -115,15 +116,19 @@ report names those services so you can close their windows."""
 # --- the impure edge --------------------------------------------------------
 
 
-def observe(context: Mapping[str, Any]) -> CampaignObservations:
+def observe(
+    context: Mapping[str, Any],
+    facts: Sequence[ServiceFact] | None = None,
+) -> CampaignObservations:
     """Collect everything `plan()` is allowed to know about this machine.
 
     Read-only by construction: port observation is a table read, the usability
     proof binds and closes without accepting, and startup evidence is the
     service's own declared read-only signal.
     """
+    slice_ = tuple(SERVICE_FACTS if facts is None else facts)
     resolution = dict(context)
-    ports = sorted({expected_port(fact, resolution) for fact in SERVICE_FACTS})
+    ports = sorted({expected_port(fact, resolution) for fact in slice_})
     observed = probes.observe_ports(ports)
 
     # A proof is worth taking for exactly one shape: TIME_WAIT sockets and no
@@ -141,7 +146,7 @@ def observe(context: Mapping[str, Any]) -> CampaignObservations:
     # `observing ports` phase on a fresh start, against 0.68s converged.
     listening = {port for port, observation in observed.items() if observation.listeners}
     to_probe = [
-        fact for fact in SERVICE_FACTS if expected_port(fact, resolution) in listening
+        fact for fact in slice_ if expected_port(fact, resolution) in listening
     ]
 
     # Whatever survives the two filters runs concurrently: each item is an
@@ -170,9 +175,20 @@ def observe(context: Mapping[str, Any]) -> CampaignObservations:
     return CampaignObservations(ports=observed, port_proofs=proofs, evidence=evidence)
 
 
-def run_campaign(progress: Progress | None = None) -> CampaignReport:
-    """One complete campaign against the real machine. Returns; never exits."""
+def run_campaign(
+    progress: Progress | None = None,
+    *,
+    facts: Sequence[ServiceFact] | None = None,
+    lock: CampaignLock | None = None,
+) -> CampaignReport:
+    """One complete campaign against the real machine. Returns; never exits.
+
+    `facts` selects the planned/applied slice (inventory order). `lock` is the
+    already-held lifecycle guard when START is composed under RESTART; omitted
+    standalone START still acquires and releases inside apply().
+    """
     progress = Progress() if progress is None else progress
+    slice_ = tuple(SERVICE_FACTS if facts is None else facts)
 
     progress("reading configuration")
     config, config_error = probes.load_config_safely()
@@ -194,11 +210,11 @@ def run_campaign(progress: Progress | None = None) -> CampaignReport:
     # that into a classified terminal on its own.
     if preflight.context:
         progress("observing ports and current service state")
-        observations = observe(preflight.context)
+        observations = observe(preflight.context, slice_)
     else:
         observations = CampaignObservations()
 
-    start = plan(preflight=preflight, observations=observations)
+    start = plan(preflight=preflight, observations=observations, facts=slice_)
     runtime = default_runtime(
         logs_dir=_logs_dir(config, environment.bundle_root),
         interpreter=environment.interpreter_path or sys.executable,
@@ -207,7 +223,9 @@ def run_campaign(progress: Progress | None = None) -> CampaignReport:
     # The same recorder carries on through apply, so the campaign record holds
     # one timeline rather than two halves that cannot be compared.
     runtime.progress = progress
-    return apply(start, runtime)
+    if lock is not None:
+        runtime.lock = lock
+    return apply(start, runtime, facts=slice_)
 
 
 # This module's own position, which is knowledge it is allowed to have: the

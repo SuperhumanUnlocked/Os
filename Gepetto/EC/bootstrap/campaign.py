@@ -72,7 +72,7 @@ from .facts import (
     ServiceFact,
     resolve_placeholders,
 )
-from .lock import LOCK_FILENAME, CampaignLock
+from .lock import LOCK_FILENAME, CampaignLock, GuardReason, LockOutcome
 from .planning import CampaignCause, CampaignVerdict, PlanAction, StartPlan
 from .ports import launch_argv
 from .report import CampaignReport, living_from, render
@@ -249,44 +249,61 @@ def _apply(
         )
 
     assert runtime.lock is not None  # established in Runtime.__post_init__
-    runtime.progress("acquiring the campaign lock")
-    outcome = runtime.lock.acquire(
-        runtime.run_id,
-        verb="START",
-        scope=tuple(item.identity for item in slice_),
-    )
-    if not outcome.acquired:
-        # A live holder or an unverifiable lock. Refuse and change nothing:
-        # no ENV write, no persistence run, no spawn, and above all no release
-        # of a lock that is not ours.
-        return _finish(
-            capture,
-            CampaignReport(
-                verdict=CampaignVerdict.FAILED,
-                cause=CampaignCause.CONFLICT,
-                detail=outcome.detail,
-                transitions=tuple(
-                    _not_started(fact, "another campaign holds the lock")
-                    for fact in slice_
+    # RESTART (and any other caller that already holds the lifecycle guard)
+    # composes apply under one mutation authority. A second acquire would see
+    # our own live holder and refuse as BUSY; a release here would drop the
+    # caller's remaining authority. Standalone START still acquires and
+    # releases exactly as before.
+    already_held = runtime.lock.held is not None
+    if already_held:
+        held = runtime.lock.held
+        assert held is not None
+        outcome = LockOutcome(
+            True,
+            str(runtime.lock.path),
+            f"campaign lock already held by pid {held.pid} (run {held.run_id})",
+            GuardReason.ACQUIRED,
+            holder=held,
+        )
+    else:
+        runtime.progress("acquiring the campaign lock")
+        outcome = runtime.lock.acquire(
+            runtime.run_id,
+            verb="START",
+            scope=tuple(item.identity for item in slice_),
+        )
+        if not outcome.acquired:
+            # A live holder or an unverifiable lock. Refuse and change nothing:
+            # no ENV write, no persistence run, no spawn, and above all no release
+            # of a lock that is not ours.
+            return _finish(
+                capture,
+                CampaignReport(
+                    verdict=CampaignVerdict.FAILED,
+                    cause=CampaignCause.CONFLICT,
+                    detail=outcome.detail,
+                    transitions=tuple(
+                        _not_started(fact, "another campaign holds the lock")
+                        for fact in slice_
+                    ),
+                    lock_detail=outcome.detail,
+                    lock_path=outcome.path,
                 ),
-                lock_detail=outcome.detail,
-                lock_path=outcome.path,
-            ),
-            runtime.progress,
-        )
-    if outcome.cleared_stale is not None:
-        warnings.append(
-            f"cleared a stale campaign lock from pid {outcome.cleared_stale.pid} "
-            f"(run {outcome.cleared_stale.run_id})"
-        )
+                runtime.progress,
+            )
+        if outcome.cleared_stale is not None:
+            warnings.append(
+                f"cleared a stale campaign lock from pid {outcome.cleared_stale.pid} "
+                f"(run {outcome.cleared_stale.run_id})"
+            )
 
     try:
         report = _run(plan, runtime, slice_, capture, warnings, outcome.detail, outcome.path)
     finally:
         # Release on EVERY terminal outcome (L1), including the ones reported
-        # rather than raised. A lock that outlives its campaign is the failure
-        # mode that makes the next start refuse for no reason.
-        runtime.lock.release()
+        # rather than raised — unless the caller still owns the guard.
+        if not already_held:
+            runtime.lock.release()
     return _finish(capture, report, runtime.progress)
 
 

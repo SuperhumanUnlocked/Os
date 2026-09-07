@@ -329,6 +329,36 @@ class TestCampaignLockLifecycle:
         report = apply(start_plan(), runtime_for(tmp_path))
         assert "campaign lock acquired" in report.lock_detail
 
+    def test_a_preheld_lock_is_not_reacquired_or_released(self, tmp_path):
+        lock = CampaignLock(tmp_path / "c.lock", pid=7, is_live=lambda p: False)
+        acquired = lock.acquire("lifecycle:outer", verb="RESTART", scope=("access",))
+        assert acquired.acquired
+        spawner = RecordingSpawner()
+        report = apply(start_plan(), runtime_for(tmp_path, lock=lock, spawner=spawner))
+        assert report.verdict is CampaignVerdict.READY
+        assert lock.held is not None
+        assert (tmp_path / "c.lock").exists()
+        assert spawner.calls
+        assert "already held" in report.lock_detail
+        lock.release()
+
+    def test_a_preheld_lock_still_runs_persistence_and_spawn(self, tmp_path):
+        order = []
+        lock = CampaignLock(tmp_path / "c.lock", pid=7, is_live=lambda p: False)
+        lock.acquire("lifecycle:outer", verb="RESTART")
+
+        class Watcher(RecordingSpawner):
+            def spawn(self, launches):
+                order.append("spawn")
+                return super().spawn(launches)
+
+        runtime = runtime_for(tmp_path, lock=lock, spawner=Watcher())
+        runtime.persistence = lambda: (order.append("persistence") or (0, ()))
+        apply(start_plan(), runtime)
+        assert order == ["persistence", "spawn"]
+        assert lock.held is not None
+        lock.release()
+
 
 class TestEvidenceWaits:
     def test_a_service_whose_evidence_never_arrives_is_a_startup_failure(self, tmp_path):

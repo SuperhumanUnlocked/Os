@@ -89,9 +89,10 @@ class StatusState(StrEnum):
 
 
 class LifecycleVerb(StrEnum):
-    """Mutating MainHost lifecycle verbs. STATUS does not acquire the guard."""
+    """The four MainHost lifecycle operations. STATUS does not acquire the guard."""
 
     START = "START"
+    STATUS = "STATUS"
     STOP = "STOP"
     RESTART = "RESTART"
 

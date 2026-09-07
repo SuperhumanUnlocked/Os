@@ -34,7 +34,9 @@ from Gepetto.EC.mainhost_lifecycle.controller import (
     project_observation,
     project_scope,
     resolve_scope,
+    scoped_facts,
     standalone_status,
+    stop_order,
 )
 from Gepetto.EC.mainhost_lifecycle.guard import GuardReason, LockOutcome
 from Gepetto.EC.mainhost_lifecycle.models import (
@@ -99,6 +101,16 @@ class TestScope:
     @pytest.mark.parametrize("identity", MANAGED)
     def test_each_managed_identity_is_accepted(self, identity):
         assert resolve_scope((identity,)) == (identity,)
+
+    def test_stop_order_is_reverse_inventory(self):
+        assert stop_order() == tuple(reversed(MANAGED))
+
+    def test_stop_order_filters_scope_but_keeps_inventory_reverse(self):
+        assert stop_order(("access", "caddy")) == ("caddy", "access")
+
+    def test_scoped_facts_preserve_inventory_order(self):
+        facts = scoped_facts(("caddy", "access"))
+        assert tuple(item.identity for item in facts) == ("access", "caddy")
 
 
 class TestProjection:
