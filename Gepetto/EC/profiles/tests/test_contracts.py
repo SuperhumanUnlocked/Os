@@ -73,6 +73,7 @@ class TestVocabularyStaysInStepWithTheDeployPort:
         local = {
             ClientSyncStatus.UNBOUND,
             ClientSyncStatus.REFUSED,
+            ClientSyncStatus.PROVISIONING_REQUIRED,
             ClientSyncStatus.ROOT_NOT_EXTERNAL,
             ClientSyncStatus.FAILED,
         }
@@ -84,6 +85,7 @@ class TestVocabularyStaysInStepWithTheDeployPort:
         accounted = set(_DEPLOY_CLASSES) | {
             ClientSyncStatus.UNBOUND.value,
             ClientSyncStatus.REFUSED.value,
+            ClientSyncStatus.PROVISIONING_REQUIRED.value,
             ClientSyncStatus.ROOT_NOT_EXTERNAL.value,
             ClientSyncStatus.FAILED.value,
         }
@@ -124,6 +126,7 @@ class TestConverged:
             # question, answered elsewhere.
             (ClientSyncStatus.UNBOUND, False),
             (ClientSyncStatus.REFUSED, False),
+            (ClientSyncStatus.PROVISIONING_REQUIRED, False),
             (ClientSyncStatus.ROOT_NOT_EXTERNAL, False),
             (ClientSyncStatus.UNREACHABLE, False),
             (ClientSyncStatus.DEPLOYMENT_BUSY, False),

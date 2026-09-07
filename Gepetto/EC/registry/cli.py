@@ -766,6 +766,10 @@ def cmd_ingest_manifest(args: argparse.Namespace) -> int:
             for name in sorted(result.projection_evidence):
                 print(f"  PROJECTION_EVIDENCE {name} = "
                       f"{result.projection_evidence[name]!r}")
+        if result.unrecorded_skipped:
+            print(
+                f"  UNRECORDED_SKIPPED: {', '.join(result.unrecorded_skipped)}"
+            )
         if result.not_persisted:
             print(f"  NOT_PERSISTED: {', '.join(result.not_persisted)}")
         if result.unmapped:

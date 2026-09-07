@@ -190,6 +190,11 @@ class ProfileIngestResult:
     nulled: tuple[str, ...] = ()
     cli_flag_keys: tuple[str, ...] = ()
     not_persisted: tuple[str, ...] = ()
+    # Columns the manifest marks UNRECORDED, so the ingest wrote nothing to
+    # them (D7). Distinct from `not_persisted`, which is a fact the manifest
+    # DOES state and the Registry deliberately does not store: one is a gap in
+    # the evidence, the other a decision about the schema.
+    unrecorded_skipped: tuple[str, ...] = ()
     unmapped: tuple[str, ...] = ()
     resolution_required: tuple[str, ...] = ()
     # Per launch key: "BASE" or "OVERLAY:<source>". Only the keys the
@@ -397,6 +402,8 @@ def _build_patch(
         profile.get("launch") or {}, overlay_launch or {}
     )
     patch: dict[str, Any] = {}
+    # Columns the manifest is silent about. Reported, never written (D7).
+    unrecorded_skipped: list[str] = []
     not_persisted: list[str] = []
     unmapped: list[str] = []
 
@@ -418,18 +425,44 @@ def _build_patch(
                 f"runtime {current.runtime!r}"
             )
 
+    def write_if_evidenced(column: str, value: Any) -> bool:
+        """Write a column only when the manifest actually states its value.
+
+        BL-050 AP-3 WO-3-B2b (concept D7): **UNRECORDED = NO WRITE.** The
+        ingest owns a field only when it has an authoritative source value for
+        it; "BL-052 recorded nothing here" is not a value, and writing NULL for
+        it made the ingest an authority on the absence as well as on the fact.
+
+        The earlier rule -- UNRECORDED clears the column, because "a wrong
+        value is worse than an absent one" -- was right for its one job: the
+        26.03 purge in WO-2-B2, which cleared the stale legacy defaults once.
+        That purge stands and does not need repeating on every run. What the
+        rule cost afterwards was every operator value in a column the freeze
+        happens to be silent about, erased by a re-ingest that was supposed to
+        be idempotent. WO-3-B1b M7 removed `port` from the ingest for exactly
+        this reason; this generalises the fix rather than naming one more
+        column.
+
+        Returns True when the column was written, so the caller can chain a
+        dependent default onto the same evidence.
+        """
+        if _is_evidenced(value):
+            patch[column] = value
+            return True
+        unrecorded_skipped.append(column)
+        return False
+
     # --- model.* --------------------------------------------------------
     # Evidenced model.* keys with no column and no cli_flags rule (M4 covers
     # launch.* only) are reported, never guessed into a destination.
     for key, value in model.items():
         if key not in _MODEL_MAPPED and _is_evidenced(value):
             unmapped.append(f"model.{key}")
-    patch["model_revision"] = (
-        model.get("revision") if _is_evidenced(model.get("revision")) else None
-    )
+    write_if_evidenced("model_revision", model.get("revision"))
     quantization = model.get("quantization")
-    patch["quantization"] = (
-        canonical_quantization(quantization) if _is_evidenced(quantization) else None
+    write_if_evidenced(
+        "quantization",
+        canonical_quantization(quantization) if _is_evidenced(quantization) else None,
     )
 
     # --- runtime.* ------------------------------------------------------
@@ -443,38 +476,44 @@ def _build_patch(
         if _is_evidenced(value):
             unmapped.append(f"runtime.{key}")
     release = runtime.get("release")
-    patch["runtime_version"] = str(release) if _is_evidenced(release) else None
-    image = runtime.get("image")
-    patch["container_image"] = image if _is_evidenced(image) else None
+    write_if_evidenced(
+        "runtime_version", str(release) if _is_evidenced(release) else None
+    )
+    write_if_evidenced("container_image", runtime.get("image"))
 
     # --- launch.* : context ceiling -------------------------------------
     # vLLM says max_model_len, TensorRT-LLM says max_seq_len; same fact.
     ceiling = launch.get("max_model_len")
     if not _is_evidenced(ceiling):
         ceiling = launch.get("max_seq_len")
-    patch["context_max_technical"] = ceiling if _is_evidenced(ceiling) else None
+    write_if_evidenced("context_max_technical", ceiling)
 
     # M3: the qualified operational value is the UI ceiling when evidenced,
     # otherwise the technical ceiling stands in. Never above it — the
-    # tooling invariant enforces that and the test pins it.
+    # tooling invariant enforces that and the test pins it. With neither
+    # evidenced there is nothing to stand in FOR, so the column is skipped
+    # rather than defaulted from a value that is itself absent.
     qualified = launch.get("qualified_operational_context_prompt_tokens")
-    patch["context_ui_max"] = (
-        qualified if _is_evidenced(qualified) else patch["context_max_technical"]
-    )
+    if not write_if_evidenced("context_ui_max", qualified):
+        if _is_evidenced(ceiling):
+            patch["context_ui_max"] = ceiling
+            unrecorded_skipped.remove("context_ui_max")
 
     # --- launch.* : kv-cache budget -------------------------------------
     # Runtime-specific spellings of the same budget (manifest rule L17).
     budget = launch.get("gpu_memory_utilization")
     if not _is_evidenced(budget):
         budget = launch.get("free_gpu_memory_fraction")
-    patch["kv_cache_budget_max_technical"] = budget if _is_evidenced(budget) else None
-    patch["kv_cache_budget_ui_max"] = patch["kv_cache_budget_max_technical"]
+    if write_if_evidenced("kv_cache_budget_max_technical", budget):
+        patch["kv_cache_budget_ui_max"] = budget
+    else:
+        unrecorded_skipped.append("kv_cache_budget_ui_max")
     # kv_cache_budget_default stays untouched: a tested ceiling is not a
     # default ruling (manifest L16/L63). AP-5 decides it.
 
     # --- launch.* : kv-cache dtype --------------------------------------
     kv_dtype = launch.get("kv_cache_dtype")
-    patch["kv_cache_dtype"] = kv_dtype if _is_evidenced(kv_dtype) else None
+    write_if_evidenced("kv_cache_dtype", kv_dtype)
     if _is_evidenced(kv_dtype):
         allowed = json.loads(current.kv_cache_dtype_allowed or "[]")
         if kv_dtype not in allowed:
@@ -482,18 +521,18 @@ def _build_patch(
 
     # --- launch.* : same-named columns ----------------------------------
     for key in ("dtype", "chat_template", "served_model_name"):
-        value = launch.get(key)
-        patch[key] = value if _is_evidenced(value) else None
+        write_if_evidenced(key, launch.get(key))
 
     # Parsers: YAML null is evidenced absence and has a token; UNRECORDED
     # and a missing key are unknown and stay NULL.
     for key in ("tool_parser", "reasoning_parser"):
-        if key not in launch:
-            patch[key] = None
-        elif launch[key] is None:
+        if key in launch and launch[key] is None:
+            # YAML null: "this profile uses no parser" is a FACT, and the
+            # column has a token for it. Unchanged by D7 -- an evidenced
+            # absence is evidence.
             patch[key] = "none"
-        elif launch[key] == UNRECORDED:
-            patch[key] = None
+        elif key not in launch or launch[key] == UNRECORDED:
+            unrecorded_skipped.append(key)
         else:
             patch[key] = launch[key]
 
@@ -596,7 +635,8 @@ def _build_patch(
     # Reported as dotted paths so a report line names where the flag sits.
     flag_paths = [f"runtime.{k}" for k in sorted(runtime_flags)]
     flag_paths += [f"container.{k}" for k in sorted(container)]
-    return patch, flag_paths, not_persisted, unmapped, sources, projection
+    return (patch, flag_paths, not_persisted, unmapped, sources, projection,
+            tuple(sorted(set(unrecorded_skipped))))
 
 
 def ingest_launch_manifest(
@@ -665,7 +705,9 @@ def ingest_launch_manifest(
 
         try:
             (patch, cli_keys, not_persisted, unmapped, sources,
-             projection) = _build_patch(profile, current, overlay.get(key))
+             projection, unrecorded) = _build_patch(
+                profile, current, overlay.get(key)
+            )
         except (ManifestIngestError, LaunchVocabularyError) as error:
             report.results.append(ProfileIngestResult(
                 profile_key=key, status="REFUSED", reason=str(error),
@@ -689,6 +731,7 @@ def ingest_launch_manifest(
                 revision_after=profile_revision(after),
                 cli_flag_keys=tuple(cli_keys),
                 not_persisted=tuple(sorted(not_persisted)),
+                unrecorded_skipped=unrecorded,
                 unmapped=tuple(sorted(unmapped)),
                 resolution_required=_resolution_required(after),
                 sources=sources,
@@ -717,6 +760,7 @@ def ingest_launch_manifest(
             nulled=tuple(sorted(k for k, v in changed.items() if v is None)),
             cli_flag_keys=tuple(cli_keys),
             not_persisted=tuple(sorted(not_persisted)),
+            unrecorded_skipped=unrecorded,
             unmapped=tuple(sorted(unmapped)),
             resolution_required=_resolution_required(after),
             sources=sources,

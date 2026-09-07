@@ -21,7 +21,7 @@
 
 **Component:** `Gepetto.EC.Profiles`
 **Path:** `Gepetto/EC/profiles/`
-**Last refreshed:** 2026-09-07 (BL-050 AP-3 WO-3-B2) · **Verified against:** `530bd370` + working tree
+**Last refreshed:** 2026-09-07 (BL-050 AP-3 WO-3-B2b) · **Verified against:** `8966417c` + working tree
 
 ---
 
@@ -56,11 +56,42 @@ it, not because anything computed a deletion.
 ```
 reconcile_client(client_id, *, store, bindings, budget, allow_dev_root=False)
 
-    generate → refusals?  → REFUSED            no remote call
-             → binding?   → UNBOUND            no remote call
-             → root?      → ROOT_NOT_EXTERNAL  no remote call
-             → deploy_profiles(...)            the port's class, verbatim
+    generate → refusals?  → REFUSED                no remote call
+                          | PROVISIONING_REQUIRED  no remote call
+             → binding?   → UNBOUND                no remote call
+             → root?      → ROOT_NOT_EXTERNAL      no remote call
+             → deploy_profiles(...)                the port's class, verbatim
 ```
+
+### `PROVISIONING_REQUIRED` — the expected slice of `REFUSED` (WO-3-B2b)
+
+A refused release is classified `PROVISIONING_REQUIRED` iff **every** refusal is
+`REQUIRED_FIELD_NULL` **and** every missing field is in
+`PROVISIONABLE_FIELDS` = `{port, kv_cache_budget_default}`. Anything else stays
+`REFUSED`.
+
+Both fields are per-**host** operator decisions, not facts about a model: the
+port is deployment convention (WO-3-B1b M7 removed it from the ingest precisely
+because no manifest owns it), and the KV budget default is a ruling on a
+qualified ceiling. A fresh MainHost restored from the seed baseline has NULLs in
+both by construction — `port` is not `seedable-public`, so no restore supplies
+it — which made **every first boot** exit 3 and fail startup on the one
+condition a first boot is guaranteed to have.
+
+Degrading instead means the boot continues and the report says what is
+outstanding, per profile and per field:
+
+```
+  internal_2  PROVISIONING_REQUIRED   6 profile(s)  -
+                refused: vllm-gptoss120b: port
+                refused: trt-qwen30b-moe-fp4: port, kv_cache_budget_default
+```
+
+The classification is all-or-nothing **per client**, matching the release it
+describes: one non-provisionable field means the Registry does not know what to
+launch, and a client two thirds provisioned still deploys nothing. Neither class
+makes a remote call, and both are decided before the binding and the root guard,
+so a dev lane and a production host report the same actionable thing.
 
 **Order matters, and generation comes first.** That is why an UNBOUND client
 still reports a `profile_bundle_id`: an operator can see what a device *would*
@@ -105,7 +136,7 @@ a fact about that device when it is really a fact about the run.
 
 | | Type | Members |
 |---|---|---|
-| leg | `ClientSyncStatus` | the seven `deploy.ops` D8 classes **verbatim**, plus `UNBOUND`, `REFUSED`, `ROOT_NOT_EXTERNAL` (all three mean *no remote call was made*) and `FAILED` |
+| leg | `ClientSyncStatus` | the seven `deploy.ops` D8 classes **verbatim**, plus `UNBOUND`, `REFUSED`, `PROVISIONING_REQUIRED`, `ROOT_NOT_EXTERNAL` (all four mean *no remote call was made*) and `FAILED` |
 | aggregate | `ProfileSyncStatus` | `SYNCED`, `UNCHANGED`, `ACTIVATION_UNVERIFIED`, `DEGRADED`, `FAILED`, `REGISTRY_COMMITTED_PROFILE_SYNC_FAILED` |
 
 The deploy classes are carried through rather than re-spelled: the reconciler
@@ -120,7 +151,7 @@ reconciliation, against a real device, in the state hardest to reproduce.
 | Any leg in | Aggregate | CLI exit | What the operator does |
 |---|---|---|---|
 | `REFUSED`, `ROOT_NOT_EXTERNAL`, `INVALID_RELEASE_ROLLED_BACK`, `ROLLBACK_FAILED`, `FAILED` | `FAILED` | **3** | act now — retrying changes nothing |
-| `UNREACHABLE`, `ACTIVATION_UNVERIFIED`, `DEPLOYMENT_BUSY` | `DEGRADED` | **2** | retry when the device is back |
+| `UNREACHABLE`, `ACTIVATION_UNVERIFIED`, `DEPLOYMENT_BUSY`, `PROVISIONING_REQUIRED` | `DEGRADED` | **2** | retry when the device is back, or once the host is provisioned |
 | any `ACTIVATED` | `SYNCED` | 0 | nothing |
 | only `UNCHANGED` / `UNBOUND` / empty | `UNCHANGED` | 0 | nothing |
 
@@ -211,7 +242,7 @@ planned T2 GLOBAL on `UNMAPPED_CHANGED_PATH` alone. That is now closed.
 .\.venv\Scripts\python.exe -m pytest Gepetto/EC/profiles -v --basetemp=D:\Temp\pytest-manual
 ```
 
-80 nodes. The deploy port and the root predicate are **injected**, so every
+97 nodes. The deploy port and the root predicate are **injected**, so every
 branch of the convergence rule is reachable in-process — and the branch that
 must never be reachable by accident, a remote mutation from a dev lane, is
 proved by counting calls a fake never received. The generator and

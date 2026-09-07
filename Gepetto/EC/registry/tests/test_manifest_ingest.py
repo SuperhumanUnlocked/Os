@@ -170,15 +170,56 @@ class TestMapping:
         assert tooling.get_instance("vllm-x").reasoning_parser is None
 
     def test_null_and_unrecorded_do_not_produce_the_same_row(self, tooling, tmp_path):
+        """The distinction the design exists for, restated under D7.
+
+        YAML `null` is evidenced absence and writes the `none` token.
+        `UNRECORDED` is silence and writes NOTHING -- which is now visible as
+        the column keeping whatever it already held, rather than as a NULL the
+        ingest asserted. The two still cannot be confused; what changed is
+        which of them the ingest is entitled to have an opinion about.
+        """
         ingest_launch_manifest(
             tooling, _write(tmp_path, [_profile(reasoning_parser=None)])
         )
-        absent = tooling.get_instance("vllm-x").reasoning_parser
+        assert tooling.get_instance("vllm-x").reasoning_parser == "none"
+
         ingest_launch_manifest(
             tooling, _write(tmp_path, [_profile(reasoning_parser="UNRECORDED")])
         )
-        unknown = tooling.get_instance("vllm-x").reasoning_parser
-        assert absent != unknown
+        # Untouched, not cleared: the manifest said nothing, so the ingest
+        # said nothing.
+        assert tooling.get_instance("vllm-x").reasoning_parser == "none"
+
+    def test_an_unrecorded_column_is_reported_as_skipped(self, tooling, tmp_path):
+        """Not written is not the same as not heard: the report names every
+        column the manifest was silent about, so a gap stays a stated fact."""
+        report = ingest_launch_manifest(
+            tooling, _write(tmp_path, [_profile()])
+        )
+        skipped = report.results[0].unrecorded_skipped
+        assert "chat_template" in skipped
+        assert "served_model_name" in skipped
+        # ...and never a column it did evidence.
+        assert "dtype" not in skipped
+
+    def test_an_operator_value_survives_an_unrecorded_column(self, tmp_path):
+        """The regression D7 exists to stop. Before this, a re-ingest erased
+        every operator value in a column the freeze happens to be silent
+        about -- which is exactly how WO-3-B1b's dev re-ingest wiped two rows'
+        ports. M7 fixed that one column; this fixes the rule."""
+        db = tmp_path / "operator.db"
+        apply_registry_migrations(db)
+        with RegistryStore(db) as store:
+            store.add_instance(_row(
+                chat_template="operator-chosen.jinja",
+                served_model_name="operator-name",
+            ))
+            ingest_launch_manifest(
+                RegistryTooling(store), _write(tmp_path, [_profile()])
+            )
+            row = store.get_instance("vllm-x")
+        assert row.chat_template == "operator-chosen.jinja"
+        assert row.served_model_name == "operator-name"
 
     def test_tensorrt_ceiling_key_is_accepted(self, tooling, tmp_path):
         """vLLM says max_model_len, TensorRT-LLM says max_seq_len; one fact."""
@@ -559,12 +600,18 @@ class TestReport:
         assert "model.architecture" in report.unmapped_keys
         assert report.ok  # reported, not fatal
 
-    def test_written_and_nulled_are_reported_separately(self, tmp_path):
-        """`nulled` is what this run actively CLEARED, which is a different
-        list from the columns that merely remain NULL. The row below carries a
-        stale legacy chat_template the manifest marks UNRECORDED, so this run
-        clears it; served_model_name was already NULL and was never part of
-        the diff. The still-NULL columns are the worklist's job."""
+    def test_the_three_report_classes_say_three_different_things(self, tmp_path):
+        """`written` / `unrecorded_skipped` / `not_persisted` are not degrees
+        of the same thing:
+
+            written             the manifest stated it and the Registry holds it
+            unrecorded_skipped  the manifest was silent; nothing was written
+            not_persisted       the manifest stated it and the Registry
+                                deliberately does not store it
+
+        Collapsing the middle one into either neighbour is what let an
+        evidence gap read as a schema decision.
+        """
         db = tmp_path / "stale.db"
         apply_registry_migrations(db)
         with RegistryStore(db) as store:
@@ -572,10 +619,19 @@ class TestReport:
             report = ingest_launch_manifest(
                 RegistryTooling(store), _write(tmp_path, [_profile()])
             )
+            row = store.get_instance("vllm-x")
         result = report.written[0]
+
         assert result.written["model_revision"] == "abc123"
-        assert "chat_template" in result.nulled
-        assert "served_model_name" not in result.nulled
+        assert "chat_template" in result.unrecorded_skipped
+        assert "launch.command" in result.not_persisted
+        # Nothing is in two classes at once.
+        assert not set(result.written) & set(result.unrecorded_skipped)
+        # `nulled` is now empty by construction: the ingest no longer clears a
+        # column on silence, so there is nothing for it to report.
+        assert result.nulled == ()
+        # The stale value is still there, and the worklist is what says so.
+        assert row.chat_template == "legacy-template.jinja"
         assert "served_model_name" in result.resolution_required
 
 

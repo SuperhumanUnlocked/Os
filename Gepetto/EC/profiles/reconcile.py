@@ -77,6 +77,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Optional
 
 from Gepetto.EC.profiles.contracts import (
+    PROVISIONABLE_FIELDS,
     ClientSyncResult,
     ClientSyncStatus,
     ProfileChange,
@@ -110,7 +111,61 @@ _DEGRADING = frozenset({
     ClientSyncStatus.UNREACHABLE,
     ClientSyncStatus.ACTIVATION_UNVERIFIED,
     ClientSyncStatus.DEPLOYMENT_BUSY,
+    # BL-050 AP-3 WO-3-B2b. Degrading, not a precondition failure: a host that
+    # has not been provisioned yet is the NORMAL state of a fresh MainHost, and
+    # exit 3 would fail its first boot on the one condition a first boot is
+    # guaranteed to have. The operator still has work to do -- the run says so,
+    # per profile and per field -- but it is provisioning work, not a repair.
+    ClientSyncStatus.PROVISIONING_REQUIRED,
 })
+
+# The generator's code for "this column is NULL and I need it". The only
+# refusal code that can ever be provisioning rather than a real evidence gap.
+_REQUIRED_FIELD_NULL = "REQUIRED_FIELD_NULL"
+
+
+def classify_refusals(refusals: Any) -> tuple[ClientSyncStatus, tuple[str, ...]]:
+    """Split a refused release into "not provisioned yet" and "not evidenced".
+
+    PROVISIONING_REQUIRED iff **every** refusal is `REQUIRED_FIELD_NULL` and
+    **every** missing field is in `PROVISIONABLE_FIELDS`. Both quantifiers are
+    load-bearing:
+
+      one non-provisionable field   the Registry does not know what to launch,
+                                    and setting a port will not tell it. The
+                                    whole client is REFUSED.
+      one non-NULL-field refusal    an unsupported runtime or a name collision
+                                    is a defect, not a missing host fact.
+
+    So the classification is deliberately all-or-nothing per CLIENT, matching
+    the release it describes: a release is complete or it is not, and a client
+    two thirds provisioned still deploys nothing.
+
+    Returns the status and the per-profile report lines. Provisioning lines
+    name only the fields -- the status already says they were NULL, and
+    repeating the code in every line buries the one thing the operator has to
+    go and set.
+    """
+    missing: set[str] = set()
+    provisionable = True
+    for item in refusals:
+        fields = tuple(getattr(item, "missing_fields", ()) or ())
+        if getattr(item, "code", "") != _REQUIRED_FIELD_NULL or not fields:
+            provisionable = False
+        missing.update(fields)
+
+    if provisionable and missing and missing <= PROVISIONABLE_FIELDS:
+        return ClientSyncStatus.PROVISIONING_REQUIRED, tuple(
+            f"{item.runtime_profile_id}: {', '.join(item.missing_fields)}"
+            for item in refusals
+        )
+
+    return ClientSyncStatus.REFUSED, tuple(
+        f"{item.runtime_profile_id}: {item.code}"
+        + (f" ({', '.join(item.missing_fields)})"
+           if getattr(item, "missing_fields", None) else "")
+        for item in refusals
+    )
 
 
 def _client_rows(store: Any, client_id: str) -> list[Any]:
@@ -182,23 +237,25 @@ def reconcile_client(
         if release.refusals:
             # A partial release is not a release. Shipping the profiles that
             # did generate would leave the device serving a set the Registry
-            # never described, and the missing one would look deleted.
-            refusals = tuple(
-                f"{item.runtime_profile_id}: {item.code}"
-                + (f" ({', '.join(item.missing_fields)})"
-                   if getattr(item, "missing_fields", None) else "")
-                for item in release.refusals
-            )
+            # never described, and the missing one would look deleted. That
+            # holds for both classes below -- neither makes a remote call.
+            status, refusals = classify_refusals(release.refusals)
             logger.warning(
-                "reconcile %s: release refused, no remote call (%s)",
-                client_id, "; ".join(refusals),
+                "reconcile %s: %s, no remote call (%s)",
+                client_id, status.value, "; ".join(refusals),
+            )
+            detail = (
+                "awaiting per-host provisioning: "
+                + ", ".join(sorted(PROVISIONABLE_FIELDS))
+                if status is ClientSyncStatus.PROVISIONING_REQUIRED
+                else f"{len(refusals)} profile(s) could not be generated"
             )
             return ClientSyncResult(
                 client_id=client_id,
-                status=ClientSyncStatus.REFUSED,
+                status=status,
                 profile_ids=profile_ids,
                 refusals=refusals,
-                detail=f"{len(refusals)} profile(s) could not be generated",
+                detail=detail,
             )
 
         binding = bindings.get(client_id)

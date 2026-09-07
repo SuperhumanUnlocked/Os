@@ -195,6 +195,13 @@ class ClientSyncStatus(str, Enum):
                          refusal — the Registry does not hold enough
                          evidence to launch a profile, and shipping a
                          partial release would hide that.
+      PROVISIONING       the narrow, expected slice of REFUSED: the only
+      _REQUIRED          things missing are the per-host facts nobody can
+                         know before a host exists (`PROVISIONABLE_FIELDS`).
+                         A fresh MainHost is in this state by construction,
+                         and calling it REFUSED would fail a first boot on
+                         the one condition a first boot is guaranteed to
+                         have.
       ROOT_NOT_EXTERNAL  the fail-closed root guard. The state root sits
                          inside a checkout, so this is a dev lane and must
                          not mutate a device.
@@ -212,6 +219,7 @@ class ClientSyncStatus(str, Enum):
     ACTIVATION_UNVERIFIED = "ACTIVATION_UNVERIFIED"
     UNBOUND = "UNBOUND"
     REFUSED = "REFUSED"
+    PROVISIONING_REQUIRED = "PROVISIONING_REQUIRED"
     ROOT_NOT_EXTERNAL = "ROOT_NOT_EXTERNAL"
     FAILED = "FAILED"
 
@@ -224,6 +232,29 @@ class ClientSyncStatus(str, Enum):
         aggregate, which is a different question and answered there.
         """
         return self in (ClientSyncStatus.ACTIVATED, ClientSyncStatus.UNCHANGED)
+
+
+#: The fields a profile can be missing and still be merely *unprovisioned*
+#: rather than *unevidenced* (BL-050 AP-3 WO-3-B2b).
+#:
+#: Both are per-HOST operator decisions, not facts about a model:
+#:
+#:   port                       deployment convention — one LLM per device,
+#:                              one port per runtime family. WO-3-B1b M7
+#:                              removed it from the ingest precisely because
+#:                              no manifest owns it, which is what leaves a
+#:                              fresh host with NULLs here.
+#:   kv_cache_budget_default    the operator's chosen operating point on a
+#:                              qualified ceiling. A ruling, made per host.
+#:
+#: Anything else missing is a real evidence gap: the Registry does not know
+#: what to launch, and no amount of provisioning fixes it. That is the line
+#: this set draws, and why it is a closed enumeration rather than a rule --
+#: a new required field is a deliberate decision about which side it falls on.
+PROVISIONABLE_FIELDS: frozenset[str] = frozenset({
+    "port",
+    "kv_cache_budget_default",
+})
 
 
 @dataclass(frozen=True)

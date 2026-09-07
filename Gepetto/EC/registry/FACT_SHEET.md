@@ -21,7 +21,7 @@
 
 **Component:** `Gepetto.EC.Registry`
 **Path:** `Gepetto/EC/registry/`
-**Last refreshed:** 2026-09-07 (BL-050 AP-3 WO-3-B1b) · **Verified against:** `1435d256` + working tree
+**Last refreshed:** 2026-09-07 (BL-050 AP-3 WO-3-B2b) · **Verified against:** `8966417c` + working tree
 
 ---
 
@@ -187,6 +187,37 @@ fact under two spellings, and which spelling a runtime wants is the emitter's
 problem (WO-2-B3), not a Registry column. A key the base evidences and the
 overlay does not is reported the same way; nothing in this ingest is dropped in
 silence.
+
+**`UNRECORDED` = NO WRITE** (BL-050 AP-3 WO-3-B2b, concept D7). The ingest owns
+a column only when the manifest states an authoritative value for it. "BL-052
+recorded nothing here" is not a value, and writing NULL for it made the ingest
+an authority on the absence as well as on the fact.
+
+The earlier rule — `UNRECORDED` clears the column, because "a wrong value is
+worse than an absent one" — was right for its one job: the 26.03 purge in
+WO-2-B2, which cleared the stale legacy defaults **once**. That purge stands and
+does not need repeating on every run. What the rule cost afterwards was every
+operator value in a column the freeze happens to be silent about, erased by a
+re-ingest that was supposed to be idempotent; WO-3-B1b M7 removed `port` from
+the ingest for exactly this reason, and this generalises the fix instead of
+naming one more column.
+
+YAML `null` is unchanged: an evidenced absence **is** evidence, and where the
+column has an explicit-absence token (the parsers' `none`) that token is
+written.
+
+The report therefore carries three distinct classes, and collapsing any two of
+them is what let an evidence gap read as a schema decision:
+
+| Class | Meaning |
+|---|---|
+| `written` | the manifest stated it and the Registry holds it |
+| `UNRECORDED_SKIPPED` | the manifest was silent; nothing was written, and the column keeps whatever it held |
+| `NOT_PERSISTED` | the manifest stated it and the Registry deliberately does not store it |
+
+`nulled` is now empty by construction — the ingest no longer clears a column on
+silence, so it has nothing to report. A column that is still NULL after the run
+appears in `RESOLUTION_REQUIRED`, which is where it always belonged.
 
 **The ingest never writes `port`, `endpoint` or `health_url`** (BL-050 AP-3
 WO-3-B1b M7, PM1 + PL 2026-09-07). The LLM port is deployment convention the
