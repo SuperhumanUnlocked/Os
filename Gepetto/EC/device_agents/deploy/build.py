@@ -13,9 +13,10 @@ Owner: "Mirko Kubin"
 Maturity: "3 - Review"
 Status: "Active"
 Summary: >
-  Assembles a versioned device-agent bundle: pairing-gated staging tree
-  (agent/ runtime payload + profiles/), release + profile manifests with
-  sha256 file lists, and a deterministic tar.gz. Pure build, no remote I/O.
+  Assembles device-agent bundles from a generated profile release: the full
+  bundle (agent/ runtime payload + profiles/) and the profiles-only bundle
+  (profiles/ alone). Pairing-gated staging, split release identities, release +
+  profile manifests with sha256 file lists, deterministic tar.gz. No remote I/O.
 DocID: "da-build-001"
 Visibility: "Visible"
 Calls: []
@@ -35,12 +36,16 @@ import yaml
 from ..app import __version__ as AGENT_VERSION
 from .git_read import GitError, make_git_runner
 from .manifests import (
+    DEFAULT_MIN_AGENT_VERSION,
     AgentInfo,
     ProfileEntry,
     ProfileManifest,
     ReleaseManifest,
     SourceProvenance,
+    compute_agent_payload_id,
     compute_hashes,
+    compute_profile_bundle_id,
+    make_release_id,
     validate_pairing,
 )
 
@@ -53,6 +58,13 @@ _REPO_ROOT = _DA_ROOT.parents[2]
 
 RELEASE_MANIFEST_NAME = "release-manifest.json"
 PROFILE_MANIFEST_NAME = "profile-manifest.json"
+
+# A generated release is FLAT. The bundle is not: the device unit points at
+# <profiles_root>/current/specs and .../scripts, so the build splits the flat
+# set into those two directories. A TensorRT profile's derived LlmArgs config
+# travels with the scripts -- the start script reads it from beside itself.
+_LLMARGS_SUFFIX = ".llmargs.yaml"
+_START_SUFFIX = "_start.sh"
 
 
 class BuildError(Exception):
@@ -95,6 +107,49 @@ def source_provenance(runner=None, *, now: datetime.datetime | None = None) -> S
     )
 
 
+def classify_release(profiles_dir: Path | str) -> tuple[list[Path], list[Path]]:
+    """Split a flat generated release into (spec files, script files).
+
+    Specs are ``*.yaml`` except ``*.llmargs.yaml``; scripts are ``*.sh`` plus
+    the ``*.llmargs.yaml`` configs. An unrecognised file is refused rather than
+    skipped: a generated artefact the bundle silently dropped would surface as
+    a missing file on the device, long after the build that lost it.
+    """
+    profiles_dir = Path(profiles_dir)
+    if not profiles_dir.is_dir():
+        raise BuildError([f"profiles dir does not exist: {profiles_dir}"])
+    specs: list[Path] = []
+    scripts: list[Path] = []
+    unknown: list[str] = []
+    for path in sorted(profiles_dir.iterdir()):
+        if not path.is_file():
+            unknown.append(f"not a file: {path.name}")
+            continue
+        if path.name.endswith(_LLMARGS_SUFFIX) or path.name.endswith(".sh"):
+            scripts.append(path)
+        elif path.name.endswith(".yaml"):
+            specs.append(path)
+        else:
+            unknown.append(f"unrecognised release artefact: {path.name}")
+    if unknown:
+        raise BuildError(sorted(unknown))
+    return specs, scripts
+
+
+def _stage_release(profiles_dir: Path | str, dest: Path) -> tuple[Path, Path]:
+    """Copy a flat release into dest/specs + dest/scripts. Returns both dirs."""
+    specs, scripts = classify_release(profiles_dir)
+    specs_dir = dest / "specs"
+    scripts_dir = dest / "scripts"
+    specs_dir.mkdir(parents=True)
+    scripts_dir.mkdir(parents=True)
+    for path in specs:
+        shutil.copy2(path, specs_dir / path.name)
+    for path in scripts:
+        shutil.copy2(path, scripts_dir / path.name)
+    return specs_dir, scripts_dir
+
+
 def _profile_entries(specs_dir: Path, scripts_dir: Path) -> list[ProfileEntry]:
     # Pairing already validated; derive entries from the same authoritative source
     # (spec.profile.id + exec_template.script_name; stop is family-level).
@@ -103,12 +158,16 @@ def _profile_entries(specs_dir: Path, scripts_dir: Path) -> list[ProfileEntry]:
         spec = yaml.safe_load(spec_path.read_text(encoding="utf-8"))
         start = spec["exec_template"]["script_name"]
         family = start.split("_")[0]
+        # The derived config is named for the container, exactly as the start
+        # script is; a family that emits none simply has no such file.
+        config = f"{start[: -len(_START_SUFFIX)]}{_LLMARGS_SUFFIX}"
         entries.append(
             ProfileEntry(
                 profile_id=spec["profile"]["id"],
                 spec=spec_path.name,
                 start_script=start,
                 stop_script=f"{family}_stop.sh",
+                config=config if (scripts_dir / config).is_file() else None,
             )
         )
     return sorted(entries, key=lambda e: e.profile_id)
@@ -132,29 +191,117 @@ def _tar_deterministic(staging: Path, output: Path) -> None:
                 tar.addfile(info, fh)
 
 
+def default_profiles_output_path(client_id: str, profile_bundle_id: str) -> Path:
+    """Profiles-bundle destination when --output is omitted. Content-addressed:
+    the same profile set always lands on the same filename."""
+    return _DIST_DIR / f"profiles-{client_id}-{profile_bundle_id[:12]}.tar.gz"
+
+
+def _copy_activation_tooling(staging: Path) -> None:
+    """On-target activation tooling ships at the BUNDLE ROOT (it runs before any
+    venv exists), alongside the parts — never inside one of them."""
+    remote = _DA_ROOT / "deploy" / "remote"
+    shutil.copy2(remote / "activate.sh", staging / "activate.sh")
+    shutil.copy2(remote / "bundle_verify.py", staging / "bundle_verify.py")
+
+
+def _build_profile_manifest(
+    profiles_root: Path,
+    source_release: Path | str,
+    *,
+    client_id: str,
+    bundle_version: str,
+    min_agent_version: str,
+) -> ProfileManifest:
+    """Manifest for a staged profiles/ tree.
+
+    profile_bundle_id is taken over the FLAT generated release, not the staged
+    specs/scripts split, so the builder reports the same id the generator
+    already reported for that release. The split is packaging; the identity is
+    of the artefacts.
+    """
+    specs_dir = profiles_root / "specs"
+    scripts_dir = profiles_root / "scripts"
+    errors = validate_pairing(specs_dir, scripts_dir)
+    if errors:
+        raise BuildError(errors)
+    return ProfileManifest(
+        bundle_version=bundle_version,
+        min_agent_version=min_agent_version,
+        entries=_profile_entries(specs_dir, scripts_dir),
+        files=compute_hashes(profiles_root),
+        profile_bundle_id=compute_profile_bundle_id(source_release),
+        client_id=client_id,
+    )
+
+
+def build_profiles_bundle(
+    profiles_dir: Path | str,
+    client_id: str,
+    output: Path | str | None = None,
+    *,
+    bundle_version: str | None = None,
+    min_agent_version: str = DEFAULT_MIN_AGENT_VERSION,
+    today: datetime.date | None = None,
+) -> Path:
+    """Build a profiles-only bundle from a generated release. Returns its path.
+
+    Carries profiles/ + its manifest and the activation tooling — no agent
+    payload, no agent version, no release_id. Raises BuildError if spec/script
+    pairing is invalid or the release holds an unrecognised artefact.
+    """
+    if today is None:
+        today = datetime.datetime.now(datetime.timezone.utc).date()
+    bundle_version = bundle_version or _default_bundle_version(today)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        staging = Path(tmp)
+        profiles_root = staging / "profiles"
+        _stage_release(profiles_dir, profiles_root)
+        _copy_activation_tooling(staging)
+
+        # Hash BEFORE writing the manifest -> it is excluded from its own list.
+        manifest = _build_profile_manifest(
+            profiles_root, profiles_dir,
+            client_id=client_id,
+            bundle_version=bundle_version,
+            min_agent_version=min_agent_version,
+        )
+        (profiles_root / PROFILE_MANIFEST_NAME).write_text(
+            manifest.model_dump_json(indent=2), encoding="utf-8"
+        )
+
+        output = (
+            Path(output) if output is not None
+            else default_profiles_output_path(client_id, manifest.profile_bundle_id)
+        )
+        _tar_deterministic(staging, output)
+        return output
+
+
 def build_bundle(
     target_type: str,
     output: Path | str | None = None,
     *,
+    profiles_dir: Path | str,
+    client_id: str,
     bundle_version: str | None = None,
     min_agent_version: str | None = None,
     agent_version: str = AGENT_VERSION,
     today: datetime.date | None = None,
     git_runner=None,
 ) -> dict:
-    """Build a versioned bundle to `output` (tar.gz). Returns a summary dict.
+    """Build a full bundle (agent + profiles) to `output` (tar.gz).
 
-    `output` defaults to Gepetto/var/dist/bundle-<release_id>.tar.gz. Raises
-    BuildError if spec/script pairing is invalid (build refused).
+    `profiles_dir` is a generated release directory; the checked-in
+    targets/<type>/{specs,scripts} are no longer a build input. `output`
+    defaults to Gepetto/var/dist/bundle-<release_id>.tar.gz. Raises BuildError
+    if spec/script pairing is invalid (build refused).
+
+    release_id names the AGENT alone (version + agent_payload_id prefix), so a
+    profile-only change no longer mints a new agent release directory.
     """
     targets = _DA_ROOT / "targets" / target_type
-    specs_dir = targets / "specs"
-    scripts_dir = targets / "scripts"
-
-    # Gate: never build an inconsistent bundle.
-    errors = validate_pairing(specs_dir, scripts_dir)
-    if errors:
-        raise BuildError(errors)
 
     if today is None:
         today = datetime.datetime.now(datetime.timezone.utc).date()
@@ -162,8 +309,6 @@ def build_bundle(
     # min_agent floor defaults to the paired agent: profiles are built+tested
     # against exactly this agent version.
     min_agent_version = min_agent_version or agent_version
-    release_id = f"agent-{agent_version}_profiles-{bundle_version}"
-    output = Path(output) if output is not None else default_output_path(release_id)
 
     source = source_provenance(git_runner)
     if source is None:
@@ -176,9 +321,8 @@ def build_bundle(
     with tempfile.TemporaryDirectory() as tmp:
         staging = Path(tmp)
         agent_dir = staging / "agent"
-        profiles_dir = staging / "profiles"
+        profiles_root = staging / "profiles"
         agent_dir.mkdir()
-        profiles_dir.mkdir()
 
         # agent/ = runtime payload only. platform/ now lives INSIDE app/ (deployed
         # launch makes agent-root sys.path[0], so any root sibling would become a
@@ -190,17 +334,14 @@ def build_bundle(
         shutil.copy2(_DA_ROOT / "uv.lock", agent_dir / "uv.lock")
         shutil.copy2(_DA_ROOT / ".python-version", agent_dir / ".python-version")
 
-        shutil.copytree(scripts_dir, profiles_dir / "scripts")
-        shutil.copytree(specs_dir, profiles_dir / "specs")
-
-        # On-target activation tooling ships at the BUNDLE ROOT (run before any
-        # venv exists), alongside agent/ and profiles/ — not inside either part.
-        remote = _DA_ROOT / "deploy" / "remote"
-        shutil.copy2(remote / "activate.sh", staging / "activate.sh")
-        shutil.copy2(remote / "bundle_verify.py", staging / "bundle_verify.py")
+        _stage_release(profiles_dir, profiles_root)
+        _copy_activation_tooling(staging)
 
         # Hash each part BEFORE writing its manifest -> the manifest file is
         # excluded from its own file list.
+        agent_files = compute_hashes(agent_dir)
+        agent_payload_id = compute_agent_payload_id(agent_files)
+        release_id = make_release_id(agent_version, agent_payload_id)
         release = ReleaseManifest(
             release_id=release_id,
             agent=AgentInfo(
@@ -208,27 +349,32 @@ def build_bundle(
                 platform=manifest["platform"],
                 target_type=manifest["target_type"],
             ),
-            files=compute_hashes(agent_dir),
+            files=agent_files,
             source=source,
+            agent_payload_id=agent_payload_id,
         )
         (agent_dir / RELEASE_MANIFEST_NAME).write_text(
             release.model_dump_json(indent=2), encoding="utf-8"
         )
 
-        profile_manifest = ProfileManifest(
+        profile_manifest = _build_profile_manifest(
+            profiles_root, profiles_dir,
+            client_id=client_id,
             bundle_version=bundle_version,
             min_agent_version=min_agent_version,
-            entries=_profile_entries(specs_dir, scripts_dir),
-            files=compute_hashes(profiles_dir),
         )
-        (profiles_dir / PROFILE_MANIFEST_NAME).write_text(
+        (profiles_root / PROFILE_MANIFEST_NAME).write_text(
             profile_manifest.model_dump_json(indent=2), encoding="utf-8"
         )
 
+        output = Path(output) if output is not None else default_output_path(release_id)
         _tar_deterministic(staging, output)
 
         return {
             "release_id": release_id,
+            "agent_payload_id": agent_payload_id,
+            "profile_bundle_id": profile_manifest.profile_bundle_id,
+            "client_id": client_id,
             "bundle_path": str(output),
             "agent_version": agent_version,
             "bundle_version": bundle_version,

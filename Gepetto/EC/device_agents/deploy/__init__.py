@@ -18,6 +18,8 @@
 # DependsOn: []
 # ---
 from .manifests import (
+    DEFAULT_MIN_AGENT_VERSION,
+    RELEASE_ID_DIGEST_CHARS,
     AgentInfo,
     FileEntry,
     ManifestValidationError,
@@ -26,12 +28,18 @@ from .manifests import (
     ReleaseManifest,
     SourceProvenance,
     check_min_agent_version,
+    compute_agent_payload_id,
     compute_hashes,
+    compute_profile_bundle_id,
+    content_id,
+    make_release_id,
     validate_pairing,
     verify_hashes,
 )
 
 __all__ = [
+    "DEFAULT_MIN_AGENT_VERSION",
+    "RELEASE_ID_DIGEST_CHARS",
     "AgentInfo",
     "FileEntry",
     "ManifestValidationError",
@@ -40,7 +48,11 @@ __all__ = [
     "ReleaseManifest",
     "SourceProvenance",
     "check_min_agent_version",
+    "compute_agent_payload_id",
     "compute_hashes",
+    "compute_profile_bundle_id",
+    "content_id",
+    "make_release_id",
     "validate_pairing",
     "verify_hashes",
 ]

@@ -28,6 +28,8 @@ from Gepetto.EC.device_agents.deploy import build, ops
 from Gepetto.EC.device_agents.deploy.__main__ import main as deploy_main
 from Gepetto.EC.device_agents.deploy.binding import Binding
 
+from ._release_fixture import CLIENT_ID, write_release
+
 MANIFEST = {
     "platform": "linux", "target_type": "dgx_spark",
     "agent": {"bind_host": "0.0.0.0", "port": 8000},
@@ -68,7 +70,12 @@ class _Runner:
 @pytest.fixture(scope="module")
 def bundle(tmp_path_factory):
     out = tmp_path_factory.mktemp("bundle") / "b.tar.gz"
-    build.build_bundle("dgx_spark", out, today=datetime.date(2026, 7, 11))
+    build.build_bundle(
+        "dgx_spark", out,
+        profiles_dir=write_release(tmp_path_factory.mktemp("release")),
+        client_id=CLIENT_ID,
+        today=datetime.date(2026, 7, 11),
+    )
     return out
 
 
@@ -90,8 +97,14 @@ def test_deploy_command_construction(bundle):
     assert "--profiles-root /opt/gepetto/profiles" in remote
     assert "--service gepetto-device-agent" in remote
     assert "--port 8000" in remote
-    assert "--release-id agent-1.0.7_profiles-2026.07.11.1" in remote
-    assert "--bundle-id 2026.07.11.1" in remote
+    # The two ids travel separately and neither mentions the other's part:
+    # --release-id names the agent, --bundle-id the profile content.
+    release_id, profile_bundle_id = ops.read_bundle_ids(bundle)
+    assert release_id == "agent-1.0.7-" + release_id.rsplit("-", 1)[1]
+    assert "profiles" not in release_id
+    assert f"--release-id {release_id}" in remote
+    assert f"--bundle-id {profile_bundle_id}" in remote
+    assert len(profile_bundle_id) == 64
     assert "--uv-bin /home/gepetto/.local/bin/uv" in remote
     assert ssh_kw.get("timeout") == 123
     assert ssh_kw.get("capture_output") is True

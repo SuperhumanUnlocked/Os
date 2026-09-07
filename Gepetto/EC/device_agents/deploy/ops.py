@@ -34,6 +34,12 @@ from pathlib import Path
 
 from .unit import SERVICE_NAME, render_unit
 
+# The local side lost contact before the device reported an outcome: the
+# activation may have completed, failed or still be running. Declared here so
+# both sides name the same state; nothing raises it yet (WO-4-B2 owns the
+# timeout path that produces it, WO-4-B1b the device half).
+ACTIVATION_UNVERIFIED = "ACTIVATION_UNVERIFIED"
+
 # activate.sh exit-code contract (D-4). 0 is OK or UNCHANGED (stdout token decides).
 STATUS_MAP = {
     0: "OK",
@@ -43,6 +49,7 @@ STATUS_MAP = {
     13: "FIRST_ACTIVATION_FAILED",
     14: "ACTIVATION_FAILED_ROLLED_BACK",
     15: "ROLLBACK_FAILED",
+    16: ACTIVATION_UNVERIFIED,
 }
 
 REMOTE_STAGING = "~/.gepetto-deploy"
@@ -83,11 +90,22 @@ def _run(runner, argv, *, capture=False, timeout=None):
 # === bundle inspection (local tar read) ===
 
 def read_bundle_ids(bundle_path):
-    """(release_id, bundle_id) read from the bundle's two manifests."""
+    """(release_id, profile_bundle_id) read from the bundle's manifests.
+
+    release_id is None for a profiles-only bundle, which carries no agent part
+    and therefore no agent release to name. profile_bundle_id is the content
+    identity of the profile set — not bundle_version, which is metadata and
+    moves with the calendar even when the artefacts are identical.
+    """
     with tarfile.open(bundle_path, "r:gz") as tar:
-        rel = json.load(tar.extractfile("agent/release-manifest.json"))
+        names = set(tar.getnames())
         pm = json.load(tar.extractfile("profiles/profile-manifest.json"))
-    return rel["release_id"], pm["bundle_version"]
+        release_id = None
+        if "agent/release-manifest.json" in names:
+            release_id = json.load(
+                tar.extractfile("agent/release-manifest.json")
+            )["release_id"]
+    return release_id, pm["profile_bundle_id"]
 
 
 def _activate_remote_cmd(bundle_name, layout, agent, release_id, bundle_id, uv_bin):

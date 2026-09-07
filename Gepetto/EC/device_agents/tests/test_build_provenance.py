@@ -28,7 +28,25 @@ import pytest
 from Gepetto.EC.device_agents.deploy import build
 from Gepetto.EC.device_agents.deploy.manifests import ReleaseManifest, SourceProvenance
 
+from ._release_fixture import CLIENT_ID, write_release
+
 FIXED_DAY = datetime.date(2026, 7, 11)
+
+
+class _Build:
+    """Holder for the per-test release path (set by the autouse fixture)."""
+
+    release = None
+
+
+@pytest.fixture(autouse=True)
+def _release(tmp_path_factory, monkeypatch):
+    """Every build in this module needs a profile release; none of these tests
+    is about its contents, so one synthetic release serves them all."""
+    monkeypatch.setattr(
+        _Build, "release", write_release(tmp_path_factory.mktemp("release")),
+        raising=False,
+    )
 FIXED_NOW = datetime.datetime(2026, 7, 11, 9, 30, tzinfo=datetime.timezone.utc)
 SHA = "9f8e7d6c5b4a39281706f5e4d3c2b1a098765432"
 
@@ -90,7 +108,7 @@ class TestSourceProvenanceFunction:
 class TestManifestCarriesSource:
     def test_source_block_lands_in_the_manifest(self, tmp_path):
         out = tmp_path / "b.tar.gz"
-        build.build_bundle("dgx_spark", out, today=FIXED_DAY, git_runner=fake_git())
+        build.build_bundle("dgx_spark", out, profiles_dir=_Build.release, client_id=CLIENT_ID, today=FIXED_DAY, git_runner=fake_git())
         source = _release_manifest(out, tmp_path)["source"]
         assert source["branch"] == "feature/bl-119-parallel-topology"
         assert source["commit"] == SHA
@@ -98,19 +116,19 @@ class TestManifestCarriesSource:
 
     def test_dirty_build_is_allowed_and_flagged(self, tmp_path, capsys):
         out = tmp_path / "b.tar.gz"
-        build.build_bundle("dgx_spark", out, today=FIXED_DAY, git_runner=fake_git(dirty=True))
+        build.build_bundle("dgx_spark", out, profiles_dir=_Build.release, client_id=CLIENT_ID, today=FIXED_DAY, git_runner=fake_git(dirty=True))
         assert _release_manifest(out, tmp_path)["source"]["dirty"] is True
         assert "DIRTY" in capsys.readouterr().out
 
     def test_no_git_yields_null_source_and_warns(self, tmp_path, capsys):
         out = tmp_path / "b.tar.gz"
-        build.build_bundle("dgx_spark", out, today=FIXED_DAY, git_runner=fake_git(fail=True))
+        build.build_bundle("dgx_spark", out, profiles_dir=_Build.release, client_id=CLIENT_ID, today=FIXED_DAY, git_runner=fake_git(fail=True))
         assert _release_manifest(out, tmp_path)["source"] is None
         assert "no git provenance" in capsys.readouterr().out
 
     def test_summary_echoes_the_source_block(self, tmp_path):
         summary = build.build_bundle(
-            "dgx_spark", tmp_path / "b.tar.gz", today=FIXED_DAY, git_runner=fake_git()
+            "dgx_spark", tmp_path / "b.tar.gz", profiles_dir=_Build.release, client_id=CLIENT_ID, today=FIXED_DAY, git_runner=fake_git()
         )
         assert summary["source"]["commit"] == SHA
 
@@ -118,8 +136,8 @@ class TestManifestCarriesSource:
         """The manifest excludes itself from its own file list — hashes must not move."""
         a = tmp_path / "a.tar.gz"
         b = tmp_path / "b.tar.gz"
-        build.build_bundle("dgx_spark", a, today=FIXED_DAY, git_runner=fake_git())
-        build.build_bundle("dgx_spark", b, today=FIXED_DAY, git_runner=fake_git(dirty=True, commit="0" * 40))
+        build.build_bundle("dgx_spark", a, profiles_dir=_Build.release, client_id=CLIENT_ID, today=FIXED_DAY, git_runner=fake_git())
+        build.build_bundle("dgx_spark", b, profiles_dir=_Build.release, client_id=CLIENT_ID, today=FIXED_DAY, git_runner=fake_git(dirty=True, commit="0" * 40))
         files_a = _release_manifest(a, tmp_path / "xa")["files"]
         files_b = _release_manifest(b, tmp_path / "xb")["files"]
         assert files_a == files_b
@@ -165,13 +183,13 @@ class TestOutputConvention:
 
     def test_explicit_output_still_wins(self, tmp_path):
         out = tmp_path / "custom" / "mine.tar.gz"
-        summary = build.build_bundle("dgx_spark", out, today=FIXED_DAY, git_runner=fake_git())
+        summary = build.build_bundle("dgx_spark", out, profiles_dir=_Build.release, client_id=CLIENT_ID, today=FIXED_DAY, git_runner=fake_git())
         assert summary["bundle_path"] == str(out)
         assert out.is_file()
 
     def test_omitted_output_resolves_to_the_default(self, tmp_path, monkeypatch):
         monkeypatch.setattr(build, "_DIST_DIR", tmp_path / "var" / "dist")
-        summary = build.build_bundle("dgx_spark", today=FIXED_DAY, git_runner=fake_git())
+        summary = build.build_bundle("dgx_spark", profiles_dir=_Build.release, client_id=CLIENT_ID, today=FIXED_DAY, git_runner=fake_git())
         expected = tmp_path / "var" / "dist" / f"bundle-{summary['release_id']}.tar.gz"
         assert summary["bundle_path"] == str(expected)
         assert expected.is_file()
@@ -189,5 +207,5 @@ class TestNoRemoteIO:
 @pytest.mark.parametrize("dirty", [True, False])
 def test_manifest_is_valid_json_either_way(tmp_path, dirty):
     out = tmp_path / "b.tar.gz"
-    build.build_bundle("dgx_spark", out, today=FIXED_DAY, git_runner=fake_git(dirty=dirty))
+    build.build_bundle("dgx_spark", out, profiles_dir=_Build.release, client_id=CLIENT_ID, today=FIXED_DAY, git_runner=fake_git(dirty=dirty))
     assert ReleaseManifest(**_release_manifest(out, tmp_path)).source.dirty is dirty

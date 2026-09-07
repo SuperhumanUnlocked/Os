@@ -23,7 +23,9 @@ from pathlib import Path
 import pytest
 
 from Gepetto.EC.device_agents.deploy.manifests import (
+    DEFAULT_MIN_AGENT_VERSION,
     ManifestValidationError,
+    ProfileEntry,
     ProfileManifest,
     ReleaseManifest,
     check_min_agent_version,
@@ -63,8 +65,22 @@ def test_release_manifest_roundtrip():
         "agent": {"version": "1.2.0", "platform": "linux", "target_type": "dgx_spark"},
         "files": [{"path": "app/main.py", "sha256": "ab" * 32}],
     }
-    # source is additive-optional (AP-6): absent in the input, None in the model.
-    assert ReleaseManifest(**d).model_dump() == {**d, "source": None}
+    # source (AP-6) and agent_payload_id (BL-050 AP-4) are additive-optional:
+    # absent in the input, None in the model, so a manifest already installed on
+    # a device keeps parsing after either field was introduced.
+    assert ReleaseManifest(**d).model_dump() == {
+        **d, "source": None, "agent_payload_id": None,
+    }
+
+
+def test_release_manifest_carries_the_full_agent_payload_id():
+    d = {
+        "release_id": "agent-1.0.8-0123456789ab",
+        "agent": {"version": "1.0.8", "platform": "linux", "target_type": "dgx_spark"},
+        "files": [],
+        "agent_payload_id": "0123456789ab" + "f" * 52,
+    }
+    assert ReleaseManifest(**d).agent_payload_id == d["agent_payload_id"]
 
 
 def test_profile_manifest_roundtrip():
@@ -81,7 +97,29 @@ def test_profile_manifest_roundtrip():
         ],
         "files": [{"path": "specs/vllm-qwen32b-fp4.yaml", "sha256": "cd" * 32}],
     }
-    assert ProfileManifest(**d).model_dump() == d
+    # config / profile_bundle_id / client_id are additive-optional for the same
+    # reason: a profile manifest written before BL-050 AP-4 must keep parsing.
+    dumped = ProfileManifest(**d).model_dump()
+    assert dumped == {
+        **d,
+        "entries": [{**d["entries"][0], "config": None}],
+        "profile_bundle_id": None,
+        "client_id": None,
+    }
+
+
+def test_profile_manifest_defaults_min_agent_version():
+    pm = ProfileManifest(bundle_version="3.1.0", entries=[], files=[])
+    assert pm.min_agent_version == DEFAULT_MIN_AGENT_VERSION == "1.0.8"
+
+
+def test_profile_entry_carries_a_tensorrt_config():
+    entry = ProfileEntry(
+        profile_id="trt-alpha", spec="trt-alpha.yaml",
+        start_script="trt_alpha_start.sh", stop_script="trt_stop.sh",
+        config="trt_alpha.llmargs.yaml",
+    )
+    assert entry.config == "trt_alpha.llmargs.yaml"
 
 
 # === Pairing ===

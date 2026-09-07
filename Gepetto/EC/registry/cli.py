@@ -296,7 +296,6 @@ def cmd_update_instance(args: argparse.Namespace) -> int:
         "port": args.port,
         "start_script": args.start_script,
         "stop_script": args.stop_script,
-        "max_seq_len": args.max_seq_len,
         "worker_capable": args.worker_capable,
         "tool_parser": args.tool_parser,
         "reasoning_parser": args.reasoning_parser,
@@ -304,6 +303,7 @@ def cmd_update_instance(args: argparse.Namespace) -> int:
         "context_ui_max": args.context_ui_max,
         "kv_cache_budget_max_technical": args.kv_cache_budget_max_technical,
         "kv_cache_budget_ui_max": args.kv_cache_budget_ui_max,
+        "kv_cache_budget_default": args.kv_cache_budget_default,
         "kv_cache_dtype": args.kv_cache_dtype,
         "kv_cache_dtype_allowed": args.kv_cache_dtype_allowed,
         "worker_status": args.worker_status,
@@ -869,7 +869,6 @@ def build_parser() -> argparse.ArgumentParser:
     up_p.add_argument("--port", type=int)
     up_p.add_argument("--start-script", dest="start_script")
     up_p.add_argument("--stop-script", dest="stop_script")
-    up_p.add_argument("--max-seq-len", dest="max_seq_len", type=int)
     up_p.add_argument("--worker-capable", dest="worker_capable",
                       type=lambda s: s.lower() in ("1", "true", "yes", "on"),
                       help="Boolean as 1|true|yes|on or 0|false|no|off")
@@ -881,6 +880,10 @@ def build_parser() -> argparse.ArgumentParser:
                       dest="kv_cache_budget_max_technical", type=float)
     up_p.add_argument("--kv-cache-budget-ui-max",
                       dest="kv_cache_budget_ui_max", type=float)
+    up_p.add_argument("--kv-cache-budget-default",
+                      dest="kv_cache_budget_default", type=float,
+                      help="FROZEN launch value for kv_cache_budget (D7). "
+                           "Never derived from a ui_max ceiling.")
     up_p.add_argument("--kv-cache-dtype", dest="kv_cache_dtype")
     up_p.add_argument("--kv-cache-dtype-allowed", dest="kv_cache_dtype_allowed",
                       help="JSON array literal, e.g. '[\"fp8_e5m2\",\"auto\"]'")

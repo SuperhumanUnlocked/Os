@@ -20,7 +20,7 @@
 | Level | Path | Content |
 |---|---|---|
 | 1 Code | `app/` | platform-neutral core; `app/platform/linux/` = seam (service_manager: systemctl; container_inspector: docker CLI; injectable runners). Seam lives UNDER `app/` — deployed launch `uvicorn app.main:app` makes every agent-root sibling a top-level package (F3: sibling `platform/` shadowed stdlib). Guards: bundle-root-purity + launch-sim tests. |
-| 2 Target type | `targets/dgx_spark/` | product-class artifacts: `manifest.yaml` (platform/arch/port/layout/prereqs — NO hosts/users), `specs/` (6), `scripts/` (6 start + 2 family stops). Spec→script link = spec's `exec_template.script_name` (authoritative, NOT name-derived). |
+| 2 Target type | `targets/dgx_spark/` | `manifest.yaml` (platform/arch/port/layout/prereqs — NO hosts/users) is still a build input. `specs/` and `scripts/` are **no longer read by the build** (BL-050 AP-4): profiles come from a generated release. The files remain in place; removal is WO-4-B2. Spec→script link = spec's `exec_template.script_name` (authoritative, NOT name-derived). |
 | 3 Identity | `deployment_targets.local.yaml` (gitignored, at THIS package root) | deploy-time inputs per machine. Template: `deploy/deployment_targets.local.yaml.template`. Runtime identity truth = `identity.json` on device (bootstrap-written, `/info`-reported, **never authz input** — D-8). |
 
 `deploy/` = CLI (build/deploy/bootstrap, ops, binding, unit template, `remote/activate.sh` + `remote/bundle_verify.py`). `tests/` in suite. Exactly one win32 skip remains — `test_exec_script_executes_a_real_script_posix`, which runs an actual `#!` script; every other exec-script case is platform-neutral through the runner seam (WO-15).
@@ -93,12 +93,24 @@ environment handling remains owned by the execution adapters.
 `GEPETTO_SPECS_DIR` → `<profiles_root>/current/specs` · `GEPETTO_SCRIPTS_DIR` → `<profiles_root>/current/scripts` · `GEPETTO_IDENTITY_FILE` → `<agent_root>/config/identity.json`. Loop: `GEPETTO_LOOP` (unit default `auto`; `EnvironmentFile=-<agent_root>/config/agent.env` override; ExecStart `--loop $GEPETTO_LOOP`); `UnsetEnvironment=PYTHONASYNCIODEBUG`. Dev default (env unset): repo-local `targets/dgx_spark/specs`.
 
 ## Versioning
-Agent: SemVer `__version__` in `app/__init__.py` — **bump on any agent-code change**. Profile bundle: `YYYY.MM.DD.N` (build flag or default). `release_id = agent-<v>_profiles-<bv>`. `min_agent_version` (profile manifest) defaults to the paired agent version; compared PARSED (packaging on Windows, dotted-int tuples in the dependency-free on-device verifier).
+Agent: SemVer `__version__` in `app/__init__.py` — **bump on any agent-code change**.
+
+**Split identity (BL-050 AP-4).** Two independent content digests, so a profile change and an agent change move different values:
+
+| Id | Over | Where |
+|---|---|---|
+| `profile_bundle_id` | full sha256 of the generated release: sorted relative paths + exact bytes | `profile-manifest.json`; also `ReleaseResult.profile_bundle_id` |
+| `agent_payload_id` | full sha256 of the agent part's hashed manifest entries | `release-manifest.json` |
+| `release_id` | `agent-<version>-<agent_payload_id[:12]>` — names the AGENT alone | dir/display name only |
+
+Framing: each element contributes an 8-byte big-endian length before its bytes, so a path/content boundary cannot be forged by renaming a file. Empty release → sha256 of empty input, a real digest, never null. **Compare on the full digest from the manifest, never on `release_id`'s prefix.** `bundle_version` (`YYYY.MM.DD.N`) is metadata: a rebuild on another day moves it and leaves both identities where they were. `min_agent_version` (profile manifest) defaults to `1.0.8`; compared PARSED (packaging on Windows, dotted-int tuples in the dependency-free on-device verifier).
 
 ## Deploy channel (Golden Path: master.md §3)
 ```powershell
 cd D:\Gepetto_Os; $env:PYTHONPATH="D:\Gepetto_Os"
-.\.venv\Scripts\python.exe -m Gepetto.EC.device_agents.deploy build --target-type dgx_spark [--output <path>] [--bundle-version YYYY.MM.DD.N]
+.\.venv\Scripts\python.exe -m Gepetto.EC.registry.cli generate --client <id> --out <release-dir>
+.\.venv\Scripts\python.exe -m Gepetto.EC.device_agents.deploy build --kind full --target-type dgx_spark --profiles-dir <release-dir> --client-id <id> [--output <path>] [--bundle-version YYYY.MM.DD.N]
+.\.venv\Scripts\python.exe -m Gepetto.EC.device_agents.deploy build --kind profiles --profiles-dir <release-dir> --client-id <id> [--output <path>]
 .\.venv\Scripts\python.exe -m Gepetto.EC.device_agents.deploy deploy --target spark --bundle <path>
 curl http://192.168.50.151:8000/info
 ```
@@ -106,7 +118,8 @@ curl http://192.168.50.151:8000/info
   `uv run` is not part of the host path — `--locked` silently resyncs the `.venv`,
   and the `--frozen --no-sync` form is no longer canonical
   (`Epoptis/dependency_reporting/report.py:38`). Golden Path authority: `Core/Runbook.md`.
-- **Bundle output:** `--output` defaults to `Gepetto/var/dist/bundle-<release_id>.tar.gz`. `Gepetto/var/` is gitignored, so a build never dirties the worktree; `*.tar.gz` is ignored too for explicit outputs elsewhere.
+- **Bundle kinds:** `--kind full` = `agent/` + `profiles/` + activation tooling. `--kind profiles` = `profiles/` + activation tooling only — no agent payload, no agent version, `release_id` is `None`. Both carry the same `profile_bundle_id` for the same release. `--profiles-dir` and `--client-id` are required for both; `--target-type` only for `full`. An unrecognised file in the release dir refuses the build rather than being dropped. Flat release → `profiles/specs/` (`*.yaml` except `*.llmargs.yaml`) + `profiles/scripts/` (`*.sh` + `*.llmargs.yaml`); a TensorRT entry names its config in `ProfileEntry.config`.
+- **Bundle output:** `--output` defaults to `Gepetto/var/dist/bundle-<release_id>.tar.gz`, or `profiles-<client_id>-<profile_bundle_id[:12]>.tar.gz` for a profiles bundle. `Gepetto/var/` is gitignored, so a build never dirties the worktree; `*.tar.gz` is ignored too for explicit outputs elsewhere.
 - **Source provenance (AP-6):** every bundle records `source` in `release-manifest.json` — `branch`, full `commit`, `dirty`, `built_at` (UTC ISO). **Final deploys originate from verified `master`.** A build from a feature branch is a TEST deploy and is self-identifying through that block; a dirty worktree is allowed but sets `dirty=true` and prints a WARN. The field is additive-optional — bundles built before AP-6 carry no `source` and stay valid.
 - **`~/.gepetto-deploy` is a machine-wide singleton** on the device: one deploy at a time, `SERIAL_GLOBAL`. Two lanes must not deploy concurrently — the staging directory is shared and would be overwritten mid-flight (registry entry lands in AP-9c).
 - **Binding loader search path:** `deploy/binding.py` resolves `deployment_targets.local.yaml` at the **device_agents package root** (`parents[1]` of `deploy/`) — NOT inside `deploy/`, where only the template lives.

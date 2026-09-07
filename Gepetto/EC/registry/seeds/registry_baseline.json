@@ -5,7 +5,7 @@
   "classes": [
     "seedable-public"
   ],
-  "exported_at": "2026-09-06T20:14:52.686965+00:00",
+  "exported_at": "2026-09-06T23:47:26.816519+00:00",
   "tables": {
     "runtime_instances": {
       "columns": [
@@ -84,7 +84,7 @@
           "max_context_ui_min": 2048,
           "kv_cache_budget_max_technical": 0.9,
           "kv_cache_budget_ui_max": 0.9,
-          "kv_cache_budget_default": null,
+          "kv_cache_budget_default": 0.9,
           "kv_cache_budget_ui_value": 0.15,
           "kv_cache_budget_ui_min": 0.1,
           "kv_cache_dtype": null,
@@ -136,7 +136,7 @@
           "max_context_ui_min": 2048,
           "kv_cache_budget_max_technical": 0.8,
           "kv_cache_budget_ui_max": 0.8,
-          "kv_cache_budget_default": null,
+          "kv_cache_budget_default": 0.8,
           "kv_cache_budget_ui_value": 0.15,
           "kv_cache_budget_ui_min": 0.1,
           "kv_cache_dtype": null,
@@ -188,7 +188,7 @@
           "max_context_ui_min": 2048,
           "kv_cache_budget_max_technical": 0.9,
           "kv_cache_budget_ui_max": 0.9,
-          "kv_cache_budget_default": null,
+          "kv_cache_budget_default": 0.9,
           "kv_cache_budget_ui_value": 0.7,
           "kv_cache_budget_ui_min": 0.1,
           "kv_cache_dtype": "fp8",
@@ -240,7 +240,7 @@
           "max_context_ui_min": 2048,
           "kv_cache_budget_max_technical": 0.9,
           "kv_cache_budget_ui_max": 0.9,
-          "kv_cache_budget_default": null,
+          "kv_cache_budget_default": 0.9,
           "kv_cache_budget_ui_value": 0.7,
           "kv_cache_budget_ui_min": 0.1,
           "kv_cache_dtype": "fp8",
@@ -292,7 +292,7 @@
           "max_context_ui_min": 2048,
           "kv_cache_budget_max_technical": 0.9,
           "kv_cache_budget_ui_max": 0.9,
-          "kv_cache_budget_default": null,
+          "kv_cache_budget_default": 0.9,
           "kv_cache_budget_ui_value": 0.7,
           "kv_cache_budget_ui_min": 0.1,
           "kv_cache_dtype": "fp8",
@@ -344,7 +344,7 @@
           "max_context_ui_min": 2048,
           "kv_cache_budget_max_technical": 0.9,
           "kv_cache_budget_ui_max": 0.9,
-          "kv_cache_budget_default": null,
+          "kv_cache_budget_default": 0.9,
           "kv_cache_budget_ui_value": 0.85,
           "kv_cache_budget_ui_min": 0.1,
           "kv_cache_dtype": "fp8",

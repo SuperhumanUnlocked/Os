@@ -106,6 +106,12 @@ class ReleaseResult:
     # dropped fact must be visible: silence here would be the generator
     # quietly deciding a row carries something no artefact needs.
     notes: list[str] = field(default_factory=list)
+    # Identity of exactly this artefact set (BL-050 AP-4): full sha256 over
+    # every generated path and its bytes. Computed from `files`, so a dry run
+    # reports the same id the written release would carry -- the operator can
+    # see whether a release would change before anything touches disk. An empty
+    # set still gets a digest, never None.
+    profile_bundle_id: str = ""
 
     @property
     def ok(self) -> bool:
@@ -266,6 +272,7 @@ def generate_client_release(
         unique[item.path] = item
     result.files = [unique[path] for path in sorted(unique)]
     result.generated_profiles = tuple(generated)
+    result.profile_bundle_id = _profile_bundle_id(result.files)
 
     if not dry_run:
         result.written = _write(result.files, out_dir)
@@ -274,6 +281,22 @@ def generate_client_release(
             len(result.written), len(generated), out_dir,
         )
     return result
+
+
+def _profile_bundle_id(files: list[GeneratedFile]) -> str:
+    """Identity of the artefact set, computed before it reaches disk.
+
+    Must agree byte-for-byte with ``compute_profile_bundle_id`` run over the
+    written directory. It does, because ``_write`` writes exactly
+    ``content.encode("utf-8")`` with LF newlines and adds no other file.
+
+    Imported lazily, matching ``verify_specs``: the digest contract lives with
+    the manifests that carry it, and the generator must not take a module-level
+    dependency on the device-agent deploy package to hold a value.
+    """
+    from Gepetto.EC.device_agents.deploy.manifests import content_id
+
+    return content_id((item.path, item.content.encode("utf-8")) for item in files)
 
 
 def _write(files: list[GeneratedFile], out_dir: Path) -> tuple[str, ...]:

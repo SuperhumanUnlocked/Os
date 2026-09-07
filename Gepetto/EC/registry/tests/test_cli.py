@@ -356,12 +356,38 @@ class TestUpdateInstance:
             "--db", str(store.db_path),
             "update-instance", "u2",
             "--port", "9001",
-            "--max-seq-len", "16384",
+            "--kv-cache-budget-default", "0.90",
         ])
         assert rc == 0
         got = store.get_instance("u2")
         assert got.port == 9001
-        assert got.max_seq_len == 16384
+        assert got.kv_cache_budget_default == 0.90
+
+    def test_update_writes_the_frozen_kv_cache_budget_default(self, store):
+        """D7: the default is a FROZEN launch value written by the operator,
+        never derived from a ui_max ceiling."""
+        store.add_instance(_make_instance(
+            runtime_profile_id="u2b", kv_cache_budget_ui_max=0.95,
+        ))
+        rc = main([
+            "--db", str(store.db_path),
+            "update-instance", "u2b", "--kv-cache-budget-default", "0.80",
+        ])
+        assert rc == 0
+        got = store.get_instance("u2b")
+        assert got.kv_cache_budget_default == 0.80
+        assert got.kv_cache_budget_ui_max == 0.95  # ceiling untouched
+
+    def test_update_no_longer_offers_max_seq_len(self, store):
+        """The column has no reader; update-instance must not offer a way to
+        write it (add-instance still sets it at insert)."""
+        store.add_instance(_make_instance(runtime_profile_id="u2c"))
+        with pytest.raises(SystemExit) as ei:
+            main([
+                "--db", str(store.db_path),
+                "update-instance", "u2c", "--max-seq-len", "16384",
+            ])
+        assert ei.value.code == 2
 
     def test_update_worker_governance_fields(self, store):
         store.add_instance(_make_instance(
