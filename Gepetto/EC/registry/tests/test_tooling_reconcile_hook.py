@@ -59,6 +59,7 @@ from __future__ import annotations
 import pytest
 
 from Gepetto.EC.profiles.contracts import (
+    ClientSyncStatus,
     ProfileChange,
     ProfileSyncResult,
     ProfileSyncStatus,
@@ -77,7 +78,7 @@ from Gepetto.EC.registry.tooling import (
 
 _SYNCED = ProfileSyncResult(
     status=ProfileSyncStatus.SYNCED,
-    per_client={"internal_2": ProfileSyncStatus.SYNCED},
+    per_client={"internal_2": ClientSyncStatus.ACTIVATED},
 )
 
 
@@ -349,7 +350,7 @@ class TestFailureIsSurfacedNotRaised:
             result.sync.status
             is ProfileSyncStatus.REGISTRY_COMMITTED_PROFILE_SYNC_FAILED
         )
-        assert result.sync.per_client == {"internal_2": ProfileSyncStatus.FAILED}
+        assert result.sync.per_client == {"internal_2": ClientSyncStatus.FAILED}
         assert "committed" in result.sync.message
         assert "agent unreachable" in result.sync.message
         assert result.sync.ok is False
@@ -388,7 +389,7 @@ class TestFailureIsSurfacedNotRaised:
         path, and its answer must reach the caller unchanged."""
         answer = ProfileSyncResult(
             status=ProfileSyncStatus.DEGRADED,
-            per_client={"internal_2": ProfileSyncStatus.ACTIVATION_UNVERIFIED},
+            per_client={"internal_2": ClientSyncStatus.ACTIVATION_UNVERIFIED},
             message="ssh timed out after activate.sh started",
         )
         with _store(tmp_path) as store:
@@ -462,10 +463,10 @@ class TestContractsVocabulary:
 
     def test_per_client_cannot_be_edited_after_the_fact(self):
         result = ProfileSyncResult(
-            ProfileSyncStatus.SYNCED, {"internal_2": ProfileSyncStatus.SYNCED}
+            ProfileSyncStatus.SYNCED, {"internal_2": ClientSyncStatus.UNCHANGED}
         )
         with pytest.raises(TypeError):
-            result.per_client["internal_0"] = ProfileSyncStatus.FAILED
+            result.per_client["internal_0"] = ClientSyncStatus.FAILED
 
     def test_per_client_defaults_to_an_empty_mapping(self):
         assert dict(ProfileSyncResult(ProfileSyncStatus.SYNCED).per_client) == {}

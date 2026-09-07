@@ -13,6 +13,12 @@ from typing import Any
 CATALOG_OWNERS: frozenset[str] = frozenset({
     "S1", "M2", "E3", "EC.Bootstrap", "EC.Registry", "EC.Router",
     "Gepetto.Config", "EC.WorkerBee", "EC.DeviceAgents", "MK", "EC.Contracts",
+    # BL-050 AP-3 WO-3-B2. `EC.Profiles` registers on the same footing as the
+    # other capabilities -- prefix trigger, module-root ORACLE, two-directional
+    # partition measured in `test_capability_catalog.py` -- and earns
+    # `complete=True` with it. Before this the package was unmapped, so every
+    # WO that touched it planned T2 GLOBAL on UNMAPPED_CHANGED_PATH alone.
+    "EC.Profiles",
 })
 
 #: `owner -> (blocking Family count, complete)` for the three architectural

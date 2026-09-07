@@ -170,14 +170,99 @@ class ProfileChange:
         return bool(self.written_fields) or self.moved_client
 
 
+class ClientSyncStatus(str, Enum):
+    """How converging ONE client ended. A leg result, never an aggregate.
+
+    Kept apart from `ProfileSyncStatus` because D8 is explicit that
+    `DEGRADED` "is an AP-3 aggregate, never a leg result" — and a single
+    enum spanning both lets a reconciler write `DEGRADED` against one
+    client, which reads as a fact about that device when it is really a
+    fact about the run. WO-3-B1b typed `per_client` as `ProfileSyncStatus`
+    and so allowed exactly that; this is the correction.
+
+    Seven of these are `deploy.ops`' D8 primitive classes, carried through
+    verbatim rather than re-spelled: the reconciler adds no judgement to
+    what the deploy port observed, and a translation table here would be a
+    second vocabulary to keep in step with the first.
+
+    Three are the reconciler's own, and all three mean *no remote call was
+    made*:
+
+      UNBOUND            an EC client with no deployment binding. Not a
+                         failure: the profiles are real, the device is not
+                         configured here (D5).
+      REFUSED            the release did not generate. A local, semantic
+                         refusal — the Registry does not hold enough
+                         evidence to launch a profile, and shipping a
+                         partial release would hide that.
+      ROOT_NOT_EXTERNAL  the fail-closed root guard. The state root sits
+                         inside a checkout, so this is a dev lane and must
+                         not mutate a device.
+
+    FAILED is the catch-all for a reconciliation that raised before it
+    could classify itself.
+    """
+
+    ACTIVATED = "ACTIVATED"
+    UNCHANGED = "UNCHANGED"
+    UNREACHABLE = "UNREACHABLE"
+    DEPLOYMENT_BUSY = "DEPLOYMENT_BUSY"
+    INVALID_RELEASE_ROLLED_BACK = "INVALID_RELEASE_ROLLED_BACK"
+    ROLLBACK_FAILED = "ROLLBACK_FAILED"
+    ACTIVATION_UNVERIFIED = "ACTIVATION_UNVERIFIED"
+    UNBOUND = "UNBOUND"
+    REFUSED = "REFUSED"
+    ROOT_NOT_EXTERNAL = "ROOT_NOT_EXTERNAL"
+    FAILED = "FAILED"
+
+    @property
+    def converged(self) -> bool:
+        """The device is in the state the Registry says it should be in.
+
+        `UNBOUND` is not converged and not a failure: there is no device to
+        be in any state. It is counted as an acceptable outcome by the
+        aggregate, which is a different question and answered there.
+        """
+        return self in (ClientSyncStatus.ACTIVATED, ClientSyncStatus.UNCHANGED)
+
+
+@dataclass(frozen=True)
+class ClientSyncResult:
+    """One client's leg of a reconciliation, with the evidence behind it.
+
+    `profile_bundle_id` is present even for a client that was never
+    contacted (UNBOUND, ROOT_NOT_EXTERNAL): the release was generated and
+    its identity computed locally before the remote question was asked, and
+    an operator comparing what a device *would* receive against what it has
+    needs that id from a run that deliberately did not deploy.
+
+    It is empty only for REFUSED — a release that did not generate has no
+    identity to report.
+    """
+
+    client_id: str
+    status: ClientSyncStatus
+    profile_bundle_id: str = ""
+    profile_ids: tuple[str, ...] = ()
+    refusals: tuple[str, ...] = ()
+    phase: str = ""
+    detail: str = ""
+
+    @property
+    def deployed(self) -> bool:
+        """Whether this leg actually reached the device."""
+        return self.phase != ""
+
+
 @dataclass(frozen=True)
 class ProfileSyncResult:
     """What one reconciliation answers back to the writer that triggered it.
 
-    `status` is the aggregate; `per_client` is the leg-by-leg detail keyed
-    by `client_id`. Both are kept: an aggregate alone cannot say *which* of
-    three clients went DEGRADED, and per-client detail alone leaves every
-    caller to re-derive the aggregate with its own precedence rules.
+    `status` is the aggregate, in the aggregate vocabulary; `per_client`
+    maps `client_id` to that client's leg result, in the leg vocabulary.
+    Both are kept: an aggregate alone cannot say *which* of three clients
+    went UNREACHABLE, and per-client detail alone leaves every caller to
+    re-derive the aggregate with its own precedence rules.
 
     `per_client` is normalised to a read-only mapping so a result cannot be
     edited after the reconciler returned it. That makes instances
@@ -185,8 +270,13 @@ class ProfileSyncResult:
     """
 
     status: ProfileSyncStatus
-    per_client: Mapping[str, ProfileSyncStatus] = field(default_factory=dict)
+    per_client: Mapping[str, ClientSyncStatus] = field(default_factory=dict)
     message: Optional[str] = None
+    # The per-client evidence, when there is any. Empty for the results the
+    # write path builds without running a reconciliation (a raising hook),
+    # populated by `reconcile_all`. Additive on purpose: a caller that only
+    # wants the aggregate and the status map is unaffected by its presence.
+    clients: tuple[ClientSyncResult, ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(

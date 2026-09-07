@@ -242,6 +242,28 @@ class TestProductiveCompositionWiresIt:
         assert rc == 2
         assert "not found in MK governance store" in capsys.readouterr().err
 
+    def test_write_tooling_wires_the_reconcile_hook(self, tmp_path, monkeypatch):
+        """BL-050 AP-3 WO-3-B2. The seam existed since B1b but nothing filled
+        it, so every productive write returned `sync=None`. A hook that is
+        available but unwired is indistinguishable from no hook at all."""
+        monkeypatch.setattr(cli_mod, "MKStore", lambda _p: _MK(_ACTIVE))
+        with _store(tmp_path) as store:
+            tooling = cli_mod._write_tooling(store)
+        assert tooling._reconcile_hook is not None
+
+    def test_no_reconcile_leaves_the_seam_empty(self, tmp_path, monkeypatch):
+        """The opt-out an operator editing six rows in sequence needs: converge
+        once at the end rather than six times."""
+        monkeypatch.setattr(cli_mod, "MKStore", lambda _p: _MK(_ACTIVE))
+        with _store(tmp_path) as store:
+            tooling = cli_mod._write_tooling(store, reconcile=False)
+            assert tooling._reconcile_hook is None
+            # ...and the write path still commits, reporting no sync rather
+            # than a sync that claims nothing happened.
+            result = tooling.add_instance(_inst(0))
+        assert result.committed is True
+        assert result.sync is None
+
     def test_read_only_export_does_not_open_governance(self, tmp_path, monkeypatch):
         """`export` prints a table. Opening governance.db to do it would make
         a read command fail on a host that has no MK bootstrap yet."""

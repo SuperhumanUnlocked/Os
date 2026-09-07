@@ -51,6 +51,7 @@ from typing import Any, Callable, Optional
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from Gepetto.EC.profiles.contracts import (
+    ClientSyncStatus,
     ProfileChange,
     ProfileSyncResult,
     ProfileSyncStatus,
@@ -755,7 +756,7 @@ class RegistryTooling:
             return ProfileSyncResult(
                 status=ProfileSyncStatus.REGISTRY_COMMITTED_PROFILE_SYNC_FAILED,
                 per_client={
-                    client: ProfileSyncStatus.FAILED for client in change.clients
+                    client: ClientSyncStatus.FAILED for client in change.clients
                 },
                 message=(
                     f"Registry {change.op.value} of "

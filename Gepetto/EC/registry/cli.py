@@ -64,6 +64,10 @@ from Gepetto.EC.registry.manifest_ingest import (
     ManifestIngestError,
     ingest_launch_manifest,
 )
+from Gepetto.EC.profiles.reconcile import (
+    load_bindings_or_empty,
+    make_reconcile_hook,
+)
 from Gepetto.MK.governance.store import MKStore
 from Gepetto.persistence.db_registry import (
     DEFAULT_DB_REGISTRY,
@@ -74,7 +78,10 @@ from Gepetto.persistence.identity import verify_identity
 logger = logging.getLogger(__name__)
 
 
-def _write_tooling(store: RegistryStore) -> RegistryTooling:
+def _write_tooling(
+    store: RegistryStore, *, reconcile: bool = True,
+    allow_dev_root: bool = False,
+) -> RegistryTooling:
     """The productive Registry write composition (BL-050 AP-3, ruling R20).
 
     Every operator write goes through this one function, so "a productive
@@ -93,15 +100,50 @@ def _write_tooling(store: RegistryStore) -> RegistryTooling:
     composition that cannot check its foreign key is broken, not degraded;
     the exception names the bootstrap command that fixes it.
 
-    No reconcile_hook yet: the profile-reconcile seam and its factory are
-    WO-3-B2. Until then every write returns `sync=None`, which is the
-    honest answer — nobody was asked.
+    The reconcile hook is wired here too (BL-050 AP-3 WO-3-B2), beside the
+    snapshot hook and with the opposite failure contract: a snapshot failure
+    is swallowed, a sync failure is returned to the operator. `reconcile` is
+    False for `--no-reconcile`, which exists because an operator editing six
+    rows in sequence should be able to converge once at the end rather than
+    six times — and because a curation session on a host whose device is down
+    should not report a degraded sync per write.
+
+    The binding loader is passed as a CALLABLE, not a loaded mapping: the hook
+    outlives this call, and a mapping read here would pin the process to
+    whatever bindings existed when the command started.
     """
     return RegistryTooling(
         store,
         snapshot_hook=make_auto_snapshot_hook("registry", store.db_path),
         mk_store=MKStore(DEFAULT_DB_REGISTRY["governance"].db_path),
+        reconcile_hook=(
+            make_reconcile_hook(
+                store=store,
+                bindings_loader=load_bindings_or_empty,
+                allow_dev_root=allow_dev_root,
+            )
+            if reconcile else None
+        ),
     )
+
+
+def _print_sync(result: Any) -> None:
+    """Print the `sync` half of a WriteResult, or say why there is none.
+
+    Printed after every sanctioned write because D10's two answers are only
+    useful together: "Updated instance" alone lets an operator believe the
+    device now serves it. A `None` sync is stated rather than omitted --
+    silence there is indistinguishable from a sync that reported nothing.
+    """
+    sync = getattr(result, "sync", None)
+    if sync is None:
+        print("  sync: not run (no generator-relevant change, or --no-reconcile)")
+        return
+    print(f"  sync: {sync.status.value}")
+    for client_id, status in sorted(sync.per_client.items()):
+        print(f"    {client_id}: {status.value}")
+    if sync.message:
+        print(f"    {sync.message}")
 
 _MANIFEST_PATH = (
     Path(__file__).resolve().parent / "classification_manifest.yaml"
@@ -299,9 +341,14 @@ def cmd_add_instance(args: argparse.Namespace) -> int:
                 created_by=args.created_by,
                 created_at=now,
             )
-            tooling = _write_tooling(store)
-            tooling.add_instance(inst)
+            tooling = _write_tooling(
+                store,
+                reconcile=not getattr(args, "no_reconcile", False),
+                allow_dev_root=getattr(args, "allow_dev_root", False),
+            )
+            result = tooling.add_instance(inst)
             print(f"Added instance: {inst.runtime_profile_id}")
+            _print_sync(result)
         except ClientFKError as e:
             print(f"Error: {e}", file=sys.stderr)
             return 2
@@ -357,12 +404,17 @@ def cmd_update_instance(args: argparse.Namespace) -> int:
 
     with RegistryStore(args.db) as store:
         try:
-            tooling = _write_tooling(store)
-            ok = tooling.update_instance(args.profile_id, **fields)
-            if not ok:
+            tooling = _write_tooling(
+                store,
+                reconcile=not getattr(args, "no_reconcile", False),
+                allow_dev_root=getattr(args, "allow_dev_root", False),
+            )
+            result = tooling.update_instance(args.profile_id, **fields)
+            if not result:
                 print(f"Instance not found: {args.profile_id}", file=sys.stderr)
                 return 1
             print(f"Updated instance: {args.profile_id} ({len(fields)} fields)")
+            _print_sync(result)
         except ClientFKError as e:
             print(f"Error: {e}", file=sys.stderr)
             return 2
@@ -376,12 +428,17 @@ def cmd_delete_instance(args: argparse.Namespace) -> int:
     """Delete an instance with auto pre-backup."""
     with RegistryStore(args.db) as store:
         try:
-            tooling = _write_tooling(store)
-            ok = tooling.delete_instance(args.profile_id)
-            if not ok:
+            tooling = _write_tooling(
+                store,
+                reconcile=not getattr(args, "no_reconcile", False),
+                allow_dev_root=getattr(args, "allow_dev_root", False),
+            )
+            result = tooling.delete_instance(args.profile_id)
+            if not result:
                 print(f"Instance not found: {args.profile_id}", file=sys.stderr)
                 return 1
             print(f"Deleted instance: {args.profile_id}")
+            _print_sync(result)
         except Exception as e:
             print(f"Error: {e}", file=sys.stderr)
             return 1
@@ -431,12 +488,17 @@ def cmd_import(args: argparse.Namespace) -> int:
 
     with RegistryStore(args.db) as store:
         try:
-            tooling = _write_tooling(store)
+            tooling = _write_tooling(
+                store,
+                reconcile=not getattr(args, "no_reconcile", False),
+                allow_dev_root=getattr(args, "allow_dev_root", False),
+            )
             result = tooling.import_instances(instances, clear_first=True)
             print(
                 f"Imported: {len(result.profile_ids)} instances "
                 f"(cleared={result.cleared}) from {source}"
             )
+            _print_sync(result)
         except ClientFKError as e:
             print(f"Error: {e}", file=sys.stderr)
             return 2
@@ -537,7 +599,8 @@ class BaselineRestoreResult:
 
 
 def restore_baseline_into(
-    db_path: Optional[Path], source: Path
+    db_path: Optional[Path], source: Path,
+    *, reconcile: bool = True, allow_dev_root: bool = False,
 ) -> BaselineRestoreResult:
     """Restore the curated public baseline at ``source`` into the registry DB.
 
@@ -545,6 +608,12 @@ def restore_baseline_into(
     both by the operator CLI (``cmd_import_baseline``) and by the
     recovery orchestrator's seed-fallback. ``persistence`` never imports this;
     the CLI layer injects it as the registry seed-restore callback.
+
+    ``reconcile`` is an explicit parameter rather than something read off an
+    argparse Namespace, because the recovery orchestrator calls this with no
+    Namespace at all. It defaults to True: a restore rewrites every row, so the
+    devices serving them are owed the restored release. The dev-root guard
+    still applies, so a recovery on a dev lane converges nothing.
 
     Pre-restore guards (all before any write): source present + valid JSON,
     envelope/format, live L0 identity, schema present + exact version match.
@@ -620,7 +689,11 @@ def restore_baseline_into(
             )
 
         try:
-            tooling = _write_tooling(store)
+            tooling = _write_tooling(
+                store,
+                reconcile=reconcile,
+                allow_dev_root=allow_dev_root,
+            )
             result = tooling.import_instances(instances, clear_first=True)
         except ClientFKError as e:
             return BaselineRestoreResult(False, str(e), fk_error=True, backup=backup)
@@ -650,7 +723,11 @@ def cmd_ingest_manifest(args: argparse.Namespace) -> int:
     """
     with RegistryStore(args.db) as store:
         try:
-            tooling = _write_tooling(store)
+            tooling = _write_tooling(
+                store,
+                reconcile=not getattr(args, "no_reconcile", False),
+                allow_dev_root=getattr(args, "allow_dev_root", False),
+            )
             report = ingest_launch_manifest(
                 tooling, Path(args.manifest),
                 profile_keys=args.profile or None,
@@ -795,7 +872,11 @@ def cmd_import_baseline(args: argparse.Namespace) -> int:
     Maps the structured result onto operator output + exit codes: 0 success,
     2 cross-DB client FK violation, 1 any other refusal/error.
     """
-    outcome = restore_baseline_into(args.db, Path(args.source))
+    outcome = restore_baseline_into(
+        args.db, Path(args.source),
+        reconcile=not getattr(args, "no_reconcile", False),
+        allow_dev_root=getattr(args, "allow_dev_root", False),
+    )
     if outcome.backup is not None:
         print(f"Pre-restore backup: {outcome.backup}")
     if outcome.ok:
@@ -964,6 +1045,27 @@ def build_parser() -> argparse.ArgumentParser:
             "manifest marks UNRECORDED; never overrides the base"
         ),
     )
+
+    # BL-050 AP-3 WO-3-B2. Registered on every subcommand that performs a
+    # sanctioned generator-relevant write, rather than globally, because the
+    # read-only commands would then advertise an opt-out from something they
+    # never do.
+    for writer in (ai_p, up_p, del_p, imp_p, imb_p, ing_p):
+        writer.add_argument(
+            "--no-reconcile", action="store_true",
+            help=(
+                "Skip the post-commit profile reconciliation. The write still "
+                "commits; converge later with "
+                "`python -m Gepetto.EC.profiles reconcile --all`"
+            ),
+        )
+        writer.add_argument(
+            "--allow-dev-root", action="store_true",
+            help=(
+                "Let the reconciliation mutate a device even though the state "
+                "root is inside a checkout. Fail-closed by default"
+            ),
+        )
 
     gen_p = subparsers.add_parser(
         "generate",
