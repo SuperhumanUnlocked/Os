@@ -21,7 +21,7 @@
 
 **Component:** `Gepetto.EC.Registry`
 **Path:** `Gepetto/EC/registry/`
-**Last refreshed:** 2026-09-05 · **Verified against:** `27d20679`
+**Last refreshed:** 2026-09-07 (BL-050 AP-3 WO-3-B1b) · **Verified against:** `1435d256` + working tree
 
 ---
 
@@ -40,7 +40,7 @@ Choosing the right class matters — using `RegistryStore` directly for writes b
 | Class | File | Purpose | Who uses it |
 |-------|------|---------|-------------|
 | `RegistryStore` | `store.py` | Low-level SQLite CRUD. No validation. Lifecycle SQL writers (`update_status`, `reconcile_dead_runtime_to_off`, `reconcile_alive_runtime_to_running`). | Reads everywhere; writes only via the wrappers below |
-| `RegistryTooling` | `tooling.py` | Validated write surface: Pydantic invariants + cross-DB FK to `governance.db.clients`. Reduced auto-backup (pre-import + pre-delete only). | `cli.py` and `manifest_ingest.py`. Other validated writers should also go through here |
+| `RegistryTooling` | `tooling.py` | Validated write surface: Pydantic invariants + cross-DB FK to *active* `governance.db.clients`. Reduced auto-backup (pre-import + pre-delete + pre-bounds). Five writers return `WriteResult`. | `cli.py` and `manifest_ingest.py`. Other validated writers should also go through here |
 | `RuntimeLifecycleStore` | `runtime_lifecycle_store.py` | Lifecycle write/read surface for S2 (Single-Writer). **5 methods**: `update_runtime_lifecycle` and `mark_runtime_off` → `update_status`; `mark_dead_runtime_off` → `reconcile_dead_runtime_to_off`; `mark_alive_runtime_running` → `reconcile_alive_runtime_to_running`; `read_lifecycle_for_client` (read-only). | S2 Router, per the sanctioned-caller pins below |
 
 Cross-DB import isolation enforced by `tests/test_import_guard.py`:
@@ -53,6 +53,45 @@ Cross-DB import isolation enforced by `tests/test_import_guard.py`:
 `update_runtime_bounds`); `tests/test_registry_write_surface_guard.py` reads it
 as SSOT and refuses any call outside the sanctioned origins.
 
+### Trigger seam and `WriteResult` (BL-050 AP-3 WO-3-B1b)
+
+Five writers are *generator-relevant*: `add_instance`, `update_instance`,
+`delete_instance`, `import_instances`, and `update_runtime_bounds` — which
+gained a `RegistryTooling` facade in this WO, so the raw bounds writer is no
+longer callable outside it. All five return a `WriteResult`:
+
+| Field | Meaning |
+|-------|---------|
+| `committed` | the EC write applied. `bool(result)` is this, so the old boolean return still reads the same |
+| `profile_ids` | the rows the write touched (the whole batch for an import) |
+| `cleared` | rows removed before an import's insert; 0 elsewhere |
+| `sync` | the reconciliation answer, or `None` when none was owed |
+
+`sync` is a `ProfileSyncResult` from `Gepetto/EC/profiles/contracts.py` —
+`EC/profiles` is the profile-reconcile seam, and `registry` imports it, never
+the reverse. Two vocabularies stay apart (concept D10): the EC write is
+committed either way, and a failed sync never rolls it back. A hook that
+*raises* is caught and reported as
+`REGISTRY_COMMITTED_PROFILE_SYNC_FAILED`, because the row is already written
+by the time it runs.
+
+The hook fires **at most once per write** (one call for a whole
+`import_instances` batch, not one per row) and only when the write actually
+left something to converge — either a generator-relevant column changed
+value, or the profile changed client. The second ground matters because
+`client_id` is deliberately *not* in `GENERATOR_RELEVANT_PROFILE_FIELDS` (it
+is a target dimension and must not move `profile_revision`, R21), yet a move
+changes two clients' desired releases. Membership is a **diff**, not the
+patch's key set: the NULL→NULL rewrite an idempotent ingest performs on every
+unevidenced fact moves no revision and owes no reconcile.
+
+No reconciler is wired yet — it is WO-3-B2 — so the CLI composition passes no
+`reconcile_hook` and every write returns `sync=None`.
+
+`RegistryTooling`'s two hooks have deliberately opposite failure contracts:
+`snapshot_hook` is best-effort and swallowed; `reconcile_hook` is surfaced.
+Neither can break the other.
+
 ---
 
 ## Data model — `runtime_instances` (61 columns)
@@ -64,7 +103,7 @@ Field groups, condensed:
 | Group | Notable fields | Notes |
 |-------|----------------|-------|
 | Identity | `runtime_profile_id`, `model_id`, `runtime`, `device`, `last_updated`, `registered_at` | `model_id` is a denormalized handle, no SQL FK |
-| Provider binding | `client_id` (NOT NULL) | Cross-DB FK to `governance.db.clients`, validated in `RegistryTooling` only |
+| Provider binding | `client_id` (NOT NULL) | Cross-DB FK to `governance.db.clients`, validated in `RegistryTooling` only. Since BL-050 AP-3 the client must also be **active**: a profile on a retired client is a desired release with no target. The productive CLI composition (`cli._write_tooling`) wires `MKStore` from the `governance` DbSpec, so the FK is live rather than merely available; `mk_store=None` still skips it for bootstrap and fixtures (R20) |
 | Container | `container_image`, `container_name`, `runtime_version` | |
 | Network | `endpoint`, `health_url`, `port` | Endpoint required when `runtime_status = RUNNING` (invariant, see lifecycle below) |
 | Lifecycle scripts | `start_script`, `stop_script` | Generated by `generator/` (BL-050 AP-2); the checked-in device-agent copies were **deleted** in AP-4 WO-4-B2 — the Registry rows are the only source |
@@ -141,11 +180,28 @@ the overlay; **both evidenced and different refuses the profile**
 does not carry as `FROZEN` is refused by name. The report states each filled
 key's origin as `BASE` or `OVERLAY:<source>`.
 
-Overlay keys naming a *flag form* rather than a fact — `revision_flag_form`,
+Keys naming a *flag form* rather than a fact — `revision_flag_form`,
 `parser_flag_forms`, `extra_llm_api_config` — are reported as
 `PROJECTION_EVIDENCE` and never written: `--revision` vs `--hf_revision` is one
 fact under two spellings, and which spelling a runtime wants is the emitter's
-problem (WO-2-B3), not a Registry column.
+problem (WO-2-B3), not a Registry column. A key the base evidences and the
+overlay does not is reported the same way; nothing in this ingest is dropped in
+silence.
+
+**The ingest never writes `port`, `endpoint` or `health_url`** (BL-050 AP-3
+WO-3-B1b M7, PM1 + PL 2026-09-07). The LLM port is deployment convention the
+operator owns — one LLM per device, one port per runtime family (vLLM 8001,
+TensorRT 8002) — not a launch fact, and WO-2-B2's `endpoint_port -> port`
+mapping over-reached. The cost was measured, not argued: a dev re-ingest
+overwrote an operator-written 8001 with the manifest's 8101 on two rows and
+**NULLed it entirely** on two more, because those profiles' `endpoint_port` is
+`UNRECORDED` in the freeze — which left them refusing generation on
+`REQUIRED_FIELD_NULL: port`. An evidenced `endpoint_port` is now
+`PROJECTION_EVIDENCE` on both the base and the overlay path: the manifest still
+says what the freeze observed, it just is not authority over what the row
+serves on now. Ports are written by `cli update-instance --port/--endpoint/
+--health-url`. A NULL port is still named in the `RESOLUTION_REQUIRED`
+worklist — M7 stopped the ingest *writing* the column, not *asking* about it.
 
 **`cli_flags` contract.** Two namespaces, validated on the write path by
 `launch_schema.validate_cli_flags` (not merely produced by the ingest — the
@@ -340,11 +396,21 @@ reclassified as not-a-Spec.
 instead of crashing the emitter.
 
 **Facts projected nowhere are reported, not dropped.**
-`model_native_max_position_embeddings` is a property *of the model* that
-WO-2-B2 filed under `cli_flags.runtime`; it appears in neither frozen argv nor
-the evidenced config `carried_keys`, and writing it into the config would hand
-`trtllm-serve` a key it does not define. It is emitted nowhere and surfaced in
-`ReleaseResult.notes`.
+`model_native_max_position_embeddings` is a property *of the model*, not a
+launch argument: it appears in neither frozen argv nor the evidenced config
+`carried_keys`, and writing it into the config would hand `trtllm-serve` a key
+it does not define.
+
+WO-2-B4 filed it under `cli_flags.runtime` and excluded it again at emit time,
+so it surfaced through `ReleaseResult.notes` on every run. BL-050 AP-3
+WO-3-B1b reclassified it **NOT_PERSISTED** at ingest (`_LAUNCH_NOT_PERSISTED`
+in `manifest_ingest.py`): it is reported as
+`launch.model_native_max_position_embeddings` and never written, so the column
+carries no second spelling of a fact and the notes channel is silent. The
+emitter's `_NOT_A_LAUNCH_ARG` guard stays — a legacy row still holding the key
+must not project it. The operational ceiling the manifest states beside it
+(`max_seq_len` / `max_model_len`) is unaffected and still lands in
+`context_max_technical`.
 
 ---
 
@@ -465,7 +531,7 @@ External imports of registry classes (all read-only or status-write):
 | `EC/router/core/_reconciler.py` | `RuntimeLifecycleStore` | `mark_dead_runtime_off` — sole dead-runtime writer |
 | `EC/router/core/runtime_manager.py` | `RuntimeLifecycleStore` | `mark_alive_runtime_running` — sole attach writer |
 
-`RegistryTooling` is currently used only by `cli.py`. No production write path beyond CLI exists today.
+`RegistryTooling` is currently used only by `cli.py` (and by `manifest_ingest.py`, which the CLI drives). No production write path beyond CLI exists today; `EC/profiles` will become the first non-writing consumer of the trigger seam in WO-3-B2.
 
 ---
 
@@ -476,7 +542,8 @@ External imports of registry classes (all read-only or status-write):
 | `spec_generator.py` | CLOSED by BL-050 AP-2 WO-2-B3: the stubs are gone and generation lives in `generator/`. The module keeps `_derive_filename` / `_spec_to_yaml` (imported by the generator) and the reference-comparison helpers. |
 | `fc_parser` backfill / wiring | CLOSED by BL-050 AP-2: column dropped in migration 010, superseded by `tool_parser` + `reasoning_parser`. |
 | `RegistryTooling` adoption | `cli.py` and `manifest_ingest.py` (BL-050 AP-2 WO-2-B2) write through Tooling. Other write-needing consumers either don't exist yet or bypass validation. Worth a watch. |
-| Seed baseline vs ingested state | The manifest ingest deliberately does NOT refresh `seeds/registry_baseline.json` — a curated write never auto-refreshes the git baseline (pinned by the write-surface guard). After an ingest the seed is behind the DB until an operator runs `export-baseline`. |
+| Seed baseline vs ingested state | The manifest ingest deliberately does NOT refresh `seeds/registry_baseline.json` — a curated write never auto-refreshes the git baseline (pinned by the write-surface guard). After an ingest the seed is behind the DB until an operator runs `python -m Gepetto.persistence export-baseline --db registry`. |
+| `port` is not in the baseline | `port`/`endpoint`/`health_url` are not classified `seedable-public`, so they are absent from `seeds/registry_baseline.json` and an `import-baseline` neither carries nor restores them. Since M7 the ingest does not write them either: they are purely operator-local state, set once per host through `update-instance`. Moving `port` from per-row to client/binding level stays an AP-X-4 candidate. |
 
 ---
 

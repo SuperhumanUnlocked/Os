@@ -64,10 +64,44 @@ from Gepetto.EC.registry.manifest_ingest import (
     ManifestIngestError,
     ingest_launch_manifest,
 )
-from Gepetto.persistence.db_registry import make_auto_snapshot_hook
+from Gepetto.MK.governance.store import MKStore
+from Gepetto.persistence.db_registry import (
+    DEFAULT_DB_REGISTRY,
+    make_auto_snapshot_hook,
+)
 from Gepetto.persistence.identity import verify_identity
 
 logger = logging.getLogger(__name__)
+
+
+def _write_tooling(store: RegistryStore) -> RegistryTooling:
+    """The productive Registry write composition (BL-050 AP-3, ruling R20).
+
+    Every operator write goes through this one function, so "a productive
+    write validates client_id against MK and snapshots afterwards" is a
+    single fact rather than six copies that can drift apart. Read-only
+    commands compose `RegistryTooling(store)` directly — they need neither
+    hook and should not open governance.db to print a table.
+
+    The MK path comes from the governance DbSpec, not a hand-built
+    repo-relative path: the DbSpec is where a database's location is
+    decided, and a second derivation here is a second thing to move when
+    governance follows the registry onto the state root.
+
+    MKStore raises FileNotFoundError when governance.db is absent, and that
+    is left to propagate to the command's error handler. A productive write
+    composition that cannot check its foreign key is broken, not degraded;
+    the exception names the bootstrap command that fixes it.
+
+    No reconcile_hook yet: the profile-reconcile seam and its factory are
+    WO-3-B2. Until then every write returns `sync=None`, which is the
+    honest answer — nobody was asked.
+    """
+    return RegistryTooling(
+        store,
+        snapshot_hook=make_auto_snapshot_hook("registry", store.db_path),
+        mk_store=MKStore(DEFAULT_DB_REGISTRY["governance"].db_path),
+    )
 
 _MANIFEST_PATH = (
     Path(__file__).resolve().parent / "classification_manifest.yaml"
@@ -221,9 +255,10 @@ def cmd_show(args: argparse.Namespace) -> int:
 def cmd_add_instance(args: argparse.Namespace) -> int:
     """Add a new runtime instance with optional sedcard + capability fields.
 
-    No MKStore is wired in this CLI command — operator is trusted to supply
-    a valid client_id slot (e.g. internal_2 for Spark). FK validation can
-    be enabled later by wiring an MKStore, see RegistryTooling.__init__.
+    client_id is validated against MK governance (BL-050 AP-3, R20): the
+    slot must exist and be active. An unknown or retired client is exit 2,
+    distinct from exit 1 for every other refusal, because it is the one
+    failure an operator fixes in MK rather than in the command line.
     """
     with RegistryStore(args.db) as store:
         try:
@@ -264,9 +299,7 @@ def cmd_add_instance(args: argparse.Namespace) -> int:
                 created_by=args.created_by,
                 created_at=now,
             )
-            tooling = RegistryTooling(
-                store, snapshot_hook=make_auto_snapshot_hook("registry", store.db_path)
-            )
+            tooling = _write_tooling(store)
             tooling.add_instance(inst)
             print(f"Added instance: {inst.runtime_profile_id}")
         except ClientFKError as e:
@@ -324,9 +357,7 @@ def cmd_update_instance(args: argparse.Namespace) -> int:
 
     with RegistryStore(args.db) as store:
         try:
-            tooling = RegistryTooling(
-                store, snapshot_hook=make_auto_snapshot_hook("registry", store.db_path)
-            )
+            tooling = _write_tooling(store)
             ok = tooling.update_instance(args.profile_id, **fields)
             if not ok:
                 print(f"Instance not found: {args.profile_id}", file=sys.stderr)
@@ -345,9 +376,7 @@ def cmd_delete_instance(args: argparse.Namespace) -> int:
     """Delete an instance with auto pre-backup."""
     with RegistryStore(args.db) as store:
         try:
-            tooling = RegistryTooling(
-                store, snapshot_hook=make_auto_snapshot_hook("registry", store.db_path)
-            )
+            tooling = _write_tooling(store)
             ok = tooling.delete_instance(args.profile_id)
             if not ok:
                 print(f"Instance not found: {args.profile_id}", file=sys.stderr)
@@ -402,13 +431,11 @@ def cmd_import(args: argparse.Namespace) -> int:
 
     with RegistryStore(args.db) as store:
         try:
-            tooling = RegistryTooling(
-                store, snapshot_hook=make_auto_snapshot_hook("registry", store.db_path)
-            )
+            tooling = _write_tooling(store)
             result = tooling.import_instances(instances, clear_first=True)
             print(
-                f"Imported: {result['instances']} instances "
-                f"(cleared={result['cleared']}) from {source}"
+                f"Imported: {len(result.profile_ids)} instances "
+                f"(cleared={result.cleared}) from {source}"
             )
         except ClientFKError as e:
             print(f"Error: {e}", file=sys.stderr)
@@ -593,9 +620,7 @@ def restore_baseline_into(
             )
 
         try:
-            tooling = RegistryTooling(
-                store, snapshot_hook=make_auto_snapshot_hook("registry", store.db_path)
-            )
+            tooling = _write_tooling(store)
             result = tooling.import_instances(instances, clear_first=True)
         except ClientFKError as e:
             return BaselineRestoreResult(False, str(e), fk_error=True, backup=backup)
@@ -606,10 +631,10 @@ def restore_baseline_into(
 
     return BaselineRestoreResult(
         True,
-        f"Baseline restored: {result['instances']} instances "
-        f"(cleared={result['cleared']}) from {source}",
-        instances=result["instances"],
-        cleared=bool(result["cleared"]),
+        f"Baseline restored: {len(result.profile_ids)} instances "
+        f"(cleared={result.cleared}) from {source}",
+        instances=len(result.profile_ids),
+        cleared=bool(result.cleared),
         backup=backup,
     )
 
@@ -625,9 +650,7 @@ def cmd_ingest_manifest(args: argparse.Namespace) -> int:
     """
     with RegistryStore(args.db) as store:
         try:
-            tooling = RegistryTooling(
-                store, snapshot_hook=make_auto_snapshot_hook("registry", store.db_path)
-            )
+            tooling = _write_tooling(store)
             report = ingest_launch_manifest(
                 tooling, Path(args.manifest),
                 profile_keys=args.profile or None,

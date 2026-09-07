@@ -40,8 +40,12 @@ What it never does:
   Create or delete rows. Write ``max_seq_len`` (retired, BL-050 AP-2 R4),
   the legacy ``*_ui_value``/``*_ui_min`` columns, sedcard fields other than
   ``quantization`` (which is launch truth, see launch_schema), or worker
-  governance. Every write goes through ``RegistryTooling.update_instance``,
-  the sanctioned validated path — never ``RegistryStore`` directly.
+  governance. Write ``port``, ``endpoint`` or ``health_url``: the LLM port is
+  deployment convention the operator owns (BL-050 AP-3 WO-3-B1b M7), and an
+  evidenced ``endpoint_port`` is reported as projection evidence about the
+  freeze, never as authority over what the row serves on now. Every write
+  goes through ``RegistryTooling.update_instance``, the sanctioned validated
+  path — never ``RegistryStore`` directly.
 
 Idempotence:
   The patch is diffed against the live row before it is sent, so a second
@@ -54,7 +58,6 @@ import logging
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
-from urllib.parse import urlsplit, urlunsplit
 
 import yaml
 
@@ -106,11 +109,23 @@ _LAUNCH_COLUMN_MAPPED = frozenset({
     "reasoning_parser",
     "chat_template",
     "served_model_name",
-    "endpoint_port",
 })
 # `command` is implied by start_script and would be a second spelling of the
 # same fact; the manifest's own rule is that legacy scripts are not authority.
-_LAUNCH_NOT_PERSISTED = frozenset({"command"})
+#
+# BL-050 AP-3 WO-3-B1b reclassifies `model_native_max_position_embeddings`
+# (D3, ruling F4). It is a property OF THE MODEL — the checkpoint's own
+# positional-embedding ceiling — not a launch argument: no runtime accepts
+# it on a command line, and both emitters already refuse to project it.
+# WO-2-B4 filed it under `cli_flags.runtime`, where it read as a serve flag
+# nobody emits and had to be excluded again downstream. Dropping it here
+# removes the second spelling; the operational ceiling the manifest states
+# beside it (`max_seq_len` / `max_model_len`) is the fact that is persisted,
+# in `context_max_technical`.
+_LAUNCH_NOT_PERSISTED = frozenset({
+    "command",
+    "model_native_max_position_embeddings",
+})
 
 # Overlay keys that describe how an EC fact is PROJECTED onto a command
 # line, not what the fact is. `--revision` vs `--hf_revision` is one fact
@@ -120,6 +135,24 @@ _PROJECTION_EVIDENCE_KEYS = frozenset({
     "revision_flag_form",
     "parser_flag_forms",
     "extra_llm_api_config",
+    # BL-050 AP-3 WO-3-B1b M7 (PM1 + PL, 2026-09-07). The LLM port is
+    # DEPLOYMENT CONVENTION, not a launch fact: one LLM per device, one port
+    # per runtime family, decided by the operator and unchanged by BL-050.
+    # WO-2-B2's `endpoint_port -> port` mapping over-reached, and the cost was
+    # measured rather than argued. The WO-3-B1b dev re-ingest did two things
+    # to six operator-configured rows: it overwrote a PL-ruled 8001 with the
+    # manifest's 8101 on two, and on two more -- whose `endpoint_port` the
+    # freeze never recorded -- it applied the UNRECORDED rule and NULLed the
+    # port outright, taking `endpoint` and `health_url` with it. Those two
+    # then refused generation on REQUIRED_FIELD_NULL: port. Erasing operator
+    # state because a manifest is silent about it is the worse half.
+    #
+    # The manifest still gets to *say* what port the freeze observed; that is
+    # evidence about a past run, and it is reported here. It is not authority
+    # over what the row should serve on now. `port`, `endpoint` and
+    # `health_url` are written by the operator through
+    # `cli update-instance` and are never touched by an ingest.
+    "endpoint_port",
 })
 
 # Top-level profile keys the ingest consumes rather than stores: the key
@@ -213,28 +246,6 @@ def _is_evidenced(value: Any) -> bool:
     an evidenced value, and the two are handled separately by the caller.
     """
     return value is not None and value != UNRECORDED
-
-
-def _swap_port(url: Optional[str], port: Optional[int]) -> Optional[str]:
-    """Re-point a URL at a new port, keeping scheme/host/path.
-
-    The host is machine topology the manifest does not own, so it is
-    preserved rather than reconstructed. A NULL port means the row states
-    no endpoint at all, so the URL goes with it.
-    """
-    if port is None:
-        return None
-    if not url:
-        return None
-    parts = urlsplit(url)
-    host = parts.hostname or ""
-    netloc = f"{host}:{port}"
-    if parts.username:
-        credentials = parts.username
-        if parts.password:
-            credentials = f"{credentials}:{parts.password}"
-        netloc = f"{credentials}@{netloc}"
-    return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
 
 
 def load_manifest(manifest_path: Path) -> dict[str, Any]:
@@ -369,34 +380,10 @@ def _merge_launch(
     return merged, sources, projection
 
 
-def _derive_endpoint(
-    existing: Optional[str], port: Optional[int], template: Optional[str]
-) -> Optional[str]:
-    """Re-point an existing URL at ``port``, or build one from a sibling.
-
-    B2 rule first: when the row already states a URL, only the port moves —
-    the host is machine topology the manifest does not own. When the row
-    states none (B2 nulled it because the base manifest had no port), the
-    host and path are taken from ``template``, a sibling row of the same
-    client that does state one. With no sibling the URL stays NULL rather
-    than being invented: a fabricated host is unfalsifiable, and a NULL is
-    a visible gap.
-    """
-    if port is None:
-        return None
-    if existing:
-        return _swap_port(existing, port)
-    if template:
-        return _swap_port(template, port)
-    return None
-
-
 def _build_patch(
     profile: dict[str, Any],
     current: Any,
     overlay_launch: Optional[dict[str, Any]] = None,
-    endpoint_template: Optional[str] = None,
-    health_template: Optional[str] = None,
 ) -> tuple[dict[str, Any], list[str], list[str], list[str], dict[str, str], dict[str, Any]]:
     """Map one manifest profile to a column patch.
 
@@ -510,15 +497,10 @@ def _build_patch(
         else:
             patch[key] = launch[key]
 
-    # --- launch.* : port and the URLs derived from it -------------------
-    port = launch.get("endpoint_port")
-    patch["port"] = port if _is_evidenced(port) else None
-    patch["endpoint"] = _derive_endpoint(
-        current.endpoint, patch["port"], endpoint_template
-    )
-    patch["health_url"] = _derive_endpoint(
-        current.health_url, patch["port"], health_template
-    )
+    # `port`, `endpoint` and `health_url` are deliberately absent from the
+    # patch (M7). They are operator-owned deployment convention; an evidenced
+    # `endpoint_port` is reported as projection evidence below and written
+    # nowhere.
 
     # --- launch.* : everything else evidenced -> cli_flags --------------
     # Two namespaces, because these are two kinds of fact (see
@@ -527,7 +509,16 @@ def _build_patch(
     runtime_flags: dict[str, Any] = {}
     container: dict[str, Any] = {}
     for key, value in launch.items():
-        if key in _LAUNCH_COLUMN_MAPPED or key in _PROJECTION_EVIDENCE_KEYS:
+        if key in _LAUNCH_COLUMN_MAPPED:
+            continue
+        if key in _PROJECTION_EVIDENCE_KEYS:
+            # The overlay's projection values arrive already collected by
+            # `_merge_launch` and carry the richer note, so they win; this
+            # fills in a key the BASE evidences and the overlay does not.
+            # Without it a base-only projection fact would be dropped in
+            # silence, which is the one thing this ingest never does.
+            if _is_evidenced(value):
+                projection.setdefault(key, value)
             continue
         if key in _LAUNCH_NOT_PERSISTED:
             if _is_evidenced(value):
@@ -608,29 +599,6 @@ def _build_patch(
     return patch, flag_paths, not_persisted, unmapped, sources, projection
 
 
-def _endpoint_templates(
-    tooling: Any, current: Any
-) -> tuple[Optional[str], Optional[str]]:
-    """Find a sibling row of the same client that states a URL.
-
-    Used only when a row gains a port but has no URL of its own to re-point.
-    The sibling supplies host and path; the manifest supplies the port. A
-    same-client row is the narrowest defensible donor — client_id is what
-    binds a set of rows to one machine.
-    """
-    endpoint = health = None
-    for other in tooling.list_instances():
-        if other.runtime_profile_id == current.runtime_profile_id:
-            continue
-        if other.client_id != current.client_id:
-            continue
-        endpoint = endpoint or other.endpoint
-        health = health or other.health_url
-        if endpoint and health:
-            break
-    return endpoint, health
-
-
 def ingest_launch_manifest(
     tooling: Any,
     manifest_path: Path,
@@ -695,13 +663,9 @@ def ingest_launch_manifest(
             ))
             continue
 
-        endpoint_template, health_template = _endpoint_templates(tooling, current)
         try:
             (patch, cli_keys, not_persisted, unmapped, sources,
-             projection) = _build_patch(
-                profile, current, overlay.get(key),
-                endpoint_template, health_template,
-            )
+             projection) = _build_patch(profile, current, overlay.get(key))
         except (ManifestIngestError, LaunchVocabularyError) as error:
             report.results.append(ProfileIngestResult(
                 profile_key=key, status="REFUSED", reason=str(error),

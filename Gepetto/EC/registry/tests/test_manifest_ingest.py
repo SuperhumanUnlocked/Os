@@ -151,7 +151,8 @@ class TestMapping:
         row = tooling.get_instance("vllm-x")
         assert row.chat_template is None
         assert row.served_model_name is None
-        assert row.port is None
+        # `port` used to be asserted here. It is no longer an ingest column
+        # at all (M7), so its NULLing would prove nothing about UNRECORDED.
 
     def test_yaml_null_is_evidenced_absence_not_unknown(self, tooling, tmp_path):
         """The distinction the design exists for: `reasoning_parser: null`
@@ -222,22 +223,65 @@ class TestMapping:
             report.written[0].not_persisted
         )
 
-    def test_port_carries_the_urls_with_it(self, tooling, tmp_path):
+    def test_an_evidenced_port_is_never_written(self, tooling, tmp_path):
+        """BL-050 AP-3 WO-3-B1b M7. The row starts on the operator's 8001 and
+        the manifest evidences 8101; the operator's value must survive.
+
+        This is the exact regression that made M7 a scope amendment: the
+        WO-3-B1b dev re-ingest silently moved a PL-ruled 8001 to the
+        manifest's 8101, so a ruling applied to the row did not survive the
+        next ingest.
+        """
         ingest_launch_manifest(
             tooling, _write(tmp_path, [_profile(endpoint_port=8101)])
         )
         row = tooling.get_instance("vllm-x")
-        assert row.port == 8101
-        # Host is machine topology the manifest does not own; only the port moves.
-        assert row.endpoint == "http://127.0.0.1:8101"
-        assert row.health_url == "http://127.0.0.1:8101/v1/models"
+        assert row.port == 8001
+        assert row.endpoint == "http://127.0.0.1:8001"
+        assert row.health_url == "http://127.0.0.1:8001/v1/models"
 
-    def test_null_port_nulls_the_urls(self, tooling, tmp_path):
+    def test_an_evidenced_port_is_reported_as_projection_evidence(
+        self, tooling, tmp_path
+    ):
+        """Not written is not the same as not heard. The manifest still gets
+        to say what the freeze observed; it just is not authority over what
+        the row serves on now."""
+        report = ingest_launch_manifest(
+            tooling, _write(tmp_path, [_profile(endpoint_port=8101)])
+        )
+        written = report.written[0]
+        assert written.projection_evidence.get("endpoint_port") == 8101
+        assert "endpoint_port" not in written.cli_flag_keys
+        assert not any("endpoint_port" in item for item in written.unmapped)
+
+    def test_an_unrecorded_port_does_not_null_the_operator_value(
+        self, tooling, tmp_path
+    ):
+        """The other half, and the more dangerous one: UNRECORDED used to
+        mean "NULL the column", which would have erased the port and both
+        URLs on every profile the freeze never recorded one for."""
         ingest_launch_manifest(tooling, _write(tmp_path, [_profile()]))
         row = tooling.get_instance("vllm-x")
-        assert row.port is None
-        assert row.endpoint is None
-        assert row.health_url is None
+        assert row.port == 8001
+        assert row.endpoint == "http://127.0.0.1:8001"
+        assert row.health_url == "http://127.0.0.1:8001/v1/models"
+
+    def test_a_reingest_over_operator_ports_writes_nothing_at_all(
+        self, tooling, tmp_path
+    ):
+        """The property M7 is really after: an ingest run against rows whose
+        ports the operator has set issues no write for them. Asserted through
+        the report's own accounting, so it cannot pass by the columns
+        happening to match."""
+        manifest = _write(tmp_path, [_profile(endpoint_port=8101)])
+        ingest_launch_manifest(tooling, manifest)
+        before = tooling.get_instance("vllm-x")
+        report = ingest_launch_manifest(tooling, manifest)
+        after = tooling.get_instance("vllm-x")
+
+        assert report.unchanged and not report.written
+        for column in ("port", "endpoint", "health_url"):
+            assert getattr(after, column) == getattr(before, column)
 
     def test_lifecycle_scripts_are_derived(self, tooling, tmp_path):
         ingest_launch_manifest(tooling, _write(tmp_path, [_profile()]))
@@ -421,11 +465,27 @@ class TestReport:
     def test_resolution_worklist_names_the_still_null_columns(self, tooling, tmp_path):
         report = ingest_launch_manifest(tooling, _write(tmp_path, [_profile()]))
         worklist = report.written[0].resolution_required
-        assert "port" in worklist
         assert "served_model_name" in worklist
         assert "chat_template" in worklist
         # ...and never a column the ingest just populated.
         assert "dtype" not in worklist
+        # `port` is generator-relevant, so a NULL one is still worklisted --
+        # but the fixture row carries the operator's 8001 and the ingest no
+        # longer clears it (M7), so it is not outstanding here.
+        assert "port" not in worklist
+
+    def test_a_null_port_is_still_worklisted(self, tmp_path):
+        """M7 stopped the ingest *writing* port. It did not stop it *asking*:
+        a row with no port cannot be generated, and the worklist is where the
+        operator learns that."""
+        db = tmp_path / "noport.db"
+        apply_registry_migrations(db)
+        with RegistryStore(db) as store:
+            store.add_instance(_row(port=None, endpoint=None, health_url=None))
+            report = ingest_launch_manifest(
+                RegistryTooling(store), _write(tmp_path, [_profile()])
+            )
+        assert "port" in report.written[0].resolution_required
 
     def test_worklist_is_not_a_failure(self, tooling, tmp_path):
         report = ingest_launch_manifest(tooling, _write(tmp_path, [_profile()]))
@@ -438,6 +498,50 @@ class TestReport:
         assert "launch.command" in not_persisted
         assert "runtime.observed_version" in not_persisted
         assert "runtime.image_id" in not_persisted
+
+    def test_model_native_max_position_embeddings_is_not_persisted(
+        self, tooling, tmp_path
+    ):
+        """BL-050 AP-3 WO-3-B1b (D3, ruling F4). It is a property of the
+        MODEL — the checkpoint's own positional-embedding ceiling — not a
+        launch argument: no runtime takes it on a command line, and both
+        emitters already refuse to project it. WO-2-B4 filed it under
+        `cli_flags.runtime`, where it read as a serve flag nobody emits and
+        had to be excluded again downstream, surfacing through the TensorRT
+        generator's `notes` channel on every run.
+
+        Reported, never silently dropped: "not stored" stays a stated fact.
+        """
+        report = ingest_launch_manifest(
+            tooling,
+            _write(tmp_path, [_profile(model_native_max_position_embeddings=40960)]),
+        )
+        written = report.written[0]
+        assert "launch.model_native_max_position_embeddings" in written.not_persisted
+        assert "model_native_max_position_embeddings" not in written.cli_flags_after
+        assert (
+            "model_native_max_position_embeddings" not in written.cli_flag_keys
+        )
+        # Never quietly promoted to unmapped-escalate either.
+        assert not any(
+            "model_native_max_position_embeddings" in item
+            for item in written.unmapped
+        )
+
+    def test_the_operational_ceiling_beside_it_is_still_persisted(
+        self, tooling, tmp_path
+    ):
+        """The manifest states both facts side by side. Dropping the model
+        property must not take the operational ceiling with it — that one is
+        a launch fact and lands in `context_max_technical`."""
+        report = ingest_launch_manifest(
+            tooling,
+            _write(tmp_path, [_profile(
+                model_native_max_position_embeddings=40960,
+                max_model_len=40960,
+            )]),
+        )
+        assert tooling.get_instance("vllm-x").context_max_technical == 40960
 
     def test_consumed_keys_are_not_reported_as_dropped(self, tooling, tmp_path):
         """profile_key selects the row and state gates it — both are acted on,
@@ -455,16 +559,24 @@ class TestReport:
         assert "model.architecture" in report.unmapped_keys
         assert report.ok  # reported, not fatal
 
-    def test_written_and_nulled_are_reported_separately(self, tooling, tmp_path):
-        report = ingest_launch_manifest(tooling, _write(tmp_path, [_profile()]))
+    def test_written_and_nulled_are_reported_separately(self, tmp_path):
+        """`nulled` is what this run actively CLEARED, which is a different
+        list from the columns that merely remain NULL. The row below carries a
+        stale legacy chat_template the manifest marks UNRECORDED, so this run
+        clears it; served_model_name was already NULL and was never part of
+        the diff. The still-NULL columns are the worklist's job."""
+        db = tmp_path / "stale.db"
+        apply_registry_migrations(db)
+        with RegistryStore(db) as store:
+            store.add_instance(_row(chat_template="legacy-template.jinja"))
+            report = ingest_launch_manifest(
+                RegistryTooling(store), _write(tmp_path, [_profile()])
+            )
         result = report.written[0]
         assert result.written["model_revision"] == "abc123"
-        # `nulled` is what this run actively cleared, so it names port (which
-        # held 8001) but not chat_template, which was already NULL and so was
-        # never part of the diff. The still-NULL columns are the worklist's job.
-        assert "port" in result.nulled
-        assert "chat_template" not in result.nulled
-        assert "chat_template" in result.resolution_required
+        assert "chat_template" in result.nulled
+        assert "served_model_name" not in result.nulled
+        assert "served_model_name" in result.resolution_required
 
 
 # =====================================================================
@@ -687,14 +799,20 @@ class TestOverlayIdempotency:
         assert len(second.written) == 0
         assert len(second.unchanged) == 1
 
-    def test_port_from_overlay_carries_the_urls(self, tooling, tmp_path):
-        ingest_launch_manifest(
+    def test_an_overlay_port_is_projection_evidence_not_a_write(
+        self, tooling, tmp_path
+    ):
+        """M7 covers base *and* overlay. The overlay is where the 8102/8103
+        values that overwrote the operator's ports actually came from, so
+        leaving this path writing would have fixed nothing."""
+        report = ingest_launch_manifest(
             tooling, _write(tmp_path, [_profile()]),
             addendum_path=_addendum(tmp_path, [_overlay(
                 endpoint_port={"value": 8103, "source": "INSPECT"},
             )]),
         )
         row = tooling.get_instance("vllm-x")
-        assert row.port == 8103
-        assert row.endpoint == "http://127.0.0.1:8103"
-        assert row.health_url == "http://127.0.0.1:8103/v1/models"
+        assert row.port == 8001
+        assert row.endpoint == "http://127.0.0.1:8001"
+        assert row.health_url == "http://127.0.0.1:8001/v1/models"
+        assert report.written[0].projection_evidence["endpoint_port"] == 8103

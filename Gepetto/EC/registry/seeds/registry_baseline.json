@@ -5,7 +5,7 @@
   "classes": [
     "seedable-public"
   ],
-  "exported_at": "2026-09-06T23:47:26.816519+00:00",
+  "exported_at": "2026-09-07T13:18:23.142795+00:00",
   "tables": {
     "runtime_instances": {
       "columns": [
@@ -147,7 +147,7 @@
           "default_temperature": null,
           "worker_context_limit": 32768,
           "worker_context_ui_value": 0,
-          "cli_flags": "{\"container\": {\"mounts\": {\"hf_cache\": \"/home/gepetto/trtllm/hf-cache:/root/.cache/huggingface\", \"llm_api_config\": \"/tmp/bl052-qwen3-30b-a3b.yaml:/tmp/qwen3.yaml:ro\"}}, \"runtime\": {\"max_batch_size\": 1, \"max_num_tokens\": 40960, \"model_native_max_position_embeddings\": 40960, \"moe_expert_parallel_size\": 1, \"trust_remote_code\": true}}",
+          "cli_flags": "{\"container\": {\"mounts\": {\"hf_cache\": \"/home/gepetto/trtllm/hf-cache:/root/.cache/huggingface\", \"llm_api_config\": \"/tmp/bl052-qwen3-30b-a3b.yaml:/tmp/qwen3.yaml:ro\"}}, \"runtime\": {\"max_batch_size\": 1, \"max_num_tokens\": 40960, \"moe_expert_parallel_size\": 1, \"trust_remote_code\": true}}",
           "quirks": "{}",
           "model_display_name": "Qwen3-30B-A3B-FP4",
           "model_family": "Qwen3",

@@ -32,8 +32,10 @@ raw write methods do not share one write contract:
     FK, auto-backup) or the lifecycle transition rules. A direct call elsewhere
     bypasses that validation -> only RegistryTooling / RuntimeLifecycleStore (and
     the operator CLI, which drives them) may originate these.
-  - The self-validating update_runtime_bounds writer has no facade. The
-    Assessment Center owns those bounds, with no live writer yet.
+  - update_runtime_bounds is self-validating for its own field set, but the
+    Assessment-Center-owned bounds it writes are all generator-relevant, so
+    it gained a RegistryTooling facade in BL-050 AP-3 (merged-row validation,
+    pre-backup, snapshot + reconcile hooks). The facade is its only origin.
 
 The guard flags any call to a raw method from a file outside that method's
 origin set. It is a drift sensor over a small, enumerable surface, not a formal
@@ -99,10 +101,15 @@ _SANCTIONED_WRITE_ORIGINS: dict[str, set[Path]] = {
     "update_status": {_LIFECYCLE},
     "reconcile_dead_runtime_to_off": {_LIFECYCLE},
     "reconcile_alive_runtime_to_running": {_LIFECYCLE},
-    # Self-validating direct writer: Assessment-Center-owned bounds. No live
-    # production writer yet; the empty set is a tripwire -- the first one must
-    # be classified here deliberately.
-    "update_runtime_bounds": set(),
+    # BL-050 AP-3 WO-3-B1b: the tripwire fired as designed and is now a real
+    # rule. `RegistryTooling.update_runtime_bounds` is the sanctioned origin
+    # and the only one: all five bounds columns are generator-relevant, so a
+    # direct call bypasses the merged-row validation, the pre-backup and --
+    # the reason this WO exists -- the reconcile trigger, leaving a device
+    # serving a profile whose ceilings moved underneath it. The raw writer
+    # stays self-validating for its own field set; that was never the part
+    # the facade adds.
+    "update_runtime_bounds": {_TOOLING},
 }
 
 # Registry write modules that must stay decoupled from the seed-export machinery
@@ -176,6 +183,17 @@ class TestNoRawWriteOutsideOrigins:
         for files in _SANCTIONED_WRITE_ORIGINS.values():
             for f in files:
                 assert f.is_file(), f"Sanctioned-origin file missing: {f}"
+
+    def test_bounds_facade_really_calls_the_raw_writer(self):
+        """Positive half. `update_runtime_bounds: {_TOOLING}` is only a rule
+        if tooling.py actually makes the call -- a facade that stopped
+        delegating would leave a guard passing over a method with no
+        production caller at all, which is what the old empty set meant."""
+        hits = _raw_write_calls(_TOOLING)
+        assert any(method == "update_runtime_bounds" for method, _ in hits), (
+            f"{_TOOLING.name} is the sanctioned origin for update_runtime_bounds "
+            "but never calls it -- the guard would then be vacuous."
+        )
 
     def test_no_raw_registry_write_outside_origins(self):
         violations: list[str] = []

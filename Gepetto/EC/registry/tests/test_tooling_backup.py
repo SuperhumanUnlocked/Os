@@ -267,7 +267,7 @@ class TestRotationNeverBlocksTheGuard:
 
         with _store(db) as store:
             store.add_instance(_inst(0))
-            assert RegistryTooling(store).delete_instance("vllm-test-0") is True
+            assert RegistryTooling(store).delete_instance("vllm-test-0").committed is True
             assert store.get_instance("vllm-test-0") is None
 
     def test_a_failed_write_still_returns_none(self, tmp_path, monkeypatch):

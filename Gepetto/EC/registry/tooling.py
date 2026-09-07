@@ -43,21 +43,30 @@ from __future__ import annotations
 import json
 import logging
 import re
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from Gepetto.EC.profiles.contracts import (
+    ProfileChange,
+    ProfileSyncResult,
+    ProfileSyncStatus,
+    ProfileWriteOp,
+    ReconcileHook,
+)
 from Gepetto.EC.registry.launch_schema import (
     CANONICAL_QUANTIZATIONS,
+    GENERATOR_RELEVANT_PROFILE_FIELDS,
     CliFlagsShapeError,
     LaunchVocabularyError,
     validate_cli_flags,
     validate_parser_token,
 )
 from Gepetto.EC.registry.models import RuntimeInstance
-from Gepetto.EC.registry.store import RegistryStore
+from Gepetto.EC.registry.store import _BOUNDS_FIELDS, RegistryStore
 
 logger = logging.getLogger(__name__)
 
@@ -576,7 +585,86 @@ class InstanceWriteModel(BaseModel):
 # ======================================================================
 
 class ClientFKError(ValueError):
-    """Raised when client_id does not resolve in MKStore."""
+    """Raised when client_id does not resolve to an active MK client."""
+
+
+@dataclass(frozen=True)
+class WriteResult:
+    """Outcome of one sanctioned RegistryTooling write: EC half + sync half.
+
+    D10 keeps the two answers apart, so this type does too. `committed`
+    says the Registry decided and persisted; `sync` says whether the
+    device converged, or is `None` when no reconciliation was owed (no
+    hook wired, or nothing generator-relevant changed). A failed sync
+    never makes `committed` False — the row is written either way, and a
+    caller that conflated them would roll back an EC decision because an
+    Agent was offline.
+
+    `__bool__` is `committed`, which is exactly what these writers
+    returned before this type existed (`update`/`delete` returned "the
+    instance existed and was written"). Keeping that meaning is the point:
+    the alternative — a plain object — makes every legacy `if result:`
+    silently always-true, which is a worse failure than a boolean that
+    still means what it always meant. It deliberately does NOT fold `sync`
+    in: `if result:` asks about the commit, and a caller that wants
+    convergence has to say `result.sync`.
+
+    `profile_ids` is what the write actually touched — empty when nothing
+    was (a missing row), one id for the single-row writers, the whole
+    batch for an import. `cleared` is import-only and stays 0 elsewhere.
+    """
+
+    committed: bool
+    profile_ids: tuple[str, ...] = ()
+    sync: Optional[ProfileSyncResult] = None
+    cleared: int = 0
+
+    def __bool__(self) -> bool:
+        return self.committed
+
+
+def _relevant_row_surface(inst: Any) -> frozenset[str]:
+    """The generator-relevant fields an INSERT or DELETE writes: all of them.
+
+    An insert brings a row's whole launch surface into existence and a
+    delete takes all of it away; neither has a "before" and an "after" to
+    diff, so neither can report a narrower honest answer. Filtered by
+    `hasattr` rather than returned wholesale so a field that is in the
+    generator set but not on the row model could not be announced as
+    written — `TestWrittenFields` pins that the two sets agree today.
+    """
+    return frozenset(
+        name for name in GENERATOR_RELEVANT_PROFILE_FIELDS if hasattr(inst, name)
+    )
+
+
+def _changed_relevant_fields(current: Any, patch: dict[str, Any]) -> frozenset[str]:
+    """Generator-relevant patch keys whose value actually differs from the row.
+
+    A diff, not the patch's key set, because the trigger's question is
+    "would the generated artefacts differ?" and `profile_revision` is a
+    digest over exactly these fields. Re-writing a column with the value it
+    already holds — the NULL -> NULL no-op an idempotent ingest produces on
+    every unevidenced fact — moves no revision, so reconciling on it would
+    be pure noise on the path that runs most often.
+
+    Comparison is `!=` on the values as stored, so a patch that supplies a
+    dict where the column holds its JSON text counts as changed. That is
+    the conservative direction: an unnecessary reconcile costs a no-op
+    release, a missed one leaves a device stale.
+    """
+    return frozenset(
+        name
+        for name, value in patch.items()
+        if name in GENERATOR_RELEVANT_PROFILE_FIELDS
+        and value != getattr(current, name, None)
+    )
+
+
+def _clients(*values: Optional[str]) -> frozenset[str]:
+    """Client ids as a set, dropping NULLs — a row without a client has no
+    deployment target, so it belongs to neither side of a ProfileChange."""
+    return frozenset(v for v in values if v)
 
 
 class RegistryTooling:
@@ -586,30 +674,44 @@ class RegistryTooling:
     NOT own connection lifecycle — caller opens/closes both stores.
 
     All writes go through Pydantic validation first. Cross-DB FK is
-    checked by hitting MKStore.get_client(client_id) — if no MKStore
-    was supplied, FK validation is skipped (legitimate for bootstrap
-    or test fixtures).
+    checked against MKStore — if no MKStore was supplied, FK validation is
+    skipped (legitimate for bootstrap or test fixtures; R20).
+
+    Two post-commit hooks, with deliberately different failure contracts:
+
+      snapshot_hook   best-effort, swallowed. A snapshot that fails must
+                      not fail the curation write that triggered it.
+      reconcile_hook  result-surfacing. Its answer is returned to the
+                      caller in `WriteResult.sync`, and a raise becomes
+                      REGISTRY_COMMITTED_PROFILE_SYNC_FAILED rather than
+                      propagating — the EC write is already committed by
+                      then and must not be made to look failed (R14).
     """
 
     def __init__(
         self,
         store: RegistryStore,
-        mk_store: Any = None,
         *,
         snapshot_hook: Optional[Callable[[str], None]] = None,
+        reconcile_hook: Optional[ReconcileHook] = None,
+        mk_store: Any = None,
     ) -> None:
         """Bind a RegistryStore (and optionally an MKStore) for writes.
 
-        mk_store exposes get_client(id) → client | None; when None, cross-DB FK
-        validation for client_id is skipped. snapshot_hook is an optional
-        best-effort curation-snapshot callback called post-success
-        with the operation name after a durable-curated write, injected by the
-        composition site (the registry CLI); the facade never resolves snapshot
-        specs itself.
+        mk_store exposes get_client(id) -> client | None; when None,
+        cross-DB FK validation for client_id is skipped. It is now
+        keyword-only: with three optional collaborators, a bare second
+        positional argument no longer says which one it is.
+
+        Both hooks are injected by the composition site (the registry CLI
+        for snapshots, the profile-reconcile seam for reconciliation); the
+        facade never resolves a snapshot spec or builds a reconciler
+        itself.
         """
         self._store = store
         self._mk = mk_store
         self._snapshot_hook = snapshot_hook
+        self._reconcile_hook = reconcile_hook
 
     def _fire_snapshot_hook(self, operation: str) -> None:
         """Best-effort post-success curation snapshot. Never raises:
@@ -624,16 +726,64 @@ class RegistryTooling:
                 "RegistryTooling: snapshot hook failed for '%s': %s", operation, e
             )
 
+    def _fire_reconcile_hook(
+        self, change: ProfileChange
+    ) -> Optional[ProfileSyncResult]:
+        """Post-commit reconciliation trigger, fired at most once per write.
+
+        Returns None — not a status — when nothing was owed: no hook wired,
+        or the change left every desired release exactly as it was
+        (`ProfileChange.owes_reconciliation`). None and a ProfileSyncResult
+        say different things, and collapsing "nobody was asked" into
+        UNCHANGED would claim a convergence that was never attempted.
+
+        A raising hook is caught and reported, never propagated: the EC
+        write committed before this call, so letting the exception out
+        would hand the caller a failure for a write that succeeded. The
+        combined answer AC11 asks for says both halves at once.
+        """
+        if self._reconcile_hook is None or not change.owes_reconciliation:
+            return None
+        try:
+            return self._reconcile_hook(change)
+        except Exception as e:  # noqa: BLE001 - surfaced as a result, by contract
+            logger.error(
+                "RegistryTooling: reconcile hook failed after a committed %s "
+                "of %s: %s",
+                change.op.value, list(change.profile_ids), e,
+            )
+            return ProfileSyncResult(
+                status=ProfileSyncStatus.REGISTRY_COMMITTED_PROFILE_SYNC_FAILED,
+                per_client={
+                    client: ProfileSyncStatus.FAILED for client in change.clients
+                },
+                message=(
+                    f"Registry {change.op.value} of "
+                    f"{', '.join(change.profile_ids) or '(no rows)'} is committed; "
+                    f"profile sync raised {type(e).__name__}: {e}"
+                ),
+            )
+
     # ------------------------------------------------------------------
     # Cross-DB FK
     # ------------------------------------------------------------------
 
     def _validate_client_fk(self, client_id: Optional[str]) -> None:
-        """Verify client_id exists in MKStore if MKStore was supplied.
+        """Verify client_id is an ACTIVE client in MKStore, if one was supplied.
+
+        Existence alone is not enough (R20 + D5): a profile is only
+        reconcilable onto a client that is still live, and letting a row
+        attach to a retired client_id creates a desired release with no
+        target — which would surface later as an unreachable device rather
+        than as the governance decision it actually is.
+
+        Status is read defensively so a caller may still pass a minimal
+        read-double exposing only `get_client`; a double with no `status`
+        is treated as active, exactly the pre-BL-050 behaviour.
 
         Raises ClientFKError if MKStore is present and client_id is
-        non-null but not found. Silently passes when MKStore is None
-        (bootstrap / test path).
+        non-null but unknown or not active. Silently passes when MKStore is
+        None (bootstrap / test path).
         """
         if client_id is None:
             return
@@ -644,18 +794,27 @@ class RegistryTooling:
             raise ClientFKError(
                 f"client_id='{client_id}' not found in MK governance store."
             )
+        status = getattr(client, "status", None)
+        if status is not None and status != "active":
+            raise ClientFKError(
+                f"client_id='{client_id}' is '{status}' in MK governance store; "
+                f"only active clients may own a runtime profile."
+            )
 
     # ------------------------------------------------------------------
     # CRUD — validated wrappers
     # ------------------------------------------------------------------
 
-    def add_instance(self, inst: RuntimeInstance) -> None:
+    def add_instance(self, inst: RuntimeInstance) -> WriteResult:
         """Validate + insert a runtime instance.
 
         Validation chain:
           1. Pydantic on the dataclass payload (full row, all invariants)
           2. Cross-DB FK on client_id (if MKStore present)
           3. Store.add_instance (which performs DB integrity checks)
+
+        Then, post-commit: the snapshot hook, and the reconcile hook with
+        the new client as the only side owed a release (D5: ADD -> new).
         """
         payload = _instance_to_dict(inst)
         InstanceWriteModel.model_validate(payload)
@@ -663,8 +822,24 @@ class RegistryTooling:
         self._store.add_instance(inst)
         logger.info("RegistryTooling: added instance '%s'", inst.runtime_profile_id)
         self._fire_snapshot_hook("add_instance")
+        sync = self._fire_reconcile_hook(
+            ProfileChange(
+                op=ProfileWriteOp.ADD,
+                profile_ids=(inst.runtime_profile_id,),
+                old_clients=frozenset(),
+                new_clients=_clients(inst.client_id),
+                written_fields=_relevant_row_surface(inst),
+            )
+        )
+        return WriteResult(
+            committed=True,
+            profile_ids=(inst.runtime_profile_id,),
+            sync=sync,
+        )
 
-    def update_instance(self, runtime_profile_id: str, /, **fields: Any) -> bool:
+    def update_instance(
+        self, runtime_profile_id: str, /, **fields: Any
+    ) -> WriteResult:
         """Validate + update fields on an existing instance.
 
         runtime_status is rejected here — use RegistryStore.update_status
@@ -678,7 +853,10 @@ class RegistryTooling:
         worker_context_limit without supplying context_ui_max in the same
         call — the patch alone would pass, but the merged row might not.
 
-        Returns True if the instance existed and was updated.
+        `committed` is True if the instance existed and was updated. The
+        reconcile hook fires only for a patch that actually moves a
+        generator-relevant value; a client_id change puts the old and the
+        new client on the two sides of the change (D5: UPDATE -> old u new).
         """
         if "runtime_status" in fields:
             raise ValueError(
@@ -687,12 +865,16 @@ class RegistryTooling:
                 "and the endpoint invariant."
             )
         if not fields:
-            return self._store.get_instance(runtime_profile_id) is not None
+            exists = self._store.get_instance(runtime_profile_id) is not None
+            return WriteResult(
+                committed=exists,
+                profile_ids=(runtime_profile_id,) if exists else (),
+            )
 
         # Compose the merged state for full-invariant validation
         current = self._store.get_instance(runtime_profile_id)
         if current is None:
-            return False
+            return WriteResult(committed=False)
         merged = {**_instance_to_dict(current), **fields}
         InstanceWriteModel.model_validate(merged)
 
@@ -705,22 +887,102 @@ class RegistryTooling:
             "RegistryTooling: updated instance '%s' (fields: %s)",
             runtime_profile_id, sorted(fields),
         )
-        if ok:
-            self._fire_snapshot_hook("update_instance")
-        return ok
+        if not ok:
+            return WriteResult(committed=False)
 
-    def delete_instance(self, runtime_profile_id: str) -> bool:
+        self._fire_snapshot_hook("update_instance")
+        sync = self._fire_reconcile_hook(
+            ProfileChange(
+                op=ProfileWriteOp.UPDATE,
+                profile_ids=(runtime_profile_id,),
+                old_clients=_clients(current.client_id),
+                new_clients=_clients(fields.get("client_id", current.client_id)),
+                written_fields=_changed_relevant_fields(current, fields),
+            )
+        )
+        return WriteResult(
+            committed=True, profile_ids=(runtime_profile_id,), sync=sync
+        )
+
+    def update_runtime_bounds(
+        self, runtime_profile_id: str, /, **bounds: Any
+    ) -> WriteResult:
+        """Validated facade over the Assessment-Center-owned bounds writer.
+
+        `RegistryStore.update_runtime_bounds` stays the raw, self-validating
+        writer; what it lacked was everything the other curated writes get —
+        merged-row invariant validation, a pre-backup, and the two
+        post-commit hooks. All five of its columns are generator-relevant,
+        so before this facade existed a bounds change could move a
+        profile's revision with nothing downstream ever hearing about it.
+
+        The allowed field set is `store._BOUNDS_FIELDS`, imported rather
+        than restated: a second copy here would be a second answer to
+        "which columns are bounds", and the guard test's premise is that
+        there is one. Checked before the backup so a refused call does not
+        leave a snapshot behind.
+
+        Reports `ProfileWriteOp.UPDATE`: a bounds write is a field update on
+        an existing row, and no reconciler behaviour turns on which of the
+        two writers produced it.
+        """
+        bad = set(bounds) - _BOUNDS_FIELDS
+        if bad:
+            raise ValueError(
+                f"update_runtime_bounds: forbidden fields {bad}. "
+                f"Allowed: {sorted(_BOUNDS_FIELDS)}"
+            )
+        if not bounds:
+            exists = self._store.get_instance(runtime_profile_id) is not None
+            return WriteResult(
+                committed=exists,
+                profile_ids=(runtime_profile_id,) if exists else (),
+            )
+
+        current = self._store.get_instance(runtime_profile_id)
+        if current is None:
+            return WriteResult(committed=False)
+        InstanceWriteModel.model_validate({**_instance_to_dict(current), **bounds})
+
+        _auto_export(self._store, f"pre_bounds_{runtime_profile_id}")
+        ok = self._store.update_runtime_bounds(runtime_profile_id, **bounds)
+        logger.info(
+            "RegistryTooling: updated bounds on '%s' (fields: %s)",
+            runtime_profile_id, sorted(bounds),
+        )
+        if not ok:
+            return WriteResult(committed=False)
+
+        self._fire_snapshot_hook("update_runtime_bounds")
+        sync = self._fire_reconcile_hook(
+            ProfileChange(
+                op=ProfileWriteOp.UPDATE,
+                profile_ids=(runtime_profile_id,),
+                old_clients=_clients(current.client_id),
+                new_clients=_clients(current.client_id),
+                written_fields=_changed_relevant_fields(current, bounds),
+            )
+        )
+        return WriteResult(
+            committed=True, profile_ids=(runtime_profile_id,), sync=sync
+        )
+
+    def delete_instance(self, runtime_profile_id: str) -> WriteResult:
         """Pre-backup + delete a runtime instance.
 
         Auto-export of the full instance set is written before the
         delete — this is one of the two destructive operations in
         the system (the other is import).
 
-        Returns True if the instance existed and was deleted.
+        `committed` is True if the instance existed and was deleted. The
+        row is read first for its client_id: after the delete there is
+        nothing left to ask, and the client that just lost a profile is
+        exactly the one owed a release without it (D5: DELETE -> old).
         """
         # Skip backup if the row doesn't exist — saves a snapshot for nothing
-        if self._store.get_instance(runtime_profile_id) is None:
-            return False
+        current = self._store.get_instance(runtime_profile_id)
+        if current is None:
+            return WriteResult(committed=False)
 
         _auto_export(self._store, f"pre_delete_{runtime_profile_id}")
         ok = self._store.delete_instance(runtime_profile_id)
@@ -728,9 +990,22 @@ class RegistryTooling:
             "RegistryTooling: deleted instance '%s' (existed=%s)",
             runtime_profile_id, ok,
         )
-        if ok:
-            self._fire_snapshot_hook("delete_instance")
-        return ok
+        if not ok:
+            return WriteResult(committed=False)
+
+        self._fire_snapshot_hook("delete_instance")
+        sync = self._fire_reconcile_hook(
+            ProfileChange(
+                op=ProfileWriteOp.DELETE,
+                profile_ids=(runtime_profile_id,),
+                old_clients=_clients(current.client_id),
+                new_clients=frozenset(),
+                written_fields=_relevant_row_surface(current),
+            )
+        )
+        return WriteResult(
+            committed=True, profile_ids=(runtime_profile_id,), sync=sync
+        )
 
     # ------------------------------------------------------------------
     # Bulk import — destructive, pre-backed up
@@ -741,7 +1016,7 @@ class RegistryTooling:
         instances: list[RuntimeInstance],
         *,
         clear_first: bool = True,
-    ) -> dict[str, int]:
+    ) -> WriteResult:
         """Import a batch of runtime_instances.
 
         When clear_first=True, runtime_instances is emptied before insert.
@@ -750,14 +1025,28 @@ class RegistryTooling:
         All payloads are validated as a batch before any DB write begins —
         a single bad row aborts the whole import (no partial state).
 
-        Returns:
-            {"instances": N, "cleared": int} — count inserted, count
-            of rows removed before insert (0 if clear_first=False).
+        Exactly one reconcile hook call for the whole batch (D5), not one
+        per row: the reconciler's unit of work is a client's complete
+        desired release, so N calls would rebuild the same release N times
+        and publish N-1 intermediate ones that were never a desired state.
+
+        Returns a WriteResult whose `profile_ids` are the imported rows and
+        whose `cleared` is the number removed before insert (0 if
+        clear_first=False).
         """
         # Validate all payloads up-front
         for inst in instances:
             InstanceWriteModel.model_validate(_instance_to_dict(inst))
             self._validate_client_fk(inst.client_id)
+
+        # Read the outgoing clients before the clear removes the evidence:
+        # a row dropped by the import owes its client a release without it,
+        # exactly as a delete does.
+        old_clients: frozenset[str] = frozenset()
+        if clear_first:
+            old_clients = _clients(
+                *(row.client_id for row in self._store.list_instances())
+            )
 
         # Pre-backup before any destructive action
         _auto_export(self._store, "pre_import")
@@ -778,7 +1067,29 @@ class RegistryTooling:
             len(instances), cleared,
         )
         self._fire_snapshot_hook("import_instances")
-        return {"instances": len(instances), "cleared": cleared}
+
+        profile_ids = tuple(inst.runtime_profile_id for inst in instances)
+        # An import that inserted nothing and cleared nothing changed no
+        # row's launch surface, so it announces nothing. Anything else
+        # rewrote whole rows, which is the same "no before to diff against"
+        # case as an insert.
+        touched = bool(instances) or cleared > 0
+        sync = self._fire_reconcile_hook(
+            ProfileChange(
+                op=ProfileWriteOp.IMPORT,
+                profile_ids=profile_ids,
+                old_clients=old_clients,
+                new_clients=_clients(*(inst.client_id for inst in instances)),
+                written_fields=(
+                    frozenset(GENERATOR_RELEVANT_PROFILE_FIELDS)
+                    if touched
+                    else frozenset()
+                ),
+            )
+        )
+        return WriteResult(
+            committed=True, profile_ids=profile_ids, sync=sync, cleared=cleared
+        )
 
     # ------------------------------------------------------------------
     # Read-side passthroughs (for CLI convenience)
