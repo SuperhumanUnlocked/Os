@@ -91,10 +91,11 @@ class TestPaneScript:
         assert "Tee-Object" not in pane_script(launch())
 
     def test_the_pane_holds_open_after_the_service_exits(self):
-        # P2: pane lifetime owns service lifetime; window-close is the stop path.
+        # Pane stays visible for diagnosis. Lifecycle stop is gepetto stop.
         script = pane_script(launch())
         assert "Start-Sleep" in script
-        assert "close the window" in script
+        assert "stays open for diagnosis" in script
+        assert "close the window" not in script
 
     def test_the_pane_never_asks_for_input(self):
         # Legacy panes ended in Read-Host. The pane holds itself open with a

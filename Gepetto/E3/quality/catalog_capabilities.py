@@ -117,6 +117,7 @@ WORKERBEE_OWNER = "EC.WorkerBee"
 DEVICE_AGENTS_OWNER = "EC.DeviceAgents"
 MK_OWNER = "MK"
 CONTRACTS_OWNER = "EC.Contracts"
+MAINHOST_LIFECYCLE_OWNER = "EC.MainHostLifecycle"
 PROFILES_OWNER = "EC.Profiles"
 
 # The one path prefix each boundary owns. Trailing slash: `owner_for_path` does a
@@ -129,6 +130,7 @@ WORKERBEE_PREFIX = "Gepetto/EC/workerbee/"
 DEVICE_AGENTS_PREFIX = "Gepetto/EC/device_agents/"
 MK_PREFIX = "Gepetto/MK/"
 CONTRACTS_PREFIX = "Gepetto/EC/contracts/"
+MAINHOST_LIFECYCLE_PREFIX = "Gepetto/EC/mainhost_lifecycle/"
 PROFILES_PREFIX = "Gepetto/EC/profiles/"
 
 # The module roots, used as the member selectors. Deliberately the whole tree and
@@ -141,12 +143,14 @@ WORKERBEE_ROOT = "Gepetto/EC/workerbee"
 DEVICE_AGENTS_ROOT = "Gepetto/EC/device_agents"
 MK_ROOT = "Gepetto/MK"
 CONTRACTS_ROOT = "Gepetto/EC/contracts"
+MAINHOST_LIFECYCLE_ROOT = "Gepetto/EC/mainhost_lifecycle"
 PROFILES_ROOT = "Gepetto/EC/profiles"
 
 CAPABILITY_FAMILY_IDS: tuple[str, ...] = (
     "config.runtime_configuration_contract",
     "ec_contracts.declaration_authority",
     "ec_device_agents.target_launch_contract",
+    "ec_mainhost_lifecycle.process_lifecycle_authority",
     "ec_profiles.desired_release_convergence",
     "ec_registry.instance_lifecycle_authority",
     "ec_router.runtime_orchestration",
@@ -163,6 +167,7 @@ CAPABILITY_PREFIXES: dict[str, str] = {
     PROFILES_OWNER: PROFILES_PREFIX,
     MK_OWNER: MK_PREFIX,
     CONTRACTS_OWNER: CONTRACTS_PREFIX,
+    MAINHOST_LIFECYCLE_OWNER: MAINHOST_LIFECYCLE_PREFIX,
 }
 
 
@@ -363,5 +368,21 @@ def capability_families() -> tuple[EvidenceFamily, ...]:
             "The contracts package is the single declaration authority for tool, "
             "domain, capability, governance and failure vocabulary: what it "
             "declares is what every adapter, worker and router projects.",
+        ),
+        _capability_family(
+            "ec_mainhost_lifecycle.process_lifecycle_authority",
+            MAINHOST_LIFECYCLE_OWNER,
+            "process_lifecycle_authority",
+            MAINHOST_LIFECYCLE_ROOT,
+            "MainHost lifecycle authority observes physical presence and ownership "
+            "as separate axes, serializes mutating operations through one "
+            "reclaimable guard, and never mutates on a stale, foreign, or "
+            "unverifiable holder.",
+            # START still constructs CampaignLock via the bootstrap cutover
+            # facade. The lock suite lives outside this prefix and is the
+            # evidenced consumer of the promoted guard.
+            wiring=(
+                "Gepetto/EC/bootstrap/tests/test_lock.py",
+            ),
         ),
     )

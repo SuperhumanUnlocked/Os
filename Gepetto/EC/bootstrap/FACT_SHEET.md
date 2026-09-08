@@ -10,7 +10,7 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "MainHost bootstrap — the one-shot start campaign behind gepetto.cmd: facts, preflight, port classification, plan, apply, profile reconcile, report."
+# Summary: "MainHost bootstrap — START campaign machinery composed by the lifecycle CLI behind gepetto.cmd: facts, preflight, port classification, plan, apply, profile reconcile, report."
 # DocID: "ec-bootstrap-sheet-001"
 # Visibility: "Visible"
 # ---
@@ -18,9 +18,9 @@
 # MainHost Bootstrap — Fact Sheet
 
 **Component:** Gepetto.EC.Bootstrap
-**Fact Sheet Version:** v1.0.0
-**Describes Code Version:** v0.1.0-dev (`__version__`), branch state after BL-138 AP-7a
-**Last Updated:** 2026-09-04
+**Fact Sheet Version:** v1.1.0
+**Describes Code Version:** v0.1.0-dev (`__version__`), BL-145 AP-4B
+**Last Updated:** 2026-09-06
 **Maintainer:** Mirko Kubin
 **Status:** Active — decision core, apply, entry wrappers and operator CLI all delivered. The legacy PowerShell launcher no longer exists.
 
@@ -33,34 +33,30 @@ two ever disagree, the code is the fact and this sheet is the defect.
 ## 1. Purpose and Boundaries
 
 Start the five managed Workbench services **once**, deterministically, with
-every outcome classified — then exit.
+every outcome classified. This package is START campaign machinery. Operator
+lifecycle verbs `start|status|stop|restart` are owned by
+`Gepetto.EC.mainhost_lifecycle` and exposed through `gepetto.cmd`.
 
 **Managed scope (D6)** is exactly five services: `access`, `router`,
 `workerbee`, `m2`, `caddy`. Out of scope by rule (P7): the ChatGPT tunnel and
-the MCP stdio adapters (`external_1`, `external_2`).
+the MCP stdio adapters (`external_1`, `external_2`). HelperHost Heavy is a
+separate lifecycle scope.
 
-**There is no lifecycle authority after this process exits (D2).** Nothing
-supervises, restarts, stops or observes the services it started. Every report
-says so verbatim — `report.AUTHORITY_VACUUM` is printed on **every** terminal,
-success or failure, and is not a courtesy note:
-
-> No lifecycle authority exists after this process exits. These services are
-> not supervised: nothing will restart, stop or observe them. Closing a
-> service's pane window is the operator destroying that process — it is not a
-> recorded lifecycle transition.
+**Lifecycle authority exists.** `gepetto stop` / `gepetto restart` /
+`gepetto status` are the operator control surface. Window-close is not the
+lifecycle mechanism and is not supervision. This package still does not
+contain a resident monitor, watchdog, or desired-state loop.
 
 Consequences an agent must not "improve":
 
-- **Nothing is ever torn down.** A failed campaign leaves running whatever it
-  already started. The report names those services (`report.living`), their
-  ports, and `STOP_HINT = "window-close = stop"`. There is no teardown path
-  here; adding one is a design change, not a fix.
-- **Window-close is the stop path (P2).** Panes hold themselves open after a
-  service exits — that pane-side hold *is* the service-lifetime model. The
-  bootstrap process itself contains **no** interactive read anywhere; a
-  `Read-Host` in the bootstrap would be the legacy defect returning.
-- **No resident monitor, no STOP/RESTART verb.** No later AP may grow a
-  mini-monitor inside this package.
+- **START does not tear down.** A failed start campaign leaves running
+  whatever it already started. The report names those services
+  (`report.living`) and `STOP_HINT = "gepetto stop = stop"`.
+- **Panes are diagnosis, not stop.** Panes may hold themselves open after a
+  service exits so output stays readable. The bootstrap process itself
+  contains **no** interactive read anywhere; a `Read-Host` in the bootstrap
+  would be the legacy defect returning.
+- **No resident monitor.** Do not grow a mini-monitor inside this package.
 
 ---
 
@@ -70,7 +66,7 @@ Consequences an agent must not "improve":
 
 | Address | Runs | Owner |
 |---|---|---|
-| `<repo>\Gepetto\bin\gepetto.cmd` | `-m Gepetto.EC.bootstrap` | **Gepetto.EC.Bootstrap** |
+| `<repo>\Gepetto\bin\gepetto.cmd` | `-m Gepetto.EC.bootstrap` (lifecycle CLI) | **Gepetto.EC.Bootstrap** entry; verbs owned by MainHost lifecycle |
 | `<repo>\Gepetto\bin\gepetto-mcp.cmd` | `-m Gepetto.EC.file_service.adapters.mcp_adapter` | S1 Access (adapter); shares the wrapper shape |
 
 **D7 — location is not ownership.** The wrappers sit under `Gepetto/bin/`, not
@@ -96,31 +92,33 @@ mechanically usable — as three checks, each exiting `2` on stderr:
 wrapper is correct from any CWD, any shell, a desktop shortcut, or
 `C:\Windows\System32`. It is unset before the child runs — internal only.
 
-### CLI verbs (closed set, F1)
+### CLI verbs
 
 ```
-gepetto start      run one start campaign and print the final report
-gepetto --help     show this message
+gepetto start [--service <id>]
+gepetto status [--service <id>]
+gepetto stop [--service <id>]
+gepetto restart [--service <id>]
+gepetto --help
 ```
 
-Dispatch is hand-written, deliberately **not** `argparse`: argparse would add
-`-h`, its own usage-on-stderr conventions and its own exit code 2 for parse
-errors — three behaviours nobody ruled on.
+Default scope is the five managed services. Unknown identities and invalid
+arguments exit 2. There is no `--force`. Dispatch is hand-written, deliberately
+**not** `argparse`. The CLI invokes `MainHostOperations` and returns
+`OperationResult.exit_code`.
 
-### Exit codes
+### Exit codes (D7)
 
-| Code | Terminal | Meaning |
-|---|---|---|
-| `0` | `READY` | every required service is up |
-| `3` | `DEGRADED_USABLE` | the required set is up; an optional service is not. **A success**, given its own code so a script can tell it from `READY` without parsing the report |
-| `1` | `FAILED` | the campaign did not reach a usable system; the report carries a classified cause |
-| `2` | — | the entry could not be used: a usage error, or the wrapper's AC6(a) check failed |
+| Code | START/RESTART | STOP | STATUS |
+|---|---|---|---|
+| `0` | required scope READY | every scoped service STOPPED | all scoped states determinate READY or STOPPED |
+| `3` | DEGRADED_USABLE | n/a | one or more BLOCKED, no CONFLICT/UNKNOWN |
+| `1` | failed/refused | any scoped failure/refusal/conflict/unknown | CONFLICT/UNKNOWN or observation failure |
+| `2` | usage/entry failure | usage/entry failure | usage/entry failure |
 
-`CampaignReport.exit_code` is the **single authority** for the verdict→code
-map. `__main__` consumes it and does not repeat it: a campaign terminal and its
-exit code are one fact, and two places answering it is how they drift apart.
-`2` stays on the CLI/wrapper side because no campaign that produced a report
-can be in the state "the entry could not be used".
+`2` stays on the CLI/wrapper side for argv the entry cannot use, matching the
+wrapper's AC6(a) check. Lifecycle terminals are single-sourced on
+`OperationResult.exit_code`.
 
 ---
 
@@ -215,9 +213,10 @@ cannot be compared.
 Order inside `apply` is a constraint, not a preference: **lock → mutating DB
 preflight → profile reconcile → ENV export → spawns → bounded evidence waits →
 report → release**. ENV must precede the Caddy spawn (P5) because the Caddyfile
-dereferences `GEPETTO_*` at process start; Caddy is verified after the backends
-(P6, its evidence is proxied because it keeps no admin endpoint). A
-terminally-failed plan is answered **before** the lock is taken (L1, v1.4).
+dereferences `GEPETTO_*` at process start. Caddy's startup evidence is a direct
+`URL` of `WORKBENCH_UI` (`/`) — the static Workbench HTTP entrypoint. Access
+keeps its own independent `/health` evidence. A terminally-failed plan is
+answered **before** the lock is taken (L1, v1.4).
 
 ### The profile reconcile (BL-050 AP-3 WO-3-B3)
 
@@ -275,26 +274,30 @@ converged. Concurrency changes when answers arrive, never what they say.
 ### The campaign lock (L1)
 
 Path: `<logs_dir>/bootstrap-campaign.lock` (`lock.LOCK_FILENAME`). JSON,
-created with `O_CREAT|O_EXCL`. `LockOutcome.path` is carried onto every report
-as `lock_path` and printed — an operator cannot act on a lock failure that does
-not name the file.
+created with `O_CREAT|O_EXCL`. Implementation is the MainHost lifecycle
+mutation guard (`Gepetto.EC.mainhost_lifecycle.guard`); this package keeps the
+filename and START import path. One guard serializes mutating START/STOP/RESTART.
+Standalone START acquires and releases it. RESTART may enter apply with the
+guard already held; apply must not reacquire or release a caller-owned guard.
+`LockOutcome.path` is carried onto every report as `lock_path` and printed —
+an operator cannot act on a lock failure that does not name the file.
 
-**Deliberate asymmetry.** Staleness needs **pid + `start_marker`** (process
-creation time), because the OS reuses pids. When identity **cannot be
-confirmed, the lock reads as live**: one refused campaign is the safe failure,
-two concurrent campaigns is not. The exceptions are narrow, and each is a
-distinct `LockOutcome`:
+**Fail-closed identity.** Staleness needs **pid + `start_marker`** (process
+creation time), because the OS reuses pids. There is no TTL. A boolean live/dead
+probe cannot represent an unverifiable holder:
 
 | Situation | Result |
 |---|---|
 | created | acquired |
-| existing holder confirmed live | `FAILED(cause=CONFLICT)` — **nothing else is touched**: no ENV write, no DB run, no spawn, and above all no release of their lock |
-| existing holder not live | cleared once, retried, reported as a warning |
-| lock file unreadable or vanished mid-race | treated as stale, one clear + retry, then refuse |
+| existing holder confirmed live (pid live + matching marker) | `FAILED(cause=CONFLICT)` — **nothing else is touched**: no ENV write, no DB run, no spawn, and above all no release of their lock |
+| existing holder pid absent, or live pid with marker mismatch | cleared once, retried, reported as a warning; the next mutation must re-observe |
+| holder malformed or current identity cannot be established | `UNKNOWN_LOCK_OWNER` — no reclaim |
+| lock file vanished mid-race | retry create |
 | the *file* could not be created at all (e.g. unwritable directory) | refuse and **name the real OS error and the path** — this is not contention, and none of the contention handling applies |
 
-`release()` runs in a `finally` on **every** terminal outcome, and never
-removes a lock that is no longer ours.
+`release()` runs in a `finally` on **every** terminal outcome of a campaign
+that acquired the guard itself, and never removes a lock that is no longer
+ours. A caller-owned (pre-held) guard is left in place.
 
 **Never use `os.kill(pid, 0)` on Windows** to test liveness. CPython maps
 signal 0 to `CTRL_C_EVENT` and calls `GenerateConsoleCtrlEvent`, delivering a
@@ -342,18 +345,15 @@ is a dead pid, which was already stale.
 ### The browser
 
 Opened **after** the report is on screen, so the operator reads the verdict
-rather than a browser stealing focus. `_should_open_ui` requires **both**:
-
-1. a terminal in `{READY, DEGRADED_USABLE}`, **and**
-2. `any(service.started_by_this_campaign)`.
-
-So a **converging** run — one that started nothing because the stack is already
-up — does **not** open a browser. The operator already has one; a second window
-is noise, not service. The address comes from `facts.WORKBENCH_UI`
-(`http://{services.caddy.host}:{services.caddy.port}/`); `ui.open_browser:
-false` in config suppresses it entirely (the legacy `-NoBrowser` switch, still
-the operator's setting). A browser that will not open is a warning on stderr,
-never a failed campaign.
+rather than a browser stealing focus. Explicit successful `START`
+(`SUCCESS`/`DEGRADED`, or campaign `READY`/`DEGRADED_USABLE`) opens the
+Workbench when `ui.open_browser` is true, **including a converged START that
+started zero services**. Failed START does not open. STATUS and STOP do not
+open. RESTART behavior is unchanged (it does not open). The address comes from
+`facts.WORKBENCH_UI` (`http://{services.caddy.host}:{services.caddy.port}/`);
+`ui.open_browser: false` in config suppresses it entirely (the legacy
+`-NoBrowser` switch, still the operator's setting). A browser that will not
+open is a warning on stderr, never a failed campaign.
 
 ### The `PROCEED` fence (L4)
 
@@ -376,7 +376,7 @@ handed to it. `WAIT_PORT` is likewise a plan action, never a terminal state.
 | **Campaign terminal (L4)** | `READY` · `DEGRADED_USABLE` · `FAILED(cause)` — and nothing else |
 
 There is no campaign-level `CONFLICT` or `BLOCKED`. Causes are
-`NONE · PREFLIGHT_FAILED · CONFLICT · BLOCKED · STARTUP_FAILURE · INTERNAL`.
+`NONE · PREFLIGHT_FAILED · CONFLICT · BLOCKED · STARTUP_FAILURE · PROFILE_RECONCILE_FAILED · INTERNAL`.
 
 **Classified-cause invariant (P10)**, enforced in `StartPlan.__post_init__`:
 `FAILED` requires a cause and only `FAILED` may carry one; constructing a
@@ -421,9 +421,9 @@ that never starts.
 | Artefact | Path | Retention |
 |---|---|---|
 | Per-service transition log | `<logs_dir>/bootstrap/<service>.log` | **truncated per campaign** — that truncation *is* the current retention policy |
-| Machine-readable campaign record (phase timings, `authority_vacuum`, lock path) | `<logs_dir>/bootstrap/campaign.json` | overwritten per campaign |
+| Machine-readable campaign record (phase timings, lock path) | `<logs_dir>/bootstrap/campaign.json` | overwritten per campaign |
 | Pane scripts | `<logs_dir>/bootstrap/panes/` | overwritten per campaign; kept so a failed spawn stays inspectable |
-| Campaign lock | `<logs_dir>/bootstrap-campaign.lock` | exists only while a campaign runs |
+| Lifecycle mutation lock | `<logs_dir>/bootstrap-campaign.lock` | exists only while a mutating START/STOP/RESTART holds it |
 
 `logs_dir` comes from config `paths.logs_dir` and is always resolved absolute.
 Pane scripts **tee**, so output reaches the file *and* stays live on screen —
@@ -452,7 +452,7 @@ triggers Gepetto/EC/bootstrap/**
 member   pytest:Gepetto/EC/bootstrap        ORACLE / INDEPENDENT
 ```
 
-A change confined to `Gepetto/EC/bootstrap/**` therefore plans **T1, 1 of 88
+A change confined to `Gepetto/EC/bootstrap/**` therefore plans **T1, 1 of 90
 families, no GLOBAL reason**. That containment is why this module is cheap to
 change — and why a stray edit outside the prefix is expensive.
 `Gepetto/bin/**` is **not** catalogued: any wrapper edit is
@@ -469,7 +469,7 @@ ctypes `restype`. The regression suites hold the machine-facing half:
 | Suite | Holds |
 |---|---|
 | `test_entry_wrappers.py` | wrapper single-place discipline, AC6(a) failure modes, MCP stdio purity, shell matrix, CWD independence, and that the wrapper actually reaches the interpreter |
-| `test_main.py` | exit-code mapping, the closed verb set, usage errors, entry discipline |
+| `test_main.py` | exit-code mapping, public verbs, `--service`, usage errors, entry discipline |
 | `test_smoke_regression.py` | wrapper exports BundleRoot; `logs_dir` is never relative; an uncreatable lock is honest and names its path |
 | `test_convergence_regression.py` | listener-state detection, the process-table parse, converged stack spawns nothing, held log is classified not crashed, internal-failure boundary, no traceback on the operator path, crash-abandoned lock |
 | `test_smoke_polish.py` | terminal plan answered before the lock, browser parity, progress visibility, observe cost |
@@ -604,10 +604,10 @@ answer a different question than the service's own bind.
 | `spawn.appexeclink_target(path)` | **impure** | Resolve an App Execution Alias; never raises | `str \| None` |
 
 `Runtime` is the seam bundle: `logs_dir`, `spawner`, `evidence_probe`,
-`persistence`, `environ`, `clock`, `sleep`, `lock`, `evidence_timeout`,
-`poll_interval`, `interpreter`, `run_id`, `progress`. Every impure act in apply
-goes through one of them, which is why the campaign is testable without
-spawning anything.
+`persistence`, `profile_reconcile`, `environ`, `clock`, `sleep`, `lock`,
+`evidence_timeout`, `poll_interval`, `interpreter`, `run_id`, `progress`.
+Every impure act in apply goes through one of them, which is why the campaign
+is testable without spawning anything.
 
 ### Quick example
 
@@ -640,10 +640,14 @@ print(start.verdict.value, start.cause.value,
 | `router` | `-m uvicorn Gepetto.EC.router.service:app --host --port` | `services.router.port` | `URL /api/health` | **yes** | — |
 | `workerbee` | `-m Gepetto.EC.workerbee.http_adapter` | `services.workerbee.port` | `URL /health` | no | — |
 | `m2` | `-m Gepetto.M2.service` | `services.m2.port` | `URL /health` | no | — |
-| `caddy` | `{paths.caddy_bin} run --config {paths.caddyfile}` | `services.caddy.port` | `PROXIED_URL /access/health` | **yes** | `access` |
+| `caddy` | `{paths.caddy_bin} run --config {paths.caddyfile}` | `services.caddy.port` | `URL /` | **yes** | — |
 
 `router` evidence returns 200 for process liveness only; the backend verdict is
 in the body and is **not** a readiness contract (D3 fence).
+
+`caddy` evidence is a direct `URL` of `WORKBENCH_UI` (`/`). It proves the static
+Workbench HTTP entrypoint is served and has no Access prerequisite. Access
+remains independently bootstrap-required with its own `URL /health`.
 
 ### Port classes (AC4)
 
@@ -687,8 +691,8 @@ observation is `BLOCKED`, never `ALREADY_RUNNING`.
 | 5 | all required running, some non-required not | `DEGRADED_USABLE` | `NONE` |
 | 6 | all running | `READY` | `NONE` |
 
-`STARTUP_FAILURE` is declared in `CampaignCause` for apply; the planner never
-produces it.
+`STARTUP_FAILURE` and `PROFILE_RECONCILE_FAILED` are declared in
+`CampaignCause` for apply; the planner never produces them.
 
 ### Preflight checks (AC6b)
 

@@ -1,0 +1,534 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "MainHost Lifecycle Operation Tests"
+# DocType: "Test"
+# System: "Gepetto"
+# Component: "Gepetto.EC.MainHostLifecycle.Tests.Operations"
+# FilePath: "Gepetto/EC/mainhost_lifecycle/tests/test_operations.py"
+# Layer: "Test"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: >
+#   One operation API for START/STATUS/STOP/RESTART: STATUS is read-only,
+#   STOP converges and refuses, RESTART is STOP then fresh observation then
+#   START with failure fences, and START reuses the Bootstrap campaign.
+# DocID: "ec-mainhost-lifecycle-test-operations-001"
+# Visibility: "Visible"
+# Calls: ["Gepetto.EC.MainHostLifecycle.Operations"]
+# DependsOn: ["pip:pytest"]
+# ---
+
+from __future__ import annotations
+
+import inspect
+from pathlib import Path
+
+from Gepetto.EC.bootstrap.capture import TransitionRecord
+from Gepetto.EC.bootstrap.facts import SERVICE_FACTS, fact_for, managed_identities
+from Gepetto.EC.bootstrap.observations import CampaignObservations
+from Gepetto.EC.bootstrap.planning import CampaignCause, CampaignVerdict
+from Gepetto.EC.bootstrap.ports import owner_signature
+from Gepetto.EC.bootstrap.report import CampaignReport
+from Gepetto.EC.bootstrap.tests.support import (
+    ACCESS_PORT,
+    CADDY_PORT,
+    M2_PORT,
+    ROUTER_PORT,
+    WORKERBEE_PORT,
+    evidence,
+    free,
+    listening,
+    make_config,
+    make_context,
+)
+from Gepetto.EC.mainhost_lifecycle.guard import LOCK_FILENAME, LifecycleGuard
+from Gepetto.EC.mainhost_lifecycle.models import LifecycleState, LifecycleVerb
+from Gepetto.EC.mainhost_lifecycle import operations as operations_mod
+from Gepetto.EC.mainhost_lifecycle.operations import (
+    HEAVY_UNCHANGED,
+    ExitClass,
+    MainHostOperations,
+    _default_start_campaign,
+)
+from Gepetto.EC.mainhost_lifecycle.win_process import ResourceProof, StopKind, StopResult
+
+MANAGED = managed_identities()
+PORTS = {
+    "access": ACCESS_PORT,
+    "router": ROUTER_PORT,
+    "workerbee": WORKERBEE_PORT,
+    "m2": M2_PORT,
+    "caddy": CADDY_PORT,
+}
+
+
+def _sig(identity: str) -> str:
+    return owner_signature(fact_for(identity), make_context())
+
+
+def observations(*, present=(), foreign=(), missing_evidence=()):
+    present = set(present)
+    foreign = set(foreign)
+    missing_evidence = set(missing_evidence)
+    ports = {}
+    ev = {}
+    for identity, port in PORTS.items():
+        if identity in foreign:
+            ports[port] = listening(port, r"C:\other\not-us.exe", pid=9)
+        elif identity in present:
+            ports[port] = listening(port, _sig(identity), pid=1000 + port)
+            if identity not in missing_evidence:
+                ev[identity] = evidence(identity, True)
+        else:
+            ports[port] = free(port)
+    return CampaignObservations(ports=ports, evidence=ev)
+
+
+def all_free():
+    return observations()
+
+
+def ready_report(scope, *, verdict=CampaignVerdict.READY, cause=CampaignCause.NONE, detail="started"):
+    outcome = "READY" if verdict is not CampaignVerdict.FAILED else "STARTUP_FAILURE"
+    if cause is CampaignCause.CONFLICT:
+        outcome = "CONFLICT"
+    return CampaignReport(
+        verdict=verdict,
+        cause=cause,
+        detail=detail,
+        transitions=tuple(
+            TransitionRecord(
+                identity=identity,
+                display_name=identity,
+                outcome=outcome,
+                detail=detail,
+                cause="" if verdict is CampaignVerdict.READY else outcome,
+            )
+            for identity in scope
+        ),
+    )
+
+
+class RecordingStart:
+    def __init__(self, report=None):
+        self.calls: list[dict] = []
+        self.report = report
+
+    def __call__(self, progress=None, *, facts=None, lock=None):
+        ids = tuple(item.identity for item in facts or ())
+        self.calls.append(
+            {
+                "facts": ids,
+                "lock_held": lock is not None and lock.held is not None,
+                "lock": lock,
+            }
+        )
+        if self.report is not None:
+            return self.report
+        return ready_report(ids or MANAGED)
+
+
+class RecordingStop:
+    def __init__(self, *, fail_ports=()):
+        self.calls: list[tuple[int, str]] = []
+        self.fail_ports = set(fail_ports)
+
+    def __call__(self, port, signature, **kwargs):
+        self.calls.append((port, signature))
+        if port in self.fail_ports:
+            return StopResult(ok=False, kind=StopKind.FAILED, reason="stop failed", port=port)
+        return StopResult(ok=True, kind=StopKind.GRACEFUL, reason="stopped", port=port)
+
+
+def engine(
+    tmp_path,
+    *,
+    observe=None,
+    start=None,
+    stop=None,
+    reuse=None,
+    config=None,
+    guard_factory=None,
+):
+    return MainHostOperations(
+        logs_dir=tmp_path,
+        load_config=lambda: (config if config is not None else make_config(), ""),
+        observe=observe or (lambda context, facts=None: all_free()),
+        start_campaign=start or RecordingStart(),
+        stop_leaf=stop or RecordingStop(),
+        prove_reuse=reuse or (lambda port, host="127.0.0.1": ResourceProof(port, True, "ok")),
+        guard_factory=guard_factory,
+    )
+
+
+class TestOneOperationApi:
+    def test_run_owns_all_four_verbs(self, tmp_path):
+        start = RecordingStart()
+        ops = engine(tmp_path, start=start)
+        for verb in ("STATUS", "START", "STOP", "RESTART"):
+            result = ops.run(verb, ("access",))
+            assert result.verb is LifecycleVerb[verb]
+            assert result.scope == ("access",)
+            assert HEAVY_UNCHANGED in result.warnings
+
+    def test_unknown_verb_is_usage(self, tmp_path):
+        result = engine(tmp_path).run("kill")
+        assert result.exit_class is ExitClass.USAGE
+        assert result.exit_code == 2
+
+    def test_unknown_service_id_fails_closed(self, tmp_path):
+        start = RecordingStart()
+        stop = RecordingStop()
+        result = engine(tmp_path, start=start, stop=stop).run("STOP", ("heavy",))
+        assert result.exit_class is ExitClass.USAGE
+        assert start.calls == []
+        assert stop.calls == []
+
+    def test_default_start_seam_is_bootstrap_run_campaign(self):
+        assert "run_campaign" in inspect.getsource(_default_start_campaign)
+
+
+class TestStatusReadonly:
+    def test_status_does_not_start_stop_or_acquire(self, tmp_path):
+        start = RecordingStart()
+        stop = RecordingStop()
+        reuse_calls = []
+
+        def prove(port, host="127.0.0.1"):
+            reuse_calls.append(port)
+            return ResourceProof(port, True, "ok")
+
+        result = engine(tmp_path, start=start, stop=stop, reuse=prove).status()
+        assert result.verb is LifecycleVerb.STATUS
+        assert result.steps == ("OBSERVE",)
+        assert start.calls == []
+        assert stop.calls == []
+        assert reuse_calls == []
+        assert not (tmp_path / LOCK_FILENAME).exists()
+        assert all(item.state is LifecycleState.STOPPED for item in result.services)
+        assert result.exit_class is ExitClass.SUCCESS
+
+    def test_status_projects_ready_stopped_blocked_conflict_unknown(self, tmp_path):
+        # Access missing evidence is BLOCKED; Caddy's own Workbench-root
+        # evidence succeeds independently, so Caddy is READY.
+        ops = engine(
+            tmp_path,
+            observe=lambda context, facts=None: observations(
+                present=("access", "caddy", "workerbee"),
+                foreign=("router",),
+                missing_evidence=("access",),
+            ),
+        )
+        result = ops.status()
+        by_id = {item.service_id: item.state for item in result.services}
+        assert by_id["workerbee"] is LifecycleState.READY
+        assert by_id["access"] is LifecycleState.BLOCKED
+        assert by_id["caddy"] is LifecycleState.READY
+        assert by_id["router"] is LifecycleState.CONFLICT
+        assert by_id["m2"] is LifecycleState.STOPPED
+        assert result.exit_class is ExitClass.FAILED
+        assert all(
+            item.state.value in {"READY", "STOPPED", "BLOCKED", "CONFLICT", "UNKNOWN"}
+            for item in result.services
+        )
+
+    def test_status_blocked_without_conflict_is_degraded(self, tmp_path):
+        # Caddy's own root evidence is missing; Access is not in scope.
+        result = engine(
+            tmp_path,
+            observe=lambda context, facts=None: observations(
+                present=("caddy",), missing_evidence=("caddy",),
+            ),
+        ).status(("caddy",))
+        assert result.services[0].state is LifecycleState.BLOCKED
+        assert result.exit_class is ExitClass.DEGRADED
+        assert result.exit_code == 3
+
+    def test_status_does_not_call_start_preflight_surfaces(self):
+        source = Path(operations_mod.__file__).read_text(encoding="utf-8")
+        assert "run_preflight" not in source
+        assert "collect_persistence" not in source
+        assert "observe_environment" not in source
+        assert "export_env" not in source
+
+
+class TestStop:
+    def test_absent_is_convergent_stopped_without_leaf_stop(self, tmp_path):
+        stop = RecordingStop()
+        result = engine(tmp_path, stop=stop).stop()
+        assert result.ok
+        assert result.exit_class is ExitClass.SUCCESS
+        assert all(item.state is LifecycleState.STOPPED for item in result.services)
+        assert all(item.cause == "ALREADY_ABSENT" for item in result.services)
+        assert stop.calls == []
+
+    def test_expected_live_uses_stop_leaf_in_reverse_inventory_order(self, tmp_path):
+        stop = RecordingStop()
+        result = engine(
+            tmp_path,
+            observe=lambda context, facts=None: observations(present=MANAGED),
+            stop=stop,
+        ).stop()
+        assert result.ok
+        assert [port for port, _sig in stop.calls] == [PORTS[identity] for identity in reversed(MANAGED)]
+        assert all(item.state is LifecycleState.STOPPED for item in result.services)
+
+    def test_partial_scope_stop_order_is_inventory_reverse(self, tmp_path):
+        stop = RecordingStop()
+        engine(
+            tmp_path,
+            observe=lambda context, facts=None: observations(present=("access", "caddy")),
+            stop=stop,
+        ).stop(("access", "caddy"))
+        assert [port for port, _sig in stop.calls] == [CADDY_PORT, ACCESS_PORT]
+
+    def test_foreign_ownership_refuses_and_does_not_stop(self, tmp_path):
+        stop = RecordingStop()
+        result = engine(
+            tmp_path,
+            observe=lambda context, facts=None: observations(foreign=("router",)),
+            stop=stop,
+        ).stop()
+        assert not result.ok
+        assert stop.calls == []
+        assert any(item.state is LifecycleState.CONFLICT for item in result.services)
+
+    def test_unobserved_port_is_unknown_and_refuses(self, tmp_path):
+        stop = RecordingStop()
+        result = engine(
+            tmp_path,
+            observe=lambda context, facts=None: CampaignObservations(
+                ports={ACCESS_PORT: free(ACCESS_PORT)}
+            ),
+            stop=stop,
+        ).stop()
+        assert not result.ok
+        assert stop.calls == []
+        assert any(item.state is LifecycleState.UNKNOWN for item in result.services)
+
+    def test_malformed_lock_fails_closed(self, tmp_path):
+        (tmp_path / LOCK_FILENAME).write_text("{not-json", encoding="utf-8")
+        stop = RecordingStop()
+        result = engine(tmp_path, stop=stop).stop()
+        assert not result.ok
+        assert result.cause == "UNKNOWN_LOCK_OWNER"
+        assert stop.calls == []
+
+    def test_live_holder_is_busy(self, tmp_path):
+        path = tmp_path / LOCK_FILENAME
+        holder = LifecycleGuard(
+            path,
+            pid=111,
+            is_live=lambda pid: pid == 111,
+            start_marker="1.0",
+            read_marker=lambda pid: "1.0",
+        )
+        assert holder.acquire("other", verb="START").acquired
+        stop = RecordingStop()
+        result = engine(
+            tmp_path,
+            stop=stop,
+            guard_factory=lambda lock_path: LifecycleGuard(
+                lock_path,
+                pid=222,
+                is_live=lambda pid: pid == 111,
+                start_marker="2.0",
+                read_marker=lambda pid: "1.0" if pid == 111 else "2.0",
+            ),
+        ).stop()
+        assert result.cause == "BUSY"
+        assert stop.calls == []
+
+    def test_reclaimed_lock_reobserves_before_stop(self, tmp_path):
+        path = tmp_path / LOCK_FILENAME
+        stale = LifecycleGuard(path, pid=9999, is_live=lambda pid: False, start_marker="1.0")
+        assert stale.acquire("dead", verb="STOP").acquired
+        log = []
+
+        def observe(context, facts=None):
+            log.append("OBSERVE")
+            return all_free()
+
+        def stop_leaf(port, signature, **kwargs):
+            log.append("STOP")
+            return StopResult(ok=True, kind=StopKind.GRACEFUL, reason="stopped", port=port)
+
+        result = engine(tmp_path, observe=observe, stop=stop_leaf).stop(("access",))
+        assert result.reclaimed
+        assert result.ok
+        assert log == ["OBSERVE"]
+
+    def test_stop_releases_the_guard(self, tmp_path):
+        engine(tmp_path).stop()
+        assert not (tmp_path / LOCK_FILENAME).exists()
+
+
+class TestRestartFences:
+    def test_restart_is_stop_then_observe_then_start_under_one_guard(self, tmp_path):
+        log = []
+        batches = [observations(present=("access",)), all_free()]
+        calls = {"n": 0}
+
+        def observe(context, facts=None):
+            log.append("OBSERVE")
+            batch = batches[min(calls["n"], 1)]
+            calls["n"] += 1
+            return batch
+
+        def stop_leaf(port, signature, **kwargs):
+            log.append("STOP")
+            return StopResult(ok=True, kind=StopKind.GRACEFUL, reason="stopped", port=port)
+
+        start = RecordingStart()
+
+        def start_campaign(progress=None, *, facts=None, lock=None):
+            log.append("START")
+            return start(progress, facts=facts, lock=lock)
+
+        result = engine(
+            tmp_path,
+            observe=observe,
+            stop=stop_leaf,
+            start=start_campaign,
+        ).restart(("access",))
+        assert log == ["OBSERVE", "STOP", "OBSERVE", "START"]
+        assert result.steps == ("OBSERVE", "STOP", "OBSERVE", "START")
+        assert result.ok
+        assert start.calls[0]["lock_held"] is True
+        assert start.calls[0]["facts"] == ("access",)
+
+    def test_failed_stop_never_starts(self, tmp_path):
+        log = []
+
+        def stop_leaf(port, signature, **kwargs):
+            log.append("STOP")
+            return StopResult(ok=False, kind=StopKind.FAILED, reason="still alive", port=port)
+
+        def start_campaign(progress=None, *, facts=None, lock=None):
+            log.append("START")
+            return ready_report(("access",))
+
+        result = engine(
+            tmp_path,
+            observe=lambda context, facts=None: observations(present=("access",)),
+            stop=stop_leaf,
+            start=start_campaign,
+        ).restart(("access",))
+        assert "START" not in log
+        assert result.steps == ("OBSERVE", "STOP")
+        assert result.cause == "STOP_FAILED"
+        assert result.exit_class is ExitClass.FAILED
+
+    def test_foreign_capture_after_stop_never_starts(self, tmp_path):
+        batches = [observations(present=("access",)), observations(foreign=("access",))]
+        n = {"i": 0}
+
+        def observe(context, facts=None):
+            batch = batches[min(n["i"], 1)]
+            n["i"] += 1
+            return batch
+
+        start_calls = []
+
+        def start_campaign(progress=None, *, facts=None, lock=None):
+            start_calls.append(True)
+            return ready_report(("access",))
+
+        result = engine(
+            tmp_path,
+            observe=observe,
+            start=start_campaign,
+        ).restart(("access",))
+        assert start_calls == []
+        assert result.steps == ("OBSERVE", "STOP", "OBSERVE")
+        assert result.cause == "CONFLICT"
+        assert result.exit_class is ExitClass.FAILED
+
+    def test_unreusable_resource_never_starts(self, tmp_path):
+        start_calls = []
+
+        def start_campaign(progress=None, *, facts=None, lock=None):
+            start_calls.append(True)
+            return ready_report(("access",))
+
+        result = engine(
+            tmp_path,
+            observe=lambda context, facts=None: all_free(),
+            start=start_campaign,
+            reuse=lambda port, host="127.0.0.1": ResourceProof(port, False, "TIME_WAIT"),
+        ).restart(("access",))
+        assert start_calls == []
+        assert result.cause == "RESOURCE"
+        assert result.steps == ("OBSERVE", "STOP", "OBSERVE")
+
+
+class TestStartReusesCampaign:
+    def test_start_calls_bootstrap_campaign_without_preholding_the_lock(self, tmp_path):
+        start = RecordingStart()
+        result = engine(tmp_path, start=start).start()
+        assert len(start.calls) == 1
+        assert start.calls[0]["facts"] == MANAGED
+        assert start.calls[0]["lock_held"] is False
+        assert result.steps == ("START",)
+        assert result.ok
+
+    def test_per_service_start_passes_inventory_facts_slice(self, tmp_path):
+        start = RecordingStart()
+        engine(tmp_path, start=start).start(("m2", "access"))
+        assert start.calls[0]["facts"] == ("access", "m2")
+
+    def test_start_maps_campaign_conflict_without_redeciding(self, tmp_path):
+        start = RecordingStart(
+            ready_report(
+                ("access",),
+                verdict=CampaignVerdict.FAILED,
+                cause=CampaignCause.CONFLICT,
+                detail="foreign owner",
+            )
+        )
+        result = engine(tmp_path, start=start).start(("access",))
+        assert result.services[0].state is LifecycleState.CONFLICT
+        assert result.exit_class is ExitClass.FAILED
+        assert result.cause == "CONFLICT"
+
+    def test_operations_do_not_fork_the_start_pipeline(self):
+        source = Path(operations_mod.__file__).read_text(encoding="utf-8")
+        assert "WindowsTerminalSpawner" not in source
+        assert "export_env" not in source
+        assert "run_preflight" not in source
+        assert "default_persistence" not in source
+
+
+class TestHeavyUnchanged:
+    def test_operations_do_not_import_or_stop_heavy(self):
+        source = Path(operations_mod.__file__).read_text(encoding="utf-8")
+        assert "runtime_manager" not in source
+        assert "release_host_work" not in source
+        assert "Gepetto.EC.router" not in source
+        assert "heavy" not in MANAGED
+
+    def test_every_result_states_heavy_is_unchanged(self, tmp_path):
+        result = engine(tmp_path).stop(("access",))
+        assert result.heavy_unchanged is True
+        assert HEAVY_UNCHANGED in result.warnings
+
+
+class TestOperationReport:
+    def test_render_includes_verb_state_evidence_and_heavy_statement(self, tmp_path):
+        from Gepetto.EC.mainhost_lifecycle.models import PresenceState
+        from Gepetto.EC.mainhost_lifecycle.report import render_operation
+
+        result = engine(
+            tmp_path,
+            observe=lambda context, facts=None: observations(present=("access",)),
+        ).status(("access",))
+        text = render_operation(result)
+        assert "STATUS" in text
+        assert "access" in text
+        assert PresenceState.ALIVE.value in text or "READY" in text
+        assert HEAVY_UNCHANGED in text
+        assert "window-close" not in text
+        assert "No lifecycle authority exists" not in text
+        assert result.exit_code == result.exit_class.exit_code

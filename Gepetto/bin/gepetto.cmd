@@ -4,12 +4,13 @@ setlocal EnableExtensions
 rem ---------------------------------------------------------------------------
 rem Gepetto operator entry -- the stable, layout-independent address (D1/D7).
 rem
-rem Owner:    Gepetto.EC.Bootstrap (location is not ownership -- D1).
+rem Owner:    Gepetto.EC.Bootstrap entry (location is not ownership -- D1).
 rem Address:  <repo>\Gepetto\bin\gepetto.cmd -- callers bind to THIS path and
 rem           never to an interpreter, a module path or a worktree letter.
 rem Contract: this wrapper adds no verbs of its own (F4). Everything after the
-rem           wrapper name is forwarded verbatim to the bootstrap module, and
-rem           its exit code is returned unchanged.
+rem           wrapper name is forwarded verbatim to the lifecycle CLI, and
+rem           its exit code is returned unchanged. No lifecycle decision is
+rem           taken here.
 rem
 rem AC6(a) is the ONLY decision this file owns: is the entry mechanically
 rem usable -- repo root resolvable, interpreter present and executable. No
@@ -52,7 +53,7 @@ if exist "%GEPETTO_PYTHON%\" (
     exit /b 2
 )
 
-rem The entry is mechanically usable. Everything below is the bootstrap module's
+rem The entry is mechanically usable. Everything below is the lifecycle CLI's
 rem decision, not the wrapper's.
 rem PYTHONPATH is the REPO root: imports are `Gepetto.<subpackage>`.
 rem GEPETTO_ROOT is the BUNDLE root, and they are NOT the same directory.

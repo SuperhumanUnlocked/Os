@@ -13,7 +13,8 @@
 # Status: "Active"
 # Summary: >
 #   Service start knowledge as data (D3): identity, launch spec, cwd anchor,
-#   ENV requirements, port, startup evidence, bootstrap_required, depends_on.
+#   ENV requirements, port, startup evidence, bootstrap_required, depends_on,
+#   and the BL-145 lifecycle resource fact consumed by MainHost lifecycle.
 #   Config-dependent values are declarative {dotted.path} placeholders resolved
 #   generically, so no consumer ever branches on a service name.
 # DocID: "ec-bootstrap-facts-001"
@@ -34,7 +35,8 @@ otherwise become an `if service.id == ...` branch is expressed here as data:
   * `owner_signature` is declared per service rather than computed from the
     launch spec, because the signature that identifies a *running* process is
     not mechanically derivable from the argv used to start it (S2 starts via
-    `-m uvicorn` but must be identified by the app it serves, not by uvicorn);
+    `-m uvicorn` but must be identified by the app it serves, not by uvicorn;
+    Caddy is identified by `caddy.exe`, not the worktree-absolute launch path);
   * `evidence_requires` records that proxied evidence is only meaningful once
     the proxied-to services are themselves evaluable — a data relation, not an
     orchestration rule.
@@ -43,7 +45,8 @@ otherwise become an `if service.id == ...` branch is expressed here as data:
 algorithm and there is no graph scheduler in Stage 1: the declared order plus
 P5 is the order. Caddy's *start* depends on nothing but the prior ENV export
 (the Caddyfile reads `{$GEPETTO_*}` at process start), which is why its
-`depends_on` is empty while its *evidence* requires S1 and S2.
+`depends_on` is empty. Its *evidence* is the Workbench root it serves, with
+no backend prerequisite; Access keeps its own `/health` proof.
 
 `bootstrap_required` is campaign-local. It is deliberately NOT the Frame's
 per-Operating-Mode criticality and must not be read as such.
@@ -53,7 +56,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
@@ -94,6 +97,33 @@ class CwdAnchor(StrEnum):
 
     REPO_ROOT = "repo_root"
     LAUNCH_TARGET_DIR = "launch_target_dir"
+
+
+class LifecycleResourceKind(StrEnum):
+    """Declared lifecycle resource for one managed service.
+
+    Stage-4 MainHost services are TCP listeners. The concrete port remains the
+    existing `ServiceFact.port` placeholder; this kind is the lifecycle fact
+    so a consumer never infers the resource type from the service name.
+    """
+
+    TCP_LISTENER = "tcp_listener"
+
+
+@dataclass(frozen=True, slots=True)
+class LifecycleFact:
+    """Lifecycle facts consumed by MainHost lifecycle authority (BL-145).
+
+    Owner-signature evidence stays on `LaunchSpec` — duplicating it here would
+    be a second identity. Stop timing is not declared until a measured
+    service-specific variation exists.
+    """
+
+    resource_kind: LifecycleResourceKind = LifecycleResourceKind.TCP_LISTENER
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.resource_kind, LifecycleResourceKind):
+            raise ValueError("lifecycle.resource_kind must be a LifecycleResourceKind")
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,6 +190,7 @@ class ServiceFact:
     env_requirements: tuple[str, ...] = ()
     depends_on: tuple[str, ...] = ()
     display_name: str = ""
+    lifecycle: LifecycleFact = field(default_factory=LifecycleFact)
 
     def __post_init__(self) -> None:
         if not self.identity or not isinstance(self.identity, str):
@@ -170,6 +201,8 @@ class ServiceFact:
             raise ValueError("service.port must be a non-empty placeholder path")
         if not isinstance(self.bootstrap_required, bool):
             raise ValueError("service.bootstrap_required must be a bool")
+        if not isinstance(self.lifecycle, LifecycleFact):
+            raise ValueError("service.lifecycle must be a LifecycleFact")
         for name, value in (
             ("env_requirements", self.env_requirements),
             ("depends_on", self.depends_on),
@@ -222,12 +255,20 @@ def fact_for(identity: str, facts: tuple[ServiceFact, ...] | None = None) -> Ser
     raise KeyError(f"unknown service identity {identity!r}")
 
 
+def managed_identities(facts: tuple[ServiceFact, ...] | None = None) -> tuple[str, ...]:
+    """Declared managed-set identities, in SERVICE_FACTS order.
+
+    This is the sole inventory MainHost lifecycle may own. Heavy, Ollama and
+    Device Agent are not members and must not be projected in.
+    """
+    return tuple(item.identity for item in (facts if facts is not None else SERVICE_FACTS))
+
+
 # ---------------------------------------------------------------------------
 # The managed set (D6): the five launcher-started services.
 #
 # Order is declared, not computed -- P5 requires config -> ENV export before
-# Caddy starts, and Caddy's proxied evidence is only meaningful after the
-# backends answer. Tunnel and MCP stdio adapters are OUT of managed scope (P7).
+# Caddy starts. Tunnel and MCP stdio adapters are OUT of managed scope (P7).
 # ---------------------------------------------------------------------------
 
 # The `{$GEPETTO_*}` keys the Caddyfile itself dereferences. Declared here as
@@ -338,22 +379,21 @@ SERVICE_FACTS: tuple[ServiceFact, ...] = (
             kind=LaunchKind.EXECUTABLE,
             target="{paths.caddy_bin}",
             args=("run", "--config", "{paths.caddyfile}"),
-            owner_signature="{paths.caddy_bin}",
+            owner_signature="caddy.exe",
         ),
         cwd=CwdAnchor.LAUNCH_TARGET_DIR,
         port="services.caddy.port",
-        # No own endpoint by design (P6). Evidence travels through the proxy to
-        # a backend, so it is only evaluable once that backend is evaluable.
+        # Direct URL of the Workbench root. Caddy has no admin endpoint (P6);
+        # proving `/` is served is this service's own startup evidence, not a
+        # proxied Access health check. Access remains independently required.
         startup_evidence=StartupEvidence(
-            kind=EvidenceKind.PROXIED_URL,
-            target="http://{services.caddy.host}:{services.caddy.port}/access/health",
-            evidence_requires=("access",),
+            kind=EvidenceKind.URL,
+            target=WORKBENCH_UI,
         ),
         bootstrap_required=True,
         env_requirements=_CADDY_ENV,
         # Empty on purpose: Caddy's *start* needs only the prior ENV export
-        # (P5), which preflight guarantees. Its dependency on the backends is
-        # an evidence relation, carried by evidence_requires above.
+        # (P5), which preflight guarantees.
         depends_on=(),
     ),
 )

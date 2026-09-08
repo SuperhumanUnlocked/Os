@@ -204,9 +204,11 @@ class TestFactResolution:
             assert isinstance(expected_port(fact, context), int)
             assert owner_signature(fact, context)
 
-    def test_caddy_signature_resolves_to_the_configured_binary(self):
+    def test_caddy_signature_is_worktree_neutral(self):
+        """Image identity, not an absolute worktree path, so STOP can re-acquire
+        the live Workbench Caddy the same way Python services match `-m` argv."""
         signature = owner_signature(fact_for("caddy"), make_context())
-        assert signature.endswith("caddy.exe")
+        assert signature == "caddy.exe"
         assert "{" not in signature
 
     def test_python_module_argv_uses_the_interpreter_and_dash_m(self):
@@ -238,9 +240,11 @@ class TestFactResolution:
         url = resolve_placeholders(fact_for("access").startup_evidence.target, make_context())
         assert url == f"http://127.0.0.1:{ACCESS_PORT}/health"
 
-    def test_caddy_proxied_evidence_targets_the_caddy_port(self):
-        from Gepetto.EC.bootstrap.facts import resolve_placeholders
+    def test_caddy_evidence_targets_the_workbench_root(self):
+        from Gepetto.EC.bootstrap.facts import WORKBENCH_UI, resolve_placeholders
 
-        url = resolve_placeholders(fact_for("caddy").startup_evidence.target, make_context())
-        assert url == f"http://127.0.0.1:{CADDY_PORT}/access/health"
+        fact = fact_for("caddy")
+        url = resolve_placeholders(fact.startup_evidence.target, make_context())
+        assert fact.startup_evidence.target == WORKBENCH_UI
+        assert url == f"http://127.0.0.1:{CADDY_PORT}/"
         assert CADDY_CMD  # the live shape this signature was taken from

@@ -11,10 +11,10 @@
 # Maturity: "2 - Draft"
 # Status: "Active"
 # Summary: >
-#   The ruled CLI contract: the closed verb set, usage on stdout for --help and
-#   on stderr for every misuse, and the campaign terminal mapped onto exit codes
-#   0/3/1 with 2 for entry and usage errors. The campaign itself is injected, so
-#   no case here observes a port, spawns a pane or touches the live stack.
+#   The ruled CLI contract: start|status|stop|restart [--service <id>] plus
+#   --help, usage on stdout for --help and on stderr for misuse, and
+#   OperationResult.exit_code as the single terminal map. Seams are injected,
+#   so no case here observes a port, spawns a pane or touches the live stack.
 # DocID: "ec-bootstrap-test-main-001"
 # Visibility: "Visible"
 # Calls:
@@ -23,14 +23,11 @@
 #   - "pip:pytest"
 # ---
 
-"""Evidence for `python -m Gepetto.EC.bootstrap` (BL-085 AP-4).
+"""Evidence for `python -m Gepetto.EC.bootstrap` (BL-145 AP-4B).
 
-Every case drives `main()` with an injected `campaign` callable. That seam is
-the whole reason the exit-code contract is testable at all: the productive
-composition observes ports and spawns Windows Terminal panes, and the WO
-forbids either near a running stack. Nothing in this file constructs a
-`Runtime`, and the one case that touches the real composition
-(`test_help_never_runs_a_campaign`) proves it is *not* reached.
+Every case drives `main()` with injected `campaign` / `lifecycle` callables.
+The productive composition observes ports and mutates processes; these tests
+do not. `test_help_never_runs_a_campaign` proves help is not the start path.
 """
 
 from __future__ import annotations
@@ -42,6 +39,12 @@ import pytest
 from Gepetto.EC.bootstrap import __main__ as cli
 from Gepetto.EC.bootstrap.planning import CampaignCause, CampaignVerdict
 from Gepetto.EC.bootstrap.report import CampaignReport
+from Gepetto.EC.mainhost_lifecycle.models import LifecycleState, LifecycleVerb
+from Gepetto.EC.mainhost_lifecycle.operations import (
+    ExitClass,
+    OperationResult,
+    ServiceOutcome,
+)
 
 TERMINALS = [
     pytest.param(CampaignVerdict.READY, CampaignCause.NONE, cli.EXIT_READY, id="READY-0"),
@@ -70,27 +73,59 @@ def report(verdict: CampaignVerdict, cause: CampaignCause = CampaignCause.NONE) 
     return CampaignReport(verdict=verdict, cause=cause, detail=f"synthetic {verdict.value}")
 
 
-def run(*args: str, campaign=None, open_ui=None, opened=None):
+def operation(
+    verb: str,
+    scope=(),
+    *,
+    exit_class=ExitClass.SUCCESS,
+    cause="",
+    detail="",
+    services=(),
+) -> OperationResult:
+    requested = tuple(scope) if scope else ("access",)
+    return OperationResult(
+        verb=LifecycleVerb(verb.upper()),
+        scope=requested,
+        exit_class=exit_class,
+        cause=cause,
+        detail=detail or f"synthetic {verb}",
+        services=services,
+    )
+
+
+def run(*args: str, campaign=None, lifecycle=None, open_ui=None, opened=None):
     """Drive main() with captured streams and every side effect injected.
 
-    `open_ui` is always stubbed. The default is the real browser opener, and a
-    test suite that let it through would open a window per READY case.
+    `open_ui` is always stubbed. status/stop/restart default to a fake
+    lifecycle so they cannot touch the live stack. start still uses the
+    injected campaign seam.
     """
     out, err = io.StringIO(), io.StringIO()
     calls: list[int] = []
     opened = [] if opened is None else opened
+    seen: list[tuple] = []
 
     def default_campaign() -> CampaignReport:
         calls.append(1)
         return report(CampaignVerdict.READY)
 
+    def default_lifecycle(verb, scope=(), progress=None):
+        calls.append(1)
+        seen.append((verb, tuple(scope)))
+        return operation(verb, scope)
+
     def default_open_ui() -> str:
         opened.append(1)
         return ""
 
+    verb = args[0] if args else ""
+    if lifecycle is None and campaign is None and verb in ("status", "stop", "restart"):
+        lifecycle = default_lifecycle
+
     code = cli.main(
         list(args), stdout=out, stderr=err,
         campaign=campaign or default_campaign,
+        lifecycle=lifecycle,
         open_ui=open_ui or default_open_ui,
     )
     return code, out.getvalue(), err.getvalue(), len(calls)
@@ -132,12 +167,12 @@ class TestExitCodeMapping:
         source = open(cli.__file__, encoding="utf-8").read()
         assert "_EXIT_BY_VERDICT" not in source
         assert "exit_code_for" not in source
-        assert "report.exit_code" in source
+        assert "result.exit_code" in source
 
 
 
 # --------------------------------------------------------------------------- #
-# M1 -- the closed verb set
+# M1 -- help and the public verb set
 # --------------------------------------------------------------------------- #
 
 class TestHelpVerb:
@@ -166,8 +201,10 @@ class TestHelpVerb:
         _, out, _, _ = run("--help")
         for code in ("0", "1", "2", "3"):
             assert code in out
-        for terminal in ("READY", "DEGRADED_USABLE", "FAILED"):
+        for terminal in ("SUCCESS", "DEGRADED", "FAILED", "USAGE"):
             assert terminal in out
+        for verb in ("start", "status", "stop", "restart"):
+            assert verb in out
 
 
 class TestStartVerb:
@@ -176,11 +213,12 @@ class TestStartVerb:
         assert calls == 1
 
     def test_start_prints_the_final_report_to_stdout(self):
-        """M2: the L4 report surfaces on the console, not only in the log."""
+        """M2: the operation report surfaces on the console, not only in the log."""
         code, out, err, _ = run("start", campaign=lambda: report(CampaignVerdict.READY))
         assert code == 0
-        assert "Gepetto Workbench bootstrap" in out
-        assert "READY" in out
+        assert "Gepetto Workbench" in out
+        assert "START" in out
+        assert "SUCCESS" in out
         assert err == ""
 
     def test_a_failed_campaign_still_reports_before_exiting(self):
@@ -189,15 +227,129 @@ class TestStartVerb:
             campaign=lambda: report(CampaignVerdict.FAILED, CampaignCause.CONFLICT),
         )
         assert code == 1
-        assert "FAILED(cause=CONFLICT)" in out
+        assert "FAILED" in out
+        assert "CONFLICT" in out
         assert "synthetic FAILED" in out
+
+
+class TestBrowserDispatch:
+    def test_start_success_opens_the_ui(self):
+        opened: list[int] = []
+        run("start", campaign=lambda: report(CampaignVerdict.READY), opened=opened)
+        assert opened == [1]
+
+    def test_start_degraded_opens_the_ui(self):
+        opened: list[int] = []
+        run(
+            "start",
+            campaign=lambda: report(CampaignVerdict.DEGRADED_USABLE),
+            opened=opened,
+        )
+        assert opened == [1]
+
+    def test_failed_start_does_not_open_the_ui(self):
+        opened: list[int] = []
+        run(
+            "start",
+            campaign=lambda: report(CampaignVerdict.FAILED, CampaignCause.BLOCKED),
+            opened=opened,
+        )
+        assert opened == []
+
+    def test_operation_start_success_opens_with_zero_new_processes(self):
+        opened: list[int] = []
+        already = (
+            ServiceOutcome(
+                service_id="caddy", state=LifecycleState.READY, started_here=False,
+            ),
+        )
+        run(
+            "start",
+            lifecycle=lambda name, scope=(), progress=None: operation(
+                name, scope, exit_class=ExitClass.SUCCESS, services=already
+            ),
+            opened=opened,
+        )
+        assert opened == [1]
+
+    def test_operation_start_degraded_opens_with_zero_new_processes(self):
+        opened: list[int] = []
+        already = (
+            ServiceOutcome(
+                service_id="caddy", state=LifecycleState.READY, started_here=False,
+            ),
+        )
+        run(
+            "start",
+            lifecycle=lambda name, scope=(), progress=None: operation(
+                name, scope, exit_class=ExitClass.DEGRADED, services=already
+            ),
+            opened=opened,
+        )
+        assert opened == [1]
+
+    def test_operation_failed_start_does_not_open_the_ui(self):
+        opened: list[int] = []
+        run(
+            "start",
+            lifecycle=lambda name, scope=(), progress=None: operation(
+                name, scope, exit_class=ExitClass.FAILED
+            ),
+            opened=opened,
+        )
+        assert opened == []
+
+    @pytest.mark.parametrize("verb", ["status", "stop", "restart"])
+    def test_status_stop_restart_do_not_open_the_ui(self, verb):
+        opened: list[int] = []
+        run(verb, opened=opened)
+        assert opened == []
+
+
+class TestLifecycleVerbs:
+    @pytest.mark.parametrize("verb", ["status", "stop", "restart"])
+    def test_each_lifecycle_verb_is_dispatched(self, verb):
+        seen: list[tuple] = []
+
+        def lifecycle(name, scope=(), progress=None):
+            seen.append((name, tuple(scope)))
+            return operation(name, scope)
+
+        code, out, err, _ = run(verb, lifecycle=lifecycle)
+        assert code == 0
+        assert seen == [(verb, ())]
+        assert verb.upper() in out
+        assert err == ""
+
+    def test_service_flag_is_forwarded_and_not_redecided(self):
+        seen: list[tuple] = []
+
+        def lifecycle(name, scope=(), progress=None):
+            seen.append((name, tuple(scope)))
+            return operation(name, scope)
+
+        code, _, err, _ = run("status", "--service", "router", lifecycle=lifecycle)
+        assert code == 0
+        assert seen == [("status", ("router",))]
+        assert err == ""
+
+    def test_unknown_service_id_uses_operation_usage_code(self):
+        def lifecycle(name, scope=(), progress=None):
+            return operation(
+                name, scope, exit_class=ExitClass.USAGE, cause="USAGE", detail="unknown"
+            )
+
+        code, out, err, _ = run("stop", "--service", "heavy", lifecycle=lifecycle)
+        assert code == cli.EXIT_USAGE
+        assert "unknown" in out
+        assert err == ""
 
 
 class TestUsageErrors:
     def test_unknown_verb_goes_to_stderr_with_code_two(self):
-        code, out, err, calls = run("restart")
+        code, out, err, calls = run("bogus")
         assert code == cli.EXIT_USAGE
-        assert "unknown verb 'restart'" in err
+        assert "unknown verb 'bogus'" in err
         assert "usage:" in err
         assert out == ""
         assert calls == 0
@@ -210,31 +362,36 @@ class TestUsageErrors:
         assert calls == 0
 
     @pytest.mark.parametrize("extra", [["start", "--help"], ["start", "now"], ["--help", "start"]])
-    def test_a_ruled_verb_with_arguments_is_still_a_usage_error(self, extra):
-        """F1 closes the set at two verbs and no flags.
-
-        `start --help` in particular must not quietly become either verb.
-        """
+    def test_a_ruled_verb_with_invalid_arguments_is_a_usage_error(self, extra):
         code, out, err, calls = run(*extra)
         assert code == cli.EXIT_USAGE
-        assert "takes no arguments" in err
+        assert out == ""
+        assert calls == 0
+        assert "usage:" in err
+
+    def test_force_is_rejected(self):
+        code, out, err, calls = run("stop", "--force")
+        assert code == cli.EXIT_USAGE
+        assert "no --force" in err
         assert out == ""
         assert calls == 0
 
-    @pytest.mark.parametrize("verb", ["stop", "restart", "status", "-h", "help", "START"])
-    def test_no_verb_beyond_the_ruled_two_exists(self, verb):
-        """Including the ones an operator will reasonably try.
+    def test_service_without_identity_is_usage(self):
+        code, out, err, calls = run("status", "--service")
+        assert code == cli.EXIT_USAGE
+        assert "--service requires a service identity" in err
+        assert out == ""
+        assert calls == 0
 
-        `stop`/`restart` are D2 non-goals, `-h` is the argparse habit the manual
-        dispatch deliberately does not inherit, and the match is case-sensitive.
-        """
+    @pytest.mark.parametrize("verb", ["-h", "help", "START"])
+    def test_argparse_habits_and_case_are_not_verbs(self, verb):
         code, _, err, calls = run(verb)
         assert code == cli.EXIT_USAGE
         assert calls == 0
         assert "usage:" in err
 
     def test_usage_errors_never_write_to_stdout(self):
-        for args in ([], ["bogus"], ["start", "extra"], ["-h"]):
+        for args in ([], ["bogus"], ["start", "extra"], ["-h"], ["stop", "--force"]):
             _, out, _, _ = run(*args)
             assert out == "", f"{args} wrote to stdout: {out!r}"
 
@@ -266,3 +423,11 @@ class TestEntryDiscipline:
         source = open(cli.__file__, encoding="utf-8").read()
         for service in ("workerbee", "caddy", "uvicorn", "8080"):
             assert service not in source, f"the entry knows about {service!r}"
+
+    def test_the_entry_does_not_reimplement_lifecycle(self):
+        source = open(cli.__file__, encoding="utf-8").read()
+        assert "MainHostOperations" in source
+        assert "result.exit_code" in source
+        assert "stop_leaf" not in source
+        assert "decide_mutation" not in source
+        assert "resolve_scope" not in source

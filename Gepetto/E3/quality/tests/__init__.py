@@ -13,6 +13,7 @@ from typing import Any
 CATALOG_OWNERS: frozenset[str] = frozenset({
     "S1", "M2", "E3", "EC.Bootstrap", "EC.Registry", "EC.Router",
     "Gepetto.Config", "EC.WorkerBee", "EC.DeviceAgents", "MK", "EC.Contracts",
+    "EC.MainHostLifecycle",
     # BL-050 AP-3 WO-3-B2. `EC.Profiles` registers on the same footing as the
     # other capabilities -- prefix trigger, module-root ORACLE, two-directional
     # partition measured in `test_capability_catalog.py` -- and earns

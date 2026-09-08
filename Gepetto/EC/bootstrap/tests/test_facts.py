@@ -29,13 +29,16 @@ import pytest
 
 from Gepetto.EC.bootstrap.facts import (
     SERVICE_FACTS,
+    WORKBENCH_UI,
     CwdAnchor,
     EvidenceKind,
     LaunchKind,
     LaunchSpec,
+    LifecycleResourceKind,
     ServiceFact,
     StartupEvidence,
     fact_for,
+    managed_identities,
     placeholder_paths,
     resolve_placeholders,
 )
@@ -75,7 +78,7 @@ class TestDeclaredContract:
             ("router", "services.router.port", "/api/health"),
             ("workerbee", "services.workerbee.port", "/health"),
             ("m2", "services.m2.port", "/health"),
-            ("caddy", "services.caddy.port", "/access/health"),
+            ("caddy", "services.caddy.port", "/"),
         ],
     )
     def test_port_and_evidence_target(self, identity, port_path, evidence_suffix):
@@ -91,20 +94,27 @@ class TestDeclaredContract:
         ]
         assert executables == ["caddy"]
 
-    def test_only_caddy_uses_proxied_evidence(self):
+    def test_no_managed_service_uses_proxied_evidence(self):
         proxied = [
             item.identity
             for item in SERVICE_FACTS
             if item.startup_evidence.kind is EvidenceKind.PROXIED_URL
         ]
-        assert proxied == ["caddy"]
+        assert proxied == []
 
-    def test_caddy_start_depends_on_nothing_but_its_evidence_requires_a_backend(self):
-        # P5/D3: Caddy's *start* needs only the prior ENV export; the backend
-        # relation is an evidence relation, not a start dependency.
+    def test_caddy_evidence_is_the_workbench_root_with_no_backend_prerequisite(self):
         caddy = fact_for("caddy")
         assert caddy.depends_on == ()
-        assert caddy.startup_evidence.evidence_requires == ("access",)
+        assert caddy.startup_evidence.kind is EvidenceKind.URL
+        assert caddy.startup_evidence.target == WORKBENCH_UI
+        assert caddy.startup_evidence.evidence_requires == ()
+
+    def test_access_keeps_independent_health_evidence(self):
+        access = fact_for("access")
+        assert access.bootstrap_required is True
+        assert access.startup_evidence.kind is EvidenceKind.URL
+        assert access.startup_evidence.target.endswith("/health")
+        assert access.startup_evidence.evidence_requires == ()
 
     def test_only_the_services_that_need_env_declare_it(self):
         # Caddy dereferences its keys in the Caddyfile. Router connectivity is
@@ -140,6 +150,23 @@ class TestDeclaredContract:
     def test_fact_for_rejects_an_unknown_identity(self):
         with pytest.raises(KeyError):
             fact_for("tunnel")
+
+    def test_managed_identities_are_the_five_workbench_services(self):
+        assert managed_identities() == (
+            "access",
+            "router",
+            "workerbee",
+            "m2",
+            "caddy",
+        )
+
+    def test_every_managed_service_declares_a_tcp_lifecycle_resource(self):
+        for item in SERVICE_FACTS:
+            assert item.lifecycle.resource_kind is LifecycleResourceKind.TCP_LISTENER
+
+    def test_heavy_ollama_and_device_agent_are_not_in_service_facts(self):
+        known = set(managed_identities())
+        assert not known & {"heavy", "ollama", "device-agent", "spark"}
 
 
 class TestValidation:

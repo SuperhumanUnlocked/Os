@@ -35,6 +35,7 @@ would be reproducing the 2026-08-16 incident on purpose and calling it coverage.
 from __future__ import annotations
 
 import importlib.metadata
+import sys
 from pathlib import Path
 
 import pytest
@@ -399,18 +400,22 @@ class TestInstalledMetadataLive:
     """The same parser, against the environment this suite is running in.
 
     The class above would pass unchanged against a `.venv` that had been
-    deleted. This one is the non-vacuity half: it reads the canonical world's
-    real `site-packages` and cross-checks it against `importlib.metadata`, which
-    answers the same question through an entirely different code path. A hand
-    parser that drifted would disagree with the stdlib one, and nothing else in
-    this package would notice.
+    deleted. This one is the non-vacuity half: it reads the executing
+    interpreter's real `site-packages` and cross-checks it against
+    `importlib.metadata`, which answers the same question through an entirely
+    different code path. A hand parser that drifted would disagree with the
+    stdlib one, and nothing else in this package would notice.
+
+    The executing interpreter is the seam, not `<repo>/.venv`: a NonPrimary
+    worktree has no local venv by contract, while `importlib.metadata` still
+    answers for the interpreter that is running this test.
     """
 
     @staticmethod
     def _canonical_world() -> Path:
-        found = w.site_packages(REPO_ROOT / ".venv")
+        found = w.site_packages(Path(sys.prefix))
         if found is None:
-            pytest.skip("the canonical world has no site-packages on this host")
+            pytest.skip("the executing interpreter has no site-packages on this host")
         return found
 
     def test_the_canonical_world_reports_what_is_installed(self):

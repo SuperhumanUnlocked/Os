@@ -12,10 +12,10 @@
 # Maturity: "2 - Draft"
 # Status: "Active"
 # Summary: >
-#   MainHost bootstrap — deterministic, evidence-capable start of the five
-#   managed Workbench services. Holds the pure decision core (service facts,
-#   preflight, port classification, plan) and the impure apply half (spawn,
-#   campaign lock, capture, report) behind the `gepetto.cmd` operator entry.
+#   MainHost bootstrap — START campaign machinery for the five Workbench
+#   services: facts, preflight, port classification, plan, apply. Operator
+#   verbs start|status|stop|restart are dispatched by __main__ into
+#   MainHostOperations.
 # DocID: "ec-bootstrap-pkg-001"
 # Visibility: "Visible"
 # Calls:
@@ -23,40 +23,26 @@
 # DependsOn: []
 # ---
 
-"""
-MainHost Bootstrap — facts + plan core (BL-085 AP-1).
+"""MainHost Bootstrap — START campaign machinery.
 
-Pipeline (concept D3 "plan/apply", P11 core):
+    facts + preflight + observations  ->  plan()   ->  StartPlan
+    StartPlan                         ->  apply()  ->  campaign outcome
 
-    facts + preflight results + observations   ->  plan()   ->  StartPlan
-    StartPlan                                  ->  apply()  ->  campaign outcome
+`plan()` is pure: it never spawns, never touches the OS, never calls `exit()`.
+Operator STOP/STATUS/RESTART live in `Gepetto.EC.mainhost_lifecycle`; this
+package does not grow a resident monitor.
 
-Both halves live here. `plan()` stays a pure function regardless: it never
-spawns, never touches the OS, never calls `exit()`, and returns a result for
-the caller to act on.
+Module map — pure decision core:
+  facts, observations, preflight, ports, planning, report
 
-Module map — the pure decision core:
-  facts         service knowledge as data (D3) — no orchestration branches
-  observations  the injection boundary: what the impure edge must supply
-  preflight     pure prerequisite verdict incl. the L3 ENV mapping
-  ports         pure port classifier (AC4 + L2)
-  planning      pure plan generation + campaign verdict (L4)
-  report        the terminal report and the single verdict -> exit-code map
-
-...and the impure half, which is allowed to change things:
-  probes        the sanctioned read-only edge — collectors, never mutation
-  campaign      apply(): lock, DB preflight, ENV export, spawns, evidence waits
-  spawn         pane spawn seams + App Execution Alias resolution
-  lock          the campaign lock (L1) and Win32 process liveness
-  capture       transition logs, phase marks, campaign.json
-  __main__      the operator CLI behind `gepetto.cmd` — composes, decides nothing
+Impure half:
+  probes, campaign (apply), spawn, lock (facade to the lifecycle guard),
+  capture, __main__ (CLI: parse argv, print, return OperationResult.exit_code)
 
 Boundary:
-  - Config is read ONLY through `Gepetto.config.loader` (AC8); this package
-    owns no ENV precedence, no defaulting and no config semantics.
-  - Managed scope is the five launcher-started services (D6). The tunnel and
-    the MCP stdio adapters are explicitly out (P7).
-  - No resident monitor and no STOP/RESTART lifecycle exist by design (D2).
+  - Config is read ONLY through `Gepetto.config.loader` (AC8).
+  - Managed scope is the five launcher-started services. Tunnel and MCP stdio
+    adapters are out. Heavy is a separate lifecycle scope.
 """
 
 from __future__ import annotations
@@ -75,9 +61,12 @@ from .facts import (
     EvidenceKind,
     LaunchKind,
     LaunchSpec,
+    LifecycleFact,
+    LifecycleResourceKind,
     ServiceFact,
     StartupEvidence,
     fact_for,
+    managed_identities,
     resolve_placeholders,
 )
 from .lock import CampaignLock, LockHolder, LockOutcome
@@ -108,7 +97,7 @@ from .preflight import (
     required_env_keys,
     run_preflight,
 )
-from .report import AUTHORITY_VACUUM, CampaignReport, LivingService, render
+from .report import CampaignReport, LivingService, render
 from .spawn import (
     DirectSpawner,
     ServiceLaunch,
@@ -121,7 +110,6 @@ __version__ = "0.1.0-dev"
 
 __all__ = [
     "apply",
-    "AUTHORITY_VACUUM",
     "BlockReason",
     "caddyfile_env_keys",
     "campaign_outcome",
@@ -143,9 +131,12 @@ __all__ = [
     "fact_for",
     "LaunchKind",
     "LaunchSpec",
+    "LifecycleFact",
+    "LifecycleResourceKind",
     "LivingService",
     "LockHolder",
     "LockOutcome",
+    "managed_identities",
     "owner_signature",
     "PersistenceDryRun",
     "plan",

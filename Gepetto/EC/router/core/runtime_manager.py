@@ -195,6 +195,10 @@ class RuntimeManager:
         self._operation_lock = asyncio.Lock()
         self._active_task: Optional[asyncio.Task] = None
         self._cancel_requested = False
+        # Host-process exit is not Heavy cancel. Reusing `_cancel_requested`
+        # would let an in-flight load run cancel→`_stop_internal()` as a
+        # containment side effect of Router shutdown.
+        self._host_exiting = False
 
         self._warnings: list[dict] = []
 
@@ -566,6 +570,7 @@ class RuntimeManager:
     # Per-observation timeout on the stop path. Short: a stop already ran
     # its script and is only asking what is physically left.
     STOP_OBSERVE_TIMEOUT_SEC = 5.0
+    HOST_RELEASE_TIMEOUT_SEC = 5.0
 
     async def evaluate_readiness(self) -> ReadinessState:
         """Bounded readiness check for an attached runtime. Never raises.
@@ -1076,6 +1081,7 @@ class RuntimeManager:
             return False
 
         self._cancel_requested = False
+        self._host_exiting = False
         return True
 
     def set_active_task(self, task: asyncio.Task) -> None:
@@ -1370,6 +1376,9 @@ class RuntimeManager:
         Phase 2: Auto-cleanup from ERROR or stop different active profile.
         Returns False if cancelled.
         """
+        if self._host_exiting:
+            logger.info("Load abandoned before start: Router host exiting")
+            return False
         if self._active_profile:
             if self._state == HeavyState.ERROR:
                 logger.info("Auto-cleanup from ERROR state before new load")
@@ -1378,6 +1387,9 @@ class RuntimeManager:
                 logger.info("Stopping current profile %s", self._active_profile.id)
                 await self._stop_internal()
 
+        if self._host_exiting:
+            logger.info("Load abandoned during pre-start cleanup: Router host exiting")
+            return False
         if self._cancel_requested:
             logger.info("Load cancelled before start")
             self._set_state(HeavyState.STOPPED)
@@ -1395,6 +1407,9 @@ class RuntimeManager:
         script_name = exec_config["script_name"]
         argv = exec_config["argv"]
 
+        if self._host_exiting:
+            logger.info("Load abandoned before script execution: Router host exiting")
+            return self._ABORT
         if self._cancel_requested:
             logger.info("Load cancelled before script execution")
             self._set_state(HeavyState.STOPPED)
@@ -1408,6 +1423,10 @@ class RuntimeManager:
             {"script": script_name, "argv": argv},
             timeout=60.0,
         )
+
+        if self._host_exiting:
+            logger.info("Load abandoned after start script: Router host exiting")
+            return self._ABORT
 
         if agent_result.get("returncode", -1) != 0:
             stderr = agent_result.get("stderr", "")[:200]
@@ -1433,6 +1452,9 @@ class RuntimeManager:
         health_result = await self._health_poll(profile)
 
         if health_result == "CANCELLED":
+            if self._host_exiting:
+                logger.info("Load abandoned during health check: Router host exiting")
+                return False
             logger.info("Load cancelled during health check")
             await self._stop_internal()
             return False
@@ -1468,6 +1490,9 @@ class RuntimeManager:
         self._set_state(HeavyState.WARMING, "Warming up model...")
         warmup_ok = await self._warmup(profile)
 
+        if self._host_exiting:
+            logger.info("Load abandoned during warmup: Router host exiting")
+            return False
         if self._cancel_requested:
             logger.info("Load cancelled during warmup")
             await self._stop_internal()
@@ -1507,7 +1532,7 @@ class RuntimeManager:
             agent_url=self._agent_url,
             backoff=health_config.backoff_sec,
             timeout=health_config.timeout_sec,
-            cancel_fn=lambda: self._cancel_requested,
+            cancel_fn=lambda: self._cancel_requested or self._host_exiting,
             progress_fn=_progress,
         )
         return result
@@ -1518,6 +1543,9 @@ class RuntimeManager:
 
     async def _warmup(self, profile: ProfileConfig) -> bool:
         """Send warmup request. Delegates to _health.warmup."""
+        if self._host_exiting:
+            logger.info("Warmup abandoned: Router host exiting")
+            return False
         if self._cancel_requested:
             logger.info("Warmup cancelled")
             return False
@@ -1560,6 +1588,38 @@ class RuntimeManager:
 
         outcome["was_cancelled"] = was_cancelled
         return self._settle_cancelled_stop(outcome, was_cancelled)
+
+    async def release_host_work(self) -> None:
+        """Abandon Router-local Heavy work because this host process is exiting.
+
+        Cancels in-flight load/readiness tasks and drops in-memory
+        attachment/readiness/task state. Does not call the Agent, does not run
+        `_stop_internal()`, and does not rewrite persisted runtime status.
+        Surviving Heavy is re-acquired on the next start by BL-143 observation.
+        """
+        self._host_exiting = True
+        task = self._active_task
+        if task is not None and not task.done():
+            try:
+                await asyncio.wait_for(task, timeout=self.HOST_RELEASE_TIMEOUT_SEC)
+            except asyncio.TimeoutError:
+                logger.warning(
+                    "Load task did not finish within %.1ss of host exit; cancelling locally",
+                    self.HOST_RELEASE_TIMEOUT_SEC,
+                )
+                task.cancel()
+                try:
+                    await asyncio.wait_for(task, timeout=1.0)
+                except (asyncio.TimeoutError, asyncio.CancelledError):
+                    pass
+            except asyncio.CancelledError:
+                pass
+        self._active_task = None
+        self._active_profile = None
+        self._instance_id = None
+        self._readiness = ReadinessState.INDETERMINATE
+        self._effective_max_seq_len = None
+        logger.info("Router-local runtime work released; Heavy lifecycle unchanged")
 
     # Reason reported when a stop's whole effect was cancelling a load that
     # then cleaned up after itself. Named rather than inlined so the tests and

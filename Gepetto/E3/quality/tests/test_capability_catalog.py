@@ -80,6 +80,8 @@ from Gepetto.E3.quality.catalog_capabilities import (
     CONTRACTS_ROOT,
     DEVICE_AGENTS_OWNER,
     DEVICE_AGENTS_ROOT,
+    MAINHOST_LIFECYCLE_OWNER,
+    MAINHOST_LIFECYCLE_ROOT,
     MK_OWNER,
     MK_ROOT,
     PROFILES_OWNER,
@@ -110,6 +112,10 @@ CAPABILITIES = {
                "Gepetto/MKII/thing.py"),
     CONTRACTS_OWNER: (CAPABILITY_PREFIXES[CONTRACTS_OWNER], CONTRACTS_ROOT,
                       "Gepetto/EC/contractskit/thing.py"),
+    MAINHOST_LIFECYCLE_OWNER: (
+        CAPABILITY_PREFIXES[MAINHOST_LIFECYCLE_OWNER], MAINHOST_LIFECYCLE_ROOT,
+        "Gepetto/EC/mainhost_lifecyclekit/thing.py",
+    ),
     PROFILES_OWNER: (CAPABILITY_PREFIXES[PROFILES_OWNER], PROFILES_ROOT,
                      "Gepetto/EC/profileskit/thing.py"),
 }
@@ -160,15 +166,34 @@ def collected() -> dict[str, set[str]]:
 
 
 def tracked(prefix: str) -> tuple[str, ...]:
-    """Git-tracked files under the prefix. Untracked scratch is not a surface."""
+    """Files under the prefix that a dirty-snapshot gate can see.
+
+    Git-tracked files are the normal inventory. A new capability prefix on an
+    uncommitted snapshot has none yet; falling back to the worktree is what
+    lets the partition proof run against the same dirty set the planner binds.
+    Untracked scratch under an already-tracked prefix is still ignored.
+    """
     completed = subprocess.run(
         ["git", "ls-files", "--", prefix],
         cwd=str(REPO_ROOT), capture_output=True, text=True, check=True,
     )
-    return tuple(
+    paths = tuple(
         line.strip().replace("\\", "/")
         for line in completed.stdout.splitlines() if line.strip()
     )
+    if paths:
+        return paths
+    root = REPO_ROOT / prefix
+    if not root.exists():
+        return ()
+    found: list[str] = []
+    for path in root.rglob("*"):
+        if not path.is_file():
+            continue
+        if "__pycache__" in path.parts or path.suffix == ".pyc":
+            continue
+        found.append(path.relative_to(REPO_ROOT).as_posix())
+    return tuple(sorted(found))
 
 
 def owner_families(catalog, owner):

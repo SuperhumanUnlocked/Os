@@ -373,6 +373,30 @@ class TestServiceWiring:
         source = self.SERVICE.read_text(encoding="utf-8")
         assert "partial(observe_runtime, agent_url)" in source
 
+    def test_shutdown_releases_host_work_and_does_not_stop_heavy(self):
+        """BL-145 AP-3: host exit is not canonical Heavy STOP."""
+        lifespan = self._lifespan()
+        yields = [n.lineno for n in ast.walk(lifespan) if isinstance(n, ast.Yield)]
+        assert yields
+        yield_line = min(yields)
+        release = None
+        stop_after_yield = None
+        for node in ast.walk(lifespan):
+            if not (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+            ):
+                continue
+            if node.func.attr == "release_host_work" and node.lineno > yield_line:
+                release = node
+            if node.func.attr == "stop" and node.lineno > yield_line:
+                stop_after_yield = node
+        assert release is not None, "shutdown must release Router-local work"
+        assert stop_after_yield is None, "shutdown must not call canonical Heavy stop"
+        source = self.SERVICE.read_text(encoding="utf-8")
+        assert "Heavy profile stopped" not in source
+        assert "stop(cancel=True)" not in source
+
 
 # ---------------------------------------------------------------------------
 # End-to-end against a real migrated Registry

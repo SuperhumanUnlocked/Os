@@ -40,20 +40,20 @@ The catalog is content-addressed: `catalog.digest` feeds the ChangeSet, the plan
 every receipt, so a catalog edit invalidates a plan built before it
 (`planner.py:207-208`, `execution.py:470`).
 
-**Live shape on this branch** (`representative_catalog`, standard context): 88 Families,
-319 members, 11 owner boundaries, 4 provider contexts
+**Live shape on this branch** (`representative_catalog`, standard context): 89 Families,
+321 members, 12 owner boundaries, 4 provider contexts
 (`pytest`, `pytest_elevated`, `full_pytest`, `powershell_smoke`), **no** irrelevant
 surfaces, and two machine-consumed documents. The full per-Family map is §10, generated.
 
-Edge quality across those 88: `DERIVABLE_COMPLETE` 45, `INCOMPLETE` 31, `EXPLICIT` 12.
-Member roles: `oracle` 205, `wiring` 87, `non_vacuity` 26, `diagnostic` 1
+Edge quality across those 89: `DERIVABLE_COMPLETE` 46, `INCOMPLETE` 31, `EXPLICIT` 12.
+Member roles: `oracle` 206, `wiring` 88, `non_vacuity` 26, `diagnostic` 1
 (`contracts.py:172-176`).
 
 **Every Family carries an evidence category and an observation scope** (BL-138 AP-10):
 `evidence_category` is `product` | `devinfra` | `cross`, re-derived structurally and
 refused if it differs (`tests/test_evidence_category.py`); `observation_scope` is
 `bounded` | `repo_wide` | `not_assessed`, declared and only ever *refutable*. Live:
-product 61 · devinfra 18 · cross 9, and of the devinfra set 14 `bounded` / 4 `repo_wide`.
+product 62 · devinfra 18 · cross 9, and of the devinfra set 14 `bounded` / 4 `repo_wide`.
 Only `devinfra` + `bounded` may be omitted at T3, and only when the invocation narrows
 with it (§4).
 
@@ -65,7 +65,8 @@ a `SELF_DERIVED` member may never be an oracle (`contracts.py:281-284`,
 them does not load.
 
 **Boundaries with `complete=True`:** `M2`, `EC.Bootstrap`, `EC.Contracts`,
-`EC.DeviceAgents`, `EC.Registry`, `EC.Router`, `EC.WorkerBee`, `Gepetto.Config`, `MK`.
+`EC.DeviceAgents`, `EC.MainHostLifecycle`, `EC.Registry`, `EC.Router`, `EC.WorkerBee`,
+`Gepetto.Config`, `MK`.
 `complete=False`: `S1`, `E3` (`catalog.py:443-526`). Only a `complete=True` boundary can
 contain a T2; the rest fall through to GLOBAL (§4).
 

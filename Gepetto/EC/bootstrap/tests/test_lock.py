@@ -12,9 +12,9 @@
 # Status: "Active"
 # Summary: >
 #   Unit tests for the campaign lock (L1): acquire/release lifecycle, stale
-#   detection after a crash, refusal against a live foreign holder, corrupt and
-#   unreadable lockfiles, and the rule that release never removes a lock that
-#   is no longer ours.
+#   detection after a crash, refusal against a live foreign holder, malformed
+#   and unverifiable holders as UNKNOWN_LOCK_OWNER without reclaim, and the
+#   rule that release never removes a lock that is no longer ours.
 # DocID: "ec-bootstrap-test-lock-001"
 # Visibility: "Visible"
 # Calls:
@@ -35,9 +35,12 @@ import sys
 import psutil
 import pytest
 
-from Gepetto.EC.bootstrap.lock import (
+from Gepetto.EC.mainhost_lifecycle.guard import (
     CampaignLock,
+    GuardReason,
+    HolderVerdict,
     LockHolder,
+    classify_holder,
     holder_is_live,
     process_is_live,
     process_start_marker,
@@ -75,13 +78,15 @@ def _open_process_is_denied(pid):
     return ctypes.get_last_error() == _ERROR_ACCESS_DENIED
 
 
-def lock(tmp_path, *, pid=1000, live=frozenset()):
+def lock(tmp_path, *, pid=1000, live=frozenset(), marker="test-marker"):
     return CampaignLock(
         tmp_path / "campaign.lock",
         pid=pid,
         is_live=lambda value: value in live,
         now=lambda: "2026-08-30T00:00:00+00:00",
         host="testhost",
+        start_marker=marker,
+        read_marker=lambda _pid: marker,
     )
 
 
@@ -197,18 +202,27 @@ class TestStaleDetection:
         assert payload["pid"] == 2000
         assert payload["run_id"] == "campaign:next"
 
-    def test_a_corrupt_lockfile_is_treated_as_stale(self, tmp_path):
-        # A corrupt lock must never be able to wedge every future campaign.
+    def test_a_corrupt_lockfile_is_unknown_and_not_reclaimed(self, tmp_path):
         (tmp_path / "campaign.lock").write_text("{not json", encoding="utf-8")
-        assert lock(tmp_path).acquire("campaign:a").acquired
+        outcome = lock(tmp_path).acquire("campaign:a")
+        assert not outcome.acquired
+        assert outcome.reason is GuardReason.UNKNOWN_LOCK_OWNER
+        assert (tmp_path / "campaign.lock").read_text(encoding="utf-8") == "{not json"
 
-    def test_a_lockfile_missing_required_fields_is_treated_as_stale(self, tmp_path):
+    def test_a_lockfile_missing_required_fields_is_unknown_and_not_reclaimed(
+        self, tmp_path
+    ):
         (tmp_path / "campaign.lock").write_text('{"host": "x"}', encoding="utf-8")
-        assert lock(tmp_path).acquire("campaign:a").acquired
+        outcome = lock(tmp_path).acquire("campaign:a")
+        assert not outcome.acquired
+        assert outcome.reason is GuardReason.UNKNOWN_LOCK_OWNER
+        assert (tmp_path / "campaign.lock").exists()
 
-    def test_an_empty_lockfile_is_treated_as_stale(self, tmp_path):
+    def test_an_empty_lockfile_is_unknown_and_not_reclaimed(self, tmp_path):
         (tmp_path / "campaign.lock").write_text("", encoding="utf-8")
-        assert lock(tmp_path).acquire("campaign:a").acquired
+        outcome = lock(tmp_path).acquire("campaign:a")
+        assert not outcome.acquired
+        assert outcome.reason is GuardReason.UNKNOWN_LOCK_OWNER
 
     def test_release_does_not_remove_a_superseded_lock(self, tmp_path):
         # We were declared stale and someone else took the scope. Removing
@@ -356,7 +370,7 @@ class TestLivenessOracle:
         a second, hand-maintained process seam sitting beside psutil, and each
         of these names *was* that seam.
         """
-        import Gepetto.EC.bootstrap.lock as module
+        import Gepetto.EC.mainhost_lifecycle.guard as module
 
         for name in (
             "_WINDOWS",
@@ -413,14 +427,18 @@ class TestProcessInstanceMarker:
         # The failure the marker exists to prevent: the pid is alive, but it is
         # a different process than the one that wrote the lock. Both markers
         # must be measurable for that to be knowable -- see the fallback tests.
-        import Gepetto.EC.bootstrap.lock as module
+        import Gepetto.EC.mainhost_lifecycle.guard as module
 
         monkeypatch.setattr(module, "process_start_marker", lambda pid: "222")
         holder = LockHolder(4242, "campaign:old", "then", start_marker="111")
         assert holder_is_live(holder, lambda pid: True) is False
+        assert (
+            classify_holder(holder, lambda pid: True, lambda pid: "222")
+            is HolderVerdict.STALE
+        )
 
     def test_a_matching_marker_keeps_the_holder_live(self, monkeypatch):
-        import Gepetto.EC.bootstrap.lock as module
+        import Gepetto.EC.mainhost_lifecycle.guard as module
 
         monkeypatch.setattr(module, "process_start_marker", lambda pid: "111")
         holder = LockHolder(4242, "campaign:same", "then", start_marker="111")
@@ -430,18 +448,19 @@ class TestProcessInstanceMarker:
         holder = LockHolder(4242, "campaign:old", "then", start_marker="111")
         assert holder_is_live(holder, lambda pid: False) is False
 
-    def test_a_holder_without_a_marker_falls_back_to_the_pid_check(self):
-        # Written by a build that could not measure one: degrade, never refuse.
+    def test_a_holder_without_a_marker_is_unknown_when_the_pid_is_live(self):
         holder = LockHolder(4242, "campaign:old", "then")
-        assert holder_is_live(holder, lambda pid: True) is True
-        assert holder_is_live(holder, lambda pid: False) is False
+        assert holder_is_live(holder, lambda pid: True) is False
+        assert classify_holder(holder, lambda pid: True) is HolderVerdict.UNKNOWN
+        assert classify_holder(holder, lambda pid: False) is HolderVerdict.STALE
 
-    def test_an_unmeasurable_marker_now_falls_back_to_the_pid_check(self, monkeypatch):
-        import Gepetto.EC.bootstrap.lock as module
+    def test_an_unmeasurable_current_marker_is_unknown_not_live(self, monkeypatch):
+        import Gepetto.EC.mainhost_lifecycle.guard as module
 
         monkeypatch.setattr(module, "process_start_marker", lambda pid: "")
         holder = LockHolder(4242, "campaign:old", "then", start_marker="111")
-        assert holder_is_live(holder, lambda pid: True) is True
+        assert holder_is_live(holder, lambda pid: True) is False
+        assert classify_holder(holder, lambda pid: True) is HolderVerdict.UNKNOWN
 
     def test_an_acquired_lock_records_a_marker_on_windows(self, tmp_path):
         if sys.platform != "win32":
@@ -459,7 +478,7 @@ class TestProcessInstanceMarker:
     ):
         # End to end: a lock whose pid is live but is a different instance must
         # not block the next campaign.
-        import Gepetto.EC.bootstrap.lock as module
+        import Gepetto.EC.mainhost_lifecycle.guard as module
 
         monkeypatch.setattr(module, "process_start_marker", lambda pid: "current")
         path = tmp_path / "campaign.lock"
@@ -491,4 +510,7 @@ class TestProcessInstanceMarker:
         holder = LockHolder(
             unmeasurable_pid, "campaign:old", "then", start_marker="111"
         )
-        assert holder_is_live(holder, lambda pid: True) is True
+        assert holder_is_live(holder, lambda pid: True) is False
+        assert (
+            classify_holder(holder, lambda pid: True) is HolderVerdict.UNKNOWN
+        )
