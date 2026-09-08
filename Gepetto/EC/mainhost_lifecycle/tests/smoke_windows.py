@@ -50,6 +50,20 @@ ROUTER_HEALTH = "http://127.0.0.1:8000/api/health"
 EVIDENCE = Path(r"D:\Temp\bl145-ap4b-smoke.json")
 _WT = frozenset({"windowsterminal.exe", "wt.exe"})
 
+# Product Heavy load health_poll: spark.health_defaults.timeout_sec and
+# len(backoff_sec) in runtime.json. The harness wait must exceed that window
+# plus bounded warmup/overhead; it must not shorten the product contract.
+PRODUCT_HEAVY_HEALTH_TIMEOUT_SEC = 900
+PRODUCT_HEAVY_HEALTH_ATTEMPTS = 60
+BOUNDED_WARMUP_SEC = 120
+HARNESS_START_OVERHEAD_SEC = 60
+HEAVY_START_BUDGET_SEC = (
+    PRODUCT_HEAVY_HEALTH_TIMEOUT_SEC + BOUNDED_WARMUP_SEC + HARNESS_START_OVERHEAD_SEC
+)
+PREFERRED_HEAVY_PROFILES = ("vllm-qwen32b-fp4", "trt-qwen30b-moe-fp4")
+_LOAD_ACCEPTED = frozenset({200, 202})
+_STOP_ACCEPTED = frozenset({200, 202})
+
 
 class SmokeError(RuntimeError):
     pass
@@ -196,6 +210,43 @@ def _heavy_running(payload: dict) -> bool:
     return state in {"RUNNING", "READY"} and bool(instance)
 
 
+def _ac11_reacquired(instance: str, payload: dict) -> bool:
+    control = str(payload.get("control_state") or "").upper()
+    return (
+        payload.get("instance_id") == instance
+        and _heavy_running(payload)
+        and control == "CONTROLLED"
+    )
+
+
+def select_representative_profile(items: list) -> str | None:
+    """Qualified AC11 representative. Never profiles[0]."""
+    present = {
+        str(item.get("id") or "")
+        for item in items
+        if isinstance(item, dict)
+    }
+    for profile_id in PREFERRED_HEAVY_PROFILES:
+        if profile_id in present:
+            return profile_id
+    return None
+
+
+def stop_heavy(*, timeout: float = 60.0) -> tuple[int, dict]:
+    return _json(ROUTER_STOP, "POST", {}, timeout=timeout)
+
+
+def _cleanup_initiated_load() -> str | None:
+    """Return None when Router stop accepted; otherwise a failure description."""
+    try:
+        status, body = stop_heavy()
+    except Exception as error:
+        return f"{type(error).__name__}: {error}"
+    if status not in _STOP_ACCEPTED:
+        return f"HTTP {status}: {body}"
+    return None
+
+
 def establish_heavy() -> tuple[str | None, bool, str]:
     """Return (instance_id, started_here, note). Uses only Router Heavy API."""
     payload = _wait_json(
@@ -209,20 +260,37 @@ def establish_heavy() -> tuple[str | None, bool, str]:
         return None, False, f"Heavy cannot start: {payload}"
     status, profiles = _json(ROUTER_PROFILES)
     items = (profiles or {}).get("profiles") or []
-    if not items:
-        return None, False, f"no Heavy profiles ({status}): {profiles}"
-    profile_id = items[0]["id"]
+    profile_id = select_representative_profile(items)
+    if profile_id is None:
+        raise SmokeError(
+            "NO_QUALIFIED_PROFILE: neither "
+            f"{PREFERRED_HEAVY_PROFILES[0]} nor {PREFERRED_HEAVY_PROFILES[1]} "
+            f"present in Router Heavy profiles ({status}): {profiles}"
+        )
     status, body = _json(ROUTER_LOAD, "POST", {"profile_id": profile_id})
-    if status not in (200, 202):
+    if status not in _LOAD_ACCEPTED:
         return None, False, f"Heavy load refused {status}: {body}"
-    ready = _wait_json(ROUTER_STATUS, _heavy_running, timeout=600)
-    return str(ready["instance_id"]), True, f"loaded {profile_id}"
+    try:
+        ready = _wait_json(
+            ROUTER_STATUS,
+            _heavy_running,
+            timeout=HEAVY_START_BUDGET_SEC,
+        )
+        return str(ready["instance_id"]), True, f"loaded {profile_id}"
+    except Exception as error:
+        cleanup = _cleanup_initiated_load()
+        detail = (
+            f"Heavy establishment failed after accepted load of {profile_id}: {error}"
+        )
+        if cleanup is not None:
+            detail = f"{detail}; CLEANUP_FAILED: {cleanup}"
+        raise SmokeError(detail) from error
 
 
 def restore_heavy(started_here: bool) -> None:
     if not started_here:
         return
-    _json(ROUTER_STOP, "POST", {})
+    stop_heavy()
 
 
 def main() -> int:
@@ -243,6 +311,7 @@ def main() -> int:
             raise SmokeError("no Windows Terminal process after start")
         evidence["steps"].append(require("status-1", gepetto("status"), 0))
 
+        evidence["heavy"]["start_budget_sec"] = HEAVY_START_BUDGET_SEC
         instance, heavy_started, heavy_note = establish_heavy()
         evidence["heavy"]["note"] = heavy_note
         evidence["heavy"]["before"] = instance
@@ -253,7 +322,7 @@ def main() -> int:
             _wait_json(ROUTER_HEALTH, lambda body: True, timeout=60)
             after = _wait_json(
                 ROUTER_STATUS,
-                lambda body: body.get("instance_id") == instance and _heavy_running(body),
+                lambda body: _ac11_reacquired(instance, body),
                 timeout=120,
             )
             evidence["heavy"]["after_router_restart"] = after.get("instance_id")
@@ -262,6 +331,12 @@ def main() -> int:
             if after.get("instance_id") != instance:
                 raise SmokeError(
                     f"Heavy incarnation changed {instance} -> {after.get('instance_id')}"
+                )
+            if str(after.get("state") or "").upper() not in {"RUNNING", "READY"}:
+                raise SmokeError(f"Heavy state {after.get('state')!r} is not RUNNING|READY")
+            if str(after.get("control_state") or "").upper() != "CONTROLLED":
+                raise SmokeError(
+                    f"Heavy control_state {after.get('control_state')!r} is not CONTROLLED"
                 )
             restore_heavy(heavy_started)
             heavy_started = False
