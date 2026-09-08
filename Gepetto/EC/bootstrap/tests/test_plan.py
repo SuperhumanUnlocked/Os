@@ -236,31 +236,26 @@ class TestOwnerAndEvidenceGate:
 
 
 # ---------------------------------------------------------------------------
-# evidence_requires gating (Caddy's proxied evidence)
+# Caddy Workbench-root evidence is independent of Access
 # ---------------------------------------------------------------------------
 
 
-class TestEvidenceRequiresGating:
-    def test_running_caddy_converges_when_its_backend_is_evaluable(self):
+class TestCaddyWorkbenchEvidence:
+    def test_running_caddy_converges_when_its_own_evidence_succeeds(self):
         result = plan(preflight=passing_preflight(), observations=all_running_observations())
         assert result.for_service("caddy").action is PlanAction.ALREADY_RUNNING
 
-    def test_running_caddy_is_blocked_when_its_backend_is_not_running(self):
-        # Proxied evidence through a dead backend proves nothing about Caddy,
-        # and a held port must not be spawned onto anyway.
+    def test_running_caddy_converges_without_access(self):
         observations = observations_with(
             router=running("router"),
             workerbee=running("workerbee"),
             m2=running("m2"),
             caddy=running("caddy"),
         )
-        result = plan(preflight=passing_preflight(), observations=observations)
-        entry = result.for_service("caddy")
-        assert entry.action is PlanAction.BLOCKED
-        assert entry.reason is BlockReason.EVIDENCE_NOT_EVALUABLE
-        assert "access" in entry.detail
+        entry = plan(preflight=passing_preflight(), observations=observations).for_service("caddy")
+        assert entry.action is PlanAction.ALREADY_RUNNING
 
-    def test_running_caddy_is_blocked_when_its_backend_evidence_failed(self):
+    def test_running_caddy_converges_when_access_evidence_failed(self):
         observations = observations_with(
             access=running("access", healthy=False),
             router=running("router"),
@@ -271,11 +266,17 @@ class TestEvidenceRequiresGating:
         entry = plan(
             preflight=passing_preflight(), observations=observations
         ).for_service("caddy")
-        assert entry.reason is BlockReason.EVIDENCE_NOT_EVALUABLE
+        assert entry.action is PlanAction.ALREADY_RUNNING
 
-    def test_evidence_requires_does_not_gate_a_caddy_that_is_being_started(self):
-        # The gate exists to qualify convergence, not to block a fresh start:
-        # Caddy's start depends only on the prior ENV export (P5).
+    def test_running_caddy_is_blocked_when_its_own_evidence_failed(self):
+        observations = observations_with(caddy=running("caddy", healthy=False))
+        entry = plan(
+            preflight=passing_preflight(), observations=observations
+        ).for_service("caddy")
+        assert entry.action is PlanAction.BLOCKED
+        assert entry.reason is BlockReason.OWNED_BUT_EVIDENCE_FAILED
+
+    def test_a_free_caddy_port_is_still_started(self):
         observations = observations_with(caddy=(free(CADDY_PORT), None, None))
         assert (
             plan(preflight=passing_preflight(), observations=observations)

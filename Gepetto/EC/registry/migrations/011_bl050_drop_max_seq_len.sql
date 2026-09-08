@@ -1,0 +1,69 @@
+-- ============================================================
+-- S0 Registry: BL-050 AP-X — drop the retired max_seq_len column
+-- ============================================================
+-- Removes the last carry-forward of the AP-2 context-source move.
+--
+-- Background:
+--   Migration 010 (BL-050 AP-2 R4) moved the context ceiling to
+--   context_ui_max and left max_seq_len in place "retained for backup
+--   round-trip". Since WO-3-B1b the column has had ZERO semantic
+--   readers: the Router projection (config/runtimes_loader.py) and M²
+--   (service.py, policy/governance_bundle.py) both read context_ui_max,
+--   and the manifest ingest was told never to write max_seq_len at all.
+--   What remained was plumbing that carried the value from one
+--   representation to another and back — the dataclass field, two column
+--   lists, the backup DTO, the classification manifest, the seed, a CLI
+--   display line and an add-instance flag — with no code anywhere that
+--   made a decision from it.
+--
+--   A retained column with no reader is a worse contract than an absent
+--   one: it looks authoritative to the next reader, it is the obvious
+--   thing to set when a ceiling needs setting, and setting it changes
+--   nothing that launches. AP-2 R4 accepted that cost while consumers
+--   were still being moved. They have all moved.
+--
+--   The DOWNSTREAM WIRE NAMES ARE NOT AFFECTED and deliberately keep the
+--   name: Router ProfileConfig.max_seq_len, HeavyProfileResponse
+--   .max_seq_len and M² UnifiedProfileDTO.max_seq_len are all fed from
+--   context_ui_max and are contracts with the UI, not with this table.
+--   This migration drops a column, not a concept.
+--
+-- DROP COLUMN mechanics:
+--   Native ALTER TABLE ... DROP COLUMN, as migration 010 used for
+--   fc_parser (SQLite >= 3.35; this workspace runs 3.53). Preconditions
+--   for the native statement all hold for max_seq_len: it is not a
+--   PRIMARY KEY, not UNIQUE, carries no CHECK constraint, is named by
+--   none of the five indices on this table, and no view or trigger
+--   references it.
+--
+-- Column count:
+--   runtime_instances before 011: 61 columns
+--   runtime_instances after  011: 60 columns
+--
+-- Pre-conditions verified on both live DBs 2026-09-07:
+--   * dev (Gepetto/var/data) and productive (D:\Gepetto_State): 6 rows
+--     each, column present as a plain INTEGER
+--   * indices on runtime_instances: sqlite_autoindex_runtime_instances_1,
+--     idx_ri_model_id, idx_ri_device, idx_ri_runtime, idx_ri_client_id,
+--     idx_ri_worker_capable — none references max_seq_len
+--   * no view and no trigger references max_seq_len
+--
+-- Data loss is intended and bounded: the values present (32768 / 16384)
+-- are the pre-AP-2 ceilings, superseded row for row by context_ui_max.
+-- Every sanctioned write already snapshots, so the pre-migration content
+-- remains recoverable from the auto-snapshot beside the database.
+--
+-- Migration runner contract:
+--   The Gepetto persistence MigrationRunner owns transactions and FK
+--   pragmas. This file therefore contains plain DDL only -- no
+--   BEGIN/COMMIT/ROLLBACK, no PRAGMA foreign_keys, no CREATE TRIGGER.
+--   See Gepetto/persistence/runner.py docstring "Migration format
+--   restrictions".
+--
+-- Concept reference: BL-050 AP-X (doc sync + cleanup), WO-X-1 M1.
+-- ============================================================
+
+-- ------------------------------------------------------------
+-- Step 1: Drop the retired context-ceiling column.
+-- ------------------------------------------------------------
+ALTER TABLE runtime_instances DROP COLUMN max_seq_len;

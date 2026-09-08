@@ -45,7 +45,6 @@ def _ri(
     model_id: str,
     runtime: str = "vllm",
     model_display_name: str = "",
-    max_seq_len: int = 32768,
     worker_capable: bool = True,
     runtime_status: str = "idle",
     worker_status: str | None = None,
@@ -67,7 +66,6 @@ def _ri(
         registered_at="2026-03-22T00:00:00Z",
         client_id=client_id,
         endpoint="http://127.0.0.1:8001" if runtime != "ollama" else None,
-        max_seq_len=max_seq_len,
         capabilities=json.dumps(caps),
         runtime_status=runtime_status,
         model_display_name=model_display_name or model_id,
@@ -251,3 +249,23 @@ class TestEdgeCases:
         ])
         result = _build_profiles_from_registry(store, s5_online=False)
         assert result == []
+
+
+class TestProfileMaxSeqLenSource:
+    """BL-050 AP-2 R4: UnifiedProfileDTO.max_seq_len keeps its WIRE NAME but
+    is sourced from context_ui_max. The DTO field name is runtime vocabulary,
+    like the Router's ProfileConfig.max_seq_len -- and since migration 011
+    (AP-X) dropped the Registry column, the name exists only on the wire.
+    Nothing to disambiguate any more; the source is simply the one column."""
+
+    def test_dto_max_seq_len_comes_from_context_ui_max(self):
+        store = _make_store([_ri("vllm-x", "nvidia/X", context_ui_max=131072)])
+        profiles = _build_profiles_from_registry(store, s5_online=False)
+        assert profiles[0].max_seq_len == 131072
+
+    def test_dto_max_seq_len_is_none_without_a_context_ceiling(self):
+        """No ceiling on the row, no ceiling on the wire -- M2 does not
+        invent one, and there is no longer a legacy column to fall back to."""
+        store = _make_store([_ri("vllm-x", "nvidia/X", context_ui_max=None)])
+        profiles = _build_profiles_from_registry(store, s5_online=False)
+        assert profiles[0].max_seq_len is None

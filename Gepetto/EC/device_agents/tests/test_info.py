@@ -30,9 +30,11 @@ from Gepetto.EC.device_agents.app.main import app
 client = TestClient(app)
 
 EXPECTED_KEYS = {
-    "agent_version", "profile_bundle_version", "release_id", "platform",
-    "target_type", "client_id", "agent_id", "device_id", "device_name",
+    "agent_version", "profile_bundle_version", "profile_bundle_id", "release_id",
+    "platform", "target_type", "client_id", "agent_id", "device_id", "device_name",
 }
+
+PROFILE_BUNDLE_ID = "a" * 64
 
 
 def _setup_all(tmp_path, monkeypatch):
@@ -46,7 +48,8 @@ def _setup_all(tmp_path, monkeypatch):
     scripts = tmp_path / "profiles" / "current" / "scripts"
     scripts.mkdir(parents=True)
     (tmp_path / "profiles" / "current" / "profile-manifest.json").write_text(
-        json.dumps({"bundle_version": "2026.07.11.1", "min_agent_version": "1.0.0",
+        json.dumps({"bundle_version": "2026.07.11.1", "min_agent_version": "1.0.8",
+                    "profile_bundle_id": PROFILE_BUNDLE_ID, "client_id": "internal_2",
                     "entries": [], "files": []}), encoding="utf-8")
     monkeypatch.setenv("GEPETTO_SCRIPTS_DIR", str(scripts))
 
@@ -140,3 +143,56 @@ def test_health_unchanged():
     d = r.json()
     assert d["status"] == "healthy"
     assert set(d.keys()) == {"status", "version", "specs_path", "specs_count"}
+
+
+# =====================================================================
+# profile_bundle_id (BL-050 AP-4 WO-4-B2, Agent 1.0.8)
+# =====================================================================
+
+
+def test_info_reports_the_profile_bundle_id(tmp_path, monkeypatch):
+    """The deploy asks /info for exactly this after a profiles-only flip."""
+    _setup_all(tmp_path, monkeypatch)
+    d = client.get("/info").json()
+    assert d["profile_bundle_id"] == PROFILE_BUNDLE_ID
+    # Both come from the same manifest, reached through profiles/current.
+    assert d["profile_bundle_version"] == "2026.07.11.1"
+
+
+def test_profile_bundle_id_is_null_for_a_release_that_predates_it(tmp_path, monkeypatch):
+    """A profile release built before AP-4 carries no such field. Reporting null
+    is honest; the probe treats it as 'cannot verify', not as a mismatch."""
+    _setup_all(tmp_path, monkeypatch)
+    manifest = tmp_path / "profiles" / "current" / "profile-manifest.json"
+    manifest.write_text(
+        json.dumps({"bundle_version": "2026.07.11.1", "min_agent_version": "1.0.0",
+                    "entries": [], "files": []}),
+        encoding="utf-8",
+    )
+    d = client.get("/info").json()
+    assert d["profile_bundle_id"] is None
+    assert d["profile_bundle_version"] == "2026.07.11.1"
+
+
+def test_profile_bundle_id_is_null_without_a_profiles_layout(tmp_path, monkeypatch):
+    monkeypatch.delenv("GEPETTO_SCRIPTS_DIR", raising=False)
+    d = client.get("/info").json()
+    assert d["profile_bundle_id"] is None
+    assert d["profile_bundle_version"] is None
+
+
+def test_agent_version_is_one_zero_eight():
+    """profile_bundle_id arrives with 1.0.8; the min_agent_version floor a
+    generated profile bundle carries names that version, so the two must agree."""
+    from Gepetto.EC.device_agents.app import __version__
+    from Gepetto.EC.device_agents.deploy.manifests import (
+        DEFAULT_MIN_AGENT_VERSION,
+        ProfileManifest,
+        check_min_agent_version,
+    )
+
+    assert __version__ == DEFAULT_MIN_AGENT_VERSION == "1.0.8"
+    floor = ProfileManifest(bundle_version="1", entries=[], files=[])
+    assert floor.min_agent_version == "1.0.8"
+    assert check_min_agent_version(floor, __version__) is True
+    assert check_min_agent_version(floor, "1.0.7") is False

@@ -47,7 +47,6 @@ def _make_instance(**overrides) -> RuntimeInstance:
         client_id="internal_2",
         model_display_name="Qwen3 8B",
 
-        max_seq_len=32768,
         worker_capable=True,
 
         context_max_technical=32768,

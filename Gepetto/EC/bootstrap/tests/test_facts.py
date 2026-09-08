@@ -29,6 +29,7 @@ import pytest
 
 from Gepetto.EC.bootstrap.facts import (
     SERVICE_FACTS,
+    WORKBENCH_UI,
     CwdAnchor,
     EvidenceKind,
     LaunchKind,
@@ -77,7 +78,7 @@ class TestDeclaredContract:
             ("router", "services.router.port", "/api/health"),
             ("workerbee", "services.workerbee.port", "/health"),
             ("m2", "services.m2.port", "/health"),
-            ("caddy", "services.caddy.port", "/access/health"),
+            ("caddy", "services.caddy.port", "/"),
         ],
     )
     def test_port_and_evidence_target(self, identity, port_path, evidence_suffix):
@@ -93,20 +94,27 @@ class TestDeclaredContract:
         ]
         assert executables == ["caddy"]
 
-    def test_only_caddy_uses_proxied_evidence(self):
+    def test_no_managed_service_uses_proxied_evidence(self):
         proxied = [
             item.identity
             for item in SERVICE_FACTS
             if item.startup_evidence.kind is EvidenceKind.PROXIED_URL
         ]
-        assert proxied == ["caddy"]
+        assert proxied == []
 
-    def test_caddy_start_depends_on_nothing_but_its_evidence_requires_a_backend(self):
-        # P5/D3: Caddy's *start* needs only the prior ENV export; the backend
-        # relation is an evidence relation, not a start dependency.
+    def test_caddy_evidence_is_the_workbench_root_with_no_backend_prerequisite(self):
         caddy = fact_for("caddy")
         assert caddy.depends_on == ()
-        assert caddy.startup_evidence.evidence_requires == ("access",)
+        assert caddy.startup_evidence.kind is EvidenceKind.URL
+        assert caddy.startup_evidence.target == WORKBENCH_UI
+        assert caddy.startup_evidence.evidence_requires == ()
+
+    def test_access_keeps_independent_health_evidence(self):
+        access = fact_for("access")
+        assert access.bootstrap_required is True
+        assert access.startup_evidence.kind is EvidenceKind.URL
+        assert access.startup_evidence.target.endswith("/health")
+        assert access.startup_evidence.evidence_requires == ()
 
     def test_only_the_services_that_need_env_declare_it(self):
         # Caddy dereferences its keys in the Caddyfile. Router connectivity is

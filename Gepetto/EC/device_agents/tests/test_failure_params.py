@@ -24,6 +24,14 @@ from Gepetto.EC.device_agents.app.core.spec_loader import (
     placeholder_key,
 )
 
+
+@pytest.fixture(autouse=True)
+def _generated_specs(tmp_path_factory, monkeypatch):
+    """Specs are generated since BL-050 AP-4; there are none in the tree to read."""
+    from ._release_fixture import bind_generated_specs
+
+    return bind_generated_specs(tmp_path_factory, monkeypatch)
+
 SHIPPED_PROFILES = ("vllm-qwen32b-fp4", "trt-gptoss120b")
 
 
@@ -106,8 +114,9 @@ class TestFallbackReconstruction:
         spec = load_spec("vllm-qwen32b-fp4")
         params = _build_effective_params_from_argv(spec, [])
 
-        # Only kv_cache_budget is defaulted by the spec contract.
-        assert params == {"gpu_memory_utilization": 0.85}
+        # Only kv_cache_budget is defaulted by the spec contract, and its value
+        # is the Registry's ruled default (D7) rather than a literal here.
+        assert params == {"gpu_memory_utilization": spec["defaults"]["kv_cache_budget"]}
 
     def test_non_numeric_argv_is_kept_verbatim(self):
         spec = load_spec("vllm-qwen32b-fp4")

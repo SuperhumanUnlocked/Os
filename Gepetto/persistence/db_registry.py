@@ -31,13 +31,19 @@ import triggers no snapshot/recovery import.
 """
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
 from Gepetto.persistence.runner import MigrationError, MigrationRunner
+from Gepetto.persistence.state_root import registry_db_path
 
 # db_registry.py -> persistence -> Gepetto -> repo root.
+#
+# Still the anchor for the CODE-relative members of every DbSpec —
+# migrations_dir, manifest_path, baseline_path and seeds_dir are source
+# artifacts that travel with the checkout. Only `db_path` is live state, and
+# for the registry it now comes from the configured state root instead.
 _REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 
 
@@ -71,13 +77,29 @@ class DbSpec:
     baseline_path: Path | None = None
 
 
-_DEFAULT_DB_REGISTRY: dict[str, DbSpec] = {
-    "registry": DbSpec(
+# Built spec, cached against the path it was built from (see below).
+_REGISTRY_SPEC_CACHE: tuple[Path, DbSpec] | None = None
+
+
+def _registry_spec() -> DbSpec:
+    """The registry DbSpec, with ``db_path`` resolved from the state root.
+
+    Built on access rather than at import: resolving the state root reads the
+    runtime config, and this module is the import-light seam every EC/MK domain
+    pulls in. An import-time constant here would make `import db_registry` a
+    config read — and would freeze the answer before a test could redirect it.
+
+    The result is cached against the path it was built from, so repeated access
+    returns the same object (call sites `dataclasses.replace` it) while a
+    ``reset_state_root_cache`` that genuinely moves the root is still followed.
+    """
+    global _REGISTRY_SPEC_CACHE
+    db_path = registry_db_path()
+    if _REGISTRY_SPEC_CACHE is not None and _REGISTRY_SPEC_CACHE[0] == db_path:
+        return _REGISTRY_SPEC_CACHE[1]
+    spec = DbSpec(
         name="registry",
-        db_path=(
-            _REPO_ROOT / "Gepetto" / "EC" / "registry"
-            / "data" / "registry.db"
-        ),
+        db_path=db_path,
         migrations_dir=(
             _REPO_ROOT / "Gepetto" / "EC" / "registry" / "migrations"
         ),
@@ -92,7 +114,15 @@ _DEFAULT_DB_REGISTRY: dict[str, DbSpec] = {
             _REPO_ROOT / "Gepetto" / "EC" / "registry" / "seeds"
             / "registry_baseline.json"
         ),
-    ),
+    )
+    _REGISTRY_SPEC_CACHE = (db_path, spec)
+    return spec
+
+
+# The specs whose db_path is NOT yet on the state root. BL-050 AP-3 moved the
+# registry only; governance and access keep their code-relative live state and
+# are deliberately untouched here (each is its own domain's move to make).
+_STATIC_DB_REGISTRY: dict[str, DbSpec] = {
     "governance": DbSpec(
         name="governance",
         db_path=(
@@ -130,6 +160,43 @@ _DEFAULT_DB_REGISTRY: dict[str, DbSpec] = {
         schema_owner="EC",
     ),
 }
+
+# Names in registry order. `registry` first as before, so `sorted()`-free
+# iteration and the CLI's `--db` choice list keep their previous shape.
+_DB_NAMES = ("registry", *_STATIC_DB_REGISTRY)
+
+
+class _DbRegistry(Mapping[str, DbSpec]):
+    """Read-only registry of managed databases, ``registry`` resolved lazily.
+
+    A ``Mapping`` rather than a ``dict`` so the one spec whose ``db_path`` is
+    configuration (``registry``) is built on access, while the rest stay the
+    import-time constants they were. Every consumer form already in use --
+    ``reg[name]``, ``name in reg``, ``sorted(reg)``, ``reg.keys()``,
+    passing it whole into ``main(db_registry=...)`` -- works unchanged; the
+    only capability withdrawn is mutation, which nothing did.
+    """
+
+    __slots__ = ()
+
+    def __getitem__(self, name: str) -> DbSpec:
+        if name == "registry":
+            return _registry_spec()
+        return _STATIC_DB_REGISTRY[name]
+
+    def __iter__(self):
+        return iter(_DB_NAMES)
+
+    def __len__(self) -> int:
+        return len(_DB_NAMES)
+
+    def __repr__(self) -> str:
+        # Deliberately does NOT resolve `registry`: a repr in a log line or a
+        # debugger must not be the thing that triggers a config read.
+        return f"{type(self).__name__}({', '.join(_DB_NAMES)})"
+
+
+_DEFAULT_DB_REGISTRY: Mapping[str, DbSpec] = _DbRegistry()
 
 
 # Public alias so tests read the one expected_version source

@@ -13,7 +13,7 @@
 # Summary: >
 #   The concept-v1.4 operational amendments as revised: a
 #   terminally-failed plan is answered without taking the lock, the Workbench UI
-#   opens only when the campaign actually started something, the observe phase
+#   opens on a successful START even when nothing was newly started, the observe phase
 #   probes only ports that can use the answer and does so concurrently, each
 #   pre-spawn phase announces itself and is timed into the campaign record, and
 #   the report is the single exit-code authority.
@@ -33,9 +33,8 @@ Each class answers one smoke finding:
 * **L1 order** — acquiring the lock first let `FAILED(cause=CONFLICT)` print over
   the top of the real `PREFLIGHT_FAILED`. A plan that already failed mutates
   nothing, so it is answered before the lock is touched.
-* **browser parity** — the launcher opened the UI after health success; the new
-  path did not, leaving the operator with a `READY` and no way in. Narrowed
-  since: only a campaign that actually started something opens it.
+* **browser parity** — a successful START opens the Workbench even when every
+  process was already running. Failed START does not.
 * **observe cost** — five serial 2s evidence probes against ports with no
   listener were the whole fresh-start latency gap.
 * **progress** — the pre-spawn phases ran silently for seconds, and a start that
@@ -185,15 +184,11 @@ class TestBrowserParity:
         _, _, _, opened = drive(CampaignVerdict.FAILED, CampaignCause.BLOCKED)
         assert opened == []
 
-    def test_convergence_does_not_open_the_ui(self, tmp_path):
-        """Operator ruling (WO-3 D2), reversing the WO-2 pin.
+    def test_convergence_still_opens_the_ui(self, tmp_path):
+        """A converged READY START still opens the Workbench.
 
-        A converging operator is already looking at the Workbench; WO-2 opened a
-        second window at them for it. The trigger is therefore "did this
-        campaign actually start something", not "did it end well".
-
-        Driven from a REAL converged campaign, so the `living` records carry the
-        genuine `started_by_this_campaign=False` rather than a hand-built flag.
+        Driven from a REAL converged campaign, so the `living` records carry
+        genuine `started_by_this_campaign=False`.
         """
         converged = apply(
             start_plan(dict.fromkeys(PORTS, PlanAction.ALREADY_RUNNING)),
@@ -209,7 +204,7 @@ class TestBrowserParity:
             campaign=lambda: converged,
             open_ui=lambda: opened.append("opened") or "",
         )
-        assert opened == [], "opened a browser at an operator who already had one"
+        assert opened == ["opened"]
 
     def test_a_real_fresh_start_does_open_the_ui(self, tmp_path):
         """The other half of the ruling, from a real campaign that spawned."""
@@ -233,10 +228,10 @@ class TestBrowserParity:
 
         assert cli._should_open_ui(result) is True
 
-    def test_a_success_that_started_nothing_never_opens(self):
-        """The rule stated directly, for both successful terminals."""
+    def test_a_success_opens_regardless_of_started_here(self):
+        """Explicit START SUCCESS|DEGRADED opens even when nothing was spawned."""
         for verdict in (CampaignVerdict.READY, CampaignVerdict.DEGRADED_USABLE):
-            assert cli._should_open_ui(report(verdict, started_here=False)) is False
+            assert cli._should_open_ui(report(verdict, started_here=False)) is True
             assert cli._should_open_ui(report(verdict, started_here=True)) is True
 
     def test_the_ui_opens_after_the_report_is_rendered(self):

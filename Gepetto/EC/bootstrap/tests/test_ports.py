@@ -240,9 +240,11 @@ class TestFactResolution:
         url = resolve_placeholders(fact_for("access").startup_evidence.target, make_context())
         assert url == f"http://127.0.0.1:{ACCESS_PORT}/health"
 
-    def test_caddy_proxied_evidence_targets_the_caddy_port(self):
-        from Gepetto.EC.bootstrap.facts import resolve_placeholders
+    def test_caddy_evidence_targets_the_workbench_root(self):
+        from Gepetto.EC.bootstrap.facts import WORKBENCH_UI, resolve_placeholders
 
-        url = resolve_placeholders(fact_for("caddy").startup_evidence.target, make_context())
-        assert url == f"http://127.0.0.1:{CADDY_PORT}/access/health"
+        fact = fact_for("caddy")
+        url = resolve_placeholders(fact.startup_evidence.target, make_context())
+        assert fact.startup_evidence.target == WORKBENCH_UI
+        assert url == f"http://127.0.0.1:{CADDY_PORT}/"
         assert CADDY_CMD  # the live shape this signature was taken from

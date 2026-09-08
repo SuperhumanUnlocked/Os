@@ -39,8 +39,12 @@ import pytest
 from Gepetto.EC.bootstrap import __main__ as cli
 from Gepetto.EC.bootstrap.planning import CampaignCause, CampaignVerdict
 from Gepetto.EC.bootstrap.report import CampaignReport
-from Gepetto.EC.mainhost_lifecycle.models import LifecycleVerb
-from Gepetto.EC.mainhost_lifecycle.operations import ExitClass, OperationResult
+from Gepetto.EC.mainhost_lifecycle.models import LifecycleState, LifecycleVerb
+from Gepetto.EC.mainhost_lifecycle.operations import (
+    ExitClass,
+    OperationResult,
+    ServiceOutcome,
+)
 
 TERMINALS = [
     pytest.param(CampaignVerdict.READY, CampaignCause.NONE, cli.EXIT_READY, id="READY-0"),
@@ -226,6 +230,80 @@ class TestStartVerb:
         assert "FAILED" in out
         assert "CONFLICT" in out
         assert "synthetic FAILED" in out
+
+
+class TestBrowserDispatch:
+    def test_start_success_opens_the_ui(self):
+        opened: list[int] = []
+        run("start", campaign=lambda: report(CampaignVerdict.READY), opened=opened)
+        assert opened == [1]
+
+    def test_start_degraded_opens_the_ui(self):
+        opened: list[int] = []
+        run(
+            "start",
+            campaign=lambda: report(CampaignVerdict.DEGRADED_USABLE),
+            opened=opened,
+        )
+        assert opened == [1]
+
+    def test_failed_start_does_not_open_the_ui(self):
+        opened: list[int] = []
+        run(
+            "start",
+            campaign=lambda: report(CampaignVerdict.FAILED, CampaignCause.BLOCKED),
+            opened=opened,
+        )
+        assert opened == []
+
+    def test_operation_start_success_opens_with_zero_new_processes(self):
+        opened: list[int] = []
+        already = (
+            ServiceOutcome(
+                service_id="caddy", state=LifecycleState.READY, started_here=False,
+            ),
+        )
+        run(
+            "start",
+            lifecycle=lambda name, scope=(), progress=None: operation(
+                name, scope, exit_class=ExitClass.SUCCESS, services=already
+            ),
+            opened=opened,
+        )
+        assert opened == [1]
+
+    def test_operation_start_degraded_opens_with_zero_new_processes(self):
+        opened: list[int] = []
+        already = (
+            ServiceOutcome(
+                service_id="caddy", state=LifecycleState.READY, started_here=False,
+            ),
+        )
+        run(
+            "start",
+            lifecycle=lambda name, scope=(), progress=None: operation(
+                name, scope, exit_class=ExitClass.DEGRADED, services=already
+            ),
+            opened=opened,
+        )
+        assert opened == [1]
+
+    def test_operation_failed_start_does_not_open_the_ui(self):
+        opened: list[int] = []
+        run(
+            "start",
+            lifecycle=lambda name, scope=(), progress=None: operation(
+                name, scope, exit_class=ExitClass.FAILED
+            ),
+            opened=opened,
+        )
+        assert opened == []
+
+    @pytest.mark.parametrize("verb", ["status", "stop", "restart"])
+    def test_status_stop_restart_do_not_open_the_ui(self, verb):
+        opened: list[int] = []
+        run(verb, opened=opened)
+        assert opened == []
 
 
 class TestLifecycleVerbs:

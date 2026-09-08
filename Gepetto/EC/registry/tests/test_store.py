@@ -167,10 +167,10 @@ class TestInstanceAdd:
             port=8001,
             start_script="vllm_qwen32b_start.sh",
             stop_script="vllm_stop.sh",
-            max_seq_len=32768,
             capabilities=caps,
             worker_capable=True,
-            fc_parser="hermes",
+            tool_parser="hermes",
+            reasoning_parser="qwen3",
             context_max_technical=32768,
             context_ui_max=32768,
             kv_cache_budget_max_technical=0.95,
@@ -200,7 +200,8 @@ class TestInstanceAdd:
         assert got.container_image == "nvcr.io/nvidia/vllm:26.02-py3"
         assert got.port == 8001
         assert got.worker_capable is True
-        assert got.fc_parser == "hermes"
+        assert got.tool_parser == "hermes"
+        assert got.reasoning_parser == "qwen3"
         assert got.context_ui_max == 32768
         assert got.kv_cache_dtype == "fp8_e5m2"
         assert got.worker_status == "recommended"
@@ -319,7 +320,8 @@ class TestInstanceUpdate:
             "vllm-qwen32b-fp4",
             client_id="internal_2",
             worker_capable=True,
-            fc_parser="hermes",
+            tool_parser="hermes",
+            reasoning_parser="qwen3",
             context_max_technical=65536,
             context_ui_max=32768,
             kv_cache_dtype="fp8_e5m2",
@@ -334,7 +336,8 @@ class TestInstanceUpdate:
         got = store.get_instance("vllm-qwen32b-fp4")
         assert got.client_id == "internal_2"
         assert got.worker_capable is True
-        assert got.fc_parser == "hermes"
+        assert got.tool_parser == "hermes"
+        assert got.reasoning_parser == "qwen3"
         assert got.context_ui_max == 32768
         assert got.worker_status == "recommended"
         assert got.cli_flags_dict == {"--max-num-seqs": 32}
@@ -391,12 +394,12 @@ class TestInstanceUpdate:
         store.update_instance(
             "vllm-qwen32b-fp4",
             port=9001,
-            max_seq_len=16384,
+            context_ui_max=16384,
             warmup_timeout_sec=60,
         )
         got = store.get_instance("vllm-qwen32b-fp4")
         assert got.port == 9001
-        assert got.max_seq_len == 16384
+        assert got.context_ui_max == 16384
         assert got.warmup_timeout_sec == 60
 
 

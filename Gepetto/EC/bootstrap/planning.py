@@ -142,6 +142,18 @@ class CampaignCause(StrEnum):
     # reached its startup evidence. Declared here so the campaign vocabulary is
     # complete in one place rather than growing a second dialect in AP-2.
     STARTUP_FAILURE = "STARTUP_FAILURE"
+    # Produced by apply, BL-050 AP-3 WO-3-B3: the out-of-process profile
+    # reconcile refused or could not be run. Declared HERE, beside the other
+    # campaign-level causes, for the reason the comment above already gives --
+    # the alternative is a second dialect in a second module, and an operator
+    # reading a FAILED report should find every cause it can carry in one
+    # enumeration.
+    #
+    # Distinct from PREFLIGHT_FAILED although the two sit next to each other in
+    # `apply`: a failed preflight means the databases are not fit to serve, and
+    # a failed reconcile means the devices cannot be given what the Registry
+    # says they should have. Same verdict, different thing to go and fix.
+    PROFILE_RECONCILE_FAILED = "PROFILE_RECONCILE_FAILED"
     # Produced by the apply-level exception boundary: the campaign hit something
     # nobody classified. It is still a *classified* terminal, because the
     # alternative is a raw traceback on the operator's console, no report and no

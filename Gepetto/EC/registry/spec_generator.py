@@ -11,20 +11,25 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "Generate Agent Spec YAML from Registry DB — pending BL-050 reactivation."
+# Summary: "Agent Spec YAML serialisation helpers; generation entry points live in registry/generator/."
 # DocID: "a1b2c3d4e5f6789012345678901abcd1"
 # Visibility: "Visible"
 # Calls: ["Gepetto.EC.Registry"]
 # DependsOn: ["pip:pyyaml"]
 # ---
 """
-S0 Spec Generator — Registry → Agent Spec YAML.
+S0 Spec serialisation helpers — Registry → Agent Spec YAML.
 
-The three public functions (generate_spec, generate_specs, verify_specs)
-raise NotImplementedError pending BL-050 (Profile Generator) reactivation.
-Helper functions (_derive_filename, _spec_to_yaml, _build_reference_index,
-_compare_specs, _truncate) and the result dataclasses (SpecResult,
-VerifyResult) remain available for reuse.
+Reactivated by BL-050 AP-2 WO-2-B3: the generation entry points now live in
+``Gepetto/EC/registry/generator/`` (``generate_client_release``,
+``verify_specs``), which imports ``_derive_filename`` and ``_spec_to_yaml``
+from here so the filename rule and the YAML rendering have one home. The
+former NotImplementedError stubs are gone — leaving them would point at a
+reactivation that has happened.
+
+``_build_reference_index`` / ``_compare_specs`` / ``_truncate`` and the
+result dataclasses remain for comparing a generated release against a
+reference tree.
 """
 from __future__ import annotations
 
@@ -35,8 +40,6 @@ from typing import Any, Optional
 
 import yaml
 
-from Gepetto.EC.registry.models import RuntimeInstance
-from Gepetto.EC.registry.store import RegistryStore
 
 logger = logging.getLogger(__name__)
 
@@ -55,13 +58,6 @@ class VerifyResult:
     filename: str
     match: bool
     differences: list[str]
-
-
-def _build_spec_dict(instance: RuntimeInstance) -> dict[str, Any]:
-    raise NotImplementedError(
-        "spec_generator._build_spec_dict is pending BL-050 (Profile Generator) "
-        "reactivation."
-    )
 
 
 def _spec_to_yaml(spec: dict[str, Any], runtime_profile_id: str) -> str:
@@ -89,32 +85,6 @@ def _derive_filename(runtime_profile_id: str) -> str:
     """Derive the YAML filename from runtime_profile_id: the Registry PK used
     directly as filename, with a .yaml extension."""
     return runtime_profile_id + ".yaml"
-
-
-def generate_spec(instance: RuntimeInstance) -> tuple[str, str]:
-    raise NotImplementedError(
-        "spec_generator.generate_spec is pending BL-050 reactivation."
-    )
-
-
-def generate_specs(
-    store: RegistryStore,
-    output_dir: Path,
-    *,
-    overwrite: bool = True,
-) -> list[SpecResult]:
-    raise NotImplementedError(
-        "spec_generator.generate_specs is pending BL-050 reactivation."
-    )
-
-
-def verify_specs(
-    store: RegistryStore,
-    reference_dir: Path,
-) -> list[VerifyResult]:
-    raise NotImplementedError(
-        "spec_generator.verify_specs is pending BL-050 reactivation."
-    )
 
 
 def _build_reference_index(

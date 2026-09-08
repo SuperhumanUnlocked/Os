@@ -76,7 +76,10 @@ POST /execute {message, runtime, model_id, ...}
 Worker-governance fields (`worker_status`, `default_max_tokens`, `default_temperature`, `worker_context_limit`, `worker_capable`) live on `runtime_instances` columns in `EC/registry/data/registry.db` — read at request time.
 
 `runtime_context_ceiling` is a derived launch-conformance projection:
-M² emits the Registry-owned `max_seq_len` only when that same row is `RUNNING`.
+M² emits the Registry-owned ceiling `context_ui_max` only when that same row is
+`RUNNING`. The legacy `max_seq_len` column is retained for backup round-trip and
+is not read by M² (BL-050 AP-2 R4); `UnifiedProfileDTO.max_seq_len` keeps its
+wire name but carries the `context_ui_max` value.
 For OFF/LOADING/ERROR rows it emits `None`. Router records RUNNING only after
 validated Agent resolve, successful exec, health, and warmup.
 

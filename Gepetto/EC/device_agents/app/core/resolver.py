@@ -289,14 +289,21 @@ def resolve(request: ResolveRequest) -> ResolveResponse:
         if "batch_size" in effective:
             flags_human.append(f"--max_batch_size {effective['batch_size']}")
     
-    # Notes from spec metadata
+    # Notes about the RUNTIME's behaviour, derived from `runtime` alone.
+    #
+    # BL-050 AP-5 WO-5-B0 M5: the `metadata.vram_estimate` note is gone. It was
+    # read from hand-authored Spark Specs and no producer survives — generated
+    # Specs carry `metadata.profile_revision` and nothing else, and no Registry
+    # column holds a VRAM figure. Keeping the branch would have made the note
+    # appear or vanish according to which Spec generation a device happened to
+    # be on, which is worse than not offering the estimate at all. Do not
+    # reintroduce it from a default or a heuristic: an invented VRAM number in
+    # an operator preview is read as a measurement.
     notes = []
-    metadata = spec.get("metadata", {})
     if runtime == "vllm":
         notes.append("vLLM uses pre-allocation strategy; VRAM may jump upfront.")
-    if metadata.get("vram_estimate"):
-        notes.append(f"Estimated VRAM: {metadata['vram_estimate']}")
-    
+
+
     preview = PreviewBlock(
         profile_id=request.profile_id,
         runtime=runtime,

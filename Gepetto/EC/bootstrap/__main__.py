@@ -38,10 +38,11 @@ own usage conventions. There is no `--force`.
 **Exit codes** come from `OperationResult.exit_code` (D7). `2` stays on this
 side for usage/entry failure, matching `gepetto.cmd` AC6(a).
 
-After a successful START that actually started something, this module opens the
-Workbench UI in the default browser. Config owns the address and whether it
-happens; a browser that will not open is a warning on stderr, never a failed
-operation.
+After a successful START (SUCCESS or DEGRADED), this module opens the
+Workbench UI in the default browser even when nothing was newly started.
+Config owns the address and whether it happens; a browser that will not open
+is a warning on stderr, never a failed operation. STATUS, STOP and RESTART
+do not open the UI.
 """
 
 from __future__ import annotations
@@ -260,20 +261,16 @@ _UI_OPERATION = frozenset({ExitClass.SUCCESS, ExitClass.DEGRADED})
 def _should_open_ui(result: CampaignReport | OperationResult) -> bool:
     """Whether START should put a Workbench in front of the operator.
 
-    A successful terminal is necessary but not sufficient: the operation must
-    also have actually started something. An operator running `start` against a
-    stack that is already up is converging, and already has the UI open; opening
-    a second window at them is noise, not service.
+    A successful START (SUCCESS/DEGRADED, or READY/DEGRADED_USABLE on the
+    campaign seam) opens the UI even when every process was already running:
+    the operator asked to start, Workbench-root evidence succeeded, and they
+    need the window. Failed START does not. STATUS, STOP and RESTART do not.
     """
     if isinstance(result, OperationResult):
         if result.verb is not LifecycleVerb.START:
             return False
-        if result.exit_class not in _UI_OPERATION:
-            return False
-        return any(item.started_here for item in result.services)
-    if result.verdict not in _UI_CAMPAIGN:
-        return False
-    return any(service.started_by_this_campaign for service in result.living)
+        return result.exit_class in _UI_OPERATION
+    return result.verdict in _UI_CAMPAIGN
 
 
 def workbench_url(config: RuntimeConfig | None) -> str:

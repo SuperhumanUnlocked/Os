@@ -211,6 +211,8 @@ class TestStatusReadonly:
         assert result.exit_class is ExitClass.SUCCESS
 
     def test_status_projects_ready_stopped_blocked_conflict_unknown(self, tmp_path):
+        # Access missing evidence is BLOCKED; Caddy's own Workbench-root
+        # evidence succeeds independently, so Caddy is READY.
         ops = engine(
             tmp_path,
             observe=lambda context, facts=None: observations(
@@ -223,7 +225,7 @@ class TestStatusReadonly:
         by_id = {item.service_id: item.state for item in result.services}
         assert by_id["workerbee"] is LifecycleState.READY
         assert by_id["access"] is LifecycleState.BLOCKED
-        assert by_id["caddy"] is LifecycleState.BLOCKED
+        assert by_id["caddy"] is LifecycleState.READY
         assert by_id["router"] is LifecycleState.CONFLICT
         assert by_id["m2"] is LifecycleState.STOPPED
         assert result.exit_class is ExitClass.FAILED
@@ -233,9 +235,12 @@ class TestStatusReadonly:
         )
 
     def test_status_blocked_without_conflict_is_degraded(self, tmp_path):
+        # Caddy's own root evidence is missing; Access is not in scope.
         result = engine(
             tmp_path,
-            observe=lambda context, facts=None: observations(present=("caddy",)),
+            observe=lambda context, facts=None: observations(
+                present=("caddy",), missing_evidence=("caddy",),
+            ),
         ).status(("caddy",))
         assert result.services[0].state is LifecycleState.BLOCKED
         assert result.exit_class is ExitClass.DEGRADED

@@ -84,6 +84,8 @@ from Gepetto.E3.quality.catalog_capabilities import (
     MAINHOST_LIFECYCLE_ROOT,
     MK_OWNER,
     MK_ROOT,
+    PROFILES_OWNER,
+    PROFILES_ROOT,
     REGISTRY_OWNER,
     REGISTRY_ROOT,
     ROUTER_OWNER,
@@ -114,6 +116,8 @@ CAPABILITIES = {
         CAPABILITY_PREFIXES[MAINHOST_LIFECYCLE_OWNER], MAINHOST_LIFECYCLE_ROOT,
         "Gepetto/EC/mainhost_lifecyclekit/thing.py",
     ),
+    PROFILES_OWNER: (CAPABILITY_PREFIXES[PROFILES_OWNER], PROFILES_ROOT,
+                     "Gepetto/EC/profileskit/thing.py"),
 }
 OWNERS = sorted(CAPABILITIES)
 

@@ -90,7 +90,7 @@ def _store(tmp_path, rows):
             endpoint="http://127.0.0.1:8001",
             health_url="http://127.0.0.1:8001/health",
             container_name=CONTAINER, start_script="s.sh", stop_script="x.sh",
-            max_seq_len=32768, capabilities=_CAPABILITIES,
+            context_ui_max=32768, capabilities=_CAPABILITIES,
             model_display_name="Test", runtime_status="OFF",
         )
         fields.update(extra)

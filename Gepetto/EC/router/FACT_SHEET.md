@@ -154,7 +154,8 @@ Control is not persisted; it is reconstructed at startup from Registry rows + a 
 
 Heavy profiles and Ollama models come from S0 Registry DB
 (`EC/registry/data/registry.db`). RuntimeManager reads per-request via a fresh
-`RegistryStore`. Registry owns Heavy `max_seq_len`, all four known capability
+`RegistryStore`. Registry owns the Heavy context ceiling (`context_ui_max`,
+projected as `ProfileConfig.max_seq_len`), all four known capability
 flags, and warmup values. Router validates those facts and projects them
 directly: missing/invalid sequence length or capability data raises sanitized
 `RegistryProfileProjectionError`. Router supplies no `8192`, capability, or
@@ -194,7 +195,8 @@ context; Registry Heavy port/path/health facts remain unchanged.
 ## Key Concepts
 
 - **Heavy Slot:** Exclusive GPU slot — only one vLLM/TRT container at a time
-- **ProfileConfig:** strict projection model; Registry-owned `max_seq_len`,
+- **ProfileConfig:** strict projection model; the Registry-owned context
+  ceiling (`context_ui_max` -> `ProfileConfig.max_seq_len`),
   `WarmupConfig`, and all known `CapabilitiesConfig` flags are required
 - **Alive-Guard:** `_health.is_container_running` (`/runtime/container/{name}/running`) aborts a health poll early when the container exited. Boolean compatibility probe, NOT a reconciliation observer: no incarnation identity, so a workload recreated between two polls reads as one uninterrupted run. Kept and structurally confined — one caller inside `_health.py` (`health_poll`), and no other `core/` module may address the boolean endpoint in code
 - **Physical Runtime Observation (BL-143):** `core/_observation.observe_runtime(agent_url, workload_name)` → `RuntimeObservation` from Agent `GET /runtime/workload/{name}/observation`. Typed, device-neutral: `presence` · `instance_id` (present **iff** `ALIVE`, exact-comparison, differs after a recreate) · `readiness` · `physical_evidence` · `observed_at`. TOTAL — every failure (transport, timeout, HTTP, non-JSON, schema, wrong workload) yields `INDETERMINATE` with a diagnostic, never `ABSENT`, and no exception escapes. MIRRORED from the Device Agent (separate deployables); the two change in lockstep
@@ -213,7 +215,7 @@ context; Registry Heavy port/path/health facts remain unchanged.
 - Max 1 Heavy profile active at a time (exclusive slot, S0-enforced)
 - Profile list MUST reflect current Registry state (no stale cache)
 - Registry-owned profile facts MUST fail projection when missing or invalid;
-  Router MUST NOT substitute `max_seq_len`, capabilities, or warmup values
+  Router MUST NOT substitute the context ceiling, capabilities, or warmup values
 - Agent2 MUST be sole execution adapter (no SSH, AD-3.18)
 - Ollama lifecycle endpoints MUST NOT update S0 status (thin proxy only)
 - Status write-back to S0 MUST be fire-and-forget

@@ -106,7 +106,7 @@ def _store(tmp_path, rows):
             endpoint="http://127.0.0.1:8001",
             health_url="http://127.0.0.1:8001/health",
             container_name="vllm_real", start_script="s.sh", stop_script="x.sh",
-            max_seq_len=32768, capabilities=_CAPABILITIES,
+            context_ui_max=32768, capabilities=_CAPABILITIES,
             model_display_name="Test", runtime_status="OFF",
         )
         fields.update(extra)
@@ -251,7 +251,7 @@ class TestStopTargetResolution:
             store.close()
 
     def test_unprojectable_row_yields_no_target(self, tmp_path):
-        store = _store(tmp_path, [("vllm-real", "RUNNING", {"max_seq_len": None})])
+        store = _store(tmp_path, [("vllm-real", "RUNNING", {"context_ui_max": None})])
         m = _manager(store)
         try:
             assert m.resolve_stop_target() is None

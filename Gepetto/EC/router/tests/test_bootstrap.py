@@ -97,7 +97,6 @@ def _make_instance(**overrides) -> RuntimeInstance:
         registered_at="2026-05-01T09:00:00+00:00",
         client_id="internal_2",
         container_name="vllm-qwen3-8b-fp4-c",
-        max_seq_len=32768,
         worker_capable=True,
         context_max_technical=32768,
         context_ui_max=32768,
@@ -418,7 +417,6 @@ def _real_store(tmp_path, *, status: str, profile_id: str = "vllm-real"):
         client_id="internal_2",
         endpoint="http://127.0.0.1:8001",
         container_name="vllm_real",
-        max_seq_len=32768,
         capabilities="{}",
         runtime_status="OFF",
     ))

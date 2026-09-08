@@ -335,7 +335,13 @@ collection is a real `--collect-only` over `execution._FULL_PYTEST_SCOPE`, not a
 2026-09-03, 6508 collected): **exempt 0, unregistered 11**, all under `Gepetto/Epoptis/`.
 
 **Write boundary** — `Gepetto/E3/tests/test_write_boundary.py::TestWriteBoundary`, plus
-`TestSentinelCoverage` proving the guard would notice. In the library,
+`TestSentinelCoverage` proving the guard would notice. Databases are compared by
+**logical** state, not by file bytes (BL-050 AP-3 WO-3-B2b): `*.db` is projected through
+a read-only `iterdump()` (WAL applied by the open), `*-shm` is skipped, and `*-wal` is
+skipped only while its database is present — a stray `-wal` is hashed and reported. Byte
+hashing put `registry.db-wal`/`-shm` inside the proof when the DB moved onto the state
+root at WO-3-B1, and a checkpoint then looked identical to a test writing live state. In
+the library,
 `_external_output` (`execution.py:1202`) refuses to write any output *inside* the lane
 root, and `_write_atomic` routes every write through it (`execution.py:1213-1214`).
 

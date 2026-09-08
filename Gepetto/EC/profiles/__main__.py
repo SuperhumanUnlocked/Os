@@ -1,0 +1,202 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "Profile Reconcile CLI"
+# DocType: "Code"
+# CodeType: "Component"
+# System: "Gepetto"
+# Component: "Gepetto.EC.Profiles"
+# FilePath: "Gepetto/EC/profiles/__main__.py"
+# Layer: "Infrastructure"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: >
+#   Operator entry point: `python -m Gepetto.EC.profiles reconcile --all|--client`.
+#   Exit 0 converged, 2 DEGRADED (retry later), 3 precondition failure (act now).
+# DocID: "6e4f5a6b7c8d901234567890123ef6e4"
+# Visibility: "Visible"
+# Calls: ["Gepetto.EC.Profiles", "Gepetto.EC.Registry"]
+# DependsOn: ["Gepetto.EC.Profiles", "Gepetto.EC.Registry"]
+# ---
+
+"""`python -m Gepetto.EC.profiles reconcile` — the out-of-process entry point.
+
+Two callers, one command. An operator runs it to recover a device whose
+profiles drifted; the productive startup campaign runs the identical
+`reconcile --all` as a bootstrap step (R17 way 1). That is why this is a
+module entry point and not a function the campaign imports: the campaign must
+hold no `RegistryStore`, no binding and no deploy code, and a subprocess
+boundary is the only way to guarantee it.
+
+**Exit classes carry the operator's next action** (R17), which is why there are
+three and not two:
+
+    0  converged — every client ACTIVATED, UNCHANGED or UNBOUND. Startup
+       proceeds.
+    2  DEGRADED — a device was unreachable, busy, or its activation could not
+       be confirmed; the host is not provisioned yet; or the state root is
+       inside a checkout, so the dev-lane guard held. Nothing is wrong with
+       the release and nothing was deployed; the run should be repeated when
+       the condition clears. Startup continues, degraded.
+    3  precondition failure — a release refused to generate, a binding file is
+       malformed, a release did not validate on the device, or a rollback
+       failed. Retrying changes nothing until someone acts. Startup fails.
+
+The split matters at boot: exit 2 must not stop a MainHost from starting
+because a device is offline, and exit 3 must stop it, because the desired state
+is not something the system can currently produce.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from typing import Any, Optional
+
+from Gepetto.EC.profiles.contracts import ProfileSyncStatus
+from Gepetto.EC.profiles.reconcile import load_bindings_or_empty, reconcile_all
+
+EXIT_OK = 0
+EXIT_DEGRADED = 2
+EXIT_PRECONDITION = 3
+
+# Aggregate -> process exit. Kept as a table rather than a chain of ifs so the
+# mapping is one readable object a test can assert against in full: an exit code
+# that drifted from its status would otherwise only show up at a boot.
+_EXIT_FOR_STATUS = {
+    ProfileSyncStatus.SYNCED: EXIT_OK,
+    ProfileSyncStatus.UNCHANGED: EXIT_OK,
+    ProfileSyncStatus.DEGRADED: EXIT_DEGRADED,
+    ProfileSyncStatus.FAILED: EXIT_PRECONDITION,
+    ProfileSyncStatus.REGISTRY_COMMITTED_PROFILE_SYNC_FAILED: EXIT_PRECONDITION,
+    # Never an aggregate (D8 says it is a leg result), but mapped rather than
+    # left to a KeyError: an unmapped status must not turn a reported outcome
+    # into a crash with no report at all.
+    ProfileSyncStatus.ACTIVATION_UNVERIFIED: EXIT_DEGRADED,
+}
+
+
+def exit_code_for(status: ProfileSyncStatus) -> int:
+    return _EXIT_FOR_STATUS.get(status, EXIT_PRECONDITION)
+
+
+def _render(result: Any, *, as_json: bool) -> str:
+    if as_json:
+        return json.dumps(
+            {
+                "status": result.status.value,
+                "message": result.message,
+                "exit_code": exit_code_for(result.status),
+                "clients": [
+                    {
+                        "client_id": c.client_id,
+                        "status": c.status.value,
+                        "profile_bundle_id": c.profile_bundle_id,
+                        "profile_ids": list(c.profile_ids),
+                        "refusals": list(c.refusals),
+                        "phase": c.phase,
+                        "detail": c.detail,
+                    }
+                    for c in result.clients
+                ],
+            },
+            indent=2,
+            sort_keys=False,
+        )
+
+    lines = []
+    if not result.clients:
+        lines.append("No clients in the universe: no bindings, no productive profiles.")
+    else:
+        width = max(len(c.client_id) for c in result.clients)
+        for c in result.clients:
+            # The bundle id is the one field an operator compares against a
+            # device, so it is shown even for legs that never contacted one.
+            bundle = c.profile_bundle_id[:12] if c.profile_bundle_id else "-"
+            lines.append(
+                f"  {c.client_id:<{width}}  {c.status.value:<27} "
+                f"{len(c.profile_ids):>2} profile(s)  {bundle}"
+            )
+            if c.refusals:
+                for refusal in c.refusals:
+                    lines.append(f"  {'':<{width}}    refused: {refusal}")
+            elif c.detail:
+                lines.append(f"  {'':<{width}}    {c.detail}")
+    lines.append("")
+    # `message` already opens with the aggregate status; printing the status
+    # again would read as two different verdicts on one run.
+    lines.append(result.message or result.status.value)
+    return "\n".join(lines)
+
+
+def cmd_reconcile(args: argparse.Namespace) -> int:
+    """Run one reconciliation and report it.
+
+    A binding-file fault is caught here rather than left to propagate: the
+    operator asked for a reconciliation and is owed a classified answer, and an
+    unhandled traceback out of a boot step is indistinguishable from a crash.
+    """
+    from Gepetto.EC.device_agents.deploy.binding import BindingError
+    from Gepetto.EC.registry.store import RegistryStore
+
+    try:
+        bindings = load_bindings_or_empty()
+    except BindingError as error:
+        print(f"binding error: {error}", file=sys.stderr)
+        return EXIT_PRECONDITION
+
+    clients = None if args.all else {args.client}
+    with RegistryStore(args.db) as store:
+        result = reconcile_all(
+            store=store,
+            bindings=bindings,
+            allow_dev_root=args.allow_dev_root,
+            clients=clients,
+        )
+
+    print(_render(result, as_json=args.json))
+    return exit_code_for(result.status)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="python -m Gepetto.EC.profiles",
+        description=(
+            "Converge generated profile releases onto their devices. "
+            "Exit 0 converged, 2 degraded (retry), 3 precondition failure (act)."
+        ),
+    )
+    parser.add_argument("--db", default=None, help="Registry DB path (default: state root)")
+    sub = parser.add_subparsers(dest="command")
+
+    rec = sub.add_parser("reconcile", help="Reconcile one client or all of them")
+    scope = rec.add_mutually_exclusive_group(required=True)
+    # Mutually exclusive AND required: a reconcile with no scope would have to
+    # default to one of them, and either default is wrong to guess -- `--all`
+    # touches every device, `--client` touches none of the others.
+    scope.add_argument("--all", action="store_true", help="Every client in bindings u EC")
+    scope.add_argument("--client", metavar="CLIENT_ID", help="Just this client")
+    rec.add_argument(
+        "--allow-dev-root", action="store_true",
+        help=(
+            "Permit remote mutation even though the state root is inside a "
+            "checkout. Fail-closed by default: a dev lane holds test rows."
+        ),
+    )
+    rec.add_argument("--json", action="store_true", help="Machine-readable report")
+    rec.set_defaults(func=cmd_reconcile)
+    return parser
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if getattr(args, "func", None) is None:
+        parser.print_help()
+        return EXIT_PRECONDITION
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

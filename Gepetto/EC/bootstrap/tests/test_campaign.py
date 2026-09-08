@@ -113,6 +113,8 @@ def runtime_for(
     spawner=None,
     evidence=True,
     persistence_code=0,
+    reconcile_code=0,
+    reconcile_lines=("{}",),
     environ=None,
     lock=None,
     timeout=1.0,
@@ -129,6 +131,7 @@ def runtime_for(
         spawner=spawner if spawner is not None else RecordingSpawner(),
         evidence_probe=probe,
         persistence=lambda: (persistence_code, ("db line",)),
+        profile_reconcile=lambda: (reconcile_code, tuple(reconcile_lines)),
         environ={} if environ is None else environ,
         clock=lambda: next(ticks),
         sleep=lambda seconds: None,
@@ -389,9 +392,7 @@ class TestEvidenceWaits:
         assert report.transitions[0].outcome == OUTCOME_STARTUP_FAILURE
         assert "wt refused" in report.transitions[0].detail
 
-    def test_proxied_evidence_is_gated_on_its_prerequisite(self, tmp_path):
-        # Caddy declares evidence_requires=(access,). With access failing, the
-        # proxied evidence is not evaluable and must not be probed or hung on.
+    def test_caddy_evidence_is_probed_independently_of_access(self, tmp_path):
         probed = []
 
         def evidence(fact):
@@ -403,10 +404,10 @@ class TestEvidenceWaits:
             runtime_for(tmp_path, evidence=evidence),
         )
         caddy = next(item for item in report.transitions if item.identity == "caddy")
-        assert caddy.outcome == OUTCOME_STARTUP_FAILURE
-        assert "not evaluable" in caddy.detail
-        assert "access" in caddy.detail
-        assert "caddy" not in probed
+        assert caddy.outcome == OUTCOME_READY
+        assert "caddy" in probed
+        access = next(item for item in report.transitions if item.identity == "access")
+        assert access.outcome == OUTCOME_STARTUP_FAILURE
 
     def test_a_probe_exception_becomes_a_classified_failure(self, tmp_path):
         def evidence(fact):

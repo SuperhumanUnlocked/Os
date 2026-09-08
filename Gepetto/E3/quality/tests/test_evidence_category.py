@@ -384,6 +384,13 @@ class TestEvidenceCategoryIsDerivedNotLabelled:
         Not a second source of truth -- the derivation above is -- but a tripwire
         for a change that moves many Families at once, which is what a broken
         entry-root harvest looks like.
+
+        BL-050 AP-3 WO-3-B2: 61 -> 62 product for
+        `ec_profiles.desired_release_convergence`. Combined with
+        `ec_mainhost_lifecycle.process_lifecycle_authority`, the live product
+        count is 63. The derivation independently classes both PRODUCT. One
+        Family moved at a time is what this tripwire is meant to let through;
+        the derivation is what proved the category.
         """
         from collections import Counter
 
@@ -391,7 +398,7 @@ class TestEvidenceCategoryIsDerivedNotLabelled:
             family.evidence_category for family in catalog.families
         )
         assert counts == {
-            EvidenceCategory.PRODUCT: 62,
+            EvidenceCategory.PRODUCT: 63,
             EvidenceCategory.DEVINFRA: 18,
             EvidenceCategory.CROSS: 9,
         }

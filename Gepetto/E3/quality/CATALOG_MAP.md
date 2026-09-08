@@ -33,7 +33,7 @@ re-derived structurally and the scope is refutable, both by
 `tests/test_evidence_category.py`.
 
 
-89 Families over 321 members and 12 owner boundaries.
+90 Families over 324 members and 13 owner boundaries.
 
 
 ### E3 — boundary incomplete
@@ -92,6 +92,12 @@ re-derived structurally and the scope is refutable, both by
 | family | evidence category | observation scope | edge quality | fallback | trigger surface | protected property |
 |---|---|---|---|---|---|---|
 | `ec_mainhost_lifecycle.process_lifecycle_authority` | product | — | DERIVABLE_COMPLETE | OWNER:EC.MainHostLifecycle | `Gepetto/EC/mainhost_lifecycle/**` | MainHost lifecycle authority observes physical presence and ownership as separate axes, serializes mutating operations through one reclaimable guard, and never mutates on a stale, foreign, or unverifiable holder. |
+
+### EC.Profiles — boundary complete
+
+| family | evidence category | observation scope | edge quality | fallback | trigger surface | protected property |
+|---|---|---|---|---|---|---|
+| `ec_profiles.desired_release_convergence` | product | — | DERIVABLE_COMPLETE | OWNER:EC.Profiles | `Gepetto/EC/profiles/**` | The profile reconciler is the single converger of Registry truth onto devices: the client universe is exactly bindings u EC, a release that does not fully generate reaches no device, a state root inside a checkout mutates nothing, and repeating a run on an unchanged world changes nothing. |
 
 ### EC.Registry — boundary complete
 

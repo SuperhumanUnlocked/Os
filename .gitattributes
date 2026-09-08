@@ -33,6 +33,13 @@ docs/architecture/* text eol=lf linguist-generated
 
 # Binary files: no conversion
 *.db binary
+# Database backups. `*.db` does not match `<name>.db.bak<suffix>` -- the
+# pattern has to END in .db -- so every rotated backup fell through to
+# `* text=auto` and was eligible for CRLF rewriting. That is the WO-4-B2
+# incident: a byte-identical restore is the whole point of a .db.bak, and
+# a normalised one is not a backup. The trailing * covers the four suffix
+# styles in the tree (.bak.<date>, .bak-<tag>, .bak_<stamp>).
+*.db.bak* binary
 *.sqlite binary
 *.gguf binary
 *.bin binary
@@ -42,4 +49,6 @@ docs/architecture/* text eol=lf linguist-generated
 *.jpeg binary
 *.gif binary
 *.pdf binary
+# Icons: `* text=auto` treated these as text and rewrote them (WO-4-B2).
+*.ico binary
 *.zip binary

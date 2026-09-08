@@ -45,7 +45,8 @@ otherwise become an `if service.id == ...` branch is expressed here as data:
 algorithm and there is no graph scheduler in Stage 1: the declared order plus
 P5 is the order. Caddy's *start* depends on nothing but the prior ENV export
 (the Caddyfile reads `{$GEPETTO_*}` at process start), which is why its
-`depends_on` is empty while its *evidence* requires S1 and S2.
+`depends_on` is empty. Its *evidence* is the Workbench root it serves, with
+no backend prerequisite; Access keeps its own `/health` proof.
 
 `bootstrap_required` is campaign-local. It is deliberately NOT the Frame's
 per-Operating-Mode criticality and must not be read as such.
@@ -267,8 +268,7 @@ def managed_identities(facts: tuple[ServiceFact, ...] | None = None) -> tuple[st
 # The managed set (D6): the five launcher-started services.
 #
 # Order is declared, not computed -- P5 requires config -> ENV export before
-# Caddy starts, and Caddy's proxied evidence is only meaningful after the
-# backends answer. Tunnel and MCP stdio adapters are OUT of managed scope (P7).
+# Caddy starts. Tunnel and MCP stdio adapters are OUT of managed scope (P7).
 # ---------------------------------------------------------------------------
 
 # The `{$GEPETTO_*}` keys the Caddyfile itself dereferences. Declared here as
@@ -383,18 +383,17 @@ SERVICE_FACTS: tuple[ServiceFact, ...] = (
         ),
         cwd=CwdAnchor.LAUNCH_TARGET_DIR,
         port="services.caddy.port",
-        # No own endpoint by design (P6). Evidence travels through the proxy to
-        # a backend, so it is only evaluable once that backend is evaluable.
+        # Direct URL of the Workbench root. Caddy has no admin endpoint (P6);
+        # proving `/` is served is this service's own startup evidence, not a
+        # proxied Access health check. Access remains independently required.
         startup_evidence=StartupEvidence(
-            kind=EvidenceKind.PROXIED_URL,
-            target="http://{services.caddy.host}:{services.caddy.port}/access/health",
-            evidence_requires=("access",),
+            kind=EvidenceKind.URL,
+            target=WORKBENCH_UI,
         ),
         bootstrap_required=True,
         env_requirements=_CADDY_ENV,
         # Empty on purpose: Caddy's *start* needs only the prior ENV export
-        # (P5), which preflight guarantees. Its dependency on the backends is
-        # an evidence relation, carried by evidence_requires above.
+        # (P5), which preflight guarantees.
         depends_on=(),
     ),
 )

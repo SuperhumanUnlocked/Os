@@ -53,6 +53,7 @@ start -- is data in `facts.py`.
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import time
@@ -121,6 +122,12 @@ class Runtime:
     spawner: Spawner
     evidence_probe: Callable[[ServiceFact, dict[str, Any]], tuple[bool, str]]
     persistence: Callable[[], tuple[int, tuple[str, ...]]]
+    # BL-050 AP-3 WO-3-B3. Required, not defaulted, and deliberately so: a
+    # default would let a productive campaign skip the reconcile in silence,
+    # and a startup that quietly does not converge its devices is exactly the
+    # failure this step exists to prevent. Three constructions in the tree, so
+    # the cost of "loud" is three lines.
+    profile_reconcile: Callable[[], tuple[int, tuple[str, ...]]]
     environ: dict[str, str] = field(default_factory=lambda: os.environ)  # type: ignore[arg-type]
     clock: Callable[[], float] = time.monotonic
     sleep: Callable[[float], None] = time.sleep
@@ -143,6 +150,72 @@ class Runtime:
             self.lock = CampaignLock(
                 self.logs_dir / LOCK_FILENAME, interpreter=self.interpreter
             )
+
+
+# The profile-reconcile CLI's exit classes (R17), named here so `apply` reads
+# as a decision rather than as arithmetic on magic numbers. Deliberately NOT
+# imported from `Gepetto.EC.profiles`: the campaign holds no profile code, and
+# importing a constant would be the first crack in the boundary the whole
+# out-of-process design exists to keep. Two integers, pinned by a test that
+# reads them off the CLI module so the copy cannot drift in silence.
+EXIT_RECONCILE_OK = 0
+EXIT_RECONCILE_DEGRADED = 2
+
+
+def _reconcile_summary(lines: tuple[str, ...]) -> str:
+    """One line naming the aggregate, from the reconcile's `--json` document.
+
+    Parsed leniently and never fatally (M4): the campaign's job here is to put
+    a readable sentence in a boot report, and a JSON shape that moved is not
+    worth failing a startup over when the exit code -- which is the actual
+    contract -- already said what happened. A document that will not parse
+    degrades to its own last line, which is still the most informative thing
+    available.
+
+    The aggregate's own name is stripped from the front of the message when it
+    is there, because every caller already states the class it is reporting --
+    `profile reconcile DEGRADED: DEGRADED: internal_2=...` says it twice and
+    reads as two verdicts on one run.
+    """
+    if not lines:
+        return ""
+    try:
+        payload = json.loads("\n".join(lines))
+        status = str(payload.get("status") or "").strip()
+        message = str(payload.get("message") or status or "").strip()
+        if status and message.startswith(f"{status}: "):
+            message = message[len(status) + 2:]
+        return message
+    except (ValueError, AttributeError):
+        return lines[-1].strip()
+
+
+def _reconcile_details(lines: tuple[str, ...]) -> tuple[str, ...]:
+    """Per-client lines for the warning block, if the document parsed.
+
+    Each is `<client> <STATUS>` plus the missing fields when the status is a
+    provisioning one, because those name the exact operator action and are the
+    reason an operator reads this block at all.
+    """
+    try:
+        payload = json.loads("\n".join(lines))
+        clients = payload["clients"]
+    except (ValueError, KeyError, TypeError):
+        return ()
+
+    out: list[str] = []
+    for client in clients:
+        try:
+            entry = f"{client['client_id']} {client['status']}"
+            refusals = client.get("refusals") or ()
+            if refusals:
+                entry += ": " + "; ".join(str(item) for item in refusals)
+            elif client.get("detail"):
+                entry += f": {client['detail']}"
+        except (KeyError, TypeError):
+            continue
+        out.append(entry)
+    return tuple(out)
 
 
 def apply(
@@ -333,6 +406,48 @@ def _run(
             detail=detail,
             transitions=tuple(
                 _not_started(by_identity[item.identity], "database preflight failed")
+                for item in plan.services
+                if item.identity in by_identity
+            ),
+            living=_living(plan, ()),
+            lock_detail=lock_detail,
+            lock_path=lock_path,
+            warnings=tuple(warnings),
+        )
+
+    # --- profile reconcile (D5, R17 way 1) --------------------------------
+    #
+    # After the databases are known good -- the reconcile reads the Registry,
+    # so running it against an unmigrated one would report a fault that is
+    # really the preflight's -- and before ENV export and any spawn, because a
+    # service must not come up serving profiles the devices do not have.
+    runtime.progress("reconciling device profiles")
+    code, reconcile_lines = runtime.profile_reconcile()
+    if code == EXIT_RECONCILE_DEGRADED:
+        # Not fit to deploy, but nothing is broken and nothing is corrupt: a
+        # device is offline, or a host has not been provisioned yet. Startup
+        # continues and says so -- refusing to boot a MainHost because one
+        # device is unreachable would be the opposite of resilient (R17).
+        warnings.append(
+            f"profile reconcile DEGRADED: {_reconcile_summary(reconcile_lines)}"
+        )
+        warnings.extend(f"  {line}" for line in _reconcile_details(reconcile_lines))
+    elif code != 0:
+        # Everything else is a startup-precondition failure: a release that
+        # will not generate, a malformed binding file, or -1 for a reconcile
+        # that could not be run at all. A timeout is FAILED rather than
+        # degraded on purpose -- an unbounded step that never answered is not
+        # evidence that the devices are merely stale.
+        detail = f"profile reconcile failed (exit {code}); nothing was spawned"
+        summary = _reconcile_summary(reconcile_lines)
+        if summary:
+            detail += f" | {summary}"
+        return CampaignReport(
+            verdict=CampaignVerdict.FAILED,
+            cause=CampaignCause.PROFILE_RECONCILE_FAILED,
+            detail=detail,
+            transitions=tuple(
+                _not_started(by_identity[item.identity], "profile reconcile failed")
                 for item in plan.services
                 if item.identity in by_identity
             ),
@@ -732,6 +847,50 @@ def default_persistence(interpreter: str, *, timeout: float = 300.0):
     return run
 
 
+def default_profile_reconcile(interpreter: str, *, timeout: float = 600.0):
+    """The out-of-process profile reconcile (D5, R17 way 1).
+
+    A subprocess and not an import, which is the whole point of the design: the
+    campaign must hold no `RegistryStore`, no binding and no deploy code, and a
+    process boundary is the only way to guarantee that rather than merely
+    intend it. `tests/test_campaign_reconcile.py` asserts the guarantee against
+    the import graph.
+
+    Same shape as `default_persistence` beside it -- fixed argv, captured
+    output, no window, exceptions folded into `(-1, ...)` -- so the two steps
+    behave identically for the caller and neither can raise into `apply`.
+
+    `--json` because the campaign reads the aggregate line out of it; the CLI
+    prints a human table without it, and a boot log is not where that belongs.
+
+    600 s: the reconcile generates a release and then walks its clients
+    sequentially, each bounded by `RemoteBudget` at 60 s transfer + 180 s
+    activate. One Agent is the current scope (R18), so ~240 s of remote work
+    plus generation; 600 leaves room for a second client without letting a
+    genuinely hung run hold the boot open indefinitely. A timeout is reported
+    as `-1` and is FAILED, not degraded -- see `apply`.
+    """
+
+    def run() -> tuple[int, tuple[str, ...]]:
+        try:
+            completed = subprocess.run(  # noqa: S603 - fixed argv, no shell
+                [interpreter, "-m", "Gepetto.EC.profiles", "reconcile", "--all", "--json"],
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                check=False,
+                creationflags=NO_WINDOW,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            return -1, (f"{type(exc).__name__}: {exc}",)
+        lines = tuple(
+            line for line in (completed.stdout + completed.stderr).splitlines() if line.strip()
+        )
+        return completed.returncode, lines
+
+    return run
+
+
 def default_runtime(
     *,
     logs_dir: Path | str,
@@ -746,6 +905,7 @@ def default_runtime(
         spawner=spawner or WindowsTerminalSpawner(logs / "bootstrap" / "panes"),
         evidence_probe=evidence_probe,
         persistence=default_persistence(interpreter),
+        profile_reconcile=default_profile_reconcile(interpreter),
         interpreter=interpreter,
     )
 

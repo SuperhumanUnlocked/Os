@@ -667,7 +667,7 @@ dependencies:
     version_scheme: "none"
     prerequisite_notes:
       - "Synchronised on the host by `uv sync --locked` (Gepetto/setup.ps1), and on the deployment target by Gepetto/EC/device_agents/deploy/remote/activate.sh."
-      - "The device-side uv binary path is a deploy-time input, not a host property: Gepetto/EC/device_agents/deployment_targets.local.yaml, key `uv_bin`."
+      - "The device-side uv binary path is a deploy-time input, not a host property: <state_root>/deployment_targets.yaml, key `uv_bin`."
       - "The other three of the six dependency-contract files at Gepetto/E3/devtools/dep_surface.py."
     aliases: ["gepetto-device-agent", "world-2", "device-agent world"]
     source_annotation: >

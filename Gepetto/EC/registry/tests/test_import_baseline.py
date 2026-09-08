@@ -43,6 +43,9 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
+import pytest
+
+from Gepetto.EC.registry import cli as cli_mod
 from Gepetto.EC.registry.cli import _MANIFEST_PATH, cmd_import_baseline
 from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.EC.registry.store import RegistryStore
@@ -95,6 +98,34 @@ def _write(tmp_path: Path, data: dict, name: str = "baseline.json") -> Path:
 
 def _ns(db: Path, src: Path) -> argparse.Namespace:
     return argparse.Namespace(db=db, source=src)
+
+
+class _AnyActiveClient:
+    """MK read-double: every client_id exists and is active.
+
+    BL-050 AP-3 WO-3-B1b wired the productive CLI write composition to
+    MKStore (R20), and `import-baseline` is one of those writes. Without a
+    double this suite would open the operator's real governance.db and
+    require its rows to name a client that happens to be provisioned
+    there -- a live-state dependency in a suite that is otherwise entirely
+    tmp_path-hermetic, and one that would fail on a fresh checkout.
+
+    The FK rule itself is not left untested by this: accept and reject are
+    pinned in test_tooling_client_fk.py against the real Client shape. What
+    this double buys is that a baseline-payload test fails for a
+    baseline-payload reason.
+    """
+
+    class _Client:
+        status = "active"
+
+    def get_client(self, client_id: str):
+        return self._Client()
+
+
+@pytest.fixture(autouse=True)
+def _mk_double(monkeypatch):
+    monkeypatch.setattr(cli_mod, "MKStore", lambda _path: _AnyActiveClient())
 
 
 # Roundtrip

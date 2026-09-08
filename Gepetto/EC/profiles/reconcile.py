@@ -1,0 +1,489 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "Profile Reconciler"
+# DocType: "Code"
+# CodeType: "Library"
+# System: "Gepetto"
+# Component: "Gepetto.EC.Profiles"
+# FilePath: "Gepetto/EC/profiles/reconcile.py"
+# Layer: "Infrastructure"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: >
+#   The one idempotent reconciler: for each client in bindings u EC, generate
+#   the complete desired profile release from Registry rows and converge the
+#   device through the AP-4 deploy port. Fail-closed on a dev state root.
+# DocID: "5d3e4f5a6b7c890123456789012de5d3"
+# Visibility: "Visible"
+# Calls:
+#   - "Gepetto.EC.Registry"
+#   - "Gepetto.EC.DeviceAgents"
+#   - "Gepetto.Persistence"
+# DependsOn:
+#   - "Gepetto.EC.Registry"
+#   - "Gepetto.EC.DeviceAgents"
+#   - "Gepetto.Persistence"
+# ---
+
+"""One idempotent reconciler, called from three places (concept D5/D6).
+
+The post-commit Registry trigger, the productive startup campaign and an
+explicit operator `reconcile` all enter here. That is the point of the
+design: three entry points and one convergence rule, so a profile cannot be
+deployed one way by a write and another way by a recovery run.
+
+**What a reconciliation is.** For one client: read its productive rows, generate
+the COMPLETE desired artefact set from them, and hand that set to the deploy
+port. Not a diff, not an incremental patch — D6's complete immutable release is
+what closes ADD, UPDATE, DELETE, client-move and orphan cases with one
+mechanism. A profile deleted from the Registry disappears from the next release
+because it was never generated into it, not because anything computed a
+deletion.
+
+**The universe** (D5/R15) is `bindings ∪ EC clients`, and the two halves fail
+differently:
+
+    binding, no EC rows   a real device that should be serving nothing.
+                          It gets an EMPTY release, which is a complete
+                          release with zero files (R19) — and deploying it
+                          is how a decommissioned client's last profile
+                          actually leaves the device.
+    EC rows, no binding   UNBOUND. The profiles are real; this machine has
+                          no deployment configured for them. Not an error,
+                          and emphatically not a remote call.
+    MK only               not a case at all. MK knows clients that have
+                          neither profiles nor a deployment; reconciling
+                          them would be answering a question nobody asked.
+
+**Fail-closed on the state root.** A remote mutation happens only when
+`is_external_state_root()` says the live state is genuinely outside every
+checkout, or when an operator says `--allow-dev-root` in as many words. A dev
+lane holds test rows; without this gate, running the suite could deploy them to
+a real device.
+
+**Sequential, with a finite budget per client.** Current scope is one Agent
+(R18). No scheduler, no concurrency: clients are processed in sorted order and
+a client that times out is classified and the run continues. The alternative —
+stopping at the first unreachable device — would let one offline machine block
+every other client's convergence.
+"""
+from __future__ import annotations
+
+import logging
+import tempfile
+from pathlib import Path
+from typing import Any, Callable, Mapping, Optional
+
+from Gepetto.EC.profiles.contracts import (
+    PROVISIONABLE_FIELDS,
+    ClientSyncResult,
+    ClientSyncStatus,
+    ProfileChange,
+    ProfileSyncResult,
+    ProfileSyncStatus,
+)
+
+logger = logging.getLogger(__name__)
+
+# Ollama rows are not launched from a generated Spec: they are pulled and served
+# by the Ollama daemon itself, so they carry none of the fields an emitter needs
+# and belong to no profile release. Excluded here rather than left to refuse in
+# the generator, because a refusal would read as missing evidence when the row is
+# simply not this mechanism's business.
+_EXCLUDED_RUNTIMES = frozenset({"ollama"})
+
+# Aggregate precedence, worst first (F3 + D8). A run is described by its most
+# actionable outcome, not by a count: an operator who must fix a refusal is not
+# helped by hearing that four other clients were fine.
+_PRECONDITION_FAILURES = frozenset({
+    ClientSyncStatus.REFUSED,
+    # Remote, but semantic rather than unavailable: the release itself did not
+    # validate, or a rollback did not complete. Neither is fixed by retrying
+    # later, which is what DEGRADED implies, so neither belongs there.
+    ClientSyncStatus.INVALID_RELEASE_ROLLED_BACK,
+    ClientSyncStatus.ROLLBACK_FAILED,
+    ClientSyncStatus.FAILED,
+})
+_DEGRADING = frozenset({
+    ClientSyncStatus.UNREACHABLE,
+    ClientSyncStatus.ACTIVATION_UNVERIFIED,
+    ClientSyncStatus.DEPLOYMENT_BUSY,
+    # BL-050 AP-3 WO-3-B2b. Degrading, not a precondition failure: a host that
+    # has not been provisioned yet is the NORMAL state of a fresh MainHost, and
+    # exit 3 would fail its first boot on the one condition a first boot is
+    # guaranteed to have. The operator still has work to do -- the run says so,
+    # per profile and per field -- but it is provisioning work, not a repair.
+    ClientSyncStatus.PROVISIONING_REQUIRED,
+    # BL-050 AP-3 WO-3-B3 (PM ruling). Degrading, not a precondition failure,
+    # because the guard HELD: nothing was deployed, nothing is corrupt, and the
+    # state root being inside a checkout is the permanent and correct condition
+    # of every dev host. Exit 3 here meant every dev host with a binding failed
+    # to start, which is a guard punishing the situation it exists to protect.
+    #
+    # The CLI keeps exit 3 for REFUSED and binding errors: those say the
+    # desired state cannot be produced, which no amount of waiting fixes.
+    ClientSyncStatus.ROOT_NOT_EXTERNAL,
+})
+
+# The generator's code for "this column is NULL and I need it". The only
+# refusal code that can ever be provisioning rather than a real evidence gap.
+_REQUIRED_FIELD_NULL = "REQUIRED_FIELD_NULL"
+
+
+def classify_refusals(refusals: Any) -> tuple[ClientSyncStatus, tuple[str, ...]]:
+    """Split a refused release into "not provisioned yet" and "not evidenced".
+
+    PROVISIONING_REQUIRED iff **every** refusal is `REQUIRED_FIELD_NULL` and
+    **every** missing field is in `PROVISIONABLE_FIELDS`. Both quantifiers are
+    load-bearing:
+
+      one non-provisionable field   the Registry does not know what to launch,
+                                    and setting a port will not tell it. The
+                                    whole client is REFUSED.
+      one non-NULL-field refusal    an unsupported runtime or a name collision
+                                    is a defect, not a missing host fact.
+
+    So the classification is deliberately all-or-nothing per CLIENT, matching
+    the release it describes: a release is complete or it is not, and a client
+    two thirds provisioned still deploys nothing.
+
+    Returns the status and the per-profile report lines. Provisioning lines
+    name only the fields -- the status already says they were NULL, and
+    repeating the code in every line buries the one thing the operator has to
+    go and set.
+    """
+    missing: set[str] = set()
+    provisionable = True
+    for item in refusals:
+        fields = tuple(getattr(item, "missing_fields", ()) or ())
+        if getattr(item, "code", "") != _REQUIRED_FIELD_NULL or not fields:
+            provisionable = False
+        missing.update(fields)
+
+    if provisionable and missing and missing <= PROVISIONABLE_FIELDS:
+        return ClientSyncStatus.PROVISIONING_REQUIRED, tuple(
+            f"{item.runtime_profile_id}: {', '.join(item.missing_fields)}"
+            for item in refusals
+        )
+
+    return ClientSyncStatus.REFUSED, tuple(
+        f"{item.runtime_profile_id}: {item.code}"
+        + (f" ({', '.join(item.missing_fields)})"
+           if getattr(item, "missing_fields", None) else "")
+        for item in refusals
+    )
+
+
+def _client_rows(store: Any, client_id: str) -> list[Any]:
+    """This client's productive, generator-eligible rows, in a stable order."""
+    return sorted(
+        (
+            row for row in store.list_instances()
+            if row.client_id == client_id
+            and row.runtime not in _EXCLUDED_RUNTIMES
+        ),
+        key=lambda row: row.runtime_profile_id,
+    )
+
+
+def reconcile_client(
+    client_id: str,
+    *,
+    store: Any,
+    bindings: Mapping[str, Any],
+    budget: Any = None,
+    allow_dev_root: bool = False,
+    deploy: Optional[Callable[..., Any]] = None,
+    is_external_root: Optional[Callable[[], bool]] = None,
+) -> ClientSyncResult:
+    """Converge one client, and never raise for a remote condition.
+
+    Order is deliberate and is the reason an UNBOUND client still reports a
+    `profile_bundle_id`: the release is generated FIRST, so an operator can
+    see what a device would receive before there is any device to send it
+    to. It also means a refusal is found on a dev lane exactly as it would
+    be found in production, rather than hiding behind a missing binding.
+
+        generate → REFUSED?  → stop, no remote call
+                 → binding?  → UNBOUND
+                 → root?     → ROOT_NOT_EXTERNAL
+                 → deploy    → the deploy port's class, verbatim
+
+    `deploy` and `is_external_root` are injected so the tests can drive every
+    branch without a device and without a state-root move; production leaves
+    both `None` and gets the real ports. They are imported inside the call,
+    not at module scope, so importing this module costs no config resolution.
+
+    The release lives in a temporary directory for exactly as long as the
+    deploy call needs it. It is derived, reproducible from the rows, and
+    identified by `profile_bundle_id`; leaving it on disk would create a
+    second copy of the desired state that nothing keeps in step.
+    """
+    # Importing an emitter module is what registers it (the generator's own
+    # convention, mirrored from `registry.cli.cmd_generate`): explicit, not
+    # discovered, so a runtime family whose module is missing refuses loudly
+    # instead of being silently absent from a release that then looks complete.
+    import Gepetto.EC.registry.generator.tensorrt  # noqa: F401
+    import Gepetto.EC.registry.generator.vllm  # noqa: F401
+    from Gepetto.EC.registry.generator.core import generate_client_release
+    from Gepetto.persistence.state_root import is_external_state_root
+
+    if deploy is None:
+        from Gepetto.EC.device_agents.deploy.ops import deploy_profiles as deploy
+    if is_external_root is None:
+        is_external_root = is_external_state_root
+
+    rows = _client_rows(store, client_id)
+    profile_ids = tuple(row.runtime_profile_id for row in rows)
+
+    with tempfile.TemporaryDirectory(prefix=f"gepetto-release-{client_id}-") as tmp:
+        release_dir = Path(tmp)
+        release = generate_client_release(rows, release_dir, client_id=client_id)
+
+        if release.refusals:
+            # A partial release is not a release. Shipping the profiles that
+            # did generate would leave the device serving a set the Registry
+            # never described, and the missing one would look deleted. That
+            # holds for both classes below -- neither makes a remote call.
+            status, refusals = classify_refusals(release.refusals)
+            logger.warning(
+                "reconcile %s: %s, no remote call (%s)",
+                client_id, status.value, "; ".join(refusals),
+            )
+            detail = (
+                "awaiting per-host provisioning: "
+                + ", ".join(sorted(PROVISIONABLE_FIELDS))
+                if status is ClientSyncStatus.PROVISIONING_REQUIRED
+                else f"{len(refusals)} profile(s) could not be generated"
+            )
+            return ClientSyncResult(
+                client_id=client_id,
+                status=status,
+                profile_ids=profile_ids,
+                refusals=refusals,
+                detail=detail,
+            )
+
+        binding = bindings.get(client_id)
+        if binding is None:
+            return ClientSyncResult(
+                client_id=client_id,
+                status=ClientSyncStatus.UNBOUND,
+                profile_bundle_id=release.profile_bundle_id,
+                profile_ids=profile_ids,
+                detail="no deployment binding configured for this client",
+            )
+
+        if not allow_dev_root and not is_external_root():
+            return ClientSyncResult(
+                client_id=client_id,
+                status=ClientSyncStatus.ROOT_NOT_EXTERNAL,
+                profile_bundle_id=release.profile_bundle_id,
+                profile_ids=profile_ids,
+                detail=(
+                    "state root is inside a checkout; refusing to mutate a "
+                    "device from a dev lane (pass --allow-dev-root to override)"
+                ),
+            )
+
+        outcome = deploy(binding, release_dir, budget=budget)
+
+    return ClientSyncResult(
+        client_id=client_id,
+        # Verbatim. The deploy port already classified what it observed, and a
+        # reconciler that re-judged it would be a second opinion on a fact only
+        # the port witnessed.
+        status=ClientSyncStatus(outcome.status),
+        profile_bundle_id=outcome.profile_bundle_id or release.profile_bundle_id,
+        profile_ids=profile_ids,
+        phase=outcome.phase,
+        detail=outcome.detail,
+    )
+
+
+def aggregate(results: tuple[ClientSyncResult, ...]) -> ProfileSyncStatus:
+    """Fold per-client legs into the run's single aggregate status (F3).
+
+    Precedence is worst-first and deliberate: a precondition failure outranks a
+    degradation because the two ask different things of the operator. DEGRADED
+    means "try again when the device is back"; a refusal or a failed rollback
+    means "nothing will improve until you act", and reporting the milder of the
+    two on a run containing both would send someone away to wait.
+
+    An empty run is UNCHANGED, not SYNCED: nothing was converged, so claiming a
+    sync would be a claim about zero devices.
+    """
+    statuses = {result.status for result in results}
+    if statuses & _PRECONDITION_FAILURES:
+        return ProfileSyncStatus.FAILED
+    if statuses & _DEGRADING:
+        return ProfileSyncStatus.DEGRADED
+    if ClientSyncStatus.ACTIVATED in statuses:
+        return ProfileSyncStatus.SYNCED
+    return ProfileSyncStatus.UNCHANGED
+
+
+def reconcile_all(
+    *,
+    store: Any,
+    bindings: Mapping[str, Any],
+    budget: Any = None,
+    allow_dev_root: bool = False,
+    clients: Optional[set[str]] = None,
+    deploy: Optional[Callable[..., Any]] = None,
+    is_external_root: Optional[Callable[[], bool]] = None,
+) -> ProfileSyncResult:
+    """Converge every client in the universe, sequentially, and report once.
+
+    `clients` restricts the universe to a named subset — what the trigger hook
+    passes when a write touched two clients out of six. Left `None`, the
+    universe is `bindings ∪ {row.client_id}` (D5/R15): both halves matter, and
+    taking only the EC half would never send an empty release to a device whose
+    last profile was just deleted.
+
+    Idempotent by construction, because each leg regenerates the complete
+    desired set and the deploy port answers UNCHANGED when the device already
+    holds that bundle id. Two runs against an unchanged world therefore report
+    only UNCHANGED and UNBOUND — asserted by test, not assumed.
+    """
+    universe = set(bindings) | {
+        row.client_id
+        for row in store.list_instances()
+        if row.client_id and row.runtime not in _EXCLUDED_RUNTIMES
+    }
+    if clients is not None:
+        universe &= set(clients)
+
+    results = tuple(
+        reconcile_client(
+            client_id,
+            store=store,
+            bindings=bindings,
+            budget=budget,
+            allow_dev_root=allow_dev_root,
+            deploy=deploy,
+            is_external_root=is_external_root,
+        )
+        # Sorted so a report reads the same way twice and a diff between two
+        # runs is a diff in outcomes, not in ordering.
+        for client_id in sorted(universe)
+    )
+
+    status = aggregate(results)
+    return ProfileSyncResult(
+        status=status,
+        per_client={result.client_id: result.status for result in results},
+        message=_summary(status, results),
+        clients=results,
+    )
+
+
+def _summary(status: ProfileSyncStatus, results: tuple[ClientSyncResult, ...]) -> str:
+    """One line naming the aggregate and the clients that are not converged.
+
+    Names the outliers rather than counting them: "3 of 5 ok" tells an operator
+    to go looking, and the point of the message is to have already looked.
+    """
+    if not results:
+        return "no clients in the universe (no bindings, no productive profiles)"
+    outliers = [
+        f"{r.client_id}={r.status.value}" for r in results
+        if not r.status.converged and r.status is not ClientSyncStatus.UNBOUND
+    ]
+    if not outliers:
+        return f"{status.value}: {len(results)} client(s), none outstanding"
+    return f"{status.value}: " + ", ".join(outliers)
+
+
+def make_reconcile_hook(
+    *,
+    store: Any,
+    bindings_loader: Callable[[], Mapping[str, Any]],
+    budget: Any = None,
+    allow_dev_root: bool = False,
+    deploy: Optional[Callable[..., Any]] = None,
+    is_external_root: Optional[Callable[[], bool]] = None,
+):
+    """Build the post-commit `ReconcileHook` a productive composition wires.
+
+    The factory lives here and never in `persistence` (R14): the hook needs a
+    reconciler, a binding loader and a deploy port, and a persistence layer that
+    knew about any of those would be the wrong place for all three.
+
+    `bindings_loader` is a callable, not a loaded mapping, because the hook
+    outlives the composition that built it. A long-running writer must see a
+    binding file the operator edited since startup, and a mapping captured once
+    would pin the process to whatever was configured when it booted.
+
+    The change's `old_clients ∪ new_clients` is the reconcile set (D5): a client
+    move owes work to the client that lost the profile just as much as to the
+    one that gained it.
+
+    Every exception becomes `REGISTRY_COMMITTED_PROFILE_SYNC_FAILED`. The
+    Registry write is committed by the time this runs, and the one thing this
+    hook must never do is make a successful write look failed — so a missing
+    binding file, an unreadable release directory and a bug in here all arrive
+    at the caller as a sync failure over a committed row, which is exactly what
+    AC11 asks to be sayable.
+    """
+
+    def reconcile_hook(change: ProfileChange) -> ProfileSyncResult:
+        targets = change.clients
+        if not targets:
+            # Rows with no client_id have no deployment target, so there is
+            # nothing to converge and nothing to report a status for.
+            return ProfileSyncResult(
+                status=ProfileSyncStatus.UNCHANGED,
+                message="committed change affects no client with a binding target",
+            )
+        try:
+            return reconcile_all(
+                store=store,
+                bindings=bindings_loader(),
+                budget=budget,
+                allow_dev_root=allow_dev_root,
+                clients=set(targets),
+                deploy=deploy,
+                is_external_root=is_external_root,
+            )
+        except Exception as error:  # noqa: BLE001 - surfaced as a result, by contract
+            logger.error(
+                "reconcile hook failed after a committed %s of %s: %s",
+                change.op.value, list(change.profile_ids), error,
+            )
+            return ProfileSyncResult(
+                status=ProfileSyncStatus.REGISTRY_COMMITTED_PROFILE_SYNC_FAILED,
+                per_client={client: ClientSyncStatus.FAILED for client in targets},
+                message=(
+                    f"Registry {change.op.value} of "
+                    f"{', '.join(change.profile_ids) or '(no rows)'} is committed; "
+                    f"reconciliation raised {type(error).__name__}: {error}"
+                ),
+            )
+
+    return reconcile_hook
+
+
+def load_bindings_or_empty() -> Mapping[str, Any]:
+    """The default binding loader: every configured binding, or none.
+
+    A machine with no `deployment_targets.yaml` is not misconfigured — it is a
+    machine that deploys to nothing, which is the normal state of every dev
+    lane. Returning an empty mapping makes every EC client UNBOUND, which is
+    the honest answer and keeps a write on such a host from failing on a file
+    it was never supposed to have.
+
+    Any OTHER binding error propagates: a file that exists and is malformed, or
+    one claiming a duplicate `client_id`, is a real fault and must not be
+    silently read as "no deployments".
+    """
+    from Gepetto.EC.device_agents.deploy.binding import BindingError, list_bindings
+
+    try:
+        return list_bindings()
+    except BindingError as error:
+        if "not found" in str(error):
+            return {}
+        raise

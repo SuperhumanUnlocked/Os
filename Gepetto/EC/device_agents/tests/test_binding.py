@@ -10,7 +10,7 @@
 # Owner: "Mirko Kubin"
 # Maturity: "3 - Review"
 # Status: "Active"
-# Summary: "Tests for the deployment binding loader (happy, defaults applied, each mandatory-missing named error, unknown target, missing file) and systemd unit rendering (full render, no brace residue, exact env lines)."
+# Summary: "Tests for the deployment binding loader (happy, defaults applied, each mandatory-missing named error, unknown target, missing file), the client_id-keyed enumeration (BL-050 AP-3: keying, duplicate rejection, same validation as load, shared default path on the state root) and systemd unit rendering (full render, no brace residue, exact env lines)."
 # DocID: "da-test-binding-001"
 # Visibility: "Visible"
 # Calls:
@@ -22,7 +22,12 @@
 import pytest
 import yaml
 
-from Gepetto.EC.device_agents.deploy.binding import BindingError, load_binding
+from Gepetto.EC.device_agents.deploy import binding as binding_mod
+from Gepetto.EC.device_agents.deploy.binding import (
+    BindingError,
+    list_bindings,
+    load_binding,
+)
 from Gepetto.EC.device_agents.deploy.unit import SERVICE_NAME, render_unit
 
 _VALID = {
@@ -35,7 +40,7 @@ _MANDATORY = ["target_type", "host", "ssh_user", "client_id", "agent_id", "devic
 
 
 def _write(tmp_path, targets):
-    p = tmp_path / "deployment_targets.local.yaml"
+    p = tmp_path / "deployment_targets.yaml"
     p.write_text(yaml.safe_dump(targets), encoding="utf-8")
     return p
 
@@ -81,6 +86,87 @@ def test_binding_missing_file(tmp_path):
     with pytest.raises(BindingError) as ei:
         load_binding("spark", path=tmp_path / "absent.yaml")
     assert "not found" in str(ei.value)
+
+
+# === enumeration (BL-050 AP-3) ===
+
+_SECOND = {
+    "target_type": "dgx_spark", "host": "spark-2", "ssh_user": "gep",
+    "client_id": "internal_3", "agent_id": "a_i3",
+    "device_id": "dev-abc", "device_name": "spark-2",
+    "uv_bin": "/home/gepetto/.local/bin/uv",
+}
+
+
+def test_list_bindings_keys_by_client_id(tmp_path):
+    """Keyed by client_id, not by target name: the callers start from a client
+    identity observed in the registry, and the target name is a local label."""
+    p = _write(tmp_path, {"spark": dict(_VALID), "spark2": dict(_SECOND)})
+    got = list_bindings(path=p)
+    assert sorted(got) == ["internal_2", "internal_3"]
+    assert got["internal_2"].name == "spark"      # target name survives on the value
+    assert got["internal_3"].host == "spark-2"
+
+
+def test_list_bindings_empty_file(tmp_path):
+    p = _write(tmp_path, {})
+    assert list_bindings(path=p) == {}
+
+
+def test_list_bindings_rejects_duplicate_client_id(tmp_path):
+    """Two deployments claiming one client is a provisioning fault the operator
+    must see. Last-wins would silently drop one of them — and dropping the one
+    a reconciler was about to act on is the failure that costs a device."""
+    p = _write(tmp_path, {"spark": dict(_VALID), "clone": dict(_VALID)})
+    with pytest.raises(BindingError) as ei:
+        list_bindings(path=p)
+    message = str(ei.value)
+    assert "duplicate client_id" in message and "internal_2" in message
+    assert "spark" in message and "clone" in message   # both claimants named
+
+
+def test_list_bindings_applies_the_same_defaults_as_load(tmp_path):
+    p = _write(tmp_path, {"spark": dict(_VALID)})
+    enumerated = list_bindings(path=p)["internal_2"]
+    assert enumerated == load_binding("spark", path=p)
+
+
+@pytest.mark.parametrize("field", _MANDATORY)
+def test_list_bindings_rejects_what_load_rejects(tmp_path, field):
+    """An enumeration must not yield a Binding a direct load would refuse."""
+    entry = dict(_VALID)
+    del entry[field]
+    p = _write(tmp_path, {"spark": entry})
+    with pytest.raises(BindingError) as ei:
+        list_bindings(path=p)
+    assert field in str(ei.value)
+
+
+def test_list_bindings_missing_file_reports_like_load(tmp_path):
+    absent = tmp_path / "absent.yaml"
+    with pytest.raises(BindingError) as ei:
+        list_bindings(path=absent)
+    assert "not found" in str(ei.value)
+
+
+def test_both_entry_points_default_to_the_state_root(tmp_path, monkeypatch):
+    """BL-050 AP-3: the binding file is operator state on paths.data_dir, not a
+    source artifact beside the device-agent code. Both entry points resolve the
+    same default, so an enumeration and a load can never read different files.
+    """
+    from Gepetto.persistence import state_root
+
+    assert binding_mod._DEFAULT_BINDING_PATH is None   # slot empty -> resolver
+    assert (
+        binding_mod._resolve_binding_path()
+        == state_root.deployment_binding_path()
+        == state_root.resolve_state_root() / "deployment_targets.yaml"
+    )
+
+    p = _write(tmp_path, {"spark": dict(_VALID)})
+    monkeypatch.setattr(binding_mod, "_DEFAULT_BINDING_PATH", p)
+    assert load_binding("spark").client_id == "internal_2"
+    assert sorted(list_bindings()) == ["internal_2"]
 
 
 # === unit template ===
