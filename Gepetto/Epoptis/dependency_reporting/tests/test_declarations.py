@@ -189,20 +189,25 @@ assessment = ["openai>=2.45.0"]
 
 
 def test_the_real_worlds_declare_the_counts_the_work_order_states(tmp_path):
-    """15 and 7. A drift in either is a change nobody announced.
+    """16 and 7. A drift in either is a change nobody announced.
 
     The root split moved once, and it was announced: BL-138 AP-7a promoted
     `psutil` from `[dependency-groups] dev` to `[project] dependencies` so the
     EC bootstrap liveness probe could import it at runtime. The total did not
     change -- the declaration moved between sections.
+
+    The root total moved once, and it was announced: BL-146 added
+    `instruction-following-eval` to `assessment` with a `[tool.uv.sources]` Git
+    address, because the package is not on PyPI and that address is the only one
+    that resolves (PL ruling 2026-09-08).
     """
     root = dec.enumerate_declarations(REPO_ROOT)
     device = dec.enumerate_declarations(REPO_ROOT / "Gepetto" / "EC" / "device_agents")
-    assert len(root) == 15
+    assert len(root) == 16
     assert len(device) == 7
     assert len([d for d in root if d.group is None]) == 8
     assert len([d for d in root if d.group == "dev"]) == 4
-    assert len([d for d in root if d.group == "assessment"]) == 3
+    assert len([d for d in root if d.group == "assessment"]) == 4
 
 
 def test_a_group_include_table_is_not_mistaken_for_a_declaration(tmp_path):
@@ -230,11 +235,31 @@ def test_a_world_without_a_pyproject_yields_nothing_rather_than_raising(tmp_path
 # --------------------------------------------------------------------------
 
 
+# The one declaration in the real worlds that is deliberately NOT on the default
+# index: `instruction-following-eval` is absent from PyPI, so BL-146 redirects it
+# with a `[tool.uv.sources]` Git address (PL ruling 2026-09-08). Keyed by world,
+# so device-agents keeps the unqualified guard.
+_NON_DEFAULT_INDEX = {
+    REPO_ROOT: {"instruction-following-eval": dec.INDEX_UV_SOURCE},
+}
+
+
 def test_both_real_worlds_resolve_to_the_default_index():
     for world in (REPO_ROOT, REPO_ROOT / "Gepetto" / "EC" / "device_agents"):
+        expected_exceptions = _NON_DEFAULT_INDEX.get(world, {})
+        matched: set[str] = set()
         for declaration in dec.enumerate_declarations(world):
             kind, note = dec.resolve_index(world, declaration)
-            assert kind == dec.INDEX_DEFAULT, (declaration.name, note)
+            expected = expected_exceptions.get(declaration.name)
+            if expected is None:
+                assert kind == dec.INDEX_DEFAULT, (declaration.name, note)
+                continue
+            # Exactly the listed kind. A silent return to the default index is a
+            # change to the address nobody announced, so it fails here too.
+            matched.add(declaration.name)
+            assert kind == expected, (declaration.name, kind, note)
+        # An entry that no longer names a live declaration is stale permission.
+        assert matched == set(expected_exceptions), (world, sorted(expected_exceptions))
 
 
 def test_a_direct_url_declaration_is_never_compared_against_pypi(tmp_path):
@@ -595,14 +620,14 @@ def test_an_offline_run_reports_every_declaration_as_unknown_with_a_reason(tmp_p
     assert report["run"]["status"] == "SUCCESS"
 
     declarations = [d for o in report["observations"] for d in (o["direct_declarations"] or [])]
-    assert len(declarations) == 22
+    assert len(declarations) == 23
     for d in declarations:
         assert d["comparison_upstream"] == "unknown"
         assert d["observation_status"] != "ok", d["name"]
         assert d["upstream_error"], d["name"]
 
     counts = report["run"]["direct_declaration_counts"]
-    assert counts["uv-world-root"]["unknown"] == 15
+    assert counts["uv-world-root"]["unknown"] == 16
     assert counts["uv-world-device-agents"]["unknown"] == 7
 
 

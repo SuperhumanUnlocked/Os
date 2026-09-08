@@ -22,7 +22,8 @@ dev = [
 ]
 assessment = [
     "inspect-ai>=0.3.258",
-    "inspect-evals>=0.18.0",
+    "inspect-evals[bfcl,ifeval,math]>=0.18.0",
+    "instruction-following-eval",
     "openai>=2.45.0",
 ]
 
@@ -30,6 +31,13 @@ assessment = [
 required-version = ">=0.12.2"
 package = false
 default-groups = ["dev", "assessment"]
+
+[tool.uv.sources]
+# Not on PyPI (404 under both normalizations), so `inspect-evals[ifeval]` cannot
+# resolve from a registry. Upstream carries this same source in its own repo, not
+# in the published wheel metadata, so a consumer has to repeat it verbatim:
+# UKGovernmentBEIS/inspect_evals pyproject.toml:433. BL-146 AP-1 WO-1b, PL 2026-09-08.
+"instruction-following-eval" = { git = "https://github.com/josejg/instruction_following_eval", rev = "0c495b2" }
 
 [tool.ruff]
 target-version = "py314"
