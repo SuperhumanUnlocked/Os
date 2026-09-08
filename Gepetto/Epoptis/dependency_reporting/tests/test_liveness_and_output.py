@@ -165,6 +165,13 @@ def test_undated_liveness_does_not_downgrade_a_good_version_verdict(tmp_path, mo
     declarations = [d for o in report["observations"] for d in (o["direct_declarations"] or [])]
     assert declarations
     for d in declarations:
+        if d["index_resolution"] != dec.INDEX_DEFAULT:
+            # BL-146. A declaration redirected off the default index is never
+            # asked, so it has no verdict this stub could downgrade. It still has
+            # to say why it was skipped rather than going quiet.
+            assert d["observation_status"] == ad.STATUS_SOURCE_UNAVAILABLE, d["name"]
+            assert d["upstream_error"], d["name"]
+            continue
         assert d["observation_status"] == "ok", d["name"]
         assert d["comparison_upstream"] in ("behind", "ahead", "equal", "incomparable"), d["name"]
         assert d["upstream_liveness"]["recent_release_dates"] is None
@@ -576,7 +583,7 @@ def test_an_offline_run_still_succeeds_with_liveness_null(tmp_path):
     )
     assert report["run"]["status"] == "SUCCESS"
     declarations = [d for o in report["observations"] for d in (o["direct_declarations"] or [])]
-    assert len(declarations) == 22
+    assert len(declarations) == 23
     for d in declarations:
         assert d["upstream_liveness"] is None, d["name"]
     md = render_markdown(report)
