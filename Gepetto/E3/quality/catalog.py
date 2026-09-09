@@ -394,6 +394,89 @@ def _assessment_families() -> tuple[EvidenceFamily, ...]:
     )
 
 
+# EC.UI is an evidence boundary, not a claim of browser/pixel coverage.
+# Exact path partition: adding a product file requires a reviewed disposition.
+# The independent proof is a required member, including in owner fallback.
+UI_OWNER = "EC.UI"
+UI_PREFIX = "Gepetto/EC/ui/"
+UI_PROOF = "Gepetto/E3/quality/tests/test_ui_catalog.py::TestBoundaryProof"
+UI_CONSUMER = "Gepetto/EC/router/tests/test_runtime_launch_contract.py"
+UI_SUITES = {
+    "completion": "js/panels/completion-contract-view.test.js",
+    "pending": "js/panels/reconcile-pending.test.js",
+    "runtime": "js/panels/runtime-launch-contract.test.js",
+    "behavior": "js/panels/ui-behavior.test.js",
+}
+# relative path -> (classification, affected properties, source-backed reason).
+# Composition/transport triggers rerun downstream contracts conservatively;
+# they do not assert that the suites perform HTTP or browser integration.
+UI_PATHS = {
+    "FACT_SHEET.md": ("documentation", (), "Declared prose in catalog_devinfra; not runtime input."),
+    "Gepetto.ico": ("static asset", (), "index.html favicon; decorative bytes, no behavioral contract."),
+    "config.js": ("product source", ("completion", "pending", "runtime", "behavior"), "Shared client endpoint configuration."),
+    "config/runtime_specs.v0.json": ("product source", ("runtime", "behavior"), "Runtime panel labels/layout and KV selector metadata; no launch defaults."),
+    "css/base.css": ("product source", ("behavior",), "Shared status classes and control presentation."),
+    "css/chat.css": ("product source", ("completion", "behavior"), "Chat output, pending spinner and status presentation."),
+    "css/governance.css": ("product source", ("pending", "behavior"), "Governance pending-list presentation."),
+    "css/runtime-launch.css": ("product source", ("runtime", "behavior"), "Runtime status and operator-control presentation."),
+    "index.html": ("product source", ("completion", "pending", "runtime", "behavior"), "Loads all four behavior surfaces and their ordered dependencies."),
+    "js/main.js": ("product source", ("completion", "pending", "runtime", "behavior"), "Registers panels, hydrates the shared store and starts polling."),
+    "js/service-hub.js": ("product source", ("completion", "pending", "runtime", "behavior"), "Owns panel activation and shared store lifecycle."),
+    "js/panels/chat-panel.js": ("product source", ("completion", "behavior"), "Owns ChatView state, storage and pending execution lifecycle."),
+    "js/panels/chat-view-renderer.js": ("product source", ("completion", "behavior"), "Projects chat messages, pending spinner and runtime status."),
+    "js/panels/chat-view-worker.js": ("product source", ("completion", "behavior"), "Consumes completion model and drives worker request/rehydration."),
+    "js/panels/chat-view.js": ("product source", ("completion", "behavior"), "Chat request lifetime and runtime-store subscription."),
+    "js/panels/completion-contract-view.js": ("product source", ("completion",), "Pure completion result model and escaped output."),
+    "js/panels/governance-panel.js": ("product source", ("pending", "behavior"), "Reconciles pending sources and serializes refresh."),
+    "js/panels/reconcile-pending.js": ("product source", ("pending", "behavior"), "Pure pending reconciliation consumed by governance refresh."),
+    "js/panels/runtime-control-gating.js": ("product source", ("behavior",), "Backend can_* flags and control-state availability."),
+    "js/panels/runtime-launch-overrides.js": ("product source", ("runtime", "behavior"), "Canonical override projection mixed into RuntimeLaunchPanel."),
+    "js/panels/runtime-launch-panel.js": ("product source", ("runtime", "behavior"), "Start/Stop/Refresh and runtime status projection."),
+    "js/panels/runtime-launch-renderer.js": ("product source", ("runtime", "behavior"), "Initial runtime selector, status and control markup."),
+    "js/services/access-client.js": ("product source", ("pending", "runtime", "behavior"), "Governance requests, client settings and store inputs."),
+    "js/services/api-client.js": ("product source", ("completion", "pending", "runtime", "behavior"), "Shared fetch transport for every service client."),
+    "js/services/heavy-client.js": ("product source", ("runtime", "behavior"), "Heavy load/status/stop transport feeds store and panels."),
+    "js/services/m2-client.js": ("product source", ("completion", "behavior"), "Chat execution and result/pending transport."),
+    "js/services/router-client.js": ("product source", ("runtime", "behavior"), "Router health/runtime information transport."),
+    "js/services/runtime-client.js": ("product source", ("runtime", "behavior"), "Profiles, slot and runtime launch transport."),
+    "js/services/runtime-status-store.js": ("product source", ("runtime", "behavior"), "Backend-fed slot/runtime snapshot and preference state."),
+    "js/services/service-registry.js": ("product source", ("pending", "runtime", "behavior"), "Service URL and health facade used by composed UI."),
+    **{path: ("test", (key,), "Maintained executable Node property oracle.") for key, path in UI_SUITES.items()},
+}
+UI_DISPOSITIONS = {
+    UI_PREFIX + path: reason for path, (_kind, properties, reason) in UI_PATHS.items()
+    if not properties
+}
+
+
+def _ui_families() -> tuple[EvidenceFamily, ...]:
+    properties = {
+        "completion": "Completion outcomes preserve partial output, budget-cut meaning and escaped presentation.",
+        "pending": "Pending reconciliation respects authoritative absence, terminal state and failed-source retention.",
+        "runtime": "Runtime preferences and status preserve canonical overrides, profiles and recovery identity.",
+        "behavior": "Pending chat/runtime work remains visible; health progress, Stop permission and governance/control-state projection remain truthful.",
+    }
+    return tuple(
+        _family(
+            "ec_ui." + key, prop, UI_OWNER, "ui_" + key,
+            tuple(UI_PREFIX + path for path, (_kind, affected, _reason) in UI_PATHS.items() if key in affected),
+            EdgeQuality.EXPLICIT,
+            (
+                EvidenceMember("node_test:" + UI_PREFIX + UI_SUITES[key], NODE_TEST_PROVIDER,
+                               MemberRole.ORACLE, MemberDerivation.INDEPENDENT),
+                _pytest_member(UI_PROOF, role=MemberRole.WIRING),
+                *((_pytest_member(UI_CONSUMER, role=MemberRole.WIRING),)
+                  if key in ("runtime", "behavior") else ()),
+            ),
+            fallback="OWNER:" + UI_OWNER,
+            # Product behavior plus the required E3 boundary oracle: structurally
+            # CROSS, never eligible for a Stage-5 devinfra omission.
+            evidence_category=EvidenceCategory.CROSS,
+        )
+        for key, prop in properties.items()
+    )
+
+
 def representative_catalog(required_context: ExecutionContext) -> EvidenceCatalog:
     """Return the complete Stage-2 S1, M2, E3, and cross-domain catalog."""
     families = _s1_families()
@@ -407,7 +490,7 @@ def representative_catalog(required_context: ExecutionContext) -> EvidenceCatalo
     all_families = (
         families + m2_families + dev_families + assessment_families
         + directory_scoped + shared_families + ec_bootstrap_families
-        + ec_capability_families
+        + ec_capability_families + _ui_families()
     )
     blocking_families = tuple(
         family for family in all_families
@@ -524,6 +607,9 @@ def representative_catalog(required_context: ExecutionContext) -> EvidenceCatalo
             # Separate boundaries, never one EC boundary -- containing a
             # Registry change by running the Router suite is the cost this
             # registration exists to remove.
+            OwnerBoundary(UI_OWNER, (UI_PREFIX,),
+                          tuple(f.id for f in blocking_families if f.owner == UI_OWNER),
+                          (), True),
             *capability_boundaries,
         ),
         # BL-138 AP-10 WO-D corrects a stale exemption found at WO-1: this named
@@ -533,7 +619,7 @@ def representative_catalog(required_context: ExecutionContext) -> EvidenceCatalo
         # since WO-D the documentation-only predicate covers every pure document
         # by rule, so a hand-named exemption would be a second mechanism for the
         # same thing and the one that goes stale.
-        irrelevant_surfaces=(),
+        irrelevant_surfaces=(UI_PREFIX + "Gepetto.ico",),
         machine_consumed_documents=tuple(
             document for document, _consumer in DOCUMENTATION_CONSUMERS
         ),

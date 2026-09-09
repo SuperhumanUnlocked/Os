@@ -499,7 +499,7 @@ class TestNeighbourBoundaryFence:
         # accident and still satisfy an arithmetic check.
         assert {b.owner for b in catalog.owner_boundaries} == {
             *FENCED_BOUNDARIES, *PROMOTED_BOUNDARIES,
-            BOOTSTRAP_OWNER, *CAPABILITY_PREFIXES
+            BOOTSTRAP_OWNER, *CAPABILITY_PREFIXES, "EC.UI"
         }
 
     def test_every_complete_boundary_has_a_measured_partition(self, catalog):
@@ -510,7 +510,7 @@ class TestNeighbourBoundaryFence:
         # promoted in BL-138 AP-3d -- in test_m2_catalog.py.
         complete = {b.owner for b in catalog.owner_boundaries if b.complete}
         assert complete == {
-            BOOTSTRAP_OWNER, *CAPABILITY_PREFIXES, *PROMOTED_BOUNDARIES
+            BOOTSTRAP_OWNER, *CAPABILITY_PREFIXES, *PROMOTED_BOUNDARIES, "EC.UI"
         }
         assert not complete.intersection(FENCED_BOUNDARIES)
 

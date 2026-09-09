@@ -311,7 +311,7 @@ class TestDevInfraPlanning:
         )
         for plan in (unknown, structural):
             assert {batch.provider for batch in plan.batches} == {
-                "full_pytest", "pytest_elevated"
+                "full_pytest", "pytest_elevated", "node_test"
             }
             assert_global_substitution_shape(catalog, plan)
 
@@ -554,7 +554,7 @@ class TestAssessmentContractMapping:
             reason.code for reason in plan.reasons
         }
         assert {batch.provider for batch in plan.batches} == {
-            "full_pytest", "pytest_elevated"
+            "full_pytest", "pytest_elevated", "node_test"
         }
         assert_global_substitution_shape(catalog, plan)
 
@@ -2008,10 +2008,8 @@ class TestSelectionProvenance:
         # none of them is triggered, so none of their matrices is claimed.
         assert process_families(catalog) <= set(plan.family_ids)
         assert process_families(catalog) & set(plan.triggered_family_ids) == set()
-        assert [batch.provider for batch in plan.batches] == [
-            "pytest_elevated", "full_pytest"
-        ] or {batch.provider for batch in plan.batches} == {
-            "pytest_elevated", "full_pytest"
+        assert {batch.provider for batch in plan.batches} == {
+            "pytest_elevated", "full_pytest", "node_test"
         }
         assert not any(batch.provider == "pytest" for batch in plan.batches)
         assert_global_substitution_shape(catalog, plan)

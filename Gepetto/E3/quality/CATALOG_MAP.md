@@ -33,7 +33,7 @@ re-derived structurally and the scope is refutable, both by
 `tests/test_evidence_category.py`.
 
 
-91 Families over 370 members and 13 owner boundaries.
+95 Families over 380 members and 14 owner boundaries.
 
 
 ### E3 — boundary incomplete
@@ -111,6 +111,15 @@ re-derived structurally and the scope is refutable, both by
 | family | evidence category | observation scope | edge quality | fallback | trigger surface | protected property |
 |---|---|---|---|---|---|---|
 | `ec_router.runtime_orchestration` | product | — | DERIVABLE_COMPLETE | OWNER:EC.Router | `Gepetto/EC/router/**` | The Router turns runtime configuration and API requests into deterministic orchestration decisions: profile resolution, launch and stop transitions, health projection and the UI-facing DTOs it returns are pure functions of configuration and observed state. |
+
+### EC.UI — boundary complete
+
+| family | evidence category | observation scope | edge quality | fallback | trigger surface | protected property |
+|---|---|---|---|---|---|---|
+| `ec_ui.behavior` | cross | — | EXPLICIT | OWNER:EC.UI | 28 exact | Pending chat/runtime work remains visible; health progress, Stop permission and governance/control-state projection remain truthful. |
+| `ec_ui.completion` | cross | — | EXPLICIT | OWNER:EC.UI | 13 exact | Completion outcomes preserve partial output, budget-cut meaning and escaped presentation. |
+| `ec_ui.pending` | cross | — | EXPLICIT | OWNER:EC.UI | 11 exact | Pending reconciliation respects authoritative absence, terminal state and failed-source retention. |
+| `ec_ui.runtime` | cross | — | EXPLICIT | OWNER:EC.UI | 17 exact | Runtime preferences and status preserve canonical overrides, profiles and recovery identity. |
 
 ### EC.WorkerBee — boundary complete
 

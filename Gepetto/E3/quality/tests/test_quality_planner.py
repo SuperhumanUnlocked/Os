@@ -469,7 +469,7 @@ class TestDeterminismAndValidation:
             changeset(custom, snapshot_entry("Gepetto/unmapped.py")), custom
         )
         assert {batch.provider for batch in plan.batches} == {
-            "full_pytest", "pytest_elevated", "python_validator"
+            "full_pytest", "pytest_elevated", "python_validator", "node_test"
         }
         assert_global_substitution_shape(custom, plan)
         validator_batch = batches_for(plan, "python_validator")[0]

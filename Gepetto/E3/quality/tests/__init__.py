@@ -19,7 +19,7 @@ CATALOG_OWNERS: frozenset[str] = frozenset({
     # partition measured in `test_capability_catalog.py` -- and earns
     # `complete=True` with it. Before this the package was unmapped, so every
     # WO that touched it planned T2 GLOBAL on UNMAPPED_CHANGED_PATH alone.
-    "EC.Profiles",
+    "EC.Profiles", "EC.UI",
 })
 
 #: `owner -> (blocking Family count, complete)` for the three architectural

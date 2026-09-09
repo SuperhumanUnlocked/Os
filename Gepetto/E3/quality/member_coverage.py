@@ -392,10 +392,10 @@ def enforce_bound_member_coverage(
 def plant_member_stubs(lane_root: Path) -> None:
     """Write collectable stub tests for catalog members missing from a fixture tree.
 
-    Disposable T3 repos mirror the quality package but not the suite. Production
-    Full pytest still binds the complete catalog, so a stub tree must report a
-    node for every bound selector or coverage refuses PASS. Existing files are
-    left untouched.
+    Disposable T3 repos mirror the quality package but not the suite. Pytest
+    and Node batches still bind catalog members, so the fixture must report a
+    node for every bound selector or coverage refuses PASS. These stubs are
+    orchestration fixtures, not product evidence. Existing files stay untouched.
     """
     from .catalog import representative_catalog
     from .contracts import ExecutionContext, PrivilegeLevel
@@ -409,11 +409,27 @@ def plant_member_stubs(lane_root: Path) -> None:
         serialized=False,
     )
     planted: dict[str, tuple[set[str], dict[str, set[str]]]] = {}
+    root = lane_root.resolve()
     for family in representative_catalog(context).families:
         for member in family.members:
             if not member.required:
                 continue
             member_id = member.id
+            if member.provider == "node_test":
+                # Disposable orchestration evidence only, like the pytest stubs
+                # below. Product UI evidence always executes the owned suites.
+                relative = member_id.removeprefix("node_test:")
+                target = (root / relative).resolve()
+                if not target.is_relative_to(root):
+                    raise ContractError("Node fixture member escapes disposable root")
+                if not target.exists():
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_text(
+                        "// Disposable-repo member stub. Not product evidence.\n"
+                        "require('node:test').test('fixture member', () => {});\n",
+                        encoding="utf-8",
+                    )
+                continue
             if not (
                 member_id.startswith(_ELEVATED_PREFIX)
                 or member_id.startswith(_PYTEST_PREFIX)
@@ -436,7 +452,6 @@ def plant_member_stubs(lane_root: Path) -> None:
                 methods.add(method or "test_coverage_stub")
             else:
                 functions.add(head)
-    root = lane_root.resolve()
     for relative, (functions, classes) in planted.items():
         target = root / relative
         if target.exists():

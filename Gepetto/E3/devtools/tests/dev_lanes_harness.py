@@ -40,6 +40,7 @@ from Gepetto.E3.quality import (
     execute_integration_batch,
     representative_catalog,
 )
+from Gepetto.E3.quality.node_test import run_node
 from Gepetto.E3.quality.member_coverage import (
     plant_member_stubs,
     write_covering_trace_from_argv,
@@ -540,7 +541,7 @@ class Lanes:
                 canonical_python=Path(sys.executable),
                 powershell_path=Path(self.shell.path),
                 candidate_probe=lambda: self.payload()["candidate"],
-                runner=lambda argv, cwd, _batch=batch: (
+                runner=lambda argv, cwd, _batch=batch: run_node(argv, cwd) if _batch.provider == "node_test" else (
                     write_covering_trace_from_argv(argv, _batch)
                     or type(
                         "Result", (), {"returncode": 0, "stdout": "ok", "stderr": ""}
