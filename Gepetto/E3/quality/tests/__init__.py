@@ -41,7 +41,7 @@ CATALOG_OWNERS: frozenset[str] = frozenset({
 OWNER_BOUNDARY_SHAPE: dict[str, tuple[int, bool]] = {
     "S1": (18, False),
     "M2": (34, True),
-    "E3": (26, False),
+    "E3": (27, False),
 }
 
 

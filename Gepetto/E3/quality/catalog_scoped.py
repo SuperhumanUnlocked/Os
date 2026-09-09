@@ -451,6 +451,8 @@ def scoped_families() -> tuple[EvidenceFamily, ...]:
             # of 9. WIRING: they read the framework, they do not prove the
             # lifecycle property.
             wiring=(
+                "Gepetto/EC/device_agents/tests/test_binding.py::test_both_entry_points_default_to_the_state_root",
+                "Gepetto/EC/profiles/tests/test_reconcile.py::TestRootGuard",
                 "Gepetto/EC/registry/tests/test_import_baseline.py",
                 "Gepetto/Epoptis/dependency_reporting/tests/test_runtime_context.py",
                 "Gepetto/MK/governance/tests/test_baseline_export.py",

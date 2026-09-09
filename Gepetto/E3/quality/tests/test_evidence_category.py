@@ -399,7 +399,7 @@ class TestEvidenceCategoryIsDerivedNotLabelled:
         )
         assert counts == {
             EvidenceCategory.PRODUCT: 63,
-            EvidenceCategory.DEVINFRA: 18,
+            EvidenceCategory.DEVINFRA: 19,
             EvidenceCategory.CROSS: 9,
         }
 
@@ -453,7 +453,7 @@ class TestObservationScopeIsDeclaredAndPaired:
         }
         assert assessed == devinfra
 
-    def test_the_repo_wide_devinfra_families_are_the_measured_four(self, catalog):
+    def test_the_repo_wide_devinfra_families_are_the_measured_five(self, catalog):
         """AP-10 WO-1 2.2 and WO-C. Named, because each one is a finding.
 
         Every one of these is `DEVINFRA` by import reach and only refutable by
@@ -473,6 +473,8 @@ class TestObservationScopeIsDeclaredAndPaired:
             "dev.worktree_mode_observation",
             # spawns the whole `Gepetto` scope and hashes every live data dir
             "dev.session_write_boundary",
+            # AP-2 validated document oracle reads the live catalog and tracked docs.
+            "dev.catalog_map_consistency",
         }
 
     def test_a_bounded_claim_outside_devinfra_is_refused_at_construction(self, catalog):

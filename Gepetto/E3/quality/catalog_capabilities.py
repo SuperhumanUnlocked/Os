@@ -265,6 +265,23 @@ def capability_families() -> tuple[EvidenceFamily, ...]:
             # by construction: a consumer inside the prefix is already covered by
             # the root ORACLE.
             wiring=(
+                # AP-2: file-level producer consumers, without foreign-root triggers.
+                "Gepetto/EC/profiles/tests/test_cli.py",
+                "Gepetto/EC/profiles/tests/test_provisioning.py",
+                "Gepetto/EC/profiles/tests/test_reconcile.py",
+                "Gepetto/EC/device_agents/tests/test_qualified_launch.py",
+                "Gepetto/EC/router/tests/test_control_reconciliation.py",
+                "Gepetto/EC/router/tests/test_host_shutdown.py",
+                "Gepetto/EC/router/tests/test_ollama_lifecycle.py",
+                "Gepetto/EC/router/tests/test_qualified_launch.py",
+                "Gepetto/EC/router/tests/test_readiness_evaluation.py",
+                "Gepetto/EC/router/tests/test_refresh_and_availability.py",
+                "Gepetto/EC/router/tests/test_restart_matrix.py",
+                "Gepetto/EC/router/tests/test_start_gate.py",
+                "Gepetto/EC/router/tests/test_stop_resolution.py",
+                "Gepetto/persistence/tests/test_recovery.py::TestRegistrySeedWiring",
+                "Gepetto/persistence/tests/test_semantic_export_gate.py::TestBindingCompleteness",
+                "Gepetto/persistence/tests/test_boot_semantic_emission.py::TestPreflightBoot",
                 "Gepetto/EC/router/tests/test_api_clients.py",
                 "Gepetto/EC/router/tests/test_api_profiles.py",
                 "Gepetto/EC/router/tests/test_bootstrap.py",
@@ -322,6 +339,17 @@ def capability_families() -> tuple[EvidenceFamily, ...]:
             "operation: spec resolution, override validation and failure "
             "reporting are deterministic in the request and the target's "
             "declared specs, and no outcome is unexplained.",
+            wiring=(
+                "Gepetto/EC/registry/tests/test_generator_vllm.py::TestVerifySpecs",
+                "Gepetto/EC/registry/tests/test_generator_tensorrt.py",
+                "Gepetto/EC/registry/tests/test_generator_identity.py",
+                "Gepetto/EC/profiles/tests/test_cli.py",
+                "Gepetto/EC/profiles/tests/test_contracts.py::TestVocabularyStaysInStepWithTheDeployPort",
+                "Gepetto/EC/profiles/tests/test_reconcile.py::TestAggregation",
+                "Gepetto/EC/router/tests/test_runtime_observation_client.py",
+                "Gepetto/EC/router/tests/test_restart_matrix.py",
+                "Gepetto/EC/mainhost_lifecycle/tests/test_models.py::TestBl143Parity::test_device_agent_mirror_uses_the_same_presence_values",
+            ),
         ),
         _capability_family(
             "ec_profiles.desired_release_convergence",
@@ -346,6 +374,8 @@ def capability_families() -> tuple[EvidenceFamily, ...]:
             # importing, stopped exposing `make_reconcile_hook`, or changed the
             # shape of what a hook returns to a writer.
             wiring=(
+                # AP-2: file-level producer consumers, without foreign-root triggers.
+                "Gepetto/EC/bootstrap/tests/test_campaign_reconcile.py::TestIsolation",
                 "Gepetto/EC/registry/tests/test_tooling_client_fk.py",
                 "Gepetto/EC/registry/tests/test_tooling_reconcile_hook.py",
             ),
@@ -382,6 +412,9 @@ def capability_families() -> tuple[EvidenceFamily, ...]:
             # facade. The lock suite lives outside this prefix and is the
             # evidenced consumer of the promoted guard.
             wiring=(
+                # AP-2: file-level producer consumers, without foreign-root triggers.
+                "Gepetto/EC/bootstrap/tests/test_campaign.py::TestCampaignLockLifecycle",
+                "Gepetto/EC/bootstrap/tests/test_main.py",
                 "Gepetto/EC/bootstrap/tests/test_lock.py",
             ),
         ),

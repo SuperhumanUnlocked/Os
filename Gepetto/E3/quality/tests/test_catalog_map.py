@@ -170,3 +170,65 @@ class TestDocumentationConsumersAreReal:
         assert catalog.machine_consumed_documents == tuple(sorted(
             document for document, _ in DOCUMENTATION_CONSUMERS
         ))
+
+
+# Independent pins: deriving expected values from the registry cannot detect its omission.
+VALIDATED_DOCUMENT_ORACLES = (
+    ("tools/dev-lanes.FACT_SHEET.md", "dev.lanes_fact_sheet_consistency",
+     "Gepetto/E3/devtools/tests/test_dev_lanes_fact_sheet.py"),
+    ("Gepetto/E3/quality/CATALOG_MAP.md", "dev.catalog_map_consistency",
+     "Gepetto/E3/quality/tests/test_catalog_map.py"),
+)
+
+
+class TestValidatedDocumentProtection:
+    def test_both_current_documents_are_pinned(self, catalog):
+        from Gepetto.E3.quality.catalog_devinfra import (
+            DECLARED_DOCUMENTATION, DOCUMENTATION_ORACLE_FAMILIES,
+        )
+        assert set(DOCUMENTATION_CONSUMERS) == {(d, o) for d, _, o in VALIDATED_DOCUMENT_ORACLES}
+        assert DOCUMENTATION_ORACLE_FAMILIES == {d: f for d, f, _ in VALIDATED_DOCUMENT_ORACLES}
+        assert set(catalog.machine_consumed_documents) == {d for d, _, _ in VALIDATED_DOCUMENT_ORACLES}
+        assert not DECLARED_DOCUMENTATION.intersection(catalog.machine_consumed_documents)
+
+    def test_documentation_declarations_name_current_tracked_paths(self):
+        import subprocess
+        from Gepetto.E3.quality.catalog_devinfra import DECLARED_DOCUMENTATION
+        root = CATALOG_MAP.resolve().parents[3]
+        tracked = set(subprocess.check_output(
+            ["git", "ls-files", "*.md", "*.MD"], cwd=root, text=True,
+        ).splitlines())
+        assert DECLARED_DOCUMENTATION <= tracked
+        assert {d for d, _, _ in VALIDATED_DOCUMENT_ORACLES} <= tracked
+
+    @pytest.mark.parametrize("document,family,oracle", VALIDATED_DOCUMENT_ORACLES)
+    def test_exactly_dedicated_oracle(self, catalog, document, family, oracle):
+        from Gepetto.E3.quality.tests.test_quality_planner import changeset, snapshot_entry
+        from Gepetto.E3.quality.planner import plan_development
+        plan = plan_development(changeset(catalog, snapshot_entry(document)), catalog)
+        assert plan.family_ids == plan.triggered_family_ids == (family,)
+        assert [(r.family_id, r.member_id) for b in plan.batches for r in b.members] == [
+            (family, f"pytest:{oracle}")]
+
+    @pytest.mark.parametrize("document,family,oracle", VALIDATED_DOCUMENT_ORACLES)
+    @pytest.mark.parametrize("damage", ("omitted", "prose", "irrelevant", "wrong-oracle", "missing-family"))
+    def test_omission_or_misclassification_is_red(self, catalog, document, family, oracle, damage, monkeypatch):
+        from dataclasses import replace
+        from Gepetto.E3.quality import ContractError
+        from Gepetto.E3.quality import planner
+        from Gepetto.E3.quality.tests.test_quality_planner import changeset, snapshot_entry
+        if damage == "omitted":
+            catalog = replace(catalog, machine_consumed_documents=tuple(d for d in catalog.machine_consumed_documents if d != document))
+        elif damage == "prose":
+            monkeypatch.setattr(planner, "DECLARED_DOCUMENTATION", planner.DECLARED_DOCUMENTATION | {document})
+        elif damage == "irrelevant":
+            catalog = replace(catalog, irrelevant_surfaces=(document,))
+        elif damage == "missing-family":
+            catalog = replace(catalog, families=tuple(f for f in catalog.families if f.id != family),
+                owner_boundaries=tuple(replace(b, blocking_family_ids=tuple(i for i in b.blocking_family_ids if i != family)) for b in catalog.owner_boundaries))
+        else:
+            original = catalog.family(family)
+            broken = replace(original, members=(replace(original.members[0], id="pytest:wrong.py"),))
+            catalog = replace(catalog, families=tuple(broken if f.id == family else f for f in catalog.families))
+        with pytest.raises(ContractError):
+            planner.plan_development(changeset(catalog, snapshot_entry(document)), catalog)

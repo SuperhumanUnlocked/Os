@@ -57,6 +57,7 @@ DEV_INFRA_FAMILY_IDS: tuple[str, ...] = (
     "dev.gate_evidence_verified",
     "dev.mutation_sentinel",
     "dev.lanes_fact_sheet_consistency",
+    "dev.catalog_map_consistency",
     "dev.ownership_ratchet",
     "dev.mirror_parity",
     # BL-138 AP-3c WO-5. `dev.t0_parallel_policy` takes back the twelve cases
@@ -207,38 +208,38 @@ DEV_LANES_CONTROLLER: tuple[str, ...] = (
 )
 DEV_LANES_FACT_SHEET = "tools/dev-lanes.FACT_SHEET.md"
 
-# BL-138 AP-10 WO-D. Documents a machine really reads, and the module that reads
-# each one. `master.md` 6.1 exempts documentation that is non-executable, not
-# machine-consumed and not catalogued; a `/**` prefix does not catalogue (PL
-# ruling 2026-09-03), so this pair-list and the exact-trigger set are the only
-# two things that keep a document triggerable.
-#
-# Measured at AP-10 WO-1 over all 19 tracked doc files: exactly one has a real
-# consumer. Every other apparent one was the shared basename `FACT_SHEET.md`
-# (eight paths) or a mention in a comment. The consumer named here is asserted
-# to read it by `test_devinfra_catalog.py`, so the claim is checked rather than
-# declared -- a doc listed here whose consumer stops reading it fails the suite.
+# Exact declarations from the tracked Markdown inventory. Unknown Markdown is
+# deliberately absent: a suffix cannot distinguish prose from fixtures or data.
+DECLARED_DOCUMENTATION = frozenset({
+    "AGENTS.md",
+    "CLAUDE.md",
+    "Gepetto/E3/comms_harness/README.md",
+    "Gepetto/E3/quality/FACT_SHEET.md",
+    "Gepetto/EC/bootstrap/FACT_SHEET.md",
+    "Gepetto/EC/caddy/README.md",
+    "Gepetto/EC/device_agents/FACT_SHEET.md",
+    "Gepetto/EC/file_service/access-service-factsheet.md",
+    "Gepetto/EC/profiles/FACT_SHEET.md",
+    "Gepetto/EC/registry/FACT_SHEET.md",
+    "Gepetto/EC/router/FACT_SHEET.md",
+    "Gepetto/EC/ui/FACT_SHEET.md",
+    "Gepetto/EC/workerbee/FACT_SHEET.md",
+    "Gepetto/Epoptis/dependency_reporting/FACT_SHEET.md",
+    "Gepetto/M2/FACT_SHEET.md",
+    "Gepetto/MK/governance/ANCHOR_RUNBOOK.md",
+    "Gepetto/MK/governance/FACT_SHEET.md",
+    "Gepetto/config/FACT_SHEET.md",
+    "Gepetto/persistence/FACT_SHEET.md",
+})
+
 DOCUMENTATION_CONSUMERS: tuple[tuple[str, str], ...] = (
     (DEV_LANES_FACT_SHEET, "Gepetto/E3/devtools/tests/test_dev_lanes_fact_sheet.py"),
-    # The generated catalog map: `tests/test_catalog_map.py` re-renders it from
-    # the live catalog and refuses any difference, so a hand-edit really does
-    # break a gate -- exactly the condition 6.1 keeps triggerable. It does NOT
-    # get the documentation-only exemption, and an edit to it still costs its
-    # ~245 s sweep.
-    #
-    # WO-D declared `Gepetto/E3/quality/FACT_SHEET.md` here, because the map was
-    # a section INSIDE that sheet. That made the whole sheet machine-consumed:
-    # documenting the Test Center cost a sweep per edit, for a guard that has
-    # nothing to say about the prose. AP-X-4 moved the map into its own
-    # generated file, so the declaration follows the guarded content and the
-    # sheet is documentation-only again. The map moves only when the catalog
-    # moves, and that is already a CATALOG_CHANGE sweep -- the gate here is
-    # paid by nothing that was not paying it anyway.
-    (
-        "Gepetto/E3/quality/CATALOG_MAP.md",
-        "Gepetto/E3/quality/tests/test_catalog_map.py",
-    ),
+    ("Gepetto/E3/quality/CATALOG_MAP.md", "Gepetto/E3/quality/tests/test_catalog_map.py"),
 )
+DOCUMENTATION_ORACLE_FAMILIES = {
+    DEV_LANES_FACT_SHEET: "dev.lanes_fact_sheet_consistency",
+    "Gepetto/E3/quality/CATALOG_MAP.md": "dev.catalog_map_consistency",
+}
 DEV_LANES_HARNESS = "Gepetto/E3/devtools/tests/dev_lanes_harness.py"
 DEV_LANES_STATE = "Gepetto/E3/devtools/tests/test_dev_lanes_state.py"
 DEV_LANES_GATE = "Gepetto/E3/devtools/tests/test_dev_lanes_gate.py"
@@ -601,6 +602,8 @@ def devinfra_families() -> tuple[EvidenceFamily, ...]:
             EdgeQuality.DERIVABLE_COMPLETE,
             (
                 _member("Gepetto/E3/devtools/tests/test_dep_surface.py"),
+                _member("Gepetto/E3/quality/tests/test_devinfra_catalog.py::TestDependencyContractMapping",
+                    role=MemberRole.WIRING),
                 *(_process_member(selector) for selector in _DEPENDENCY_SURFACE_EVIDENCE),
                 *(_process_member(selector) for selector in _DEPENDENCY_SURFACE_DRILLS),
             ),
@@ -669,6 +672,16 @@ def devinfra_families() -> tuple[EvidenceFamily, ...]:
             tuple(
                 _process_member(selector) for selector in _MUTATION_SENTINEL_EVIDENCE
             ),
+        ),
+        _family(
+            "dev.catalog_map_consistency",
+            "The generated catalog map matches the live catalog and preserves its validated-document declarations.",
+            "catalog_map_consistency",
+            ("Gepetto/E3/quality/CATALOG_MAP.md", "Gepetto/E3/quality/tests/test_catalog_map.py"),
+            EdgeQuality.EXPLICIT,
+            (_member("Gepetto/E3/quality/tests/test_catalog_map.py"),),
+            fallback="GLOBAL",
+            observation_scope=ObservationScope.REPO_WIDE,
         ),
         _family(
             "dev.lanes_fact_sheet_consistency",

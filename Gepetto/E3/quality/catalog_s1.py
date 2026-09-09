@@ -120,6 +120,7 @@ def s1_families() -> tuple[EvidenceFamily, ...]:
             ),
             EdgeQuality.EXPLICIT,
             (
+                _pytest_member("Gepetto/EC/file_service/tests/test_write_executor.py::test_path_resolution_failure_domain_error", MemberRole.WIRING),
                 _pytest_member("Gepetto/EC/file_service/tests/test_path_resolver.py"),
                 # BL-138 AP-3c WO-4. `path_resolver.py` is imported by S1's own
                 # `file_ops.py` and `write_executor.py` and by M2's
@@ -262,6 +263,7 @@ def s1_families() -> tuple[EvidenceFamily, ...]:
             "M2",
             "identity_binding",
             (
+                "Gepetto/EC/file_service/access_service.py",
                 "Gepetto/EC/file_service/identity_resolver.py",
                 "Gepetto/EC/file_service/tests/test_client_settings.py",
                 "Gepetto/EC/file_service/tests/test_identity_resolver.py",
@@ -279,6 +281,7 @@ def s1_families() -> tuple[EvidenceFamily, ...]:
             "M2",
             "governance_authorization",
             (
+                "Gepetto/EC/file_service/adapters/http_endpoints_ops_clients.py",
                 "Gepetto/EC/file_service/tests/test_client_settings.py",
                 "Gepetto/EC/file_service/tests/test_denied_failure_class.py",
                 "Gepetto/EC/file_service/tests/test_ops_authz.py",
@@ -296,6 +299,7 @@ def s1_families() -> tuple[EvidenceFamily, ...]:
             "M2",
             "session_approval_lifecycle",
             (
+                "Gepetto/EC/file_service/access_service.py",
                 "Gepetto/EC/file_service/adapters/http_endpoints_ops_sessions.py",
                 "Gepetto/EC/file_service/tests/test_mcp_governance.py",
                 "Gepetto/EC/file_service/tests/test_ops_sessions_wire.py",
@@ -313,6 +317,8 @@ def s1_families() -> tuple[EvidenceFamily, ...]:
             "S1",
             "workspace_root_isolation",
             (
+                "Gepetto/EC/file_service/adapters/http_endpoints_ops_clients.py",
+                "Gepetto/EC/file_service/access_service.py",
                 "Gepetto/EC/file_service/adapters/http_deps.py",
                 "Gepetto/EC/file_service/tests/test_workspace_root_per_client.py",
                 # WO-10: the health endpoint reports the resolved root per
@@ -322,6 +328,7 @@ def s1_families() -> tuple[EvidenceFamily, ...]:
             ),
             EdgeQuality.EXPLICIT,
             (
+                _pytest_member("Gepetto/EC/file_service/tests/test_http_adapter.py::TestHTTPAdapter", MemberRole.WIRING),
                 _pytest_member(
                     "Gepetto/EC/file_service/tests/test_workspace_root_per_client.py"
                 ),
@@ -337,6 +344,7 @@ def s1_families() -> tuple[EvidenceFamily, ...]:
             "S1",
             "pending_write_integrity",
             (
+                "Gepetto/EC/file_service/access_service.py",
                 "Gepetto/EC/file_service/adapters/http_endpoints_ops_pending.py",
                 "Gepetto/EC/file_service/pending_maintenance.py",
                 "Gepetto/EC/file_service/tests/test_mcp_edit.py",
@@ -345,6 +353,7 @@ def s1_families() -> tuple[EvidenceFamily, ...]:
             ),
             EdgeQuality.DERIVABLE_COMPLETE,
             (
+                _pytest_member("Gepetto/EC/file_service/tests/test_http_adapter.py::TestOpsReadEndpoints", MemberRole.WIRING),
                 _pytest_member("Gepetto/EC/file_service/tests/test_write_executor.py"),
                 _pytest_member("Gepetto/EC/file_service/tests/test_mcp_edit.py"),
                 # BL-138 AP-3c WO-4. The three suites that read the pending and

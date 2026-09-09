@@ -53,6 +53,8 @@ from pathlib import Path
 
 import pytest
 
+from Gepetto.E3.quality.planner import documentation_only
+
 from Gepetto.E3.quality import (
     ChangeKind,
     ChangeSet,
@@ -334,7 +336,8 @@ class TestCompletenessPartition:
         assert paths, f"no tracked files under {prefix}; the proof would be vacuous"
         unmapped = [
             path for path in paths
-            if not any(trigger_matches(trigger, path) for trigger in triggers)
+            if not documentation_only(catalog, path)
+            and not any(trigger_matches(trigger, path) for trigger in triggers)
         ]
         assert unmapped == [], (
             f"{len(unmapped)} path(s) {owner} owns match no Family trigger: {unmapped}"

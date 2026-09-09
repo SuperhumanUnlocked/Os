@@ -175,7 +175,11 @@ def m2_families() -> tuple[EvidenceFamily, ...]:
             # build its action list, so a vocabulary change lands there first.
             # Measured on `fd1739a0`: `action_registry.py` planned T1 over 7
             # nodes and ran 1 of its 2 direct consumers.
-            wiring=("Gepetto/EC/contracts/tests/test_capability_manifest.py",),
+            wiring=(
+                "Gepetto/M2/flow/tests/test_operation_router_read.py",
+                "Gepetto/EC/contracts/tests/test_capability_manifest.py",
+                "Gepetto/M2/policy/tests/test_granular_actions.py",
+            ),
         ),
         _m2_family(
             "m2.routing",
@@ -248,6 +252,10 @@ def m2_families() -> tuple[EvidenceFamily, ...]:
             ),
             ("Gepetto/M2/flow/tests/test_confirmation_hub.py",),
             EdgeQuality.EXPLICIT,
+            wiring=(
+                "Gepetto/M2/flow/tests/test_operation_router_write.py",
+                "Gepetto/EC/file_service/tests/test_workspace_root_per_client.py::TestApplyWorkspaceRootChangeIdempotent",
+            ),
         ),
         _m2_family(
             "m2.result_wire_contracts",
@@ -284,6 +292,8 @@ def m2_families() -> tuple[EvidenceFamily, ...]:
             # suites, which build results and assert their wire shape; the last
             # six are the S1 adapters that render them.
             wiring=(
+                "Gepetto/M2/flow/tests/test_confirmation_hub.py",
+                "Gepetto/M2/flow/tests/test_validation_outcome.py",
                 "Gepetto/M2/flow/tests/test_operation_router_poll.py",
                 "Gepetto/M2/flow/tests/test_operation_router_read.py",
                 "Gepetto/M2/flow/tests/test_surface_projection.py",
@@ -632,12 +642,16 @@ def m2_families() -> tuple[EvidenceFamily, ...]:
             ),
             ("Gepetto/M2/flow/tests/test_validation_outcome.py",),
             EdgeQuality.DERIVABLE_COMPLETE,
+            wiring=(
+                "Gepetto/M2/flow/tests/test_confirmation_hub.py",
+            ),
         ),
         _m2_family(
             "m2.worker_policy_actions",
             "Worker policy resolves a granular action to one authorization outcome that the access service and the governance bundle agree on.",
             "worker_policy_actions",
             (
+                "Gepetto/EC/file_service/access_service.py",
                 "Gepetto/M2/policy/worker_policy.py",
                 "Gepetto/M2/policy/tests/test_granular_actions.py",
             ),

@@ -51,6 +51,8 @@ from pathlib import Path
 
 import pytest
 
+from Gepetto.E3.quality.planner import documentation_only
+
 from Gepetto.E3.quality import (
     BOOTSTRAP_FAMILY_IDS,
     ChangeKind,
@@ -230,7 +232,7 @@ class TestBoundaryRegistration:
         assert len(BOOTSTRAP_FAMILY_IDS) == 2
 
         start = catalog.family("ec_bootstrap.start_decision_core")
-        assert len([m for m in start.members if m.required]) == 1
+        assert len([m for m in start.members if m.required and m.role is MemberRole.ORACLE]) == 1
 
         real = catalog.family("ec_bootstrap.real_observation_contract")
         assert real.non_vacuity_required is True
@@ -254,7 +256,8 @@ class TestCompletenessPartition:
         assert paths, "no tracked files under the boundary; the proof would be vacuous"
         unmapped = [
             path for path in paths
-            if not any(trigger_matches(trigger, path) for trigger in triggers)
+            if not documentation_only(catalog, path)
+            and not any(trigger_matches(trigger, path) for trigger in triggers)
         ]
         assert unmapped == [], (
             f"{len(unmapped)} path(s) the boundary owns match no Family trigger: {unmapped}"
@@ -265,7 +268,7 @@ class TestCompletenessPartition:
             member.id.removeprefix("pytest:").replace("\\", "/")
             for family in owner_families(catalog)
             for member in family.members
-            if member.required and member.provider == "pytest"
+            if member.required and member.provider == "pytest" and member.role is not MemberRole.WIRING
         ]
         unowned = [
             node for node in sorted(collected_nodes)
@@ -282,7 +285,10 @@ class TestCompletenessPartition:
         for family in owner_families(catalog):
             for member in family.members:
                 path = member.id.removeprefix("pytest:").replace("\\", "/")
-                assert path == BOOTSTRAP_ROOT or path.startswith(BOOTSTRAP_PREFIX)
+                if member.role is MemberRole.WIRING:
+                    assert not path.startswith(BOOTSTRAP_PREFIX)
+                else:
+                    assert path == BOOTSTRAP_ROOT or path.startswith(BOOTSTRAP_PREFIX)
 
     def test_the_collected_set_is_not_trivially_small(self, collected_nodes):
         # A partition over an empty or near-empty collection proves nothing.
@@ -319,6 +325,7 @@ class TestStructuralCompleteness:
         start = catalog.family("ec_bootstrap.start_decision_core")
         assert {
             member.id.removeprefix("pytest:") for member in start.members
+            if member.role is MemberRole.ORACLE
         } == {BOOTSTRAP_ROOT}
 
         whole_tree = [

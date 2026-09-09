@@ -237,6 +237,17 @@ def bootstrap_families() -> tuple[EvidenceFamily, ...]:
                     MemberRole.ORACLE,
                     MemberDerivation.INDEPENDENT,
                 ),
+                # Consumer assertions belong to the producer, not its directory.
+                *(
+                    EvidenceMember(f"pytest:{selector}", PYTEST_PROVIDER,
+                        MemberRole.WIRING, MemberDerivation.INDEPENDENT)
+                    for selector in (
+                        "Gepetto/EC/mainhost_lifecycle/tests/test_controller.py",
+                        "Gepetto/EC/mainhost_lifecycle/tests/test_inventory.py",
+                        "Gepetto/EC/mainhost_lifecycle/tests/test_operations.py",
+                        "Gepetto/EC/mainhost_lifecycle/tests/test_win_process.py",
+                    )
+                ),
             ),
         ),
         EvidenceFamily(

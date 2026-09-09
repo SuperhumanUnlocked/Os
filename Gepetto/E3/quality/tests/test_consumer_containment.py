@@ -1,0 +1,714 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "Producer Consumer Containment Tests"
+# DocType: "Code"
+# CodeType: "Test"
+# System: "Gepetto"
+# Component: "Gepetto.E3.ConsumerContainmentTests"
+# FilePath: "Gepetto/E3/quality/tests/test_consumer_containment.py"
+# Layer: "Test"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: "Independent file-level producer-consumer relation pins and required foreign evidence selection."
+# DocID: "bl144-ap2-consumer-containment-v1"
+# Visibility: "Visible"
+# Calls: ["Gepetto.E3.QualityCatalog", "Gepetto.E3.QualityPlanner"]
+# DependsOn: ["pip:pytest"]
+# ---
+
+"""Consumer containment and source-independent omission-loss controls."""
+
+from __future__ import annotations
+
+import ast
+from dataclasses import replace
+from pathlib import Path
+import subprocess
+
+import pytest
+
+from Gepetto.E3.quality import MemberRole, plan_development, representative_catalog
+from Gepetto.E3.quality.contracts import selector_path
+from Gepetto.E3.quality.tests.test_quality_planner import changeset, snapshot_entry, execution_context
+from Gepetto.E3.quality.tests.test_evidence_category import _Graph, _is_test
+
+ROOT = Path(__file__).resolve().parents[4]
+# Reviewed producer -> consumer relations; deliberately independent of catalog data.
+RELATIONS = (('ec_bootstrap.start_decision_core',
+  'Gepetto/EC/bootstrap/__main__.py',
+  'Gepetto/EC/mainhost_lifecycle/operations.py',
+  'Gepetto/EC/mainhost_lifecycle/tests/test_operations.py',
+  'WIRING',
+  'MainHost consumes the Bootstrap facts, observations, start/report or port interface; consumer decision '
+  'assertions must execute.'),
+ ('ec_bootstrap.start_decision_core',
+  'Gepetto/EC/bootstrap/facts.py',
+  'Gepetto/EC/mainhost_lifecycle/controller.py',
+  'Gepetto/EC/mainhost_lifecycle/tests/test_controller.py',
+  'WIRING',
+  'MainHost consumes the Bootstrap facts, observations, start/report or port interface; consumer decision '
+  'assertions must execute.'),
+ ('ec_bootstrap.start_decision_core',
+  'Gepetto/EC/bootstrap/facts.py',
+  'Gepetto/EC/mainhost_lifecycle/operations.py',
+  'Gepetto/EC/mainhost_lifecycle/tests/test_operations.py',
+  'WIRING',
+  'MainHost consumes the Bootstrap facts, observations, start/report or port interface; consumer decision '
+  'assertions must execute.'),
+ ('ec_bootstrap.start_decision_core',
+  'Gepetto/EC/bootstrap/facts.py',
+  'Gepetto/EC/mainhost_lifecycle/win_process.py',
+  'Gepetto/EC/mainhost_lifecycle/tests/test_win_process.py',
+  'WIRING',
+  'MainHost consumes the Bootstrap facts, observations, start/report or port interface; consumer decision '
+  'assertions must execute.'),
+ ('ec_bootstrap.start_decision_core',
+  'Gepetto/EC/bootstrap/lock.py',
+  'Gepetto/EC/mainhost_lifecycle/operations.py',
+  'Gepetto/EC/mainhost_lifecycle/tests/test_operations.py',
+  'WIRING',
+  'MainHost consumes the Bootstrap facts, observations, start/report or port interface; consumer decision '
+  'assertions must execute.'),
+ ('ec_bootstrap.start_decision_core',
+  'Gepetto/EC/bootstrap/observations.py',
+  'Gepetto/EC/mainhost_lifecycle/controller.py',
+  'Gepetto/EC/mainhost_lifecycle/tests/test_controller.py',
+  'WIRING',
+  'MainHost consumes the Bootstrap facts, observations, start/report or port interface; consumer decision '
+  'assertions must execute.'),
+ ('ec_bootstrap.start_decision_core',
+  'Gepetto/EC/bootstrap/observations.py',
+  'Gepetto/EC/mainhost_lifecycle/operations.py',
+  'Gepetto/EC/mainhost_lifecycle/tests/test_operations.py',
+  'WIRING',
+  'MainHost consumes the Bootstrap facts, observations, start/report or port interface; consumer decision '
+  'assertions must execute.'),
+ ('ec_bootstrap.start_decision_core',
+  'Gepetto/EC/bootstrap/planning.py',
+  'Gepetto/EC/mainhost_lifecycle/operations.py',
+  'Gepetto/EC/mainhost_lifecycle/tests/test_operations.py',
+  'WIRING',
+  'MainHost consumes the Bootstrap facts, observations, start/report or port interface; consumer decision '
+  'assertions must execute.'),
+ ('ec_bootstrap.start_decision_core',
+  'Gepetto/EC/bootstrap/ports.py',
+  'Gepetto/EC/mainhost_lifecycle/controller.py',
+  'Gepetto/EC/mainhost_lifecycle/tests/test_controller.py',
+  'WIRING',
+  'MainHost consumes the Bootstrap facts, observations, start/report or port interface; consumer decision '
+  'assertions must execute.'),
+ ('ec_bootstrap.start_decision_core',
+  'Gepetto/EC/bootstrap/ports.py',
+  'Gepetto/EC/mainhost_lifecycle/operations.py',
+  'Gepetto/EC/mainhost_lifecycle/tests/test_operations.py',
+  'WIRING',
+  'MainHost consumes the Bootstrap facts, observations, start/report or port interface; consumer decision '
+  'assertions must execute.'),
+ ('ec_bootstrap.start_decision_core',
+  'Gepetto/EC/bootstrap/ports.py',
+  'Gepetto/EC/mainhost_lifecycle/win_process.py',
+  'Gepetto/EC/mainhost_lifecycle/tests/test_win_process.py',
+  'WIRING',
+  'MainHost consumes the Bootstrap facts, observations, start/report or port interface; consumer decision '
+  'assertions must execute.'),
+ ('ec_bootstrap.start_decision_core',
+  'Gepetto/EC/bootstrap/probes.py',
+  'Gepetto/EC/mainhost_lifecycle/operations.py',
+  'Gepetto/EC/mainhost_lifecycle/tests/test_operations.py',
+  'WIRING',
+  'MainHost consumes the Bootstrap facts, observations, start/report or port interface; consumer decision '
+  'assertions must execute.'),
+ ('ec_bootstrap.start_decision_core',
+  'Gepetto/EC/bootstrap/report.py',
+  'Gepetto/EC/mainhost_lifecycle/operations.py',
+  'Gepetto/EC/mainhost_lifecycle/tests/test_operations.py',
+  'WIRING',
+  'MainHost consumes the Bootstrap facts, observations, start/report or port interface; consumer decision '
+  'assertions must execute.'),
+ ('ec_device_agents.target_launch_contract',
+  'Gepetto/EC/device_agents/app/core/__init__.py',
+  'Gepetto/EC/registry/generator/core.py',
+  'Gepetto/EC/registry/tests/test_generator_vllm.py::TestVerifySpecs',
+  'WIRING',
+  'Consumer preserves the Agent spec/resolve interface, release identity, binding failure, or deploy-result '
+  'vocabulary.'),
+ ('ec_device_agents.target_launch_contract',
+  'Gepetto/EC/device_agents/app/core/models.py',
+  'Gepetto/EC/registry/generator/core.py',
+  'Gepetto/EC/registry/tests/test_generator_vllm.py::TestVerifySpecs',
+  'WIRING',
+  'Consumer preserves the Agent spec/resolve interface, release identity, binding failure, or deploy-result '
+  'vocabulary.'),
+ ('ec_device_agents.target_launch_contract',
+  'Gepetto/EC/device_agents/app/core/resolver.py',
+  'Gepetto/EC/registry/generator/core.py',
+  'Gepetto/EC/registry/tests/test_generator_vllm.py::TestVerifySpecs',
+  'WIRING',
+  'Consumer preserves the Agent spec/resolve interface, release identity, binding failure, or deploy-result '
+  'vocabulary.'),
+ ('ec_device_agents.target_launch_contract',
+  'Gepetto/EC/device_agents/app/core/spec_loader.py',
+  'Gepetto/EC/registry/generator/core.py',
+  'Gepetto/EC/registry/tests/test_generator_vllm.py::TestVerifySpecs',
+  'WIRING',
+  'Consumer preserves the Agent spec/resolve interface, release identity, binding failure, or deploy-result '
+  'vocabulary.'),
+ ('ec_device_agents.target_launch_contract',
+  'Gepetto/EC/device_agents/deploy/binding.py',
+  'Gepetto/EC/profiles/__main__.py',
+  'Gepetto/EC/profiles/tests/test_cli.py',
+  'WIRING',
+  'Consumer preserves the Agent spec/resolve interface, release identity, binding failure, or deploy-result '
+  'vocabulary.'),
+ ('ec_device_agents.target_launch_contract',
+  'Gepetto/EC/device_agents/deploy/binding.py',
+  'Gepetto/EC/profiles/reconcile.py',
+  'Gepetto/EC/profiles/tests/test_cli.py',
+  'WIRING',
+  'Consumer preserves the Agent spec/resolve interface, release identity, binding failure, or deploy-result '
+  'vocabulary.'),
+ ('ec_device_agents.target_launch_contract',
+  'Gepetto/EC/device_agents/deploy/manifests.py',
+  'Gepetto/EC/registry/generator/core.py',
+  'Gepetto/EC/registry/tests/test_generator_identity.py',
+  'WIRING',
+  'Consumer preserves the Agent spec/resolve interface, release identity, binding failure, or deploy-result '
+  'vocabulary.'),
+ ('ec_device_agents.target_launch_contract',
+  'Gepetto/EC/device_agents/deploy/ops.py',
+  'Gepetto/EC/profiles/reconcile.py',
+  'Gepetto/EC/profiles/tests/test_contracts.py::TestVocabularyStaysInStepWithTheDeployPort',
+  'WIRING',
+  'Consumer preserves the Agent spec/resolve interface, release identity, binding failure, or deploy-result '
+  'vocabulary.'),
+ ('ec_mainhost_lifecycle.process_lifecycle_authority',
+  'Gepetto/EC/mainhost_lifecycle/guard.py',
+  'Gepetto/EC/bootstrap/lock.py',
+  'Gepetto/EC/bootstrap/tests/test_campaign.py::TestCampaignLockLifecycle',
+  'WIRING',
+  'Bootstrap consumes the promoted guard or lifecycle dispatch/report; refusal, lock ownership and output '
+  'projection are asserted.'),
+ ('ec_mainhost_lifecycle.process_lifecycle_authority',
+  'Gepetto/EC/mainhost_lifecycle/operations.py',
+  'Gepetto/EC/bootstrap/__main__.py',
+  'Gepetto/EC/bootstrap/tests/test_main.py',
+  'WIRING',
+  'Bootstrap consumes the promoted guard or lifecycle dispatch/report; refusal, lock ownership and output '
+  'projection are asserted.'),
+ ('ec_mainhost_lifecycle.process_lifecycle_authority',
+  'Gepetto/EC/mainhost_lifecycle/report.py',
+  'Gepetto/EC/bootstrap/__main__.py',
+  'Gepetto/EC/bootstrap/tests/test_main.py',
+  'WIRING',
+  'Bootstrap consumes the promoted guard or lifecycle dispatch/report; refusal, lock ownership and output '
+  'projection are asserted.'),
+ ('ec_profiles.desired_release_convergence',
+  'Gepetto/EC/profiles/contracts.py',
+  'Gepetto/EC/registry/tooling.py',
+  'Gepetto/EC/registry/tests/test_tooling_reconcile_hook.py',
+  'WIRING',
+  'Existing Registry writer composition and committed sync-result assertions already bind the Profiles '
+  'contract.'),
+ ('ec_profiles.desired_release_convergence',
+  'Gepetto/EC/profiles/reconcile.py',
+  'Gepetto/EC/registry/cli.py',
+  'Gepetto/EC/registry/tests/test_tooling_client_fk.py',
+  'WIRING',
+  'Existing Registry writer composition and committed sync-result assertions already bind the Profiles '
+  'contract.'),
+ ('ec_registry.instance_lifecycle_authority',
+  'Gepetto/EC/registry/cli.py',
+  'Gepetto/persistence/cli.py',
+  'Gepetto/persistence/tests/test_recovery.py::TestRegistrySeedWiring',
+  'WIRING',
+  'Consumer asserts Registry-backed identity, lifecycle, generated release, governance binding or '
+  'restore-result projection.'),
+ ('ec_registry.instance_lifecycle_authority',
+  'Gepetto/EC/registry/consistency_scan.py',
+  'Gepetto/persistence/cli.py',
+  'Gepetto/persistence/tests/test_semantic_export_gate.py::TestBindingCompleteness',
+  'WIRING',
+  'Consumer asserts Registry-backed identity, lifecycle, generated release, governance binding or '
+  'restore-result projection.'),
+ ('ec_registry.instance_lifecycle_authority',
+  'Gepetto/EC/registry/generator/core.py',
+  'Gepetto/EC/profiles/reconcile.py',
+  'Gepetto/EC/profiles/tests/test_reconcile.py',
+  'WIRING',
+  'Consumer asserts Registry-backed identity, lifecycle, generated release, governance binding or '
+  'restore-result projection.'),
+ ('ec_registry.instance_lifecycle_authority',
+  'Gepetto/EC/registry/generator/tensorrt.py',
+  'Gepetto/EC/profiles/reconcile.py',
+  'Gepetto/EC/profiles/tests/test_reconcile.py',
+  'WIRING',
+  'Consumer asserts Registry-backed identity, lifecycle, generated release, governance binding or '
+  'restore-result projection.'),
+ ('ec_registry.instance_lifecycle_authority',
+  'Gepetto/EC/registry/generator/vllm.py',
+  'Gepetto/EC/profiles/reconcile.py',
+  'Gepetto/EC/profiles/tests/test_reconcile.py',
+  'WIRING',
+  'Consumer asserts Registry-backed identity, lifecycle, generated release, governance binding or '
+  'restore-result projection.'),
+ ('ec_registry.instance_lifecycle_authority',
+  'Gepetto/EC/registry/models.py',
+  'Gepetto/EC/router/config/runtimes_loader.py',
+  'Gepetto/EC/router/tests/test_bootstrap.py',
+  'WIRING',
+  'Consumer asserts Registry-backed identity, lifecycle, generated release, governance binding or '
+  'restore-result projection.'),
+ ('ec_registry.instance_lifecycle_authority',
+  'Gepetto/EC/registry/models.py',
+  'Gepetto/EC/router/dtos/ui/factory.py',
+  'Gepetto/EC/router/tests/test_dto_factory.py',
+  'WIRING',
+  'Consumer asserts Registry-backed identity, lifecycle, generated release, governance binding or '
+  'restore-result projection.'),
+ ('ec_registry.instance_lifecycle_authority',
+  'Gepetto/EC/registry/models.py',
+  'Gepetto/M2/flow/execution_router.py',
+  'Gepetto/M2/tests/test_m2_execution_integration.py',
+  'WIRING',
+  'Consumer asserts Registry-backed identity, lifecycle, generated release, governance binding or '
+  'restore-result projection.'),
+ ('ec_registry.instance_lifecycle_authority',
+  'Gepetto/EC/registry/models.py',
+  'Gepetto/M2/policy/governance_bundle.py',
+  'Gepetto/M2/tests/test_governance_bundle.py',
+  'WIRING',
+  'Consumer asserts Registry-backed identity, lifecycle, generated release, governance binding or '
+  'restore-result projection.'),
+ ('ec_registry.instance_lifecycle_authority',
+  'Gepetto/EC/registry/ollama_desired_state_store.py',
+  'Gepetto/EC/router/api/ollama.py',
+  'Gepetto/EC/router/tests/test_ollama_lifecycle.py',
+  'WIRING',
+  'Consumer asserts Registry-backed identity, lifecycle, generated release, governance binding or '
+  'restore-result projection.'),
+ ('ec_registry.instance_lifecycle_authority',
+  'Gepetto/EC/registry/ollama_desired_state_store.py',
+  'Gepetto/EC/router/service.py',
+  'Gepetto/EC/router/tests/test_ollama_lifecycle.py',
+  'WIRING',
+  'Consumer asserts Registry-backed identity, lifecycle, generated release, governance binding or '
+  'restore-result projection.'),
+ ('ec_registry.instance_lifecycle_authority',
+  'Gepetto/EC/registry/runtime_lifecycle_store.py',
+  'Gepetto/EC/router/bootstrap.py',
+  'Gepetto/EC/router/tests/test_bootstrap.py',
+  'WIRING',
+  'Consumer asserts Registry-backed identity, lifecycle, generated release, governance binding or '
+  'restore-result projection.'),
+ ('ec_registry.instance_lifecycle_authority',
+  'Gepetto/EC/registry/runtime_lifecycle_store.py',
+  'Gepetto/EC/router/core/runtime_manager.py',
+  'Gepetto/EC/router/tests/test_control_reconciliation.py',
+  'WIRING',
+  'Consumer asserts Registry-backed identity, lifecycle, generated release, governance binding or '
+  'restore-result projection.'),
+ ('ec_registry.instance_lifecycle_authority',
+  'Gepetto/EC/registry/runtime_lifecycle_store.py',
+  'Gepetto/EC/router/service.py',
+  'Gepetto/EC/router/tests/test_control_reconciliation.py',
+  'WIRING',
+  'Consumer asserts Registry-backed identity, lifecycle, generated release, governance binding or '
+  'restore-result projection.'),
+ ('ec_registry.instance_lifecycle_authority',
+  'Gepetto/EC/registry/store.py',
+  'Gepetto/EC/profiles/__main__.py',
+  'Gepetto/EC/profiles/tests/test_cli.py',
+  'WIRING',
+  'Consumer asserts Registry-backed identity, lifecycle, generated release, governance binding or '
+  'restore-result projection.'),
+ ('ec_registry.instance_lifecycle_authority',
+  'Gepetto/EC/registry/store.py',
+  'Gepetto/EC/router/api/clients.py',
+  'Gepetto/EC/router/tests/test_api_clients.py',
+  'WIRING',
+  'Consumer asserts Registry-backed identity, lifecycle, generated release, governance binding or '
+  'restore-result projection.'),
+ ('ec_registry.instance_lifecycle_authority',
+  'Gepetto/EC/registry/store.py',
+  'Gepetto/EC/router/api/profiles.py',
+  'Gepetto/EC/router/tests/test_api_profiles.py',
+  'WIRING',
+  'Consumer asserts Registry-backed identity, lifecycle, generated release, governance binding or '
+  'restore-result projection.'),
+ ('ec_registry.instance_lifecycle_authority',
+  'Gepetto/EC/registry/store.py',
+  'Gepetto/EC/router/bootstrap.py',
+  'Gepetto/EC/router/tests/test_bootstrap.py',
+  'WIRING',
+  'Consumer asserts Registry-backed identity, lifecycle, generated release, governance binding or '
+  'restore-result projection.'),
+ ('ec_registry.instance_lifecycle_authority',
+  'Gepetto/EC/registry/store.py',
+  'Gepetto/EC/router/config/runtimes_loader.py',
+  'Gepetto/EC/router/tests/test_bootstrap.py',
+  'WIRING',
+  'Consumer asserts Registry-backed identity, lifecycle, generated release, governance binding or '
+  'restore-result projection.'),
+ ('ec_registry.instance_lifecycle_authority',
+  'Gepetto/EC/registry/store.py',
+  'Gepetto/EC/router/core/runtime_manager.py',
+  'Gepetto/EC/router/tests/test_control_reconciliation.py',
+  'WIRING',
+  'Consumer asserts Registry-backed identity, lifecycle, generated release, governance binding or '
+  'restore-result projection.'),
+ ('ec_registry.instance_lifecycle_authority',
+  'Gepetto/EC/registry/store.py',
+  'Gepetto/EC/router/service.py',
+  'Gepetto/EC/router/tests/test_control_reconciliation.py',
+  'WIRING',
+  'Consumer asserts Registry-backed identity, lifecycle, generated release, governance binding or '
+  'restore-result projection.'),
+ ('ec_registry.instance_lifecycle_authority',
+  'Gepetto/EC/registry/store.py',
+  'Gepetto/M2/policy/governance_bundle.py',
+  'Gepetto/M2/tests/test_governance_bundle.py',
+  'WIRING',
+  'Consumer asserts Registry-backed identity, lifecycle, generated release, governance binding or '
+  'restore-result projection.'),
+ ('ec_registry.instance_lifecycle_authority',
+  'Gepetto/EC/registry/store.py',
+  'Gepetto/M2/service.py',
+  'Gepetto/M2/tests/test_bl077_ap2_instance_selection.py',
+  'WIRING',
+  'Consumer asserts Registry-backed identity, lifecycle, generated release, governance binding or '
+  'restore-result projection.'),
+ ('ec_profiles.desired_release_convergence',
+  'Gepetto/EC/profiles/__main__.py',
+  'Gepetto/EC/bootstrap/campaign.py',
+  'Gepetto/EC/bootstrap/tests/test_campaign_reconcile.py::TestIsolation',
+  'WIRING',
+  'Explicit reconcile CLI argv and exit-code parity are asserted; the subprocess seam is not a Python import '
+  'edge.'))
+
+REQUIRED_WIRING = {'ec_bootstrap.start_decision_core': ['Gepetto/EC/mainhost_lifecycle/tests/test_controller.py',
+                                      'Gepetto/EC/mainhost_lifecycle/tests/test_inventory.py',
+                                      'Gepetto/EC/mainhost_lifecycle/tests/test_operations.py',
+                                      'Gepetto/EC/mainhost_lifecycle/tests/test_win_process.py'],
+ 'ec_device_agents.target_launch_contract': ['Gepetto/EC/registry/tests/test_generator_vllm.py::TestVerifySpecs',
+                                             'Gepetto/EC/registry/tests/test_generator_tensorrt.py',
+                                             'Gepetto/EC/registry/tests/test_generator_identity.py',
+                                             'Gepetto/EC/profiles/tests/test_cli.py',
+                                             'Gepetto/EC/profiles/tests/test_contracts.py::TestVocabularyStaysInStepWithTheDeployPort',
+                                             'Gepetto/EC/profiles/tests/test_reconcile.py::TestAggregation',
+                                             'Gepetto/EC/router/tests/test_runtime_observation_client.py',
+                                             'Gepetto/EC/router/tests/test_restart_matrix.py',
+                                             'Gepetto/EC/mainhost_lifecycle/tests/test_models.py::TestBl143Parity::test_device_agent_mirror_uses_the_same_presence_values'],
+ 'ec_mainhost_lifecycle.process_lifecycle_authority': ['Gepetto/EC/bootstrap/tests/test_campaign.py::TestCampaignLockLifecycle',
+                                                       'Gepetto/EC/bootstrap/tests/test_main.py'],
+ 'ec_profiles.desired_release_convergence': ['Gepetto/EC/bootstrap/tests/test_campaign_reconcile.py::TestIsolation'],
+ 'ec_registry.instance_lifecycle_authority': ['Gepetto/EC/profiles/tests/test_cli.py',
+                                              'Gepetto/EC/profiles/tests/test_provisioning.py',
+                                              'Gepetto/EC/profiles/tests/test_reconcile.py',
+                                              'Gepetto/EC/device_agents/tests/test_qualified_launch.py',
+                                              'Gepetto/EC/router/tests/test_control_reconciliation.py',
+                                              'Gepetto/EC/router/tests/test_host_shutdown.py',
+                                              'Gepetto/EC/router/tests/test_ollama_lifecycle.py',
+                                              'Gepetto/EC/router/tests/test_qualified_launch.py',
+                                              'Gepetto/EC/router/tests/test_readiness_evaluation.py',
+                                              'Gepetto/EC/router/tests/test_refresh_and_availability.py',
+                                              'Gepetto/EC/router/tests/test_restart_matrix.py',
+                                              'Gepetto/EC/router/tests/test_start_gate.py',
+                                              'Gepetto/EC/router/tests/test_stop_resolution.py',
+                                              'Gepetto/persistence/tests/test_recovery.py::TestRegistrySeedWiring',
+                                              'Gepetto/persistence/tests/test_semantic_export_gate.py::TestBindingCompleteness',
+                                              'Gepetto/persistence/tests/test_boot_semantic_emission.py::TestPreflightBoot']}
+
+PRODUCER_ROOTS = {'Gepetto/EC/bootstrap/': 'ec_bootstrap.start_decision_core', 'Gepetto/EC/registry/': 'ec_registry.instance_lifecycle_authority', 'Gepetto/EC/device_agents/': 'ec_device_agents.target_launch_contract', 'Gepetto/EC/mainhost_lifecycle/': 'ec_mainhost_lifecycle.process_lifecycle_authority', 'Gepetto/EC/profiles/': 'ec_profiles.desired_release_convergence'}
+
+
+EXTRA_RELATIONS = (('dev.dependency_surface_preflight',
+  'Gepetto/E3/devtools/dep_surface.py',
+  'Gepetto/E3/quality/catalog_devinfra.py',
+  'Gepetto/E3/quality/tests/test_devinfra_catalog.py::TestDependencyContractMapping',
+  'WIRING',
+  'The catalog consumer must preserve the canonical dependency-trigger set and maintenance gate mapping; no '
+  'dependency contract is changed.'),
+ ('m2.action_vocabulary',
+  'Gepetto/M2/flow/action_registry.py',
+  'Gepetto/EC/file_service/access_service.py',
+  'Gepetto/M2/policy/tests/test_granular_actions.py',
+  'WIRING',
+  'AccessService VALID_ACTIONS consumes the registry; real access decisions must reject unknown actions and '
+  'retain granular outcomes.'),
+ ('m2.confirmation_lifecycle',
+  'Gepetto/M2/flow/confirmation_hub.py',
+  'Gepetto/EC/file_service/access_service.py',
+  'Gepetto/EC/file_service/tests/test_workspace_root_per_client.py::TestApplyWorkspaceRootChangeIdempotent',
+  'WIRING',
+  'A workspace-root change must reject only that client pending requests through the real ConfirmationHub '
+  'store.'),
+ ('persistence.managed_database_lifecycle',
+  'Gepetto/persistence/state_root.py',
+  'Gepetto/EC/device_agents/deploy/binding.py',
+  'Gepetto/EC/device_agents/tests/test_binding.py::test_both_entry_points_default_to_the_state_root',
+  'WIRING',
+  'Both binding entry points must use the canonical state-root deployment path.'),
+ ('persistence.managed_database_lifecycle',
+  'Gepetto/persistence/state_root.py',
+  'Gepetto/EC/profiles/reconcile.py',
+  'Gepetto/EC/profiles/tests/test_reconcile.py::TestRootGuard',
+  'WIRING',
+  'The profile reconciler must refuse remote mutation when the state-root guard reports a checkout.'))
+RELATIONS += EXTRA_RELATIONS
+TRIGGER_PINS = {'dev.dependency_surface_preflight': ('.python-version',
+                                      'Gepetto/E3/devtools/dep_surface.py',
+                                      'Gepetto/E3/devtools/tests/dev_lanes_harness.py',
+                                      'Gepetto/E3/devtools/tests/test_dep_surface.py',
+                                      'Gepetto/E3/devtools/tests/test_dev_lanes_dependency.py',
+                                      'Gepetto/E3/tests/**',
+                                      'Gepetto/EC/device_agents/.python-version',
+                                      'Gepetto/EC/device_agents/pyproject.toml',
+                                      'Gepetto/EC/device_agents/uv.lock',
+                                      'pyproject.toml',
+                                      'tools/dev-lanes.core.ps1',
+                                      'tools/dev-lanes.integrate.ps1',
+                                      'tools/dev-lanes.lifecycle.ps1',
+                                      'tools/dev-lanes.preflight.ps1',
+                                      'tools/dev-lanes.ps1',
+                                      'tools/dev-lanes.recover.ps1',
+                                      'tools/dev-lanes.selfcheck.ps1',
+                                      'tools/dev-lanes.status.ps1',
+                                      'uv.lock'),
+ 'm2.action_vocabulary': ('Gepetto/M2/flow/action_registry.py',
+                          'Gepetto/M2/flow/tests/test_action_registry.py'),
+ 'm2.confirmation_lifecycle': ('Gepetto/M2/flow/confirmation_hub.py',
+                               'Gepetto/M2/flow/tests/test_confirmation_hub.py'),
+ 'persistence.managed_database_lifecycle': ('Gepetto/persistence/**',)}
+REQUIRED_WIRING.update({'dev.dependency_surface_preflight': ['Gepetto/E3/quality/tests/test_devinfra_catalog.py::TestDependencyContractMapping'],
+ 'm2.action_vocabulary': ['Gepetto/M2/policy/tests/test_granular_actions.py'],
+ 'm2.confirmation_lifecycle': ['Gepetto/EC/file_service/tests/test_workspace_root_per_client.py::TestApplyWorkspaceRootChangeIdempotent'],
+ 'persistence.managed_database_lifecycle': ['Gepetto/EC/device_agents/tests/test_binding.py::test_both_entry_points_default_to_the_state_root',
+                                            'Gepetto/EC/profiles/tests/test_reconcile.py::TestRootGuard']})
+
+
+INTERNAL_RELATIONS = (('s1.workspace_root_isolation',
+  'Gepetto/EC/file_service/adapters/http_deps.py',
+  'Gepetto/EC/file_service/adapters/http_endpoints_fileops.py',
+  'Gepetto/EC/file_service/tests/test_http_adapter.py::TestHTTPAdapter',
+  'WIRING',
+  'Real HTTP file-operation requests consume the service dependency.'),
+ ('s1.pending_write_integrity',
+  'Gepetto/EC/file_service/adapters/http_endpoints_ops_pending.py',
+  'Gepetto/EC/file_service/adapters/http_adapter.py',
+  'Gepetto/EC/file_service/tests/test_http_adapter.py::TestOpsReadEndpoints',
+  'WIRING',
+  'Mounted pending list/detail responses must preserve metadata and exclude staged payload.'),
+ ('s1.workspace_path_containment',
+  'Gepetto/EC/file_service/path_resolver.py',
+  'Gepetto/EC/file_service/write_executor.py',
+  'Gepetto/EC/file_service/tests/test_write_executor.py::test_path_resolution_failure_domain_error',
+  'WIRING',
+  'A traversal rejected by the resolver must reach the write executor as a domain refusal with no write.'),
+ ('m2.action_vocabulary',
+  'Gepetto/M2/flow/action_registry.py',
+  'Gepetto/M2/flow/operation_router.py',
+  'Gepetto/M2/flow/tests/test_operation_router_read.py',
+  'WIRING',
+  'Router action classification must dispatch the declared read actions and reject invalid input.'),
+ ('m2.confirmation_lifecycle',
+  'Gepetto/M2/flow/confirmation_hub.py',
+  'Gepetto/M2/flow/operation_router.py',
+  'Gepetto/M2/flow/tests/test_operation_router_write.py',
+  'WIRING',
+  'Pending writes must forward action, payload, pre-hash and expiry to the confirmation port.'),
+ ('m2.result_wire_contracts',
+  'Gepetto/M2/flow/operation_result.py',
+  'Gepetto/M2/flow/confirmation_hub.py',
+  'Gepetto/M2/flow/tests/test_confirmation_hub.py',
+  'WIRING',
+  'Confirmation completion and refusals must preserve the typed operation result.'),
+ ('m2.result_wire_contracts',
+  'Gepetto/M2/flow/operation_result.py',
+  'Gepetto/M2/flow/validation_outcome.py',
+  'Gepetto/M2/flow/tests/test_validation_outcome.py',
+  'WIRING',
+  'Validation outcomes retain status, reason and immutable detail semantics.'),
+ ('m2.validation_outcome',
+  'Gepetto/M2/flow/validation_outcome.py',
+  'Gepetto/M2/flow/confirmation_hub.py',
+  'Gepetto/M2/flow/tests/test_confirmation_hub.py',
+  'WIRING',
+  'The hub must preserve validation failures instead of treating them as successful execution.'))
+RELATIONS += INTERNAL_RELATIONS
+TRIGGER_PINS.update({'m2.action_vocabulary': ('Gepetto/M2/flow/action_registry.py',
+                          'Gepetto/M2/flow/tests/test_action_registry.py'),
+ 'm2.confirmation_lifecycle': ('Gepetto/M2/flow/confirmation_hub.py',
+                               'Gepetto/M2/flow/tests/test_confirmation_hub.py'),
+ 'm2.result_wire_contracts': ('Gepetto/M2/flow/operation_result.py',
+                              'Gepetto/M2/flow/routed_results.py',
+                              'Gepetto/M2/flow/tests/test_operation_result.py',
+                              'Gepetto/M2/flow/tests/test_wire_renderers.py',
+                              'Gepetto/M2/flow/tests/test_wire_result.py',
+                              'Gepetto/M2/flow/wire_renderers.py',
+                              'Gepetto/M2/flow/wire_result.py'),
+ 'm2.validation_outcome': ('Gepetto/M2/flow/tests/test_validation_outcome.py',
+                           'Gepetto/M2/flow/validation_outcome.py'),
+ 's1.pending_write_integrity': ('Gepetto/EC/file_service/access_service.py',
+                                'Gepetto/EC/file_service/adapters/http_endpoints_ops_pending.py',
+                                'Gepetto/EC/file_service/pending_maintenance.py',
+                                'Gepetto/EC/file_service/tests/test_mcp_edit.py',
+                                'Gepetto/EC/file_service/tests/test_write_executor.py',
+                                'Gepetto/EC/file_service/write_executor.py'),
+ 's1.workspace_path_containment': ('Gepetto/EC/file_service/path_resolver.py',
+                                   'Gepetto/EC/file_service/tests/test_path_resolver.py'),
+ 's1.workspace_root_isolation': ('Gepetto/EC/file_service/access_service.py',
+                                 'Gepetto/EC/file_service/adapters/http_deps.py',
+                                 'Gepetto/EC/file_service/adapters/http_endpoints_ops_clients.py',
+                                 'Gepetto/EC/file_service/tests/test_health_workspace_root.py',
+                                 'Gepetto/EC/file_service/tests/test_workspace_root_per_client.py')})
+REQUIRED_WIRING.update({'m2.action_vocabulary': ['Gepetto/M2/policy/tests/test_granular_actions.py',
+                          'Gepetto/M2/flow/tests/test_operation_router_read.py'],
+ 'm2.confirmation_lifecycle': ['Gepetto/EC/file_service/tests/test_workspace_root_per_client.py::TestApplyWorkspaceRootChangeIdempotent',
+                               'Gepetto/M2/flow/tests/test_operation_router_write.py'],
+ 'm2.result_wire_contracts': ['Gepetto/M2/flow/tests/test_confirmation_hub.py',
+                              'Gepetto/M2/flow/tests/test_validation_outcome.py'],
+ 'm2.validation_outcome': ['Gepetto/M2/flow/tests/test_confirmation_hub.py'],
+ 's1.pending_write_integrity': ['Gepetto/EC/file_service/tests/test_http_adapter.py::TestOpsReadEndpoints'],
+ 's1.workspace_path_containment': ['Gepetto/EC/file_service/tests/test_write_executor.py::test_path_resolution_failure_domain_error'],
+ 's1.workspace_root_isolation': ['Gepetto/EC/file_service/tests/test_http_adapter.py::TestHTTPAdapter']})
+
+
+@pytest.fixture(scope="module")
+def catalog():
+    return representative_catalog(execution_context())
+
+
+def covers(actual, expected):
+    return actual == expected or expected.startswith(actual + "::") or expected.startswith(actual + "/")
+
+
+def assert_relation(catalog, family_id, producer, selector):
+    plan = plan_development(changeset(catalog, snapshot_entry(producer)), catalog)
+    family = catalog.family(family_id)
+    assert family_id in plan.family_ids
+    assert any(m.role is MemberRole.WIRING and m.required and
+        covers(m.id.removeprefix("pytest:"), selector) for m in family.members), (family_id, selector)
+    assert any(r.family_id == family_id and covers(r.member_id.removeprefix("pytest:"), selector)
+        for b in plan.batches for r in b.members), (producer, selector)
+
+
+@pytest.mark.parametrize("family,producer,consumer,selector,disposition,reason", RELATIONS)
+def test_every_reviewed_relation_selects_its_foreign_assertion(catalog, family, producer, consumer, selector, disposition, reason):
+    assert disposition == "WIRING" and reason
+    assert_relation(catalog, family, producer, selector)
+
+
+def test_no_new_external_production_relation_can_hide_behind_complete_true():
+    tracked = tuple(subprocess.check_output(["git", "ls-files", "*.py"], cwd=ROOT, text=True).splitlines())
+    graph = _Graph(tracked)
+    actual = set()
+    for consumer, producers in graph.imports.items():
+        if _is_test(consumer):
+            continue
+        for producer in producers:
+            if _is_test(producer):
+                continue
+            root = next((r for r in PRODUCER_ROOTS if producer.startswith(r)), None)
+            if root and not consumer.startswith(root):
+                actual.add((producer, consumer))
+    # The CLI invocation is separately asserted, not a static import edge.
+    expected = {(p, c) for _, p, c, _, _, _ in RELATIONS
+        if c != "Gepetto/EC/bootstrap/campaign.py" and p.startswith(tuple(PRODUCER_ROOTS))}
+    assert actual == expected, ("unreviewed", actual - expected, "stale", expected - actual)
+    for _, producer, consumer, _, _, _ in EXTRA_RELATIONS + INTERNAL_RELATIONS:
+        assert producer in graph.imports[consumer], (producer, consumer)
+
+
+@pytest.mark.parametrize("family_id,selectors", REQUIRED_WIRING.items())
+def test_foreign_members_never_widen_consumer_root_triggers(catalog, family_id, selectors):
+    family = catalog.family(family_id)
+    root = next((r for r, fid in PRODUCER_ROOTS.items() if fid == family_id), None)
+    assert family.triggers == ((root + "**",) if root else TRIGGER_PINS[family_id])
+    for selector in selectors:
+        assert root is None or not selector.startswith(root)
+        assert any(m.id == "pytest:" + selector and m.role is MemberRole.WIRING for m in family.members)
+
+
+@pytest.mark.parametrize("family,producer,consumer,selector,disposition,reason", RELATIONS)
+def test_losing_foreign_assertions_is_red(catalog, family, producer, consumer, selector, disposition, reason):
+    original = catalog.family(family)
+    broken = replace(original, members=tuple(m for m in original.members
+        if not covers(m.id.removeprefix("pytest:"), selector)))
+    damaged = replace(catalog, families=tuple(broken if f.id == family else f for f in catalog.families))
+    with pytest.raises(AssertionError):
+        assert_relation(damaged, family, producer, selector)
+
+
+def test_access_service_reaches_existing_explicit_evidence(catalog):
+    plan = plan_development(changeset(catalog, snapshot_entry("Gepetto/EC/file_service/access_service.py")), catalog)
+    assert {
+        "m2.worker_policy_actions", "m2.identity_binding", "s1.workspace_root_isolation",
+        "s1.pending_write_integrity", "governance.session_approval_poll",
+    } <= set(plan.triggered_family_ids)
+    assert any(r.member_id == "pytest:Gepetto/M2/policy/tests/test_granular_actions.py"
+        for b in plan.batches for r in b.members)
+    assert not (ROOT / "Gepetto/EC/file_service/tests/test_access_service.py").exists()
+
+
+def test_m2_service_keeps_its_foreign_consumers_and_fixture(catalog):
+    plan = plan_development(changeset(catalog, snapshot_entry("Gepetto/M2/service.py")), catalog)
+    selectors = [r.member_id.removeprefix("pytest:") for b in plan.batches for r in b.members]
+    for consumer in (
+        "Gepetto/EC/workerbee/tests/integration/test_e2e.py",
+        "Gepetto/E3/comms_harness/tests/test_comms_harness.py",
+        "Gepetto/M2/tests/test_m2_execution_integration.py",
+    ):
+        assert any(covers(s, consumer) for s in selectors)
+    # conftest is fixture support, automatically loaded by those selected M2 nodes.
+    tree = ast.parse((ROOT / "Gepetto/M2/tests/conftest.py").read_text(encoding="utf-8"))
+    assert not any(isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("test_") for n in ast.walk(tree))
+
+
+ORACLE_RELATIONS = (('s1.workspace_root_isolation',
+  'Gepetto/EC/file_service/adapters/http_endpoints_ops_clients.py',
+  'Gepetto/EC/file_service/adapters/http_adapter.py',
+  'Gepetto/EC/file_service/tests/test_workspace_root_per_client.py',
+  'ORACLE',
+  'Existing endpoint contract assertions cover client workspace changes.'),
+ ('s1.ui_dto_response_shape',
+  'Gepetto/EC/file_service/dtos/ui/governance.py',
+  'Gepetto/EC/file_service/access_service.py',
+  'Gepetto/EC/file_service/tests/test_dtos_ui.py',
+  'ORACLE',
+  'Closed approval vocabulary and payload shape are tested by the dedicated schema oracle.'),
+ ('s1.ui_dto_response_shape',
+  'Gepetto/EC/file_service/dtos/ui/governance.py',
+  'Gepetto/EC/file_service/adapters/http_endpoints_ops_clients.py',
+  'Gepetto/EC/file_service/tests/test_dtos_ui_governance_responses.py',
+  'ORACLE',
+  'Dedicated governance response oracle covers the consumed response contract.'),
+ ('s1.ui_dto_response_shape',
+  'Gepetto/EC/file_service/dtos/ui/sessions.py',
+  'Gepetto/EC/file_service/adapters/http_endpoints_ops_pending.py',
+  'Gepetto/EC/file_service/tests/test_dtos_ui_sessions_pending_responses.py',
+  'ORACLE',
+  'Dedicated pending response oracle covers list/detail fields and extra-field refusal.'),
+ ('s1.ui_dto_response_shape',
+  'Gepetto/EC/file_service/dtos/ui/sessions.py',
+  'Gepetto/EC/file_service/adapters/http_endpoints_ops_sessions.py',
+  'Gepetto/EC/file_service/tests/test_dtos_ui_sessions_actions_responses.py',
+  'ORACLE',
+  'Dedicated sessions response oracle covers the consumed contract.'),
+ ('m2.execute_dto',
+  'Gepetto/M2/dtos/ui/execute.py',
+  'Gepetto/M2/dtos/ui/__init__.py',
+  'Gepetto/M2/tests/test_bl064_execute_contract.py',
+  'ORACLE',
+  'Execute contract oracle retains schema evidence; the package consumer only re-exports it.'))
+
+
+@pytest.mark.parametrize("family,producer,consumer,selector,disposition,reason", ORACLE_RELATIONS)
+def test_existing_dedicated_oracles_remain_selected(catalog, family, producer, consumer, selector, disposition, reason):
+    assert disposition == "ORACLE" and reason
+    plan = plan_development(changeset(catalog, snapshot_entry(producer)), catalog)
+    assert any(m.role is MemberRole.ORACLE and covers(m.id.removeprefix("pytest:"), selector)
+        for m in catalog.family(family).members)
+    assert any(r.family_id == family and covers(r.member_id.removeprefix("pytest:"), selector)
+        for b in plan.batches for r in b.members)
