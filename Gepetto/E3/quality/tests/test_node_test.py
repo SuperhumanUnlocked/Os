@@ -222,8 +222,7 @@ def test_development_wrapper_dispatch_real_node(tmp_path):
     fixture.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(ROOT / FIXTURE, fixture)
     node_family = replace(node_catalog().families[0], triggers=('Gepetto/E3/devtools/provenance.py',))
-    # A disposable catalog isolates provider dispatch from product mapping,
-    # which this WO explicitly does not introduce.
+    # A disposable catalog isolates provider dispatch from product mapping.
     catalog_file = root / 'Gepetto/E3/quality/catalog.py'
     with catalog_file.open('a', encoding='utf-8') as stream:
         stream.write('\ndef representative_catalog(required_context):\n')

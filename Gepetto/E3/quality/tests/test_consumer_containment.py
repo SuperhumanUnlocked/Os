@@ -30,7 +30,6 @@ import subprocess
 import pytest
 
 from Gepetto.E3.quality import MemberRole, plan_development, representative_catalog
-from Gepetto.E3.quality.contracts import selector_path
 from Gepetto.E3.quality.tests.test_quality_planner import changeset, snapshot_entry, execution_context
 from Gepetto.E3.quality.tests.test_evidence_category import _Graph, _is_test
 

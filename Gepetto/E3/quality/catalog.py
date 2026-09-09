@@ -11,14 +11,14 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "Validated deterministic Stage-2 catalog composing S1, M2, E3 Development-Infrastructure, Assessment, and Cross-Domain evidence mappings."
+# Summary: "Validated deterministic catalog composing product, development-infrastructure, and cross-domain evidence mappings."
 # DocID: "bl118-quality-catalog-v1"
 # Visibility: "Visible"
 # Calls: ["Gepetto.E3.QualityContracts"]
 # DependsOn: []
 # ---
 
-"""Complete Stage-2 S1, M2, E3 DevInfra/Assessment, and Cross-Domain catalog."""
+"""Validated product, development-infrastructure, and cross-domain evidence catalog."""
 
 from __future__ import annotations
 
@@ -478,7 +478,7 @@ def _ui_families() -> tuple[EvidenceFamily, ...]:
 
 
 def representative_catalog(required_context: ExecutionContext) -> EvidenceCatalog:
-    """Return the complete Stage-2 S1, M2, E3, and cross-domain catalog."""
+    """Bind the maintained evidence catalog to the required execution context."""
     families = _s1_families()
     m2_families = _m2_families()
     dev_families = devinfra_families()
@@ -601,24 +601,13 @@ def representative_catalog(required_context: ExecutionContext) -> EvidenceCatalo
                 BOOTSTRAP_OWNER, (BOOTSTRAP_PREFIX,),
                 bootstrap_blocking, (), True,
             ),
-            # BL-138. Registry, Router and runtime Config, on the same
-            # provable footing as EC.Bootstrap: prefix trigger, module-root
-            # member, partition measured in tests/test_capability_catalog.py.
-            # Separate boundaries, never one EC boundary -- containing a
-            # Registry change by running the Router suite is the cost this
-            # registration exists to remove.
+            # UI completeness is proved by the exact path/member partition.
             OwnerBoundary(UI_OWNER, (UI_PREFIX,),
                           tuple(f.id for f in blocking_families if f.owner == UI_OWNER),
                           (), True),
             *capability_boundaries,
         ),
-        # BL-138 AP-10 WO-D corrects a stale exemption found at WO-1: this named
-        # `Gepetto/EC/file_service/README.md`, a path never tracked on any
-        # branch, so the mechanism exempted nothing while the document actually
-        # in that directory planned T2 GLOBAL. Emptied rather than repointed --
-        # since WO-D the documentation-only predicate covers every pure document
-        # by rule, so a hand-named exemption would be a second mechanism for the
-        # same thing and the one that goes stale.
+        # The favicon is decorative; prose exemptions use documentation_only.
         irrelevant_surfaces=(UI_PREFIX + "Gepetto.ico",),
         machine_consumed_documents=tuple(
             document for document, _consumer in DOCUMENTATION_CONSUMERS

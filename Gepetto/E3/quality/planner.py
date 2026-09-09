@@ -285,10 +285,9 @@ def omissible_family_ids(
        Families, and a surface no Family claims is exactly the surface whose
        category is unknown.
     2. **The Family is `devinfra` and its observation scope is `BOUNDED`.**
-       The declaration WO-A added, refutable by the detector in
-       `tests/test_evidence_category.py` and never granted by it. This is 6.7's
-       closure proof: an oracle that reads the repository is not devinfra-only
-       however its imports look, which is what all four REPO_WIDE Families are.
+       The declaration is refutable by `tests/test_evidence_category.py`,
+       never granted by it. An oracle that observes the whole repository is
+       not devinfra-only, regardless of its imports.
     3. **Full pytest can narrow every required selector.** Plain pytest
        members qualify. An elevated duplicate of an ordinary selector also
        qualifies: a product-only reach does not select this devinfra Family or
@@ -312,7 +311,7 @@ def omissible_family_ids(
 
 
 def eligible_for_omission(catalog: EvidenceCatalog) -> tuple[str, ...]:
-    """Conditions 2-4 of `omissible_family_ids`, independent of any candidate.
+    """Closure and selector-narrowing checks, independent of any candidate.
 
     Split out for `validate_integration_plan`: the validator holds a plan, not a
     changeset, so it cannot recompute what the candidate reached -- but it can

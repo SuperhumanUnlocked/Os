@@ -252,20 +252,10 @@ def capability_families() -> tuple[EvidenceFamily, ...]:
             "identity and lifecycle status: membership, transitions, idempotency "
             "and the RUNNING endpoint invariant hold for every write, and the "
             "schema its migrations produce is the one its stores read.",
-            # BL-138 AP-3c WO-4b. The seventeen suites outside the Registry that
-            # import its models and stores, measured on `fd1739a0`: `models.py`
-            # is imported by eight production modules and `store.py` by thirteen,
-            # across the Router, WorkerBee and M2. Bounded, an edit to `store.py`
-            # ran 244 Registry nodes and 9 of its 17 direct consumers; `models.py`
-            # ran 7 of 23. The audit measured the alternative -- a library-surface
-            # Family in `catalog_shared.py` -- at T2 GLOBAL, which restores every
-            # consumer and costs a full sweep for any Registry edit. These
-            # seventeen restore the same direct proof and keep the plan bounded at
-            # T1 524n. WIRING, and every one of them outside `Gepetto/EC/registry/`
-            # by construction: a consumer inside the prefix is already covered by
-            # the root ORACLE.
+            # Foreign consumer assertions stay file/class scoped so Registry
+            # edits retain their callers without adding foreign-root triggers.
+            # Consumers inside the prefix are already covered by the root oracle.
             wiring=(
-                # AP-2: file-level producer consumers, without foreign-root triggers.
                 "Gepetto/EC/profiles/tests/test_cli.py",
                 "Gepetto/EC/profiles/tests/test_provisioning.py",
                 "Gepetto/EC/profiles/tests/test_reconcile.py",
@@ -361,20 +351,9 @@ def capability_families() -> tuple[EvidenceFamily, ...]:
             "release that does not fully generate reaches no device, a state "
             "root inside a checkout mutates nothing, and repeating a run on an "
             "unchanged world changes nothing.",
-            # BL-050 AP-3 WO-3-B2. The two productive compositions that build a
-            # `reconcile_hook` and would therefore call this package on every
-            # sanctioned Registry write. They cannot be ORACLEs -- they prove
-            # the reconciler still serves its caller, not that convergence
-            # holds -- and both lie outside the prefix, as a WIRING member must:
-            # anything inside is already covered by the root ORACLE.
-            #
-            # `registry/cli.py` composes the hook in `_write_tooling`; the
-            # ingest CLI drives `manifest_ingest.py` through the same helper.
-            # These are the suites that would fail if this package stopped
-            # importing, stopped exposing `make_reconcile_hook`, or changed the
-            # shape of what a hook returns to a writer.
+            # These consumers prove reconcile-hook compatibility and campaign
+            # isolation, not convergence; they supplement the root oracle.
             wiring=(
-                # AP-2: file-level producer consumers, without foreign-root triggers.
                 "Gepetto/EC/bootstrap/tests/test_campaign_reconcile.py::TestIsolation",
                 "Gepetto/EC/registry/tests/test_tooling_client_fk.py",
                 "Gepetto/EC/registry/tests/test_tooling_reconcile_hook.py",
@@ -412,7 +391,6 @@ def capability_families() -> tuple[EvidenceFamily, ...]:
             # facade. The lock suite lives outside this prefix and is the
             # evidenced consumer of the promoted guard.
             wiring=(
-                # AP-2: file-level producer consumers, without foreign-root triggers.
                 "Gepetto/EC/bootstrap/tests/test_campaign.py::TestCampaignLockLifecycle",
                 "Gepetto/EC/bootstrap/tests/test_main.py",
                 "Gepetto/EC/bootstrap/tests/test_lock.py",

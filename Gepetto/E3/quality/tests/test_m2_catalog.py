@@ -214,7 +214,7 @@ WIRING_MEMBERS = {
     # See `TestPortsIsNoLongerAnM2Surface` below for the cost that bought.
 }
 
-# AP-2 closes transitive callers even when they share M2 ownership.
+# Transitive callers require evidence even when they share M2 ownership.
 for _family_id, _selectors in {'m2.action_vocabulary': ('Gepetto/M2/policy/tests/test_granular_actions.py',
                           'Gepetto/M2/flow/tests/test_operation_router_read.py'),
  'm2.confirmation_lifecycle': ('Gepetto/EC/file_service/tests/test_workspace_root_per_client.py::TestApplyWorkspaceRootChangeIdempotent',
@@ -292,8 +292,7 @@ CONSUMED_MODULES = {
     ),
 }
 
-# Direct proof already complete before AP-3c; named so the `KEEP` is a decision
-# on the record rather than an omission.
+# Direct coverage alone cannot prove these transitive consumers.
 TRANSITIVELY_CONSUMED = {
     "Gepetto/M2/flow/confirmation_hub.py": "m2.confirmation_lifecycle",
     "Gepetto/M2/flow/validation_outcome.py": "m2.validation_outcome",

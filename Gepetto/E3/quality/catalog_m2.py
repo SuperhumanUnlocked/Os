@@ -276,21 +276,8 @@ def m2_families() -> tuple[EvidenceFamily, ...]:
                 "Gepetto/M2/flow/tests/test_wire_renderers.py",
             ),
             EdgeQuality.DERIVABLE_COMPLETE,
-            # AP-3c WO-3, finding F138-05 R1. These four modules are the result
-            # vocabulary M2 hands to its callers, and three of them are imported
-            # by S1 production code -- `adapters/http_common.py`,
-            # `adapters/mcp_adapter.py`, `adapters/http_endpoints_fileops.py`
-            # and `dtos/ui/sessions.py`. Measured on `fd1739a0`: T1 over 96
-            # nodes running 1 of 5 direct consumers for `routed_results.py` and
-            # `operation_result.py`, 1 of 2 for `wire_renderers.py`.
-            #
-            # A library-surface Family in `catalog_shared.py` was measured as the
-            # alternative (T2 GLOBAL, 5/5 direct, 13/13 transitive) and rejected:
-            # only ONE foreign boundary is crossed and its consumers enumerate,
-            # so ten members buy the same direct proof at T1 299n instead of a
-            # full sweep. The first four are M2's own routing and projection
-            # suites, which build results and assert their wire shape; the last
-            # six are the S1 adapters that render them.
+            # Explicit M2 and S1 consumer suites preserve result-wire coverage
+            # without widening the family to a global library surface.
             wiring=(
                 "Gepetto/M2/flow/tests/test_confirmation_hub.py",
                 "Gepetto/M2/flow/tests/test_validation_outcome.py",
