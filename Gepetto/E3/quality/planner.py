@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from .catalog import FULL_PYTEST_PROVIDER, PYTEST_PROVIDER, EvidenceCatalog
 from .catalog_devinfra import (
     DECLARED_DOCUMENTATION, DOCUMENTATION_CONSUMERS, DOCUMENTATION_ORACLE_FAMILIES,
+    ELEVATED_PYTEST_PROVIDER,
 )
 from .contracts import (
     ChangeKind,
@@ -288,13 +289,13 @@ def omissible_family_ids(
        `tests/test_evidence_category.py` and never granted by it. This is 6.7's
        closure proof: an oracle that reads the repository is not devinfra-only
        however its imports look, which is what all four REPO_WIDE Families are.
-    3. **Every required member runs on the plain `pytest` provider.** The
-       narrowing can only reduce what the Full-pytest batch executes. A Family
-       with an elevated or PowerShell member also runs somewhere the narrowing
-       cannot reach, so omitting it would drop the claim while the evidence
-       still ran -- attribution loss with no saving, which is the trade 6.7
-       forbids. Today that excludes exactly `dev.basetemp_privilege_isolation`,
-       measured at 30 s of the 3069 s otherwise available.
+    3. **Full pytest can narrow every required selector.** Plain pytest
+       members qualify. An elevated duplicate of an ordinary selector also
+       qualifies: a product-only reach does not select this devinfra Family or
+       its elevated batch, and deselecting the shared selector removes the
+       remaining ordinary execution. Unpaired elevated and other providers
+       remain ineligible. Selector overlap with retained evidence is checked
+       independently below; no privilege evidence is substituted or transferred.
     """
     reached = {
         catalog.family(family_id).evidence_category for family_id in reached_family_ids
@@ -323,12 +324,33 @@ def eligible_for_omission(catalog: EvidenceCatalog) -> tuple[str, ...]:
         family.id for family in catalog.families
         if family.evidence_category is EvidenceCategory.DEVINFRA
         and family.observation_scope is ObservationScope.BOUNDED
-        and all(
-            member.provider == PYTEST_PROVIDER
-            for member in family.members if member.required
-        )
+        and _full_pytest_can_narrow(family)
     }
     return _narrowable(catalog, candidates)
+
+
+def _full_pytest_can_narrow(family: EvidenceFamily) -> bool:
+    """Allow an unreached elevated duplicate only when its ordinary selector leaves too."""
+    required = tuple(member for member in family.members if member.required)
+    # Supplemental matches are excluded from product reach but still execute.
+    # A paired elevated member therefore needs surface-bound triggers; otherwise
+    # its separate batch could remain after Full pytest deselects the selector.
+    if any(member.provider != PYTEST_PROVIDER for member in required) and any(
+        trigger.startswith("**/") for trigger in family.triggers
+    ):
+        return False
+    ordinary = {
+        member.id.partition(":")[2] for member in required
+        if member.provider == PYTEST_PROVIDER
+    }
+    return all(
+        member.provider == PYTEST_PROVIDER
+        or (
+            member.provider == ELEVATED_PYTEST_PROVIDER
+            and member.id.partition(":")[2] in ordinary
+        )
+        for member in required
+    )
 
 
 def _selectors(catalog: EvidenceCatalog, family_ids: "set[str]") -> dict[str, set[str]]:
