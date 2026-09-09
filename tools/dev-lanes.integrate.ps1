@@ -264,6 +264,8 @@ function Cmd-Prepare {
         return $EXIT_BLOCKED
     }
     $payload.candidate = $candidate
+    # Admission reads the existing policy field before Python may mint a plan.
+    $payload.policy = $PRODUCTION_T3_POLICY
     $state.state_hashes = New-StateHashes $branch $returnBranch
     Write-ControlState $state
     Write-Host ("  [OK] " + ("candidate fingerprint $($candidate.Substring(0,12))")) -ForegroundColor Cyan

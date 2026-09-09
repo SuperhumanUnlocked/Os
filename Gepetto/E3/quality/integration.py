@@ -794,18 +794,13 @@ def _fresh_candidate(root: Path, expected: str) -> str:
     return current
 
 
-def _require_locked_plan(
-    root: Path,
-    plan: EvidencePlan,
-    candidate: str,
-    policy: IntegrationPolicy,
-) -> None:
-    """Prove execution is inside the dev-lanes serialized run control state."""
+def _require_integration_state(
+    root: Path, candidate: str, policy: IntegrationPolicy,
+) -> Mapping[str, Any]:
+    """Read the controller's active slot; never accept a caller projection."""
     completed = subprocess.run(
         ("git", "-C", str(root), "rev-parse", "--git-common-dir"),
-        capture_output=True,
-        text=True,
-        check=False,
+        capture_output=True, text=True, check=False,
     )
     if completed.returncode != 0:
         raise ContractError(
@@ -814,24 +809,15 @@ def _require_locked_plan(
     common = Path(completed.stdout.strip())
     if not common.is_absolute():
         common = root / common
-    state_path = common.resolve() / CONTROL_STATE_FILENAME
-    state = _json_object(state_path)
-    # The common block discriminates; the payload carries the integrate facts.
-    # Reading the payload through .get keeps a foreign operation_kind a
-    # mismatch report rather than a KeyError.
+    state = _json_object(common.resolve() / CONTROL_STATE_FILENAME)
     payload = state.get("integrate")
     if not isinstance(payload, dict):
         payload = {}
-    plan_record = payload.get("plan")
-    if not isinstance(plan_record, dict):
-        plan_record = {}
     found = {
         "schema_version": state.get("schema_version"),
         "operation_kind": state.get("operation_kind"),
         "phase": state.get("phase"),
         "candidate": payload.get("candidate"),
-        "plan_digest": plan_record.get("plan_digest"),
-        "catalog_digest": plan_record.get("catalog_digest"),
         "policy": payload.get("policy"),
     }
     expected = {
@@ -839,11 +825,85 @@ def _require_locked_plan(
         "operation_kind": "integrate",
         "phase": "INTEGRATING",
         "candidate": candidate,
-        "plan_digest": plan.plan_digest,
-        "catalog_digest": plan.catalog_digest,
         "policy": policy.value,
     }
     mismatches = [field for field, value in expected.items() if found[field] != value]
+    if mismatches:
+        raise ContractError(
+            f"dev-lanes run control state does not authorize T3 operation: {mismatches}"
+        )
+    return state
+
+
+def _require_prepared_candidate(
+    root: Path, candidate: str, policy: IntegrationPolicy, *,
+    run_id: str | None, execution_owner: str, master_ref: str,
+) -> Mapping[str, Any]:
+    """Admit plan creation only from the exact live controller preparation.
+
+    The run id is correlation, not a capability: every fact is re-read from
+    the existing active slot and Git. Pure plan construction stays usable by
+    contract tests; this check precedes its invocation at the production entry.
+    """
+    state = _require_integration_state(root, candidate, policy)
+    payload = state["integrate"]
+    if policy is not IntegrationPolicy.REQUIRE_FULL_PYTEST:
+        raise ContractError("T3 planning requires the production Full-pytest policy")
+    if not run_id or state.get("run_id") != run_id:
+        raise ContractError("T3 planning requires the active controller run_id")
+    if payload.get("execution_owner") != execution_owner:
+        raise ContractError("T3 planning execution_owner differs from the active run")
+    lane = payload.get("lane")
+    if not isinstance(lane, str) or Path(lane).resolve() != root.resolve():
+        raise ContractError("T3 planning worktree differs from the active run lane")
+    if payload.get("plan") is not None:
+        raise ContractError("T3 planning cannot replace the plan already locked by this run")
+    hashes = state.get("state_hashes")
+    if not isinstance(hashes, dict):
+        raise ContractError("T3 preparation has no recorded state_hashes")
+
+    def ref_sha(ref: str) -> str:
+        completed = subprocess.run(
+            ("git", "-C", str(root), "rev-parse", "--verify", "--end-of-options", ref),
+            capture_output=True, text=True, check=False,
+        )
+        if completed.returncode != 0 or not completed.stdout.strip():
+            raise ContractError(f"T3 prepared state cannot resolve {ref!r}")
+        return completed.stdout.strip()
+
+    for field, ref in (
+        ("head", "HEAD"),
+        ("target_tip", "refs/heads/" + str(payload.get("branch", ""))),
+        ("return_tip", "refs/heads/" + str(payload.get("return_branch", ""))),
+    ):
+        if not hashes.get(field) or hashes[field] != ref_sha(ref):
+            raise ContractError(f"T3 prepared state drift: {field}")
+    if ref_sha(master_ref) != hashes["head"]:
+        raise ContractError("T3 planning base differs from the prepared master")
+    if hashes.get("index_state") != "MERGING" or ref_sha("MERGE_HEAD") != hashes["target_tip"]:
+        raise ContractError("T3 planning requires the recorded prepared merge")
+    unmerged = subprocess.run(
+        ("git", "-C", str(root), "ls-files", "--unmerged"),
+        capture_output=True, text=True, check=False,
+    )
+    if unmerged.returncode != 0 or unmerged.stdout.strip():
+        raise ContractError("T3 planning requires an unconflicted prepared index")
+    _fresh_candidate(root, candidate)
+    return state
+
+
+def _require_locked_plan(
+    root: Path, plan: EvidencePlan, candidate: str, policy: IntegrationPolicy,
+) -> None:
+    """Prove execution is inside the dev-lanes serialized run control state."""
+    state = _require_integration_state(root, candidate, policy)
+    record = state["integrate"].get("plan")
+    if not isinstance(record, dict):
+        record = {}
+    mismatches = [
+        field for field in ("plan_digest", "catalog_digest")
+        if record.get(field) != getattr(plan, field)
+    ]
     if mismatches:
         raise ContractError(
             f"dev-lanes run control state does not authorize T3 operation: {mismatches}"
@@ -919,13 +979,22 @@ def _cli(argv: Sequence[str] | None = None) -> int:
         policy = IntegrationPolicy.parse(arguments.policy)
         catalog = _catalog(root, arguments.execution_owner)
         if arguments.command == "plan":
+            authority = _require_prepared_candidate(
+                root, live_candidate, policy, run_id=arguments.run_id,
+                execution_owner=arguments.execution_owner, master_ref=arguments.master_ref,
+            )
             changeset = collect_development_changeset(
                 root, catalog.digest, base_ref=arguments.master_ref
             )
             plan = plan_integration(
                 changeset, catalog, live_candidate, policy=policy
             )
-            _fresh_candidate(root, live_candidate)
+            current_authority = _require_prepared_candidate(
+                root, live_candidate, policy, run_id=arguments.run_id,
+                execution_owner=arguments.execution_owner, master_ref=arguments.master_ref,
+            )
+            if current_authority != authority:
+                raise ContractError("integration authority changed during T3 planning")
             _write_atomic(
                 arguments.output, canonical_json(plan.to_dict()) + b"\n", root
             )

@@ -17,6 +17,7 @@
 
 """State-machine matrix against disposable git repositories."""
 
+import os
 import shutil
 import subprocess
 import sys
@@ -80,7 +81,30 @@ class TestHappyPath:
         lanes.run("verify")
         assert "VERIFIED" in lanes.run("status").stdout
 
+
 class TestPreconditions:
+    def test_direct_plan_without_active_controller_creates_no_artifact(self, lanes):
+        """Actual CLI + Git fingerprint: a clean developer checkout is not T3."""
+        env = dict(os.environ, PYTHONPATH=str(lanes.repo))
+        entry = [sys.executable, "-m", "Gepetto.E3.quality.integration"]
+        probe = subprocess.run(
+            [*entry, "fingerprint", "--repo-root", str(lanes.repo)],
+            cwd=lanes.repo, env=env, capture_output=True, text=True, check=True,
+        )
+        output = lanes.repo.parent / "refused-evidence" / "plan.json"
+        result = subprocess.run(
+            [*entry, "plan", "--repo-root", str(lanes.repo),
+             "--candidate", probe.stdout.strip(), "--execution-owner", "PL/Operator",
+             "--policy", "require_full_pytest", "--master-ref", "master",
+             "--output", str(output)],
+            cwd=lanes.repo, env=env, capture_output=True, text=True,
+        )
+        assert result.returncode == EXIT_BLOCKED, result.stdout + result.stderr
+        assert "RESULT=BLOCKED" in result.stdout
+        assert "[BLOCKED]" in result.stderr
+        assert not output.parent.exists()
+        assert lanes.state() is None
+
     def test_dirty_worktree_is_blocked(self, lanes):
         lanes.write("feature.txt", "uncommitted edit\n")
         r = lanes.run("preflight")
