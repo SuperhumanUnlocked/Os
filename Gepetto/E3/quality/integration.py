@@ -97,6 +97,7 @@ from .planner import (
     supplemental_only_family_ids,
 )
 from .source import collect_development_changeset
+from .node_test import NODE_TEST_PROVIDER, node_result, run_node
 
 #: The dev-lanes run control state, in the git common dir. Named here as well
 #: as in the controller because the two arrive independently and must agree -
@@ -604,9 +605,15 @@ def execute_integration_batch(
     started = time.monotonic()
     try:
         with progress:
-            completed = (runner or _default_runner)(invocation.argv, lane_root)
+            completed = (
+                run_node(invocation.argv, lane_root)
+                if batch.provider == NODE_TEST_PROVIDER and runner is None
+                else (runner or _default_runner)(invocation.argv, lane_root)
+            )
         returncode = getattr(completed, "returncode", None)
-        if type(returncode) is not int:
+        if batch.provider == NODE_TEST_PROVIDER:
+            outcome, detail = node_result(completed, batch, lane_root)
+        elif type(returncode) is not int:
             detail = "provider returned a malformed result without an integer return code"
         else:
             outcome = ProviderOutcome.PASS if returncode == 0 else ProviderOutcome.FAIL
@@ -624,6 +631,8 @@ def execute_integration_batch(
         outcome = ProviderOutcome.EXECUTION_ERROR
         detail = "prepared candidate changed during provider execution"
     enforce_bound_member_coverage(plan, batch, outcome)
+    if invocation.runtime_identity:
+        detail = f"Node runtime={invocation.runtime_identity!r}; reporter=junit; {detail}"
     result = ProviderResult(
         SCHEMA_VERSION, batch.id, batch.provider, invocation.identity, outcome, detail
     )

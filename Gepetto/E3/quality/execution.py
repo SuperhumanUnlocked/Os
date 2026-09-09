@@ -86,6 +86,7 @@ from .member_coverage import (
     trace_plugin_argv,
 )
 from .source import collect_development_changeset
+from .node_test import NODE_TEST_PROVIDER, node_result, node_selectors, resolve_node_runtime, run_node
 
 _PYTEST_PROVIDERS = frozenset({PYTEST_PROVIDER, ELEVATED_PYTEST_PROVIDER})
 # D21 (2026-08-19) inverted the polarity: default-INCLUDE the package, and name
@@ -122,7 +123,7 @@ def _full_pytest_deselect_argv(lifecycle: PlanLifecycle) -> tuple[str, ...]:
     markers = _FULL_PYTEST_DESELECTED_MARKERS[lifecycle]
     return ("-m", " and ".join(f"not {marker}" for marker in markers))
 _SUPPORTED_PROVIDERS = frozenset(
-    _PYTEST_PROVIDERS | {FULL_PYTEST_PROVIDER, POWERSHELL_SMOKE_PROVIDER}
+    _PYTEST_PROVIDERS | {FULL_PYTEST_PROVIDER, POWERSHELL_SMOKE_PROVIDER, NODE_TEST_PROVIDER}
 )
 
 
@@ -134,6 +135,7 @@ class ProviderInvocation:
     provider: str
     argv: tuple[str, ...]
     identity: str
+    runtime_identity: tuple[str, str] | None = None
 
     @classmethod
     def create(
@@ -143,6 +145,7 @@ class ProviderInvocation:
         batch: ProviderBatch,
         actual_context: ExecutionContext,
         argv: tuple[str, ...],
+        runtime_identity: tuple[str, str] | None = None,
     ) -> Self:
         if not argv or not all(isinstance(item, str) and item for item in argv):
             raise ContractError("provider invocation argv must be non-empty strings")
@@ -154,9 +157,10 @@ class ProviderInvocation:
                 "context": actual_context.to_dict(),
                 "plan_digest": plan.plan_digest,
                 "provider": batch.provider,
+                **({"node_runtime": list(runtime_identity)} if runtime_identity else {}),
             },
         )
-        return cls(batch.id, batch.provider, argv, identity)
+        return cls(batch.id, batch.provider, argv, identity, runtime_identity)
 
 
 @dataclass(frozen=True, slots=True)
@@ -580,7 +584,12 @@ def build_provider_invocation(
     pytest_policy = basetemp_policy + (
         ("-q", "-n", "auto") if parallel_pytest else ("-q",)
     )
-    if batch.provider in _PYTEST_PROVIDERS:
+    runtime_identity = None
+    if batch.provider == NODE_TEST_PROVIDER:
+        selectors = node_selectors(batch, lane_root)
+        runtime_identity = resolve_node_runtime()
+        argv = (runtime_identity[0], "--test", "--test-reporter=junit", "--", *selectors)
+    elif batch.provider in _PYTEST_PROVIDERS:
         prefix = "pytest" if batch.provider == PYTEST_PROVIDER else "pytest-elevated"
         selectors = tuple(sorted({_selector(item.member_id, prefix) for item in batch.members}))
         argv = (
@@ -645,7 +654,8 @@ def build_provider_invocation(
     else:
         raise ContractError(f"unsupported provider {batch.provider!r}")
     return ProviderInvocation.create(
-        plan=plan, batch=batch, actual_context=actual_context, argv=tuple(argv)
+        plan=plan, batch=batch, actual_context=actual_context, argv=tuple(argv),
+        runtime_identity=runtime_identity,
     )
 
 
@@ -1107,9 +1117,15 @@ def execute_plan_batch(
     started = time.monotonic()
     try:
         with progress:
-            completed = runner(invocation.argv, lane_root)
+            completed = (
+                run_node(invocation.argv, lane_root)
+                if batch.provider == NODE_TEST_PROVIDER and runner is _default_runner
+                else runner(invocation.argv, lane_root)
+            )
         returncode = getattr(completed, "returncode", None)
-        if type(returncode) is not int:
+        if batch.provider == NODE_TEST_PROVIDER:
+            outcome, detail = node_result(completed, batch, lane_root)
+        elif type(returncode) is not int:
             detail = "provider returned a malformed result without an integer return code"
         else:
             outcome = ProviderOutcome.PASS if returncode == 0 else ProviderOutcome.FAIL
@@ -1129,6 +1145,8 @@ def execute_plan_batch(
         outcome = ProviderOutcome.EXECUTION_ERROR
         detail = "development identity changed during provider execution"
     enforce_bound_member_coverage(plan, batch, outcome)
+    if invocation.runtime_identity:
+        detail = f"Node runtime={invocation.runtime_identity!r}; reporter=junit; {detail}"
 
     result = ProviderResult(
         SCHEMA_VERSION, batch.id, batch.provider, invocation.identity, outcome, detail

@@ -61,6 +61,7 @@ from .contracts import (
     require_reachable_marker_exempt_evidence,
 )
 from .identity import ContractError, require_schema, require_text, strict_object
+from .node_test import NODE_TEST_PROVIDER
 
 PYTEST_PROVIDER = "pytest"
 FULL_PYTEST_PROVIDER = "full_pytest"
@@ -439,6 +440,7 @@ def representative_catalog(required_context: ExecutionContext) -> EvidenceCatalo
                 replace(required_context, privilege=PrivilegeLevel.ELEVATED),
             ),
             ProviderContext(POWERSHELL_SMOKE_PROVIDER, required_context),
+            ProviderContext(NODE_TEST_PROVIDER, required_context),
         ),
         owner_boundaries=(
             OwnerBoundary(

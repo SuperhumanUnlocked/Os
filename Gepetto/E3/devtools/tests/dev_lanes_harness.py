@@ -140,6 +140,7 @@ _MIRRORED = (
     "Gepetto/E3/quality/gate_timing.py",
     "Gepetto/E3/quality/gepetto_node_trace.py",
     "Gepetto/E3/quality/member_coverage.py",
+    "Gepetto/E3/quality/node_test.py",
     "Gepetto/E3/quality/source.py",
     "Gepetto/E3/quality/integration.py",
 )

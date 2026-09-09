@@ -627,6 +627,17 @@ if ($PwshMajor -lt 7) {
 Write-Host "[*] Shell: $Pwsh (PowerShell $PwshVersion)" -ForegroundColor Cyan
 if ($PlanBoundExecution) {
     $planPath = (Resolve-Path -LiteralPath $EvidencePlanPath).Path
+    # node_test uses the same plan-bound dispatcher; Python measures Node and
+    # validates structured per-member evidence before producing a receipt.
+    try {
+        $dispatchPlan = Get-Content -LiteralPath $planPath -Raw | ConvertFrom-Json
+        $dispatchBatch = @($dispatchPlan.batches | Where-Object { $_.id -eq $BatchId })
+        if ($dispatchBatch.Count -eq 1 -and $dispatchBatch[0].provider -eq 'node_test') {
+            Write-Host '[*] Node dispatch: built-in node --test / JUnit member evidence' -ForegroundColor Cyan
+        }
+    } catch {
+        # The executor below owns malformed-plan refusal and the result block.
+    }
     $serializedValue = if ($Serialized) { 'true' } else { 'false' }
     $executionArgs = @(
         '-m', 'Gepetto.E3.quality.execution',
