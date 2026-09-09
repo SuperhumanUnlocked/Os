@@ -356,11 +356,11 @@ function Complete-Run {
 
 function Block {
     param([Parameter(Mandatory = $true)][string[]]$Reason)
-    Write-Host "[BLOCKED] $($Reason[0])" -ForegroundColor Red
+    Write-Host "[BLOCKED] $($Reason[0])" -ForegroundColor Cyan
     for ($i = 1; $i -lt $Reason.Count; $i++) {
-        Write-Host "          $($Reason[$i])" -ForegroundColor Yellow
+        Write-Host "          $($Reason[$i])" -ForegroundColor Cyan
     }
-    Write-Host "          Command NOT executed." -ForegroundColor Red
+    Write-Host "          Command NOT executed." -ForegroundColor Cyan
     Complete-Run -Result BLOCKED -ExitCode 2
 }
 
@@ -468,7 +468,7 @@ if ($TestGates -contains $GateName) {
 
 # === 4. lane binding ===
 if (-not (Test-Path -LiteralPath $LaneRoot -PathType Container)) {
-    Write-Host "[FATAL] Lane root not found: $LaneRoot" -ForegroundColor Red
+    Write-Host "[FATAL] Lane root not found: $LaneRoot" -ForegroundColor Cyan
     Complete-Run -Result BLOCKED -ExitCode 2
 }
 $LaneRoot = (Resolve-Path -LiteralPath $LaneRoot).Path
@@ -477,8 +477,8 @@ if (-not $CanonicalPython) {
     $CanonicalPython = Join-Path (Join-Path (Join-Path $LaneRoot '.venv') 'Scripts') 'python.exe'
 }
 if (-not (Test-Path -LiteralPath $CanonicalPython -PathType Leaf)) {
-    Write-Host "[FATAL] Canonical interpreter not found: $CanonicalPython" -ForegroundColor Red
-    Write-Host "        A non-primary lane owns no .venv (D23) - pass -CanonicalPython." -ForegroundColor Yellow
+    Write-Host "[FATAL] Canonical interpreter not found: $CanonicalPython" -ForegroundColor Cyan
+    Write-Host "        A non-primary lane owns no .venv (D23) - pass -CanonicalPython." -ForegroundColor Cyan
     Complete-Run -Result BLOCKED -ExitCode 2
 }
 $CanonicalPython = (Resolve-Path -LiteralPath $CanonicalPython).Path
@@ -519,11 +519,11 @@ if ($TestGates -contains $GateName) {
             $removalError = $_.Exception.Message
         }
         if (Test-Path -LiteralPath $Basetemp) {
-            Write-Host "[FATAL] Basetemp removal failed: $Basetemp" -ForegroundColor Red
-            if ($removalError) { Write-Host "        $removalError" -ForegroundColor Yellow }
-            Write-Host "        The name is separated per privilege level and lane, so this is" -ForegroundColor Yellow
-            Write-Host "        not a foreign owner - something still holds the directory open." -ForegroundColor Yellow
-            Write-Host "        Command NOT executed." -ForegroundColor Red
+            Write-Host "[FATAL] Basetemp removal failed: $Basetemp" -ForegroundColor Cyan
+            if ($removalError) { Write-Host "        $removalError" -ForegroundColor Cyan }
+            Write-Host "        The name is separated per privilege level and lane, so this is" -ForegroundColor Cyan
+            Write-Host "        not a foreign owner - something still holds the directory open." -ForegroundColor Cyan
+            Write-Host "        Command NOT executed." -ForegroundColor Cyan
             Complete-Run -Result BLOCKED -ExitCode 2
         }
     }
@@ -564,10 +564,10 @@ $provenanceOutput = @(& $CanonicalPython @provenanceArgs)
 $provenanceExit = $LASTEXITCODE
 
 if ($provenanceExit -ne 0) {
-    Write-Host "[BLOCKED] Provenance failed (exit $provenanceExit) - command NOT executed." -ForegroundColor Red
+    Write-Host "[BLOCKED] Provenance failed (exit $provenanceExit) - command NOT executed." -ForegroundColor Cyan
     foreach ($line in $provenanceOutput) {
         $text = ([string]$line).Trim()
-        if ($text) { Write-Host "          $text" -ForegroundColor Yellow }
+        if ($text) { Write-Host "          $text" -ForegroundColor Cyan }
     }
     Complete-Run -Result BLOCKED -ExitCode $provenanceExit
 }
@@ -587,18 +587,18 @@ $env:PATH = $CanonicalScripts + ';' + $env:PATH
 $Pwsh = ''
 if ($PowerShellPath) {
     if (-not (Test-Path -LiteralPath $PowerShellPath -PathType Leaf)) {
-        Write-Host "[FATAL] -PowerShellPath not found: $PowerShellPath" -ForegroundColor Red
-        Write-Host "        Command NOT executed." -ForegroundColor Red
+        Write-Host "[FATAL] -PowerShellPath not found: $PowerShellPath" -ForegroundColor Cyan
+        Write-Host "        Command NOT executed." -ForegroundColor Cyan
         Complete-Run -Result BLOCKED -ExitCode 2
     }
     $Pwsh = (Resolve-Path -LiteralPath $PowerShellPath).Path
 } else {
     $found = Get-Command -Name 'pwsh' -CommandType Application -ErrorAction SilentlyContinue
     if (-not $found) {
-        Write-Host "[FATAL] PowerShell 7 (pwsh) not found - command NOT executed." -ForegroundColor Red
-        Write-Host "        PowerShell 7 is the canonical automation shell; there is no" -ForegroundColor Yellow
-        Write-Host "        fallback to Windows PowerShell. Install it, or pass" -ForegroundColor Yellow
-        Write-Host "        -PowerShellPath <absolute path>." -ForegroundColor Yellow
+        Write-Host "[FATAL] PowerShell 7 (pwsh) not found - command NOT executed." -ForegroundColor Cyan
+        Write-Host "        PowerShell 7 is the canonical automation shell; there is no" -ForegroundColor Cyan
+        Write-Host "        fallback to Windows PowerShell. Install it, or pass" -ForegroundColor Cyan
+        Write-Host "        -PowerShellPath <absolute path>." -ForegroundColor Cyan
         Complete-Run -Result BLOCKED -ExitCode 2
     }
     $Pwsh = @($found)[0].Source
@@ -618,9 +618,9 @@ if ($PwshVersion) {
     try { $PwshMajor = ([version](([string]$PwshVersion).Trim())).Major } catch { $PwshMajor = 0 }
 }
 if ($PwshMajor -lt 7) {
-    Write-Host "[FATAL] Not a usable PowerShell 7 executable: $Pwsh" -ForegroundColor Red
-    Write-Host "        Reported version: '$PwshVersion' - command NOT executed." -ForegroundColor Red
-    Write-Host "        There is no fallback to Windows PowerShell." -ForegroundColor Yellow
+    Write-Host "[FATAL] Not a usable PowerShell 7 executable: $Pwsh" -ForegroundColor Cyan
+    Write-Host "        Reported version: '$PwshVersion' - command NOT executed." -ForegroundColor Cyan
+    Write-Host "        There is no fallback to Windows PowerShell." -ForegroundColor Cyan
     Complete-Run -Result BLOCKED -ExitCode 2
 }
 

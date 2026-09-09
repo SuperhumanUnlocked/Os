@@ -811,17 +811,11 @@ def _note_timing_failure(stream: Any, what: str, error: BaseException) -> None:
 
 
 class _BatchProgress:
-    """Percent and elapsed on stderr while the provider runs.
+    """Render the existing pytest counter and final measured node durations.
 
-    The provider's own output is CAPTURED (`_default_runner` needs it for
-    `ProviderResult.detail`), so the parent sees nothing until the child exits --
-    445 s of silence on the `process` batch. The plugin publishes a counter
-    instead, and this reads it.
-
-    Percent is over NODES, which is what the counter carries; the member count
-    is announced once, because members are what the batch is defined by but are
-    far too coarse to watch -- 64 members span 325 nodes, so a member-percent
-    would sit still for minutes and then jump.
+    Reported nodes are not completed tests: setup already reports a node.
+    The label makes that distinction explicit; this display is never a verdict.
+    Newline rendering is safe both on a console and through the canonical pipes.
     """
 
     def __init__(self, trace: Path | None, label: str, members: int, stream: Any) -> None:
@@ -832,50 +826,59 @@ class _BatchProgress:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._started = 0.0
+        self._printed_at = float("-inf")
 
     def __enter__(self) -> Self:
         if self.trace is None:
             return self
         self._started = time.monotonic()
-        print(f"[*] {self.label}  {self.members} members", file=self.stream)
-        self._thread = threading.Thread(target=self._run, daemon=True)
-        self._thread.start()
+        try:
+            print(f"[*] {self.label}  {self.members} members", file=self.stream, flush=True)
+            self._thread = threading.Thread(target=self._run, daemon=True)
+            self._thread.start()
+        except Exception:
+            self._thread = None
         return self
+
+    def _draw(self, *, final: bool = False) -> None:
+        now = time.monotonic()
+        # At most one live line per five seconds, even for a fast report stream.
+        # Always flush the final counter, including batches shorter than a poll.
+        if not final and now - self._printed_at < 5.0:
+            return
+        reported, collected, _elapsed = load_trace_progress(self.trace)
+        text = f"{min(100, int(100 * reported / collected)):3d}%" if collected else "..."
+        minutes, seconds = divmod(int(now - self._started), 60)
+        print(
+            f"[*] {text}  {minutes:02d}:{seconds:02d} elapsed  "
+            f"{reported}/{collected or '?'} nodes reported",
+            file=self.stream, flush=True,
+        )
+        self._printed_at = now
 
     def _run(self) -> None:
         while not self._stop.wait(_PROGRESS_POLL_SECONDS):
             try:
-                reported, collected, _elapsed = load_trace_progress(self.trace)
-                elapsed = time.monotonic() - self._started
-                if collected:
-                    percent = min(100, int(100 * reported / collected))
-                    text = f"{percent:3d}%"
-                else:
-                    # The denominator arrives with the workers' collection
-                    # markers. Until then say so rather than divide by zero.
-                    text = "  ..."
-                minutes, seconds = divmod(int(elapsed), 60)
-                # ASCII only. This lands on a Windows console whose codepage is
-                # often cp1252, where a non-ASCII byte raises UnicodeEncodeError
-                # -- caught below, and the progress line would then silently
-                # stop drawing on exactly the platform the gate runs on.
-                self.stream.write(f"\r[*] {text}  {minutes:02d}:{seconds:02d} elapsed")
-                self.stream.flush()
+                self._draw()
             except Exception:
-                # Progress may never influence a run. A thread that cannot read
-                # its counter simply stops drawing.
-                return
+                return  # Observability cannot change a provider result.
 
     def __exit__(self, *_exc: object) -> None:
         if self._thread is None:
             return
         self._stop.set()
         self._thread.join(timeout=2.0)
-        # Terminate the carriage-returned line so a redirected stderr does not
-        # accumulate one unterminated line for the whole run.
         try:
-            self.stream.write("\r" + " " * 24 + "\r")
-            self.stream.flush()
+            self._draw(final=True)
+            trace = load_node_trace(self.trace)
+            # Reuse the final trace's phase-summed, xdist-deduplicated durations.
+            # Bound both the number and width of lines; escape control characters.
+            slowest = sorted(trace.nodes.items(), key=lambda item: (-item[1].seconds, item[0]))[:3]
+            for nodeid, record in slowest:
+                node = ascii(nodeid)[1:-1]
+                if len(node) > 180:
+                    node = "..." + node[-177:]
+                print(f"[*] node {record.seconds:.3f}s {node}", file=self.stream, flush=True)
         except Exception:
             pass
 

@@ -61,6 +61,7 @@ from .contracts import (
 from .execution import (
     EXIT_ERROR,
     ExecutionReceipt,
+    _BatchProgress,
     _batch_identity,
     _collect_batch_timing,
     _note_timing_failure,
@@ -83,6 +84,8 @@ from .identity import (
     validate_digest,
 )
 from .member_coverage import (
+    PYTEST_FAMILY_PROVIDERS,
+    node_trace_path,
     enforce_bound_member_coverage,
     prepare_node_trace,
     provider_environment,
@@ -590,11 +593,18 @@ def execute_integration_batch(
     prepare_node_trace(plan, batch)
     outcome = ProviderOutcome.EXECUTION_ERROR
     detail = "provider did not execute"
+    stream = sys.stderr if timing_stream is None else timing_stream
+    progress = _BatchProgress(
+        node_trace_path(plan, batch)
+        if timing and batch.provider in PYTEST_FAMILY_PROVIDERS else None,
+        f"{batch.id} {batch.provider}", len(batch.members), stream,
+    )
     # L1, measured around the runner and outside the `try`, so a T3 batch that
     # ends in EXECUTION_ERROR still records what the failure cost.
     started = time.monotonic()
     try:
-        completed = (runner or _default_runner)(invocation.argv, lane_root)
+        with progress:
+            completed = (runner or _default_runner)(invocation.argv, lane_root)
         returncode = getattr(completed, "returncode", None)
         if type(returncode) is not int:
             detail = "provider returned a malformed result without an integer return code"

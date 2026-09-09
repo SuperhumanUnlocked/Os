@@ -1074,9 +1074,40 @@ class TestGateTimingWiring:
         assert row[4] == 0
 
 
+    @pytest.mark.parametrize("path,provider,gate", [
+        ("bounded.py", PYTEST_PROVIDER, GateLevel.T1),
+        ("unmapped.py", FULL_PYTEST_PROVIDER, GateLevel.T2),
+    ])
+    def test_development_progress_uses_trace_counts_before_runner_returns(
+        self, catalog, tmp_path, path, provider, gate,
+    ):
+        from Gepetto.E3.quality.member_coverage import node_trace_path, progress_path
+        plan = plan_for(catalog, path)
+        assert plan.requested_gate is gate
+        batch = next(item for item in plan.batches if item.provider == provider)
+        stream = io.StringIO()
+        def runner(argv, cwd):
+            trace = node_trace_path(plan, batch)
+            progress_path(trace).write_text(json.dumps({
+                "schema": "gepetto-node-progress-v1", "reported": 3,
+                "collected": 4, "elapsed": 0.1,
+            }), encoding="utf-8")
+            deadline = time.monotonic() + 8
+            while "75%" not in stream.getvalue() and time.monotonic() < deadline:
+                time.sleep(.02)
+            assert "3/4 nodes reported" in stream.getvalue()
+            write_covering_trace_from_argv(argv, batch)
+            return passing()
+        result = execute(plan, catalog, batch, runner=runner, timing_stream=stream,
+                         timing_db=tmp_path / "timing.sqlite3")
+        assert result.provider_result.outcome is ProviderOutcome.PASS
+        assert "elapsed" in stream.getvalue() and "[*] node " in stream.getvalue()
+        assert "\r" not in stream.getvalue() and "\x1b" not in stream.getvalue()
+
+
 class TestBatchProgress:
     def test_progress_writes_percent_and_elapsed_to_stderr_and_stops(self, tmp_path):
-        """Percent and elapsed, nothing else (the PL contract), on stderr only.
+        """Reported-node percent and elapsed, on newline-safe stderr.
 
         Driven against a counter file written by hand: the plugin's own writes
         are proved in test_member_coverage, and what needs proving here is the
@@ -1102,7 +1133,9 @@ class TestBatchProgress:
 
         assert "7 members" in text, text
         assert "42%" in text, text
-        assert "\r" in text, "progress overwrites its own line"
+        assert "\r" not in text
+        assert "21/50 nodes reported" in text
+        assert text.endswith("\n")
         assert "\x1b" not in text
         assert reporter._thread is not None
         assert not reporter._thread.is_alive(), "the thread outlived its batch"
@@ -1133,3 +1166,36 @@ class TestBatchProgress:
         with execution_module._BatchProgress(None, "batch:x powershell", 1, stream):
             pass
         assert stream.getvalue() == ""
+
+    def test_redirected_updates_are_throttled_and_final_trace_is_bounded(self, tmp_path, monkeypatch):
+        from Gepetto.E3.quality.gepetto_node_trace import _write_trace, progress_path
+        trace = tmp_path / "trace"
+        progress_path(trace).write_text(json.dumps({
+            "schema": "gepetto-node-progress-v1", "reported": 2,
+            "collected": 4, "elapsed": 20.0,
+        }), encoding="utf-8")
+        stream = io.StringIO()
+        reporter = execution_module._BatchProgress(trace, "pytest", 1, stream)
+        clock = [10.0]
+        monkeypatch.setattr(execution_module.time, "monotonic", lambda: clock[0])
+        reporter._started = 0.0
+        reporter._draw()
+        for value in (10.1, 11.0, 14.99):
+            clock[0] = value
+            reporter._draw()
+        assert len(stream.getvalue().splitlines()) == 1
+        clock[0] = 15.0
+        reporter._draw()
+        assert len(stream.getvalue().splitlines()) == 2
+        assert "50%" in stream.getvalue() and "00:15 elapsed" in stream.getvalue()
+        assert "2/4 nodes reported" in stream.getvalue()
+        assert "\r" not in stream.getvalue()
+        # A final trace uses the producer's measured durations, not wall/count estimates.
+        nodes = {f"test.py::test_{i}": "passed" for i in range(5)}
+        _write_trace(trace, nodes, {node: float(i) for i, node in enumerate(nodes)}, workers=2, wall=5)
+        monkeypatch.undo()
+        with execution_module._BatchProgress(trace, "pytest", 1, stream):
+            pass
+        timings = [line for line in stream.getvalue().splitlines() if line.startswith("[*] node")]
+        assert timings == [f"[*] node {i:.3f}s test.py::test_{i}" for i in (4, 3, 2)]
+        assert "100%" not in stream.getvalue(), "exit must not manufacture completion"

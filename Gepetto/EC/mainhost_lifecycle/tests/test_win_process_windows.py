@@ -37,6 +37,7 @@ from pathlib import Path
 import psutil
 import pytest
 
+from Gepetto.EC.mainhost_lifecycle import win_process
 from Gepetto.EC.mainhost_lifecycle.win_process import (
     DiscoveryVerdict,
     ProcessIncarnation,
@@ -170,6 +171,34 @@ def _hidden_console(argv: list[str], cwd: Path) -> subprocess.Popen:
     )
 
 
+def _console_pids(pid: int) -> set[int]:
+    # Inspect from a disposable helper; never attach the pytest runner itself.
+    probe = subprocess.run(
+        [sys.executable, "-c", """
+import ctypes, os, sys
+from ctypes import wintypes
+k = ctypes.WinDLL("kernel32", use_last_error=True)
+k.FreeConsole()
+if not k.AttachConsole(int(sys.argv[1])):
+    raise ctypes.WinError(ctypes.get_last_error())
+try:
+    members = (wintypes.DWORD * 256)()
+    count = k.GetConsoleProcessList(members, len(members))
+    if not 0 < count <= len(members):
+        raise RuntimeError(f"incomplete console membership: {count}")
+    print(" ".join(str(pid) for pid in members[:count] if pid != os.getpid()))
+finally:
+    k.FreeConsole()
+""", str(pid)],
+        creationflags=subprocess.CREATE_NO_WINDOW,
+        capture_output=True,
+        text=True,
+        timeout=5.0,
+        check=True,
+    )
+    return {int(value) for value in probe.stdout.split()}
+
+
 def _write_pane_script(path: Path, command: str) -> None:
     path.write_text(
         "\n".join(
@@ -261,7 +290,7 @@ class TestLauncherVersusLeaf:
 
 @WINDOWS_ONLY
 class TestUvicornGraceful:
-    def test_ctrl_break_runs_lifespan_and_releases_the_port(self, pane_root: Path):
+    def test_ctrl_break_runs_lifespan_and_releases_the_port(self, pane_root: Path, monkeypatch):
         assert _ordinary_token()
         port = _ephemeral_port()
         (pane_root / "app.py").write_text(_UVICORN_APP, encoding="utf-8")
@@ -284,7 +313,38 @@ class TestUvicornGraceful:
             assert discovery.leaf is not None
             assert discovery.pane is not None
             assert discovery.pane.image == "pwsh.exe"
-            assert all(not item.image.startswith("windowsterminal") for item in discovery.ancestry)
+            assert discovery.pane.pid == proc.pid
+            # Ancestry may include WT. CTRL_BREAK broadcasts to console members,
+            # so prove the NEW_CONSOLE contains only our disposable process tree.
+            owned = {proc.pid, *(child.pid for child in psutil.Process(proc.pid).children(recursive=True))}
+            console = _console_pids(discovery.leaf.pid)
+            assert {proc.pid, discovery.leaf.pid} <= console <= owned
+            assert os.getpid() not in console
+            terminals = [
+                psutil.Process(item.pid)
+                for item in discovery.ancestry
+                if item.image in {"windowsterminal.exe", "wt.exe"}
+            ]
+            terminal_ids = {item.pid for item in terminals}
+            assert console.isdisjoint(terminal_ids)
+            targets = []
+            real_break = win_process.send_ctrl_break
+            real_terminate = win_process._terminate_pid
+
+            def send_break(leaf):
+                targets.append(leaf.pid)
+                assert leaf.pid == discovery.leaf.pid
+                assert leaf.pid not in terminal_ids
+                return real_break(leaf)
+
+            def terminate(pid):
+                targets.append(pid)
+                assert pid in {discovery.leaf.pid, proc.pid}
+                assert pid not in terminal_ids
+                return real_terminate(pid)
+
+            monkeypatch.setattr(win_process, "send_ctrl_break", send_break)
+            monkeypatch.setattr(win_process, "_terminate_pid", terminate)
             result = stop_leaf(
                 port,
                 signature,
@@ -300,8 +360,9 @@ class TestUvicornGraceful:
             assert result.pane_retired or result.pane_residue
             if result.pane is not None and result.pane_retired:
                 assert _wait_absent(result.pane.pid, timeout=3.0)
-            # Shared WT was never in this disposable tree; residue must not name it as a target.
-            assert result.pane_residue is None or "Windows Terminal" not in (result.pane_residue or "")
+            assert targets and targets[0] == discovery.leaf.pid
+            assert terminal_ids.isdisjoint(targets)
+            assert all(item.is_running() for item in terminals)
         finally:
             _kill_tree(proc.pid)
 

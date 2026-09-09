@@ -549,6 +549,82 @@ class TestT3PlanErrorBoundary:
         assert "could not record it" not in result.stdout
 
 
+    @pytest.mark.parametrize("code", [0, 7])
+    @pytest.mark.parametrize("quiet", [False, True])
+    def test_live_forwarding_preserves_output_exit_and_environment(self, tmp_path, code, quiet):
+        import json
+        import queue
+        import threading
+
+        acknowledgement = tmp_path / "ack"
+        finished = tmp_path / "finished"
+        child = tmp_path / "child.py"
+        child.write_text(
+            "import os,sys,time\nfrom pathlib import Path\n"
+            f"ack=Path({str(acknowledgement)!r})\n"
+            "print('child-stdout',flush=True)\n"
+            "print('live-progress',file=sys.stderr,flush=True)\n"
+            f"deadline=time.monotonic()+15\nwait={not quiet!r}\n"
+            "while wait and not ack.exists() and time.monotonic()<deadline: time.sleep(.02)\n"
+            f"Path({str(finished)!r}).write_text('done')\n"
+            "print('ack='+str(ack.exists()),flush=True)\n"
+            f"sys.exit({code})\n", encoding="utf-8",
+        )
+        core = _TOOL.with_name("dev-lanes.core.ps1")
+        def quote(value):
+            return "'" + str(value).replace("'", "''") + "'"
+        driver = tmp_path / "forward.ps1"
+        driver.write_text(
+            f". {quote(core)}\n"
+            f"$script:Root={quote(tmp_path)}\n"
+            f"function Resolve-CanonicalPython {{ {quote(sys.executable)} }}\n"
+            "$env:PYTHONPATH='before-forwarding'\n"
+            "$ErrorActionPreference='Stop'\n"
+            f"$r=Invoke-CanonicalPython @({quote(child)}) {'-Quiet' if quiet else ''}\n"
+            "[pscustomobject]@{Code=$r.Code;Lines=@($r.Lines | ForEach-Object {[string]$_});"
+            "Path=$env:PYTHONPATH;Preference=[string]$ErrorActionPreference} | ConvertTo-Json -Compress\n",
+            encoding="utf-8",
+        )
+        proc = subprocess.Popen(
+            [_PWSH.path, "-NoProfile", "-File", str(driver)],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        )
+        lines = queue.Queue()
+        reader = threading.Thread(target=lambda: [lines.put(line) for line in proc.stdout], daemon=True)
+        reader.start()
+        captured = []
+        try:
+            if not quiet:
+                while True:
+                    line = lines.get(timeout=20)
+                    captured.append(line)
+                    if line.strip() == "live-progress":
+                        # The child cannot complete until this observer acknowledges.
+                        assert not finished.exists(), captured
+                        assert proc.poll() is None
+                        acknowledgement.write_text("observed", encoding="utf-8")
+                        break
+            proc.wait(timeout=25)
+        finally:
+            acknowledgement.touch()
+            if proc.poll() is None:
+                proc.wait(timeout=20)
+            reader.join(timeout=5)
+            proc.stdout.close()
+        while not lines.empty():
+            captured.append(lines.get_nowait())
+        assert proc.returncode == 0, captured
+        result = json.loads(captured[-1])
+        assert result["Code"] == code
+        assert sorted(result["Lines"]) == sorted(["child-stdout", "live-progress", f"ack={not quiet}"])
+        assert result["Path"] == "before-forwarding"
+        assert result["Preference"] == "Stop"
+        if quiet:
+            assert len(captured) == 1, captured
+        else:
+            assert sum(line.strip() == "live-progress" for line in captured) == 1
+
+
 class TestMergeFailure:
     """The conflict path is unreachable behind D14, but
     the restore machinery it guarded is not dead: every non-conflict merge

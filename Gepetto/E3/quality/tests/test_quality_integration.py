@@ -736,6 +736,50 @@ class TestIntegrationPlanning:
         assert t3(catalog).plan_digest == t3(catalog).plan_digest
 
 
+    @pytest.mark.parametrize("path", ["bounded.py", "powershell.py"])
+    def test_t3_reuses_trace_progress_without_changing_receipt(self, catalog, tmp_path, path):
+        import io
+        import json
+        import time
+        from Gepetto.E3.quality.member_coverage import node_trace_path, progress_path
+
+        plan = t3(catalog, path)
+        batch = plan.batches[0]
+        stream = io.StringIO()
+        def run(timing):
+            def runner(argv, cwd):
+                if path == "bounded.py":
+                    trace = node_trace_path(plan, batch)
+                    progress_path(trace).write_text(json.dumps({
+                        "schema": "gepetto-node-progress-v1", "reported": 1,
+                        "collected": 2, "elapsed": 0.1,
+                    }), encoding="utf-8")
+                    if timing:
+                        deadline = time.monotonic() + 8
+                        while "50%" not in stream.getvalue() and time.monotonic() < deadline:
+                            time.sleep(.02)
+                        assert "1/2 nodes reported" in stream.getvalue()
+                    write_covering_trace_from_argv(argv, batch)
+                return SimpleNamespace(returncode=0, stdout="ok", stderr="")
+            return execute_integration_batch(
+                plan=plan, catalog=catalog, candidate_fingerprint=CANDIDATE,
+                policy=IntegrationPolicy.OFF, batch_id=batch.id,
+                actual_context=batch.required_context, lane_root=tmp_path,
+                canonical_python=Path(sys.executable), powershell_path=Path("pwsh.exe"),
+                candidate_probe=lambda: CANDIDATE, runner=runner,
+                timing=timing, timing_stream=stream, timing_db=tmp_path / "timing.sqlite3",
+            )
+        quiet = run(False)
+        assert stream.getvalue() == ""
+        loud = run(True)
+        assert quiet.to_dict() == loud.to_dict()
+        assert "\r" not in stream.getvalue() and "\x1b" not in stream.getvalue()
+        if path == "bounded.py":
+            assert "elapsed" in stream.getvalue() and "[*] node " in stream.getvalue()
+        else:
+            assert "%" not in stream.getvalue() and "nodes reported" not in stream.getvalue()
+
+
 class TestBundleValidation:
     def test_exact_complete_bundle_passes(self, catalog):
         plan = t3(catalog)

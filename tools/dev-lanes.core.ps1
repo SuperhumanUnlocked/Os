@@ -735,15 +735,17 @@ function Invoke-CanonicalPython {
     $previous = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        $out = @(& $py @Arguments 2>&1)
+        # Relay each line while retaining the same captured output for callers.
+        # Write-Host uses the information stream, so it does not enter $out.
+        $out = @(& $py @Arguments 2>&1 | ForEach-Object {
+            if (-not $Quiet) { Write-Host "      $_" -ForegroundColor Gray }
+            $_
+        })
         $code = $LASTEXITCODE
     } finally {
         $ErrorActionPreference = $previous
         if ($hadPath) { $env:PYTHONPATH = $previousPath }
         else { Remove-Item Env:\PYTHONPATH -ErrorAction SilentlyContinue }
-    }
-    if (-not $Quiet) {
-        foreach ($line in $out) { Write-Host "      $line" -ForegroundColor Gray }
     }
     return [pscustomobject]@{ Code = $code; Lines = @($out) }
 }
