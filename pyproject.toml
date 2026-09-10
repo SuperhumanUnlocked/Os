@@ -16,6 +16,7 @@ dependencies = [
 [dependency-groups]
 dev = [
     "basedpyright==1.40.0",
+    "complexipy==8.0.1",
     "deptry==0.25.1",
     "grimp==3.17",
     "pytest>=9.0",
