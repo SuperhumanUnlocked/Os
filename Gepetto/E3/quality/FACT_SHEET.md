@@ -117,28 +117,40 @@ any changed path triggers, computed before the loop can short-circuit on a broad
 surface. Without that, `Gepetto/E3/quality/execution.py` — both a `SHARED_GLOBAL_SURFACE`
 and a real trigger — would never be seen as triggered (`planner.py:216-221`).
 
-**Order of decision per surface** (`planner.py:230-284`):
+**Order of decision per surface** (`planner.py::plan_development`):
 
-1. **Irrelevant surface** → skipped entirely (`planner.py:231`). The live catalog
-   declares none since BL-138 AP-10 WO-D; the rule below replaced the one entry it had.
-2. **Documentation-only surface** → skipped entirely, **before** the special global
-   reasons. `master.md` §6.1: a document that is non-executable, not machine-consumed and
-   not catalogued needs no gate. A `/**` prefix does **not** catalogue it (PL ruling
-   2026-09-03) — only an exact trigger, or a named consumer in
-   `catalog.machine_consumed_documents`, keeps a document triggerable. Two documents are
-   consumed today: `tools/dev-lanes.FACT_SHEET.md` and `Gepetto/E3/quality/CATALOG_MAP.md`,
-   whose generated section `tests/test_catalog_map.py` re-renders and compares. **This
-   sheet is not one of them** — it was until BL-138 AP-X-4, when the map moved out (§10).
-   Order matters: `_special_global_reason` would otherwise send every `.md` under
-   `Gepetto/E3/quality/` to GLOBAL before any trigger was read.
-3. **Special global reason** (`planner.py:108-127`), checked before any trigger:
-   - path is `catalog.py`, `catalog/…` or `catalog_*` → `CATALOG_CHANGE`
+1. **Validated document** → select and trigger its dedicated oracle Family before
+   other surface rules. `tools/dev-lanes.FACT_SHEET.md` maps to
+   `dev.lanes_fact_sheet_consistency`; `Gepetto/E3/quality/CATALOG_MAP.md` maps to
+   `dev.catalog_map_consistency`. `_document_oracle` requires machine consumption,
+   an exact trigger, an `EXPLICIT`/`DERIVABLE_COMPLETE` edge and exactly one required
+   pytest ORACLE member naming the declared consumer. Conflicting prose/irrelevant
+   declarations or an invalid oracle contract raise instead of silently skipping.
+2. **Irrelevant surface** → skipped entirely. The live catalog declares
+   `Gepetto/EC/ui/Gepetto.ico`: a decorative favicon with no behavioral contract
+   (`catalog.py::representative_catalog`).
+3. **Positively declared prose** → skipped before broad infrastructure rules.
+   `documentation_only` requires membership in `DECLARED_DOCUMENTATION` and absence
+   from both `DOCUMENTATION_ORACLE_FAMILIES` and `machine_consumed_documents`.
+   This FACT_SHEET is declared prose. A document extension or lack of an exact
+   trigger alone does not exempt an undeclared document from normal planning.
+4. **Bounded nested `conftest.py`** → `_scoped_conftest` selects and triggers the
+   complete affected Families when ownership has a complete boundary and all
+   required pytest/elevated selectors can be interpreted safely. Descendant
+   selectors must belong to that same owner and its blocking Families. An ancestor
+   or opaque selector, an explicit consumer outside the derived set, inconsistent
+   ownership or an empty affected set prevents this narrowing. Families remain
+   indivisible; an unsuccessful derivation continues to the global rules.
+5. **Special global reason** (`planner.py::_special_global_reason`):
+   - path is `catalog.py`, `catalog/…` or `catalog_*` under the quality package
+     → `CATALOG_CHANGE`
    - any other path under `Gepetto/E3/quality/` → `SHARED_GLOBAL_SURFACE`
-   - `.coveragerc`, `pyproject.toml`, `pytest.ini` or any `*/conftest.py`
-     → `GLOBAL_TEST_INFRA_CHANGE` (`planner.py:44-46`)
+   - `.coveragerc`, `pyproject.toml`, `pytest.ini`, root `conftest.py`, `.gitignore`,
+     `.gitattributes` or a nested `conftest.py` not bounded above
+     → `GLOBAL_TEST_INFRA_CHANGE`
 
    Each sets the GLOBAL fallback and stops looking at this surface.
-4. **Matching Families** (`planner.py:240-273`):
+6. **Matching Families** (`planner.py:240-273`):
    - an *introduced* **structural** path with no `EXPLICIT`/`DERIVABLE_COMPLETE` family
      naming it by an **exact** trigger → `STRUCTURAL_EXPANSION` → GLOBAL
      (`planner.py:245-253`; `_exact_trigger` at `planner.py:92`)
@@ -147,7 +159,7 @@ and a real trigger — would never be seen as triggered (`planner.py:216-221`).
    - no boundary for the owner → `UNKNOWN_SEMANTIC_OWNER` → GLOBAL
    - boundary `complete` → `INCOMPLETE_EDGE`, owner recorded for containment
    - boundary not `complete` → `INCOMPLETE_EDGE` → GLOBAL
-5. **No matching Family** (`planner.py:275-284`): introduced + structural →
+7. **No matching Family** (`planner.py:275-284`): introduced + structural →
    `STRUCTURAL_EXPANSION` → GLOBAL; else an owner from `owner_for_path` →
    `INCOMPLETE_EDGE` + containment; else `UNMAPPED_CHANGED_PATH` → GLOBAL.
 
