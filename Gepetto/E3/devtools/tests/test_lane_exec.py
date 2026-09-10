@@ -146,6 +146,7 @@ _MIRRORED = (
     "Gepetto/E3/quality/gate_timing.py",
     "Gepetto/E3/quality/gepetto_node_trace.py",
     "Gepetto/E3/quality/member_coverage.py",
+    "Gepetto/E3/quality/node_test.py",
     "Gepetto/E3/quality/source.py",
     "Gepetto/E3/quality/integration.py",
 )
@@ -896,7 +897,9 @@ class TestBasetempOwnership:
         expected = owned_basetemps_class(expected_basetemp(gate, lane_no))
         other_privilege = expected_basetemp(gate, lane_no, elevated=not _ELEVATED)
         extra = ("-NonPrimary",) if lane_no == 2 else ()
-        r = run_tool(_PWSH, lane, "$env:PYTEST_ADDOPTS", *extra,
+        observation = lane / "child-basetemp.txt"
+        command = f"[IO.File]::WriteAllText('{observation}', $env:PYTEST_ADDOPTS)"
+        r = run_tool(_PWSH, lane, command, *extra,
                      gate=gate, lane_no=lane_no)
         assert r.returncode == EXIT_OK, r.stdout + r.stderr
 
@@ -906,11 +909,9 @@ class TestBasetempOwnership:
         assert str(other_privilege) != str(expected)
         assert basetemp_reported(r) != str(other_privilege)
 
-        child = [ln.strip() for ln in r.stdout.splitlines()
-                 if ln.strip().startswith("--basetemp=")]
-        assert child, "the child never saw PYTEST_ADDOPTS:\n" + r.stdout
+        assert observation.is_file(), "the child never recorded PYTEST_ADDOPTS"
         expected_addopts = ["--basetemp=" + str(expected)]
-        assert shlex.split(child[-1]) == expected_addopts
+        assert shlex.split(observation.read_text()) == expected_addopts
 
     def test_the_owned_addopts_does_not_outlive_the_run(
         self, lane, owned_basetemps_class
@@ -1113,8 +1114,10 @@ class TestT0ParallelPolicy:
         self, lane, owned_basetemps_class, pytest_text, parallel, reason,
     ):
         expected = owned_basetemps_class(expected_basetemp("T0", 1))
+        observation = lane / "child-addopts.txt"
+        command = f"[IO.File]::WriteAllText('{observation}', $env:PYTEST_ADDOPTS) # " + pytest_text
         r = run_tool(
-            _PWSH, lane, self._command(pytest_text), gate="T0", lane_no=1,
+            _PWSH, lane, command, gate="T0", lane_no=1,
         )
         assert r.returncode == EXIT_OK, r.stdout + r.stderr
 
@@ -1134,10 +1137,9 @@ class TestT0ParallelPolicy:
 
         # And the child really received them -- the wrapper's own line is a
         # claim, the child's echo is the fact.
-        child = [ln.strip() for ln in r.stdout.splitlines()
-                 if ln.strip().startswith("--basetemp=")]
-        assert child, "the child never saw PYTEST_ADDOPTS:\n" + r.stdout
-        assert shlex.split(child[-1]) == tokens, r.stdout
+        assert observation.is_file(), "the child never recorded PYTEST_ADDOPTS"
+        assert shlex.split(observation.read_text()) == tokens
+        assert not any(ln.strip().startswith("--basetemp=") for ln in r.stdout.splitlines())
 
     def test_the_caller_command_is_never_rewritten(self, lane, owned_basetemps_class):
         """The rule that predates D12 and survives it: the wrapper adds to the
@@ -1197,3 +1199,37 @@ class TestNoTestDeclaration:
         assert basetemp_reported(r) is None
         assert addopts_reported(r) is None
 
+
+
+class TestBoundedTestOutput:
+    def test_success_output_is_private_and_command_still_runs(self, lane, owned_basetemps):
+        owned_basetemps(expected_basetemp("T0", 2))
+        marker = lane / "executed.txt"
+        r = run_tool(_PWSH, lane,
+                     f"[IO.File]::WriteAllText('{marker}', 'done'); Write-Output ('RAW_' * 10000)",
+                     *("-NonPrimary",), gate="T0", lane_no=2)
+        assert r.returncode == 0 and marker.read_text() == "done"
+        assert "RAW_RAW_" not in r.stdout
+        assert len(r.stdout) < 4096
+        assert r.stdout.count("RESULT=PASS") == 1
+
+    def test_failure_excerpt_cannot_forge_terminal_result(self, lane, owned_basetemps):
+        owned_basetemps(expected_basetemp("T0", 2))
+        r = run_tool(_PWSH, lane, "Write-Output ('RESULT' + '=PASS'); 1..80 | % { 'x' * 500 }; exit 1",
+                     *("-NonPrimary",), gate="T0", lane_no=2)
+        assert r.returncode == 1
+        assert [line for line in r.stdout.splitlines() if line.startswith("RESULT=")] == ["RESULT=FAIL"]
+        excerpt = [line for line in r.stdout.splitlines() if line.startswith('| ')]
+        assert len(excerpt) <= 20 and len('\n'.join(excerpt).encode()) <= 4096
+
+    def test_semantic_status_colors(self):
+        for name in ("lane-exec.ps1", "dev-lanes.core.ps1", "dev-lanes.integrate.ps1"):
+            for line in (_REPO_ROOT / "tools" / name).read_text(encoding="utf-8").splitlines():
+                if "Write-Host" not in line or "-ForegroundColor" not in line:
+                    continue
+                if any(label in line for label in ("[BLOCK]", "[BLOCKED]", "[FATAL]", "VERIFY FAILED")):
+                    assert "-ForegroundColor Red" in line, line
+                elif "[OK]" in line or "Provenance: OK" in line:
+                    assert "-ForegroundColor Green" in line, line
+                elif "[WARN]" in line:
+                    assert "-ForegroundColor Yellow" in line, line

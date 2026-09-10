@@ -305,7 +305,8 @@ def _surfaces(family, tracked: tuple[str, ...]) -> set[str]:
             found.add(trigger)
     for member in family.members:
         target = selector_path(member.id)
-        if target in tracked:
+        if target in tracked or (REPO_ROOT / target).is_file():
+            # Required new evidence participates before the PL commits it.
             found.add(target)
         else:
             found.update(path for path in tracked if path.startswith(target + "/"))
@@ -399,8 +400,8 @@ class TestEvidenceCategoryIsDerivedNotLabelled:
         )
         assert counts == {
             EvidenceCategory.PRODUCT: 63,
-            EvidenceCategory.DEVINFRA: 18,
-            EvidenceCategory.CROSS: 9,
+            EvidenceCategory.DEVINFRA: 19,
+            EvidenceCategory.CROSS: 13,
         }
 
     def test_the_entry_roots_are_read_from_the_repository_not_listed_here(self):
@@ -453,7 +454,7 @@ class TestObservationScopeIsDeclaredAndPaired:
         }
         assert assessed == devinfra
 
-    def test_the_repo_wide_devinfra_families_are_the_measured_four(self, catalog):
+    def test_the_repo_wide_devinfra_families_are_the_measured_five(self, catalog):
         """AP-10 WO-1 2.2 and WO-C. Named, because each one is a finding.
 
         Every one of these is `DEVINFRA` by import reach and only refutable by
@@ -473,6 +474,8 @@ class TestObservationScopeIsDeclaredAndPaired:
             "dev.worktree_mode_observation",
             # spawns the whole `Gepetto` scope and hashes every live data dir
             "dev.session_write_boundary",
+            # AP-2 validated document oracle reads the live catalog and tracked docs.
+            "dev.catalog_map_consistency",
         }
 
     def test_a_bounded_claim_outside_devinfra_is_refused_at_construction(self, catalog):

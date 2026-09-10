@@ -26,6 +26,7 @@ explicit ``-p`` after the quality directory is placed on PYTHONPATH.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import tempfile
@@ -102,6 +103,36 @@ def prepare_node_trace(plan: EvidencePlan, batch: ProviderBatch) -> Path | None:
     for marker in path.parent.glob(path.name + ".collected.*"):
         marker.unlink()
     return path
+
+
+def _trace_stamp(path: Path) -> tuple[int, int, str]:
+    info = path.lstat()
+    if path.is_symlink() or getattr(info, "st_file_attributes", 0) & 0x400:
+        raise ContractError(f"trace retirement refuses a reparse point: {path}")
+    return info.st_ino, info.st_mtime_ns, hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def trace_retirement_candidates(plan: EvidencePlan, batch: ProviderBatch
+                                ) -> tuple[tuple[Path, tuple[int, int, str]], ...]:
+    """Snapshot only validated invocation files after all in-process consumers."""
+    if batch.provider not in PYTEST_FAMILY_PROVIDERS:
+        return ()
+    path = node_trace_path(plan, batch)
+    if path.parent.resolve() != path.parent.absolute():
+        raise ContractError(f"trace retirement refuses a redirected parent: {path.parent}")
+    require_bound_member_coverage(plan, batch)
+    paths = [path, progress_path(path), *path.parent.glob(path.name + ".shard.*"),
+             *path.parent.glob(path.name + ".collected.*")]
+    return tuple((item, _trace_stamp(item)) for item in paths if item.exists())
+
+
+def retire_node_trace(candidates: tuple[tuple[Path, tuple[int, int, str]], ...]) -> None:
+    """Called only after durable PASS publication; changed files remain untouched."""
+    for path, stamp in candidates:
+        if _trace_stamp(path) != stamp:
+            raise ContractError(f"trace changed before retirement: {path}")
+    for path, _stamp in candidates:
+        path.unlink()
 
 
 def trace_path_from_argv(argv: Sequence[str]) -> Path | None:
@@ -392,10 +423,10 @@ def enforce_bound_member_coverage(
 def plant_member_stubs(lane_root: Path) -> None:
     """Write collectable stub tests for catalog members missing from a fixture tree.
 
-    Disposable T3 repos mirror the quality package but not the suite. Production
-    Full pytest still binds the complete catalog, so a stub tree must report a
-    node for every bound selector or coverage refuses PASS. Existing files are
-    left untouched.
+    Disposable T3 repos mirror the quality package but not the suite. Pytest
+    and Node batches still bind catalog members, so the fixture must report a
+    node for every bound selector or coverage refuses PASS. These stubs are
+    orchestration fixtures, not product evidence. Existing files stay untouched.
     """
     from .catalog import representative_catalog
     from .contracts import ExecutionContext, PrivilegeLevel
@@ -409,11 +440,27 @@ def plant_member_stubs(lane_root: Path) -> None:
         serialized=False,
     )
     planted: dict[str, tuple[set[str], dict[str, set[str]]]] = {}
+    root = lane_root.resolve()
     for family in representative_catalog(context).families:
         for member in family.members:
             if not member.required:
                 continue
             member_id = member.id
+            if member.provider == "node_test":
+                # Disposable orchestration evidence only, like the pytest stubs
+                # below. Product UI evidence always executes the owned suites.
+                relative = member_id.removeprefix("node_test:")
+                target = (root / relative).resolve()
+                if not target.is_relative_to(root):
+                    raise ContractError("Node fixture member escapes disposable root")
+                if not target.exists():
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_text(
+                        "// Disposable-repo member stub. Not product evidence.\n"
+                        "require('node:test').test('fixture member', () => {});\n",
+                        encoding="utf-8",
+                    )
+                continue
             if not (
                 member_id.startswith(_ELEVATED_PREFIX)
                 or member_id.startswith(_PYTEST_PREFIX)
@@ -436,7 +483,6 @@ def plant_member_stubs(lane_root: Path) -> None:
                 methods.add(method or "test_coverage_stub")
             else:
                 functions.add(head)
-    root = lane_root.resolve()
     for relative, (functions, classes) in planted.items():
         target = root / relative
         if target.exists():

@@ -735,15 +735,26 @@ function Invoke-CanonicalPython {
     $previous = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        $out = @(& $py @Arguments 2>&1)
+        # Relay each line while retaining the same captured output for callers.
+        # Write-Host uses the information stream, so it does not enter $out.
+        $out = @(& $py @Arguments 2>&1 | ForEach-Object {
+            if (-not $Quiet) {
+                $text = [string]$_
+                $color = if ($text -match '^\[(BLOCKED|BLOCK|FAIL)\]') { 'Red' }
+                    elseif ($text -match '^\[(WARN|ERROR|!)\]') { 'Yellow' }
+                    elseif ($text -match '^(PASS:|OUTCOME=PASS$|\[OK\])') { 'Green' }
+                    elseif ($text -match '^OUTCOME=(FAIL|BLOCKED)$') { 'Red' }
+                    elseif ($text -match '^OUTCOME=EXECUTION_ERROR$') { 'Yellow' }
+                    else { 'Gray' }
+                Write-Host "      $text" -ForegroundColor $color
+            }
+            $_
+        })
         $code = $LASTEXITCODE
     } finally {
         $ErrorActionPreference = $previous
         if ($hadPath) { $env:PYTHONPATH = $previousPath }
         else { Remove-Item Env:\PYTHONPATH -ErrorAction SilentlyContinue }
-    }
-    if (-not $Quiet) {
-        foreach ($line in $out) { Write-Host "      $line" -ForegroundColor Gray }
     }
     return [pscustomobject]@{ Code = $code; Lines = @($out) }
 }

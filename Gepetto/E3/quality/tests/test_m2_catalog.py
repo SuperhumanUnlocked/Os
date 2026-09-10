@@ -30,6 +30,8 @@ from pathlib import Path
 
 import pytest
 
+from Gepetto.E3.quality.planner import documentation_only
+
 from Gepetto.E3.quality import (
     M2_FAMILY_IDS,
     ChangeKind,
@@ -212,6 +214,16 @@ WIRING_MEMBERS = {
     # See `TestPortsIsNoLongerAnM2Surface` below for the cost that bought.
 }
 
+# Transitive callers require evidence even when they share M2 ownership.
+for _family_id, _selectors in {'m2.action_vocabulary': ('Gepetto/M2/policy/tests/test_granular_actions.py',
+                          'Gepetto/M2/flow/tests/test_operation_router_read.py'),
+ 'm2.confirmation_lifecycle': ('Gepetto/EC/file_service/tests/test_workspace_root_per_client.py::TestApplyWorkspaceRootChangeIdempotent',
+                               'Gepetto/M2/flow/tests/test_operation_router_write.py'),
+ 'm2.result_wire_contracts': ('Gepetto/M2/flow/tests/test_confirmation_hub.py',
+                              'Gepetto/M2/flow/tests/test_validation_outcome.py'),
+ 'm2.validation_outcome': ('Gepetto/M2/flow/tests/test_confirmation_hub.py',)}.items():
+    WIRING_MEMBERS[_family_id] = WIRING_MEMBERS.get(_family_id, ()) + _selectors
+
 # The measured direct consumer set of every module the repair touches: each test
 # file that imports the module. Asserted by name, so a consumer dropping out of
 # a bounded plan fails here.
@@ -280,9 +292,8 @@ CONSUMED_MODULES = {
     ),
 }
 
-# Direct proof already complete before AP-3c; named so the `KEEP` is a decision
-# on the record rather than an omission.
-UNCHANGED_BY_THE_REPAIR = {
+# Direct coverage alone cannot prove these transitive consumers.
+TRANSITIVELY_CONSUMED = {
     "Gepetto/M2/flow/confirmation_hub.py": "m2.confirmation_lifecycle",
     "Gepetto/M2/flow/validation_outcome.py": "m2.validation_outcome",
 }
@@ -457,10 +468,10 @@ class TestM2CompletenessPartition:
         assert paths, "no tracked files under the prefix; the proof would be vacuous"
         unmapped = [
             path for path in paths
-            if not any(trigger_matches(trigger, path) for trigger in triggers)
-            # A path the planner globalises before it ever looks at a trigger
-            # cannot be contained by this boundary, so it carries no mapping
-            # obligation. `conftest.py` is GLOBAL_TEST_INFRA_CHANGE by name.
+            if not documentation_only(catalog, path)
+            and not any(trigger_matches(trigger, path) for trigger in triggers)
+            # The planner handles conftest separately: a complete path-shaped
+            # member set, or GLOBAL on ambiguity, without relying on triggers.
             and not path.endswith("/conftest.py")
         ]
         assert unmapped == [], (
@@ -580,18 +591,16 @@ class TestM2ConsumerMembers:
         assert [batch.provider for batch in plan.batches] == ["pytest"]
         assert plan.reasons == ()
 
-    @pytest.mark.parametrize("module", sorted(UNCHANGED_BY_THE_REPAIR))
-    def test_a_family_whose_direct_proof_was_already_complete_gained_nothing(
+    @pytest.mark.parametrize("module", sorted(TRANSITIVELY_CONSUMED))
+    def test_transitive_consumers_are_bound_without_globalising_the_family(
         self, catalog, module
     ):
-        """`KEEP`, on the record. Both already ran every test that names their
-        module; the audit's residue for them is transitive only, and that is the
-        boundary question AP-3d decides, not a member one."""
-        family_id = UNCHANGED_BY_THE_REPAIR[module]
+        """A direct-only proof cannot exempt the real callers one hop away."""
+        family_id = TRANSITIVELY_CONSUMED[module]
         plan = plan_development(changeset(catalog, entry(module)), catalog)
         assert plan.requested_gate is GateLevel.T1
         assert plan.family_ids == (family_id,)
-        assert not any(
+        assert any(
             member.role is MemberRole.WIRING
             for member in catalog.family(family_id).members
         )
@@ -723,7 +732,7 @@ class TestM2Planning:
             (ReasonCode.INCOMPLETE_EDGE, path),
         )
         assert {batch.provider for batch in plan.batches} == {
-            "full_pytest", "pytest_elevated"
+            "full_pytest", "pytest_elevated", "node_test"
         }
         assert_global_substitution_shape(catalog, plan)
 
@@ -740,7 +749,7 @@ class TestM2Planning:
         assert incomplete.requested_gate is GateLevel.T2
         assert set(incomplete.family_ids) == {family.id for family in pre.families}
         assert {batch.provider for batch in incomplete.batches} == {
-            "full_pytest", "pytest_elevated"
+            "full_pytest", "pytest_elevated", "node_test"
         }
         assert_global_substitution_shape(pre, incomplete)
 
@@ -761,7 +770,7 @@ class TestM2Planning:
         unmapped = plan_development(changeset(pre, entry(unmapped_path)), pre)
         assert unmapped.requested_gate is GateLevel.T2
         assert {batch.provider for batch in unmapped.batches} == {
-            "full_pytest", "pytest_elevated"
+            "full_pytest", "pytest_elevated", "node_test"
         }
         assert_global_substitution_shape(pre, unmapped)
         assert tuple(reason.code for reason in unmapped.reasons) == (ReasonCode.INCOMPLETE_EDGE,)
@@ -782,7 +791,7 @@ class TestM2Planning:
             ReasonCode.STRUCTURAL_EXPANSION,
         )
         assert {batch.provider for batch in structural.batches} == {
-            "full_pytest", "pytest_elevated"
+            "full_pytest", "pytest_elevated", "node_test"
         }
         assert_global_substitution_shape(catalog, structural)
 

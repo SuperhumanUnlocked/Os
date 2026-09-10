@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import os
 import shlex
 import subprocess
@@ -84,8 +85,11 @@ from .member_coverage import (
     prepare_node_trace,
     provider_environment,
     trace_plugin_argv,
+    trace_retirement_candidates,
+    retire_node_trace,
 )
 from .source import collect_development_changeset
+from .node_test import NODE_TEST_PROVIDER, node_result, node_selectors, resolve_node_runtime, run_node
 
 _PYTEST_PROVIDERS = frozenset({PYTEST_PROVIDER, ELEVATED_PYTEST_PROVIDER})
 # D21 (2026-08-19) inverted the polarity: default-INCLUDE the package, and name
@@ -122,7 +126,7 @@ def _full_pytest_deselect_argv(lifecycle: PlanLifecycle) -> tuple[str, ...]:
     markers = _FULL_PYTEST_DESELECTED_MARKERS[lifecycle]
     return ("-m", " and ".join(f"not {marker}" for marker in markers))
 _SUPPORTED_PROVIDERS = frozenset(
-    _PYTEST_PROVIDERS | {FULL_PYTEST_PROVIDER, POWERSHELL_SMOKE_PROVIDER}
+    _PYTEST_PROVIDERS | {FULL_PYTEST_PROVIDER, POWERSHELL_SMOKE_PROVIDER, NODE_TEST_PROVIDER}
 )
 
 
@@ -134,6 +138,7 @@ class ProviderInvocation:
     provider: str
     argv: tuple[str, ...]
     identity: str
+    runtime_identity: tuple[str, str] | None = None
 
     @classmethod
     def create(
@@ -143,6 +148,7 @@ class ProviderInvocation:
         batch: ProviderBatch,
         actual_context: ExecutionContext,
         argv: tuple[str, ...],
+        runtime_identity: tuple[str, str] | None = None,
     ) -> Self:
         if not argv or not all(isinstance(item, str) and item for item in argv):
             raise ContractError("provider invocation argv must be non-empty strings")
@@ -154,9 +160,10 @@ class ProviderInvocation:
                 "context": actual_context.to_dict(),
                 "plan_digest": plan.plan_digest,
                 "provider": batch.provider,
+                **({"node_runtime": list(runtime_identity)} if runtime_identity else {}),
             },
         )
-        return cls(batch.id, batch.provider, argv, identity)
+        return cls(batch.id, batch.provider, argv, identity, runtime_identity)
 
 
 @dataclass(frozen=True, slots=True)
@@ -580,7 +587,12 @@ def build_provider_invocation(
     pytest_policy = basetemp_policy + (
         ("-q", "-n", "auto") if parallel_pytest else ("-q",)
     )
-    if batch.provider in _PYTEST_PROVIDERS:
+    runtime_identity = None
+    if batch.provider == NODE_TEST_PROVIDER:
+        selectors = node_selectors(batch, lane_root)
+        runtime_identity = resolve_node_runtime()
+        argv = (runtime_identity[0], "--test", "--test-reporter=junit", "--", *selectors)
+    elif batch.provider in _PYTEST_PROVIDERS:
         prefix = "pytest" if batch.provider == PYTEST_PROVIDER else "pytest-elevated"
         selectors = tuple(sorted({_selector(item.member_id, prefix) for item in batch.members}))
         argv = (
@@ -645,7 +657,8 @@ def build_provider_invocation(
     else:
         raise ContractError(f"unsupported provider {batch.provider!r}")
     return ProviderInvocation.create(
-        plan=plan, batch=batch, actual_context=actual_context, argv=tuple(argv)
+        plan=plan, batch=batch, actual_context=actual_context, argv=tuple(argv),
+        runtime_identity=runtime_identity,
     )
 
 
@@ -775,10 +788,67 @@ def _default_runner(argv: tuple[str, ...], cwd: Path) -> subprocess.CompletedPro
     )
 
 
+def _bounded_diagnostic(detail: str) -> str:
+    """Escape provider-controlled text; bound the first diagnostic, not validators."""
+    lines = str(detail).splitlines()
+    # Keep machine-derived identity ahead of selected provider text. Pytest's
+    # assertion lines and short summary survive even a long progress preamble.
+    metadata = [i for i, line in enumerate(lines[:2])
+                if "failing_nodes=" in line or line.startswith("provider exit=")]
+    useful = [i for i, line in enumerate(lines) if re.match(
+        r"^\s*(?:E\s+|>\s+|(?:FAILED|ERROR)\s+\S|"
+        r"(?:[\w.]+(?:Error|Exception|Failure)|Exception|SystemExit|KeyboardInterrupt):)", line)]
+    sections = [i for i, line in enumerate(lines)
+                if re.match(r"^=+.*(?:FAILURES|ERRORS|short test summary).*?=+$", line)]
+    start = sections[0] if sections and not useful else 0
+    order = list(dict.fromkeys([*metadata, *useful, *range(start, len(lines))]))
+    shown = []
+    budget = 4000
+    for i in order[:19]:
+        line = lines[i]
+        escaped = "| " + ascii(line)[1:-1]
+        shown.append(escaped[:budget])
+        budget -= len(shown[-1]) + 1
+        if budget <= 0:
+            break
+    shown.append(f"| omitted_lines={max(0, len(lines) - len(shown))}")
+    return "\n".join(shown)
+
+
+
 def _result_detail(completed: Any) -> str:
     stdout = str(getattr(completed, "stdout", "") or "")
     stderr = str(getattr(completed, "stderr", "") or "")
-    return (stdout + ("\n" if stdout and stderr else "") + stderr)[-16_384:]
+    raw = stdout + ("\n" if stdout and stderr else "") + stderr
+    return f"provider exit={getattr(completed, 'returncode', 'unavailable')}\n" + raw
+
+
+def _project_result(plan: EvidencePlan, batch: ProviderBatch,
+                    outcome: ProviderOutcome, detail: str) -> str:
+    if outcome is ProviderOutcome.PASS:
+        counts = ""
+        if batch.provider in PYTEST_FAMILY_PROVIDERS:
+            nodes = load_node_trace(node_trace_path(plan, batch)).nodes
+            counts = f"; reported_nodes={len(nodes)}"
+        elif batch.provider == NODE_TEST_PROVIDER:
+            # node_result supplies a validated aggregate before any diagnostic suffix.
+            match = re.search(r"Node tests: PASS=\d+ FAIL=\d+ SKIP=\d+; rc=0", detail)
+            counts = f"; {match.group(0)}" if match else ""
+        return f"PASS; validated_members={len(batch.members)}{counts}"
+    failing = []
+    if batch.provider in PYTEST_FAMILY_PROVIDERS:
+        try:
+            failing = sorted(node for node, record in
+                             load_node_trace(node_trace_path(plan, batch)).nodes.items()
+                             if record.outcome in ("failed", "error"))
+        except (ContractError, OSError):
+            pass
+    names = ", ".join(ascii(node)[:240] for node in failing[:5]) or "unavailable"
+    return _bounded_diagnostic(
+        f"{outcome.value}; failing_nodes={names}; omitted_nodes={max(0, len(failing) - 5)}\n"
+        + detail
+    )
+
 
 
 # --- gate cost capture (BL-138 AP-6) -------------------------------------
@@ -811,17 +881,11 @@ def _note_timing_failure(stream: Any, what: str, error: BaseException) -> None:
 
 
 class _BatchProgress:
-    """Percent and elapsed on stderr while the provider runs.
+    """Render the existing pytest counter and final measured node durations.
 
-    The provider's own output is CAPTURED (`_default_runner` needs it for
-    `ProviderResult.detail`), so the parent sees nothing until the child exits --
-    445 s of silence on the `process` batch. The plugin publishes a counter
-    instead, and this reads it.
-
-    Percent is over NODES, which is what the counter carries; the member count
-    is announced once, because members are what the batch is defined by but are
-    far too coarse to watch -- 64 members span 325 nodes, so a member-percent
-    would sit still for minutes and then jump.
+    Reported nodes are not completed tests: setup already reports a node.
+    The label makes that distinction explicit; this display is never a verdict.
+    Newline rendering is safe both on a console and through the canonical pipes.
     """
 
     def __init__(self, trace: Path | None, label: str, members: int, stream: Any) -> None:
@@ -832,50 +896,59 @@ class _BatchProgress:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._started = 0.0
+        self._printed_at = float("-inf")
 
     def __enter__(self) -> Self:
         if self.trace is None:
             return self
         self._started = time.monotonic()
-        print(f"[*] {self.label}  {self.members} members", file=self.stream)
-        self._thread = threading.Thread(target=self._run, daemon=True)
-        self._thread.start()
+        try:
+            print(f"[*] {self.label}  {self.members} members", file=self.stream, flush=True)
+            self._thread = threading.Thread(target=self._run, daemon=True)
+            self._thread.start()
+        except Exception:
+            self._thread = None
         return self
+
+    def _draw(self, *, final: bool = False) -> None:
+        now = time.monotonic()
+        # At most one live line per five seconds, even for a fast report stream.
+        # Always flush the final counter, including batches shorter than a poll.
+        if not final and now - self._printed_at < 5.0:
+            return
+        reported, collected, _elapsed = load_trace_progress(self.trace)
+        text = f"{min(100, int(100 * reported / collected)):3d}%" if collected else "..."
+        minutes, seconds = divmod(int(now - self._started), 60)
+        print(
+            f"[*] {text}  {minutes:02d}:{seconds:02d} elapsed  "
+            f"{reported}/{collected or '?'} nodes reported",
+            file=self.stream, flush=True,
+        )
+        self._printed_at = now
 
     def _run(self) -> None:
         while not self._stop.wait(_PROGRESS_POLL_SECONDS):
             try:
-                reported, collected, _elapsed = load_trace_progress(self.trace)
-                elapsed = time.monotonic() - self._started
-                if collected:
-                    percent = min(100, int(100 * reported / collected))
-                    text = f"{percent:3d}%"
-                else:
-                    # The denominator arrives with the workers' collection
-                    # markers. Until then say so rather than divide by zero.
-                    text = "  ..."
-                minutes, seconds = divmod(int(elapsed), 60)
-                # ASCII only. This lands on a Windows console whose codepage is
-                # often cp1252, where a non-ASCII byte raises UnicodeEncodeError
-                # -- caught below, and the progress line would then silently
-                # stop drawing on exactly the platform the gate runs on.
-                self.stream.write(f"\r[*] {text}  {minutes:02d}:{seconds:02d} elapsed")
-                self.stream.flush()
+                self._draw()
             except Exception:
-                # Progress may never influence a run. A thread that cannot read
-                # its counter simply stops drawing.
-                return
+                return  # Observability cannot change a provider result.
 
     def __exit__(self, *_exc: object) -> None:
         if self._thread is None:
             return
         self._stop.set()
-        self._thread.join(timeout=2.0)
-        # Terminate the carriage-returned line so a redirected stderr does not
-        # accumulate one unterminated line for the whole run.
+        self._thread.join()
         try:
-            self.stream.write("\r" + " " * 24 + "\r")
-            self.stream.flush()
+            self._draw(final=True)
+            trace = load_node_trace(self.trace)
+            # Reuse the final trace's phase-summed, xdist-deduplicated durations.
+            # Bound both the number and width of lines; escape control characters.
+            slowest = sorted(trace.nodes.items(), key=lambda item: (-item[1].seconds, item[0]))[:3]
+            for nodeid, record in slowest:
+                node = ascii(nodeid)[1:-1]
+                if len(node) > 180:
+                    node = "..." + node[-177:]
+                print(f"[*] node {record.seconds:.3f}s {node}", file=self.stream, flush=True)
         except Exception:
             pass
 
@@ -1104,9 +1177,15 @@ def execute_plan_batch(
     started = time.monotonic()
     try:
         with progress:
-            completed = runner(invocation.argv, lane_root)
+            completed = (
+                run_node(invocation.argv, lane_root)
+                if batch.provider == NODE_TEST_PROVIDER and runner is _default_runner
+                else runner(invocation.argv, lane_root)
+            )
         returncode = getattr(completed, "returncode", None)
-        if type(returncode) is not int:
+        if batch.provider == NODE_TEST_PROVIDER:
+            outcome, detail = node_result(completed, batch, lane_root)
+        elif type(returncode) is not int:
             detail = "provider returned a malformed result without an integer return code"
         else:
             outcome = ProviderOutcome.PASS if returncode == 0 else ProviderOutcome.FAIL
@@ -1126,6 +1205,9 @@ def execute_plan_batch(
         outcome = ProviderOutcome.EXECUTION_ERROR
         detail = "development identity changed during provider execution"
     enforce_bound_member_coverage(plan, batch, outcome)
+    detail = _project_result(plan, batch, outcome, detail)
+    if invocation.runtime_identity:
+        detail = f"Node runtime={invocation.runtime_identity!r}; reporter=junit; {detail}"
 
     result = ProviderResult(
         SCHEMA_VERSION, batch.id, batch.provider, invocation.identity, outcome, detail
@@ -1260,6 +1342,25 @@ def _write_atomic(path: Path, payload: bytes, lane_root: Path) -> None:
             temporary.unlink()
 
 
+def _publish_receipt(output: Path, receipt: ExecutionReceipt,
+                     plan: EvidencePlan, lane_root: Path) -> None:
+    candidates = ()
+    if receipt.provider_result.passed:
+        try:
+            batch = next(item for item in plan.batches if item.id == receipt.batch_id)
+            candidates = trace_retirement_candidates(plan, batch)
+        except Exception as error:
+            print("[WARN] PASS trace retained: " + _bounded_diagnostic(str(error)), file=sys.stderr)
+    _write_atomic(output, canonical_json(receipt.to_dict()) + b"\n", lane_root)
+    if candidates:
+        try:
+            retire_node_trace(candidates)
+        except Exception as error:
+            print("[WARN] PASS trace retained: " + _bounded_diagnostic(str(error)), file=sys.stderr)
+    label = "OK" if receipt.provider_result.passed else "FAIL"
+    print(f"[{label}] Batch proof: " + receipt.provider_result.detail, file=sys.stderr)
+
+
 def _cli(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--plan", required=True, type=Path)
@@ -1331,7 +1432,7 @@ def _cli(argv: Sequence[str] | None = None) -> int:
             run_id=run_id,
             timing_output=output,
         )
-        _write_atomic(output, canonical_json(receipt.to_dict()) + b"\n", lane_root)
+        _publish_receipt(output, receipt, plan, lane_root)
         passed = receipt.provider_result.passed
         return emit_result_block(
             _RESULT_PASS if passed else _RESULT_FAIL,
@@ -1341,17 +1442,17 @@ def _cli(argv: Sequence[str] | None = None) -> int:
             suppressed=owned_by_wrapper,
         )
     except ContractError as error:
-        print(f"[BLOCKED] {error}", file=sys.stderr)
+        print("[BLOCKED] " + _bounded_diagnostic("failing_nodes=unavailable; omitted_nodes=0\n" + str(error)), file=sys.stderr)
         # A refusal writes no receipt, so the path is deliberately empty rather
         # than pointing at a file that was never created.
         return emit_result_block(
             _RESULT_BLOCKED, 2, run_id, "", suppressed=owned_by_wrapper
         )
-    except Exception:
+    except Exception as error:
         # Anything that is not a ContractError is a defect in this module, not a
         # verdict about the batch. The traceback is preserved -- swallowing it
         # would leave the operator with a bare exit code and nothing to report.
-        traceback.print_exc()
+        print(_bounded_diagnostic(f"{type(error).__name__}: {error}; failing_nodes=unavailable; omitted_nodes=0\n" + traceback.format_exc()), file=sys.stderr)
         return emit_result_block(
             _RESULT_ERROR, EXIT_ERROR, run_id, "", suppressed=owned_by_wrapper
         )

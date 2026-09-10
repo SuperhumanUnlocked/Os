@@ -44,6 +44,8 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
+import pytest
+
 from Gepetto.persistence.cli import cmd_recover
 from Gepetto.persistence.db_registry import DbSpec
 from Gepetto.persistence.identity import stamp_identity
@@ -571,3 +573,27 @@ class TestCliRecover:
             {"x": spec},
         )
         assert rc == 1
+
+
+class TestRegistrySeedWiring:
+    @pytest.mark.parametrize("ok,detail", ((True, "restored"), (False, "FK refused")))
+    def test_registry_result_and_paths_reach_the_recovery_callback(self, tmp_path, monkeypatch, ok, detail):
+        from Gepetto.EC.registry import cli as registry_cli
+        from Gepetto.persistence.cli import _registry_seed_restore
+        from Gepetto.persistence.recovery import SeedRestoreOutcome
+
+        baseline = tmp_path / "baseline.json"
+        database = tmp_path / "registry.db"
+        calls = []
+
+        def restore(db_path, source):
+            calls.append((db_path, source))
+            return registry_cli.BaselineRestoreResult(ok=ok, detail=detail)
+
+        monkeypatch.setattr(registry_cli, "restore_baseline_into", restore)
+        callback = _registry_seed_restore(baseline)
+        assert calls == []
+        result = callback(database)
+        assert calls == [(database, baseline)]
+        assert isinstance(result, SeedRestoreOutcome)
+        assert (result.ok, result.detail) == (ok, detail)

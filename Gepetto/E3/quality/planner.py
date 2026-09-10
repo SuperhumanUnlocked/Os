@@ -25,6 +25,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from .catalog import FULL_PYTEST_PROVIDER, PYTEST_PROVIDER, EvidenceCatalog
+from .catalog_devinfra import (
+    DECLARED_DOCUMENTATION, DOCUMENTATION_CONSUMERS, DOCUMENTATION_ORACLE_FAMILIES,
+    ELEVATED_PYTEST_PROVIDER,
+)
 from .contracts import (
     ChangeKind,
     ChangeSet,
@@ -34,6 +38,7 @@ from .contracts import (
     EvidencePlan,
     GateLevel,
     MemberRef,
+    MemberRole,
     ObservationScope,
     PlanLifecycle,
     PlanReason,
@@ -41,11 +46,12 @@ from .contracts import (
     ReasonCode,
     member_is_bound,
     trigger_matches,
+    selector_path,
 )
 from .identity import ContractError, digest_payload
 
 _GLOBAL_TEST_INFRA = frozenset({
-    ".coveragerc", "pyproject.toml", "pytest.ini",
+    ".coveragerc", "pyproject.toml", "pytest.ini", "conftest.py", ".gitignore", ".gitattributes",
 })
 _STRUCTURAL_COMPONENTS = frozenset({
     "adapter", "adapters", "contract", "contracts", "provider", "providers",
@@ -77,6 +83,14 @@ class _Surface:
         return (self.path, self.kind.value, self.introduced)
 
 
+def _optional_diagnostic_only(family: EvidenceFamily) -> bool:
+    """Explicit non-blocking diagnostics are not an evidence-bearing mapping."""
+    return bool(family.members) and all(
+        not member.required and member.role is MemberRole.DIAGNOSTIC
+        for member in family.members
+    )
+
+
 def _surfaces(changeset: ChangeSet) -> tuple[_Surface, ...]:
     surfaces: dict[tuple[str, str, bool], _Surface] = {}
     for entry in changeset.entries:
@@ -96,54 +110,84 @@ def _exact_trigger(trigger: str, path: str) -> bool:
     return not trigger.endswith("/**") and trigger == path
 
 
-# BL-138 AP-10 WO-D. `master.md` 6.1: a documentation-only surface --
-# non-executable, not machine-consumed, not catalogued -- requires no T1/T2 gate,
-# because the correctness of documentation is owned by the documentation/closure
-# contract and not by a test gate.
-# `.md` only, and deliberately not `.txt`. Every one of the 19 tracked documents
-# measured at AP-10 WO-1 is Markdown, and the repository tracks no `.txt` or
-# `.rst` at all -- but `.txt` is a data extension as much as a prose one, and the
-# drill harness writes exactly such a file as its candidate. Including it made a
-# lane-lifecycle drill's whole candidate documentation-only, which emptied the
-# reached set and let a T3 omit evidence on a candidate that had reached nothing.
-# The suffix list is the wrong place to be generous.
-_DOCUMENTATION_SUFFIXES = frozenset({".md"})
-
-
 def documentation_only(catalog: EvidenceCatalog, path: str) -> bool:
-    """Whether 6.1 exempts this changed path from a gate. Three conditions.
-
-    1. **Non-executable.** A documentation suffix, and nothing else: no provider
-       in the catalog can execute one, so no evidence exists that a change to it
-       could invalidate.
-    2. **Not machine-consumed.** `catalog.machine_consumed_documents` names the
-       documents something reads, with the reader named beside the declaration
-       and asserted by the catalog suite. Measured over all 19 tracked documents
-       at AP-10 WO-1: exactly one.
-    3. **Not catalogued** -- and a `/**` prefix trigger does NOT catalogue it
-       (PL ruling 2026-09-03). A prefix sweeps a document in because of where it
-       sits, which is not a decision anybody took about that document; an EXACT
-       trigger is. Fourteen of the nineteen were catalogued only by a prefix, at
-       roughly 245 s per edit, and `Gepetto/E3/quality/FACT_SHEET.md` was the
-       worst of them: `_special_global_reason` broadens that prefix to GLOBAL
-       before triggers are consulted, so documenting the Test Center cost a full
-       sweep every time. That sheet then failed condition 2 instead, because the
-       generated catalog map inside it made it machine-consumed; AP-X-4 moved the
-       map to `CATALOG_MAP.md`, which is where the gate belongs, and the sheet
-       became documentation-only under all three conditions.
-
-    Unclassifiable fails closed by construction: anything that is not a
-    documentation suffix is gated exactly as before.
-    """
-    suffix = path[path.rfind("."):].lower() if "." in path.rsplit("/", 1)[-1] else ""
-    if suffix not in _DOCUMENTATION_SUFFIXES:
-        return False
-    if path in catalog.machine_consumed_documents:
-        return False
-    return not any(
-        _exact_trigger(trigger, path)
-        for family in catalog.families for trigger in family.triggers
+    """Positive prose declaration shared by planning and completeness proofs."""
+    return (
+        path in DECLARED_DOCUMENTATION
+        and path not in DOCUMENTATION_ORACLE_FAMILIES
+        and path not in catalog.machine_consumed_documents
     )
+
+
+def _document_oracle(catalog: EvidenceCatalog, path: str) -> str | None:
+    family_id = DOCUMENTATION_ORACLE_FAMILIES.get(path)
+    if family_id is None:
+        return None
+    consumer = dict(DOCUMENTATION_CONSUMERS).get(path)
+    family = catalog.family(family_id)
+    required = tuple(member for member in family.members if member.required)
+    if (
+        path not in catalog.machine_consumed_documents
+        or path in DECLARED_DOCUMENTATION
+        or path in catalog.irrelevant_surfaces
+        or consumer is None
+        or path not in family.triggers
+        or family.edge_quality not in (EdgeQuality.EXPLICIT, EdgeQuality.DERIVABLE_COMPLETE)
+        or len(required) != 1
+        or required[0].id != f"pytest:{consumer}"
+        or required[0].provider != PYTEST_PROVIDER
+        or required[0].role is not MemberRole.ORACLE
+    ):
+        raise ContractError(f"validated document {path!r} has no exact dedicated oracle")
+    return family_id
+
+
+def _scoped_conftest(catalog: EvidenceCatalog, path: str) -> set[str] | None:
+    """Derive the complete affected pytest set; opaque/ancestor selectors broaden.
+
+    Families remain indivisible, preserving the existing plan/member contract.
+    Complete ownership is required; this does not infer ownership from test names.
+    """
+    if not path.endswith("/conftest.py"):
+        return None
+    directory = path.rsplit("/", 1)[0]
+    owner = catalog.owner_for_path(path)
+    boundary = catalog.boundary(owner) if owner is not None else None
+    if boundary is None or not boundary.complete:
+        return None
+    affected = set()
+    for family in catalog.families:
+        for member in family.members:
+            if not member.required or member.provider not in ("pytest", "pytest_elevated"):
+                continue
+            prefix = "pytest:" if member.provider == "pytest" else "pytest-elevated:"
+            if not member.id.startswith(prefix):
+                return None
+            selector = selector_path(member.id)
+            if (
+                not selector or selector.startswith(("/", "-"))
+                or any(part in ("", ".", "..") for part in selector.split("/"))
+                or any(char in selector for char in "\\:*?[]")
+            ):
+                return None
+            if directory.startswith(selector + "/"):
+                return None
+            if selector == directory or selector.startswith(directory + "/"):
+                if (
+                    family.owner != owner
+                    or catalog.owner_for_path(selector + "/") != owner
+                    or family.id not in boundary.blocking_family_ids
+                ):
+                    return None
+                affected.add(family.id)
+    # An explicit consumer outside the derived subtree is evidence against
+    # containment; do not discard it merely because the filename is conftest.
+    if any(
+        family.id not in affected and path in family.triggers
+        for family in catalog.families
+    ):
+        return None
+    return affected or None
 
 
 def _bounds_surface(family: "EvidenceFamily", path: str) -> bool:
@@ -241,17 +285,16 @@ def omissible_family_ids(
        Families, and a surface no Family claims is exactly the surface whose
        category is unknown.
     2. **The Family is `devinfra` and its observation scope is `BOUNDED`.**
-       The declaration WO-A added, refutable by the detector in
-       `tests/test_evidence_category.py` and never granted by it. This is 6.7's
-       closure proof: an oracle that reads the repository is not devinfra-only
-       however its imports look, which is what all four REPO_WIDE Families are.
-    3. **Every required member runs on the plain `pytest` provider.** The
-       narrowing can only reduce what the Full-pytest batch executes. A Family
-       with an elevated or PowerShell member also runs somewhere the narrowing
-       cannot reach, so omitting it would drop the claim while the evidence
-       still ran -- attribution loss with no saving, which is the trade 6.7
-       forbids. Today that excludes exactly `dev.basetemp_privilege_isolation`,
-       measured at 30 s of the 3069 s otherwise available.
+       The declaration is refutable by `tests/test_evidence_category.py`,
+       never granted by it. An oracle that observes the whole repository is
+       not devinfra-only, regardless of its imports.
+    3. **Full pytest can narrow every required selector.** Plain pytest
+       members qualify. An elevated duplicate of an ordinary selector also
+       qualifies: a product-only reach does not select this devinfra Family or
+       its elevated batch, and deselecting the shared selector removes the
+       remaining ordinary execution. Unpaired elevated and other providers
+       remain ineligible. Selector overlap with retained evidence is checked
+       independently below; no privilege evidence is substituted or transferred.
     """
     reached = {
         catalog.family(family_id).evidence_category for family_id in reached_family_ids
@@ -268,7 +311,7 @@ def omissible_family_ids(
 
 
 def eligible_for_omission(catalog: EvidenceCatalog) -> tuple[str, ...]:
-    """Conditions 2-4 of `omissible_family_ids`, independent of any candidate.
+    """Closure and selector-narrowing checks, independent of any candidate.
 
     Split out for `validate_integration_plan`: the validator holds a plan, not a
     changeset, so it cannot recompute what the candidate reached -- but it can
@@ -280,12 +323,33 @@ def eligible_for_omission(catalog: EvidenceCatalog) -> tuple[str, ...]:
         family.id for family in catalog.families
         if family.evidence_category is EvidenceCategory.DEVINFRA
         and family.observation_scope is ObservationScope.BOUNDED
-        and all(
-            member.provider == PYTEST_PROVIDER
-            for member in family.members if member.required
-        )
+        and _full_pytest_can_narrow(family)
     }
     return _narrowable(catalog, candidates)
+
+
+def _full_pytest_can_narrow(family: EvidenceFamily) -> bool:
+    """Allow an unreached elevated duplicate only when its ordinary selector leaves too."""
+    required = tuple(member for member in family.members if member.required)
+    # Supplemental matches are excluded from product reach but still execute.
+    # A paired elevated member therefore needs surface-bound triggers; otherwise
+    # its separate batch could remain after Full pytest deselects the selector.
+    if any(member.provider != PYTEST_PROVIDER for member in required) and any(
+        trigger.startswith("**/") for trigger in family.triggers
+    ):
+        return False
+    ordinary = {
+        member.id.partition(":")[2] for member in required
+        if member.provider == PYTEST_PROVIDER
+    }
+    return all(
+        member.provider == PYTEST_PROVIDER
+        or (
+            member.provider == ELEVATED_PYTEST_PROVIDER
+            and member.id.partition(":")[2] in ordinary
+        )
+        for member in required
+    )
 
 
 def _selectors(catalog: EvidenceCatalog, family_ids: "set[str]") -> dict[str, set[str]]:
@@ -463,15 +527,23 @@ def plan_development(changeset: ChangeSet, catalog: EvidenceCatalog) -> Evidence
     }
 
     for surface in surfaces:
+        oracle = _document_oracle(catalog, surface.path)
+        if oracle is not None:
+            selected.add(oracle)
+            triggered.add(oracle)
+            continue
         if surface.path in catalog.irrelevant_surfaces:
             continue
-        # Before every other rule, including the special global reasons: a
-        # documentation-only surface is not gated at all, so nothing downstream
-        # may broaden on it. Every `.md` under `Gepetto/E3/quality/` is the case
-        # that makes the order load-bearing -- `_special_global_reason` would
-        # send `FACT_SHEET.md` to GLOBAL before any trigger was consulted.
+        # Explicit prose declarations precede broad infrastructure triggers.
         if documentation_only(catalog, surface.path):
             continue
+
+        if surface.path.endswith("/conftest.py"):
+            scoped = _scoped_conftest(catalog, surface.path)
+            if scoped is not None:
+                selected.update(scoped)
+                triggered.update(scoped)
+                continue
 
         special = _special_global_reason(surface.path)
         if special is not None:
@@ -505,6 +577,10 @@ def plan_development(changeset: ChangeSet, catalog: EvidenceCatalog) -> Evidence
             """Select the Family, or record why its edge cannot bound anything."""
             nonlocal global_fallback
             if family.edge_quality in (EdgeQuality.EXPLICIT, EdgeQuality.DERIVABLE_COMPLETE):
+                if not _optional_diagnostic_only(family) and not any(
+                    member_is_bound(member, family_triggered=True) for member in family.members
+                ):
+                    raise ContractError(f"mapping {surface.path!r} selects zero executable members in {family.id!r}")
                 selected.add(family.id)
                 return
             if family.owner == "Shared" or family.fallback == "GLOBAL":
@@ -578,6 +654,12 @@ def plan_development(changeset: ChangeSet, catalog: EvidenceCatalog) -> Evidence
             boundary = catalog.boundary(owner)
             if boundary is None or not boundary.complete:
                 raise ContractError(f"known owner {owner!r} has no complete containment boundary")
+            if not any(
+                member_is_bound(member, family_triggered=family_id in triggered)
+                for family_id in boundary.blocking_family_ids
+                for member in catalog.family(family_id).members
+            ):
+                raise ContractError(f"owner mapping {owner!r} selects zero executable members")
             selected.update(boundary.blocking_family_ids)
             selected.update(boundary.peer_family_ids)
         level = GateLevel.T2
@@ -585,6 +667,16 @@ def plan_development(changeset: ChangeSet, catalog: EvidenceCatalog) -> Evidence
         level = GateLevel.T1
 
     triggered &= selected
+    batches = _batches(catalog, selected, triggered, full_pytest_substitution=global_fallback)
+    if not batches and not (
+        level is GateLevel.T1 and selected
+        and all(_optional_diagnostic_only(catalog.family(family_id)) for family_id in selected)
+    ) and any(
+        surface.path not in catalog.irrelevant_surfaces
+        and not documentation_only(catalog, surface.path)
+        for surface in surfaces
+    ):
+        raise ContractError("non-documentation mapping selects zero executable members")
     return EvidencePlan.create(
         requested_gate=level,
         lifecycle=PlanLifecycle.DEVELOPMENT,
@@ -593,10 +685,5 @@ def plan_development(changeset: ChangeSet, catalog: EvidenceCatalog) -> Evidence
         family_ids=tuple(sorted(selected)),
         triggered_family_ids=tuple(sorted(triggered)),
         reasons=tuple(sorted(reasons, key=lambda item: item.sort_key())),
-        batches=_batches(
-            catalog,
-            selected,
-            triggered,
-            full_pytest_substitution=global_fallback,
-        ),
+        batches=batches,
     )

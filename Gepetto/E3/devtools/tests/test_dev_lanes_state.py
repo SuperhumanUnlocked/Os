@@ -17,6 +17,7 @@
 
 """State-machine matrix against disposable git repositories."""
 
+import os
 import shutil
 import subprocess
 import sys
@@ -80,7 +81,30 @@ class TestHappyPath:
         lanes.run("verify")
         assert "VERIFIED" in lanes.run("status").stdout
 
+
 class TestPreconditions:
+    def test_direct_plan_without_active_controller_creates_no_artifact(self, lanes):
+        """Actual CLI + Git fingerprint: a clean developer checkout is not T3."""
+        env = dict(os.environ, PYTHONPATH=str(lanes.repo))
+        entry = [sys.executable, "-m", "Gepetto.E3.quality.integration"]
+        probe = subprocess.run(
+            [*entry, "fingerprint", "--repo-root", str(lanes.repo)],
+            cwd=lanes.repo, env=env, capture_output=True, text=True, check=True,
+        )
+        output = lanes.repo.parent / "refused-evidence" / "plan.json"
+        result = subprocess.run(
+            [*entry, "plan", "--repo-root", str(lanes.repo),
+             "--candidate", probe.stdout.strip(), "--execution-owner", "PL/Operator",
+             "--policy", "require_full_pytest", "--master-ref", "master",
+             "--output", str(output)],
+            cwd=lanes.repo, env=env, capture_output=True, text=True,
+        )
+        assert result.returncode == EXIT_BLOCKED, result.stdout + result.stderr
+        assert "RESULT=BLOCKED" in result.stdout
+        assert "[BLOCKED]" in result.stderr
+        assert not output.parent.exists()
+        assert lanes.state() is None
+
     def test_dirty_worktree_is_blocked(self, lanes):
         lanes.write("feature.txt", "uncommitted edit\n")
         r = lanes.run("preflight")
@@ -547,6 +571,82 @@ class TestT3PlanErrorBoundary:
         assert "PROBE_OK=False" in result.stdout
         assert "created T3 plan is unreadable" in result.stdout, result.stdout
         assert "could not record it" not in result.stdout
+
+
+    @pytest.mark.parametrize("code", [0, 7])
+    @pytest.mark.parametrize("quiet", [False, True])
+    def test_live_forwarding_preserves_output_exit_and_environment(self, tmp_path, code, quiet):
+        import json
+        import queue
+        import threading
+
+        acknowledgement = tmp_path / "ack"
+        finished = tmp_path / "finished"
+        child = tmp_path / "child.py"
+        child.write_text(
+            "import os,sys,time\nfrom pathlib import Path\n"
+            f"ack=Path({str(acknowledgement)!r})\n"
+            "print('child-stdout',flush=True)\n"
+            "print('live-progress',file=sys.stderr,flush=True)\n"
+            f"deadline=time.monotonic()+15\nwait={not quiet!r}\n"
+            "while wait and not ack.exists() and time.monotonic()<deadline: time.sleep(.02)\n"
+            f"Path({str(finished)!r}).write_text('done')\n"
+            "print('ack='+str(ack.exists()),flush=True)\n"
+            f"sys.exit({code})\n", encoding="utf-8",
+        )
+        core = _TOOL.with_name("dev-lanes.core.ps1")
+        def quote(value):
+            return "'" + str(value).replace("'", "''") + "'"
+        driver = tmp_path / "forward.ps1"
+        driver.write_text(
+            f". {quote(core)}\n"
+            f"$script:Root={quote(tmp_path)}\n"
+            f"function Resolve-CanonicalPython {{ {quote(sys.executable)} }}\n"
+            "$env:PYTHONPATH='before-forwarding'\n"
+            "$ErrorActionPreference='Stop'\n"
+            f"$r=Invoke-CanonicalPython @({quote(child)}) {'-Quiet' if quiet else ''}\n"
+            "[pscustomobject]@{Code=$r.Code;Lines=@($r.Lines | ForEach-Object {[string]$_});"
+            "Path=$env:PYTHONPATH;Preference=[string]$ErrorActionPreference} | ConvertTo-Json -Compress\n",
+            encoding="utf-8",
+        )
+        proc = subprocess.Popen(
+            [_PWSH.path, "-NoProfile", "-File", str(driver)],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        )
+        lines = queue.Queue()
+        reader = threading.Thread(target=lambda: [lines.put(line) for line in proc.stdout], daemon=True)
+        reader.start()
+        captured = []
+        try:
+            if not quiet:
+                while True:
+                    line = lines.get(timeout=20)
+                    captured.append(line)
+                    if line.strip() == "live-progress":
+                        # The child cannot complete until this observer acknowledges.
+                        assert not finished.exists(), captured
+                        assert proc.poll() is None
+                        acknowledgement.write_text("observed", encoding="utf-8")
+                        break
+            proc.wait(timeout=25)
+        finally:
+            acknowledgement.touch()
+            if proc.poll() is None:
+                proc.wait(timeout=20)
+            reader.join(timeout=5)
+            proc.stdout.close()
+        while not lines.empty():
+            captured.append(lines.get_nowait())
+        assert proc.returncode == 0, captured
+        result = json.loads(captured[-1])
+        assert result["Code"] == code
+        assert sorted(result["Lines"]) == sorted(["child-stdout", "live-progress", f"ack={not quiet}"])
+        assert result["Path"] == "before-forwarding"
+        assert result["Preference"] == "Stop"
+        if quiet:
+            assert len(captured) == 1, captured
+        else:
+            assert sum(line.strip() == "live-progress" for line in captured) == 1
 
 
 class TestMergeFailure:

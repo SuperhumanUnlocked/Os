@@ -313,12 +313,13 @@ try {
     }
 } catch { }
 
-if ($NodeVersion -and (Test-MinVersion ($NodeVersion.Split(".")[0..1] -join ".") "18.0")) {
+# Built-in JUnit file attribution (E3 node_test) requires Node 24.11.1.
+if ($NodeVersion -match '^\d+\.\d+\.\d+$' -and ([version]$NodeVersion -ge [version]'24.11.1')) {
     Write-Host "  [OK] Node.js $NodeVersion" -ForegroundColor Green
     Write-Log "Node.js: $NodeVersion"
     $script:EnvReport["Node"] = $NodeVersion
 } else {
-    $reason = if ($NodeVersion) { "Node.js $NodeVersion found, but need >= 18" } else { "Node.js not found" }
+    $reason = if ($NodeVersion) { "Node.js $NodeVersion found, but need >= 24.11.1 for JUnit file attribution" } else { "Node.js not found" }
     Write-Host "  [!!] $reason" -ForegroundColor Red
     Write-Log "$reason"
 
@@ -331,6 +332,9 @@ if ($NodeVersion -and (Test-MinVersion ($NodeVersion.Split(".")[0..1] -join ".")
                     $nodeOut = & node --version 2>$null
                     if ($LASTEXITCODE -eq 0 -and $nodeOut) {
                         $NodeVersion = $nodeOut.TrimStart("v")
+                        if ([version]$NodeVersion -lt [version]'24.11.1') {
+                            throw 'Installed Node is below the 24.11.1 reporter minimum'
+                        }
                         Write-Host "  [OK] Node.js $NodeVersion installed successfully." -ForegroundColor Green
                         Write-Log "Node.js installed: $NodeVersion"
                         $script:EnvReport["Node"] = $NodeVersion

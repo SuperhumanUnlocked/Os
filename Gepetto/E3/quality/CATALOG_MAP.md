@@ -33,7 +33,7 @@ re-derived structurally and the scope is refutable, both by
 `tests/test_evidence_category.py`.
 
 
-90 Families over 324 members and 13 owner boundaries.
+95 Families over 381 members and 14 owner boundaries.
 
 
 ### E3 — boundary incomplete
@@ -44,6 +44,7 @@ re-derived structurally and the scope is refutable, both by
 | `assessment.evaluation_pipeline` | cross | — | DERIVABLE_COMPLETE | OWNER:E3 | `Gepetto/E3/assessment/**` | The assessment pipeline turns declared evals into recorded, scored, comparable baselines: discovery, adapter projection, scoring and inventory are one contract. |
 | `cross.target_smoke` | cross | — | INCOMPLETE | GLOBAL | `Gepetto/smoke_test.ps1` | Configured Workbench targets expose the declared health endpoints; reachability is diagnostic only. |
 | `dev.basetemp_privilege_isolation` | devinfra | **bounded** | DERIVABLE_COMPLETE | OWNER:E3 | 2 exact | Gate basetemps are isolated by lane and privilege and cannot be caller-selected or reused dirty. |
+| `dev.catalog_map_consistency` | devinfra | **repo_wide** | EXPLICIT | GLOBAL | 2 exact | The generated catalog map matches the live catalog and preserves its validated-document declarations. |
 | `dev.child_sequencing` | devinfra | **bounded** | EXPLICIT | OWNER:E3 | 2 exact | Provenance, interpreter binding, shell resolution, and child execution occur in fail-closed order. |
 | `dev.dependency_surface_preflight` | cross | — | DERIVABLE_COMPLETE | OWNER:E3 | `Gepetto/E3/tests/**` · 18 exact | Dependency-contract changes are detected from the intended branch and require declared maintenance authority; a dependency-contract artifact re-proves that control surface, never the consumer impact of the change it carries. |
 | `dev.environment_mutation` | devinfra | **bounded** | DERIVABLE_COMPLETE | OWNER:E3 | 2 exact | Central environment fingerprints detect lock, interpreter configuration, and installed-surface mutation without mutating state. |
@@ -58,7 +59,7 @@ re-derived structurally and the scope is refutable, both by
 | `dev.mutation_sentinel` | devinfra | **bounded** | DERIVABLE_COMPLETE | OWNER:E3 | 11 exact | Tracked, untracked, staged-candidate, and upstream-master mutation after evidence invalidates verification. |
 | `dev.ownership_ratchet` | devinfra | **repo_wide** | DERIVABLE_COMPLETE | OWNER:E3 | `**/test_*.py` · 2 exact | Every collected pytest node is either claimed by a catalog Family member or listed in the shrink-only ownership inventory with a disposition. |
 | `dev.quality_engine_surface` | devinfra | **repo_wide** | INCOMPLETE | GLOBAL | `Gepetto/E3/quality/**` | A change to the evidence engine is attested by the engine suite that proves catalog, planner, execution and integration behaviour, instead of running unclaimed inside the conservative sweep. |
-| `dev.run_result_contract` | devinfra | **bounded** | DERIVABLE_COMPLETE | OWNER:E3 | 2 exact | Every wrapper run ends in exactly one terminal, uncoloured result block naming its verdict, exit code, run id and receipt, and no earlier line can be read as that verdict. |
+| `dev.run_result_contract` | devinfra | **bounded** | DERIVABLE_COMPLETE | OWNER:E3 | 4 exact | Every wrapper run ends in exactly one terminal, uncoloured result block naming its verdict, exit code, run id and receipt, and no earlier line can be read as that verdict. Bounded test diagnostics and semantic status colors preserve this distinction without exposing raw PASS output. |
 | `dev.session_write_boundary` | devinfra | **repo_wide** | DERIVABLE_COMPLETE | OWNER:E3 | `Gepetto/E3/tests/**` | No test session writes outside its basetemp: every file under the live data directories is hashed, the whole development-gate scope is run in a subprocess, and any difference is refused -- an observation of every session repo-wide, not of the drill tree that hosts it. |
 | `dev.shell_python_identity` | devinfra | **bounded** | DERIVABLE_COMPLETE | OWNER:E3 | 2 exact | The lane wrapper binds canonical Python and a resolved PowerShell 7 child without fallback. |
 | `dev.t0_parallel_policy` | devinfra | **bounded** | DERIVABLE_COMPLETE | OWNER:E3 | 2 exact | The wrapper owns PYTEST_ADDOPTS for T0: it decides parallel or serial from the command it is given, states the reason, emits exactly the tokens that decision implies, and never rewrites the caller's command. |
@@ -111,6 +112,15 @@ re-derived structurally and the scope is refutable, both by
 |---|---|---|---|---|---|---|
 | `ec_router.runtime_orchestration` | product | — | DERIVABLE_COMPLETE | OWNER:EC.Router | `Gepetto/EC/router/**` | The Router turns runtime configuration and API requests into deterministic orchestration decisions: profile resolution, launch and stop transitions, health projection and the UI-facing DTOs it returns are pure functions of configuration and observed state. |
 
+### EC.UI — boundary complete
+
+| family | evidence category | observation scope | edge quality | fallback | trigger surface | protected property |
+|---|---|---|---|---|---|---|
+| `ec_ui.behavior` | cross | — | EXPLICIT | OWNER:EC.UI | 28 exact | Pending chat/runtime work remains visible; health progress, Stop permission and governance/control-state projection remain truthful. |
+| `ec_ui.completion` | cross | — | EXPLICIT | OWNER:EC.UI | 13 exact | Completion outcomes preserve partial output, budget-cut meaning and escaped presentation. |
+| `ec_ui.pending` | cross | — | EXPLICIT | OWNER:EC.UI | 11 exact | Pending reconciliation respects authoritative absence, terminal state and failed-source retention. |
+| `ec_ui.runtime` | cross | — | EXPLICIT | OWNER:EC.UI | 17 exact | Runtime preferences and status preserve canonical overrides, profiles and recovery identity. |
+
 ### EC.WorkerBee — boundary complete
 
 | family | evidence category | observation scope | edge quality | fallback | trigger surface | protected property |
@@ -133,8 +143,8 @@ re-derived structurally and the scope is refutable, both by
 | `cross.governance_library_surface` | product | — | INCOMPLETE | GLOBAL | 7 exact | The MK governance modules consumed across S1, M2, the Router, persistence and E3 keep the identity, binding and reconstruction contract those consumers read. |
 | `cross.ui_dto_discipline` | product | — | INCOMPLETE | GLOBAL | 6 exact | M2 orchestration-facing UI DTOs preserve required fields, types, examples, and domain separation across producer peers. |
 | `cross.ui_endpoint_dto_discipline` | cross | — | DERIVABLE_COMPLETE | OWNER:M2 | 10 exact | Every UI-stable endpoint across S1, the Router and M2 declares a response_model resolving to an allowed dtos.ui DTO. |
-| `governance.ops_authorization` | product | — | INCOMPLETE | GLOBAL | 3 exact | Governance settings and operations authorize S1 actions and preserve denial semantics. |
-| `governance.session_approval_poll` | product | — | INCOMPLETE | GLOBAL | 3 exact | Session requests, approvals, denials, revocation, and poll outcomes form one governed lifecycle. |
+| `governance.ops_authorization` | product | — | INCOMPLETE | GLOBAL | 4 exact | Governance settings and operations authorize S1 actions and preserve denial semantics. |
+| `governance.session_approval_poll` | product | — | INCOMPLETE | GLOBAL | 4 exact | Session requests, approvals, denials, revocation, and poll outcomes form one governed lifecycle. |
 | `m2.action_vocabulary` | product | — | EXPLICIT | OWNER:M2 | 2 exact | M2 maintains one closed action vocabulary and classification for routable file operations. |
 | `m2.batch_preflight` | product | — | INCOMPLETE | OWNER:M2 | 3 exact | M2 validates every batch item before dispatch and preserves whole-read batch constraints. |
 | `m2.caller_gate` | product | — | EXPLICIT | OWNER:M2 | 2 exact | M2 UI execution and result endpoints fail closed unless effective origin and governed caller binding agree. |
@@ -146,7 +156,7 @@ re-derived structurally and the scope is refutable, both by
 | `m2.displaced_s1_evidence` | product | — | INCOMPLETE | OWNER:M2 | 4 exact | S1-located identity, authorization, and approval evidence continues to protect M2 enforcement semantics. |
 | `m2.execute_dto` | product | — | EXPLICIT | OWNER:M2 | 2 exact | M2 execute DTOs expose a discriminated, fail-closed UI response and error contract. |
 | `m2.governance_bundle` | product | — | EXPLICIT | OWNER:M2 | 3 exact | M2 assembles the governed worker profile, permissions, limits, and loop policy without bootstrap leakage. |
-| `m2.identity_binding` | product | — | INCOMPLETE | GLOBAL | 3 exact | Process-anchor and IP bindings resolve an S1 request to the governed M2 client identity. |
+| `m2.identity_binding` | product | — | INCOMPLETE | GLOBAL | 4 exact | Process-anchor and IP bindings resolve an S1 request to the governed M2 client identity. |
 | `m2.instance_selection` | product | — | DERIVABLE_COMPLETE | OWNER:M2 | 3 exact | Instance selection is deterministic over observed registry state, and the token ceiling it derives is capped from a real ceiling or omitted, never fabricated. |
 | `m2.package_surface` | product | — | INCOMPLETE | OWNER:M2 | 13 exact | The M2 surfaces that carry no behaviour of their own - the package re-exports its callers import, and the fact sheet that documents them - stay claimed by M2 evidence instead of falling through the boundary unnamed. |
 | `m2.poll_projection` | product | — | INCOMPLETE | OWNER:M2 | 4 exact | M2 poll routing and surface projection preserve ownership, continuation, and terminal outcomes. |
@@ -160,7 +170,7 @@ re-derived structurally and the scope is refutable, both by
 | `m2.sessions` | product | — | INCOMPLETE | OWNER:M2 | 9 exact | M2 session and request stores preserve creation, approval, denial, expiry, refresh, and revocation semantics. |
 | `m2.thin_boundary_sentinel` | product | — | DERIVABLE_COMPLETE | OWNER:M2 | 4 exact | M2 boundaries remain thin and do not import worker execution internals across the orchestration seam. |
 | `m2.validation_outcome` | product | — | DERIVABLE_COMPLETE | OWNER:M2 | 2 exact | A rejected or repaired execution request yields one declared validation outcome, never a silent pass-through. |
-| `m2.worker_policy_actions` | product | — | DERIVABLE_COMPLETE | OWNER:M2 | 2 exact | Worker policy resolves a granular action to one authorization outcome that the access service and the governance bundle agree on. |
+| `m2.worker_policy_actions` | product | — | DERIVABLE_COMPLETE | OWNER:M2 | 3 exact | Worker policy resolves a granular action to one authorization outcome that the access service and the governance bundle agree on. |
 
 ### MK — boundary complete
 
@@ -183,11 +193,11 @@ re-derived structurally and the scope is refutable, both by
 | `s1.file_io_search_resource_bounds` | product | — | INCOMPLETE | OWNER:S1 | 6 exact | S1 file operations and search enforce content, result, path, and resource bounds. |
 | `s1.http_projection` | product | — | EXPLICIT | OWNER:S1 | 4 exact | S1 HTTP routes preserve file-operation request, response, and failure semantics. |
 | `s1.mcp_projection` | product | — | INCOMPLETE | OWNER:S1 | 6 exact | S1 MCP tools preserve file-operation inputs, outputs, errors, and write dispatch. |
-| `s1.pending_write_integrity` | product | — | DERIVABLE_COMPLETE | OWNER:S1 | 5 exact | Pending and automatic writes preserve pre-hash, staged content, and final-file integrity. |
+| `s1.pending_write_integrity` | product | — | DERIVABLE_COMPLETE | OWNER:S1 | 6 exact | Pending and automatic writes preserve pre-hash, staged content, and final-file integrity. |
 | `s1.persistence_bootstrap` | product | — | DERIVABLE_COMPLETE | OWNER:S1 | 4 exact | S1 persistence bootstrap and startup maintenance produce a usable current schema. |
 | `s1.ui_dto_response_shape` | product | — | DERIVABLE_COMPLETE | OWNER:S1 | 6 exact | S1 UI-facing governance and session DTOs reject drift and preserve response shapes. |
 | `s1.workspace_path_containment` | product | — | EXPLICIT | OWNER:S1 | 2 exact | S1 path resolution keeps requested resources inside the bound workspace root. |
-| `s1.workspace_root_isolation` | product | — | EXPLICIT | OWNER:S1 | 3 exact | Concurrent clients retain isolated workspace roots across S1 request handling. |
+| `s1.workspace_root_isolation` | product | — | EXPLICIT | OWNER:S1 | 5 exact | Concurrent clients retain isolated workspace roots across S1 request handling. |
 | `shared.input_bound_parity` | product | — | DERIVABLE_COMPLETE | GLOBAL | 3 exact | Canonical file-operation input bounds agree across declarations and runtime seams. |
 | `shared.tool_catalog_contract` | product | — | INCOMPLETE | GLOBAL | 6 exact | Capability manifest, MCP schema, and dispatch surfaces agree with canonical tool declarations. |
 

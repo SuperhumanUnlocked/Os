@@ -118,16 +118,21 @@ def changeset(catalog: EvidenceCatalog, *entries: SnapshotEntry) -> ChangeSet:
 # --- BL-138 AP-3c WO-4: the consumer members --------------------------------
 #
 # The audit measured every bounded Family against import analysis. These are the
-# two S1 instances: a Family bounding a module its callers import, with members
+# S1 instances: a Family bounding a module its callers import, with members
 # naming only its own suite. Pinned as an exact map so a member silently leaving
 # is a failure, the same shape `test_m2_catalog.py` uses for M2.
 WIRING_MEMBERS = {
+    "s1.workspace_root_isolation": (
+        "Gepetto/EC/file_service/tests/test_http_adapter.py::TestHTTPAdapter",
+    ),
     "s1.workspace_path_containment": (
+        "Gepetto/EC/file_service/tests/test_write_executor.py::test_path_resolution_failure_domain_error",
         "Gepetto/EC/file_service/tests/test_bl077_ap6_list_cap.py",
         "Gepetto/M2/flow/tests/test_operation_router_read.py",
         "Gepetto/M2/flow/tests/test_operation_router_write.py",
     ),
     "s1.pending_write_integrity": (
+        "Gepetto/EC/file_service/tests/test_http_adapter.py::TestOpsReadEndpoints",
         "Gepetto/EC/file_service/tests/test_mcp_governance.py",
         "Gepetto/EC/file_service/tests/test_startup_maintenance.py",
         "Gepetto/M2/flow/tests/test_confirmation_hub.py",
@@ -287,7 +292,7 @@ class TestRelocation:
         # ...and CATALOG_CHANGE forces the conservative sweep, so every Family
         # carrying marker-exempt evidence is TRIGGERED and really runs.
         assert {batch.provider for batch in plan.batches} == {
-            "full_pytest", "pytest", "pytest_elevated"
+            "full_pytest", "pytest", "pytest_elevated", "node_test"
         }
         assert_global_substitution_shape(catalog, plan)
         sweep = {
@@ -382,7 +387,7 @@ class TestS1Planning:
             (ReasonCode.INCOMPLETE_EDGE, path),
         )
         assert {batch.provider for batch in plan.batches} == {
-            "full_pytest", "pytest_elevated"
+            "full_pytest", "pytest_elevated", "node_test"
         }
         assert_global_substitution_shape(catalog, plan)
 
@@ -418,7 +423,7 @@ class TestS1Planning:
             (ReasonCode.INCOMPLETE_EDGE, path),
         )
         assert {batch.provider for batch in plan.batches} == {
-            "full_pytest", "pytest_elevated"
+            "full_pytest", "pytest_elevated", "node_test"
         }
         assert_global_substitution_shape(catalog, plan)
 

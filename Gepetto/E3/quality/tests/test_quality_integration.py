@@ -311,6 +311,9 @@ class TestProductionBundleCLI:
         assert receipt_value.batch_id == batch.id
         assert receipt_value.provider_result.outcome is ProviderOutcome.PASS
         assert receipt_value.execution_context == batch.required_context
+        from Gepetto.E3.quality.member_coverage import node_trace_path
+        assert not node_trace_path(plan, batch).exists()
+        assert "validated_members=" in receipt_value.provider_result.detail
 
         assemble_args = [
             "assemble", *cli_base(root), "--plan", str(plan_path),
@@ -529,6 +532,134 @@ class TestProductionBundleCLI:
             )
 
 
+class TestPrePlanAdmission:
+    """Refusals must happen before construction, not just before execution."""
+
+    @staticmethod
+    def setup(tmp_path, monkeypatch):
+        root = tmp_path / "candidate"
+        common = root / ".git"
+        common.mkdir(parents=True)
+        state_path = common / integration_module.CONTROL_STATE_FILENAME
+        state = {
+            "schema_version": 1, "run_id": "prepared-run",
+            "operation_kind": "integrate", "phase": "INTEGRATING",
+            "state_hashes": {
+                "head": "1" * 40, "target_tip": "2" * 40,
+                "return_tip": "2" * 40, "origin_master": "1" * 40,
+                "index_state": "MERGING",
+            },
+            "integrate": {
+                "candidate": CANDIDATE, "lane": str(root),
+                "branch": "target", "return_branch": "target",
+                "execution_owner": "PL/Operator", "plan": None,
+                "policy": "require_full_pytest",
+            },
+        }
+        refs = {
+            "HEAD": "1" * 40, "master": "1" * 40,
+            "refs/heads/target": "2" * 40, "MERGE_HEAD": "2" * 40,
+        }
+
+        def git(argv, **kwargs):
+            if argv[-1] == "--git-common-dir":
+                out = str(common)
+            elif argv[-1] == "--unmerged":
+                out = ""
+            else:
+                out = refs.get(argv[-1], "")
+            return SimpleNamespace(returncode=0, stdout=out, stderr="")
+
+        monkeypatch.setattr(integration_module.subprocess, "run", git)
+        monkeypatch.setattr(integration_module, "candidate_fingerprint", lambda root: CANDIDATE)
+        monkeypatch.setattr(integration_module, "_catalog", production_catalog)
+        monkeypatch.setattr(
+            integration_module, "collect_development_changeset",
+            lambda root, digest, **kwargs: changeset(production_catalog(root)),
+        )
+        output = tmp_path / "evidence" / "plan.json"
+        args = [
+            "--run-id", "prepared-run", "plan",
+            *cli_base(root, IntegrationPolicy.REQUIRE_FULL_PYTEST),
+            "--master-ref", "master", "--output", str(output),
+        ]
+        state_path.write_text(json.dumps(state), encoding="utf-8")
+        return state, state_path, args, output, refs
+
+    @pytest.mark.parametrize("fault", [
+        "absent", "corrupt", "schema", "wrong_kind", "closed", "verified",
+        "no_candidate", "wrong_candidate", "wrong_run", "no_run",
+        "wrong_owner", "wrong_lane", "policy_off", "missing_policy",
+        "locked_plan", "missing_hashes", "stale_head", "stale_target",
+        "stale_return", "wrong_base", "closed_merge", "wrong_merge",
+    ])
+    def test_blocked_before_plan_or_artifact(self, tmp_path, monkeypatch, capsys, fault):
+        state, path, args, output, refs = self.setup(tmp_path, monkeypatch)
+        payload = state["integrate"]
+        if fault == "schema": state["schema_version"] = 999
+        elif fault == "wrong_kind": state["operation_kind"] = "sync"
+        elif fault == "closed": state["phase"] = "ABORTED"
+        elif fault == "verified": state["phase"] = "VERIFIED"
+        elif fault == "no_candidate": payload["candidate"] = None
+        elif fault == "wrong_candidate": payload["candidate"] = FOREIGN_CANDIDATE
+        elif fault == "wrong_run": state["run_id"] = "other-run"
+        elif fault == "no_run": args = args[2:]
+        elif fault == "wrong_owner": payload["execution_owner"] = "other-owner"
+        elif fault == "wrong_lane": payload["lane"] = str(tmp_path / "other-lane")
+        elif fault == "policy_off":
+            payload["policy"] = "off"
+            args[args.index("require_full_pytest")] = "off"
+        elif fault == "missing_policy": payload["policy"] = None
+        elif fault == "locked_plan": payload["plan"] = {"plan_digest": "old"}
+        elif fault == "missing_hashes": state["state_hashes"] = None
+        elif fault.startswith("stale_"):
+            field = {"stale_head": "head", "stale_target": "target_tip", "stale_return": "return_tip"}[fault]
+            state["state_hashes"][field] = "3" * 40
+        elif fault == "wrong_base": refs["master"] = "3" * 40
+        elif fault == "closed_merge": refs.pop("MERGE_HEAD")
+        elif fault == "wrong_merge": refs["MERGE_HEAD"] = "3" * 40
+        path.write_text(json.dumps(state), encoding="utf-8")
+        if fault == "absent": path.unlink()
+        elif fault == "corrupt": path.write_text("{", encoding="utf-8")
+        called = []
+        monkeypatch.setattr(integration_module, "plan_integration", lambda *a, **kw: called.append(True))
+        assert integration_module._cli(args) == 2
+        captured = capsys.readouterr()
+        assert "[BLOCKED]" in captured.err
+        if fault == "no_run": assert "RESULT=BLOCKED" in captured.out
+        assert not called, "T3 plan constructor was reached without authority"
+        assert not output.parent.exists(), "refusal produced a T3 artifact"
+
+    def test_exact_prepared_run_allows_plan_only(self, tmp_path, monkeypatch):
+        _, _, args, output, _ = self.setup(tmp_path, monkeypatch)
+        assert integration_module._cli(args) == 0
+        plan = integration_module.EvidencePlan.from_dict(json.loads(output.read_text()))
+        assert plan.requested_gate is GateLevel.T3
+        assert plan.lifecycle is PlanLifecycle.INTEGRATION
+        assert list(output.parent.iterdir()) == [output]
+
+    @pytest.mark.parametrize("drift", ["closed", "run", "candidate", "metadata"])
+    def test_authority_drift_during_planning_blocks_write(
+        self, tmp_path, monkeypatch, capsys, drift,
+    ):
+        state, path, args, output, _ = self.setup(tmp_path, monkeypatch)
+        original = integration_module.plan_integration
+
+        def changing_plan(*a, **kw):
+            plan = original(*a, **kw)
+            if drift == "closed": state["phase"] = "ABORTED"
+            elif drift == "run": state["run_id"] = "other-run"
+            elif drift == "candidate": state["integrate"]["candidate"] = FOREIGN_CANDIDATE
+            else: state["timestamps"] = {"updated": "changed"}
+            path.write_text(json.dumps(state), encoding="utf-8")
+            return plan
+
+        monkeypatch.setattr(integration_module, "plan_integration", changing_plan)
+        assert integration_module._cli(args) == 2
+        assert "[BLOCKED]" in capsys.readouterr().err
+        assert not output.parent.exists()
+
+
 class TestCandidateMessagePrecision:
     """Concept 2.7 (a). Both faults produced the same dead-end message
     before: an operator who pasted the wrong 64-hex value and one who pasted a
@@ -734,6 +865,50 @@ class TestIntegrationPlanning:
 
     def test_identical_corrected_inputs_have_stable_plan_identity(self, catalog):
         assert t3(catalog).plan_digest == t3(catalog).plan_digest
+
+
+    @pytest.mark.parametrize("path", ["bounded.py", "powershell.py"])
+    def test_t3_reuses_trace_progress_without_changing_receipt(self, catalog, tmp_path, path):
+        import io
+        import json
+        import time
+        from Gepetto.E3.quality.member_coverage import node_trace_path, progress_path
+
+        plan = t3(catalog, path)
+        batch = plan.batches[0]
+        stream = io.StringIO()
+        def run(timing):
+            def runner(argv, cwd):
+                if path == "bounded.py":
+                    trace = node_trace_path(plan, batch)
+                    progress_path(trace).write_text(json.dumps({
+                        "schema": "gepetto-node-progress-v1", "reported": 1,
+                        "collected": 2, "elapsed": 0.1,
+                    }), encoding="utf-8")
+                    if timing:
+                        deadline = time.monotonic() + 8
+                        while "50%" not in stream.getvalue() and time.monotonic() < deadline:
+                            time.sleep(.02)
+                        assert "1/2 nodes reported" in stream.getvalue()
+                    write_covering_trace_from_argv(argv, batch)
+                return SimpleNamespace(returncode=0, stdout="ok", stderr="")
+            return execute_integration_batch(
+                plan=plan, catalog=catalog, candidate_fingerprint=CANDIDATE,
+                policy=IntegrationPolicy.OFF, batch_id=batch.id,
+                actual_context=batch.required_context, lane_root=tmp_path,
+                canonical_python=Path(sys.executable), powershell_path=Path("pwsh.exe"),
+                candidate_probe=lambda: CANDIDATE, runner=runner,
+                timing=timing, timing_stream=stream, timing_db=tmp_path / "timing.sqlite3",
+            )
+        quiet = run(False)
+        assert stream.getvalue() == ""
+        loud = run(True)
+        assert quiet.to_dict() == loud.to_dict()
+        assert "\r" not in stream.getvalue() and "\x1b" not in stream.getvalue()
+        if path == "bounded.py":
+            assert "elapsed" in stream.getvalue() and "[*] node " in stream.getvalue()
+        else:
+            assert "%" not in stream.getvalue() and "nodes reported" not in stream.getvalue()
 
 
 class TestBundleValidation:

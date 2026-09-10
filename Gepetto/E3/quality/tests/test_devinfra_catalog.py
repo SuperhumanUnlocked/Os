@@ -104,6 +104,7 @@ EXPECTED_IDS = (
     "dev.gate_evidence_verified",
     "dev.mutation_sentinel",
     "dev.lanes_fact_sheet_consistency",
+    "dev.catalog_map_consistency",
     "dev.ownership_ratchet",
     "dev.mirror_parity",
     "dev.t0_parallel_policy",
@@ -172,6 +173,20 @@ def complete_e3_boundary(catalog: EvidenceCatalog) -> EvidenceCatalog:
 
 
 class TestDevInfraFamilies:
+    def test_result_contract_owns_bounded_output_and_all_status_renderers(self, catalog):
+        family = catalog.family("dev.run_result_contract")
+        assert "Bounded test diagnostics" in family.property
+        assert "semantic status colors" in family.property
+        assert set(family.triggers) == {
+            "tools/lane-exec.ps1", "tools/dev-lanes.core.ps1", "tools/dev-lanes.integrate.ps1",
+            "Gepetto/E3/devtools/tests/test_lane_exec.py",
+        }
+        assert {member.id for member in family.members} == {
+            "pytest:Gepetto/E3/devtools/tests/test_lane_exec.py::TestResultContract",
+            "pytest:Gepetto/E3/devtools/tests/test_lane_exec.py::TestBoundedTestOutput",
+        }
+        assert all(member.required and member.provider == "pytest" for member in family.members)
+
     def test_exact_frozen_dev_infra_family_set_and_e3_ownership(self, catalog):
         # Twelve until BL-138 AP-3.2 WO-3 added `dev.ownership_ratchet`; fourteen
         # since AP-3b WO-8 added `dev.mirror_parity`, which owns the AP-4 mirror
@@ -185,7 +200,8 @@ class TestDevInfraFamilies:
         # Seventeen since BL-138 AP-7b: `dev.worktree_mode_observation` names the
         # one thing a snapshot claims about the machine rather than about content
         # -- the Git file mode it derives from live inode state.
-        assert len(DEV_INFRA_FAMILY_IDS) == len(set(DEV_INFRA_FAMILY_IDS)) == 17
+        # AP-2 adds the dedicated validated catalog-map oracle.
+        assert len(DEV_INFRA_FAMILY_IDS) == len(set(DEV_INFRA_FAMILY_IDS)) == 18
         assert all(catalog.family(family_id).owner == "E3" for family_id in EXPECTED_IDS)
         assert_catalog_owners(catalog)
 
@@ -309,7 +325,7 @@ class TestDevInfraPlanning:
         )
         for plan in (unknown, structural):
             assert {batch.provider for batch in plan.batches} == {
-                "full_pytest", "pytest_elevated"
+                "full_pytest", "pytest_elevated", "node_test"
             }
             assert_global_substitution_shape(catalog, plan)
 
@@ -552,7 +568,7 @@ class TestAssessmentContractMapping:
             reason.code for reason in plan.reasons
         }
         assert {batch.provider for batch in plan.batches} == {
-            "full_pytest", "pytest_elevated"
+            "full_pytest", "pytest_elevated", "node_test"
         }
         assert_global_substitution_shape(catalog, plan)
 
@@ -1351,6 +1367,8 @@ class TestDirectoryScopedFamilies:
             for member in family.members if member.role is MemberRole.WIRING
         }
         assert wiring == {
+            "Gepetto/EC/device_agents/tests/test_binding.py::test_both_entry_points_default_to_the_state_root",
+            "Gepetto/EC/profiles/tests/test_reconcile.py::TestRootGuard",
             "Gepetto/EC/registry/tests/test_import_baseline.py",
             "Gepetto/Epoptis/dependency_reporting/tests/test_runtime_context.py",
             "Gepetto/MK/governance/tests/test_baseline_export.py",
@@ -1362,7 +1380,7 @@ class TestDirectoryScopedFamilies:
             assert member.derivation is MemberDerivation.INDEPENDENT
             assert member.required
             assert member.deselected_markers == ()
-            assert Path(member.id.removeprefix("pytest:")).exists()
+            assert Path(member.id.removeprefix("pytest:").split("::", 1)[0]).exists()
 
         expected = {
             "Gepetto/persistence/_db.py": (
@@ -1765,7 +1783,10 @@ class TestLaneLifecycleFamilyCompletion:
         plan = plan_development(changeset(catalog, entry(surface)), catalog)
         assert plan.requested_gate is GateLevel.T1
         assert plan.reasons == ()
-        assert plan.family_ids == DEV_LANES_FACADE_FAMILY_IDS
+        expected = DEV_LANES_FACADE_FAMILY_IDS
+        if surface in {"tools/dev-lanes.core.ps1", "tools/dev-lanes.integrate.ps1"}:
+            expected = tuple(sorted((*expected, "dev.run_result_contract")))
+        assert plan.family_ids == expected
         assert [batch.provider for batch in plan.batches] == ["pytest"]
 
 
@@ -2004,10 +2025,8 @@ class TestSelectionProvenance:
         # none of them is triggered, so none of their matrices is claimed.
         assert process_families(catalog) <= set(plan.family_ids)
         assert process_families(catalog) & set(plan.triggered_family_ids) == set()
-        assert [batch.provider for batch in plan.batches] == [
-            "pytest_elevated", "full_pytest"
-        ] or {batch.provider for batch in plan.batches} == {
-            "pytest_elevated", "full_pytest"
+        assert {batch.provider for batch in plan.batches} == {
+            "pytest_elevated", "full_pytest", "node_test"
         }
         assert not any(batch.provider == "pytest" for batch in plan.batches)
         assert_global_substitution_shape(catalog, plan)

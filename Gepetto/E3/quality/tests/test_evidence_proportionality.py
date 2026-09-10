@@ -299,18 +299,55 @@ class TestNarrowingNeverDeletesRetainedEvidence:
             assert family.observation_scope is ObservationScope.BOUNDED
             assert family_id in omissible, family_id
 
-    def test_a_family_with_evidence_outside_full_pytest_is_kept(self, catalog):
-        """`dev.basetemp_privilege_isolation` also runs on the elevated batch,
-        which the Full-pytest narrowing cannot reach. Omitting it would drop the
-        claim while the evidence still ran."""
+    def test_unreached_paired_privilege_evidence_is_omitted_and_narrowed(self, catalog):
+        """The product plan has no elevated batch; its shared selectors can leave Full pytest."""
         family = catalog.family("dev.basetemp_privilege_isolation")
-        assert any(
-            member.provider != "pytest"
-            for member in family.members if member.required
-        )
-        assert family.id not in omissible_family_ids(
-            catalog, {"ec_bootstrap.start_decision_core"}
-        )
+        plan = t3(catalog, PRODUCT_CANDIDATE)
+        assert family.id not in plan.family_ids
+        assert not any(b.provider == "pytest_elevated" for b in plan.batches)
+        assert family.id in omitted_of(plan)
+        assert not any(r.family_id == family.id for b in plan.batches for r in b.members)
+        ordinary = {m.id.partition(":")[2] for m in family.members if m.provider == "pytest"}
+        paired = {m.id.partition(":")[2] for m in family.members if m.provider == "pytest_elevated"}
+        assert paired and paired <= ordinary
+        argv = argv_of(catalog, plan)
+        deselected = {argv[i + 1] for i, value in enumerate(argv) if value == "--deselect"}
+        assert ordinary <= deselected
+        TestTheValidatorAcceptsAndRechecksAnOmission._validate(catalog, plan)
+
+    def test_reached_privilege_evidence_keeps_both_contexts(self, catalog):
+        family_id = "dev.basetemp_privilege_isolation"
+        plan = t3(catalog, DEVINFRA_CANDIDATE)
+        assert family_id in plan.family_ids
+        assert family_id not in omitted_of(plan)
+        assert {b.provider for b in plan.batches if any(r.family_id == family_id for r in b.members)} == {
+            "full_pytest", "pytest_elevated",
+        }
+        assert full_batch(plan).deselected_selectors == ()
+
+    def test_supplemental_privilege_batch_cannot_survive_an_omission(self, catalog):
+        family = catalog.family("dev.basetemp_privilege_isolation")
+        changed = replace(family, triggers=tuple(sorted((*family.triggers, "**/test_*.py"))))
+        augmented = replace(catalog, families=tuple(changed if f.id == family.id else f for f in catalog.families))
+        plan = t3(augmented, PRODUCT_CANDIDATE)
+        assert family.id in plan.family_ids
+        assert family.id not in omitted_of(plan)
+        assert any(b.provider == "pytest_elevated" and any(r.family_id == family.id for r in b.members)
+                   for b in plan.batches)
+        TestTheValidatorAcceptsAndRechecksAnOmission._validate(augmented, plan)
+
+    @pytest.mark.parametrize("provider,member_id", [
+        ("pytest_elevated", "pytest-elevated:Gepetto/E3/devtools/tests/test_lane_exec.py::TestWrapperContract"),
+        ("node_test", "node_test:Gepetto/E3/quality/tests/fixtures/node_minimal.test.cjs"),
+    ])
+    def test_unpaired_or_nonpytest_evidence_still_prevents_omission(self, catalog, provider, member_id):
+        family = catalog.family("dev.basetemp_privilege_isolation")
+        changed = replace(family, members=tuple(
+            replace(m, id=member_id, provider=provider) if m.provider == "pytest_elevated" else m
+            for m in family.members
+        ))
+        damaged = replace(catalog, families=tuple(changed if f.id == family.id else f for f in catalog.families))
+        assert family.id not in omissible_family_ids(damaged, {"ec_bootstrap.start_decision_core"})
 
 
 class TestBatchIdentityCarriesTheNarrowing:

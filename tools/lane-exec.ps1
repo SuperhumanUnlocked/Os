@@ -358,9 +358,9 @@ function Block {
     param([Parameter(Mandatory = $true)][string[]]$Reason)
     Write-Host "[BLOCKED] $($Reason[0])" -ForegroundColor Red
     for ($i = 1; $i -lt $Reason.Count; $i++) {
-        Write-Host "          $($Reason[$i])" -ForegroundColor Yellow
+        Write-Host "          $($Reason[$i])" -ForegroundColor Cyan
     }
-    Write-Host "          Command NOT executed." -ForegroundColor Red
+    Write-Host "          Command NOT executed." -ForegroundColor Cyan
     Complete-Run -Result BLOCKED -ExitCode 2
 }
 
@@ -478,7 +478,7 @@ if (-not $CanonicalPython) {
 }
 if (-not (Test-Path -LiteralPath $CanonicalPython -PathType Leaf)) {
     Write-Host "[FATAL] Canonical interpreter not found: $CanonicalPython" -ForegroundColor Red
-    Write-Host "        A non-primary lane owns no .venv (D23) - pass -CanonicalPython." -ForegroundColor Yellow
+    Write-Host "        A non-primary lane owns no .venv (D23) - pass -CanonicalPython." -ForegroundColor Cyan
     Complete-Run -Result BLOCKED -ExitCode 2
 }
 $CanonicalPython = (Resolve-Path -LiteralPath $CanonicalPython).Path
@@ -520,10 +520,10 @@ if ($TestGates -contains $GateName) {
         }
         if (Test-Path -LiteralPath $Basetemp) {
             Write-Host "[FATAL] Basetemp removal failed: $Basetemp" -ForegroundColor Red
-            if ($removalError) { Write-Host "        $removalError" -ForegroundColor Yellow }
-            Write-Host "        The name is separated per privilege level and lane, so this is" -ForegroundColor Yellow
-            Write-Host "        not a foreign owner - something still holds the directory open." -ForegroundColor Yellow
-            Write-Host "        Command NOT executed." -ForegroundColor Red
+            if ($removalError) { Write-Host "        $removalError" -ForegroundColor Cyan }
+            Write-Host "        The name is separated per privilege level and lane, so this is" -ForegroundColor Cyan
+            Write-Host "        not a foreign owner - something still holds the directory open." -ForegroundColor Cyan
+            Write-Host "        Command NOT executed." -ForegroundColor Cyan
             Complete-Run -Result BLOCKED -ExitCode 2
         }
     }
@@ -567,11 +567,11 @@ if ($provenanceExit -ne 0) {
     Write-Host "[BLOCKED] Provenance failed (exit $provenanceExit) - command NOT executed." -ForegroundColor Red
     foreach ($line in $provenanceOutput) {
         $text = ([string]$line).Trim()
-        if ($text) { Write-Host "          $text" -ForegroundColor Yellow }
+        if ($text) { Write-Host "          $text" -ForegroundColor Cyan }
     }
     Complete-Run -Result BLOCKED -ExitCode $provenanceExit
 }
-Write-Host "[*] Provenance: OK" -ForegroundColor Cyan
+Write-Host "[*] Provenance: OK" -ForegroundColor Green
 
 # A bare "python" in -Command must never resolve to whatever PATH happens to
 # offer: lane 2 owns no .venv, so the system interpreter would silently run the
@@ -588,7 +588,7 @@ $Pwsh = ''
 if ($PowerShellPath) {
     if (-not (Test-Path -LiteralPath $PowerShellPath -PathType Leaf)) {
         Write-Host "[FATAL] -PowerShellPath not found: $PowerShellPath" -ForegroundColor Red
-        Write-Host "        Command NOT executed." -ForegroundColor Red
+        Write-Host "        Command NOT executed." -ForegroundColor Cyan
         Complete-Run -Result BLOCKED -ExitCode 2
     }
     $Pwsh = (Resolve-Path -LiteralPath $PowerShellPath).Path
@@ -596,9 +596,9 @@ if ($PowerShellPath) {
     $found = Get-Command -Name 'pwsh' -CommandType Application -ErrorAction SilentlyContinue
     if (-not $found) {
         Write-Host "[FATAL] PowerShell 7 (pwsh) not found - command NOT executed." -ForegroundColor Red
-        Write-Host "        PowerShell 7 is the canonical automation shell; there is no" -ForegroundColor Yellow
-        Write-Host "        fallback to Windows PowerShell. Install it, or pass" -ForegroundColor Yellow
-        Write-Host "        -PowerShellPath <absolute path>." -ForegroundColor Yellow
+        Write-Host "        PowerShell 7 is the canonical automation shell; there is no" -ForegroundColor Cyan
+        Write-Host "        fallback to Windows PowerShell. Install it, or pass" -ForegroundColor Cyan
+        Write-Host "        -PowerShellPath <absolute path>." -ForegroundColor Cyan
         Complete-Run -Result BLOCKED -ExitCode 2
     }
     $Pwsh = @($found)[0].Source
@@ -619,14 +619,25 @@ if ($PwshVersion) {
 }
 if ($PwshMajor -lt 7) {
     Write-Host "[FATAL] Not a usable PowerShell 7 executable: $Pwsh" -ForegroundColor Red
-    Write-Host "        Reported version: '$PwshVersion' - command NOT executed." -ForegroundColor Red
-    Write-Host "        There is no fallback to Windows PowerShell." -ForegroundColor Yellow
+    Write-Host "        Reported version: '$PwshVersion' - command NOT executed." -ForegroundColor Cyan
+    Write-Host "        There is no fallback to Windows PowerShell." -ForegroundColor Cyan
     Complete-Run -Result BLOCKED -ExitCode 2
 }
 
 Write-Host "[*] Shell: $Pwsh (PowerShell $PwshVersion)" -ForegroundColor Cyan
 if ($PlanBoundExecution) {
     $planPath = (Resolve-Path -LiteralPath $EvidencePlanPath).Path
+    # node_test uses the same plan-bound dispatcher; Python measures Node and
+    # validates structured per-member evidence before producing a receipt.
+    try {
+        $dispatchPlan = Get-Content -LiteralPath $planPath -Raw | ConvertFrom-Json
+        $dispatchBatch = @($dispatchPlan.batches | Where-Object { $_.id -eq $BatchId })
+        if ($dispatchBatch.Count -eq 1 -and $dispatchBatch[0].provider -eq 'node_test') {
+            Write-Host '[*] Node dispatch: built-in node --test / JUnit member evidence' -ForegroundColor Cyan
+        }
+    } catch {
+        # The executor below owns malformed-plan refusal and the result block.
+    }
     $serializedValue = if ($Serialized) { 'true' } else { 'false' }
     $executionArgs = @(
         '-m', 'Gepetto.E3.quality.execution',
@@ -649,8 +660,32 @@ if ($PlanBoundExecution) {
     $ChildExit = $LASTEXITCODE
 } else {
     Write-Host "[*] Running: $Command" -ForegroundColor Cyan
-    & $Pwsh -NoProfile -ExecutionPolicy Bypass -Command $Command
-    $ChildExit = $LASTEXITCODE
+    if ($GateName -eq 'T0') {
+        # Capture test output privately; the command and its exit code stay intact.
+        $testOutput = @(& $Pwsh -NoProfile -ExecutionPolicy Bypass -Command $Command 2>&1)
+        $ChildExit = $LASTEXITCODE
+        if ($ChildExit -eq 0) {
+            Write-Host '[OK] T0 command completed; no completeness claim' -ForegroundColor Green
+        } else {
+            Write-Host '[FAIL] T0 command failed; failing node unavailable' -ForegroundColor Red
+            $budget = 4000
+            $shown = 0
+            foreach ($line in @($testOutput | Select-Object -First 19)) {
+                $escaped = '| ' + (ConvertTo-Json -InputObject ([string]$line) -Compress)
+                $escaped = [regex]::Replace($escaped, '[^\x20-\x7e]', { param($m) '\u{0:x4}' -f [int][char]$m.Value })
+                if ($escaped.Length -gt $budget) { $escaped = $escaped.Substring(0, $budget) }
+                Write-Host $escaped -ForegroundColor Gray
+                $shown++
+                $budget -= $escaped.Length + 1
+                if ($budget -le 0) { break }
+            }
+            Write-Host ('| omitted_lines=' + [math]::Max(0, $testOutput.Count - $shown)) -ForegroundColor Gray
+        }
+        $testOutput = $null
+    } else {
+        & $Pwsh -NoProfile -ExecutionPolicy Bypass -Command $Command
+        $ChildExit = $LASTEXITCODE
+    }
 }
 
 # The exit code keeps its meaning exactly; the block only says out loud what it
