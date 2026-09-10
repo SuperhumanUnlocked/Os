@@ -66,6 +66,9 @@ from .execution import (
     _collect_batch_timing,
     _note_timing_failure,
     _result_detail,
+    _project_result,
+    _publish_receipt,
+    _bounded_diagnostic,
     _write_atomic,
     build_provider_invocation,
     catalog_digest_causes,
@@ -631,6 +634,7 @@ def execute_integration_batch(
         outcome = ProviderOutcome.EXECUTION_ERROR
         detail = "prepared candidate changed during provider execution"
     enforce_bound_member_coverage(plan, batch, outcome)
+    detail = _project_result(plan, batch, outcome, detail)
     if invocation.runtime_identity:
         detail = f"Node runtime={invocation.runtime_identity!r}; reporter=junit; {detail}"
     result = ProviderResult(
@@ -1025,9 +1029,7 @@ def _cli(argv: Sequence[str] | None = None) -> int:
                 canonical_python=Path(sys.executable).resolve(),
                 powershell_path=arguments.powershell.resolve(),
             )
-            _write_atomic(
-                arguments.output, canonical_json(receipt.to_dict()) + b"\n", root
-            )
+            _publish_receipt(arguments.output, receipt, plan, root)
             receipt_path = str(arguments.output)
             # RECEIPT_DIGEST/OUTCOME stay exactly as they were -- T3 consumers
             # already parse them; the D8 block is added alongside, not instead.
@@ -1077,14 +1079,14 @@ def _cli(argv: Sequence[str] | None = None) -> int:
             "PASS", 0, run_id, receipt_path, suppressed=owned_by_wrapper
         )
     except (ContractError, OSError) as error:
-        print(f"[BLOCKED] {error}", file=sys.stderr)
+        print("[BLOCKED] " + _bounded_diagnostic("failing_nodes=unavailable; omitted_nodes=0\n" + str(error)), file=sys.stderr)
         return emit_result_block(
             "BLOCKED", 2, run_id, "", suppressed=owned_by_wrapper
         )
-    except Exception:
+    except Exception as error:
         # A defect here is not a verdict about the candidate. The traceback is
         # preserved so the failure can be reported rather than guessed at.
-        traceback.print_exc()
+        print(_bounded_diagnostic(f"{type(error).__name__}: {error}; failing_nodes=unavailable; omitted_nodes=0\n" + traceback.format_exc()), file=sys.stderr)
         return emit_result_block(
             "ERROR", EXIT_ERROR, run_id, receipt_path,
             suppressed=owned_by_wrapper,

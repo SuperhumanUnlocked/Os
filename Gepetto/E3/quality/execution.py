@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import os
 import shlex
 import subprocess
@@ -84,6 +85,8 @@ from .member_coverage import (
     prepare_node_trace,
     provider_environment,
     trace_plugin_argv,
+    trace_retirement_candidates,
+    retire_node_trace,
 )
 from .source import collect_development_changeset
 from .node_test import NODE_TEST_PROVIDER, node_result, node_selectors, resolve_node_runtime, run_node
@@ -785,10 +788,67 @@ def _default_runner(argv: tuple[str, ...], cwd: Path) -> subprocess.CompletedPro
     )
 
 
+def _bounded_diagnostic(detail: str) -> str:
+    """Escape provider-controlled text; bound the first diagnostic, not validators."""
+    lines = str(detail).splitlines()
+    # Keep machine-derived identity ahead of selected provider text. Pytest's
+    # assertion lines and short summary survive even a long progress preamble.
+    metadata = [i for i, line in enumerate(lines[:2])
+                if "failing_nodes=" in line or line.startswith("provider exit=")]
+    useful = [i for i, line in enumerate(lines) if re.match(
+        r"^\s*(?:E\s+|>\s+|(?:FAILED|ERROR)\s+\S|"
+        r"(?:[\w.]+(?:Error|Exception|Failure)|Exception|SystemExit|KeyboardInterrupt):)", line)]
+    sections = [i for i, line in enumerate(lines)
+                if re.match(r"^=+.*(?:FAILURES|ERRORS|short test summary).*?=+$", line)]
+    start = sections[0] if sections and not useful else 0
+    order = list(dict.fromkeys([*metadata, *useful, *range(start, len(lines))]))
+    shown = []
+    budget = 4000
+    for i in order[:19]:
+        line = lines[i]
+        escaped = "| " + ascii(line)[1:-1]
+        shown.append(escaped[:budget])
+        budget -= len(shown[-1]) + 1
+        if budget <= 0:
+            break
+    shown.append(f"| omitted_lines={max(0, len(lines) - len(shown))}")
+    return "\n".join(shown)
+
+
+
 def _result_detail(completed: Any) -> str:
     stdout = str(getattr(completed, "stdout", "") or "")
     stderr = str(getattr(completed, "stderr", "") or "")
-    return (stdout + ("\n" if stdout and stderr else "") + stderr)[-16_384:]
+    raw = stdout + ("\n" if stdout and stderr else "") + stderr
+    return f"provider exit={getattr(completed, 'returncode', 'unavailable')}\n" + raw
+
+
+def _project_result(plan: EvidencePlan, batch: ProviderBatch,
+                    outcome: ProviderOutcome, detail: str) -> str:
+    if outcome is ProviderOutcome.PASS:
+        counts = ""
+        if batch.provider in PYTEST_FAMILY_PROVIDERS:
+            nodes = load_node_trace(node_trace_path(plan, batch)).nodes
+            counts = f"; reported_nodes={len(nodes)}"
+        elif batch.provider == NODE_TEST_PROVIDER:
+            # node_result supplies a validated aggregate before any diagnostic suffix.
+            match = re.search(r"Node tests: PASS=\d+ FAIL=\d+ SKIP=\d+; rc=0", detail)
+            counts = f"; {match.group(0)}" if match else ""
+        return f"PASS; validated_members={len(batch.members)}{counts}"
+    failing = []
+    if batch.provider in PYTEST_FAMILY_PROVIDERS:
+        try:
+            failing = sorted(node for node, record in
+                             load_node_trace(node_trace_path(plan, batch)).nodes.items()
+                             if record.outcome in ("failed", "error"))
+        except (ContractError, OSError):
+            pass
+    names = ", ".join(ascii(node)[:240] for node in failing[:5]) or "unavailable"
+    return _bounded_diagnostic(
+        f"{outcome.value}; failing_nodes={names}; omitted_nodes={max(0, len(failing) - 5)}\n"
+        + detail
+    )
+
 
 
 # --- gate cost capture (BL-138 AP-6) -------------------------------------
@@ -877,7 +937,7 @@ class _BatchProgress:
         if self._thread is None:
             return
         self._stop.set()
-        self._thread.join(timeout=2.0)
+        self._thread.join()
         try:
             self._draw(final=True)
             trace = load_node_trace(self.trace)
@@ -1145,6 +1205,7 @@ def execute_plan_batch(
         outcome = ProviderOutcome.EXECUTION_ERROR
         detail = "development identity changed during provider execution"
     enforce_bound_member_coverage(plan, batch, outcome)
+    detail = _project_result(plan, batch, outcome, detail)
     if invocation.runtime_identity:
         detail = f"Node runtime={invocation.runtime_identity!r}; reporter=junit; {detail}"
 
@@ -1281,6 +1342,25 @@ def _write_atomic(path: Path, payload: bytes, lane_root: Path) -> None:
             temporary.unlink()
 
 
+def _publish_receipt(output: Path, receipt: ExecutionReceipt,
+                     plan: EvidencePlan, lane_root: Path) -> None:
+    candidates = ()
+    if receipt.provider_result.passed:
+        try:
+            batch = next(item for item in plan.batches if item.id == receipt.batch_id)
+            candidates = trace_retirement_candidates(plan, batch)
+        except Exception as error:
+            print("[WARN] PASS trace retained: " + _bounded_diagnostic(str(error)), file=sys.stderr)
+    _write_atomic(output, canonical_json(receipt.to_dict()) + b"\n", lane_root)
+    if candidates:
+        try:
+            retire_node_trace(candidates)
+        except Exception as error:
+            print("[WARN] PASS trace retained: " + _bounded_diagnostic(str(error)), file=sys.stderr)
+    label = "OK" if receipt.provider_result.passed else "FAIL"
+    print(f"[{label}] Batch proof: " + receipt.provider_result.detail, file=sys.stderr)
+
+
 def _cli(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--plan", required=True, type=Path)
@@ -1352,7 +1432,7 @@ def _cli(argv: Sequence[str] | None = None) -> int:
             run_id=run_id,
             timing_output=output,
         )
-        _write_atomic(output, canonical_json(receipt.to_dict()) + b"\n", lane_root)
+        _publish_receipt(output, receipt, plan, lane_root)
         passed = receipt.provider_result.passed
         return emit_result_block(
             _RESULT_PASS if passed else _RESULT_FAIL,
@@ -1362,17 +1442,17 @@ def _cli(argv: Sequence[str] | None = None) -> int:
             suppressed=owned_by_wrapper,
         )
     except ContractError as error:
-        print(f"[BLOCKED] {error}", file=sys.stderr)
+        print("[BLOCKED] " + _bounded_diagnostic("failing_nodes=unavailable; omitted_nodes=0\n" + str(error)), file=sys.stderr)
         # A refusal writes no receipt, so the path is deliberately empty rather
         # than pointing at a file that was never created.
         return emit_result_block(
             _RESULT_BLOCKED, 2, run_id, "", suppressed=owned_by_wrapper
         )
-    except Exception:
+    except Exception as error:
         # Anything that is not a ContractError is a defect in this module, not a
         # verdict about the batch. The traceback is preserved -- swallowing it
         # would leave the operator with a bare exit code and nothing to report.
-        traceback.print_exc()
+        print(_bounded_diagnostic(f"{type(error).__name__}: {error}; failing_nodes=unavailable; omitted_nodes=0\n" + traceback.format_exc()), file=sys.stderr)
         return emit_result_block(
             _RESULT_ERROR, EXIT_ERROR, run_id, "", suppressed=owned_by_wrapper
         )

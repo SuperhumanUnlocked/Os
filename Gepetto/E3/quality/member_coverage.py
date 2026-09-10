@@ -26,6 +26,7 @@ explicit ``-p`` after the quality directory is placed on PYTHONPATH.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import tempfile
@@ -102,6 +103,36 @@ def prepare_node_trace(plan: EvidencePlan, batch: ProviderBatch) -> Path | None:
     for marker in path.parent.glob(path.name + ".collected.*"):
         marker.unlink()
     return path
+
+
+def _trace_stamp(path: Path) -> tuple[int, int, str]:
+    info = path.lstat()
+    if path.is_symlink() or getattr(info, "st_file_attributes", 0) & 0x400:
+        raise ContractError(f"trace retirement refuses a reparse point: {path}")
+    return info.st_ino, info.st_mtime_ns, hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def trace_retirement_candidates(plan: EvidencePlan, batch: ProviderBatch
+                                ) -> tuple[tuple[Path, tuple[int, int, str]], ...]:
+    """Snapshot only validated invocation files after all in-process consumers."""
+    if batch.provider not in PYTEST_FAMILY_PROVIDERS:
+        return ()
+    path = node_trace_path(plan, batch)
+    if path.parent.resolve() != path.parent.absolute():
+        raise ContractError(f"trace retirement refuses a redirected parent: {path.parent}")
+    require_bound_member_coverage(plan, batch)
+    paths = [path, progress_path(path), *path.parent.glob(path.name + ".shard.*"),
+             *path.parent.glob(path.name + ".collected.*")]
+    return tuple((item, _trace_stamp(item)) for item in paths if item.exists())
+
+
+def retire_node_trace(candidates: tuple[tuple[Path, tuple[int, int, str]], ...]) -> None:
+    """Called only after durable PASS publication; changed files remain untouched."""
+    for path, stamp in candidates:
+        if _trace_stamp(path) != stamp:
+            raise ContractError(f"trace changed before retirement: {path}")
+    for path, _stamp in candidates:
+        path.unlink()
 
 
 def trace_path_from_argv(argv: Sequence[str]) -> Path | None:

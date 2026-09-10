@@ -58,7 +58,7 @@ function Invoke-T3Plan($state) {
         return $false
     }
     if ($run.Code -ne 0) {
-        Write-Host ("  [BLOCK] " + ("candidate-bound T3 plan creation failed (exit $($run.Code))")) -ForegroundColor Cyan
+        Write-Host ("  [BLOCK] " + ("candidate-bound T3 plan creation failed (exit $($run.Code))")) -ForegroundColor Red
         return $false
     }
     <# Two failures with nothing in common, so two boundaries. Reading the plan
@@ -77,42 +77,42 @@ function Invoke-T3Plan($state) {
         $payload.policy = $PRODUCTION_T3_POLICY
         $payload.batches = (Get-PlanBatchRecord $plan)
     } catch {
-        Write-Host ("  [BLOCK] " + ("created T3 plan is unreadable: $($_.Exception.Message)")) -ForegroundColor Cyan
+        Write-Host ("  [BLOCK] " + ("created T3 plan is unreadable: $($_.Exception.Message)")) -ForegroundColor Red
         return $false
     }
     try {
         Write-ControlState $state
     } catch {
-        Write-Host ("  [BLOCK] " + ("T3 plan created but the run could not record it: $($_.Exception.Message)")) -ForegroundColor Cyan
+        Write-Host ("  [BLOCK] " + ("T3 plan created but the run could not record it: $($_.Exception.Message)")) -ForegroundColor Red
         Write-Host "        The plan itself is intact at $script:PlanPath." -ForegroundColor Cyan
         return $false
     }
-    Write-Host ("  [OK] " + ("fresh T3 plan $($payload.plan.plan_digest.Substring(0,19))")) -ForegroundColor Cyan
+    Write-Host ("  [OK] " + ("fresh T3 plan $($payload.plan.plan_digest.Substring(0,19))")) -ForegroundColor Green
     return $true
 }
 
 function Invoke-T3Validation($state, [string]$candidate, [string]$owner) {
     $payload = Get-StatePayload $state
     if (-not (Test-Path -LiteralPath $script:PlanPath -PathType Leaf)) {
-        Write-Host ("  [BLOCK] " + ("T3 EvidencePlan not found: $script:PlanPath")) -ForegroundColor Cyan
+        Write-Host ("  [BLOCK] " + ("T3 EvidencePlan not found: $script:PlanPath")) -ForegroundColor Red
         return $false
     }
     if (-not (Test-Path -LiteralPath $script:BundlePath -PathType Leaf)) {
-        Write-Host ("  [BLOCK] " + ("T3 evidence bundle not found: $script:BundlePath")) -ForegroundColor Cyan
+        Write-Host ("  [BLOCK] " + ("T3 evidence bundle not found: $script:BundlePath")) -ForegroundColor Red
         return $false
     }
     try {
         $plan = Get-Content -LiteralPath $script:PlanPath -Raw | ConvertFrom-Json
     } catch {
-        Write-Host ("  [BLOCK] " + ("T3 EvidencePlan is unreadable: $($_.Exception.Message)")) -ForegroundColor Cyan
+        Write-Host ("  [BLOCK] " + ("T3 EvidencePlan is unreadable: $($_.Exception.Message)")) -ForegroundColor Red
         return $false
     }
     if ($plan.plan_digest -ne $payload.plan.plan_digest) {
-        Write-Host ("  [BLOCK] " + ('T3 EvidencePlan does not match the plan recorded at prepare')) -ForegroundColor Cyan
+        Write-Host ("  [BLOCK] " + ('T3 EvidencePlan does not match the plan recorded at prepare')) -ForegroundColor Red
         return $false
     }
     if ($plan.catalog_digest -ne $payload.plan.catalog_digest) {
-        Write-Host ("  [BLOCK] " + ('T3 EvidencePlan catalog does not match the catalog recorded at prepare')) -ForegroundColor Cyan
+        Write-Host ("  [BLOCK] " + ('T3 EvidencePlan catalog does not match the catalog recorded at prepare')) -ForegroundColor Red
         return $false
     }
     $run = Invoke-CanonicalPython @(
@@ -129,10 +129,10 @@ function Invoke-T3Validation($state, [string]$candidate, [string]$owner) {
         return $false
     }
     if ($run.Code -ne 0) {
-        Write-Host ("  [BLOCK] " + ("candidate-bound T3 bundle validation failed (exit $($run.Code))")) -ForegroundColor Cyan
+        Write-Host ("  [BLOCK] " + ("candidate-bound T3 bundle validation failed (exit $($run.Code))")) -ForegroundColor Red
         return $false
     }
-    Write-Host ("  [OK] " + ('candidate-bound T3 evidence bundle PASS')) -ForegroundColor Cyan
+    Write-Host ("  [OK] " + ('candidate-bound T3 evidence bundle PASS')) -ForegroundColor Green
     return $true
 }
 
@@ -150,17 +150,17 @@ function Cmd-Prepare {
     $label = 'prepare'
     if ($Orchestrated) { $label = 'integrate start' }
     if (-not $ExecutionOwner) {
-        Write-Host ("  [BLOCK] " + ("$label requires -EvidencePlanPath and -ExecutionOwner")) -ForegroundColor Cyan
+        Write-Host ("  [BLOCK] " + ("$label requires -EvidencePlanPath and -ExecutionOwner")) -ForegroundColor Red
         return $EXIT_ILLEGAL
     }
     $script:PlanPath = Resolve-PlanPath
     if (-not $script:PlanPath) {
-        Write-Host ("  [BLOCK] " + ("$label requires -EvidencePlanPath and -ExecutionOwner")) -ForegroundColor Cyan
+        Write-Host ("  [BLOCK] " + ("$label requires -EvidencePlanPath and -ExecutionOwner")) -ForegroundColor Red
         Write-Host '        (-OutputRoot may stand in for -EvidencePlanPath)' -ForegroundColor Gray
         return $EXIT_ILLEGAL
     }
     if ($EvidenceBundlePath) {
-        Write-Host ("  [BLOCK] " + ('-EvidenceBundlePath is valid only for verify')) -ForegroundColor Cyan
+        Write-Host ("  [BLOCK] " + ('-EvidenceBundlePath is valid only for verify')) -ForegroundColor Red
         return $EXIT_ILLEGAL
     }
     if (-not (Test-ExternalOutput $script:PlanPath 'T3 EvidencePlan')) { return $EXIT_ILLEGAL }
@@ -168,18 +168,18 @@ function Cmd-Prepare {
     $returnBranch = Get-CheckedOutBranch
     if (-not (Invoke-Preflight -branch $branch)) { return $EXIT_BLOCKED }
     if (-not $returnBranch -or (Get-CheckedOutBranch) -cne $returnBranch) {
-        Write-Host ("  [BLOCK] " + ('integration return branch changed during preflight')) -ForegroundColor Cyan
+        Write-Host ("  [BLOCK] " + ('integration return branch changed during preflight')) -ForegroundColor Red
         return $EXIT_BLOCKED
     }
 
     Write-Step "fetch $Remote while on return branch '$returnBranch'"
     Invoke-Git @('fetch', $Remote) -AllowFail | Out-Null
     if ($script:LastGitExit -ne 0) {
-        Write-Host ("  [BLOCK] " + ("fetch $Remote failed; still on return branch '$returnBranch'")) -ForegroundColor Cyan
+        Write-Host ("  [BLOCK] " + ("fetch $Remote failed; still on return branch '$returnBranch'")) -ForegroundColor Red
         return $EXIT_BLOCKED
     }
     if ((Get-CheckedOutBranch) -cne $returnBranch) {
-        Write-Host ("  [BLOCK] " + ('integration return branch changed during fetch')) -ForegroundColor Cyan
+        Write-Host ("  [BLOCK] " + ('integration return branch changed during fetch')) -ForegroundColor Red
         return $EXIT_BLOCKED
     }
     <# D14 + concept 2.3: the last point at which nothing has been mutated yet and
@@ -209,7 +209,7 @@ function Cmd-Prepare {
         -Hashes (New-StateHashes $branch $returnBranch) -Extra (New-IntegratePayload)
     $state.run_id = $script:InvocationRunId
     if (-not (New-ControlStateAcquisition $state)) {
-        Write-Host ("  [BLOCK] " + ("another run acquired the control state first: $script:StatePath")) -ForegroundColor Cyan
+        Write-Host ("  [BLOCK] " + ("another run acquired the control state first: $script:StatePath")) -ForegroundColor Red
         return $EXIT_BLOCKED
     }
     Set-BoundRunId $state
@@ -221,12 +221,12 @@ function Cmd-Prepare {
     else { Set-PayloadField $payload 'entry' $ENTRY_PREPARE }
     Set-PayloadField $payload 'execution_owner' $ExecutionOwner
     Set-PayloadField $payload 'payload_root' (Split-Path -Parent $script:PlanPath)
-    Write-Host ("  [OK] " + ("run $($state.run_id) acquired (return branch $returnBranch at $($state.state_hashes.return_tip))")) -ForegroundColor Cyan
+    Write-Host ("  [OK] " + ("run $($state.run_id) acquired (return branch $returnBranch at $($state.state_hashes.return_tip))")) -ForegroundColor Green
 
     Write-Step "switch to $MasterRef"
     $switched = Invoke-Git @('switch', $MasterRef) -AllowFail
     if ($script:LastGitExit -ne 0) {
-        Write-Host ("  [BLOCK] " + ("could not switch to $MasterRef")) -ForegroundColor Cyan
+        Write-Host ("  [BLOCK] " + ("could not switch to $MasterRef")) -ForegroundColor Red
         Write-GitDetail $switched
         if (-not (Invoke-AbortContract $state)) { return $EXIT_BLOCKED }
         return $EXIT_BLOCKED
@@ -235,13 +235,13 @@ function Cmd-Prepare {
     Write-Step "fast-forward $MasterRef"
     $ff = Invoke-Git @('merge', '--ff-only', ($Remote + '/' + $MasterRef)) -AllowFail
     if ($script:LastGitExit -ne 0) {
-        Write-Host ("  [BLOCK] " + ("$MasterRef could not be fast-forwarded - diverged from $Remote")) -ForegroundColor Cyan
+        Write-Host ("  [BLOCK] " + ("$MasterRef could not be fast-forwarded - diverged from $Remote")) -ForegroundColor Red
         Write-GitDetail $ff
         if (-not (Invoke-AbortContract $state)) { return $EXIT_BLOCKED }
         return $EXIT_BLOCKED
     }
     $masterSha = Invoke-Git @('rev-parse', $MasterRef)
-    Write-Host ("  [OK] " + ("$MasterRef at $masterSha")) -ForegroundColor Cyan
+    Write-Host ("  [OK] " + ("$MasterRef at $masterSha")) -ForegroundColor Green
 
     Write-Step "merge $branch --no-ff --no-commit"
     $merged = Invoke-Git @('merge', '--no-ff', '--no-commit', $branch) -AllowFail
@@ -250,7 +250,7 @@ function Cmd-Prepare {
            can still fail for reasons that are not conflicts - a held index lock,
            an untracked file in the way. Both land here and both are restored by
            the same D16 contract, which is why it tolerates "no merge to abort". #>
-        Write-Host ("  [BLOCK] " + ("merge $branch failed - restoring return branch '$returnBranch'")) -ForegroundColor Cyan
+        Write-Host ("  [BLOCK] " + ("merge $branch failed - restoring return branch '$returnBranch'")) -ForegroundColor Red
         Write-GitDetail $merged
         if (-not (Invoke-AbortContract $state)) { return $EXIT_BLOCKED }
         Write-Host "phase: $PHASE_ABORTED (run closed)" -ForegroundColor Cyan
@@ -268,7 +268,7 @@ function Cmd-Prepare {
     $payload.policy = $PRODUCTION_T3_POLICY
     $state.state_hashes = New-StateHashes $branch $returnBranch
     Write-ControlState $state
-    Write-Host ("  [OK] " + ("candidate fingerprint $($candidate.Substring(0,12))")) -ForegroundColor Cyan
+    Write-Host ("  [OK] " + ("candidate fingerprint $($candidate.Substring(0,12))")) -ForegroundColor Green
 
     Write-Step 'create fresh candidate-bound T3 EvidencePlan'
     if (-not (Invoke-T3Plan $state)) {
@@ -304,15 +304,15 @@ function Cmd-Verify {
     $payload = Get-StatePayload $state
     $problems = @()
     if (-not (Get-ValidatedReturnBranch $state)) {
-        Write-Host ("  [BLOCK] " + ('control state has no valid non-master return branch')) -ForegroundColor Cyan
+        Write-Host ("  [BLOCK] " + ('control state has no valid non-master return branch')) -ForegroundColor Red
         return $EXIT_ILLEGAL
     }
     if ($null -eq $payload.plan -or -not $payload.plan.plan_digest -or -not $payload.plan.catalog_digest) {
-        Write-Host ("  [BLOCK] " + ('control state has no candidate-bound T3 EvidencePlan')) -ForegroundColor Cyan
+        Write-Host ("  [BLOCK] " + ('control state has no candidate-bound T3 EvidencePlan')) -ForegroundColor Red
         return $EXIT_ILLEGAL
     }
     if ($payload.policy -ne $PRODUCTION_T3_POLICY) {
-        Write-Host ("  [BLOCK] " + ('control state does not carry the mandatory production T3 policy')) -ForegroundColor Cyan
+        Write-Host ("  [BLOCK] " + ('control state does not carry the mandatory production T3 policy')) -ForegroundColor Red
         return $EXIT_ILLEGAL
     }
     <# The owner is a RECORDED fact of the run, so verify asks for it only when
@@ -322,7 +322,7 @@ function Cmd-Verify {
     $owner = $ExecutionOwner
     if (-not $owner) { $owner = Get-PayloadField $payload 'execution_owner' }
     if (-not $BundlePath -or -not $owner) {
-        Write-Host ("  [BLOCK] " + ('verify requires -EvidenceBundlePath and -ExecutionOwner')) -ForegroundColor Cyan
+        Write-Host ("  [BLOCK] " + ('verify requires -EvidenceBundlePath and -ExecutionOwner')) -ForegroundColor Red
         Write-Host '        (-EvidencePlanPath is optional: the run recorded its plan path)' -ForegroundColor Gray
         return $EXIT_ILLEGAL
     }
@@ -334,7 +334,7 @@ function Cmd-Verify {
     if ($EvidencePlanPath) {
         $given = [System.IO.Path]::GetFullPath($EvidencePlanPath)
         if ($given -ne $recordedPlan) {
-            Write-Host ("  [BLOCK] " + ('-EvidencePlanPath does not match the plan this run locked')) -ForegroundColor Cyan
+            Write-Host ("  [BLOCK] " + ('-EvidencePlanPath does not match the plan this run locked')) -ForegroundColor Red
             Write-Host "        recorded: $recordedPlan" -ForegroundColor Cyan
             Write-Host "        given:    $given" -ForegroundColor Cyan
             return $EXIT_BLOCKED
@@ -347,33 +347,33 @@ function Cmd-Verify {
     $current = Get-CandidateFingerprint
     if ($current -ne $payload.candidate) {
         $problems += 'candidate fingerprint changed since prepare'
-        Write-Host ("  [BLOCK] " + ('candidate fingerprint changed since prepare')) -ForegroundColor Cyan
+        Write-Host ("  [BLOCK] " + ('candidate fingerprint changed since prepare')) -ForegroundColor Red
     } else {
-        Write-Host ("  [OK] " + ('candidate fingerprint unchanged')) -ForegroundColor Cyan
+        Write-Host ("  [OK] " + ('candidate fingerprint unchanged')) -ForegroundColor Green
     }
 
     $unmerged = Invoke-Git @('diff', '--name-only', '--diff-filter=U')
     if ($unmerged) {
         $problems += 'unresolved index entries'
-        Write-Host ("  [BLOCK] " + ('unresolved index entries')) -ForegroundColor Cyan
+        Write-Host ("  [BLOCK] " + ('unresolved index entries')) -ForegroundColor Red
     } else {
-        Write-Host ("  [OK] " + ('index fully resolved')) -ForegroundColor Cyan
+        Write-Host ("  [OK] " + ('index fully resolved')) -ForegroundColor Green
     }
 
     $unstaged = Invoke-Git @('diff', '--name-only')
     if ($unstaged) {
         $problems += 'unstaged changes to tracked files'
-        Write-Host ("  [BLOCK] " + ('unstaged changes to tracked files')) -ForegroundColor Cyan
+        Write-Host ("  [BLOCK] " + ('unstaged changes to tracked files')) -ForegroundColor Red
     } else {
-        Write-Host ("  [OK] " + ('no unstaged tracked changes')) -ForegroundColor Cyan
+        Write-Host ("  [OK] " + ('no unstaged tracked changes')) -ForegroundColor Green
     }
 
     $untracked = Invoke-Git @('ls-files', '--others', '--exclude-standard')
     if ($untracked) {
         $problems += 'new non-ignored untracked file(s)'
-        Write-Host ("  [BLOCK] " + ('new non-ignored untracked file(s)')) -ForegroundColor Cyan
+        Write-Host ("  [BLOCK] " + ('new non-ignored untracked file(s)')) -ForegroundColor Red
     } else {
-        Write-Host ("  [OK] " + ('no new untracked files')) -ForegroundColor Cyan
+        Write-Host ("  [OK] " + ('no new untracked files')) -ForegroundColor Green
     }
 
     <# D5: the fetch comes first so the comparison is against the real remote, and
@@ -388,8 +388,8 @@ function Cmd-Verify {
 
     if ($problems.Count -gt 0) {
         Write-Host ""
-        Write-Host "VERIFY FAILED ($($problems.Count)):" -ForegroundColor Cyan
-        foreach ($problem in $problems) { Write-Host "  - $problem" -ForegroundColor Cyan }
+        Write-Host "VERIFY FAILED ($($problems.Count)):" -ForegroundColor Red
+        foreach ($problem in $problems) { Write-Host "  - $problem" -ForegroundColor Red }
         Write-Host "Run stays at $PHASE_INTEGRATING. Fix, or run 'abort'." -ForegroundColor Gray
         return $EXIT_BLOCKED
     }
@@ -421,7 +421,7 @@ function Cmd-Abort {
        state left to return to, and the operator has to be told that rather than
        shown a list of phases abort happens to accept. #>
     if ($null -ne $state -and $PENDING_PHASES -ccontains [string]$state.phase) {
-        Write-Host ("  [BLOCK] " + ("abort is not valid from '$($state.phase)' (D18)")) -ForegroundColor Cyan
+        Write-Host ("  [BLOCK] " + ("abort is not valid from '$($state.phase)' (D18)")) -ForegroundColor Red
         Write-Host '        This run performed a mutation that may already have reached the' -ForegroundColor Cyan
         Write-Host '        remote, so there is no pre-run state to restore and no published' -ForegroundColor Cyan
         Write-Host '        mutation is ever rolled back automatically.' -ForegroundColor Cyan
@@ -462,7 +462,7 @@ function Cmd-Release {
     $payload = Get-StatePayload $state
     $returnBranch = Get-ValidatedReturnBranch $state
     if (-not $returnBranch) {
-        Write-Host ("  [BLOCK] " + ('control state has no valid non-master return branch')) -ForegroundColor Cyan
+        Write-Host ("  [BLOCK] " + ('control state has no valid non-master return branch')) -ForegroundColor Red
         return $EXIT_ILLEGAL
     }
 
@@ -470,7 +470,7 @@ function Cmd-Release {
     $head = Invoke-Git @('rev-parse', 'HEAD')
     $parents = (Invoke-Git @('rev-list', '--parents', '-n', '1', 'HEAD')) -split "\s+"
     if ($parents.Count -lt 3) {
-        Write-Host ("  [BLOCK] " + ("HEAD is not a merge commit - the operator's merge commit is missing")) -ForegroundColor Cyan
+        Write-Host ("  [BLOCK] " + ("HEAD is not a merge commit - the operator's merge commit is missing")) -ForegroundColor Red
         Write-Host "        Run 'git commit --no-edit' first, then release." -ForegroundColor Gray
         return $EXIT_BLOCKED
     }
@@ -480,21 +480,21 @@ function Cmd-Release {
        recorded SHAs are checked - a merge of the right master with the wrong
        target tip is exactly as wrong as the reverse. #>
     if ($parents[1] -ne $state.state_hashes.head) {
-        Write-Host ("  [BLOCK] " + ("merge commit's first parent $($parents[1]) != the master this run tested $($state.state_hashes.head)")) -ForegroundColor Cyan
+        Write-Host ("  [BLOCK] " + ("merge commit's first parent $($parents[1]) != the master this run tested $($state.state_hashes.head)")) -ForegroundColor Red
         return $EXIT_BLOCKED
     }
     if ($parents[2] -ne $state.state_hashes.target_tip) {
-        Write-Host ("  [BLOCK] " + ("merge commit's second parent $($parents[2]) != the target tip this run merged $($state.state_hashes.target_tip)")) -ForegroundColor Cyan
+        Write-Host ("  [BLOCK] " + ("merge commit's second parent $($parents[2]) != the target tip this run merged $($state.state_hashes.target_tip)")) -ForegroundColor Red
         return $EXIT_BLOCKED
     }
-    Write-Host ("  [OK] " + ("merge commit $head on top of the tested master, carrying the verified target tip")) -ForegroundColor Cyan
+    Write-Host ("  [OK] " + ("merge commit $head on top of the tested master, carrying the verified target tip")) -ForegroundColor Green
 
     $current = Get-CandidateFingerprint
     if ($current -ne $payload.candidate) {
-        Write-Host ("  [BLOCK] " + ('released tree does not match the verified candidate fingerprint')) -ForegroundColor Cyan
+        Write-Host ("  [BLOCK] " + ('released tree does not match the verified candidate fingerprint')) -ForegroundColor Red
         return $EXIT_BLOCKED
     }
-    Write-Host ("  [OK] " + ('candidate fingerprint matches')) -ForegroundColor Cyan
+    Write-Host ("  [OK] " + ('candidate fingerprint matches')) -ForegroundColor Green
 
     Close-ControlState $state $PHASE_RELEASED | Out-Null
     Write-Host "phase: $PHASE_RELEASED (run closed and archived)" -ForegroundColor Cyan
@@ -524,7 +524,7 @@ function Get-ShellPrivilege {
         }
         return $PRIVILEGE_STANDARD
     } catch {
-        Write-Host ("  [BLOCK] " + ("cannot determine this shell's execution privilege: $($_.Exception.Message)")) -ForegroundColor Cyan
+        Write-Host ("  [BLOCK] " + ("cannot determine this shell's execution privilege: $($_.Exception.Message)")) -ForegroundColor Red
         Write-Host '        A batch run in an unproven context is not evidence (master.md 6.2).' -ForegroundColor Cyan
         return ''
     }
@@ -538,7 +538,7 @@ function Test-ShellPrivilege([string]$Required, [string]$Command) {
     $actual = Get-ShellPrivilege
     if (-not $actual) { return $false }
     if ($actual -ceq $Required) { return $true }
-    Write-Host ("  [BLOCK] " + ("'$Command' must run at $($Required.ToUpperInvariant()) privilege; this shell holds $($actual.ToUpperInvariant())")) -ForegroundColor Cyan
+    Write-Host ("  [BLOCK] " + ("'$Command' must run at $($Required.ToUpperInvariant()) privilege; this shell holds $($actual.ToUpperInvariant())")) -ForegroundColor Red
     Write-Host '        Execution authority belongs to the batch, not to the gate (master.md 6.2):' -ForegroundColor Cyan
     Write-Host '        a batch executed in the wrong context does not count as evidence.' -ForegroundColor Cyan
     return $false
@@ -595,11 +595,11 @@ function Get-ContinueCommand {
 function Test-OrchestratedRun($state, [string]$command) {
     $payload = Get-StatePayload $state
     if ([string]$state.operation_kind -cne $KIND_INTEGRATE) {
-        Write-Host ("  [BLOCK] " + ("'$command' acts only on an integrate run; this one is '$($state.operation_kind)'")) -ForegroundColor Cyan
+        Write-Host ("  [BLOCK] " + ("'$command' acts only on an integrate run; this one is '$($state.operation_kind)'")) -ForegroundColor Red
         return $false
     }
     if ((Get-PayloadField $payload 'entry') -cne $ENTRY_INTEGRATE) {
-        Write-Host ("  [BLOCK] " + ("'$command' continues a run opened by 'integrate start'; this one was opened by 'prepare'")) -ForegroundColor Cyan
+        Write-Host ("  [BLOCK] " + ("'$command' continues a run opened by 'integrate start'; this one was opened by 'prepare'")) -ForegroundColor Red
         Write-Host '        A hand-driven run has no recorded payload convention, so there are no' -ForegroundColor Cyan
         Write-Host '        receipts to find. Finish it the way it was started (master.md 6.4):' -ForegroundColor Cyan
         Write-Host '        execute each printed batch, assemble, then run verify with the bundle.' -ForegroundColor Cyan
@@ -666,7 +666,7 @@ function Invoke-IntegrateBatch($state, $batch) {
     $id = Get-BatchField $batch 'id'
     $receipt = Get-BatchReceiptPath $state $batch
     if (-not $receipt) {
-        Write-Host ("  [BLOCK] " + ("the run records no payload directory, so batch $id has no receipt path")) -ForegroundColor Cyan
+        Write-Host ("  [BLOCK] " + ("the run records no payload directory, so batch $id has no receipt path")) -ForegroundColor Red
         return $false
     }
     if (-not (Test-ExternalOutput $receipt 'T3 receipt')) { return $false }
@@ -677,7 +677,7 @@ function Invoke-IntegrateBatch($state, $batch) {
     $shell = ''
     try { $shell = [string](Get-Process -Id $PID).Path } catch { $shell = '' }
     if (-not $shell) {
-        Write-Host ("  [BLOCK] " + ('cannot resolve this PowerShell executable for the provider context')) -ForegroundColor Cyan
+        Write-Host ("  [BLOCK] " + ('cannot resolve this PowerShell executable for the provider context')) -ForegroundColor Red
         return $false
     }
     Write-Step ("execute {0} ({1}, {2})" -f $id, (Get-BatchField $batch 'provider'), (Get-BatchField $batch 'privilege'))
@@ -695,7 +695,7 @@ function Invoke-IntegrateBatch($state, $batch) {
     if ($run.Code -ne 0) {
         Set-BatchField $batch 'status' $BATCH_FAIL
         Set-BatchField $batch 'receipt' ''
-        Write-Host ("  [BLOCK] " + ("T3 batch $id did not PASS (exit $($run.Code))")) -ForegroundColor Cyan
+        Write-Host ("  [BLOCK] " + ("T3 batch $id did not PASS (exit $($run.Code))")) -ForegroundColor Red
         return $false
     }
     Set-BatchField $batch 'status' $BATCH_PASS
@@ -704,7 +704,7 @@ function Invoke-IntegrateBatch($state, $batch) {
        handoff, and every `integrate elevated`, produce a receipt and no bundle -
        naming nothing there would lose the only file the invocation wrote. #>
     $script:ReceiptPath = $receipt
-    Write-Host ("  [OK] " + ("batch $id PASS")) -ForegroundColor Cyan
+    Write-Host ("  [OK] " + ("batch $id PASS")) -ForegroundColor Green
     Write-Host "        receipt: $receipt" -ForegroundColor Gray
     return $true
 }
@@ -730,13 +730,13 @@ function Complete-Integration($state) {
         $receipts += $receipt
     }
     if ($missing.Count -gt 0) {
-        Write-Host ("  [BLOCK] " + ("this run has no receipt for $($missing.Count) of its batches")) -ForegroundColor Cyan
+        Write-Host ("  [BLOCK] " + ("this run has no receipt for $($missing.Count) of its batches")) -ForegroundColor Red
         foreach ($id in $missing) { Write-Host "        $id" -ForegroundColor Cyan }
         return $EXIT_BLOCKED
     }
     $bundle = Get-RunBundlePath $state
     if (-not $bundle) {
-        Write-Host ("  [BLOCK] " + ('the run records no payload directory, so it has no bundle path')) -ForegroundColor Cyan
+        Write-Host ("  [BLOCK] " + ('the run records no payload directory, so it has no bundle path')) -ForegroundColor Red
         return $EXIT_ILLEGAL
     }
     if (-not (Test-ExternalOutput $bundle 'T3 evidence bundle')) { return $EXIT_ILLEGAL }
@@ -754,13 +754,13 @@ function Complete-Integration($state) {
     $assembleArgs += @('--output', $bundle)
     $run = Invoke-CanonicalPython $assembleArgs
     if ($run.Code -ne 0) {
-        Write-Host ("  [BLOCK] " + ("candidate-bound T3 bundle assembly failed (exit $($run.Code))")) -ForegroundColor Cyan
+        Write-Host ("  [BLOCK] " + ("candidate-bound T3 bundle assembly failed (exit $($run.Code))")) -ForegroundColor Red
         Write-Host "Run stays at $PHASE_INTEGRATING. Fix the evidence, or run 'abort'." -ForegroundColor Gray
         return $EXIT_BLOCKED
     }
     Set-PayloadField $payload 'bundle' $bundle
     Write-ControlState $state
-    Write-Host ("  [OK] " + ("bundle assembled: $bundle")) -ForegroundColor Cyan
+    Write-Host ("  [OK] " + ("bundle assembled: $bundle")) -ForegroundColor Green
 
     <# Verify is not re-implemented here. The candidate check, the mutation
        sentinels, the D5 re-read and the independent bundle validation are the
@@ -783,7 +783,7 @@ function Invoke-IntegrateOrchestration($state) {
     $payload = Get-StatePayload $state
     $batches = @($payload.batches)
     if ($batches.Count -eq 0) {
-        Write-Host ("  [BLOCK] " + ('the run recorded no T3 provider batches')) -ForegroundColor Cyan
+        Write-Host ("  [BLOCK] " + ('the run recorded no T3 provider batches')) -ForegroundColor Red
         return $EXIT_BLOCKED
     }
 
@@ -792,7 +792,7 @@ function Invoke-IntegrateOrchestration($state) {
         if ((Get-BatchField $batch 'privilege') -cne $PRIVILEGE_STANDARD) { continue }
         $receipt = Get-BatchReceiptPath $state $batch
         if ($receipt -and (Test-Path -LiteralPath $receipt -PathType Leaf)) {
-            Write-Host ("  [OK] " + ("batch $(Get-BatchField $batch 'id') already receipted by this run")) -ForegroundColor Cyan
+            Write-Host ("  [OK] " + ("batch $(Get-BatchField $batch 'id') already receipted by this run")) -ForegroundColor Green
             continue
         }
         if (-not (Invoke-IntegrateBatch $state $batch)) {
@@ -852,7 +852,7 @@ function Cmd-IntegrateContinue {
     Set-BoundRunId $state
     if (-not (Test-OrchestratedRun $state 'integrate continue')) { return $EXIT_ILLEGAL }
     if ($RunId -and $RunId -cne [string]$state.run_id) {
-        Write-Host ("  [BLOCK] " + ('-RunId does not name the run this repository is holding')) -ForegroundColor Cyan
+        Write-Host ("  [BLOCK] " + ('-RunId does not name the run this repository is holding')) -ForegroundColor Red
         Write-Host "        given:  $RunId" -ForegroundColor Cyan
         Write-Host "        active: $($state.run_id)" -ForegroundColor Cyan
         return $EXIT_BLOCKED
@@ -880,20 +880,20 @@ function Cmd-IntegrateElevated {
     #>
     Assert-NoLegacyLock
     if (-not $RunId) {
-        Write-Host ("  [BLOCK] " + ("'integrate elevated' requires -RunId")) -ForegroundColor Cyan
+        Write-Host ("  [BLOCK] " + ("'integrate elevated' requires -RunId")) -ForegroundColor Red
         Write-Host '        It is the only value the handoff carries; run the printed line verbatim.' -ForegroundColor Cyan
         return $EXIT_ILLEGAL
     }
     $state = Read-ControlState
     if ($null -eq $state) {
-        Write-Host ("  [BLOCK] " + ("no active run in this repository: $script:StatePath")) -ForegroundColor Cyan
+        Write-Host ("  [BLOCK] " + ("no active run in this repository: $script:StatePath")) -ForegroundColor Red
         Write-Host "        -RunId $RunId names a run this repository is not holding." -ForegroundColor Cyan
         return $EXIT_BLOCKED
     }
     Assert-Phase $state @($PHASE_INTEGRATING) | Out-Null
     Set-BoundRunId $state
     if ($RunId -cne [string]$state.run_id) {
-        Write-Host ("  [BLOCK] " + ('-RunId does not name the run this repository is holding')) -ForegroundColor Cyan
+        Write-Host ("  [BLOCK] " + ('-RunId does not name the run this repository is holding')) -ForegroundColor Red
         Write-Host "        given:  $RunId" -ForegroundColor Cyan
         Write-Host "        active: $($state.run_id)" -ForegroundColor Cyan
         Write-Host '        Nothing was executed. Re-read the handoff line from the run that printed it.' -ForegroundColor Cyan
@@ -915,7 +915,7 @@ function Cmd-IntegrateElevated {
         $pending += $batch
     }
     if ($pending.Count -eq 0) {
-        Write-Host ("  [BLOCK] " + ('this run has no elevated batch awaiting a receipt')) -ForegroundColor Cyan
+        Write-Host ("  [BLOCK] " + ('this run has no elevated batch awaiting a receipt')) -ForegroundColor Red
         Write-Host ("        Continue it instead: " + (Get-ContinueCommand)) -ForegroundColor Cyan
         return $EXIT_ILLEGAL
     }

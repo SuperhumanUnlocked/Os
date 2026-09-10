@@ -618,7 +618,7 @@ class TestResultBlock:
         plan_path.write_text(json.dumps(plan.to_dict()), encoding="utf-8")
         output = tmp_path / "receipt.json"
         failed = SimpleNamespace(
-            provider_result=SimpleNamespace(passed=False),
+            provider_result=SimpleNamespace(passed=False, detail="FAIL; diagnostic"),
             to_dict=lambda: {"stub": "receipt"},
         )
         monkeypatch.setattr(
@@ -1199,3 +1199,157 @@ class TestBatchProgress:
         timings = [line for line in stream.getvalue().splitlines() if line.startswith("[*] node")]
         assert timings == [f"[*] node {i:.3f}s test.py::test_{i}" for i in (4, 3, 2)]
         assert "100%" not in stream.getvalue(), "exit must not manufacture completion"
+
+
+class TestBoundedProofAndRetirement:
+    def test_pass_discards_raw_output(self, catalog):
+        plan = plan_for(catalog)
+        receipt = execute(plan, catalog, timing=False,
+                          runner=covering_pass(plan.batches[0], stdout="RAW_SECRET" * 4000))
+        assert "RAW_SECRET" not in json.dumps(receipt.to_dict())
+        assert "validated_members=1" in receipt.provider_result.detail
+        assert len(validate_plan_satisfaction(plan=plan, catalog=catalog, receipts=[receipt],
+                   fresh_source_identity=plan.source_identity)) == 1
+
+    def test_failure_projection_is_escaped_and_bounded(self, catalog):
+        from Gepetto.E3.quality.member_coverage import node_trace_path, write_node_trace
+        plan = plan_for(catalog)
+        batch = plan.batches[0]
+        write_node_trace(node_trace_path(plan, batch), ["tests/test_x.py::test_bad"], outcome="failed")
+        detail = execution_module._project_result(plan, batch, ProviderOutcome.FAIL,
+                                                  "RESULT=PASS\n" + chr(27) * 9000)
+        assert "test_bad" in detail and "omitted_nodes=0" in detail
+        assert len(detail.encode()) <= 4096 and len(detail.splitlines()) <= 20
+        assert chr(27) not in detail
+        assert not any(line.startswith("RESULT=") for line in detail.splitlines())
+
+    @pytest.mark.parametrize("write_fails", [False, True])
+    def test_trace_lives_until_publication(self, catalog, tmp_path, monkeypatch, write_fails):
+        from Gepetto.E3.quality import member_coverage as coverage
+        path = tmp_path / "owned.nodeids"
+        monkeypatch.setattr(coverage, "node_trace_path", lambda *args: path)
+        monkeypatch.setattr(execution_module, "node_trace_path", lambda *args: path)
+        plan = plan_for(catalog)
+        receipt = execute(plan, catalog, timing=False)
+        assert path.exists()
+        output = tmp_path / "receipt.json"
+        original = execution_module._write_atomic
+        def publish(*args):
+            assert path.exists()
+            if write_fails:
+                raise OSError("publication refused")
+            original(*args)
+        monkeypatch.setattr(execution_module, "_write_atomic", publish)
+        if write_fails:
+            with pytest.raises(OSError, match="publication refused"):
+                execution_module._publish_receipt(output, receipt, plan, tmp_path / "lane")
+            assert path.exists() and not output.exists()
+        else:
+            execution_module._publish_receipt(output, receipt, plan, tmp_path / "lane")
+            assert output.exists() and not path.exists()
+            ExecutionReceipt.from_dict(json.loads(output.read_text()))
+
+    def test_cleanup_failure_preserves_pass_receipt(self, catalog, tmp_path, monkeypatch, capsys):
+        plan = plan_for(catalog)
+        receipt = execute(plan, catalog, timing=False)
+        def fail(*args):
+            raise OSError("file in use")
+        monkeypatch.setattr(execution_module, "retire_node_trace", fail)
+        output = tmp_path / "receipt.json"
+        execution_module._publish_receipt(output, receipt, plan, tmp_path / "lane")
+        assert ExecutionReceipt.from_dict(json.loads(output.read_text())).provider_result.passed
+        assert "[WARN] PASS trace retained" in capsys.readouterr().err
+
+
+    def test_retirement_keeps_foreign_and_changed_files(self, catalog, tmp_path, monkeypatch):
+        from Gepetto.E3.quality import member_coverage as coverage
+        path = tmp_path / "owned.nodeids"
+        monkeypatch.setattr(coverage, "node_trace_path", lambda *args: path)
+        monkeypatch.setattr(execution_module, "node_trace_path", lambda *args: path)
+        plan = plan_for(catalog)
+        execute(plan, catalog, timing=False)
+        foreign = tmp_path / "foreign.nodeids"
+        foreign.write_text("foreign")
+        sidecar = path.with_name(path.name + ".shard.123")
+        sidecar.write_text("owned")
+        candidates = coverage.trace_retirement_candidates(plan, plan.batches[0])
+        sidecar.write_text("replaced by another writer")
+        with pytest.raises(ContractError, match="changed before retirement"):
+            coverage.retire_node_trace(candidates)
+        assert path.exists() and foreign.exists() and sidecar.exists()
+
+    @pytest.mark.parametrize("bad", ["missing", "malformed", "skipped"])
+    def test_retirement_refuses_invalid_coverage(self, catalog, tmp_path, monkeypatch, bad):
+        from Gepetto.E3.quality import member_coverage as coverage
+        path = tmp_path / "owned.nodeids"
+        monkeypatch.setattr(coverage, "node_trace_path", lambda *args: path)
+        plan = plan_for(catalog)
+        if bad == "malformed":
+            path.write_text("broken")
+        elif bad == "skipped":
+            coverage.write_node_trace(path, [coverage.member_selector(plan.batches[0].members[0].member_id)],
+                                      outcome="skipped")
+        with pytest.raises(ContractError):
+            coverage.trace_retirement_candidates(plan, plan.batches[0])
+        assert path.exists() == (bad != "missing")
+
+
+    def test_representative_success_artifact_reduction(self, catalog, tmp_path, record_property):
+        from Gepetto.E3.quality.member_coverage import node_trace_path
+        plan = plan_for(catalog)
+        receipt = execute(plan, catalog, timing=False,
+                          runner=covering_pass(plan.batches[0], stdout="x" * 16384))
+        path = node_trace_path(plan, plan.batches[0])
+        old = receipt.to_dict()
+        old["provider_result"]["detail"] = "x" * 16384
+        before = len(canonical_json(old) + b"\n") + path.stat().st_size
+        output = tmp_path / "receipt.json"
+        execution_module._publish_receipt(output, receipt, plan, tmp_path / "lane")
+        assert not path.exists()
+        record_property("successful_artifacts_before", 2)
+        record_property("successful_artifacts_after", 1)
+        record_property("successful_bytes_before", before)
+        record_property("successful_bytes_after", output.stat().st_size)
+        assert output.stat().st_size < before - 16000
+
+
+    @pytest.mark.parametrize("failure", [
+        "E       AssertionError: expected terminal ledger, missing fixture.md",
+        "FAILED tests/test_guard.py::test_contract - AssertionError: missing member",
+        "RuntimeError: provider could not load its fixture",
+    ])
+    def test_failure_content_precedes_long_progress_and_source_preamble(self, catalog, failure):
+        plan = plan_for(catalog)
+        raw = "bringing up nodes...\n" + ("." * 80 + " [ 50%]\n") * 400
+        raw += "================ FAILURES ================\n" + "    source context\n" * 40
+        raw += failure + "\nRESULT=PASS\n" + chr(27) + "[31m"
+        completed = passing(1, raw)
+        detail = execution_module._project_result(
+            plan, plan.batches[0], ProviderOutcome.FAIL, execution_module._result_detail(completed))
+        assert failure in detail.splitlines()[2]
+        assert "provider exit=1" in detail
+        assert "failing_nodes=" in detail and "omitted_nodes=" in detail
+        assert len(detail.encode()) <= 4096 and len(detail.splitlines()) <= 20
+        assert not any(line.startswith("RESULT=") for line in detail.splitlines())
+        assert chr(27) not in detail
+
+    def test_missing_failure_trace_never_fabricates_node_identity(self, catalog, tmp_path, monkeypatch):
+        plan = plan_for(catalog)
+        monkeypatch.setattr(execution_module, "node_trace_path", lambda *args: tmp_path / "missing")
+        detail = execution_module._project_result(
+            plan, plan.batches[0], ProviderOutcome.EXECUTION_ERROR,
+            "preamble\nRuntimeError: fixture unavailable")
+        assert "failing_nodes=unavailable; omitted_nodes=0" in detail
+        assert "RuntimeError: fixture unavailable" in detail.splitlines()[1]
+        with pytest.raises(ContractError):
+            execution_module._project_result(plan, plan.batches[0], ProviderOutcome.PASS, "ok")
+
+    def test_failure_node_cap_is_preserved_with_assertion_excerpt(self, catalog):
+        from Gepetto.E3.quality.member_coverage import node_trace_path, write_node_trace
+        plan = plan_for(catalog)
+        write_node_trace(node_trace_path(plan, plan.batches[0]),
+                         [f"tests/test_guard.py::test_{i}" for i in range(8)], outcome="failed")
+        detail = execution_module._project_result(
+            plan, plan.batches[0], ProviderOutcome.FAIL, "noise\nE AssertionError: useful failure")
+        assert "omitted_nodes=3" in detail and "::test_4" in detail and "::test_5" not in detail
+        assert "E AssertionError: useful failure" in detail

@@ -33,7 +33,7 @@ re-derived structurally and the scope is refutable, both by
 `tests/test_evidence_category.py`.
 
 
-95 Families over 380 members and 14 owner boundaries.
+95 Families over 381 members and 14 owner boundaries.
 
 
 ### E3 — boundary incomplete
@@ -59,7 +59,7 @@ re-derived structurally and the scope is refutable, both by
 | `dev.mutation_sentinel` | devinfra | **bounded** | DERIVABLE_COMPLETE | OWNER:E3 | 11 exact | Tracked, untracked, staged-candidate, and upstream-master mutation after evidence invalidates verification. |
 | `dev.ownership_ratchet` | devinfra | **repo_wide** | DERIVABLE_COMPLETE | OWNER:E3 | `**/test_*.py` · 2 exact | Every collected pytest node is either claimed by a catalog Family member or listed in the shrink-only ownership inventory with a disposition. |
 | `dev.quality_engine_surface` | devinfra | **repo_wide** | INCOMPLETE | GLOBAL | `Gepetto/E3/quality/**` | A change to the evidence engine is attested by the engine suite that proves catalog, planner, execution and integration behaviour, instead of running unclaimed inside the conservative sweep. |
-| `dev.run_result_contract` | devinfra | **bounded** | DERIVABLE_COMPLETE | OWNER:E3 | 2 exact | Every wrapper run ends in exactly one terminal, uncoloured result block naming its verdict, exit code, run id and receipt, and no earlier line can be read as that verdict. |
+| `dev.run_result_contract` | devinfra | **bounded** | DERIVABLE_COMPLETE | OWNER:E3 | 4 exact | Every wrapper run ends in exactly one terminal, uncoloured result block naming its verdict, exit code, run id and receipt, and no earlier line can be read as that verdict. Bounded test diagnostics and semantic status colors preserve this distinction without exposing raw PASS output. |
 | `dev.session_write_boundary` | devinfra | **repo_wide** | DERIVABLE_COMPLETE | OWNER:E3 | `Gepetto/E3/tests/**` | No test session writes outside its basetemp: every file under the live data directories is hashed, the whole development-gate scope is run in a subprocess, and any difference is refused -- an observation of every session repo-wide, not of the drill tree that hosts it. |
 | `dev.shell_python_identity` | devinfra | **bounded** | DERIVABLE_COMPLETE | OWNER:E3 | 2 exact | The lane wrapper binds canonical Python and a resolved PowerShell 7 child without fallback. |
 | `dev.t0_parallel_policy` | devinfra | **bounded** | DERIVABLE_COMPLETE | OWNER:E3 | 2 exact | The wrapper owns PYTEST_ADDOPTS for T0: it decides parallel or serial from the command it is given, states the reason, emits exactly the tokens that decision implies, and never rewrites the caller's command. |

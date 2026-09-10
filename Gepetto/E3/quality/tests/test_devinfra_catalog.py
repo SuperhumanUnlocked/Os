@@ -173,6 +173,20 @@ def complete_e3_boundary(catalog: EvidenceCatalog) -> EvidenceCatalog:
 
 
 class TestDevInfraFamilies:
+    def test_result_contract_owns_bounded_output_and_all_status_renderers(self, catalog):
+        family = catalog.family("dev.run_result_contract")
+        assert "Bounded test diagnostics" in family.property
+        assert "semantic status colors" in family.property
+        assert set(family.triggers) == {
+            "tools/lane-exec.ps1", "tools/dev-lanes.core.ps1", "tools/dev-lanes.integrate.ps1",
+            "Gepetto/E3/devtools/tests/test_lane_exec.py",
+        }
+        assert {member.id for member in family.members} == {
+            "pytest:Gepetto/E3/devtools/tests/test_lane_exec.py::TestResultContract",
+            "pytest:Gepetto/E3/devtools/tests/test_lane_exec.py::TestBoundedTestOutput",
+        }
+        assert all(member.required and member.provider == "pytest" for member in family.members)
+
     def test_exact_frozen_dev_infra_family_set_and_e3_ownership(self, catalog):
         # Twelve until BL-138 AP-3.2 WO-3 added `dev.ownership_ratchet`; fourteen
         # since AP-3b WO-8 added `dev.mirror_parity`, which owns the AP-4 mirror
@@ -1769,7 +1783,10 @@ class TestLaneLifecycleFamilyCompletion:
         plan = plan_development(changeset(catalog, entry(surface)), catalog)
         assert plan.requested_gate is GateLevel.T1
         assert plan.reasons == ()
-        assert plan.family_ids == DEV_LANES_FACADE_FAMILY_IDS
+        expected = DEV_LANES_FACADE_FAMILY_IDS
+        if surface in {"tools/dev-lanes.core.ps1", "tools/dev-lanes.integrate.ps1"}:
+            expected = tuple(sorted((*expected, "dev.run_result_contract")))
+        assert plan.family_ids == expected
         assert [batch.provider for batch in plan.batches] == ["pytest"]
 
 

@@ -564,11 +564,13 @@ def devinfra_families() -> tuple[EvidenceFamily, ...]:
             "dev.run_result_contract",
             "Every wrapper run ends in exactly one terminal, uncoloured result "
             "block naming its verdict, exit code, run id and receipt, and no "
-            "earlier line can be read as that verdict.",
+            "earlier line can be read as that verdict. Bounded test diagnostics "
+            "and semantic status colors preserve this distinction without exposing raw PASS output.",
             "run_result_contract",
-            ("tools/lane-exec.ps1", lane_exec),
+            ("tools/lane-exec.ps1", "tools/dev-lanes.core.ps1", "tools/dev-lanes.integrate.ps1", lane_exec),
             EdgeQuality.DERIVABLE_COMPLETE,
-            (_member(f"{lane_exec}::TestResultContract"),),
+            (_member(f"{lane_exec}::TestResultContract"),
+             _member(f"{lane_exec}::TestBoundedTestOutput")),
         ),
         _family(
             "dev.dependency_surface_preflight",

@@ -311,6 +311,9 @@ class TestProductionBundleCLI:
         assert receipt_value.batch_id == batch.id
         assert receipt_value.provider_result.outcome is ProviderOutcome.PASS
         assert receipt_value.execution_context == batch.required_context
+        from Gepetto.E3.quality.member_coverage import node_trace_path
+        assert not node_trace_path(plan, batch).exists()
+        assert "validated_members=" in receipt_value.provider_result.detail
 
         assemble_args = [
             "assemble", *cli_base(root), "--plan", str(plan_path),

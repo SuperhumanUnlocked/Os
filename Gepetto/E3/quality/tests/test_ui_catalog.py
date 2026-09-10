@@ -46,6 +46,7 @@ REQUIRED = {
 }
 # Terminal external ledger. No directory member or consumer-root trigger is added.
 CONSUMERS = {
+    "Gepetto/E3/quality/FACT_SHEET.md": ("NOT_MATERIAL", "Behavioral documentation mentions UI paths and tokens; it does not consume EC.UI product bytes."),
     "Gepetto/E3/quality/member_coverage.py": ("NOT_MATERIAL", "Catalog member-stub helper plants disposable evidence, never consumes product UI bytes."),
     "Gepetto/E3/devtools/tests/dev_lanes_harness.py": ("NOT_MATERIAL", "Isolated catalog/receipt fixture now dispatches its Node stubs; not a UI behavior consumer."),
     "Gepetto/E3/tests/drill_harness.py": ("NOT_MATERIAL", "Mirrors evidence machinery and plants disposable catalog members; no product UI content dependency."),
