@@ -16,6 +16,7 @@ dependencies = [
 [dependency-groups]
 dev = [
     "basedpyright==1.40.0",
+    "deptry==0.25.1",
     "grimp==3.17",
     "pytest>=9.0",
     "pytest-asyncio>=1.0",
@@ -98,3 +99,24 @@ not-iterable = "error"
 redundant-condition = "error"
 no-matching-overload = "error"
 invalid-method-override = "error"
+
+[tool.deptry]
+# BL-120 AP-4. Must run from the project venv, never `uvx`: under uvx deptry cannot
+# read installed distribution metadata and cannot map pyyaml -> yaml (F120-34).
+# `exclude` is re.match against the scanned path, so every pattern needs a `.*`
+# prefix -- the documented bare spellings silently match nothing (F120-34).
+# TOML literal strings (single quotes): basic strings reject an unescaped backslash.
+exclude = [
+    '.*\.venv.*',
+    '.*\.git.*',
+    '.*device_agents.*',
+    '.*[\\/]tests[\\/].*',
+    '.*[\\/]test_[^\\/]*\.py$',
+    '.*conftest\.py$',
+    '.*[\\/]tools[\\/].*',
+    '.*__pycache__.*',
+]
+# DEP004 is 8/8 false here: deptry collapses every PEP 735 group into "dev", so the
+# assessment adapter importing its own `assessment` group reads as misplaced, and
+# `tools/` dev code importing `grimp` likewise. See Open items for the principled fix.
+ignore = ["DEP004"]

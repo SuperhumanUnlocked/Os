@@ -181,3 +181,8 @@ AGENTS.md
 # ChatGPT Secure MCP Tunnel interface (BL-087) - machine-local blackbox:
 # tunnel-client.exe (fetched+SHA), tunnel.env (credentials), wrappers, start files, log.
 Gepetto/EC/Tools/OpenAITunnelclient/
+
+# BL-120 AP-4: pinned dev binaries are fetched, not committed.
+# tools/bin/manifest.toml IS tracked; the binaries and their archives are not.
+tools/bin/*.exe
+tools/bin/*.zip

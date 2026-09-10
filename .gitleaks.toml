@@ -1,0 +1,24 @@
+# BL-120 AP-4 -- gitleaks allowlist. Keep minimal; every entry cites its finding id.
+title = "Gepetto"
+
+[extend]
+useDefault = true
+
+# F120-33: `generic-api-key` fires on the identifier `profile_key`, which names runtime
+# profiles (vllm-gptoss120b, trt-qwen30b-moe-fp4, ...). 8 of the 10 history hits.
+[[allowlists]]
+description = "profile_key / model-id identifiers are not credentials (F120-33)"
+regexTarget = "line"
+regexes = ['''profile_key''', '''assert\s+key\s*==''']
+
+# F120-33: `test-`prefixed dummies in test fixtures, e.g. ANTHROPIC_API_KEY in a
+# historical gateway test. 1 of the 10 history hits.
+[[allowlists]]
+description = "test-prefixed dummy credentials in fixtures (F120-33)"
+regexes = ['''^test-[\w-]+$''']
+
+# F120-33: paths that hold real credentials but are never committed (OpenAITunnelclient
+# is gitignored), plus third-party and fetched-binary trees that `gitleaks dir` walks.
+[[allowlists]]
+description = "uncommitted credential store, vendored deps, fetched dev binaries (F120-33)"
+paths = ['''Gepetto/EC/Tools/OpenAITunnelclient/''', '''\.venv/''', '''tools/bin/''']
