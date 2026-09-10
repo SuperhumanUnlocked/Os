@@ -16,6 +16,7 @@ dependencies = [
 [dependency-groups]
 dev = [
     "basedpyright==1.40.0",
+    "grimp==3.17",
     "pytest>=9.0",
     "pytest-asyncio>=1.0",
     "pytest-xdist>=3.8.0",
