@@ -15,10 +15,12 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "basedpyright==1.40.0",
     "pytest>=9.0",
     "pytest-asyncio>=1.0",
     "pytest-xdist>=3.8.0",
     "ruff>=0.16.1",
+    "ty==0.0.80",
 ]
 assessment = [
     "inspect-ai>=0.3.258",
@@ -46,3 +48,52 @@ preview = false
 [tool.ruff.lint]
 select = ["F", "E4", "E7", "E9", "I"]
 ignore = ["E501"]
+
+[tool.basedpyright]
+# BL-120 AP-2: primary PERIODIC-CHECK type checker. The CLI cannot select a mode,
+# so this block is load-bearing: without it basedpyright runs `recommended`
+# (49,524 diagnostics) instead of `standard` (216).
+typeCheckingMode = "standard"
+pythonVersion = "3.14"
+pythonPlatform = "All"
+include = ["Gepetto"]
+exclude = [
+    "**/tests",
+    "**/tests/**",
+    "**/test_*.py",
+    "**/conftest.py",
+    "Gepetto/EC/device_agents",
+    # `exclude` REPLACES pyright's defaults, so the default two are restated.
+    "**/__pycache__",
+    "**/.venv",
+]
+# 20/20 false positives: both flagged packages resolve `__all__` through a
+# module-level `__getattr__` (PEP 562), which basedpyright does not model.
+reportUnsupportedDunderAll = "none"
+# Production zero-baseline: 0 findings today, pinned so they stay at 0.
+reportIncompatibleMethodOverride = "error"
+reportOptionalIterable = "error"
+
+[tool.ty.environment]
+python-version = "3.14"
+
+[tool.ty.src]
+# `include` is explicit because `tools/check-gitattributes.py` sits outside the
+# Gepetto package root and would otherwise widen the default project scope.
+include = ["Gepetto"]
+exclude = [
+    "**/tests/",
+    "**/test_*.py",
+    "**/conftest.py",
+    "Gepetto/EC/device_agents/",
+    "**/__pycache__/",
+]
+
+[tool.ty.rules]
+# Production zero-baseline: 0 findings today, pinned so they stay at 0.
+unknown-argument = "error"
+missing-argument = "error"
+not-iterable = "error"
+redundant-condition = "error"
+no-matching-overload = "error"
+invalid-method-override = "error"
