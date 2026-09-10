@@ -40,22 +40,28 @@ The catalog is content-addressed: `catalog.digest` feeds the ChangeSet, the plan
 every receipt, so a catalog edit invalidates a plan built before it
 (`planner.py:207-208`, `execution.py:470`).
 
-**Live shape on this branch** (`representative_catalog`, standard context): 89 Families,
-321 members, 12 owner boundaries, 4 provider contexts
-(`pytest`, `pytest_elevated`, `full_pytest`, `powershell_smoke`), **no** irrelevant
-surfaces, and two machine-consumed documents. The full per-Family map is §10, generated.
+**Live shape on this branch** (`catalog.py::representative_catalog`, standard context):
+95 Families, 381 declared members (summed across Families), 14 owner boundaries,
+5 provider contexts (`pytest`, `pytest_elevated`, `full_pytest`, `powershell_smoke`,
+`node_test`). The one irrelevant surface is `Gepetto/EC/ui/Gepetto.ico`, a decorative
+favicon. The two machine-consumed documents are `tools/dev-lanes.FACT_SHEET.md` and
+`Gepetto/E3/quality/CATALOG_MAP.md`. The full per-Family map is §10, generated.
 
-Edge quality across those 89: `DERIVABLE_COMPLETE` 46, `INCOMPLETE` 31, `EXPLICIT` 12.
-Member roles: `oracle` 206, `wiring` 88, `non_vacuity` 26, `diagnostic` 1
-(`contracts.py:172-176`).
+Edge quality across those 95: `DERIVABLE_COMPLETE` 47, `INCOMPLETE` 31, `EXPLICIT` 17.
+Member roles: `oracle` 213, `wiring` 141, `non_vacuity` 26, `diagnostic` 1
+(`catalog.py::representative_catalog`; counts include optional diagnostic members,
+not just the members bound by a particular plan).
 
 **Every Family carries an evidence category and an observation scope** (BL-138 AP-10):
 `evidence_category` is `product` | `devinfra` | `cross`, re-derived structurally and
 refused if it differs (`tests/test_evidence_category.py`); `observation_scope` is
 `bounded` | `repo_wide` | `not_assessed`, declared and only ever *refutable*. Live:
-product 62 · devinfra 18 · cross 9, and of the devinfra set 14 `bounded` / 4 `repo_wide`.
-Only `devinfra` + `bounded` may be omitted at T3, and only when the invocation narrows
-with it (§4).
+product 63 · devinfra 19 · cross 13, and of the devinfra set 14 `bounded` / 5 `repo_wide`.
+Only `devinfra` + `bounded` with independent closure proof may be omitted at T3,
+when candidate reach is proven product-only and the invocation actually narrows
+(`planner.py::omissible_family_ids`, `eligible_for_omission`, `_narrowable`).
+Cross/unknown or empty reach, unproven closure and non-narrowable evidence remain
+included; candidate-bound product Full pytest remains mandatory under Stage-5.
 
 **Wiring and diagnostic evidence cannot stand in for a proof.** `semantic_proof_required`
 demands a required member that is both `ORACLE` and `INDEPENDENT`; `non_vacuity_required`
@@ -65,10 +71,10 @@ a `SELF_DERIVED` member may never be an oracle (`contracts.py:281-284`,
 them does not load.
 
 **Boundaries with `complete=True`:** `M2`, `EC.Bootstrap`, `EC.Contracts`,
-`EC.DeviceAgents`, `EC.MainHostLifecycle`, `EC.Registry`, `EC.Router`, `EC.WorkerBee`,
-`Gepetto.Config`, `MK`.
-`complete=False`: `S1`, `E3` (`catalog.py:443-526`). Only a `complete=True` boundary can
-contain a T2; the rest fall through to GLOBAL (§4).
+`EC.DeviceAgents`, `EC.MainHostLifecycle`, `EC.Profiles`, `EC.Registry`, `EC.Router`,
+`EC.UI`, `EC.WorkerBee`, `Gepetto.Config`, `MK`.
+`complete=False`: `S1`, `E3` (`catalog.py::representative_catalog`). Only a
+`complete=True` boundary can contain a T2; the rest fall through to GLOBAL (§4).
 
 **The capability contract** (`catalog_capabilities.py:167-190`): one Family per
 capability; its ORACLE member is exactly the module root and exactly one; WIRING members
@@ -90,12 +96,16 @@ cross-domain Family for its outside consumers — `cross.worker_tool_surface`,
     execute_plan_batch(...)                       execution.py:986
     validate_plan_satisfaction(...)               execution.py:1143
 
-T3 is a separate lifecycle in the same package: `plan_integration(...)`
-(`integration.py:218`) wraps `plan_development` and re-stamps the result as
-`GateLevel.T3` / `PlanLifecycle.INTEGRATION` bound to a candidate fingerprint
-(`integration.py:228-247`). Under `IntegrationPolicy.REQUIRE_FULL_PYTEST`
-(`integration.py:115`) it *drops* every `pytest`/`full_pytest` batch and appends one
-`_full_batch` binding the complete catalog (`integration.py:231-237`).
+T3 is a separate lifecycle in the same package: `integration.py::plan_integration`
+wraps `plan_development` and creates `GateLevel.T3` / `PlanLifecycle.INTEGRATION`
+evidence bound to a candidate fingerprint. Production admission requires the active
+exact prepared candidate (`integration.py::_require_prepared_candidate`). Under
+`IntegrationPolicy.REQUIRE_FULL_PYTEST`, ordinary `pytest`/`full_pytest` batches are
+replaced by `_full_batch`: it binds ordinary pytest evidence except Families omitted
+under §6.7 for this candidate, recording selectors for actual `--deselect` narrowing.
+Other selected provider batches, including `node_test` and required elevated evidence,
+remain separate. Omission does not replace or waive candidate-bound product Full pytest
+(`integration.py::_full_batch`, `plan_integration`, `validate_integration_plan`).
 
 The execution boundary for T0/T1/T2 is `tools\lane-exec.ps1`; T3 runs through the
 `dev-lanes` controller (see `tools/dev-lanes.FACT_SHEET.md`).
@@ -198,10 +208,15 @@ Two rules decide what enters a batch:
   `full_pytest_substitution=global_fallback` at `planner.py:332`). A member the full run
   deselects is exempted and stays on an ordinary pytest batch that really runs it.
 
-**Full-pytest scope and deselection** (`execution.py:95`, `execution.py:109-119`):
-scope is the `Gepetto` package (default-include, so a new tree cannot be silently
-omitted); development deselects `("live", "process")`, integration deselects `("live",)`
-only, because T3's policy batch attests the complete catalog.
+**Full-pytest scope and deselection** (`execution.py::full_pytest_deselected`,
+`build_provider_invocation`): scope is the `Gepetto` package (default-include, so a
+new tree cannot be silently omitted). Development marker filtering deselects `live`
+and `process`; integration marker filtering deselects only `live`. At T3, additional
+exact selector deselections implement closure-proven §6.7 devinfra omission, reducing
+both execution and claimed members. Required process evidence remains unless that
+omission is authorized and executable; candidate-bound product Full pytest remains
+binding. Non-pytest evidence such as `node_test` is not attested by this policy batch
+(`integration.py::_full_batch`, `plan_integration`).
 
 **Execution authority belongs to the batch, not the gate number.** The context is checked
 three times — batch vs. live provider context at plan validation (`execution.py:498`),
@@ -440,9 +455,16 @@ that keeps it closed and the test that holds it.
   `fallback=GLOBAL`, which is how `Gepetto/E3/quality/` stays deliberately unmapped
   without an exemption list. Held by
   `test_devinfra_catalog.py::TestFallbackOwnersAreReachable`.
-- **Some bounded families do not execute their consumers.** `DERIVABLE_COMPLETE` is a
-  claim that has not been audited by import analysis across the board (F138-05); a green
-  bounded gate on those modules can still hide consumer breakage.
+- **Reviewed material consumer relations have terminal dispositions and required
+  foreign assertions execute.** The consumer-containment ledger covers Bootstrap →
+  MainHost, Registry, DeviceAgents, MainHostLifecycle, Profiles and `M2/service.py`.
+  Live import-edge parity detects new unreviewed relations; producer plans bind the
+  required foreign assertions without widening consumer-root triggers. Lost-member
+  controls keep this closure enforceable in `tests/test_consumer_containment.py`:
+  `test_no_new_external_production_relation_can_hide_behind_complete_true`,
+  `test_every_reviewed_relation_selects_its_foreign_assertion`,
+  `test_foreign_members_never_widen_consumer_root_triggers`,
+  `test_losing_foreign_assertions_is_red`.
 - **A Family claim on another owner's test file is a real cost, and must be a real
   consumer** (BL-138 AP-X-3-FIX, F138-10). `m2.config_dynamic_endpoint` named
   `EC/bootstrap/tests/test_ports.py` as trigger and WIRING member; that module imports
