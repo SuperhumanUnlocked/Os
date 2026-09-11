@@ -359,6 +359,8 @@ def test_both_views_show_a_capped_row(tmp_path, monkeypatch):
         "deptry",
         "fastmcp",
         "grimp",
+        "pytest-cov",
+        "pytest-timeout",
         "ty",
     ]
 
@@ -447,7 +449,14 @@ def _next_micro(installed: str | None) -> str:
     every declaration with an upper bound come out capped and the test look like
     a bug in the containment check. It was a bug in the fixture: `99.0.0` really
     does violate `<1.0`. Bumping the micro keeps every row behind-but-permitted,
-    so `fastmcp` is the only capped row and the test measures what it claims to.
+    so a range-bounded row is capped only when it means to be.
+
+    It cannot do that for an exact pin, and that is not a fixture bug either:
+    every `==` pin is a ceiling by construction, because no version satisfies
+    `==` above the pinned one. `fastmcp` was the only capped row until BL-120
+    began pinning development tools exactly; the capped list is now seven `==`
+    pins plus `fastmcp`, and it is announced at the assertion rather than
+    derived here (BL-120 AP-6 WO-b, F120-47).
     """
     from packaging.version import InvalidVersion, Version
 
@@ -607,7 +616,7 @@ def test_an_offline_run_still_succeeds_with_liveness_null(tmp_path):
     )
     assert report["run"]["status"] == "SUCCESS"
     declarations = [d for o in report["observations"] for d in (o["direct_declarations"] or [])]
-    assert len(declarations) == 28
+    assert len(declarations) == 30
     for d in declarations:
         assert d["upstream_liveness"] is None, d["name"]
     md = render_markdown(report)

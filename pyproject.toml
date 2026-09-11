@@ -21,6 +21,8 @@ dev = [
     "grimp==3.17",
     "pytest>=9.0",
     "pytest-asyncio>=1.0",
+    "pytest-cov==7.1.0",
+    "pytest-timeout==2.4.0",
     "pytest-xdist>=3.8.0",
     "ruff>=0.16.1",
     "ty==0.0.80",
@@ -43,6 +45,21 @@ default-groups = ["dev", "assessment"]
 # in the published wheel metadata, so a consumer has to repeat it verbatim:
 # UKGovernmentBEIS/inspect_evals pyproject.toml:433. BL-146 AP-1 WO-1b, PL 2026-09-08.
 "instruction-following-eval" = { git = "https://github.com/josejg/instruction_following_eval", rev = "0c495b2" }
+
+[tool.coverage.run]
+# BL-120 AP-6 WO-b. Production scope only: the four omit patterns are the WO-a
+# measurement scope, and coverage 7.16 normalizes separators, so this POSIX
+# spelling matches the Windows paths pytest actually reports (F120-36 verified,
+# not assumed). `data_file` is left at its default so `.coverage` lands beside
+# pyproject and stays inside the existing self-ignoring artefact rule (F120-27).
+source = ["Gepetto"]
+branch = true
+omit = [
+    "*/tests/*",
+    "*/test_*.py",
+    "*/conftest.py",
+    "*/device_agents/*",
+]
 
 [tool.ruff]
 target-version = "py314"
