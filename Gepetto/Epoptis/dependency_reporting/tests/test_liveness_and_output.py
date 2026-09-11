@@ -332,7 +332,7 @@ def test_no_verdict_field_was_added_to_the_record(tmp_path):
 
 
 def test_both_views_show_a_capped_row(tmp_path, monkeypatch):
-    """Eight names, and every one of them was announced.
+    """Nine names, and every one of them was announced.
 
     `fastmcp>=3.4.7,<4` was the only capped row until BL-120 adopted five
     development tools as `==` pins -- `basedpyright` and `ty` (AP-2, c9b66e95),
@@ -352,6 +352,11 @@ def test_both_views_show_a_capped_row(tmp_path, monkeypatch):
     It did: AP-6 WO-b added `pytest-cov` and `pytest-timeout`, both `==` pinned
     into `dev` (PL ruling 2026-09-11), taking the capped list from six names to
     eight.
+
+    AP-7 adds `import-linter==2.15` to `dev`, install-only -- adopted now, its
+    contract deferred to `.importlinter` and never `pyproject.toml` (PL ruling
+    2026-09-11). That is a ninth `==` pin, so it arrives here capped for the same
+    structural reason as the others, taking the list from eight names to nine.
     """
     _inject_installed_distributions(monkeypatch)
     report = _stub_report(tmp_path, capped=True)
@@ -363,6 +368,7 @@ def test_both_views_show_a_capped_row(tmp_path, monkeypatch):
         "deptry",
         "fastmcp",
         "grimp",
+        "import-linter",
         "pytest-cov",
         "pytest-timeout",
         "ty",
@@ -458,9 +464,9 @@ def _next_micro(installed: str | None) -> str:
     It cannot do that for an exact pin, and that is not a fixture bug either:
     every `==` pin is a ceiling by construction, because no version satisfies
     `==` above the pinned one. `fastmcp` was the only capped row until BL-120
-    began pinning development tools exactly; the capped list is now seven `==`
+    began pinning development tools exactly; the capped list is now eight `==`
     pins plus `fastmcp`, and it is announced at the assertion rather than
-    derived here (BL-120 AP-6 WO-b, F120-47).
+    derived here (BL-120 AP-7, F120-47).
     """
     from packaging.version import InvalidVersion, Version
 
@@ -620,7 +626,7 @@ def test_an_offline_run_still_succeeds_with_liveness_null(tmp_path):
     )
     assert report["run"]["status"] == "SUCCESS"
     declarations = [d for o in report["observations"] for d in (o["direct_declarations"] or [])]
-    assert len(declarations) == 30
+    assert len(declarations) == 31
     for d in declarations:
         assert d["upstream_liveness"] is None, d["name"]
     md = render_markdown(report)

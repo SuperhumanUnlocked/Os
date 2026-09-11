@@ -15,10 +15,11 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-    "basedpyright==1.40.0",
+    "basedpyright==1.40.1",
     "complexipy==8.0.1",
     "deptry==0.25.1",
     "grimp==3.17",
+    "import-linter==2.15",
     "pytest>=9.0",
     "pytest-asyncio>=1.0",
     "pytest-cov==7.1.0",
@@ -136,9 +137,17 @@ exclude = [
     '(?:.*[\\/])?tools[\\/].*',
     '.*__pycache__.*',
 ]
-# DEP004 is 7/7 false here: deptry collapses every PEP 735 group into "dev", so the
-# assessment adapter importing its own `assessment` group reads as misplaced.
-# `non_dev_dependency_groups` cannot replace this ignore: it is the inverse switch,
-# so clearing DEP004 means declaring `assessment` non-dev, which raises 3 new DEP002
-# rows (AP-X-4 WO-a measured all four combinations; escalated).
-ignore = ["DEP004"]
+# BL-120 AP-7 (PL ruling 2026-09-11): `assessment` is core runtime, not a development
+# group. Declaring it non-dev makes `E3/assessment/inspect_adapter.py` importing
+# `inspect_ai` an ordinary production import, which retires the blanket DEP004 ignore
+# AP-X-4 had to keep (F120-55). DEP004 is a live rule again.
+non_dev_dependency_groups = ["assessment"]
+
+# The three `assessment` members deptry then reports as unused are runtime pulls no
+# module imports by name: `inspect-evals` and `instruction-following-eval` supply eval
+# tasks resolved from a task string, `openai` the provider backend resolved from a
+# model string. Ignored per rule, never blanket -- a fourth unused dependency still
+# surfaces. Keys must match deptry's CLI parameter names or it raises
+# InvalidPyprojectTOMLOptionsError.
+[tool.deptry.per_rule_ignores]
+DEP002 = ["inspect-evals", "instruction-following-eval", "openai"]

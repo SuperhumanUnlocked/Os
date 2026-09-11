@@ -114,7 +114,7 @@ def test_live_run_observes_the_declared_packages_upstream(tmp_path):
     report = generate_report(repo_root=REPO_ROOT)
     worlds = {o["id"]: o for o in report["observations"] if o["direct_declarations"] is not None}
     assert set(worlds) == {"uv-world-root", "uv-world-device-agents"}
-    assert len(worlds["uv-world-root"]["direct_declarations"]) == 23
+    assert len(worlds["uv-world-root"]["direct_declarations"]) == 24
     assert len(worlds["uv-world-device-agents"]["direct_declarations"]) == 7
 
     for observation in worlds.values():
