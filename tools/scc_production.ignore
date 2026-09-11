@@ -1,0 +1,20 @@
+# BL-120 AP-5 -- SCC production-scope ignore file (gitignore format).
+#
+# Production scope = Gepetto/** minus **/tests/**, **/test_*.py, **/conftest.py
+# and Gepetto/EC/device_agents/**.
+#
+# `tests` and `device_agents` are excluded with --exclude-dir on the command
+# line. This file carries what --exclude-dir cannot express: the two filename
+# patterns, which are needed for five files that sit OUTSIDE any tests/
+# directory and would otherwise be counted (252 instead of 247):
+#     Gepetto/EC/file_service/test_support.py
+#     Gepetto/EC/registry/test_support.py
+#     Gepetto/Epoptis/dependency_reporting/live_tests/conftest.py
+#     Gepetto/Epoptis/dependency_reporting/live_tests/test_live_smoke.py
+#     Gepetto/Epoptis/dependency_reporting/live_tests/test_world_state_live.py
+#
+# Baseline at e1405c61: Python 247 files / 48,250 code / 23,383 comment /
+# 8,302 blank / complexity 8,471.
+test_*.py
+conftest.py
+tests/

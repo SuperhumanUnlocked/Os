@@ -332,11 +332,47 @@ def test_no_verdict_field_was_added_to_the_record(tmp_path):
 
 
 def test_both_views_show_a_capped_row(tmp_path, monkeypatch):
+    """Nine names, and every one of them was announced.
+
+    `fastmcp>=3.4.7,<4` was the only capped row until BL-120 adopted five
+    development tools as `==` pins -- `basedpyright` and `ty` (AP-2, c9b66e95),
+    `grimp` (AP-3, fd281a70), `deptry` (AP-4, e1405c61) and `complexipy`
+    (AP-5, d0163478), PL ruling 2026-09-10.
+
+    An exact pin is a ceiling by construction. `_next_micro` keeps every other
+    row behind-but-permitted by answering one patch above installed, but no
+    version satisfies `==` above the pinned one, so each of the five arrives
+    here capped without the fixture asking for it.
+
+    This is the shape axis of the tripwire the counts hold on the other side: a
+    `==` pin entering the manifest changes this list, and that is announced
+    here, never derived from the manifest. AP-6 WO-b will announce its own
+    additions the same way.
+
+    It did: AP-6 WO-b added `pytest-cov` and `pytest-timeout`, both `==` pinned
+    into `dev` (PL ruling 2026-09-11), taking the capped list from six names to
+    eight.
+
+    AP-7 adds `import-linter==2.15` to `dev`, install-only -- adopted now, its
+    contract deferred to `.importlinter` and never `pyproject.toml` (PL ruling
+    2026-09-11). That is a ninth `==` pin, so it arrives here capped for the same
+    structural reason as the others, taking the list from eight names to nine.
+    """
     _inject_installed_distributions(monkeypatch)
     report = _stub_report(tmp_path, capped=True)
     declarations = [d for o in report["observations"] for d in (o["direct_declarations"] or [])]
     capped = dec.capped_declarations(declarations)
-    assert [d["name"] for d in capped] == ["fastmcp"]
+    assert [d["name"] for d in capped] == [
+        "basedpyright",
+        "complexipy",
+        "deptry",
+        "fastmcp",
+        "grimp",
+        "import-linter",
+        "pytest-cov",
+        "pytest-timeout",
+        "ty",
+    ]
 
     # JSON view: the existing note field carries it.
     note = next(d for d in declarations if d["name"] == "fastmcp")["upstream_note"]
@@ -423,7 +459,14 @@ def _next_micro(installed: str | None) -> str:
     every declaration with an upper bound come out capped and the test look like
     a bug in the containment check. It was a bug in the fixture: `99.0.0` really
     does violate `<1.0`. Bumping the micro keeps every row behind-but-permitted,
-    so `fastmcp` is the only capped row and the test measures what it claims to.
+    so a range-bounded row is capped only when it means to be.
+
+    It cannot do that for an exact pin, and that is not a fixture bug either:
+    every `==` pin is a ceiling by construction, because no version satisfies
+    `==` above the pinned one. `fastmcp` was the only capped row until BL-120
+    began pinning development tools exactly; the capped list is now eight `==`
+    pins plus `fastmcp`, and it is announced at the assertion rather than
+    derived here (BL-120 AP-7, F120-47).
     """
     from packaging.version import InvalidVersion, Version
 
@@ -583,7 +626,7 @@ def test_an_offline_run_still_succeeds_with_liveness_null(tmp_path):
     )
     assert report["run"]["status"] == "SUCCESS"
     declarations = [d for o in report["observations"] for d in (o["direct_declarations"] or [])]
-    assert len(declarations) == 23
+    assert len(declarations) == 31
     for d in declarations:
         assert d["upstream_liveness"] is None, d["name"]
     md = render_markdown(report)

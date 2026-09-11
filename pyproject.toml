@@ -15,10 +15,18 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "basedpyright==1.40.1",
+    "complexipy==8.0.1",
+    "deptry==0.25.1",
+    "grimp==3.17",
+    "import-linter==2.15",
     "pytest>=9.0",
     "pytest-asyncio>=1.0",
+    "pytest-cov==7.1.0",
+    "pytest-timeout==2.4.0",
     "pytest-xdist>=3.8.0",
     "ruff>=0.16.1",
+    "ty==0.0.80",
 ]
 assessment = [
     "inspect-ai>=0.3.258",
@@ -39,6 +47,21 @@ default-groups = ["dev", "assessment"]
 # UKGovernmentBEIS/inspect_evals pyproject.toml:433. BL-146 AP-1 WO-1b, PL 2026-09-08.
 "instruction-following-eval" = { git = "https://github.com/josejg/instruction_following_eval", rev = "0c495b2" }
 
+[tool.coverage.run]
+# BL-120 AP-6 WO-b. Production scope only: the four omit patterns are the WO-a
+# measurement scope, and coverage 7.16 normalizes separators, so this POSIX
+# spelling matches the Windows paths pytest actually reports (F120-36 verified,
+# not assumed). `data_file` is left at its default so `.coverage` lands beside
+# pyproject and stays inside the existing self-ignoring artefact rule (F120-27).
+source = ["Gepetto"]
+branch = true
+omit = [
+    "*/tests/*",
+    "*/test_*.py",
+    "*/conftest.py",
+    "*/device_agents/*",
+]
+
 [tool.ruff]
 target-version = "py314"
 preview = false
@@ -46,3 +69,85 @@ preview = false
 [tool.ruff.lint]
 select = ["F", "E4", "E7", "E9", "I"]
 ignore = ["E501"]
+
+[tool.basedpyright]
+# BL-120 AP-2: primary PERIODIC-CHECK type checker. The CLI cannot select a mode,
+# so this block is load-bearing: without it basedpyright runs `recommended`
+# (49,524 diagnostics) instead of `standard` (216).
+typeCheckingMode = "standard"
+pythonVersion = "3.14"
+pythonPlatform = "All"
+include = ["Gepetto"]
+exclude = [
+    "**/tests",
+    "**/tests/**",
+    "**/test_*.py",
+    "**/conftest.py",
+    "Gepetto/EC/device_agents",
+    # `exclude` REPLACES pyright's defaults, so the default two are restated.
+    "**/__pycache__",
+    "**/.venv",
+]
+# 20/20 false positives: both flagged packages resolve `__all__` through a
+# module-level `__getattr__` (PEP 562), which basedpyright does not model.
+reportUnsupportedDunderAll = "none"
+# Production zero-baseline: 0 findings today, pinned so they stay at 0.
+reportIncompatibleMethodOverride = "error"
+reportOptionalIterable = "error"
+
+[tool.ty.environment]
+python-version = "3.14"
+
+[tool.ty.src]
+# `include` is explicit because `tools/check-gitattributes.py` sits outside the
+# Gepetto package root and would otherwise widen the default project scope.
+include = ["Gepetto"]
+exclude = [
+    "**/tests/",
+    "**/test_*.py",
+    "**/conftest.py",
+    "Gepetto/EC/device_agents/",
+    "**/__pycache__/",
+]
+
+[tool.ty.rules]
+# Production zero-baseline: 0 findings today, pinned so they stay at 0.
+unknown-argument = "error"
+missing-argument = "error"
+not-iterable = "error"
+redundant-condition = "error"
+no-matching-overload = "error"
+invalid-method-override = "error"
+
+[tool.deptry]
+# BL-120 AP-4. Must run from the project venv, never `uvx`: under uvx deptry cannot
+# read installed distribution metadata and cannot map pyyaml -> yaml (F120-34).
+# `exclude` is re.match against the scanned path, so every pattern needs a `.*`
+# prefix -- the documented bare spellings silently match nothing (F120-34).
+# A `.*[\\/]` prefix additionally demands a parent directory, so a repository-root
+# directory such as `tools/` needs that separator optional or it excludes nothing.
+# TOML literal strings (single quotes): basic strings reject an unescaped backslash.
+exclude = [
+    '.*\.venv.*',
+    '.*\.git.*',
+    '.*device_agents.*',
+    '.*[\\/]tests[\\/].*',
+    '.*[\\/]test_[^\\/]*\.py$',
+    '.*conftest\.py$',
+    '(?:.*[\\/])?tools[\\/].*',
+    '.*__pycache__.*',
+]
+# BL-120 AP-7 (PL ruling 2026-09-11): `assessment` is core runtime, not a development
+# group. Declaring it non-dev makes `E3/assessment/inspect_adapter.py` importing
+# `inspect_ai` an ordinary production import, which retires the blanket DEP004 ignore
+# AP-X-4 had to keep (F120-55). DEP004 is a live rule again.
+non_dev_dependency_groups = ["assessment"]
+
+# The three `assessment` members deptry then reports as unused are runtime pulls no
+# module imports by name: `inspect-evals` and `instruction-following-eval` supply eval
+# tasks resolved from a task string, `openai` the provider backend resolved from a
+# model string. Ignored per rule, never blanket -- a fourth unused dependency still
+# surfaces. Keys must match deptry's CLI parameter names or it raises
+# InvalidPyprojectTOMLOptionsError.
+[tool.deptry.per_rule_ignores]
+DEP002 = ["inspect-evals", "instruction-following-eval", "openai"]

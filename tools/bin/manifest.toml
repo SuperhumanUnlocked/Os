@@ -1,0 +1,57 @@
+# BL-120 AP-4 -- pinned development binaries.
+#
+# Tracked. The binaries themselves are NOT: `.gitignore` excludes tools/bin/*.exe
+# and tools/bin/*.zip. Fetch them with:
+#
+#     .venv\Scripts\python.exe tools\fetch_dev_binaries.py
+#     .venv\Scripts\python.exe tools\fetch_dev_binaries.py --check
+#
+# Every sha256 below was verified against the upstream release checksum file in
+# BL-120 AP-4 WO-a before the binary was ever executed. Runtime binaries do NOT
+# belong here -- they stay under Gepetto/EC/Tools/ (PL ruling 2026-09-10).
+#
+# `linux_arm64_*` are audited pins that nothing reads yet -- fetch_dev_binaries.py
+# fetches the Windows x64 asset only. Provenance, not residue: do not drop as unused.
+
+[[binary]]
+name = "gitleaks"
+version = "8.30.1"
+exe = "gitleaks.exe"
+exe_sha256 = "17157e2ee8b76fc8b1d8bee607a250e34b8a8023c8bc81822d4b5ee4d78fcb7c"
+url = "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_windows_x64.zip"
+sha256 = "d29144deff3a68aa93ced33dddf84b7fdc26070add4aa0f4513094c8332afc4e"
+archive_member = "gitleaks.exe"
+linux_arm64_url = "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_arm64.tar.gz"
+linux_arm64_sha256 = "e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080"
+
+[[binary]]
+name = "osv-scanner"
+version = "2.5.1"
+exe = "osv-scanner.exe"
+exe_sha256 = "25e42f5ef6711fd8c0fb45390972205891dd44c6bd02ac93f0f63e8e98d9bfb6"
+url = "https://github.com/google/osv-scanner/releases/download/v2.5.1/osv-scanner_windows_amd64.exe"
+sha256 = "25e42f5ef6711fd8c0fb45390972205891dd44c6bd02ac93f0f63e8e98d9bfb6"
+linux_arm64_url = "https://github.com/google/osv-scanner/releases/download/v2.5.1/osv-scanner_linux_arm64"
+linux_arm64_sha256 = "3d0f5aa5a6baa8eb32bcef247388e149ef6030a6634ccae6fa0d62681fb27a6d"
+
+[[binary]]
+name = "lychee"
+version = "0.24.2"
+exe = "lychee.exe"
+exe_sha256 = "2d15a3f78ac680103720b0c59667dc6f1da7de35f7e9c95171bdf4b76fb6829b"
+url = "https://github.com/lycheeverse/lychee/releases/download/lychee-v0.24.2/lychee-x86_64-pc-windows-msvc.zip"
+sha256 = "32975d1493ee1a975d6bb41e4fb56fe419cb442ded628bb772ba2e614acfacad"
+archive_member = "lychee-x86_64-pc-windows-msvc/lychee.exe"
+linux_arm64_url = "https://github.com/lycheeverse/lychee/releases/download/lychee-v0.24.2/lychee-aarch64-unknown-linux-gnu.tar.gz"
+linux_arm64_sha256 = "91a7bd65685da41b90ccb9bc867a3d649a7818042dae04ff405e55a25bddee4c"
+
+[[binary]]
+name = "scc"
+version = "4.1.0"
+exe = "scc.exe"
+exe_sha256 = "b22c38e5bd888d98cdc3987cd125b0041fa1154ed4ef59238052d156461324e8"
+url = "https://github.com/boyter/scc/releases/download/v4.1.0/scc_Windows_x86_64.zip"
+sha256 = "4a433984f45ff29c94eeb3af6db5b511c58f5bf74063dccedafcbf473cb8ff31"
+archive_member = "scc.exe"
+linux_arm64_url = "https://github.com/boyter/scc/releases/download/v4.1.0/scc_Linux_arm64.tar.gz"
+linux_arm64_sha256 = "6e0d2a1f8d3540ba7df185477dec40bb7340f1b214bfd303147de5cad2bd7b8b"

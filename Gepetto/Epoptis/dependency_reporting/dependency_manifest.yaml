@@ -521,9 +521,9 @@ dependencies:
       regex: '^(\d+\.\d+\.\d+(?:\+[0-9a-f]+)?)'
     expected_sha:
       algorithm: sha256
-      value: "2a2804933924e38a502d62b61f0266cb80d56d65744f4c29876b2bf9c1544356"
+      value: "784ab8da7b5a88f0109f1fd8aaf0a1c86067430b896dddf307ef7e3cc49fa1a5"
       artifact_kind: archive
-      artifact_name: "tunnel-client-v0.0.12-windows-amd64.zip"
+      artifact_name: "tunnel-client-v0.0.14-windows-amd64.zip"
       # Located by `artifact_name` above, which must occur exactly once in the
       # cited file. That is what the anchor verifier checks; the line number this
       # replaced would have moved the moment the vendor added a platform.
