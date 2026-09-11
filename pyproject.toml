@@ -123,6 +123,8 @@ invalid-method-override = "error"
 # read installed distribution metadata and cannot map pyyaml -> yaml (F120-34).
 # `exclude` is re.match against the scanned path, so every pattern needs a `.*`
 # prefix -- the documented bare spellings silently match nothing (F120-34).
+# A `.*[\\/]` prefix additionally demands a parent directory, so a repository-root
+# directory such as `tools/` needs that separator optional or it excludes nothing.
 # TOML literal strings (single quotes): basic strings reject an unescaped backslash.
 exclude = [
     '.*\.venv.*',
@@ -131,10 +133,12 @@ exclude = [
     '.*[\\/]tests[\\/].*',
     '.*[\\/]test_[^\\/]*\.py$',
     '.*conftest\.py$',
-    '.*[\\/]tools[\\/].*',
+    '(?:.*[\\/])?tools[\\/].*',
     '.*__pycache__.*',
 ]
-# DEP004 is 8/8 false here: deptry collapses every PEP 735 group into "dev", so the
-# assessment adapter importing its own `assessment` group reads as misplaced, and
-# `tools/` dev code importing `grimp` likewise. See Open items for the principled fix.
+# DEP004 is 7/7 false here: deptry collapses every PEP 735 group into "dev", so the
+# assessment adapter importing its own `assessment` group reads as misplaced.
+# `non_dev_dependency_groups` cannot replace this ignore: it is the inverse switch,
+# so clearing DEP004 means declaring `assessment` non-dev, which raises 3 new DEP002
+# rows (AP-X-4 WO-a measured all four combinations; escalated).
 ignore = ["DEP004"]

@@ -1,18 +1,23 @@
 # BL-120 AP-4 -- gitleaks allowlist. Keep minimal; every entry cites its finding id.
+# With these allowlists the repository reports 0 findings, exit 0, on both axes:
+# `gitleaks git` (history) and `gitleaks dir` (working tree). Raw hit counts are not
+# recorded here -- they move with history depth and ruleset version (AP-X-4 WO-a).
 title = "Gepetto"
 
 [extend]
 useDefault = true
 
-# F120-33: `generic-api-key` fires on the identifier `profile_key`, which names runtime
-# profiles (vllm-gptoss120b, trt-qwen30b-moe-fp4, ...). 8 of the 10 history hits.
+# F120-33: covers the two shapes `generic-api-key` mistakes for a credential -- the
+# identifier `profile_key`, which names runtime profiles (vllm-gptoss120b,
+# trt-qwen30b-moe-fp4, ...), and `assert key ==` comparisons in tests. Both regexes
+# are load-bearing: dropping either re-opens a history finding.
 [[allowlists]]
-description = "profile_key / model-id identifiers are not credentials (F120-33)"
+description = "profile_key / model-id identifiers and assert-key comparisons are not credentials (F120-33)"
 regexTarget = "line"
 regexes = ['''profile_key''', '''assert\s+key\s*==''']
 
 # F120-33: `test-`prefixed dummies in test fixtures, e.g. ANTHROPIC_API_KEY in a
-# historical gateway test. 1 of the 10 history hits.
+# historical gateway test.
 [[allowlists]]
 description = "test-prefixed dummy credentials in fixtures (F120-33)"
 regexes = ['''^test-[\w-]+$''']

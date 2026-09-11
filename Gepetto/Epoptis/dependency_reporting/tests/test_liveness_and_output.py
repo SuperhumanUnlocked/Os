@@ -332,7 +332,7 @@ def test_no_verdict_field_was_added_to_the_record(tmp_path):
 
 
 def test_both_views_show_a_capped_row(tmp_path, monkeypatch):
-    """Six names, and every one of them was announced.
+    """Eight names, and every one of them was announced.
 
     `fastmcp>=3.4.7,<4` was the only capped row until BL-120 adopted five
     development tools as `==` pins -- `basedpyright` and `ty` (AP-2, c9b66e95),
@@ -348,6 +348,10 @@ def test_both_views_show_a_capped_row(tmp_path, monkeypatch):
     `==` pin entering the manifest changes this list, and that is announced
     here, never derived from the manifest. AP-6 WO-b will announce its own
     additions the same way.
+
+    It did: AP-6 WO-b added `pytest-cov` and `pytest-timeout`, both `==` pinned
+    into `dev` (PL ruling 2026-09-11), taking the capped list from six names to
+    eight.
     """
     _inject_installed_distributions(monkeypatch)
     report = _stub_report(tmp_path, capped=True)

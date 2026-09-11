@@ -48,7 +48,7 @@ cache/
 *.cache
 .pytest_cache/
 
-# Coverage (pytest-cov / coverage.py output — .coveragerc bleibt getrackt)
+# Coverage (pytest-cov / coverage.py output — config lives in pyproject.toml)
 .coverage
 .coverage.*
 htmlcov/
