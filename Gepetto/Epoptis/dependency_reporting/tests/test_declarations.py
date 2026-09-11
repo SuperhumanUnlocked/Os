@@ -189,7 +189,7 @@ assessment = ["openai>=2.45.0"]
 
 
 def test_the_real_worlds_declare_the_counts_the_work_order_states(tmp_path):
-    """16 and 7. A drift in either is a change nobody announced.
+    """21 and 7. A drift in either is a change nobody announced.
 
     The root split moved once, and it was announced: BL-138 AP-7a promoted
     `psutil` from `[dependency-groups] dev` to `[project] dependencies` so the
@@ -200,13 +200,20 @@ def test_the_real_worlds_declare_the_counts_the_work_order_states(tmp_path):
     `instruction-following-eval` to `assessment` with a `[tool.uv.sources]` Git
     address, because the package is not on PyPI and that address is the only one
     that resolves (PL ruling 2026-09-08).
+
+    The root total moved again, and it is announced here: BL-120 adopted five
+    development tools as direct `dev` declarations -- `basedpyright` and `ty`
+    (AP-2, c9b66e95), `grimp` (AP-3, fd281a70), `deptry` (AP-4, e1405c61) and
+    `complexipy` (AP-5, d0163478). The root total went 16 -> 21 and the `dev`
+    group 4 -> 9; nothing left the manifest (PL ruling 2026-09-10). AP-6 WO-b
+    will announce its own additions the same way.
     """
     root = dec.enumerate_declarations(REPO_ROOT)
     device = dec.enumerate_declarations(REPO_ROOT / "Gepetto" / "EC" / "device_agents")
-    assert len(root) == 16
+    assert len(root) == 21
     assert len(device) == 7
     assert len([d for d in root if d.group is None]) == 8
-    assert len([d for d in root if d.group == "dev"]) == 4
+    assert len([d for d in root if d.group == "dev"]) == 9
     assert len([d for d in root if d.group == "assessment"]) == 4
 
 
@@ -620,14 +627,14 @@ def test_an_offline_run_reports_every_declaration_as_unknown_with_a_reason(tmp_p
     assert report["run"]["status"] == "SUCCESS"
 
     declarations = [d for o in report["observations"] for d in (o["direct_declarations"] or [])]
-    assert len(declarations) == 23
+    assert len(declarations) == 28
     for d in declarations:
         assert d["comparison_upstream"] == "unknown"
         assert d["observation_status"] != "ok", d["name"]
         assert d["upstream_error"], d["name"]
 
     counts = report["run"]["direct_declaration_counts"]
-    assert counts["uv-world-root"]["unknown"] == 16
+    assert counts["uv-world-root"]["unknown"] == 21
     assert counts["uv-world-device-agents"]["unknown"] == 7
 
 
