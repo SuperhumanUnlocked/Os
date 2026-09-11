@@ -26,9 +26,11 @@ from pathlib import Path
 import pytest
 import yaml
 
+from Gepetto.EC.device_agents.app import __version__
 from Gepetto.EC.device_agents.deploy import build, ops
 from Gepetto.EC.device_agents.deploy.__main__ import main as deploy_main
 from Gepetto.EC.device_agents.deploy.manifests import (
+    DEFAULT_MIN_AGENT_VERSION,
     ProfileManifest,
     ReleaseManifest,
     verify_hashes,
@@ -119,7 +121,7 @@ def test_build_and_verify(tmp_path, release_dir):
     # release_id names the AGENT alone: version + agent_payload_id prefix, and
     # nothing about profiles. That is the whole point of the split.
     assert rel.release_id == summary["release_id"]
-    assert rel.release_id == f"agent-1.0.8-{rel.agent_payload_id[:12]}"
+    assert rel.release_id == f"agent-{__version__}-{rel.agent_payload_id[:12]}"
     assert "profiles" not in rel.release_id
     assert rel.agent.platform == "linux"
     assert rel.agent.target_type == "dgx_spark"
@@ -214,8 +216,14 @@ def test_version_defaults(tmp_path, release_dir):
         client_id=CLIENT_ID, today=FIXED_DAY,
     )
     assert summary["bundle_version"] == "2026.07.11.1"
-    assert summary["agent_version"] == "1.0.8"
-    assert summary["min_agent_version"] == "1.0.8"  # floor defaults to paired agent
+    assert summary["agent_version"] == __version__
+    # A FULL bundle ships the agent it was built with, so its floor is that
+    # agent (build.py:311) — self-consistent, and it moves with __version__.
+    # The DEFAULT_MIN_AGENT_VERSION floor is the profiles-only one, and it is
+    # deliberately NOT the paired agent: see test_profiles_bundle_round_trip,
+    # which still asserts 1.0.8 because profiles do not require a 1.0.9 agent.
+    assert summary["min_agent_version"] == __version__
+    assert DEFAULT_MIN_AGENT_VERSION == "1.0.8"
 
 
 def test_version_overrides(tmp_path, release_dir):

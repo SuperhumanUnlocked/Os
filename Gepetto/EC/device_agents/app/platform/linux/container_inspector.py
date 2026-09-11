@@ -86,17 +86,26 @@ def container_running(name, runner=subprocess.run, timeout=CONTAINER_STATUS_TIME
 # BL-143 Observation Adapter — docker outcome -> neutral RuntimeObservation
 # ---------------------------------------------------------------------------
 
-# Running state AND full container Id in ONE inspect call: identity has to come
-# from the same observation as liveness, or the pair can describe two different
-# incarnations. .Id is the full 64-hex container id, not the 12-char short form
-# and not the image id — it is newly generated on every `docker run`, which is
-# exactly the "different after recreate" property the contract requires.
-OBSERVE_FORMAT = "{{.State.Running}}|{{.Id}}"
+# Running state AND full container Id AND the artifact it runs, in ONE inspect
+# call: all three have to come from the same observation as liveness, or they can
+# describe two different incarnations. .Id is the full 64-hex container id, not
+# the 12-char short form and not the image id — it is newly generated on every
+# `docker run`, which is exactly the "different after recreate" property the
+# contract requires. .Image is the content-addressed id of what that incarnation
+# was created from, which is the orthogonal question: .Id changes on every
+# recreate even when nothing was rebuilt, so it cannot answer "is this the
+# artifact I think it is". No repo digest is looked up — that would be a second
+# inspect against a different object, and the pair could then disagree.
+OBSERVE_FORMAT = "{{.State.Running}}|{{.Id}}|{{.Image}}"
 
 # Docker's proof-of-non-existence. Everything else that exits non-zero (daemon
 # unreachable, permission denied, bad format string) is uncertainty, NOT absence
 # — mistaking a dead daemon for a dead workload is the failure this guards.
 _NOT_FOUND_MARKERS = ("no such object", "no such container")
+
+# Field count OBSERVE_FORMAT produces. Named so the parser and the format string
+# cannot drift apart silently.
+_OBSERVE_FIELDS = 3
 
 _EVIDENCE_CLIP = 400
 
@@ -155,16 +164,23 @@ def observe_container(
         )
 
     parts = stdout.split("|")
-    if len(parts) != 2:
+    if len(parts) != _OBSERVE_FIELDS:
+        # A two-field line is an older probe's output, not an absence: it proves
+        # nothing about the workload, only that this is not the format asked for.
         return new_observation(
             name, PresenceState.INDETERMINATE, facts=facts,
-            diagnostic=f"unexpected inspect format ({len(parts)} fields): {stdout[:200]}",
+            diagnostic=(
+                f"unexpected inspect format ({len(parts)} fields, "
+                f"expected {_OBSERVE_FIELDS}): {stdout[:200]}"
+            ),
         )
 
     running_token = parts[0].strip().lower()
     instance_id = parts[1].strip()
+    artifact_id = parts[2].strip()
     facts["observed_running"] = running_token
     facts["observed_instance_id"] = instance_id[:_EVIDENCE_CLIP]
+    facts["observed_artifact_id"] = artifact_id[:_EVIDENCE_CLIP]
 
     if running_token == "false":
         return new_observation(
@@ -183,8 +199,18 @@ def observe_container(
             name, PresenceState.INDETERMINATE, facts=facts,
             diagnostic="running reported without incarnation identity",
         )
+    if not artifact_id:
+        # Same rule, other axis: an incarnation that cannot say what it was
+        # created from cannot be checked against what was meant to run.
+        return new_observation(
+            name, PresenceState.INDETERMINATE, facts=facts,
+            diagnostic="running reported without artifact identity",
+        )
 
-    return new_observation(name, PresenceState.ALIVE, instance_id=instance_id, facts=facts)
+    return new_observation(
+        name, PresenceState.ALIVE,
+        instance_id=instance_id, artifact_id=artifact_id, facts=facts,
+    )
 
 
 # ---------------------------------------------------------------------------

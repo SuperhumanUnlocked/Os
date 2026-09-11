@@ -222,8 +222,8 @@ class RuntimeObservation(BaseModel):
     """GET /runtime/workload/{name}/observation response — one typed physical
     observation of one workload at one instant.
 
-    Invariant (enforced below): an incarnation identity is present IFF presence
-    is ALIVE. A claim of ALIVE that carries no identity is NOT a weaker ALIVE,
+    Invariant (enforced below): both identities are present IFF presence is
+    ALIVE. A claim of ALIVE that carries no identity is NOT a weaker ALIVE,
     it is INDETERMINATE: without identity the observer cannot tell one
     incarnation from its replacement, which is the whole point of the contract.
     """
@@ -240,6 +240,20 @@ class RuntimeObservation(BaseModel):
             "port is never an identity: both survive a recreate."
         ),
     )
+    artifact_id: Optional[str] = Field(
+        default=None,
+        description=(
+            "Content-addressed identity of the artifact this incarnation was "
+            "created from. Present iff presence is ALIVE. Compared by exact "
+            "equality only. Orthogonal to instance_id: a recreate changes the "
+            "incarnation while the artifact stays the same, and a rebuild "
+            "changes the artifact while the name does not, so only this field "
+            "answers whether what is running is what was meant to run. The "
+            "Docker backend supplies the image id (`sha256:...`); the field "
+            "name stays backend-neutral because the DTO must survive a device "
+            "that has no images."
+        ),
+    )
     readiness: ReadinessState = Field(
         default=ReadinessState.INDETERMINATE,
         description="Independent readiness axis; never derived from presence",
@@ -249,26 +263,42 @@ class RuntimeObservation(BaseModel):
 
     @model_validator(mode="after")
     def _enforce_identity_invariant(self) -> "RuntimeObservation":
-        """Structurally guarantee `instance_id present iff ALIVE`.
+        """Structurally guarantee `instance_id and artifact_id present iff ALIVE`.
 
         Demotes rather than raises, on both ends of the wire: the producer must
         never emit a nonsense observation, and the Router parsing one must not
         crash on it. Demotion is recorded in the diagnostic, so it is visible,
-        not silent.
+        not silent. Both identities are named in one reason when both are
+        missing, so the diagnostic says what is actually wrong rather than
+        reporting the first failure and hiding the second.
         """
-        if self.presence is PresenceState.ALIVE and not (self.instance_id or "").strip():
-            self.presence = PresenceState.INDETERMINATE
-            self.instance_id = None
-            self.physical_evidence = self.physical_evidence.model_copy(
-                update={
-                    "diagnostic": _with_reason(
-                        self.physical_evidence.diagnostic,
-                        "ALIVE without incarnation identity is not a legal observation",
-                    )
-                }
-            )
-        elif self.presence is not PresenceState.ALIVE and self.instance_id is not None:
-            self.instance_id = None
+        if self.presence is PresenceState.ALIVE:
+            missing = [
+                label
+                for label, value in (
+                    ("incarnation identity", self.instance_id),
+                    ("artifact identity", self.artifact_id),
+                )
+                if not (value or "").strip()
+            ]
+            if missing:
+                self.presence = PresenceState.INDETERMINATE
+                self.instance_id = None
+                self.artifact_id = None
+                self.physical_evidence = self.physical_evidence.model_copy(
+                    update={
+                        "diagnostic": _with_reason(
+                            self.physical_evidence.diagnostic,
+                            f"ALIVE without {' and '.join(missing)} is not a "
+                            "legal observation",
+                        )
+                    }
+                )
+        else:
+            if self.instance_id is not None:
+                self.instance_id = None
+            if self.artifact_id is not None:
+                self.artifact_id = None
         return self
 
 
@@ -284,13 +314,20 @@ def new_observation(
     facts: Optional[Dict[str, str]] = None,
     diagnostic: Optional[str] = None,
     readiness: ReadinessState = ReadinessState.INDETERMINATE,
+    artifact_id: Optional[str] = None,
 ) -> RuntimeObservation:
     """Build an observation, stamping observed_at. Shared by every producer so
-    the timestamp format is decided in exactly one place."""
+    the timestamp format is decided in exactly one place.
+
+    `artifact_id` is keyword-last rather than beside `instance_id`: every
+    existing caller passes the earlier arguments positionally, and reordering
+    them would silently rebind those calls.
+    """
     return RuntimeObservation(
         workload_name=workload_name,
         presence=presence,
         instance_id=instance_id,
+        artifact_id=artifact_id,
         readiness=readiness,
         physical_evidence=PhysicalEvidence(facts=facts or {}, diagnostic=diagnostic),
         observed_at=datetime.now(UTC).isoformat(),

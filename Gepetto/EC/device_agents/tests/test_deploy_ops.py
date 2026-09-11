@@ -23,6 +23,7 @@ import subprocess
 
 import pytest
 
+from Gepetto.EC.device_agents.app import __version__
 from Gepetto.EC.device_agents.deploy import binding as binding_mod
 from Gepetto.EC.device_agents.deploy import build, ops
 from Gepetto.EC.device_agents.deploy.__main__ import main as deploy_main
@@ -100,7 +101,7 @@ def test_deploy_command_construction(bundle):
     # The two ids travel separately and neither mentions the other's part:
     # --release-id names the agent, --bundle-id the profile content.
     release_id, profile_bundle_id = ops.read_bundle_ids(bundle)
-    assert release_id == "agent-1.0.8-" + release_id.rsplit("-", 1)[1]
+    assert release_id == f"agent-{__version__}-" + release_id.rsplit("-", 1)[1]
     assert "profiles" not in release_id
     assert f"--release-id {release_id}" in remote
     assert f"--bundle-id {profile_bundle_id}" in remote
