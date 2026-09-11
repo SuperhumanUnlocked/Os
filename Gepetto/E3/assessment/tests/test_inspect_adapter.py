@@ -892,9 +892,12 @@ def test_tensorrt_llm_uses_openai_compatible_endpoint_and_model_binding(
 
 
 def test_unsupported_runtime_provider_mapping_fails_closed():
-    with pytest.raises(AssessmentExecutionError, match="no provider mapping"):
+    # A runtime outside the closed map now reaches the generic OpenAI-compatible
+    # route (BL-134 AP-2), so fail-closed is proved by a runtime that cannot be a
+    # provider service token at all rather than by one that is merely unlisted.
+    with pytest.raises(AssessmentExecutionError, match="provider service"):
         _inspect_model_name(
-            subject(runtime="unsupported-runtime"),
+            subject(runtime="unsupported runtime"),
             AssessmentExecutionTarget(
                 endpoint="http://endpoint/v1",
                 provider_model_id="provider-model",

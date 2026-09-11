@@ -142,13 +142,30 @@ def _generate_config(subject: AssessmentSubject) -> GenerateConfig:
 
 
 def _provider_prefix(subject: AssessmentSubject) -> str:
+    """Name the Inspect provider that reaches this runtime's served model.
+
+    The two closed entries are the runtimes whose Inspect provider is not the
+    generic OpenAI-compatible one. Every other runtime is reached over the
+    OpenAI-compatible route, so it maps generically instead of requiring a new
+    closed entry before a runtime can be assessed at all. The service token is
+    lowercased because Inspect derives the per-service credential environment
+    variable from it, which is why the closed `TensorRT-LLM` entry is already
+    spelled `tensorrt-llm`. A runtime that cannot be a service token is still
+    refused: a malformed value must fail here rather than become half of a
+    model name.
+    """
     if subject.runtime == "vllm":
         return "vllm"
     if subject.runtime == "TensorRT-LLM":
         return "openai-api/tensorrt-llm"
-    raise AssessmentExecutionError(
-        f"Inspect adapter has no provider mapping for runtime {subject.runtime!r}"
-    )
+    service = subject.runtime.strip().lower()
+    token = service.replace("-", "").replace("_", "").replace(".", "")
+    if not token or not (token.isascii() and token.isalnum()):
+        raise AssessmentExecutionError(
+            f"Inspect adapter cannot derive a provider service from runtime "
+            f"{subject.runtime!r}"
+        )
+    return f"openai-api/{service}"
 
 
 def _inspect_model_name(

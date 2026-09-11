@@ -555,9 +555,12 @@ def test_execution_failure_names_the_task_and_writes_no_candidate(tmp_path):
 
 
 def test_unknown_runtime_fails_closed_before_scope_or_model(tmp_path):
-    with pytest.raises(AssessmentRunnerError, match="no provider mapping"):
+    # A runtime outside the closed provider map now reaches the generic
+    # OpenAI-compatible route (BL-134 AP-2); what still has to fail before any
+    # scope or model work is a runtime that cannot be a provider service token.
+    with pytest.raises(AssessmentRunnerError, match="provider service"):
         run_v1_assessment(
-            subject=subject_values(runtime="unknown-runtime"),
+            subject=subject_values(runtime="unknown runtime"),
             endpoint="http://endpoint/v1",
             evidence_root=tmp_path / "run",
         )
