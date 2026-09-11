@@ -174,7 +174,7 @@ A capability with no consumer import edge is **not probed at all** and carries `
 ```powershell
 cd D:\Gepetto_Os
 .\.venv\Scripts\python.exe -m pytest Gepetto\Epoptis\dependency_reporting\tests
-.\Gepetto\Epoptis\dependency_reporting\Invoke-DependencyReport.ps1 -print-md
+.\Gepetto\Epoptis\dependency_reporting\Invoke-DependencyReport.ps1 --print-md
 ```
 
 Non-interference is proven by a fixture whose pin and environment interpreter deliberately differ: a full observation run leaves all 14 fingerprinted surfaces byte-identical.
