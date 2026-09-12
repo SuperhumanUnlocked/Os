@@ -20,6 +20,15 @@
 
 """Public V1 E3 assessment contracts."""
 
+from .context_sweep import (
+    AssessmentSweepError,
+    BandOutcome,
+    BandResult,
+    ContextBand,
+    ContextSweepObservation,
+    context_bands,
+    run_context_sweep,
+)
 from .contracts import (
     SCHEMA_VERSION,
     AssessmentResult,
@@ -101,6 +110,7 @@ __all__ = [
     "AssessmentObservationError",
     "AssessmentRecovery",
     "AssessmentRollupError",
+    "AssessmentSweepError",
     "AssessmentResult",
     "AssessmentRunnerError",
     "AssessmentRunSummary",
@@ -109,7 +119,11 @@ __all__ = [
     "AssessmentTask",
     "AssessmentTaskRunError",
     "AssessmentTaskRunSummary",
+    "BandOutcome",
+    "BandResult",
     "ContainerObservation",
+    "ContextBand",
+    "ContextSweepObservation",
     "ContractError",
     "ContextScaleSpec",
     "CalibrationObservation",
@@ -135,11 +149,13 @@ __all__ = [
     "measure_result",
     "private_task_entries",
     "constitute_subject",
+    "context_bands",
     "evaluate_provenance",
     "observe_container",
     "read_candidate",
     "resolve_run_depth",
     "roll_up_dimensions",
+    "run_context_sweep",
     "run_observed_assessment",
     "run_v1_assessment",
     "select_v1_assessment",
