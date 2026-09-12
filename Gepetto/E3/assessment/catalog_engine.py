@@ -25,16 +25,27 @@ single-sample Inspect task. This engine runs the opposite shape: a task Gepetto
 did not author, resolved by name out of the installed `inspect_evals` catalog,
 multi-sample, with upstream's own solver, scorer and metrics left untouched.
 
-Three properties make that safe to treat as evidence.
+Four properties make that safe to treat as evidence.
 
 *Pinned or refused.* A catalog task is only reproducible if every input that can
 move underneath it is nailed down: the `inspect-evals` distribution version, the
-upstream task version, the dataset revision, and the complete parameter set
-including the upstream defaults the caller did not override. `CatalogTaskSpec`
-holds all of them and hashes them into one fingerprint that travels into the
-`AssessmentTask` and back out in the result. Anything upstream declares as a
-floating asset is refused outright -- a floating dataset makes the declared
-revision a claim rather than a fact.
+upstream task version, the dataset, and the complete parameter set including the
+upstream defaults the caller did not override. `CatalogTaskSpec` holds all of
+them and hashes them into one fingerprint that travels into the `AssessmentTask`
+and back out in the result. Anything upstream declares as a floating asset is
+refused outright -- a floating dataset makes the declared revision a claim rather
+than a fact.
+
+*Measured, not declared.* A declared dataset revision is the weaker half of that.
+It names an upstream file; it does not say what the construction came out as, and
+two of the four portfolio tasks permute their answer choices with an unseeded RNG
+at construction time, so the same revision yields a different dataset every run.
+So the spec pins three facts instead of one: what upstream declares
+(`upstream_dataset_revision`, informational), the seed that fixes the
+permutation (`choice_order_seed`), and a digest of the dataset the run actually
+materialized (`materialized_dataset_digest`, the identity). `construct` reaches
+that digest through a canonicalize-then-seeded-shuffle seam, and `execute`
+recomputes it and refuses a mismatch before the eval starts.
 
 *No second model.* Upstream tasks are written for a world where any scorer may
 reach for a grader model. Gepetto measures exactly one subject over exactly one
@@ -101,16 +112,64 @@ from .inspect_adapter import (
 ENGINE_NAME = "catalog"
 SPEC_FINGERPRINT_KEY = "spec_fingerprint"
 SPEC_DOMAIN = "assessment-catalog-task-spec-v1"
+DATASET_DOMAIN = "assessment-materialized-dataset-v1"
+DATASET_DIGEST_KEY = "materialized_dataset_digest"
 
 _EXTENSION_GROUP = "inspect_ai"
 _MODEL_FACTORY = "get_model"
 _PINNED_ASSET_STATE = "pinned"
+# The observation/output mapping schema. Unchanged by BL-134 AP-6: what a
+# persisted log maps to did not move, only what a spec pins.
 _SCHEMA_VERSION = 1
+# The spec payload schema, versioned separately because it did move. V1 pinned
+# one `dataset_revision`; V2 pins the upstream declaration and the materialized
+# dataset as two different facts, plus the seed that produced the second. A V1
+# spec payload cannot be read forward -- the two new facts were never recorded --
+# so the version is what says so rather than a silent field mismatch.
+_SPEC_SCHEMA_VERSION = 2
 
-# An upstream `download_and_verify` asset pins its dataset with a sha256 that
-# lives as a module constant beside the task, not in the eval manifest. Reading
-# it back is what turns `dataset_revision` from a declaration into a check.
-_SHA256_LITERAL = re.compile(r"^[0-9a-f]{64}$")
+# An upstream dataset pin lives as a module constant beside the task, not in the
+# eval manifest, and upstream writes it in two widths: a `download_and_verify`
+# asset pins a content sha256 (64 hex), while a dataset loaded from a revision
+# pins that revision (40 hex, a git object id). Reading either back is what lets
+# `upstream_dataset_revision` record what upstream declared. Measured on
+# `inspect_evals` 0.19.0: `gpqa_diamond` declares the 64-hex form,
+# `truthfulqa`/`ifeval`/`bfcl` the 40-hex one, and no module declares two.
+_HEX_PIN_LITERAL = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
+_DIGEST_LITERAL = re.compile(r"^sha256:[0-9a-f]{64}$")
+
+# BL-134 AP-6 WO-5-C. Connection concurrency is a Gepetto-owned execution
+# parameter, like `limit` and `epochs` -- not a Subject property. It used to be
+# reachable only through `AssessmentSubject.sampling_parameters`, which is the
+# wrong owner twice over: it put run control inside `subject_identity`, so two
+# runs of the same Subject at different concurrency looked like two Subjects, and
+# it let a throughput knob change a measurement identity.
+#
+# It lives on the engine rather than on the spec because of what it does and does
+# not change. `limit` and `epochs` change what is measured, so they belong in the
+# fingerprint. Concurrency changes only how fast the same measurement is taken, so
+# putting it in the fingerprint would give two runs that measured the same thing
+# two different identities.
+#
+# One fixed value for every Subject, and for the campaign that value is 8. Fixing
+# it is what makes quality numbers comparable: two Subjects measured at different
+# concurrency are not measured under the same load, so the value is a campaign
+# constant rather than a per-run choice.
+#
+# It is 8 and not 1 because a quality run is not where latency comes from. The
+# wall-clock of a concurrent run is not a latency measurement -- a per-sample
+# duration taken at concurrency 8 includes queueing behind up to seven other
+# generations, so reading it as the Subject's latency would be reading the
+# harness. Latency and TTCR come only from a separate sequential run, and
+# throughput and concurrency scaling are their own operational evidence; each is
+# taken by passing an explicit override here. Freed from having to serve as a
+# latency probe, the quality run is set where it finishes in reasonable
+# wall-clock.
+QUALITY_MAX_CONNECTIONS = 8
+# The key the Subject may not carry, because it now has its own channel. Left as
+# a named set rather than an inline string: this is the one sampling key Gepetto
+# owns, and a second one would be added here.
+_ENGINE_OWNED_SAMPLING_KEYS = frozenset({"max_connections"})
 # `Model` as a whole word, so `ModelOutput`, `ModelRole` and `ModelUsage` -- all
 # legitimate in a clean task -- do not read as a grader model.
 _MODEL_ANNOTATION = re.compile(r"\bModel\b")
@@ -119,6 +178,21 @@ _QUALIFIED_TASK_NAME = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)/([A-Za-z_][A-Za-z0
 # The object graph behind a scorer is closures around closures; this bounds the
 # walk without ever being reached by a task shaped like anything upstream ships.
 _MAX_GRAPH_DEPTH = 12
+
+
+class UnsupportedCanonicalSampleShape(ContractError):
+    """`UNSUPPORTED_CANONICAL_SAMPLE_SHAPE` -- a sample the digest will not hash.
+
+    A `ContractError` subclass so it refuses exactly like every other pinning
+    failure: raised before the eval starts, and passed through `execute()`'s
+    error funnel unchanged rather than reported as an execution failure.
+
+    The digest is a positive projection -- it hashes named, typed material and
+    refuses everything else -- because the alternative fails in the one direction
+    that matters. A projection that skipped what it did not recognise would hash
+    two different datasets to the same value, and a pin that cannot tell two
+    datasets apart is not a pin.
+    """
 
 
 def _freeze(value: Any, *, field: str) -> Any:
@@ -165,12 +239,34 @@ class CatalogTaskSpec:
     `params` is complete, not a diff: the upstream defaults the caller did not
     override are written in, so an upstream release that changes a default
     changes the fingerprint instead of silently changing the run.
+
+    The dataset is pinned by three fields rather than one, because V1's single
+    `dataset_revision` conflated a declaration with a fact. What upstream says it
+    loaded (`upstream_dataset_revision`) is not checkable for most tasks -- three
+    of the four portfolio tasks declare a git revision, one declares a content
+    sha256, and neither tells you what the constructed dataset came out as. What
+    the dataset actually materialized to (`materialized_dataset_digest`) is
+    measurable, and it is the identity. `choice_order_seed` is the third because
+    the digest is only reproducible if the permutation that produced it is: two
+    upstream tasks shuffle their answer choices unseeded at construction time, so
+    without a declared seed the digest would differ every run.
     """
 
     inspect_evals_version: str
     task_name: str
     task_version: str
-    dataset_revision: str
+    # What upstream declares beside the task, when it declares anything:
+    # informational provenance, checked against the installation when present,
+    # never the reproducibility guarantee. `None` is honest for a task that
+    # declares no pin at all.
+    upstream_dataset_revision: str | None
+    # The permutation that produced the digest. `None` means, and is only valid
+    # for, a dataset no sample of which carries choices -- enforced against the
+    # real dataset in `_materialize_dataset`, since a spec alone cannot know.
+    choice_order_seed: int | None
+    # The identity. Mandatory and never `None`: a catalog run whose dataset is
+    # not digested is not reproducible evidence, whatever else is pinned.
+    materialized_dataset_digest: str
     params: Mapping[str, Any]
     limit: int
     epochs: int
@@ -186,12 +282,24 @@ class CatalogTaskSpec:
                 f"not {self.task_name!r}"
             )
         _text(self.task_version, field="spec.task_version")
-        if self.dataset_revision is None:
-            raise ContractError(
-                "spec.dataset_revision must be declared; an undeclared dataset "
-                "revision makes the run unreproducible"
+        if self.upstream_dataset_revision is not None:
+            _text(
+                self.upstream_dataset_revision,
+                field="spec.upstream_dataset_revision",
             )
-        _text(self.dataset_revision, field="spec.dataset_revision")
+        if self.choice_order_seed is not None:
+            # Positive for the same reason `seed` is: a seed that can be
+            # confused with its own absence is not a pin, and `None` already
+            # carries the "no choices to order" meaning.
+            _positive(self.choice_order_seed, field="spec.choice_order_seed")
+        if not isinstance(self.materialized_dataset_digest, str) or (
+            _DIGEST_LITERAL.fullmatch(self.materialized_dataset_digest) is None
+        ):
+            raise ContractError(
+                "spec.materialized_dataset_digest must be a canonical "
+                "'sha256:<64 hex>' digest of the materialized dataset, not "
+                f"{self.materialized_dataset_digest!r}"
+            )
         if self.params is not None and not isinstance(self.params, Mapping):
             raise ContractError("spec.params must be a JSON object")
         object.__setattr__(
@@ -217,17 +325,26 @@ class CatalogTaskSpec:
         return self.task_name.split("/", 1)[1]
 
     def to_dict(self) -> dict[str, Any]:
+        """The complete spec as JSON data, which is what the fingerprint hashes.
+
+        Written alphabetically for a reader; the order is cosmetic, because
+        `canonical_json` sorts keys. What matters is that every field is here --
+        a field missing from this payload is not a pin, and
+        `tests/test_catalog_engine.py` fails on one.
+        """
         return {
-            "dataset_revision": self.dataset_revision,
+            "choice_order_seed": self.choice_order_seed,
             "epochs": self.epochs,
             "inspect_evals_version": self.inspect_evals_version,
             "limit": self.limit,
+            "materialized_dataset_digest": self.materialized_dataset_digest,
             "params": _plain_data(self.params),
-            "schema_version": _SCHEMA_VERSION,
+            "schema_version": _SPEC_SCHEMA_VERSION,
             "seed": self.seed,
             "shuffle": self.shuffle,
             "task_name": self.task_name,
             "task_version": self.task_version,
+            "upstream_dataset_revision": self.upstream_dataset_revision,
         }
 
     def fingerprint(self) -> str:
@@ -239,20 +356,28 @@ class CatalogTaskSpec:
         cls,
         task_name: str,
         *,
-        dataset_revision: str,
+        materialized_dataset_digest: str,
+        choice_order_seed: int | None,
         limit: int,
         epochs: int,
         seed: int,
         shuffle: bool,
+        upstream_dataset_revision: str | None = None,
         params: Mapping[str, Any] | None = None,
     ) -> Self:
         """Complete a spec from the installed catalog, refusing anything unpinned.
 
-        The caller states what it is choosing (overrides, run shape, the dataset
-        revision it believes it is bound to); everything else -- the distribution
-        version, the upstream task version, the remaining parameter defaults --
+        The caller states what it is choosing (overrides, run shape, the choice
+        ordering seed, and the dataset digest it believes it is bound to);
+        everything else -- the distribution version, the upstream task version,
+        the remaining parameter defaults, and the upstream dataset declaration --
         is read off the installation so the spec cannot claim a pin the installed
         catalog does not actually have.
+
+        `upstream_dataset_revision` is written in from the installation when the
+        caller leaves it out, the same way parameter defaults are: a declaration
+        the caller did not have to restate cannot be restated wrongly. Declaring
+        it explicitly is still allowed, and is then checked.
         """
         _text(task_name, field="task_name")
         match = _QUALIFIED_TASK_NAME.fullmatch(task_name)
@@ -269,11 +394,9 @@ class CatalogTaskSpec:
         overrides = dict(params or {})
         complete = _complete_params(factory, overrides, task_name=task_name)
         pins = _upstream_dataset_pins(factory)
-        if pins and dataset_revision not in pins:
-            raise ContractError(
-                f"declared dataset_revision {dataset_revision!r} is not one of the "
-                f"pins the installed {task_name} declares: {sorted(pins)!r}"
-            )
+        revision = _resolve_upstream_revision(
+            upstream_dataset_revision, pins, task_name=task_name
+        )
         if not pins and _requires_verified_download(eval_metadata):
             raise ContractError(
                 f"{task_name} declares a verified download but exposes no dataset "
@@ -286,7 +409,9 @@ class CatalogTaskSpec:
             ),
             task_name=task_name,
             task_version=str(getattr(eval_metadata, "version", "") or ""),
-            dataset_revision=dataset_revision,
+            upstream_dataset_revision=revision,
+            choice_order_seed=choice_order_seed,
+            materialized_dataset_digest=materialized_dataset_digest,
             params=complete,
             limit=limit,
             epochs=epochs,
@@ -368,7 +493,21 @@ def _enum_value(value: Any) -> Any:
 
 
 def _upstream_dataset_pins(factory: Any) -> frozenset[str]:
-    """The sha256 dataset pins declared beside the task definition."""
+    """The dataset pins declared beside the task definition, either width.
+
+    Both widths, because upstream uses both and reading only one made three of
+    the four portfolio tasks look unpinned when they are not: `truthfulqa`
+    declares `TRUTHFULQA_DATASET_REVISION`, `ifeval` declares
+    `IFEVAL_DATASET_REVISION` and `bfcl` declares `BFCL_GITHUB_COMMIT`, all
+    40-hex git object ids, while `gpqa_diamond` declares a 64-hex content
+    sha256. Measured on `inspect_evals` 0.19.0: exactly one per module, so
+    widening the reader does not make any portfolio pin ambiguous.
+
+    This is discovery, not verification. A declared revision says what upstream
+    loaded, never what the construction came out as, so it is recorded and
+    checked for agreement but it is not the identity -- the materialized dataset
+    digest is.
+    """
     module = sys.modules.get(getattr(factory, "__module__", "") or "")
     if module is None:
         return frozenset()
@@ -377,8 +516,39 @@ def _upstream_dataset_pins(factory: Any) -> frozenset[str]:
         for name, value in vars(module).items()
         if not name.startswith("__")
         and isinstance(value, str)
-        and _SHA256_LITERAL.fullmatch(value) is not None
+        and _HEX_PIN_LITERAL.fullmatch(value) is not None
     )
+
+
+def _resolve_upstream_revision(
+    declared: str | None, pins: frozenset[str], *, task_name: str
+) -> str | None:
+    """Agree with the installation, or read the declaration off it.
+
+    Three cases, and none of them is "accept whatever the caller said". A
+    declared revision the installation contradicts is refused. An undeclared one
+    is filled in when the installation names exactly one pin, and refused as
+    ambiguous when it names several -- choosing between two upstream constants on
+    the caller's behalf is exactly the guess that would make the field a claim
+    again. A task that declares nothing leaves the field `None`, which is the
+    honest value and costs nothing: the digest is the identity.
+    """
+    if declared is not None:
+        _text(declared, field="upstream_dataset_revision")
+        if pins and declared not in pins:
+            raise ContractError(
+                f"declared upstream_dataset_revision {declared!r} is not one of "
+                f"the pins the installed {task_name} declares: {sorted(pins)!r}"
+            )
+        return declared
+    if len(pins) == 1:
+        return next(iter(pins))
+    if pins:
+        raise ContractError(
+            f"{task_name} declares {len(pins)} dataset pins {sorted(pins)!r}; "
+            "upstream_dataset_revision must name the one this spec is bound to"
+        )
+    return None
 
 
 def _complete_params(
@@ -418,6 +588,372 @@ def _complete_params(
             f"{task_name} has no parameters named {unknown!r}"
         )
     return complete
+
+
+# --------------------------------------------------------------------------
+# deterministic materialization
+#
+# Construction is where a catalog dataset stops being reproducible. Two of the
+# four portfolio tasks permute each sample's answer choices with an unseeded
+# `random.Random(None)` at construct time, and `truthfulqa` hard-codes the flag
+# that does it, so no task parameter can switch it off. A run therefore measures
+# a dataset nobody can rebuild, and the declared revision is a claim about an
+# upstream file rather than a fact about the samples that were served.
+#
+# The seam closes that in three steps, in this order and for this reason:
+#
+#   canonicalize -> seeded shuffle -> digest
+#
+# Canonicalizing first is not optional. A seeded shuffle of an already random
+# permutation is random: `Random(seed)` reproduces the same *permutation*, not
+# the same *result*, so it only determines the outcome if the input order is
+# already determined. Canonicalization is what determines it.
+# --------------------------------------------------------------------------
+
+_DATASET_SCHEMA_VERSION = 1
+# Everything a `ChatMessage` can carry beyond role and text. Any of them set is
+# refused rather than dropped: a projection that silently ignored a field would
+# hash two different messages to the same value.
+_MESSAGE_NON_DEFAULT_FIELDS = (
+    "source",
+    "metadata",
+    "tool_calls",
+    "tool_call_id",
+    "internal",
+    "reasoning",
+)
+# Sample fields the projection does not represent at all. Measured empty on all
+# 2946 samples of the four portfolio tasks, so refusing them is free today and
+# catches the upgrade that starts populating one.
+_UNPROJECTED_SAMPLE_FIELDS = ("files", "setup", "sandbox")
+_MAX_CHOICES = 26
+
+
+def _is_absent(value: Any) -> bool:
+    """Whether a field is at its default: unset, or an empty container."""
+    return value is None or (
+        isinstance(value, (str, bytes, list, tuple, dict, set, frozenset)) and not value
+    )
+
+
+def _unsupported(sample_id: str, detail: str) -> UnsupportedCanonicalSampleShape:
+    return UnsupportedCanonicalSampleShape(
+        f"UNSUPPORTED_CANONICAL_SAMPLE_SHAPE: sample {sample_id}: {detail}"
+    )
+
+
+def _index_to_letter(index: int) -> str:
+    return chr(ord("A") + index)
+
+
+def _letter_to_index(letter: Any, *, count: int, sample_id: str) -> int:
+    """One choice letter as an index, accepting only a resolvable one.
+
+    Case-insensitive and whitespace-tolerant on the way in, because that is
+    presentation; the remapped target is always written back uppercase, because
+    the digest must not depend on presentation.
+    """
+    if not isinstance(letter, str):
+        raise _unsupported(
+            sample_id,
+            f"target entry is {type(letter).__name__}, not a choice letter",
+        )
+    token = letter.strip().upper()
+    if len(token) != 1:
+        raise _unsupported(
+            sample_id, f"target entry {letter!r} is not a single choice letter"
+        )
+    index = ord(token) - ord("A")
+    if not 0 <= index < count:
+        raise _unsupported(
+            sample_id,
+            f"target entry {letter!r} addresses no choice among {count}",
+        )
+    return index
+
+
+def _canonicalize_sample_choices(sample: Any, *, sample_id: str) -> None:
+    """Order one sample's choices by exact text and remap its target to match.
+
+    The order is the code-point order of the choice strings themselves -- exact,
+    not normalized, so two choices differing only in case stay two choices.
+
+    Ties are the part that needs a rule, and they are real: two of
+    `gpqa_diamond`'s 198 samples carry a duplicated distractor. Sorting alone
+    would leave their relative order inherited from whatever permutation upstream
+    handed over, which is the random order this seam exists to remove. So a
+    target is remapped to the *lowest* position holding its answer text. That is
+    deterministic whatever the incoming order was, and it is semantically
+    identical -- the positions it chooses between hold the same string.
+
+    Inspect exposes only the forward mapping (`shuffle_choices` remaps targets
+    itself), so the inverse is built here.
+    """
+    choices = list(sample.choices)
+    for choice in choices:
+        if not isinstance(choice, str):
+            raise _unsupported(
+                sample_id, f"choice is {type(choice).__name__}, not a string"
+            )
+    if len(choices) > _MAX_CHOICES:
+        raise _unsupported(
+            sample_id,
+            f"{len(choices)} choices exceeds the {_MAX_CHOICES} a choice letter "
+            "can address",
+        )
+
+    ordered = sorted(choices)
+    lowest_position_of: dict[str, int] = {}
+    for position, text in enumerate(ordered):
+        lowest_position_of.setdefault(text, position)
+
+    def remap(entry: Any) -> str:
+        index = _letter_to_index(entry, count=len(choices), sample_id=sample_id)
+        return _index_to_letter(lowest_position_of[choices[index]])
+
+    target = sample.target
+    if isinstance(target, str):
+        if not target.strip():
+            raise _unsupported(
+                sample_id,
+                "carries answer choices but an empty target, so no canonical "
+                "answer position exists to remap",
+            )
+        remapped: Any = remap(target)
+    elif isinstance(target, (list, tuple)):
+        if not target:
+            raise _unsupported(
+                sample_id,
+                "carries answer choices but an empty target list, so no "
+                "canonical answer position exists to remap",
+            )
+        remapped = [remap(entry) for entry in target]
+    else:
+        raise _unsupported(
+            sample_id,
+            f"target is {type(target).__name__}; a sample with choices needs a "
+            "choice letter or a list of them",
+        )
+
+    sample.choices = ordered
+    sample.target = remapped
+
+
+def _project_json(value: Any, *, sample_id: str, path: str) -> Any:
+    """Strict JSON projection of scoring-relevant metadata.
+
+    Type-exact, like `_freeze`: an `int` subclass or a stray object is refused
+    rather than coerced, because a coercion is a place where two different
+    datasets can be made to look alike.
+    """
+    if value is None or type(value) in (bool, int, str):
+        return value
+    if type(value) is float:
+        if not math.isfinite(value):
+            raise _unsupported(sample_id, f"{path} is a non-finite number")
+        return value
+    if isinstance(value, Mapping):
+        return _project_object(value, sample_id=sample_id, path=path)
+    if isinstance(value, (list, tuple)):
+        return [
+            _project_json(item, sample_id=sample_id, path=f"{path}[{index}]")
+            for index, item in enumerate(value)
+        ]
+    raise _unsupported(
+        sample_id, f"{path} is {type(value).__name__}, which is not JSON data"
+    )
+
+
+def _project_object(value: Mapping[Any, Any], *, sample_id: str, path: str) -> dict[str, Any]:
+    """One metadata object, with an all-string or all-integer key set.
+
+    Integer keys are accepted and rendered as decimal strings because upstream
+    uses them as an index map -- `ifeval` carries `metadata.kwargs` as
+    `{0: {...}, 1: {...}}` on all 541 of its samples. The rule is all-or-nothing
+    rather than per-key: rendering `0` as `"0"` is only lossless while no string
+    key can already be `"0"`, so a mixed key set is refused instead of merged.
+    """
+    kinds = {type(key) for key in value}
+    if kinds and kinds != {str} and kinds != {int}:
+        raise _unsupported(
+            sample_id,
+            f"{path} has object keys of types "
+            f"{sorted(kind.__name__ for kind in kinds)}; the canonical projection "
+            "accepts an all-string or an all-integer key set",
+        )
+    return {
+        str(key): _project_json(item, sample_id=sample_id, path=f"{path}.{key}")
+        for key, item in value.items()
+    }
+
+
+def _project_message(message: Any, *, sample_id: str, position: int) -> dict[str, Any]:
+    """One input message as role plus text.
+
+    The message `id` is deliberately absent. Inspect mints a fresh UUID per
+    message at construction, so including it would make two identical datasets
+    digest differently -- which is exactly the failure this digest exists to
+    detect, arriving as a false positive on every single run.
+    """
+    where = f"input[{position}]"
+    role = getattr(message, "role", None)
+    if not isinstance(role, str) or not role:
+        raise _unsupported(sample_id, f"{where} has no message role")
+    for field in _MESSAGE_NON_DEFAULT_FIELDS:
+        if not _is_absent(getattr(message, field, None)):
+            raise _unsupported(
+                sample_id,
+                f"{where} carries a non-default {field!r}, which the canonical "
+                "projection does not represent",
+            )
+    content = getattr(message, "content", None)
+    if not isinstance(content, str):
+        raise _unsupported(
+            sample_id,
+            f"{where} content is {type(content).__name__}; only plain text "
+            "content is projected",
+        )
+    return {"role": role, "text": content}
+
+
+def _project_input(value: Any, *, sample_id: str) -> Any:
+    if isinstance(value, str):
+        return {"text": value}
+    if isinstance(value, (list, tuple)):
+        if not value:
+            raise _unsupported(sample_id, "input is an empty message list")
+        return [
+            _project_message(message, sample_id=sample_id, position=position)
+            for position, message in enumerate(value)
+        ]
+    raise _unsupported(
+        sample_id,
+        f"input is {type(value).__name__}; only a string or a message list is "
+        "projected",
+    )
+
+
+def _project_target(value: Any, *, sample_id: str) -> Any:
+    if isinstance(value, str):
+        return value
+    if isinstance(value, (list, tuple)):
+        for entry in value:
+            if not isinstance(entry, str):
+                raise _unsupported(
+                    sample_id,
+                    f"target list holds {type(entry).__name__}, not strings",
+                )
+        return list(value)
+    raise _unsupported(
+        sample_id,
+        f"target is {type(value).__name__}; only a string or a list of strings "
+        "is projected",
+    )
+
+
+def _project_sample(sample: Any, *, position: int) -> dict[str, Any]:
+    """One sample as the scoring-relevant material the digest covers.
+
+    `Sample.id` is normalized to `str` because upstream is not consistent about
+    it -- `ifeval` numbers its samples with `int`, the other three with `str` --
+    and an id whose JSON type depends on the task would make the digest depend on
+    it too.
+    """
+    raw_id = getattr(sample, "id", None)
+    sample_id = str(raw_id) if raw_id is not None else str(position)
+    for field in _UNPROJECTED_SAMPLE_FIELDS:
+        value = getattr(sample, field, None)
+        if not _is_absent(value):
+            raise _unsupported(
+                sample_id,
+                f"populates {field!r} ({type(value).__name__}), which the "
+                "canonical projection does not represent",
+            )
+    choices = getattr(sample, "choices", None)
+    return {
+        "id": sample_id,
+        "input": _project_input(getattr(sample, "input", None), sample_id=sample_id),
+        "choices": (
+            _project_target(list(choices), sample_id=sample_id) if choices else None
+        ),
+        "target": _project_target(getattr(sample, "target", None), sample_id=sample_id),
+        "metadata": (
+            _project_json(
+                getattr(sample, "metadata", None), sample_id=sample_id, path="metadata"
+            )
+        ),
+    }
+
+
+def dataset_digest(dataset: Iterable[Any]) -> str:
+    """Domain-framed sha256 over the projected samples, in dataset order.
+
+    Order-bearing on purpose: the sample order a construction produced is part of
+    what was served, so a dataset whose samples are the same but reordered is a
+    different dataset and gets a different digest.
+
+    Nothing host-specific is reachable from here. The projection reads `id`,
+    `input`, `choices`, `target` and `metadata` and nothing else -- never
+    `dataset.location`, `dataset.name`, a cache directory or a log path -- so the
+    digest is the same on two machines with the same installation.
+    """
+    return _identity(
+        DATASET_DOMAIN,
+        {
+            "schema_version": _DATASET_SCHEMA_VERSION,
+            "samples": [
+                _project_sample(sample, position=position)
+                for position, sample in enumerate(dataset)
+            ],
+        },
+    )
+
+
+def materialize_dataset(task: Task, *, choice_order_seed: int | None) -> str:
+    """Canonicalize, permute from that known state, and digest. Returns the digest.
+
+    Mutates `task.dataset` in place, which is the point: the task that runs is
+    the task that was digested.
+
+    `choice_order_seed` is checked against the dataset rather than taken on
+    trust, in both directions. A dataset with choices and no seed would be
+    digested out of an order nobody chose; a seed declared over a dataset with no
+    choices would pin a permutation that never happened. Neither is a pin, so
+    both are refused.
+    """
+    if not isinstance(task, Task):
+        raise ContractError("materialize_dataset expects an Inspect Task")
+    if choice_order_seed is not None:
+        _positive(choice_order_seed, field="spec.choice_order_seed")
+    dataset = task.dataset
+    samples = list(dataset)
+    with_choices = [sample for sample in samples if getattr(sample, "choices", None)]
+
+    if with_choices and choice_order_seed is None:
+        raise ContractError(
+            f"{task.name!r} carries answer choices on {len(with_choices)} of "
+            f"{len(samples)} samples, so spec.choice_order_seed cannot be None: "
+            "upstream permutes choices unseeded at construction and the digest "
+            "would not be reproducible"
+        )
+    if not with_choices and choice_order_seed is not None:
+        raise ContractError(
+            f"spec.choice_order_seed is {choice_order_seed!r} but no sample of "
+            f"{task.name!r} carries answer choices, so it would pin a "
+            "permutation that never happened"
+        )
+
+    if with_choices:
+        for position, sample in enumerate(samples):
+            if getattr(sample, "choices", None):
+                raw_id = getattr(sample, "id", None)
+                _canonicalize_sample_choices(
+                    sample,
+                    sample_id=str(raw_id) if raw_id is not None else str(position),
+                )
+        dataset.shuffle_choices(seed=choice_order_seed)
+
+    return dataset_digest(dataset)
 
 
 def _code_resolves_a_model(code: types.CodeType) -> bool:
@@ -600,6 +1136,28 @@ def refuse_if_model_used(task: Task) -> None:
         )
 
 
+def _refuse_engine_owned_sampling(subject: AssessmentSubject) -> None:
+    """Refuse a Subject that carries a Gepetto-owned execution parameter.
+
+    `sampling_parameters` is inside `subject_identity`, so a connection limit
+    declared there makes two runs of one Subject at two concurrencies look like
+    two Subjects -- and makes a throughput knob change a measurement identity.
+    The limit has its own channel now (`QUALITY_MAX_CONNECTIONS`), so the old
+    back-door is closed rather than merely out-prioritised.
+    """
+    sampling = _plain(subject.sampling_parameters)
+    if not isinstance(sampling, Mapping):
+        return
+    owned = sorted(_ENGINE_OWNED_SAMPLING_KEYS.intersection(sampling))
+    if owned:
+        raise ContractError(
+            f"subject.sampling_parameters declares {owned!r}, which is a "
+            "Gepetto-owned execution parameter and not a Subject property; pass "
+            "it to CatalogExecutionEngine(max_connections=...) instead so it "
+            "stays out of subject_identity"
+        )
+
+
 def catalog_assessment_task(
     spec: CatalogTaskSpec, *, dimension: str
 ) -> AssessmentTask:
@@ -617,9 +1175,11 @@ def catalog_assessment_task(
         },
         assets={
             "catalog_package": spec.package,
-            "dataset_revision": spec.dataset_revision,
+            "choice_order_seed": spec.choice_order_seed,
             "inspect_evals_version": spec.inspect_evals_version,
+            "materialized_dataset_digest": spec.materialized_dataset_digest,
             "task_name": spec.task_name,
+            "upstream_dataset_revision": spec.upstream_dataset_revision,
         },
         expected=None,
     )
@@ -628,7 +1188,12 @@ def catalog_assessment_task(
 class CatalogExecutionEngine:
     """Run one pinned registered catalog task against one served endpoint."""
 
-    def __init__(self, specs: Iterable[CatalogTaskSpec]) -> None:
+    def __init__(
+        self,
+        specs: Iterable[CatalogTaskSpec],
+        *,
+        max_connections: int = QUALITY_MAX_CONNECTIONS,
+    ) -> None:
         indexed: dict[str, CatalogTaskSpec] = {}
         for spec in specs:
             if not isinstance(spec, CatalogTaskSpec):
@@ -644,11 +1209,19 @@ class CatalogExecutionEngine:
         self._specs = MappingProxyType(indexed)
         self._v1 = InspectExecutionEngine()
         self._endpoint: str | None = None
+        self._max_connections = _positive(
+            max_connections, field="engine.max_connections"
+        )
 
     @property
     def specs(self) -> Mapping[str, CatalogTaskSpec]:
         """The pinned specs this engine will run, keyed by fingerprint."""
         return self._specs
+
+    @property
+    def max_connections(self) -> int:
+        """How many generations this engine runs against the endpoint at once."""
+        return self._max_connections
 
     def preflight_target(
         self,
@@ -772,12 +1345,35 @@ class CatalogExecutionEngine:
     ) -> AssessmentResult:
         """Resolve, verify and run one registered catalog task."""
         self.validate_target(subject=subject, target=target)
+        # A precondition on the caller's Subject, so it is checked before anything
+        # is read off the installation: the Subject owns sampling, the engine owns
+        # run control. Refused rather than overridden -- a Subject that declares a
+        # connection limit already carries it inside `subject_identity`, and
+        # quietly winning here would leave that identity claiming something the
+        # run did not do.
+        _refuse_engine_owned_sampling(subject)
         spec = self._spec_for(task)
         inspect_task = self.construct(spec)
 
+        # Before the eval, not after the bill. `construct` has canonicalized and
+        # seeded the dataset; recomputing the digest here asks the one question
+        # the spec cannot answer on its own -- whether this installation still
+        # materializes the dataset this spec was pinned to. An upstream dataset
+        # that moved underneath a pinned revision, a cache repopulated from a
+        # different snapshot, a choice-ordering change: all of them land here.
+        observed_digest = dataset_digest(inspect_task.dataset)
+        if observed_digest != spec.materialized_dataset_digest:
+            raise ContractError(
+                f"{spec.task_name} materialized to {observed_digest!r} but the "
+                f"spec pins {spec.materialized_dataset_digest!r}; the dataset "
+                "this run would measure is not the dataset that was pinned"
+            )
+
         evidence_dir = Path(evidence_dir)
         evidence_dir.mkdir(parents=True, exist_ok=True)
-        config = _generate_config(subject).merge(GenerateConfig(seed=spec.seed))
+        config = _generate_config(subject).merge(
+            GenerateConfig(seed=spec.seed, max_connections=self._max_connections)
+        )
         model_name = _inspect_model_name(subject, target)
 
         try:
@@ -860,10 +1456,15 @@ class CatalogExecutionEngine:
         )
         _complete_params(factory, dict(_plain_data(spec.params)), task_name=spec.task_name)
         pins = _upstream_dataset_pins(factory)
-        if pins and spec.dataset_revision not in pins:
+        if (
+            spec.upstream_dataset_revision is not None
+            and pins
+            and spec.upstream_dataset_revision not in pins
+        ):
             raise ContractError(
-                f"spec pins dataset revision {spec.dataset_revision!r} but the "
-                f"installed {spec.task_name} declares {sorted(pins)!r}"
+                f"spec records upstream dataset revision "
+                f"{spec.upstream_dataset_revision!r} but the installed "
+                f"{spec.task_name} declares {sorted(pins)!r}"
             )
 
         try:
@@ -889,6 +1490,24 @@ class CatalogExecutionEngine:
                 f"spec pins {spec.task_name} version {spec.task_version!r} but the "
                 f"installed task constructs as {observed!r}"
             )
+
+        # The materialization seam. It sits here, and not after the refusal,
+        # deliberately: `refuse_if_model_used` stays `construct`'s last statement,
+        # so the task that is refused is the task that is returned. It walks
+        # `model`, `model_roles`, `setup`, `solver`, `cleanup`, `scorer`,
+        # `metrics` and `sample_source` -- never `dataset` -- so a seam that only
+        # reorders samples' choices is outside what the refusal examines and
+        # cannot narrow it.
+        #
+        # The digest is stamped onto the task rather than only returned, so it
+        # reaches the durable log through `execute`'s metadata merge and a
+        # recovered result can still say which dataset it measured. `execute`
+        # recomputes it anyway: `construct` deliberately does NOT compare it
+        # against the spec, because that is how a spec's digest is discovered in
+        # the first place.
+        digest = materialize_dataset(task, choice_order_seed=spec.choice_order_seed)
+        task.metadata = dict(task.metadata or {}) | {DATASET_DIGEST_KEY: digest}
+
         refuse_if_model_used(task)
         return task
 
@@ -979,6 +1598,15 @@ class CatalogExecutionEngine:
             "spec_fingerprint": spec.fingerprint(),
             "log_identity": log_identity,
             "catalog_spec": spec.to_dict(),
+            # The Gepetto-owned run control, in one place, so a recovered result
+            # still says how the run was driven. `max_connections` is recorded but
+            # not in any identity: it changes how fast the measurement was taken,
+            # never what was measured.
+            "execution_parameters": {
+                "epochs": spec.epochs,
+                "limit": spec.limit,
+                "max_connections": self._max_connections,
+            },
             "execution_identity": _identity(
                 "assessment-execution-v1", execution_payload
             ),

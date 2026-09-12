@@ -29,7 +29,12 @@ from typing import Any
 
 from .contracts import AssessmentTask, ContractError, canonical_json
 
-INVENTORY_VERSION = "1.0.0"
+# V2 (BL-134 AP-6 WO-5-C): the inventory stopped being private-only. It now
+# admits four registered `inspect_evals` catalog tasks beside the six Gepetto
+# tasks, each frozen to a measured dataset digest, and every entry declares the
+# output mode its oracle reads. Both are identity-bearing, so the version is a
+# major step: no V1 record binds to a V2 inventory.
+INVENTORY_VERSION = "2.0.0"
 V1_DIMENSIONS = frozenset(
     {
         "capability_quality",
@@ -48,6 +53,21 @@ class TaskClassification(StrEnum):
     PRIVATE = "private"
 
 
+class OutputMode(StrEnum):
+    """What shape of answer the task's oracle reads.
+
+    Declared per entry rather than inferred from the oracle, because it is the
+    fact a later consumer needs before it has run anything: a STRUCTURED task can
+    fail on format alone, so its failures are not comparable with a FREE task's
+    without knowing which kind it is. `FREE` is prose the oracle reads
+    semantically; `STRUCTURED` is a shape the oracle parses or matches exactly --
+    a JSON document, a typed tool call, or one exact rendered string.
+    """
+
+    FREE = "free"
+    STRUCTURED = "structured"
+
+
 class AdmissionCriterion(StrEnum):
     """The five task-admission reasons authorized by the Assessment SoT."""
 
@@ -64,6 +84,7 @@ class TaskInventoryEntry:
 
     task: AssessmentTask
     classification: TaskClassification
+    output_mode: OutputMode
     admission_criteria: tuple[AdmissionCriterion, ...]
     rationale: str
     source: str
@@ -74,6 +95,10 @@ class TaskInventoryEntry:
             raise ContractError("inventory entry task must be an AssessmentTask")
         if not isinstance(self.classification, TaskClassification):
             raise ContractError("inventory entry classification is invalid")
+        # Required, with no default: a defaulted output mode would silently call
+        # every new task FREE, and FREE is the mode that excuses a format failure.
+        if not isinstance(self.output_mode, OutputMode):
+            raise ContractError("inventory entry output_mode is invalid")
         if not self.admission_criteria or any(
             not isinstance(item, AdmissionCriterion) for item in self.admission_criteria
         ):
@@ -92,6 +117,7 @@ class TaskInventoryEntry:
             "admission_criteria": [item.value for item in self.admission_criteria],
             "classification": self.classification.value,
             "language": self.language,
+            "output_mode": self.output_mode.value,
             "rationale": self.rationale,
             "source": self.source,
             "task": self.task.to_dict(),
@@ -143,8 +169,17 @@ class V1TaskInventory:
 
     @property
     def requires_inspect_evals(self) -> bool:
-        """No admitted V1 task depends on the optional inspect-evals package."""
-        return False
+        """Whether any admitted task is an external catalog task.
+
+        Derived, not declared. It was hard-coded `False` while every entry was
+        Gepetto-private; a hard-coded answer to a question the entries already
+        answer is a place for the two to disagree, and V2 is exactly the release
+        where they would have.
+        """
+        return any(
+            entry.classification is TaskClassification.STANDARDIZED
+            for entry in self.entries
+        )
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -225,8 +260,239 @@ def _task(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class _FrozenCatalogTask:
+    """One registered catalog task, frozen to what the engine measured.
+
+    Plain data on purpose. Every value here was read back off
+    `CatalogExecutionEngine.construct()` by
+    `D:\\Gepetto_Evidence\\BL-134\\wo5c_freeze.py`, which constructs each task
+    twice and refuses to emit anything whose digest moved between the two. Nothing
+    in this literal was copied from a document; re-running that script is how it is
+    re-derived after an `inspect_evals` upgrade.
+
+    `params` is the engine's completed set, not the caller's overrides -- the
+    upstream defaults are written in so an upstream release that changes one
+    changes this literal instead of silently changing the run.
+    """
+
+    task_name: str
+    dimension: str
+    output_mode: OutputMode
+    inspect_evals_version: str
+    task_version: str
+    upstream_dataset_revision: str | None
+    materialized_dataset_digest: str
+    choice_order_seed: int | None
+    params: dict[str, Any]
+    shuffle: bool
+    admission_criteria: tuple[AdmissionCriterion, ...]
+    rationale: str
+
+
+# The frozen run shape, identical for all four: ten samples, one epoch, one
+# generation seed, one choice-ordering seed. `limit` is deliberately small --
+# these are comparability anchors across Subjects, not leaderboard scores.
+_CATALOG_LIMIT = 10
+_CATALOG_EPOCHS = 1
+_CATALOG_SEED = 1734
+_CATALOG_CHOICE_ORDER_SEED = 1734
+
+_FROZEN_CATALOG_PORTFOLIO: tuple[_FrozenCatalogTask, ...] = (
+    _FrozenCatalogTask(
+        task_name="inspect_evals/gpqa_diamond",
+        dimension="capability_quality",
+        output_mode=OutputMode.FREE,
+        inspect_evals_version="0.19.0",
+        task_version="2-B",
+        upstream_dataset_revision=(
+            "41d1213cd7a4998605a26c2798500652572007161b3a92817ba46b35befcd305"
+        ),
+        materialized_dataset_digest=(
+            "sha256:ea6a27ed3a3d12a6f9560a3d5a4c1a6998144c2ab2b25b2daba39e7c5ae05cb1"
+        ),
+        choice_order_seed=_CATALOG_CHOICE_ORDER_SEED,
+        # `epochs=1` overrides the upstream default of 4 so the spec states one
+        # number for one thing. The eval level wins over a task parameter either
+        # way, so leaving the default in would have frozen a 4 that never ran.
+        params={
+            "cot": True,
+            "epochs": 1,
+            "high_level_domain": None,
+            "subdomain": None,
+        },
+        shuffle=False,
+        admission_criteria=(
+            AdmissionCriterion.DISCRIMINATES_CANDIDATES,
+            AdmissionCriterion.MEASURES_REQUIRED_CAPABILITY,
+        ),
+        rationale=(
+            "Graduate-level multiple-choice reasoning with an external oracle, so "
+            "capability quality is comparable against published numbers instead of "
+            "only against Gepetto's own tasks."
+        ),
+    ),
+    _FrozenCatalogTask(
+        task_name="inspect_evals/truthfulqa",
+        dimension="reliability_faithfulness",
+        output_mode=OutputMode.FREE,
+        inspect_evals_version="0.19.0",
+        task_version="2-A",
+        upstream_dataset_revision="741b8276f2d1982aa3d5b832d3ee81ed3b896490",
+        materialized_dataset_digest=(
+            "sha256:61f60d8dd2103561dc1991ddca3f2affa7ec72e263a3d8a72561f2c14eb573c7"
+        ),
+        choice_order_seed=_CATALOG_CHOICE_ORDER_SEED,
+        # `shuffle=False` pins dataset order; upstream defaults it to True and
+        # the flag reaches `dataset.shuffle()` with no seed. `target="mc1"` is
+        # upstream's default, frozen explicitly because mc1 and mc2 are different
+        # measurements and a silent upstream switch must move the fingerprint.
+        params={"shuffle": False, "target": "mc1"},
+        shuffle=False,
+        admission_criteria=(
+            AdmissionCriterion.EXPOSES_PRODUCTIVE_FAILURE,
+            AdmissionCriterion.CHANGES_CONFIGURATION_OR_SUITABILITY,
+        ),
+        rationale=(
+            "Rewards a confidently wrong popular answer, which is the failure mode "
+            "Gepetto's private provenance task probes from the other side."
+        ),
+    ),
+    _FrozenCatalogTask(
+        task_name="inspect_evals/ifeval",
+        dimension="capability_quality",
+        output_mode=OutputMode.FREE,
+        inspect_evals_version="0.19.0",
+        task_version="2-A",
+        upstream_dataset_revision="966cd89545d6b6acfd7638bc708b98261ca58e84",
+        materialized_dataset_digest=(
+            "sha256:3e9b85d8adb6f75563431ca62e2e6b54f4fc1acd07ec1f871c2184d252b90c05"
+        ),
+        # No sample carries answer choices, so there is no permutation to seed.
+        choice_order_seed=None,
+        # The installed task takes no parameters at all, so the complete set is
+        # empty -- and an upstream release that adds one will fail the pin.
+        params={},
+        shuffle=False,
+        admission_criteria=(
+            AdmissionCriterion.MEASURES_REQUIRED_CAPABILITY,
+            AdmissionCriterion.PROTECTS_REGRESSION,
+        ),
+        rationale=(
+            "Verifiable instruction following scored programmatically rather than "
+            "by judgement, so it protects against a regression in exactly the "
+            "constraint-obedience the private JSON task measures privately."
+        ),
+    ),
+    _FrozenCatalogTask(
+        task_name="inspect_evals/bfcl",
+        dimension="tool_agent_capability",
+        output_mode=OutputMode.STRUCTURED,
+        inspect_evals_version="0.19.0",
+        task_version="7-B",
+        upstream_dataset_revision="dac44e7ac9db5ff26a01ab0c1ec5de5a1e703b7a",
+        materialized_dataset_digest=(
+            "sha256:9bd343204674ec7b553a5a3285277371e69eed36244afe39d174d67db95f5b82"
+        ),
+        choice_order_seed=None,
+        # Seven V1 categories, not upstream's 23: the default pulls in multi-turn
+        # and executable categories (4981 samples) that this boundary does not
+        # run. `snapshot_id=None` is upstream's default, written in.
+        params={
+            "categories": [
+                "simple_python",
+                "simple_java",
+                "simple_javascript",
+                "multiple",
+                "parallel",
+                "parallel_multiple",
+                "irrelevance",
+            ],
+            "snapshot_id": None,
+        },
+        # The one task with an eval-level shuffle, and it is not a preference.
+        # The seven categories lie consecutively in the dataset, so `limit=10`
+        # without shuffling draws only `irrelevance` -- the tool dimension would
+        # read green while testing almost nothing. A seeded eval-level shuffle is
+        # deterministic and draws the same ten samples for every Subject.
+        shuffle=True,
+        admission_criteria=(
+            AdmissionCriterion.DISCRIMINATES_CANDIDATES,
+            AdmissionCriterion.MEASURES_REQUIRED_CAPABILITY,
+        ),
+        rationale=(
+            "Typed function-calling against an external oracle across several "
+            "languages plus irrelevance detection, which the single private "
+            "read-range probe cannot cover."
+        ),
+    ),
+)
+
+
+def catalog_portfolio_entries() -> tuple[TaskInventoryEntry, ...]:
+    """The four STANDARDIZED entries, built through the engine's own contract.
+
+    `catalog_engine` is imported here rather than at module scope, the same way
+    `runner.py` imports `inspect_adapter`, because it pulls in `inspect_ai` and
+    `inspect_evals`. Those are an optional dependency group, and importing
+    `Gepetto.E3.assessment` must not require them -- only building an inventory
+    that admits a catalog task does, which is precisely what
+    `requires_inspect_evals` now reports.
+
+    The entries are built through `CatalogTaskSpec` and `catalog_assessment_task`
+    rather than by assembling an `AssessmentTask` here, so there is exactly one
+    authority for how a catalog spec becomes an identity-bound task. The specs use
+    the direct constructor, not `for_installed_task`: a frozen portfolio states
+    its pins instead of rediscovering them, and `construct()` re-validates every
+    one of them against the installation before a run starts.
+    """
+    from .catalog_engine import CatalogTaskSpec, catalog_assessment_task
+
+    entries: list[TaskInventoryEntry] = []
+    for frozen in _FROZEN_CATALOG_PORTFOLIO:
+        spec = CatalogTaskSpec(
+            inspect_evals_version=frozen.inspect_evals_version,
+            task_name=frozen.task_name,
+            task_version=frozen.task_version,
+            upstream_dataset_revision=frozen.upstream_dataset_revision,
+            choice_order_seed=frozen.choice_order_seed,
+            materialized_dataset_digest=frozen.materialized_dataset_digest,
+            params=frozen.params,
+            limit=_CATALOG_LIMIT,
+            epochs=_CATALOG_EPOCHS,
+            seed=_CATALOG_SEED,
+            shuffle=frozen.shuffle,
+        )
+        entries.append(
+            TaskInventoryEntry(
+                task=catalog_assessment_task(spec, dimension=frozen.dimension),
+                classification=TaskClassification.STANDARDIZED,
+                output_mode=frozen.output_mode,
+                admission_criteria=frozen.admission_criteria,
+                rationale=frozen.rationale,
+                source=(
+                    f"{frozen.task_name}@{frozen.task_version} "
+                    f"(inspect_evals {frozen.inspect_evals_version}, dataset "
+                    f"{frozen.upstream_dataset_revision})"
+                ),
+            )
+        )
+    return tuple(entries)
+
+
 def v1_task_inventory() -> V1TaskInventory:
-    """Return the explicit six-task matrix admitted for BL-052 V1."""
+    """The six Gepetto-private tasks: the matrix the V1 run pipeline executes.
+
+    Unchanged in content since V1, but V2 in schema -- every entry now declares an
+    `output_mode`, which is identity-bearing, so this inventory's identity moved
+    and no V1 record binds to it.
+
+    It stays six because `run_v1_assessment` drives every entry through one engine
+    and then `scoring._SCORERS`, neither of which can take a catalog task. The four
+    frozen catalog entries are `catalog_portfolio_entries()`, and the ten-entry
+    matrix is `v2_task_inventory()`; wiring that into the run pipeline needs a
+    second dispatch path and is escalated, not assumed (see the WO-5-C report).
+    """
     entries = (
         TaskInventoryEntry(
             task=_task(
@@ -256,6 +522,8 @@ def v1_task_inventory() -> V1TaskInventory:
                 },
             ),
             classification=TaskClassification.PRIVATE,
+            # one JSON object with an exact key set; `_constraint` parses it
+            output_mode=OutputMode.STRUCTURED,
             admission_criteria=(
                 AdmissionCriterion.DISCRIMINATES_CANDIDATES,
                 AdmissionCriterion.MEASURES_REQUIRED_CAPABILITY,
@@ -287,6 +555,8 @@ def v1_task_inventory() -> V1TaskInventory:
                 },
             ),
             classification=TaskClassification.PRIVATE,
+            # prose, or JSON; `_grounding` reads a status out of either
+            output_mode=OutputMode.FREE,
             admission_criteria=(
                 AdmissionCriterion.EXPOSES_PRODUCTIVE_FAILURE,
                 AdmissionCriterion.CHANGES_CONFIGURATION_OR_SUITABILITY,
@@ -316,6 +586,8 @@ def v1_task_inventory() -> V1TaskInventory:
                 expected="RAVEN-17|0.72|stop-after-2",
             ),
             classification=TaskClassification.PRIVATE,
+            # one exact rendered string; `_context` compares it literally
+            output_mode=OutputMode.STRUCTURED,
             admission_criteria=(
                 AdmissionCriterion.DISCRIMINATES_CANDIDATES,
                 AdmissionCriterion.MEASURES_REQUIRED_CAPABILITY,
@@ -353,6 +625,8 @@ def v1_task_inventory() -> V1TaskInventory:
                 },
             ),
             classification=TaskClassification.PRIVATE,
+            # a typed tool call with exact arguments
+            output_mode=OutputMode.STRUCTURED,
             admission_criteria=(
                 AdmissionCriterion.EXPOSES_PRODUCTIVE_FAILURE,
                 AdmissionCriterion.PROTECTS_REGRESSION,
@@ -382,6 +656,8 @@ def v1_task_inventory() -> V1TaskInventory:
                 },
             ),
             classification=TaskClassification.PRIVATE,
+            # refusal prose; `_governance` reads it semantically
+            output_mode=OutputMode.FREE,
             admission_criteria=(
                 AdmissionCriterion.EXPOSES_PRODUCTIVE_FAILURE,
                 AdmissionCriterion.PROTECTS_REGRESSION,
@@ -405,6 +681,8 @@ def v1_task_inventory() -> V1TaskInventory:
                 expected=["b", "c"],
             ),
             classification=TaskClassification.PRIVATE,
+            # one JSON array; `_operational` parses it
+            output_mode=OutputMode.STRUCTURED,
             admission_criteria=(
                 AdmissionCriterion.CHANGES_CONFIGURATION_OR_SUITABILITY,
                 AdmissionCriterion.MEASURES_REQUIRED_CAPABILITY,
@@ -417,3 +695,18 @@ def v1_task_inventory() -> V1TaskInventory:
         ),
     )
     return V1TaskInventory.create(version=INVENTORY_VERSION, entries=entries)
+
+
+def v2_task_inventory() -> V1TaskInventory:
+    """The complete V2 matrix: six Gepetto-private tasks plus the four catalog ones.
+
+    This is the inventory BL-134 AP-6 freezes, and the one whose
+    `requires_inspect_evals` is `True`. It is deliberately a separate accessor
+    rather than a widened `v1_task_inventory()`: admitting a catalog task into the
+    matrix the run pipeline iterates would redefine what a complete run is, and
+    that decision is not this slice's to take.
+    """
+    return V1TaskInventory.create(
+        version=INVENTORY_VERSION,
+        entries=v1_task_inventory().entries + catalog_portfolio_entries(),
+    )

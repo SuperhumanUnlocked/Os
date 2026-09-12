@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 import pytest
 
@@ -30,13 +31,22 @@ from Gepetto.E3.assessment import (
     AdmissionCriterion,
     AssessmentTask,
     ContractError,
+    OutputMode,
     TaskClassification,
     V1TaskInventory,
     canonical_json,
+    catalog_portfolio_entries,
     v1_task_inventory,
+    v2_task_inventory,
+)
+from Gepetto.E3.assessment.catalog_engine import (
+    SPEC_FINGERPRINT_KEY,
+    CatalogTaskSpec,
+    catalog_assessment_task,
 )
 from Gepetto.E3.assessment.execution import AssessmentExecutionError
 from Gepetto.E3.assessment.inspect_adapter import _project_tools, _task_solver
+from Gepetto.E3.assessment.inventory import _FROZEN_CATALOG_PORTFOLIO
 
 
 def entry(task_id: str):
@@ -49,7 +59,7 @@ def test_inventory_is_small_explicit_deterministic_and_covers_five_dimensions():
     first = v1_task_inventory()
     second = v1_task_inventory()
 
-    assert first.version == INVENTORY_VERSION == "1.0.0"
+    assert first.version == INVENTORY_VERSION == "2.0.0"
     assert len(first.entries) == 6
     assert first.inventory_identity == second.inventory_identity
     assert first.inventory_identity.startswith("sha256:")
@@ -184,3 +194,221 @@ def test_unknown_or_executable_tool_mode_is_rejected_without_fallback():
         )
         with pytest.raises(AssessmentExecutionError, match=message):
             _project_tools(assessed_task)
+
+
+# --------------------------------------------------------------------------
+# V2: output mode, the frozen catalog portfolio, and the version boundary
+#
+# Offline throughout. Building an entry is `CatalogTaskSpec` plus
+# `catalog_assessment_task`, neither of which touches a dataset; only
+# `construct()` does, and that is proven out-of-tree (see the WO-5-C report).
+# --------------------------------------------------------------------------
+
+
+# The identity the six-entry V1 inventory carried, and the identity every record
+# in the committed active baseline is bound to. Recorded here as the version
+# boundary: V2 moved it, so no V1 record binds to a V2 inventory.
+V1_INVENTORY_IDENTITY = (
+    "sha256:5f635ac3c73238c8f0944e787fbc7c21eddee7d7e0986b8d142ee954da23b9b6"
+)
+
+
+def test_the_v2_inventory_no_longer_carries_the_v1_identity():
+    """`output_mode` is identity-bearing, so V1 records cannot bind to V2."""
+    assert INVENTORY_VERSION == "2.0.0"
+    assert v1_task_inventory().inventory_identity != V1_INVENTORY_IDENTITY
+    assert v2_task_inventory().inventory_identity != V1_INVENTORY_IDENTITY
+
+
+def test_every_entry_declares_an_output_mode_that_round_trips():
+    for inventory in (v1_task_inventory(), v2_task_inventory()):
+        for item in inventory.entries:
+            assert isinstance(item.output_mode, OutputMode)
+            assert item.to_dict()["output_mode"] == item.output_mode.value
+            assert item.output_mode.value in {"free", "structured"}
+
+
+def test_output_mode_is_identity_bearing():
+    """Two inventories differing only in one output mode are two inventories."""
+    base = v1_task_inventory()
+    flipped = tuple(
+        replace(
+            item,
+            output_mode=(
+                OutputMode.STRUCTURED
+                if item.output_mode is OutputMode.FREE
+                else OutputMode.FREE
+            ),
+        )
+        if index == 0
+        else item
+        for index, item in enumerate(base.entries)
+    )
+    moved = V1TaskInventory.create(version=INVENTORY_VERSION, entries=flipped)
+    assert moved.inventory_identity != base.inventory_identity
+
+
+def test_an_invalid_output_mode_is_refused():
+    with pytest.raises(ContractError, match="output_mode"):
+        replace(v1_task_inventory().entries[0], output_mode="free")
+
+
+def test_requires_inspect_evals_is_derived_from_the_admitted_entries():
+    """Hard-coded `False` before V2; now it answers from the entries themselves."""
+    assert v1_task_inventory().requires_inspect_evals is False
+    assert v2_task_inventory().requires_inspect_evals is True
+    assert v1_task_inventory().to_dict()["requires_inspect_evals"] is False
+    assert v2_task_inventory().to_dict()["requires_inspect_evals"] is True
+
+
+def test_the_v2_inventory_is_the_six_private_tasks_plus_four_catalog_tasks():
+    inventory = v2_task_inventory()
+    assert len(inventory.entries) == 10
+    standardized = [
+        item
+        for item in inventory.entries
+        if item.classification is TaskClassification.STANDARDIZED
+    ]
+    private = [
+        item
+        for item in inventory.entries
+        if item.classification is TaskClassification.PRIVATE
+    ]
+    assert len(private) == 6
+    assert [item.task.task_id for item in standardized] == [
+        "inspect_evals/gpqa_diamond",
+        "inspect_evals/truthfulqa",
+        "inspect_evals/ifeval",
+        "inspect_evals/bfcl",
+    ]
+    # Still exactly the five V1 dimensions: the catalog tasks join existing ones.
+    assert {item.task.dimension for item in inventory.entries} == V1_DIMENSIONS
+
+
+def test_the_frozen_portfolio_is_identical_across_two_builds():
+    """Every frozen entry is a pure function of the literal, with no measurement.
+
+    Two builds must agree on the spec fingerprint and on the task identity, which
+    is what makes the portfolio a freeze rather than a reading of the installation.
+    """
+    first = catalog_portfolio_entries()
+    second = catalog_portfolio_entries()
+    assert [item.task.task_identity for item in first] == [
+        item.task.task_identity for item in second
+    ]
+    assert [item.task.inputs[SPEC_FINGERPRINT_KEY] for item in first] == [
+        item.task.inputs[SPEC_FINGERPRINT_KEY] for item in second
+    ]
+    assert v2_task_inventory().inventory_identity == (
+        v2_task_inventory().inventory_identity
+    )
+
+
+@pytest.mark.parametrize(
+    "field, value",
+    [
+        ("upstream_dataset_revision", "0" * 40),
+        ("choice_order_seed", 99),
+        ("materialized_dataset_digest", "sha256:" + "ab" * 32),
+        ("limit", 11),
+        ("epochs", 2),
+        ("seed", 1735),
+        ("shuffle", True),
+        (
+            "params",
+            {
+                "cot": False,
+                "epochs": 1,
+                "high_level_domain": None,
+                "subdomain": None,
+            },
+        ),
+    ],
+)
+def test_inventory_identity_moves_when_any_frozen_spec_field_moves(field, value):
+    """Every pinned spec field reaches `inventory_identity` through the task.
+
+    A spec field that does not move the inventory is a field a selected baseline
+    would not be bound to -- the run could change underneath the record.
+    """
+    frozen = _FROZEN_CATALOG_PORTFOLIO[0]
+    base_spec = CatalogTaskSpec(
+        inspect_evals_version=frozen.inspect_evals_version,
+        task_name=frozen.task_name,
+        task_version=frozen.task_version,
+        upstream_dataset_revision=frozen.upstream_dataset_revision,
+        choice_order_seed=frozen.choice_order_seed,
+        materialized_dataset_digest=frozen.materialized_dataset_digest,
+        params=frozen.params,
+        limit=10,
+        epochs=1,
+        seed=1734,
+        shuffle=frozen.shuffle,
+    )
+    moved_spec = replace(base_spec, **{field: value})
+    assert moved_spec.fingerprint() != base_spec.fingerprint()
+
+    entries = v2_task_inventory().entries
+    index = next(
+        position
+        for position, item in enumerate(entries)
+        if item.task.task_id == frozen.task_name
+    )
+    moved_entry = replace(
+        entries[index],
+        task=catalog_assessment_task(moved_spec, dimension=frozen.dimension),
+    )
+    moved = V1TaskInventory.create(
+        version=INVENTORY_VERSION,
+        entries=entries[:index] + (moved_entry,) + entries[index + 1 :],
+    )
+    assert moved.inventory_identity != v2_task_inventory().inventory_identity
+
+
+def test_every_standardized_entry_is_pinned_to_a_measured_digest():
+    """A catalog entry with no digest is a catalog entry nobody can rebuild."""
+    for item in catalog_portfolio_entries():
+        spec = item.task.inputs["catalog_spec"]
+        assert spec["schema_version"] == 2
+        assert spec["materialized_dataset_digest"].startswith("sha256:")
+        assert len(spec["materialized_dataset_digest"]) == len("sha256:") + 64
+        assert spec["limit"] == 10
+        assert spec["epochs"] == 1
+        assert spec["seed"] == 1734
+        assert item.task.assets["materialized_dataset_digest"] == (
+            spec["materialized_dataset_digest"]
+        )
+        # A declared upstream revision, in either width upstream uses.
+        assert len(spec["upstream_dataset_revision"]) in (40, 64)
+
+
+def test_only_bfcl_shuffles_at_the_eval_level():
+    """Measured, not preferred: the seven categories lie consecutively.
+
+    `limit=10` without an eval-level shuffle draws only `irrelevance`, so the tool
+    dimension would read green while testing almost nothing.
+    """
+    shuffles = {
+        item.task.task_id: item.task.inputs["catalog_spec"]["shuffle"]
+        for item in catalog_portfolio_entries()
+    }
+    assert shuffles == {
+        "inspect_evals/gpqa_diamond": False,
+        "inspect_evals/truthfulqa": False,
+        "inspect_evals/ifeval": False,
+        "inspect_evals/bfcl": True,
+    }
+
+
+def test_a_choice_order_seed_is_declared_exactly_where_choices_exist():
+    """`None` is not a default here; it is the measured absence of choices."""
+    seeds = {
+        item.task.task_id: item.task.inputs["catalog_spec"]["choice_order_seed"]
+        for item in catalog_portfolio_entries()
+    }
+    assert seeds == {
+        "inspect_evals/gpqa_diamond": 1734,
+        "inspect_evals/truthfulqa": 1734,
+        "inspect_evals/ifeval": None,
+        "inspect_evals/bfcl": None,
+    }

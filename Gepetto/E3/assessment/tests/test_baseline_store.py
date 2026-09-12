@@ -251,12 +251,51 @@ def test_noncanonical_or_ranking_fields_fail_closed(tmp_path):
         append_record(ranked, tmp_path / "ranked.jsonl")
 
 
-def test_active_baseline_holds_one_selected_run_per_slot():
-    """The active baseline is a current-selection store, not a run ledger."""
-    inventory = v1_task_inventory()
+# The identity the six-entry V1 inventory carried, and the identity every record
+# in the committed active baseline is bound to. BL-134 AP-6 WO-5-C moved it:
+# `output_mode` is an identity-bearing entry field, so the V2 inventory is a
+# different inventory and every V1 selection is correctly refused against it.
+V1_INVENTORY_IDENTITY = (
+    "sha256:5f635ac3c73238c8f0944e787fbc7c21eddee7d7e0986b8d142ee954da23b9b6"
+)
+
+
+def test_the_committed_active_baseline_is_v1_bound_and_refused_by_v2():
+    """The version boundary, stated over the real committed selections.
+
+    These 36 records were measured and selected under inventory 1.0.0. They are
+    kept verbatim -- they are evidence of runs that happened -- and they no longer
+    validate, because the inventory they were bound to no longer exists. That
+    refusal is the contract working: a record may only be read as evidence for the
+    inventory it was measured against.
+
+    The consequence is operational, not a defect: the active baseline has to be
+    re-measured under V2 before it can be selected again.
+    """
     records = read_records(DEFAULT_BASELINE_PATH)
-    slots = validate_active_baseline(DEFAULT_BASELINE_PATH, inventory=inventory)
-    task_order = [entry.task.task_id for entry in inventory.entries]
+    assert records
+    assert {record["inventory_version"] for record in records} == {"1.0.0"}
+    assert {record["inventory_identity"] for record in records} == {
+        V1_INVENTORY_IDENTITY
+    }
+    with pytest.raises(BaselineStoreError, match="not bound to the supplied inventory"):
+        validate_active_baseline(
+            DEFAULT_BASELINE_PATH, inventory=v1_task_inventory()
+        )
+
+
+def test_active_baseline_holds_one_selected_run_per_slot():
+    """The active baseline is a current-selection store, not a run ledger.
+
+    The retention shape is a property of the stored records, so it is asserted
+    directly rather than through `validate_active_baseline`, which additionally
+    binds to a live inventory these V1 records are no longer bound to (above).
+    """
+    records = read_records(DEFAULT_BASELINE_PATH)
+    slots: dict[str, list[dict]] = {}
+    for record in records:
+        slots.setdefault(record["runtime_profile_id"], []).append(record)
+    task_order = [entry.task.task_id for entry in v1_task_inventory().entries]
 
     assert records
     assert len(records) == len(slots) * len(task_order)

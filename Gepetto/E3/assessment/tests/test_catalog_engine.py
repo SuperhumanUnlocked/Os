@@ -44,7 +44,7 @@ from pathlib import Path
 import pytest
 from inspect_ai import Task
 from inspect_ai.dataset import MemoryDataset, Sample
-from inspect_ai.log import read_eval_log
+from inspect_ai.log import read_eval_log, write_eval_log
 from inspect_ai.model import Model, get_model
 from inspect_ai.scorer import Score, accuracy, choice, model_graded_qa, scorer
 from inspect_ai.solver import generate, multiple_choice, solver
@@ -58,11 +58,18 @@ from Gepetto.E3.assessment import (
     ContractError,
 )
 from Gepetto.E3.assessment.catalog_engine import (
+    DATASET_DIGEST_KEY,
     ENGINE_NAME,
+    QUALITY_MAX_CONNECTIONS,
+    SPEC_DOMAIN,
     SPEC_FINGERPRINT_KEY,
     CatalogExecutionEngine,
     CatalogTaskSpec,
+    UnsupportedCanonicalSampleShape,
+    _identity,
     catalog_assessment_task,
+    dataset_digest,
+    materialize_dataset,
     refuse_if_model_used,
 )
 from Gepetto.E3.assessment.inspect_adapter import _provider_prefix
@@ -104,13 +111,21 @@ def subject(**overrides):
     return AssessmentSubject.create(**values)
 
 
+GPQA_PIN = "41d1213cd7a4998605a26c2798500652572007161b3a92817ba46b35befcd305"
+# Any well-formed digest; these offline tests never construct the real dataset,
+# so what matters is the shape the field validates and the identity it moves.
+SOME_DIGEST = f"sha256:{'ab' * 32}"
+
+
 def spec(**overrides) -> CatalogTaskSpec:
     """A complete spec that needs neither the network nor the installed catalog."""
     values = {
         "inspect_evals_version": "0.19.0",
         "task_name": GPQA,
         "task_version": "2-B",
-        "dataset_revision": "41d1213cd7a4998605a26c2798500652572007161b3a92817ba46b35befcd305",
+        "upstream_dataset_revision": GPQA_PIN,
+        "choice_order_seed": 1734,
+        "materialized_dataset_digest": SOME_DIGEST,
         "params": {
             "cot": True,
             "epochs": 4,
@@ -159,7 +174,10 @@ def test_fingerprint_is_deterministic_and_domain_framed():
         ("inspect_evals_version", "0.18.0"),
         ("task_name", "inspect_evals/gpqa"),
         ("task_version", "2-A"),
-        ("dataset_revision", "0" * 64),
+        ("upstream_dataset_revision", "0" * 64),
+        ("upstream_dataset_revision", None),
+        ("choice_order_seed", 1735),
+        ("materialized_dataset_digest", f"sha256:{'cd' * 32}"),
         ("params", {"cot": False, "epochs": 4, "high_level_domain": None, "subdomain": None}),
         ("limit", 6),
         ("epochs", 2),
@@ -172,9 +190,35 @@ def test_every_pinned_input_moves_the_fingerprint(field, value):
     assert spec(**{field: value}).fingerprint() != spec().fingerprint()
 
 
-def test_an_undeclared_dataset_revision_is_refused():
-    with pytest.raises(ContractError, match="dataset_revision"):
-        spec(dataset_revision=None)
+def test_the_fingerprint_covers_the_whole_declared_field_set():
+    """The parametrize above is only complete while it names every field.
+
+    A field added to the dataclass and forgotten in `to_dict` is not a pin, and
+    the per-field test cannot notice a field it was never told about.
+    """
+    hashed = set(spec().to_dict()) - {"schema_version"}
+    assert hashed == set(CatalogTaskSpec.__dataclass_fields__)
+
+
+def test_a_materialized_dataset_digest_is_mandatory_and_shaped():
+    """The dataset identity is the one field with no honest absent value."""
+    for value in (None, "", "deadbeef", f"sha256:{'ab' * 16}", "sha1:" + "a" * 64):
+        with pytest.raises(ContractError, match="materialized_dataset_digest"):
+            spec(materialized_dataset_digest=value)
+
+
+def test_an_absent_upstream_revision_is_allowed_but_distinct():
+    """`None` is honest for a task that declares no pin -- and is still hashed."""
+    assert spec(upstream_dataset_revision=None).upstream_dataset_revision is None
+    with pytest.raises(ContractError, match="upstream_dataset_revision"):
+        spec(upstream_dataset_revision="   ")
+
+
+def test_a_non_positive_choice_order_seed_is_refused():
+    """`None` already means "no choices to order", so 0 cannot mean it too."""
+    for value in (0, -1, True):
+        with pytest.raises(ContractError, match="choice_order_seed"):
+            spec(choice_order_seed=value)
 
 
 def test_an_unqualified_task_name_is_refused():
@@ -202,7 +246,8 @@ def test_params_are_frozen_after_construction():
 
 def installed_spec(**overrides) -> CatalogTaskSpec:
     values = {
-        "dataset_revision": "41d1213cd7a4998605a26c2798500652572007161b3a92817ba46b35befcd305",
+        "materialized_dataset_digest": SOME_DIGEST,
+        "choice_order_seed": 1734,
         "limit": 5,
         "epochs": 1,
         "seed": 20260911,
@@ -237,14 +282,24 @@ def test_an_unknown_parameter_is_refused():
 
 def test_a_revision_upstream_does_not_pin_is_refused():
     with pytest.raises(ContractError, match="not one of the pins"):
-        installed_spec(dataset_revision="0" * 64)
+        installed_spec(upstream_dataset_revision="0" * 64)
+
+
+def test_the_upstream_revision_is_read_off_the_installation():
+    """The caller does not have to restate a declaration it cannot get wrong.
+
+    `gpqa_diamond` declares exactly one pin beside the task, so a caller that
+    says nothing gets it written in rather than a `None` that would lose it.
+    """
+    assert installed_spec().upstream_dataset_revision == GPQA_PIN
 
 
 def test_a_task_the_catalog_does_not_register_is_refused():
     with pytest.raises(ContractError, match="registers no task"):
         CatalogTaskSpec.for_installed_task(
             "inspect_evals/not_a_real_task",
-            dataset_revision="0" * 64,
+            materialized_dataset_digest=SOME_DIGEST,
+            choice_order_seed=None,
             limit=1,
             epochs=1,
             seed=1,
@@ -256,7 +311,8 @@ def test_a_catalog_that_is_not_installed_is_refused():
     with pytest.raises(ContractError, match="entry point"):
         CatalogTaskSpec.for_installed_task(
             "not_a_catalog/some_task",
-            dataset_revision="0" * 64,
+            materialized_dataset_digest=SOME_DIGEST,
+            choice_order_seed=None,
             limit=1,
             epochs=1,
             seed=1,
@@ -367,6 +423,351 @@ def test_refuse_if_model_used_requires_a_task():
 
 
 # --------------------------------------------------------------------------
+# deterministic materialization
+#
+# Synthetic `MemoryDataset` fixtures throughout. The shapes are the ones
+# measured on the four portfolio tasks -- `str` input, message-list input,
+# `str`/`list[str]`/empty target, 2..13 choices, `int` and `str` sample ids,
+# int-keyed metadata -- so these prove the seam against the real shapes without
+# constructing a real dataset, which is a network call this package forbids.
+# --------------------------------------------------------------------------
+
+
+SEED = 1734
+
+
+def memory_task(samples, **task_kwargs) -> Task:
+    return Task(
+        dataset=MemoryDataset(list(samples)),
+        solver=generate(),
+        scorer=choice(),
+        **task_kwargs,
+    )
+
+
+def choice_samples(order=("delta", "alpha", "charlie", "bravo"), target="B"):
+    """One sample whose choices arrive in a given (upstream-random) order."""
+    return [Sample(id="s1", input="pick one", choices=list(order), target=target)]
+
+
+def test_canonicalization_is_idempotent():
+    """Running the seam twice is running it once: the second pass moves nothing."""
+    task = memory_task(choice_samples())
+    first = materialize_dataset(task, choice_order_seed=SEED)
+    snapshot = [(s.choices, s.target) for s in task.dataset]
+    second = materialize_dataset(task, choice_order_seed=SEED)
+    assert first == second
+    assert [(s.choices, s.target) for s in task.dataset] == snapshot
+
+
+def test_the_digest_is_identical_across_two_canonicalize_and_seed_cycles():
+    """The property AP-6 exists for.
+
+    Two constructions of the same dataset that upstream permuted differently --
+    which is exactly what an unseeded `random.Random(None)` produces -- must
+    digest the same once canonicalized and seeded from that known state.
+    """
+    one = memory_task(choice_samples(("delta", "alpha", "charlie", "bravo"), "B"))
+    two = memory_task(choice_samples(("alpha", "bravo", "charlie", "delta"), "A"))
+    assert materialize_dataset(one, choice_order_seed=SEED) == materialize_dataset(
+        two, choice_order_seed=SEED
+    )
+
+
+def test_an_unseeded_upstream_permutation_is_what_the_seam_removes():
+    """The counter-proof: without canonicalizing, the two orders disagree.
+
+    Kept as a test rather than a comment because it is the reason the seam
+    canonicalizes before seeding, and a refactor that dropped the
+    canonicalization would otherwise still pass every test above.
+    """
+    one = memory_task(choice_samples(("delta", "alpha", "charlie", "bravo"), "B"))
+    two = memory_task(choice_samples(("alpha", "bravo", "charlie", "delta"), "A"))
+    one.dataset.shuffle_choices(seed=SEED)
+    two.dataset.shuffle_choices(seed=SEED)
+    assert dataset_digest(one.dataset) != dataset_digest(two.dataset)
+
+
+def test_the_target_is_remapped_for_a_string_target():
+    task = memory_task(choice_samples(("delta", "alpha", "charlie", "bravo"), "B"))
+    materialize_dataset(task, choice_order_seed=SEED)
+    sample = list(task.dataset)[0]
+    # Whatever the seeded permutation did, the letter still addresses "alpha".
+    assert sample.choices[ord(sample.target) - ord("A")] == "alpha"
+
+
+def test_the_target_is_remapped_for_a_list_target():
+    """`truthfulqa` shape: several acceptable answers, all of them remapped."""
+    task = memory_task(
+        [
+            Sample(
+                id="s1",
+                input="pick any",
+                choices=["delta", "alpha", "charlie", "bravo"],
+                target=["B", "D"],
+            )
+        ]
+    )
+    materialize_dataset(task, choice_order_seed=SEED)
+    sample = list(task.dataset)[0]
+    assert isinstance(sample.target, list)
+    assert {sample.choices[ord(t) - ord("A")] for t in sample.target} == {
+        "alpha",
+        "bravo",
+    }
+
+
+def test_a_target_pointing_at_a_duplicated_choice_resolves_deterministically():
+    """Two of `gpqa_diamond`'s 198 samples carry a duplicated distractor.
+
+    Sorting alone leaves tied entries in whatever order upstream handed over,
+    which is the random order the seam exists to remove. The lowest position
+    holding the answer text is chosen instead, so the same dataset resolves the
+    same way from either incoming order.
+    """
+    one = memory_task(
+        [Sample(id="s1", input="q", choices=["same", "other", "same"], target="A")]
+    )
+    two = memory_task(
+        [Sample(id="s1", input="q", choices=["same", "same", "other"], target="B")]
+    )
+    assert materialize_dataset(one, choice_order_seed=SEED) == materialize_dataset(
+        two, choice_order_seed=SEED
+    )
+
+
+def test_the_seam_is_a_no_op_without_choices():
+    """`ifeval` and `bfcl` shape: no choices, empty target, nothing to order."""
+    task = memory_task(
+        [Sample(id=1, input="write a poem", target="", metadata={"kwargs": {0: {}}})]
+    )
+    before = [(s.input, s.target, s.metadata) for s in task.dataset]
+    digest = materialize_dataset(task, choice_order_seed=None)
+    assert [(s.input, s.target, s.metadata) for s in task.dataset] == before
+    assert digest == dataset_digest(task.dataset)
+
+
+def test_a_choiceless_dataset_refuses_a_declared_seed():
+    """A seed over a dataset with no choices would pin a permutation that never ran."""
+    task = memory_task([Sample(id="s1", input="q", target="")])
+    with pytest.raises(ContractError, match="no sample"):
+        materialize_dataset(task, choice_order_seed=SEED)
+
+
+def test_a_dataset_with_choices_refuses_an_absent_seed():
+    task = memory_task(choice_samples())
+    with pytest.raises(ContractError, match="choice_order_seed cannot be None"):
+        materialize_dataset(task, choice_order_seed=None)
+
+
+def test_an_empty_target_beside_choices_is_refused():
+    """Never measured in the portfolio, and there is no answer position to remap."""
+    task = memory_task([Sample(id="s1", input="q", choices=["a", "b"], target="")])
+    with pytest.raises(UnsupportedCanonicalSampleShape, match="empty target"):
+        materialize_dataset(task, choice_order_seed=SEED)
+
+
+def test_a_message_list_input_is_projected_without_its_generated_ids():
+    """`bfcl` shape. Inspect mints a fresh UUID per message at construction.
+
+    Two datasets with identical content therefore carry different message ids,
+    and a projection that included them would report every single run as a
+    digest mismatch.
+    """
+    from inspect_ai.model import ChatMessageUser
+
+    def built():
+        return memory_task(
+            [Sample(id="s1", input=[ChatMessageUser(content="call a tool")], target="x")]
+        )
+
+    one, two = built(), built()
+    messages = [list(s.input)[0] for s in (list(one.dataset)[0], list(two.dataset)[0])]
+    assert messages[0].id != messages[1].id
+    assert dataset_digest(one.dataset) == dataset_digest(two.dataset)
+
+
+def test_a_non_default_message_field_is_refused():
+    from inspect_ai.model import ChatMessageUser
+
+    task = memory_task(
+        [
+            Sample(
+                id="s1",
+                input=[ChatMessageUser(content="hi", metadata={"who": "upstream"})],
+                target="x",
+            )
+        ]
+    )
+    with pytest.raises(UnsupportedCanonicalSampleShape, match="non-default"):
+        dataset_digest(task.dataset)
+
+
+@pytest.mark.parametrize(
+    "field, value",
+    [
+        ("files", {"data.csv": "local.csv"}),
+        ("setup", "echo hello"),
+        ("sandbox", "docker"),
+    ],
+)
+def test_an_unprojected_sample_field_is_refused(field, value):
+    """Empty on all 2946 portfolio samples, so refusing them costs nothing now."""
+    task = memory_task([Sample(id="s1", input="q", target="x", **{field: value})])
+    with pytest.raises(UnsupportedCanonicalSampleShape, match=field):
+        dataset_digest(task.dataset)
+
+
+def test_integer_metadata_keys_are_accepted_as_an_index_map():
+    """`ifeval` carries `metadata.kwargs` as `{0: {...}, 1: {...}}` on all 541.
+
+    Accepted and rendered as decimal strings, because an all-integer key set
+    cannot collide with a string key that is not there.
+    """
+    task = memory_task(
+        [Sample(id=1, input="q", target="", metadata={"kwargs": {0: {}, 1: {"n": 3}}})]
+    )
+    assert dataset_digest(task.dataset).startswith("sha256:")
+
+
+def test_mixed_metadata_keys_are_refused():
+    """Rendering `0` as `"0"` is only lossless while no string key is already `"0"`."""
+    task = memory_task(
+        [Sample(id="s1", input="q", target="", metadata={"m": {0: "a", "0": "b"}})]
+    )
+    with pytest.raises(UnsupportedCanonicalSampleShape, match="object keys"):
+        dataset_digest(task.dataset)
+
+
+def test_a_non_json_metadata_value_is_refused():
+    task = memory_task(
+        [Sample(id="s1", input="q", target="", metadata={"path": Path("D:/local")})]
+    )
+    with pytest.raises(UnsupportedCanonicalSampleShape, match="not JSON data"):
+        dataset_digest(task.dataset)
+
+
+def test_the_digest_is_order_bearing():
+    """Same samples, different order, is a different dataset."""
+    first = Sample(id="a", input="one", target="x")
+    second = Sample(id="b", input="two", target="y")
+    assert dataset_digest(MemoryDataset([first, second])) != dataset_digest(
+        MemoryDataset([second, first])
+    )
+
+
+def test_the_digest_separates_every_projected_field():
+    """A field the digest does not distinguish is a field it does not cover."""
+    base = dict(id="s1", input="q", choices=["a", "b"], target="A", metadata={"k": 1})
+    variants = (
+        {"id": "s2"},
+        {"input": "different"},
+        {"choices": ["a", "c"]},
+        {"target": "B"},
+        {"metadata": {"k": 2}},
+    )
+    baseline = dataset_digest(MemoryDataset([Sample(**base)]))
+    for override in variants:
+        moved = dataset_digest(MemoryDataset([Sample(**(base | override))]))
+        assert moved != baseline, f"{sorted(override)} did not move the digest"
+
+
+def test_materialize_dataset_requires_a_task():
+    with pytest.raises(ContractError, match="Inspect Task"):
+        materialize_dataset(object(), choice_order_seed=SEED)
+
+
+# --------------------------------------------------------------------------
+# construct(): the seam in place, without reaching the network
+#
+# `registry_create` is the one network call in `construct`, so it is the one
+# thing stubbed. Every check around it -- the installed distribution version, the
+# real entry point, the real eval metadata, the real parameter contract, the real
+# dataset pins -- runs against the live installation.
+# --------------------------------------------------------------------------
+
+
+def constructed_offline(monkeypatch, built: Task, **spec_overrides):
+    value = spec(**spec_overrides)
+    monkeypatch.setattr(
+        "Gepetto.E3.assessment.catalog_engine.registry_create",
+        lambda kind, name, **params: built,
+    )
+    return value, CatalogExecutionEngine([value]).construct(value)
+
+
+def task_shaped_like_gpqa(**kwargs) -> Task:
+    """What `registry_create` would return: choices, and the version pin on it."""
+    return memory_task(
+        choice_samples(("delta", "alpha", "charlie", "bravo"), "B"),
+        metadata={"full_task_version": "2-B"},
+        **kwargs,
+    )
+
+
+def test_construct_canonicalizes_seeds_and_stamps_the_materialized_digest(monkeypatch):
+    value, built = constructed_offline(monkeypatch, task_shaped_like_gpqa())
+    stamped = built.metadata[DATASET_DIGEST_KEY]
+    assert stamped == dataset_digest(built.dataset)
+    # The final order is the seeded permutation of the canonical one, not the
+    # canonical one itself -- the canonicalization is the known state the seed
+    # permutes from, which is why it is not observable here. What is observable:
+    # the choices survive intact and the target still addresses its answer.
+    sample = list(built.dataset)[0]
+    assert sorted(sample.choices) == ["alpha", "bravo", "charlie", "delta"]
+    assert sample.choices[ord(sample.target) - ord("A")] == "alpha"
+    # The version pin `construct` read is still on the task beside the digest.
+    assert built.metadata["full_task_version"] == "2-B"
+    assert value.choice_order_seed == SEED
+
+
+def test_construct_still_refuses_a_model_after_the_seam(monkeypatch):
+    """The seam did not displace the refusal: it is still `construct`'s last word."""
+    built = task_shaped_like_gpqa()
+    built.scorer = [resolves_a_model()]
+    with pytest.raises(ContractError, match="get_model"):
+        constructed_offline(monkeypatch, built)
+
+
+def test_construct_is_digest_stable_across_two_constructions(monkeypatch):
+    """The round trip a spec is pinned from: construct, digest, construct again."""
+    first = constructed_offline(monkeypatch, task_shaped_like_gpqa())[1]
+    digest = first.metadata[DATASET_DIGEST_KEY]
+    second = constructed_offline(
+        monkeypatch,
+        memory_task(
+            choice_samples(("alpha", "bravo", "charlie", "delta"), "A"),
+            metadata={"full_task_version": "2-B"},
+        ),
+        materialized_dataset_digest=digest,
+    )[1]
+    assert second.metadata[DATASET_DIGEST_KEY] == digest
+
+
+def test_execute_refuses_a_dataset_that_does_not_match_the_pinned_digest(
+    monkeypatch, tmp_path
+):
+    """Before the eval, not after the bill.
+
+    No model is bound and no endpoint is reached: the refusal lands before
+    `inspect_eval`, which is the whole point of checking here.
+    """
+    value = spec()
+    engine = CatalogExecutionEngine([value])
+    monkeypatch.setattr(
+        "Gepetto.E3.assessment.catalog_engine.registry_create",
+        lambda kind, name, **params: task_shaped_like_gpqa(),
+    )
+    with pytest.raises(ContractError, match="not the dataset that was pinned"):
+        engine.execute(
+            subject=subject(),
+            task=catalog_assessment_task(value, dimension="capability_quality"),
+            target=target(),
+            evidence_dir=tmp_path / "scratch",
+        )
+
+
+# --------------------------------------------------------------------------
 # the Gepetto task contract
 # --------------------------------------------------------------------------
 
@@ -377,7 +778,13 @@ def test_the_assessment_task_carries_the_spec_fingerprint():
     assert task.inputs[SPEC_FINGERPRINT_KEY] == value.fingerprint()
     assert task.task_id == value.task_name
     assert task.task_version == value.task_version
-    assert task.assets["dataset_revision"] == value.dataset_revision
+    assert task.assets["materialized_dataset_digest"] == (
+        value.materialized_dataset_digest
+    )
+    assert task.assets["upstream_dataset_revision"] == (
+        value.upstream_dataset_revision
+    )
+    assert task.assets["choice_order_seed"] == value.choice_order_seed
 
 
 # --------------------------------------------------------------------------
@@ -475,31 +882,90 @@ def recorded_log():
 
 
 @pytest.fixture(scope="module")
-def recorded_identity(recorded_log):
-    """Subject, task and spec exactly as the probe recorded them on the log."""
-    metadata = recorded_log.eval.metadata or {}
-    recorded_subject = AssessmentSubject.from_dict(metadata["assessment_subject"])
-    recorded_task = AssessmentTask.from_dict(metadata["assessment_task"])
-    recorded_spec = CatalogTaskSpec(
-        **{
-            key: value
-            for key, value in recorded_task.inputs["catalog_spec"].items()
-            if key != "schema_version"
-        }
+def recorded_subject(recorded_log):
+    """The subject the probe measured, exactly as it recorded it."""
+    return AssessmentSubject.from_dict(
+        (recorded_log.eval.metadata or {})["assessment_subject"]
     )
-    assert recorded_spec.fingerprint() == metadata[SPEC_FINGERPRINT_KEY]
-    return recorded_subject, recorded_task, recorded_spec
+
+
+def test_the_recorded_log_is_self_consistent_under_the_v1_spec_schema(recorded_log):
+    """The probe's own identities still round-trip -- as the V1 facts they are.
+
+    BL-134 AP-6 replaced the single `dataset_revision` pin with three fields, so
+    the payload on this log can no longer build a `CatalogTaskSpec`: the two new
+    identity-bearing facts -- the choice-ordering seed and the materialized
+    dataset digest -- were never recorded, and inventing them is exactly the guess
+    the digest exists to prevent.
+
+    What is still checkable is checked here: the recorded fingerprint really is
+    the fingerprint of the recorded payload. That is the claim the old fixture
+    made, stated over the data instead of over a dataclass that no longer accepts
+    it, so the round-trip evidence survives the schema change.
+    """
+    metadata = recorded_log.eval.metadata or {}
+    payload = metadata["assessment_task"]["inputs"]["catalog_spec"]
+    assert payload["schema_version"] == 1
+    assert _identity(SPEC_DOMAIN, payload) == metadata[SPEC_FINGERPRINT_KEY]
+
+
+def test_a_v1_schema_log_is_not_recoverable_by_the_current_engine(
+    tmp_path, recorded_log, recorded_subject
+):
+    """A V1 run is not V2 evidence, and refusing it is the correct outcome.
+
+    The V1 spec pinned an upstream dataset revision, which never said what the
+    construction came out as. This run's answer choices were permuted by an
+    unseeded RNG and nothing recorded the result, so there is no current spec this
+    log belongs to. Recovery says so instead of accepting the log under a
+    fingerprint that now means something different.
+    """
+    metadata = recorded_log.eval.metadata or {}
+    shutil.copyfile(RECORDED_LOG, tmp_path / RECORDED_LOG.name)
+    engine = CatalogExecutionEngine([spec()])
+    with pytest.raises(ContractError, match="no pinned catalog spec matches"):
+        engine.recover_completed(
+            subject=recorded_subject,
+            task=AssessmentTask.from_dict(metadata["assessment_task"]),
+            target=target(),
+            evidence_dir=tmp_path,
+        )
 
 
 @pytest.fixture
-def recovered(tmp_path, recorded_identity):
-    """Recover the committed log through the public engine path."""
-    recorded_subject, recorded_task, recorded_spec = recorded_identity
-    shutil.copyfile(RECORDED_LOG, tmp_path / RECORDED_LOG.name)
-    engine = CatalogExecutionEngine([recorded_spec])
+def restamped(tmp_path, recorded_log, recorded_subject):
+    """The recorded upstream log under a current-schema Gepetto identity.
+
+    The committed fixture stays byte-verbatim on disk; this writes a working copy
+    whose identity block is re-stamped for a current spec, because a V1 payload
+    cannot be carried forward (see the two tests above).
+
+    Only the Gepetto identity block moves -- the task and the spec fingerprint.
+    The subject is the one the probe recorded, and every byte the mapping actually
+    reads (`eval`, `plan`, `results`, `stats`, `samples`) is the real
+    multi-sample upstream log. That is what the mapping tests prove and it is a
+    property of the log's shape, not of the identity stamped on it.
+    """
+    value = spec()
+    task = catalog_assessment_task(value, dimension="capability_quality")
+    log = read_eval_log(str(RECORDED_LOG))
+    log.eval.metadata = dict(log.eval.metadata or {}) | {
+        "assessment_subject": recorded_subject.to_dict(),
+        "assessment_task": task.to_dict(),
+        SPEC_FINGERPRINT_KEY: value.fingerprint(),
+    }
+    write_eval_log(log, str(tmp_path / RECORDED_LOG.name))
+    return value, task
+
+
+@pytest.fixture
+def recovered(tmp_path, restamped, recorded_subject):
+    """Recover that log through the public engine path."""
+    value, task = restamped
+    engine = CatalogExecutionEngine([value])
     recovery = engine.recover_completed(
         subject=recorded_subject,
-        task=recorded_task,
+        task=task,
         target=target(),
         evidence_dir=tmp_path,
     )
@@ -529,11 +995,11 @@ def test_recovery_records_the_primary_metric_as_a_pointer(recovered, recorded_lo
     assert pointer["score"] in recovered.result.observation["metrics"]
 
 
-def test_recovery_counts_the_run_shape(recovered, recorded_log, recorded_identity):
-    _, _, recorded_spec = recorded_identity
+def test_recovery_counts_the_run_shape(recovered, recorded_log, restamped):
+    value, _ = restamped
     observation = recovered.result.observation
-    assert observation["n_samples"] == recorded_spec.limit
-    assert observation["n_epochs"] == recorded_spec.epochs
+    assert observation["n_samples"] == value.limit
+    assert observation["n_epochs"] == value.epochs
     assert observation["n_capped"] == sum(
         1
         for sample in recorded_log.samples
@@ -555,25 +1021,34 @@ def test_recovery_counts_sample_outcomes(recovered, recorded_log):
 
 
 def test_recovery_provenance_names_the_engine_and_binds_the_log(
-    recovered, recorded_identity
+    recovered, restamped
 ):
-    _, _, recorded_spec = recorded_identity
+    value, _ = restamped
     provenance = recovered.result.provenance
     assert provenance["engine"] == ENGINE_NAME
-    assert provenance["spec_fingerprint"] == recorded_spec.fingerprint()
+    assert provenance["spec_fingerprint"] == value.fingerprint()
+    assert provenance["catalog_spec"]["materialized_dataset_digest"] == (
+        value.materialized_dataset_digest
+    )
+    # Gepetto-owned run control travels on the result, in one place, so a
+    # recovered run still says how it was driven.
+    assert provenance["execution_parameters"] == {
+        "epochs": value.epochs,
+        "limit": value.limit,
+        "max_connections": QUALITY_MAX_CONNECTIONS,
+    }
     assert provenance["log_identity"].startswith("sha256:")
     assert provenance["log_identity"] == provenance["log"]["identity"]
 
 
-def test_recovery_refuses_a_log_from_another_subject(tmp_path, recorded_identity):
+def test_recovery_refuses_a_log_from_another_subject(tmp_path, restamped):
     """A foreign log in a per-run scratch directory is a conflict, not noise."""
-    _, recorded_task, recorded_spec = recorded_identity
-    shutil.copyfile(RECORDED_LOG, tmp_path / RECORDED_LOG.name)
-    engine = CatalogExecutionEngine([recorded_spec])
+    value, task = restamped
+    engine = CatalogExecutionEngine([value])
     with pytest.raises(AssessmentExecutionError, match="conflicts with task scope"):
         engine.recover_completed(
             subject=subject(device="some-other-device"),
-            task=recorded_task,
+            task=task,
             target=target(),
             evidence_dir=tmp_path,
         )
@@ -614,3 +1089,106 @@ def test_a_runtime_that_cannot_be_a_service_token_is_still_refused(runtime):
     with pytest.raises(AssessmentExecutionError, match="provider service"):
         _provider_prefix(subject(runtime=runtime))
 
+
+
+# --------------------------------------------------------------------------
+# the connection limit: a Gepetto-owned execution parameter with its own channel
+#
+# It used to be reachable only through `AssessmentSubject.sampling_parameters`,
+# which put run control inside `subject_identity`. The channel is now the engine,
+# and the old back-door is closed rather than merely out-prioritised.
+# --------------------------------------------------------------------------
+
+
+def test_quality_runs_use_the_one_fixed_campaign_connection_limit():
+    """One fixed value for every Subject, and for the campaign it is 8.
+
+    Fixing it is what makes quality numbers comparable: two Subjects measured at
+    different concurrency are not measured under the same load. It is 8 rather
+    than 1 because a quality run is not a latency probe -- the wall-clock of a
+    concurrent run is not a latency measurement, and latency and TTCR come only
+    from a separate sequential run, taken by overriding this explicitly.
+    """
+    assert QUALITY_MAX_CONNECTIONS == 8
+    assert CatalogExecutionEngine([spec()]).max_connections == 8
+    # The sequential latency run and a concurrency sweep are the same channel with
+    # an explicit value, which is the point of it being a parameter at all.
+    assert CatalogExecutionEngine([spec()], max_connections=1).max_connections == 1
+    assert CatalogExecutionEngine([spec()], max_connections=16).max_connections == 16
+
+
+@pytest.mark.parametrize("value", [0, -1, True, 1.0, None, "4"])
+def test_a_non_positive_connection_limit_is_refused(value):
+    with pytest.raises(ContractError, match="max_connections"):
+        CatalogExecutionEngine([spec()], max_connections=value)
+
+
+def offline_engine(monkeypatch, **engine_kwargs):
+    """An engine whose spec pins the digest its stubbed task really materialises.
+
+    `registry_create` returns a FRESH task per call, which matters: `construct`
+    canonicalizes and seed-shuffles in place, so handing back one shared object
+    would shuffle an already-shuffled dataset on the second construction.
+    """
+    monkeypatch.setattr(
+        "Gepetto.E3.assessment.catalog_engine.registry_create",
+        lambda kind, name, **params: task_shaped_like_gpqa(),
+    )
+    bootstrap = spec()
+    digest = (
+        CatalogExecutionEngine([bootstrap])
+        .construct(bootstrap)
+        .metadata[DATASET_DIGEST_KEY]
+    )
+    value = spec(materialized_dataset_digest=digest)
+    return value, CatalogExecutionEngine([value], **engine_kwargs)
+
+
+def test_a_subject_may_not_declare_the_connection_limit(monkeypatch, tmp_path):
+    """Refused, not overridden, and refused before the installation is read.
+
+    A Subject that declares a connection limit already carries it inside
+    `subject_identity`; winning quietly here would leave that identity claiming
+    something the run did not do.
+    """
+    value, engine = offline_engine(monkeypatch)
+    polluted = subject(
+        sampling_parameters={
+            "temperature": 0.0,
+            "max_tokens": 2048,
+            "max_connections": 4,
+        }
+    )
+    with pytest.raises(ContractError, match="Gepetto-owned execution parameter"):
+        engine.execute(
+            subject=polluted,
+            task=catalog_assessment_task(value, dimension="capability_quality"),
+            target=target(),
+            evidence_dir=tmp_path / "scratch",
+        )
+
+
+def test_the_connection_limit_reaches_the_model_configuration(monkeypatch, tmp_path):
+    """The channel is only a channel if the value arrives at the endpoint driver."""
+    captured: dict[str, object] = {}
+
+    def fake_get_model(name, **kwargs):
+        captured["config"] = kwargs["config"]
+        raise RuntimeError("stop before the eval")
+
+    value, engine = offline_engine(monkeypatch, max_connections=3)
+    monkeypatch.setattr(
+        "Gepetto.E3.assessment.catalog_engine.get_model", fake_get_model
+    )
+    with pytest.raises(AssessmentExecutionError, match="stop before the eval"):
+        engine.execute(
+            subject=subject(),
+            task=catalog_assessment_task(value, dimension="capability_quality"),
+            target=target(),
+            evidence_dir=tmp_path / "scratch",
+        )
+    config = captured["config"]
+    assert config.max_connections == 3
+    # The Subject still owns sampling, and the spec still owns the generation seed.
+    assert config.temperature == 0.0
+    assert config.seed == value.seed
