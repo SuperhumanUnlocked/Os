@@ -213,6 +213,7 @@ DEV_LANES_FACT_SHEET = "tools/dev-lanes.FACT_SHEET.md"
 DECLARED_DOCUMENTATION = frozenset({
     "AGENTS.md",
     "CLAUDE.md",
+    "Gepetto/E3/assessment/FACT_SHEET.md",
     "Gepetto/E3/comms_harness/README.md",
     "Gepetto/E3/quality/FACT_SHEET.md",
     "Gepetto/EC/bootstrap/FACT_SHEET.md",

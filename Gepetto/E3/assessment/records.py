@@ -365,6 +365,15 @@ record with four facts, it is a record whose fourth fact nobody can locate.
 _DIGEST_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
 _MAJOR_PATTERN = re.compile(r"^\s*v?(\d+)")
 
+# BL-134 AP-7/2 WO-6-B1, PL ruling and the binding for AP-8. The scratch
+# directory under `evidence/scratch/` is named by the HEX PART of the wrapper's
+# run id, without the `run:` prefix -- because `run:abc` is not a directory name
+# on Windows at all, it names an alternate data stream on a file called `run`.
+# The record therefore carries BOTH facts explicitly rather than deriving one
+# from the other at use time: the run id the wrapper minted, and the directory
+# name it corresponds to. Deriving it late is how the two drift apart.
+_SCRATCH_DIR_NAME_PATTERN = re.compile(r"^[0-9a-f]{8,64}$")
+
 
 def _digest(value: Any, *, field: str) -> str:
     if not isinstance(value, str) or _DIGEST_PATTERN.fullmatch(value) is None:
@@ -384,6 +393,42 @@ def _one_line(value: Any, *, field: str) -> str:
     if "\n" in text or "\r" in text:
         raise ContractError(f"{field} must be a single line")
     return text
+
+
+def _scratch_dir_name(value: Any, *, run_id: str) -> str | None:
+    """The scratch directory name, checked AGAINST the run id in both directions.
+
+    The name has to be 8-64 lowercase hex characters, and it has to be exactly
+    what removing a leading `run:` from the run id produces. Checking only one
+    direction would let the record carry a well-formed name for a different run,
+    which is the one mistake that would point the collector at somebody else's
+    evidence.
+
+    `None` is admitted only when the run id yields no derivable name -- an
+    operator-entered legacy profile has no run and therefore no scratch
+    directory. When the run id DOES yield a well-formed name, the field is
+    mandatory: a real run may not hide where its evidence lives.
+    """
+    derived = run_id.removeprefix("run:")
+    derivable = _SCRATCH_DIR_NAME_PATTERN.fullmatch(derived) is not None
+    if value is None:
+        if derivable:
+            raise ContractError(
+                f"qualification.scratch_dir_name is required: run_id {run_id!r} "
+                f"names the scratch directory {derived!r}"
+            )
+        return None
+    name = _required_text(value, field="qualification.scratch_dir_name")
+    if _SCRATCH_DIR_NAME_PATTERN.fullmatch(name) is None:
+        raise ContractError(
+            "qualification.scratch_dir_name must be 8-64 lowercase hex characters"
+        )
+    if name != derived:
+        raise ContractError(
+            f"qualification.scratch_dir_name {name!r} does not come from run_id "
+            f"{run_id!r} by removing a leading 'run:'"
+        )
+    return name
 
 
 def _enum(kind: type[StrEnum], value: Any, *, field: str) -> Any:
@@ -649,6 +694,7 @@ class QualificationRecord:
     reasoning_parser: Mapping[str, Any] | None
     container_id: str
     run_id: str
+    scratch_dir_name: str | None
     purge_status: str
     candidate_readiness: Mapping[str, Verdict]
     test_depth: TestDepthDecision
@@ -661,7 +707,8 @@ class QualificationRecord:
     _FIELDS = (
         "subject_identity", "dimension_outcomes", "container_image_ref",
         "observed_image_id", "model_revision", "quantization", "tool_parser",
-        "reasoning_parser", "container_id", "run_id", "purge_status",
+        "reasoning_parser", "container_id", "run_id", "scratch_dir_name",
+        "purge_status",
         "candidate_readiness", "test_depth", "spec_fingerprints", "tier",
         "rejection_cause", "adoption_ruling", "qualification_identity",
     )
@@ -697,6 +744,7 @@ class QualificationRecord:
         reasoning_parser: Mapping[str, Any] | None,
         container_id: str,
         run_id: str,
+        scratch_dir_name: str | None,
         purge_status: str,
         candidate_readiness: Mapping[str, Any],
         test_depth: TestDepthDecision,
@@ -719,6 +767,7 @@ class QualificationRecord:
                 "reasoning_parser": reasoning_parser,
                 "rejection_cause": rejection_cause,
                 "run_id": run_id,
+                "scratch_dir_name": scratch_dir_name,
                 "spec_fingerprints": spec_fingerprints,
                 "subject_identity": subject_identity,
                 "test_depth": test_depth,
@@ -824,6 +873,10 @@ def _normalize_qualification(values: Mapping[str, Any]) -> dict[str, Any]:
                 f"{tier.value} record leaves {sorted(unrecorded)} unrecorded"
             )
 
+    run_id = _required_text(values["run_id"], field="qualification.run_id")
+    scratch_dir_name = _scratch_dir_name(
+        values["scratch_dir_name"], run_id=run_id
+    )
     subject_identity = _digest(
         values["subject_identity"], field="qualification.subject_identity"
     )
@@ -868,7 +921,8 @@ def _normalize_qualification(values: Mapping[str, Any]) -> dict[str, Any]:
         "quantization": quantization,
         "reasoning_parser": parsers["reasoning_parser"],
         "rejection_cause": cause,
-        "run_id": _required_text(values["run_id"], field="qualification.run_id"),
+        "run_id": run_id,
+        "scratch_dir_name": scratch_dir_name,
         "spec_fingerprints": _fingerprints(values["spec_fingerprints"]),
         "subject_identity": subject_identity,
         "test_depth": depth,
@@ -898,6 +952,7 @@ def _qualification_payload(values: Mapping[str, Any]) -> dict[str, Any]:
         "reasoning_parser": _plain(values["reasoning_parser"]),
         "rejection_cause": cause.value if cause is not None else None,
         "run_id": values["run_id"],
+        "scratch_dir_name": values["scratch_dir_name"],
         "spec_fingerprints": _plain(values["spec_fingerprints"]),
         "subject_identity": values["subject_identity"],
         "test_depth": values["test_depth"].to_dict(),

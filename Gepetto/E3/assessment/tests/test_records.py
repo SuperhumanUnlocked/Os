@@ -103,7 +103,8 @@ def record(**overrides) -> QualificationRecord:
         "tool_parser": {"name": "parser-a"},
         "reasoning_parser": {"name": "reasoning-a"},
         "container_id": "container-7f3a",
-        "run_id": "run:abc123",
+        "run_id": "run:abc123def456",
+        "scratch_dir_name": "abc123def456",
         "purge_status": "purged",
         "candidate_readiness": readiness(),
         "test_depth": depth_decision(),
@@ -327,7 +328,8 @@ def test_qualification_identity_is_derived_and_stable():
         {"tool_parser": None},
         {"reasoning_parser": {"name": "reasoning-b"}},
         {"container_id": "container-0000"},
-        {"run_id": "run:def456"},
+        {"run_id": "run:def456abc123", "scratch_dir_name": "def456abc123"},
+        {"run_id": "operator-entry", "scratch_dir_name": None},
         {"purge_status": "retained"},
         {"candidate_readiness": {**readiness(), "CR2": Verdict.FAIL}},
         {"spec_fingerprints": {"assessment_spec": "sha256:other"}},
@@ -411,6 +413,56 @@ def test_spec_fingerprints_must_be_present_and_named():
 def test_subject_identity_must_be_a_canonical_digest():
     with pytest.raises(ContractError, match="canonical sha256 digest"):
         record(subject_identity="model-32b")
+
+
+# --- scratch_dir_name (WO-6-B1) -----------------------------------------------
+
+
+def test_a_matching_run_id_and_scratch_dir_name_pair_is_accepted():
+    built = record(run_id="run:0123456789abcdef", scratch_dir_name="0123456789abcdef")
+    assert built.scratch_dir_name == "0123456789abcdef"
+    assert QualificationRecord.from_dict(built.to_dict()) == built
+
+
+def test_a_bare_hex_run_id_is_its_own_scratch_dir_name():
+    assert record(
+        run_id="0123456789abcdef", scratch_dir_name="0123456789abcdef"
+    ).scratch_dir_name == "0123456789abcdef"
+
+
+@pytest.mark.parametrize(
+    "run_id,scratch_dir_name",
+    [
+        ("run:abc123def456", "abc123def457"),          # a different run's directory
+        ("run:abc123def456", "run:abc123def456"),      # the prefix left on
+        ("run:abc123def456", "ABC123DEF456"),          # not lowercase
+        ("run:abc123def456", "abc"),                   # too short
+        ("run:abc123def456", "abc123def456" * 6),      # too long
+        ("run:abc123def456", "abc123def45g"),          # not hex
+        ("run:abc123def456", "../escape"),
+    ],
+)
+def test_a_mismatched_pair_raises(run_id, scratch_dir_name):
+    with pytest.raises(ContractError, match="scratch_dir_name"):
+        record(run_id=run_id, scratch_dir_name=scratch_dir_name)
+
+
+def test_a_run_id_that_names_a_directory_may_not_omit_it():
+    with pytest.raises(ContractError, match="scratch_dir_name is required"):
+        record(run_id="run:abc123def456", scratch_dir_name=None)
+
+
+def test_a_run_id_that_names_no_directory_may_omit_it():
+    """An operator-entered legacy profile has no run, so no directory exists."""
+    assert record(run_id="operator-entry", scratch_dir_name=None).scratch_dir_name is None
+
+
+def test_scratch_dir_name_moves_the_qualification_identity():
+    assert (
+        record(run_id="run:0123456789abcdef", scratch_dir_name="0123456789abcdef")
+        .qualification_identity
+        != record().qualification_identity
+    )
 
 
 # --- TestDepthDecision --------------------------------------------------------

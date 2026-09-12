@@ -1,0 +1,1016 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "E3 Assessment Qualification Store Tests"
+# DocType: "Code"
+# CodeType: "Test"
+# System: "Gepetto"
+# Component: "Gepetto.E3.AssessmentQualificationStoreTests"
+# FilePath: "Gepetto/E3/assessment/tests/test_qualification_store.py"
+# Layer: "Infrastructure"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: "Append-only store, purge invariant, scratch GC and ledger rendering tests."
+# DocID: "bl134-assessment-qualification-store-tests-v1"
+# Visibility: "Visible"
+# Calls: ["Gepetto.E3.AssessmentQualificationStore"]
+# DependsOn: ["pip:pytest"]
+# ---
+
+"""Append-only store, purge invariant, scratch GC and ledger rendering tests."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+
+import pytest
+
+from Gepetto.E3.assessment import qualification_store as store
+from Gepetto.E3.assessment.qualification_store import (
+    PURGE_NOT_APPLICABLE,
+    PURGE_PURGED,
+    PURGE_RETAINED,
+    RUN_STATE_ABORTED,
+    RUN_STATE_COMPLETED,
+    RUN_STATE_IN_PROGRESS,
+    RUN_STATE_OPERATOR_ENTERED,
+    RUN_STATE_RETIRED,
+    QualificationStoreError,
+    active_records,
+    append_operator_legacy_entry,
+    append_record,
+    collect_run_scratch,
+    create_qualification_record,
+    next_revision,
+    operator_legacy_record,
+    read_records,
+    render_model_ledger,
+    subject_history,
+    write_model_ledger,
+)
+from Gepetto.E3.assessment.records import (
+    CANDIDATE_READINESS_CRITERIA,
+    AdoptionRuling,
+    DimensionOutcome,
+    QualificationRecord,
+    RejectionCause,
+    Tier,
+    Verdict,
+)
+
+# Aliased on import: pytest tries to COLLECT any module-level name starting with
+# `Test`, and `TestDepth`/`TestDepthDecision` are contracts, not test classes.
+# The alias keeps them out of collection without touching records.py.
+from Gepetto.E3.assessment.records import TestDepth as DepthLevel
+from Gepetto.E3.assessment.records import TestDepthDecision as DepthDecision
+
+SUBJECT = "sha256:" + "1" * 64
+OTHER_SUBJECT = "sha256:" + "2" * 64
+REPORT = "D:/Gepetto_PM/BL-134_Evidence/experience-report.md"
+# The wrapper mints `run:<hex>`; the scratch directory is the hex part alone.
+RUN_ID = "run:abc123def4567890"
+SCRATCH_DIR = "abc123def4567890"
+
+
+def outcome(**overrides) -> DimensionOutcome:
+    values = {
+        "dimension": "capability_quality",
+        "output_mode": "free",
+        "verdict": Verdict.PASS,
+        "metrics": {"pass_rate": 1.0, "tokens_per_second": 41.5},
+        "rationale": "every admitted task passed its oracle",
+    }
+    values.update(overrides)
+    return DimensionOutcome(**values)
+
+
+def ruling(subject_identity: str = SUBJECT) -> AdoptionRuling:
+    return AdoptionRuling.create(
+        subject_identity=subject_identity,
+        ruled_on="2026-09-12T09:30:00+00:00",
+        ruled_by="Mirko Kubin",
+        rationale="clears every dimension and the readiness block",
+    )
+
+
+def qualification(**overrides) -> QualificationRecord:
+    values = {
+        "subject_identity": SUBJECT,
+        "dimension_outcomes": (outcome(),),
+        "container_image_ref": "registry/vllm:0.11.0",
+        "observed_image_id": "sha256:observed-image-id",
+        "model_revision": "sha256:model-artifact-revision",
+        "quantization": "NVFP4",
+        "tool_parser": {"name": "parser-a"},
+        "reasoning_parser": None,
+        "container_id": "container-7f3a",
+        "run_id": RUN_ID,
+        "scratch_dir_name": SCRATCH_DIR,
+        "purge_status": PURGE_RETAINED,
+        "candidate_readiness": {
+            name: Verdict.PASS for name in CANDIDATE_READINESS_CRITERIA
+        },
+        "test_depth": DepthDecision(
+            DepthLevel.FULL, (), "prev is None: nothing to regress"
+        ),
+        "spec_fingerprints": {"assessment_spec": "sha256:spec"},
+        "tier": Tier.STACK,
+    }
+    values.update(overrides)
+    return QualificationRecord.create(**values)
+
+
+def envelope(**overrides) -> dict:
+    values = {
+        "qualification": qualification(),
+        "record_revision": 1,
+        "run_state": RUN_STATE_COMPLETED,
+        "recorded_at": "2026-09-12T10:00:00+00:00",
+        "experience_report": None,
+    }
+    values.update(overrides)
+    return create_qualification_record(**values)
+
+
+@pytest.fixture
+def store_path(tmp_path):
+    return tmp_path / "baseline" / "qualification_store_v1.jsonl"
+
+
+# --- Append-only, atomic, all-or-nothing reading --------------------------------
+
+
+def test_an_absent_store_reads_as_empty(store_path):
+    assert read_records(store_path) == ()
+    assert active_records(store_path) == {}
+
+
+def test_append_round_trips_through_the_file(store_path):
+    record = append_record(envelope(), store_path)
+    assert read_records(store_path) == (record,)
+    assert store_path.read_text(encoding="utf-8").endswith("\n")
+
+
+def test_append_rewrites_the_whole_file_and_leaves_no_temp(store_path):
+    append_record(envelope(), store_path)
+    append_record(
+        envelope(
+            qualification=qualification(tier=Tier.SECONDARY), record_revision=2
+        ),
+        store_path,
+    )
+    assert len(read_records(store_path)) == 2
+    siblings = [item.name for item in store_path.parent.iterdir()]
+    assert siblings == [store_path.name]
+
+
+def test_a_truncated_last_line_raises_rather_than_being_dropped(store_path):
+    append_record(envelope(), store_path)
+    text = store_path.read_text(encoding="utf-8")
+    store_path.write_text(text[: len(text) // 2], encoding="utf-8")
+    with pytest.raises(QualificationStoreError, match="truncated"):
+        read_records(store_path)
+
+
+def test_a_line_missing_its_newline_is_a_truncated_record(store_path):
+    append_record(envelope(), store_path)
+    text = store_path.read_text(encoding="utf-8")
+    store_path.write_text(text.rstrip("\n"), encoding="utf-8")
+    with pytest.raises(QualificationStoreError, match="truncated"):
+        read_records(store_path)
+
+
+def test_an_unparsable_middle_line_raises_and_never_skips(store_path):
+    append_record(envelope(), store_path)
+    append_record(
+        envelope(
+            qualification=qualification(tier=Tier.SECONDARY), record_revision=2
+        ),
+        store_path,
+    )
+    lines = store_path.read_text(encoding="utf-8").splitlines()
+    lines[0] = "{not json"
+    store_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    with pytest.raises(QualificationStoreError, match="invalid JSONL record at line 1"):
+        read_records(store_path)
+
+
+def test_a_blank_line_raises(store_path):
+    append_record(envelope(), store_path)
+    text = store_path.read_text(encoding="utf-8")
+    store_path.write_text("\n" + text, encoding="utf-8")
+    with pytest.raises(QualificationStoreError, match="blank JSONL record"):
+        read_records(store_path)
+
+
+def test_a_tampered_record_is_caught_by_its_identity(store_path):
+    append_record(envelope(), store_path)
+    raw = json.loads(store_path.read_text(encoding="utf-8"))
+    raw["run_state"] = RUN_STATE_ABORTED
+    store_path.write_text(json.dumps(raw, sort_keys=True) + "\n", encoding="utf-8")
+    with pytest.raises(QualificationStoreError, match="store_record_identity"):
+        read_records(store_path)
+
+
+def test_the_envelope_is_field_strict(store_path):
+    record = envelope()
+    record["extra"] = 1
+    with pytest.raises(QualificationStoreError, match="unknown=\\['extra'\\]"):
+        append_record(record, store_path)
+
+
+def test_the_same_record_cannot_be_appended_twice(store_path):
+    record = append_record(envelope(), store_path)
+    with pytest.raises(QualificationStoreError, match="already holds record identity"):
+        append_record(record, store_path)
+
+
+# --- Revisions and file order ---------------------------------------------------
+
+
+def test_record_revision_regression_raises(store_path):
+    append_record(envelope(), store_path)
+    append_record(
+        envelope(
+            qualification=qualification(tier=Tier.SECONDARY), record_revision=2
+        ),
+        store_path,
+    )
+    with pytest.raises(QualificationStoreError, match="regression"):
+        append_record(
+            envelope(
+                qualification=qualification(tier=Tier.LEGACY),
+                record_revision=1,
+                recorded_at="2026-09-12T11:00:00+00:00",
+            ),
+            store_path,
+        )
+
+
+def test_record_revision_gap_raises(store_path):
+    append_record(envelope(), store_path)
+    with pytest.raises(QualificationStoreError, match="gap"):
+        append_record(
+            envelope(
+                qualification=qualification(tier=Tier.SECONDARY), record_revision=3
+            ),
+            store_path,
+        )
+
+
+def test_revisions_are_counted_per_subject(store_path):
+    append_record(envelope(), store_path)
+    append_record(
+        envelope(qualification=qualification(subject_identity=OTHER_SUBJECT)),
+        store_path,
+    )
+    assert next_revision(SUBJECT, store_path) == 2
+    assert next_revision(OTHER_SUBJECT, store_path) == 2
+
+
+def test_a_hand_edited_revision_sequence_is_refused_on_read(store_path):
+    append_record(envelope(), store_path)
+    second = envelope(
+        qualification=qualification(tier=Tier.SECONDARY), record_revision=2
+    )
+    append_record(second, store_path)
+    lines = store_path.read_text(encoding="utf-8").splitlines()
+    store_path.write_text(lines[1] + "\n", encoding="utf-8")
+    with pytest.raises(QualificationStoreError, match="expected 1"):
+        read_records(store_path)
+
+
+def test_file_order_beats_timestamps(store_path):
+    """Two records with deliberately reversed timestamps; the later LINE wins."""
+    append_record(
+        envelope(recorded_at="2026-09-12T23:00:00+00:00"), store_path
+    )
+    append_record(
+        envelope(
+            qualification=qualification(tier=Tier.LEGACY),
+            record_revision=2,
+            recorded_at="2026-09-12T01:00:00+00:00",
+        ),
+        store_path,
+    )
+    active = active_records(store_path)
+    assert active[SUBJECT]["qualification"]["tier"] == Tier.LEGACY.value
+    assert active[SUBJECT]["recorded_at"] == "2026-09-12T01:00:00+00:00"
+
+
+def test_a_tier_change_is_a_new_record_and_history_is_kept(store_path):
+    append_record(envelope(), store_path)
+    append_record(
+        envelope(qualification=qualification(tier=Tier.LEGACY), record_revision=2),
+        store_path,
+    )
+    history = subject_history(SUBJECT, store_path)
+    assert [item["qualification"]["tier"] for item in history] == ["stack", "legacy"]
+    assert [item["record_revision"] for item in history] == [1, 2]
+
+
+def test_active_truth_is_the_last_record_per_subject(store_path):
+    append_record(envelope(), store_path)
+    append_record(
+        envelope(qualification=qualification(subject_identity=OTHER_SUBJECT)),
+        store_path,
+    )
+    append_record(
+        envelope(qualification=qualification(tier=Tier.REJECTED,
+                                             rejection_cause=RejectionCause.RETIRED),
+                 record_revision=2),
+        store_path,
+    )
+    active = active_records(store_path)
+    assert set(active) == {SUBJECT, OTHER_SUBJECT}
+    assert active[SUBJECT]["qualification"]["tier"] == "rejected"
+
+
+# --- The purge invariant --------------------------------------------------------
+
+
+def test_purge_before_a_ruling_is_refused(store_path):
+    with pytest.raises(QualificationStoreError, match="requires an adoption ruling"):
+        append_record(
+            envelope(qualification=qualification(purge_status=PURGE_PURGED)),
+            store_path,
+        )
+
+
+def test_purge_before_the_experience_report_is_refused(store_path):
+    with pytest.raises(QualificationStoreError, match="experience report"):
+        append_record(
+            envelope(
+                qualification=qualification(
+                    purge_status=PURGE_PURGED, adoption_ruling=ruling()
+                )
+            ),
+            store_path,
+        )
+
+
+def test_purge_with_a_ruling_and_a_report_is_admitted(store_path):
+    record = append_record(
+        envelope(
+            qualification=qualification(
+                purge_status=PURGE_PURGED, adoption_ruling=ruling()
+            ),
+            experience_report=REPORT,
+        ),
+        store_path,
+    )
+    assert record["qualification"]["purge_status"] == PURGE_PURGED
+
+
+@pytest.mark.parametrize("state", [RUN_STATE_ABORTED, RUN_STATE_RETIRED])
+def test_a_terminal_abort_or_retirement_earns_the_purge(store_path, state):
+    record = append_record(
+        envelope(
+            qualification=qualification(purge_status=PURGE_PURGED), run_state=state
+        ),
+        store_path,
+    )
+    assert record["run_state"] == state
+
+
+def test_a_run_in_progress_can_never_be_purged(store_path):
+    with pytest.raises(QualificationStoreError, match="still in progress"):
+        append_record(
+            envelope(
+                qualification=qualification(
+                    purge_status=PURGE_PURGED, adoption_ruling=ruling()
+                ),
+                run_state=RUN_STATE_IN_PROGRESS,
+                experience_report=REPORT,
+            ),
+            store_path,
+        )
+
+
+def test_an_unknown_purge_status_is_refused(store_path):
+    with pytest.raises(QualificationStoreError, match="purge_status must be one of"):
+        append_record(
+            envelope(qualification=qualification(purge_status="gepurged")), store_path
+        )
+
+
+def test_an_unknown_run_state_is_refused(store_path):
+    record = envelope()
+    record["run_state"] = "half_done"
+    with pytest.raises(QualificationStoreError, match="run_state must be one of"):
+        append_record(record, store_path)
+
+
+def test_the_envelope_subject_must_match_the_qualification(store_path):
+    record = envelope()
+    record["subject_identity"] = OTHER_SUBJECT
+    with pytest.raises(QualificationStoreError, match="does not match the stored"):
+        append_record(record, store_path)
+
+
+# --- Scratch GC -----------------------------------------------------------------
+
+
+def scratch_tree(root, name: str = SCRATCH_DIR):
+    run = root / name
+    (run / "logs" / "nested").mkdir(parents=True)
+    (run / "logs" / "nested" / "trace.json").write_text("{}", encoding="utf-8")
+    (run / "logs" / "run.log").write_text("log", encoding="utf-8")
+    (run / "summary.json").write_text("{}", encoding="utf-8")
+    return run
+
+
+def judged_store(
+    store_path,
+    run_id: str = RUN_ID,
+    scratch_dir_name: str | None = SCRATCH_DIR,
+    state=RUN_STATE_COMPLETED,
+    *,
+    judged: bool = True,
+):
+    """A store whose subject HAS been judged, unless the caller says otherwise.
+
+    The GC's fourth condition means the default fixture has to carry an adoption
+    ruling and an experience report; a test that wants the refusal passes
+    `judged=False` and gets a merely-terminal run.
+    """
+    append_record(
+        envelope(
+            qualification=qualification(
+                run_id=run_id,
+                scratch_dir_name=scratch_dir_name,
+                adoption_ruling=ruling() if judged else None,
+            ),
+            run_state=state,
+            experience_report=REPORT if judged else None,
+        ),
+        store_path,
+    )
+    return store_path
+
+
+def test_gc_collects_a_terminal_judged_store_known_run(tmp_path, store_path):
+    root = tmp_path / "scratch"
+    root.mkdir()
+    run = scratch_tree(root)
+    judged_store(store_path)
+    collected = collect_run_scratch(
+        [RUN_ID], scratch_root=root, path=store_path
+    )
+    assert len(collected[RUN_ID]) == 5
+    # The run directory itself and the scratch root survive as markers.
+    assert run.is_dir()
+    assert list(run.iterdir()) == []
+    assert root.is_dir()
+
+
+def test_gc_refuses_a_run_the_store_has_never_seen(tmp_path, store_path):
+    root = tmp_path / "scratch"
+    root.mkdir()
+    scratch_tree(root, "ffffffffffff")
+    judged_store(store_path)
+    with pytest.raises(QualificationStoreError, match="no record of this run"):
+        collect_run_scratch(
+            ["run:ffffffffffff"], scratch_root=root, path=store_path
+        )
+    assert (root / "ffffffffffff" / "summary.json").exists()
+
+
+def test_gc_refuses_a_non_terminal_run(tmp_path, store_path):
+    root = tmp_path / "scratch"
+    root.mkdir()
+    scratch_tree(root)
+    judged_store(store_path, state=RUN_STATE_IN_PROGRESS)
+    with pytest.raises(QualificationStoreError, match="not terminal"):
+        collect_run_scratch([RUN_ID], scratch_root=root, path=store_path)
+    assert (root / SCRATCH_DIR / "summary.json").exists()
+
+
+def test_gc_uses_the_latest_state_of_a_run(tmp_path, store_path):
+    root = tmp_path / "scratch"
+    root.mkdir()
+    scratch_tree(root)
+    append_record(envelope(run_state=RUN_STATE_IN_PROGRESS), store_path)
+    with pytest.raises(QualificationStoreError, match="not terminal"):
+        collect_run_scratch([RUN_ID], scratch_root=root, path=store_path)
+    append_record(
+        envelope(
+            qualification=qualification(adoption_ruling=ruling()),
+            record_revision=2,
+            run_state=RUN_STATE_COMPLETED,
+            experience_report=REPORT,
+        ),
+        store_path,
+    )
+    assert collect_run_scratch([RUN_ID], scratch_root=root, path=store_path)[RUN_ID]
+
+
+def test_gc_refuses_a_terminal_run_whose_subject_was_never_judged(
+    tmp_path, store_path
+):
+    """THE FOURTH CONDITION. Terminal is not enough.
+
+    A completed but unjudged run still holds the evidence its judgement will
+    rest on. Relying on "terminal implies ruled" breaks the moment a sixth
+    terminal state is added, so the gate asks the subject's active record
+    directly.
+    """
+    root = tmp_path / "scratch"
+    root.mkdir()
+    run = scratch_tree(root)
+    judged_store(store_path, judged=False)
+    with pytest.raises(
+        QualificationStoreError, match="has not met the purge precondition"
+    ):
+        collect_run_scratch([RUN_ID], scratch_root=root, path=store_path)
+    assert (run / "summary.json").exists()
+    assert (run / "logs" / "nested" / "trace.json").exists()
+
+
+def test_a_ruling_without_an_experience_report_is_still_not_judged(
+    tmp_path, store_path
+):
+    root = tmp_path / "scratch"
+    root.mkdir()
+    run = scratch_tree(root)
+    append_record(
+        envelope(qualification=qualification(adoption_ruling=ruling())), store_path
+    )
+    with pytest.raises(
+        QualificationStoreError, match="has not met the purge precondition"
+    ):
+        collect_run_scratch([RUN_ID], scratch_root=root, path=store_path)
+    assert (run / "summary.json").exists()
+
+
+@pytest.mark.parametrize("state", [RUN_STATE_ABORTED, RUN_STATE_RETIRED])
+def test_a_terminal_abort_or_retirement_needs_no_ruling_to_be_collected(
+    tmp_path, store_path, state
+):
+    root = tmp_path / "scratch"
+    root.mkdir()
+    run = scratch_tree(root)
+    judged_store(store_path, state=state, judged=False)
+    assert collect_run_scratch([RUN_ID], scratch_root=root, path=store_path)[RUN_ID]
+    assert list(run.iterdir()) == []
+
+
+def test_the_later_record_of_a_subject_decides_whether_it_was_judged(
+    tmp_path, store_path
+):
+    """The ACTIVE record of the subject, not the run's own record."""
+    root = tmp_path / "scratch"
+    root.mkdir()
+    scratch_tree(root)
+    judged_store(store_path, judged=False)
+    with pytest.raises(
+        QualificationStoreError, match="has not met the purge precondition"
+    ):
+        collect_run_scratch([RUN_ID], scratch_root=root, path=store_path)
+    append_record(
+        envelope(
+            qualification=qualification(adoption_ruling=ruling()),
+            record_revision=2,
+            experience_report=REPORT,
+        ),
+        store_path,
+    )
+    assert collect_run_scratch([RUN_ID], scratch_root=root, path=store_path)[RUN_ID]
+
+
+def test_gc_refuses_a_record_that_names_no_scratch_directory(tmp_path, store_path):
+    root = tmp_path / "scratch"
+    root.mkdir()
+    scratch_tree(root)
+    judged_store(store_path, run_id="operator-entry", scratch_dir_name=None)
+    with pytest.raises(QualificationStoreError, match="names no scratch directory"):
+        collect_run_scratch(
+            ["operator-entry"], scratch_root=root, path=store_path
+        )
+    assert (root / SCRATCH_DIR / "summary.json").exists()
+
+
+def _escape_link(link, target) -> None:
+    """Create a reparse point inside the scratch tree that points outside it.
+
+    On Windows a symlink needs Developer Mode or elevation, but a DIRECTORY
+    JUNCTION needs neither -- and a junction is the reparse point that actually
+    turns up in the wild on this platform. `Path.is_symlink()` is False for one,
+    so this is the case that proves `os.path.isjunction` is load-bearing rather
+    than decorative. A skip here would not be evidence, so the test creates the
+    link it can actually create.
+    """
+    if sys.platform == "win32":
+        result = subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(link), str(target)],
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode != 0:  # pragma: no cover - environment dependent
+            pytest.skip(f"cannot create a junction here: {result.stderr.strip()}")
+        return
+    link.symlink_to(target, target_is_directory=True)
+
+
+def test_gc_refuses_a_reparse_escape_out_of_the_scratch_tree(tmp_path, store_path):
+    root = tmp_path / "scratch"
+    root.mkdir()
+    run = scratch_tree(root)
+    outside = tmp_path / "precious"
+    outside.mkdir()
+    (outside / "keep.txt").write_text("do not delete", encoding="utf-8")
+    link = run / "escape"
+    _escape_link(link, outside)
+    judged_store(store_path)
+    try:
+        with pytest.raises(QualificationStoreError, match="symlink or reparse point"):
+            collect_run_scratch([RUN_ID], scratch_root=root, path=store_path)
+        assert (outside / "keep.txt").exists()
+        # Nothing at all was deleted: the refusal happens during planning.
+        assert (run / "summary.json").exists()
+        assert (run / "logs" / "nested" / "trace.json").exists()
+    finally:
+        os.rmdir(link)
+
+
+def test_gc_refuses_a_reparsed_run_directory(tmp_path, store_path):
+    root = tmp_path / "scratch"
+    root.mkdir()
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    (outside / "keep.txt").write_text("do not delete", encoding="utf-8")
+    link = root / SCRATCH_DIR
+    _escape_link(link, outside)
+    judged_store(store_path)
+    try:
+        with pytest.raises(QualificationStoreError, match="symlink or reparse point"):
+            collect_run_scratch([RUN_ID], scratch_root=root, path=store_path)
+        assert (outside / "keep.txt").exists()
+    finally:
+        os.rmdir(link)
+
+
+def test_a_junction_is_not_a_symlink_which_is_why_isjunction_is_checked(tmp_path):
+    """Pins the platform fact the refusal rests on."""
+    target = tmp_path / "target"
+    target.mkdir()
+    link = tmp_path / "link"
+    _escape_link(link, target)
+    try:
+        if sys.platform == "win32":
+            assert not link.is_symlink()
+            assert os.path.isjunction(link)
+        else:
+            assert link.is_symlink()
+    finally:
+        os.rmdir(link)
+
+
+@pytest.mark.parametrize(
+    "run_id",
+    ["..", ".", "../escape", "a/b", "a\\b", "C:/windows", "run:abc", "run:ffff"],
+)
+def test_an_unknown_run_id_never_reaches_the_filesystem(tmp_path, store_path, run_id):
+    """A run id is a STORE KEY, not a path. An unknown one stops at the lookup."""
+    root = tmp_path / "scratch"
+    root.mkdir()
+    judged_store(store_path)
+    before = sorted(item.name for item in tmp_path.iterdir())
+    with pytest.raises(QualificationStoreError, match="no record of this run"):
+        collect_run_scratch([run_id], scratch_root=root, path=store_path)
+    assert sorted(item.name for item in tmp_path.iterdir()) == before
+
+
+def test_a_run_id_with_a_colon_never_produces_a_path(tmp_path, store_path):
+    """`run:<hex>` resolves to `<hex>`; the colon form never names a directory."""
+    root = tmp_path / "scratch"
+    root.mkdir()
+    run = scratch_tree(root)
+    # A directory named after the raw run id cannot even be created on Windows,
+    # which is exactly why the record carries the hex name as its own fact.
+    assert run.name == SCRATCH_DIR and ":" not in run.name
+    judged_store(store_path)
+    collected = collect_run_scratch([RUN_ID], scratch_root=root, path=store_path)
+    assert collected[RUN_ID]
+    # Drive letters aside, no collected path carries the run id's colon.
+    assert all(":" not in path[2:] for path in collected[RUN_ID])
+    assert list(run.iterdir()) == []
+
+
+def test_gc_refuses_a_relative_or_absent_scratch_root(tmp_path, store_path):
+    judged_store(store_path)
+    with pytest.raises(QualificationStoreError, match="absolute path"):
+        collect_run_scratch(
+            [RUN_ID], scratch_root="scratch", path=store_path
+        )
+    with pytest.raises(QualificationStoreError, match="does not exist"):
+        collect_run_scratch(
+            [RUN_ID], scratch_root=tmp_path / "nope", path=store_path
+        )
+
+
+def test_gc_refuses_a_run_directory_that_does_not_exist(tmp_path, store_path):
+    root = tmp_path / "scratch"
+    root.mkdir()
+    judged_store(store_path)
+    with pytest.raises(QualificationStoreError, match="does not exist"):
+        collect_run_scratch([RUN_ID], scratch_root=root, path=store_path)
+
+
+def test_gc_validates_every_run_before_deleting_any(tmp_path, store_path):
+    root = tmp_path / "scratch"
+    root.mkdir()
+    scratch_tree(root)
+    scratch_tree(root, "ffffffffffff")
+    judged_store(store_path)
+    with pytest.raises(QualificationStoreError, match="no record of this run"):
+        collect_run_scratch(
+            [RUN_ID, "run:ffffffffffff"], scratch_root=root, path=store_path
+        )
+    # The first run survives: nothing is deleted until everything validates.
+    assert (root / SCRATCH_DIR / "summary.json").exists()
+
+
+def test_gc_refuses_an_empty_or_repeated_run_id_list(tmp_path, store_path):
+    root = tmp_path / "scratch"
+    root.mkdir()
+    judged_store(store_path)
+    with pytest.raises(QualificationStoreError, match="requires run ids"):
+        collect_run_scratch([], scratch_root=root, path=store_path)
+    with pytest.raises(QualificationStoreError, match="repeats a run id"):
+        collect_run_scratch(
+            [RUN_ID, RUN_ID], scratch_root=root, path=store_path
+        )
+
+
+def test_gc_refuses_a_bare_string_instead_of_a_sequence(tmp_path, store_path):
+    root = tmp_path / "scratch"
+    root.mkdir()
+    judged_store(store_path)
+    with pytest.raises(QualificationStoreError, match="sequence of run ids"):
+        collect_run_scratch(RUN_ID, scratch_root=root, path=store_path)
+
+
+# --- MODEL_LEDGER.md ------------------------------------------------------------
+
+
+def test_the_ledger_renders_one_row_per_subject(store_path):
+    append_record(envelope(), store_path)
+    append_record(
+        envelope(qualification=qualification(subject_identity=OTHER_SUBJECT)),
+        store_path,
+    )
+    append_record(
+        envelope(qualification=qualification(tier=Tier.LEGACY), record_revision=2),
+        store_path,
+    )
+    rendered = render_model_ledger(read_records(store_path))
+    rows = [line for line in rendered.splitlines() if line.startswith("| `")]
+    assert len(rows) == 2
+    assert sum("legacy" in row for row in rows) == 1
+    assert sum("stack" in row for row in rows) == 1
+
+
+def test_the_ledger_carries_every_declared_column():
+    rendered = render_model_ledger(())
+    header = next(
+        line for line in rendered.splitlines() if line.startswith("| subject")
+    )
+    for dimension in store.LEDGER_DIMENSIONS:
+        assert dimension in header
+    for column in ("tier", "tok/s", "TTCR", "cap rate", "date", "ruling"):
+        assert column in header
+
+
+def test_the_ledger_is_reproducible_and_order_independent(store_path):
+    append_record(envelope(), store_path)
+    append_record(
+        envelope(qualification=qualification(subject_identity=OTHER_SUBJECT)),
+        store_path,
+    )
+    records = read_records(store_path)
+    assert render_model_ledger(records) == render_model_ledger(records)
+
+
+def test_the_ledger_shows_the_worst_verdict_of_a_dimension(store_path):
+    append_record(
+        envelope(
+            qualification=qualification(
+                dimension_outcomes=(
+                    outcome(output_mode="free"),
+                    outcome(
+                        output_mode="structured",
+                        verdict=Verdict.FAIL,
+                        metrics={"pass_rate": 0.0},
+                        rationale="the structured oracle rejected the shape",
+                    ),
+                )
+            )
+        ),
+        store_path,
+    )
+    rendered = render_model_ledger(read_records(store_path))
+    row = next(line for line in rendered.splitlines() if line.startswith("| `"))
+    assert "| fail |" in row
+
+
+def ledger_row(store_path) -> str:
+    return next(
+        line
+        for line in render_model_ledger(read_records(store_path)).splitlines()
+        if line.startswith("| `")
+    )
+
+
+def metric_cells(store_path) -> list[str]:
+    """The three metric cells, by position rather than by substring.
+
+    Split, not counted: adjacent Markdown cells share their `|`, so
+    `"| MISSING | MISSING | MISSING |".count("| MISSING |")` is 2, not 3.
+    """
+    cells = [cell.strip() for cell in ledger_row(store_path).split("|")[1:-1]]
+    first = 2 + len(store.LEDGER_DIMENSIONS)
+    return cells[first:first + 3]
+
+
+def test_a_missing_metric_on_a_non_legacy_row_is_named_MISSING(store_path):
+    """WO-6-B1. A hole in a STACK row is a defect, not a formatting choice."""
+    append_record(
+        envelope(
+            qualification=qualification(
+                dimension_outcomes=(outcome(metrics={"pass_rate": 1.0}),)
+            )
+        ),
+        store_path,
+    )
+    assert "| 0 |" not in ledger_row(store_path)
+    assert metric_cells(store_path) == [store.MISSING_METRIC] * 3
+
+
+def test_a_missing_metric_on_a_legacy_row_is_an_em_dash(store_path):
+    """Intended absence: nobody ever measured a legacy profile."""
+    append_operator_legacy_entry(legacy_descriptor(), store_path)
+    assert "MISSING" not in ledger_row(store_path)
+    assert metric_cells(store_path) == [store.ABSENT_METRIC] * 3
+
+
+def test_a_complete_row_is_unchanged_by_the_missing_metric_rule(store_path):
+    append_record(
+        envelope(
+            qualification=qualification(
+                dimension_outcomes=(
+                    outcome(
+                        metrics={
+                            "pass_rate": 1.0,
+                            store.THROUGHPUT_METRIC: 41.5,
+                            store.TTCR_METRIC: 2.25,
+                            store.CAP_RATE_METRIC: 0.02,
+                        }
+                    ),
+                )
+            )
+        ),
+        store_path,
+    )
+    assert "MISSING" not in ledger_row(store_path)
+    assert metric_cells(store_path) == ["41.5", "2.25", "0.02"]
+
+
+def test_a_broken_row_does_not_refuse_the_whole_table(store_path):
+    """The ledger is a view: it shows the hole, it does not hide the table."""
+    good = append_record(envelope(), store_path)
+    broken = dict(good)
+    broken["subject_identity"] = OTHER_SUBJECT
+    broken["qualification"] = dict(good["qualification"])
+    del broken["qualification"]["dimension_outcomes"]
+    rendered = render_model_ledger([good, broken])
+    rows = [line for line in rendered.splitlines() if line.startswith("| `")]
+    assert len(rows) == 2
+    assert any("UNRENDERABLE" in row for row in rows)
+    assert any("stack" in row for row in rows)
+
+
+def test_writing_the_ledger_overwrites_whole(tmp_path, store_path):
+    append_record(envelope(), store_path)
+    ledger = tmp_path / "MODEL_LEDGER.md"
+    ledger.write_text("hand edited nonsense\n", encoding="utf-8")
+    rendered = write_model_ledger(ledger, store_path=store_path)
+    assert ledger.read_text(encoding="utf-8") == rendered
+    assert "hand edited nonsense" not in rendered
+    assert "Rendered view, not truth" in rendered
+
+
+def test_an_empty_store_still_renders_a_ledger():
+    rendered = render_model_ledger(())
+    assert "the store holds no qualification yet" in rendered
+
+
+# --- Operator entry for legacy profiles -----------------------------------------
+
+
+def legacy_descriptor(**overrides) -> dict:
+    values = {
+        "subject_identity": SUBJECT,
+        "container_image_ref": "registry/vllm:0.10.2",
+        "observed_image_id": "sha256:the-image-actually-running",
+        "model_revision": "sha256:the-revision-in-the-container",
+        "container_id": "ocicek",
+        "run_id": "operator-entry-ocicek",
+        "spec_fingerprints": {"operator_entry": "BL-134 AP-7/2"},
+        "rationale": "launch facts read off the running container by the operator",
+        "recorded_at": "2026-09-12T12:00:00+00:00",
+        "quantization": "NVFP4",
+    }
+    values.update(overrides)
+    return values
+
+
+def test_a_legacy_entry_records_every_dimension_as_unrecorded():
+    record = operator_legacy_record(**legacy_descriptor())
+    qualified = record["qualification"]
+    assert qualified["tier"] == Tier.LEGACY.value
+    assert {item["verdict"] for item in qualified["dimension_outcomes"]} == {
+        Verdict.UNRECORDED.value
+    }
+    assert set(qualified["candidate_readiness"].values()) == {
+        Verdict.UNRECORDED.value
+    }
+    assert qualified["purge_status"] == PURGE_NOT_APPLICABLE
+    assert record["run_state"] == RUN_STATE_OPERATOR_ENTERED
+
+
+def test_a_legacy_entry_covers_the_five_declared_dimensions():
+    record = operator_legacy_record(**legacy_descriptor())
+    assert {
+        item["dimension"] for item in record["qualification"]["dimension_outcomes"]
+    } == set(store.LEDGER_DIMENSIONS)
+
+
+def test_a_legacy_entry_appends_and_derives_its_revision(store_path):
+    first = append_operator_legacy_entry(legacy_descriptor(), store_path)
+    assert first["record_revision"] == 1
+    second = append_operator_legacy_entry(
+        legacy_descriptor(recorded_at="2026-09-12T13:00:00+00:00"), store_path
+    )
+    assert second["record_revision"] == 2
+    assert len(read_records(store_path)) == 2
+
+
+def test_a_legacy_entry_refuses_an_invalid_subject():
+    with pytest.raises(QualificationStoreError):
+        operator_legacy_record(**legacy_descriptor(subject_identity="ocicek"))
+
+
+def test_an_unrecorded_legacy_entry_would_be_refused_at_any_other_tier():
+    """The LEGACY fence is the records.py contract; this proves the path uses it."""
+    from Gepetto.E3.assessment.records import ContractError
+
+    record = operator_legacy_record(**legacy_descriptor())
+    data = record["qualification"] | {"tier": Tier.STACK.value}
+    with pytest.raises(ContractError, match="only a LEGACY qualification"):
+        QualificationRecord.from_dict(data)
+
+
+# --- CLI ------------------------------------------------------------------------
+
+
+def test_the_cli_renders_the_ledger(tmp_path, store_path, capsys):
+    append_record(envelope(), store_path)
+    ledger = tmp_path / "MODEL_LEDGER.md"
+    assert store.main(
+        ["--store", str(store_path), "ledger", "--output", str(ledger)]
+    ) == 0
+    assert "Rendered view, not truth" in ledger.read_text(encoding="utf-8")
+    assert "rendered" in capsys.readouterr().out
+
+
+def test_the_cli_appends_a_legacy_profile(tmp_path, store_path, capsys):
+    descriptor = tmp_path / "legacy.json"
+    descriptor.write_text(json.dumps(legacy_descriptor()), encoding="utf-8")
+    assert store.main(
+        ["--store", str(store_path), "legacy", str(descriptor)]
+    ) == 0
+    assert read_records(store_path)[0]["qualification"]["tier"] == "legacy"
+    assert "appended revision 1" in capsys.readouterr().out
+
+
+def test_the_cli_collects_scratch(tmp_path, store_path, capsys):
+    root = tmp_path / "scratch"
+    root.mkdir()
+    scratch_tree(root)
+    judged_store(store_path)
+    assert store.main(
+        [
+            "--store",
+            str(store_path),
+            "collect",
+            "--scratch-root",
+            str(root),
+            RUN_ID,
+        ]
+    ) == 0
+    assert "collected 5 entries" in capsys.readouterr().out
