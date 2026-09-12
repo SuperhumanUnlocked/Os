@@ -1217,3 +1217,58 @@ def test_no_previous_subject_is_a_full_depth_decision_not_a_repeat():
     decision = resolve_run_depth(None, AssessmentSubject.create(**subject_values()))
     assert decision.repeat_run is False
     assert decision.depth.depth is TestDepth.FULL
+
+
+def test_a_real_mixed_run_yields_a_stack_qualifiable_rollup(tmp_path):
+    """The defect WO-7-B1 repairs, proven end to end on the frozen portfolio.
+
+    `capability_quality / free` holds only catalog tasks, so before this WO the
+    cell rolled to UNRECORDED: its upstream numbers were dropped and the LEGACY
+    fence made a full V2 run unqualifiable. Now it is OBSERVED_UPSTREAM, keeps
+    its numbers, and a STACK record built from the rollup is admitted.
+    """
+    from Gepetto.E3.assessment.records import QualificationRecord, Tier, Verdict
+    from Gepetto.E3.assessment.rollup import UPSTREAM_METRICS_KEY
+
+    summary = _observed(
+        tmp_path,
+        RecordingObserver(ALIVE, ALIVE),
+        inventory=mixed_inventory(),
+        catalog_engine=FakeCatalogEngine(),
+    )
+    assert summary.qualifiable is True
+    by_pair = {(o.dimension, o.output_mode): o for o in summary.dimension_outcomes}
+
+    catalog_cell = by_pair[("capability_quality", "free")]
+    assert catalog_cell.verdict is Verdict.OBSERVED_UPSTREAM
+    assert catalog_cell.metrics[UPSTREAM_METRICS_KEY][CATALOG_TASK_ID]["accuracy"] == 0.625
+
+    # Every cell that holds a private entry still carries a Gepetto verdict.
+    assert by_pair[("capability_quality", "structured")].verdict is Verdict.PASS
+    assert any(
+        outcome.verdict in (Verdict.PASS, Verdict.FAIL)
+        for outcome in summary.dimension_outcomes
+    )
+
+    record = QualificationRecord.create(
+        subject_identity=summary.subject.subject_identity,
+        dimension_outcomes=summary.dimension_outcomes,
+        container_image_ref="registry/vllm:0.11.0",
+        observed_image_id=summary.provenance.pre.image_id,
+        model_revision=summary.subject.model_revision,
+        quantization=summary.subject.quantization,
+        tool_parser=None,
+        reasoning_parser=None,
+        container_id=summary.provenance.pre.container_id,
+        run_id=summary.run_id,
+        scratch_dir_name=summary.scratch_dir_name,
+        purge_status="retained",
+        candidate_readiness={
+            name: Verdict.PASS
+            for name in ("CR1", "CR2", "CR3", "CR4", "CR5")
+        },
+        test_depth=summary.depth.depth,
+        spec_fingerprints={"assessment_spec": "sha256:spec"},
+        tier=Tier.STACK,
+    )
+    assert record.tier is Tier.STACK

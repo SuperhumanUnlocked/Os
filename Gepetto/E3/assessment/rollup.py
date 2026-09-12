@@ -31,6 +31,7 @@ import math
 from dataclasses import dataclass
 from typing import Any, Iterable, Mapping
 
+from .inventory import TaskClassification
 from .records import DimensionOutcome, Verdict
 
 # THE THREE FIXED METRIC KEYS. The ledger reads these names verbatim; a rollup
@@ -47,6 +48,9 @@ ROLLUP_METRIC_KEYS = (THROUGHPUT_METRIC, TTCR_METRIC, CAP_RATE_METRIC)
 # when nothing measurable came back. These are descriptive, not the ledger's.
 TASK_COUNT_METRIC = "task_count"
 PASS_RATE_METRIC = "pass_rate"
+# Upstream numbers live under their own key: never mistakable for a Gepetto
+# measurement, and never able to collide with the three fixed ledger names.
+UPSTREAM_METRICS_KEY = "upstream"
 
 
 class AssessmentRollupError(ValueError):
@@ -70,6 +74,8 @@ class TaskRollupInput:
     task_id: str
     passed: bool | None
     capped: bool
+    private: bool = True
+    upstream_metrics: Mapping[str, Any] | None = None
     output_tokens: int | None = None
     working_time_seconds: float | None = None
     ttcr_seconds: float | None = None
@@ -83,6 +89,17 @@ class TaskRollupInput:
             raise AssessmentRollupError("rollup passed must be a bool or None")
         if type(self.capped) is not bool:
             raise AssessmentRollupError("rollup capped must be a bool")
+        if type(self.private) is not bool:
+            raise AssessmentRollupError("rollup private must be a bool")
+        # A standardized task never carries a Gepetto verdict -- WO-7-A split
+        # those authorities, and a catalog entry arriving here with a pass/fail
+        # means the inventory and the run disagree about what it is.
+        if not self.private and self.passed is not None:
+            raise AssessmentRollupError(
+                f"catalog task {self.task_id!r} carries a Gepetto pass/fail "
+                "verdict; a standardized task is measured upstream and judged "
+                "by nobody here"
+            )
 
     @property
     def key(self) -> tuple[str, str]:
@@ -143,11 +160,21 @@ def _verdict(items: tuple[TaskRollupInput, ...]) -> Verdict:
     fact about how the run was driven, not a statement about the model's
     capability, and letting it move a verdict would turn a budget decision into
     a quality judgement. It is reported as its own rate and stops there.
+
+    WHETHER A CELL IS CATALOG-ONLY IS READ OFF THE INVENTORY, never chosen per
+    run. `private` comes from `TaskInventoryEntry.classification`, so a cell is
+    OBSERVED_UPSTREAM because the frozen portfolio put no private task in it --
+    not because this particular run happened to produce no verdict for it. The
+    difference matters: the second reading would silently downgrade a cell whose
+    private task merely failed to execute.
     """
-    verdicts = [item.passed for item in items]
-    if all(value is None for value in verdicts):
+    private = [item for item in items if item.private]
+    if not private:
+        return Verdict.OBSERVED_UPSTREAM
+    scored = [item.passed for item in private if item.passed is not None]
+    if not scored:
         return Verdict.UNRECORDED
-    if any(value is False for value in verdicts):
+    if any(value is False for value in scored):
         return Verdict.FAIL
     return Verdict.PASS
 
@@ -156,6 +183,12 @@ def _rationale(
     items: tuple[TaskRollupInput, ...], verdict: Verdict, cap_rate: float | None
 ) -> str:
     """One line, naming what drove the verdict and what merely accompanied it."""
+    if verdict is Verdict.OBSERVED_UPSTREAM:
+        names = ", ".join(sorted(item.task_id for item in items))
+        return (
+            f"{len(items)} standardized task(s) measured upstream and not judged "
+            f"by Gepetto: {names}"
+        )
     if verdict is Verdict.UNRECORDED:
         return f"{len(items)} task(s) ran with no recorded pass/fail outcome"
     failed = sorted(item.task_id for item in items if item.passed is False)
@@ -198,16 +231,42 @@ def roll_up_dimensions(
             metrics[TTCR_METRIC] = ttcr
         if cap_rate is not None:
             metrics[CAP_RATE_METRIC] = cap_rate
-        if verdict is not Verdict.UNRECORDED:
-            scored = [item for item in group if item.passed is not None]
-            metrics[PASS_RATE_METRIC] = (
-                sum(1 for item in scored if item.passed) / len(scored)
-            )
-        else:
+        if verdict is Verdict.UNRECORDED:
             # An UNRECORDED outcome may carry no metrics at all: a measurement
             # that never happened has no numbers, and `DimensionOutcome` refuses
             # the combination outright.
             metrics = {}
+        elif verdict is Verdict.OBSERVED_UPSTREAM:
+            # The numbers the cell DOES have, kept under their own key so they
+            # can never be mistaken for a Gepetto measurement and can never
+            # collide with the three fixed names the ledger reads. Dropping them
+            # is the defect this verdict exists to repair.
+            upstream = {
+                item.task_id: dict(item.upstream_metrics or {}) for item in group
+            }
+            metrics[UPSTREAM_METRICS_KEY] = upstream
+        else:
+            scored = [
+                item for item in group if item.private and item.passed is not None
+            ]
+            metrics[PASS_RATE_METRIC] = (
+                sum(1 for item in scored if item.passed) / len(scored)
+            )
+
+        # Both directions of the inventory/run contradiction, stated rather than
+        # relied upon: the rule above cannot produce either, and if it ever does
+        # the cause is a disagreement about what the inventory says a cell is.
+        has_private = any(item.private for item in group)
+        if verdict is Verdict.OBSERVED_UPSTREAM and has_private:
+            raise AssessmentRollupError(
+                f"cell {key} holds a private entry and cannot be "
+                "observed_upstream; the inventory and the run disagree"
+            )
+        if verdict in (Verdict.PASS, Verdict.FAIL) and not has_private:
+            raise AssessmentRollupError(
+                f"cell {key} holds no private entry and cannot carry a Gepetto "
+                "verdict; the inventory and the run disagree"
+            )
         outcomes.append(
             DimensionOutcome(
                 dimension=key[0],
@@ -251,6 +310,7 @@ def rollup_from_run(
                 task_id=task_id,
                 passed=bool(measurement.task_success),
                 capped=origin == "completion_cap",
+                private=entry.classification is TaskClassification.PRIVATE,
                 output_tokens=measurement.output_tokens,
                 working_time_seconds=measurement.working_time_seconds,
                 ttcr_seconds=measurement.ttcr_seconds,
@@ -273,6 +333,8 @@ def rollup_from_run(
                 # facts and leaves the pass/fail column to the private tasks.
                 passed=None,
                 capped=bool(capped) if capped is not None else False,
+                private=entry.classification is TaskClassification.PRIVATE,
+                upstream_metrics=getattr(summary, "metrics", None),
             )
         )
     return roll_up_dimensions(items)

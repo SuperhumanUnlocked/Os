@@ -319,11 +319,20 @@ class Verdict(StrEnum):
     transcribed a legacy profile that was never measured under this Assessment.
     `QualificationRecord` admits it under LEGACY and nowhere else, so an
     unmeasured claim can never ride into STACK or SECONDARY.
+
+    `OBSERVED_UPSTREAM` is the third one, and it is the opposite of that
+    absence: the cell WAS measured, by the upstream scorer of a standardized
+    task, and Gepetto simply did not judge it. Contrast the two directly --
+    UNRECORDED means nobody measured, OBSERVED_UPSTREAM means somebody measured
+    and nobody ruled. It is a RECORDED verdict, so the existing invariant applies
+    to it unchanged and it must carry metrics: numbers exist, and dropping them
+    was the whole defect this value repairs.
     """
 
     PASS = "pass"
     FAIL = "fail"
     UNRECORDED = "unrecorded"
+    OBSERVED_UPSTREAM = "observed_upstream"
 
 
 class Tier(StrEnum):
@@ -355,12 +364,29 @@ class TestDepth(StrEnum):
     PROBE = "probe"
 
 
+GEPETTO_VERDICTS = (Verdict.PASS, Verdict.FAIL)
+"""The verdicts Gepetto itself issues.
+
+Named once because two rules depend on the same distinction: a qualification
+needs at least one of these, and an upstream observation is never one of them.
+"""
+
+
 CANDIDATE_READINESS_CRITERIA = ("CR1", "CR2", "CR3", "CR4", "CR5")
 """The five candidate-readiness criteria, carried verbatim and completely.
 
 Exactly these keys, never a subset: a readiness block missing CR4 is not a
 record with four facts, it is a record whose fourth fact nobody can locate.
 """
+
+class QualificationJudgementError(ContractError):
+    """A record carries measurements but no Gepetto judgement at all.
+
+    A `ContractError` subclass so it refuses exactly like every other record
+    rule, while still being separable for a caller that wants to tell "not
+    judged yet" from "malformed".
+    """
+
 
 _DIGEST_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
 _MAJOR_PATTERN = re.compile(r"^\s*v?(\d+)")
@@ -894,6 +920,20 @@ def _normalize_qualification(values: Mapping[str, Any]) -> dict[str, Any]:
     subject_identity = _digest(
         values["subject_identity"], field="qualification.subject_identity"
     )
+    # A QUALIFICATION NEEDS A JUDGEMENT. A non-LEGACY record whose every cell is
+    # OBSERVED_UPSTREAM is a transcript of somebody else's measurements with no
+    # Gepetto verdict anywhere in it -- which is a report, not a qualification.
+    # One judged cell is the minimum; the fence above already handles the
+    # unmeasured case, and this handles the measured-but-unjudged one.
+    if tier is not Tier.LEGACY and not any(
+        outcome.verdict in GEPETTO_VERDICTS for outcome in outcomes
+    ):
+        raise QualificationJudgementError(
+            f"a {tier.value} qualification needs at least one cell judged by "
+            "Gepetto; every cell is observed_upstream, which is a report and "
+            "not a qualification"
+        )
+
     if ruling is not None and ruling.subject_identity != subject_identity:
         raise ContractError("adoption ruling names a different subject")
 

@@ -1014,3 +1014,91 @@ def test_the_cli_collects_scratch(tmp_path, store_path, capsys):
         ]
     ) == 0
     assert "collected 5 entries" in capsys.readouterr().out
+
+
+# --- the ledger and OBSERVED_UPSTREAM (WO-7-B1) --------------------------------
+
+
+def upstream_outcome(**overrides) -> DimensionOutcome:
+    values = {
+        "dimension": "capability_quality",
+        "output_mode": "free",
+        "verdict": Verdict.OBSERVED_UPSTREAM,
+        "metrics": {"upstream": {"inspect_evals/gpqa_diamond": {"accuracy": 0.6}}},
+        "rationale": "1 standardized task measured upstream, not judged by Gepetto",
+    }
+    values.update(overrides)
+    return DimensionOutcome(**values)
+
+
+def dimension_cells(store_path) -> list[str]:
+    cells = [cell.strip() for cell in ledger_row(store_path).split("|")[1:-1]]
+    return cells[2 : 2 + len(store.LEDGER_DIMENSIONS)]
+
+
+def test_an_upstream_cell_is_visibly_neither_a_verdict_nor_missing(store_path):
+    """Three different statements, three different words."""
+    append_record(
+        envelope(
+            qualification=qualification(
+                dimension_outcomes=(
+                    outcome(dimension="reliability_faithfulness"),
+                    upstream_outcome(),
+                )
+            )
+        ),
+        store_path,
+    )
+    cells = dimension_cells(store_path)
+    assert store.UPSTREAM_CELL == "upstream"
+    assert "upstream" in cells
+    assert "pass" in cells
+    assert "upstream" not in ("pass", "fail", store.MISSING_METRIC)
+
+
+def test_upstream_outranks_pass_so_a_judged_half_cannot_claim_the_whole(store_path):
+    """One mode judged, the other only observed: the column must not say pass."""
+    append_record(
+        envelope(
+            qualification=qualification(
+                dimension_outcomes=(
+                    outcome(dimension="capability_quality", output_mode="structured"),
+                    upstream_outcome(),
+                )
+            )
+        ),
+        store_path,
+    )
+    row = ledger_row(store_path)
+    index = 2 + store.LEDGER_DIMENSIONS.index("capability_quality")
+    cells = [cell.strip() for cell in row.split("|")[1:-1]]
+    assert cells[index] == "upstream"
+
+
+def test_a_gepetto_failure_still_outranks_an_upstream_observation(store_path):
+    append_record(
+        envelope(
+            qualification=qualification(
+                dimension_outcomes=(
+                    outcome(
+                        dimension="capability_quality",
+                        output_mode="structured",
+                        verdict=Verdict.FAIL,
+                        metrics={"pass_rate": 0.0},
+                        rationale="the structured oracle rejected the shape",
+                    ),
+                    upstream_outcome(),
+                )
+            )
+        ),
+        store_path,
+    )
+    cells = [cell.strip() for cell in ledger_row(store_path).split("|")[1:-1]]
+    assert cells[2 + store.LEDGER_DIMENSIONS.index("capability_quality")] == "fail"
+
+
+def test_the_ledger_legend_explains_the_upstream_cell():
+    rendered = render_model_ledger(())
+    assert "`upstream` means" in rendered
+    assert "judged by nobody here" in rendered
+    assert "MISSING" in rendered

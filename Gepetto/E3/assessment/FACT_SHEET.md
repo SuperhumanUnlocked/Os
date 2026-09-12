@@ -152,6 +152,30 @@ nobody ever measured the profile and the absence is the point, and `MISSING` on
 it cannot read renders as a single `UNRENDERABLE` row rather than refusing the
 whole table — a view's job is to show the hole, not to hide behind it.
 
+### The three statements a cell can make
+
+| cell | meaning |
+|---|---|
+| `pass` / `fail` | a **Gepetto verdict** |
+| `upstream` | at least one output mode of that dimension was measured by a **standardized task's own scorer and judged by nobody here**; any Gepetto verdict in the same dimension passed |
+| `unrec` | nothing was measured at all (LEGACY only) |
+| `n/a` | the record holds no cell for that dimension |
+| `MISSING` (metric columns) | a non-legacy record carries no value for that metric |
+
+`upstream` outranks `pass` deliberately. It is **not a verdict**, so a dimension
+whose one mode passed and whose other was only observed must not print `pass` —
+that would claim a judgement over the half nobody judged. It is a different word
+from both `pass`/`fail` and from `MISSING` because it is a different kind of
+statement: not a verdict, and not an absent number.
+
+`OBSERVED_UPSTREAM` is a **recorded** verdict, so the "a recorded outcome
+requires metrics" invariant applies to it unchanged and the upstream numbers
+survive under their own `upstream` key. The LEGACY fence is untouched and keys
+on `UNRECORDED` alone; separately, a non-LEGACY record whose cells are
+**exclusively** `observed_upstream` is refused — that is a report of somebody
+else's measurements, not a qualification, and at least one cell must carry a
+Gepetto `pass` or `fail`.
+
 Entering one of today's production profiles as a reference point:
 
 ```

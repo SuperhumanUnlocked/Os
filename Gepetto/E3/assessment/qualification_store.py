@@ -725,12 +725,23 @@ def collect_run_scratch(
 # ---------------------------------------------------------------------------
 
 
+UPSTREAM_CELL = "upstream"
+
+
 def _dimension_cell(qualification: Mapping[str, Any], dimension: str) -> str:
     """One cell per dimension, worst verdict across its output modes.
 
     A dimension measured FREE and STRUCTURED has two verdicts and one column, so
     the column shows the worse of them: a pass that hides a structured failure
     would be the ledger lying in the direction that costs the most.
+
+    `upstream` outranks `pass` for the same reason. It is NOT a verdict -- the
+    cell was measured by a standardized task's own scorer and Gepetto judged
+    nothing -- so a dimension where one output mode passed and the other was only
+    observed must not print `pass`. That would claim a judgement over the half
+    nobody judged. It is a different word from both `pass`/`fail` and from the
+    metric column's `MISSING`, because it is a different kind of statement: not a
+    verdict, and not an absent number.
     """
     verdicts = {
         outcome["verdict"]
@@ -743,6 +754,8 @@ def _dimension_cell(qualification: Mapping[str, Any], dimension: str) -> str:
         return "fail"
     if Verdict.UNRECORDED.value in verdicts:
         return "unrec"
+    if Verdict.OBSERVED_UPSTREAM.value in verdicts:
+        return UPSTREAM_CELL
     return "pass"
 
 
@@ -835,6 +848,14 @@ def render_model_ledger(records: Iterable[Mapping[str, Any]]) -> str:
         "```",
         "python -m Gepetto.E3.assessment.qualification_store ledger",
         "```",
+        "",
+        "Dimension cells: `pass` / `fail` are Gepetto verdicts; `upstream` means",
+        "at least one output mode of that dimension was measured by a",
+        "standardized task's own scorer and judged by nobody here, and any",
+        "Gepetto verdict in the same dimension passed; `unrec` means nothing was",
+        "measured at all; `n/a` means the record holds no cell for it. Metric",
+        "cells: a value, `MISSING` where a non-legacy record carries none, and",
+        "`—` where a legacy profile was never measured.",
         "",
         "| " + " | ".join(headers) + " |",
         "| " + " | ".join("---" for _ in headers) + " |",

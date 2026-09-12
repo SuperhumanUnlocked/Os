@@ -753,3 +753,97 @@ def test_an_unclassified_field_is_refused_at_runtime(monkeypatch):
         derive_test_depth(before, after)
     with pytest.raises(ContractError, match="not classified for test depth"):
         derive_test_depth(None, after)
+
+
+# --- OBSERVED_UPSTREAM and the judgement rule (WO-7-B1) -----------------------
+
+
+def upstream_outcome(**overrides) -> DimensionOutcome:
+    # A pair the default `record()` does not already occupy.
+    values = {
+        "dimension": "context_capability",
+        "output_mode": "free",
+        "verdict": Verdict.OBSERVED_UPSTREAM,
+        "metrics": {"upstream": {"inspect_evals/gpqa_diamond": {"accuracy": 0.6}}},
+        "rationale": "1 standardized task measured upstream, not judged by Gepetto",
+    }
+    values.update(overrides)
+    return DimensionOutcome(**values)
+
+
+def test_the_verdict_set_is_the_three_plus_the_upstream_observation():
+    assert [item.value for item in Verdict] == [
+        "pass",
+        "fail",
+        "unrecorded",
+        "observed_upstream",
+    ]
+
+
+def test_observed_upstream_is_recorded_and_therefore_requires_metrics():
+    """The existing invariant is untouched: recorded verdicts carry numbers."""
+    assert upstream_outcome().metrics
+    with pytest.raises(ContractError, match="requires metrics"):
+        upstream_outcome(metrics={})
+
+
+def test_a_stack_record_may_carry_an_observed_upstream_cell():
+    """The LEGACY fence keys on UNRECORDED, and OBSERVED_UPSTREAM is not that."""
+    built = record(
+        tier=Tier.STACK,
+        dimension_outcomes=(outcome(), upstream_outcome()),
+    )
+    assert built.tier is Tier.STACK
+    assert {item.verdict for item in built.dimension_outcomes} == {
+        Verdict.PASS,
+        Verdict.OBSERVED_UPSTREAM,
+    }
+
+
+@pytest.mark.parametrize("tier", [Tier.STACK, Tier.SECONDARY])
+def test_a_non_legacy_record_with_unrecorded_is_still_refused(tier):
+    """The fence this WO must not move."""
+    with pytest.raises(ContractError, match="only a LEGACY qualification"):
+        record(
+            tier=tier,
+            dimension_outcomes=(
+                outcome(verdict=Verdict.UNRECORDED, metrics={}, rationale="not run"),
+            ),
+        )
+
+
+@pytest.mark.parametrize("tier", [Tier.STACK, Tier.SECONDARY, Tier.REJECTED])
+def test_a_record_with_only_upstream_cells_is_not_a_qualification(tier):
+    """Measured by somebody else, judged by nobody here: a report, not a verdict."""
+    from Gepetto.E3.assessment.records import QualificationJudgementError
+
+    cause = RejectionCause.RETIRED if tier is Tier.REJECTED else None
+    with pytest.raises(
+        QualificationJudgementError, match="at least one cell judged by Gepetto"
+    ):
+        record(
+            tier=tier,
+            rejection_cause=cause,
+            dimension_outcomes=(
+                upstream_outcome(),
+                upstream_outcome(output_mode="structured"),
+            ),
+        )
+
+
+def test_one_judged_cell_is_enough():
+    built = record(dimension_outcomes=(outcome(), upstream_outcome()))
+    assert built.qualification_identity.startswith("sha256:")
+
+
+def test_a_legacy_record_of_only_upstream_cells_is_admitted():
+    """LEGACY is the tier for things this Assessment did not judge."""
+    built = record(tier=Tier.LEGACY, dimension_outcomes=(upstream_outcome(),))
+    assert built.tier is Tier.LEGACY
+
+
+def test_an_upstream_cell_moves_the_qualification_identity():
+    assert (
+        record(dimension_outcomes=(outcome(), upstream_outcome())).qualification_identity
+        != record(dimension_outcomes=(outcome(),)).qualification_identity
+    )

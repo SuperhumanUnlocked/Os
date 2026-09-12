@@ -31,6 +31,7 @@ from Gepetto.E3.assessment.rollup import (
     ROLLUP_METRIC_KEYS,
     THROUGHPUT_METRIC,
     TTCR_METRIC,
+    UPSTREAM_METRICS_KEY,
     AssessmentRollupError,
     TaskRollupInput,
     roll_up_dimensions,
@@ -134,19 +135,96 @@ def test_one_failure_fails_the_pair():
     assert "b" in outcome.rationale
 
 
-def test_a_pair_with_no_recorded_verdict_is_unrecorded_and_metric_less():
-    """A standardized-only pair: upstream numbers, but no Gepetto verdict."""
-    outcome = only([item(task_id="inspect_evals/gpqa_diamond", passed=None)])
+def test_a_private_pair_that_recorded_nothing_is_unrecorded_and_metric_less():
+    outcome = only([item(task_id="v1-thing", passed=None)])
     assert outcome.verdict is Verdict.UNRECORDED
     assert dict(outcome.metrics) == {}
 
 
 def test_a_standardized_task_does_not_dilute_a_pair_that_has_a_verdict():
     outcome = only(
-        [item(task_id="private", passed=True), item(task_id="catalog", passed=None)]
+        [
+            item(task_id="private", passed=True),
+            item(task_id="catalog", passed=None, private=False),
+        ]
     )
     assert outcome.verdict is Verdict.PASS
     assert outcome.metrics["task_count"] == 2
+
+
+# --- OBSERVED_UPSTREAM (WO-7-B1) ------------------------------------------------
+
+
+def catalog_item(**overrides) -> TaskRollupInput:
+    values = {
+        "task_id": "inspect_evals/gpqa_diamond",
+        "dimension": "capability_quality",
+        "output_mode": "free",
+        "passed": None,
+        "capped": False,
+        "private": False,
+        "upstream_metrics": {"accuracy": 0.625, "stderr": 0.11},
+        "output_tokens": None,
+        "working_time_seconds": None,
+        "ttcr_seconds": None,
+    }
+    values.update(overrides)
+    return TaskRollupInput(**values)
+
+
+def test_a_catalog_only_cell_is_observed_upstream_and_keeps_its_numbers():
+    """Measured upstream, judged by nobody here -- and the numbers survive."""
+    outcome = only([catalog_item()])
+    assert outcome.verdict is Verdict.OBSERVED_UPSTREAM
+    assert outcome.metrics[UPSTREAM_METRICS_KEY]["inspect_evals/gpqa_diamond"] == {
+        "accuracy": 0.625,
+        "stderr": 0.11,
+    }
+    assert outcome.metrics["task_count"] == 1
+    assert "pass_rate" not in outcome.metrics
+
+
+def test_observed_upstream_is_a_recorded_verdict_and_must_carry_metrics():
+    """The existing invariant applies unchanged: recorded means numbers exist."""
+    outcome = only([catalog_item()])
+    assert dict(outcome.metrics) != {}
+
+
+def test_the_upstream_numbers_never_collide_with_the_three_fixed_keys():
+    outcome = only([catalog_item(upstream_metrics={THROUGHPUT_METRIC: 999.0})])
+    assert outcome.metrics.get(THROUGHPUT_METRIC) != 999.0
+    assert (
+        outcome.metrics[UPSTREAM_METRICS_KEY]["inspect_evals/gpqa_diamond"][
+            THROUGHPUT_METRIC
+        ]
+        == 999.0
+    )
+
+
+def test_a_cell_holding_a_private_entry_is_never_observed_upstream():
+    outcome = only([item(task_id="private", passed=True), catalog_item(
+        dimension="capability_quality", output_mode="structured"
+    )])
+    assert outcome.verdict is Verdict.PASS
+
+
+def test_catalog_only_is_read_off_the_inventory_not_off_the_run():
+    """A private task that recorded nothing is UNRECORDED, never downgraded."""
+    outcome = only([item(task_id="private", passed=None, private=True)])
+    assert outcome.verdict is Verdict.UNRECORDED
+    assert outcome.verdict is not Verdict.OBSERVED_UPSTREAM
+
+
+def test_a_catalog_task_carrying_a_gepetto_verdict_is_a_contradiction():
+    with pytest.raises(AssessmentRollupError, match="judged by nobody here"):
+        catalog_item(passed=True)
+
+
+def test_the_rationale_names_the_standardized_tasks():
+    rationale = only([catalog_item(), catalog_item(task_id="inspect_evals/ifeval")]).rationale
+    assert "measured upstream and not judged by Gepetto" in rationale
+    assert "inspect_evals/ifeval" in rationale
+    assert "\n" not in rationale
 
 
 def test_the_rationale_is_exactly_one_line():
