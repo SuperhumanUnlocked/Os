@@ -55,11 +55,18 @@ from Gepetto.E3.assessment.inventory import (
     catalog_portfolio_entries,
     private_task_entries,
 )
+from Gepetto.E3.assessment.observation import (
+    OBSERVATION_PATH,
+    ContainerObservation,
+    ProvenanceState,
+)
 from Gepetto.E3.assessment.runner import (
     DISPATCH_CATALOG,
     DISPATCH_PRIVATE,
     _dispatch_path,
     read_candidate,
+    resolve_run_depth,
+    run_observed_assessment,
     v1_store_inventory,
 )
 
@@ -996,3 +1003,217 @@ def test_a_mixed_run_still_selects_cleanly_into_the_v1_baseline(tmp_path):
         for record in records
     )
     validate_active_evidence(tmp_path / "baseline.jsonl", repository_root=tmp_path)
+
+
+# ---------------------------------------------------------------------------
+# BL-134 AP-8/2 -- observation binding, run ordering, exclusion, repeat runs
+# ---------------------------------------------------------------------------
+
+AGENT_URL = "http://spark-509a:9101"
+WORKLOAD = "ocicek"
+OBSERVED_ENDPOINT = "http://spark-509a:8001/v1"
+RUN_STARTED_AT = "2026-09-12T10:00:00+00:00"
+
+
+def observed_descriptor(**overrides):
+    values = dict(subject_values())
+    values.pop("container_identity", None)
+    values["device"] = "spark-509a"
+    values.update(overrides)
+    return values
+
+
+class RecordingObserver:
+    """Stands in for the HTTP read. Returns a queued observation per call."""
+
+    def __init__(self, *results):
+        self.results = list(results)
+        self.calls = []
+
+    def __call__(self, *, agent_url, workload_name, target_endpoint, run_binding, timeout=None):
+        self.calls.append(run_binding)
+        index = min(len(self.calls) - 1, len(self.results) - 1)
+        result = self.results[index]
+        if isinstance(result, Exception):
+            raise result
+        if result is None:
+            return None
+        return ContainerObservation(
+            container_id=result[0],
+            image_id=result[1],
+            observed_at=RUN_STARTED_AT,
+            source_route=agent_url + OBSERVATION_PATH.format(name=workload_name),
+            target_endpoint=target_endpoint,
+            run_binding=run_binding,
+        )
+
+
+ALIVE = ("container-7f3a", "sha256:the-image-actually-running")
+MOVED_IMAGE = ("container-7f3a", "sha256:a-different-image")
+MOVED_CONTAINER = ("container-0000", "sha256:the-image-actually-running")
+
+
+def _observed(tmp_path, observer, **kwargs):
+    values = {
+        "descriptor": observed_descriptor(),
+        "endpoint": OBSERVED_ENDPOINT,
+        "agent_url": AGENT_URL,
+        "workload_name": WORKLOAD,
+        "scratch_root": tmp_path / "scratch",
+        "started_at": RUN_STARTED_AT,
+        "engine": FakeEngine(),
+        "inventory": v1_store_inventory(),
+        "observer": observer,
+    }
+    values.update(kwargs)
+    (values["scratch_root"]).mkdir(parents=True, exist_ok=True)
+    return run_observed_assessment(**values)
+
+
+def test_the_subject_is_constituted_after_the_observation(tmp_path):
+    """Descriptor is intention; the observed image is what the subject carries."""
+    observer = RecordingObserver(ALIVE, ALIVE)
+    summary = _observed(tmp_path, observer)
+    assert summary.subject.container_identity == ALIVE[1]
+    assert summary.provenance.state is ProvenanceState.CONFIRMED
+    assert summary.qualifiable is True
+    # Two reads: one before the run, one after.
+    assert len(observer.calls) == 2
+    assert observer.calls[0] == observer.calls[1] == summary.run_id
+
+
+def test_an_unknown_pre_observation_means_no_run_at_all(tmp_path):
+    observer = RecordingObserver(None)
+    engine = FakeEngine()
+    with pytest.raises(AssessmentRunnerError, match="cannot be constituted"):
+        _observed(tmp_path, observer, engine=engine)
+    assert engine.execute_calls == []
+    assert engine.preflight_calls == 0
+    assert len(observer.calls) == 1
+
+
+def test_an_unknown_post_observation_excludes_every_result(tmp_path):
+    """THE DANGEROUS CASE. Blocked, not failed -- and nothing usable comes out."""
+    observer = RecordingObserver(ALIVE, None)
+    summary = _observed(tmp_path, observer)
+
+    # The run happened and its evidence exists.
+    assert summary.run is not None
+    assert summary.run.task_total == 6
+    assert summary.run.pass_count == 6
+
+    # And nothing from it may be qualified.
+    assert summary.provenance.state is ProvenanceState.UNCONFIRMED
+    assert summary.qualifiable is False
+    assert summary.dimension_outcomes == ()
+    assert summary.to_dict()["dimension_outcomes"] == []
+    assert summary.to_dict()["qualifiable"] is False
+
+
+def test_nothing_from_an_unconfirmed_run_can_reach_a_qualification(tmp_path):
+    """There is no field to read that hands the outcomes over anyway."""
+    from Gepetto.E3.assessment.records import DimensionOutcome
+
+    summary = _observed(tmp_path, RecordingObserver(ALIVE, None))
+    assert summary.qualifiable is False
+    exported = summary.to_dict()
+    assert exported["dimension_outcomes"] == []
+    # No attribute anywhere on the summary carries DimensionOutcome values.
+    for name in dir(summary):
+        if name.startswith("_"):
+            continue
+        value = getattr(summary, name, None)
+        if isinstance(value, tuple):
+            assert not any(isinstance(entry, DimensionOutcome) for entry in value)
+
+
+@pytest.mark.parametrize("post", [MOVED_IMAGE, MOVED_CONTAINER])
+def test_a_moved_identity_breaks_provenance_and_excludes_everything(tmp_path, post):
+    summary = _observed(tmp_path, RecordingObserver(ALIVE, post))
+    assert summary.provenance.state is ProvenanceState.PROVENANCE_BROKEN
+    assert summary.qualifiable is False
+    assert summary.dimension_outcomes == ()
+
+
+def test_a_confirmed_run_produces_the_dimension_rollup(tmp_path):
+    summary = _observed(tmp_path, RecordingObserver(ALIVE, ALIVE))
+    assert summary.qualifiable is True
+    assert summary.dimension_outcomes
+    pairs = {(o.dimension, o.output_mode) for o in summary.dimension_outcomes}
+    assert ("capability_quality", "structured") in pairs
+    for outcome in summary.dimension_outcomes:
+        assert "\n" not in outcome.rationale
+
+
+def test_the_scratch_directory_is_the_hex_part_of_the_run_id(tmp_path):
+    summary = _observed(tmp_path, RecordingObserver(ALIVE, ALIVE))
+    assert summary.run_id.startswith("run:")
+    assert summary.scratch_dir_name == summary.run_id.removeprefix("run:")
+    assert ":" not in summary.scratch_dir_name
+    directory = Path(summary.scratch_directory)
+    assert directory.name == summary.scratch_dir_name
+    assert directory.is_dir()
+    assert directory.parent == (tmp_path / "scratch")
+
+
+def test_both_run_id_and_scratch_dir_name_are_carried(tmp_path):
+    summary = _observed(tmp_path, RecordingObserver(ALIVE, ALIVE))
+    exported = summary.to_dict()
+    assert exported["run_id"].startswith("run:")
+    assert exported["scratch_dir_name"] == exported["run_id"].removeprefix("run:")
+
+
+def test_the_post_observation_is_read_even_when_the_run_fails(tmp_path):
+    """Losing what was running because the attempt failed makes it unexplainable."""
+    observer = RecordingObserver(ALIVE, ALIVE)
+    engine = FakeEngine(fail_task="v1-context-distributed-facts")
+    with pytest.raises(AssessmentTaskRunError):
+        _observed(tmp_path, observer, engine=engine)
+    assert len(observer.calls) == 2
+
+
+# --- subject equality before derive_test_depth ----------------------------------
+
+
+def test_an_identical_subject_is_a_repeat_run_not_an_exception():
+    """`derive_test_depth` raises on an unchanged subject; the runner answers first."""
+    subject = AssessmentSubject.create(**subject_values())
+    decision = resolve_run_depth(subject, subject)
+    assert decision.repeat_run is True
+    assert decision.depth is None
+    assert "repeat run" in decision.reason
+
+
+def test_a_repeat_run_completes_through_the_runner(tmp_path):
+    previous = None
+    first = _observed(tmp_path, RecordingObserver(ALIVE, ALIVE))
+    previous = first.subject
+    second = _observed(
+        tmp_path,
+        RecordingObserver(ALIVE, ALIVE),
+        previous_subject=previous,
+        scratch_root=tmp_path / "scratch2",
+    )
+    assert second.subject.subject_identity == previous.subject_identity
+    assert second.depth.repeat_run is True
+    assert second.depth.depth is None
+
+
+def test_a_changed_subject_still_gets_a_depth_decision():
+    from Gepetto.E3.assessment.records import TestDepth
+
+    previous = AssessmentSubject.create(**subject_values())
+    changed = AssessmentSubject.create(**subject_values(device="another-device"))
+    decision = resolve_run_depth(previous, changed)
+    assert decision.repeat_run is False
+    assert decision.depth is not None
+    assert decision.depth.depth is TestDepth.FULL
+    assert "device" in decision.reason
+
+
+def test_no_previous_subject_is_a_full_depth_decision_not_a_repeat():
+    from Gepetto.E3.assessment.records import TestDepth
+
+    decision = resolve_run_depth(None, AssessmentSubject.create(**subject_values()))
+    assert decision.repeat_run is False
+    assert decision.depth.depth is TestDepth.FULL

@@ -395,6 +395,20 @@ def _one_line(value: Any, *, field: str) -> str:
     return text
 
 
+def scratch_dir_name_for(run_id: str) -> str | None:
+    """The scratch directory name one run id yields, or None if it yields none.
+
+    The derivation lives HERE, beside the validator that enforces it, and
+    callers ask rather than reimplement. Two copies of "strip a leading `run:`"
+    is exactly how the directory a run writes to and the name its record claims
+    come apart.
+    """
+    derived = _required_text(run_id, field="run_id").removeprefix("run:")
+    if _SCRATCH_DIR_NAME_PATTERN.fullmatch(derived) is None:
+        return None
+    return derived
+
+
 def _scratch_dir_name(value: Any, *, run_id: str) -> str | None:
     """The scratch directory name, checked AGAINST the run id in both directions.
 
@@ -410,7 +424,7 @@ def _scratch_dir_name(value: Any, *, run_id: str) -> str | None:
     mandatory: a real run may not hide where its evidence lives.
     """
     derived = run_id.removeprefix("run:")
-    derivable = _SCRATCH_DIR_NAME_PATTERN.fullmatch(derived) is not None
+    derivable = scratch_dir_name_for(run_id) is not None
     if value is None:
         if derivable:
             raise ContractError(

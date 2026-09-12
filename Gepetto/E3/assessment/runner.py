@@ -28,6 +28,7 @@ import os
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Mapping
 
 from .baseline_store import (
@@ -57,6 +58,20 @@ from .inventory import (
     private_task_entries,
     v2_task_inventory,
 )
+from .observation import (
+    AssessmentObservationError,
+    ProvenanceVerdict,
+    constitute_subject,
+    evaluate_provenance,
+    observe_container,
+    observe_container_with_retry,
+    run_binding_for,
+    run_window,
+    scratch_directory,
+    validate_pre_observation,
+)
+from .records import TestDepthDecision, derive_test_depth, scratch_dir_name_for
+from .rollup import rollup_from_run
 from .scoring import evaluate_task, measure_result
 
 _SCOPE_MANIFEST = ".assessment-v1-scope.json"
@@ -881,3 +896,273 @@ def select_v1_assessment(
         record_total=len(normalized),
         changed=replaced,
     )
+
+
+# ---------------------------------------------------------------------------
+# BL-134 AP-8/2 -- observation binding, run ordering, rollup
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class RunDepthDecision:
+    """How deep to go, or that there is no depth question to answer.
+
+    `derive_test_depth` RAISES on an unchanged subject, and rightly so: asking
+    how deep to re-test something that did not change is a malformed question.
+    But re-running an unchanged subject is a perfectly ordinary thing to do --
+    a repeat for variance, a re-run after an inconclusive one -- so the runner
+    answers that question itself instead of letting an exception escape as if
+    the caller had made a mistake.
+    """
+
+    repeat_run: bool
+    depth: TestDepthDecision | None
+    reason: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "depth": self.depth.to_dict() if self.depth is not None else None,
+            "reason": self.reason,
+            "repeat_run": self.repeat_run,
+        }
+
+
+def resolve_run_depth(
+    previous: AssessmentSubject | None,
+    subject: AssessmentSubject,
+    *,
+    affects: Mapping[str, tuple[str, ...]] | None = None,
+) -> RunDepthDecision:
+    """Subject equality is settled HERE, before `derive_test_depth` is asked."""
+    if not isinstance(subject, AssessmentSubject):
+        raise AssessmentRunnerError("run depth needs an AssessmentSubject")
+    if previous is not None and not isinstance(previous, AssessmentSubject):
+        raise AssessmentRunnerError("run depth needs an AssessmentSubject")
+    if (
+        previous is not None
+        and previous.subject_identity == subject.subject_identity
+    ):
+        return RunDepthDecision(
+            True,
+            None,
+            "subject_identity is unchanged: this is a repeat run of the same "
+            "subject, not a depth question",
+        )
+    keywords = {} if affects is None else {"affects": affects}
+    decision = derive_test_depth(previous, subject, **keywords)
+    return RunDepthDecision(False, decision, decision.reason)
+
+
+@dataclass(frozen=True, slots=True)
+class ObservedRunSummary:
+    """One completed run, with what produced it and what may be qualified.
+
+    `dimension_outcomes` is EMPTY whenever provenance is not confirmed, and that
+    is the whole point of this shape: there is no field a caller can read to get
+    "the outcomes anyway". Blocked is not a weaker pass, and the only way to
+    express it here is to have nothing to hand over.
+    """
+
+    subject: AssessmentSubject
+    provenance: ProvenanceVerdict
+    run_id: str
+    scratch_dir_name: str
+    scratch_directory: str
+    run: AssessmentRunSummary | None
+    depth: RunDepthDecision
+    dimension_outcomes: tuple[Any, ...] = ()
+
+    @property
+    def qualifiable(self) -> bool:
+        """One accessor, and it is the provenance verdict's own answer."""
+        return self.provenance.qualifiable
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "depth": self.depth.to_dict(),
+            "dimension_outcomes": [
+                outcome.to_dict() for outcome in self.dimension_outcomes
+            ],
+            "provenance": self.provenance.to_dict(),
+            "qualifiable": self.qualifiable,
+            "run": self.run.to_dict() if self.run is not None else None,
+            "run_id": self.run_id,
+            "scratch_dir_name": self.scratch_dir_name,
+            "scratch_directory": self.scratch_directory,
+            "subject_identity": self.subject.subject_identity,
+        }
+
+
+def run_observed_assessment(
+    *,
+    descriptor: Mapping[str, Any],
+    endpoint: str,
+    agent_url: str,
+    workload_name: str,
+    scratch_root: str | Path,
+    started_at: str,
+    api_key: str | None = None,
+    engine: AssessmentExecutionEngine | None = None,
+    catalog_engine: AssessmentExecutionEngine | None = None,
+    inventory: V1TaskInventory | None = None,
+    previous_subject: AssessmentSubject | None = None,
+    affects: Mapping[str, tuple[str, ...]] | None = None,
+    observer: Any = None,
+    window_tolerance_seconds: float = 300.0,
+) -> ObservedRunSummary:
+    """The binding order, in the one order it is allowed to happen in.
+
+        descriptor + pre-run observation
+          -> validate (observed inside the run window; endpoint belongs to the
+             observed workload)
+          -> AssessmentSubject.create(container_identity=observation.image_id)
+          -> preflight / execute
+          -> post-run observation (one automatic retry on transport failure,
+             taken BEFORE any verdict exists)
+
+    THE SUBJECT IS CONSTITUTED AFTER THE OBSERVATION. The descriptor is
+    intention and can never overwrite what was observed; that is why it is
+    refused outright if it tries to name a container identity.
+
+    The post-run observation is read before anything is rolled up, so a run
+    whose provenance cannot be confirmed never reaches the point of having
+    outcomes to be tempted by.
+    """
+    read = observer or observe_container
+    read_again = observe_container_with_retry if observer is None else observer
+    run_id = run_binding_for(subject_or_descriptor=descriptor, started_at=started_at)
+    name = scratch_dir_name_for(run_id)
+    if name is None:
+        raise AssessmentRunnerError(
+            f"run id {run_id!r} yields no scratch directory name"
+        )
+    window_start, window_end = run_window(
+        started_at=started_at, tolerance_seconds=window_tolerance_seconds
+    )
+
+    try:
+        pre = validate_pre_observation(
+            read(
+                agent_url=agent_url,
+                workload_name=workload_name,
+                target_endpoint=endpoint,
+                run_binding=run_id,
+            ),
+            endpoint=endpoint,
+            run_binding=run_id,
+            window_start=window_start,
+            window_end=window_end,
+        )
+        subject = constitute_subject(descriptor, pre)
+    except AssessmentObservationError as error:
+        raise AssessmentRunnerError(
+            f"the subject could not be constituted from an observation: {error}"
+        ) from error
+
+    depth = resolve_run_depth(previous_subject, subject, affects=affects)
+    scratch = scratch_directory(scratch_root, run_id)
+
+    run_summary: AssessmentRunSummary | None = None
+    try:
+        run_summary = run_v1_assessment(
+            subject=subject,
+            endpoint=endpoint,
+            evidence_root=scratch,
+            api_key=api_key,
+            engine=engine,
+            catalog_engine=catalog_engine,
+            inventory=inventory,
+        )
+    finally:
+        # Read even when the run raised: what was running is a fact about the
+        # attempt, and losing it because the attempt failed is how a failure
+        # becomes unexplainable.
+        try:
+            post = read_again(
+                agent_url=agent_url,
+                workload_name=workload_name,
+                target_endpoint=endpoint,
+                run_binding=run_id,
+            )
+        except AssessmentObservationError:
+            post = None
+
+    try:
+        provenance = evaluate_provenance(pre, post)
+    except AssessmentObservationError as error:
+        raise AssessmentRunnerError(f"provenance could not be evaluated: {error}") from error
+
+    outcomes: tuple[Any, ...] = ()
+    if provenance.qualifiable and run_summary is not None:
+        outcomes = _run_rollup(run_summary, inventory=inventory, scratch=scratch)
+
+    return ObservedRunSummary(
+        subject=subject,
+        provenance=provenance,
+        run_id=run_id,
+        scratch_dir_name=name,
+        scratch_directory=str(scratch),
+        run=run_summary,
+        depth=depth,
+        dimension_outcomes=outcomes,
+    )
+
+
+def _run_rollup(
+    summary: AssessmentRunSummary,
+    *,
+    inventory: V1TaskInventory | None,
+    scratch: Path,
+) -> tuple[Any, ...]:
+    """Roll one completed run up, reading its own recorded outcomes back."""
+    matrix = inventory if inventory is not None else v2_task_inventory()
+    entries = {entry.task.task_id: entry for entry in matrix.entries}
+    candidate = read_candidate(scratch)
+    evaluations = {}
+    measurements = {}
+    for record in candidate["records"]:
+        evaluations[record["task_id"]] = _RecordedEvaluation(record["failure_origin"])
+        measurements[record["task_id"]] = _RecordedMeasurement(record)
+    try:
+        return rollup_from_run(
+            entries=entries,
+            evaluations=evaluations,
+            measurements=measurements,
+            catalog_summaries=summary.catalog_tasks,
+        )
+    except ValueError as error:
+        raise AssessmentRunnerError(f"the run could not be rolled up: {error}") from error
+
+
+@dataclass(frozen=True, slots=True)
+class _RecordedEvaluation:
+    """The one field the rollup reads back off a persisted record."""
+
+    origin: str | None
+
+    @property
+    def failure_origin(self) -> Any:
+        return SimpleNamespace(value=self.origin) if self.origin else None
+
+
+@dataclass(frozen=True, slots=True)
+class _RecordedMeasurement:
+    """A persisted baseline record, read back through the rollup's field names."""
+
+    record: Mapping[str, Any]
+
+    @property
+    def task_success(self) -> bool:
+        return bool(self.record["task_success"])
+
+    @property
+    def output_tokens(self) -> Any:
+        return self.record["output_tokens"]
+
+    @property
+    def working_time_seconds(self) -> Any:
+        return self.record["working_time_seconds"]
+
+    @property
+    def ttcr_seconds(self) -> Any:
+        return self.record["ttcr_seconds"]
