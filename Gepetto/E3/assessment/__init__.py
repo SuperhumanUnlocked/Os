@@ -45,8 +45,8 @@ from .inventory import (
     TaskInventoryEntry,
     V1TaskInventory,
     catalog_portfolio_entries,
+    private_task_entries,
     scale_context_task,
-    v1_task_inventory,
     v2_task_inventory,
 )
 from .records import (
@@ -107,11 +107,11 @@ __all__ = [
     "catalog_portfolio_entries",
     "evaluate_task",
     "measure_result",
+    "private_task_entries",
     "read_candidate",
     "run_v1_assessment",
     "select_v1_assessment",
     "scale_context_task",
     "serialize",
-    "v1_task_inventory",
     "v2_task_inventory",
 ]

@@ -36,7 +36,7 @@ from Gepetto.E3.assessment import (
     V1TaskInventory,
     canonical_json,
     catalog_portfolio_entries,
-    v1_task_inventory,
+    private_task_entries,
     v2_task_inventory,
 )
 from Gepetto.E3.assessment.catalog_engine import (
@@ -49,15 +49,28 @@ from Gepetto.E3.assessment.inspect_adapter import _project_tools, _task_solver
 from Gepetto.E3.assessment.inventory import _FROZEN_CATALOG_PORTFOLIO
 
 
+def private_inventory():
+    """The private-only inventory, built locally from the real six entries.
+
+    AP-8/1 retired `private_inventory()`. Nothing hands a private-only
+    `V1TaskInventory` out any more, so a test that needs one assembles it from
+    `private_task_entries()` -- still the actual entry definitions, never a
+    fixture invented for the test.
+    """
+    return V1TaskInventory.create(
+        version=INVENTORY_VERSION, entries=private_task_entries()
+    )
+
+
 def entry(task_id: str):
     return next(
-        item for item in v1_task_inventory().entries if item.task.task_id == task_id
+        item for item in private_task_entries() if item.task.task_id == task_id
     )
 
 
 def test_inventory_is_small_explicit_deterministic_and_covers_five_dimensions():
-    first = v1_task_inventory()
-    second = v1_task_inventory()
+    first = private_inventory()
+    second = private_inventory()
 
     assert first.version == INVENTORY_VERSION == "2.0.0"
     assert len(first.entries) == 6
@@ -69,7 +82,7 @@ def test_inventory_is_small_explicit_deterministic_and_covers_five_dimensions():
 
 
 def test_every_task_is_english_private_scorer_independent_and_admitted():
-    inventory = v1_task_inventory()
+    inventory = private_inventory()
 
     assert all(item.language == "en" for item in inventory.entries)
     assert all(
@@ -91,7 +104,7 @@ def test_every_task_is_english_private_scorer_independent_and_admitted():
 
 
 def test_task_and_inventory_versions_change_identity():
-    inventory = v1_task_inventory()
+    inventory = private_inventory()
     original = inventory.entries[0].task
     changed = AssessmentTask.create(
         task_id=original.task_id,
@@ -133,7 +146,7 @@ def test_context_prompt_specifies_stop_after_representation_and_binds_identity()
 
 
 def test_inventory_rejects_duplicate_tasks_and_incomplete_dimension_coverage():
-    inventory = v1_task_inventory()
+    inventory = private_inventory()
     with pytest.raises(ContractError, match="task_id values must be unique"):
         V1TaskInventory.create(
             version="bad", entries=inventory.entries + (inventory.entries[0],)
@@ -216,12 +229,12 @@ V1_INVENTORY_IDENTITY = (
 def test_the_v2_inventory_no_longer_carries_the_v1_identity():
     """`output_mode` is identity-bearing, so V1 records cannot bind to V2."""
     assert INVENTORY_VERSION == "2.0.0"
-    assert v1_task_inventory().inventory_identity != V1_INVENTORY_IDENTITY
+    assert private_inventory().inventory_identity != V1_INVENTORY_IDENTITY
     assert v2_task_inventory().inventory_identity != V1_INVENTORY_IDENTITY
 
 
 def test_every_entry_declares_an_output_mode_that_round_trips():
-    for inventory in (v1_task_inventory(), v2_task_inventory()):
+    for inventory in (private_inventory(), v2_task_inventory()):
         for item in inventory.entries:
             assert isinstance(item.output_mode, OutputMode)
             assert item.to_dict()["output_mode"] == item.output_mode.value
@@ -230,7 +243,7 @@ def test_every_entry_declares_an_output_mode_that_round_trips():
 
 def test_output_mode_is_identity_bearing():
     """Two inventories differing only in one output mode are two inventories."""
-    base = v1_task_inventory()
+    base = private_inventory()
     flipped = tuple(
         replace(
             item,
@@ -250,14 +263,14 @@ def test_output_mode_is_identity_bearing():
 
 def test_an_invalid_output_mode_is_refused():
     with pytest.raises(ContractError, match="output_mode"):
-        replace(v1_task_inventory().entries[0], output_mode="free")
+        replace(private_task_entries()[0], output_mode="free")
 
 
 def test_requires_inspect_evals_is_derived_from_the_admitted_entries():
     """Hard-coded `False` before V2; now it answers from the entries themselves."""
-    assert v1_task_inventory().requires_inspect_evals is False
+    assert private_inventory().requires_inspect_evals is False
     assert v2_task_inventory().requires_inspect_evals is True
-    assert v1_task_inventory().to_dict()["requires_inspect_evals"] is False
+    assert private_inventory().to_dict()["requires_inspect_evals"] is False
     assert v2_task_inventory().to_dict()["requires_inspect_evals"] is True
 
 
@@ -412,3 +425,28 @@ def test_a_choice_order_seed_is_declared_exactly_where_choices_exist():
         "inspect_evals/ifeval": None,
         "inspect_evals/bfcl": None,
     }
+
+
+def test_v1_task_inventory_is_retired_and_private_entries_are_only_an_accessor():
+    """AP-8/1: one inventory authority, and an accessor that is not a second one."""
+    from Gepetto.E3.assessment import inventory as module
+
+    assert not hasattr(module, "v1_task_inventory")
+    entries = private_task_entries()
+    assert isinstance(entries, tuple) and len(entries) == 6
+    # An accessor on entries: no identity, no version, no selection semantics.
+    assert not hasattr(entries, "inventory_identity")
+    assert not hasattr(entries, "version")
+    assert all(
+        item.classification is TaskClassification.PRIVATE for item in entries
+    )
+
+
+def test_the_v2_identity_did_not_move_when_v1_was_retired():
+    """The only inventory authority still hashes to exactly what it did before."""
+    assert v2_task_inventory().inventory_identity == (
+        "sha256:407d1d8a6f6c2f49f2b329305dd30627664eb23633a135636bdbfc33eaabb3bf"
+    )
+    assert private_inventory().inventory_identity == (
+        "sha256:c41bf963c84f0314d94d73fc57f244c1f40c885936227ee6db5b7314ceee133d"
+    )

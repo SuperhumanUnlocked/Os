@@ -44,13 +44,15 @@ from inspect_ai.model import (
 )
 
 from Gepetto.E3.assessment import (
+    INVENTORY_VERSION,
     AssessmentExecutionEngine,
     AssessmentExecutionError,
     AssessmentExecutionTarget,
     AssessmentSubject,
     AssessmentTask,
     FailureOrigin,
-    v1_task_inventory,
+    V1TaskInventory,
+    private_task_entries,
 )
 from Gepetto.E3.assessment.inspect_adapter import (
     InspectExecutionEngine,
@@ -516,7 +518,7 @@ def test_execution_and_recovery_derive_identical_identities(monkeypatch, tmp_pat
     """Initial execution maps the log Inspect persisted, exactly as recovery does."""
     value = subject()
     # A real V1 task, so evaluation and measurement identities are derivable too.
-    task_value = v1_task_inventory().entries[0].task
+    task_value = private_task_entries()[0].task
     evidence_dir = tmp_path / task_value.task_id
     evidence_dir.mkdir()
     generate_calls = []
@@ -906,7 +908,9 @@ def test_unsupported_runtime_provider_mapping_fails_closed():
 
 
 def test_projected_tool_callable_is_an_inert_safety_backstop(tmp_path):
-    inventory = v1_task_inventory()
+    inventory = V1TaskInventory.create(
+        version=INVENTORY_VERSION, entries=private_task_entries()
+    )
     read_task = next(
         entry.task
         for entry in inventory.entries
@@ -948,7 +952,7 @@ def test_projected_read_range_binds_inspect_tool_arguments():
 
     read_task = next(
         entry.task
-        for entry in v1_task_inventory().entries
+        for entry in private_task_entries()
         if entry.task.task_id == "v1-tool-read-range-wire"
     )
     read_tool = next(

@@ -46,13 +46,30 @@ from Gepetto.E3.assessment.contracts import (
     AssessmentSubject,
     canonical_json,
 )
-from Gepetto.E3.assessment.inventory import v1_task_inventory
+from Gepetto.E3.assessment.inventory import (
+    INVENTORY_VERSION,
+    V1TaskInventory,
+    private_task_entries,
+)
 from Gepetto.E3.assessment.scoring import evaluate_task, measure_result
 
 _LOG_IDENTITY = "sha256:" + "a" * 64
 
 
 _FOREIGN_SLOT = {"runtime_profile_id": "baseline-foreign"}
+
+
+def v1_store_inventory():
+    """The private-only V1TaskInventory, built locally from the real entries.
+
+    AP-8/1 retired `v1_task_inventory()`. These tests keep checking against the
+    ACTUAL entry definitions rather than an invented fixture -- what changed is
+    that the store's inventory is now assembled where it is used instead of
+    being handed out as a second inventory authority.
+    """
+    return V1TaskInventory.create(
+        version=INVENTORY_VERSION, entries=private_task_entries()
+    )
 
 
 def _subject(*, runtime_profile_id: str = "baseline-test") -> AssessmentSubject:
@@ -75,7 +92,7 @@ def _subject(*, runtime_profile_id: str = "baseline-test") -> AssessmentSubject:
 
 def _outcome(*, run_id: str, task_index: int, subject: AssessmentSubject) -> dict:
     """Build one task's canonical result, evaluation and measurement."""
-    inventory = v1_task_inventory()
+    inventory = v1_store_inventory()
     task = inventory.entries[task_index].task
     semantic = {
         "schema_version": 1,
@@ -122,7 +139,7 @@ def _outcome(*, run_id: str, task_index: int, subject: AssessmentSubject) -> dic
 
 def _run_records(*, runtime_profile_id="baseline-test", run_prefix="run"):
     """Build one complete six-task run under one derived run identity."""
-    inventory = v1_task_inventory()
+    inventory = v1_store_inventory()
     subject_value = _subject(runtime_profile_id=runtime_profile_id)
     outcomes = {}
     for index, entry in enumerate(inventory.entries):
@@ -145,7 +162,7 @@ def _record(
 ) -> dict:
     """One record of an otherwise complete run, for single-record boundaries."""
     subject_value = _subject() if subject is None else subject
-    inventory = v1_task_inventory()
+    inventory = v1_store_inventory()
     task = inventory.entries[task_index].task
     outcomes = {
         entry.task.task_identity: _outcome(
@@ -280,7 +297,7 @@ def test_the_committed_active_baseline_is_v1_bound_and_refused_by_v2():
     }
     with pytest.raises(BaselineStoreError, match="not bound to the supplied inventory"):
         validate_active_baseline(
-            DEFAULT_BASELINE_PATH, inventory=v1_task_inventory()
+            DEFAULT_BASELINE_PATH, inventory=v1_store_inventory()
         )
 
 
@@ -295,7 +312,7 @@ def test_active_baseline_holds_one_selected_run_per_slot():
     slots: dict[str, list[dict]] = {}
     for record in records:
         slots.setdefault(record["runtime_profile_id"], []).append(record)
-    task_order = [entry.task.task_id for entry in v1_task_inventory().entries]
+    task_order = [entry.task.task_id for entry in v1_store_inventory().entries]
 
     assert records
     assert len(records) == len(slots) * len(task_order)
@@ -378,7 +395,7 @@ def test_active_baseline_is_canonical_lf_and_idempotent(tmp_path):
 
 def test_replace_active_run_activates_a_whole_run_atomically(tmp_path):
     path = tmp_path / "baseline.jsonl"
-    inventory = v1_task_inventory()
+    inventory = v1_store_inventory()
     first = _run_records(run_prefix="first")
 
     assert replace_active_run(first, path, inventory=inventory) is True
@@ -395,7 +412,7 @@ def test_replace_active_run_activates_a_whole_run_atomically(tmp_path):
 
 def test_replace_active_run_keeps_other_slots_in_place(tmp_path):
     path = tmp_path / "baseline.jsonl"
-    inventory = v1_task_inventory()
+    inventory = v1_store_inventory()
     other = _run_records(runtime_profile_id="baseline-other", run_prefix="other")
     replace_active_run(other, path, inventory=inventory)
     replace_active_run(_run_records(run_prefix="first"), path, inventory=inventory)
@@ -423,7 +440,7 @@ def test_replace_active_run_keeps_other_slots_in_place(tmp_path):
 )
 def test_replace_active_run_never_accepts_a_cherry_picked_run(tmp_path, mutate, message):
     path = tmp_path / "baseline.jsonl"
-    inventory = v1_task_inventory()
+    inventory = v1_store_inventory()
 
     with pytest.raises(BaselineStoreError, match=message):
         replace_active_run(mutate(_run_records()), path, inventory=inventory)
@@ -432,7 +449,7 @@ def test_replace_active_run_never_accepts_a_cherry_picked_run(tmp_path, mutate, 
 
 def test_replace_active_run_rejects_records_from_two_slots(tmp_path):
     path = tmp_path / "baseline.jsonl"
-    inventory = v1_task_inventory()
+    inventory = v1_store_inventory()
     mine = _run_records()
     theirs = _run_records(runtime_profile_id="baseline-other", run_prefix="other")
 
@@ -444,7 +461,7 @@ def test_replace_active_run_rejects_records_from_two_slots(tmp_path):
 def test_replace_active_run_rejects_a_relabelled_cross_run_mix(tmp_path):
     """Two repetitions of one Subject cannot be merged into a synthetic best-of."""
     path = tmp_path / "baseline.jsonl"
-    inventory = v1_task_inventory()
+    inventory = v1_store_inventory()
     first = _run_records(run_prefix="first")
     second = _run_records(run_prefix="second")
 
@@ -458,7 +475,7 @@ def test_replace_active_run_rejects_a_relabelled_cross_run_mix(tmp_path):
 
 def test_active_baseline_rejects_a_partially_persisted_run(tmp_path):
     path = tmp_path / "baseline.jsonl"
-    inventory = v1_task_inventory()
+    inventory = v1_store_inventory()
     for record in _run_records()[:3]:
         append_record(record, path)
 

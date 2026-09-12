@@ -39,8 +39,8 @@ from Gepetto.E3.assessment import (
     AssessmentTaskRunError,
     run_v1_assessment,
     select_v1_assessment,
-    v1_task_inventory,
 )
+from Gepetto.E3.assessment import runner as runner_module
 from Gepetto.E3.assessment.baseline_store import (
     BaselineStoreError,
     read_records,
@@ -48,7 +48,20 @@ from Gepetto.E3.assessment.baseline_store import (
     validate_active_evidence,
 )
 from Gepetto.E3.assessment.inspect_adapter import InspectExecutionEngine
-from Gepetto.E3.assessment.runner import read_candidate
+from Gepetto.E3.assessment.inventory import (
+    INVENTORY_VERSION,
+    TaskClassification,
+    V1TaskInventory,
+    catalog_portfolio_entries,
+    private_task_entries,
+)
+from Gepetto.E3.assessment.runner import (
+    DISPATCH_CATALOG,
+    DISPATCH_PRIVATE,
+    _dispatch_path,
+    read_candidate,
+    v1_store_inventory,
+)
 
 
 def subject_values(**overrides):
@@ -224,12 +237,17 @@ class FakeEngine:
         return result
 
 
-def _run(tmp_path, engine, *, root_name="run", values=None):
+def _run(tmp_path, engine, *, root_name="run", values=None, inventory=None, catalog_engine=None):
+    # AP-8/1: the runner's default matrix is now the mixed `v2_task_inventory()`.
+    # These tests are about the V1 store path, so they bind the private-only
+    # matrix explicitly rather than silently inheriting whichever one is default.
     return run_v1_assessment(
         subject=values or subject_values(),
         endpoint="http://endpoint/v1",
         evidence_root=tmp_path / root_name,
         engine=engine,
+        catalog_engine=catalog_engine,
+        inventory=inventory if inventory is not None else v1_store_inventory(),
     )
 
 
@@ -261,7 +279,7 @@ def test_six_task_happy_path_produces_a_candidate_only(tmp_path):
     assert summary.pass_count == 6
     assert summary.fail_count == 0
     assert engine.execute_calls == [
-        entry.task.task_id for entry in v1_task_inventory().entries
+        entry.task.task_id for entry in private_task_entries()
     ]
     assert not baseline.exists()
     candidate = read_candidate(tmp_path / "run")
@@ -285,7 +303,7 @@ def test_candidate_run_never_mutates_an_existing_active_baseline(tmp_path):
 
 
 def test_one_run_identity_is_shared_and_recomputed_for_six_records(tmp_path):
-    inventory = v1_task_inventory()
+    inventory = v1_store_inventory()
     summary = _run(tmp_path, FakeEngine())
     records = read_candidate(tmp_path / "run")["records"]
 
@@ -310,13 +328,13 @@ def test_mutating_the_slot_or_run_identity_fails_closed(tmp_path, field_name):
 
     with pytest.raises(BaselineStoreError):
         replace_active_run(
-            tampered, tmp_path / "baseline.jsonl", inventory=v1_task_inventory()
+            tampered, tmp_path / "baseline.jsonl", inventory=v1_store_inventory()
         )
     assert not (tmp_path / "baseline.jsonl").exists()
 
 
 def test_task_records_from_two_repetitions_cannot_be_combined(tmp_path):
-    inventory = v1_task_inventory()
+    inventory = v1_store_inventory()
     _run(tmp_path, FakeEngine(), root_name="first")
     _run(tmp_path, FakeEngine(), root_name="second")
     first = read_candidate(tmp_path / "first")["records"]
@@ -486,7 +504,7 @@ def test_resume_preserves_candidate_identity_without_duplicate_model_calls(tmp_p
 
 
 def test_partial_run_resumes_only_missing_tasks_and_keeps_identity(tmp_path):
-    inventory = v1_task_inventory()
+    inventory = v1_store_inventory()
     failing_task = inventory.entries[2].task.task_id
     engine = FakeEngine(fail_task=failing_task)
 
@@ -508,7 +526,7 @@ def test_partial_run_resumes_only_missing_tasks_and_keeps_identity(tmp_path):
 
 def test_completed_durable_evidence_recovers_and_rescores(tmp_path):
     subject = AssessmentSubject.create(**subject_values())
-    task = v1_task_inventory().entries[0].task
+    task = private_task_entries()[0].task
     evidence_dir = tmp_path / "run" / task.task_id
     result = _result(
         subject=subject,
@@ -527,6 +545,7 @@ def test_completed_durable_evidence_recovers_and_rescores(tmp_path):
         endpoint="http://endpoint/v1",
         evidence_root=tmp_path / "run",
         engine=engine,
+        inventory=v1_store_inventory(),
     )
 
     assert task.task_id not in engine.execute_calls
@@ -542,7 +561,7 @@ def test_completed_durable_evidence_recovers_and_rescores(tmp_path):
 
 
 def test_execution_failure_names_the_task_and_writes_no_candidate(tmp_path):
-    inventory = v1_task_inventory()
+    inventory = v1_store_inventory()
     failed = inventory.entries[3].task.task_id
 
     with pytest.raises(AssessmentTaskRunError, match=failed) as captured:
@@ -569,7 +588,7 @@ def test_unknown_runtime_fails_closed_before_scope_or_model(tmp_path):
 
 
 def test_summary_reflects_outcomes_and_renders_compactly(tmp_path):
-    failed = v1_task_inventory().entries[-1].task.task_id
+    failed = private_task_entries()[-1].task.task_id
     summary = _run(tmp_path, FakeEngine(failed_result_task=failed))
 
     assert summary.task_total == 6
@@ -607,7 +626,7 @@ def test_recovery_ambiguity_fails_without_model_rerun(tmp_path):
             raise AssessmentExecutionError("durable evidence is ambiguous")
 
     engine = AmbiguousRecoveryEngine()
-    first_task = v1_task_inventory().entries[0].task.task_id
+    first_task = private_task_entries()[0].task.task_id
 
     with pytest.raises(AssessmentTaskRunError, match=first_task):
         _run(tmp_path, engine)
@@ -725,3 +744,255 @@ def test_selection_refuses_evidence_outside_the_repository(tmp_path):
             repository_root=tmp_path / "somewhere-else",
         )
     assert not baseline.exists()
+
+
+# ---------------------------------------------------------------------------
+# BL-134 AP-8/1 -- mixed dispatch
+# ---------------------------------------------------------------------------
+
+
+CATALOG_ENTRY = catalog_portfolio_entries()[0]
+CATALOG_TASK_ID = CATALOG_ENTRY.task.task_id
+
+
+def mixed_inventory():
+    """The smallest LEGAL mixed matrix: the six private entries plus one catalog.
+
+    Not one-and-one, because `V1TaskInventory.create` requires an inventory to
+    cover exactly the five V1 dimensions and two entries cannot. Six-plus-one is
+    the minimum the contract admits, and it still proves the thing that matters:
+    one run, two classifications, two engines, two result paths.
+    """
+    return V1TaskInventory.create(
+        version=INVENTORY_VERSION,
+        entries=private_task_entries() + (CATALOG_ENTRY,),
+    )
+
+
+@dataclass
+class FakeCatalogEngine:
+    """Stands in for `CatalogExecutionEngine`: upstream metrics, no Gepetto verdict."""
+
+    execute_calls: list = field(default_factory=list)
+    recovery_calls: list = field(default_factory=list)
+    preflight_calls: int = 0
+
+    def preflight_target(self, *, subject, target):
+        self.preflight_calls += 1
+        self.validate_target(subject=subject, target=target)
+        return AssessmentExecutionTarget(
+            endpoint=target.endpoint,
+            api_key=target.api_key,
+            provider_model_id="fake-catalog-model",
+        )
+
+    def validate_target(self, *, subject, target):
+        if not isinstance(target, AssessmentExecutionTarget):
+            raise AssessmentExecutionError("invalid target")
+
+    def recover_completed(self, *, subject, task, target, evidence_dir):
+        self.recovery_calls.append(task.task_id)
+        return None
+
+    def execute(self, *, subject, task, target, evidence_dir):
+        self.execute_calls.append(task.task_id)
+        evidence_dir = Path(evidence_dir)
+        evidence_dir.mkdir(parents=True, exist_ok=True)
+        log_path = evidence_dir / f"{task.task_id.replace('/', '_')}.json"
+        log_path.write_bytes(b"catalog-log")
+        identity = f"sha256:{hashlib.sha256(log_path.read_bytes()).hexdigest()}"
+        return AssessmentResult.create(
+            subject=subject,
+            task=task,
+            observation={
+                "schema_version": 1,
+                "status": "success",
+                "metrics": {"accuracy": 0.625, "stderr": 0.11},
+                "primary_metric": {"scorer": "choice", "metric": "accuracy"},
+                "n_samples": 8,
+                "n_epochs": 1,
+                "n_capped": 0,
+                "reasoning_present": False,
+                "error": None,
+                "error_identity": None,
+            },
+            output={},
+            run_id=f"catalog-{task.task_id}",
+            started_at="2026-09-12T10:00:00Z",
+            completed_at="2026-09-12T10:00:05Z",
+            provenance={
+                "engine": {"name": "inspect_evals-catalog"},
+                "log": {
+                    "format": "json",
+                    "identity": identity,
+                    "name": log_path.name,
+                },
+            },
+        )
+
+
+def test_a_mixed_run_sends_each_task_down_its_own_engine_and_result_path(tmp_path):
+    """One run, two classifications, two engines, two result paths."""
+    engine = FakeEngine()
+    catalog = FakeCatalogEngine()
+
+    summary = _run(
+        tmp_path, engine, inventory=mixed_inventory(), catalog_engine=catalog
+    )
+
+    # Engine path: neither engine ever saw the other's tasks.
+    assert engine.execute_calls == [entry.task.task_id for entry in private_task_entries()]
+    assert catalog.execute_calls == [CATALOG_TASK_ID]
+    assert CATALOG_TASK_ID not in engine.execute_calls
+    assert CATALOG_TASK_ID not in engine.recovery_calls
+
+    # Result path: six scored Gepetto verdicts, one upstream metric block.
+    assert summary.task_total == 6
+    assert summary.pass_count == 6
+    assert {task.task_id for task in summary.tasks} == {
+        entry.task.task_id for entry in private_task_entries()
+    }
+    assert len(summary.catalog_tasks) == 1
+    catalog_summary = summary.catalog_tasks[0]
+    assert catalog_summary.task_id == CATALOG_TASK_ID
+    assert catalog_summary.metrics["accuracy"] == 0.625
+    assert catalog_summary.status == "success"
+    # No verdict and no baseline record: those belong to the other authority.
+    assert not hasattr(catalog_summary, "outcome")
+    assert not hasattr(catalog_summary, "baseline_record_identity")
+
+    # Both matrices are named, and they are different.
+    assert summary.inventory_identity == v1_store_inventory().inventory_identity
+    assert summary.run_inventory_identity == mixed_inventory().inventory_identity
+    assert summary.inventory_identity != summary.run_inventory_identity
+
+
+def test_the_v1_store_never_sees_a_standardized_task(tmp_path):
+    """`one record per entry` still means the six private entries, and only those."""
+    summary = _run(
+        tmp_path,
+        FakeEngine(),
+        inventory=mixed_inventory(),
+        catalog_engine=FakeCatalogEngine(),
+    )
+    candidate = read_candidate(tmp_path / "run")
+    task_ids = {record["task_id"] for record in candidate["records"]}
+    assert task_ids == {entry.task.task_id for entry in private_task_entries()}
+    assert CATALOG_TASK_ID not in task_ids
+    assert candidate["inventory_identity"] == v1_store_inventory().inventory_identity
+    assert candidate["run_inventory_identity"] == mixed_inventory().inventory_identity
+    assert summary.evidence_scope == str((tmp_path / "run").resolve())
+
+
+def test_a_standardized_task_never_reaches_evaluate_task(tmp_path, monkeypatch):
+    """The scoring authority is Gepetto-private, and the dispatch is what keeps it so."""
+    seen: list[str] = []
+    original = runner_module.evaluate_task
+
+    def spy(*, task, result):
+        seen.append(task.task_id)
+        return original(task=task, result=result)
+
+    monkeypatch.setattr(runner_module, "evaluate_task", spy)
+    _run(
+        tmp_path,
+        FakeEngine(),
+        inventory=mixed_inventory(),
+        catalog_engine=FakeCatalogEngine(),
+    )
+    assert seen == [entry.task.task_id for entry in private_task_entries()]
+    assert CATALOG_TASK_ID not in seen
+
+
+def test_the_standardized_task_produces_its_own_durable_evidence(tmp_path):
+    _run(
+        tmp_path,
+        FakeEngine(),
+        inventory=mixed_inventory(),
+        catalog_engine=FakeCatalogEngine(),
+    )
+    scope = (tmp_path / "run" / CATALOG_TASK_ID).resolve()
+    logs = [item for item in scope.iterdir() if item.is_file()]
+    assert len(logs) == 1
+
+
+def test_a_mixed_inventory_without_a_catalog_engine_is_refused(tmp_path):
+    with pytest.raises(AssessmentRunnerError, match="no catalog engine was supplied"):
+        _run(tmp_path, FakeEngine(), inventory=mixed_inventory())
+    assert not (tmp_path / "run" / CATALOG_TASK_ID).exists()
+
+
+def test_a_standardized_task_is_never_routed_through_the_v1_engine(tmp_path):
+    """The refusal names the tasks rather than quietly running them somewhere."""
+    with pytest.raises(AssessmentRunnerError, match=CATALOG_TASK_ID):
+        _run(tmp_path, FakeEngine(), inventory=mixed_inventory())
+
+
+def test_dispatch_is_closed_and_has_no_default_branch():
+    """An unknown classification refuses; it does not fall into private scoring."""
+    private = private_task_entries()[0]
+    assert _dispatch_path(private) == DISPATCH_PRIVATE
+    assert _dispatch_path(CATALOG_ENTRY) == DISPATCH_CATALOG
+
+    class Stub:
+        classification = "private"  # the string, not the enum member
+
+    with pytest.raises(AssessmentRunnerError, match="no dispatch path"):
+        _dispatch_path(Stub())
+    with pytest.raises(AssessmentRunnerError, match="no dispatch path"):
+        _dispatch_path(object())
+
+
+def test_every_classification_the_enum_admits_has_a_dispatch_path():
+    """A sixth classification added later turns this red, not silently private."""
+    covered = {TaskClassification.PRIVATE, TaskClassification.STANDARDIZED}
+    assert set(TaskClassification) == covered
+
+
+def test_the_store_inventory_identity_did_not_move_when_v1_was_retired():
+    """Retiring `v1_task_inventory()` moved no identity, so no record was orphaned.
+
+    Pinned, not derived: the whole point of the accessor split is that the six
+    private entries are byte-identical to what the retired function returned.
+    """
+    assert v1_store_inventory().inventory_identity == (
+        "sha256:c41bf963c84f0314d94d73fc57f244c1f40c885936227ee6db5b7314ceee133d"
+    )
+    assert len(private_task_entries()) == 6
+
+
+def test_the_default_inventory_is_the_single_v2_authority(tmp_path):
+    """No argument means the mixed matrix, which is the only inventory authority."""
+    from Gepetto.E3.assessment import v2_task_inventory
+
+    engine = FakeEngine()
+    with pytest.raises(AssessmentRunnerError, match="no catalog engine was supplied"):
+        run_v1_assessment(
+            subject=subject_values(),
+            endpoint="http://endpoint/v1",
+            evidence_root=tmp_path / "run",
+            engine=engine,
+        )
+    assert v2_task_inventory().requires_inspect_evals is True
+
+
+def test_a_mixed_run_still_selects_cleanly_into_the_v1_baseline(tmp_path):
+    """The V1 store carries on unchanged: six records, and no Stage-2 semantics."""
+    _run(
+        tmp_path,
+        FakeEngine(),
+        inventory=mixed_inventory(),
+        catalog_engine=FakeCatalogEngine(),
+    )
+    summary = _select(tmp_path)
+    assert summary.record_total == 6
+    assert summary.changed is True
+    records = read_records(tmp_path / "baseline.jsonl")
+    assert {record["task_id"] for record in records} == {
+        entry.task.task_id for entry in private_task_entries()
+    }
+    assert all(
+        record["inventory_identity"] == v1_store_inventory().inventory_identity
+        for record in records
+    )
+    validate_active_evidence(tmp_path / "baseline.jsonl", repository_root=tmp_path)

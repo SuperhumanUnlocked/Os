@@ -40,8 +40,8 @@ from Gepetto.E3.assessment import (
     FailureOrigin,
     evaluate_task,
     measure_result,
+    private_task_entries,
     scale_context_task,
-    v1_task_inventory,
 )
 from Gepetto.E3.assessment.inspect_adapter import _semantic_evidence
 
@@ -82,7 +82,7 @@ def subject():
 
 
 def task(task_id):
-    return next(item.task for item in v1_task_inventory().entries if item.task.task_id == task_id)
+    return next(item.task for item in private_task_entries() if item.task.task_id == task_id)
 
 
 def result(

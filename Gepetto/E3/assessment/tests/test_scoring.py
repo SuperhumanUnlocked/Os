@@ -51,7 +51,7 @@ from Gepetto.E3.assessment import (
     FailureOrigin,
     canonical_json,
     evaluate_task,
-    v1_task_inventory,
+    private_task_entries,
 )
 from Gepetto.E3.assessment.scoring import AssessmentEvaluationError
 
@@ -85,7 +85,7 @@ def subject():
 def task(task_id):
     return next(
         item.task
-        for item in v1_task_inventory().entries
+        for item in private_task_entries()
         if item.task.task_id == task_id
     )
 
@@ -494,7 +494,7 @@ def test_every_admitted_private_task_has_a_scorer():
 
     private = {
         item.task.task_id
-        for item in v1_task_inventory().entries
+        for item in private_task_entries()
         if item.classification is TaskClassification.PRIVATE
     }
     assert private == set(_SCORERS)

@@ -50,18 +50,33 @@ from .execution import (
     AssessmentExecutionTarget,
     AssessmentRecovery,
 )
-from .inventory import V1TaskInventory, v1_task_inventory
+from .inventory import (
+    INVENTORY_VERSION,
+    TaskClassification,
+    V1TaskInventory,
+    private_task_entries,
+    v2_task_inventory,
+)
 from .scoring import evaluate_task, measure_result
 
 _SCOPE_MANIFEST = ".assessment-v1-scope.json"
 _CANDIDATE_ARTEFACT = ".assessment-v1-candidate.json"
-_CANDIDATE_SCHEMA_VERSION = 1
+# Version 2 (BL-134 AP-8/1). A run now covers a MIXED matrix while the V1
+# baseline store still holds only the six private tasks, so one identity can
+# no longer describe both. `inventory_identity` stays what it always was --
+# the inventory the RECORDS bind to, which is what selection validates --
+# and `run_inventory_identity` says which matrix actually ran in this scope.
+# A v1 artefact is refused rather than reinterpreted: it cannot answer the
+# second question, and guessing an answer for it would be a fabrication in
+# the artefact selection trusts.
+_CANDIDATE_SCHEMA_VERSION = 2
 _CANDIDATE_FIELDS = frozenset(
     {
         "assessment_run_identity",
         "evidence_scope",
         "inventory_identity",
         "records",
+        "run_inventory_identity",
         "runtime_profile_id",
         "schema_version",
         "subject_identity",
@@ -109,6 +124,46 @@ class AssessmentTaskRunSummary:
 
 
 @dataclass(frozen=True, slots=True)
+class AssessmentCatalogTaskSummary:
+    """Outcome for one STANDARDIZED task: upstream metrics, and no verdict.
+
+    Deliberately NOT an `AssessmentTaskRunSummary`. That one carries
+    `outcome` (pass/fail) and `baseline_record_identity`, and a catalog task has
+    neither: its numbers come from the upstream scorer, and Gepetto's V1
+    baseline store never sees it. Folding the two shapes together would put an
+    upstream accuracy in the same column as a Gepetto pass/fail verdict, which
+    is the exact authority mixing this slice separates.
+    """
+
+    task_id: str
+    task_identity: str
+    run_id: str
+    status: str
+    result_identity: str
+    log_identity: str
+    metrics: Mapping[str, Any]
+    primary_metric: Any
+    n_samples: Any
+    n_capped: Any
+    source_location: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "log_identity": self.log_identity,
+            "metrics": json.loads(canonical_json(self.metrics)),
+            "n_capped": self.n_capped,
+            "n_samples": self.n_samples,
+            "primary_metric": json.loads(canonical_json(self.primary_metric)),
+            "result_identity": self.result_identity,
+            "run_id": self.run_id,
+            "source_location": self.source_location,
+            "status": self.status,
+            "task_id": self.task_id,
+            "task_identity": self.task_identity,
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class AssessmentRunSummary:
     """Deterministic machine and compact human view of persisted scope outcomes."""
 
@@ -121,14 +176,18 @@ class AssessmentRunSummary:
     pass_count: int
     fail_count: int
     tasks: tuple[AssessmentTaskRunSummary, ...]
+    run_inventory_identity: str = ""
+    catalog_tasks: tuple[AssessmentCatalogTaskSummary, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "assessment_run_identity": self.assessment_run_identity,
+            "catalog_tasks": [task.to_dict() for task in self.catalog_tasks],
             "evidence_scope": self.evidence_scope,
             "fail_count": self.fail_count,
             "inventory_identity": self.inventory_identity,
             "pass_count": self.pass_count,
+            "run_inventory_identity": self.run_inventory_identity,
             "runtime_profile_id": self.runtime_profile_id,
             "subject_identity": self.subject_identity,
             "task_total": self.task_total,
@@ -139,13 +198,21 @@ class AssessmentRunSummary:
         outcomes = ", ".join(
             f"{task.task_id}={task.outcome.upper()}" for task in self.tasks
         )
-        return (
+        # Catalog tasks are printed separately and without a verdict, because
+        # they do not have one: an upstream metric is a number, not a pass.
+        catalog = ", ".join(
+            f"{task.task_id}={task.status}" for task in self.catalog_tasks
+        )
+        line = (
             f"Assessment V1 candidate slot={self.runtime_profile_id} "
             f"subject={self.subject_identity} run={self.assessment_run_identity} "
             f"inventory={self.inventory_identity} scope={self.evidence_scope} "
             f"tasks={self.task_total} pass={self.pass_count} fail={self.fail_count} "
             f"| {outcomes}"
         )
+        if catalog:
+            line += f" || catalog({len(self.catalog_tasks)}): {catalog}"
+        return line
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,6 +245,99 @@ class AssessmentSelectionSummary:
             f"run={self.assessment_run_identity} records={self.record_total} "
             f"baseline={self.baseline_path}"
         )
+
+
+# ---------------------------------------------------------------------------
+# BL-134 AP-8/1 -- mixed dispatch
+# ---------------------------------------------------------------------------
+#
+# One matrix, two authorities. A PRIVATE task is executed by the V1 engine and
+# judged by `scoring.evaluate_task`, which is Gepetto-private scoring authority
+# and knows exactly six task ids. A STANDARDIZED task is executed by the catalog
+# engine and reported with the UPSTREAM scorer's own metrics; it never reaches
+# `evaluate_task`, and `_SCORERS` is not widened to make room for it.
+#
+# Both halves of the split matter. Routing only the engine would still funnel a
+# catalog result into `evaluate_task`, where it would fail closed on a missing
+# scorer -- which is a refusal, not a measurement. Routing only the result path
+# would run a catalog dataset through the V1 engine, which cannot construct it.
+
+DISPATCH_PRIVATE = "private"
+DISPATCH_CATALOG = "catalog"
+
+
+def _dispatch_path(entry: Any) -> str:
+    """Which engine and which result path one entry takes. No default branch.
+
+    `is`, not `==`, and no `else` that guesses: a classification this function
+    has never been taught is refused. The alternative -- treating an unknown
+    classification as private -- would hand an unvetted task to Gepetto's own
+    scoring authority, which is the one direction that must never happen by
+    accident.
+    """
+    classification = getattr(entry, "classification", None)
+    if classification is TaskClassification.PRIVATE:
+        return DISPATCH_PRIVATE
+    if classification is TaskClassification.STANDARDIZED:
+        return DISPATCH_CATALOG
+    raise AssessmentRunnerError(
+        f"no dispatch path for task classification {classification!r}; "
+        "the runner refuses rather than defaulting to Gepetto-private scoring"
+    )
+
+
+def v1_store_inventory() -> V1TaskInventory:
+    """The private-only inventory the V1 BASELINE STORE binds to.
+
+    Built here and not handed out by `inventory.py`, on purpose. It is not a
+    second inventory authority -- it is the store's view of the one inventory,
+    and it exists because `validate_run` means "exactly one record per entry"
+    and the V1 store's entries are, and remain, the six private tasks. Its
+    identity is byte-identical to the retired `v1_task_inventory()`, so every
+    record already in `assessment_baseline_v1.jsonl` keeps validating.
+    """
+    return V1TaskInventory.create(
+        version=INVENTORY_VERSION, entries=private_task_entries()
+    )
+
+
+def _catalog_outcome(
+    *,
+    task: AssessmentTask,
+    result: AssessmentResult,
+    source_location: Path,
+) -> AssessmentCatalogTaskSummary:
+    """Map one catalog result through the UPSTREAM numbers it already carries.
+
+    Fail-closed in the same spirit as `_SCORERS`: a result that carries no
+    upstream `metrics` block is refused rather than reported as an empty
+    success. There is no Gepetto scorer standing behind these numbers, so the
+    absence of the upstream ones leaves nothing to report at all.
+    """
+    observation = result.observation
+    if not isinstance(observation, Mapping) or "metrics" not in observation:
+        raise AssessmentRunnerError(
+            f"catalog result for {task.task_id!r} carries no upstream metrics; "
+            "a standardized task is reported from its own scorer or not at all"
+        )
+    log = result.provenance.get("log")
+    if not isinstance(log, Mapping) or not log.get("identity"):
+        raise AssessmentRunnerError(
+            f"catalog result for {task.task_id!r} carries no durable log identity"
+        )
+    return AssessmentCatalogTaskSummary(
+        task_id=task.task_id,
+        task_identity=task.task_identity,
+        run_id=result.run_id,
+        status=str(observation.get("status", "unknown")),
+        result_identity=result.result_identity,
+        log_identity=str(log["identity"]),
+        metrics=observation["metrics"],
+        primary_metric=observation.get("primary_metric"),
+        n_samples=observation.get("n_samples"),
+        n_capped=observation.get("n_capped"),
+        source_location=str(source_location),
+    )
 
 
 def _construct_subject(
@@ -328,6 +488,7 @@ def _candidate_payload(
     *,
     subject: AssessmentSubject,
     inventory: V1TaskInventory,
+    run_inventory: V1TaskInventory,
     evidence_root: Path,
     records: tuple[dict[str, Any], ...],
 ) -> dict[str, Any]:
@@ -336,6 +497,7 @@ def _candidate_payload(
         "evidence_scope": str(evidence_root),
         "inventory_identity": inventory.inventory_identity,
         "records": list(records),
+        "run_inventory_identity": run_inventory.inventory_identity,
         "runtime_profile_id": subject.runtime_profile_id,
         "schema_version": _CANDIDATE_SCHEMA_VERSION,
         "subject_identity": subject.subject_identity,
@@ -423,8 +585,10 @@ def _summary(
     *,
     subject: AssessmentSubject,
     inventory: V1TaskInventory,
+    run_inventory: V1TaskInventory,
     evidence_root: Path,
     records: tuple[dict[str, Any], ...],
+    catalog_tasks: tuple[AssessmentCatalogTaskSummary, ...] = (),
 ) -> AssessmentRunSummary:
     tasks = tuple(
         AssessmentTaskRunSummary(
@@ -450,7 +614,33 @@ def _summary(
         pass_count=passed,
         fail_count=len(tasks) - passed,
         tasks=tasks,
+        run_inventory_identity=run_inventory.inventory_identity,
+        catalog_tasks=catalog_tasks,
     )
+
+
+def _preflight(
+    engine: Any,
+    *,
+    label: str,
+    subject: AssessmentSubject,
+    target: AssessmentExecutionTarget,
+) -> AssessmentExecutionTarget:
+    if not isinstance(engine, AssessmentExecutionEngine):
+        raise AssessmentRunnerError(
+            f"{label} must implement the AssessmentExecutionEngine boundary"
+        )
+    try:
+        bound = engine.preflight_target(subject=subject, target=target)
+        if not isinstance(bound, AssessmentExecutionTarget):
+            raise AssessmentExecutionError(
+                "execution preflight returned a non-canonical target"
+            )
+    except Exception as error:
+        raise AssessmentRunnerError(
+            f"{label} target preflight failed: {error}"
+        ) from error
+    return bound
 
 
 def run_v1_assessment(
@@ -460,8 +650,19 @@ def run_v1_assessment(
     evidence_root: str | Path,
     api_key: str | None = None,
     engine: AssessmentExecutionEngine | None = None,
+    catalog_engine: AssessmentExecutionEngine | None = None,
+    inventory: V1TaskInventory | None = None,
 ) -> AssessmentRunSummary:
-    """Run or resume all six V1 tasks and persist one candidate run.
+    """Run or resume one complete inventory and persist one candidate run.
+
+    THE NAME IS NOW NARROWER THAN THE FUNCTION. Since AP-8/1 this drives a mixed
+    matrix, not "the six V1 tasks"; renaming it is explicitly out of this slice's
+    scope, so the name is reported rather than changed.
+
+    Each entry is dispatched on its `classification` -- PRIVATE through the V1
+    engine and Gepetto's own scorers, STANDARDIZED through the catalog engine and
+    the upstream scorer's metrics. Only the private outcomes reach the V1
+    baseline store, which still means exactly one record per private entry.
 
     The active baseline is never written here. A completed scope is a candidate
     until Canonical Review selects it through `select_v1_assessment`; durable
@@ -474,42 +675,56 @@ def run_v1_assessment(
         raise AssessmentRunnerError(
             f"execution target construction failed: {error}"
         ) from error
-    inventory = v1_task_inventory()
+
+    run_inventory = inventory if inventory is not None else v2_task_inventory()
+    if not isinstance(run_inventory, V1TaskInventory):
+        raise AssessmentRunnerError("inventory must be a V1TaskInventory")
+    paths = {entry.task.task_id: _dispatch_path(entry) for entry in run_inventory.entries}
+    store_inventory = v1_store_inventory()
+
     selected_engine = engine if engine is not None else _default_engine()
-    if not isinstance(selected_engine, AssessmentExecutionEngine):
-        raise AssessmentRunnerError(
-            "engine must implement the AssessmentExecutionEngine boundary"
-        )
-    try:
-        target = selected_engine.preflight_target(
-            subject=bound_subject,
-            target=target,
-        )
-        if not isinstance(target, AssessmentExecutionTarget):
-            raise AssessmentExecutionError(
-                "execution preflight returned a non-canonical target"
+    target = _preflight(
+        selected_engine, label="engine", subject=bound_subject, target=target
+    )
+    catalog_target: AssessmentExecutionTarget | None = None
+    if DISPATCH_CATALOG in paths.values():
+        if catalog_engine is None:
+            standardized = sorted(
+                task_id for task_id, path in paths.items() if path == DISPATCH_CATALOG
             )
-    except Exception as error:
-        raise AssessmentRunnerError(
-            f"execution target preflight failed: {error}"
-        ) from error
+            raise AssessmentRunnerError(
+                f"the inventory admits standardized tasks {standardized} but no "
+                "catalog engine was supplied; the runner will not route them "
+                "through the V1 engine"
+            )
+        catalog_target = _preflight(
+            catalog_engine,
+            label="catalog engine",
+            subject=bound_subject,
+            target=AssessmentExecutionTarget(endpoint=endpoint, api_key=api_key),
+        )
 
     root = Path(evidence_root).resolve()
     if root.exists() and not root.is_dir():
         raise AssessmentRunnerError(f"evidence_root is not a directory: {root}")
-    _bind_scope(root, subject=bound_subject, inventory=inventory)
+    _bind_scope(root, subject=bound_subject, inventory=run_inventory)
 
     outcomes: dict[str, dict[str, Any]] = {}
-    for entry in inventory.entries:
+    catalog_tasks: list[AssessmentCatalogTaskSummary] = []
+    for entry in run_inventory.entries:
         task = entry.task
+        path = paths[task.task_id]
+        private = path == DISPATCH_PRIVATE
+        task_engine = selected_engine if private else catalog_engine
+        task_target = target if private else catalog_target
         phase = "durable recovery"
         try:
             evidence_dir = (root / task.task_id).resolve()
             evidence_dir.mkdir(parents=True, exist_ok=True)
-            recovery = selected_engine.recover_completed(
+            recovery = task_engine.recover_completed(
                 subject=bound_subject,
                 task=task,
-                target=target,
+                target=task_target,
                 evidence_dir=evidence_dir,
             )
             if recovery is not None:
@@ -520,10 +735,10 @@ def run_v1_assessment(
                 )
             else:
                 phase = "execution"
-                result = selected_engine.execute(
+                result = task_engine.execute(
                     subject=bound_subject,
                     task=task,
-                    target=target,
+                    target=task_target,
                     evidence_dir=evidence_dir,
                 )
                 source_location = _execution_source(
@@ -533,13 +748,24 @@ def run_v1_assessment(
 
             phase = "scoring"
             _validate_result(result, subject=bound_subject, task=task)
-            evaluation = evaluate_task(task=task, result=result)
-            outcomes[task.task_identity] = {
-                "result": result,
-                "evaluation": evaluation,
-                "measurement": measure_result(result=result, evaluation=evaluation),
-                "source_location": source_location,
-            }
+            if private:
+                evaluation = evaluate_task(task=task, result=result)
+                outcomes[task.task_identity] = {
+                    "result": result,
+                    "evaluation": evaluation,
+                    "measurement": measure_result(
+                        result=result, evaluation=evaluation
+                    ),
+                    "source_location": source_location,
+                }
+            else:
+                catalog_tasks.append(
+                    _catalog_outcome(
+                        task=task,
+                        result=result,
+                        source_location=source_location,
+                    )
+                )
         except Exception as error:
             if isinstance(error, AssessmentTaskRunError):
                 raise
@@ -548,14 +774,15 @@ def run_v1_assessment(
     try:
         records = create_run_records(
             subject=bound_subject,
-            inventory=inventory,
+            inventory=store_inventory,
             outcomes=outcomes,
         )
         _write_candidate(
             root,
             _candidate_payload(
                 subject=bound_subject,
-                inventory=inventory,
+                inventory=store_inventory,
+                run_inventory=run_inventory,
                 evidence_root=root,
                 records=records,
             ),
@@ -567,9 +794,11 @@ def run_v1_assessment(
 
     return _summary(
         subject=bound_subject,
-        inventory=inventory,
+        inventory=store_inventory,
+        run_inventory=run_inventory,
         evidence_root=root,
         records=records,
+        catalog_tasks=tuple(catalog_tasks),
     )
 
 
@@ -595,7 +824,10 @@ def select_v1_assessment(
     root = Path(evidence_root).resolve()
     repository = Path(repository_root).resolve()
     candidate = read_candidate(root)
-    inventory = v1_task_inventory()
+    # The V1 store's own inventory, not the run's. Selection applies the six
+    # private records to the baseline; the catalog half of a mixed run has no
+    # record here to select.
+    inventory = v1_store_inventory()
     try:
         records = validate_run(candidate["records"], inventory=inventory)
     except BaselineStoreError as error:

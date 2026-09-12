@@ -480,20 +480,23 @@ def catalog_portfolio_entries() -> tuple[TaskInventoryEntry, ...]:
     return tuple(entries)
 
 
-def v1_task_inventory() -> V1TaskInventory:
-    """The six Gepetto-private tasks: the matrix the V1 run pipeline executes.
+def private_task_entries() -> tuple[TaskInventoryEntry, ...]:
+    """The six immutable Gepetto-private entries. An ACCESSOR, not an inventory.
 
-    Unchanged in content since V1, but V2 in schema -- every entry now declares an
-    `output_mode`, which is identity-bearing, so this inventory's identity moved
-    and no V1 record binds to it.
+    BL-134 AP-8/1 retired `v1_task_inventory()`. What it returned was a second
+    `V1TaskInventory` with its own identity and its own version, sitting beside
+    `v2_task_inventory()` -- two matrices, each able to claim it was the one a
+    run covered. There is now exactly one inventory authority,
+    `v2_task_inventory()`, and this returns the entries it is built from.
 
-    It stays six because `run_v1_assessment` drives every entry through one engine
-    and then `scoring._SCORERS`, neither of which can take a catalog task. The four
-    frozen catalog entries are `catalog_portfolio_entries()`, and the ten-entry
-    matrix is `v2_task_inventory()`; wiring that into the run pipeline needs a
-    second dispatch path and is escalated, not assumed (see the WO-5-C report).
+    Deliberately no `inventory_identity`, no version and no selection semantics.
+    A caller that genuinely needs a private-only `V1TaskInventory` -- the V1
+    baseline store is the only one, because its records predate the catalog
+    tasks and its "one record per entry" rule must keep meaning six -- builds it
+    locally from these entries and owns that construction. Handing one back from
+    here would just be `v1_task_inventory()` under a new name.
     """
-    entries = (
+    return (
         TaskInventoryEntry(
             task=_task(
                 task_id="v1-constraint-preservation-json",
@@ -694,19 +697,17 @@ def v1_task_inventory() -> V1TaskInventory:
             source="private:BL-052 operational correct-work anchor",
         ),
     )
-    return V1TaskInventory.create(version=INVENTORY_VERSION, entries=entries)
 
 
 def v2_task_inventory() -> V1TaskInventory:
-    """The complete V2 matrix: six Gepetto-private tasks plus the four catalog ones.
+    """THE inventory: six Gepetto-private tasks plus the four frozen catalog ones.
 
-    This is the inventory BL-134 AP-6 freezes, and the one whose
-    `requires_inspect_evals` is `True`. It is deliberately a separate accessor
-    rather than a widened `v1_task_inventory()`: admitting a catalog task into the
-    matrix the run pipeline iterates would redefine what a complete run is, and
-    that decision is not this slice's to take.
+    Since AP-8/1 this is the only inventory authority in the package. The run
+    pipeline iterates it and dispatches per entry on `classification`, so the
+    matrix no longer has to be narrowed to whatever one engine and one scorer map
+    could take between them.
     """
     return V1TaskInventory.create(
         version=INVENTORY_VERSION,
-        entries=v1_task_inventory().entries + catalog_portfolio_entries(),
+        entries=private_task_entries() + catalog_portfolio_entries(),
     )
