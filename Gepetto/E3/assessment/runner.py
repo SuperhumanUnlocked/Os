@@ -37,6 +37,7 @@ from .baseline_store import (
     BaselineStoreError,
     create_run_records,
     replace_active_run,
+    validate_draw,
     validate_run,
 )
 from .contracts import (
@@ -71,7 +72,7 @@ from .observation import (
     validate_pre_observation,
 )
 from .records import TestDepthDecision, derive_test_depth, scratch_dir_name_for
-from .rollup import rollup_from_run
+from .rollup import DrawOutcomes, DrawTaskOutcome, rollup_from_run
 from .scoring import evaluate_task, measure_result
 
 _SCOPE_MANIFEST = ".assessment-v1-scope.json"
@@ -580,6 +581,70 @@ def read_candidate(evidence_root: str | Path) -> dict[str, Any]:
     if not isinstance(payload["records"], list):
         raise AssessmentRunnerError(f"candidate records must be a list: {artefact}")
     return dict(payload)
+
+
+def read_draw(evidence_root: str | Path) -> DrawOutcomes:
+    """Read one evidence scope as a DRAW: a completed run that may cast votes.
+
+    BL-134 AP-11-V WO-21. VALID and COMPLETED are not this function's opinion.
+    They are the two answers the package already gives:
+
+      * COMPLETED is `read_candidate`'s -- the scope holds the candidate
+        artefact, whole, at the schema version this runner writes. Its own
+        refusal says exactly that: "evidence scope holds no completed candidate
+        run". A scope still being executed has no such artefact and votes on
+        nothing.
+      * VALID is `validate_draw`'s -- every record is a V1 baseline record with
+        its own identity recomputed, the records are ONE run of one subject, and
+        `assessment_run_identity` is derived from the records rather than
+        trusted, so two runs cannot be spliced into a second opinion.
+
+    Then the candidate's own top-level metadata must agree with its records, the
+    same four fields `select_v1_assessment` proves before it touches the active
+    baseline.
+
+    THE DECLARED `evidence_scope` IS NOT REQUIRED TO BE THE DIRECTORY READ. A
+    draw is evidence, and evidence gets preserved somewhere other than the
+    scratch directory it was produced in; refusing a moved draw would discard a
+    measured vote over a path. Selection still demands the match, because
+    `select_v1_assessment` is where a scope becomes active truth and that is the
+    right place to insist on it.
+
+    THE DURABLE LOGS ARE NOT RE-HASHED HERE, for the same reason: a preserved
+    draw may travel without them. `_candidate_source` stays selection's gate on
+    the run whose numbers are being adopted; a draw contributes no numbers.
+
+    Only pass/fail and the task definition each vote was cast against come out.
+    Every measured number stays behind in the scope it was measured in.
+    """
+    payload = read_candidate(evidence_root)
+    try:
+        records = validate_draw(payload["records"])
+    except BaselineStoreError as error:
+        raise AssessmentRunnerError(f"evidence scope is not a valid draw: {error}") from error
+    for field in (
+        "runtime_profile_id",
+        "subject_identity",
+        "inventory_identity",
+        "assessment_run_identity",
+    ):
+        if payload[field] != records[0][field]:
+            raise AssessmentRunnerError(
+                f"draw {field} disagrees with its own records: "
+                f"{payload[field]!r} declared, {records[0][field]!r} recorded"
+            )
+    return DrawOutcomes(
+        draw_id=records[0]["assessment_run_identity"],
+        subject_identity=records[0]["subject_identity"],
+        outcomes=tuple(
+            DrawTaskOutcome(
+                task_id=record["task_id"],
+                task_identity=record["task_identity"],
+                passed=bool(record["task_success"]),
+            )
+            for record in records
+        ),
+    )
 
 
 def _candidate_source(record: Mapping[str, Any], *, scope: Path) -> Path:
