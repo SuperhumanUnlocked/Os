@@ -1292,6 +1292,7 @@ def test_a_real_mixed_run_yields_a_stack_qualifiable_rollup(tmp_path):
 
     record = QualificationRecord.create(
         subject_identity=summary.subject.subject_identity,
+        model_artifact=summary.subject.model_artifact,
         dimension_outcomes=summary.dimension_outcomes,
         container_image_ref="registry/vllm:0.11.0",
         observed_image_id=summary.provenance.pre.image_id,

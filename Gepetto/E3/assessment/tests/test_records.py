@@ -92,6 +92,7 @@ def depth_decision() -> TestDepthDecision:
 def record(**overrides) -> QualificationRecord:
     values = {
         "subject_identity": SUBJECT_DIGEST,
+        "model_artifact": "ocicek/Qwen3.6-27B-NVFP4",
         "dimension_outcomes": (
             outcome(),
             outcome(dimension="tool_agent_capability", output_mode="structured"),

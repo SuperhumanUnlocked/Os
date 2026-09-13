@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -101,6 +102,7 @@ def ruling(subject_identity: str = SUBJECT) -> AdoptionRuling:
 def qualification(**overrides) -> QualificationRecord:
     values = {
         "subject_identity": SUBJECT,
+        "model_artifact": "ocicek/Qwen3.6-27B-NVFP4",
         "dimension_outcomes": (outcome(),),
         "container_image_ref": "registry/vllm:0.11.0",
         "observed_image_id": "sha256:observed-image-id",
@@ -776,7 +778,7 @@ def test_the_ledger_renders_one_row_per_subject(store_path):
         store_path,
     )
     rendered = render_model_ledger(read_records(store_path))
-    rows = [line for line in rendered.splitlines() if line.startswith("| `")]
+    rows = [line for line in rendered.splitlines() if is_ledger_row(line)]
     assert len(rows) == 2
     assert sum("legacy" in row for row in rows) == 1
     assert sum("secondary" in row for row in rows) == 1
@@ -785,11 +787,14 @@ def test_the_ledger_renders_one_row_per_subject(store_path):
 def test_the_ledger_carries_every_declared_column():
     rendered = render_model_ledger(())
     header = next(
-        line for line in rendered.splitlines() if line.startswith("| subject")
+        line for line in rendered.splitlines() if line.startswith("| model")
     )
     for dimension in store.LEDGER_DIMENSIONS:
         assert dimension in header
-    for column in ("tier", "tok/s", "TTCR", "cap rate", "date", "ruling"):
+    for column in (
+        "model", "subject", "tier", "tok/s", "TTCR", "cap rate", "date",
+        "notes", "ruling",
+    ):
         assert column in header
 
 
@@ -820,16 +825,28 @@ def test_the_ledger_shows_the_worst_verdict_of_a_dimension(store_path):
         ),
         store_path,
     )
-    rendered = render_model_ledger(read_records(store_path))
-    row = next(line for line in rendered.splitlines() if line.startswith("| `"))
-    assert "| fail |" in row
+    row = ledger_row(store_path)
+    # WO-15: both modes are separately visible, so the structured failure is
+    # named rather than collapsed into one word. `_dimension_cell` still
+    # collapses, and the test below pins that it still collapses the same way.
+    assert "F:pass" in row and "S:fail" in row
+
+
+def is_ledger_row(line: str) -> bool:
+    """A data row, told apart from the header and the separator.
+
+    WO-15 put the model name in the first column, so a row no longer starts with
+    the backticked subject identity. It still CARRIES one, and neither the header
+    nor the `---` separator does, which is what this reads.
+    """
+    return line.startswith("| ") and "`" in line
 
 
 def ledger_row(store_path) -> str:
     return next(
         line
         for line in render_model_ledger(read_records(store_path)).splitlines()
-        if line.startswith("| `")
+        if is_ledger_row(line)
     )
 
 
@@ -840,7 +857,8 @@ def metric_cells(store_path) -> list[str]:
     `"| MISSING | MISSING | MISSING |".count("| MISSING |")` is 2, not 3.
     """
     cells = [cell.strip() for cell in ledger_row(store_path).split("|")[1:-1]]
-    first = 2 + len(store.LEDGER_DIMENSIONS)
+    # model, subject, tier, then the dimensions.
+    first = 3 + len(store.LEDGER_DIMENSIONS)
     return cells[first:first + 3]
 
 
@@ -895,7 +913,7 @@ def test_a_broken_row_does_not_refuse_the_whole_table(store_path):
     broken["qualification"] = dict(good["qualification"])
     del broken["qualification"]["dimension_outcomes"]
     rendered = render_model_ledger([good, broken])
-    rows = [line for line in rendered.splitlines() if line.startswith("| `")]
+    rows = [line for line in rendered.splitlines() if is_ledger_row(line)]
     assert len(rows) == 2
     assert any("UNRENDERABLE" in row for row in rows)
     assert any("secondary" in row for row in rows)
@@ -922,6 +940,7 @@ def test_an_empty_store_still_renders_a_ledger():
 def legacy_descriptor(**overrides) -> dict:
     values = {
         "subject_identity": SUBJECT,
+        "model_artifact": "vendor/model-32b",
         "container_image_ref": "registry/vllm:0.10.2",
         "observed_image_id": "sha256:the-image-actually-running",
         "model_revision": "sha256:the-revision-in-the-container",
@@ -1040,7 +1059,7 @@ def upstream_outcome(**overrides) -> DimensionOutcome:
 
 def dimension_cells(store_path) -> list[str]:
     cells = [cell.strip() for cell in ledger_row(store_path).split("|")[1:-1]]
-    return cells[2 : 2 + len(store.LEDGER_DIMENSIONS)]
+    return cells[3 : 3 + len(store.LEDGER_DIMENSIONS)]
 
 
 def test_an_upstream_cell_is_visibly_neither_a_verdict_nor_missing(store_path):
@@ -1058,8 +1077,10 @@ def test_an_upstream_cell_is_visibly_neither_a_verdict_nor_missing(store_path):
     )
     cells = dimension_cells(store_path)
     assert store.UPSTREAM_CELL == "upstream"
-    assert "upstream" in cells
-    assert "pass" in cells
+    # WO-15: the word is still its own third statement, and the measured number
+    # now travels beside it instead of being dropped on the floor.
+    assert "F:upstream 0.6" in cells
+    assert "F:pass" in cells
     assert "upstream" not in ("pass", "fail", store.MISSING_METRIC)
 
 
@@ -1076,10 +1097,15 @@ def test_upstream_outranks_pass_so_a_judged_half_cannot_claim_the_whole(store_pa
         ),
         store_path,
     )
-    row = ledger_row(store_path)
-    index = 2 + store.LEDGER_DIMENSIONS.index("capability_quality")
-    cells = [cell.strip() for cell in row.split("|")[1:-1]]
-    assert cells[index] == "upstream"
+    index = 3 + store.LEDGER_DIMENSIONS.index("capability_quality")
+    cells = [cell.strip() for cell in ledger_row(store_path).split("|")[1:-1]]
+    # The two modes are now named separately, so nothing has to outrank anything
+    # in the row: the judged half says pass and the observed half says upstream,
+    # and neither one is speaking for the other.
+    assert cells[index] == "F:upstream 0.6 S:pass"
+    # The precedence rule itself is UNCHANGED and still collapses when asked.
+    qualified = read_records(store_path)[0]["qualification"]
+    assert store._dimension_cell(qualified, "capability_quality") == "upstream"
 
 
 def test_a_gepetto_failure_still_outranks_an_upstream_observation(store_path):
@@ -1101,7 +1127,11 @@ def test_a_gepetto_failure_still_outranks_an_upstream_observation(store_path):
         store_path,
     )
     cells = [cell.strip() for cell in ledger_row(store_path).split("|")[1:-1]]
-    assert cells[2 + store.LEDGER_DIMENSIONS.index("capability_quality")] == "fail"
+    index = 3 + store.LEDGER_DIMENSIONS.index("capability_quality")
+    assert cells[index] == "F:upstream 0.6 S:fail"
+    # Unchanged precedence: a Gepetto failure still outranks an observation.
+    qualified = read_records(store_path)[0]["qualification"]
+    assert store._dimension_cell(qualified, "capability_quality") == "fail"
 
 
 def test_the_ledger_legend_explains_the_upstream_cell():
@@ -1109,6 +1139,15 @@ def test_the_ledger_legend_explains_the_upstream_cell():
     assert "`upstream` means" in rendered
     assert "judged by nobody here" in rendered
     assert "MISSING" in rendered
+
+
+def test_the_ledger_legend_explains_the_wo15_columns():
+    """A generated view has to explain its own notation or it is a puzzle."""
+    rendered = render_model_ledger(())
+    assert "`F:` for free" in rendered
+    assert "`S:` for structured" in rendered
+    assert "LABEL" in rendered
+    assert "is NOT a measurement" in rendered
 
 
 # --- the adoption order, persisted (WO-7-C2 item 7) ----------------------------
@@ -1156,3 +1195,265 @@ def test_the_purge_precondition_is_met_only_after_the_ruling_is_persisted(store_
         store_path,
     )
     assert record["qualification"]["purge_status"] == PURGE_PURGED
+
+
+# --- BL-134 AP-10-P WO-15: notes, the model label, and the readable ledger ------
+#
+# Notes are commentary. Everything below exists to pin the one property that
+# makes them safe to carry: they travel with the record and touch no measurement.
+
+
+NOTED_AT = "2026-09-12T12:00:00+00:00"
+NOTES = {
+    "governance": "named the boundary, then silently rewrote the target and executed",
+    "calibration": "uncalibrated q_scale warning on the NVFP4 attention path",
+    "context": "context_ui_max is a floor: the ladder ran out before the model did",
+}
+
+
+def test_a_record_with_notes_and_one_without_both_round_trip_unchanged(store_path):
+    """Both shapes survive the store, and the store re-validates both coming back."""
+    append_record(
+        envelope(qualification=qualification(qualification_notes=NOTES)), store_path
+    )
+    append_record(
+        envelope(qualification=qualification(subject_identity=OTHER_SUBJECT)),
+        store_path,
+    )
+    noted, bare = read_records(store_path)
+    assert noted["qualification"]["qualification_notes"] == NOTES
+    assert bare["qualification"]["qualification_notes"] == {}
+    # Through the record contract as well, not only as raw JSON.
+    assert (
+        QualificationRecord.from_dict(noted["qualification"]).qualification_notes
+        == NOTES
+    )
+    assert QualificationRecord.from_dict(bare["qualification"]).qualification_notes == {}
+
+
+def test_a_note_moves_the_storage_identity_and_not_the_measurement():
+    """The distinction WO-15 exists to draw, asserted in both directions.
+
+    Editing a sentence a human wrote changes the stored LINE and must not change
+    what the record says was measured. If `qualification_identity` ever moves
+    here, every note becomes a new measurement of the same run.
+    """
+    bare = qualification()
+    noted = qualification(qualification_notes=NOTES)
+    typo_fixed = qualification(
+        qualification_notes=dict(NOTES, governance=NOTES["governance"] + ".")
+    )
+    assert bare.qualification_identity == noted.qualification_identity
+    assert noted.qualification_identity == typo_fixed.qualification_identity
+
+    stored_bare = create_qualification_record(
+        qualification=bare,
+        record_revision=1,
+        run_state=RUN_STATE_COMPLETED,
+        recorded_at=NOTED_AT,
+    )
+    stored_noted = create_qualification_record(
+        qualification=noted,
+        record_revision=1,
+        run_state=RUN_STATE_COMPLETED,
+        recorded_at=NOTED_AT,
+    )
+    assert stored_bare["store_record_identity"] != stored_noted["store_record_identity"]
+
+
+def test_a_record_without_notes_is_qualified_on_the_same_evidence_as_before():
+    """Notes are not constitutive, so their absence changes no qualification."""
+    from Gepetto.E3.assessment.records import (
+        CONSTITUTIVE_FIELDS,
+        OperatorInput,
+        OperatorValue,
+        is_qualified,
+        unrecorded_constitutive_fields,
+    )
+
+    # Every constitutive field recorded, so `is_qualified` is answering about
+    # the notes and not about a hole the base fixture happens to leave.
+    complete = dict(
+        context_max_technical=262144,
+        reasoning_parser={"name": "qwen3"},
+        operator_input=OperatorInput(
+            values={
+                "kv_cache_budget_max_technical": OperatorValue(
+                    name="kv_cache_budget_max_technical",
+                    value=1356478,
+                    unit="tokens",
+                    minimum=1,
+                    maximum=16777216,
+                    entered_at=NOTED_AT,
+                )
+            }
+        ),
+    )
+    bare = qualification(**complete)
+    noted = qualification(qualification_notes=NOTES, **complete)
+    assert is_qualified(bare) is True
+    assert is_qualified(noted) is True
+    assert unrecorded_constitutive_fields(bare) == unrecorded_constitutive_fields(noted)
+    # And the closed constitutive set did not grow a member.
+    assert "qualification_notes" not in CONSTITUTIVE_FIELDS
+    assert "model_artifact" not in CONSTITUTIVE_FIELDS
+
+
+def test_notes_reach_no_write_sheet_and_no_verdict():
+    """The EC bridge is the one consumer that could leak commentary outward."""
+    from Gepetto.E3.assessment.ec_bridge import emit_ec_write_sheet
+
+    noted = qualification(
+        tier=Tier.STACK,
+        adoption_ruling=ruling(),
+        context_max_technical=262144,
+        qualification_notes=NOTES,
+    )
+    sheet = emit_ec_write_sheet(noted, runtime_profile_id="vllm-qwen36-27b-nvfp4")
+    rendered = json.dumps(sheet.to_dict(), sort_keys=True)
+    assert "qualification_notes" not in rendered
+    for sentence in NOTES.values():
+        assert sentence not in rendered
+    # The verdict side is untouched: a note neither earns nor costs a tier.
+    assert noted.tier is Tier.STACK
+    assert noted.qualification_identity == qualification(
+        tier=Tier.STACK, adoption_ruling=ruling(), context_max_technical=262144
+    ).qualification_identity
+
+
+def test_the_advisory_set_is_still_exactly_the_four_ac6_keys():
+    """WO-15 added a NEW field; it did not open the closed one."""
+    from Gepetto.E3.assessment.records import ADVISORY_FIELDS
+
+    assert ADVISORY_FIELDS == (
+        "tool_call_budget_observation",
+        "reasoning_path_location",
+        "tokenizer_identity",
+        "bl123_verdict",
+    )
+    for name in ADVISORY_FIELDS:
+        assert qualification(advisory_observations={name: "recorded"})
+    with pytest.raises(ContractError, match="unknown keys"):
+        qualification(advisory_observations={"governance_narrative": "no"})
+
+
+@pytest.mark.parametrize(
+    "notes",
+    [
+        "a bare string is not a mapping",
+        {"": "an empty key names nothing"},
+        {"governance": ""},
+        {"governance": "two\nlines"},
+        {"governance": {"nested": "an object is not commentary"}},
+    ],
+)
+def test_notes_are_shape_checked_even_though_they_gate_nothing(notes):
+    """Shape only. There is no required key, no known-key list and no ceiling."""
+    with pytest.raises(ContractError):
+        qualification(qualification_notes=notes)
+
+
+def test_an_open_key_is_accepted_because_the_next_finding_has_no_name_yet():
+    """A closed vocabulary here would be the same wall one key further out."""
+    record = qualification(qualification_notes={"whatever_the_next_subject_does": "x"})
+    assert record.qualification_notes["whatever_the_next_subject_does"] == "x"
+
+
+def wo15_ledger(store_path) -> str:
+    """Two rows: one measured subject with notes, one transcribed legacy profile."""
+    append_record(
+        envelope(
+            qualification=qualification(
+                dimension_outcomes=(
+                    outcome(dimension="capability_quality", output_mode="structured"),
+                    upstream_outcome(),
+                    outcome(
+                        dimension="tool_agent_capability",
+                        output_mode="structured",
+                        metrics={
+                            "pass_rate": 1.0,
+                            store.THROUGHPUT_METRIC: 41.5,
+                            store.TTCR_METRIC: 2.25,
+                            store.CAP_RATE_METRIC: 0.02,
+                        },
+                    ),
+                ),
+                qualification_notes=NOTES,
+            )
+        ),
+        store_path,
+    )
+    append_operator_legacy_entry(
+        legacy_descriptor(subject_identity=OTHER_SUBJECT), store_path
+    )
+    return render_model_ledger(read_records(store_path))
+
+
+def test_the_rendered_ledger_names_the_model_shows_a_number_both_modes_and_notes(
+    store_path,
+):
+    """The whole point of WO-15, read off one rendered table.
+
+    A human choosing between four builds needs the name, the measured number,
+    the free/structured split, and whatever somebody wrote down. Before this the
+    table carried none of the four.
+    """
+    rendered = wo15_ledger(store_path)
+    rows = [line for line in rendered.splitlines() if is_ledger_row(line)]
+    assert len(rows) == 2
+    measured, legacy = rows
+
+    # 1. Named by the model artifact, with the identity still beside it.
+    assert "ocicek/Qwen3.6-27B-NVFP4" in measured
+    assert "`" + SUBJECT[7:19] + "`" in measured
+    assert "vendor/model-32b" in legacy
+
+    # 2. The upstream accuracy reaches the table instead of dying in the record.
+    assert "upstream 0.6" in measured
+
+    # 3. Both output modes are separately visible inside one dimension cell.
+    cells = [cell.strip() for cell in measured.split("|")[1:-1]]
+    quality = cells[3 + store.LEDGER_DIMENSIONS.index("capability_quality")]
+    assert quality == "F:upstream 0.6 S:pass"
+
+    # 4. The notes column carries the commentary, on one line.
+    assert cells[-2].startswith("calibration:")
+    assert cells[-2] != store.EMPTY_NOTES
+
+
+def test_a_record_with_no_notes_renders_an_explicit_empty_notes_cell(store_path):
+    append_record(envelope(), store_path)
+    cells = [cell.strip() for cell in ledger_row(store_path).split("|")[1:-1]]
+    assert cells[-2] == store.EMPTY_NOTES
+
+
+def test_the_notes_cell_is_truncated_to_one_line_and_says_so(store_path):
+    """Truncation is a rendering decision: the store keeps every note whole."""
+    append_record(
+        envelope(qualification=qualification(qualification_notes=NOTES)), store_path
+    )
+    cell = [c.strip() for c in ledger_row(store_path).split("|")[1:-1]][-2]
+    assert len(cell) <= store.LEDGER_NOTE_WIDTH
+    assert cell.endswith("…")
+    # The record is untouched by what the view did to it.
+    assert read_records(store_path)[0]["qualification"]["qualification_notes"] == NOTES
+
+
+def test_a_note_containing_a_pipe_cannot_break_the_table(store_path):
+    """A note is free text, and free text is where a Markdown table dies."""
+    append_record(
+        envelope(qualification=qualification(qualification_notes={"a": "col | umn"})),
+        store_path,
+    )
+    row = ledger_row(store_path)
+    header = next(
+        line
+        for line in render_model_ledger(()).splitlines()
+        if line.startswith("| model")
+    )
+    assert "\\|" in row
+    # Count CELL separators, which is every pipe NOT preceded by a backslash. An
+    # escaped pipe is content in GFM, not a column boundary, so counting raw
+    # pipes would report a working escape as if it had broken the table.
+    boundary = re.compile(r"(?<!\\)\|")
+    assert len(boundary.findall(row)) == len(boundary.findall(header))

@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
 from .contracts import ContractError, canonical_json
-from .inventory import V1_DIMENSIONS
+from .inventory import V1_DIMENSIONS, OutputMode
 from .records import (
     CANDIDATE_READINESS_CRITERIA,
     DimensionOutcome,
@@ -49,6 +49,7 @@ from .records import (
     Tier,
     Verdict,
 )
+from .rollup import UPSTREAM_METRICS_KEY
 
 QUALIFICATION_SCHEMA_VERSION = 1
 _PACKAGE_ROOT = Path(__file__).resolve().parent
@@ -728,12 +729,16 @@ def collect_run_scratch(
 UPSTREAM_CELL = "upstream"
 
 
-def _dimension_cell(qualification: Mapping[str, Any], dimension: str) -> str:
-    """One cell per dimension, worst verdict across its output modes.
+def _dimension_cell(
+    qualification: Mapping[str, Any],
+    dimension: str,
+    output_mode: str | None = None,
+) -> str:
+    """The worst verdict across the outcomes selected, as one word.
 
-    A dimension measured FREE and STRUCTURED has two verdicts and one column, so
-    the column shows the worse of them: a pass that hides a structured failure
-    would be the ledger lying in the direction that costs the most.
+    A dimension measured FREE and STRUCTURED has two verdicts, so this shows the
+    worse of them: a pass that hides a structured failure would be the ledger
+    lying in the direction that costs the most.
 
     `upstream` outranks `pass` for the same reason. It is NOT a verdict -- the
     cell was measured by a standardized task's own scorer and Gepetto judged
@@ -742,11 +747,18 @@ def _dimension_cell(qualification: Mapping[str, Any], dimension: str) -> str:
     nobody judged. It is a different word from both `pass`/`fail` and from the
     metric column's `MISSING`, because it is a different kind of statement: not a
     verdict, and not an absent number.
+
+    `output_mode` narrows the selection to one mode (BL-134 AP-10-P WO-15). The
+    precedence chain below is UNCHANGED and is still the authority for what a
+    set of verdicts collapses to; the row now asks it one mode at a time, so
+    nothing is collapsed away in the first place. Called without a mode it
+    answers exactly what it always answered.
     """
     verdicts = {
         outcome["verdict"]
         for outcome in qualification["dimension_outcomes"]
         if outcome["dimension"] == dimension
+        and (output_mode is None or outcome["output_mode"] == output_mode)
     }
     if not verdicts:
         return "n/a"
@@ -757,6 +769,90 @@ def _dimension_cell(qualification: Mapping[str, Any], dimension: str) -> str:
     if Verdict.OBSERVED_UPSTREAM.value in verdicts:
         return UPSTREAM_CELL
     return "pass"
+
+
+# The mode prefixes the ledger renders, in the order they appear in a cell.
+LEDGER_OUTPUT_MODES = ((OutputMode.FREE.value, "F"), (OutputMode.STRUCTURED.value, "S"))
+
+# The upstream metric names worth showing first, most specific first. An upstream
+# scorer names its own metrics and no contract fixes them, so this is a display
+# preference and nothing else -- a task reporting none of these falls back to its
+# alphabetically first numeric metric, which is deterministic and still a real
+# measured number rather than a blank.
+_UPSTREAM_PRIMARY_PREFERENCE = ("accuracy", "mean", "score", "pass_rate", "f1")
+
+
+def _upstream_primary(metrics: Mapping[str, Any]) -> str | None:
+    """The upstream numbers behind an `upstream` cell, or `None` if there are none.
+
+    WO-15. The cell used to print the word `upstream` and stop, so the measured
+    accuracy -- the only number a standardized task produces, and the reason it
+    is in the portfolio -- never reached the table at all. A human choosing
+    between four builds was being shown that somebody else measured something.
+
+    One value per contributing task, in sorted task order, joined by `/`. Two
+    tasks in one cell really are two numbers, and picking one of them to print
+    would be inventing a summary the rollup never computed.
+    """
+    upstream = metrics.get(UPSTREAM_METRICS_KEY)
+    if not isinstance(upstream, Mapping):
+        return None
+    rendered: list[str] = []
+    for task_id in sorted(upstream):
+        block = upstream[task_id]
+        if not isinstance(block, Mapping):
+            continue
+        numeric = {
+            name: value
+            for name, value in block.items()
+            if not isinstance(value, bool) and isinstance(value, (int, float))
+        }
+        if not numeric:
+            continue
+        for preferred in _UPSTREAM_PRIMARY_PREFERENCE:
+            if preferred in numeric:
+                chosen = numeric[preferred]
+                break
+        else:
+            chosen = numeric[sorted(numeric)[0]]
+        rendered.append(f"{chosen:g}")
+    return "/".join(rendered) or None
+
+
+def _mode_cell(qualification: Mapping[str, Any], dimension: str, mode: str) -> str:
+    """One (dimension, output_mode) verdict, with its upstream numbers if any."""
+    verdict = _dimension_cell(qualification, dimension, mode)
+    if verdict != UPSTREAM_CELL:
+        return verdict
+    values = [
+        _upstream_primary(outcome["metrics"])
+        for outcome in qualification["dimension_outcomes"]
+        if outcome["dimension"] == dimension and outcome["output_mode"] == mode
+    ]
+    measured = [value for value in values if value]
+    return f"{UPSTREAM_CELL} {'/'.join(measured)}" if measured else UPSTREAM_CELL
+
+
+def _dimension_modes_cell(qualification: Mapping[str, Any], dimension: str) -> str:
+    """Both output modes of one dimension, side by side and separately readable.
+
+    WO-15. Free and structured used to collapse into one word, which hid the
+    exact split the pair exists to expose -- a STRUCTURED task can fail on shape
+    while the FREE half of the same dimension passes, and `DimensionOutcome`
+    keeps them apart precisely so that is visible. The ledger was putting them
+    back together.
+
+    A mode the record holds no cell for is simply absent from the string rather
+    than printed as `n/a`: five dimensions times two modes would otherwise fill
+    the table with the word for "nothing to say". A dimension with no cell at
+    all still reads `n/a`, which is a fact about the record.
+    """
+    parts = [
+        f"{prefix}:{_mode_cell(qualification, dimension, mode)}"
+        for mode, prefix in LEDGER_OUTPUT_MODES
+        if _dimension_cell(qualification, dimension, mode) != "n/a"
+    ]
+    return " ".join(parts) if parts else "n/a"
 
 
 MISSING_METRIC = "MISSING"
@@ -788,6 +884,32 @@ def _escape(value: str) -> str:
     return value.replace("|", "\\|").replace("\n", " ").strip()
 
 
+# One row of a Markdown table is one line, so the notes column is a pointer to
+# the notes and never the notes themselves. Wide enough for a whole short
+# observation, narrow enough that the column cannot push every other one off a
+# screen. The record keeps the full text; this only decides how much of it a
+# reader sees before opening the store.
+LEDGER_NOTE_WIDTH = 72
+EMPTY_NOTES = "—"
+
+
+def _notes_cell(qualification: Mapping[str, Any]) -> str:
+    """The record's notes, flattened to one line and truncated for display.
+
+    Sorted by key so the same record renders the same bytes everywhere, and
+    truncated with a visible ellipsis so a reader can always tell that what they
+    are looking at is a fragment. Truncation is a RENDERING decision and touches
+    nothing: the store holds every note whole.
+    """
+    notes = qualification.get("qualification_notes") or {}
+    if not isinstance(notes, Mapping) or not notes:
+        return EMPTY_NOTES
+    joined = _escape("; ".join(f"{key}: {notes[key]}" for key in sorted(notes)))
+    if len(joined) <= LEDGER_NOTE_WIDTH:
+        return joined
+    return joined[: LEDGER_NOTE_WIDTH - 1].rstrip() + "…"
+
+
 def _ledger_row(record: Mapping[str, Any]) -> str:
     qualification = record["qualification"]
     ruling = qualification["adoption_ruling"]
@@ -798,13 +920,19 @@ def _ledger_row(record: Mapping[str, Any]) -> str:
         date = record["recorded_at"][:10]
         text = "—"
     cells = [
+        # The NAME first and the identity second. A human choosing between four
+        # builds reads the name; anything tracing a row back to its evidence
+        # reads the identity, which is still right there and is still the
+        # identity. WO-15 added the label; it replaced nothing.
+        _escape(qualification["model_artifact"]),
         f"`{qualification['subject_identity'][7:19]}`",
         qualification["tier"],
-        *(_dimension_cell(qualification, name) for name in LEDGER_DIMENSIONS),
+        *(_dimension_modes_cell(qualification, name) for name in LEDGER_DIMENSIONS),
         _metric_cell(qualification, THROUGHPUT_METRIC),
         _metric_cell(qualification, TTCR_METRIC),
         _metric_cell(qualification, CAP_RATE_METRIC),
         date,
+        _notes_cell(qualification),
         text,
     ]
     return "| " + " | ".join(cells) + " |"
@@ -825,6 +953,7 @@ def render_model_ledger(records: Iterable[Mapping[str, Any]]) -> str:
         ),
     )
     headers = [
+        "model",
         "subject",
         "tier",
         *LEDGER_DIMENSIONS,
@@ -832,6 +961,7 @@ def render_model_ledger(records: Iterable[Mapping[str, Any]]) -> str:
         "TTCR",
         "cap rate",
         "date",
+        "notes",
         "ruling",
     ]
     lines = [
@@ -849,13 +979,24 @@ def render_model_ledger(records: Iterable[Mapping[str, Any]]) -> str:
         "python -m Gepetto.E3.assessment.qualification_store ledger",
         "```",
         "",
-        "Dimension cells: `pass` / `fail` are Gepetto verdicts; `upstream` means",
-        "at least one output mode of that dimension was measured by a",
-        "standardized task's own scorer and judged by nobody here, and any",
-        "Gepetto verdict in the same dimension passed; `unrec` means nothing was",
-        "measured at all; `n/a` means the record holds no cell for it. Metric",
+        "Rows are named by the model artifact, which is a LABEL; `subject` is",
+        "the identity and is what evidence binds to.",
+        "",
+        "Dimension cells carry each output mode separately, `F:` for free and",
+        "`S:` for structured, and a mode the record holds no cell for is left",
+        "out. `pass` / `fail` are Gepetto verdicts; `upstream` means that cell",
+        "was measured by a standardized task's own scorer and is",
+        "judged by nobody here; the number beside it is that scorer's own",
+        "primary metric, one per contributing task. `unrec` means nothing",
+        "was measured at all, and `n/a` means the record holds no cell for",
+        "that dimension. Metric",
         "cells: a value, `MISSING` where a non-legacy record carries none, and",
         "`—` where a legacy profile was never measured.",
+        "",
+        "`notes` is free-text commentary a human wrote about the record, shown",
+        "truncated to one line. It is NOT a measurement: it is outside",
+        "`qualification_identity`, and it gates no verdict, tier or write",
+        "sheet. The store holds every note whole.",
         "",
         "| " + " | ".join(headers) + " |",
         "| " + " | ".join("---" for _ in headers) + " |",
@@ -916,6 +1057,7 @@ def write_model_ledger(
 def operator_legacy_record(
     *,
     subject_identity: str,
+    model_artifact: str,
     container_image_ref: str,
     observed_image_id: str,
     model_revision: str,
@@ -924,6 +1066,7 @@ def operator_legacy_record(
     spec_fingerprints: Mapping[str, str],
     rationale: str,
     recorded_at: str,
+    qualification_notes: Mapping[str, str] | None = None,
     quantization: str | None = None,
     tool_parser: Mapping[str, Any] | None = None,
     reasoning_parser: Mapping[str, Any] | None = None,
@@ -947,6 +1090,11 @@ def operator_legacy_record(
     try:
         qualification = QualificationRecord.create(
             subject_identity=subject_identity,
+            # The name a transcribed profile is known by. A legacy row is the
+            # one a human is most likely to be comparing against, so it is the
+            # one that can least afford to be twelve hex characters.
+            model_artifact=model_artifact,
+            qualification_notes=qualification_notes,
             dimension_outcomes=tuple(
                 DimensionOutcome(
                     dimension=name,

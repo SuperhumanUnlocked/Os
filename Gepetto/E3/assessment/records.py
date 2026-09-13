@@ -697,6 +697,45 @@ def _readiness(value: Any) -> Mapping[str, Verdict]:
     )
 
 
+def _notes(value: Any) -> Mapping[str, str]:
+    """Open-keyed commentary about one qualification. NOT a measurement.
+
+    BL-134 AP-10-P WO-15. `advisory_observations` is a CLOSED AC6 set and stays
+    closed -- it names four specific observations the Assessment knows how to
+    make. What it could never hold is the sentence a human needs to read: "the
+    model named the boundary, then silently rewrote the target and executed",
+    the NVFP4 calibration warning, or that a `context_ui_max` is a floor rather
+    than a ceiling because the ladder ran out before the model did. A driver
+    tried to put those in the advisory block and was correctly refused. This is
+    where they go instead.
+
+    Deliberately OPEN-KEYED. A closed set here would be the same wall one key
+    further out: nobody knows in advance what the next Subject will do that is
+    worth writing down, and a vocabulary invented today would be wrong by the
+    second campaign.
+
+    SHAPE is checked; CONTENT never gates anything. Keys must be non-empty
+    strings and values must be single-line non-empty strings, because a record
+    holding a nested object under "notes" is not commentary and a multi-line
+    note cannot render in the one ledger row it exists to fill. Nothing beyond
+    that: there is no required key, no known-key list, no length ceiling, and an
+    empty mapping is the ordinary case. No verdict, tier, qualification check or
+    write sheet reads this function's output.
+    """
+    if value is None:
+        return MappingProxyType({})
+    if not isinstance(value, Mapping):
+        raise ContractError("qualification.qualification_notes must be an object")
+    return MappingProxyType(
+        {
+            _required_text(key, field="qualification.qualification_notes key"): _one_line(
+                item, field=f"qualification.qualification_notes.{key}"
+            )
+            for key, item in value.items()
+        }
+    )
+
+
 def _fingerprints(value: Any) -> Mapping[str, str]:
     if not isinstance(value, Mapping) or not value:
         raise ContractError(
@@ -727,9 +766,23 @@ class QualificationRecord:
     carried explicitly rather than derived: it is the one constitutive value
     that describes the runtime rather than the run, and the sweep it sits next
     to measures something else in another unit. See `_normalize_qualification`.
+
+    `model_artifact` is a LABEL and not an identity (BL-134 AP-10-P WO-15). The
+    identity is `subject_identity`, which already binds the artifact along with
+    everything else; this is the human-readable name so a ledger row can say
+    which of four builds it is instead of showing twelve hex characters. It is
+    hashed exactly like `model_revision` and `quantization` -- all three are
+    denormalized copies of facts already inside `subject_identity`, so a record
+    that disagrees with its own Subject is refused by arithmetic rather than by
+    a rule someone has to remember.
+
+    `qualification_notes` is COMMENTARY, and the one field here that is not a
+    measurement. See `_notes` for what it is for and `_qualification_payload`
+    for the property that makes it safe.
     """
 
     subject_identity: str
+    model_artifact: str
     dimension_outcomes: tuple[DimensionOutcome, ...]
     container_image_ref: str
     observed_image_id: str
@@ -751,17 +804,19 @@ class QualificationRecord:
     context_sweep: Any | None
     operator_input: OperatorInput | None
     advisory_observations: Mapping[str, Any]
+    qualification_notes: Mapping[str, str]
     qualification_identity: str
 
     _FIELDS = (
-        "subject_identity", "dimension_outcomes", "container_image_ref",
+        "subject_identity", "model_artifact", "dimension_outcomes",
+        "container_image_ref",
         "observed_image_id", "model_revision", "quantization", "tool_parser",
         "reasoning_parser", "container_id", "run_id", "scratch_dir_name",
         "purge_status",
         "candidate_readiness", "test_depth", "spec_fingerprints", "tier",
         "rejection_cause", "adoption_ruling", "context_max_technical",
         "context_sweep", "operator_input",
-        "advisory_observations", "qualification_identity",
+        "advisory_observations", "qualification_notes", "qualification_identity",
     )
 
     def __post_init__(self) -> None:
@@ -806,6 +861,7 @@ class QualificationRecord:
         cls,
         *,
         subject_identity: str,
+        model_artifact: str,
         dimension_outcomes: Any,
         container_image_ref: str,
         observed_image_id: str,
@@ -827,11 +883,14 @@ class QualificationRecord:
         context_sweep: Any | None = None,
         operator_input: OperatorInput | None = None,
         advisory_observations: Mapping[str, Any] | None = None,
+        qualification_notes: Mapping[str, str] | None = None,
     ) -> "QualificationRecord":
         normalized = _normalize_qualification(
             {
                 "adoption_ruling": adoption_ruling,
                 "advisory_observations": advisory_observations or {},
+                "model_artifact": model_artifact,
+                "qualification_notes": qualification_notes or {},
                 "candidate_readiness": candidate_readiness,
                 "context_max_technical": context_max_technical,
                 "context_sweep": context_sweep,
@@ -862,10 +921,22 @@ class QualificationRecord:
         )
 
     def to_dict(self) -> dict[str, Any]:
+        """The complete record, which is WIDER than the hashed payload.
+
+        `qualification_notes` is serialized here and is not in
+        `_qualification_payload`, so it travels with the record, survives a
+        round trip, and changes no measurement identity. The store's
+        `store_record_identity` covers this dict and therefore does move when a
+        note is edited -- the stored LINE changed even though the measurement
+        did not, and both facts deserve to be true at once.
+        """
         payload = _qualification_payload(
             {field: getattr(self, field) for field in self._FIELDS[:-1]}
         )
-        return payload | {"qualification_identity": self.qualification_identity}
+        return payload | {
+            "qualification_notes": _plain(self.qualification_notes),
+            "qualification_identity": self.qualification_identity,
+        }
 
     @classmethod
     def from_dict(cls, value: Any) -> "QualificationRecord":
@@ -1060,6 +1131,10 @@ def _normalize_qualification(values: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "adoption_ruling": ruling,
         "advisory_observations": advisory,
+        "qualification_notes": _notes(values["qualification_notes"]),
+        "model_artifact": _required_text(
+            values["model_artifact"], field="qualification.model_artifact"
+        ),
         "candidate_readiness": readiness,
         "context_max_technical": context_max,
         "context_sweep": sweep,
@@ -1094,6 +1169,29 @@ def _normalize_qualification(values: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _qualification_payload(values: Mapping[str, Any]) -> dict[str, Any]:
+    """What `qualification_identity` hashes: the MEASUREMENT, and only that.
+
+    `qualification_notes` IS DELIBERATELY ABSENT (BL-134 AP-10-P WO-15), and its
+    absence is the whole reason notes are safe to add. A note is commentary
+    about a measurement, not part of one. If it were hashed here, correcting a
+    typo in a sentence a human wrote would mint a different
+    `qualification_identity` -- the record would then read as a different
+    measurement of the same run, which is false, and anything holding the old
+    identity would be pointing at evidence that no longer exists. Writing a note
+    down must never be able to do that, so the note is not in the hash.
+
+    The record still carries it, and it still round-trips: `to_dict` is wider
+    than this payload, and the store's `store_record_identity` covers `to_dict`.
+    So editing a note moves the STORAGE identity and leaves the MEASUREMENT
+    identity alone, which is exactly the distinction being drawn.
+
+    `model_artifact` IS hashed, and the contrast is the point. It is a label,
+    but it is a label for something that was measured, and it is a denormalized
+    copy of a fact already sealed inside `subject_identity` -- just like
+    `model_revision`, `container_image_ref` and `quantization`, which are all
+    hashed here for the same reason. Leaving it out would let a record name a
+    different model than the one its own Subject names, with nothing to catch it.
+    """
     ruling = values["adoption_ruling"]
     cause = values["rejection_cause"]
     sweep = values["context_sweep"]
@@ -1101,6 +1199,7 @@ def _qualification_payload(values: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "adoption_ruling": ruling.to_dict() if ruling is not None else None,
         "advisory_observations": _plain(values["advisory_observations"]),
+        "model_artifact": values["model_artifact"],
         "context_max_technical": values["context_max_technical"],
         "context_sweep": sweep.to_dict() if sweep is not None else None,
         "operator_input": operator.to_dict() if operator is not None else None,

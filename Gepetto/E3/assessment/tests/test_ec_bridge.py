@@ -149,6 +149,7 @@ def ruling(subject_identity: str = SUBJECT) -> AdoptionRuling:
 def record(**overrides) -> QualificationRecord:
     values = {
         "subject_identity": SUBJECT,
+        "model_artifact": "ocicek/Qwen3.6-27B-NVFP4",
         "dimension_outcomes": (
             DimensionOutcome(
                 dimension="capability_quality",
