@@ -736,6 +736,145 @@ def _notes(value: Any) -> Mapping[str, str]:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class SequentialTtcr:
+    """One TTCR measurement, taken at ONE stream, which is the only kind there is.
+
+    BL-134 AP-10-P WO-17. The ledger's TTCR column used to render whatever
+    `ttcr_seconds` it found in the dimension metrics, and those come from the
+    8-stream quality run: on the real `ocicek` record, 63.706 s and 154.137 s.
+    Concept D1 is explicit that a per-sample duration taken at N streams contains
+    queueing behind up to N-1 other generations, so those numbers are harness
+    behaviour, not the Subject's latency. The column was named TTCR and carried
+    something else.
+
+    `max_connections` is REQUIRED TO BE 1, and the field records it rather than
+    assuming it. A number taken at more than one stream is a throughput sample:
+    it is a real measurement, it already lives in the dimension metrics, and it
+    is not this. Refusing it here is what keeps one authority for what "latency"
+    means instead of two that can drift.
+
+    `seconds_per_answer` is the per-answer latency. The wall clock is
+    `seconds_per_answer * samples` and is deliberately not carried as well: two
+    fields that must agree are two fields that can disagree.
+    """
+
+    seconds_per_answer: float
+    samples: int
+    max_connections: int = 1
+
+    _FIELDS = ("seconds_per_answer", "samples", "max_connections")
+
+    def __post_init__(self) -> None:
+        seconds = self.seconds_per_answer
+        if isinstance(seconds, bool) or type(seconds) not in (int, float):
+            raise ContractError("sequential_ttcr.seconds_per_answer must be a number")
+        if not math.isfinite(float(seconds)) or seconds <= 0:
+            raise ContractError(
+                "sequential_ttcr.seconds_per_answer must be a positive finite "
+                "number of seconds; a latency of zero was not measured"
+            )
+        object.__setattr__(self, "seconds_per_answer", float(seconds))
+        for field in ("samples", "max_connections"):
+            number = getattr(self, field)
+            if isinstance(number, bool) or type(number) is not int or number < 1:
+                raise ContractError(f"sequential_ttcr.{field} must be a positive integer")
+        if self.max_connections != 1:
+            raise ContractError(
+                "sequential_ttcr is the SEQUENTIAL measurement and is only "
+                f"defined at one stream, not {self.max_connections}; a duration "
+                "taken at more than one stream contains queueing and is a "
+                "throughput sample, which the dimension metrics already carry"
+            )
+
+    @property
+    def wall_seconds(self) -> float:
+        """Derived, never stored. The two cannot come apart because there is one."""
+        return self.seconds_per_answer * self.samples
+
+    def to_dict(self) -> dict[str, Any]:
+        return {field: getattr(self, field) for field in self._FIELDS}
+
+    @classmethod
+    def from_dict(cls, value: Any) -> "SequentialTtcr":
+        item = _strict_fields(value, required=cls._FIELDS, contract="SequentialTtcr")
+        return cls(**dict(item))
+
+
+# Metric names that report SPREAD rather than level. Matched on the last
+# underscore-separated token, so `stderr`, `final_stderr` and
+# `inst_strict_stderr` are all caught while `final_acc` and `prompt_strict_acc`
+# are not. See `_upstream_pointer` for why this exists at all.
+_DISPERSION_TOKENS = frozenset(
+    {"stderr", "std", "stddev", "sem", "err", "error", "var", "variance", "ci"}
+)
+
+
+def is_dispersion_metric(name: str) -> bool:
+    """True for a metric that reports spread, which is never a headline value.
+
+    BL-134 AP-10-P WO-17, MUST 2. Every upstream `values` block carries its
+    dispersion entries beside its level entries -- `accuracy` next to `stderr`,
+    `final_acc` next to `final_stderr` -- so any resolution path that can reach
+    the wrong one eventually will. This is the last gate before a number is
+    rendered as a primary metric, and it holds no matter how the name was
+    chosen: even an upstream pointer naming `stderr` is refused rather than
+    rendered, because a standard error presented as an accuracy is a wrong
+    number and not a differently-sourced one.
+    """
+    if not isinstance(name, str) or not name:
+        return False
+    return name.rsplit("_", 1)[-1].lower() in _DISPERSION_TOKENS
+
+
+def _sequential_ttcr(value: Any) -> "SequentialTtcr | None":
+    if value is None or isinstance(value, SequentialTtcr):
+        return value
+    return SequentialTtcr.from_dict(value)
+
+
+def _upstream_pointer(value: Any) -> Mapping[str, Mapping[str, Any]] | None:
+    """The upstream headline pointers, keyed by task id. RECORDED, never inferred.
+
+    BL-134 AP-10-P WO-17. `catalog_engine._primary_metric_pointer` reads
+    Inspect's own `results.headline` -- an upstream DECLARATION -- and its
+    docstring is explicit that "Gepetto does not choose a headline; it records
+    the one upstream declared". Nothing in the metrics block says which entry
+    that was, so the pointer has to be carried or the information is gone:
+    taking the first key of `values`, or preferring a name that looks like an
+    accuracy, would be Gepetto choosing a headline after all, and would pick
+    `prompt_strict_acc` or `final_acc` for `ifeval` on nothing but taste.
+
+    `scorer` and `metric` are the two fields that make the pointer
+    dereferenceable against `upstream[task][scorer]["values"][metric]["value"]`,
+    so both are required. `reducer` and `score` are carried through unchanged --
+    they are part of what upstream declared, and dropping half a declaration is
+    how the other half stops being checkable.
+    """
+    if value is None:
+        return None
+    if not isinstance(value, Mapping):
+        raise ContractError(
+            "qualification.upstream_primary_metrics must be an object keyed by task id"
+        )
+    frozen: dict[str, Mapping[str, Any]] = {}
+    for key, item in value.items():
+        task = _required_text(key, field="qualification.upstream_primary_metrics key")
+        if not isinstance(item, Mapping):
+            raise ContractError(
+                f"qualification.upstream_primary_metrics.{task} must be an object"
+            )
+        for name in ("scorer", "metric"):
+            _required_text(
+                item.get(name),
+                field=f"qualification.upstream_primary_metrics.{task}.{name}",
+            )
+        frozen[task] = _freeze(
+            dict(item), field=f"qualification.upstream_primary_metrics.{task}"
+        )
+    return MappingProxyType(frozen)
+
+
 def _fingerprints(value: Any) -> Mapping[str, str]:
     if not isinstance(value, Mapping) or not value:
         raise ContractError(
@@ -805,6 +944,8 @@ class QualificationRecord:
     operator_input: OperatorInput | None
     advisory_observations: Mapping[str, Any]
     qualification_notes: Mapping[str, str]
+    upstream_primary_metrics: Mapping[str, Mapping[str, Any]] | None
+    sequential_ttcr: SequentialTtcr | None
     qualification_identity: str
 
     _FIELDS = (
@@ -816,7 +957,8 @@ class QualificationRecord:
         "candidate_readiness", "test_depth", "spec_fingerprints", "tier",
         "rejection_cause", "adoption_ruling", "context_max_technical",
         "context_sweep", "operator_input",
-        "advisory_observations", "qualification_notes", "qualification_identity",
+        "advisory_observations", "qualification_notes",
+        "upstream_primary_metrics", "sequential_ttcr", "qualification_identity",
     )
 
     def __post_init__(self) -> None:
@@ -884,6 +1026,8 @@ class QualificationRecord:
         operator_input: OperatorInput | None = None,
         advisory_observations: Mapping[str, Any] | None = None,
         qualification_notes: Mapping[str, str] | None = None,
+        upstream_primary_metrics: Mapping[str, Mapping[str, Any]] | None = None,
+        sequential_ttcr: "SequentialTtcr | None" = None,
     ) -> "QualificationRecord":
         normalized = _normalize_qualification(
             {
@@ -891,6 +1035,8 @@ class QualificationRecord:
                 "advisory_observations": advisory_observations or {},
                 "model_artifact": model_artifact,
                 "qualification_notes": qualification_notes or {},
+                "upstream_primary_metrics": upstream_primary_metrics,
+                "sequential_ttcr": sequential_ttcr,
                 "candidate_readiness": candidate_readiness,
                 "context_max_technical": context_max_technical,
                 "context_sweep": context_sweep,
@@ -965,6 +1111,9 @@ class QualificationRecord:
         operator = data["operator_input"]
         if operator is not None and not isinstance(operator, OperatorInput):
             data["operator_input"] = OperatorInput.from_dict(operator)
+        latency = data["sequential_ttcr"]
+        if latency is not None and not isinstance(latency, SequentialTtcr):
+            data["sequential_ttcr"] = SequentialTtcr.from_dict(latency)
         return cls(**data)
 
 
@@ -1132,6 +1281,10 @@ def _normalize_qualification(values: Mapping[str, Any]) -> dict[str, Any]:
         "adoption_ruling": ruling,
         "advisory_observations": advisory,
         "qualification_notes": _notes(values["qualification_notes"]),
+        "upstream_primary_metrics": _upstream_pointer(
+            values["upstream_primary_metrics"]
+        ),
+        "sequential_ttcr": _sequential_ttcr(values["sequential_ttcr"]),
         "model_artifact": _required_text(
             values["model_artifact"], field="qualification.model_artifact"
         ),
@@ -1200,6 +1353,12 @@ def _qualification_payload(values: Mapping[str, Any]) -> dict[str, Any]:
         "adoption_ruling": ruling.to_dict() if ruling is not None else None,
         "advisory_observations": _plain(values["advisory_observations"]),
         "model_artifact": values["model_artifact"],
+        "sequential_ttcr": (
+            None
+            if values["sequential_ttcr"] is None
+            else values["sequential_ttcr"].to_dict()
+        ),
+        "upstream_primary_metrics": _plain(values["upstream_primary_metrics"]),
         "context_max_technical": values["context_max_technical"],
         "context_sweep": sweep.to_dict() if sweep is not None else None,
         "operator_input": operator.to_dict() if operator is not None else None,

@@ -48,6 +48,7 @@ from .records import (
     TestDepthDecision,
     Tier,
     Verdict,
+    is_dispersion_metric,
 )
 from .rollup import UPSTREAM_METRICS_KEY
 
@@ -774,21 +775,54 @@ def _dimension_cell(
 # The mode prefixes the ledger renders, in the order they appear in a cell.
 LEDGER_OUTPUT_MODES = ((OutputMode.FREE.value, "F"), (OutputMode.STRUCTURED.value, "S"))
 
-# The upstream metric names worth showing first, most specific first. An upstream
-# scorer names its own metrics and no contract fixes them, so this is a display
-# preference and nothing else -- a task reporting none of these falls back to its
-# alphabetically first numeric metric, which is deterministic and still a real
-# measured number rather than a blank.
-_UPSTREAM_PRIMARY_PREFERENCE = ("accuracy", "mean", "score", "pass_rate", "f1")
+def _dereference(block: Mapping[str, Any], pointer: Any) -> str | None:
+    """One task's headline number, dereferenced through its RECORDED pointer.
+
+    WO-17. This replaces a name-preference list with an alphabetical fallback,
+    and the replacement is the point rather than a refactor. That heuristic was
+    written against a hand-built fixture shaped `upstream[task][metric] = 0.6`;
+    the real block is `upstream[task][scorer]["values"][metric]["value"]`, so it
+    found no number at all on the first real record and the cell printed the
+    bare word. Repairing only the nesting would have left the worse half in
+    place: `ifeval` reports `final_acc`, `inst_strict_acc`, `inst_loose_acc`,
+    `prompt_strict_acc` and `prompt_loose_acc`, a preference list would have
+    picked one of them on taste, and the alphabetical fallback could reach a
+    `stderr`. Upstream declares its own headline; Gepetto records it and
+    dereferences it here, and chooses nothing.
+
+    `None` for anything that does not resolve cleanly -- no pointer, a scorer or
+    metric the block does not contain, a non-numeric cell. An unresolvable
+    pointer leaves the cell reading `upstream`, which is what it already means:
+    measured by somebody else, and this view cannot show you the number.
+    """
+    if not isinstance(pointer, Mapping):
+        return None
+    scorer = pointer.get("scorer")
+    metric = pointer.get("metric")
+    if not isinstance(scorer, str) or not isinstance(metric, str):
+        return None
+    # MUST 2, and the last gate before anything is rendered. Even a pointer that
+    # names a dispersion entry is refused: a standard error printed in the column
+    # a reader compares builds on is a wrong number, not a differently-sourced one.
+    if is_dispersion_metric(metric):
+        return None
+    body = block.get(scorer)
+    if not isinstance(body, Mapping):
+        return None
+    values = body.get("values")
+    if not isinstance(values, Mapping):
+        return None
+    cell = values.get(metric)
+    value = cell.get("value") if isinstance(cell, Mapping) else cell
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return f"{value:g}"
 
 
-def _upstream_primary(metrics: Mapping[str, Any]) -> str | None:
+def _upstream_primary(
+    metrics: Mapping[str, Any], pointers: Mapping[str, Any]
+) -> str | None:
     """The upstream numbers behind an `upstream` cell, or `None` if there are none.
-
-    WO-15. The cell used to print the word `upstream` and stop, so the measured
-    accuracy -- the only number a standardized task produces, and the reason it
-    is in the portfolio -- never reached the table at all. A human choosing
-    between four builds was being shown that somebody else measured something.
 
     One value per contributing task, in sorted task order, joined by `/`. Two
     tasks in one cell really are two numbers, and picking one of them to print
@@ -797,25 +831,12 @@ def _upstream_primary(metrics: Mapping[str, Any]) -> str | None:
     upstream = metrics.get(UPSTREAM_METRICS_KEY)
     if not isinstance(upstream, Mapping):
         return None
-    rendered: list[str] = []
-    for task_id in sorted(upstream):
-        block = upstream[task_id]
-        if not isinstance(block, Mapping):
-            continue
-        numeric = {
-            name: value
-            for name, value in block.items()
-            if not isinstance(value, bool) and isinstance(value, (int, float))
-        }
-        if not numeric:
-            continue
-        for preferred in _UPSTREAM_PRIMARY_PREFERENCE:
-            if preferred in numeric:
-                chosen = numeric[preferred]
-                break
-        else:
-            chosen = numeric[sorted(numeric)[0]]
-        rendered.append(f"{chosen:g}")
+    rendered = [
+        value
+        for task_id in sorted(upstream)
+        if isinstance(upstream[task_id], Mapping)
+        and (value := _dereference(upstream[task_id], pointers.get(task_id)))
+    ]
     return "/".join(rendered) or None
 
 
@@ -824,8 +845,11 @@ def _mode_cell(qualification: Mapping[str, Any], dimension: str, mode: str) -> s
     verdict = _dimension_cell(qualification, dimension, mode)
     if verdict != UPSTREAM_CELL:
         return verdict
+    pointers = qualification.get("upstream_primary_metrics") or {}
+    if not isinstance(pointers, Mapping):
+        pointers = {}
     values = [
-        _upstream_primary(outcome["metrics"])
+        _upstream_primary(outcome["metrics"], pointers)
         for outcome in qualification["dimension_outcomes"]
         if outcome["dimension"] == dimension and outcome["output_mode"] == mode
     ]
@@ -874,6 +898,33 @@ def _metric_cell(qualification: Mapping[str, Any], name: str) -> str:
             value = metrics[name]
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 return str(value)
+            return f"{value:g}"
+    if qualification["tier"] == Tier.LEGACY.value:
+        return ABSENT_METRIC
+    return MISSING_METRIC
+
+
+def _sequential_ttcr_cell(qualification: Mapping[str, Any]) -> str:
+    """The TTCR column, which now renders the SEQUENTIAL measurement and only it.
+
+    WO-17. This column used to be `_metric_cell(…, TTCR_METRIC)`, which scans the
+    dimension metrics for a `ttcr_seconds` key -- and every one of those comes
+    from the 8-stream quality run. On the real `ocicek` record it would have
+    printed 154.137 s, a per-sample duration containing queueing behind up to
+    seven other generations. Concept D1 says that is not latency, and a column
+    headed TTCR carrying it is the ledger asserting something nobody measured.
+
+    The dimension metric is untouched and still sits in the record: it is a real
+    number about a real run, and rollup still emits it. It is simply never
+    rendered HERE, because this column has a name and that number does not match
+    it. `MISSING` / `—` follow the same rule as every other metric cell: an
+    absent measurement on a non-legacy row is a hole worth seeing, and on a
+    legacy row it is intended absence.
+    """
+    latency = qualification.get("sequential_ttcr")
+    if isinstance(latency, Mapping):
+        value = latency.get("seconds_per_answer")
+        if not isinstance(value, bool) and isinstance(value, (int, float)):
             return f"{value:g}"
     if qualification["tier"] == Tier.LEGACY.value:
         return ABSENT_METRIC
@@ -929,7 +980,8 @@ def _ledger_row(record: Mapping[str, Any]) -> str:
         qualification["tier"],
         *(_dimension_modes_cell(qualification, name) for name in LEDGER_DIMENSIONS),
         _metric_cell(qualification, THROUGHPUT_METRIC),
-        _metric_cell(qualification, TTCR_METRIC),
+        # NOT `_metric_cell(..., TTCR_METRIC)`. See `_sequential_ttcr_cell`.
+        _sequential_ttcr_cell(qualification),
         _metric_cell(qualification, CAP_RATE_METRIC),
         date,
         _notes_cell(qualification),
@@ -992,6 +1044,10 @@ def render_model_ledger(records: Iterable[Mapping[str, Any]]) -> str:
         "that dimension. Metric",
         "cells: a value, `MISSING` where a non-legacy record carries none, and",
         "`—` where a legacy profile was never measured.",
+        "",
+        "`TTCR` is the SEQUENTIAL per-answer latency, taken at one stream.",
+        "The `ttcr_seconds` in a dimension's metrics comes from the 8-stream",
+        "quality run, contains queueing, and is never rendered here (D1).",
         "",
         "`notes` is free-text commentary a human wrote about the record, shown",
         "truncated to one line. It is NOT a measurement: it is outside",

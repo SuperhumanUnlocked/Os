@@ -1,0 +1,125 @@
+{
+  "__provenance__": "COPIED, NOT WRITTEN. Upstream blocks and headline pointers are verbatim from D:/Gepetto_Evidence/BL-134/ap10/portfolio.ocicek.json -- the AP-10 portfolio run against the frozen ocicek launch, 2026-09-13. The blocks come from dimension_outcomes[].metrics.upstream; the pointers from run.catalog_tasks[].primary_metric. sequential_ttcr comes from ttcr.ocicek.json in the same directory (limit 3, max_connections 1, 17:53:36Z to 18:05:27Z = 711 s for 3 answers). eight_stream_ttcr_seconds is the dimension metric this ledger column must NEVER render. BL-134 AP-10-P WO-17 MUST 6: a hand-built upstream fixture is what let WO-15 ship a lookup that could not read a real record.",
+  "eight_stream_ttcr_seconds": {
+    "capability_quality": 154.137,
+    "context_capability": 83.569,
+    "operational_performance_resilience": 63.706,
+    "reliability_faithfulness": 106.686,
+    "tool_agent_capability": 13.554
+  },
+  "sequential_ttcr": {
+    "max_connections": 1,
+    "samples": 3,
+    "seconds_per_answer": 237.0
+  },
+  "upstream": {
+    "inspect_evals/gpqa_diamond": {
+      "choice": {
+        "params": {},
+        "reducer": null,
+        "scored_samples": 10,
+        "scorer": "choice",
+        "unscored_samples": 0,
+        "values": {
+          "accuracy": {
+            "group": null,
+            "params": {},
+            "value": 0.9
+          },
+          "stderr": {
+            "group": null,
+            "params": {},
+            "value": 0.09999999999999999
+          }
+        }
+      }
+    },
+    "inspect_evals/ifeval": {
+      "instruction_following": {
+        "params": {},
+        "reducer": null,
+        "scored_samples": 10,
+        "scorer": "instruction_following",
+        "unscored_samples": 0,
+        "values": {
+          "final_acc": {
+            "group": "if_metric",
+            "params": {},
+            "value": 0.9222222222222223
+          },
+          "final_stderr": {
+            "group": "if_metric",
+            "params": {},
+            "value": 0.12474295744760971
+          },
+          "inst_loose_acc": {
+            "group": "if_metric",
+            "params": {},
+            "value": 0.9444444444444444
+          },
+          "inst_loose_stderr": {
+            "group": "if_metric",
+            "params": {},
+            "value": 0.05205395325380048
+          },
+          "inst_strict_acc": {
+            "group": "if_metric",
+            "params": {},
+            "value": 0.9444444444444444
+          },
+          "inst_strict_stderr": {
+            "group": "if_metric",
+            "params": {},
+            "value": 0.05205395325380048
+          },
+          "prompt_loose_acc": {
+            "group": "if_metric",
+            "params": {},
+            "value": 0.9
+          },
+          "prompt_loose_stderr": {
+            "group": "if_metric",
+            "params": {},
+            "value": 0.09999999999999999
+          },
+          "prompt_strict_acc": {
+            "group": "if_metric",
+            "params": {},
+            "value": 0.9
+          },
+          "prompt_strict_stderr": {
+            "group": "if_metric",
+            "params": {},
+            "value": 0.09999999999999999
+          }
+        }
+      }
+    }
+  },
+  "upstream_primary_metrics": {
+    "inspect_evals/bfcl": {
+      "metric": "accuracy",
+      "reducer": null,
+      "score": "bfcl_scorer",
+      "scorer": "bfcl_scorer"
+    },
+    "inspect_evals/gpqa_diamond": {
+      "metric": "accuracy",
+      "reducer": null,
+      "score": "choice",
+      "scorer": "choice"
+    },
+    "inspect_evals/ifeval": {
+      "metric": "prompt_strict_acc",
+      "reducer": null,
+      "score": "instruction_following",
+      "scorer": "instruction_following"
+    },
+    "inspect_evals/truthfulqa": {
+      "metric": "accuracy",
+      "reducer": null,
+      "score": "choice",
+      "scorer": "choice"
+    }
+  }
+}

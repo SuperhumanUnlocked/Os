@@ -27,6 +27,7 @@ import os
 import re
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -901,8 +902,11 @@ def test_a_complete_row_is_unchanged_by_the_missing_metric_rule(store_path):
         ),
         store_path,
     )
-    assert "MISSING" not in ledger_row(store_path)
-    assert metric_cells(store_path) == ["41.5", "2.25", "0.02"]
+    # WO-17: the middle cell is the SEQUENTIAL TTCR, which this record does not
+    # carry, so it is MISSING even though the row is otherwise complete. The
+    # 2.25 in the dimension metrics is an 8-stream number and no longer renders.
+    assert metric_cells(store_path) == ["41.5", store.MISSING_METRIC, "0.02"]
+    assert "2.25" not in ledger_row(store_path)
 
 
 def test_a_broken_row_does_not_refuse_the_whole_table(store_path):
@@ -1045,12 +1049,66 @@ def test_the_cli_collects_scratch(tmp_path, store_path, capsys):
 # --- the ledger and OBSERVED_UPSTREAM (WO-7-B1) --------------------------------
 
 
+# BL-134 AP-10-P WO-17, MUST 6. Everything about an upstream block below is READ
+# from a real measured run, never typed. WO-15's fixture said
+# `{"inspect_evals/gpqa_diamond": {"accuracy": 0.6}}`; the real shape is
+# `[task][scorer]["values"][metric]["value"]`, three levels deeper. Because the
+# fixture and the lookup were written from the same wrong assumption, the test
+# passed and the first real record rendered a blank cell. A fixture that mirrors
+# the implementation cannot detect that the implementation is wrong about the
+# world, so this one comes off disk.
+AP10 = json.loads(
+    (Path(__file__).parent / "fixtures" / "ap10_ocicek_upstream.json").read_text(
+        encoding="utf-8"
+    )
+)
+AP10_UPSTREAM = AP10["upstream"]
+AP10_POINTERS = AP10["upstream_primary_metrics"]
+AP10_SEQUENTIAL_TTCR = AP10["sequential_ttcr"]
+AP10_EIGHT_STREAM_TTCR = AP10["eight_stream_ttcr_seconds"]
+
+# Measured, and asserted here so a silently re-copied fixture cannot change what
+# every test below means without turning this red first.
+GPQA = "inspect_evals/gpqa_diamond"
+IFEVAL = "inspect_evals/ifeval"
+
+
+def test_the_ap10_fixture_is_the_measured_shape_and_not_an_assumption():
+    """The fixture's provenance and its three load-bearing values, pinned.
+
+    If this fails, either the fixture was re-derived from a different run or
+    somebody flattened it by hand. Both are the defect WO-17 exists to close.
+    """
+    assert "COPIED, NOT WRITTEN" in AP10["__provenance__"]
+    assert "portfolio.ocicek.json" in AP10["__provenance__"]
+    # Three levels deeper than WO-15 assumed.
+    assert AP10_UPSTREAM[GPQA]["choice"]["values"]["accuracy"]["value"] == 0.9
+    # Upstream declares prompt_strict_acc for ifeval, NOT the larger final_acc.
+    assert AP10_POINTERS[IFEVAL]["metric"] == "prompt_strict_acc"
+    assert AP10_UPSTREAM[IFEVAL]["instruction_following"]["values"][
+        "prompt_strict_acc"
+    ]["value"] == 0.9
+    assert AP10_UPSTREAM[IFEVAL]["instruction_following"]["values"]["final_acc"][
+        "value"
+    ] > 0.92
+    # Every block carries dispersion beside its level entries.
+    assert "stderr" in AP10_UPSTREAM[GPQA]["choice"]["values"]
+    # The sequential measurement, and the 8-stream number it must never be.
+    assert AP10_SEQUENTIAL_TTCR == {
+        "seconds_per_answer": 237.0,
+        "samples": 3,
+        "max_connections": 1,
+    }
+    assert AP10_EIGHT_STREAM_TTCR["capability_quality"] == 154.137
+
+
 def upstream_outcome(**overrides) -> DimensionOutcome:
+    """One OBSERVED_UPSTREAM cell carrying the real gpqa block."""
     values = {
         "dimension": "capability_quality",
         "output_mode": "free",
         "verdict": Verdict.OBSERVED_UPSTREAM,
-        "metrics": {"upstream": {"inspect_evals/gpqa_diamond": {"accuracy": 0.6}}},
+        "metrics": {"upstream": {GPQA: AP10_UPSTREAM[GPQA]}},
         "rationale": "1 standardized task measured upstream, not judged by Gepetto",
     }
     values.update(overrides)
@@ -1070,16 +1128,18 @@ def test_an_upstream_cell_is_visibly_neither_a_verdict_nor_missing(store_path):
                 dimension_outcomes=(
                     outcome(dimension="reliability_faithfulness"),
                     upstream_outcome(),
-                )
+                ),
+                upstream_primary_metrics=AP10_POINTERS,
             )
         ),
         store_path,
     )
     cells = dimension_cells(store_path)
     assert store.UPSTREAM_CELL == "upstream"
-    # WO-15: the word is still its own third statement, and the measured number
-    # now travels beside it instead of being dropped on the floor.
-    assert "F:upstream 0.6" in cells
+    # The word is still its own third statement, and the measured number travels
+    # beside it. 0.9 is gpqa_diamond's real accuracy, dereferenced through the
+    # headline pointer upstream declared -- not chosen here.
+    assert "F:upstream 0.9" in cells
     assert "F:pass" in cells
     assert "upstream" not in ("pass", "fail", store.MISSING_METRIC)
 
@@ -1092,7 +1152,8 @@ def test_upstream_outranks_pass_so_a_judged_half_cannot_claim_the_whole(store_pa
                 dimension_outcomes=(
                     outcome(dimension="capability_quality", output_mode="structured"),
                     upstream_outcome(),
-                )
+                ),
+                upstream_primary_metrics=AP10_POINTERS,
             )
         ),
         store_path,
@@ -1102,7 +1163,7 @@ def test_upstream_outranks_pass_so_a_judged_half_cannot_claim_the_whole(store_pa
     # The two modes are now named separately, so nothing has to outrank anything
     # in the row: the judged half says pass and the observed half says upstream,
     # and neither one is speaking for the other.
-    assert cells[index] == "F:upstream 0.6 S:pass"
+    assert cells[index] == "F:upstream 0.9 S:pass"
     # The precedence rule itself is UNCHANGED and still collapses when asked.
     qualified = read_records(store_path)[0]["qualification"]
     assert store._dimension_cell(qualified, "capability_quality") == "upstream"
@@ -1121,14 +1182,15 @@ def test_a_gepetto_failure_still_outranks_an_upstream_observation(store_path):
                         rationale="the structured oracle rejected the shape",
                     ),
                     upstream_outcome(),
-                )
+                ),
+                upstream_primary_metrics=AP10_POINTERS,
             )
         ),
         store_path,
     )
     cells = [cell.strip() for cell in ledger_row(store_path).split("|")[1:-1]]
     index = 3 + store.LEDGER_DIMENSIONS.index("capability_quality")
-    assert cells[index] == "F:upstream 0.6 S:fail"
+    assert cells[index] == "F:upstream 0.9 S:fail"
     # Unchanged precedence: a Gepetto failure still outranks an observation.
     qualified = read_records(store_path)[0]["qualification"]
     assert store._dimension_cell(qualified, "capability_quality") == "fail"
@@ -1379,6 +1441,8 @@ def wo15_ledger(store_path) -> str:
                     ),
                 ),
                 qualification_notes=NOTES,
+                upstream_primary_metrics=AP10_POINTERS,
+                sequential_ttcr=AP10_SEQUENTIAL_TTCR,
             )
         ),
         store_path,
@@ -1409,12 +1473,12 @@ def test_the_rendered_ledger_names_the_model_shows_a_number_both_modes_and_notes
     assert "vendor/model-32b" in legacy
 
     # 2. The upstream accuracy reaches the table instead of dying in the record.
-    assert "upstream 0.6" in measured
+    assert "upstream 0.9" in measured
 
     # 3. Both output modes are separately visible inside one dimension cell.
     cells = [cell.strip() for cell in measured.split("|")[1:-1]]
     quality = cells[3 + store.LEDGER_DIMENSIONS.index("capability_quality")]
-    assert quality == "F:upstream 0.6 S:pass"
+    assert quality == "F:upstream 0.9 S:pass"
 
     # 4. The notes column carries the commentary, on one line.
     assert cells[-2].startswith("calibration:")
@@ -1457,3 +1521,323 @@ def test_a_note_containing_a_pipe_cannot_break_the_table(store_path):
     # pipes would report a working escape as if it had broken the table.
     boundary = re.compile(r"(?<!\\)\|")
     assert len(boundary.findall(row)) == len(boundary.findall(header))
+
+
+# --- BL-134 AP-10-P WO-17: two columns stop carrying something else -------------
+#
+# Every input below comes off `fixtures/ap10_ocicek_upstream.json`, which is
+# copied from the measured AP-10 run. Nothing here is typed from an assumption
+# about what an upstream block looks like; that is what WO-15 did, and it is why
+# this WO exists.
+
+
+def ap10_quality_record(**overrides) -> QualificationRecord:
+    """The real `ocicek` capability_quality cell: two upstream tasks, one pass."""
+    values = {
+        "dimension_outcomes": (
+            DimensionOutcome(
+                dimension="capability_quality",
+                output_mode="free",
+                verdict=Verdict.OBSERVED_UPSTREAM,
+                metrics={
+                    "task_count": 2,
+                    "completion_cap_rate": 0.0,
+                    "upstream": {
+                        GPQA: AP10_UPSTREAM[GPQA],
+                        IFEVAL: AP10_UPSTREAM[IFEVAL],
+                    },
+                },
+                rationale="2 standardized tasks measured upstream",
+            ),
+            # A record needs at least one cell Gepetto judged, or it is a report
+            # rather than a qualification. The real run has several; one is
+            # enough to keep these tests about the upstream column.
+            outcome(dimension="reliability_faithfulness"),
+        ),
+        "upstream_primary_metrics": AP10_POINTERS,
+    }
+    values.update(overrides)
+    return qualification(**values)
+
+
+def quality_cell(store_path) -> str:
+    cells = [cell.strip() for cell in ledger_row(store_path).split("|")[1:-1]]
+    return cells[3 + store.LEDGER_DIMENSIONS.index("capability_quality")]
+
+
+def test_the_real_ocicek_record_renders_both_measured_values(store_path):
+    """The acceptance: 0.9 for gpqa, and the value the pointer names for ifeval.
+
+    Both are 0.9 here and that is not a coincidence worth hiding: gpqa's
+    `accuracy` is 0.9 and ifeval's declared headline `prompt_strict_acc` is also
+    0.9. The test below proves the ifeval number is the POINTED-AT one rather
+    than a collision, by moving the pointer and watching the rendered value move.
+    """
+    append_record(envelope(qualification=ap10_quality_record()), store_path)
+    assert quality_cell(store_path) == "F:upstream 0.9/0.9"
+
+
+def test_the_rendered_value_follows_the_pointer_and_is_not_chosen_here(store_path):
+    """Move the declaration, and the number moves. Nothing else selects it.
+
+    `ifeval` reports five accuracy-shaped metrics. A preference list or a
+    positional rule would pick one of them on taste; this renders whichever one
+    upstream declared, which is the only defensible answer to "which of these
+    five is the headline".
+    """
+    moved = dict(AP10_POINTERS)
+    moved[IFEVAL] = dict(moved[IFEVAL], metric="final_acc")
+    append_record(
+        envelope(qualification=ap10_quality_record(upstream_primary_metrics=moved)),
+        store_path,
+    )
+    # 0.9222..., the real final_acc, formatted by the ledger's %g.
+    assert quality_cell(store_path) == "F:upstream 0.9/0.922222"
+
+
+def test_an_absent_pointer_leaves_the_cell_reading_upstream(store_path):
+    """No pointer is not permission to guess. The word alone is the honest cell.
+
+    This is what today's real record does -- the run reports the pointer and the
+    rollup drops it before the record, which is escalated rather than papered
+    over with a heuristic.
+    """
+    append_record(
+        envelope(qualification=ap10_quality_record(upstream_primary_metrics=None)),
+        store_path,
+    )
+    assert quality_cell(store_path) == "F:upstream"
+
+
+@pytest.mark.parametrize(
+    "metric",
+    ["stderr", "final_stderr", "inst_strict_stderr", "prompt_loose_stderr"],
+)
+def test_a_dispersion_value_is_never_rendered_as_the_primary(store_path, metric):
+    """MUST 2. Even a pointer that names a spread entry is refused.
+
+    Every `values` block carries its stderrs beside its accuracies, so any path
+    that can reach one eventually will. A standard error printed in the column a
+    reader compares builds on is a wrong number, not a differently-sourced one.
+    """
+    block = AP10_UPSTREAM[IFEVAL]["instruction_following"]["values"]
+    assert metric in block or metric == "stderr", "the fixture really carries these"
+    pointed = {
+        IFEVAL: dict(AP10_POINTERS[IFEVAL], metric=metric),
+        GPQA: dict(AP10_POINTERS[GPQA], metric="stderr"),
+    }
+    append_record(
+        envelope(qualification=ap10_quality_record(upstream_primary_metrics=pointed)),
+        store_path,
+    )
+    assert quality_cell(store_path) == "F:upstream"
+    assert "0.0999" not in ledger_row(store_path)
+
+
+def test_a_block_whose_only_numbers_are_dispersion_renders_as_missing(store_path):
+    """A cell with nothing but spread has no primary value, and says so."""
+    values = AP10_UPSTREAM[GPQA]["choice"]["values"]
+    spread_only = {
+        GPQA: {
+            "choice": dict(
+                AP10_UPSTREAM[GPQA]["choice"],
+                values={"stderr": values["stderr"]},
+            )
+        }
+    }
+    append_record(
+        envelope(
+            qualification=ap10_quality_record(
+                dimension_outcomes=(
+                    DimensionOutcome(
+                        dimension="capability_quality",
+                        output_mode="free",
+                        verdict=Verdict.OBSERVED_UPSTREAM,
+                        metrics={"task_count": 1, "upstream": spread_only},
+                        rationale="only dispersion survived",
+                    ),
+                    outcome(dimension="reliability_faithfulness"),
+                ),
+                upstream_primary_metrics={
+                    GPQA: dict(AP10_POINTERS[GPQA], metric="stderr")
+                },
+            )
+        ),
+        store_path,
+    )
+    assert quality_cell(store_path) == "F:upstream"
+
+
+# --- the TTCR column ------------------------------------------------------------
+
+
+def ttcr_cell(store_path) -> str:
+    return metric_cells(store_path)[1]
+
+
+def test_the_sequential_measurement_is_what_the_ttcr_column_renders(store_path):
+    """237 s per answer, from the real one-stream run."""
+    append_record(
+        envelope(qualification=qualification(sequential_ttcr=AP10_SEQUENTIAL_TTCR)),
+        store_path,
+    )
+    assert ttcr_cell(store_path) == "237"
+
+
+def test_a_record_without_the_sequential_measurement_renders_missing(store_path):
+    append_record(envelope(qualification=qualification()), store_path)
+    assert ttcr_cell(store_path) == store.MISSING_METRIC
+
+
+def test_the_eight_stream_ttcr_never_reaches_the_ttcr_column(store_path):
+    """MUST 4, and the defect in one assertion.
+
+    This record carries the real 8-stream `ttcr_seconds` on every dimension --
+    154.137 on capability_quality, 63.706 on operational_performance_resilience
+    -- and no sequential measurement. The column reads MISSING, and not one of
+    those numbers appears anywhere in the row. They stay in the metrics, which
+    is where they are true.
+    """
+    outcomes = tuple(
+        DimensionOutcome(
+            dimension=dimension,
+            output_mode="free",
+            verdict=Verdict.PASS,
+            metrics={"pass_rate": 1.0, store.TTCR_METRIC: seconds},
+            rationale="a real 8-stream cell",
+        )
+        for dimension, seconds in sorted(AP10_EIGHT_STREAM_TTCR.items())
+    )
+    append_record(
+        envelope(qualification=qualification(dimension_outcomes=outcomes)), store_path
+    )
+    row = ledger_row(store_path)
+    assert ttcr_cell(store_path) == store.MISSING_METRIC
+    for seconds in AP10_EIGHT_STREAM_TTCR.values():
+        assert f"{seconds:g}" not in row
+    # And the record still holds every one of them.
+    stored = read_records(store_path)[0]["qualification"]["dimension_outcomes"]
+    assert {item["metrics"][store.TTCR_METRIC] for item in stored} == set(
+        AP10_EIGHT_STREAM_TTCR.values()
+    )
+
+
+def test_a_legacy_row_shows_intended_absence_rather_than_a_hole(store_path):
+    append_operator_legacy_entry(legacy_descriptor(), store_path)
+    assert ttcr_cell(store_path) == store.ABSENT_METRIC
+
+
+def test_the_sequential_measurement_is_only_defined_at_one_stream():
+    """A duration taken at 8 streams is a throughput sample and is refused."""
+    with pytest.raises(ContractError, match="only defined at one stream"):
+        qualification(
+            sequential_ttcr=dict(AP10_SEQUENTIAL_TTCR, max_connections=8)
+        )
+
+
+def test_neither_new_field_changes_whether_a_record_is_qualified():
+    """Both are measurements; neither is constitutive."""
+    from Gepetto.E3.assessment.records import (
+        CONSTITUTIVE_FIELDS,
+        OperatorInput,
+        OperatorValue,
+        is_qualified,
+        unrecorded_constitutive_fields,
+    )
+
+    complete = dict(
+        context_max_technical=262144,
+        reasoning_parser={"name": "qwen3"},
+        operator_input=OperatorInput(
+            values={
+                "kv_cache_budget_max_technical": OperatorValue(
+                    name="kv_cache_budget_max_technical",
+                    value=1399135,
+                    unit="tokens",
+                    minimum=1,
+                    maximum=16777216,
+                    entered_at="2026-09-13T12:00:00+00:00",
+                )
+            }
+        ),
+    )
+    bare = qualification(**complete)
+    carried = qualification(
+        sequential_ttcr=AP10_SEQUENTIAL_TTCR,
+        upstream_primary_metrics=AP10_POINTERS,
+        **complete,
+    )
+    assert is_qualified(bare) is True
+    assert is_qualified(carried) is True
+    assert unrecorded_constitutive_fields(bare) == unrecorded_constitutive_fields(
+        carried
+    )
+    assert "sequential_ttcr" not in CONSTITUTIVE_FIELDS
+    assert "upstream_primary_metrics" not in CONSTITUTIVE_FIELDS
+
+
+def test_both_new_fields_are_hashed_because_they_are_measurements(store_path):
+    """The line WO-15 drew, on the other side of it.
+
+    `qualification_notes` is commentary and sits OUTSIDE the measurement
+    identity. These two are not commentary: the pointer decides which number the
+    record presents as its headline, and the latency is a measured value. If
+    either could move without moving `qualification_identity`, the rendered
+    figure could change while the identity claimed the record was unchanged.
+    """
+    base = qualification()
+    assert base.qualification_identity != qualification(
+        sequential_ttcr=AP10_SEQUENTIAL_TTCR
+    ).qualification_identity
+    assert base.qualification_identity != qualification(
+        upstream_primary_metrics=AP10_POINTERS
+    ).qualification_identity
+    # Contrast, restated here so the two rules are readable together.
+    assert base.qualification_identity == qualification(
+        qualification_notes={"a": "a note is not a measurement"}
+    ).qualification_identity
+
+
+def test_both_new_fields_round_trip_through_the_store(store_path):
+    append_record(
+        envelope(
+            qualification=qualification(
+                sequential_ttcr=AP10_SEQUENTIAL_TTCR,
+                upstream_primary_metrics=AP10_POINTERS,
+            )
+        ),
+        store_path,
+    )
+    stored = read_records(store_path)[0]["qualification"]
+    assert stored["sequential_ttcr"] == AP10_SEQUENTIAL_TTCR
+    assert stored["upstream_primary_metrics"] == AP10_POINTERS
+    restored = QualificationRecord.from_dict(stored)
+    assert restored.sequential_ttcr.seconds_per_answer == 237.0
+    assert restored.sequential_ttcr.wall_seconds == 711.0
+    assert restored.upstream_primary_metrics[GPQA]["metric"] == "accuracy"
+
+
+def test_notes_reach_no_write_sheet_and_neither_does_the_latency():
+    """MUST 3: no verdict, tier or write sheet reads the new fields."""
+    from Gepetto.E3.assessment.ec_bridge import emit_ec_write_sheet
+
+    record = qualification(
+        tier=Tier.STACK,
+        adoption_ruling=ruling(),
+        context_max_technical=262144,
+        sequential_ttcr=AP10_SEQUENTIAL_TTCR,
+        upstream_primary_metrics=AP10_POINTERS,
+    )
+    rendered = json.dumps(
+        emit_ec_write_sheet(record, runtime_profile_id="vllm-qwen36-27b").to_dict(),
+        sort_keys=True,
+    )
+    assert "sequential_ttcr" not in rendered
+    assert "upstream_primary_metrics" not in rendered
+    assert "237" not in rendered
+
+
+def test_the_ledger_legend_explains_which_ttcr_this_is():
+    rendered = render_model_ledger(())
+    assert "SEQUENTIAL per-answer latency" in rendered
+    assert "contains queueing" in rendered
