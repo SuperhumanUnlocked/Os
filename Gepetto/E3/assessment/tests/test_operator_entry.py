@@ -47,7 +47,7 @@ def test_new_run_allocates_unique_uncreated_scope_and_delegates(
         return sentinel
 
     monkeypatch.setattr(
-        "Gepetto.E3.assessment.operator_entry.run_v1_assessment", fake_run
+        "Gepetto.E3.assessment.operator_entry.run_assessment", fake_run
     )
     parent = tmp_path / "durable-runs"
 
@@ -77,7 +77,7 @@ def test_explicit_resume_delegates_existing_scope_without_replacement(
         return sentinel
 
     monkeypatch.setattr(
-        "Gepetto.E3.assessment.operator_entry.run_v1_assessment", fake_run
+        "Gepetto.E3.assessment.operator_entry.run_assessment", fake_run
     )
     scope = tmp_path / "existing-scope"
     scope.mkdir()
@@ -97,7 +97,7 @@ def test_a_run_never_receives_a_baseline_path(monkeypatch, tmp_path):
     """A run produces a candidate; only an explicit selection may touch truth."""
     captured = {}
     monkeypatch.setattr(
-        "Gepetto.E3.assessment.operator_entry.run_v1_assessment",
+        "Gepetto.E3.assessment.operator_entry.run_assessment",
         lambda **kwargs: captured.update(kwargs),
     )
 

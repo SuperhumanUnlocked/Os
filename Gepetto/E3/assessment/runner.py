@@ -658,7 +658,7 @@ def _preflight(
     return bound
 
 
-def run_v1_assessment(
+def run_assessment(
     *,
     subject: AssessmentSubject | Mapping[str, Any],
     endpoint: str,
@@ -1064,7 +1064,7 @@ def run_observed_assessment(
 
     run_summary: AssessmentRunSummary | None = None
     try:
-        run_summary = run_v1_assessment(
+        run_summary = run_assessment(
             subject=subject,
             endpoint=endpoint,
             evidence_root=scratch,

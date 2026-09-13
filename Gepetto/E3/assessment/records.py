@@ -742,6 +742,9 @@ class QualificationRecord:
     tier: Tier
     rejection_cause: RejectionCause | None
     adoption_ruling: AdoptionRuling | None
+    context_sweep: Any | None
+    operator_input: OperatorInput | None
+    advisory_observations: Mapping[str, Any]
     qualification_identity: str
 
     _FIELDS = (
@@ -750,7 +753,8 @@ class QualificationRecord:
         "reasoning_parser", "container_id", "run_id", "scratch_dir_name",
         "purge_status",
         "candidate_readiness", "test_depth", "spec_fingerprints", "tier",
-        "rejection_cause", "adoption_ruling", "qualification_identity",
+        "rejection_cause", "adoption_ruling", "context_sweep", "operator_input",
+        "advisory_observations", "qualification_identity",
     )
 
     def __post_init__(self) -> None:
@@ -792,16 +796,22 @@ class QualificationRecord:
         tier: Tier,
         rejection_cause: RejectionCause | None = None,
         adoption_ruling: AdoptionRuling | None = None,
+        context_sweep: Any | None = None,
+        operator_input: OperatorInput | None = None,
+        advisory_observations: Mapping[str, Any] | None = None,
     ) -> "QualificationRecord":
         normalized = _normalize_qualification(
             {
                 "adoption_ruling": adoption_ruling,
+                "advisory_observations": advisory_observations or {},
                 "candidate_readiness": candidate_readiness,
+                "context_sweep": context_sweep,
                 "container_id": container_id,
                 "container_image_ref": container_image_ref,
                 "dimension_outcomes": dimension_outcomes,
                 "model_revision": model_revision,
                 "observed_image_id": observed_image_id,
+                "operator_input": operator_input,
                 "purge_status": purge_status,
                 "quantization": quantization,
                 "reasoning_parser": reasoning_parser,
@@ -849,6 +859,12 @@ class QualificationRecord:
         ruling = data["adoption_ruling"]
         if ruling is not None and not isinstance(ruling, AdoptionRuling):
             data["adoption_ruling"] = AdoptionRuling.from_dict(ruling)
+        sweep = data["context_sweep"]
+        if sweep is not None and not isinstance(sweep, ContextSweepObservation):
+            data["context_sweep"] = ContextSweepObservation.from_dict(sweep)
+        operator = data["operator_input"]
+        if operator is not None and not isinstance(operator, OperatorInput):
+            data["operator_input"] = OperatorInput.from_dict(operator)
         return cls(**data)
 
 
@@ -913,6 +929,24 @@ def _normalize_qualification(values: Mapping[str, Any]) -> dict[str, Any]:
                 f"{tier.value} record leaves {sorted(unrecorded)} unrecorded"
             )
 
+    sweep = values["context_sweep"]
+    if sweep is not None and not isinstance(sweep, ContextSweepObservation):
+        raise ContractError(
+            "qualification.context_sweep must be a ContextSweepObservation"
+        )
+    operator = values["operator_input"]
+    if operator is not None and not isinstance(operator, OperatorInput):
+        operator = OperatorInput.from_dict(operator)
+    advisory = _freeze(values["advisory_observations"], field="qualification.advisory")
+    if not isinstance(advisory, Mapping):
+        raise ContractError("qualification.advisory_observations must be an object")
+    unknown = sorted(set(advisory) - set(ADVISORY_FIELDS))
+    if unknown:
+        raise ContractError(
+            f"qualification.advisory_observations holds unknown keys {unknown}; "
+            f"the recorded-but-not-constitutive set is {list(ADVISORY_FIELDS)}"
+        )
+
     run_id = _required_text(values["run_id"], field="qualification.run_id")
     scratch_dir_name = _scratch_dir_name(
         values["scratch_dir_name"], run_id=run_id
@@ -953,9 +987,21 @@ def _normalize_qualification(values: Mapping[str, Any]) -> dict[str, Any]:
             )
         parsers[name] = frozen
 
+    # THE ADOPTION ORDER (WO-7-C2 item 7). STACK is the tier that says "this is
+    # what we serve", and nothing may say that before a named human ruled that it
+    # should. The purge precondition already keys on the same ruling, so the two
+    # gates cannot come apart.
+    if tier is Tier.STACK and ruling is None:
+        raise ContractError(
+            "a STACK qualification requires a persisted adoption ruling; the "
+            "ruling comes first and the tier follows it"
+        )
+
     return {
         "adoption_ruling": ruling,
+        "advisory_observations": advisory,
         "candidate_readiness": readiness,
+        "context_sweep": sweep,
         "container_id": _required_text(
             values["container_id"], field="qualification.container_id"
         ),
@@ -969,6 +1015,7 @@ def _normalize_qualification(values: Mapping[str, Any]) -> dict[str, Any]:
         "observed_image_id": _required_text(
             values["observed_image_id"], field="qualification.observed_image_id"
         ),
+        "operator_input": operator,
         "purge_status": _required_text(
             values["purge_status"], field="qualification.purge_status"
         ),
@@ -988,8 +1035,13 @@ def _normalize_qualification(values: Mapping[str, Any]) -> dict[str, Any]:
 def _qualification_payload(values: Mapping[str, Any]) -> dict[str, Any]:
     ruling = values["adoption_ruling"]
     cause = values["rejection_cause"]
+    sweep = values["context_sweep"]
+    operator = values["operator_input"]
     return {
         "adoption_ruling": ruling.to_dict() if ruling is not None else None,
+        "advisory_observations": _plain(values["advisory_observations"]),
+        "context_sweep": sweep.to_dict() if sweep is not None else None,
+        "operator_input": operator.to_dict() if operator is not None else None,
         "candidate_readiness": {
             name: verdict.value
             for name, verdict in values["candidate_readiness"].items()
@@ -1230,3 +1282,370 @@ def derive_test_depth(
     raise ContractError(
         "subject identity changed but no classified field differs"
     )
+
+
+# ---------------------------------------------------------------------------
+# BL-134 AP-8/4 -- operator-entered values
+# ---------------------------------------------------------------------------
+
+
+OPERATOR_SOURCE = "operator"
+
+# What the sweep produces and an operator therefore may NOT type in. Listed by
+# name rather than left to convention, because "the sweep is the mandatory
+# producer" is only true if something refuses the hand-entered alternative.
+SWEEP_OWNED_VALUES = frozenset({"context_max_technical"})
+
+
+@dataclass(frozen=True, slots=True)
+class OperatorValue:
+    """One value a human entered, with the bounds it was accepted against.
+
+    The bounds travel WITH the value. A range checked once at entry and then
+    thrown away leaves a number nobody can re-check, and the first person to ask
+    "was 0.92 ever allowed here?" has to go and find the form that asked for it.
+
+    OUT OF RANGE IS REFUSED, NEVER CLAMPED. Clamping answers a question the
+    operator did not ask and produces a record that says they entered a value
+    they did not enter.
+    """
+
+    name: str
+    value: int | float
+    unit: str
+    minimum: int | float
+    maximum: int | float
+    entered_at: str
+    source: str = OPERATOR_SOURCE
+
+    _FIELDS = (
+        "name", "value", "unit", "minimum", "maximum", "entered_at", "source",
+    )
+
+    def __post_init__(self) -> None:
+        name = _required_text(self.name, field="operator.name")
+        if name in SWEEP_OWNED_VALUES:
+            raise ContractError(
+                f"{name} is produced by the context sweep and may not be entered "
+                "by hand"
+            )
+        _required_text(self.unit, field="operator.unit")
+        _iso_utc(self.entered_at, field="operator.entered_at")
+        if self.source != OPERATOR_SOURCE:
+            raise ContractError(
+                f"operator.source must be {OPERATOR_SOURCE!r}, not {self.source!r}"
+            )
+        for field in ("value", "minimum", "maximum"):
+            number = getattr(self, field)
+            if isinstance(number, bool) or type(number) not in (int, float):
+                raise ContractError(f"operator.{field} must be a finite number")
+            if not math.isfinite(float(number)):
+                raise ContractError(f"operator.{field} must be a finite number")
+        if self.minimum > self.maximum:
+            raise ContractError(
+                f"operator.{name} range is inverted: {self.minimum} > {self.maximum}"
+            )
+        if not self.minimum <= self.value <= self.maximum:
+            raise ContractError(
+                f"operator.{name} value {self.value} is outside its declared range "
+                f"[{self.minimum}, {self.maximum}]; the value is refused, not clamped"
+            )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {field: getattr(self, field) for field in self._FIELDS}
+
+    @classmethod
+    def from_dict(cls, value: Any) -> "OperatorValue":
+        item = _strict_fields(value, required=cls._FIELDS, contract="OperatorValue")
+        return cls(**dict(item))
+
+
+@dataclass(frozen=True, slots=True)
+class OperatorInput:
+    """Everything a human contributed to one qualification, keyed by name."""
+
+    values: Mapping[str, OperatorValue]
+
+    def __post_init__(self) -> None:
+        raw = self.values
+        if not isinstance(raw, Mapping):
+            raise ContractError("operator input must be an object")
+        frozen: dict[str, OperatorValue] = {}
+        for key, item in raw.items():
+            entry = item if isinstance(item, OperatorValue) else OperatorValue.from_dict(item)
+            if entry.name != key:
+                raise ContractError(
+                    f"operator input is keyed {key!r} but holds {entry.name!r}"
+                )
+            frozen[entry.name] = entry
+        object.__setattr__(self, "values", MappingProxyType(frozen))
+
+    def get(self, name: str) -> OperatorValue | None:
+        return self.values.get(name)
+
+    def __contains__(self, name: object) -> bool:
+        return name in self.values
+
+    def to_dict(self) -> dict[str, Any]:
+        return {name: item.to_dict() for name, item in sorted(self.values.items())}
+
+    @classmethod
+    def from_dict(cls, value: Any) -> "OperatorInput":
+        if not isinstance(value, Mapping):
+            raise ContractError("operator input must be an object")
+        return cls(values={key: OperatorValue.from_dict(item) for key, item in value.items()})
+
+
+# The fields without which a record is not a qualification. Each one names where
+# it is allowed to come from, because that is the part a later reader cannot
+# reconstruct: `context_max_technical` is measured, `kv_cache_budget_max_technical`
+# is a human's ceiling, and the rest are facts about what actually ran.
+CONSTITUTIVE_FIELDS = (
+    "context_max_technical",
+    "kv_cache_budget_max_technical",
+    "tool_parser",
+    "reasoning_parser",
+    "model_revision",
+    "container_image_ref",
+    "quantization",
+    "observed_image_id",
+)
+
+# Recorded, and deliberately NOT constitutive: they describe how the run behaved
+# rather than what it was, and a missing one does not make the qualification
+# unreadable.
+ADVISORY_FIELDS = (
+    "tool_call_budget_observation",
+    "reasoning_path_location",
+    "tokenizer_identity",
+    "bl123_verdict",
+)
+
+
+# ---------------------------------------------------------------------------
+# BL-134 AP-8/4 -- context sweep values, moved here from `context_sweep.py`
+# ---------------------------------------------------------------------------
+#
+# A PURE MOVE (WO-7-C2 item 1): not one field changed. They live here because
+# `context_max_technical` is a constitutive field of the write sheet, so the
+# record has to be able to hold the sweep that produced it. With the types in
+# the runner, the record and store side would have had to import the runner --
+# the wrong direction, and the kind of edge that only ever gets worse.
+
+
+class BandOutcome(StrEnum):
+    """What one band did. NONE of these is a statement about the subject.
+
+    `OOM` is a BAND result and only ever a band result -- see
+    `ContextSweepObservation`. `ERROR` is the band that could not be measured
+    for a reason that is not an out-of-memory: it is separated from `OOM`
+    because the two say different things about the ladder, and lumping them
+    together would let a flaky transport look like a memory ceiling.
+    """
+
+    PASS = "pass"
+    FAIL = "fail"
+    OOM = "oom"
+    ERROR = "error"
+
+
+@dataclass(frozen=True, slots=True)
+class BandResult:
+    """One band's measured result, and the evidence behind it."""
+
+    scale_id: str
+    distractor_repetitions: int
+    rendered_characters: int
+    outcome: BandOutcome
+    ceiling: bool
+    task_identity: str | None = None
+    result_identity: str | None = None
+    evaluation_identity: str | None = None
+    detail: str | None = None
+
+    @property
+    def passed(self) -> bool:
+        return self.outcome is BandOutcome.PASS
+
+    _FIELDS = (
+        "ceiling", "detail", "distractor_repetitions", "evaluation_identity",
+        "outcome", "rendered_characters", "result_identity", "scale_id",
+        "task_identity",
+    )
+
+    @classmethod
+    def from_dict(cls, value: Any) -> "BandResult":
+        item = _strict_fields(value, required=cls._FIELDS, contract="BandResult")
+        data = dict(item)
+        data["outcome"] = BandOutcome(data["outcome"])
+        return cls(**data)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "ceiling": self.ceiling,
+            "detail": self.detail,
+            "distractor_repetitions": self.distractor_repetitions,
+            "evaluation_identity": self.evaluation_identity,
+            "outcome": self.outcome.value,
+            "rendered_characters": self.rendered_characters,
+            "result_identity": self.result_identity,
+            "scale_id": self.scale_id,
+            "task_identity": self.task_identity,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class ContextSweepObservation:
+    """What a sweep produced. A DEDICATED form, and not a `CalibrationObservation`.
+
+    WHY NOT `CalibrationObservation` (WO-7-C1 item 6, checked explicitly).
+    That contract is built for a SEARCH and every one of its load-bearing fields
+    would have to be filled with something a sweep did not do:
+
+    * `parameter_surface` + `candidate_setting` -- a search's admitted values and
+      the one point it chose. A sweep chooses nothing; it reports a boundary. And
+      `candidate_setting` must name a member of the surface, so a sweep in which
+      no band passed could only be recorded by inventing a setting.
+    * `target_criteria` -- a sweep has no target. It measures where behaviour
+      stops holding, which is the question, not the acceptance bar.
+    * `max_trials` / `trials_used`, `max_seconds` / `seconds_used` -- budgets.
+      The declared band list is an INPUT, not a budget, and calling it one would
+      claim it could have been exhausted early. Item 1 says every declared band
+      runs.
+    * `stopping_reason` -- `TARGET_MET`, `BUDGET_EXHAUSTED`, `NO_DECISION_GAIN`,
+      `MANUAL_BOUNDARY`. A sweep stops because the declared list ended. The
+      nearest value, `BUDGET_EXHAUSTED`, is simply false.
+    * `outcome` -- `PROMISING` / `REJECTED` / `INCONCLUSIVE`. A sweep's outcome is
+      a usable band, not a promise or a rejection.
+
+    And one objection that is not a matter of taste: `CalibrationObservation`
+    requires `evaluation_identities` to be NON-EMPTY. A band that OOMs produces
+    no evaluation, so a sweep whose every band OOMed -- a legitimate outcome that
+    item 4 insists must stay a band result -- could not be recorded at all. The
+    contract would refuse the very case the ruling exists to protect.
+
+    NOTHING HERE IS A SUBJECT VERDICT. There is no tier, no rejection cause and
+    no readiness field on this object, by construction. `RUNTIME_INELIGIBLE` is a
+    CR2 readiness verdict and is never derived from a sweep: that the model
+    starts was proven before the sweep ran, and an OOM at a band says something
+    about the band.
+    """
+
+    subject_identity: str
+    bands: tuple[BandResult, ...]
+    usable_band: BandResult | None
+    findings: tuple[str, ...]
+    non_monotonic_bands: tuple[str, ...]
+    sweep_identity: str
+
+    @property
+    def context_max_technical(self) -> int | None:
+        """The largest context the ladder actually demonstrated, in characters.
+
+        A DERIVED property with no constructor field and no setter, which is the
+        point: the sweep is the mandatory producer of this value, so there is no
+        way to hand-enter one into this object. `None` means no band held, which
+        is a fact about the ladder and still not a verdict about the subject.
+        """
+        return None if self.usable_band is None else self.usable_band.rendered_characters
+
+    @property
+    def monotonic(self) -> bool:
+        return not self.non_monotonic_bands
+
+    @classmethod
+    def from_dict(cls, value: Any) -> "ContextSweepObservation":
+        """Read one back. `context_max_technical` is NOT an input here either.
+
+        It is derived from `usable_band` on the way out exactly as it was on the
+        way in, so a persisted sweep cannot smuggle a different value back than
+        the bands support.
+        """
+        item = _strict_fields(
+            value,
+            required=(
+                "bands", "context_max_technical", "findings", "monotonic",
+                "non_monotonic_bands", "subject_identity", "sweep_identity",
+                "usable_band",
+            ),
+            contract="ContextSweepObservation",
+        )
+        bands = tuple(BandResult.from_dict(band) for band in item["bands"])
+        usable = item["usable_band"]
+        restored = cls(
+            subject_identity=item["subject_identity"],
+            bands=bands,
+            usable_band=None if usable is None else BandResult.from_dict(usable),
+            findings=tuple(item["findings"]),
+            non_monotonic_bands=tuple(item["non_monotonic_bands"]),
+            sweep_identity=item["sweep_identity"],
+        )
+        if restored.context_max_technical != item["context_max_technical"]:
+            raise ContractError(
+                "persisted context_max_technical does not match the bands it "
+                "claims to come from"
+            )
+        return restored
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "bands": [band.to_dict() for band in self.bands],
+            "context_max_technical": self.context_max_technical,
+            "findings": list(self.findings),
+            "monotonic": self.monotonic,
+            "non_monotonic_bands": list(self.non_monotonic_bands),
+            "subject_identity": self.subject_identity,
+            "sweep_identity": self.sweep_identity,
+            "usable_band": (
+                None if self.usable_band is None else self.usable_band.to_dict()
+            ),
+        }
+
+
+# ---------------------------------------------------------------------------
+# Constitutive completeness
+# ---------------------------------------------------------------------------
+
+
+def constitutive_values(record: "QualificationRecord") -> dict[str, Any]:
+    """Every constitutive field, resolved from the ONE place it may come from.
+
+    `context_max_technical` is read off the sweep and nowhere else -- there is no
+    branch here that would accept a hand-entered one, which is what makes D5 a
+    property of the code rather than a habit. The operator-entered ceiling is
+    read off `OperatorInput`, where it arrived with its range attached.
+    """
+    sweep = record.context_sweep
+    operator = record.operator_input
+    ceiling = None if operator is None else operator.get("kv_cache_budget_max_technical")
+    return {
+        "context_max_technical": (
+            None if sweep is None else sweep.context_max_technical
+        ),
+        "kv_cache_budget_max_technical": None if ceiling is None else ceiling.value,
+        "tool_parser": record.tool_parser,
+        "reasoning_parser": record.reasoning_parser,
+        "model_revision": record.model_revision,
+        "container_image_ref": record.container_image_ref,
+        "quantization": record.quantization,
+        "observed_image_id": record.observed_image_id,
+    }
+
+
+def unrecorded_constitutive_fields(
+    record: "QualificationRecord",
+) -> tuple[str, ...]:
+    """The constitutive fields this record cannot answer, in declared order.
+
+    Empty means QUALIFIED. Anything else is the reason it is not, named field by
+    field so the answer is actionable rather than a bare refusal.
+    """
+    resolved = constitutive_values(record)
+    return tuple(
+        field for field in CONSTITUTIVE_FIELDS if resolved.get(field) is None
+    )
+
+
+def is_qualified(record: "QualificationRecord") -> bool:
+    """A record is QUALIFIED only when every constitutive field is recorded."""
+    return not unrecorded_constitutive_fields(record)

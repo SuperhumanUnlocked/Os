@@ -37,7 +37,7 @@ from Gepetto.E3.assessment import (
     AssessmentRunnerError,
     AssessmentSubject,
     AssessmentTaskRunError,
-    run_v1_assessment,
+    run_assessment,
     select_v1_assessment,
 )
 from Gepetto.E3.assessment import runner as runner_module
@@ -248,7 +248,7 @@ def _run(tmp_path, engine, *, root_name="run", values=None, inventory=None, cata
     # AP-8/1: the runner's default matrix is now the mixed `v2_task_inventory()`.
     # These tests are about the V1 store path, so they bind the private-only
     # matrix explicitly rather than silently inheriting whichever one is default.
-    return run_v1_assessment(
+    return run_assessment(
         subject=values or subject_values(),
         endpoint="http://endpoint/v1",
         evidence_root=tmp_path / root_name,
@@ -434,7 +434,7 @@ def test_invalid_endpoint_is_rejected_before_model_or_scope_write(tmp_path):
         AssessmentRunnerError,
         match="execution target construction failed",
     ):
-        run_v1_assessment(
+        run_assessment(
             subject=subject_values(),
             endpoint=" ",
             evidence_root=tmp_path / "run",
@@ -465,7 +465,7 @@ def test_declared_live_model_mismatch_fails_before_scope_or_candidate(
     )
 
     with pytest.raises(AssessmentRunnerError, match="absent from live model inventory"):
-        run_v1_assessment(
+        run_assessment(
             subject=subject_values(
                 model_artifact="RedHatAI/Llama-4-Scout-17B-16E-Instruct-NVFP4",
                 effective_launch_parameters={"served_model_name": "bl052-scout"},
@@ -485,7 +485,7 @@ def test_unreachable_endpoint_fails_before_scope_or_candidate(monkeypatch, tmp_p
     monkeypatch.setattr("Gepetto.E3.assessment.inspect_adapter.urlopen", unreachable)
 
     with pytest.raises(AssessmentRunnerError, match="could not reach endpoint"):
-        run_v1_assessment(
+        run_assessment(
             subject=subject_values(
                 effective_launch_parameters={"served_model_name": "runner-test"}
             ),
@@ -547,7 +547,7 @@ def test_completed_durable_evidence_recovers_and_rescores(tmp_path):
     )
     engine = FakeEngine(recoveries={task.task_id: recovery})
 
-    summary = run_v1_assessment(
+    summary = run_assessment(
         subject=subject,
         endpoint="http://endpoint/v1",
         evidence_root=tmp_path / "run",
@@ -585,7 +585,7 @@ def test_unknown_runtime_fails_closed_before_scope_or_model(tmp_path):
     # OpenAI-compatible route (BL-134 AP-2); what still has to fail before any
     # scope or model work is a runtime that cannot be a provider service token.
     with pytest.raises(AssessmentRunnerError, match="provider service"):
-        run_v1_assessment(
+        run_assessment(
             subject=subject_values(runtime="unknown runtime"),
             endpoint="http://endpoint/v1",
             evidence_root=tmp_path / "run",
@@ -974,7 +974,7 @@ def test_the_default_inventory_is_the_single_v2_authority(tmp_path):
 
     engine = FakeEngine()
     with pytest.raises(AssessmentRunnerError, match="no catalog engine was supplied"):
-        run_v1_assessment(
+        run_assessment(
             subject=subject_values(),
             endpoint="http://endpoint/v1",
             evidence_root=tmp_path / "run",
@@ -1227,7 +1227,12 @@ def test_a_real_mixed_run_yields_a_stack_qualifiable_rollup(tmp_path):
     fence made a full V2 run unqualifiable. Now it is OBSERVED_UPSTREAM, keeps
     its numbers, and a STACK record built from the rollup is admitted.
     """
-    from Gepetto.E3.assessment.records import QualificationRecord, Tier, Verdict
+    from Gepetto.E3.assessment.records import (
+        AdoptionRuling,
+        QualificationRecord,
+        Tier,
+        Verdict,
+    )
     from Gepetto.E3.assessment.rollup import UPSTREAM_METRICS_KEY
 
     summary = _observed(
@@ -1270,5 +1275,13 @@ def test_a_real_mixed_run_yields_a_stack_qualifiable_rollup(tmp_path):
         test_depth=summary.depth.depth,
         spec_fingerprints={"assessment_spec": "sha256:spec"},
         tier=Tier.STACK,
+        # AP-8/4: the ruling comes first and the tier follows it.
+        adoption_ruling=AdoptionRuling.create(
+            subject_identity=summary.subject.subject_identity,
+            ruled_on="2026-09-12T09:30:00+00:00",
+            ruled_by="Mirko Kubin",
+            rationale="every judged cell passed and the upstream cell is recorded",
+        ),
     )
     assert record.tier is Tier.STACK
+    assert record.adoption_ruling is not None

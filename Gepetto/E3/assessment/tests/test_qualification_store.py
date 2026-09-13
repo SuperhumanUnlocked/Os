@@ -55,6 +55,7 @@ from Gepetto.E3.assessment.qualification_store import (
 from Gepetto.E3.assessment.records import (
     CANDIDATE_READINESS_CRITERIA,
     AdoptionRuling,
+    ContractError,
     DimensionOutcome,
     QualificationRecord,
     RejectionCause,
@@ -118,7 +119,10 @@ def qualification(**overrides) -> QualificationRecord:
             DepthLevel.FULL, (), "prev is None: nothing to regress"
         ),
         "spec_fingerprints": {"assessment_spec": "sha256:spec"},
-        "tier": Tier.STACK,
+        # SECONDARY, not STACK: since AP-8/4 a STACK record requires a
+        # persisted adoption ruling, and most of these tests are about the
+        # store rather than about adoption.
+        "tier": Tier.SECONDARY,
     }
     values.update(overrides)
     return QualificationRecord.create(**values)
@@ -309,7 +313,10 @@ def test_a_tier_change_is_a_new_record_and_history_is_kept(store_path):
         store_path,
     )
     history = subject_history(SUBJECT, store_path)
-    assert [item["qualification"]["tier"] for item in history] == ["stack", "legacy"]
+    assert [item["qualification"]["tier"] for item in history] == [
+        "secondary",
+        "legacy",
+    ]
     assert [item["record_revision"] for item in history] == [1, 2]
 
 
@@ -772,7 +779,7 @@ def test_the_ledger_renders_one_row_per_subject(store_path):
     rows = [line for line in rendered.splitlines() if line.startswith("| `")]
     assert len(rows) == 2
     assert sum("legacy" in row for row in rows) == 1
-    assert sum("stack" in row for row in rows) == 1
+    assert sum("secondary" in row for row in rows) == 1
 
 
 def test_the_ledger_carries_every_declared_column():
@@ -891,7 +898,7 @@ def test_a_broken_row_does_not_refuse_the_whole_table(store_path):
     rows = [line for line in rendered.splitlines() if line.startswith("| `")]
     assert len(rows) == 2
     assert any("UNRENDERABLE" in row for row in rows)
-    assert any("stack" in row for row in rows)
+    assert any("secondary" in row for row in rows)
 
 
 def test_writing_the_ledger_overwrites_whole(tmp_path, store_path):
@@ -970,7 +977,7 @@ def test_an_unrecorded_legacy_entry_would_be_refused_at_any_other_tier():
     from Gepetto.E3.assessment.records import ContractError
 
     record = operator_legacy_record(**legacy_descriptor())
-    data = record["qualification"] | {"tier": Tier.STACK.value}
+    data = record["qualification"] | {"tier": Tier.SECONDARY.value}
     with pytest.raises(ContractError, match="only a LEGACY qualification"):
         QualificationRecord.from_dict(data)
 
@@ -1102,3 +1109,50 @@ def test_the_ledger_legend_explains_the_upstream_cell():
     assert "`upstream` means" in rendered
     assert "judged by nobody here" in rendered
     assert "MISSING" in rendered
+
+
+# --- the adoption order, persisted (WO-7-C2 item 7) ----------------------------
+
+
+def test_the_adoption_ruling_survives_the_store_round_trip(store_path):
+    persisted = append_record(
+        envelope(
+            qualification=qualification(
+                tier=Tier.STACK, adoption_ruling=ruling()
+            )
+        ),
+        store_path,
+    )
+    restored = read_records(store_path)[0]
+    assert restored == persisted
+    stored_ruling = restored["qualification"]["adoption_ruling"]
+    assert stored_ruling["ruled_by"] == "Mirko Kubin"
+    assert stored_ruling["subject_identity"] == SUBJECT
+    assert restored["qualification"]["tier"] == "stack"
+
+
+def test_stack_cannot_be_persisted_before_the_ruling(store_path):
+    """The tier follows the ruling, and the store never sees the other order."""
+    with pytest.raises(ContractError, match="requires a persisted adoption ruling"):
+        envelope(qualification=qualification(tier=Tier.STACK, adoption_ruling=None))
+
+
+def test_the_purge_precondition_is_met_only_after_the_ruling_is_persisted(store_path):
+    """AP-7's rule and AP-8/4's order are the same ruling, read twice."""
+    with pytest.raises(QualificationStoreError, match="requires an adoption ruling"):
+        append_record(
+            envelope(qualification=qualification(purge_status=PURGE_PURGED)),
+            store_path,
+        )
+    record = append_record(
+        envelope(
+            qualification=qualification(
+                tier=Tier.STACK,
+                adoption_ruling=ruling(),
+                purge_status=PURGE_PURGED,
+            ),
+            experience_report=REPORT,
+        ),
+        store_path,
+    )
+    assert record["qualification"]["purge_status"] == PURGE_PURGED

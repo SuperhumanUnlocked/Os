@@ -110,6 +110,8 @@ def record(**overrides) -> QualificationRecord:
         "test_depth": depth_decision(),
         "spec_fingerprints": {"assessment_spec": "sha256:spec", "inventory": "2.0.0"},
         "tier": Tier.STACK,
+        # AP-8/4: STACK follows the ruling, so the default fixture carries one.
+        "adoption_ruling": ruling(),
     }
     values.update(overrides)
     return QualificationRecord.create(**values)
@@ -305,9 +307,12 @@ def test_adoption_ruling_must_name_the_qualified_subject():
         record(adoption_ruling=ruling(subject_identity=OTHER_DIGEST))
 
 
-def test_adoption_ruling_is_optional():
-    assert record().adoption_ruling is None
-    assert record(adoption_ruling=ruling()).adoption_ruling == ruling()
+def test_adoption_ruling_is_optional_below_stack_and_required_at_stack():
+    """AP-8/4: the ruling comes first and the tier follows it."""
+    assert record(tier=Tier.SECONDARY, adoption_ruling=None).adoption_ruling is None
+    assert record().adoption_ruling == ruling()
+    with pytest.raises(ContractError, match="requires a persisted adoption ruling"):
+        record(adoption_ruling=None)
 
 
 # --- QualificationRecord identity and serialization ---------------------------
@@ -334,8 +339,12 @@ def test_qualification_identity_is_derived_and_stable():
         {"candidate_readiness": {**readiness(), "CR2": Verdict.FAIL}},
         {"spec_fingerprints": {"assessment_spec": "sha256:other"}},
         {"tier": Tier.SECONDARY},
-        {"subject_identity": OTHER_DIGEST},
-        {"adoption_ruling": ruling()},
+        {
+            "subject_identity": OTHER_DIGEST,
+            # The ruling names its subject, so it moves with it.
+            "adoption_ruling": ruling(subject_identity=OTHER_DIGEST),
+        },
+        {"adoption_ruling": ruling(rationale="a different reason")},
         {
             "test_depth": TestDepthDecision(
                 TestDepth.REGRESSION, (), "container_identity changed"

@@ -38,6 +38,14 @@ from .contracts import (
     canonical_json,
     serialize,
 )
+from .ec_bridge import (
+    PROVISIONING_REQUIRED,
+    AssessmentEcBridgeError,
+    EcVerification,
+    EcWriteSheet,
+    emit_ec_write_sheet,
+    verify_ec_write,
+)
 from .execution import (
     AssessmentExecutionEngine,
     AssessmentExecutionError,
@@ -68,14 +76,19 @@ from .observation import (
     observe_container,
 )
 from .records import (
+    CONSTITUTIVE_FIELDS,
     CalibrationObservation,
     CalibrationOutcome,
     CalibrationStoppingReason,
     EvaluationStatus,
     FailureOrigin,
     MeasurementObservation,
+    OperatorInput,
+    OperatorValue,
     TaskEvaluation,
     assessment_run_identity,
+    is_qualified,
+    unrecorded_constitutive_fields,
 )
 from .rollup import (
     AssessmentRollupError,
@@ -92,8 +105,8 @@ from .runner import (
     RunDepthDecision,
     read_candidate,
     resolve_run_depth,
+    run_assessment,
     run_observed_assessment,
-    run_v1_assessment,
     select_v1_assessment,
 )
 from .scoring import AssessmentEvaluationError, evaluate_task, measure_result
@@ -109,6 +122,7 @@ __all__ = [
     "AssessmentExecutionTarget",
     "AssessmentObservationError",
     "AssessmentRecovery",
+    "AssessmentEcBridgeError",
     "AssessmentRollupError",
     "AssessmentSweepError",
     "AssessmentResult",
@@ -121,6 +135,7 @@ __all__ = [
     "AssessmentTaskRunSummary",
     "BandOutcome",
     "BandResult",
+    "CONSTITUTIVE_FIELDS",
     "ContainerObservation",
     "ContextBand",
     "ContextSweepObservation",
@@ -133,7 +148,12 @@ __all__ = [
     "FailureOrigin",
     "MeasurementObservation",
     "ObservedRunSummary",
+    "EcVerification",
+    "EcWriteSheet",
+    "OperatorInput",
+    "OperatorValue",
     "OutputMode",
+    "PROVISIONING_REQUIRED",
     "ProvenanceState",
     "ProvenanceVerdict",
     "RunDepthDecision",
@@ -145,7 +165,9 @@ __all__ = [
     "V1TaskInventory",
     "canonical_json",
     "catalog_portfolio_entries",
+    "emit_ec_write_sheet",
     "evaluate_task",
+    "is_qualified",
     "measure_result",
     "private_task_entries",
     "constitute_subject",
@@ -157,9 +179,11 @@ __all__ = [
     "roll_up_dimensions",
     "run_context_sweep",
     "run_observed_assessment",
-    "run_v1_assessment",
+    "run_assessment",
     "select_v1_assessment",
     "scale_context_task",
     "serialize",
+    "unrecorded_constitutive_fields",
+    "verify_ec_write",
     "v2_task_inventory",
 ]

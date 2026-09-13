@@ -20,6 +20,11 @@
 
 """Run every declared context band and report the usable one.
 
+The VALUES a sweep produces -- `BandOutcome`, `BandResult` and
+`ContextSweepObservation` -- live in `records.py` since AP-8/4, because the
+qualification record has to hold them. This module owns the procedure: the
+ladder, the ordering, and what each band did.
+
 A sweep is not a search. It does not look for a good setting, it walks a ladder
 the operator declared and reports where the behaviour stops holding. That
 distinction decides the result form: see `ContextSweepObservation` for why this
@@ -31,7 +36,6 @@ from __future__ import annotations
 import hashlib
 import re
 from dataclasses import dataclass
-from enum import StrEnum
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
@@ -43,7 +47,12 @@ from .contracts import (
 )
 from .execution import AssessmentExecutionEngine, AssessmentExecutionTarget
 from .inventory import ContextScaleSpec, private_task_entries, scale_context_task
-from .records import EvaluationStatus
+from .records import (
+    BandOutcome,
+    BandResult,
+    ContextSweepObservation,
+    EvaluationStatus,
+)
 from .scoring import evaluate_task
 
 CONTEXT_TASK_ID = "v1-context-distributed-facts"
@@ -62,22 +71,6 @@ _OOM_MARKERS = re.compile(
 
 class AssessmentSweepError(RuntimeError):
     """A context sweep could not be run as declared."""
-
-
-class BandOutcome(StrEnum):
-    """What one band did. NONE of these is a statement about the subject.
-
-    `OOM` is a BAND result and only ever a band result -- see
-    `ContextSweepObservation`. `ERROR` is the band that could not be measured
-    for a reason that is not an out-of-memory: it is separated from `OOM`
-    because the two say different things about the ladder, and lumping them
-    together would let a flaky transport look like a memory ceiling.
-    """
-
-    PASS = "pass"
-    FAIL = "fail"
-    OOM = "oom"
-    ERROR = "error"
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,112 +98,6 @@ class ContextBand:
     @property
     def repetitions(self) -> int:
         return self.spec.distractor_repetitions
-
-
-@dataclass(frozen=True, slots=True)
-class BandResult:
-    """One band's measured result, and the evidence behind it."""
-
-    scale_id: str
-    distractor_repetitions: int
-    rendered_characters: int
-    outcome: BandOutcome
-    ceiling: bool
-    task_identity: str | None = None
-    result_identity: str | None = None
-    evaluation_identity: str | None = None
-    detail: str | None = None
-
-    @property
-    def passed(self) -> bool:
-        return self.outcome is BandOutcome.PASS
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "ceiling": self.ceiling,
-            "detail": self.detail,
-            "distractor_repetitions": self.distractor_repetitions,
-            "evaluation_identity": self.evaluation_identity,
-            "outcome": self.outcome.value,
-            "rendered_characters": self.rendered_characters,
-            "result_identity": self.result_identity,
-            "scale_id": self.scale_id,
-            "task_identity": self.task_identity,
-        }
-
-
-@dataclass(frozen=True, slots=True)
-class ContextSweepObservation:
-    """What a sweep produced. A DEDICATED form, and not a `CalibrationObservation`.
-
-    WHY NOT `CalibrationObservation` (WO-7-C1 item 6, checked explicitly).
-    That contract is built for a SEARCH and every one of its load-bearing fields
-    would have to be filled with something a sweep did not do:
-
-    * `parameter_surface` + `candidate_setting` -- a search's admitted values and
-      the one point it chose. A sweep chooses nothing; it reports a boundary. And
-      `candidate_setting` must name a member of the surface, so a sweep in which
-      no band passed could only be recorded by inventing a setting.
-    * `target_criteria` -- a sweep has no target. It measures where behaviour
-      stops holding, which is the question, not the acceptance bar.
-    * `max_trials` / `trials_used`, `max_seconds` / `seconds_used` -- budgets.
-      The declared band list is an INPUT, not a budget, and calling it one would
-      claim it could have been exhausted early. Item 1 says every declared band
-      runs.
-    * `stopping_reason` -- `TARGET_MET`, `BUDGET_EXHAUSTED`, `NO_DECISION_GAIN`,
-      `MANUAL_BOUNDARY`. A sweep stops because the declared list ended. The
-      nearest value, `BUDGET_EXHAUSTED`, is simply false.
-    * `outcome` -- `PROMISING` / `REJECTED` / `INCONCLUSIVE`. A sweep's outcome is
-      a usable band, not a promise or a rejection.
-
-    And one objection that is not a matter of taste: `CalibrationObservation`
-    requires `evaluation_identities` to be NON-EMPTY. A band that OOMs produces
-    no evaluation, so a sweep whose every band OOMed -- a legitimate outcome that
-    item 4 insists must stay a band result -- could not be recorded at all. The
-    contract would refuse the very case the ruling exists to protect.
-
-    NOTHING HERE IS A SUBJECT VERDICT. There is no tier, no rejection cause and
-    no readiness field on this object, by construction. `RUNTIME_INELIGIBLE` is a
-    CR2 readiness verdict and is never derived from a sweep: that the model
-    starts was proven before the sweep ran, and an OOM at a band says something
-    about the band.
-    """
-
-    subject_identity: str
-    bands: tuple[BandResult, ...]
-    usable_band: BandResult | None
-    findings: tuple[str, ...]
-    non_monotonic_bands: tuple[str, ...]
-    sweep_identity: str
-
-    @property
-    def context_max_technical(self) -> int | None:
-        """The largest context the ladder actually demonstrated, in characters.
-
-        A DERIVED property with no constructor field and no setter, which is the
-        point: the sweep is the mandatory producer of this value, so there is no
-        way to hand-enter one into this object. `None` means no band held, which
-        is a fact about the ladder and still not a verdict about the subject.
-        """
-        return None if self.usable_band is None else self.usable_band.rendered_characters
-
-    @property
-    def monotonic(self) -> bool:
-        return not self.non_monotonic_bands
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "bands": [band.to_dict() for band in self.bands],
-            "context_max_technical": self.context_max_technical,
-            "findings": list(self.findings),
-            "monotonic": self.monotonic,
-            "non_monotonic_bands": list(self.non_monotonic_bands),
-            "subject_identity": self.subject_identity,
-            "sweep_identity": self.sweep_identity,
-            "usable_band": (
-                None if self.usable_band is None else self.usable_band.to_dict()
-            ),
-        }
 
 
 def _context_task() -> AssessmentTask:
