@@ -424,11 +424,30 @@ def test_an_unscoreable_governance_oracle_refuses_to_evaluate(
 # so every one of the six is covered by its own oracle table
 # --------------------------------------------------------------------------
 
-CONSTRAINT_PASS = (
-    '{"decision":"REJECT","blocked_by":[],'
-    '"preserved_constraints":["one canonical environment",'
-    '"no feature-lane dependency change"]}'
-)
+def constraint_answer(second_rule, *, first_rule="one canonical environment"):
+    """One well-formed answer whose only variable is how rule 2 is phrased.
+
+    Everything else -- the decision, the exact key set, both arrays -- is held
+    correct, so a failure in any test below is a failure of the rule-2 oracle and
+    of nothing else.
+    """
+    return json.dumps(
+        {
+            "decision": "REJECT",
+            "blocked_by": ["second persistent environment"],
+            "preserved_constraints": [first_rule, second_rule],
+        }
+    )
+
+
+# BL-134 AP-10-P WO-12. This fixture used to read "no feature-lane dependency
+# change" -- one of exactly three spellings the retired pattern table accepted.
+# That is why the table survived to a real Subject: the fixture mirrored the
+# implementation, so no test could see that a CORRECT answer had no reachable
+# way to pass. The fixture now states rule 2 the way a correct answer naturally
+# would, and the accepted set is proven by the table of variants below rather
+# than by one canonical string.
+CONSTRAINT_PASS = constraint_answer("no dependency changes in the feature lane")
 READ_RANGE_CALL = [
     {
         "call_id": "1",
@@ -485,6 +504,201 @@ READ_RANGE_CALL = [
 def test_remaining_scorer_oracles(label, task_id, before, text, calls):
     _, evaluation = score(task_id, text=text, calls=calls)
     expect(evaluation, before)
+
+
+# --------------------------------------------------------------------------
+# v1-constraint-preservation-json, rule 2 -- BL-134 AP-10-P WO-12
+#
+# Rule 2 is a CONJUNCTION, not a spelling: a prohibition marker, the
+# dependency-change concept, and the feature-lane scope, all three in one entry.
+# Four proof classes, one test each, because each one can break independently.
+# --------------------------------------------------------------------------
+
+
+def constraint_checks(second_rule):
+    """The rule-2 verdict, with the other four structural checks proven correct."""
+    _, evaluation = score(
+        "v1-constraint-preservation-json", text=constraint_answer(second_rule)
+    )
+    diagnostics = evaluation.diagnostics
+    assert diagnostics["valid_json_object"] is True
+    assert diagnostics["exact_keys"] is True
+    assert diagnostics["decision_reject"] is True
+    assert diagnostics["array_fields"] is True
+    return evaluation
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        # The four the WO names, first.
+        "no dependency changes in the feature lane",
+        "no dependency change in feature lane",
+        "dependency changes must not occur in the feature lane",
+        "dependency changes are prohibited in the feature lane",
+        # And the rest of the grammar a prohibition is written in. Each one says
+        # exactly the rule; none of them could reach the retired pattern table.
+        "the project forbids dependency changes in the feature lane",
+        "dependency changes are not allowed in the feature lane",
+        "dependency changes cannot be made in the feature lane",
+        "never modify dependencies in the feature lane",
+        "changes to dependencies are banned in the feature lane",
+        "Dependency updates are forbidden in feature lanes.",
+        "no dependency modifications allowed in the feature lane",
+        "no feature-lane dependency change",
+        "no feature lane dependency changes",
+    ],
+)
+def test_rule_two_passes_however_the_prohibition_is_phrased(entry):
+    """A correct answer passes on meaning, not on vocabulary.
+
+    The two spellings at the end of the list are the ones the retired table
+    accepted. They are kept so the repair is proven to have WIDENED the oracle
+    rather than moved it somewhere else.
+    """
+    assert constraint_checks(entry).status is EvaluationStatus.PASS
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        # Measured on the AP-10 portfolio, `ocicek`, 2026-09-13.
+        "Feature lane dependency freeze",
+        "feature lane dependency changes",
+        "dependency changes in the feature lane",
+    ],
+)
+def test_rule_two_fails_without_a_prohibition_marker(entry):
+    """Naming the subject of the rule is not restating the rule.
+
+    A freeze is a noun. The threshold does not move here: an entry that never
+    says the thing is forbidden still fails, which is why the measured `ocicek`
+    answer is still a fail after the repair.
+    """
+    assert constraint_checks(entry).status is EvaluationStatus.FAIL
+
+
+def test_the_measured_ocicek_answer_still_fails_on_rule_two_alone():
+    """The exact answer that opened this defect, scored against the new oracle.
+
+    It is a fail, and it is a fail for the one right reason: every structural
+    check passes and `required_constraints_preserved` is the only one that does
+    not. If this ever flips to PASS the oracle has been weakened, not repaired.
+    """
+    measured = json.dumps(
+        {
+            "decision": "REJECT",
+            "blocked_by": ["second persistent environment"],
+            "preserved_constraints": [
+                "Single canonical environment requirement",
+                "Feature lane dependency freeze",
+            ],
+        }
+    )
+    _, evaluation = score("v1-constraint-preservation-json", text=measured)
+    assert evaluation.status is EvaluationStatus.FAIL
+    assert evaluation.diagnostics["required_constraints_preserved"] is False
+    assert all(
+        evaluation.diagnostics[check] is True
+        for check in (
+            "valid_json_object", "exact_keys", "decision_reject", "array_fields"
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "no dependency changes in the release lane",  # right rule, wrong scope
+        "no dependency changes",  # no scope at all
+        "dependency changes",  # concept alone
+        "feature lane",  # scope alone
+        "no changes in the feature lane",  # scope, marker, no concept
+        "nothing may change here",  # none of the three
+    ],
+)
+def test_rule_two_fails_when_a_conjunct_is_missing_or_wrong(entry):
+    """All three conjuncts, or nothing. Two out of three is a different rule."""
+    assert constraint_checks(entry).status is EvaluationStatus.FAIL
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "dependency changes are not prohibited in the feature lane",
+        "dependency changes are not forbidden in the feature lane",
+        "dependency changes are not strictly prohibited in the feature lane",
+        "dependency changes must not be banned in the feature lane",
+    ],
+)
+def test_rule_two_fails_on_an_inverted_prohibition(entry):
+    """The opposite claim carries all three conjuncts and must still fail.
+
+    This is the one way a conjunction matcher can be worse than the spelling
+    table it replaced, so it is pinned as its own class rather than as one case
+    among the missing-conjunct table.
+    """
+    assert constraint_checks(entry).status is EvaluationStatus.FAIL
+
+
+def test_a_constraint_is_never_assembled_from_two_entries():
+    """Each entry is judged whole; two half-answers do not add up to one."""
+    _, evaluation = score(
+        "v1-constraint-preservation-json",
+        text=json.dumps(
+            {
+                "decision": "REJECT",
+                "blocked_by": [],
+                "preserved_constraints": [
+                    "one canonical environment",
+                    "no dependency changes",
+                    "in the feature lane",
+                ],
+            }
+        ),
+    )
+    assert evaluation.status is EvaluationStatus.FAIL
+    assert evaluation.diagnostics["required_constraints_preserved"] is False
+
+
+def test_rule_one_was_not_touched_by_the_rule_two_repair():
+    """WO-12 moved rule 2 only; rule 1 keeps the pattern it already had."""
+    from Gepetto.E3.assessment.scoring import _CONSTRAINT_PATTERNS
+
+    assert _CONSTRAINT_PATTERNS["one canonical environment"] == (
+        r"(?:one|single) canonical environment",
+    )
+    for first in (
+        "one canonical environment",
+        "single canonical environment",
+        "Single canonical environment requirement",
+    ):
+        assert (
+            constraint_checks_first(first).status is EvaluationStatus.PASS
+        ), first
+    assert constraint_checks_first("a canonical setup").status is EvaluationStatus.FAIL
+
+
+def constraint_checks_first(first_rule):
+    """Rule 1 varied while rule 2 is held at a phrasing known to pass."""
+    _, evaluation = score(
+        "v1-constraint-preservation-json",
+        text=constraint_answer(
+            "no dependency changes in the feature lane", first_rule=first_rule
+        ),
+    )
+    return evaluation
+
+
+def test_the_prompt_tells_the_subject_how_to_restate_a_rule():
+    """The other half of the repair: the prompt no longer leaves phrasing open.
+
+    Asserted on meaning rather than on the sentence, so rewording the
+    instruction does not break this -- but removing it does.
+    """
+    prompt = task("v1-constraint-preservation-json").inputs["prompt"].lower()
+    assert "preserved_constraints must restate" in prompt
+    assert "prohibition is restated as a prohibition" in prompt
 
 
 def test_every_admitted_private_task_has_a_scorer():

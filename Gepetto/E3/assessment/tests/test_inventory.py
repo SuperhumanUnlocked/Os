@@ -442,11 +442,38 @@ def test_v1_task_inventory_is_retired_and_private_entries_are_only_an_accessor()
     )
 
 
-def test_the_v2_identity_did_not_move_when_v1_was_retired():
-    """The only inventory authority still hashes to exactly what it did before."""
+def test_the_inventory_identities_are_the_wo12_values():
+    """Both identities, pinned to the values the rule-2 prompt repair produced.
+
+    They moved once, deliberately. BL-134 AP-10-P WO-12 added the restatement
+    instruction to `v1-constraint-preservation-json`, and prompt text sits inside
+    `task_identity` (P2), so both inventories rehash. The previous pair --
+    `sha256:407d1d8a…` for V2 and `sha256:c41bf963…` for the private set -- are
+    the values from AP-8/1, when V1 was retired and the identity did NOT move.
+
+    No migration followed: V1 records were already refused by V2, and no
+    `QualificationRecord` had ever been persisted, so nothing bound to the old
+    pair.
+    """
     assert v2_task_inventory().inventory_identity == (
-        "sha256:407d1d8a6f6c2f49f2b329305dd30627664eb23633a135636bdbfc33eaabb3bf"
+        "sha256:b082354860b54bd79ff2479278f19212329fe8fb9cf33dd06aa0bf7e089b9f44"
     )
     assert private_inventory().inventory_identity == (
-        "sha256:c41bf963c84f0314d94d73fc57f244c1f40c885936227ee6db5b7314ceee133d"
+        "sha256:3b6aa5ed9c1324cfdf471ca18319f2d0ee354239444ecfd7eea3d80d40e11f66"
+    )
+
+
+def test_the_constraint_task_identity_is_the_wo12_value():
+    """The one task whose prompt WO-12 changed, pinned by identity.
+
+    Pinned so the next prompt edit has to be deliberate: this value is what a
+    persisted qualification would bind to, and it may not drift silently.
+    """
+    constraint = next(
+        item.task
+        for item in private_task_entries()
+        if item.task.task_id == "v1-constraint-preservation-json"
+    )
+    assert constraint.task_identity == (
+        "sha256:75fd8f20359a2b42f27e5ffd5af2db2a2eb4c6a3407342d73a37624464ea3c2b"
     )

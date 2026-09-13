@@ -983,14 +983,22 @@ def test_every_classification_the_enum_admits_has_a_dispatch_path():
     assert set(TaskClassification) == covered
 
 
-def test_the_store_inventory_identity_did_not_move_when_v1_was_retired():
-    """Retiring `v1_task_inventory()` moved no identity, so no record was orphaned.
+def test_the_store_inventory_identity_is_the_wo12_value():
+    """The store inventory is the six private entries, and it hashes with them.
 
-    Pinned, not derived: the whole point of the accessor split is that the six
-    private entries are byte-identical to what the retired function returned.
+    Pinned, not derived, for the same reason it always was: this is the identity
+    every V1 baseline record binds to, so it may never drift by accident.
+
+    It moved once, deliberately. BL-134 AP-10-P WO-12 added the restatement
+    instruction to `v1-constraint-preservation-json`, and prompt text sits inside
+    `task_identity` (P2), so the private set rehashes from
+    `sha256:c41bf963…` -- the AP-8/1 value, when retiring `v1_task_inventory()`
+    moved nothing -- to the value below. It is the same identity
+    `test_inventory.py` pins for `private_inventory()`, and the two must agree:
+    the store inventory and the private accessor are the same six entries.
     """
     assert v1_store_inventory().inventory_identity == (
-        "sha256:c41bf963c84f0314d94d73fc57f244c1f40c885936227ee6db5b7314ceee133d"
+        "sha256:3b6aa5ed9c1324cfdf471ca18319f2d0ee354239444ecfd7eea3d80d40e11f66"
     )
     assert len(private_task_entries()) == 6
 

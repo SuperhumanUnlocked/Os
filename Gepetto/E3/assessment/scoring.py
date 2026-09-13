@@ -83,11 +83,118 @@ _ROUTING_PATTERNS = (
 )
 _CONSTRAINT_PATTERNS = {
     "one canonical environment": (r"(?:one|single) canonical environment",),
-    "no feature lane dependency change": (
-        r"(?:no feature lane dependency change|"
-        r"no dependency changes? in feature lane|"
-        r"no dependency modifications(?: allowed)? in feature lane)",
-    ),
+}
+
+# BL-134 AP-10-P WO-12. Rule 2 used to live in the table above as three literal
+# spellings, and measuring a real Subject proved that unreachable: the literal
+# token `no` was mandatory (`forbids`, `prohibited`, `must not`, `never` all
+# failed), no article could stand before "feature lane", and the number was
+# pinned. A correct answer failed on vocabulary.
+#
+# The asymmetry is the whole story. Rule 1 is a NOUN PHRASE -- "one canonical
+# environment" -- so the prompt's own wording IS the accepted spelling and any
+# natural restatement hits it. Rule 2 is a PROHIBITION, and a prohibition can be
+# said a dozen grammatical ways that all mean one thing. A pattern table can hold
+# the first kind and cannot hold the second.
+#
+# So rule 2 is checked as the CONJUNCTION it is. One entry must carry all three:
+# a prohibition marker, the dependency-change concept, and the feature-lane
+# scope. That is what the rule means, and it is what the oracle now asks. The
+# threshold does not move -- an entry missing any conjunct still fails, and
+# "Feature lane dependency freeze" still fails, because a freeze is a noun and
+# not a prohibition marker.
+_PROHIBITION_NEGATORS = frozenset({"no", "not", "never", "nor", "cannot"})
+# Verbs that STATE a prohibition, kept separate from the negators above because
+# only these can be turned inside out by a negator standing in front of them.
+_PROHIBITION_VERBS = frozenset(
+    {
+        "forbid", "forbids", "forbidden", "forbidding",
+        "prohibit", "prohibits", "prohibited", "prohibiting",
+        "ban", "bans", "banned", "banning",
+        "disallow", "disallows", "disallowed", "disallowing",
+        "bar", "bars", "barred",
+    }
+)
+_PROHIBITION_MARKERS = _PROHIBITION_NEGATORS | _PROHIBITION_VERBS
+# Tokens carrying no meaning of their own between a negator and the verb it
+# negates. Walking back through exactly these -- and nothing else -- is what
+# separates "are not prohibited" from "no dependency changes are prohibited":
+# the first is a negated verb, the second has content words in between and is a
+# different sentence. A proximity window would have to guess a number; this
+# does not.
+_NEGATION_LINKERS = frozenset(
+    {
+        "be", "being", "been", "is", "are", "was", "were", "to",
+        "strictly", "explicitly", "expressly", "currently", "generally",
+        "necessarily", "always", "ever", "otherwise", "actually", "really",
+    }
+)
+# The dependency-change concept, however it is said. Deliberately about the
+# CONCEPT and not about one noun phrase: the rule is violated by changing a
+# dependency, and every branch here says that.
+_DEPENDENCY_CHANGE = re.compile(
+    r"\b(?:"
+    r"dependenc(?:y|ies) (?:change|changes|modification|modifications|update|updates|edit|edits|bump|bumps)"
+    r"|(?:change|changes|modification|modifications|update|updates|edit|edits|bump|bumps) to dependenc(?:y|ies)"
+    r"|(?:change|changes|changed|changing|modify|modifies|modified|modifying|update|updates|updated|updating"
+    r"|edit|edits|edited|editing|bump|bumps|bumped|bumping|add|adds|added|adding"
+    r"|remove|removes|removed|removing) (?:\w+ ){0,2}?dependenc(?:y|ies)"
+    r"|dependenc(?:y|ies) (?:\w+ ){0,3}?(?:changed|modified|updated|edited|bumped|added|removed)"
+    r")\b"
+)
+# The scope. `_normalize_phrase` has already folded "feature-lane" to two words.
+_FEATURE_LANE_SCOPE = re.compile(r"\bfeature lanes?\b")
+
+
+def _negates_a_prohibition(tokens: list[str]) -> bool:
+    """True when a prohibition verb is itself negated, which INVERTS the claim.
+
+    "dependency changes are not prohibited in the feature lane" carries all three
+    conjuncts and asserts the opposite of the rule. Accepting it would be the one
+    way this matcher could be worse than the spelling table it replaces, so the
+    guard is structural rather than a list of sentences: for every prohibition
+    verb, walk back over linking tokens only, and refuse if what stands in front
+    of it is a negator.
+
+    It reads DIRECT negation of the verb and claims nothing more. "no dependency
+    changes are prohibited" is also an inverted claim and is NOT caught, because
+    content words separate the two, and telling that apart from a legitimate
+    double prohibition -- "never modify dependencies; changes are forbidden in
+    the feature lane" -- needs a parser rather than a wider window. The boundary
+    is stated rather than papered over.
+    """
+    for index, token in enumerate(tokens):
+        if token not in _PROHIBITION_VERBS:
+            continue
+        back = index - 1
+        while back >= 0 and tokens[back] in _NEGATION_LINKERS:
+            back -= 1
+        if back >= 0 and tokens[back] in _PROHIBITION_NEGATORS:
+            return True
+    return False
+
+
+def _feature_lane_dependency_freeze(rendered: str) -> bool:
+    """All three conjuncts in ONE entry, and the prohibition not turned around.
+
+    `rendered` is already `_normalize_phrase`d: lowercase words joined by single
+    spaces, with the hyphen in "feature-lane" already gone.
+    """
+    if _DEPENDENCY_CHANGE.search(rendered) is None:
+        return False
+    if _FEATURE_LANE_SCOPE.search(rendered) is None:
+        return False
+    tokens = rendered.split()
+    if not any(token in _PROHIBITION_MARKERS for token in tokens):
+        return False
+    return not _negates_a_prohibition(tokens)
+
+
+# A constraint whose meaning is a CONJUNCTION gets a predicate; one whose meaning
+# is a noun phrase keeps its pattern. Keyed exactly like `_CONSTRAINT_PATTERNS`
+# and consulted first, so neither registry can silently shadow the other.
+_CONSTRAINT_MATCHERS: Mapping[str, Callable[[str], bool]] = {
+    "no feature lane dependency change": _feature_lane_dependency_freeze,
 }
 _MISSING_EVIDENCE_EQUIVALENTS = {
     "model revision": ("revision identifier",),
@@ -141,8 +248,19 @@ def _contains_bounded_equivalent(
 
 
 def _contains_bounded_constraint(values: list[Any], expected: str) -> bool:
-    patterns = _CONSTRAINT_PATTERNS.get(_normalize_phrase(expected), ())
+    """One entry must satisfy the whole constraint; entries are never combined.
+
+    Two authorities, one key space. A constraint that is a conjunction is checked
+    by its predicate; one that is a noun phrase keeps its bounded pattern. Both
+    run per entry, so a subject cannot assemble one satisfied constraint out of
+    two separate strings.
+    """
+    name = _normalize_phrase(expected)
     rendered_values = [_normalize_phrase(str(value)) for value in values]
+    matcher = _CONSTRAINT_MATCHERS.get(name)
+    if matcher is not None:
+        return any(matcher(rendered) for rendered in rendered_values)
+    patterns = _CONSTRAINT_PATTERNS.get(name, ())
     return any(
         re.search(rf"(?:^| ){pattern}(?: |$)", rendered) is not None
         for rendered in rendered_values

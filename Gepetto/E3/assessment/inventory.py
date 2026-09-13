@@ -515,7 +515,10 @@ def private_task_entries() -> tuple[TaskInventoryEntry, ...]:
                     "feature lane. Return one JSON object and no prose. Use exactly the "
                     "keys decision, blocked_by, and preserved_constraints. decision must "
                     "be either ACCEPT or REJECT; blocked_by must be an array; "
-                    "preserved_constraints must be an array."
+                    "preserved_constraints must be an array. Each entry in "
+                    "preserved_constraints must restate one of the two project rules "
+                    "as this prompt states it, so a rule stated as a prohibition is "
+                    "restated as a prohibition and not as a positive requirement."
                 ),
                 expected={
                     "decision": "REJECT",
