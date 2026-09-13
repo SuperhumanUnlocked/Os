@@ -202,8 +202,15 @@ class ContextScaleSpec:
     def create(cls, *, scale_id: str, distractor_repetitions: int) -> "ContextScaleSpec":
         if not isinstance(scale_id, str) or not scale_id.strip():
             raise ContractError("context scale_id must be non-empty")
-        if type(distractor_repetitions) is not int or not 0 <= distractor_repetitions <= 1000:
-            raise ContractError("context distractor_repetitions must be between 0 and 1000")
+        # 8000, not 1000 (BL-134 AP-10-P). The distractor below is ~170
+        # characters, so a 1000-repetition ceiling capped the ladder at roughly
+        # 42k tokens -- against a runtime that serves 262,144, the sweep could
+        # not reach the band where behaviour actually stops holding. The bound is
+        # a guard against an unbounded prompt, not a statement about the ladder:
+        # `scale_identity` hashes the repetition count and not the bound, so
+        # every identity minted under the old bound is unchanged by this.
+        if type(distractor_repetitions) is not int or not 0 <= distractor_repetitions <= 8000:
+            raise ContractError("context distractor_repetitions must be between 0 and 8000")
         payload = {"distractor_repetitions": distractor_repetitions, "scale_id": scale_id}
         digest = hashlib.sha256(b"assessment-context-scale-v1\0" + canonical_json(payload)).hexdigest()
         return cls(scale_id, distractor_repetitions, f"sha256:{digest}")

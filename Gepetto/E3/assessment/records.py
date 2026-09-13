@@ -781,6 +781,26 @@ class QualificationRecord:
                 "qualification_identity does not match the complete record"
             )
 
+    @property
+    def context_ui_max(self) -> int | None:
+        """The sweep's measured ceiling, in tokens, or `None` when there is none.
+
+        DERIVED FROM THE RECORDED SWEEP, and deliberately not a constructor field
+        of its own. `context_max_technical` had to become an explicit field in
+        WO-8 because its real source -- the bound runtime -- is not in the record
+        at all; this value's real source IS, sitting right there as
+        `context_sweep`. A second copy could disagree with the evidence beside
+        it, and there would be no way to tell which one lied.
+
+        NOT CONSTITUTIVE, and `CONSTITUTIVE_FIELDS` does not list it. A sweep in
+        which every band failed has no ceiling to report, and that is a band
+        result, not a verdict about the subject: such a record is still
+        `QUALIFIED` if its constitutive fields are recorded, and the write sheet
+        omits the column rather than blocking on it.
+        """
+        sweep = self.context_sweep
+        return None if sweep is None else sweep.context_ui_max
+
     @classmethod
     def create(
         cls,
@@ -1333,15 +1353,19 @@ def derive_test_depth(
 
 OPERATOR_SOURCE = "operator"
 
-# What an operator may NOT type in. The name is historical and kept deliberately:
-# the set was written when the sweep was the mandatory producer of
-# `context_max_technical`. Since AP-10-P the sweep is NOT its producer either --
-# the value comes from the bound runtime's `max_model_len` and nothing else -- so
-# both hand-entry and sweep-derivation are now refused, in two different places:
-# here for the operator, and in `_normalize_qualification` for the sweep. Listed
-# by name rather than left to convention, because "measured, never typed" is only
-# true if something refuses the typed alternative.
-SWEEP_OWNED_VALUES = frozenset({"context_max_technical"})
+# What an operator may NOT type in, and why each one is measured instead. The
+# set was called SWEEP_OWNED_VALUES until AP-10-P, when it stopped being true of
+# either member: the sweep does not own `context_max_technical` (WO-8 moved it to
+# the bound runtime) and it never owned it in the unit the name implied. The name
+# now says the only thing true of both -- an operator does not get to type these.
+#
+#   context_max_technical  the bound runtime's own `max_model_len`, in tokens,
+#                          read at preflight from the endpoint's /v1/models
+#   context_ui_max         the sweep's usable band, in measured prompt tokens
+#
+# Listed by name rather than left to convention, because "measured, never typed"
+# is only true if something refuses the typed alternative.
+OPERATOR_FORBIDDEN_VALUES = frozenset({"context_max_technical", "context_ui_max"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -1371,10 +1395,9 @@ class OperatorValue:
 
     def __post_init__(self) -> None:
         name = _required_text(self.name, field="operator.name")
-        if name in SWEEP_OWNED_VALUES:
+        if name in OPERATOR_FORBIDDEN_VALUES:
             raise ContractError(
-                f"{name} is produced by the context sweep and may not be entered "
-                "by hand"
+                f"{name} is measured, not chosen, and may not be entered by hand"
             )
         _required_text(self.unit, field="operator.unit")
         _iso_utc(self.entered_at, field="operator.entered_at")
@@ -1461,7 +1484,10 @@ CONSTITUTIVE_FIELDS = (
 
 # Recorded, and deliberately NOT constitutive: they describe how the run behaved
 # rather than what it was, and a missing one does not make the qualification
-# unreadable.
+# unreadable. `context_ui_max` belongs to the same category and is NOT listed
+# here, because it is not a free-form advisory observation: it is derived from
+# the recorded sweep by `QualificationRecord.context_ui_max`, which is the only
+# place it can come from.
 ADVISORY_FIELDS = (
     "tool_call_budget_observation",
     "reasoning_path_location",
@@ -1474,11 +1500,14 @@ ADVISORY_FIELDS = (
 # BL-134 AP-8/4 -- context sweep values, moved here from `context_sweep.py`
 # ---------------------------------------------------------------------------
 #
-# A PURE MOVE (WO-7-C2 item 1): not one field changed. They live here because
-# `context_max_technical` is a constitutive field of the write sheet, so the
-# record has to be able to hold the sweep that produced it. With the types in
-# the runner, the record and store side would have had to import the runner --
-# the wrong direction, and the kind of edge that only ever gets worse.
+# A PURE MOVE (WO-7-C2 item 1): not one field changed. They live here because the
+# record has to be able to hold the sweep -- as the evidence behind its
+# `context_ui_max`, which `QualificationRecord.context_ui_max` derives from
+# nothing else. (The original reason given here was that the sweep produced the
+# constitutive `context_max_technical`; AP-10-P ended that, and the sweep stays
+# for the reason above.) With the types in the runner, the record and store side
+# would have had to import the runner -- the wrong direction, and the kind of
+# edge that only ever gets worse.
 
 
 class BandOutcome(StrEnum):
@@ -1499,7 +1528,21 @@ class BandOutcome(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class BandResult:
-    """One band's measured result, and the evidence behind it."""
+    """One band's measured result, and the evidence behind it.
+
+    TWO SIZES, AND THEY ARE NOT INTERCHANGEABLE. `rendered_characters` is how
+    long the prompt was as text -- a deterministic property of the ladder, known
+    before the band ran, and DIAGNOSTIC ONLY. `prompt_tokens` is what the runtime
+    actually charged for that prompt, read back from the band's own result usage,
+    and it is the only one of the two that can be compared with a `max_model_len`.
+    The ratio between them is a property of the tokenizer and nobody here knows
+    it, which is exactly why `prompt_tokens` is measured rather than converted.
+
+    `prompt_tokens` is `None` when the band produced no usage to read -- an OOM,
+    a transport failure, a provider that reported nothing. Absent is reported as
+    absent: there is no zero and no character-derived estimate standing in for a
+    number that was never measured.
+    """
 
     scale_id: str
     distractor_repetitions: int
@@ -1510,6 +1553,17 @@ class BandResult:
     result_identity: str | None = None
     evaluation_identity: str | None = None
     detail: str | None = None
+    prompt_tokens: int | None = None
+
+    def __post_init__(self) -> None:
+        tokens = self.prompt_tokens
+        if tokens is not None and (
+            isinstance(tokens, bool) or not isinstance(tokens, int) or tokens <= 0
+        ):
+            raise ContractError(
+                "band prompt_tokens must be null or a positive measured token "
+                "count; a band that measured nothing reports null, not zero"
+            )
 
     @property
     def passed(self) -> bool:
@@ -1517,8 +1571,8 @@ class BandResult:
 
     _FIELDS = (
         "ceiling", "detail", "distractor_repetitions", "evaluation_identity",
-        "outcome", "rendered_characters", "result_identity", "scale_id",
-        "task_identity",
+        "outcome", "prompt_tokens", "rendered_characters", "result_identity",
+        "scale_id", "task_identity",
     )
 
     @classmethod
@@ -1535,6 +1589,7 @@ class BandResult:
             "distractor_repetitions": self.distractor_repetitions,
             "evaluation_identity": self.evaluation_identity,
             "outcome": self.outcome.value,
+            "prompt_tokens": self.prompt_tokens,
             "rendered_characters": self.rendered_characters,
             "result_identity": self.result_identity,
             "scale_id": self.scale_id,
@@ -1587,21 +1642,30 @@ class ContextSweepObservation:
     sweep_identity: str
 
     @property
-    def context_max_technical(self) -> int | None:
-        """The largest context the ladder actually demonstrated, in characters.
+    def context_ui_max(self) -> int | None:
+        """The largest context the ladder actually demonstrated, in TOKENS.
 
         A DERIVED property with no constructor field and no setter, which is the
         point: this object reports what its own bands did and nothing may be
-        hand-entered into it. `None` means no band held, which is a fact about the
-        ladder and still not a verdict about the subject.
+        hand-entered into it. `None` means no band held, or that the band which
+        held reported no usage to read -- both are facts about the ladder and
+        neither is a verdict about the subject. A sweep in which every band failed
+        therefore has no ceiling, and that is a complete and legitimate answer.
 
-        NOT THE RECORD'S `context_max_technical` (AP-10-P). The names match and
-        the units do not: this is a CHARACTER count from `rendered_characters`,
-        while the qualification field of the same name is the bound runtime's
-        `max_model_len` in TOKENS. The sweep stays in the record as evidence and
-        `constitutive_values` no longer reads it.
+        THERE IS NO `context_max_technical` HERE ANY MORE (AP-10-P). The property
+        of that name returned `usable_band.rendered_characters` -- a CHARACTER
+        count -- while the Registry column it fed holds TOKENS. WO-8 moved the
+        qualification's `context_max_technical` to the bound runtime's
+        `max_model_len` and left this one reading nothing; it is removed rather
+        than renamed, because the one thing worse than a misleading name is a
+        misleading name that still resolves. What the sweep legitimately produces
+        is the UI ceiling -- the largest context actually demonstrated to work,
+        which is what `context_ui_max` means -- and the EC invariant
+        `context_ui_max <= context_max_technical` compares the two in the same
+        unit at the bridge.
         """
-        return None if self.usable_band is None else self.usable_band.rendered_characters
+        band = self.usable_band
+        return None if band is None else band.prompt_tokens
 
     @property
     def monotonic(self) -> bool:
@@ -1609,16 +1673,16 @@ class ContextSweepObservation:
 
     @classmethod
     def from_dict(cls, value: Any) -> "ContextSweepObservation":
-        """Read one back. `context_max_technical` is NOT an input here either.
+        """Read one back. `context_ui_max` is NOT an input here either.
 
         It is derived from `usable_band` on the way out exactly as it was on the
-        way in, so a persisted sweep cannot smuggle a different value back than
-        the bands support.
+        way in, so a persisted sweep cannot smuggle a different ceiling back than
+        the bands it carries actually measured.
         """
         item = _strict_fields(
             value,
             required=(
-                "bands", "context_max_technical", "findings", "monotonic",
+                "bands", "context_ui_max", "findings", "monotonic",
                 "non_monotonic_bands", "subject_identity", "sweep_identity",
                 "usable_band",
             ),
@@ -1634,17 +1698,17 @@ class ContextSweepObservation:
             non_monotonic_bands=tuple(item["non_monotonic_bands"]),
             sweep_identity=item["sweep_identity"],
         )
-        if restored.context_max_technical != item["context_max_technical"]:
+        if restored.context_ui_max != item["context_ui_max"]:
             raise ContractError(
-                "persisted context_max_technical does not match the bands it "
-                "claims to come from"
+                "persisted context_ui_max does not match the bands it claims to "
+                "come from"
             )
         return restored
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "bands": [band.to_dict() for band in self.bands],
-            "context_max_technical": self.context_max_technical,
+            "context_ui_max": self.context_ui_max,
             "findings": list(self.findings),
             "monotonic": self.monotonic,
             "non_monotonic_bands": list(self.non_monotonic_bands),

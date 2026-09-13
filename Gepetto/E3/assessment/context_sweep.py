@@ -207,6 +207,37 @@ def _sweep_identity(subject_identity: str, bands: Sequence[BandResult]) -> str:
     return f"sha256:{digest}"
 
 
+def _prompt_tokens(result: AssessmentResult) -> int | None:
+    """The prompt tokens this band was actually charged, or `None` if unmeasured.
+
+    READ, NEVER DERIVED. The same field `measure_result` reads --
+    `semantic_evidence.usage.input_tokens`, put there by the adapter from the
+    provider's own usage -- so the sweep and the measurement store cannot report
+    two different numbers for one run.
+
+    It is read here rather than by calling `measure_result` so that a malformed
+    usage payload cannot change what the BAND was: `measure_result` refuses an
+    invalid metric, and routing that refusal through `_run_band`'s except clause
+    would turn a band that passed into an ERROR band on the strength of a number
+    nobody was gating on. Unreadable usage means no token count, and the band
+    keeps the outcome its evaluation gave it.
+
+    Anything that is not a positive int is absence. Zero included: a prompt that
+    measured zero tokens did not measure a prompt, and letting a zero through
+    would put a ceiling of nothing in the column this feeds.
+    """
+    semantic = result.observation.get("semantic_evidence")
+    if not isinstance(semantic, Mapping):
+        return None
+    usage = semantic.get("usage")
+    if not isinstance(usage, Mapping):
+        return None
+    tokens = usage.get("input_tokens")
+    if isinstance(tokens, bool) or not isinstance(tokens, int) or tokens <= 0:
+        return None
+    return tokens
+
+
 def _run_band(
     *,
     band: ContextBand,
@@ -262,6 +293,7 @@ def _run_band(
         outcome=BandOutcome.PASS if passed else BandOutcome.FAIL,
         result_identity=result.result_identity,
         evaluation_identity=evaluation.evaluation_identity,
+        prompt_tokens=_prompt_tokens(result),
         detail=None
         if passed
         else f"failure_origin={getattr(evaluation.failure_origin, 'value', None)}",
@@ -284,8 +316,16 @@ def run_context_sweep(
     because the shape of the whole ladder is the finding. Ceiling bands run
     last, so the cheap results exist before the expensive band is risked.
 
-    The sweep is the MANDATORY producer of `context_max_technical`; the value is
-    a derived property of the returned observation and cannot be written by hand.
+    The sweep is the MANDATORY producer of `context_ui_max` -- the largest
+    context the ladder actually demonstrated, in the prompt tokens each band was
+    measured at. It is a derived property of the returned observation and cannot
+    be written by hand.
+
+    It is NOT the producer of `context_max_technical`, and has not been since
+    AP-10-P WO-8. That value is the bound runtime's own `max_model_len` and is
+    carried explicitly on the `QualificationRecord`; the sweep never supplies it,
+    in any unit. What the sweep measures is where behaviour stops holding, which
+    is at or below the technical ceiling and never above it.
     """
     if not isinstance(subject, AssessmentSubject):
         raise AssessmentSweepError("a context sweep needs an AssessmentSubject")

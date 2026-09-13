@@ -32,11 +32,13 @@ import pytest
 
 from Gepetto.E3.assessment.ec_bridge import (
     EC_FIELD_MAP,
+    EC_OPTIONAL_FIELD_MAP,
     PROVISIONING_REQUIRED,
     RECORD_ONLY_FIELDS,
     REGISTRY_CLI,
     AssessmentEcBridgeError,
     RegistryReader,
+    ec_optional_projection,
     ec_projection,
     emit_ec_write_sheet,
     verify_ec_write,
@@ -44,6 +46,7 @@ from Gepetto.E3.assessment.ec_bridge import (
 from Gepetto.E3.assessment.records import (
     CANDIDATE_READINESS_CRITERIA,
     CONSTITUTIVE_FIELDS,
+    OPERATOR_FORBIDDEN_VALUES,
     AdoptionRuling,
     BandOutcome,
     BandResult,
@@ -73,20 +76,37 @@ ENTERED_AT = "2026-09-12T12:00:00+00:00"
 # confusion AP-10-P exists to end.
 BOUND_MAX_MODEL_LEN = 131072
 
+# The sweep's usable band: 1000 rendered characters, measured at 250 tokens.
+# Three numbers that cannot be confused for one another.
+SWEEP_USABLE_TOKENS = 250
 
-def band(scale_id: str, outcome: BandOutcome, characters: int) -> BandResult:
+
+# Tokens are a quarter of the characters here, so a test that read the wrong
+# size would produce the wrong number rather than the same one.
+def band(
+    scale_id: str,
+    outcome: BandOutcome,
+    characters: int,
+    tokens: int | None = None,
+) -> BandResult:
     return BandResult(
         scale_id=scale_id,
         distractor_repetitions=characters // 10,
         rendered_characters=characters,
         outcome=outcome,
         ceiling=False,
+        prompt_tokens=characters // 4 if tokens is None else tokens,
     )
 
 
-def sweep(usable: bool = True) -> ContextSweepObservation:
+def sweep(usable: bool = True, tokens: int | None = None) -> ContextSweepObservation:
     bands = (
-        band("b0", BandOutcome.PASS if usable else BandOutcome.FAIL, 1000),
+        band(
+            "b0",
+            BandOutcome.PASS if usable else BandOutcome.FAIL,
+            1000,
+            tokens=tokens,
+        ),
         band("b1", BandOutcome.FAIL, 32000),
     )
     return ContextSweepObservation(
@@ -177,6 +197,7 @@ class FakeRegistry:
 def instance(**overrides):
     values = {
         "context_max_technical": BOUND_MAX_MODEL_LEN,
+        "context_ui_max": SWEEP_USABLE_TOKENS,
         "kv_cache_budget_max_technical": 0.85,
         "tool_parser": "hermes",
         "reasoning_parser": "deepseek_r1",
@@ -233,10 +254,14 @@ def test_entered_at_must_be_an_iso_utc_instant():
         operator_value(entered_at="12.09.2026")
 
 
-def test_a_sweep_owned_value_can_never_be_entered_by_hand():
-    """context_max_technical is measured, never typed -- AP-10-P kept this."""
+@pytest.mark.parametrize("name", ["context_max_technical", "context_ui_max"])
+def test_a_measured_value_can_never_be_entered_by_hand(name):
+    """Both ceilings are measured, never chosen -- MUST 6."""
+    assert OPERATOR_FORBIDDEN_VALUES == frozenset(
+        {"context_max_technical", "context_ui_max"}
+    )
     with pytest.raises(ContractError, match="may not be entered by hand"):
-        operator_value(name="context_max_technical", value=32000, unit="characters",
+        operator_value(name=name, value=32000, unit="tokens",
                        minimum=0, maximum=1_000_000)
 
 
@@ -283,7 +308,7 @@ def test_a_complete_record_is_qualified():
 def test_context_max_technical_resolves_from_the_bound_value():
     """The record's own field, in tokens, and never the sweep's character count."""
     built = record()
-    assert built.context_sweep.context_max_technical == 1000
+    assert built.context_sweep.context_ui_max == SWEEP_USABLE_TOKENS
     assert constitutive_values(built)["context_max_technical"] == BOUND_MAX_MODEL_LEN
     assert unrecorded_constitutive_fields(built) == ()
     assert is_qualified(built) is True
@@ -303,7 +328,7 @@ def test_a_record_with_a_sweep_and_no_bound_value_is_refused():
 
 def test_no_sweep_derived_number_reaches_the_ec_projection():
     """A character count must not appear in the token column, by any route."""
-    characters = record().context_sweep.context_max_technical
+    characters = record().context_sweep.usable_band.rendered_characters
     projected = ec_projection(record())
     assert projected["context_max_technical"] == BOUND_MAX_MODEL_LEN
     assert characters not in projected.values()
@@ -344,6 +369,36 @@ def test_the_field_is_unrecorded_when_nothing_bound_it():
 )
 def test_each_missing_constitutive_field_is_named(override, missing):
     assert unrecorded_constitutive_fields(record(**override)) == (missing,)
+
+
+# --- AP-10-P WO-9: context_ui_max is recorded, optional, and never blocking ------
+
+
+def test_context_ui_max_is_the_sweeps_measured_tokens_not_its_characters():
+    built = record()
+    assert built.context_ui_max == SWEEP_USABLE_TOKENS
+    assert built.context_sweep.usable_band.rendered_characters == 1000
+    assert built.context_ui_max != 1000
+
+
+def test_context_ui_max_is_recorded_but_never_constitutive():
+    """MUST 4: every band failing leaves no ceiling, and the record still qualifies."""
+    assert "context_ui_max" not in CONSTITUTIVE_FIELDS
+    assert "context_ui_max" not in EC_FIELD_MAP
+
+    dark = record(context_sweep=sweep(usable=False))
+    assert dark.context_ui_max is None
+    assert unrecorded_constitutive_fields(dark) == ()
+    assert is_qualified(dark) is True
+
+    # A record with no sweep at all answers the same way.
+    assert record(context_sweep=None).context_ui_max is None
+
+
+def test_the_optional_projection_omits_what_was_never_measured():
+    assert ec_optional_projection(record()) == {"context_ui_max": SWEEP_USABLE_TOKENS}
+    assert ec_optional_projection(record(context_sweep=sweep(usable=False))) == {}
+    assert EC_OPTIONAL_FIELD_MAP == {"context_ui_max": "context_ui_max"}
 
 
 def test_observed_image_id_is_recorded_and_is_not_an_ec_field():
@@ -405,6 +460,46 @@ def test_a_blocked_sheet_renders_no_command_no_placeholder_no_comment():
     assert "<" not in rendered
 
 
+def test_the_sheet_writes_context_ui_max_when_it_was_measured():
+    command = emit_ec_write_sheet(qualified(), runtime_profile_id=PROFILE).commands[0]
+    assert f"--context-ui-max {SWEEP_USABLE_TOKENS}" in command
+    # Beside the technical ceiling, in the same unit, and not equal to it.
+    assert f"--context-max-technical {BOUND_MAX_MODEL_LEN}" in command
+
+
+def test_the_sheet_omits_context_ui_max_silently_when_it_is_absent():
+    """MUST 5: an unmeasured optional column omits a flag; it never blocks."""
+    sheet = emit_ec_write_sheet(
+        qualified(context_sweep=sweep(usable=False)), runtime_profile_id=PROFILE
+    )
+    assert sheet.blocked is False
+    assert "context_ui_max" not in sheet.blocked_on
+    assert "--context-ui-max" not in sheet.commands[0]
+    rendered = sheet.render()
+    assert "context_ui_max" not in rendered
+    assert "BLOCKED" not in rendered
+
+
+def test_a_ui_max_above_the_technical_ceiling_is_refused_never_clamped():
+    above = record(
+        adoption_ruling=ruling(),
+        context_sweep=sweep(tokens=BOUND_MAX_MODEL_LEN + 1),
+    )
+    with pytest.raises(AssessmentEcBridgeError, match="not a value to clamp"):
+        emit_ec_write_sheet(above, runtime_profile_id=PROFILE)
+    with pytest.raises(AssessmentEcBridgeError, match="exceeds context_max_technical"):
+        verify_ec_write(above, runtime_profile_id=PROFILE, reader=FakeRegistry())
+
+
+def test_a_ui_max_equal_to_the_technical_ceiling_is_admitted():
+    """The EC invariant is `<=`, and the boundary is inside it."""
+    exact = record(
+        adoption_ruling=ruling(), context_sweep=sweep(tokens=BOUND_MAX_MODEL_LEN)
+    )
+    command = emit_ec_write_sheet(exact, runtime_profile_id=PROFILE).commands[0]
+    assert f"--context-ui-max {BOUND_MAX_MODEL_LEN}" in command
+
+
 def test_a_sheet_before_the_ruling_is_an_error_not_a_convenience():
     sheet = emit_ec_write_sheet(record(), runtime_profile_id=PROFILE)
     assert sheet.blocked is True
@@ -444,7 +539,9 @@ def test_verification_reports_field_by_field_equality():
     )
     assert registry.calls == [PROFILE]
     assert verification.verified is True
-    assert {item.field for item in verification.comparisons} == set(EC_FIELD_MAP)
+    assert {item.field for item in verification.comparisons} == (
+        set(EC_FIELD_MAP) | {"context_ui_max"}
+    )
     assert verification.mismatches == ()
 
 

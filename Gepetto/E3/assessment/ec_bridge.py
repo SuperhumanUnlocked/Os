@@ -76,6 +76,19 @@ RECORD_ONLY_FIELDS = tuple(
     field for field in CONSTITUTIVE_FIELDS if field not in EC_FIELD_MAP
 )
 
+# Recorded record value -> the Registry column it is written to, for values that
+# are NOT constitutive. A SEPARATE map from `EC_FIELD_MAP` and not a flag on it,
+# because membership in that map has one consequence this set must not inherit:
+# a constitutive field that cannot be projected BLOCKS the whole sheet
+# (`emit_ec_write_sheet` below). `context_ui_max` is a measurement that may
+# legitimately not exist -- a sweep in which every band failed produced no
+# ceiling, which is a band result and not a subject verdict -- so its absence
+# must omit a column, never withhold the sheet. Two maps make that difference
+# structural instead of a condition somebody has to remember.
+EC_OPTIONAL_FIELD_MAP: Mapping[str, str] = {
+    "context_ui_max": "context_ui_max",
+}
+
 
 class AssessmentEcBridgeError(RuntimeError):
     """A write sheet could not be rendered, or a verification could not run."""
@@ -115,6 +128,43 @@ def ec_projection(record: QualificationRecord) -> dict[str, Any]:
     """Every constitutive field as EC would hold it."""
     resolved = constitutive_values(record)
     return {field: ec_value(field, resolved[field]) for field in EC_FIELD_MAP}
+
+
+def ec_optional_projection(record: QualificationRecord) -> dict[str, Any]:
+    """The recorded non-constitutive columns, omitting the ones with no value.
+
+    A field missing from this mapping was never measured. That is the whole
+    difference between it and `ec_projection`, which always names every field it
+    knows about and reports `None` for the ones the record cannot answer.
+    """
+    projected = {
+        field: getattr(record, field, None) for field in EC_OPTIONAL_FIELD_MAP
+    }
+    return {field: value for field, value in projected.items() if value is not None}
+
+
+def _refuse_incoherent_ceiling(record: QualificationRecord) -> None:
+    """A UI ceiling above the technical one is refused, never quietly lowered.
+
+    The EC tooling invariant is `context_ui_max <= context_max_technical`, and
+    the two numbers reach the record by different routes: one is measured by the
+    sweep, the other is bound off the live runtime. When they contradict each
+    other, one of the two measurements is wrong and clamping the sheet to the
+    smaller would write a plausible number over the evidence that something is
+    broken. The check lives HERE rather than on the record for the same reason
+    the parser projection does: it is EC's invariant, about EC's columns, and the
+    record is allowed to hold the contradiction that proves it.
+    """
+    technical = record.context_max_technical
+    ui_max = record.context_ui_max
+    if technical is None or ui_max is None:
+        return
+    if ui_max > technical:
+        raise AssessmentEcBridgeError(
+            f"context_ui_max {ui_max} exceeds context_max_technical {technical}; "
+            "the sweep demonstrated a context the bound runtime does not admit, "
+            "which is a contradiction to resolve and not a value to clamp"
+        )
 
 
 def _cli_option(column: str) -> str:
@@ -198,6 +248,7 @@ def emit_ec_write_sheet(
         raise AssessmentEcBridgeError("a write sheet needs a QualificationRecord")
     if not isinstance(runtime_profile_id, str) or not runtime_profile_id.strip():
         raise AssessmentEcBridgeError("a write sheet needs a runtime_profile_id")
+    _refuse_incoherent_ceiling(record)
 
     blocked = list(unrecorded_constitutive_fields(record))
     # A parser recorded as an object with no name cannot become a Registry token.
@@ -222,9 +273,20 @@ def emit_ec_write_sheet(
             record_only=RECORD_ONLY_FIELDS,
         )
 
+    # The optional columns follow the constitutive ones and simply are not there
+    # when they were not measured. No placeholder, no explicit null: a column the
+    # sheet does not name is a column the operator does not touch, which leaves
+    # whatever EC already holds alone.
+    optional = ec_optional_projection(record)
     options = " ".join(
-        f"{_cli_option(column)} {_render_value(projected[field])}"
-        for field, column in EC_FIELD_MAP.items()
+        [
+            f"{_cli_option(column)} {_render_value(projected[field])}"
+            for field, column in EC_FIELD_MAP.items()
+        ]
+        + [
+            f"{_cli_option(EC_OPTIONAL_FIELD_MAP[field])} {_render_value(value)}"
+            for field, value in optional.items()
+        ]
     )
     command = f"{REGISTRY_CLI} update-instance {runtime_profile_id} {options}"
     return EcWriteSheet(
@@ -321,14 +383,23 @@ def verify_ec_write(
         )
     instance = reader.get_instance(runtime_profile_id)
     projected = ec_projection(record)
+    # Exactly the columns the sheet wrote, which is what this function claims to
+    # check. An optional column the sheet omitted is not compared: the sheet
+    # asked for no change there, so whatever EC holds is not a mismatch with it.
+    optional = ec_optional_projection(record)
+    written = [(field, column, projected[field]) for field, column in EC_FIELD_MAP.items()]
+    written += [
+        (field, EC_OPTIONAL_FIELD_MAP[field], value)
+        for field, value in optional.items()
+    ]
     comparisons = tuple(
         FieldComparison(
             field=field,
             column=column,
-            expected=projected[field],
+            expected=expected,
             actual=None if instance is None else getattr(instance, column, None),
         )
-        for field, column in EC_FIELD_MAP.items()
+        for field, column, expected in written
     )
     return EcVerification(
         runtime_profile_id=runtime_profile_id,

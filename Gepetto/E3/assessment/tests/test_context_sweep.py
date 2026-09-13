@@ -52,6 +52,7 @@ from Gepetto.E3.assessment.execution import (
     AssessmentExecutionTarget,
 )
 from Gepetto.E3.assessment.inventory import ContextScaleSpec
+from Gepetto.E3.assessment.records import ContractError
 
 ENDPOINT = "http://endpoint/v1"
 
@@ -105,10 +106,25 @@ def result_for(scale_id: str, outcome: BandOutcome, **overrides) -> BandResult:
     return BandResult(**values)
 
 
-class SweepEngine:
-    """A fake engine that answers per band: pass, fail, or a raised error."""
+# A stand-in tokenizer ratio. Deliberately NOT 1: a band's measured tokens and
+# its rendered characters must never be able to pass for each other in a test.
+TOKENS_PER_CHARACTER = 0.25
 
-    def __init__(self, answers):
+
+def tokens_for(characters: int) -> int:
+    return max(1, int(characters * TOKENS_PER_CHARACTER))
+
+
+class SweepEngine:
+    """A fake engine that answers per band: pass, fail, or a raised error.
+
+    `usage=False` stands for a provider that returned no usage block at all --
+    the band ran and produced a result, and there is still no token count to
+    read.
+    """
+
+    def __init__(self, answers, usage=True):
+        self.usage = usage
         self.answers = dict(answers)
         self.execute_calls: list[str] = []
         self.preflight_calls = 0
@@ -140,17 +156,23 @@ class SweepEngine:
         identity = f"sha256:{hashlib.sha256(log_path.read_bytes()).hexdigest()}"
         # The context oracle compares the assistant text to `task.expected`.
         text = str(task.expected) if answer == "pass" else "the wrong answer"
+        semantic = {
+            "schema_version": 1,
+            "assistant_text": text,
+            "tool_calls": [],
+            "stop_reason": "stop",
+        }
+        if self.usage:
+            rendered = task.assets["context_scale"]["rendered_characters"]
+            semantic["usage"] = {
+                "input_tokens": tokens_for(rendered),
+                "output_tokens": 8,
+                "total_tokens": tokens_for(rendered) + 8,
+            }
         return AssessmentResult.create(
             subject=subject,
             task=task,
-            observation={
-                "semantic_evidence": {
-                    "schema_version": 1,
-                    "assistant_text": text,
-                    "tool_calls": [],
-                    "stop_reason": "stop",
-                }
-            },
+            observation={"semantic_evidence": semantic},
             output={},
             run_id=f"sweep-{scale_id}",
             started_at="2026-09-12T10:00:00Z",
@@ -167,13 +189,13 @@ def forbidden_free(kind) -> bool:
     return not fields & {"tier", "rejection_cause", "readiness", "verdict"}
 
 
-def sweep(tmp_path, bands, answers=None, **kwargs):
+def sweep(tmp_path, bands, answers=None, usage=True, **kwargs):
     return run_context_sweep(
         subject=subject(),
         bands=bands,
         endpoint=ENDPOINT,
         evidence_root=tmp_path / "sweep",
-        engine=SweepEngine(answers or {}),
+        engine=SweepEngine(answers or {}, usage=usage),
         **kwargs,
     )
 
@@ -412,7 +434,7 @@ def test_an_oom_at_the_lowest_band_is_still_only_a_band_result(tmp_path):
     )
     assert observation.bands[0].outcome is BandOutcome.OOM
     assert observation.usable_band is None
-    assert observation.context_max_technical is None
+    assert observation.context_ui_max is None
     assert any("never a subject verdict" in item for item in observation.findings)
 
 
@@ -452,28 +474,78 @@ def test_a_non_oom_band_error_is_reported_and_does_not_end_the_sweep(tmp_path):
     assert any("could not be measured" in item for item in observation.findings)
 
 
-# --- context_max_technical ------------------------------------------------------
+# --- context_ui_max -------------------------------------------------------------
 
 
-def test_the_sweep_is_the_only_producer_of_context_max_technical(tmp_path):
-    """A derived property: there is no constructor field and no setter to abuse."""
+def test_context_ui_max_is_the_usable_bands_measured_tokens(tmp_path):
+    """Tokens, from the band's own usage -- never its character count."""
     observation = sweep(tmp_path, ladder(("b0", 0), ("b1", 5)))
-    assert observation.context_max_technical == observation.usable_band.rendered_characters
-    assert "context_max_technical" not in ContextSweepObservation.__dataclass_fields__
+    usable = observation.usable_band
+
+    assert observation.context_ui_max == usable.prompt_tokens
+    assert observation.context_ui_max == tokens_for(usable.rendered_characters)
+    # Both sizes are recorded and they are not the same number.
+    assert observation.context_ui_max != usable.rendered_characters
+    assert usable.rendered_characters > 0
+
+    # A derived property: no constructor field, no setter to abuse.
+    assert "context_ui_max" not in ContextSweepObservation.__dataclass_fields__
     with pytest.raises(AttributeError):
-        observation.context_max_technical = 999
+        observation.context_ui_max = 999
 
 
-def test_context_max_technical_grows_with_the_usable_band(tmp_path):
+def test_the_observation_has_no_context_max_technical_at_all(tmp_path):
+    """MUST 3. Removed, not renamed: a misleading name that still resolves is worse."""
+    observation = sweep(tmp_path, ladder(("b0", 0), ("b1", 5)))
+    assert not hasattr(observation, "context_max_technical")
+    assert not hasattr(ContextSweepObservation, "context_max_technical")
+    assert "context_max_technical" not in observation.to_dict()
+
+
+def test_context_ui_max_grows_with_the_usable_band(tmp_path):
     narrow = sweep(tmp_path / "a", ladder(("b0", 0), ("b1", 5)), {"b1": "fail"})
     wide = sweep(tmp_path / "b", ladder(("b0", 0), ("b1", 5)))
-    assert wide.context_max_technical > narrow.context_max_technical
+    assert wide.context_ui_max > narrow.context_ui_max
 
 
-def test_context_max_technical_is_none_when_no_band_holds(tmp_path):
+def test_context_ui_max_is_none_when_no_band_holds(tmp_path):
     observation = sweep(tmp_path, ladder(("b0", 0), ("b1", 5)), {"b0": "fail"})
-    assert observation.context_max_technical is None
-    assert observation.to_dict()["context_max_technical"] is None
+    assert observation.context_ui_max is None
+    assert observation.to_dict()["context_ui_max"] is None
+
+
+def test_a_band_without_usage_reports_absence_and_not_zero(tmp_path):
+    """The band ran, passed, and still produced no token count to read."""
+    observation = sweep(tmp_path, ladder(("b0", 0), ("b1", 5)), usage=False)
+
+    assert observation.usable_band is not None
+    assert observation.usable_band.outcome is BandOutcome.PASS
+    assert all(result.prompt_tokens is None for result in observation.bands)
+    assert observation.context_ui_max is None
+    assert observation.to_dict()["context_ui_max"] is None
+    # And nothing reached for the character count to fill the gap.
+    assert observation.usable_band.rendered_characters > 0
+
+
+def test_a_failed_band_carries_no_token_count(tmp_path):
+    observation = sweep(
+        tmp_path,
+        ladder(("b0", 0), ("b1", 5)),
+        {"b1": AssessmentExecutionError("CUDA out of memory")},
+    )
+    oomed = observation.bands[1]
+    assert oomed.outcome is BandOutcome.OOM
+    assert oomed.prompt_tokens is None
+    assert oomed.rendered_characters > 0
+
+
+def test_a_band_token_count_is_null_or_positive_never_zero():
+    """Zero is not a measurement of a prompt; it is refused at construction."""
+    assert result_for("b0", BandOutcome.PASS, prompt_tokens=None).prompt_tokens is None
+    assert result_for("b0", BandOutcome.PASS, prompt_tokens=7).prompt_tokens == 7
+    for refused in (0, -1, 1.5, True):
+        with pytest.raises(ContractError, match="not zero"):
+            result_for("b0", BandOutcome.PASS, prompt_tokens=refused)
 
 
 # --- the observation itself -----------------------------------------------------
@@ -498,7 +570,7 @@ def test_the_observation_round_trips_to_plain_json(tmp_path):
     assert json.loads(json.dumps(exported)) == exported
     assert set(exported) == {
         "bands",
-        "context_max_technical",
+        "context_ui_max",
         "findings",
         "monotonic",
         "non_monotonic_bands",
