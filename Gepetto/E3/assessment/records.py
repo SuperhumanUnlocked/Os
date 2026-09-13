@@ -757,13 +757,24 @@ class SequentialTtcr:
     `seconds_per_answer` is the per-answer latency. The wall clock is
     `seconds_per_answer * samples` and is deliberately not carried as well: two
     fields that must agree are two fields that can disagree.
+
+    `output_tokens` is THINKING LENGTH, and it is a campaign comparator rather
+    than diagnostics (BL-134 AP-10-P WO-19). Measured for `ocicek`: 9334 tokens
+    over 3 answers, so 3111 per answer, against BottleCap's published 10777 for
+    the base model and 3351 for the ThinkingCap finetune. A build that is
+    "smarter because it thinks longer" pays for it in TTCR, and the two numbers
+    only mean something beside each other -- which is why this sits here, on the
+    sequential measurement, and not in a metrics bag somewhere else.
+    `output_tokens_per_answer` is derived from it for the same reason
+    `wall_seconds` is derived: one authority, nothing to disagree with.
     """
 
     seconds_per_answer: float
     samples: int
     max_connections: int = 1
+    output_tokens: int | None = None
 
-    _FIELDS = ("seconds_per_answer", "samples", "max_connections")
+    _FIELDS = ("seconds_per_answer", "samples", "max_connections", "output_tokens")
 
     def __post_init__(self) -> None:
         seconds = self.seconds_per_answer
@@ -779,6 +790,14 @@ class SequentialTtcr:
             number = getattr(self, field)
             if isinstance(number, bool) or type(number) is not int or number < 1:
                 raise ContractError(f"sequential_ttcr.{field} must be a positive integer")
+        tokens = self.output_tokens
+        if tokens is not None and (
+            isinstance(tokens, bool) or type(tokens) is not int or tokens < 1
+        ):
+            raise ContractError(
+                "sequential_ttcr.output_tokens must be null or a positive "
+                "measured token count; a run that emitted nothing did not answer"
+            )
         if self.max_connections != 1:
             raise ContractError(
                 "sequential_ttcr is the SEQUENTIAL measurement and is only "
@@ -791,6 +810,18 @@ class SequentialTtcr:
     def wall_seconds(self) -> float:
         """Derived, never stored. The two cannot come apart because there is one."""
         return self.seconds_per_answer * self.samples
+
+    @property
+    def output_tokens_per_answer(self) -> float | None:
+        """Thinking length per answer, or `None` when no token count was recorded.
+
+        Absent is reported as absent. A run whose usage nobody read has no
+        thinking length, and a zero here would read as a model that emitted
+        nothing -- which is a measurement, and a different one.
+        """
+        if self.output_tokens is None:
+            return None
+        return self.output_tokens / self.samples
 
     def to_dict(self) -> dict[str, Any]:
         return {field: getattr(self, field) for field in self._FIELDS}

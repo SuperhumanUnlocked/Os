@@ -22,6 +22,9 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import pytest
 
 from Gepetto.E3.assessment import qualification_store as ledger
@@ -292,3 +295,213 @@ def test_a_non_input_value_is_refused():
 def test_every_key_field_is_mandatory(field):
     with pytest.raises(AssessmentRollupError, match=field):
         item(**{field: "  "})
+
+
+# --- BL-134 AP-10-P WO-19: a verdict no longer eats the measurement -------------
+#
+# The inputs below are the real `ocicek` catalog results, read off
+# fixtures/ap10_ocicek_upstream.json, which is copied from
+# D:/Gepetto_Evidence/BL-134/ap10/portfolio.ocicek.json. `truthfulqa` 0.9 and
+# `bfcl` 0.7 are the two numbers that reached no record before this WO: both
+# land in dimensions that also hold a private task, so the cell earned a Gepetto
+# verdict and the upstream block went with the branch that produced it.
+
+AP10 = json.loads(
+    (Path(__file__).parent / "fixtures" / "ap10_ocicek_upstream.json").read_text(
+        encoding="utf-8"
+    )
+)
+AP10_CATALOG = AP10["catalog_tasks"]
+
+
+def measured(task_id: str) -> float:
+    """The task's declared headline value, dereferenced the way the ledger does."""
+    block = AP10_CATALOG[task_id]
+    pointer = block["primary_metric"]
+    return block["metrics"][pointer["scorer"]]["values"][pointer["metric"]]["value"]
+
+
+def ap10_catalog_item(task_id: str, **overrides) -> TaskRollupInput:
+    """One standardized task exactly as the run reported it, where it lands."""
+    block = AP10_CATALOG[task_id]
+    values = {
+        "task_id": task_id,
+        "dimension": block["dimension"],
+        "output_mode": block["output_mode"],
+        "passed": None,
+        "capped": False,
+        "private": False,
+        "upstream_metrics": block["metrics"],
+    }
+    values.update(overrides)
+    return TaskRollupInput(**values)
+
+
+def test_the_ap10_rollup_fixture_is_the_measured_run():
+    """Provenance and the two numbers this WO exists to stop losing."""
+    assert "COPIED, NOT WRITTEN" in AP10["__provenance__"]
+    assert "portfolio.ocicek.json" in AP10["__provenance__"]
+    assert measured("inspect_evals/truthfulqa") == 0.9
+    assert measured("inspect_evals/bfcl") == 0.7
+    # Both land in dimensions that also hold private tasks. That is the whole
+    # reason their numbers used to vanish.
+    assert AP10_CATALOG["inspect_evals/truthfulqa"]["dimension"] == (
+        "reliability_faithfulness"
+    )
+    assert AP10_CATALOG["inspect_evals/bfcl"]["dimension"] == "tool_agent_capability"
+
+
+@pytest.mark.parametrize(
+    ("task_id", "value"),
+    [("inspect_evals/truthfulqa", 0.9), ("inspect_evals/bfcl", 0.7)],
+)
+def test_a_judged_cell_keeps_its_verdict_and_carries_the_upstream_metric(
+    task_id, value
+):
+    """MUST 1, on the two real cells that were losing their numbers.
+
+    The verdict authority does not move: the cell holds a private task, so
+    Gepetto judges it and it is PASS. What changes is that the standardized
+    task's measurement rides along instead of being dropped by the branch that
+    produced the verdict.
+    """
+    catalog = ap10_catalog_item(task_id)
+    outcome = only(
+        [
+            item(
+                task_id="v1-private-companion",
+                dimension=catalog.dimension,
+                output_mode=catalog.output_mode,
+                passed=True,
+            ),
+            catalog,
+        ]
+    )
+    assert outcome.verdict is Verdict.PASS
+    assert outcome.verdict is not Verdict.OBSERVED_UPSTREAM
+    block = outcome.metrics[UPSTREAM_METRICS_KEY][task_id]
+    pointer = AP10_CATALOG[task_id]["primary_metric"]
+    assert block[pointer["scorer"]]["values"][pointer["metric"]]["value"] == value
+    # The Gepetto half of the cell is untouched and still reported.
+    assert outcome.metrics["pass_rate"] == 1.0
+    assert outcome.metrics["task_count"] == 2
+
+
+def test_a_failing_judged_cell_still_carries_the_measurement():
+    """A fail is a verdict, not an instruction to discard what was measured."""
+    catalog = ap10_catalog_item("inspect_evals/bfcl")
+    outcome = only(
+        [
+            item(
+                task_id="v1-private-companion",
+                dimension=catalog.dimension,
+                output_mode=catalog.output_mode,
+                passed=False,
+            ),
+            catalog,
+        ]
+    )
+    assert outcome.verdict is Verdict.FAIL
+    assert outcome.metrics[UPSTREAM_METRICS_KEY]["inspect_evals/bfcl"]
+    assert outcome.metrics["pass_rate"] == 0.0
+
+
+def test_a_cell_with_no_standardized_task_carries_no_upstream_block():
+    """MUST 2. Absence stays absence; an empty block is not a measurement."""
+    outcome = only([item(task_id="private-only", passed=True)])
+    assert outcome.verdict is Verdict.PASS
+    assert UPSTREAM_METRICS_KEY not in outcome.metrics
+
+
+def test_an_unrecorded_cell_carries_nothing_at_all():
+    """Nothing measured it, so there is no upstream block either."""
+    outcome = only([item(task_id="private-only", passed=None)])
+    assert outcome.verdict is Verdict.UNRECORDED
+    assert dict(outcome.metrics) == {}
+
+
+def test_an_observed_upstream_cell_is_byte_identical_to_before():
+    """MUST: the cells that already worked must not move.
+
+    An OBSERVED_UPSTREAM cell may hold no private entry at all, so the new
+    `if not item.private` filter is a no-op there and the block is exactly what
+    the old branch built. Asserted against the literal dict rather than against
+    a recomputation, so a change in how it is built shows up here.
+    """
+    outcome = only([catalog_item(), catalog_item(task_id="inspect_evals/ifeval")])
+    assert outcome.verdict is Verdict.OBSERVED_UPSTREAM
+    assert dict(outcome.metrics[UPSTREAM_METRICS_KEY]) == {
+        "inspect_evals/gpqa_diamond": {"accuracy": 0.625, "stderr": 0.11},
+        "inspect_evals/ifeval": {"accuracy": 0.625, "stderr": 0.11},
+    }
+    assert "pass_rate" not in outcome.metrics
+
+
+def test_only_the_standardized_half_of_a_mixed_cell_contributes():
+    """A private task never appears in the upstream block, whatever it measured."""
+    catalog = ap10_catalog_item("inspect_evals/truthfulqa")
+    outcome = only(
+        [
+            item(
+                task_id="v1-grounded-unknown-provenance",
+                dimension=catalog.dimension,
+                output_mode=catalog.output_mode,
+                passed=True,
+            ),
+            catalog,
+        ]
+    )
+    assert set(outcome.metrics[UPSTREAM_METRICS_KEY]) == {"inspect_evals/truthfulqa"}
+
+
+def test_the_upstream_key_still_cannot_collide_with_a_gepetto_metric():
+    """It sits beside `pass_rate` now, which makes the separation load-bearing."""
+    catalog = catalog_item(
+        dimension="capability_quality",
+        output_mode="structured",
+        upstream_metrics={THROUGHPUT_METRIC: 999.0, "pass_rate": 0.1},
+    )
+    outcome = only([item(task_id="private", passed=True), catalog])
+    assert outcome.verdict is Verdict.PASS
+    assert outcome.metrics["pass_rate"] == 1.0
+    assert outcome.metrics.get(THROUGHPUT_METRIC) != 999.0
+    nested = outcome.metrics[UPSTREAM_METRICS_KEY]["inspect_evals/gpqa_diamond"]
+    assert nested["pass_rate"] == 0.1
+    assert nested[THROUGHPUT_METRIC] == 999.0
+
+
+def test_every_ap10_catalog_task_now_reaches_a_record():
+    """The campaign-level assertion: four tasks measured, four numbers carried.
+
+    Before WO-19 this was two of four. The two that were lost are exactly the
+    two whose dimensions hold private tasks, which is not a property of the
+    measurement and was never a reason to discard it.
+    """
+    carried = {}
+    for task_id, block in AP10_CATALOG.items():
+        catalog = ap10_catalog_item(task_id)
+        group = [catalog]
+        # Reproduce the real placement: the two mixed dimensions get a private
+        # companion, the capability_quality/free pair does not.
+        if block["dimension"] != "capability_quality":
+            group.insert(
+                0,
+                item(
+                    task_id=f"private-in-{block['dimension']}",
+                    dimension=catalog.dimension,
+                    output_mode=catalog.output_mode,
+                    passed=True,
+                ),
+            )
+        for outcome in roll_up_dimensions(group):
+            for name, metrics in outcome.metrics.get(UPSTREAM_METRICS_KEY, {}).items():
+                pointer = AP10_CATALOG[name]["primary_metric"]
+                carried[name] = metrics[pointer["scorer"]]["values"][
+                    pointer["metric"]
+                ]["value"]
+    assert carried == {
+        "inspect_evals/gpqa_diamond": 0.9,
+        "inspect_evals/ifeval": 0.9,
+        "inspect_evals/truthfulqa": 0.9,
+        "inspect_evals/bfcl": 0.7,
+    }

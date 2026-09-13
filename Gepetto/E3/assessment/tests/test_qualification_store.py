@@ -1098,6 +1098,9 @@ def test_the_ap10_fixture_is_the_measured_shape_and_not_an_assumption():
         "seconds_per_answer": 237.0,
         "samples": 3,
         "max_connections": 1,
+        # WO-19: thinking length. 9334 over 3 answers is 3111 per answer,
+        # against BottleCap's published 10777 for the base model.
+        "output_tokens": 9334,
     }
     assert AP10_EIGHT_STREAM_TTCR["capability_quality"] == 154.137
 
@@ -1841,3 +1844,118 @@ def test_the_ledger_legend_explains_which_ttcr_this_is():
     rendered = render_model_ledger(())
     assert "SEQUENTIAL per-answer latency" in rendered
     assert "contains queueing" in rendered
+
+
+# --- BL-134 AP-10-P WO-19: thinking length on the sequential measurement --------
+
+
+def test_the_token_count_and_its_per_answer_figure_round_trip(store_path):
+    """9334 tokens over 3 answers is 3111.33 per answer, from the measured run."""
+    append_record(
+        envelope(qualification=qualification(sequential_ttcr=AP10_SEQUENTIAL_TTCR)),
+        store_path,
+    )
+    stored = read_records(store_path)[0]["qualification"]["sequential_ttcr"]
+    assert stored["output_tokens"] == 9334
+    restored = QualificationRecord.from_dict(
+        read_records(store_path)[0]["qualification"]
+    ).sequential_ttcr
+    assert restored.output_tokens == 9334
+    assert restored.output_tokens_per_answer == pytest.approx(3111.333, abs=0.001)
+    # Derived, never stored: the dict carries the count and not the quotient.
+    assert "output_tokens_per_answer" not in stored
+
+
+def test_the_measurement_round_trips_without_the_token_count(store_path):
+    """Optional means optional: absent is absent, and nothing is derived from it."""
+    without = dict(AP10_SEQUENTIAL_TTCR, output_tokens=None)
+    append_record(
+        envelope(qualification=qualification(sequential_ttcr=without)), store_path
+    )
+    stored = read_records(store_path)[0]["qualification"]["sequential_ttcr"]
+    assert stored["output_tokens"] is None
+    restored = QualificationRecord.from_dict(
+        read_records(store_path)[0]["qualification"]
+    ).sequential_ttcr
+    assert restored.output_tokens is None
+    assert restored.output_tokens_per_answer is None
+    # The latency half is unaffected by the absence of the token half.
+    assert restored.seconds_per_answer == 237.0
+    assert restored.wall_seconds == 711.0
+
+
+def test_neither_token_shape_changes_whether_a_record_is_qualified():
+    from Gepetto.E3.assessment.records import (
+        CONSTITUTIVE_FIELDS,
+        OperatorInput,
+        OperatorValue,
+        is_qualified,
+        unrecorded_constitutive_fields,
+    )
+
+    complete = dict(
+        context_max_technical=262144,
+        reasoning_parser={"name": "qwen3"},
+        operator_input=OperatorInput(
+            values={
+                "kv_cache_budget_max_technical": OperatorValue(
+                    name="kv_cache_budget_max_technical",
+                    value=1399135,
+                    unit="tokens",
+                    minimum=1,
+                    maximum=16777216,
+                    entered_at="2026-09-13T12:00:00+00:00",
+                )
+            }
+        ),
+    )
+    with_tokens = qualification(sequential_ttcr=AP10_SEQUENTIAL_TTCR, **complete)
+    without = qualification(
+        sequential_ttcr=dict(AP10_SEQUENTIAL_TTCR, output_tokens=None), **complete
+    )
+    assert is_qualified(with_tokens) is True
+    assert is_qualified(without) is True
+    assert unrecorded_constitutive_fields(with_tokens) == (
+        unrecorded_constitutive_fields(without)
+    )
+    assert "output_tokens" not in CONSTITUTIVE_FIELDS
+
+
+def test_the_token_count_is_part_of_the_measurement_identity():
+    """Thinking length is measured, so it moves the identity like the latency does."""
+    with_tokens = qualification(sequential_ttcr=AP10_SEQUENTIAL_TTCR)
+    without = qualification(
+        sequential_ttcr=dict(AP10_SEQUENTIAL_TTCR, output_tokens=None)
+    )
+    assert with_tokens.qualification_identity != without.qualification_identity
+
+
+@pytest.mark.parametrize("tokens", [0, -1, 1.5, True, "9334"])
+def test_a_token_count_that_did_not_measure_a_answer_is_refused(tokens):
+    """Zero tokens is not a short answer, it is no answer."""
+    with pytest.raises(ContractError, match="output_tokens"):
+        qualification(sequential_ttcr=dict(AP10_SEQUENTIAL_TTCR, output_tokens=tokens))
+
+
+def test_no_ledger_column_was_added_for_thinking_length():
+    """MUST 5. The number is recorded; rendering it is a separate decision."""
+    header = next(
+        line
+        for line in render_model_ledger(()).splitlines()
+        if line.startswith("| model")
+    )
+    assert "tokens" not in header
+    assert "thinking" not in header.lower()
+    columns = [cell.strip() for cell in header.split("|")[1:-1]]
+    assert columns == [
+        "model",
+        "subject",
+        "tier",
+        *store.LEDGER_DIMENSIONS,
+        "tok/s",
+        "TTCR",
+        "cap rate",
+        "date",
+        "notes",
+        "ruling",
+    ]

@@ -231,27 +231,48 @@ def roll_up_dimensions(
             metrics[TTCR_METRIC] = ttcr
         if cap_rate is not None:
             metrics[CAP_RATE_METRIC] = cap_rate
+        # THE STANDARDIZED HALF OF THE CELL, WHATEVER THE CELL'S VERDICT IS.
+        # BL-134 AP-10-P WO-19. This used to live inside the OBSERVED_UPSTREAM
+        # branch, which coupled two orthogonal questions: a verdict answers how
+        # the dimension is JUDGED, an upstream metric answers what was MEASURED.
+        # A cell holding both a private and a standardized task earns a Gepetto
+        # verdict (D3, unchanged and correct) and therefore left the upstream
+        # branch -- taking the measurement with it. Measured on the real ocicek
+        # run: truthfulqa 0.9 and bfcl 0.7 were recorded by the run, landed in
+        # dimensions that also hold private tasks, and reached no record at all.
+        # That is half the external portfolio, and it is the evidence four
+        # builds are compared on.
+        #
+        # Only non-private entries contribute, so a cell with no standardized
+        # task has nothing here and the key is absent -- absence stays absence.
+        # For an OBSERVED_UPSTREAM cell the filter is a no-op, because such a
+        # cell may hold no private entry at all (asserted below), so those
+        # records are byte-identical to what they were.
+        upstream = {
+            item.task_id: dict(item.upstream_metrics or {})
+            for item in group
+            if not item.private
+        }
         if verdict is Verdict.UNRECORDED:
             # An UNRECORDED outcome may carry no metrics at all: a measurement
             # that never happened has no numbers, and `DimensionOutcome` refuses
-            # the combination outright.
+            # the combination outright. Nothing measured it, so there is no
+            # upstream block either.
             metrics = {}
-        elif verdict is Verdict.OBSERVED_UPSTREAM:
-            # The numbers the cell DOES have, kept under their own key so they
-            # can never be mistaken for a Gepetto measurement and can never
-            # collide with the three fixed names the ledger reads. Dropping them
-            # is the defect this verdict exists to repair.
-            upstream = {
-                item.task_id: dict(item.upstream_metrics or {}) for item in group
-            }
-            metrics[UPSTREAM_METRICS_KEY] = upstream
         else:
-            scored = [
-                item for item in group if item.private and item.passed is not None
-            ]
-            metrics[PASS_RATE_METRIC] = (
-                sum(1 for item in scored if item.passed) / len(scored)
-            )
+            if verdict is not Verdict.OBSERVED_UPSTREAM:
+                scored = [
+                    item for item in group if item.private and item.passed is not None
+                ]
+                metrics[PASS_RATE_METRIC] = (
+                    sum(1 for item in scored if item.passed) / len(scored)
+                )
+            if upstream:
+                # Kept under its own key so it can never be mistaken for a
+                # Gepetto measurement and can never collide with the three fixed
+                # names the ledger reads -- which matters more now that the key
+                # can sit beside a `pass` verdict and a `pass_rate`.
+                metrics[UPSTREAM_METRICS_KEY] = upstream
 
         # Both directions of the inventory/run contradiction, stated rather than
         # relied upon: the rule above cannot produce either, and if it ever does
