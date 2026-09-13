@@ -194,6 +194,9 @@ def _result(
 class FakeEngine:
     fail_task: str | None = None
     failed_result_task: str | None = None
+    # What preflight binds off the live endpoint. `None` by default, which is the
+    # pre-AP-10-P behaviour of an engine that binds no length.
+    provider_max_model_len: int | None = None
     recoveries: dict[str, AssessmentRecovery] = field(default_factory=dict)
     execute_calls: list[str] = field(default_factory=list)
     recovery_calls: list[str] = field(default_factory=list)
@@ -208,6 +211,7 @@ class FakeEngine:
             endpoint=target.endpoint,
             api_key=target.api_key,
             provider_model_id="fake-provider-model",
+            provider_max_model_len=self.provider_max_model_len,
         )
 
     def validate_target(self, *, subject, target):
@@ -614,6 +618,29 @@ def test_summary_reflects_outcomes_and_renders_compactly(tmp_path):
     assert "tasks=6 pass=5 fail=1" in human
     assert f"{failed}=FAIL" in human
     assert summary.assessment_run_identity in human
+
+
+def test_the_summary_surfaces_the_bound_max_model_len(tmp_path):
+    """AP-10-P: the run is the only place the qualification's token count exists.
+
+    `_preflight` reads it off the live endpoint and the bound target used to be
+    discarded when the last task finished. A `QualificationRecord` refuses to
+    default this field, so a summary that does not report it leaves the operator
+    typing in a number from memory -- which is the failure the record's refusal
+    is there to make impossible.
+    """
+    summary = _run(tmp_path, FakeEngine(provider_max_model_len=131072))
+
+    assert summary.provider_max_model_len == 131072
+    assert summary.to_dict()["provider_max_model_len"] == 131072
+    assert "max_model_len=131072" in summary.render_human()
+
+
+def test_an_unbound_max_model_len_is_reported_as_absent_not_as_zero(tmp_path):
+    summary = _run(tmp_path, FakeEngine())
+
+    assert summary.provider_max_model_len is None
+    assert summary.to_dict()["provider_max_model_len"] is None
 
 
 def test_same_evidence_root_rejects_different_subject_binding(tmp_path):

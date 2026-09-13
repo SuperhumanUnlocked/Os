@@ -37,6 +37,7 @@ from Gepetto.E3.assessment.ec_bridge import (
     REGISTRY_CLI,
     AssessmentEcBridgeError,
     RegistryReader,
+    ec_projection,
     emit_ec_write_sheet,
     verify_ec_write,
 )
@@ -64,6 +65,13 @@ from Gepetto.E3.assessment.records import (
 SUBJECT = "sha256:" + "1" * 64
 PROFILE = "vllm-qwen32b-fp4"
 ENTERED_AT = "2026-09-12T12:00:00+00:00"
+
+# The bound runtime's `max_model_len`, in TOKENS. Deliberately nothing like the
+# sweep's widest band below (1000 rendered CHARACTERS): if the two numbers were
+# close, a test asserting the right one would still pass while reading the wrong
+# one. They are the same field name in two different units, which is exactly the
+# confusion AP-10-P exists to end.
+BOUND_MAX_MODEL_LEN = 131072
 
 
 def band(scale_id: str, outcome: BandOutcome, characters: int) -> BandResult:
@@ -146,6 +154,7 @@ def record(**overrides) -> QualificationRecord:
         "test_depth": TestDepthDecision(TestDepth.FULL, (), "no predecessor"),
         "spec_fingerprints": {"assessment_spec": "sha256:spec"},
         "tier": Tier.SECONDARY,
+        "context_max_technical": BOUND_MAX_MODEL_LEN,
         "context_sweep": sweep(),
         "operator_input": operator_input(),
     }
@@ -167,7 +176,7 @@ class FakeRegistry:
 
 def instance(**overrides):
     values = {
-        "context_max_technical": 1000,
+        "context_max_technical": BOUND_MAX_MODEL_LEN,
         "kv_cache_budget_max_technical": 0.85,
         "tool_parser": "hermes",
         "reasoning_parser": "deepseek_r1",
@@ -225,7 +234,7 @@ def test_entered_at_must_be_an_iso_utc_instant():
 
 
 def test_a_sweep_owned_value_can_never_be_entered_by_hand():
-    """D5: the sweep is the mandatory producer of context_max_technical."""
+    """context_max_technical is measured, never typed -- AP-10-P kept this."""
     with pytest.raises(ContractError, match="may not be entered by hand"):
         operator_value(name="context_max_technical", value=32000, unit="characters",
                        minimum=0, maximum=1_000_000)
@@ -268,15 +277,54 @@ def test_a_complete_record_is_qualified():
     assert is_qualified(record()) is True
 
 
-def test_context_max_technical_comes_only_from_the_sweep():
-    assert constitutive_values(record())["context_max_technical"] == 1000
-    assert constitutive_values(record(context_sweep=None))[
-        "context_max_technical"
-    ] is None
+# --- AP-10-P: context_max_technical comes from the bound runtime -----------------
 
 
-def test_a_sweep_with_no_usable_band_leaves_the_field_unrecorded():
-    built = record(context_sweep=sweep(usable=False))
+def test_context_max_technical_resolves_from_the_bound_value():
+    """The record's own field, in tokens, and never the sweep's character count."""
+    built = record()
+    assert built.context_sweep.context_max_technical == 1000
+    assert constitutive_values(built)["context_max_technical"] == BOUND_MAX_MODEL_LEN
+    assert unrecorded_constitutive_fields(built) == ()
+    assert is_qualified(built) is True
+
+    # The sweep is evidence and moves nothing: widen its usable band and the
+    # constitutive value does not budge.
+    assert constitutive_values(
+        record(context_sweep=sweep(usable=False))
+    )["context_max_technical"] == BOUND_MAX_MODEL_LEN
+
+
+def test_a_record_with_a_sweep_and_no_bound_value_is_refused():
+    """The old record shape -- sweep present, value derived -- cannot be built."""
+    with pytest.raises(ContractError, match="never derived from the sweep"):
+        record(context_max_technical=None)
+
+
+def test_no_sweep_derived_number_reaches_the_ec_projection():
+    """A character count must not appear in the token column, by any route."""
+    characters = record().context_sweep.context_max_technical
+    projected = ec_projection(record())
+    assert projected["context_max_technical"] == BOUND_MAX_MODEL_LEN
+    assert characters not in projected.values()
+    for usable in (True, False):
+        built = record(context_sweep=sweep(usable=usable))
+        assert ec_projection(built)["context_max_technical"] == BOUND_MAX_MODEL_LEN
+    # And the map itself is untouched: no unit conversion was smuggled in as a
+    # renamed column.
+    assert EC_FIELD_MAP["context_max_technical"] == "context_max_technical"
+
+
+@pytest.mark.parametrize("value", [0, -1, 1.5, True, "131072"])
+def test_the_bound_value_must_be_a_positive_integer(value):
+    with pytest.raises(ContractError, match="positive integer token count"):
+        record(context_max_technical=value)
+
+
+def test_the_field_is_unrecorded_when_nothing_bound_it():
+    """No sweep and no bound value: named as unrecorded, not defaulted to one."""
+    built = record(context_max_technical=None, context_sweep=None)
+    assert built.context_max_technical is None
     assert "context_max_technical" in unrecorded_constitutive_fields(built)
     assert is_qualified(built) is False
 
@@ -284,7 +332,10 @@ def test_a_sweep_with_no_usable_band_leaves_the_field_unrecorded():
 @pytest.mark.parametrize(
     "override,missing",
     [
-        ({"context_sweep": None}, "context_max_technical"),
+        (
+            {"context_max_technical": None, "context_sweep": None},
+            "context_max_technical",
+        ),
         ({"operator_input": None}, "kv_cache_budget_max_technical"),
         ({"tool_parser": None}, "tool_parser"),
         ({"reasoning_parser": None}, "reasoning_parser"),
@@ -318,14 +369,17 @@ def test_a_complete_ruled_record_renders_one_update_command():
     assert command.startswith(f"{REGISTRY_CLI} update-instance {PROFILE} ")
     for column in EC_FIELD_MAP.values():
         assert f"--{column.replace('_', '-')} " in command
-    assert "--context-max-technical 1000" in command
+    assert f"--context-max-technical {BOUND_MAX_MODEL_LEN}" in command
     assert "--container-image registry/vllm:0.11.0" in command
 
 
 @pytest.mark.parametrize(
     "override,missing",
     [
-        ({"context_sweep": None}, "context_max_technical"),
+        (
+            {"context_max_technical": None, "context_sweep": None},
+            "context_max_technical",
+        ),
         ({"operator_input": None}, "kv_cache_budget_max_technical"),
         ({"tool_parser": None}, "tool_parser"),
     ],
@@ -342,7 +396,8 @@ def test_an_unrecorded_field_blocks_the_sheet_entirely(override, missing):
 def test_a_blocked_sheet_renders_no_command_no_placeholder_no_comment():
     """Not a partial list, not a placeholder, not a commented-out line."""
     rendered = emit_ec_write_sheet(
-        qualified(context_sweep=None), runtime_profile_id=PROFILE
+        qualified(context_max_technical=None, context_sweep=None),
+        runtime_profile_id=PROFILE,
     ).render()
     assert REGISTRY_CLI not in rendered
     assert "update-instance" not in rendered

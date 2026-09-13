@@ -722,6 +722,11 @@ class QualificationRecord:
     produced it, whether that run was purged, the candidate-readiness block, the
     depth decision that authorized the run's scope, and the spec fingerprints
     the whole thing was judged against.
+
+    `context_max_technical` is the bound runtime's `max_model_len`, in TOKENS,
+    carried explicitly rather than derived: it is the one constitutive value
+    that describes the runtime rather than the run, and the sweep it sits next
+    to measures something else in another unit. See `_normalize_qualification`.
     """
 
     subject_identity: str
@@ -742,6 +747,7 @@ class QualificationRecord:
     tier: Tier
     rejection_cause: RejectionCause | None
     adoption_ruling: AdoptionRuling | None
+    context_max_technical: int | None
     context_sweep: Any | None
     operator_input: OperatorInput | None
     advisory_observations: Mapping[str, Any]
@@ -753,7 +759,8 @@ class QualificationRecord:
         "reasoning_parser", "container_id", "run_id", "scratch_dir_name",
         "purge_status",
         "candidate_readiness", "test_depth", "spec_fingerprints", "tier",
-        "rejection_cause", "adoption_ruling", "context_sweep", "operator_input",
+        "rejection_cause", "adoption_ruling", "context_max_technical",
+        "context_sweep", "operator_input",
         "advisory_observations", "qualification_identity",
     )
 
@@ -796,6 +803,7 @@ class QualificationRecord:
         tier: Tier,
         rejection_cause: RejectionCause | None = None,
         adoption_ruling: AdoptionRuling | None = None,
+        context_max_technical: int | None = None,
         context_sweep: Any | None = None,
         operator_input: OperatorInput | None = None,
         advisory_observations: Mapping[str, Any] | None = None,
@@ -805,6 +813,7 @@ class QualificationRecord:
                 "adoption_ruling": adoption_ruling,
                 "advisory_observations": advisory_observations or {},
                 "candidate_readiness": candidate_readiness,
+                "context_max_technical": context_max_technical,
                 "context_sweep": context_sweep,
                 "container_id": container_id,
                 "container_image_ref": container_image_ref,
@@ -934,6 +943,37 @@ def _normalize_qualification(values: Mapping[str, Any]) -> dict[str, Any]:
         raise ContractError(
             "qualification.context_sweep must be a ContextSweepObservation"
         )
+
+    # THE BOUND RUNTIME IS THE ONLY SOURCE (BL-134 AP-10-P). The EC column this
+    # lands in holds `max_model_len` in TOKENS, so the value has to come from the
+    # runtime that was actually bound -- `AssessmentExecutionTarget.provider_max_model_len`,
+    # read from the endpoint's own /v1/models at preflight and cross-checked
+    # against the subject's declared launch parameters. It is passed in as an
+    # int and stored as one: there is no conversion here and no unit to guess at.
+    context_max = values["context_max_technical"]
+    if context_max is not None and (
+        isinstance(context_max, bool)
+        or not isinstance(context_max, int)
+        or context_max <= 0
+    ):
+        raise ContractError(
+            "qualification.context_max_technical must be a positive integer token "
+            "count taken from the bound runtime's max_model_len"
+        )
+    # AND THE SWEEP MAY NEVER STAND IN FOR IT. A record that carries a sweep is
+    # carrying the evidence that used to BE this value -- a character count read
+    # off `usable_band.rendered_characters`. Refusing that record outright is
+    # what makes the change irreversible: there is no longer any record shape in
+    # which the sweep's number could be mistaken for the runtime's. A record with
+    # no sweep and no bound value simply leaves the field unrecorded, which
+    # `unrecorded_constitutive_fields` already names and which is how a LEGACY
+    # profile with no measurements is entered at all.
+    if context_max is None and sweep is not None:
+        raise ContractError(
+            "qualification.context_max_technical is absent while a context sweep "
+            "is recorded; the value comes from the bound runtime's max_model_len "
+            "and is never derived from the sweep, which is evidence only"
+        )
     operator = values["operator_input"]
     if operator is not None and not isinstance(operator, OperatorInput):
         operator = OperatorInput.from_dict(operator)
@@ -1001,6 +1041,7 @@ def _normalize_qualification(values: Mapping[str, Any]) -> dict[str, Any]:
         "adoption_ruling": ruling,
         "advisory_observations": advisory,
         "candidate_readiness": readiness,
+        "context_max_technical": context_max,
         "context_sweep": sweep,
         "container_id": _required_text(
             values["container_id"], field="qualification.container_id"
@@ -1040,6 +1081,7 @@ def _qualification_payload(values: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "adoption_ruling": ruling.to_dict() if ruling is not None else None,
         "advisory_observations": _plain(values["advisory_observations"]),
+        "context_max_technical": values["context_max_technical"],
         "context_sweep": sweep.to_dict() if sweep is not None else None,
         "operator_input": operator.to_dict() if operator is not None else None,
         "candidate_readiness": {
@@ -1291,9 +1333,14 @@ def derive_test_depth(
 
 OPERATOR_SOURCE = "operator"
 
-# What the sweep produces and an operator therefore may NOT type in. Listed by
-# name rather than left to convention, because "the sweep is the mandatory
-# producer" is only true if something refuses the hand-entered alternative.
+# What an operator may NOT type in. The name is historical and kept deliberately:
+# the set was written when the sweep was the mandatory producer of
+# `context_max_technical`. Since AP-10-P the sweep is NOT its producer either --
+# the value comes from the bound runtime's `max_model_len` and nothing else -- so
+# both hand-entry and sweep-derivation are now refused, in two different places:
+# here for the operator, and in `_normalize_qualification` for the sweep. Listed
+# by name rather than left to convention, because "measured, never typed" is only
+# true if something refuses the typed alternative.
 SWEEP_OWNED_VALUES = frozenset({"context_max_technical"})
 
 
@@ -1398,8 +1445,9 @@ class OperatorInput:
 
 # The fields without which a record is not a qualification. Each one names where
 # it is allowed to come from, because that is the part a later reader cannot
-# reconstruct: `context_max_technical` is measured, `kv_cache_budget_max_technical`
-# is a human's ceiling, and the rest are facts about what actually ran.
+# reconstruct: `context_max_technical` is the bound runtime's own `max_model_len`
+# in tokens, `kv_cache_budget_max_technical` is a human's ceiling, and the rest
+# are facts about what actually ran.
 CONSTITUTIVE_FIELDS = (
     "context_max_technical",
     "kv_cache_budget_max_technical",
@@ -1543,9 +1591,15 @@ class ContextSweepObservation:
         """The largest context the ladder actually demonstrated, in characters.
 
         A DERIVED property with no constructor field and no setter, which is the
-        point: the sweep is the mandatory producer of this value, so there is no
-        way to hand-enter one into this object. `None` means no band held, which
-        is a fact about the ladder and still not a verdict about the subject.
+        point: this object reports what its own bands did and nothing may be
+        hand-entered into it. `None` means no band held, which is a fact about the
+        ladder and still not a verdict about the subject.
+
+        NOT THE RECORD'S `context_max_technical` (AP-10-P). The names match and
+        the units do not: this is a CHARACTER count from `rendered_characters`,
+        while the qualification field of the same name is the bound runtime's
+        `max_model_len` in TOKENS. The sweep stays in the record as evidence and
+        `constitutive_values` no longer reads it.
         """
         return None if self.usable_band is None else self.usable_band.rendered_characters
 
@@ -1610,18 +1664,20 @@ class ContextSweepObservation:
 def constitutive_values(record: "QualificationRecord") -> dict[str, Any]:
     """Every constitutive field, resolved from the ONE place it may come from.
 
-    `context_max_technical` is read off the sweep and nowhere else -- there is no
-    branch here that would accept a hand-entered one, which is what makes D5 a
-    property of the code rather than a habit. The operator-entered ceiling is
-    read off `OperatorInput`, where it arrived with its range attached.
+    `context_max_technical` is read off the RECORD, where it arrived from the
+    bound runtime's `max_model_len`, and from nowhere else. There is no branch
+    here that reaches into `record.context_sweep`, and that absence is the whole
+    point: the sweep measures rendered CHARACTERS, the Registry column this feeds
+    holds TOKENS, and a resolver that could read either one is a resolver that
+    will eventually read the wrong one. The record refuses the sweep-without-value
+    shape at construction, so by the time anything gets here the question is
+    already settled. The operator-entered ceiling is read off `OperatorInput`,
+    where it arrived with its range attached.
     """
-    sweep = record.context_sweep
     operator = record.operator_input
     ceiling = None if operator is None else operator.get("kv_cache_budget_max_technical")
     return {
-        "context_max_technical": (
-            None if sweep is None else sweep.context_max_technical
-        ),
+        "context_max_technical": record.context_max_technical,
         "kv_cache_budget_max_technical": None if ceiling is None else ceiling.value,
         "tool_parser": record.tool_parser,
         "reasoning_parser": record.reasoning_parser,

@@ -180,7 +180,19 @@ class AssessmentCatalogTaskSummary:
 
 @dataclass(frozen=True, slots=True)
 class AssessmentRunSummary:
-    """Deterministic machine and compact human view of persisted scope outcomes."""
+    """Deterministic machine and compact human view of persisted scope outcomes.
+
+    `provider_max_model_len` IS REPORTED HERE ON PURPOSE (BL-134 AP-10-P). It is
+    the qualification's `context_max_technical`, and this run is the only place
+    it is ever known: `_preflight` reads it off the live endpoint's own
+    /v1/models and cross-checks it against the subject's declared launch
+    parameters, and before this the bound target was dropped on the floor the
+    moment the last task finished. A record needs the number and refuses to
+    default one, so if the run does not hand it over the only remaining way to
+    fill the field is for somebody to type in what they believe the runtime was
+    serving. `None` means the engine bound no length -- reported as the absence
+    it is, never as a zero and never as a guess.
+    """
 
     subject_identity: str
     inventory_identity: str
@@ -193,6 +205,7 @@ class AssessmentRunSummary:
     tasks: tuple[AssessmentTaskRunSummary, ...]
     run_inventory_identity: str = ""
     catalog_tasks: tuple[AssessmentCatalogTaskSummary, ...] = ()
+    provider_max_model_len: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -202,6 +215,7 @@ class AssessmentRunSummary:
             "fail_count": self.fail_count,
             "inventory_identity": self.inventory_identity,
             "pass_count": self.pass_count,
+            "provider_max_model_len": self.provider_max_model_len,
             "run_inventory_identity": self.run_inventory_identity,
             "runtime_profile_id": self.runtime_profile_id,
             "subject_identity": self.subject_identity,
@@ -223,6 +237,7 @@ class AssessmentRunSummary:
             f"subject={self.subject_identity} run={self.assessment_run_identity} "
             f"inventory={self.inventory_identity} scope={self.evidence_scope} "
             f"tasks={self.task_total} pass={self.pass_count} fail={self.fail_count} "
+            f"max_model_len={self.provider_max_model_len} "
             f"| {outcomes}"
         )
         if catalog:
@@ -603,6 +618,7 @@ def _summary(
     run_inventory: V1TaskInventory,
     evidence_root: Path,
     records: tuple[dict[str, Any], ...],
+    target: AssessmentExecutionTarget,
     catalog_tasks: tuple[AssessmentCatalogTaskSummary, ...] = (),
 ) -> AssessmentRunSummary:
     tasks = tuple(
@@ -631,6 +647,7 @@ def _summary(
         tasks=tasks,
         run_inventory_identity=run_inventory.inventory_identity,
         catalog_tasks=catalog_tasks,
+        provider_max_model_len=target.provider_max_model_len,
     )
 
 
@@ -813,6 +830,11 @@ def run_assessment(
         run_inventory=run_inventory,
         evidence_root=root,
         records=records,
+        # The ENGINE's bound target, not the catalog engine's. The V1 engine is
+        # the one whose endpoint produced the private outcomes this run is
+        # qualified on; both preflight the same endpoint, so a divergence between
+        # them would be a fact worth knowing rather than a number to average.
+        target=target,
         catalog_tasks=tuple(catalog_tasks),
     )
 
