@@ -39,6 +39,7 @@ recorded identities on it are what that run leaves behind.
 from __future__ import annotations
 
 import shutil
+from inspect import signature
 from pathlib import Path
 
 import pytest
@@ -60,6 +61,7 @@ from Gepetto.E3.assessment import (
 from Gepetto.E3.assessment.catalog_engine import (
     DATASET_DIGEST_KEY,
     ENGINE_NAME,
+    QUALITY_GENERATION_TIMEOUT_SECONDS,
     QUALITY_MAX_CONNECTIONS,
     SPEC_DOMAIN,
     SPEC_FINGERPRINT_KEY,
@@ -1192,3 +1194,195 @@ def test_the_connection_limit_reaches_the_model_configuration(monkeypatch, tmp_p
     # The Subject still owns sampling, and the spec still owns the generation seed.
     assert config.temperature == 0.0
     assert config.seed == value.seed
+
+
+# --------------------------------------------------------------------------
+# the generation budget: the second Gepetto-owned execution parameter
+#
+# Gepetto passed Inspect no request timeout, so Inspect's own 600 s client
+# default fired and returned an empty completion -- which scores as a wrong
+# answer, charging a slower build quality points for being slow. The budget has
+# its own channel now, on the same terms as the connection limit.
+# --------------------------------------------------------------------------
+
+
+def test_the_generation_budget_covers_a_full_length_completion():
+    """The default is derived from measurement, not chosen.
+
+    A completion cannot exceed `max_tokens`, which is 65536 subject-wide. The
+    slowest decode rate measured anywhere in the campaign on a generation that
+    actually decoded is 8.868 tok/s (4202 output tokens in 473.8 s of working
+    time, `inspect_evals/gpqa_diamond` at concurrency 8), so a full-length
+    completion needs 65536 / 8.868 = 7390 s. The longest long-context call
+    measured adds ~455 s of prefill once scaled to that build.
+
+    The assertion is the property, not the arithmetic: whatever the constant is,
+    it must still cover a full-length completion at the slowest rate on record
+    with margin left over.
+    """
+    max_tokens = 65536
+    slowest_tokens_per_second = 8.868
+    floor = max_tokens / slowest_tokens_per_second
+    assert QUALITY_GENERATION_TIMEOUT_SECONDS >= 2 * floor
+    # And it is the campaign constant, not a per-run choice.
+    assert QUALITY_GENERATION_TIMEOUT_SECONDS == 18000
+    assert CatalogExecutionEngine([spec()]).generation_timeout_seconds == 18000
+    # A shorter budget is reachable the same way an explicit concurrency is,
+    # which is the point of it being a parameter at all.
+    assert (
+        CatalogExecutionEngine(
+            [spec()], generation_timeout_seconds=60
+        ).generation_timeout_seconds
+        == 60
+    )
+
+
+@pytest.mark.parametrize("value", [0, -1, True, 1.0, None, "600"])
+def test_a_non_positive_generation_budget_is_refused(value):
+    with pytest.raises(ContractError, match="generation_timeout_seconds"):
+        CatalogExecutionEngine([spec()], generation_timeout_seconds=value)
+
+
+def test_a_subject_may_not_declare_the_generation_budget(monkeypatch, tmp_path):
+    """Refused, not overridden -- exactly as for the connection limit.
+
+    The engine's merge would win anyway. That is not the point: a Subject that
+    declares it is carrying an execution parameter inside `subject_identity`, so
+    two runs of one Subject at two budgets would look like two Subjects.
+    """
+    value, engine = offline_engine(monkeypatch)
+    polluted = subject(
+        sampling_parameters={
+            "temperature": 0.0,
+            "max_tokens": 2048,
+            "timeout": 600,
+        }
+    )
+    with pytest.raises(ContractError, match="Gepetto-owned execution parameter"):
+        engine.execute(
+            subject=polluted,
+            task=catalog_assessment_task(value, dimension="capability_quality"),
+            target=target(),
+            evidence_dir=tmp_path / "scratch",
+        )
+
+
+def test_the_generation_budget_reaches_both_deadlines(monkeypatch, tmp_path):
+    """Both, because neither one alone is the fix.
+
+    `GenerateConfig.timeout` is Inspect's budget for an entire request including
+    retries, implemented as the retry loop's stop condition; it never reaches the
+    model client. `client_timeout` is the provider-level budget and is what the
+    httpx and OpenAI SDK clients are built with -- the 600 s default it replaces
+    is the deadline that produced the `APITimeoutError`.
+    """
+    captured: dict[str, object] = {}
+
+    def fake_get_model(name, **kwargs):
+        captured.update(kwargs)
+        raise RuntimeError("stop before the eval")
+
+    value, engine = offline_engine(monkeypatch, generation_timeout_seconds=900)
+    monkeypatch.setattr(
+        "Gepetto.E3.assessment.catalog_engine.get_model", fake_get_model
+    )
+    with pytest.raises(AssessmentExecutionError, match="stop before the eval"):
+        engine.execute(
+            subject=subject(),
+            task=catalog_assessment_task(value, dimension="capability_quality"),
+            target=target(),
+            evidence_dir=tmp_path / "scratch",
+        )
+    assert captured["config"].timeout == 900
+    assert captured["client_timeout"] == 900.0
+    # The Subject still owns sampling and the spec still owns the seed.
+    assert captured["config"].temperature == 0.0
+    assert captured["config"].seed == value.seed
+
+
+def test_the_budget_is_named_by_every_provider_route_the_adapter_can_produce():
+    """A budget a provider would swallow into `**model_args` is not a budget.
+
+    `_provider_prefix` produces exactly two shapes: the `vllm` provider, and the
+    generic OpenAI-compatible one behind every `openai-api/*` name. Both take
+    `client_timeout` as a named argument, so the value lands on a client rather
+    than in a bag of unread kwargs.
+    """
+    from inspect_ai.model._providers.openai_compatible import OpenAICompatibleAPI
+    from inspect_ai.model._providers.vllm import VLLMAPI
+
+    for provider in (VLLMAPI, OpenAICompatibleAPI):
+        assert "client_timeout" in signature(provider.__init__).parameters
+
+
+def test_a_timed_out_attempt_cannot_be_retried_into_a_second_generation():
+    """The retry decision, stated over Inspect's own stop condition.
+
+    Inspect stops retrying once elapsed time reaches `config.timeout`. An attempt
+    that exhausts the attempt budget has therefore also exhausted the retry
+    budget -- they are the same number -- so the first timeout is the result and
+    no regeneration is started from an empty KV cache.
+
+    A cheap failure still retries, which is why this is a deadline and not
+    `max_retries=0`: a connection blip that fails in a second must not become a
+    scored-wrong sample.
+    """
+    from inspect_ai.model._retry import model_retry_config
+
+    budget = QUALITY_GENERATION_TIMEOUT_SECONDS
+    stop = model_retry_config(
+        "m", None, budget, lambda _e: True, lambda _e: None, lambda _n, _s: None
+    )["stop"]
+
+    class _State:
+        def __init__(self, attempt, elapsed):
+            self.attempt_number = attempt
+            self.seconds_since_start = elapsed
+
+    # An attempt that ran out the budget ends the request.
+    assert stop(_State(1, float(budget))) is True
+    # A failure that came back fast is still retried.
+    assert stop(_State(1, 1.0)) is False
+
+
+def test_the_budget_changes_no_identity_and_no_record(
+    tmp_path, restamped, recorded_subject
+):
+    """The proof for MUST 5, stated over two whole records rather than by eye.
+
+    Two engines that differ only in the generation budget recover the same log.
+    Recovery is deterministic -- `run_id`, `started_at` and `completed_at` all
+    come off the log -- so if the budget touched `subject_identity`, the
+    execution identity, the result identity or any byte of the record, these two
+    dictionaries would differ. They must be equal.
+    """
+    value, task = restamped
+    records = []
+    for budget in (QUALITY_GENERATION_TIMEOUT_SECONDS, 61):
+        engine = CatalogExecutionEngine([value], generation_timeout_seconds=budget)
+        recovery = engine.recover_completed(
+            subject=recorded_subject,
+            task=task,
+            target=target(),
+            evidence_dir=tmp_path,
+        )
+        assert recovery is not None
+        records.append(recovery.result.to_dict())
+
+    default_record, short_record = records
+    assert default_record == short_record
+    # Named individually too, so a regression says which identity moved.
+    for field in ("subject_identity", "task_identity", "run_id", "result_identity"):
+        assert default_record[field] == short_record[field]
+    assert (
+        default_record["provenance"]["execution_identity"]
+        == short_record["provenance"]["execution_identity"]
+    )
+    # And the record form itself is unchanged: the budget is not a recorded
+    # execution parameter, because `provenance` is hashed into `result_identity`
+    # and a key here would give one measurement two record identities.
+    assert default_record["provenance"]["execution_parameters"] == {
+        "epochs": value.epochs,
+        "limit": value.limit,
+        "max_connections": QUALITY_MAX_CONNECTIONS,
+    }

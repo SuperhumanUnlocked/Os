@@ -166,10 +166,47 @@ _DIGEST_LITERAL = re.compile(r"^sha256:[0-9a-f]{64}$")
 # latency probe, the quality run is set where it finishes in reasonable
 # wall-clock.
 QUALITY_MAX_CONNECTIONS = 8
-# The key the Subject may not carry, because it now has its own channel. Left as
-# a named set rather than an inline string: this is the one sampling key Gepetto
-# owns, and a second one would be added here.
-_ENGINE_OWNED_SAMPLING_KEYS = frozenset({"max_connections"})
+# BL-134 AP-11a WO-23. The wall-clock budget one generation gets, and the second
+# execution parameter Gepetto owns. It travels the same channel as the connection
+# limit for the same reason: it changes how a measurement is taken, never what is
+# measured, so it belongs on the engine and never inside `subject_identity`.
+#
+# Why it has to exist at all. Gepetto never passed Inspect a request timeout, so
+# Inspect's own default fired instead -- a 600 s HTTP deadline on the model
+# client. A generation that ran longer came back as `openai.APITimeoutError` with
+# an empty completion, and an empty completion scores as a wrong answer. That
+# turns "this build is slower" into "this build is less capable", which is a
+# measurement defect twice over: throughput is already its own metric, and the
+# quality number loses points for something it does not measure. Measured on
+# `unsloth` on 2026-09-13, `inspect_evals/gpqa_diamond` spent ~68 minutes that
+# way and returned no usable result.
+#
+# The derivation, from measurement and not from taste:
+#
+#   * A completion cannot exceed `max_tokens`, which is 65536 subject-wide.
+#   * The slowest decode rate measured anywhere in the campaign on a generation
+#     that actually decoded is 8.868 tok/s -- 4202 output tokens in 473.8 s of
+#     working time, `inspect_evals/gpqa_diamond` at concurrency 8. The sequential
+#     V1 tasks on the same build run 9.16-9.99 tok/s, so the concurrent figure is
+#     the binding one.
+#   * A full-length completion at that rate needs 65536 / 8.868 = 7390 s.
+#   * Prefill is charged on top: the longest long-context call measured is 303.8 s
+#     at a 189988-token prompt, ~455 s once scaled to the slowest build. Worst
+#     case for one request is therefore ~7845 s.
+#   * 18000 s is 5 hours: 2.4x the decode floor and 2.3x the worst-case request.
+#     The margin is what makes the claim hold for a build slower than any measured
+#     so far, which is the whole point of a budget derived from the slowest one.
+#
+# Erring long is close to free and erring short is the defect being fixed. The
+# budget only ever fires when something is already wrong, no attempt is retried
+# into a second one (see below), and the in-flight generations time out together
+# -- so a wedged endpoint costs this once, not once per sample. After this,
+# `max_tokens` is the only limit that may cut a generation short.
+QUALITY_GENERATION_TIMEOUT_SECONDS = 18000
+# The keys the Subject may not carry, because they now have their own channel.
+# Left as a named set rather than inline strings: these are the sampling keys
+# Gepetto owns, and a third would be added here.
+_ENGINE_OWNED_SAMPLING_KEYS = frozenset({"max_connections", "timeout"})
 # `Model` as a whole word, so `ModelOutput`, `ModelRole` and `ModelUsage` -- all
 # legitimate in a clean task -- do not read as a grader model.
 _MODEL_ANNOTATION = re.compile(r"\bModel\b")
@@ -1144,6 +1181,11 @@ def _refuse_engine_owned_sampling(subject: AssessmentSubject) -> None:
     two Subjects -- and makes a throughput knob change a measurement identity.
     The limit has its own channel now (`QUALITY_MAX_CONNECTIONS`), so the old
     back-door is closed rather than merely out-prioritised.
+
+    The generation budget is the same shape of parameter and is refused the same
+    way (`QUALITY_GENERATION_TIMEOUT_SECONDS`). Refusing it matters even though
+    the engine's merge would win: a Subject that declared it would still be
+    carrying it inside `subject_identity`, which is the failure being closed.
     """
     sampling = _plain(subject.sampling_parameters)
     if not isinstance(sampling, Mapping):
@@ -1153,8 +1195,9 @@ def _refuse_engine_owned_sampling(subject: AssessmentSubject) -> None:
         raise ContractError(
             f"subject.sampling_parameters declares {owned!r}, which is a "
             "Gepetto-owned execution parameter and not a Subject property; pass "
-            "it to CatalogExecutionEngine(max_connections=...) instead so it "
-            "stays out of subject_identity"
+            "it to CatalogExecutionEngine(max_connections=..., "
+            "generation_timeout_seconds=...) instead so it stays out of "
+            "subject_identity"
         )
 
 
@@ -1193,6 +1236,7 @@ class CatalogExecutionEngine:
         specs: Iterable[CatalogTaskSpec],
         *,
         max_connections: int = QUALITY_MAX_CONNECTIONS,
+        generation_timeout_seconds: int = QUALITY_GENERATION_TIMEOUT_SECONDS,
     ) -> None:
         indexed: dict[str, CatalogTaskSpec] = {}
         for spec in specs:
@@ -1212,6 +1256,9 @@ class CatalogExecutionEngine:
         self._max_connections = _positive(
             max_connections, field="engine.max_connections"
         )
+        self._generation_timeout_seconds = _positive(
+            generation_timeout_seconds, field="engine.generation_timeout_seconds"
+        )
 
     @property
     def specs(self) -> Mapping[str, CatalogTaskSpec]:
@@ -1222,6 +1269,11 @@ class CatalogExecutionEngine:
     def max_connections(self) -> int:
         """How many generations this engine runs against the endpoint at once."""
         return self._max_connections
+
+    @property
+    def generation_timeout_seconds(self) -> int:
+        """The wall-clock budget one generation gets before it is abandoned."""
+        return self._generation_timeout_seconds
 
     def preflight_target(
         self,
@@ -1372,7 +1424,37 @@ class CatalogExecutionEngine:
         evidence_dir = Path(evidence_dir)
         evidence_dir.mkdir(parents=True, exist_ok=True)
         config = _generate_config(subject).merge(
-            GenerateConfig(seed=spec.seed, max_connections=self._max_connections)
+            GenerateConfig(
+                seed=spec.seed,
+                max_connections=self._max_connections,
+                # The retry deadline, and the whole of the retry decision. Inspect
+                # documents `timeout` as the budget for an entire request
+                # *including retries*, and implements it as the stop condition on
+                # the retry loop -- not as a deadline on any one attempt.
+                #
+                # Setting it to the same budget the single attempt gets is what
+                # stops a timeout from being retried: an attempt that exhausts the
+                # budget has, by construction, also exhausted the retry loop's, so
+                # the stop condition fires and the first timeout is the result.
+                # That is the outcome wanted. A regenerated attempt starts from an
+                # empty KV cache and cannot be faster than the one that just ran
+                # out of time, so retrying a timeout buys nothing and spends the
+                # budget again; the run that motivated this change spent 2 retries
+                # per timed-out sample doing exactly that. The timeout instead
+                # reaches the record through the existing `timeout` field that
+                # `inspect_adapter._classify_failure` already sets.
+                #
+                # A deadline rather than `max_retries=0`, because the two differ
+                # exactly where it matters. `max_retries=0` would also stop a
+                # connection blip that failed in a second from being retried,
+                # turning a harness event into a scored-wrong sample -- the same
+                # defect class this change exists to remove. The deadline retries
+                # a cheap failure and refuses to retry an expensive one. It is
+                # also the stronger guarantee: it holds even if a Subject smuggles
+                # `max_retries` through `sampling_parameters`, because the stop
+                # condition fires on either limit.
+                timeout=self._generation_timeout_seconds,
+            )
         )
         model_name = _inspect_model_name(subject, target)
 
@@ -1382,6 +1464,21 @@ class CatalogExecutionEngine:
                 base_url=target.endpoint,
                 api_key=_inspect_api_key(subject, target),
                 config=config,
+                # The attempt deadline, and the half of this that actually stops
+                # the defect. `GenerateConfig.timeout` above never reaches the
+                # model client -- it only bounds the retry loop -- so on its own it
+                # would leave the 600 s default on the HTTP client in place and the
+                # `APITimeoutError` would still fire. `client_timeout` is the
+                # provider-level budget: both routes `_provider_prefix` can produce
+                # take it as a named argument (`vllm`, and `openai-api/*` through
+                # `OpenAICompatibleAPI`), and each stamps it on both the httpx
+                # client and the OpenAI SDK client.
+                #
+                # One value drives both because they are one budget seen twice: the
+                # longest a generation may take, and -- since a timed-out attempt
+                # is never retried -- the longest the request containing it may
+                # take.
+                client_timeout=float(self._generation_timeout_seconds),
                 memoize=False,
             )
             # Identity travels on the log, not beside it: recovery reads these
@@ -1602,6 +1699,15 @@ class CatalogExecutionEngine:
             # still says how the run was driven. `max_connections` is recorded but
             # not in any identity: it changes how fast the measurement was taken,
             # never what was measured.
+            #
+            # `generation_timeout_seconds` is deliberately NOT here, and this is
+            # the one place that would look like an omission. `provenance` is
+            # hashed into `result_identity`, so adding a key would give the same
+            # measurement two record identities depending on a budget that -- when
+            # the run succeeds -- never fired at all. The budget's evidence is the
+            # `timeout` field on a failed sample, which is where a budget that
+            # actually bit belongs. Putting it here is a record-form change and
+            # needs to be decided as one.
             "execution_parameters": {
                 "epochs": spec.epochs,
                 "limit": spec.limit,
