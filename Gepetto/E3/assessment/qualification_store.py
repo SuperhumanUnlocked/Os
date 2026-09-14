@@ -978,6 +978,13 @@ def _ledger_row(record: Mapping[str, Any]) -> str:
         _escape(qualification["model_artifact"]),
         f"`{qualification['subject_identity'][7:19]}`",
         qualification["tier"],
+        # The RUNTIME the row was measured on. Two rows can carry the same model
+        # artifact and differ only in the serving stack, and until now the ledger
+        # showed them as two near-identical lines a reader had to open the store
+        # to tell apart. The record already holds it as a required field, so this
+        # column adds no data -- it stops a reader from having to leave the view
+        # to answer the first question the view invites.
+        _escape(qualification["container_image_ref"]),
         *(_dimension_modes_cell(qualification, name) for name in LEDGER_DIMENSIONS),
         _metric_cell(qualification, THROUGHPUT_METRIC),
         # NOT `_metric_cell(..., TTCR_METRIC)`. See `_sequential_ttcr_cell`.
@@ -1008,6 +1015,10 @@ def render_model_ledger(records: Iterable[Mapping[str, Any]]) -> str:
         "model",
         "subject",
         "tier",
+        # In lockstep with the matching cell in `_ledger_row`. Directly after
+        # `tier`, so the four columns that say WHAT a row is sit together,
+        # ahead of every column that says how it scored.
+        "runtime",
         *LEDGER_DIMENSIONS,
         "tok/s",
         "TTCR",
@@ -1033,6 +1044,11 @@ def render_model_ledger(records: Iterable[Mapping[str, Any]]) -> str:
         "",
         "Rows are named by the model artifact, which is a LABEL; `subject` is",
         "the identity and is what evidence binds to.",
+        "",
+        "`runtime` is the record's `container_image_ref`: the serving stack the",
+        "row was measured on. Two rows carrying one model artifact usually",
+        "differ here and nowhere else a reader can see, which is why it sits",
+        "beside `tier` rather than at the end.",
         "",
         "Dimension cells carry each output mode separately, `F:` for free and",
         "`S:` for structured, and a mode the record holds no cell for is left",

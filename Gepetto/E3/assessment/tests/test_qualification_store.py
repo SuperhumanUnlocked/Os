@@ -793,7 +793,8 @@ def test_the_ledger_carries_every_declared_column():
     for dimension in store.LEDGER_DIMENSIONS:
         assert dimension in header
     for column in (
-        "model", "subject", "tier", "tok/s", "TTCR", "cap rate", "date",
+        "model", "subject", "tier", "runtime", "tok/s", "TTCR", "cap rate",
+        "date",
         "notes", "ruling",
     ):
         assert column in header
@@ -843,6 +844,13 @@ def is_ledger_row(line: str) -> bool:
     return line.startswith("| ") and "`" in line
 
 
+# model, subject, tier, runtime -- the columns that say WHAT a row is, ahead of
+# the first column that says how it scored. Named once, because every positional
+# reader below counts from the same place and a column added ahead of the
+# dimensions has to move all of them together.
+LEADING_LEDGER_COLUMNS = 4
+
+
 def ledger_row(store_path) -> str:
     return next(
         line
@@ -858,8 +866,8 @@ def metric_cells(store_path) -> list[str]:
     `"| MISSING | MISSING | MISSING |".count("| MISSING |")` is 2, not 3.
     """
     cells = [cell.strip() for cell in ledger_row(store_path).split("|")[1:-1]]
-    # model, subject, tier, then the dimensions.
-    first = 3 + len(store.LEDGER_DIMENSIONS)
+    # The leading columns, then the dimensions.
+    first = LEADING_LEDGER_COLUMNS + len(store.LEDGER_DIMENSIONS)
     return cells[first:first + 3]
 
 
@@ -1120,7 +1128,8 @@ def upstream_outcome(**overrides) -> DimensionOutcome:
 
 def dimension_cells(store_path) -> list[str]:
     cells = [cell.strip() for cell in ledger_row(store_path).split("|")[1:-1]]
-    return cells[3 : 3 + len(store.LEDGER_DIMENSIONS)]
+    first = LEADING_LEDGER_COLUMNS
+    return cells[first : first + len(store.LEDGER_DIMENSIONS)]
 
 
 def test_an_upstream_cell_is_visibly_neither_a_verdict_nor_missing(store_path):
@@ -1161,7 +1170,9 @@ def test_upstream_outranks_pass_so_a_judged_half_cannot_claim_the_whole(store_pa
         ),
         store_path,
     )
-    index = 3 + store.LEDGER_DIMENSIONS.index("capability_quality")
+    index = LEADING_LEDGER_COLUMNS + store.LEDGER_DIMENSIONS.index(
+        "capability_quality"
+    )
     cells = [cell.strip() for cell in ledger_row(store_path).split("|")[1:-1]]
     # The two modes are now named separately, so nothing has to outrank anything
     # in the row: the judged half says pass and the observed half says upstream,
@@ -1192,7 +1203,9 @@ def test_a_gepetto_failure_still_outranks_an_upstream_observation(store_path):
         store_path,
     )
     cells = [cell.strip() for cell in ledger_row(store_path).split("|")[1:-1]]
-    index = 3 + store.LEDGER_DIMENSIONS.index("capability_quality")
+    index = LEADING_LEDGER_COLUMNS + store.LEDGER_DIMENSIONS.index(
+        "capability_quality"
+    )
     assert cells[index] == "F:upstream 0.9 S:fail"
     # Unchanged precedence: a Gepetto failure still outranks an observation.
     qualified = read_records(store_path)[0]["qualification"]
@@ -1480,7 +1493,9 @@ def test_the_rendered_ledger_names_the_model_shows_a_number_both_modes_and_notes
 
     # 3. Both output modes are separately visible inside one dimension cell.
     cells = [cell.strip() for cell in measured.split("|")[1:-1]]
-    quality = cells[3 + store.LEDGER_DIMENSIONS.index("capability_quality")]
+    quality = cells[
+        LEADING_LEDGER_COLUMNS + store.LEDGER_DIMENSIONS.index("capability_quality")
+    ]
     assert quality == "F:upstream 0.9 S:pass"
 
     # 4. The notes column carries the commentary, on one line.
@@ -1565,7 +1580,9 @@ def ap10_quality_record(**overrides) -> QualificationRecord:
 
 def quality_cell(store_path) -> str:
     cells = [cell.strip() for cell in ledger_row(store_path).split("|")[1:-1]]
-    return cells[3 + store.LEDGER_DIMENSIONS.index("capability_quality")]
+    return cells[
+        LEADING_LEDGER_COLUMNS + store.LEDGER_DIMENSIONS.index("capability_quality")
+    ]
 
 
 def test_the_real_ocicek_record_renders_both_measured_values(store_path):
@@ -1951,6 +1968,11 @@ def test_no_ledger_column_was_added_for_thinking_length():
         "model",
         "subject",
         "tier",
+        # WO-24. A column WAS added -- for the runtime, which the record already
+        # held as a required field. This list is the mechanism of the assertion
+        # above and not the assertion itself: what it refuses is a column for a
+        # number that is recorded and deliberately not rendered.
+        "runtime",
         *store.LEDGER_DIMENSIONS,
         "tok/s",
         "TTCR",
@@ -1959,3 +1981,68 @@ def test_no_ledger_column_was_added_for_thinking_length():
         "notes",
         "ruling",
     ]
+
+
+# BL-134 AP-11b WO-24: the `runtime` column. Two rows can carry one model
+# artifact and differ only in the serving stack they were measured on, and the
+# ledger used to render them as two near-identical lines. The record has always
+# held `container_image_ref` as a required field; this only surfaces it.
+
+
+def test_the_ledger_names_the_runtime_directly_after_the_tier(store_path):
+    """Header and cell, at the same position, from the record's own field.
+
+    Positional and not a substring search: the row and the header are two lists
+    built in two places, and the failure worth catching is not a missing column
+    but a column that drifted out of lockstep with its header -- which reads as
+    every later cell being labelled by its neighbour.
+    """
+    append_record(envelope(), store_path)
+    rendered = render_model_ledger(read_records(store_path))
+    header = next(
+        line for line in rendered.splitlines() if line.startswith("| model")
+    )
+    header_cells = [cell.strip() for cell in header.split("|")[1:-1]]
+    row_cells = [cell.strip() for cell in ledger_row(store_path).split("|")[1:-1]]
+
+    assert len(header_cells) == len(row_cells)
+    assert header_cells[header_cells.index("tier") + 1] == "runtime"
+    runtime_at = header_cells.index("runtime")
+    assert row_cells[runtime_at] == "registry/vllm:0.11.0"
+    assert row_cells[runtime_at] == qualification().container_image_ref
+    # The doc block tells a reader what the column is, so the view explains
+    # itself without the store open beside it.
+    assert "`runtime` is the record's `container_image_ref`" in rendered
+
+
+def test_the_runtime_cell_cannot_break_the_table_it_sits_in(store_path):
+    """A pipe in the image ref is escaped, not rendered as a cell boundary.
+
+    `container_image_ref` is free text an operator supplies. One unescaped `|`
+    would silently shift every cell after it one column left, which is the
+    quietest way a generated view can start lying. Cells are therefore counted
+    by splitting on UNESCAPED pipes only -- splitting on every pipe would count
+    the escape itself as the boundary it exists to prevent.
+    """
+    append_record(
+        envelope(
+            qualification=qualification(
+                container_image_ref="registry/vllm:0.11.0|tampered"
+            )
+        ),
+        store_path,
+    )
+    rendered = render_model_ledger(read_records(store_path))
+    header = next(
+        line for line in rendered.splitlines() if line.startswith("| model")
+    )
+    row = ledger_row(store_path)
+    unescaped = re.compile(r"(?<!\\)\|")
+    row_cells = [cell.strip() for cell in unescaped.split(row)[1:-1]]
+    header_cells = [cell.strip() for cell in unescaped.split(header)[1:-1]]
+
+    assert len(row_cells) == len(header_cells)
+    assert (
+        row_cells[header_cells.index("runtime")]
+        == "registry/vllm:0.11.0\\|tampered"
+    )
