@@ -682,8 +682,12 @@ def test_the_markdown_prints_every_declaration_and_says_transitives_are_excluded
     # BL-132 AP-6: the MCP boundary moved to standalone FastMCP. `fastmcp` is
     # the declared line; the MCP SDK is now pulled in beneath it and carries no
     # upstream verdict, so it must not be printed as a declaration.
+    # `mcp-types` arrived with the FastMCP 4 bump and is asserted by name for
+    # the same reason: a NEW transitive package is exactly what slips into the
+    # declarations section unannounced.
     for name in ("fastapi", "pytest-xdist", "inspect-ai", "fastmcp"):
         assert f"`{name}`" in md
     assert "`uvicorn[standard]`" in md
     declarations_section = md.split("## Direct declarations — upstream axis", 1)[1]
     assert "`mcp`" not in declarations_section
+    assert "`mcp-types`" not in declarations_section

@@ -176,14 +176,28 @@ class _SpyAdapter:
         return lambda *a, **k: {}
 
 
+# WIRE name -> python attribute. The keys are the MCP wire field names and are
+# what BASELINE is written in; they do not change. The values are the attribute
+# names on ToolAnnotations, which MCP SDK v2 renamed to snake_case -- the
+# camelCase attributes still resolve but emit a FastMCPDeprecationWarning and
+# are slated for removal. Reading through this map keeps the assertion on wire
+# truth while the Python-side spelling follows the SDK. The adapter needs no
+# equivalent change: it declares annotations as plain dicts keyed by the wire
+# names (mcp_adapter.py:102-110), which never touched the renamed attributes.
+_ANNOTATION_FIELDS = {
+    "title": "title",
+    "readOnlyHint": "read_only_hint",
+    "destructiveHint": "destructive_hint",
+    "idempotentHint": "idempotent_hint",
+    "openWorldHint": "open_world_hint",
+}
+
+
 def _annotations_dict(tool):
     a = tool.annotations
     if a is None:
         return None
-    return {
-        k: getattr(a, k)
-        for k in ("title", "readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint")
-    }
+    return {wire: getattr(a, attr) for wire, attr in _ANNOTATION_FIELDS.items()}
 
 
 def _snapshot(tool):
@@ -598,3 +612,120 @@ def test_axis_b_models_accept_the_richer_payload() -> None:
     assert req.edits[0].old_text == "a" and req.edits[0].new_text == "b"
     rm = ReadMultiRequest(client_id="external_1", paths=["a.py", "b.py"])
     assert rm.paths == ["a.py", "b.py"]
+
+
+# ============================================================================
+# The FastMCP 4 / MCP SDK 2 floor.
+#
+# Version-boundary tripwires, not schema tests -- the byte-level schema contract
+# is already held by the BASELINE yardstick above. They exist because the seam
+# registers through **meta (mcp_adapter.py:1073): an unknown or renamed kwarg
+# there is forwarded, not rejected, so a silent behaviour change is the failure
+# mode this file has to make loud.
+# ============================================================================
+
+
+def test_fastmcp_major_is_at_least_4() -> None:
+    """The environment floor AP-1 moved to. Below 4 the pins below are untested."""
+    import fastmcp
+
+    major = int(fastmcp.__version__.split(".")[0])
+    assert major >= 4, f"fastmcp major {major} < 4 (got {fastmcp.__version__})"
+
+
+def test_registration_yields_exactly_fifteen_tools() -> None:
+    """15 tools through 1 seam. A drop here means registration silently skipped."""
+    tools = _registered_tools()
+    assert len(tools) == 15, f"expected 15 registered tools, got {len(tools)}"
+    assert set(tools) == set(_DISPATCH), "registered set != dispatch map"
+
+
+def test_no_tool_declares_an_output_schema() -> None:
+    """`output_schema=None` in _REGISTRATION_SETTINGS must still suppress it.
+
+    Left to FastMCP, the `-> dict` return annotation derives an `outputSchema`
+    that no catalog entry declares (mcp_adapter.py:179-181). That kwarg reaches
+    FastMCP through **meta, so a rename would restore the derived schema
+    silently -- this test is the thing that notices.
+    """
+    tools = _registered_tools()
+    offenders = sorted(
+        name for name, tool in tools.items()
+        if getattr(tool, "output_schema", None) is not None
+    )
+    assert offenders == [], f"outputSchema leaked onto: {offenders}"
+
+
+def test_handler_runs_on_the_caller_thread() -> None:
+    """`run_in_thread=False` must still keep handlers off the anyio worker pool.
+
+    Access handlers reach SQLite-backed governance state through one
+    process-static OperationRouter, so the serial execution model depends on
+    the handler running on the calling thread (mcp_adapter.py:182-186). Like
+    output_schema this is passed via **meta and would fail silently.
+    """
+    import threading
+
+    seen: dict[str, int] = {}
+
+    class _ThreadRecordingAdapter:
+        def __getattr__(self, _name):
+            def _handler(*a, **k):
+                seen["handler"] = threading.get_ident()
+                return {}
+            return _handler
+
+    tools = {
+        t.name: t
+        for t in register_tools(FastMCP("Gepetto Access Service"),
+                                _ThreadRecordingAdapter())
+    }
+    caller = threading.get_ident()
+    tools["access_read"].fn(path="x.txt")
+
+    assert seen["handler"] == caller, (
+        f"handler ran on thread {seen['handler']}, caller was {caller} -- "
+        "run_in_thread=False no longer pins the handler to the caller thread"
+    )
+
+
+def test_wire_title_is_the_humanized_canonical_name() -> None:
+    """FastMCP 4 emits a top-level `title` per tool; pin its DERIVATION.
+
+    D14 accepted these titles instead of suppressing them, and comms_harness
+    attributes their 370 B as structure. That acceptance is only safe while the
+    derivation stays deterministic and stays ours to predict, so this asserts
+    the RULE rather than a frozen string list: a later FastMCP that humanizes
+    differently, or sources titles from somewhere else, fails here loudly
+    instead of silently moving 15 pieces of model-facing text and the wire byte
+    anchor with them.
+
+    Read from `to_mcp_tool()` -- the same conversion the server performs to
+    answer `tools/list` -- so this is wire truth, not a Python-side attribute.
+    """
+    def humanized(name: str) -> str:
+        return " ".join(part.capitalize() for part in name.split("_"))
+
+    tools = _registered_tools()
+    # Guard: a vacuous loop below would pass on an empty registration.
+    assert len(tools) == 15
+
+    wire = {
+        name: tool.to_mcp_tool().model_dump(
+            by_alias=True, exclude_none=True, mode="json"
+        )
+        for name, tool in tools.items()
+    }
+
+    missing = sorted(name for name, entry in wire.items() if "title" not in entry)
+    assert missing == [], f"no top-level title on the wire for: {missing}"
+
+    drifted = {
+        name: (entry["title"], humanized(name))
+        for name, entry in wire.items()
+        if entry["title"] != humanized(name)
+    }
+    assert drifted == {}, (
+        "FastMCP's title derivation changed (name: (emitted, expected)): "
+        f"{drifted} -- re-measure the mcp.wire anchor before rebasing it"
+    )

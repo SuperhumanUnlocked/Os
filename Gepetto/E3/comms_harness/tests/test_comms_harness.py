@@ -70,16 +70,20 @@ WORKER_LOOP_PATH = (
 # is SPARSE (1059 B, no null keys) where the SDK-bundled FastMCP 1 harness model
 # materialized all five (1749 B). Reshaped at AP-6 WO-4 under the PL policy
 # SEPARATE_CONTENT_AND_FRAMEWORK_BUDGET: three MCP views, one of them gated.
+# Rebased again at FastMCP 3 -> 4: the wire gained a top-level `title` per tool,
+# +370 B, and nothing else moved -- content and repo_projection are unchanged.
+# Rationale and the recorded reason live at the anchor in measure.py.
 ANCHOR_MCP_CONTENT = 6766
 ANCHOR_MCP_REPO_PROJECTION = 7201
-ANCHOR_MCP_WIRE = 8740
+ANCHOR_MCP_WIRE = 9110
 ANCHOR_WORKER_TOOLS_BLOCK = 6784
 
 # The framework structure between the gated content and the real wire, by field.
-STRUCTURE_TOTAL = 1974
+STRUCTURE_TOTAL = 2344
 STRUCTURE_ANNOTATIONS = 1059
 STRUCTURE_META = 480
 STRUCTURE_ADDITIONAL_PROPERTIES = 435
+STRUCTURE_TITLE = 370
 
 # Concept section 2.5, frozen. D1 makes these the BL byte ceiling; they never
 # move, so an AP-5 measurement stays comparable to the AP-2 baseline. The MCP
@@ -240,6 +244,7 @@ class TestFrameworkStructure:
         assert structure["annotations"] == STRUCTURE_ANNOTATIONS
         assert structure["_meta"] == STRUCTURE_META
         assert structure["additionalProperties"] == STRUCTURE_ADDITIONAL_PROPERTIES
+        assert structure["title"] == STRUCTURE_TITLE
         named = sum(v for k, v in structure.items() if k not in ("total", "unattributed"))
         assert named == structure["total"]
 
@@ -495,7 +500,7 @@ def _measurement(**overrides) -> dict:
         "segments": [
             {"channel": "mcp", "segment": "content", "kind": "json", "bytes": 6766},
             {"channel": "mcp", "segment": "repo_projection", "kind": "json", "bytes": 7201},
-            {"channel": "mcp", "segment": "wire", "kind": "json", "bytes": 8740},
+            {"channel": "mcp", "segment": "wire", "kind": "json", "bytes": 9110},
             {"channel": "worker", "segment": "tools_block", "kind": "json", "bytes": 7038},
             {
                 "channel": "catalog",
@@ -506,11 +511,12 @@ def _measurement(**overrides) -> dict:
             },
         ],
         "channel_payload_bytes": {"worker": 11569, "mcp": 6766},
-        "mcp_wire_bytes": 8740,
+        "mcp_wire_bytes": 9110,
         "mcp_framework_structure": {
-            "total": 1974,
+            "total": 2344,
             "annotations": 1059,
             "_meta": 480,
+            "title": 370,
             "additionalProperties": 435,
             "unattributed": 0,
         },
@@ -584,8 +590,8 @@ class TestDiffHazardRules:
     def test_content_wire_and_structure_are_reported_separately(self) -> None:
         result = diff_mod.diff(_measurement(), _measurement())
         assert result["mcp_content_bytes"]["baseline"] == 6766
-        assert result["mcp_wire_bytes"]["baseline"] == 8740
-        assert result["mcp_framework_structure_bytes"]["baseline"] == 1974
+        assert result["mcp_wire_bytes"]["baseline"] == 9110
+        assert result["mcp_framework_structure_bytes"]["baseline"] == 2344
         # The gated channel figure is the content, never the wire.
         assert result["channels"]["mcp"]["baseline"] == 6766
 
@@ -645,21 +651,23 @@ class TestDiffVerdict:
 
     def test_both_framework_structures_are_carried_through(self) -> None:
         result = diff_mod.diff(_measurement(), _measurement())
-        assert result["mcp_framework_structure"]["baseline"]["total"] == 1974
-        assert result["mcp_framework_structure"]["candidate"]["total"] == 1974
+        assert result["mcp_framework_structure"]["baseline"]["total"] == 2344
+        assert result["mcp_framework_structure"]["candidate"]["total"] == 2344
 
     def test_framework_only_growth_is_not_a_content_regression(self) -> None:
         # The case the whole policy exists for: a FastMCP release adds a
         # protocol field, the wire grows, no Gepetto text moved. This must be
         # visible and must NOT breach the ceiling.
+        # The absolutes are derived from the anchor so this scenario survives
+        # the next rebase; the +160 delta the assertions check IS the scenario.
         candidate = _measurement()
         for segment in candidate["segments"]:
             if segment["segment"] == "wire":
-                segment["bytes"] = 8900
-        candidate["mcp_wire_bytes"] = 8900
+                segment["bytes"] = ANCHOR_MCP_WIRE + 160
+        candidate["mcp_wire_bytes"] = ANCHOR_MCP_WIRE + 160
         candidate["mcp_framework_structure"] = {
             **candidate["mcp_framework_structure"],
-            "total": 2134,
+            "total": STRUCTURE_TOTAL + 160,
             "unattributed": 160,
         }
         result = diff_mod.diff(_measurement(), candidate)

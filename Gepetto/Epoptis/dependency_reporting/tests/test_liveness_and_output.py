@@ -334,7 +334,7 @@ def test_no_verdict_field_was_added_to_the_record(tmp_path):
 def test_both_views_show_a_capped_row(tmp_path, monkeypatch):
     """Nine names, and every one of them was announced.
 
-    `fastmcp>=3.4.7,<4` was the only capped row until BL-120 adopted five
+    `fastmcp` was the only capped row until BL-120 adopted five
     development tools as `==` pins -- `basedpyright` and `ty` (AP-2, c9b66e95),
     `grimp` (AP-3, fd281a70), `deptry` (AP-4, e1405c61) and `complexipy`
     (AP-5, d0163478), PL ruling 2026-09-10.
@@ -357,6 +357,12 @@ def test_both_views_show_a_capped_row(tmp_path, monkeypatch):
     contract deferred to `.importlinter` and never `pyproject.toml` (PL ruling
     2026-09-11). That is a ninth `==` pin, so it arrives here capped for the same
     structural reason as the others, taking the list from eight names to nine.
+
+    BL-150 moved fastmcp's ceiling to `>=4.0.3,<5`. The list below is unchanged
+    -- a range ceiling is still a ceiling -- but the fake upstream in
+    `_stub_report` had to rise with it. Had it stayed at 4.0.0 this row would
+    have quietly satisfied `<5`, left the capped list, and the assertion below
+    would have reported a shape change that was really a stale fixture.
     """
     _inject_installed_distributions(monkeypatch)
     report = _stub_report(tmp_path, capped=True)
@@ -467,6 +473,10 @@ def _next_micro(installed: str | None) -> str:
     began pinning development tools exactly; the capped list is now eight `==`
     pins plus `fastmcp`, and it is announced at the assertion rather than
     derived here (BL-120 AP-7, F120-47).
+
+    `fastmcp` is the one row this helper never answers for in the capped
+    fixture: it is range-bounded, not `==` pinned, so the stub hands it an
+    explicit version above its ceiling instead.
     """
     from packaging.version import InvalidVersion, Version
 
@@ -486,7 +496,10 @@ def _stub_report(tmp_path, capped=False):
             return ad.UpstreamResult(status=ad.STATUS_SOURCE_UNAVAILABLE, error="offline")
 
         def lookup_package(self, package, installed=None):  # noqa: ARG002
-            version = "4.0.0" if (capped and package == "fastmcp") else _next_micro(installed)
+            # Must sit ABOVE fastmcp's declared ceiling (`<5`) or the
+            # capped-row test stops testing anything: a fake that satisfies the
+            # ceiling drops the row out of the capped list silently.
+            version = "5.0.0" if (capped and package == "fastmcp") else _next_micro(installed)
             slim = ad.slim_simple_payload(
                 _payload([version], files=[(f"{package}-{version}-py3-none-any.whl", False, "2024-03-04T05:06:07Z")])
             )

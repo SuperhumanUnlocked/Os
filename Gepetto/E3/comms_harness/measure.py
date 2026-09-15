@@ -112,10 +112,28 @@ MEASUREMENT_SCHEMA_VERSION = 1
 #
 # The apparent ceiling breach was entirely structural. Content never regressed,
 # so the ceiling gates content and only content from here on.
+#
+# Rebased again at FastMCP 3 -> 4, and the same way -- structure moved, content
+# did not:
+#
+#   content    6766 -> 6766  (+0)
+#   repo proj  7201 -> 7201  (+0)
+#   structure  1974 -> 2344  (+370)  annotations 1059 + additionalProperties 435
+#                                    + _meta 480 + title 370
+#   real wire  8740 -> 9110  (+370)
+#
+# REASON, recorded at the anchor: FastMCP 4 top-level tool title, 15
+# deterministic display titles derived from canonical names (BL-150 R1).
+# The derivation is FastMCP's, not ours, so a later release changing it must
+# fail loudly rather than drift: test_mcp_manifest_pilot.py
+# ::test_wire_title_is_the_humanized_canonical_name pins the rule on all 15.
+# Ruling D14 accepted the titles rather than suppressing them, which is why
+# they are attributed here and why D6 title suppression in the adapter still
+# governs inputSchema only.
 BASELINE_ANCHORS: dict[tuple[str, str], int] = {
     (CHANNEL_MCP, MCP_CONTENT_SEGMENT): 6766,
     (CHANNEL_MCP, MCP_REPO_PROJECTION_SEGMENT): 7201,
-    (CHANNEL_MCP, MCP_WIRE_SEGMENT): 8740,
+    (CHANNEL_MCP, MCP_WIRE_SEGMENT): 9110,
     (CHANNEL_WORKER, "tools_block"): 6784,
 }
 
@@ -155,7 +173,9 @@ PAYLOAD_SEGMENTS: dict[str, tuple[str, ...]] = {
 
 # Top-level `tools/list` keys FastMCP owns, and the root inputSchema key it
 # emits, each reported as its own structure line.
-_STRUCTURE_TOP_LEVEL_KEYS: tuple[str, ...] = ("annotations", "_meta")
+# `title` is framework-owned like the other two -- nothing in this repository
+# declares it -- so it is attributed, not gated. See the anchor block above.
+_STRUCTURE_TOP_LEVEL_KEYS: tuple[str, ...] = ("annotations", "_meta", "title")
 _STRUCTURE_SCHEMA_KEYS: tuple[str, ...] = ("additionalProperties",)
 
 

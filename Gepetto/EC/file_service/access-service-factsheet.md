@@ -1,9 +1,9 @@
 # Access Service - Fact Sheet
 
 **Component:** Gepetto.EC.FileService  
-**Fact Sheet Version:** v4.0.1
-**Describes Code Version:** BL-139 AP-7
-**Last Updated:** 2026-08-31
+**Fact Sheet Version:** v4.0.2
+**Describes Code Version:** BL-150 AP-X-1 (worktree HEAD `616e6bad`; the T3 closure commit is not yet created)
+**Last Updated:** 2026-09-15
 **Maintainer:** Mirko Kubin  
 **Status:** Production-Ready (full suite green, 1715 tests)
 
@@ -196,7 +196,7 @@ Decision flow uses a single governance source (governance.db via MKStore) for al
 
 ## Dependencies
 
-**Runtime:** Python 3.14+, FastAPI 0.104.1+, FastMCP 2.14.0+, Pydantic 2.5+  
+**Runtime:** Python 3.14+, FastAPI 0.104.1+, FastMCP 4.0.3+ (<5), Pydantic 2.5+  
 **Requires:** MK Governance (governance.db read via MKStore)  
 **Used By:** Claude Desktop (MCP), ChatGPT Desktop (MCP), Spark LLMs (HTTP via S5), Gepetto UI (HTTP), MK Admin CLI
 
@@ -266,7 +266,7 @@ Gepetto/EC/file_service/                # S1: File Operations
 ├── file_ops.py                         # File operations + limits + edit logic
 ├── write_executor.py                   # Write/append/edit/delete execution
 ├── adapters/
-│   ├── mcp_adapter.py                  # MCP stdio (FastMCP) — 11 tools
+│   ├── mcp_adapter.py                  # MCP stdio (FastMCP) — 15 tools
 │   ├── http_adapter.py                 # FastAPI (port 8100) — app + middleware
 │   ├── http_common.py                  # Shared HTTP helpers (extract_client_id, decision_to_http, ops authz)
 │   ├── http_deps.py                    # FastAPI dependency injection
