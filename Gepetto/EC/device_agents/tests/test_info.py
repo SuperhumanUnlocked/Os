@@ -181,9 +181,17 @@ def test_profile_bundle_id_is_null_without_a_profiles_layout(tmp_path, monkeypat
     assert d["profile_bundle_version"] is None
 
 
-def test_agent_version_is_one_zero_eight():
-    """profile_bundle_id arrives with 1.0.8; the min_agent_version floor a
-    generated profile bundle carries names that version, so the two must agree."""
+def test_the_agent_may_run_ahead_of_the_profile_floor():
+    """The agent version and the profiles-only floor are allowed to differ.
+
+    They were equal until 1.0.9, and asserting that equality read as an
+    invariant when it was really a coincidence. 1.0.9 added `artifact_id` to the
+    runtime observation — something profiles neither produce nor consume — so
+    the floor stayed at 1.0.8 while the agent moved. The real invariant is the
+    ORDERING: a profile bundle must accept an agent at or above its floor and
+    refuse one below it, which is what actually keeps an older bundle running on
+    a newer agent.
+    """
     from Gepetto.EC.device_agents.app import __version__
     from Gepetto.EC.device_agents.deploy.manifests import (
         DEFAULT_MIN_AGENT_VERSION,
@@ -191,8 +199,13 @@ def test_agent_version_is_one_zero_eight():
         check_min_agent_version,
     )
 
-    assert __version__ == DEFAULT_MIN_AGENT_VERSION == "1.0.8"
+    assert __version__ == "1.0.9"
+    assert DEFAULT_MIN_AGENT_VERSION == "1.0.8"
+    assert __version__ != DEFAULT_MIN_AGENT_VERSION
+
     floor = ProfileManifest(bundle_version="1", entries=[], files=[])
-    assert floor.min_agent_version == "1.0.8"
+    assert floor.min_agent_version == DEFAULT_MIN_AGENT_VERSION
+    # The agent that ships today satisfies a bundle built against the floor.
     assert check_min_agent_version(floor, __version__) is True
+    assert check_min_agent_version(floor, DEFAULT_MIN_AGENT_VERSION) is True
     assert check_min_agent_version(floor, "1.0.7") is False

@@ -54,10 +54,19 @@ ID_B = "9c71" + "1" * 60
 
 _TARGET = "Gepetto.EC.router.core._observation.agent_get"
 
+ART_A = "sha256:" + "a" * 64
+
+# Distinguishes "the agent did not send this key" from "the agent sent null".
+# Agent 1.0.8 omits artifact_id entirely, and that omission is the thing the
+# Router must tolerate, so it is the DEFAULT here: every pre-existing test in
+# this module therefore keeps exercising the older wire shape.
+_OMIT = object()
+
 
 def _payload(presence, instance_id=None, readiness="INDETERMINATE",
-             workload_name=NAME, diagnostic=None, facts=None):
-    return {
+             workload_name=NAME, diagnostic=None, facts=None,
+             artifact_id=_OMIT):
+    payload = {
         "workload_name": workload_name,
         "presence": presence,
         "instance_id": instance_id,
@@ -65,6 +74,9 @@ def _payload(presence, instance_id=None, readiness="INDETERMINATE",
         "physical_evidence": {"facts": facts or {}, "diagnostic": diagnostic},
         "observed_at": "2026-09-04T12:00:00+00:00",
     }
+    if artifact_id is not _OMIT:
+        payload["artifact_id"] = artifact_id
+    return payload
 
 
 def _agent_returns(payload):
@@ -264,6 +276,76 @@ async def test_unknown_extra_fields_do_not_break_parsing():
     assert obs.instance_id == ID_A
 
 
+# === artifact identity across agent versions ===
+
+@pytest.mark.asyncio
+async def test_agent_1_0_9_payload_carries_the_artifact_identity():
+    with _agent_returns(_payload("ALIVE", ID_A, artifact_id=ART_A)):
+        obs = await observe_runtime(AGENT, NAME)
+
+    assert obs.presence is PresenceState.ALIVE
+    assert obs.instance_id == ID_A
+    assert obs.artifact_id == ART_A
+
+
+@pytest.mark.asyncio
+async def test_agent_1_0_8_payload_still_observes_alive():
+    """The compatibility guarantee, stated as a test.
+
+    An agent that predates the field omits it. That omission is a fact about the
+    AGENT, not about the workload: demoting for it would turn every healthy
+    runtime behind an older agent INDETERMINATE, and acting on a wrong "not
+    alive" is how a working runtime gets torn down. Presence must be untouched
+    and the identity simply absent.
+    """
+    with _agent_returns(_payload("ALIVE", ID_A)):
+        obs = await observe_runtime(AGENT, NAME)
+
+    assert obs.presence is PresenceState.ALIVE
+    assert obs.instance_id == ID_A
+    assert obs.artifact_id is None
+
+
+@pytest.mark.asyncio
+async def test_agent_sending_a_blank_artifact_identity_is_indeterminate():
+    """Omitting the field is an older agent; sending it empty is a claim the
+    agent cannot support, and that is not a legal observation."""
+    with _agent_returns(_payload("ALIVE", ID_A, artifact_id="   ")):
+        obs = await observe_runtime(AGENT, NAME)
+
+    assert obs.presence is PresenceState.INDETERMINATE
+    assert obs.artifact_id is None
+    assert "artifact identity" in obs.physical_evidence.diagnostic
+
+
+@pytest.mark.asyncio
+async def test_agent_sending_a_null_artifact_identity_is_indeterminate():
+    with _agent_returns(_payload("ALIVE", ID_A, artifact_id=None)):
+        obs = await observe_runtime(AGENT, NAME)
+
+    assert obs.presence is PresenceState.INDETERMINATE
+
+
+@pytest.mark.asyncio
+async def test_artifact_identity_is_dropped_when_not_alive_across_the_wire():
+    with _agent_returns(_payload("ABSENT", artifact_id=ART_A)):
+        obs = await observe_runtime(AGENT, NAME)
+
+    assert obs.presence is PresenceState.ABSENT
+    assert obs.artifact_id is None
+
+
+@pytest.mark.asyncio
+async def test_a_rebuild_is_visible_across_two_observations():
+    with _agent_returns(_payload("ALIVE", ID_A, artifact_id=ART_A)):
+        before = await observe_runtime(AGENT, NAME)
+    with _agent_returns(_payload("ALIVE", ID_A, artifact_id="sha256:" + "b" * 64)):
+        after = await observe_runtime(AGENT, NAME)
+
+    assert before.instance_id == after.instance_id
+    assert before.artifact_id != after.artifact_id
+
+
 # === mirrored DTO invariants (Router side) ===
 
 def test_identity_is_dropped_when_not_alive():
@@ -289,7 +371,7 @@ def test_router_mirror_matches_the_agent_contract_shape():
     """The two deployables duplicate this contract on purpose; the field names
     and enum values must not drift apart."""
     assert set(RuntimeObservation.model_fields) == {
-        "workload_name", "instance_id", "presence", "readiness",
+        "workload_name", "instance_id", "artifact_id", "presence", "readiness",
         "physical_evidence", "observed_at",
     }
     assert set(PhysicalEvidence.model_fields) == {"facts", "diagnostic"}

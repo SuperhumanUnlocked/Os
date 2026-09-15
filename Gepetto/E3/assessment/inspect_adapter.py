@@ -59,6 +59,36 @@ _OPENAI_COMPATIBLE_NO_AUTH_KEY = "not-required"
 _MODEL_INVENTORY_LIMIT = 1024 * 1024
 _PREFLIGHT_TIMEOUT_SECONDS = 10.0
 _FILE_URI_PREFIX = "file://"
+# The wall-clock budget one V1 generation gets, and the one execution parameter
+# this engine owns. It travels on the engine and never inside `subject_identity`,
+# because it changes how a measurement is taken and never what is measured.
+#
+# Why it exists here too. This engine passed Inspect no request timeout, so
+# Inspect's own 600 s HTTP deadline on the model client fired instead. A
+# generation that ran longer returned `openai.APITimeoutError` with an empty
+# completion, and an empty completion scores as a wrong answer -- turning "this
+# build is slower" into "this build is less capable". The catalog route was
+# closed first; the six PRIVATE V1 tasks run THIS one and were left open, so the
+# same defect stayed reachable by the same endpoint.
+#
+# THE VALUE AND ITS DERIVATION ARE NOT RESTATED HERE. They are
+# `catalog_engine.QUALITY_GENERATION_TIMEOUT_SECONDS`, stated in full there, and
+# the binding constraint is subject-wide rather than route-wide -- `max_tokens`
+# against the slowest decode rate measured in the campaign -- so it governs both
+# routes unchanged. Two copies of a derivation are two things to keep true.
+#
+# What IS route-specific: the longest V1 sample on record is 210.7 s, so here the
+# budget sits two orders of magnitude clear of normal and only fires when
+# something is already wrong. A tighter V1-only value derived from that 210.7 s
+# would be a budget derived from the FASTEST route rather than from the slowest
+# generation -- which is exactly the reasoning that produced the 600 s default
+# being fixed here.
+#
+# Stated as a literal rather than imported: `catalog_engine` imports this module,
+# so importing it back at module scope would be a cycle. A test holds the two
+# equal, so the duplicated NUMBER cannot drift even though the reasoning lives in
+# one place.
+V1_GENERATION_TIMEOUT_SECONDS = 18000
 
 
 def _plain(value: Any) -> Any:
@@ -141,14 +171,63 @@ def _generate_config(subject: AssessmentSubject) -> GenerateConfig:
         ) from error
 
 
+def _refuse_engine_owned_sampling(subject: AssessmentSubject) -> None:
+    """Refuse a Subject that carries a Gepetto-owned execution parameter.
+
+    `sampling_parameters` is inside `subject_identity`, so a generation budget
+    declared there makes two runs of one Subject at two budgets look like two
+    Subjects -- and makes a harness knob change a measurement identity. The
+    budget has its own channel now (`V1_GENERATION_TIMEOUT_SECONDS`), so the old
+    back-door is closed rather than merely out-prioritised. Refusing it matters
+    even though the engine's merge would win: a Subject that declared it would
+    still be CARRYING it inside `subject_identity`, which is the failure being
+    closed.
+
+    The key set is `catalog_engine`'s own, used and not restated, so the two
+    engines refuse exactly the same keys and a third key is added in one place.
+    The import is function-local because `catalog_engine` imports this module at
+    load time; by the time this runs the cycle is already resolved.
+    """
+    from .catalog_engine import _ENGINE_OWNED_SAMPLING_KEYS
+
+    sampling = _plain(subject.sampling_parameters)
+    if not isinstance(sampling, Mapping):
+        return
+    owned = sorted(_ENGINE_OWNED_SAMPLING_KEYS.intersection(sampling))
+    if owned:
+        raise AssessmentExecutionError(
+            f"subject.sampling_parameters declares {owned!r}, which is a "
+            "Gepetto-owned execution parameter and not a Subject property; pass "
+            "it to InspectExecutionEngine(generation_timeout_seconds=...) "
+            "instead so it stays out of subject_identity"
+        )
+
+
 def _provider_prefix(subject: AssessmentSubject) -> str:
+    """Name the Inspect provider that reaches this runtime's served model.
+
+    The two closed entries are the runtimes whose Inspect provider is not the
+    generic OpenAI-compatible one. Every other runtime is reached over the
+    OpenAI-compatible route, so it maps generically instead of requiring a new
+    closed entry before a runtime can be assessed at all. The service token is
+    lowercased because Inspect derives the per-service credential environment
+    variable from it, which is why the closed `TensorRT-LLM` entry is already
+    spelled `tensorrt-llm`. A runtime that cannot be a service token is still
+    refused: a malformed value must fail here rather than become half of a
+    model name.
+    """
     if subject.runtime == "vllm":
         return "vllm"
     if subject.runtime == "TensorRT-LLM":
         return "openai-api/tensorrt-llm"
-    raise AssessmentExecutionError(
-        f"Inspect adapter has no provider mapping for runtime {subject.runtime!r}"
-    )
+    service = subject.runtime.strip().lower()
+    token = service.replace("-", "").replace("_", "").replace(".", "")
+    if not token or not (token.isascii() and token.isalnum()):
+        raise AssessmentExecutionError(
+            f"Inspect adapter cannot derive a provider service from runtime "
+            f"{subject.runtime!r}"
+        )
+    return f"openai-api/{service}"
 
 
 def _inspect_model_name(
@@ -519,6 +598,26 @@ def _classify_failure(error: Any) -> tuple[FailureOrigin, bool, str]:
 class InspectExecutionEngine:
     """Execute or recover one Inspect task behind the Gepetto boundary."""
 
+    def __init__(
+        self,
+        *,
+        generation_timeout_seconds: int = V1_GENERATION_TIMEOUT_SECONDS,
+    ) -> None:
+        if (
+            isinstance(generation_timeout_seconds, bool)
+            or not isinstance(generation_timeout_seconds, int)
+            or generation_timeout_seconds <= 0
+        ):
+            raise AssessmentExecutionError(
+                "engine.generation_timeout_seconds must be a positive integer"
+            )
+        self._generation_timeout_seconds = generation_timeout_seconds
+
+    @property
+    def generation_timeout_seconds(self) -> int:
+        """The wall-clock budget this engine gives one generation, in seconds."""
+        return self._generation_timeout_seconds
+
     def preflight_target(
         self,
         *,
@@ -625,8 +724,33 @@ class InspectExecutionEngine:
         self.validate_target(subject=subject, target=target)
         if not isinstance(task, AssessmentTask):
             raise AssessmentExecutionError("task must be an AssessmentTask")
+        # A precondition on the caller's Subject, checked before anything is
+        # built: the Subject owns sampling, the engine owns run control. It sits
+        # in `execute` and not in `validate_target` on purpose -- `validate_target`
+        # is what `CatalogExecutionEngine` delegates its own validation to, and
+        # refusing there would move the catalog engine's refusal earlier and
+        # change the error it raises. This engine refuses on its own route only.
+        _refuse_engine_owned_sampling(subject)
 
-        config = _generate_config(subject)
+        config = _generate_config(subject).merge(
+            GenerateConfig(
+                # The retry deadline, and the whole of the retry decision.
+                # Inspect documents `timeout` as the budget for an entire request
+                # *including retries*, and implements it as the stop condition on
+                # the retry loop -- not as a deadline on any one attempt.
+                #
+                # Setting it to the same budget the single attempt gets is what
+                # stops a timeout from being retried: an attempt that exhausts
+                # the budget has, by construction, also exhausted the retry
+                # loop's, so the stop condition fires and the first timeout is
+                # the result. A regenerated attempt starts from an empty KV cache
+                # and cannot be faster than the one that just ran out of time, so
+                # retrying a timeout buys nothing and spends the budget again.
+                # The timeout instead reaches the record through the existing
+                # `timeout` field that `_classify_failure` already sets.
+                timeout=self._generation_timeout_seconds,
+            )
+        )
         sample_input = _sample_input(task)
         sample_target = _sample_target(task)
         evidence_dir = Path(evidence_dir)
@@ -638,6 +762,21 @@ class InspectExecutionEngine:
                 base_url=target.endpoint,
                 api_key=_inspect_api_key(subject, target),
                 config=config,
+                # The attempt deadline, and the half of this that actually stops
+                # the defect. `GenerateConfig.timeout` above never reaches the
+                # model client -- it only bounds the retry loop -- so on its own
+                # it would leave the 600 s default on the HTTP client in place
+                # and the `APITimeoutError` would still fire. `client_timeout` is
+                # the provider-level budget: both routes `_provider_prefix` can
+                # produce take it as a named argument (`vllm`, and `openai-api/*`
+                # through `OpenAICompatibleAPI`), and each stamps it on both the
+                # httpx client and the OpenAI SDK client.
+                #
+                # One value drives both because they are one budget seen twice:
+                # the longest a generation may take, and -- since a timed-out
+                # attempt is never retried -- the longest the request containing
+                # it may take.
+                client_timeout=float(self._generation_timeout_seconds),
                 memoize=False,
             )
             sample = Sample(

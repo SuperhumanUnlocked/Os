@@ -57,6 +57,16 @@ client = TestClient(app)
 ID_A = "3f2a" + "0" * 60
 ID_B = "9c71" + "1" * 60
 
+# Content-addressed artifact ids, as docker prints {{.Image}}. Two different
+# incarnations of the SAME artifact share these; a rebuild changes them.
+ART_A = "sha256:" + "a" * 64
+ART_B = "sha256:" + "b" * 64
+
+
+def _line(running="true", instance=ID_A, artifact=ART_A):
+    """One probe line in the three-field OBSERVE_FORMAT shape."""
+    return f"{running}|{instance}|{artifact}"
+
 
 def _cp(returncode=0, stdout="", stderr=""):
     return subprocess.CompletedProcess(
@@ -70,23 +80,23 @@ def _runner(returncode=0, stdout="", stderr=""):
 
 # === probe construction: liveness and identity from ONE observation ===
 
-def test_probe_asks_for_running_and_full_id_in_one_call():
-    """Liveness and identity must come from the same inspect, or the pair can
+def test_probe_asks_for_running_id_and_artifact_in_one_call():
+    """Liveness and both identities must come from the same inspect, or they can
     describe two different incarnations."""
-    fake = _runner(0, f"true|{ID_A}")
+    fake = _runner(0, _line(instance=ID_A))
     observe_container("vllm-qwen", runner=fake)
 
     assert fake.call_count == 1
     assert fake.call_args[0][0] == [
         "docker", "inspect", "--format", OBSERVE_FORMAT, "vllm-qwen",
     ]
-    assert OBSERVE_FORMAT == "{{.State.Running}}|{{.Id}}"
+    assert OBSERVE_FORMAT == "{{.State.Running}}|{{.Id}}|{{.Image}}"
 
 
 # === docker outcome -> presence mapping ===
 
 def test_running_with_identity_is_alive():
-    obs = observe_container("vllm-qwen", runner=_runner(0, f"true|{ID_A}"))
+    obs = observe_container("vllm-qwen", runner=_runner(0, _line(instance=ID_A)))
     assert obs.presence is PresenceState.ALIVE
     assert obs.instance_id == ID_A
     assert obs.workload_name == "vllm-qwen"
@@ -117,7 +127,7 @@ def test_not_found_daemon_phrasing_is_absent():
 def test_not_running_is_absent():
     """A successful inspect reporting Running=false proves there is no live
     incarnation — this is what keeps the legacy boolean mapping exact."""
-    obs = observe_container("stopped", runner=_runner(0, f"false|{ID_A}"))
+    obs = observe_container("stopped", runner=_runner(0, _line(running="false")))
     assert obs.presence is PresenceState.ABSENT
     assert obs.instance_id is None  # identity only accompanies ALIVE
 
@@ -171,7 +181,7 @@ def test_malformed_output_is_indeterminate():
 
 
 def test_unreadable_running_state_is_indeterminate():
-    obs = observe_container("weird", runner=_runner(0, f"<no value>|{ID_A}"))
+    obs = observe_container("weird", runner=_runner(0, _line(running="<no value>")))
     assert obs.presence is PresenceState.INDETERMINATE
     assert "unreadable running state" in obs.physical_evidence.diagnostic
 
@@ -179,10 +189,74 @@ def test_unreadable_running_state_is_indeterminate():
 def test_running_without_identity_is_indeterminate():
     """M3: running but unidentified is NOT a weaker ALIVE. Without identity the
     observer cannot distinguish this incarnation from its replacement."""
-    obs = observe_container("vllm-qwen", runner=_runner(0, "true|"))
+    obs = observe_container("vllm-qwen", runner=_runner(0, _line(instance="")))
     assert obs.presence is PresenceState.INDETERMINATE
     assert obs.instance_id is None
     assert "identity" in obs.physical_evidence.diagnostic
+
+
+# === probe line shape: three fields, and what an older line means ===
+
+def test_three_field_line_yields_both_identities():
+    """The shape agent 1.0.9 actually asks docker for."""
+    obs = observe_container("vllm-qwen", runner=_runner(0, _line()))
+    assert obs.presence is PresenceState.ALIVE
+    assert obs.instance_id == ID_A
+    assert obs.artifact_id == ART_A
+
+
+def test_two_field_line_is_indeterminate_never_absent():
+    """An older probe's output proves nothing about the workload.
+
+    It is tempting to read `true|<id>` as "alive, artifact unknown", but the
+    parser cannot tell that line from a truncated one, and a wrong ABSENT is the
+    failure this whole contract is built to prevent. Uncertainty is the honest
+    answer, and it is explicitly NOT absence.
+    """
+    obs = observe_container("vllm-qwen", runner=_runner(0, f"true|{ID_A}"))
+    assert obs.presence is PresenceState.INDETERMINATE
+    assert obs.presence is not PresenceState.ABSENT
+    assert "2 fields, expected 3" in obs.physical_evidence.diagnostic
+    assert obs.instance_id is None
+    assert obs.artifact_id is None
+
+
+def test_running_without_artifact_identity_is_indeterminate():
+    """Same rule as a missing incarnation identity, on the other axis."""
+    obs = observe_container("vllm-qwen", runner=_runner(0, _line(artifact="")))
+    assert obs.presence is PresenceState.INDETERMINATE
+    assert obs.artifact_id is None
+    assert "artifact identity" in obs.physical_evidence.diagnostic
+
+
+# === artifact identity semantics ===
+
+def test_recreate_keeps_the_artifact_while_changing_the_incarnation():
+    """The property that makes artifact_id worth carrying: restarting a workload
+    changes what is running but not what it was built from."""
+    before = observe_container("w", runner=_runner(0, _line(instance=ID_A)))
+    after = observe_container("w", runner=_runner(0, _line(instance=ID_B)))
+
+    assert before.instance_id != after.instance_id
+    assert before.artifact_id == after.artifact_id == ART_A
+
+
+def test_rebuild_changes_the_artifact():
+    before = observe_container("w", runner=_runner(0, _line(artifact=ART_A)))
+    after = observe_container("w", runner=_runner(0, _line(artifact=ART_B)))
+    assert before.artifact_id != after.artifact_id
+
+
+def test_artifact_id_is_passed_through_verbatim():
+    """No repo-digest lookup, no shortening: exactly what {{.Image}} printed."""
+    obs = observe_container("w", runner=_runner(0, _line()))
+    assert obs.artifact_id == ART_A
+    assert obs.artifact_id.startswith("sha256:")
+
+
+def test_artifact_identity_is_recorded_in_the_evidence():
+    obs = observe_container("w", runner=_runner(0, _line()))
+    assert obs.physical_evidence.facts["observed_artifact_id"] == ART_A
 
 
 # === incarnation identity semantics ===
@@ -190,8 +264,8 @@ def test_running_without_identity_is_indeterminate():
 def test_recreate_yields_a_different_identity():
     """The property the whole contract rests on: same name, same port, new
     incarnation -> different instance_id."""
-    before = observe_container("vllm-qwen", runner=_runner(0, f"true|{ID_A}"))
-    after = observe_container("vllm-qwen", runner=_runner(0, f"true|{ID_B}"))
+    before = observe_container("vllm-qwen", runner=_runner(0, _line(instance=ID_A)))
+    after = observe_container("vllm-qwen", runner=_runner(0, _line(instance=ID_B)))
 
     assert before.presence is after.presence is PresenceState.ALIVE
     assert before.workload_name == after.workload_name  # name is NOT identity
@@ -199,15 +273,15 @@ def test_recreate_yields_a_different_identity():
 
 
 def test_same_incarnation_yields_a_stable_identity():
-    obs1 = observe_container("vllm-qwen", runner=_runner(0, f"true|{ID_A}"))
-    obs2 = observe_container("vllm-qwen", runner=_runner(0, f"true|{ID_A}"))
+    obs1 = observe_container("vllm-qwen", runner=_runner(0, _line(instance=ID_A)))
+    obs2 = observe_container("vllm-qwen", runner=_runner(0, _line(instance=ID_A)))
     assert obs1.instance_id == obs2.instance_id
 
 
 def test_identity_is_the_full_id_not_the_short_form():
     """A truncated id is a weaker identity; the adapter must pass .Id through
     verbatim rather than shortening it."""
-    obs = observe_container("vllm-qwen", runner=_runner(0, f"true|{ID_A}"))
+    obs = observe_container("vllm-qwen", runner=_runner(0, _line(instance=ID_A)))
     assert obs.instance_id == ID_A
     assert len(obs.instance_id) == 64
 
@@ -217,8 +291,8 @@ def test_identity_is_the_full_id_not_the_short_form():
 def test_readiness_is_never_derived_from_presence():
     """No readiness probe exists in this AP, so readiness is unknown for every
     presence value — including ALIVE, which must not imply READY."""
-    alive = observe_container("a", runner=_runner(0, f"true|{ID_A}"))
-    absent = observe_container("b", runner=_runner(0, f"false|{ID_A}"))
+    alive = observe_container("a", runner=_runner(0, _line(instance=ID_A)))
+    absent = observe_container("b", runner=_runner(0, _line(running="false")))
     unknown = observe_container("c", runner=_runner(1, stderr="daemon down"))
 
     for obs in (alive, absent, unknown):
@@ -231,7 +305,7 @@ def test_indeterminate_always_carries_a_diagnostic():
     """An uncertain observation that cannot say why is not actionable."""
     cases = [
         observe_container("a", runner=_runner(0, "true")),
-        observe_container("b", runner=_runner(0, "true|")),
+        observe_container("b", runner=_runner(0, _line(instance=""))),
         observe_container("c", runner=_runner(1, stderr="daemon down")),
         observe_container("d", runner=_runner(0, f"maybe|{ID_A}")),
     ]
@@ -242,7 +316,7 @@ def test_indeterminate_always_carries_a_diagnostic():
 
 def test_evidence_carries_the_raw_physical_facts():
     obs = observe_container(
-        "vllm-qwen", runner=_runner(0, f"true|{ID_A}", stderr="")
+        "vllm-qwen", runner=_runner(0, _line(instance=ID_A), stderr="")
     )
     facts = obs.physical_evidence.facts
     assert facts["probe_exit_code"] == "0"
@@ -276,14 +350,59 @@ def test_demotion_preserves_an_existing_diagnostic():
 
 def test_identity_is_dropped_when_not_alive():
     for presence in (PresenceState.ABSENT, PresenceState.INDETERMINATE):
-        obs = new_observation("w", presence, instance_id=ID_A)
+        obs = new_observation(
+            "w", presence, instance_id=ID_A, artifact_id=ART_A
+        )
         assert obs.instance_id is None
 
 
 def test_alive_with_identity_is_preserved():
-    obs = new_observation("w", PresenceState.ALIVE, instance_id=ID_A)
+    obs = new_observation("w", PresenceState.ALIVE, instance_id=ID_A, artifact_id=ART_A)
     assert obs.presence is PresenceState.ALIVE
     assert obs.instance_id == ID_A
+
+
+def test_alive_without_artifact_identity_is_demoted_by_the_model():
+    """Absent artifact identity, ALIVE claimed."""
+    obs = new_observation("w", PresenceState.ALIVE, instance_id=ID_A)
+    assert obs.presence is PresenceState.INDETERMINATE
+    assert obs.artifact_id is None
+    assert "artifact identity" in obs.physical_evidence.diagnostic
+
+
+def test_alive_with_blank_artifact_identity_is_demoted():
+    """Blank artifact identity, ALIVE claimed."""
+    obs = new_observation(
+        "w", PresenceState.ALIVE, instance_id=ID_A, artifact_id="   "
+    )
+    assert obs.presence is PresenceState.INDETERMINATE
+    assert obs.artifact_id is None
+
+
+def test_both_identities_missing_are_named_in_one_reason():
+    """The diagnostic says what is actually wrong, not just the first failure."""
+    obs = new_observation("w", PresenceState.ALIVE)
+    assert obs.presence is PresenceState.INDETERMINATE
+    assert "incarnation identity and artifact identity" in (
+        obs.physical_evidence.diagnostic
+    )
+
+
+def test_artifact_identity_is_dropped_when_not_alive():
+    """Present artifact identity, non-ALIVE presence."""
+    for presence in (PresenceState.ABSENT, PresenceState.INDETERMINATE):
+        obs = new_observation("w", presence, instance_id=ID_A, artifact_id=ART_A)
+        assert obs.artifact_id is None
+        assert obs.presence is presence
+
+
+def test_alive_with_both_identities_is_preserved():
+    obs = new_observation(
+        "w", PresenceState.ALIVE, instance_id=ID_A, artifact_id=ART_A
+    )
+    assert obs.presence is PresenceState.ALIVE
+    assert obs.instance_id == ID_A
+    assert obs.artifact_id == ART_A
 
 
 # === device neutrality (M6) ===
@@ -310,7 +429,9 @@ def _get(name="vllm-qwen"):
 def test_endpoint_returns_alive_observation(monkeypatch):
     monkeypatch.setattr(
         "Gepetto.EC.device_agents.app.platform.linux.container_inspector.observe_container",
-        lambda name: new_observation(name, PresenceState.ALIVE, instance_id=ID_A),
+        lambda name: new_observation(
+            name, PresenceState.ALIVE, instance_id=ID_A, artifact_id=ART_A
+        ),
     )
     resp = _get()
     assert resp.status_code == 200

@@ -186,3 +186,12 @@ Gepetto/EC/Tools/OpenAITunnelclient/
 # tools/bin/manifest.toml IS tracked; the binaries and their archives are not.
 tools/bin/*.exe
 tools/bin/*.zip
+
+# ============================================
+# BL-134 AP-7/2: the model ledger is a RENDERED VIEW, never truth.
+# ============================================
+# `baseline/qualification_store_v1.jsonl` is the sole truth and IS tracked.
+# MODEL_LEDGER.md is regenerated whole from it by
+# `python -m Gepetto.E3.assessment.qualification_store ledger`, so committing it
+# would create a second copy that can disagree with the store and win a review.
+Gepetto/E3/assessment/baseline/MODEL_LEDGER.md

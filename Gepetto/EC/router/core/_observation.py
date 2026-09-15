@@ -83,7 +83,11 @@ class PhysicalEvidence(BaseModel):
 class RuntimeObservation(BaseModel):
     """One typed physical observation of one workload at one instant.
 
-    Invariant: an incarnation identity is present IFF presence is ALIVE.
+    Invariant: both identities are present IFF presence is ALIVE.
+
+    `artifact_id` is absent from an agent older than 1.0.9, which validates to
+    None here and demotes nothing: an older agent is not a broken agent, and the
+    Router must keep working against one.
     """
 
     workload_name: str
@@ -96,6 +100,15 @@ class RuntimeObservation(BaseModel):
             "is never an identity."
         ),
     )
+    artifact_id: Optional[str] = Field(
+        default=None,
+        description=(
+            "Content-addressed identity of the artifact the incarnation was "
+            "created from, present iff ALIVE. Exact-comparison only. Answers "
+            "the question instance_id cannot: whether what is running is what "
+            "was meant to run. None from an agent older than 1.0.9."
+        ),
+    )
     presence: PresenceState
     readiness: ReadinessState = ReadinessState.INDETERMINATE
     physical_evidence: PhysicalEvidence = Field(default_factory=PhysicalEvidence)
@@ -105,17 +118,45 @@ class RuntimeObservation(BaseModel):
     def _enforce_identity_invariant(self) -> "RuntimeObservation":
         """Demote, never raise. An Agent claiming ALIVE without an identity has
         told us something unusable, and the Router's answer to unusable is
-        INDETERMINATE — not a crash, and emphatically not ABSENT."""
-        if self.presence is PresenceState.ALIVE and not (self.instance_id or "").strip():
-            self.presence = PresenceState.INDETERMINATE
-            self.instance_id = None
-            reason = "ALIVE without incarnation identity is not a legal observation"
-            existing = self.physical_evidence.diagnostic
-            self.physical_evidence = self.physical_evidence.model_copy(
-                update={"diagnostic": f"{existing}; {reason}" if existing else reason}
-            )
-        elif self.presence is not PresenceState.ALIVE and self.instance_id is not None:
-            self.instance_id = None
+        INDETERMINATE — not a crash, and emphatically not ABSENT.
+
+        The two identities are NOT treated alike here, and the difference from
+        the Agent-side invariant is deliberate.
+
+        `instance_id` is required of every agent that ever spoke this contract,
+        so its absence is a broken payload.
+
+        `artifact_id` arrived with agent 1.0.9. An older agent simply omits the
+        key, and omission is a fact about the agent, not about the workload:
+        demoting for it would turn every healthy runtime behind a 1.0.8 agent
+        INDETERMINATE, which is precisely the wrong-"absent" tear-down this
+        contract exists to prevent. So an omitted `artifact_id` leaves presence
+        untouched, while an agent that DID send the field and sent it blank is
+        making a claim it cannot support, and that still demotes. `model_fields_set`
+        is what separates "never mentioned" from "mentioned as nothing".
+        """
+        if self.presence is PresenceState.ALIVE:
+            reason = None
+            if not (self.instance_id or "").strip():
+                reason = "ALIVE without incarnation identity is not a legal observation"
+            elif (
+                "artifact_id" in self.model_fields_set
+                and not (self.artifact_id or "").strip()
+            ):
+                reason = "ALIVE without artifact identity is not a legal observation"
+            if reason is not None:
+                self.presence = PresenceState.INDETERMINATE
+                self.instance_id = None
+                self.artifact_id = None
+                existing = self.physical_evidence.diagnostic
+                self.physical_evidence = self.physical_evidence.model_copy(
+                    update={"diagnostic": f"{existing}; {reason}" if existing else reason}
+                )
+        else:
+            if self.instance_id is not None:
+                self.instance_id = None
+            if self.artifact_id is not None:
+                self.artifact_id = None
         return self
 
 

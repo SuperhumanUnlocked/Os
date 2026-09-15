@@ -40,8 +40,8 @@ from Gepetto.E3.assessment import (
     FailureOrigin,
     evaluate_task,
     measure_result,
+    private_task_entries,
     scale_context_task,
-    v1_task_inventory,
 )
 from Gepetto.E3.assessment.inspect_adapter import _semantic_evidence
 
@@ -82,7 +82,7 @@ def subject():
 
 
 def task(task_id):
-    return next(item.task for item in v1_task_inventory().entries if item.task.task_id == task_id)
+    return next(item.task for item in private_task_entries() if item.task.task_id == task_id)
 
 
 def result(
@@ -438,8 +438,32 @@ def test_context_scaling_is_bounded_reproducible_and_preserves_oracle():
     assert first.task_identity != base.task_identity
     assert first.expected == base.expected
     assert first.assets["context_scale"]["distractor_repetitions"] == 3
+    # AP-10-P raised the bound from 1000 to 8000: a ~170-character distractor
+    # capped the old ladder near 42k tokens, well under a 262,144 runtime.
+    assert ContextScaleSpec.create(
+        scale_id="wide", distractor_repetitions=8000
+    ).distractor_repetitions == 8000
     with pytest.raises(ContractError):
-        ContextScaleSpec.create(scale_id="huge", distractor_repetitions=1001)
+        ContextScaleSpec.create(scale_id="huge", distractor_repetitions=8001)
+
+
+def test_the_scale_identity_is_unchanged_by_the_wider_bound():
+    """The bound is a guard, not an input: `scale_identity` hashes neither.
+
+    Pinned against literals rather than against a recomputation, because a
+    recomputation would agree with whatever the code now does. These two digests
+    were minted under the 0..1000 bound and must survive every later widening.
+    """
+    assert ContextScaleSpec.create(
+        scale_id="small", distractor_repetitions=3
+    ).scale_identity == (
+        "sha256:3ea824de7f413ea9b8ebc395583c94a1b41c090cc3bfa66ba5023553c8819b32"
+    )
+    assert ContextScaleSpec.create(
+        scale_id="b0", distractor_repetitions=0
+    ).scale_identity == (
+        "sha256:a820442f6ccccd32e5f491b19e0886e8fc9ed241f8d7d8abc05a22f3b9b6c304"
+    )
 
 
 def calibration(**overrides):

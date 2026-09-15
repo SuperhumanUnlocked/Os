@@ -44,15 +44,18 @@ from inspect_ai.model import (
 )
 
 from Gepetto.E3.assessment import (
+    INVENTORY_VERSION,
     AssessmentExecutionEngine,
     AssessmentExecutionError,
     AssessmentExecutionTarget,
     AssessmentSubject,
     AssessmentTask,
     FailureOrigin,
-    v1_task_inventory,
+    V1TaskInventory,
+    private_task_entries,
 )
 from Gepetto.E3.assessment.inspect_adapter import (
+    V1_GENERATION_TIMEOUT_SECONDS,
     InspectExecutionEngine,
     _generate_config,
     _inspect_api_key,
@@ -516,7 +519,7 @@ def test_execution_and_recovery_derive_identical_identities(monkeypatch, tmp_pat
     """Initial execution maps the log Inspect persisted, exactly as recovery does."""
     value = subject()
     # A real V1 task, so evaluation and measurement identities are derivable too.
-    task_value = v1_task_inventory().entries[0].task
+    task_value = private_task_entries()[0].task
     evidence_dir = tmp_path / task_value.task_id
     evidence_dir.mkdir()
     generate_calls = []
@@ -892,9 +895,12 @@ def test_tensorrt_llm_uses_openai_compatible_endpoint_and_model_binding(
 
 
 def test_unsupported_runtime_provider_mapping_fails_closed():
-    with pytest.raises(AssessmentExecutionError, match="no provider mapping"):
+    # A runtime outside the closed map now reaches the generic OpenAI-compatible
+    # route (BL-134 AP-2), so fail-closed is proved by a runtime that cannot be a
+    # provider service token at all rather than by one that is merely unlisted.
+    with pytest.raises(AssessmentExecutionError, match="provider service"):
         _inspect_model_name(
-            subject(runtime="unsupported-runtime"),
+            subject(runtime="unsupported runtime"),
             AssessmentExecutionTarget(
                 endpoint="http://endpoint/v1",
                 provider_model_id="provider-model",
@@ -903,7 +909,9 @@ def test_unsupported_runtime_provider_mapping_fails_closed():
 
 
 def test_projected_tool_callable_is_an_inert_safety_backstop(tmp_path):
-    inventory = v1_task_inventory()
+    inventory = V1TaskInventory.create(
+        version=INVENTORY_VERSION, entries=private_task_entries()
+    )
     read_task = next(
         entry.task
         for entry in inventory.entries
@@ -945,7 +953,7 @@ def test_projected_read_range_binds_inspect_tool_arguments():
 
     read_task = next(
         entry.task
-        for entry in v1_task_inventory().entries
+        for entry in private_task_entries()
         if entry.task.task_id == "v1-tool-read-range-wire"
     )
     read_tool = next(
@@ -1114,3 +1122,224 @@ def test_recover_completed_fails_closed_on_conflicting_scope(
             evidence_dir=tmp_path,
         )
 
+
+
+# BL-134 AP-11b WO-24: the generation budget on the V1 route. The catalog engine
+# closed this defect on the quality route in WO-23 (see
+# `test_catalog_engine.py::test_the_generation_budget_reaches_both_deadlines`);
+# the six PRIVATE V1 tasks run THIS engine and were left carrying Inspect's 600 s
+# client default, so the same wrong-answer-for-a-slow-build failure was still
+# reachable by the same endpoint.
+
+
+def test_the_v1_budget_is_engine_owned_and_is_the_catalog_value():
+    """One budget, two engines: same shape, same value, reachable on both.
+
+    Stated in the adapter rather than imported, because `catalog_engine` imports
+    the adapter and the dependency cannot run both ways. Equality is therefore
+    not a language guarantee and is asserted here instead -- a value that drifted
+    would mean two routes against one endpoint holding two opinions about how
+    long a generation of one Subject may take.
+    """
+    from Gepetto.E3.assessment.catalog_engine import (
+        QUALITY_GENERATION_TIMEOUT_SECONDS,
+    )
+
+    assert V1_GENERATION_TIMEOUT_SECONDS == QUALITY_GENERATION_TIMEOUT_SECONDS
+    assert isinstance(V1_GENERATION_TIMEOUT_SECONDS, int)
+    assert InspectExecutionEngine().generation_timeout_seconds == (
+        V1_GENERATION_TIMEOUT_SECONDS
+    )
+    # A shorter budget stays reachable: the default is a default, not the only
+    # value, so a caller that knows its route is fast can say so.
+    assert (
+        InspectExecutionEngine(
+            generation_timeout_seconds=60
+        ).generation_timeout_seconds
+        == 60
+    )
+
+
+@pytest.mark.parametrize("value", [0, -1, 1.5, True, None, "18000"])
+def test_a_v1_budget_that_is_not_a_positive_integer_is_refused(value):
+    """Refused at construction, so a nonsense budget cannot reach an endpoint."""
+    with pytest.raises(AssessmentExecutionError, match="positive integer"):
+        InspectExecutionEngine(generation_timeout_seconds=value)
+
+
+def test_the_v1_budget_reaches_both_deadlines(monkeypatch, tmp_path):
+    """Both routes, because either one alone leaves the defect in place.
+
+    `GenerateConfig.timeout` bounds Inspect's retry loop and never reaches the
+    model client; `client_timeout` is the provider-level deadline on the attempt.
+    Setting only the first leaves the 600 s HTTP default on the client and the
+    `APITimeoutError` still fires; setting only the second lets a timed-out
+    attempt be retried into a second full budget. Measured in WO-23.
+    """
+    captured = {}
+
+    def fake_get_model(_name, **kwargs):
+        captured["model_kwargs"] = kwargs
+        return object()
+
+    def fake_eval(inspect_task, **_kwargs):
+        captured["task_config"] = inspect_task.config
+        return [durable_log(tmp_path / "result.json")]
+
+    monkeypatch.setattr(
+        "Gepetto.E3.assessment.inspect_adapter.get_model", fake_get_model
+    )
+    monkeypatch.setattr(
+        "Gepetto.E3.assessment.inspect_adapter.inspect_eval", fake_eval
+    )
+    InspectExecutionEngine(generation_timeout_seconds=1234).execute(
+        subject=subject(),
+        task=task(),
+        target=AssessmentExecutionTarget(
+            endpoint="http://endpoint/v1",
+            provider_model_id="nvidia/Qwen3-32B-NVFP4",
+        ),
+        evidence_dir=tmp_path,
+    )
+
+    assert captured["model_kwargs"]["config"].timeout == 1234
+    assert captured["model_kwargs"]["client_timeout"] == 1234.0
+    assert isinstance(captured["model_kwargs"]["client_timeout"], float)
+    assert captured["task_config"].timeout == 1234
+    # The merge adds the budget and displaces nothing the Subject declared.
+    assert captured["model_kwargs"]["config"].temperature == 0.0
+    assert captured["model_kwargs"]["config"].seed == 7
+    assert captured["model_kwargs"]["config"].max_tokens == 64
+
+
+@pytest.mark.parametrize("owned_key", ["timeout", "max_connections"])
+def test_a_subject_may_not_declare_an_engine_owned_parameter(
+    monkeypatch, tmp_path, owned_key
+):
+    """Refused, not overridden, and refused before the endpoint is touched.
+
+    The engine's merge would win anyway. That is not the point: a Subject that
+    declares one of these is CARRYING it inside `subject_identity`, so two runs
+    of one Subject at two budgets would look like two Subjects.
+
+    Both keys, taken from `catalog_engine`'s set rather than restated, so the two
+    engines cannot come to refuse different things.
+    """
+    from Gepetto.E3.assessment.catalog_engine import _ENGINE_OWNED_SAMPLING_KEYS
+
+    assert owned_key in _ENGINE_OWNED_SAMPLING_KEYS
+
+    def unreachable(*_args, **_kwargs):
+        raise AssertionError("the endpoint was reached by a refused Subject")
+
+    monkeypatch.setattr(
+        "Gepetto.E3.assessment.inspect_adapter.get_model", unreachable
+    )
+    monkeypatch.setattr(
+        "Gepetto.E3.assessment.inspect_adapter.inspect_eval", unreachable
+    )
+    polluted = subject(
+        sampling_parameters={"temperature": 0.0, "max_tokens": 64, owned_key: 600}
+    )
+    with pytest.raises(
+        AssessmentExecutionError, match="Gepetto-owned execution parameter"
+    ):
+        InspectExecutionEngine().execute(
+            subject=polluted,
+            task=task(),
+            target=AssessmentExecutionTarget(
+                endpoint="http://endpoint/v1",
+                provider_model_id="nvidia/Qwen3-32B-NVFP4",
+            ),
+            evidence_dir=tmp_path,
+        )
+
+
+# Captured from this engine BEFORE the budget existed, at
+# 0cb872e0e64f48699a76d8e6bcda2241ddd2b8fe, and frozen here. These two are the
+# identities the store persists and that evidence binds to, and they are pure
+# contract digests: no clock, no filesystem and no installed version reaches
+# them, so a literal is a real before-value and not an assertion about this
+# machine.
+V1_FROZEN_TASK_ID = "v1-constraint-preservation-json"
+V1_FROZEN_SUBJECT_IDENTITY = (
+    "sha256:3fab473d3e450cb8c772509a53e5c5adc20d47e40fda549aaf9e56b9abbf281e"
+)
+V1_FROZEN_TASK_IDENTITY = (
+    "sha256:75fd8f20359a2b42f27e5ffd5af2db2a2eb4c6a3407342d73a37624464ea3c2b"
+)
+
+
+def test_the_v1_budget_never_moves_a_stored_identity(monkeypatch, tmp_path):
+    """The budget reaches Inspect and reaches no identity. Proven, not inspected.
+
+    `subject_identity` and `task_identity` are asserted against literals frozen
+    from the pre-change engine, which is the whole of the before/after claim for
+    the two identities the store actually persists.
+
+    `result_identity` cannot be frozen the same way and is proven by invariance
+    instead. It digests the whole result, which includes the durable log's file
+    digest and the installed `inspect-ai` version -- and Inspect stamps a fresh
+    `eval_id` and fresh message ids into every log it writes, so the same
+    execution run twice in two processes produces two different result
+    identities for reasons that have nothing to do with this change. A frozen
+    literal there would assert this machine's dependency set, not an identity.
+    What is asserted instead is the property a literal would only have implied:
+    over BYTE-IDENTICAL evidence, two different budgets produce one result
+    identity. If the budget had reached the result, they could not.
+
+    The invariance is not vacuous -- the same test asserts that the two budgets
+    did reach Inspect, and that they differed.
+    """
+    value = subject()
+    # A real V1 task, so the frozen identities are ones this engine really runs.
+    task_value = private_task_entries()[0].task
+    assert task_value.task_id == V1_FROZEN_TASK_ID
+    evidence_dir = tmp_path / task_value.task_id
+    evidence_dir.mkdir()
+    # Written once and reused, so both executions map the same bytes. `execute`
+    # re-reads the durable log from disk and maps that, never the in-memory value
+    # Inspect handed back, so this file is the whole of the evidence.
+    log_path = evidence_dir / inspect_log_name(task_value)
+    durable_log(log_path, value, task_value)
+    seen_budgets = []
+
+    def fake_get_model(_name, **kwargs):
+        seen_budgets.append((kwargs["config"].timeout, kwargs["client_timeout"]))
+        return object()
+
+    monkeypatch.setattr(
+        "Gepetto.E3.assessment.inspect_adapter.get_model", fake_get_model
+    )
+    monkeypatch.setattr(
+        "Gepetto.E3.assessment.inspect_adapter.inspect_eval",
+        lambda _task, **_kwargs: [SimpleNamespace(location=str(log_path))],
+    )
+    target = AssessmentExecutionTarget(
+        endpoint="http://endpoint/v1",
+        provider_model_id="nvidia/Qwen3-32B-NVFP4",
+    )
+
+    results = [
+        InspectExecutionEngine(generation_timeout_seconds=budget).execute(
+            subject=value,
+            task=task_value,
+            target=target,
+            evidence_dir=evidence_dir,
+        )
+        for budget in (V1_GENERATION_TIMEOUT_SECONDS, 60)
+    ]
+
+    assert seen_budgets == [
+        (V1_GENERATION_TIMEOUT_SECONDS, float(V1_GENERATION_TIMEOUT_SECONDS)),
+        (60, 60.0),
+    ]
+    assert value.subject_identity == V1_FROZEN_SUBJECT_IDENTITY
+    assert task_value.task_identity == V1_FROZEN_TASK_IDENTITY
+    for result in results:
+        assert result.subject_identity == V1_FROZEN_SUBJECT_IDENTITY
+        assert result.task_identity == V1_FROZEN_TASK_IDENTITY
+    assert results[0].result_identity == results[1].result_identity
+    # And the budget is nowhere in the Subject, which is what carries identity.
+    assert "timeout" not in value.sampling_parameters
+    assert "max_connections" not in value.sampling_parameters

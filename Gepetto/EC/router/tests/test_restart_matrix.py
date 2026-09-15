@@ -108,12 +108,21 @@ VALID_WARMUP_BODY = {
 # The harness
 # ---------------------------------------------------------------------------
 
+# The artifact every simulated device reports; constant because nothing in this
+# module is about rebuilds.
+DEVICE_ARTIFACT = "sha256:" + "d" * 64
+
+
 @dataclass
 class _Device:
     """One workload as the device would present it to `docker inspect`."""
 
     running: bool
     instance_id: str | None
+    # Agent 1.0.9 observes the artifact alongside the incarnation, and an ALIVE
+    # observation without one is not legal. These tests are about incarnation
+    # identity, so the artifact is a constant they never vary.
+    artifact_id: str = DEVICE_ARTIFACT
 
 
 @dataclass
@@ -289,6 +298,7 @@ def harness(tmp_path_factory):
             )
         return new_observation(
             name, AgentPresenceState.ALIVE, instance_id=device.instance_id,
+            artifact_id=device.artifact_id,
         )
 
     def _container_running(name: str) -> bool:

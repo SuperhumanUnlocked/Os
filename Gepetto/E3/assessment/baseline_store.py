@@ -48,7 +48,6 @@ from .records import (
 BASELINE_SCHEMA_VERSION = 2
 _PACKAGE_ROOT = Path(__file__).resolve().parent
 DEFAULT_BASELINE_PATH = _PACKAGE_ROOT / "baseline" / "assessment_baseline_v1.jsonl"
-EVIDENCE_ROOT = _PACKAGE_ROOT / "evidence"
 REPOSITORY_ROOT = _PACKAGE_ROOT.parents[2]
 
 _DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
@@ -556,6 +555,70 @@ def query_records(
 
 def _slot_of(record: Mapping[str, Any]) -> str:
     return record["runtime_profile_id"]
+
+
+def validate_draw(records: Sequence[Mapping[str, Any]]) -> tuple[dict[str, Any], ...]:
+    """Accept one coherent run of one subject WITHOUT binding it to an inventory.
+
+    A DRAW is a completed candidate run that votes on pass/fail beside other
+    draws of the same subject. `validate_run` cannot serve as that gate: it also
+    asks whether the run holds exactly one record for every entry of an inventory
+    THIS process can construct, and a draw taken against an earlier definition of
+    one task answers no. Such a draw must be kept and its vote dropped FOR THAT
+    TASK ALONE, so the inventory-bound half of the question is left to the caller
+    and everything else is proved here:
+
+      * every record is a valid V1 baseline record, its own identity recomputed;
+      * the run binds exactly one profile, subject, inventory and run identity;
+      * no task identity and no record identity repeats;
+      * `assessment_run_identity` recomputes from the records themselves, so
+        records from two different runs cannot be spliced into one draw and
+        handed over as a second opinion.
+
+    The recomputation runs in RECORD ORDER, not inventory order, because the
+    inventory a draw was taken against may not exist here. That is not the
+    weaker check it looks like: the runner persists a candidate's records in
+    inventory order, so a draw whose record order was rearranged no longer
+    recomputes -- and a rearranged draw is not the artefact the runner wrote.
+    """
+    if isinstance(records, Mapping) or not isinstance(records, Sequence):
+        raise BaselineStoreError("a draw must be a sequence of records")
+    draw = tuple(_validate_record(record) for record in records)
+    if not draw:
+        raise BaselineStoreError("a draw must contain records")
+    for field in (
+        "runtime_profile_id",
+        "subject_identity",
+        "inventory_identity",
+        "assessment_run_identity",
+    ):
+        values = {record[field] for record in draw}
+        if len(values) != 1:
+            raise BaselineStoreError(
+                f"a draw must bind exactly one {field}, found {sorted(values)}"
+            )
+    present = [record["task_identity"] for record in draw]
+    if len(present) != len(set(present)):
+        raise BaselineStoreError("a draw repeats a task")
+    identities = {record["baseline_record_identity"] for record in draw}
+    if len(identities) != len(draw):
+        raise BaselineStoreError("a draw repeats a baseline record identity")
+    try:
+        recomputed = assessment_run_identity(
+            subject_identity=draw[0]["subject_identity"],
+            inventory_identity=draw[0]["inventory_identity"],
+            task_results=[
+                (record["task_identity"], record["result_identity"]) for record in draw
+            ],
+        )
+    except ValueError as error:
+        raise BaselineStoreError(f"run identity could not be derived: {error}") from error
+    if recomputed != draw[0]["assessment_run_identity"]:
+        raise BaselineStoreError(
+            "assessment_run_identity does not match the draw's own result set; "
+            "task records from different Assessment runs cannot be combined"
+        )
+    return draw
 
 
 def validate_run(

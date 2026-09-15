@@ -37,7 +37,7 @@ from .runner import (
     AssessmentRunnerError,
     AssessmentRunSummary,
     AssessmentSelectionSummary,
-    run_v1_assessment,
+    run_assessment,
     select_v1_assessment,
 )
 
@@ -104,7 +104,7 @@ def run_operator_assessment(
         if evidence_parent is not None
         else _resume_evidence_scope(resume)
     )
-    return run_v1_assessment(
+    return run_assessment(
         subject=subject,
         endpoint=endpoint,
         api_key=api_key,

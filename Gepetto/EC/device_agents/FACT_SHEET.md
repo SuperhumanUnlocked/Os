@@ -3,7 +3,7 @@
 # Component: "Gepetto.EC.DeviceAgents"
 # FilePath: "Gepetto/EC/device_agents/FACT_SHEET.md"
 # Title: "Device Agent — Fact Sheet & Deploy Guide"
-# Version: "1.0.8"
+# Version: "1.0.9"
 # Status: "Production (live on spark-509a)"
 # VerifiedAgainst: "27d20679"
 # Summary: >
@@ -36,24 +36,26 @@
 | `workload_name` | name the observation was requested for |
 | `presence` | `ALIVE` \| `ABSENT` \| `INDETERMINATE` |
 | `instance_id` | opaque incarnation identity, present **iff** `ALIVE`; exact-comparison only, differs after a recreate |
+| `artifact_id` | content-addressed identity of what the incarnation was created from, present **iff** `ALIVE` (agent **1.0.9**); exact-comparison only, survives a recreate and changes on a rebuild. Docker adapter supplies `{{.Image}}` (`sha256:…`); no repo-digest lookup |
 | `readiness` | `READY` \| `NOT_READY` \| `INDETERMINATE` — **independent axis, never derived from presence** |
 | `physical_evidence` | `{facts: {str: str}, diagnostic: str?}`; `diagnostic` is always set when `INDETERMINATE` |
 | `observed_at` | ISO-8601 UTC instant the probe returned |
 
-Field names and enum values carry **no** runtime-technology vocabulary; the Docker adapter stops at `app/platform/linux/container_inspector.observe_container`, which probes `{{.State.Running}}|{{.Id}}` in one call (liveness and identity must come from the same observation). Docker outcome → presence:
+Field names and enum values carry **no** runtime-technology vocabulary; the Docker adapter stops at `app/platform/linux/container_inspector.observe_container`, which probes `{{.State.Running}}|{{.Id}}|{{.Image}}` in **one** call (liveness and both identities must come from the same observation; a second inspect could describe a different incarnation). Docker outcome → presence:
 
-| docker inspect outcome | presence | `instance_id` |
+| docker inspect outcome | presence | `instance_id` / `artifact_id` |
 |---|---|---|
-| exit 0, `true\|<id>` | `ALIVE` | full 64-hex `.Id` |
-| exit 0, `true\|` (no id) | `INDETERMINATE` | — |
+| exit 0, `true\|<id>\|<image>` | `ALIVE` | full 64-hex `.Id` / `.Image` |
+| exit 0, `true\|\|<image>` (no id) | `INDETERMINATE` | — |
+| exit 0, `true\|<id>\|` (no image) | `INDETERMINATE` | — |
 | exit 0, `false\|…` | `ABSENT` | — |
 | exit 0, unreadable running token | `INDETERMINATE` | — |
-| exit 0, field count ≠ 2 | `INDETERMINATE` | — |
+| exit 0, field count ≠ 3 (incl. a 1.0.8-shaped `true\|<id>` line) | `INDETERMINATE`, never `ABSENT` | — |
 | exit ≠ 0, "no such object/container" | `ABSENT` | — |
 | exit ≠ 0, any other error (daemon down, denied) | `INDETERMINATE` | — |
 | timeout / runner raised | `INDETERMINATE` | — |
 
-Two invariants carry the contract: **absence is never inferred from failure** (only a successful inspect, or docker's own proof of non-existence, yields `ABSENT`), and **`ALIVE` without an incarnation identity is `INDETERMINATE`** — a name or a port survives a recreate and is therefore never an identity. The latter is enforced structurally in the model on both ends of the wire (demote, never raise). Readiness has no probe yet and is always `INDETERMINATE`.
+Two invariants carry the contract: **absence is never inferred from failure** (only a successful inspect, or docker's own proof of non-existence, yields `ABSENT`), and **`ALIVE` without its identities is `INDETERMINATE`** — a name or a port survives a recreate and is therefore never an identity. The latter is enforced structurally in the model on both ends of the wire (demote, never raise), with one deliberate asymmetry on the Router: an `artifact_id` the agent never sent is an older agent, not a broken observation, so it leaves presence untouched, while an `artifact_id` sent blank still demotes. Readiness has no probe yet and is always `INDETERMINATE`.
 
 `GET /runtime/container/{name}/running` (bool) has exactly **one** remaining consumer: the S2 health-poll alive-guard (`router/core/_health.is_container_running`, structurally confined to its single caller `health_poll`). Bootstrap no longer uses it — startup reconciliation goes through the observation endpoint above. It is **not** a legal reconciliation observer: it cannot express uncertainty and carries no incarnation identity.
 
@@ -185,9 +187,9 @@ curl http://192.168.50.151:8000/info
 `pyproject.toml` (direct deps + `requires-python=">=3.14,<3.15"` + `[tool.uv] required-version=">=0.12.2"` — a minimum, never an exact pin, because winget keeps uv current on the machine and reproducibility comes from `uv.lock`, not from the uv binary version (D28), `package=false`) + `uv.lock` (universal — plain `uv lock`, carries linux-aarch64 cp314 wheels) + `.python-version=3.14.7` (exact pin). On-device install = `uv sync --locked --no-build` (BL-111). Regeneration: edit `pyproject.toml` → `uv lock` → validate via the agent tests → commit. Lesson retained: the lock is authoritative precisely because a live `pip freeze` once carried 51 phantom packages / ~4.7G torch-CUDA contamination. Refresh cadence: BL-039 andock.
 
 ## Observed version & device state
-**In-tree (live code):** `app/__init__.py` `__version__ = "1.0.8"` — bumped with `/info.profile_bundle_id` (BL-050 AP-4), which is why `DEFAULT_MIN_AGENT_VERSION` is `1.0.8`: a generated profile bundle needs an agent that can report the id its activation is verified by. `release_id = agent-<version>-<agent_payload_id[:12]>` (`deploy/build.py`).
+**In-tree (live code):** `app/__init__.py` `__version__ = "1.0.9"` — bumped with `/info.profile_bundle_id` (BL-050 AP-4), which is why `DEFAULT_MIN_AGENT_VERSION` is `1.0.8`: a generated profile bundle needs an agent that can report the id its activation is verified by. **1.0.9 adds `artifact_id` to the runtime observation and does NOT move that floor** — profiles neither produce nor consume the field, so a profiles-only bundle still runs on a 1.0.8 agent. A full bundle's floor is the agent it ships (`deploy/build.py:311`). `release_id = agent-<version>-<agent_payload_id[:12]>` (`deploy/build.py`).
 
-**On spark-509a:** agent **1.0.7** (pre-AP-4; live proof of 1.0.8 is AP-5), deployed 2026-09-04 with **TEST provenance** — the bundle's `release-manifest.json` `source` block names the BL-143 feature branch, not `master`. This is expected and self-identifying; the **final deploy originates from verified `master` after release**. Attested by the AP-1 deploy and the AP-4a operator smoke (2026-09-05, profile `vllm-nemotron-nano30b`), not re-observed by this edit.
+**On spark-509a:** agent **1.0.9** (`agent-1.0.9-dbe59d39f9dd`), deployed 2026-09-11 during BL-134 AP-3 with **TEST provenance** — the bundle's `release-manifest.json` `source` block names the BL-134 feature branch, not `master`. This is expected and self-identifying; the **final deploy originates from verified `master` after release** — do not rebuild from `master` before that, it would ship an agent without `artifact_id`. Attested live by the AP-3 operator smoke: `GET /runtime/workload/vllm_qwen32b/observation` returned `ALIVE` with `instance_id e4f34ba5…` and `artifact_id sha256:112beae3…`, and a stopped-container probe returned `ABSENT` with `artifact_id: null`, so both branches of the invariant are proved on the device.
 
 **Platform (BL-132 AP-4, 2026-08-21, not re-observed):** unit `gepetto-device-agent.service` enabled/active; **Python 3.14.7 under uv** (moved from 3.14.6 through the bundled `.python-version`, device uv `0.12.1 → 0.12.5`); the 3.14.6 release remains on the device as the rollback target. Loop = uvloop 0.22.1 interim, `GEPETTO_LOOP=auto` via `config/agent.env`; `PYTHONASYNCIODEBUG` unset by the unit (uvloop#715). Layout: `/opt/gepetto/device-agent/{releases,current,previous,config,cache}`, `/opt/gepetto/profiles/{releases,current}`. Run manifests: `/tmp/gepetto_run_<container>.json` (ephemeral).
 
