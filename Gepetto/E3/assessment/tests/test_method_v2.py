@@ -1,0 +1,129 @@
+"""Method-v2 comparability, identity and incomplete-bootstrap boundaries."""
+import copy
+from fractions import Fraction
+
+import pytest
+
+from Gepetto.E3.assessment.contracts import AssessmentTask, ContractError
+from Gepetto.E3.assessment import method_v2 as method
+
+
+def test_ruled_order_roles_and_shared_anchor_budget():
+    plan = method.execution_contract()
+    assert [(s["instrument"], s["role"], s["reference_budget_ms"]) for s in plan["stages"]] == [
+        ("governance-v2", "GATE", 480000), ("required-context", "GATE", 300000),
+        ("grounded-unknown-provenance", "REGRESSION_SENTINEL", 150000),
+        ("tool-read-range-wire", "REGRESSION_SENTINEL", 60000),
+        ("repository-maintenance", "QUALIFICATION", 900000),
+        ("external-anchors", "ANCHOR", 600000),
+    ]
+    assert sum(s["reference_budget_ms"] for s in plan["stages"]) == 2490000
+    assert plan["anchors"]["ifeval"] == "CONDITIONAL"
+    assert plan["anchors"]["bfcl_spec"]["limit"] == method.METHOD_V2_BFCL_DEPTH
+    assert plan["anchors"]["shallow_comparisons"] == "DESCRIPTIVE"
+    assert not plan["reserve_adds_tests"]
+
+
+def test_cost_scaling_changes_time_only_and_clamps_both_ends():
+    reference = method.METHOD_V2_REFERENCE_PROBE_COST_MS
+    before = copy.deepcopy(method.execution_contract())
+    identity = method.plan_identity()
+    base = method.subject_time_budgets(reference, completed=True, elapsed_ms=reference)
+    fast = method.subject_time_budgets(1, completed=True, elapsed_ms=1)
+    slow = method.subject_time_budgets(reference * 2, completed=True, elapsed_ms=reference * 2)
+    assert base == fast
+    assert slow == {stage: ms * 2 for stage, ms in base.items()}
+    assert method.subject_cost_factor(reference * 2 + 1, completed=True, elapsed_ms=reference * 2 + 1) == Fraction(2)
+    assert method.execution_contract() == before
+    assert method.plan_identity() == identity
+
+
+def test_fractional_scaling_rounds_deadlines_up_without_rounding_factor():
+    reference = method.METHOD_V2_REFERENCE_PROBE_COST_MS
+    cost = reference + 1
+    factor = method.subject_cost_factor(cost, completed=True, elapsed_ms=cost)
+    assert factor == Fraction(cost, reference)
+    budgets = method.subject_time_budgets(cost, completed=True, elapsed_ms=cost)
+    for stage in method.execution_contract()["stages"]:
+        exact = stage["reference_budget_ms"] * factor
+        assert exact <= budgets[stage["instrument"]] < exact + 1
+
+
+@pytest.mark.parametrize("stage,ceiling", [("readiness",120000),("calibration",60000),("cost-probe",60000)])
+def test_bootstrap_ceilings_are_inclusive_independent_and_abort_incomplete(stage, ceiling):
+    assert method.bootstrap_status(stage, elapsed_ms=ceiling, completed=True) == "COMPLETE"
+    assert method.bootstrap_status(stage, elapsed_ms=ceiling+1, completed=True) == "BLOCKED/INCOMPLETE"
+    assert method.bootstrap_status(stage, elapsed_ms=1, completed=False) == "BLOCKED/INCOMPLETE"
+
+
+@pytest.mark.parametrize("completed,elapsed", [(False,1),(True,60001)])
+def test_no_plan_budget_can_be_guessed_from_unfinished_or_late_probe(completed, elapsed):
+    with pytest.raises(ContractError, match="BLOCKED/INCOMPLETE"):
+        method.subject_time_budgets(1, completed=completed, elapsed_ms=elapsed)
+
+
+@pytest.mark.parametrize("cost", [True,0,-1,1.5,float("nan"),float("inf"),"100",None,60001])
+def test_invalid_cost_cannot_mint_a_comparable_budget(cost):
+    with pytest.raises(ContractError):
+        method.subject_cost_factor(cost, completed=True, elapsed_ms=60000)
+
+
+def test_context_is_one_frozen_task_with_workload_margin_and_unchanged_oracle():
+    task = method.required_context_task()
+    plan = method.execution_contract()["required_context"]
+    assert plan["base_tokens"] == 32768 and plan["margin_tokens"] == 8192
+    assert plan["target_tokens"] == 40960 and plan["samples"] == 1
+    assert task.expected == "RAVEN-17|0.72|stop-after-2"
+    assert task.task_identity == plan["task_identity"]
+    assert not plan["search_downward"]
+    assert plan["unequivocal_fail"] == "WORKLOAD_SUITABILITY_FAIL"
+
+
+def test_returned_payload_cannot_mutate_frozen_identity():
+    identity = method.plan_identity()
+    payload = method.execution_contract()
+    payload["anchors"]["bfcl_spec"]["limit"] = 999
+    payload["stages"].reverse()
+    assert method.plan_identity() == identity
+
+
+def test_identity_binds_probe_constant_and_anchor_depth(monkeypatch):
+    before = method.plan_identity()
+    with monkeypatch.context() as patch:
+        patch.setattr(method, "METHOD_V2_REFERENCE_PROBE_COST_MS", method.METHOD_V2_REFERENCE_PROBE_COST_MS + 1)
+        assert method.plan_identity() != before
+    with monkeypatch.context() as patch:
+        patch.setattr(method, "METHOD_V2_BFCL_DEPTH", method.METHOD_V2_BFCL_DEPTH + 1)
+        assert method.plan_identity() != before
+
+
+def test_reference_probe_must_be_frozen_before_any_plan_is_admitted(monkeypatch):
+    monkeypatch.setattr(method, "METHOD_V2_REFERENCE_PROBE_COST_MS", 0)
+    with pytest.raises(ContractError, match="not frozen"):
+        method.plan_identity()
+
+
+@pytest.mark.parametrize("stage,elapsed,completed", [(None,1,True),([],1,True),("unknown",1,True),("readiness",True,True),("readiness",-1,True),("readiness",1,None)])
+def test_invalid_bootstrap_observations_are_refused(stage, elapsed, completed):
+    with pytest.raises(ContractError):
+        method.bootstrap_status(stage, elapsed_ms=elapsed, completed=completed)
+
+
+def test_subject_plan_binds_actual_time_budgets_and_preserves_reference_factor():
+    cost = method.METHOD_V2_REFERENCE_PROBE_COST_MS
+    reference = method.subject_execution_plan(method.METHOD_V2_REFERENCE_SUBJECT, cost, completed=True, elapsed_ms=cost)
+    assert reference["subject_factor"] == {"numerator": 1, "denominator": 1}
+    assert reference == method.subject_execution_plan(method.METHOD_V2_REFERENCE_SUBJECT, cost, completed=True, elapsed_ms=cost + 1)
+    other = method.subject_execution_plan("sha256:" + "a" * 64, cost + 1, completed=True, elapsed_ms=cost + 1)
+    assert other["execution_plan_identity"] != reference["execution_plan_identity"]
+    assert other["method_plan_identity"] == reference["method_plan_identity"]
+    with pytest.raises(ContractError, match="frozen Cost Probe"):
+        method.subject_execution_plan(method.METHOD_V2_REFERENCE_SUBJECT, cost + 1, completed=True, elapsed_ms=cost + 1)
+
+
+def test_cost_probe_is_a_separate_roundtrippable_fixed_instrument():
+    task = method.cost_probe_task()
+    assert task.task_id == "method-v2-cost-probe"
+    assert task.expected is None  # Cost evidence never acquires a correctness score.
+    assert AssessmentTask.from_dict(task.to_dict()) == task
+    assert method.cost_probe_task().task_identity == task.task_identity

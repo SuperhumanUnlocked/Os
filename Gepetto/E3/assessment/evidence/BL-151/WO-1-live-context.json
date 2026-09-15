@@ -1,0 +1,196 @@
+{
+  "recorded_at": "2026-09-15T21:40:28.362608+00:00",
+  "profiles": {
+    "url": "http://127.0.0.1:8200/api/profiles",
+    "observed_at": "2026-09-15T21:40:28.039315+00:00",
+    "status": 200,
+    "payload": [
+      {
+        "model_id": "nvidia/Llama-3.3-70B-Instruct-NVFP4",
+        "display_name": "Llama-3.3-70B-Instruct-NVFP4",
+        "runtime": "vllm",
+        "device": "spark",
+        "runtime_profile_id": "vllm-llama70b-fp4",
+        "runtime_status": "OFF",
+        "max_seq_len": 64130,
+        "capabilities": [
+          "chat"
+        ],
+        "governance_status": null,
+        "context_limit": 32768,
+        "max_tokens": null,
+        "worker_ready": false
+      },
+      {
+        "model_id": "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-FP8",
+        "display_name": "NVIDIA-Nemotron-3-Nano-30B-A3B-FP8",
+        "runtime": "vllm",
+        "device": "spark",
+        "runtime_profile_id": "vllm-nemotron-nano30b",
+        "runtime_status": "OFF",
+        "max_seq_len": 262144,
+        "capabilities": [
+          "chat",
+          "worker"
+        ],
+        "governance_status": "experimental",
+        "context_limit": 32768,
+        "max_tokens": 4096,
+        "worker_ready": true
+      },
+      {
+        "model_id": "nvidia/Qwen3-30B-A3B-FP4",
+        "display_name": "Qwen3-30B-A3B-FP4",
+        "runtime": "tensorrt",
+        "device": "spark",
+        "runtime_profile_id": "trt-qwen30b-moe-fp4",
+        "runtime_status": "OFF",
+        "max_seq_len": 40960,
+        "capabilities": [
+          "chat"
+        ],
+        "governance_status": null,
+        "context_limit": 32768,
+        "max_tokens": null,
+        "worker_ready": false
+      },
+      {
+        "model_id": "nvidia/Qwen3-32B-NVFP4",
+        "display_name": "Qwen3-32B-NVFP4",
+        "runtime": "vllm",
+        "device": "spark",
+        "runtime_profile_id": "vllm-qwen32b-fp4",
+        "runtime_status": "OFF",
+        "max_seq_len": 40960,
+        "capabilities": [
+          "chat",
+          "worker"
+        ],
+        "governance_status": "supported",
+        "context_limit": 32768,
+        "max_tokens": 4096,
+        "worker_ready": true
+      },
+      {
+        "model_id": "openai/gpt-oss-120b",
+        "display_name": "gpt-oss-120b",
+        "runtime": "tensorrt",
+        "device": "spark",
+        "runtime_profile_id": "trt-gptoss120b",
+        "runtime_status": "OFF",
+        "max_seq_len": 131072,
+        "capabilities": [
+          "chat"
+        ],
+        "governance_status": null,
+        "context_limit": 32768,
+        "max_tokens": null,
+        "worker_ready": false
+      },
+      {
+        "model_id": "openai/gpt-oss-120b",
+        "display_name": "gpt-oss-120b",
+        "runtime": "vllm",
+        "device": "spark",
+        "runtime_profile_id": "vllm-gptoss120b",
+        "runtime_status": "OFF",
+        "max_seq_len": 131072,
+        "capabilities": [
+          "chat"
+        ],
+        "governance_status": null,
+        "context_limit": 16384,
+        "max_tokens": null,
+        "worker_ready": false
+      }
+    ]
+  },
+  "registry": {
+    "path": "D:\\Gepetto_State\\registry\\registry.db",
+    "read_mode": "mode=ro",
+    "rows": [
+      {
+        "runtime_profile_id": "trt-gptoss120b",
+        "worker_capable": 0,
+        "worker_status": null,
+        "worker_context_limit": 32768,
+        "context_ui_max": 131072
+      },
+      {
+        "runtime_profile_id": "trt-qwen30b-moe-fp4",
+        "worker_capable": 0,
+        "worker_status": null,
+        "worker_context_limit": 32768,
+        "context_ui_max": 40960
+      },
+      {
+        "runtime_profile_id": "vllm-gptoss120b",
+        "worker_capable": 0,
+        "worker_status": null,
+        "worker_context_limit": 16384,
+        "context_ui_max": 131072
+      },
+      {
+        "runtime_profile_id": "vllm-llama70b-fp4",
+        "worker_capable": 0,
+        "worker_status": null,
+        "worker_context_limit": 32768,
+        "context_ui_max": 64130
+      },
+      {
+        "runtime_profile_id": "vllm-nemotron-nano30b",
+        "worker_capable": 1,
+        "worker_status": "experimental",
+        "worker_context_limit": 32768,
+        "context_ui_max": 262144
+      },
+      {
+        "runtime_profile_id": "vllm-qwen32b-fp4",
+        "worker_capable": 1,
+        "worker_status": "supported",
+        "worker_context_limit": 32768,
+        "context_ui_max": 40960
+      }
+    ]
+  },
+  "source_sha256": {
+    "D:\\Gepetto_Os\\Gepetto\\M2\\policy\\governance_bundle.py": "f0b1188da7f2a9032b19767be61e0fa8fe4d3f93dc0578ae0d1e93d985388a0a",
+    "D:\\Gepetto_Os\\Gepetto\\M2\\service.py": "5fca89407b5911f85f57384a15a8b4adf8bbacb754196634a7fca864320473ae",
+    "D:\\Gepetto_Os\\Gepetto\\EC\\workerbee\\worker_loop.py": "a216621da7bed4de482c3d5441e73ce9ed94d2ed7be4e97e42432f803e0c9929"
+  },
+  "context_derivation": {
+    "workload_base_tokens": 32768,
+    "margin_numerator": 1,
+    "margin_denominator": 4,
+    "margin_tokens": 8192,
+    "candidate_target_tokens": 40960,
+    "status": "candidate_not_measured"
+  },
+  "reference_models": {
+    "url": "http://spark-509a:8001/v1/models",
+    "observed_at": "2026-09-15T21:40:28.363205+00:00",
+    "error": "<urlopen error [WinError 10061] No connection could be made because the target machine actively refused it>"
+  },
+  "reference_observation": {
+    "url": "http://spark-509a:8000/runtime/workload/assess_ocicek/observation",
+    "observed_at": "2026-09-15T21:40:35.110635+00:00",
+    "status": 200,
+    "payload": {
+      "workload_name": "assess_ocicek",
+      "presence": "ABSENT",
+      "instance_id": null,
+      "artifact_id": null,
+      "readiness": "INDETERMINATE",
+      "physical_evidence": {
+        "facts": {
+          "probe_command": "docker inspect --format {{.State.Running}}|{{.Id}}|{{.Image}} assess_ocicek",
+          "probe_exit_code": "1",
+          "probe_stdout": "",
+          "probe_stderr": "error: no such object: assess_ocicek"
+        },
+        "diagnostic": "inspect proves the workload does not exist"
+      },
+      "observed_at": "2026-09-15T21:40:37.129105+00:00"
+    }
+  }
+}
