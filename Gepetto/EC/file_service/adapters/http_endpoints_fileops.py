@@ -259,15 +259,19 @@ async def fs_edit(
         )
         status_code, body = routed_read_to_http(result)
         if result.outcome == "success":
-            # Preserve the dry_run contract: flag + preview fields only
-            # (content_after stays internal, not part of the preview).
-            data = result.data or {}
+            # Flag the dry run and let the shaped result through as it is.
+            #
+            # This used to hand-pick three fields, which is why HTTP and MCP
+            # disagreed about what an edit answer contains: two shapes, two
+            # places to forget a field. Since BL-084 AP-2 the Router shapes
+            # ONE result for every disposition -- content_after is already
+            # absent at the seam, so there is nothing for this body to hold
+            # back, and re-listing the fields here would only recreate the
+            # drift. `dry_run` goes first so a shaped key can never shadow it.
             body = {
                 "status": "success",
                 "dry_run": True,
-                "path": data.get("path"),
-                "diff": data.get("diff"),
-                "edits_applied": data.get("edits_applied"),
+                **(result.data or {}),
                 **(result.diagnostics or {}),
             }
         return JSONResponse(status_code=status_code, content=body)

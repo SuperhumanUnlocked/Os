@@ -312,6 +312,30 @@ _REMEDIATION: dict[str, str] = {
     FailureClass.APPROVAL_TIMEOUT.value:
         "The operator did not approve in time. Stop and report; this task "
         "cannot continue.",
+    # --- Stale-safe edit surface (BL-084 AP-2 M4) ---------------------------
+    #
+    # These three are reason TOKENS, not FailureClass members (see
+    # _ISSUE_TAXONOMY for why the enum stays closed). `canonical_remediation`
+    # is keyed by string, so registering them here is what stops them serving
+    # the UNKNOWN sentinel -- "Unexpected failure. Do not repeat the same
+    # call" -- which is the opposite of the truth for all three: each has a
+    # precise, correctable cause, and a stale base in particular is EXPECTED
+    # under concurrency and must be retried, not abandoned.
+    #
+    # Each names the one thing that must change, in the house style: cause,
+    # then the argument to correct.
+    _fileops.STALE_BASE.name:
+        "The file changed after you read it, so base_sha256 no longer matches "
+        "and the edit was not applied. Read the file again and retry with the "
+        "sha it reports.",
+    _fileops.INVALID_RANGE.name:
+        "The line range is outside the file. Lines are 1-based and both ends "
+        "are inclusive; the refusal reports line_count. Correct start and end "
+        "to sit within it, then retry.",
+    _fileops.MIXED_NEWLINES.name:
+        "The file mixes CRLF and LF line endings, so an edit cannot be written "
+        "back without rewriting endings it did not touch. Normalize the file "
+        "to one convention first, then retry.",
     # Sentinel -- one corrective attempt, then stop.
     FailureClass.UNKNOWN.value:
         "Unexpected failure. Do not repeat the same call; adjust the arguments "

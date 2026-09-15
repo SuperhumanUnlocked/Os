@@ -213,7 +213,17 @@ def s1_families() -> tuple[EvidenceFamily, ...]:
                 "Gepetto/EC/file_service/tests/test_http_adapter.py",
             ),
             EdgeQuality.EXPLICIT,
-            (_pytest_member("Gepetto/EC/file_service/tests/test_http_adapter.py"),),
+            (
+                _pytest_member("Gepetto/EC/file_service/tests/test_http_adapter.py"),
+                # BL-084 AP-2. The canonical edit-result shape is a RESPONSE
+                # semantic, which is this Family's property: it asserts what an
+                # HTTP edit body carries (diff, diff_truncated, diff_bytes) and
+                # what it must not (content_after). Member only, not a trigger
+                # -- the suites above set that pattern here.
+                _pytest_member(
+                    "Gepetto/EC/file_service/tests/test_bl084_ap2_edit_result_shape.py"
+                ),
+            ),
             fallback="OWNER:S1",
         ),
         _family(
@@ -253,6 +263,15 @@ def s1_families() -> tuple[EvidenceFamily, ...]:
                 _pytest_member("Gepetto/EC/file_service/tests/test_mcp_tree.py"),
                 _pytest_member(
                     "Gepetto/EC/file_service/tests/test_mcp_failure_emission.py"
+                ),
+                # BL-084 AP-2. "outputs" and "errors" in this Family's property
+                # are exactly what the suite pins: the shaped edit body on the
+                # MCP wire (including the dry run, which used to carry the whole
+                # post-edit file) and the remediation the three stale-safe edit
+                # tokens now project. Member only -- the comment above records
+                # why membership, not a trigger, is the right instrument here.
+                _pytest_member(
+                    "Gepetto/EC/file_service/tests/test_bl084_ap2_edit_result_shape.py"
                 ),
             ),
             fallback="OWNER:S1",

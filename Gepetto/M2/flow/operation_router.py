@@ -51,6 +51,7 @@ from Gepetto.EC.file_service.file_ops import (
     FileOperations,
     PathValidationError,
     effective_byte_cap,
+    truncate_to_bytes_safe,
 )
 from Gepetto.EC.file_service.path_resolver import (
     PathResolutionError,
@@ -111,6 +112,97 @@ from Gepetto.M2.flow.routed_results import (
 # Router validates structurally (REGISTRY: action-whitelist + param-type),
 # check_access validates policy. Unknown / miscategorized action -> denied
 # without consulting check_access.
+
+
+# --- canonical edit-result shaping (BL-084 AP-2) ----------------------------
+#
+# ONE shaper for every materialized-edit answer: edit and edit_range, AUTO,
+# PENDING and dry-run alike. Before AP-2 each surface decided for itself what an
+# edit result looked like -- the MCP dry-run passed file_ops' dict through
+# whole (leaking content_after), HTTP hand-rebuilt a different subset, and the
+# write paths used a third shape. Three shapes meant three places to forget a
+# field and one place, the MCP dry-run, that shipped the entire post-edit file
+# to a caller that had asked for a preview.
+#
+# The shaper is the seam because the Router is the only layer that sees all
+# three dispositions. file_ops stays the canonical DIFF generator and is
+# deliberately left unbounded: `diff_bytes` is the honest full length, and a
+# generator that truncated itself could not report it.
+
+# The operator preview ceiling. A pending approval screen is a judgement aid,
+# not a file viewer: 4 KiB shows what an edit does, and bounds what one request
+# can cost a browser rendering a list of them. The per-client byte cap applies
+# on top -- min(), never max() -- so a tighter client budget still wins.
+PREVIEW_MAX_BYTES = 4096
+
+
+def _diff_cap(limits: Any) -> int:
+    """Byte cap for a shaped diff.
+
+    `effective_byte_cap` resolves a client's declared max_bytes, substituting
+    bounds.DEFAULT_BYTE_CEILING (32 MiB) for the historical `0 = unlimited`.
+    That ceiling is a SAFETY net, not a budget: it exists so no single diff can
+    be unbounded, not to suggest 32 MiB is a reasonable answer. `limits is
+    None` (unknown/unoccupied slot) takes the same ceiling rather than no cap.
+    """
+    return (
+        effective_byte_cap(limits) if limits is not None
+        else bounds.DEFAULT_BYTE_CEILING
+    )
+
+
+def project_preview(text: Optional[str], cap: int) -> tuple[Optional[str], bool]:
+    """Project preview text to min(cap, PREVIEW_MAX_BYTES) -> (preview, truncated).
+
+    Shares `truncate_to_bytes_safe` with the diff cap deliberately: one cut, one
+    UTF-8 rule. The pre-AP-2 preview sliced `content[:200]` by CHARACTERS, which
+    bounds nothing on a byte budget (200 emoji are 800 bytes) and could split a
+    multibyte sequence; the shared primitive cuts on bytes and drops a partial
+    sequence rather than emitting one.
+
+    None text (a delete carries no payload) projects to (None, False).
+    """
+    if text is None:
+        return None, False
+    return truncate_to_bytes_safe(text, min(cap, PREVIEW_MAX_BYTES))
+
+
+def shape_edit_result(edit_result: dict[str, Any], limits: Any) -> dict[str, Any]:
+    """The one public shape of a materialized edit.
+
+    Fields:
+      path            the canonical relative path file_ops resolved.
+      diff            the unified diff, cut to the client's byte cap.
+      diff_truncated  True iff the cut dropped bytes. A truncated diff is NOT
+                      guaranteed to be a parseable patch -- it is evidence for
+                      a reader, and `diff_bytes` is how a consumer learns it is
+                      looking at part of one.
+      diff_bytes      UTF-8 byte length of the COMPLETE, untruncated diff, so
+                      the number does not change when the cap does.
+      source_sha256   the snapshot the edit was computed from.
+      edits_applied / lines_replaced -- whichever verb produced this result.
+
+    `content_after` is deliberately absent. It is execution material: the Hub
+    stages it and the WriteExecutor writes it, and no caller of any channel
+    needs the whole post-edit file to be told what an edit did. The diff is the
+    answer; shipping the file alongside it was the AP-2 defect.
+    """
+    full_diff = edit_result["diff"]
+    cap = _diff_cap(limits)
+    diff, truncated = truncate_to_bytes_safe(full_diff, cap)
+
+    data: dict[str, Any] = {
+        "path": edit_result["path"],
+        "diff": diff,
+        "diff_truncated": truncated,
+        "diff_bytes": len(full_diff.encode("utf-8")),
+        "source_sha256": edit_result["source_sha256"],
+    }
+    if "edits_applied" in edit_result:
+        data["edits_applied"] = edit_result["edits_applied"]
+    if "lines_replaced" in edit_result:
+        data["lines_replaced"] = edit_result["lines_replaced"]
+    return data
 
 
 # The stale-base token, bound by identity to the contract declaration so the
@@ -427,9 +519,15 @@ class OperationRouter:
                     ),
                 )
             case EditDryRunParams():
-                # edit_file is pure (in-memory replace, no disk write); limits
-                # unused for diff materialization.
-                return self._file_ops.edit_file(resolved, list(params.edits))
+                # edit_file is pure (in-memory replace, no disk write). limits
+                # ARE used -- not to materialize, but to cap the diff the
+                # shaper hands back. Shaped HERE so the dry-run answer is the
+                # same object the write paths produce; passing file_ops' dict
+                # through untouched is what leaked content_after to MCP.
+                return shape_edit_result(
+                    self._file_ops.edit_file(resolved, list(params.edits)),
+                    limits,
+                )
             case _:
                 # Unreachable -- route_read filters all other cases (incl.
                 # read_multi). Defense-in-depth.
@@ -689,6 +787,19 @@ class OperationRouter:
         content = (
             params.content if isinstance(params, WriteContentParams) else None
         )
+        # write/append have no diff to project, so the operator preview is a
+        # projection of the content itself -- through the SAME primitive and
+        # the same ceiling the edit preview uses. delete has no payload and
+        # projects to None. The Hub slices nothing (BL-084 AP-2 F6.2).
+        try:
+            limits = self._access_service.get_client_limits(client_id)
+        except Exception:
+            return RoutedWriteResult(
+                outcome="error",
+                failure_class=_FC_LIMITS_UNAVAILABLE,
+                diagnostics=diagnostics,
+            )
+        preview, _preview_truncated = project_preview(content, _diff_cap(limits))
         try:
             request_id = self._confirmation_hub.create_request(
                 client_id=client_id,
@@ -696,6 +807,7 @@ class OperationRouter:
                 path=path,
                 content=content,
                 target_pre_hash=pre_hash,
+                preview=preview,
                 # Request-time per-client root snapshot for the Hub drift-gate;
                 # authoritative value from check_access, via diagnostics.
                 client_root_at_request=diagnostics["client_workspace_root"],
@@ -750,21 +862,6 @@ class OperationRouter:
             )
         return self._file_ops.edit_file(resolved, list(cast(EditParams, params).edits))
 
-    @staticmethod
-    def _edit_preview_data(edit_result: dict[str, Any]) -> dict[str, Any]:
-        """The caller-facing half of a materialization: what it did, never the
-        content it produced. content_after is the payload for the WRITE, not an
-        answer to the caller -- the wire already carries `diff`."""
-        data: dict[str, Any] = {
-            "path": edit_result["path"],
-            "diff": edit_result["diff"],
-            "source_sha256": edit_result["source_sha256"],
-        }
-        if "edits_applied" in edit_result:
-            data["edits_applied"] = edit_result["edits_applied"]
-        if "lines_replaced" in edit_result:
-            data["lines_replaced"] = edit_result["lines_replaced"]
-        return data
 
     def _dispatch_materialized_edit(
         self,
@@ -815,6 +912,19 @@ class OperationRouter:
             return RoutedWriteResult(
                 outcome="error",
                 failure_class=_FC_ACCESS_DECISION_ERROR,
+                diagnostics=diagnostics,
+            )
+
+        # Limits: fail-closed, exactly as route_read does. The write path had
+        # no use for them before AP-2 (F3: the write primitives are
+        # limits-free); it has one now, because the shaped diff is capped per
+        # client and an unavailable budget must not silently become no budget.
+        try:
+            limits = self._access_service.get_client_limits(client_id)
+        except Exception:
+            return RoutedWriteResult(
+                outcome="error",
+                failure_class=_FC_LIMITS_UNAVAILABLE,
                 diagnostics=diagnostics,
             )
 
@@ -910,7 +1020,7 @@ class OperationRouter:
         if getattr(params, "dry_run", False):
             return RoutedWriteResult(
                 outcome="success",
-                data={"dry_run": True, **self._edit_preview_data(edit_result)},
+                data={"dry_run": True, **shape_edit_result(edit_result, limits)},
                 diagnostics=diagnostics,
             )
 
@@ -926,11 +1036,22 @@ class OperationRouter:
                 return self._core_error_to_routed_write(core, diagnostics)
             return RoutedWriteResult(
                 outcome="success",
-                data=self._edit_preview_data(edit_result),
+                data=shape_edit_result(edit_result, limits),
                 diagnostics=diagnostics,
             )
 
         # Pending: the Hub holds content_after and the base token together.
+        #
+        # The operator's preview is a projection of the SAME canonical diff the
+        # requester is shown, not a prefix of the file being written. Before
+        # AP-2 it was `content[:200]` -- the first 200 characters of the
+        # post-edit file, which for an edit near the end of a file showed the
+        # operator text the edit had not touched and never showed the change
+        # they were approving.
+        shaped = shape_edit_result(edit_result, limits)
+        preview, preview_truncated = project_preview(
+            edit_result["diff"], _diff_cap(limits)
+        )
         try:
             request_id = self._confirmation_hub.create_request(
                 client_id=client_id,
@@ -938,6 +1059,7 @@ class OperationRouter:
                 path=path,
                 content=content_after,
                 target_pre_hash=source_sha256,
+                preview=preview,
                 # Request-time per-client root snapshot; see
                 # _dispatch_pending_write.
                 client_root_at_request=diagnostics["client_workspace_root"],
@@ -951,7 +1073,12 @@ class OperationRouter:
         return RoutedWriteResult(
             outcome="pending_confirmation",
             request_id=request_id,
-            data=self._edit_preview_data(edit_result),
+            # preview_truncated rides the requester's pending answer because it
+            # is a fact about what the OPERATOR will see, and the two cuts are
+            # independent: a diff can sit under the client byte cap and still
+            # be cut by the 4 KiB preview ceiling, so one flag cannot stand in
+            # for the other.
+            data={**shaped, "preview_truncated": preview_truncated},
             diagnostics=diagnostics,
             meta={
                 "expires_in_minutes": self._confirmation_hub.timeout_minutes,

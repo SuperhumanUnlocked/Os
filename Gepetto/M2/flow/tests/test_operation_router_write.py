@@ -37,7 +37,11 @@ from Gepetto.EC.contracts.governance_vocab import (
     RequestedPathKind,
 )
 from Gepetto.EC.file_service.access_service import AccessDecision
-from Gepetto.EC.file_service.file_ops import EditOperation, EditValidationError
+from Gepetto.EC.file_service.file_ops import (
+    ClientLimits,
+    EditOperation,
+    EditValidationError,
+)
 from Gepetto.EC.file_service.path_resolver import (
     PathResolutionError,
     ResolvedPath,
@@ -108,6 +112,15 @@ def _make_router(
         access_service.check_access.return_value = (
             decision if decision is not None else _make_decision("allow")
         )
+
+    # Real ClientLimits, not a MagicMock: since BL-084 AP-2 the write path
+    # reads the client's byte budget to cap the shaped diff, and a Mock
+    # attribute compares unorderably against an int. max_bytes=0 is the
+    # governance default and resolves to bounds.DEFAULT_BYTE_CEILING, so the
+    # fake router caps exactly as an unconfigured real client does.
+    access_service.get_client_limits.return_value = ClientLimits(
+        max_lines=0, max_bytes=0
+    )
 
     defaults = {
         "write_file": {"status": "success", "path": "x", "bytes_written": 10},
@@ -746,9 +759,15 @@ def test_route_write_edit_pending_data_carries_diff_and_meta_carries_expires() -
     assert result.data == {
         "path": "x",
         "diff": "-a\n+b",
+        "diff_truncated": False,
+        "diff_bytes": len("-a\n+b".encode("utf-8")),
         "edits_applied": 1,
         "source_sha256": _SOURCE_SHA,
+        # A fact about the OPERATOR's view, carried on the requester's answer:
+        # the preview cut is independent of the diff cut.
+        "preview_truncated": False,
     }
+    assert "content_after" not in result.data
     assert "diff" not in result.diagnostics
     assert "edits_applied" not in result.diagnostics
     assert result.meta == {"expires_in_minutes": 30}

@@ -140,12 +140,26 @@ class ConfirmationHub:
                        content: Optional[str],
                        target_pre_hash: Optional[str] = None,
                        *,
+                       preview: Optional[str] = None,
                        client_root_at_request: str) -> str:
         """Create a pending request; returns the request_id (str).
 
         content is None for delete. client_root_at_request (keyword-only,
         required) snapshots the per-client root for the approval-time
         drift-gate.
+
+        `preview` is the operator-facing projection, supplied ALREADY PROJECTED
+        by the Router (BL-084 AP-2). The Hub stores it verbatim and computes no
+        preview of its own, for two reasons. Layering: projecting it needs the
+        UTF-8 truncation primitive, which lives in EC, and this module must not
+        import EC (see the drift-gate note above). Correctness: one projection
+        site means one cut -- the pre-AP-2 `content[:200]` was a second,
+        character-based slicing that bounded nothing on a byte budget and, for
+        an edit, showed a prefix of the file instead of the change.
+
+        A caller that supplies none gets none. There is deliberately no
+        fallback to slicing `content`: a silent second rule is the thing this
+        parameter exists to remove.
         """
         request_id = f"req_{uuid.uuid4().hex[:12]}"
 
@@ -174,7 +188,6 @@ class ConfirmationHub:
             payload_file = self.payload_dir / f"{request_id}.txt"
             payload_file.write_bytes(payload)
             payload_hash = self._hash_bytes(payload)
-            preview = content[:200] if len(content) > 200 else content
             payload_bytes = len(payload)
         else:
             payload_hash = None
