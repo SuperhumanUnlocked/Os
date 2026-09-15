@@ -21,9 +21,9 @@
 """Run every declared context band and report the usable one.
 
 The VALUES a sweep produces -- `BandOutcome`, `BandResult` and
-`ContextSweepObservation` -- live in `records.py` since AP-8/4, because the
-qualification record has to hold them. This module owns the procedure: the
-ladder, the ordering, and what each band did.
+`ContextSweepObservation` -- live in `records.py`, because the qualification
+record has to hold them. This module owns the procedure: the ladder, the
+ordering, and what each band did.
 
 A sweep is not a search. It does not look for a good setting, it walks a ladder
 the operator declared and reports where the behaviour stops holding. That
@@ -321,8 +321,8 @@ def run_context_sweep(
     measured at. It is a derived property of the returned observation and cannot
     be written by hand.
 
-    It is NOT the producer of `context_max_technical`, and has not been since
-    AP-10-P WO-8. That value is the bound runtime's own `max_model_len` and is
+    It is NOT the producer of `context_max_technical`. That value is the bound
+    runtime's own `max_model_len` and is
     carried explicitly on the `QualificationRecord`; the sweep never supplies it,
     in any unit. What the sweep measures is where behaviour stops holding, which
     is at or below the technical ceiling and never above it.

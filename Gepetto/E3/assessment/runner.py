@@ -77,9 +77,8 @@ from .scoring import evaluate_task, measure_result
 
 _SCOPE_MANIFEST = ".assessment-v1-scope.json"
 _CANDIDATE_ARTEFACT = ".assessment-v1-candidate.json"
-# Version 2 (BL-134 AP-8/1). A run now covers a MIXED matrix while the V1
-# baseline store still holds only the six private tasks, so one identity can
-# no longer describe both. `inventory_identity` stays what it always was --
+# Version 2. A run covers a MIXED matrix while the V1 baseline store holds only
+# the six private tasks, so one identity cannot describe both. `inventory_identity` stays what it always was --
 # the inventory the RECORDS bind to, which is what selection validates --
 # and `run_inventory_identity` says which matrix actually ran in this scope.
 # A v1 artefact is refused rather than reinterpreted: it cannot answer the
@@ -183,8 +182,8 @@ class AssessmentCatalogTaskSummary:
 class AssessmentRunSummary:
     """Deterministic machine and compact human view of persisted scope outcomes.
 
-    `provider_max_model_len` IS REPORTED HERE ON PURPOSE (BL-134 AP-10-P). It is
-    the qualification's `context_max_technical`, and this run is the only place
+    `provider_max_model_len` IS REPORTED HERE ON PURPOSE. It is the
+    qualification's `context_max_technical`, and this run is the only place
     it is ever known: `_preflight` reads it off the live endpoint's own
     /v1/models and cross-checks it against the subject's declared launch
     parameters, and before this the bound target was dropped on the floor the
@@ -279,7 +278,7 @@ class AssessmentSelectionSummary:
 
 
 # ---------------------------------------------------------------------------
-# BL-134 AP-8/1 -- mixed dispatch
+# Mixed dispatch
 # ---------------------------------------------------------------------------
 #
 # One matrix, two authorities. A PRIVATE task is executed by the V1 engine and
@@ -435,30 +434,6 @@ def _inside_scope(location: str | Path, root: Path) -> Path | None:
     return resolved
 
 
-def _task_scope_records(
-    records: tuple[dict[str, Any], ...],
-    *,
-    subject: AssessmentSubject,
-    inventory: V1TaskInventory,
-    task: AssessmentTask,
-    evidence_root: Path,
-) -> tuple[dict[str, Any], ...]:
-    matches = tuple(
-        record
-        for record in records
-        if record["subject_identity"] == subject.subject_identity
-        and record["inventory_identity"] == inventory.inventory_identity
-        and record["task_identity"] == task.task_identity
-        and _inside_scope(record["source_location"], evidence_root) is not None
-    )
-    if len(matches) > 1:
-        raise AssessmentRunnerError(
-            f"ambiguous baseline outcomes for task {task.task_id!r} "
-            f"in evidence scope {evidence_root}"
-        )
-    return matches
-
-
 def _validate_result(
     result: AssessmentResult,
     *,
@@ -586,8 +561,8 @@ def read_candidate(evidence_root: str | Path) -> dict[str, Any]:
 def read_draw(evidence_root: str | Path) -> DrawOutcomes:
     """Read one evidence scope as a DRAW: a completed run that may cast votes.
 
-    BL-134 AP-11-V WO-21. VALID and COMPLETED are not this function's opinion.
-    They are the two answers the package already gives:
+    VALID and COMPLETED are not this function's opinion. They are the two
+    answers the package already gives:
 
       * COMPLETED is `read_candidate`'s -- the scope holds the candidate
         artefact, whole, at the schema version this runner writes. Its own
@@ -752,9 +727,9 @@ def run_assessment(
 ) -> AssessmentRunSummary:
     """Run or resume one complete inventory and persist one candidate run.
 
-    THE NAME IS NOW NARROWER THAN THE FUNCTION. Since AP-8/1 this drives a mixed
-    matrix, not "the six V1 tasks"; renaming it is explicitly out of this slice's
-    scope, so the name is reported rather than changed.
+    THE NAME IS NARROWER THAN THE FUNCTION: this drives a mixed matrix, not
+    "the six V1 tasks". Reported rather than renamed -- the name is on the
+    package's public surface.
 
     Each entry is dispatched on its `classification` -- PRIVATE through the V1
     engine and Gepetto's own scorers, STANDARDIZED through the catalog engine and
@@ -986,7 +961,7 @@ def select_v1_assessment(
 
 
 # ---------------------------------------------------------------------------
-# BL-134 AP-8/2 -- observation binding, run ordering, rollup
+# Observation binding, run ordering, rollup
 # ---------------------------------------------------------------------------
 
 

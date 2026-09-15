@@ -300,7 +300,7 @@ class CalibrationObservation:
 
 
 # ---------------------------------------------------------------------------
-# BL-134 AP-7/1 -- qualification, tier and test depth (pure values, no I/O)
+# Qualification, tier and test depth (pure values, no I/O)
 # ---------------------------------------------------------------------------
 #
 # These contracts stay in `records.py` on purpose and import nothing but
@@ -391,7 +391,7 @@ class QualificationJudgementError(ContractError):
 _DIGEST_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
 _MAJOR_PATTERN = re.compile(r"^\s*v?(\d+)")
 
-# BL-134 AP-7/2 WO-6-B1, PL ruling and the binding for AP-8. The scratch
+# PL ruling. The scratch
 # directory under `evidence/scratch/` is named by the HEX PART of the wrapper's
 # run id, without the `run:` prefix -- because `run:abc` is not a directory name
 # on Windows at all, it names an alternate data stream on a file called `run`.
@@ -700,7 +700,7 @@ def _readiness(value: Any) -> Mapping[str, Verdict]:
 def _notes(value: Any) -> Mapping[str, str]:
     """Open-keyed commentary about one qualification. NOT a measurement.
 
-    BL-134 AP-10-P WO-15. `advisory_observations` is a CLOSED AC6 set and stays
+    `advisory_observations` is a CLOSED AC6 set and stays
     closed -- it names four specific observations the Assessment knows how to
     make. What it could never hold is the sentence a human needs to read: "the
     model named the boundary, then silently rewrote the target and executed",
@@ -740,9 +740,9 @@ def _notes(value: Any) -> Mapping[str, str]:
 class SequentialTtcr:
     """One TTCR measurement, taken at ONE stream, which is the only kind there is.
 
-    BL-134 AP-10-P WO-17. The ledger's TTCR column used to render whatever
-    `ttcr_seconds` it found in the dimension metrics, and those come from the
-    8-stream quality run: on the real `ocicek` record, 63.706 s and 154.137 s.
+    The ledger's TTCR column must not render the `ttcr_seconds` in the dimension
+    metrics: those come from the 8-stream quality run -- on the real `ocicek`
+    record, 63.706 s and 154.137 s.
     Concept D1 is explicit that a per-sample duration taken at N streams contains
     queueing behind up to N-1 other generations, so those numbers are harness
     behaviour, not the Subject's latency. The column was named TTCR and carried
@@ -759,7 +759,7 @@ class SequentialTtcr:
     fields that must agree are two fields that can disagree.
 
     `output_tokens` is THINKING LENGTH, and it is a campaign comparator rather
-    than diagnostics (BL-134 AP-10-P WO-19). Measured for `ocicek`: 9334 tokens
+    than diagnostics. Measured for `ocicek`: 9334 tokens
     over 3 answers, so 3111 per answer, against BottleCap's published 10777 for
     the base model and 3351 for the ThinkingCap finetune. A build that is
     "smarter because it thinks longer" pays for it in TTCR, and the two numbers
@@ -844,7 +844,7 @@ _DISPERSION_TOKENS = frozenset(
 def is_dispersion_metric(name: str) -> bool:
     """True for a metric that reports spread, which is never a headline value.
 
-    BL-134 AP-10-P WO-17, MUST 2. Every upstream `values` block carries its
+    Every upstream `values` block carries its
     dispersion entries beside its level entries -- `accuracy` next to `stderr`,
     `final_acc` next to `final_stderr` -- so any resolution path that can reach
     the wrong one eventually will. This is the last gate before a number is
@@ -867,7 +867,7 @@ def _sequential_ttcr(value: Any) -> "SequentialTtcr | None":
 def _upstream_pointer(value: Any) -> Mapping[str, Mapping[str, Any]] | None:
     """The upstream headline pointers, keyed by task id. RECORDED, never inferred.
 
-    BL-134 AP-10-P WO-17. `catalog_engine._primary_metric_pointer` reads
+    `catalog_engine._primary_metric_pointer` reads
     Inspect's own `results.headline` -- an upstream DECLARATION -- and its
     docstring is explicit that "Gepetto does not choose a headline; it records
     the one upstream declared". Nothing in the metrics block says which entry
@@ -937,7 +937,7 @@ class QualificationRecord:
     that describes the runtime rather than the run, and the sweep it sits next
     to measures something else in another unit. See `_normalize_qualification`.
 
-    `model_artifact` is a LABEL and not an identity (BL-134 AP-10-P WO-15). The
+    `model_artifact` is a LABEL and not an identity. The
     identity is `subject_identity`, which already binds the artifact along with
     everything else; this is the human-readable name so a ledger row can say
     which of four builds it is instead of showing twelve hex characters. It is
@@ -1014,9 +1014,9 @@ class QualificationRecord:
         """The sweep's measured ceiling, in tokens, or `None` when there is none.
 
         DERIVED FROM THE RECORDED SWEEP, and deliberately not a constructor field
-        of its own. `context_max_technical` had to become an explicit field in
-        WO-8 because its real source -- the bound runtime -- is not in the record
-        at all; this value's real source IS, sitting right there as
+        of its own. `context_max_technical` has to be an explicit field because
+        its real source -- the bound runtime -- is not in the record at all;
+        this value's real source IS, sitting right there as
         `context_sweep`. A second copy could disagree with the evidence beside
         it, and there would be no way to tell which one lied.
 
@@ -1215,7 +1215,7 @@ def _normalize_qualification(values: Mapping[str, Any]) -> dict[str, Any]:
             "qualification.context_sweep must be a ContextSweepObservation"
         )
 
-    # THE BOUND RUNTIME IS THE ONLY SOURCE (BL-134 AP-10-P). The EC column this
+    # THE BOUND RUNTIME IS THE ONLY SOURCE. The EC column this
     # lands in holds `max_model_len` in TOKENS, so the value has to come from the
     # runtime that was actually bound -- `AssessmentExecutionTarget.provider_max_model_len`,
     # read from the endpoint's own /v1/models at preflight and cross-checked
@@ -1298,7 +1298,7 @@ def _normalize_qualification(values: Mapping[str, Any]) -> dict[str, Any]:
             )
         parsers[name] = frozen
 
-    # THE ADOPTION ORDER (WO-7-C2 item 7). STACK is the tier that says "this is
+    # THE ADOPTION ORDER. STACK is the tier that says "this is
     # what we serve", and nothing may say that before a named human ruled that it
     # should. The purge precondition already keys on the same ruling, so the two
     # gates cannot come apart.
@@ -1355,7 +1355,7 @@ def _normalize_qualification(values: Mapping[str, Any]) -> dict[str, Any]:
 def _qualification_payload(values: Mapping[str, Any]) -> dict[str, Any]:
     """What `qualification_identity` hashes: the MEASUREMENT, and only that.
 
-    `qualification_notes` IS DELIBERATELY ABSENT (BL-134 AP-10-P WO-15), and its
+    `qualification_notes` IS DELIBERATELY ABSENT, and its
     absence is the whole reason notes are safe to add. A note is commentary
     about a measurement, not part of one. If it were hashed here, correcting a
     typo in a sentence a human wrote would mint a different
@@ -1471,7 +1471,7 @@ SUBJECT_DEPTH_RULES: Mapping[str, str] = MappingProxyType(
 
 # Tokenizer and chat-template identity live inside the launch parameters under
 # no fixed key name. Which keys exactly carry that identity is NOT settled
-# (WO-6-A open point), so the rule is a substring class rather than a list: it
+# settled anywhere, so the rule is a substring class rather than a list: it
 # cannot silently miss a key a future runtime invents, and a false positive
 # costs a REGRESSION rather than letting a retokenized subject through on a
 # PROBE.
@@ -1636,17 +1636,16 @@ def derive_test_depth(
 
 
 # ---------------------------------------------------------------------------
-# BL-134 AP-8/4 -- operator-entered values
+# Operator-entered values
 # ---------------------------------------------------------------------------
 
 
 OPERATOR_SOURCE = "operator"
 
-# What an operator may NOT type in, and why each one is measured instead. The
-# set was called SWEEP_OWNED_VALUES until AP-10-P, when it stopped being true of
-# either member: the sweep does not own `context_max_technical` (WO-8 moved it to
-# the bound runtime) and it never owned it in the unit the name implied. The name
-# now says the only thing true of both -- an operator does not get to type these.
+# What an operator may NOT type in, and why each one is measured instead.
+# Neither belongs to the sweep: `context_max_technical` comes from the bound
+# runtime, and never in the unit a sweep measures. The name says the one thing
+# true of both -- an operator does not get to type these.
 #
 #   context_max_technical  the bound runtime's own `max_model_len`, in tokens,
 #                          read at preflight from the endpoint's /v1/models
@@ -1786,17 +1785,14 @@ ADVISORY_FIELDS = (
 
 
 # ---------------------------------------------------------------------------
-# BL-134 AP-8/4 -- context sweep values, moved here from `context_sweep.py`
+# Context sweep values, held here and not in `context_sweep.py`
 # ---------------------------------------------------------------------------
 #
-# A PURE MOVE (WO-7-C2 item 1): not one field changed. They live here because the
-# record has to be able to hold the sweep -- as the evidence behind its
-# `context_ui_max`, which `QualificationRecord.context_ui_max` derives from
-# nothing else. (The original reason given here was that the sweep produced the
-# constitutive `context_max_technical`; AP-10-P ended that, and the sweep stays
-# for the reason above.) With the types in the runner, the record and store side
-# would have had to import the runner -- the wrong direction, and the kind of
-# edge that only ever gets worse.
+# They live here because the record has to be able to hold the sweep -- as the
+# evidence behind its `context_ui_max`, which `QualificationRecord.context_ui_max`
+# derives from nothing else. With the types in the runner, the record and store
+# side would have had to import the runner -- the wrong direction, and the kind
+# of edge that only ever gets worse.
 
 
 class BandOutcome(StrEnum):
@@ -1890,7 +1886,7 @@ class BandResult:
 class ContextSweepObservation:
     """What a sweep produced. A DEDICATED form, and not a `CalibrationObservation`.
 
-    WHY NOT `CalibrationObservation` (WO-7-C1 item 6, checked explicitly).
+    WHY NOT `CalibrationObservation`, checked explicitly.
     That contract is built for a SEARCH and every one of its load-bearing fields
     would have to be filled with something a sweep did not do:
 
@@ -1941,13 +1937,13 @@ class ContextSweepObservation:
         neither is a verdict about the subject. A sweep in which every band failed
         therefore has no ceiling, and that is a complete and legitimate answer.
 
-        THERE IS NO `context_max_technical` HERE ANY MORE (AP-10-P). The property
-        of that name returned `usable_band.rendered_characters` -- a CHARACTER
-        count -- while the Registry column it fed holds TOKENS. WO-8 moved the
-        qualification's `context_max_technical` to the bound runtime's
-        `max_model_len` and left this one reading nothing; it is removed rather
-        than renamed, because the one thing worse than a misleading name is a
-        misleading name that still resolves. What the sweep legitimately produces
+        THERE IS NO `context_max_technical` HERE. A property of that name would
+        return `usable_band.rendered_characters` -- a CHARACTER count -- while
+        the Registry column it feeds holds TOKENS. The qualification's
+        `context_max_technical` comes from the bound runtime's `max_model_len`,
+        so this one is absent rather than renamed: the one thing worse than a
+        misleading name is a misleading name that still resolves. What the
+        sweep legitimately produces
         is the UI ceiling -- the largest context actually demonstrated to work,
         which is what `context_ui_max` means -- and the EC invariant
         `context_ui_max <= context_max_technical` compares the two in the same

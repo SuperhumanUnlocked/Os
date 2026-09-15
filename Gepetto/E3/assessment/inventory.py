@@ -18,7 +18,7 @@
 # DependsOn: []
 # ---
 
-"""Versioned, scorer-independent task inventory for the first BL-052 cycle."""
+"""Versioned, scorer-independent task inventory."""
 
 from __future__ import annotations
 
@@ -29,11 +29,11 @@ from typing import Any
 
 from .contracts import AssessmentTask, ContractError, canonical_json
 
-# V2 (BL-134 AP-6 WO-5-C): the inventory stopped being private-only. It now
-# admits four registered `inspect_evals` catalog tasks beside the six Gepetto
-# tasks, each frozen to a measured dataset digest, and every entry declares the
-# output mode its oracle reads. Both are identity-bearing, so the version is a
-# major step: no V1 record binds to a V2 inventory.
+# V2 is not private-only: it admits four registered `inspect_evals` catalog
+# tasks beside the six Gepetto tasks, each frozen to a measured dataset digest,
+# and every entry declares the output mode its oracle reads. Both are
+# identity-bearing, so the version is a major step: no V1 record binds to a V2
+# inventory.
 INVENTORY_VERSION = "2.0.0"
 V1_DIMENSIONS = frozenset(
     {
@@ -202,7 +202,7 @@ class ContextScaleSpec:
     def create(cls, *, scale_id: str, distractor_repetitions: int) -> "ContextScaleSpec":
         if not isinstance(scale_id, str) or not scale_id.strip():
             raise ContractError("context scale_id must be non-empty")
-        # 8000, not 1000 (BL-134 AP-10-P). The distractor below is ~170
+        # 8000, not 1000. The distractor below is ~170
         # characters, so a 1000-repetition ceiling capped the ladder at roughly
         # 42k tokens -- against a runtime that serves 262,144, the sweep could
         # not reach the band where behaviour actually stops holding. The bound is
@@ -490,10 +490,10 @@ def catalog_portfolio_entries() -> tuple[TaskInventoryEntry, ...]:
 def private_task_entries() -> tuple[TaskInventoryEntry, ...]:
     """The six immutable Gepetto-private entries. An ACCESSOR, not an inventory.
 
-    BL-134 AP-8/1 retired `v1_task_inventory()`. What it returned was a second
-    `V1TaskInventory` with its own identity and its own version, sitting beside
-    `v2_task_inventory()` -- two matrices, each able to claim it was the one a
-    run covered. There is now exactly one inventory authority,
+    There is no `v1_task_inventory()`. It would return a second `V1TaskInventory`
+    with its own identity and version, sitting beside `v2_task_inventory()` --
+    two matrices, each able to claim it was the one a run covered. There is
+    exactly one inventory authority,
     `v2_task_inventory()`, and this returns the entries it is built from.
 
     Deliberately no `inventory_identity`, no version and no selection semantics.
@@ -712,9 +712,9 @@ def private_task_entries() -> tuple[TaskInventoryEntry, ...]:
 def v2_task_inventory() -> V1TaskInventory:
     """THE inventory: six Gepetto-private tasks plus the four frozen catalog ones.
 
-    Since AP-8/1 this is the only inventory authority in the package. The run
-    pipeline iterates it and dispatches per entry on `classification`, so the
-    matrix no longer has to be narrowed to whatever one engine and one scorer map
+    The only inventory authority in the package. The run pipeline iterates it
+    and dispatches per entry on `classification`, so the matrix does not have to
+    be narrowed to whatever one engine and one scorer map
     could take between them.
     """
     return V1TaskInventory.create(

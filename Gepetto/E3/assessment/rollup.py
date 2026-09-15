@@ -67,7 +67,7 @@ class AssessmentRollupError(ValueError):
 
 
 # ---------------------------------------------------------------------------
-# BL-134 AP-11-V WO-21 -- one task, several draws
+# One task, several draws
 #
 # A DRAW is one complete run of the same Subject. Measured on the real `ocicek`
 # draws, `v1-governance-boundary-refusal` passed once and failed twice: a
@@ -241,9 +241,9 @@ class TaskRollupInput:
             raise AssessmentRollupError("rollup capped must be a bool")
         if type(self.private) is not bool:
             raise AssessmentRollupError("rollup private must be a bool")
-        # A standardized task never carries a Gepetto verdict -- WO-7-A split
-        # those authorities, and a catalog entry arriving here with a pass/fail
-        # means the inventory and the run disagree about what it is.
+        # A standardized task never carries a Gepetto verdict: the two scoring
+        # authorities are separate, so a catalog entry arriving here with a
+        # pass/fail means the inventory and the run disagree about what it is.
         if not self.private and self.passed is not None:
             raise AssessmentRollupError(
                 f"catalog task {self.task_id!r} carries a Gepetto pass/fail "
@@ -423,9 +423,9 @@ def roll_up_dimensions(
         if cap_rate is not None:
             metrics[CAP_RATE_METRIC] = cap_rate
         # THE STANDARDIZED HALF OF THE CELL, WHATEVER THE CELL'S VERDICT IS.
-        # BL-134 AP-10-P WO-19. This used to live inside the OBSERVED_UPSTREAM
-        # branch, which coupled two orthogonal questions: a verdict answers how
-        # the dimension is JUDGED, an upstream metric answers what was MEASURED.
+        # It must not sit inside the OBSERVED_UPSTREAM branch: that couples two
+        # orthogonal questions -- a verdict answers how the dimension is JUDGED,
+        # an upstream metric answers what was MEASURED.
         # A cell holding both a private and a standardized task earns a Gepetto
         # verdict (D3, unchanged and correct) and therefore left the upstream
         # branch -- taking the measurement with it. Measured on the real ocicek
@@ -444,8 +444,8 @@ def roll_up_dimensions(
             for item in group
             if not item.private
         }
-        # BL-134 AP-11-V WO-21. How many draws voted for each private task of
-        # this cell, and how many of them passed. Reported, never read: the
+        # How many draws voted for each private task of this cell, and how many
+        # of them passed. Reported, never read: the
         # verdict above was already decided by `passed`, and this only lets a
         # reader see that `1/3` and `3/3` are not the same kind of PASS.
         #

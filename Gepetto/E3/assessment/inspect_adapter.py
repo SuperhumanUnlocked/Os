@@ -59,37 +59,35 @@ _OPENAI_COMPATIBLE_NO_AUTH_KEY = "not-required"
 _MODEL_INVENTORY_LIMIT = 1024 * 1024
 _PREFLIGHT_TIMEOUT_SECONDS = 10.0
 _FILE_URI_PREFIX = "file://"
-# BL-134 AP-11b WO-24. The wall-clock budget one V1 generation gets, and the one
-# execution parameter this engine owns. It travels on the engine and never
-# inside `subject_identity`, because it changes how a measurement is taken and
-# never what is measured.
+# The wall-clock budget one V1 generation gets, and the one execution parameter
+# this engine owns. It travels on the engine and never inside `subject_identity`,
+# because it changes how a measurement is taken and never what is measured.
 #
-# Why it has to exist here at all. This engine passed Inspect no request timeout,
-# so Inspect's own default fired instead -- a 600 s HTTP deadline on the model
-# client. A generation that ran longer came back as `openai.APITimeoutError` with
-# an empty completion, and an empty completion scores as a wrong answer. That
-# turns "this build is slower" into "this build is less capable", which is a
-# measurement defect twice over: throughput is already its own metric, and the
-# quality number loses points for something it does not measure. WO-23 closed
-# that on the catalog route; the six PRIVATE V1 tasks run this one and were left
-# open, so the same defect was still reachable by the same endpoint.
+# Why it exists here too. This engine passed Inspect no request timeout, so
+# Inspect's own 600 s HTTP deadline on the model client fired instead. A
+# generation that ran longer returned `openai.APITimeoutError` with an empty
+# completion, and an empty completion scores as a wrong answer -- turning "this
+# build is slower" into "this build is less capable". The catalog route was
+# closed first; the six PRIVATE V1 tasks run THIS one and were left open, so the
+# same defect stayed reachable by the same endpoint.
 #
-# The value is `catalog_engine.QUALITY_GENERATION_TIMEOUT_SECONDS`, unchanged,
-# because the binding constraint is the same one and is subject-wide rather than
-# route-wide: `max_tokens` is 65536, the slowest decode rate measured anywhere in
-# the campaign is 8.868 tok/s, so a full-length completion needs 65536 / 8.868 =
-# 7390 s, and ~7845 s once the longest measured prefill is charged on top.
-# 18000 s is 5 hours -- 2.3x that worst case, which is the margin that makes the
-# claim hold for a build slower than any measured so far. The longest V1 sample
-# on record is 210.7 s, so on this route the budget is two orders of magnitude
-# clear of normal and only ever fires when something is already wrong. Deriving a
-# tighter V1-only value from the 210.7 s figure would be deriving a budget from
-# the FASTEST route rather than the slowest generation, which is the reasoning
-# that produced the 600 s default being fixed here.
+# THE VALUE AND ITS DERIVATION ARE NOT RESTATED HERE. They are
+# `catalog_engine.QUALITY_GENERATION_TIMEOUT_SECONDS`, stated in full there, and
+# the binding constraint is subject-wide rather than route-wide -- `max_tokens`
+# against the slowest decode rate measured in the campaign -- so it governs both
+# routes unchanged. Two copies of a derivation are two things to keep true.
 #
-# Stated here rather than imported: `catalog_engine` imports this module, so the
-# dependency runs the other way and importing it back at module scope would be a
-# cycle. The two are held equal by test.
+# What IS route-specific: the longest V1 sample on record is 210.7 s, so here the
+# budget sits two orders of magnitude clear of normal and only fires when
+# something is already wrong. A tighter V1-only value derived from that 210.7 s
+# would be a budget derived from the FASTEST route rather than from the slowest
+# generation -- which is exactly the reasoning that produced the 600 s default
+# being fixed here.
+#
+# Stated as a literal rather than imported: `catalog_engine` imports this module,
+# so importing it back at module scope would be a cycle. A test holds the two
+# equal, so the duplicated NUMBER cannot drift even though the reasoning lives in
+# one place.
 V1_GENERATION_TIMEOUT_SECONDS = 18000
 
 

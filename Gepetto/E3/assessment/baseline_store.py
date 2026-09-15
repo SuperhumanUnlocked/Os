@@ -48,7 +48,6 @@ from .records import (
 BASELINE_SCHEMA_VERSION = 2
 _PACKAGE_ROOT = Path(__file__).resolve().parent
 DEFAULT_BASELINE_PATH = _PACKAGE_ROOT / "baseline" / "assessment_baseline_v1.jsonl"
-EVIDENCE_ROOT = _PACKAGE_ROOT / "evidence"
 REPOSITORY_ROOT = _PACKAGE_ROOT.parents[2]
 
 _DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
@@ -561,13 +560,13 @@ def _slot_of(record: Mapping[str, Any]) -> str:
 def validate_draw(records: Sequence[Mapping[str, Any]]) -> tuple[dict[str, Any], ...]:
     """Accept one coherent run of one subject WITHOUT binding it to an inventory.
 
-    BL-134 AP-11-V WO-21. A DRAW is a completed candidate run that votes on
-    pass/fail beside other draws of the same subject. `validate_run` cannot
-    serve as that gate: it also asks whether the run holds exactly one record
-    for every entry of an inventory THIS process can construct, and a draw taken
-    against an earlier definition of one task answers no. WO-21 has to keep such
-    a draw and drop its vote FOR THAT TASK ALONE, so the inventory-bound half of
-    the question is left to the caller and everything else is proved here:
+    A DRAW is a completed candidate run that votes on pass/fail beside other
+    draws of the same subject. `validate_run` cannot serve as that gate: it also
+    asks whether the run holds exactly one record for every entry of an inventory
+    THIS process can construct, and a draw taken against an earlier definition of
+    one task answers no. Such a draw must be kept and its vote dropped FOR THAT
+    TASK ALONE, so the inventory-bound half of the question is left to the caller
+    and everything else is proved here:
 
       * every record is a valid V1 baseline record, its own identity recomputed;
       * the run binds exactly one profile, subject, inventory and run identity;

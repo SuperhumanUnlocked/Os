@@ -61,7 +61,7 @@ DEFAULT_LEDGER_PATH = _PACKAGE_ROOT / "baseline" / "MODEL_LEDGER.md"
 
 _DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
 
-# WO-6-B1, PL ruling. The GC resolves paths EXCLUSIVELY through the record's
+# PL ruling. The GC resolves paths EXCLUSIVELY through the record's
 # `scratch_dir_name`, never through `run_id`. The wrapper's run id is
 # `run:<hex>` and `run:abc` is not a directory name on Windows -- it names an
 # alternate data stream on a file called `run` -- so a collector that built a
@@ -181,11 +181,10 @@ def _purge_precondition_met(
 ) -> bool:
     """The one condition that both lets `purge_status` move and lets the GC run.
 
-    One function, two callers, deliberately: WO-6-B left the GC gated on
-    "terminal" alone, and the PL ruling closed that -- a finished but unjudged
-    run must not lose its evidence, and "terminal implies ruled" breaks the day
-    a sixth terminal state is added. Sharing the predicate is what keeps the two
-    gates from drifting apart when that happens.
+    One function, two callers, deliberately. PL ruling: "terminal" alone must
+    not open the gate -- a finished but unjudged run must not lose its evidence,
+    and "terminal implies ruled" breaks the day a sixth terminal state is added.
+    Sharing the predicate is what keeps the two gates from drifting apart.
     """
     if run_state == RUN_STATE_IN_PROGRESS:
         return False
@@ -659,7 +658,7 @@ def collect_run_scratch(
                 f"refusing to collect {run_id!r}: its latest run state is "
                 f"{state!r}, which is not terminal"
             )
-        # THE FOURTH CONDITION (WO-6-B1, PL ruling). The subject's ACTIVE record
+        # THE FOURTH CONDITION, PL ruling. The subject's ACTIVE record
         # is the one that says whether this subject has been judged at all.
         subject = record["subject_identity"]
         judged = active[subject]
@@ -749,11 +748,10 @@ def _dimension_cell(
     metric column's `MISSING`, because it is a different kind of statement: not a
     verdict, and not an absent number.
 
-    `output_mode` narrows the selection to one mode (BL-134 AP-10-P WO-15). The
-    precedence chain below is UNCHANGED and is still the authority for what a
-    set of verdicts collapses to; the row now asks it one mode at a time, so
-    nothing is collapsed away in the first place. Called without a mode it
-    answers exactly what it always answered.
+    `output_mode` narrows the selection to one mode. The precedence chain below
+    is the authority for what a set of verdicts collapses to; the row asks it one
+    mode at a time, so nothing is collapsed away in the first place. Called
+    without a mode it answers over every mode of the dimension.
     """
     verdicts = {
         outcome["verdict"]
@@ -778,12 +776,11 @@ LEDGER_OUTPUT_MODES = ((OutputMode.FREE.value, "F"), (OutputMode.STRUCTURED.valu
 def _dereference(block: Mapping[str, Any], pointer: Any) -> str | None:
     """One task's headline number, dereferenced through its RECORDED pointer.
 
-    WO-17. This replaces a name-preference list with an alphabetical fallback,
-    and the replacement is the point rather than a refactor. That heuristic was
-    written against a hand-built fixture shaped `upstream[task][metric] = 0.6`;
-    the real block is `upstream[task][scorer]["values"][metric]["value"]`, so it
-    found no number at all on the first real record and the cell printed the
-    bare word. Repairing only the nesting would have left the worse half in
+    THE EXTERNAL TRAP: an upstream block is nested
+    `upstream[task][scorer]["values"][metric]["value"]`, not
+    `upstream[task][metric]`. A heuristic written against the flat shape finds no
+    number at all on a real record and the cell prints the bare word. Guessing a
+    metric by name would leave the worse half in
     place: `ifeval` reports `final_acc`, `inst_strict_acc`, `inst_loose_acc`,
     `prompt_strict_acc` and `prompt_loose_acc`, a preference list would have
     picked one of them on taste, and the alphabetical fallback could reach a
@@ -860,11 +857,10 @@ def _mode_cell(qualification: Mapping[str, Any], dimension: str, mode: str) -> s
 def _dimension_modes_cell(qualification: Mapping[str, Any], dimension: str) -> str:
     """Both output modes of one dimension, side by side and separately readable.
 
-    WO-15. Free and structured used to collapse into one word, which hid the
-    exact split the pair exists to expose -- a STRUCTURED task can fail on shape
-    while the FREE half of the same dimension passes, and `DimensionOutcome`
-    keeps them apart precisely so that is visible. The ledger was putting them
-    back together.
+    Collapsing the two into one word would hide the exact split the pair exists
+    to expose -- a STRUCTURED task can fail on shape while the FREE half of the
+    same dimension passes, and `DimensionOutcome` keeps them apart precisely so
+    that is visible.
 
     A mode the record holds no cell for is simply absent from the string rather
     than printed as `n/a`: five dimensions times two modes would otherwise fill
@@ -886,7 +882,7 @@ ABSENT_METRIC = "—"
 def _metric_cell(qualification: Mapping[str, Any], name: str) -> str:
     """A metric, or a statement about WHY it is not there.
 
-    WO-6-B1, PL ruling. An em dash on a LEGACY row is intended absence: nobody
+    PL ruling. An em dash on a LEGACY row is intended absence: nobody
     ever measured that profile, which is the whole point of the tier. The same
     em dash on a STACK row would be a hole dressed up as a formatting choice, so
     those say `MISSING` instead. The ledger is a view, and a view's job is to
@@ -907,11 +903,11 @@ def _metric_cell(qualification: Mapping[str, Any], name: str) -> str:
 def _sequential_ttcr_cell(qualification: Mapping[str, Any]) -> str:
     """The TTCR column, which now renders the SEQUENTIAL measurement and only it.
 
-    WO-17. This column used to be `_metric_cell(…, TTCR_METRIC)`, which scans the
-    dimension metrics for a `ttcr_seconds` key -- and every one of those comes
-    from the 8-stream quality run. On the real `ocicek` record it would have
-    printed 154.137 s, a per-sample duration containing queueing behind up to
-    seven other generations. Concept D1 says that is not latency, and a column
+    NOT `_metric_cell(…, TTCR_METRIC)`, which scans the dimension metrics for a
+    `ttcr_seconds` key -- and every one of those comes from the 8-stream quality
+    run. On the real `ocicek` record that prints 154.137 s, a per-sample duration
+    containing queueing behind up to seven other generations. Concept D1 says
+    that is not latency, and a column
     headed TTCR carrying it is the ledger asserting something nobody measured.
 
     The dimension metric is untouched and still sits in the record: it is a real
@@ -974,7 +970,7 @@ def _ledger_row(record: Mapping[str, Any]) -> str:
         # The NAME first and the identity second. A human choosing between four
         # builds reads the name; anything tracing a row back to its evidence
         # reads the identity, which is still right there and is still the
-        # identity. WO-15 added the label; it replaced nothing.
+        # identity. The label is additional, never a substitute.
         _escape(qualification["model_artifact"]),
         f"`{qualification['subject_identity'][7:19]}`",
         qualification["tier"],

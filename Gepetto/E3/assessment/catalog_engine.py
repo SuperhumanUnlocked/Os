@@ -118,8 +118,9 @@ DATASET_DIGEST_KEY = "materialized_dataset_digest"
 _EXTENSION_GROUP = "inspect_ai"
 _MODEL_FACTORY = "get_model"
 _PINNED_ASSET_STATE = "pinned"
-# The observation/output mapping schema. Unchanged by BL-134 AP-6: what a
-# persisted log maps to did not move, only what a spec pins.
+# The observation/output mapping schema, versioned separately from the spec
+# payload below: what a persisted log maps to moves independently of what a
+# spec pins.
 _SCHEMA_VERSION = 1
 # The spec payload schema, versioned separately because it did move. V1 pinned
 # one `dataset_revision`; V2 pins the upstream declaration and the materialized
@@ -138,7 +139,7 @@ _SPEC_SCHEMA_VERSION = 2
 _HEX_PIN_LITERAL = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 _DIGEST_LITERAL = re.compile(r"^sha256:[0-9a-f]{64}$")
 
-# BL-134 AP-6 WO-5-C. Connection concurrency is a Gepetto-owned execution
+# Connection concurrency is a Gepetto-owned execution
 # parameter, like `limit` and `epochs` -- not a Subject property. It used to be
 # reachable only through `AssessmentSubject.sampling_parameters`, which is the
 # wrong owner twice over: it put run control inside `subject_identity`, so two
@@ -166,8 +167,8 @@ _DIGEST_LITERAL = re.compile(r"^sha256:[0-9a-f]{64}$")
 # latency probe, the quality run is set where it finishes in reasonable
 # wall-clock.
 QUALITY_MAX_CONNECTIONS = 8
-# BL-134 AP-11a WO-23. The wall-clock budget one generation gets, and the second
-# execution parameter Gepetto owns. It travels the same channel as the connection
+# The wall-clock budget one generation gets, and the second execution parameter
+# Gepetto owns. It travels the same channel as the connection
 # limit for the same reason: it changes how a measurement is taken, never what is
 # measured, so it belongs on the engine and never inside `subject_identity`.
 #
@@ -181,7 +182,9 @@ QUALITY_MAX_CONNECTIONS = 8
 # `unsloth` on 2026-09-13, `inspect_evals/gpqa_diamond` spent ~68 minutes that
 # way and returned no usable result.
 #
-# The derivation, from measurement and not from taste:
+# THE DERIVATION, and the canonical statement of it -- `inspect_adapter`'s V1
+# budget is the same number and points here rather than restating it. From
+# measurement and not from taste:
 #
 #   * A completion cannot exceed `max_tokens`, which is 65536 subject-wide.
 #   * The slowest decode rate measured anywhere in the campaign on a generation
@@ -299,7 +302,7 @@ class CatalogTaskSpec:
     upstream_dataset_revision: str | None
     # The permutation that produced the digest. `None` means, and is only valid
     # for, a dataset no sample of which carries choices -- enforced against the
-    # real dataset in `_materialize_dataset`, since a spec alone cannot know.
+    # real dataset in `materialize_dataset`, since a spec alone cannot know.
     choice_order_seed: int | None
     # The identity. Mandatory and never `None`: a catalog run whose dataset is
     # not digested is not reproducible evidence, whatever else is pinned.
