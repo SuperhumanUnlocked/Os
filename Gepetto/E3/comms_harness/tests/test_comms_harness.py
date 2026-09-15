@@ -70,10 +70,9 @@ WORKER_LOOP_PATH = (
 # is SPARSE (1059 B, no null keys) where the SDK-bundled FastMCP 1 harness model
 # materialized all five (1749 B). Reshaped at AP-6 WO-4 under the PL policy
 # SEPARATE_CONTENT_AND_FRAMEWORK_BUDGET: three MCP views, one of them gated.
-# Rebased at BL-150 R1 (FastMCP 3 -> 4): the wire gained a top-level `title` per
-# tool, +370 B, and NOTHING else moved -- content and repo_projection are both
-# unchanged. PL ruling 2026-09-14 accepted the titles as framework structure
-# rather than suppressing them, so they are attributed, not gated.
+# Rebased again at FastMCP 3 -> 4: the wire gained a top-level `title` per tool,
+# +370 B, and nothing else moved -- content and repo_projection are unchanged.
+# Rationale and the recorded reason live at the anchor in measure.py.
 ANCHOR_MCP_CONTENT = 6766
 ANCHOR_MCP_REPO_PROJECTION = 7201
 ANCHOR_MCP_WIRE = 9110
@@ -659,10 +658,8 @@ class TestDiffVerdict:
         # The case the whole policy exists for: a FastMCP release adds a
         # protocol field, the wire grows, no Gepetto text moved. This must be
         # visible and must NOT breach the ceiling.
-        # Synthetic: +160 B of framework growth on top of whatever the current
-        # anchor is. The absolutes track the anchor (BL-150 R1: wire 9110,
-        # structure 2344); the +160 delta the assertions below check is the
-        # scenario and does not move.
+        # The absolutes are derived from the anchor so this scenario survives
+        # the next rebase; the +160 delta the assertions check IS the scenario.
         candidate = _measurement()
         for segment in candidate["segments"]:
             if segment["segment"] == "wire":

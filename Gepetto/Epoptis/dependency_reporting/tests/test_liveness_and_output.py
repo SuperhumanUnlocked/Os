@@ -358,16 +358,11 @@ def test_both_views_show_a_capped_row(tmp_path, monkeypatch):
     2026-09-11). That is a ninth `==` pin, so it arrives here capped for the same
     structural reason as the others, taking the list from eight names to nine.
 
-    BL-150 AP-1 moved fastmcp's ceiling from `<4` to `>=4.0.3,<5` (FastMCP 4 /
-    MCP SDK 2). The LIST below is unchanged -- a range ceiling is still a
-    ceiling, so fastmcp is still capped and still ninth alphabetically -- but
-    the fake upstream in `_stub_report` had to move 4.0.0 -> 5.0.0 to stay
-    above it. That is the whole tripwire: had the fake stayed at 4.0.0 this
-    row would have quietly satisfied `<5`, dropped out of the capped list, and
-    the assertion below would have reported a shape change that was really a
-    stale fixture. Beneath the bump the MCP SDK went 1.28.1 -> 2.2.0 and split
-    out a new transitive `mcp-types` 2.2.0; neither is a declaration, so
-    neither appears here.
+    BL-150 moved fastmcp's ceiling to `>=4.0.3,<5`. The list below is unchanged
+    -- a range ceiling is still a ceiling -- but the fake upstream in
+    `_stub_report` had to rise with it. Had it stayed at 4.0.0 this row would
+    have quietly satisfied `<5`, left the capped list, and the assertion below
+    would have reported a shape change that was really a stale fixture.
     """
     _inject_installed_distributions(monkeypatch)
     report = _stub_report(tmp_path, capped=True)
@@ -481,7 +476,7 @@ def _next_micro(installed: str | None) -> str:
 
     `fastmcp` is the one row this helper never answers for in the capped
     fixture: it is range-bounded, not `==` pinned, so the stub hands it an
-    explicit version above its ceiling instead (BL-150 AP-1: 5.0.0, for `<5`).
+    explicit version above its ceiling instead.
     """
     from packaging.version import InvalidVersion, Version
 
@@ -501,10 +496,9 @@ def _stub_report(tmp_path, capped=False):
             return ad.UpstreamResult(status=ad.STATUS_SOURCE_UNAVAILABLE, error="offline")
 
         def lookup_package(self, package, installed=None):  # noqa: ARG002
-            # Must sit ABOVE fastmcp's declared ceiling or the capped-row test
-            # stops testing anything. BL-150 AP-1 moved that ceiling from `<4`
-            # to `<5`, so the fake upstream moved 4.0.0 -> 5.0.0 with it; at
-            # 4.0.0 the row satisfies `<5` and silently leaves the capped list.
+            # Must sit ABOVE fastmcp's declared ceiling (`<5`) or the
+            # capped-row test stops testing anything: a fake that satisfies the
+            # ceiling drops the row out of the capped list silently.
             version = "5.0.0" if (capped and package == "fastmcp") else _next_micro(installed)
             slim = ad.slim_simple_payload(
                 _payload([version], files=[(f"{package}-{version}-py3-none-any.whl", False, "2024-03-04T05:06:07Z")])

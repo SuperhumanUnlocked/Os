@@ -862,7 +862,10 @@ _KIND_TO_ANNOTATION: dict[str, object] = {
 
 # D6: pydantic injects a `title` on every property and on the schema root
 # ("access_readArguments"). Neither is declared truth -- both are generated
-# from identifier spelling -- so they are suppressed from the wire.
+# from identifier spelling -- so they are suppressed from the inputSchema.
+# SCOPE: inputSchema only. FastMCP 4 also emits a top-level `title` on the tool
+# itself; that one is a different field, framework-owned, and accepted on the
+# wire by ruling D14 -- this flag neither reaches nor governs it.
 # REVERSIBLE: flip this one flag to False to restore pydantic's titles if
 # AP-8 finds a client (MCP Desktop) whose rendering degrades without them.
 _SUPPRESS_TITLES = True
@@ -936,6 +939,10 @@ def _strip_titles(node: object) -> None:
     Recurses the same shape the contract profile allows (`properties` values
     and `items`). No catalog schema can declare a title -- `title` is not a
     profile keyword -- so nothing declared is ever removed.
+
+    Reaches the inputSchema and nothing else. The tool's own top-level `title`
+    (FastMCP 4, accepted by D14) is not a JSON-Schema node and never passes
+    through here.
     """
     if not isinstance(node, dict):
         return

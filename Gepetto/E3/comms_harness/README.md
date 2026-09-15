@@ -141,7 +141,7 @@ baseline anchors on every run:
 |---|---|---|
 | `mcp.content` | 6 766 | **yes** |
 | `mcp.repo_projection` | 7 201 | no |
-| `mcp.wire` | 8 740 | no |
+| `mcp.wire` | 9 110 | no |
 | `worker.tools_block` | 6 784 | yes |
 
 The frozen section 2.5 ceiling is a separate table and does **not** move with
@@ -166,28 +166,38 @@ SDK-bundled FastMCP 1 to standalone FastMCP 3:
 | | Bytes | Status |
 |---|---|---|
 | **content** — name, description, inputSchema minus framework keys | 6 766 | **gated**, ceiling 6 806 |
-| **structure** — what the framework adds | 1 974 | observed |
-| **real wire** — what `tools/list` actually returns | 8 740 | observed |
+| **structure** — what the framework adds | 2 344 | observed |
+| **real wire** — what `tools/list` actually returns | 9 110 | observed |
 
 `measure` emits the structure per field in `mcp_framework_structure`; each
 figure is the marginal cost of removing exactly that field from the wire:
 
 | Field | Bytes | Note |
 |---|---|---|
-| `annotations` | 1 059 | sparse — FastMCP 3 omits unset hints entirely |
+| `annotations` | 1 059 | sparse — FastMCP omits unset hints entirely |
 | `_meta` | 480 | `{"fastmcp":{"tags":[]}}` × 15, an empty tag list per tool |
 | `additionalProperties` | 435 | `"additionalProperties":false,` × 15 |
+| `title` | 370 | framework-emitted display title per tool, accepted on the wire by D14 |
 | `unattributed` | **0** | the tripwire — nonzero means FastMCP emits a field this table does not name |
 
-What the migration actually cost: content `6 806 → 6 766` (**−40**, no
-model-facing text moved), structure `1 749 → 1 974` (**+225**), wire
-`8 555 → 8 740` (**+185**). The apparent ceiling breach was entirely
-structural, which is why the ceiling now gates content and only content.
+What that migration cost: content `6 806 → 6 766` (**−40**, no model-facing
+text moved), structure `1 749 → 1 974` (**+225**), wire `8 555 → 8 740`
+(**+185**). The apparent ceiling breach was entirely structural, which is why
+the ceiling now gates content and only content.
+
+FastMCP 3 → 4 moved the same way and confirmed the split was worth having:
+content `6 766` and `repo_projection` `7 201` did not move at all, while
+structure `1 974 → 2 344` and wire `8 740 → 9 110` both gained the same
+**+370** — fifteen top-level `title` keys the framework now emits. Attributed,
+not gated.
 
 **The D7 null-omission dock is closed by the framework, not by BL-123.**
-FastMCP 3 serializes with `exclude_none`, so the 15 all-null `title` keys —
-and every unset hint — are already absent from the wire. The pre-AP-6 harness
-model materialized them anyway and measured an object no server ever sent.
+FastMCP serializes `annotations` with `exclude_none`, so the 15 all-null
+`annotations.title` keys — and every unset hint — are absent from the wire.
+The pre-AP-6 harness model materialized them anyway and measured an object no
+server ever sent. This still holds under FastMCP 4: `annotations` carries no
+`title`. Do not confuse it with the tool's own top-level `title`, a different
+field that FastMCP 4 does emit on all 15 — that one is the +370 B row above.
 
 ---
 

@@ -178,13 +178,12 @@ class _SpyAdapter:
 
 # WIRE name -> python attribute. The keys are the MCP wire field names and are
 # what BASELINE is written in; they do not change. The values are the attribute
-# names on ToolAnnotations, which MCP SDK v2 (via fastmcp 4) renamed to
-# snake_case -- the camelCase attributes still resolve but emit a
-# FastMCPDeprecationWarning and are slated for removal (BL-150 AP-1). Reading
-# through this map keeps the assertion on wire truth while the Python-side
-# spelling follows the SDK. The adapter itself needs no equivalent change: it
-# declares annotations as plain dicts keyed by the wire names (mcp_adapter.py
-# :102-110), which never went through the renamed attributes.
+# names on ToolAnnotations, which MCP SDK v2 renamed to snake_case -- the
+# camelCase attributes still resolve but emit a FastMCPDeprecationWarning and
+# are slated for removal. Reading through this map keeps the assertion on wire
+# truth while the Python-side spelling follows the SDK. The adapter needs no
+# equivalent change: it declares annotations as plain dicts keyed by the wire
+# names (mcp_adapter.py:102-110), which never touched the renamed attributes.
 _ANNOTATION_FIELDS = {
     "title": "title",
     "readOnlyHint": "read_only_hint",
@@ -616,14 +615,13 @@ def test_axis_b_models_accept_the_richer_payload() -> None:
 
 
 # ============================================================================
-# BL-150 AP-1: the FastMCP 4 / MCP SDK 2 floor.
+# The FastMCP 4 / MCP SDK 2 floor.
 #
-# These four are version-boundary tripwires, not schema tests -- the byte-level
-# schema contract is already held by the BASELINE yardstick above. They exist
-# because the 3 -> 4 bump moved a major version under a seam that registers
-# through **meta (mcp_adapter.py:1073): an unknown or renamed kwarg there is
-# forwarded, not rejected, so a silent behaviour change is the failure mode
-# this file has to make loud.
+# Version-boundary tripwires, not schema tests -- the byte-level schema contract
+# is already held by the BASELINE yardstick above. They exist because the seam
+# registers through **meta (mcp_adapter.py:1073): an unknown or renamed kwarg
+# there is forwarded, not rejected, so a silent behaviour change is the failure
+# mode this file has to make loud.
 # ============================================================================
 
 
@@ -694,23 +692,22 @@ def test_handler_runs_on_the_caller_thread() -> None:
 def test_wire_title_is_the_humanized_canonical_name() -> None:
     """FastMCP 4 emits a top-level `title` per tool; pin its DERIVATION.
 
-    BL-150 R1 (PL ruling 2026-09-14) accepted these titles rather than
-    suppressing them: they are framework-owned display text, nothing in this
-    repository declares them, and the comms_harness attributes their 370 B as
-    structure rather than gating them as content. That acceptance is only safe
-    while the derivation stays deterministic and stays OURS to predict --
-    `access_read_multi` -> `Access Read Multi`, canonical name split on `_`
-    with each word capitalized.
-
-    So this asserts the rule, not a frozen string list: a later FastMCP that
-    humanizes differently (or starts sourcing titles from somewhere else) fails
-    here loudly, instead of silently moving 15 pieces of model-facing text and
-    the wire byte anchor with them.
+    D14 accepted these titles instead of suppressing them, and comms_harness
+    attributes their 370 B as structure. That acceptance is only safe while the
+    derivation stays deterministic and stays ours to predict, so this asserts
+    the RULE rather than a frozen string list: a later FastMCP that humanizes
+    differently, or sources titles from somewhere else, fails here loudly
+    instead of silently moving 15 pieces of model-facing text and the wire byte
+    anchor with them.
 
     Read from `to_mcp_tool()` -- the same conversion the server performs to
     answer `tools/list` -- so this is wire truth, not a Python-side attribute.
     """
+    def humanized(name: str) -> str:
+        return " ".join(part.capitalize() for part in name.split("_"))
+
     tools = _registered_tools()
+    # Guard: a vacuous loop below would pass on an empty registration.
     assert len(tools) == 15
 
     wire = {
@@ -724,9 +721,9 @@ def test_wire_title_is_the_humanized_canonical_name() -> None:
     assert missing == [], f"no top-level title on the wire for: {missing}"
 
     drifted = {
-        name: (entry["title"], " ".join(p.capitalize() for p in name.split("_")))
+        name: (entry["title"], humanized(name))
         for name, entry in wire.items()
-        if entry["title"] != " ".join(p.capitalize() for p in name.split("_"))
+        if entry["title"] != humanized(name)
     }
     assert drifted == {}, (
         "FastMCP's title derivation changed (name: (emitted, expected)): "
