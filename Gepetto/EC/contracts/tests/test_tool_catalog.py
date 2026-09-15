@@ -47,16 +47,19 @@ class TestChannelMembership:
         assert len(worker_tool_names()) == 14
 
     def test_mcp_count(self):
-        assert len(mcp_tool_names()) == 15
+        assert len(mcp_tool_names()) == 16
 
     def test_worker_is_subset_of_mcp(self):
         assert set(worker_tool_names()) <= set(mcp_tool_names())
 
     def test_mcp_only_tools(self):
-        # access_read is now projected onto the worker channel
-        # too; access_poll (internal meta-tool) is the only remaining mcp-only.
+        # access_poll is the internal meta-tool; access_edit_range is
+        # MCP+HTTP by decision -- the worker grant belongs to MK
+        # (worker_policy.yaml) and is deferred to AP-3, so the catalog does not
+        # hand it out here. Keeping it off this channel is what leaves
+        # CANONICAL_TOOLS untouched (asserted in test_tool_schema).
         mcp_only = set(mcp_tool_names()) - set(worker_tool_names())
-        assert mcp_only == {"access_poll"}
+        assert mcp_only == {"access_poll", "access_edit_range"}
 
 
 class TestWorkerProjection:

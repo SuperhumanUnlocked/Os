@@ -322,6 +322,56 @@ _CATALOG: dict[str, dict[str, Any]] = {
         "mcp_docstring": "Apply search-and-replace edits to a file; each edit gives old_text to find and new_text to put in its place. Set dry_run=true to preview without writing.",
         "mcp_hint": "destructive",
     },
+    "access_edit_range": {
+        # MCP + HTTP only. The WORKER channel is deliberately NOT granted:
+        # MK owns the worker tool grant (worker_policy.yaml tool_permissions),
+        # and widening a governed worker surface is an MK decision deferred to
+        # AP-3 -- not something an EC contract edit may do on its own. Omitting
+        # WORKER here is what keeps CANONICAL_TOOLS byte-identical, which a
+        # test asserts.
+        "channels": (MCP,),
+        "http_endpoint": "/access_edit_range",
+        "http_method": "POST",
+        "governance_fields": ["client_id"],
+        "worker_description": None,
+        # Condensed under the PL per-tool allowance ruling (BL-084 WO-1-C).
+        # Every cut is a cut to WORDING, never to guidance: this text carries
+        # strictly MORE than the pre-condensation one (which stated neither the
+        # replace-only limit nor two of the three refusal tokens) in 159 fewer
+        # bytes. "Relative path to the file" became "File to edit" because path
+        # FORM is taught once in the system prompt and repeating it per tool is
+        # the exact cost TestRootAgnostic exists to stop -- so that one is a
+        # policy alignment, not a shortened sentence.
+        "parameters": {
+            "path": {"type": "string", "description": "File to edit"},
+            "start": {"type": "integer", "description": "First line replaced, 1-based"},
+            "end": {"type": "integer", "description": "Last line replaced, inclusive"},
+            "replacement": {
+                "type": "string",
+                # Carries both limits: what an empty value does, and that the
+                # verb cannot grow the file (access_append is that tool).
+                "description": "Replaces those lines; empty deletes. No insert/append",
+            },
+            "base_sha256": {
+                "type": "string",
+                # Precondition + all three refusal tokens. Naming the tokens is
+                # what lets a model map a refusal it receives back to the
+                # argument it must change, so they are the last bytes to cut.
+                "description": (
+                    "file_sha256 from your last read. "
+                    "Refusals: stale_base, invalid_range, mixed_newlines"
+                ),
+                **_string_length_bounds("BASE_SHA256_LEN"),
+            },
+            "dry_run": {"type": "boolean", "description": "Preview, no write", "default": False},
+        },
+        "required": ["path", "start", "end", "replacement", "base_sha256"],
+        # Two sentences (D10 brevity): what it does and how it differs from
+        # access_edit, then the precondition. The access_edit contrast is the
+        # one thing no parameter description can carry.
+        "mcp_docstring": "Replace lines start..end of a file with new text, by line number not by matching text like access_edit. Needs base_sha256 from your last read.",
+        "mcp_hint": "destructive",
+    },
     "access_delete": {
         "channels": (WORKER, MCP),
         "http_endpoint": "/access_delete",

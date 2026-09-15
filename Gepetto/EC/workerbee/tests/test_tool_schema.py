@@ -381,7 +381,16 @@ class TestWriteToolNames:
         assert WRITE_TOOL_NAMES == expected
 
     def test_derived_from_manifest_mcp_hint(self):
-        """WRITE_TOOL_NAMES equals the manifest's write|destructive tools."""
+        """WRITE_TOOL_NAMES equals the manifest's write|destructive tools, as
+        restricted to this channel.
+
+        mcp_hint is a property of a TOOL, not of a channel, so the manifest
+        answers for every declared tool -- including MCP-only ones the worker
+        holds no grant for (BL-084 AP-1: access_edit_range). The counter this
+        set feeds can only ever count tools the worker can call, so the
+        intersection is the honest set. The derivation is still single-sourced
+        from mcp_hint; only the channel filter is applied on top.
+        """
         from Gepetto.EC.contracts.capability_manifest import MANIFEST
 
         derived = frozenset(
@@ -389,7 +398,9 @@ class TestWriteToolNames:
             for name, cap in MANIFEST.items()
             if cap.mcp_hint in ("write", "destructive")
         )
-        assert WRITE_TOOL_NAMES == derived
+        assert WRITE_TOOL_NAMES == derived & frozenset(CANONICAL_TOOLS)
+        # The off-channel remainder is exactly the tools the worker cannot call.
+        assert derived - WRITE_TOOL_NAMES == {"access_edit_range"}
 
     def test_is_frozenset(self):
         """WRITE_TOOL_NAMES is immutable."""

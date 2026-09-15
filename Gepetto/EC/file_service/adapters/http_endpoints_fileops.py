@@ -33,8 +33,26 @@ from pydantic import BaseModel, Field
 
 from Gepetto.EC.contracts.domains import fileops as _FILEOPS
 from Gepetto.EC.contracts.tool_catalog import param_default as _DEF
+from Gepetto.M2.flow.operation_params import (
+    DeleteParams,
+    EditDryRunParams,
+    EditParams,
+    EditRangeParams,
+    FindParams,
+    ListParams,
+    ReadFileParams,
+    ReadPreviewParams,
+    ReadRangeParams,
+    ReadTailParams,
+    SearchContentParams,
+    StatParams,
+    TreeParams,
+    WriteContentParams,
+)
+from Gepetto.M2.flow.routed_results import batch_preflight_body
 
 from .. import bounds as BOUNDS
+from ..file_ops import EditOperation
 from .http_common import (
     extract_client_id,
     routed_read_multi_entry_to_http,
@@ -51,24 +69,7 @@ from .http_deps import get_operation_router
 # the same contract declarations (AP-2).
 FIND_TYPE_VALUES = _FILEOPS.FIND_TYPE.values
 _QUERY_MIN_LEN = _FILEOPS.constraint("QUERY_LEN").minimum
-from Gepetto.M2.flow.operation_params import (
-    DeleteParams,
-    EditDryRunParams,
-    EditParams,
-    FindParams,
-    ListParams,
-    ReadFileParams,
-    ReadPreviewParams,
-    ReadRangeParams,
-    ReadTailParams,
-    SearchContentParams,
-    StatParams,
-    TreeParams,
-    WriteContentParams,
-)
-from Gepetto.M2.flow.routed_results import batch_preflight_body
-
-from ..file_ops import EditOperation
+_BASE_SHA256_LEN = _FILEOPS.constraint("BASE_SHA256_LEN").as_range
 
 # ============================================
 # Router Setup
@@ -138,6 +139,23 @@ class EditRequest(BaseModel):
     client_id: Optional[str] = None
     path: str
     edits: list[EditItem]
+    dry_run: bool = False
+
+
+class EditRangeRequest(BaseModel):
+    client_id: Optional[str] = None
+    path: str
+    start: int
+    end: int
+    replacement: str
+    # Length is the catalog-declared constraint, resolved from the same
+    # InputConstraint the MCP schema emits -- not a re-typed 64. The alphabet
+    # half ([0-9a-f]) is enforced by file_ops and answered as stale_base, so a
+    # wrong-shaped base and a stale base give the caller ONE thing to fix.
+    base_sha256: str = Field(
+        min_length=_BASE_SHA256_LEN[0],
+        max_length=_BASE_SHA256_LEN[1],
+    )
     dry_run: bool = False
 
 
@@ -256,6 +274,49 @@ async def fs_edit(
 
     result = router.route_write(
         client_id, "edit", EditParams(path=req.path, edits=operations)
+    )
+    status_code, body = routed_write_to_http(result)
+    return JSONResponse(status_code=status_code, content=body)
+
+
+@router.post("/access_edit_range")
+async def fs_edit_range(
+    req: EditRangeRequest,
+    request: Request,
+    router = Depends(get_operation_router)
+):
+    """Replace an inclusive 1-based line range — stale-safe (BL-084 AP-1).
+
+    Single path, unlike /access_edit: dry_run does NOT fork to a read action,
+    because a range preview must validate base_sha256 against the live file.
+    The router returns before mutating, so the same governed call answers both.
+
+    Body shaping is the shared renderer's, with no local rebuild: on success it
+    already carries diff + source_sha256 (and dry_run when previewing), and on
+    a typed refusal it carries failure_class plus the reason's own functional
+    fields -- invalid_range's `line_count` arrives as a top-level key, exactly
+    as it does on MCP, because both flow through filter_diagnostics.
+    """
+    client_id, error = extract_client_id(request, req.client_id)
+    if error:
+        status_code = 403 if error["status"] == "denied" else 400
+        return JSONResponse(status_code=status_code, content=error)
+
+    error = validate_client_id_for_ip(request, client_id)
+    if error:
+        return JSONResponse(status_code=403, content=error)
+
+    result = router.route_write(
+        client_id,
+        "edit_range",
+        EditRangeParams(
+            path=req.path,
+            start=req.start,
+            end=req.end,
+            replacement=req.replacement,
+            base_sha256=req.base_sha256,
+            dry_run=req.dry_run,
+        ),
     )
     status_code, body = routed_write_to_http(result)
     return JSONResponse(status_code=status_code, content=body)

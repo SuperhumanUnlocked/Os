@@ -187,7 +187,7 @@ HOLES = [c for c in MATRIX if not c.applicable]
 
 
 def test_matrix_covers_every_tool_and_projection() -> None:
-    assert len(CAT) == 15
+    assert len(CAT) == 16
     assert set(facet_model.PROJECTIONS) == {MCP, WORKER}
     assert {c.tool for c in MATRIX} <= set(CAT)
     assert {c.projection for c in MATRIX} == {MCP, WORKER}
@@ -206,14 +206,18 @@ def test_every_hole_is_justified_by_declared_topology() -> None:
 
 
 def test_holes_are_exactly_the_declared_topology_consequences() -> None:
-    """Restated independently: the only holes are access_poll (MCP-only tool)
-    and the two mcp_extra_params, all on the worker side."""
+    """Restated independently: the only holes are the MCP-only tools
+    (access_poll, access_edit_range) and the two mcp_extra_params, all on the
+    worker side."""
     assert {c.projection for c in HOLES} == {WORKER}
     off_channel = {c.tool for c in HOLES if c.hole_reason == HOLE_TOOL_OFF_CHANNEL}
     mcp_only = {
         (c.tool, c.param) for c in HOLES if c.hole_reason == HOLE_MCP_ONLY_PARAM
     }
-    assert off_channel == {"access_poll"}
+    # access_edit_range joins access_poll as MCP-only: the WORKER grant is
+    # MK's to make (worker_policy.yaml), so the catalog withholds the channel
+    # and the worker side of its cells is an off-channel hole, not a gap.
+    assert off_channel == {"access_poll", "access_edit_range"}
     assert mcp_only == {
         ("access_tree", "exclude_patterns"),
         ("access_search_content", "context_lines"),

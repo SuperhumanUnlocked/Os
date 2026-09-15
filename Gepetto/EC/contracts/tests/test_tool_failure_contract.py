@@ -421,3 +421,39 @@ def test_reject_family_remediation_has_no_path_fix_directive() -> None:
             assert phrase not in text, (
                 f"{fc.value} remediation nudges a path fix: {phrase!r}"
             )
+
+
+# Stale-safe edit-surface reasons (BL-084 AP-1 M6)
+
+
+def test_edit_surface_reasons_are_explicitly_projected() -> None:
+    """Without these entries the three tokens would still resolve -- to the
+    ('system.<token>', 'system') fallback, filing a stale base and a bad line
+    range under 'system' and hiding both from the families consumers branch on.
+    """
+    assert issue_code_and_class("stale_base") == ("file.stale_base", "write")
+    assert issue_code_and_class("invalid_range") == ("file.invalid_range", "input")
+    assert issue_code_and_class("mixed_newlines") == ("file.mixed_newlines", "target")
+
+
+def test_edit_surface_reasons_are_keyed_from_the_domain_declaration() -> None:
+    """Keyed by identity, not re-typed: the token has one source."""
+    from Gepetto.EC.contracts.domains import fileops
+
+    for reason in fileops.FAILURE_REASONS:
+        code, klass = issue_code_and_class(reason.name)
+        assert code != f"system.{reason.name}", (
+            f"{reason.name} fell through to the fallback"
+        )
+        assert klass != "system"
+
+
+def test_edit_surface_reasons_did_not_enter_the_closed_taxonomy() -> None:
+    """They are tokens, not classes. A new FailureClass member would oblige
+    MK's worker_policy.yaml to cover it (LoopControlState.from_policy), which
+    is a governance change this contract cannot make on its own."""
+    from Gepetto.EC.contracts.domains import fileops
+
+    class_values = {fc.value for fc in FailureClass}
+    for reason in fileops.FAILURE_REASONS:
+        assert reason.name not in class_values

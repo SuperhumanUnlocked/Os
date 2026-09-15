@@ -22,7 +22,9 @@
 #   facet_model, which stays free of domain constants. stdlib-only leaf:
 #   imports no Gepetto module -- contracts -> file_service is forbidden.
 #   S1 OUTPUT/safety caps (byte ceilings, scan guards) are NOT here; they are
-#   not model-facing input constraints and stay in bounds.py.
+#   not model-facing input constraints and stay in bounds.py. Also declares the
+#   stale-safe edit surface's typed refusal REASONS (BL-084 AP-1) and the exact
+#   data payload each may carry.
 # DocID: "bl122-domain-fileops-001"
 # Visibility: "Visible"
 # Calls: []
@@ -196,7 +198,34 @@ CONSTRAINTS: tuple[InputConstraint, ...] = (
         maximum=500,
         summary="Line count for the preview/tail/read_multi read families.",
     ),
+    InputConstraint(
+        # BL-084 AP-1. access_edit_range's base token is a sha256 digest in
+        # lowercase hex, so its LENGTH is exactly 64 -- both bounds, not a
+        # range. Declared here so the 64 has one source that the catalog
+        # schema, the MCP projection and file_ops' validator all resolve.
+        #
+        # The alphabet half of the rule ([0-9a-f]) is the `pattern` facet,
+        # which the meta-model declares but no projection sources yet (see
+        # capability_manifest._EMITTED_CONSTRAINT_KEYWORDS). It is enforced at
+        # runtime -- a non-hex base is refused as stale_base -- and stated in
+        # the parameter description. SHA256_HEX_PATTERN below is that rule's
+        # single source; wiring it onto the wire as a facet is a separate change
+        # to the projection layer.
+        name="BASE_SHA256_LEN",
+        parameter="base_sha256",
+        facet="string_length_bounds",
+        subject=STRING_LENGTH,
+        minimum=64,
+        maximum=64,
+        summary="Length of the access_edit_range base_sha256 token (sha256 hex).",
+    ),
 )
+
+# The admissibility rule for a base token, in JSON-Schema regex spelling.
+# `re.compile(...).fullmatch(value)` is the Python reading: the anchors are
+# redundant under fullmatch but keep the string valid as a `pattern` facet the
+# day a projection sources one.
+SHA256_HEX_PATTERN = "^[0-9a-f]{64}$"
 
 
 def _build_index() -> dict[str, InputConstraint]:
@@ -328,6 +357,109 @@ def value_set(name: str) -> ValueSet:
         raise ValueError(
             f"unknown value set {name!r}; the {TOOLSET} domain declares "
             f"{list(VALUE_SET_BY_NAME)}"
+        ) from None
+
+
+# --- typed refusal reasons for the stale-safe edit surface -----------------
+#
+# BL-084 AP-1 M6. Three refusals the edit surface can answer with, declared here
+# for the same reason the input constraints are: the token AND the data it may
+# carry are contract truth, and a producer that invents a fourth field or a
+# consumer that reads one that was never promised is then a test failure rather
+# than a surprise on the wire.
+#
+# These are REASON tokens, not FailureClass members. FailureClass is a closed
+# taxonomy whose every member must be covered by MK's worker_policy.yaml
+# loop-control table (LoopControlState.from_policy enforces it), so promoting one
+# of these to a class is a governance change, not an EC one. They sit exactly
+# where `edit_invalid` / `edit_validation_failed` already sit: explicit tokens
+# projected by tool_failure_contract._ISSUE_TAXONOMY, carried inside the existing
+# typed ValueError family until a router wires them through.
+#
+# `data_fields` is exhaustive and ordered. An empty tuple means the reason
+# carries NO data -- for `stale_base` that is load-bearing, not an omission: the
+# whole point of a base-token check is that a caller must have OBSERVED the
+# current state to act on it. Echoing the current sha in the refusal would hand
+# back the one value the check exists to demand, turning a stale write into a
+# two-call retry loop that never re-reads the file.
+
+
+@dataclass(frozen=True, slots=True)
+class FailureReason:
+    """One typed refusal token and the exact data payload it may carry."""
+
+    name: str
+    data_fields: tuple[str, ...]
+    summary: str
+
+
+STALE_BASE = FailureReason(
+    name="stale_base",
+    data_fields=(),
+    summary=(
+        "The caller's base_sha256 is absent, malformed, or does not identify the "
+        "file's current bytes. Carries no data: the current sha is deliberately "
+        "withheld so the caller must re-read rather than re-assert."
+    ),
+)
+
+INVALID_RANGE = FailureReason(
+    name="invalid_range",
+    data_fields=("line_count",),
+    summary=(
+        "The requested 1-based inclusive line range is not within the file. "
+        "Carries line_count so the caller can correct the range without a second "
+        "read; an empty file (line_count 0) has no addressable range at all."
+    ),
+)
+
+MIXED_NEWLINES = FailureReason(
+    name="mixed_newlines",
+    data_fields=(),
+    summary=(
+        "The target mixes line-terminator conventions, so an edit cannot be "
+        "re-emitted without guessing per line. The file is left untouched."
+    ),
+)
+
+FAILURE_REASONS: tuple[FailureReason, ...] = (
+    STALE_BASE,
+    INVALID_RANGE,
+    MIXED_NEWLINES,
+)
+
+
+def _index_failure_reasons() -> dict[str, FailureReason]:
+    """Index FAILURE_REASONS by token, asserting well-formedness at import."""
+    index: dict[str, FailureReason] = {}
+    for r in FAILURE_REASONS:
+        if not r.name or not r.name.strip():
+            raise ValueError(f"fileops domain: blank failure reason in {r!r}")
+        if r.name in index:
+            raise ValueError(f"fileops domain: duplicate failure reason {r.name!r}")
+        if len(set(r.data_fields)) != len(r.data_fields):
+            raise ValueError(f"fileops domain: {r.name!r} repeats a data field")
+        for field_name in r.data_fields:
+            if not field_name or not field_name.strip():
+                raise ValueError(f"fileops domain: {r.name!r} has a blank data field")
+        if not r.summary.strip():
+            raise ValueError(f"fileops domain: {r.name!r} has no summary")
+        index[r.name] = r
+    return index
+
+
+FAILURE_REASON_BY_NAME: dict[str, FailureReason] = _index_failure_reasons()
+FAILURE_REASON_NAMES: tuple[str, ...] = tuple(r.name for r in FAILURE_REASONS)
+
+
+def failure_reason(name: str) -> FailureReason:
+    """The FailureReason by token. Unknown token -> ValueError."""
+    try:
+        return FAILURE_REASON_BY_NAME[name]
+    except KeyError:
+        raise ValueError(
+            f"unknown failure reason {name!r}; the {TOOLSET} domain declares "
+            f"{list(FAILURE_REASON_NAMES)}"
         ) from None
 
 

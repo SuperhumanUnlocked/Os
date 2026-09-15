@@ -40,23 +40,25 @@ import pytest
 try:
     from .. import bounds
     from ..file_ops import (
-        FileOperations,
         ClientLimits,
-        truncate_to_bytes_safe,
+        FileOperations,
         effective_byte_cap,
+        truncate_to_bytes_safe,
     )
-    from ..path_resolver import resolve as _resolve_path, ResolvedPath
+    from ..path_resolver import ResolvedPath
+    from ..path_resolver import resolve as _resolve_path
 except ImportError:
     import sys
     sys.path.insert(0, str(Path(__file__).parent.parent))
     import bounds
     from file_ops import (
-        FileOperations,
         ClientLimits,
-        truncate_to_bytes_safe,
+        FileOperations,
         effective_byte_cap,
+        truncate_to_bytes_safe,
     )
-    from path_resolver import resolve as _resolve_path, ResolvedPath
+    from path_resolver import ResolvedPath
+    from path_resolver import resolve as _resolve_path
 
 
 def _rp(workspace, rel: str) -> ResolvedPath:
@@ -672,15 +674,18 @@ class TestCalculateFileHash:
         target = self.workspace / "hello.txt"
         target.write_text("hello", encoding="utf-8")
         # SHA256(b"hello") = 2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824
+        # Bare hex since BL-084 AP-1 M0: the "sha256:" prefix was the second
+        # spelling of a hash load_snapshot already emitted bare, and a shared
+        # drift check cannot take two spellings of its operand.
         result = FileOperations.calculate_file_hash(target)
-        assert result == "sha256:2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+        assert result == "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
 
     def test_hash_empty_file(self):
         target = self.workspace / "empty.txt"
         target.write_bytes(b"")
         # SHA256(b"") = e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
         result = FileOperations.calculate_file_hash(target)
-        assert result == "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        assert result == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 
     def test_hash_missing_file_raises(self):
         target = self.workspace / "nonexistent.txt"

@@ -163,5 +163,28 @@ class EditParams(WriteParams):
 
 
 @dataclass(frozen=True, slots=True)
+class EditRangeParams(WriteParams):
+    """Stale-safe line-range replacement (BL-084 AP-1).
+
+    `base_sha256` is the caller's proof of what it last observed -- a
+    read_file / read_range `file_sha256`, or a prior edit's `source_sha256`.
+    It is not optional and has no default: a base token that could be omitted
+    would make the stale-safety opt-in, which is the same as absent.
+
+    `dry_run` lives HERE rather than in a separate read-side params class (the
+    shape `edit` uses via EditDryRunParams) because a range edit's dry run must
+    answer against the same base check as the real thing -- a preview computed
+    without validating the base would preview an edit that cannot be applied.
+    The action stays WRITE for both; the router returns before mutating.
+    """
+    path: str
+    start: int
+    end: int
+    replacement: str
+    base_sha256: str
+    dry_run: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class DeleteParams(WriteParams):
     path: str

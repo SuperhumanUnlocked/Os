@@ -79,8 +79,11 @@ def test_bounds_reexports_resolve_identical_values() -> None:
 
 
 def test_domain_declares_the_relocated_constraints_plus_query_len() -> None:
-    """The five relocated in AP-2, plus QUERY_LEN added in AP-5 (PM ruling)."""
-    assert set(fileops.CONSTRAINT_NAMES) == set(PRE_RELOCATION_VALUES) | {"QUERY_LEN"}
+    """The five relocated in AP-2, QUERY_LEN added in AP-5 (PM ruling), and
+    BASE_SHA256_LEN added in BL-084 AP-1 for access_edit_range."""
+    assert set(fileops.CONSTRAINT_NAMES) == (
+        set(PRE_RELOCATION_VALUES) | {"QUERY_LEN", "BASE_SHA256_LEN"}
+    )
 
 
 def test_query_len_is_declared_open_ended() -> None:
@@ -220,6 +223,14 @@ CATALOG_ONE_SIDED_SITES = [
     ("access_search_content", "parameters", "query", "QUERY_LEN", "minLength", "maxLength"),
 ]
 
+# BL-084 AP-1: a two-sided STRING_LENGTH site. base_sha256 is a sha256 digest
+# in hex, so its length is not a range -- it is exactly 64, declared on both
+# sides, and the catalog resolves the declaration rather than re-typing it.
+CATALOG_CONSTRAINT_SITES.append(
+    ("access_edit_range", "parameters", "base_sha256", "BASE_SHA256_LEN",
+     "minLength", "maxLength"),
+)
+
 
 @pytest.mark.parametrize(
     "tool,bucket,param,constraint,low_kw,high_kw", CATALOG_CONSTRAINT_SITES
@@ -295,7 +306,12 @@ def test_manifest_bounds_keys_split_into_domain_and_safety_caps() -> None:
     safety_caps = {"BATCH_BYTE_CEILING", "MAX_SCANNED_ENTRIES"}
     assert referenced - safety_caps <= set(fileops.CONSTRAINT_NAMES)
     assert not safety_caps & set(fileops.CONSTRAINT_NAMES)
-    assert set(fileops.CONSTRAINT_NAMES) - (referenced - safety_caps) == {"QUERY_LEN"}
+    # BASE_SHA256_LEN joins QUERY_LEN in the same legitimate absence: it is
+    # enforced directly from the contract by both adapters and is not
+    # re-exported through bounds.py, so no _BOUNDS_KEYS entry names it.
+    assert set(fileops.CONSTRAINT_NAMES) - (referenced - safety_caps) == {
+        "QUERY_LEN", "BASE_SHA256_LEN",
+    }
 
 
 # Self-validation
@@ -382,3 +398,53 @@ def test_meta_model_core_carries_no_domain_values() -> None:
     assert not assigned & set(PRE_RELOCATION_VALUES), (
         f"facet_model assigns domain constant(s) {assigned & set(PRE_RELOCATION_VALUES)}"
     )
+
+
+# Typed refusal reasons for the stale-safe edit surface (BL-084 AP-1 M6)
+
+
+def test_domain_declares_the_three_edit_refusal_reasons() -> None:
+    assert set(fileops.FAILURE_REASON_NAMES) == {
+        "stale_base", "invalid_range", "mixed_newlines",
+    }
+
+
+def test_invalid_range_carries_line_count_and_nothing_else() -> None:
+    """The caller needs line_count to correct the range without a second read;
+    anything more would be surface nobody declared."""
+    assert fileops.INVALID_RANGE.data_fields == ("line_count",)
+
+
+def test_stale_base_carries_no_data_fields() -> None:
+    """Load-bearing, not an omission: echoing the current sha would hand back
+    the one value the check exists to demand, so a caller could satisfy it by
+    copying the refusal instead of re-reading the file."""
+    assert fileops.STALE_BASE.data_fields == ()
+
+
+def test_mixed_newlines_carries_no_data_fields() -> None:
+    assert fileops.MIXED_NEWLINES.data_fields == ()
+
+
+def test_failure_reasons_are_not_failure_classes() -> None:
+    """These are reason TOKENS. FailureClass is closed and every member of it
+    must be covered by MK's worker_policy loop-control table, so promoting one
+    of these is a governance change, not an EC one."""
+    from Gepetto.EC.contracts.tool_failure_contract import FailureClass
+
+    class_values = {fc.value for fc in FailureClass}
+    assert not (set(fileops.FAILURE_REASON_NAMES) & class_values)
+
+
+def test_failure_reason_lookup_is_fail_closed() -> None:
+    assert fileops.failure_reason("stale_base") is fileops.STALE_BASE
+    with pytest.raises(ValueError, match="unknown failure reason"):
+        fileops.failure_reason("no_such_reason")
+
+
+def test_every_failure_reason_is_well_formed() -> None:
+    for r in fileops.FAILURE_REASONS:
+        assert r.name and r.name.strip()
+        assert r.summary.strip()
+        assert len(set(r.data_fields)) == len(r.data_fields)
+        assert all(f and f.strip() for f in r.data_fields)

@@ -23,8 +23,11 @@
 
 """Tool-failure contract: the shared failure vocabulary and its pure projections.
 
-stdlib-only leaf: imports nothing from workerbee, file_service, or M2, so it
-can never re-acquire a cross-domain cycle. Consumers import top-down from here
+Domain leaf: imports nothing from workerbee, file_service, or M2, so it can
+never re-acquire a cross-domain cycle. Its one Gepetto import is the sibling
+contracts.domains.fileops -- itself stdlib-only -- so the edit-surface reason
+tokens are keyed by identity rather than re-typed here; that is the same
+direction tool_catalog already takes. Consumers import top-down from here
 (workerbee result/decode/loop; the M2 operation_router for the denied-reason
 map absorbed in AP2).
 
@@ -36,6 +39,13 @@ literal.
 """
 from dataclasses import dataclass
 from enum import Enum
+
+# Sibling contract module, itself a stdlib-only leaf: importing it keeps the
+# stale-safe edit reason tokens single-sourced instead of re-typed here. The
+# "stdlib-only leaf" property this module claims is about workerbee /
+# file_service / M2 -- contracts -> contracts.domains is the same direction
+# tool_catalog already takes.
+from Gepetto.EC.contracts.domains import fileops as _fileops
 
 
 class Outcome(str, Enum):
@@ -410,6 +420,18 @@ _ISSUE_TAXONOMY: dict[str, tuple[str, str]] = {
     # outside the enum): explicit, not the generic fallback. ---
     "edit_invalid": ("file.edit_invalid", "write"),
     "edit_validation_failed": ("file.edit_validation_failed", "write"),
+    # --- Stale-safe edit-surface reasons (BL-084 AP-1 M6), declared in
+    # contracts.domains.fileops and keyed here by identity, not re-typed.
+    # Registered as TOKENS, not FailureClass members, for the same reason the
+    # edit_* pair above is: the enum is closed and every member of it must be
+    # covered by MK's worker_policy loop-control table, so promoting one of these
+    # is a governance change. Without these three entries they would still
+    # resolve -- to the ("system.<token>", "system") fallback, which would file a
+    # stale base and a bad line range under "system" and hide both from the write
+    # and input families the consumers actually branch on. ---
+    _fileops.STALE_BASE.name: ("file.stale_base", "write"),
+    _fileops.INVALID_RANGE.name: ("file.invalid_range", "input"),
+    _fileops.MIXED_NEWLINES.name: ("file.mixed_newlines", "target"),
     # --- ConfirmationHub 2-value recovery-hint literal (operation_result.py)
     # that leaks onto the EC wire via _route_poll_hub 'failed' (Part D finding):
     # mapped explicitly to the write family, NOT the generic fallback. ---

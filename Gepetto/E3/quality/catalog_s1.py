@@ -347,6 +347,11 @@ def s1_families() -> tuple[EvidenceFamily, ...]:
                 "Gepetto/EC/file_service/access_service.py",
                 "Gepetto/EC/file_service/adapters/http_endpoints_ops_pending.py",
                 "Gepetto/EC/file_service/pending_maintenance.py",
+                # The BL-084 AP-1 suites are MEMBERS below but deliberately not
+                # triggers: this Family's trigger list is pinned by
+                # test_consumer_containment.TRIGGER_PINS, and widening it is a
+                # containment decision that belongs to whoever owns that pin,
+                # not to the WO that adds evidence.
                 "Gepetto/EC/file_service/tests/test_mcp_edit.py",
                 "Gepetto/EC/file_service/tests/test_write_executor.py",
                 "Gepetto/EC/file_service/write_executor.py",
@@ -356,6 +361,20 @@ def s1_families() -> tuple[EvidenceFamily, ...]:
                 _pytest_member("Gepetto/EC/file_service/tests/test_http_adapter.py::TestOpsReadEndpoints", MemberRole.WIRING),
                 _pytest_member("Gepetto/EC/file_service/tests/test_write_executor.py"),
                 _pytest_member("Gepetto/EC/file_service/tests/test_mcp_edit.py"),
+                # BL-084 AP-1. ORACLE, not WIRING: these two do not merely
+                # exercise the pending/write surfaces, they assert this
+                # Family's property directly -- that a write is applied only to
+                # the bytes it was computed from (pre-hash), that what the
+                # operator approved is what reaches disk (staged content), and
+                # that the file's own line endings survive the round trip
+                # (final-file integrity). The first covers the file_ops half,
+                # the second the router/Hub/adapter half.
+                _pytest_member(
+                    "Gepetto/EC/file_service/tests/test_bl084_ap1_stale_safe_edit.py"
+                ),
+                _pytest_member(
+                    "Gepetto/EC/file_service/tests/test_bl084_ap1_dispatch_and_wire.py"
+                ),
                 # BL-138 AP-3c WO-4. The three suites that read the pending and
                 # write surfaces without naming either oracle above. Measured on
                 # `fd1739a0`: `write_executor.py` planned T1 over 35 nodes and

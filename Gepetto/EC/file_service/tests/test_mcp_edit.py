@@ -23,6 +23,11 @@
 
 from unittest.mock import patch
 
+# target_pre_hash is bare 64 lowercase hex since BL-084 AP-1 M0 unified the
+# two hash spellings; the validator is the contract-bound one, not a re-typed
+# format check here.
+from Gepetto.EC.file_service.file_ops import is_sha256_hex
+
 from .conftest import create_session
 
 
@@ -129,7 +134,7 @@ class TestEditWriteFlow:
 
         assert len(requests_captured) == 1
         assert requests_captured[0]['target_pre_hash'] is not None
-        assert requests_captured[0]['target_pre_hash'].startswith('sha256:')
+        assert is_sha256_hex(requests_captured[0]['target_pre_hash'])
         assert 'hashed' in requests_captured[0]['content']
         assert 'hash me' not in requests_captured[0]['content']
 

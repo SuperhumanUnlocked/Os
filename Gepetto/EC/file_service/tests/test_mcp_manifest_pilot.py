@@ -113,6 +113,21 @@ from Gepetto.EC.workerbee.tool_schema import CANONICAL_TOOLS
 #     both were universal rules restated per tool.
 # access_stat's exists:false sentence is worker-only, so it does not appear here.
 #
+# BL-084 AP-1 WO-1-C then CONDENSED that tool's text (996 -> 837 B authored
+# content) under the PL per-tool allowance ruling. Only the access_edit_range
+# entry moved; every other entry below is still byte-identical to its BL-132
+# form. This baseline is a MIRROR of the catalog, so it rebases with the
+# declared catalog change exactly as the comms_harness anchors do -- it detects
+# UNdeclared drift, and this drift is the one this WO declares.
+#
+# BL-084 AP-1 added ONE TOOL, access_edit_range -- an addition, not a rebase:
+# every pre-existing entry below is byte-identical to its BL-132 form, which is
+# what keeps this baseline a drift guard rather than a snapshot that is
+# regenerated whenever it complains. The new entry is the first to carry
+# minLength/maxLength on the MCP wire (base_sha256 is a sha256 digest in hex,
+# so its length is exactly 64, resolved from the BASE_SHA256_LEN declaration).
+# The schema fingerprint moves with it, by design.
+#
 # BL-132 AP-6 rebased it once more, ONE declared key, no prose:
 #   + `additionalProperties: false` on every tool's inputSchema ROOT.
 # The MCP presentation boundary moved from the MCP SDK's bundled FastMCP 1
@@ -130,6 +145,7 @@ _BASELINE_JSON = r"""
   "access_append": {"annotations": {"destructiveHint": false, "idempotentHint": false, "openWorldHint": false, "readOnlyHint": false, "title": null}, "description": "Append content to the end of an existing file.", "inputSchema": {"additionalProperties": false, "properties": {"content": {"description": "Content to append", "type": "string"}, "path": {"description": "Relative path of the file to append to", "type": "string"}}, "required": ["path", "content"], "type": "object"}},
   "access_delete": {"annotations": {"destructiveHint": true, "idempotentHint": false, "openWorldHint": false, "readOnlyHint": false, "title": null}, "description": "Delete a file. Directories are not supported.", "inputSchema": {"additionalProperties": false, "properties": {"path": {"description": "Relative path to the file to delete", "type": "string"}}, "required": ["path"], "type": "object"}},
   "access_edit": {"annotations": {"destructiveHint": true, "idempotentHint": false, "openWorldHint": false, "readOnlyHint": false, "title": null}, "description": "Apply search-and-replace edits to a file; each edit gives old_text to find and new_text to put in its place. Set dry_run=true to preview without writing.", "inputSchema": {"additionalProperties": false, "properties": {"dry_run": {"default": false, "description": "If true, returns preview/diff without writing", "type": "boolean"}, "edits": {"description": "List of edits, each with old_text and new_text", "items": {"properties": {"new_text": {"type": "string"}, "old_text": {"type": "string"}}, "required": ["old_text", "new_text"], "type": "object"}, "type": "array"}, "path": {"description": "Relative path to the file", "type": "string"}}, "required": ["path", "edits"], "type": "object"}},
+  "access_edit_range": {"annotations": {"destructiveHint": true, "idempotentHint": false, "openWorldHint": false, "readOnlyHint": false, "title": null}, "description": "Replace lines start..end of a file with new text, by line number not by matching text like access_edit. Needs base_sha256 from your last read.", "inputSchema": {"additionalProperties": false, "properties": {"base_sha256": {"description": "file_sha256 from your last read. Refusals: stale_base, invalid_range, mixed_newlines", "maxLength": 64, "minLength": 64, "type": "string"}, "dry_run": {"default": false, "description": "Preview, no write", "type": "boolean"}, "end": {"description": "Last line replaced, inclusive", "type": "integer"}, "path": {"description": "File to edit", "type": "string"}, "replacement": {"description": "Replaces those lines; empty deletes. No insert/append", "type": "string"}, "start": {"description": "First line replaced, 1-based", "type": "integer"}}, "required": ["path", "start", "end", "replacement", "base_sha256"], "type": "object"}},
   "access_find": {"annotations": {"destructiveHint": null, "idempotentHint": null, "openWorldHint": false, "readOnlyHint": true, "title": null}, "description": "Find files or directories by glob pattern on the name, not the content. Glob pattern matched case-insensitively against entry names; returned paths preserve actual casing.", "inputSchema": {"additionalProperties": false, "properties": {"max_results": {"default": 20, "description": "Maximum matches to return", "maximum": 100, "minimum": 1, "type": "integer"}, "path": {"default": ".", "description": "Directory to search under, i.e. the search root", "type": "string"}, "pattern": {"default": "*", "description": "Glob pattern matched case-insensitively against entry names, e.g. '*.py'; returned paths preserve actual casing", "type": "string"}, "type": {"default": "any", "description": "Filter by entry type", "enum": ["any", "file", "directory"], "type": "string"}}, "type": "object"}},
   "access_list": {"annotations": {"destructiveHint": null, "idempotentHint": null, "openWorldHint": false, "readOnlyHint": true, "title": null}, "description": "List directory contents for a relative path.", "inputSchema": {"additionalProperties": false, "properties": {"path": {"description": "Relative path to the directory", "type": "string"}}, "required": ["path"], "type": "object"}},
   "access_poll": {"annotations": {"destructiveHint": null, "idempotentHint": null, "openWorldHint": false, "readOnlyHint": true, "title": null}, "description": "Poll the status of a pending operation by request_id.\n\nUse this when a previous tool call returned status='pending_confirmation'\nor status='session_required' with a request_id in meta. Returns the\ncurrent state of the operation.\n\nOn approved (read-session): meta.repeat_original_call=True signals\nthat you should repeat the original read tool call with the same\nparameters; the now-active session will deliver the file content.\n\nOn success (write): the executed operation result is in data.\nOn pending: meta.retry_after_seconds suggests when to poll again.\nOn denied/rejected/expired/error: terminal, do not retry.", "inputSchema": {"additionalProperties": false, "properties": {"request_id": {"description": "request_id of the pending operation to poll", "type": "string"}}, "required": ["request_id"], "type": "object"}},
@@ -385,9 +401,9 @@ def _regenerated_tools():
     return {t.name: t for t in tools}
 
 
-def test_guard2_regeneration_byte_identical_all_15() -> None:
+def test_guard2_regeneration_byte_identical_all_16() -> None:
     # GUARD #2: a signature rebuilt from mcp_signature regenerates a canonical
-    # snapshot byte-identical to the frozen baseline, for ALL 15 tools.
+    # snapshot byte-identical to the frozen baseline, for ALL 16 tools.
     # Any failure => a field is missing from the manifest source.
     tools = _regenerated_tools()
     assert set(tools) == set(BASELINE)
@@ -636,7 +652,7 @@ def test_fastmcp_major_is_at_least_4() -> None:
 def test_registration_yields_exactly_fifteen_tools() -> None:
     """15 tools through 1 seam. A drop here means registration silently skipped."""
     tools = _registered_tools()
-    assert len(tools) == 15, f"expected 15 registered tools, got {len(tools)}"
+    assert len(tools) == 16, f"expected 16 registered tools, got {len(tools)}"
     assert set(tools) == set(_DISPATCH), "registered set != dispatch map"
 
 
@@ -708,7 +724,7 @@ def test_wire_title_is_the_humanized_canonical_name() -> None:
 
     tools = _registered_tools()
     # Guard: a vacuous loop below would pass on an empty registration.
-    assert len(tools) == 15
+    assert len(tools) == 16
 
     wire = {
         name: tool.to_mcp_tool().model_dump(

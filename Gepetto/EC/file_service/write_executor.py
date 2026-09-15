@@ -12,11 +12,12 @@
 # Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
-#   Executes write/append/edit/delete via one content-agnostic core
-#   (_execute_core: resolve -> target pre-hash -> mutate) plus two thin
-#   adapters: execute_from_event (pending; reads the payload temp-file) and
-#   execute_from_content (auto; content already in memory, no pre-hash).
-#   Workspace-stateless: resolves against the request-time per-client root.
+#   Executes write/append/edit/edit_range/delete via one content-agnostic
+#   core (_execute_core: resolve -> drift guard -> mutate) plus two thin
+#   adapters: execute_from_event (pending; reads the payload bytes) and
+#   execute_from_content (auto; content already in memory). Both run the SAME
+#   expected_sha256 drift guard. Workspace-stateless: resolves against the
+#   request-time per-client root.
 # DocID: "d5e6f7a8b901234567890abcdef12345"
 # Visibility: "Visible"
 # Calls:
@@ -27,17 +28,31 @@
 
 """Write Executor - Approved Operation Execution.
 
-One path (_execute_core: resolve -> target pre-hash -> mutate) for
-write/append/edit/delete, via two adapters: execute_from_event (pending; reads
-the payload temp-file) and execute_from_content (auto; in-memory, no pre-hash).
+One path (_execute_core: resolve -> drift guard -> mutate) for
+write/append/edit/edit_range/delete, via two adapters: execute_from_event
+(pending; reads the payload bytes) and execute_from_content (auto; in-memory).
 Failures carry a typed reason_code (router consumes as fields) plus
 failure_class (Hub maps to failed/<class>). Stateless: target resolved via
 PathResolver against current_client_root.
+
+ONE drift guard, one carrier (BL-084 AP-1 M3):
+
+  expected_sha256   bare 64 lowercase hex over the target's raw bytes,
+                    compared via file_ops.calculate_file_hash. The pending
+                    path passes its recorded target_pre_hash into it; the auto
+                    path passes the sha of the snapshot the content was
+                    materialized from. Refusals withhold the current sha.
+
+WO-1-A had two guards here, one per path, in two hash spellings. M0 proved
+them the same digest over the same raw bytes, so WO-1-B unified the spelling
+and collapsed them: a drift guard with two implementations is a guard with two
+behaviours to keep in step.
 """
 
 from pathlib import Path
 from typing import Dict, Optional
 
+from Gepetto.EC.contracts.domains import fileops as _fileops
 from Gepetto.EC.file_service.file_ops import (
     FileOperations,
     PathValidationError,
@@ -54,13 +69,19 @@ from Gepetto.EC.file_service.path_resolver import (
 # integrity failure from a hash mismatch.
 TARGET_GONE_REASON_PREFIX = "target_gone:"
 
+# The snapshot-drift reason_code, bound by identity to the contract declaration
+# so the executor and file_ops' edit_range answer a stale base with the SAME
+# token (BL-084 AP-1 M6). Registered in tool_failure_contract._ISSUE_TAXONOMY.
+STALE_BASE_REASON = _fileops.STALE_BASE.name
+
 
 class WriteExecutor:
     """
     Executes approved write/append/edit/delete operations.
 
     Verification split: the Hub verifies what it holds (payload integrity);
-    this executor verifies what it touches (target pre-hash) and mutates.
+    this executor verifies what it touches (the target's current bytes) and
+    mutates.
     """
 
     def __init__(self, file_ops: FileOperations):
@@ -77,6 +98,11 @@ class WriteExecutor:
 
         event keys: action, path, current_client_root, payload_file
         (absolute; None for delete), target_pre_hash (optional).
+
+        `target_pre_hash` is handed straight to the shared `expected_sha256`
+        guard (BL-084 AP-1 M3): since M0 unified the spelling, approval and
+        auto-execute run the SAME drift check on the same kind of token, and
+        the pending path no longer has a private one to drift from.
         """
         action = event["action"]
         path = event["path"]
@@ -95,14 +121,20 @@ class WriteExecutor:
                     "error": f"Action '{action}' requires payload but payload_file is None",
                 }
             # payload_file arrives absolute (the Hub owns the payload dir).
-            content = Path(payload_file).read_text(encoding="utf-8")
+            #
+            # read_bytes + explicit decode, never read_text (BL-084 AP-1 M3):
+            # read_text applies universal-newline translation, so a CRLF payload
+            # the Hub stored came back with its terminators rewritten to LF and
+            # the approved write did not reproduce the bytes the edit had
+            # materialized. The Hub now stores bytes; this reads them back.
+            content = Path(payload_file).read_bytes().decode("utf-8")
 
-        return self._execute_core(
+        return self.execute_from_content(
             action=action,
             path=path,
             current_client_root=current_client_root,
             content=content,
-            target_pre_hash=target_pre_hash,
+            expected_sha256=target_pre_hash,
         )
 
     def execute_from_content(
@@ -111,20 +143,27 @@ class WriteExecutor:
         path: str,
         current_client_root: Optional[str],
         content: Optional[str],
+        expected_sha256: Optional[str] = None,
     ) -> Dict:
         """Auto-approve path: content already in memory, no payload temp-file.
 
-        target_pre_hash is None: auto-approved writes execute synchronously
-        right after the access decision, so there is no approval/queue window
-        and thus no target-drift to guard against. If this path ever becomes
-        async/queued/retried, the caller MUST supply a target_pre_hash.
+`expected_sha256` (optional, default None) is the 64 lowercase hex sha
+        of the raw bytes the content was derived FROM. When supplied, the
+        target's raw bytes are re-hashed immediately before the write and the
+        operation is refused on any difference, so the window between
+        materializing content_after and writing it is closed rather than merely
+        narrow. Since M0 unified the hash spelling, a recorded target_pre_hash
+        is the same kind of token and the pending adapter passes it straight in.
+
+        Omitted, behaviour is exactly what it was: a caller with no drift window
+        to guard passes nothing and no hash is read.
         """
         return self._execute_core(
             action=action,
             path=path,
             current_client_root=current_client_root,
             content=content,
-            target_pre_hash=None,
+            expected_sha256=expected_sha256,
         )
 
     def _execute_core(
@@ -133,9 +172,9 @@ class WriteExecutor:
         path: str,
         current_client_root: Optional[str],
         content: Optional[str],
-        target_pre_hash: Optional[str],
+        expected_sha256: Optional[str] = None,
     ) -> Dict:
-        """Single execution path: P0 resolve -> P1 target pre-hash -> P2 mutate.
+        """Single execution path: P0 resolve -> P1 drift guard -> P2 mutate.
 
         Content-agnostic: callers supply content already in memory (None for
         delete). Returns the classified result shape (success, or a typed
@@ -155,33 +194,40 @@ class WriteExecutor:
                 "details": {"path": path},
             }
 
-        # P1: target pre-hash. None -> skip (auto path has no drift window).
-        #   target absent at exec -> proceed (race tolerated, recorded);
-        #   mismatch -> integrity failure BEFORE any mutation.
+        # P1: target drift guard -- ONE check, both paths (BL-084 AP-1 M3).
+        #
+        # Until WO-1-B there were two: the pending path compared a
+        # "sha256:<hex>" target_pre_hash via calculate_file_hash, and the auto
+        # path compared a bare-hex expected_sha256 via load_snapshot. M0 proved
+        # those are the same digest over the same raw bytes in two spellings, so
+        # the spellings were unified (calculate_file_hash now returns bare hex)
+        # and the two branches collapsed into this one. A drift guard that runs
+        # two implementations is a guard with two behaviours to keep in step;
+        # approval and auto-execute now demonstrably run the same one.
+        #
+        # None -> skip: a caller with no drift window to guard passes nothing.
+        #   target absent -> target_gone. A pre-hash asserts a known prior
+        #     state, so an absent target is drift, not a create opportunity:
+        #     fail before any mutate so no stale content is (re)written.
+        #   mismatch -> stale_base.
+        # Both stay in the INTEGRITY family and NEITHER is operation_failed: a
+        # drifted target is not a failed operation, it is an operation that was
+        # correctly refused, and one token for both would file drift under the
+        # same word as a disk error.
+        #
+        # The mismatch payload carries NO current sha -- the rule
+        # contracts.domains.fileops.STALE_BASE declares. Handing back the value
+        # the check exists to demand would let a caller satisfy it by echo
+        # instead of by re-reading, which is exactly the stale write this guard
+        # exists to stop.
+        #
         # OSError/PermissionError on the hash read propagate.
-        if target_pre_hash:
+        if expected_sha256:
             abs_target = resolved.absolute
-            if abs_target.exists():
-                actual = self.file_ops.calculate_file_hash(abs_target)
-                if actual != target_pre_hash:
-                    return {
-                        "status": "error",
-                        "failure_class": "integrity",
-                        "reason_code": "operation_failed",
-                        "error": "Target file changed since request (retry with new request)",
-                        "details": {
-                            "expected": target_pre_hash,
-                            "actual": actual,
-                            "path": str(abs_target),
-                        },
-                    }
-            else:
-                # pre_hash asserts a known prior state; an absent target is drift,
-                # not a create opportunity. Fail before any mutate so no stale
-                # content is (re)written.
+            if not abs_target.exists():
                 target_gone_reason = (
                     TARGET_GONE_REASON_PREFIX
-                    + " target existed at approval/materialization time,"
+                    + " target existed at materialization time,"
                     " absent at execution"
                 )
                 return {
@@ -190,6 +236,21 @@ class WriteExecutor:
                     "reason_code": "target_gone",
                     "reason": target_gone_reason,
                     "error": target_gone_reason,
+                    "details": {"path": str(abs_target)},
+                }
+            # calculate_file_hash, not load_snapshot: this is an identity check
+            # on raw bytes, so it must not decode. A target that drifted into
+            # non-UTF-8 has still drifted, and must be reported as drift rather
+            # than raise out of the guard.
+            if self.file_ops.calculate_file_hash(abs_target) != expected_sha256:
+                return {
+                    "status": "error",
+                    "failure_class": "integrity",
+                    "reason_code": STALE_BASE_REASON,
+                    "error": (
+                        "Target file changed after this write was prepared; "
+                        "re-read the file and rebuild the call"
+                    ),
                     "details": {"path": str(abs_target)},
                 }
 
@@ -234,9 +295,12 @@ class WriteExecutor:
                 self.file_ops.write_file(resolved, content)
             elif action == "append":
                 self.file_ops.append_file(resolved, content)
-            elif action == "edit":
-                # Hub/router materialize content_after; edit is mechanically an
-                # overwrite with the post-edit text. Single mapping point.
+            elif action in ("edit", "edit_range"):
+                # Hub/router materialize content_after; both edit shapes are
+                # mechanically an overwrite with the post-edit text. Single
+                # mapping point. write_file is byte-exact since M4, so the
+                # target's own newline convention -- which the edit paths went
+                # to the trouble of preserving -- survives the write.
                 self.file_ops.write_file(resolved, content)
             else:
                 return {

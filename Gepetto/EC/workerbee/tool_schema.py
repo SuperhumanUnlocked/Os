@@ -51,7 +51,16 @@ ALL_TOOL_NAMES: list[str] = sorted(CANONICAL_TOOLS.keys())
 # capability manifest's mcp_hint (write | destructive) -- no longer hardcoded.
 # The derived set is pinned to the hardcode by an equality guard in
 # the worker tests; a divergence there is real drift (a finding), not a bug.
-WRITE_TOOL_NAMES: frozenset[str] = write_tool_names()
+#
+# Intersected with THIS channel's tools (BL-084 AP-1). mcp_hint is a property of
+# a tool, not of a channel, so write_tool_names() answers for every tool the
+# catalog declares -- including MCP-only ones like access_edit_range, which the
+# worker has no grant for and can never call. The only consumer is worker_loop's
+# per-task write-ops counter, which can only ever count tools in CANONICAL_TOOLS,
+# so a name outside it is unreachable surface rather than a budget. Restricting
+# here keeps mcp_hint the single source of WHAT is mutating while letting the
+# worker channel say WHICH of those it actually exposes.
+WRITE_TOOL_NAMES: frozenset[str] = write_tool_names() & frozenset(CANONICAL_TOOLS)
 
 
 # Canonical facet keywords this projection copies onto the wire, beyond the

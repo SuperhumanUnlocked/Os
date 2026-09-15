@@ -196,13 +196,14 @@ def test_route_write_action_param_mismatch() -> None:
 
 
 def test_route_write_edit_dispatches_to_edit_helper() -> None:
-    """Edit action is routed through _dispatch_edit (smoke test)."""
+    """Edit action is routed through the shared materialized-edit dispatcher."""
     router, _, file_ops, _ = _make_router(decision=_make_decision("allow"))
     file_ops.edit_file.return_value = {
         "path": "x",
         "content_after": "new",
         "diff": "-a\n+b",
         "edits_applied": 1,
+        "source_sha256": "a1" * 32,
     }
     from Gepetto.EC.file_service.file_ops import EditOperation
 
@@ -628,12 +629,20 @@ def test_route_write_pending_write_append_meta_no_target_pre_hash(action, params
 # ----------------------------------------------------------------------
 
 
+_SOURCE_SHA = "a1" * 32
+
+
 def _edit_result(content_after="new content", diff="-old\n+new"):
+    """The shape file_ops.edit_file returns. source_sha256 is not optional: it
+    is the token the router hands to the executor (auto) or the Hub (pending)
+    as the drift guard, so a fake without it would be a fake of a
+    materialization that could not be guarded at all."""
     return {
         "path": "x",
         "content_after": content_after,
         "diff": diff,
         "edits_applied": 1,
+        "source_sha256": _SOURCE_SHA,
     }
 
 
@@ -654,11 +663,14 @@ def test_route_write_edit_auto_approve_success() -> None:
     assert result.outcome == "success"
     assert result.data["diff"] == "-old\n+new"
     assert result.data["edits_applied"] == 1
-    # Executor receives the materialized content_after under action='edit'.
+    assert result.data["source_sha256"] == _SOURCE_SHA
+    # Executor receives the materialized content_after under action='edit',
+    # guarded by the sha of the snapshot it was materialized FROM (BL-084 M2).
     router._write_executor.execute_from_content.assert_called_once()
     call_kwargs = router._write_executor.execute_from_content.call_args.kwargs
     assert call_kwargs["action"] == "edit"
     assert call_kwargs["content"] == "new content"
+    assert call_kwargs["expected_sha256"] == _SOURCE_SHA
     # Router no longer writes content_after directly via file_ops on the auto path.
     assert not file_ops.write_file.called
 
@@ -684,7 +696,9 @@ def test_route_write_edit_pending_creates_hub_request_with_edit_action() -> None
     call_kwargs = hub.create_request.call_args.kwargs
     assert call_kwargs["action"] == "edit"   # edit verbatim
     assert call_kwargs["content"] == "new c"
-    assert call_kwargs["target_pre_hash"] is not None
+    # The SAME token the auto path guards on -- one materialization, one base,
+    # so approval cannot apply an edit to bytes the edit was not computed from.
+    assert call_kwargs["target_pre_hash"] == _SOURCE_SHA
     # write_file NOT called in pending path.
     assert not file_ops.write_file.called
 
@@ -729,7 +743,12 @@ def test_route_write_edit_pending_data_carries_diff_and_meta_carries_expires() -
         ),
     )
     assert result.outcome == "pending_confirmation"
-    assert result.data == {"diff": "-a\n+b", "edits_applied": 1}
+    assert result.data == {
+        "path": "x",
+        "diff": "-a\n+b",
+        "edits_applied": 1,
+        "source_sha256": _SOURCE_SHA,
+    }
     assert "diff" not in result.diagnostics
     assert "edits_applied" not in result.diagnostics
     assert result.meta == {"expires_in_minutes": 30}

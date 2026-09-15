@@ -33,7 +33,13 @@
 The anchors are the point of the suite: the figures this tree serves, reproduced
 end-to-end through the live code paths. If one moves without a WO declaring it,
 either the payload changed or the harness stopped mirroring it -- both findings.
-The frozen section 2.5 ceiling is asserted separately and never rebased.
+An anchor that moves WITH a declaring WO rebases mechanically (PL R1): it is an
+observation, and observations do not refuse anything.
+
+The ceilings are asserted separately and never rebase with the anchors, because
+they are the decisions. Since PL 2026-09-15 there are two of them and they are
+not the same kind of number -- see TestSerializationAnchors -- plus a per-tool
+allowance that gates each NEW tool on its own (TestPerToolAllowance).
 
 Two budgets (BL-132 AP-6, SEPARATE_CONTENT_AND_FRAMEWORK_BUDGET): the ceiling
 gates `mcp.content`, the Gepetto-controlled tool contract. The framework's own
@@ -73,25 +79,32 @@ WORKER_LOOP_PATH = (
 # Rebased again at FastMCP 3 -> 4: the wire gained a top-level `title` per tool,
 # +370 B, and nothing else moved -- content and repo_projection are unchanged.
 # Rationale and the recorded reason live at the anchor in measure.py.
-ANCHOR_MCP_CONTENT = 6766
-ANCHOR_MCP_REPO_PROJECTION = 7201
-ANCHOR_MCP_WIRE = 9110
+# Rebased at BL-084 AP-1 (WO-1-C): the MCP channel gained access_edit_range.
+# Under PL R1 (2026-09-15) an anchor is OBSERVED TRUTH -- it rebases with the
+# commit that moves content and decides nothing. tools_block is unchanged
+# because the new tool is not on the worker channel.
+ANCHOR_MCP_CONTENT = 7604
+ANCHOR_MCP_REPO_PROJECTION = 8068
+ANCHOR_MCP_WIRE = 10142
 ANCHOR_WORKER_TOOLS_BLOCK = 6784
 
-# The framework structure between the gated content and the real wire, by field.
-STRUCTURE_TOTAL = 2344
-STRUCTURE_ANNOTATIONS = 1059
-STRUCTURE_META = 480
-STRUCTURE_ADDITIONAL_PROPERTIES = 435
-STRUCTURE_TITLE = 370
+# Tools on the MCP channel. One place, so the two literal-cost tests below
+# cannot disagree about how many tools they are multiplying by.
+MCP_TOOL_COUNT = 16
 
-# Concept section 2.5, frozen. D1 makes these the BL byte ceiling; they never
-# move, so an AP-5 measurement stays comparable to the AP-2 baseline. The MCP
-# figure is the section 2.5 number UNCHANGED, re-pointed at the content view:
-# under FastMCP 1 the projection carried no framework keys, so 6806 was already
-# a pure content figure.
-CEILING_MCP_CONTENT = 6806
-CEILING_WORKER_TOOLS_BLOCK = 7038
+# The framework structure between the gated content and the real wire, by field.
+STRUCTURE_TOTAL = 2538
+STRUCTURE_ANNOTATIONS = 1164
+STRUCTURE_META = 512
+STRUCTURE_ADDITIONAL_PROPERTIES = 464
+STRUCTURE_TITLE = 398
+
+# The two channel budgets, which answer different questions since the PL ruling
+# of 2026-09-15. Imported rather than re-typed: the MCP row is now DERIVED from
+# a base + per-tool allowance, and a copy here would be a second definition free
+# to drift from the one the gate reads.
+CEILING_MCP_CONTENT = measure_mod.SECTION_2_5_CEILING[("mcp", "content")]
+CEILING_WORKER_TOOLS_BLOCK = measure_mod.SECTION_2_5_CEILING[("worker", "tools_block")]
 
 
 @pytest.fixture(scope="module")
@@ -151,15 +164,29 @@ class TestSerializationAnchors:
             ("worker", "tools_block"): ANCHOR_WORKER_TOOLS_BLOCK,
         }
 
-    def test_section_2_5_ceiling_is_frozen(self) -> None:
-        # D1: the pre-condensation figures are the BL ceiling and must not be
-        # rebased with the anchors — AP-5 compares against these, not against
-        # whatever the tree happened to serve last. The MCP number is section
-        # 2.5's own 6806, re-pointed at the content view, NOT rebased.
+    def test_the_ceilings_are_the_two_declared_budgets(self) -> None:
+        # Neither row rebases with the anchors -- a ceiling is a decision, not
+        # an observation. They differ in WHAT decides them:
+        #   worker  R2, frozen consumer capacity; moves only on consumer
+        #           evidence and its own ruling.
+        #   mcp     R3, governed growth; a concept that authorizes new MCP
+        #           tools buys room for exactly those, over an unmoved base.
         assert measure_mod.SECTION_2_5_CEILING == {
-            ("mcp", "content"): 6806,
+            ("mcp", "content"): 8506,
             ("worker", "tools_block"): 7038,
         }
+
+    def test_the_mcp_ceiling_is_derived_not_a_typed_number(self) -> None:
+        # The 8506 above must be the formula's output, not a figure that merely
+        # agrees with it today. Pinning the derivation is what makes the next
+        # BL state its own tool count instead of inheriting a silent constant.
+        assert measure_mod.MCP_CONTENT_BASE == 6806
+        assert measure_mod.PER_TOOL_ALLOWANCE == 850
+        assert measure_mod.BL_084_AUTHORIZED_MCP_TOOLS == 2
+        assert measure_mod.SECTION_2_5_CEILING[("mcp", "content")] == (
+            measure_mod.MCP_CONTENT_BASE
+            + measure_mod.PER_TOOL_ALLOWANCE * measure_mod.BL_084_AUTHORIZED_MCP_TOOLS
+        )
 
     def test_the_ceiling_gates_content_and_never_the_wire(self) -> None:
         # BL-132 AP-6 policy SEPARATE_CONTENT_AND_FRAMEWORK_BUDGET. The wire and
@@ -191,12 +218,109 @@ class TestSerializationAnchors:
                 f"ceiling of {ceiling} B"
             )
 
-    def test_content_still_has_its_bl_077_headroom(self, measured: dict) -> None:
-        # The migration cost 225 B of framework structure and moved no text at
-        # all: content is still the BL-077 AP-7.1 figure, 40 B under the frozen
-        # ceiling. If this drifts, a content WO moved something.
+    def test_the_remaining_bl_084_growth_budget_is_stated(self, measured: dict) -> None:
+        """What is left of this BL's authorized room, as a number someone has
+        to look at before adding the second tool.
+
+        BL-084 bought 1700 B (two tools x 850). access_edit_range took 798 B of
+        it, leaving 902 B for access_move -- more than a full allowance, so AP-3
+        can add it without returning for another ruling.
+
+        This test previously asserted the opposite. Under the first 600 B
+        allowance the remainder was 402 B, below the 472 B a six-parameter tool
+        costs in structure alone, which made R3 and R4 jointly unsatisfiable for
+        the second tool. The corrected allowance is what resolved that, and the
+        assertion is kept pointing at the same number so the next change to
+        either figure has to answer the same question.
+        """
         content = _segment(measured, "mcp", "content")["bytes"]
-        assert CEILING_MCP_CONTENT - content == 40
+        remaining = CEILING_MCP_CONTENT - content
+        assert remaining == 902
+        assert remaining >= measure_mod.PER_TOOL_ALLOWANCE
+
+
+# ============================================================================
+# Per-tool allowance (PL R4, 2026-09-15)
+# ============================================================================
+
+
+# Tools BL-084 introduces on the MCP channel. access_move joins at AP-3.
+BL_084_NEW_MCP_TOOLS: tuple[str, ...] = ("access_edit_range",)
+
+
+def _authored_bytes_by_tool(captured: dict) -> dict[str, int]:
+    """Authored content per tool, by the harness's own method.
+
+    Reads the CAPTURED content view rather than rebuilding one, so a per-tool
+    figure is the same object the channel total is summed from -- a second
+    projection here could report a tool as affordable while the gate disagreed.
+    """
+    content = next(
+        s for s in captured["segments"] if s["segment"] == "content"
+    )["content"]
+    return {entry["name"]: measure_mod.json_bytes(entry) for entry in content}
+
+
+class TestPerToolAllowance:
+    """R4' gates each NEW tool, where the ceiling gates the channel.
+
+    A channel budget alone cannot tell a lean tool from a verbose one: BL-084
+    could have spent its whole 1700 B grant on one tool and still "held the
+    ceiling". The per-tool allowance is what makes each addition answer for
+    itself.
+    """
+
+    def test_every_bl_084_tool_is_measured(self, captured: dict) -> None:
+        sizes = _authored_bytes_by_tool(captured)
+        for tool in BL_084_NEW_MCP_TOOLS:
+            assert tool in sizes, f"{tool} is not on the MCP content view"
+
+    def test_access_edit_range_is_condensed_to_its_delivered_size(
+        self, captured: dict
+    ) -> None:
+        # Pinned so the delivered text cannot drift while the R4 ruling is open.
+        assert _authored_bytes_by_tool(captured)["access_edit_range"] == 837
+
+    def test_every_bl_084_tool_is_within_its_allowance(
+        self, captured: dict
+    ) -> None:
+        """R4': no new tool exceeds the per-tool allowance.
+
+        The measured quantity is the tool's own wire cost -- its schema
+        structure (parameter names, types, declared bounds, the required list)
+        plus its descriptions. FastMCP's per-tool framework keys are NOT
+        counted: no Gepetto source authors them, so they are observed as
+        structure elsewhere and cannot be condensed by an author here.
+
+        This asserted the OVERRUN until the allowance was corrected from 600 B
+        to 850 B. 600 B could not bound verbosity for a tool of this shape --
+        472 B of it is structure before a word of prose -- so it bounded arity
+        instead. At 850 B the rule does what it is for: access_edit_range fits
+        at 837 B only because it was condensed from 996 B, and a tool that had
+        not been condensed would still fail here.
+        """
+        sizes = _authored_bytes_by_tool(captured)
+        over = {
+            tool: size
+            for tool in BL_084_NEW_MCP_TOOLS
+            if (size := sizes[tool]) > measure_mod.PER_TOOL_ALLOWANCE
+        }
+        assert over == {}
+
+    def test_the_allowance_still_has_teeth_at_the_delivered_size(
+        self, captured: dict
+    ) -> None:
+        # 837 of 850 is a 13 B margin. Asserted so that "it fits" cannot
+        # quietly become "there is room to spare": the next sentence added to
+        # this tool fails the gate, which is the intended state.
+        size = _authored_bytes_by_tool(captured)["access_edit_range"]
+        assert measure_mod.PER_TOOL_ALLOWANCE - size == 13
+
+    def test_the_channel_ceiling_holds_too(self, measured: dict) -> None:
+        # The two gates are independent: per-tool bounds one addition, the
+        # ceiling bounds the channel. Both must hold, and both now do.
+        content = _segment(measured, "mcp", "content")["bytes"]
+        assert content <= CEILING_MCP_CONTENT
 
 
 class TestFrozenMethod:
@@ -251,17 +375,17 @@ class TestFrameworkStructure:
     def test_additional_properties_costs_exactly_its_literal(
         self, measured: dict
     ) -> None:
-        # 15 tools x '"additionalProperties":false,'. KEPT on the wire by PL
+        # One '"additionalProperties":false,' per tool. KEPT on the wire by PL
         # ruling; excluded from content because no Gepetto source authors it.
-        assert measured["mcp_framework_structure"]["additionalProperties"] == 15 * len(
-            '"additionalProperties":false,'
-        )
+        assert measured["mcp_framework_structure"][
+            "additionalProperties"
+        ] == MCP_TOOL_COUNT * len('"additionalProperties":false,')
 
     def test_meta_costs_exactly_its_literal(self, measured: dict) -> None:
-        # 15 tools x ',"_meta":{"fastmcp":{"tags":[]}}' -- an empty tag list on
-        # every tool. Observed cost, not stripped (PL ruling); reported as a
+        # One ',"_meta":{"fastmcp":{"tags":[]}}' per tool -- an empty tag list
+        # on every one. Observed cost, not stripped (PL ruling); reported as a
         # BL-132 finding rather than optimized here.
-        assert measured["mcp_framework_structure"]["_meta"] == 15 * len(
+        assert measured["mcp_framework_structure"]["_meta"] == MCP_TOOL_COUNT * len(
             ',"_meta":{"fastmcp":{"tags":[]}}'
         )
 
@@ -442,7 +566,9 @@ class TestCaptureMirrorsLiveCodePaths:
             assert None not in annotations.values()
             assert "title" not in annotations
             assert set(annotations) in (read_only, write)
-        assert sum(len(e["annotations"]) == 4 for e in wire) == 4
+        # The mutating tools carry the four-key block: write, append, edit,
+        # delete, and now edit_range.
+        assert sum(len(e["annotations"]) == 4 for e in wire) == 5
 
     def test_the_wire_carries_the_framework_meta_block(self, captured: dict) -> None:
         # Observed, not stripped (PL ruling). Every tool carries it and every
@@ -482,10 +608,11 @@ class TestCaptureMirrorsLiveCodePaths:
             for e in by_name["content"]
         )
 
-    def test_param_descriptions_are_the_34_sweep(self, measured: dict) -> None:
-        # The hazard population, fixed at capture time so no consumer can pick
-        # the 32-item one by accident.
-        assert _segment(measured, "catalog", "param_descriptions")["count"] == 34
+    def test_param_descriptions_are_the_declared_sweep(self, measured: dict) -> None:
+        # The hazard population, fixed at capture time so no consumer can pick a
+        # differently-sized one by accident. 34 -> 40 at BL-084 AP-1:
+        # access_edit_range declares six parameters.
+        assert _segment(measured, "catalog", "param_descriptions")["count"] == 40
 
 
 # ============================================================================
@@ -507,7 +634,8 @@ def _measurement(**overrides) -> dict:
                 "segment": "param_descriptions",
                 "kind": "prose_list",
                 "bytes": 1375,
-                "count": 34,
+                # The declared full sweep; H2 refuses any other population.
+                "count": 40,
             },
         ],
         "channel_payload_bytes": {"worker": 11569, "mcp": 6766},
@@ -599,7 +727,7 @@ class TestDiffHazardRules:
         rules = diff_mod.diff(_measurement(), _measurement())["meta"]["hazard_rules"]
         assert rules["H1_mcp_gated_figure"] == "mcp.content (Gepetto-controlled content)"
         assert rules["H1b_mcp_wire_evidence"] == "mcp.wire (real tools/list payload)"
-        assert "34" in rules["H2_param_descriptions"]
+        assert str(diff_mod.PARAM_DESCRIPTIONS_REQUIRED_COUNT) in rules["H2_param_descriptions"]
 
 
 class TestDiffVerdict:
@@ -658,16 +786,23 @@ class TestDiffVerdict:
         # The case the whole policy exists for: a FastMCP release adds a
         # protocol field, the wire grows, no Gepetto text moved. This must be
         # visible and must NOT breach the ceiling.
-        # The absolutes are derived from the anchor so this scenario survives
-        # the next rebase; the +160 delta the assertions check IS the scenario.
+        # Derived from the FIXTURE's own baseline, not from the live anchor.
+        # It was written against ANCHOR_MCP_WIRE, which silently coupled a
+        # synthetic scenario to an observation -- so BL-084 rebasing the anchor
+        # broke a test about FastMCP growth that has nothing to do with it.
+        # The +160 delta the assertions check IS the scenario; where the
+        # baseline sits is not.
+        baseline = _measurement()
+        baseline_wire = baseline["mcp_wire_bytes"]
+        baseline_structure = baseline["mcp_framework_structure"]["total"]
         candidate = _measurement()
         for segment in candidate["segments"]:
             if segment["segment"] == "wire":
-                segment["bytes"] = ANCHOR_MCP_WIRE + 160
-        candidate["mcp_wire_bytes"] = ANCHOR_MCP_WIRE + 160
+                segment["bytes"] = baseline_wire + 160
+        candidate["mcp_wire_bytes"] = baseline_wire + 160
         candidate["mcp_framework_structure"] = {
             **candidate["mcp_framework_structure"],
-            "total": STRUCTURE_TOTAL + 160,
+            "total": baseline_structure + 160,
             "unattributed": 160,
         }
         result = diff_mod.diff(_measurement(), candidate)

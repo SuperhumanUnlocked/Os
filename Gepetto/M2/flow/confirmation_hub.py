@@ -150,11 +150,32 @@ class ConfirmationHub:
         request_id = f"req_{uuid.uuid4().hex[:12]}"
 
         if content is not None:
+            # BL-084 AP-1 M3. Three defects in one line, all fixed by making the
+            # BYTES the object of record:
+            #
+            #   write_text translated "\n" to os.linesep, so a CRLF payload was
+            #   stored with doubled terminators and an LF one arrived as CRLF --
+            #   the approved write then did not reproduce the bytes the edit had
+            #   materialized, silently, on the one path where a human had
+            #   explicitly approved what they were shown.
+            #
+            #   payload_hash was computed by RE-READING the file just written,
+            #   so it certified the translated on-disk bytes rather than the
+            #   caller's content. The corruption happened upstream of the
+            #   integrity check and the check could never see it.
+            #
+            #   payload_bytes was counted from `content` while the file on disk
+            #   held a different number of bytes.
+            #
+            # Encoding once and hashing that in-memory object closes all three:
+            # there is exactly one byte sequence, and the length, the hash and
+            # the file are all statements about it.
+            payload = content.encode('utf-8')
             payload_file = self.payload_dir / f"{request_id}.txt"
-            payload_file.write_text(content, encoding='utf-8')
-            payload_hash = self._calculate_hash(payload_file)
+            payload_file.write_bytes(payload)
+            payload_hash = self._hash_bytes(payload)
             preview = content[:200] if len(content) > 200 else content
-            payload_bytes = len(content.encode('utf-8'))
+            payload_bytes = len(payload)
         else:
             payload_hash = None
             preview = None
@@ -754,12 +775,34 @@ class ConfirmationHub:
     # Private payload + hash helpers.
 
     def _calculate_hash(self, file_path: Path) -> str:
-        """SHA256 hash of file content, format 'sha256:<hex>'."""
+        """SHA256 of the payload FILE's bytes, format 'sha256:<hex>'.
+
+        Verification side only. The creation side hashes the in-memory bytes
+        (`_hash_bytes`) so nothing is certified by a re-read; this re-reads on
+        purpose, because detecting on-disk tampering is the entire job.
+
+        Keeps the 'sha256:<hex>' spelling deliberately. The target-identity
+        token was unified to bare hex in M0 because approval and auto-execute
+        had to share one check; payload_hash answers a different question
+        (is the blob I am holding the blob I stored?), is persisted under that
+        spelling, and had no second implementation to reconcile with.
+        """
         sha256 = hashlib.sha256()
         with file_path.open('rb') as f:
             while chunk := f.read(8192):
                 sha256.update(chunk)
         return f"sha256:{sha256.hexdigest()}"
+
+    @staticmethod
+    def _hash_bytes(payload: bytes) -> str:
+        """SHA256 of payload bytes already in memory, format 'sha256:<hex>'.
+
+        The creation-side twin of _calculate_hash, and deliberately NOT a
+        re-read: a hash taken from the file just written certifies whatever the
+        write did to the bytes, including a translation the caller never asked
+        for. Same spelling, so the two compare directly in _verify_payload_hash.
+        """
+        return f"sha256:{hashlib.sha256(payload).hexdigest()}"
 
     def _cleanup_payload(self, request_id: str) -> None:
         """Delete temp payload file deterministically by request_id."""

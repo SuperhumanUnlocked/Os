@@ -14,7 +14,9 @@
 # Summary: >
 #   Transport-neutral file operations with limit enforcement. Workspace-
 #   stateless: every method consumes a ResolvedPath (boundary already
-#   resolved by PathResolver upstream); holds no workspace_root.
+#   resolved by PathResolver upstream); holds no workspace_root. The edit and
+#   read paths share one snapshot loader (BL-084 AP-1), so content, sha, line
+#   model and newline convention always describe the same single read.
 # Version: "0.1.0"
 # DocID: "f1e2d3c4b5a6978890abcdef12345678"
 # Visibility: "Visible"
@@ -47,6 +49,7 @@ adapters for consistent behavior.
 import difflib
 import hashlib
 import os
+import re
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from fnmatch import fnmatchcase
@@ -56,6 +59,7 @@ from typing import List, Optional
 from Gepetto.EC.contracts.domains import fileops as _fileops
 from Gepetto.EC.contracts.tool_catalog import param_default as _DEF
 from Gepetto.EC.file_service import bounds
+from Gepetto.EC.file_service.path_resolver import ResolvedPath
 
 # Entry-type vocabulary: ONE canonical set, two roles (PM ruling, BL-122 AP-9).
 # `find` FILTERS on these words; list/stat/tree LABEL entries with them. Every
@@ -66,7 +70,6 @@ _TYPE_ANY, _TYPE_FILE, _TYPE_DIRECTORY = _fileops.FIND_TYPE.values
 # Output-only label, declared beside the enum but deliberately outside it --
 # see contracts/domains/fileops.py for why it is not filterable.
 _TYPE_OTHER = _fileops.ENTRY_TYPE_OTHER
-from Gepetto.EC.file_service.path_resolver import ResolvedPath
 
 
 @dataclass
@@ -84,7 +87,15 @@ class FileOpResult:
     total_lines: int
     truncated: bool
     truncation_marker: Optional[str] = None
-    
+    # SHA-256 of the WHOLE file's raw bytes, 64 lowercase hex, taken from the
+    # same single read that produced `content` (BL-084 AP-1 M1). Whole-file, not
+    # payload-of-this-response: it is the base token a caller echoes back as
+    # edit_range's base_sha256, so it must identify the file, not the slice. A
+    # truncated read still reports the file's sha -- `truncated` says the content
+    # is partial. Optional so a result built without a snapshot (tests, future
+    # non-file sources) stays constructible.
+    file_sha256: Optional[str] = None
+
     def to_dict(self) -> dict:
         """Convert to dict for adapter formatting"""
         return asdict(self)
@@ -116,6 +127,36 @@ class EditValidationError(Exception):
     def __init__(self, message: str, details: list):
         super().__init__(message)
         self.details = details
+
+
+class EditReasonError(ValueError):
+    """A typed refusal from the stale-safe edit surface (BL-084 AP-1).
+
+    Carries a `reason` token declared in contracts.domains.fileops and a
+    `details` dict whose keys are exactly that reason's declared `data_fields`
+    -- enforced in __init__, so a producer cannot quietly add a field (or leak
+    one, which for stale_base is the whole point) and have it reach a surface.
+
+    Subclasses ValueError DELIBERATELY: every current consumer of the edit path
+    already maps ValueError onto its typed edit_invalid family, so these
+    refusals degrade into an existing, handled shape instead of escaping as an
+    unclassified exception. A consumer that wants the precise token catches
+    EditReasonError first and reads `.reason` / `.details`; one that does not
+    keeps working unchanged.
+    """
+
+    def __init__(self, reason: str, message: str, **details: object) -> None:
+        super().__init__(message)
+        declared = _fileops.failure_reason(reason)
+        allowed = set(declared.data_fields)
+        supplied = set(details)
+        if supplied != allowed:
+            raise ValueError(
+                f"reason {reason!r} declares data fields {sorted(allowed)}, "
+                f"got {sorted(supplied)}"
+            )
+        self.reason = reason
+        self.details: dict[str, object] = dict(details)
 
 
 def truncate_to_bytes_safe(content: str, max_bytes: int) -> tuple[str, bool]:
@@ -150,6 +191,193 @@ def effective_byte_cap(limits: ClientLimits) -> int:
         if limits.max_bytes > 0
         else bounds.DEFAULT_BYTE_CEILING
     )
+
+
+# ---------------------------------------------------------------------------
+# One-read file snapshot: content, identity and line model from a single read
+# ---------------------------------------------------------------------------
+#
+# BL-084 AP-1 M1. Before this, `edit_file` read the file for materialization and
+# `calculate_file_hash` re-opened it for the pre-hash: two reads, and the window
+# between them was unprotected -- the bytes that were edited and the bytes that
+# were hashed could be different bytes. `load_snapshot` closes that window by
+# construction: one `read_bytes()`, and every derived fact (sha, text, lines,
+# newline convention) comes from that one buffer. There is no second read to
+# drift against.
+#
+# The snapshot is file_ops-INTERNAL. `FileSnapshot` is not a wire shape; only
+# named scalars off it (file_sha256, source_sha256) ever reach an adapter.
+
+NEWLINE_LF = "LF"
+NEWLINE_CRLF = "CRLF"
+NEWLINE_MIXED = "MIXED"
+
+# The three line terminators, and ONLY these three. Deliberately not
+# str.splitlines(), which additionally splits on \f, \x1c-\x1e, \x85, \u2028 and
+# \u2029: those are ordinary in-line characters to every editor, diff tool and
+# line-numbering scheme a caller reasons with, so splitting on them would make
+# file_ops' line numbers disagree with the caller's -- an off-by-N that silently
+# edits the wrong range. The regex alternation puts \r\n first so it wins over
+# the bare \r.
+_LINE_TERMINATORS = re.compile(r"\r\n|\r|\n")
+_NON_LF_TERMINATORS = re.compile(r"\r\n|\r")
+
+# Null-byte sniff window; mirrors _is_binary's sample_size so the edit paths and
+# search_content agree on what "binary" means.
+_BINARY_SNIFF_BYTES = 1024
+
+
+def detect_newline_convention(decoded: str) -> str:
+    """Classify a decoded (NOT yet normalized) text's line-terminator convention.
+
+    Returns NEWLINE_LF, NEWLINE_CRLF or NEWLINE_MIXED. The classification answers
+    exactly one question: can this file's terminators be re-emitted faithfully
+    from an LF-normalized edit?
+
+      - no terminator at all -> LF. There is nothing to reproduce, so the neutral
+        default round-trips byte-exactly whatever the caller writes.
+      - exactly one kind, \\r\\n -> CRLF; exactly one kind, \\n -> LF.
+      - two or more kinds -> MIXED. Re-emitting would have to guess per line.
+      - one kind, but a bare \\r (classic Mac) -> MIXED. It is internally
+        consistent, but this module declares no CR convention to emit it back
+        under, and inventing one here would be a contract change. MIXED is the
+        honest answer, and its only consequence is that the edit paths refuse the
+        file instead of silently rewriting its terminators.
+    """
+    crlf = decoded.count("\r\n")
+    lone_cr = decoded.count("\r") - crlf
+    lone_lf = decoded.count("\n") - crlf
+
+    kinds = (crlf > 0) + (lone_lf > 0) + (lone_cr > 0)
+    if kinds == 0:
+        return NEWLINE_LF
+    if kinds > 1:
+        return NEWLINE_MIXED
+    if crlf:
+        return NEWLINE_CRLF
+    if lone_lf:
+        return NEWLINE_LF
+    return NEWLINE_MIXED
+
+
+def split_lines(lf_text: str) -> tuple[str, ...]:
+    """Split LF-normalized text into logical lines WITHOUT their terminators.
+
+    The inverse of `render_lines` for a given convention/final-newline pair.
+    A trailing terminator does NOT open a new line: "a\\n" is one line, "a\\n\\n"
+    is two ("a" and ""), and "" is zero lines (an empty file has no line 1 --
+    which is what makes edit_range's `line_count == 0` rejection reachable).
+    """
+    if not lf_text:
+        return ()
+    parts = lf_text.split("\n")
+    if parts and parts[-1] == "":
+        parts.pop()
+    return tuple(parts)
+
+
+def render_lines(lines: tuple[str, ...], newline: str, ends_with_newline: bool) -> str:
+    """Re-emit logical lines under a convention + final-newline state.
+
+    Byte-exact inverse of `split_lines`: render(split(t)) == t for any text whose
+    snapshot produced `newline`/`ends_with_newline`. An empty line list renders as
+    the empty string even when the source ended with a newline -- a file whose
+    every line was deleted is empty, not a lone terminator.
+    """
+    if not lines:
+        return ""
+    sep = "\r\n" if newline == NEWLINE_CRLF else "\n"
+    return sep.join(lines) + (sep if ends_with_newline else "")
+
+
+@dataclass(frozen=True, slots=True)
+class FileSnapshot:
+    """Everything one read of a file yields. file_ops-internal, never a wire shape.
+
+    `sha256` identifies the exact bytes `text` was decoded from, so a caller that
+    echoes it back as a base token is asserting a state this process actually
+    observed -- not one it inferred from a second, later read.
+    """
+
+    sha256: str                     # 64 lowercase hex over the raw bytes
+    text: str                       # UTF-8 decoded, LF-normalized logical view
+    lines: tuple[str, ...]          # logical lines, terminators stripped
+    newline: str                    # NEWLINE_LF | NEWLINE_CRLF | NEWLINE_MIXED
+    ends_with_newline: bool
+    size_bytes: int
+    has_null_byte: bool
+
+    @property
+    def line_count(self) -> int:
+        return len(self.lines)
+
+    @property
+    def is_mixed(self) -> bool:
+        return self.newline == NEWLINE_MIXED
+
+    def slice_text(self, start_idx: int, end_idx: int) -> str:
+        """The LF text of lines[start_idx:end_idx], terminators included exactly
+        as a universal-newline readlines() slice would carry them: every selected
+        line keeps its terminator except a final line that the file itself did
+        not terminate. Preserves read_range's historical payload byte-for-byte.
+        """
+        selected = self.lines[start_idx:end_idx]
+        if not selected:
+            return ""
+        trailing = end_idx < self.line_count or self.ends_with_newline
+        return "\n".join(selected) + ("\n" if trailing else "")
+
+    def render(self, lf_text: str) -> str:
+        """Project edited LF text back into this file's own convention and
+        final-newline state (BL-084 AP-1 M2/M3). Routed through split_lines so an
+        edit that added or removed a trailing terminator cannot change the file's
+        final-newline state as a side effect.
+        """
+        return render_lines(split_lines(lf_text), self.newline, self.ends_with_newline)
+
+
+def load_snapshot(abs_path: Path) -> FileSnapshot:
+    """Read a file ONCE and derive its identity, text, line model and convention.
+
+    The single `read_bytes()` below is the whole point: sha and content can never
+    describe different bytes, because there is only one buffer. Raises
+    UnicodeDecodeError (a ValueError subclass, so it lands in the callers'
+    existing typed ValueError family) when the bytes are not UTF-8.
+    """
+    raw = abs_path.read_bytes()
+    sha256 = hashlib.sha256(raw).hexdigest()
+    decoded = raw.decode('utf-8')
+
+    newline = detect_newline_convention(decoded)
+    text = _NON_LF_TERMINATORS.sub("\n", decoded)
+
+    return FileSnapshot(
+        sha256=sha256,
+        text=text,
+        lines=split_lines(text),
+        newline=newline,
+        ends_with_newline=text.endswith("\n"),
+        size_bytes=len(raw),
+        has_null_byte=b"\x00" in raw[:_BINARY_SNIFF_BYTES],
+    )
+
+
+# Bound by identity to the contract declaration, so the admissibility rule has
+# one source across the catalog schema, the MCP projection and this validator.
+_SHA256_HEX = re.compile(_fileops.SHA256_HEX_PATTERN)
+
+
+def is_sha256_hex(value: object) -> bool:
+    """True for exactly 64 LOWERCASE hex characters -- the one sha spelling.
+
+    Deliberately not case-insensitive. Since BL-084 AP-1 WO-1-B this is also the
+    spelling `calculate_file_hash` emits: the "sha256:<hex>" prefix is gone, so
+    there is exactly ONE way to spell a target hash in this system. Two
+    spellings of one hash would have meant two ways to be equal and a third to
+    be accidentally unequal, and the pending and auto paths could not have
+    shared a single check.
+    """
+    return isinstance(value, str) and _SHA256_HEX.fullmatch(value) is not None
 
 
 class FileOperations:
@@ -252,12 +480,15 @@ class FileOperations:
         if not abs_path.is_file():
             raise ValueError(f"Not a file: {rel_path}")
 
-        # Read entire file
-        with open(abs_path, 'r', encoding='utf-8') as f:
-            all_lines = f.readlines()
+        # ONE read: content and file_sha256 below describe the same bytes by
+        # construction. The historical `open(...).readlines()` payload is
+        # reproduced exactly -- universal-newline decoding is what `snapshot.text`
+        # already is, and readlines() splits on the same three terminators
+        # split_lines does.
+        snapshot = load_snapshot(abs_path)
 
-        total_lines = len(all_lines)
-        content = ''.join(all_lines)
+        total_lines = snapshot.line_count
+        content = snapshot.text
 
         # byte cap only; max_lines ignored
         truncated_by_bytes = False
@@ -276,7 +507,8 @@ class FileOperations:
             lines_returned=total_lines,
             total_lines=total_lines,
             truncated=truncated_by_bytes,
-            truncation_marker=truncation_marker
+            truncation_marker=truncation_marker,
+            file_sha256=snapshot.sha256,
         )
 
     def stat(self, resolved: ResolvedPath) -> dict:
@@ -457,12 +689,12 @@ class FileOperations:
         if start < 1 or end < start:
             raise ValueError(f"Invalid line range: {start}-{end}")
         
-        # Read file
-        with open(abs_path, 'r', encoding='utf-8') as f:
-            all_lines = f.readlines()
-        
-        total_lines = len(all_lines)
-        
+        # ONE read (see read_file). slice_text reproduces the historical
+        # ''.join(readlines()[a:b]) payload byte-for-byte, terminators included.
+        snapshot = load_snapshot(abs_path)
+
+        total_lines = snapshot.line_count
+
         start_idx = start - 1
         end_idx = min(end, total_lines)
 
@@ -471,8 +703,8 @@ class FileOperations:
             effective_lines = min(requested_lines, limits.max_lines)
             end_idx = start_idx + effective_lines
 
-        selected_lines = all_lines[start_idx:end_idx]
-        content = ''.join(selected_lines)
+        selected_lines = snapshot.lines[start_idx:end_idx]
+        content = snapshot.slice_text(start_idx, end_idx)
 
         truncated_by_bytes = False
         effective = effective_byte_cap(limits)
@@ -495,23 +727,38 @@ class FileOperations:
             lines_returned=len(selected_lines),
             total_lines=total_lines,
             truncated=truncated,
-            truncation_marker=truncation_marker
+            truncation_marker=truncation_marker,
+            file_sha256=snapshot.sha256,
         )
-    
+
     def write_file(self, resolved: ResolvedPath, content: str) -> dict:
-        """Overwrite the file with content (creates parent dirs)."""
+        """Overwrite the file with content, BYTE-EXACTLY (creates parent dirs).
+
+        BL-084 AP-1 M4. This used `Path.write_text`, whose default newline=None
+        translates every "\\n" to os.linesep -- so on Windows every write turned
+        LF content into CRLF, and an edit that had carefully preserved a file's
+        own convention had it rewritten again on the way to disk. Encoding
+        explicitly and writing bytes removes the translation layer entirely:
+        what the caller composed is what lands.
+
+        WO-1-A introduced a separate `write_file_exact` for the edit carrier
+        while this method still translated; M4 makes that distinction moot, so
+        the two collapsed back into one primitive rather than leaving two names
+        for one behaviour.
+        """
         abs_path = resolved.absolute
         rel_path = resolved.relative
-        
+
         abs_path.parent.mkdir(parents=True, exist_ok=True)
-        abs_path.write_text(content, encoding='utf-8')
-        
+        abs_path.write_bytes(content.encode('utf-8'))
+
         return {
             "status": "success",
             "path": rel_path,
             "bytes_written": len(content.encode('utf-8'))
         }
-    
+
+
     def _is_binary(self, file_path: Path, sample_size: int = 1024) -> bool:
         """Check if file is binary by looking for null bytes in first sample_size bytes."""
         try:
@@ -882,16 +1129,26 @@ class FileOperations:
         }
 
     def append_file(self, resolved: ResolvedPath, content: str) -> dict:
-        """Append content to an existing file (FileNotFoundError if absent)."""
+        """Append content to an existing file, BYTE-EXACTLY (FileNotFoundError
+        if absent).
+
+        BL-084 AP-1 M4. Appending in text mode translated "\\n" to os.linesep,
+        so on Windows appending to an LF file spliced CRLF lines onto it and
+        left the file with two conventions -- which the edit paths then
+        correctly refuse as mixed_newlines. Appending bytes keeps an LF file LF
+        and a CRLF file CRLF, so append can no longer manufacture the very state
+        that blocks a later edit.
+        """
         abs_path = resolved.absolute
         rel_path = resolved.relative
-        
+
         if not abs_path.exists():
             raise FileNotFoundError(f"Cannot append to non-existent file: {rel_path}")
 
-        with abs_path.open('a', encoding='utf-8') as f:
-            f.write(content)
-        
+        with abs_path.open('ab') as f:
+            f.write(content.encode('utf-8'))
+
+
         return {
             "status": "success",
             "path": rel_path,
@@ -925,17 +1182,19 @@ class FileOperations:
         if not abs_path.is_file():
             raise ValueError(f"Not a file: {rel_path}")
 
-        if self._is_binary(abs_path):
-            raise ValueError(f"Cannot edit binary file: {rel_path}")
+        snapshot = self._load_editable(abs_path, rel_path)
 
-        file_size = abs_path.stat().st_size
-        if file_size > self.EDIT_MAX_FILE_SIZE:
-            raise ValueError(
-                f"File too large for edit: {file_size} bytes "
-                f"(limit {self.EDIT_MAX_FILE_SIZE} bytes): {rel_path}"
+        # A mixed-convention target is refused outright: content_after is emitted
+        # under ONE convention, so applying an edit here would rewrite every
+        # terminator the file disagrees with itself about -- a whole-file
+        # rewrite disguised as a search-and-replace.
+        if snapshot.is_mixed:
+            raise EditReasonError(
+                _fileops.MIXED_NEWLINES.name,
+                f"Cannot edit file with mixed line endings: {rel_path}",
             )
-        
-        original = abs_path.read_text(encoding='utf-8')
+
+        original = snapshot.text
 
         errors = []
         for i, edit in enumerate(edits):
@@ -966,15 +1225,128 @@ class FileOperations:
         for edit in edits:
             content = content.replace(edit.old_text, edit.new_text, 1)
 
+        # Diff on the LOGICAL (LF) view -- the same view old_text matched
+        # against, so the diff a caller reads is the edit a caller wrote.
+        # content_after is the file's OWN convention: it is destined for disk,
+        # not for reading.
         diff = self._generate_diff(rel_path, original, content)
-        
+
         return {
             "path": rel_path,
-            "content_after": content,
+            "content_after": snapshot.render(content),
             "diff": diff,
             "edits_applied": len(edits),
+            "source_sha256": snapshot.sha256,
         }
-    
+
+    def edit_range(
+        self,
+        resolved: ResolvedPath,
+        start: int,
+        end: int,
+        replacement: str,
+        base_sha256: str,
+    ) -> dict:
+        """Replace the inclusive 1-based line range [start, end] with `replacement`.
+
+        Pure logic -- does NOT write to disk; returns content_after + a unified
+        diff, exactly as edit_file does, so both edit shapes have one downstream.
+
+        Stale-safe by construction: `base_sha256` must be the 64-lowercase-hex
+        sha of the bytes the caller last observed (a read_file / read_range
+        `file_sha256`, or a prior edit's `source_sha256`). It is checked against
+        THIS call's snapshot before anything else, so a caller can never replace
+        lines it has not seen.
+
+        Pure replacement, never insertion: `start` and `end` must both address
+        existing lines, so there is no `end = line_count + 1` append spelling and
+        no zero-width insert. A caller that wants to append uses access_append.
+        `replacement` is split on its own line terminators, so a multi-line
+        replacement expands the range and an empty one deletes it.
+
+        Raises EditReasonError (stale_base / invalid_range / mixed_newlines),
+        plus the same FileNotFoundError / ValueError family edit_file raises.
+        """
+        abs_path = resolved.absolute
+        rel_path = resolved.relative
+
+        if not abs_path.exists():
+            raise FileNotFoundError(f"File not found: {rel_path}")
+
+        if not abs_path.is_file():
+            raise ValueError(f"Not a file: {rel_path}")
+
+        snapshot = self._load_editable(abs_path, rel_path)
+
+        # Order is deliberate. IDENTITY first: until the caller has proven it is
+        # looking at these bytes, nothing else it says about them means anything
+        # -- and line_count must not leak out of invalid_range for a file the
+        # caller holds a stale view of.
+        if not is_sha256_hex(base_sha256) or base_sha256 != snapshot.sha256:
+            raise EditReasonError(
+                _fileops.STALE_BASE.name,
+                f"base_sha256 does not match the current contents of {rel_path}; "
+                "re-read the file and retry with the sha it reports",
+            )
+
+        # Then the FILE: a mixed-convention target is refused outright, like a
+        # binary one, rather than rewritten under a guessed convention.
+        if snapshot.is_mixed:
+            raise EditReasonError(
+                _fileops.MIXED_NEWLINES.name,
+                f"Cannot edit file with mixed line endings: {rel_path}",
+            )
+
+        # Then the ARGUMENTS, against a file the caller demonstrably holds.
+        line_count = snapshot.line_count
+        if line_count == 0 or start < 1 or end < start or end > line_count:
+            raise EditReasonError(
+                _fileops.INVALID_RANGE.name,
+                f"Invalid line range {start}-{end} for {rel_path} "
+                f"({line_count} line(s))",
+                line_count=line_count,
+            )
+
+        original = snapshot.text
+        new_lines = split_lines(replacement)
+        content_lines = (
+            snapshot.lines[:start - 1] + new_lines + snapshot.lines[end:]
+        )
+        content = render_lines(content_lines, NEWLINE_LF, snapshot.ends_with_newline)
+
+        diff = self._generate_diff(rel_path, original, content)
+
+        return {
+            "path": rel_path,
+            "content_after": snapshot.render(content),
+            "diff": diff,
+            "lines_replaced": end - start + 1,
+            "source_sha256": snapshot.sha256,
+        }
+
+    def _load_editable(self, abs_path: Path, rel_path: str) -> FileSnapshot:
+        """Size-guard, then load the one snapshot both edit paths work from.
+
+        The stat check runs BEFORE the read so an oversized target is refused
+        without pulling it into memory; the binary sniff runs AFTER, off the
+        bytes already in hand, so it costs no extra read (the pre-BL-084
+        `_is_binary` opened the file a third time).
+        """
+        file_size = abs_path.stat().st_size
+        if file_size > self.EDIT_MAX_FILE_SIZE:
+            raise ValueError(
+                f"File too large for edit: {file_size} bytes "
+                f"(limit {self.EDIT_MAX_FILE_SIZE} bytes): {rel_path}"
+            )
+
+        snapshot = load_snapshot(abs_path)
+
+        if snapshot.has_null_byte:
+            raise ValueError(f"Cannot edit binary file: {rel_path}")
+
+        return snapshot
+
+
     def delete_file(self, resolved: ResolvedPath) -> dict:
         """Delete the target file. Raises IsADirectoryError on a directory,
         FileNotFoundError if absent.
@@ -1008,9 +1380,21 @@ class FileOperations:
 
     @staticmethod
     def calculate_file_hash(abs_path: Path) -> str:
-        """SHA256 of file content as "sha256:<hex>" (caller validates abs_path)."""
+        """SHA256 of the file's raw bytes as bare 64 lowercase hex.
+
+        BL-084 AP-1 WO-1-B (M0). This previously returned "sha256:<hex>" while
+        `load_snapshot` returned bare hex -- the SAME digest over the SAME raw
+        bytes in two spellings. Proven equal (test_m0_hash_basis), then unified
+        here on the bare form, because the pending and auto paths now share one
+        drift check and a shared check cannot take two spellings of its operand.
+
+        Streams in chunks rather than reading whole: this is the incremental
+        re-hash of a target that may be large, not a content load. Callers that
+        need the text as well as the identity use `load_snapshot`, which reads
+        once and derives both.
+        """
         sha256 = hashlib.sha256()
         with abs_path.open('rb') as f:
             while chunk := f.read(8192):
                 sha256.update(chunk)
-        return f"sha256:{sha256.hexdigest()}"
+        return sha256.hexdigest()

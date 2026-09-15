@@ -285,12 +285,32 @@ def test_validate_rejects_malformed_poll_binding() -> None:
 # topology axes: exposure-kind, bounds_keys, poll_binding
 
 
+# Tools that are deliberately NOT first-class on every transport. Each entry
+# is a decision with an owner, not an oversight:
+#   access_poll        one capability, three physical realizations (below).
+#   access_edit_range  MCP + HTTP only. The worker grant is MK's to make in
+#                      worker_policy.yaml and is deferred to AP-3, so the
+#                      catalog withholds the WORKER channel (BL-084 AP-1 M1).
+_NON_UNIFORM_EXPOSURE = {"access_poll", "access_edit_range"}
+
+
 def test_exposure_kind_uniform_for_access_tools() -> None:
-    # The 14 access_* tools are first-class tools on every transport.
+    # Every other access_* tool is first-class on every transport.
     for name, cap in MANIFEST.items():
-        if name == "access_poll":
+        if name in _NON_UNIFORM_EXPOSURE:
             continue
         assert cap.exposure_kind == {"mcp": "tool", "http": "tool", "worker": "tool"}, name
+
+
+def test_edit_range_is_mcp_and_http_but_not_worker() -> None:
+    """The MK decision, asserted as data: the tool exists on both live
+    transports and is withheld from the governed worker surface."""
+    cap = MANIFEST["access_edit_range"]
+    assert cap.exposure_kind == {
+        "mcp": "tool",
+        "http": "tool",
+        "worker": "not-exposed",
+    }
 
 
 def test_access_poll_asymmetry_declared_as_data() -> None:

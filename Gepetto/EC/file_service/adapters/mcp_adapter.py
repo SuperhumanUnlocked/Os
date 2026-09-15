@@ -64,6 +64,7 @@ from Gepetto.M2.flow.operation_params import (
     DeleteParams,
     EditDryRunParams,
     EditParams,
+    EditRangeParams,
     FindParams,
     ListParams,
     ReadFileParams,
@@ -840,6 +841,33 @@ class MCPAdapter:
             routed = self.router.route_write(self.client_id, "edit", params)
             return self._routed_write_to_mcp_response(routed)
     
+    def handle_edit_range(
+        self,
+        path: str,
+        start: int,
+        end: int,
+        replacement: str,
+        base_sha256: str,
+        dry_run: bool = False,
+    ) -> dict:
+        """Handle access_edit_range (BL-084 AP-1).
+
+        Unlike access_edit, dry_run does NOT fork to a separate read action:
+        a range preview has to validate base_sha256 against the live file, so
+        it is the same governed write path returning before it mutates. The
+        router owns the base check, the typed refusals and the fork.
+        """
+        params = EditRangeParams(
+            path=path,
+            start=start,
+            end=end,
+            replacement=replacement,
+            base_sha256=base_sha256,
+            dry_run=dry_run,
+        )
+        routed = self.router.route_write(self.client_id, "edit_range", params)
+        return self._routed_write_to_mcp_response(routed)
+
     def handle_delete(self, path: str) -> dict:
         params = DeleteParams(path=path)
         routed = self.router.route_write(self.client_id, "delete", params)
@@ -1022,6 +1050,7 @@ _DISPATCH: dict[str, str] = {
     "access_write": "handle_write",
     "access_append": "handle_append",
     "access_edit": "handle_edit",
+    "access_edit_range": "handle_edit_range",
     "access_delete": "handle_delete",
     "access_poll": "handle_poll",
 }

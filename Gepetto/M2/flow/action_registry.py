@@ -39,6 +39,7 @@ from Gepetto.M2.flow.operation_params import (
     DeleteParams,
     EditDryRunParams,
     EditParams,
+    EditRangeParams,
     FindParams,
     ListParams,
     OperationParams,
@@ -71,9 +72,15 @@ class ActionSpec:
     params_type: type[OperationParams]
 
 
-# The 15 routable actions. write+append share WriteContentParams; the
+# The 16 routable actions. write+append share WriteContentParams; the
 # action string dispatches the file_ops method. edit_dry_run is READ
 # (state-less in-memory replace) but maps file-ops-side to edit_file.
+#
+# edit_range is WRITE even when its params carry dry_run=True: unlike
+# edit_dry_run it must validate base_sha256 against the live file, so it is not
+# state-less with respect to the target. check_access keys write governance off
+# REGISTRY[action].category, so registering it here is what grants it the same
+# approval gate as edit -- there is no second place that classifies a verb.
 REGISTRY: dict[str, ActionSpec] = {
     spec.name: spec
     for spec in (
@@ -91,6 +98,7 @@ REGISTRY: dict[str, ActionSpec] = {
         ActionSpec("write", ActionCategory.WRITE, WriteContentParams),
         ActionSpec("append", ActionCategory.WRITE, WriteContentParams),
         ActionSpec("edit", ActionCategory.WRITE, EditParams),
+        ActionSpec("edit_range", ActionCategory.WRITE, EditRangeParams),
         ActionSpec("delete", ActionCategory.WRITE, DeleteParams),
     )
 }
