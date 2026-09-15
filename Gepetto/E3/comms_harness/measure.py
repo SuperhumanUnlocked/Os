@@ -112,10 +112,30 @@ MEASUREMENT_SCHEMA_VERSION = 1
 #
 # The apparent ceiling breach was entirely structural. Content never regressed,
 # so the ceiling gates content and only content from here on.
+#
+# Rebased once more at BL-150 R1 (FastMCP 3 -> 4, MCP SDK 1.28.1 -> 2.2.0), and
+# the same way: structure moved, content did not.
+#
+#   content    6766 -> 6766  (+0)    unchanged, still the BL-077 AP-7.1 figure
+#   repo proj  7201 -> 7201  (+0)    tools_list_projection byte-identical; the
+#                                    schema fingerprint is the same across the
+#                                    major bump (77ab43f3...)
+#   structure  1974 -> 2344  (+370)  annotations 1059 + additionalProperties 435
+#                                    + _meta 480 + title 370
+#   real wire  8740 -> 9110  (+370)  = +0 + 370
+#
+# REASON, recorded at the anchor: FastMCP 4 top-level tool title, 15
+# deterministic display titles derived from canonical names (BL-150 R1).
+# The derivation is "access_append" -> "Access Append"; it is FastMCP's, not
+# ours, so a later release changing it must fail loudly rather than drift --
+# test_mcp_manifest_pilot.py::test_wire_title_is_the_humanized_canonical_name
+# asserts the rule on all 15. PL ruling 2026-09-14 accepted the titles rather
+# than suppressing them, so mcp_adapter.py is untouched and D6 title
+# suppression still governs inputSchema only.
 BASELINE_ANCHORS: dict[tuple[str, str], int] = {
     (CHANNEL_MCP, MCP_CONTENT_SEGMENT): 6766,
     (CHANNEL_MCP, MCP_REPO_PROJECTION_SEGMENT): 7201,
-    (CHANNEL_MCP, MCP_WIRE_SEGMENT): 8740,
+    (CHANNEL_MCP, MCP_WIRE_SEGMENT): 9110,
     (CHANNEL_WORKER, "tools_block"): 6784,
 }
 
@@ -155,7 +175,11 @@ PAYLOAD_SEGMENTS: dict[str, tuple[str, ...]] = {
 
 # Top-level `tools/list` keys FastMCP owns, and the root inputSchema key it
 # emits, each reported as its own structure line.
-_STRUCTURE_TOP_LEVEL_KEYS: tuple[str, ...] = ("annotations", "_meta")
+# `title` joined the list at BL-150 R1: FastMCP 4 emits a top-level display
+# title per tool that FastMCP 3 did not. It is framework-owned like the other
+# two -- nothing in this repository declares it -- so it is attributed here
+# rather than gated as content.
+_STRUCTURE_TOP_LEVEL_KEYS: tuple[str, ...] = ("annotations", "_meta", "title")
 _STRUCTURE_SCHEMA_KEYS: tuple[str, ...] = ("additionalProperties",)
 
 

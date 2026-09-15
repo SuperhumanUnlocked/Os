@@ -521,29 +521,39 @@ dependencies:
       regex: '^(\d+\.\d+\.\d+(?:\+[0-9a-f]+)?)'
     expected_sha:
       algorithm: sha256
-      value: "2a2804933924e38a502d62b61f0266cb80d56d65744f4c29876b2bf9c1544356"
+      value: "784ab8da7b5a88f0109f1fd8aaf0a1c86067430b896dddf307ef7e3cc49fa1a5"
       artifact_kind: archive
-      artifact_name: "tunnel-client-v0.0.12-windows-amd64.zip"
+      artifact_name: "tunnel-client-v0.0.14-windows-amd64.zip"
       # Located by `artifact_name` above, which must occur exactly once in the
       # cited file. That is what the anchor verifier checks; the line number this
       # replaced would have moved the moment the vendor added a platform.
       provenance: "Gepetto/EC/Tools/OpenAITunnelclient/SHA256SUMS.txt"
       # THE INSTALLED EXECUTABLE IS NOT PINNED, AND CANNOT BE.
-      # SHA256SUMS.txt digests archives only. EX1 re-check of the upstream
-      # v0.0.12 release assets (2026-08-21) confirms this is still a property
-      # of the vendor's distribution, not an omission in the local drop: the
-      # published set is archives (*-all.tar.gz, *-all.zip, per-platform *.zip,
-      # and source *.tar.gz) plus non-archive metadata files (SHA256SUMS.txt,
-      # PUBLIC_URLS.txt, *-licenses.txt, *.spdx.json, *-scan-manifest.json).
-      # No bare executable is ever published, so no upstream digest for
-      # tunnel-client.exe exists to record.
+      # SHA256SUMS.txt digests archives only. EX1 re-checked this against the
+      # v0.0.14 asset set (2026-09-14, BL-150 AP-1) rather than carrying the
+      # v0.0.12 finding forward: the property holds, and the set did grow. It is
+      # now archives (*-all.tar.gz, *-all.zip, per-platform *.zip across
+      # darwin/linux/windows x amd64/arm64, and source *.tar.gz) plus
+      # non-archive metadata (SHA256SUMS.txt, *-licenses.txt, *.spdx.json,
+      # *-scan-manifest.json) and three files v0.0.12 did not publish:
+      # *-vulnerability-report.json, *.openvex.json and *-enterprise-evidence.json.
+      # No bare executable is published in v0.0.14 either, so there is still no
+      # upstream digest for tunnel-client.exe to record.
       # Integrity of the extracted exe is therefore unverifiable against vendor
       # truth by digest alone. Recorded under BL-121 F05.
       covers_installed_executable: false
     # No vendor_attested_digests key: unlike caddy, this vendor publishes no
     # second digest and no signature of any kind — the release carries no .sig,
-    # .asc, .pem, .sigstore or .intoto.jsonl asset. The absence is the finding,
-    # so the key is omitted rather than declared empty.
+    # .asc, .pem, .sigstore or .intoto.jsonl asset. Re-checked against the
+    # v0.0.14 asset set (2026-09-14, BL-150 AP-1) and still true. The absence is
+    # the finding, so the key is omitted rather than declared empty.
+    # NOT YET ASSESSED: v0.0.14's new *.openvex.json and
+    # *-enterprise-evidence.json are vulnerability/evidence documents, not
+    # signatures over the artifact, so they do not change the sentence above.
+    # Whether either carries a second vendor digest that WOULD qualify is
+    # unknown — neither file is in the local drop, only its SHA256SUMS line.
+    # Raised as an open item by BL-150 AP-1; do not treat this comment as a
+    # finding that they carry nothing.
     #
     # This row's witness is WEAKER than caddy's in a way that matters: caddy's
     # was written by the installer at extraction time, this one was measured by
@@ -551,12 +561,12 @@ dependencies:
     # looked", not "unchanged since it was unpacked".
     local_witness_digests:
       - algorithm: sha256
-        value: "6649169733686805ca16cccd91774594d0c017fd729c37ad4ce1cd18323d9ae8"
+        value: "fcc85a69ec0ad82518e4f8964f60c45e31787957782a0fc9c1b0c44e82d61b9b"
         artifact_kind: executable
         artifact_name: "tunnel-client.exe"
         witness_kind: locally-measured
         semantics: "drift/replacement witness; not supply-chain verification"
-        provenance: "measured on this host 2026-08-24 (BL-133 AP-4.6); no vendor digest for any executable exists upstream to check it against"
+        provenance: "measured on this host 2026-09-14 (BL-150 AP-1); no vendor digest for any executable exists upstream to check it against"
         covers_installed_executable: true
     latest_source: "github:openai/tunnel-client"
     version_scheme: semver
