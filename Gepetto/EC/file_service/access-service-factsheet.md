@@ -1,9 +1,9 @@
 # Access Service - Fact Sheet
 
 **Component:** Gepetto.EC.FileService  
-**Fact Sheet Version:** v4.0.1
-**Describes Code Version:** BL-139 AP-7
-**Last Updated:** 2026-08-31
+**Fact Sheet Version:** v4.0.2
+**Describes Code Version:** BL-150 AP-X-1 (worktree HEAD `616e6bad`; the T3 closure commit is not yet created)
+**Last Updated:** 2026-09-15
 **Maintainer:** Mirko Kubin  
 **Status:** Production-Ready (full suite green, 1715 tests)
 

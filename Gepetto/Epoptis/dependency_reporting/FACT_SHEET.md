@@ -47,7 +47,7 @@ Version drift is NOT an exit condition. The launcher starts, the reporter record
 
 ## State
 
-**Manifest:** `dependency_manifest.yaml` — 12 observation rows. It identifies observation subjects and stores facts only where no machine-readable authoritative source exists. Declared values (including `runtime.json` keys) are resolved live through durable anchors; the reporter observes them and never becomes their runtime authority.
+**Manifest:** `dependency_manifest.yaml` — 11 observation rows. It identifies observation subjects and stores facts only where no machine-readable authoritative source exists. Declared values (including `runtime.json` keys) are resolved live through durable anchors; the reporter observes them and never becomes their runtime authority.
 
 **Output:** both replaced atomically per run (temp file, then rename). `reports/` is gitignored.
 | File | Role |
