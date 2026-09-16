@@ -17,12 +17,17 @@ def deployable_config(subject: AssessmentSubject) -> dict:
     Launch flags with no established Registry meaning remain Assessment-only.
     An observed launch length is not a tested technical/UI ceiling.
     """
+    from Gepetto.EC.registry.launch_schema import CANONICAL_QUANTIZATIONS
     from Gepetto.EC.registry.tooling import InstanceWriteModel
     value = subject.to_dict()
     shared = {key: value[key] for key in (
         "runtime_profile_id", "runtime", "runtime_version", "device",
-        "model_revision", "quantization",
+        "model_revision",
     )}
+    # Assessment descriptions have no implied Registry launch semantics.
+    quantization = value["quantization"]
+    if quantization is None or quantization in CANONICAL_QUANTIZATIONS:
+        shared["quantization"] = quantization
     for key in ("tool_parser", "reasoning_parser"):
         parser = value[key]
         if parser is None or "name" in parser:

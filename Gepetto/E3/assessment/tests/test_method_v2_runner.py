@@ -235,6 +235,59 @@ def test_shared_config_semantics_and_unknown_assessment_only():
     assert config["assessment_only"]["effective_launch_parameters"]["unknown"] == 7
 
 
+@pytest.mark.parametrize("quantization", [
+    "nvfp4-pack-quantized (compressed-tensors)",
+    "mixed-precision (compressed-tensors): NVFP4 MLP, FP8 attention + lm_head",
+    "modelopt MIXED_PRECISION + compressed-tensors; kv_cache_quant_algo FP8",
+    "MODELopt_nvfp4", " modelopt_nvfp4 ", "NVFP4", "unknown scheme",
+])
+def test_descriptive_quantization_stays_assessment_only(quantization):
+    from Gepetto.E3.assessment.contracts import AssessmentSubject
+
+    data = subject().to_dict()
+    values = {key: value for key, value in data.items() if key not in {"schema_version", "subject_identity"}}
+    values["quantization"] = quantization
+    frozen = AssessmentSubject.create(**values)
+    original = frozen.to_dict()
+    projected = summary.deployable_config(frozen)
+    assert "quantization" not in projected["ec_shared"]
+    assert projected["assessment_only"] == original
+    assert frozen.to_dict() == original
+
+
+@pytest.mark.parametrize("quantization", [None, "mxfp4", "modelopt_fp4", "modelopt_nvfp4",
+                                          "fp8_checkpoint", "compressed_tensors_nvfp4"])
+def test_canonical_or_null_quantization_projects_unchanged(quantization):
+    from Gepetto.E3.assessment.contracts import AssessmentSubject
+    from Gepetto.EC.registry.tooling import InstanceWriteModel
+
+    values = subject().to_dict()
+    values.pop("schema_version")
+    values.pop("subject_identity")
+    values["quantization"] = quantization
+    frozen = AssessmentSubject.create(**values)
+    original = frozen.to_dict()
+    projected = summary.deployable_config(frozen)
+    assert "quantization" in projected["ec_shared"]
+    assert projected["ec_shared"]["quantization"] == quantization
+    InstanceWriteModel.model_validate(projected["ec_shared"], strict=True)
+    assert projected["assessment_only"] == original == frozen.to_dict()
+
+
+def test_descriptive_quantization_does_not_bypass_other_shared_validation():
+    from Gepetto.E3.assessment.contracts import AssessmentSubject
+
+    values = subject().to_dict()
+    values.pop("schema_version")
+    values.pop("subject_identity")
+    values.update(quantization="descriptive only", tool_parser={"name": "invented"})
+    frozen = AssessmentSubject.create(**values)
+    original = frozen.to_dict()
+    with pytest.raises(ValueError, match="tool_parser"):
+        summary.deployable_config(frozen)
+    assert frozen.to_dict() == original
+
+
 def test_deep_dive_explicit_and_bounded(tmp_path):
     clock = Clock()
     engine = Engine(clock, {"method-v2-cost-probe": (2, "pass")})
