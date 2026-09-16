@@ -293,6 +293,17 @@ class TestWorkspaceRootChangePreviewDTO:
 class TestPendingRequestDTO:
     """Pending-write-request UI projection. Source: ``ConfirmationHub.get_pending_requests`` (Gepetto/M2/flow/confirmation_hub.py)."""
 
+    # Migrated ONCE at BL-084 AP-3 (WO-3-B), for two reasons that arrived
+    # together and had to land in one edit:
+    #   Move   `path` still holds the target of a single-path action and the
+    #          SOURCE of a Move; destination_path / overwrite /
+    #          destination_was_present carry the second endpoint, and an
+    #          operator cannot approve a Move without seeing them.
+    #   AP-2   `preview_truncated` existed but reached only the requester, so
+    #          the operator was shown a possibly-cut preview with nothing
+    #          saying so.
+    # All four are Optional and default to None, so every existing producer
+    # and every stored row from before the change stays valid.
     EXPECTED_FIELDS = {
         "request_id",
         "status",
@@ -302,10 +313,56 @@ class TestPendingRequestDTO:
         "created_at",
         "expires_at",
         "preview",
+        "preview_truncated",
+        "destination_path",
+        "overwrite",
+        "destination_was_present",
     }
 
     def test_fields_match_contract(self):
         assert set(PendingRequestDTO.model_fields.keys()) == self.EXPECTED_FIELDS
+
+    def test_a_single_path_request_needs_none_of_the_move_fields(self):
+        """The migration must not make every existing producer say "not a
+        move" out loud: omitting them is how a write says it."""
+        dto = PendingRequestDTO(
+            request_id="req_abc123",
+            status="pending",
+            client_id="external_1",
+            action="write",
+            path="workspace/notes/draft.md",
+            created_at="2026-05-03T14:22:11.482000+00:00",
+            expires_at="2026-05-03T14:32:11.482000+00:00",
+            preview="# Draft",
+        )
+        assert dto.destination_path is None
+        assert dto.overwrite is None
+        assert dto.destination_was_present is None
+        assert dto.preview_truncated is None
+
+    def test_a_move_carries_both_endpoints_and_the_replace_intent(self):
+        dto = PendingRequestDTO(
+            request_id="req_move01",
+            status="pending",
+            client_id="external_1",
+            action="move",
+            path="workspace/notes/draft.md",
+            created_at="2026-05-03T14:22:11.482000+00:00",
+            expires_at="2026-05-03T14:32:11.482000+00:00",
+            preview=None,
+            destination_path="workspace/notes/final.md",
+            overwrite=True,
+            destination_was_present=True,
+        )
+        assert dto.path == "workspace/notes/draft.md"
+        assert dto.destination_path == "workspace/notes/final.md"
+        assert dto.destination_was_present is True
+
+    def test_every_declared_example_validates(self):
+        """The schema examples are what an API consumer reads first; a Move
+        example that did not validate would document a shape nothing serves."""
+        for example in PendingRequestDTO.model_config["json_schema_extra"]["examples"]:
+            PendingRequestDTO.model_validate(example)
 
     def test_field_types(self):
         hints = get_type_hints(PendingRequestDTO)

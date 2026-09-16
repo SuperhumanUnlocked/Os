@@ -17,7 +17,7 @@
 #   tools/list total are reported beside it, never gated. Hazard rules are
 #   enforced, not documented: the MCP figure is always the Gepetto-controlled
 #   content view, the real wire must be present as evidence, and parameter
-#   descriptions are always the 34-item sweep including mcp_extra_params.
+#   descriptions are always the declared full sweep including mcp_extra_params.
 # DocID: "gepetto-e3-commsharness-diff-v1"
 # Visibility: "Visible"
 # Calls:
@@ -50,11 +50,10 @@ measurement whose shape makes the comparison meaningless:
       nothing proving the content figure came off a real payload, and the
       structure delta cannot be computed at all.
 
-  H2  Parameter descriptions are the 34-item sweep INCLUDING
-      `mcp_extra_params` (1 375 B at baseline). The 32-item parameters-only
-      sweep (1 301 B) is a different population and is not comparable to the
-      baseline; a measurement carrying it is rejected rather than silently
-      compared.
+  H2  Parameter descriptions are the declared full sweep INCLUDING
+      `mcp_extra_params` (1 375 B at baseline). The parameters-only sweep is a
+      different population and is not comparable to the baseline; a
+      measurement carrying it is rejected rather than silently compared.
 """
 
 from __future__ import annotations
@@ -76,8 +75,13 @@ DIFF_SCHEMA_VERSION = 2
 
 # H2: the only comparable parameter-description population.
 PARAM_DESCRIPTIONS_SEGMENT = "param_descriptions"
-PARAM_DESCRIPTIONS_REQUIRED_COUNT = 34
-PARAM_DESCRIPTIONS_SWEEP_COUNT = 32
+# 34 -> 40 at BL-084 AP-1 (WO-1-C): access_edit_range declares six parameters.
+# 40 -> 44 at BL-084 AP-3 (WO-3-C): access_move declares four.
+# H2 refuses a CHANGED population as a diff input, so this figure rebases with
+# the content that changed it -- exactly like an anchor (PL R1), and for the
+# same reason: it records what the sweep is, it does not decide what it may be.
+PARAM_DESCRIPTIONS_REQUIRED_COUNT = 44
+PARAM_DESCRIPTIONS_SWEEP_COUNT = 36
 
 
 class HazardRuleViolation(Exception):
@@ -139,7 +143,7 @@ def enforce_hazard_rules(measurement: dict[str, Any], label: str) -> None:
         "sub-view of; without it the framework-structure delta is not computable.",
     )
 
-    # H2 -- parameter descriptions must be the 34-item sweep.
+    # H2 -- parameter descriptions must be the declared full sweep.
     params = indexed.get((CHANNEL_CATALOG, PARAM_DESCRIPTIONS_SEGMENT))
     if params is None:
         return

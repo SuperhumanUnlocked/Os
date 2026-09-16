@@ -246,6 +246,12 @@ class GovernancePanel {
         summary: req.path || 'N/A',
         action: req.action,
         preview: req.preview,
+        preview_truncated: req.preview_truncated,
+        // Move is one request over two endpoints: `path`/`summary` is the
+        // SOURCE, and the destination is only meaningful together with
+        // whether it is already occupied. A row is a Move iff this is set.
+        destination_path: req.destination_path,
+        destination_was_present: req.destination_was_present,
         raw: req
       });
     });
@@ -417,15 +423,42 @@ class GovernancePanel {
       session: '<span class="request-type session">SESSION</span>',
       unknown: '<span class="request-type unknown">UNKNOWN</span>'
     };
-    
+
     const type = ['write', 'session'].includes(item.type) ? item.type : 'unknown';
+    // Hoisted above the Preview button, which now carries the card key: the
+    // button hands back the retained card rather than a path to re-read.
+    const key = window.PendingReconcile.cardKey(item.kind || type, item.id);
     
-    // Preview only for write with path
-    const previewBtn = type === 'write' && item.raw?.path
-      ? `<button class="preview-btn" data-id="${item.id}" data-path="${this.escapeHtml(item.raw.path)}">Preview</button>`
+    // Preview shows the STAGED CHANGE (BL-084 AP-3, PL R8). It used to call
+    // readPreview and show the target file's CURRENT contents, which answers
+    // "what is there now" -- a different question from "what am I approving",
+    // and for an edit near the end of a file it showed text the edit does not
+    // touch. The bounded diff AP-2 built for exactly this reached the DTO and
+    // the endpoint and then stopped one layer short of the screen; the card
+    // now renders it.
+    //
+    // Offered only where there IS a staged projection: a Move's preview is the
+    // endpoint pair below, and a delete stages no payload at all.
+    const previewBtn = type === 'write' && item.preview && !item.destination_path
+      ? `<button class="preview-btn" data-id="${item.id}" data-key="${this.escapeHtml(key)}">Preview</button>`
       : '';
     
-    const key = window.PendingReconcile.cardKey(item.kind || type, item.id);
+    // A Move must show BOTH endpoints and whether it replaces something,
+    // before the operator can approve it: approving "move a.txt" without
+    // seeing where it lands, or that a file is about to be overwritten, is
+    // approving a different operation from the one that will run.
+    // Single-path rows produce '' here and render exactly as before.
+    const moveBlock = item.destination_path
+      ? `<div class="request-move">
+          <span class="move-endpoint move-source">${this.escapeHtml(item.summary)}</span>
+          <span class="move-arrow" aria-hidden="true">&rarr;</span>
+          <span class="move-endpoint move-destination">${this.escapeHtml(item.destination_path)}</span>
+          ${item.destination_was_present
+            ? '<span class="move-replaces">replaces existing file</span>'
+            : '<span class="move-new">new path</span>'}
+        </div>`
+      : '';
+
     return `
       <div class="request-card" data-key="${this.escapeHtml(key)}" data-id="${this.escapeHtml(item.id)}" data-type="${type}">
         <div class="request-header">
@@ -434,6 +467,7 @@ class GovernancePanel {
           <span class="request-time">${this.formatTime(item.created_at)}</span>
         </div>
         <div class="request-summary">${this.escapeHtml(item.summary)}</div>
+        ${moveBlock}
         <div class="request-actions">
           ${previewBtn}
           <button class="approve-btn action-approve" data-id="${item.id}" data-type="${type}">Approve</button>
@@ -456,7 +490,7 @@ class GovernancePanel {
     } else if (btn.classList.contains('reject-btn')) {
       this.handleReject(id, type);
     } else if (btn.classList.contains('preview-btn')) {
-      this.handlePreview(id, btn.dataset.path);
+      this.handlePreview(btn.dataset.key);
     }
   }
 
@@ -513,17 +547,18 @@ class GovernancePanel {
     }
   }
 
-  async handlePreview(id, targetPath) {
-    try {
-      const data = await this.accessClient.readPreview(targetPath, 50);
-      this.showPreviewModal(data.content, id, targetPath);
-    } catch (e) {
-      console.error('[GovernancePanel] Preview failed:', e);
-      this.showToast('Preview failed: ' + e.message, 'error');
-    }
+  handlePreview(cardKey) {
+    // No fetch, and that is the point (PL R8). The projection an operator is
+    // deciding on was computed once, by the Router, from the bytes the change
+    // was actually built against -- re-reading the file here would show a
+    // different thing that happens to live at the same path, and would do it
+    // AFTER the change was staged.
+    const item = this.pendingCards.get(cardKey);
+    if (!item) return;
+    this.showPreviewModal(item.preview, item.id, item.summary, item.preview_truncated);
   }
 
-  showPreviewModal(content, requestId, targetPath) {
+  showPreviewModal(content, requestId, targetPath, truncated) {
     // Remove existing modal
     const existing = document.getElementById('preview-modal');
     if (existing) existing.remove();
@@ -539,6 +574,9 @@ class GovernancePanel {
           <button class="preview-close">✕</button>
         </div>
         <pre class="preview-content">${this.escapeHtml(content)}</pre>
+        ${truncated
+          ? '<div class="preview-truncated">Preview truncated — this is not the whole change.</div>'
+          : ''}
         <div class="preview-modal-actions">
           <button class="preview-approve-btn action-approve" data-id="${requestId}">Approve</button>
           <button class="preview-reject-btn action-deny" data-id="${requestId}">Reject</button>

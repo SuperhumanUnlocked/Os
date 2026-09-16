@@ -17,7 +17,7 @@
 #   contract, dispatches to FileOperations, orchestrates
 #   ConfirmationHub for write approvals. Transport-neutral.
 #   route_read covers 6 read actions + edit_dry_run; route_write
-#   covers write/append/delete and edit. Result DTOs + vocabulary
+#   covers write/append/delete, edit and the two-endpoint move. Result DTOs + vocabulary
 #   live in routed_results.
 # DocID: "bl058-op-router-001"
 # Visibility: "Visible"
@@ -37,18 +37,22 @@ maps it to a write of the materialized content_after.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any, Optional, Protocol, cast
 
+from Gepetto.EC.contracts.domains import fileops as _fileops
 from Gepetto.EC.contracts.tool_failure_contract import (
     failure_class_for_denied_reason,
 )
 from Gepetto.EC.file_service import bounds
 from Gepetto.EC.file_service.access_service import AccessService
 from Gepetto.EC.file_service.file_ops import (
+    EditReasonError,
     EditValidationError,
     FileOperations,
     PathValidationError,
     effective_byte_cap,
+    truncate_to_bytes_safe,
 )
 from Gepetto.EC.file_service.path_resolver import (
     PathResolutionError,
@@ -63,8 +67,10 @@ from Gepetto.M2.flow.confirmation_hub import ConfirmationHub
 from Gepetto.M2.flow.operation_params import (
     EditDryRunParams,
     EditParams,
+    EditRangeParams,
     FindParams,
     ListParams,
+    MoveParams,
     ReadFileParams,
     ReadParams,
     ReadPreviewParams,
@@ -108,6 +114,141 @@ from Gepetto.M2.flow.routed_results import (
 # Router validates structurally (REGISTRY: action-whitelist + param-type),
 # check_access validates policy. Unknown / miscategorized action -> denied
 # without consulting check_access.
+
+
+# --- canonical edit-result shaping (BL-084 AP-2) ----------------------------
+#
+# ONE shaper for every materialized-edit answer: edit and edit_range, AUTO,
+# PENDING and dry-run alike. Before AP-2 each surface decided for itself what an
+# edit result looked like -- the MCP dry-run passed file_ops' dict through
+# whole (leaking content_after), HTTP hand-rebuilt a different subset, and the
+# write paths used a third shape. Three shapes meant three places to forget a
+# field and one place, the MCP dry-run, that shipped the entire post-edit file
+# to a caller that had asked for a preview.
+#
+# The shaper is the seam because the Router is the only layer that sees all
+# three dispositions. file_ops stays the canonical DIFF generator and is
+# deliberately left unbounded: `diff_bytes` is the honest full length, and a
+# generator that truncated itself could not report it.
+
+# The operator preview ceiling. A pending approval screen is a judgement aid,
+# not a file viewer: 4 KiB shows what an edit does, and bounds what one request
+# can cost a browser rendering a list of them. The per-client byte cap applies
+# on top -- min(), never max() -- so a tighter client budget still wins.
+PREVIEW_MAX_BYTES = 4096
+
+
+def _diff_cap(limits: Any) -> int:
+    """Byte cap for a shaped diff.
+
+    `effective_byte_cap` resolves a client's declared max_bytes, substituting
+    bounds.DEFAULT_BYTE_CEILING (32 MiB) for the historical `0 = unlimited`.
+    That ceiling is a SAFETY net, not a budget: it exists so no single diff can
+    be unbounded, not to suggest 32 MiB is a reasonable answer. `limits is
+    None` (unknown/unoccupied slot) takes the same ceiling rather than no cap.
+    """
+    return (
+        effective_byte_cap(limits) if limits is not None
+        else bounds.DEFAULT_BYTE_CEILING
+    )
+
+
+def project_preview(text: Optional[str], cap: int) -> tuple[Optional[str], bool]:
+    """Project preview text to min(cap, PREVIEW_MAX_BYTES) -> (preview, truncated).
+
+    Shares `truncate_to_bytes_safe` with the diff cap deliberately: one cut, one
+    UTF-8 rule. The pre-AP-2 preview sliced `content[:200]` by CHARACTERS, which
+    bounds nothing on a byte budget (200 emoji are 800 bytes) and could split a
+    multibyte sequence; the shared primitive cuts on bytes and drops a partial
+    sequence rather than emitting one.
+
+    None text (a delete carries no payload) projects to (None, False).
+    """
+    if text is None:
+        return None, False
+    return truncate_to_bytes_safe(text, min(cap, PREVIEW_MAX_BYTES))
+
+
+def shape_edit_result(edit_result: dict[str, Any], limits: Any) -> dict[str, Any]:
+    """The one public shape of a materialized edit.
+
+    Fields:
+      path            the canonical relative path file_ops resolved.
+      diff            the unified diff, cut to the client's byte cap.
+      diff_truncated  True iff the cut dropped bytes. A truncated diff is NOT
+                      guaranteed to be a parseable patch -- it is evidence for
+                      a reader, and `diff_bytes` is how a consumer learns it is
+                      looking at part of one.
+      diff_bytes      UTF-8 byte length of the COMPLETE, untruncated diff, so
+                      the number does not change when the cap does.
+      source_sha256   the snapshot the edit was computed from.
+      edits_applied / lines_replaced -- whichever verb produced this result.
+
+    `content_after` is deliberately absent. It is execution material: the Hub
+    stages it and the WriteExecutor writes it, and no caller of any channel
+    needs the whole post-edit file to be told what an edit did. The diff is the
+    answer; shipping the file alongside it was the AP-2 defect.
+    """
+    full_diff = edit_result["diff"]
+    cap = _diff_cap(limits)
+    diff, truncated = truncate_to_bytes_safe(full_diff, cap)
+
+    data: dict[str, Any] = {
+        "path": edit_result["path"],
+        "diff": diff,
+        "diff_truncated": truncated,
+        "diff_bytes": len(full_diff.encode("utf-8")),
+        "source_sha256": edit_result["source_sha256"],
+    }
+    if "edits_applied" in edit_result:
+        data["edits_applied"] = edit_result["edits_applied"]
+    if "lines_replaced" in edit_result:
+        data["lines_replaced"] = edit_result["lines_replaced"]
+    return data
+
+
+# The stale-base token, bound by identity to the contract declaration so the
+# router, file_ops and the WriteExecutor all answer target drift with the same
+# word (BL-084 AP-1 M6).
+_STALE_BASE = _fileops.STALE_BASE.name
+
+
+def _fingerprint_tuple(fingerprint: Any) -> Optional[tuple[str, str, int, int]]:
+    """An EC MoveFingerprint as the plain scalars the M2 stores carry.
+
+    The conversion lives at the Router because the Router is the one layer
+    allowed to see both sides: the Hub and the pending store are M2-only by
+    rule, and a persisted row must not depend on the filesystem type that
+    produced it.
+    """
+    if fingerprint is None:
+        return None
+    return (
+        fingerprint.dev,
+        fingerprint.ino,
+        fingerprint.size,
+        fingerprint.mtime_ns,
+    )
+
+
+def _move_success_data(
+    core: dict[str, Any],
+    *,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """The canonical Move success body: {source, destination, replaced, case_only}.
+
+    Built by naming the four keys rather than passing the executor's dict
+    through, so the executor's internal fields can never become wire contract
+    by accident -- the mistake AP-2 removed from the edit surface.
+    """
+    data = {
+        "source": core["source"],
+        "destination": core["destination"],
+        "replaced": core["replaced"],
+        "case_only": core["case_only"],
+    }
+    return {"dry_run": True, **data} if dry_run else data
 
 
 class _HasPath(Protocol):
@@ -418,9 +559,15 @@ class OperationRouter:
                     ),
                 )
             case EditDryRunParams():
-                # edit_file is pure (in-memory replace, no disk write); limits
-                # unused for diff materialization.
-                return self._file_ops.edit_file(resolved, list(params.edits))
+                # edit_file is pure (in-memory replace, no disk write). limits
+                # ARE used -- not to materialize, but to cap the diff the
+                # shaper hands back. Shaped HERE so the dry-run answer is the
+                # same object the write paths produce; passing file_ops' dict
+                # through untouched is what leaked content_after to MCP.
+                return shape_edit_result(
+                    self._file_ops.edit_file(resolved, list(params.edits)),
+                    limits,
+                )
             case _:
                 # Unreachable -- route_read filters all other cases (incl.
                 # read_multi). Defense-in-depth.
@@ -451,11 +598,20 @@ class OperationRouter:
                 failure_class=_FC_ACTION_PARAM_MISMATCH,
             )
 
-        # Edit is structurally a write action but with content_after
-        # materialization. The dry_run variant routes via route_read as
-        # edit_dry_run; the non-dry path goes through this handler.
-        if isinstance(params, EditParams):
-            return self._dispatch_edit(client_id, params)
+        # The materialized-edit family (edit, edit_range) is structurally a
+        # write but goes through content_after materialization first, so it
+        # takes the shared dispatcher rather than the plain write path.
+        # access_edit dry_run still routes via route_read as edit_dry_run;
+        # edit_range carries its dry_run in-band (see EditRangeParams).
+        if isinstance(params, (EditParams, EditRangeParams)):
+            return self._dispatch_materialized_edit(client_id, action, params)
+
+        # Move is intercepted HERE, above the cast, because it is the one write
+        # shape with no `path` at all (BL-084/D3). Reaching the cast would not
+        # merely fail -- it would ask a two-endpoint operation which of its two
+        # paths is "the" path, and any answer to that is wrong.
+        if isinstance(params, MoveParams):
+            return self._dispatch_move(client_id, params)
 
         # All remaining actions carry params.path.
         path = cast(_HasPath, params).path
@@ -563,9 +719,37 @@ class OperationRouter:
         the executor's typed reason_code (never substrings). path_validation /
         file_not_found / is_directory are post-access races ->
         denied/<reason>/race; everything else -> error/operation_failed.
+
+        The executor's two INTEGRITY reason_codes are mapped explicitly, so the
+        AUTO path keeps the distinction the executor drew instead of flattening
+        it into operation_failed (BL-084 AP-1 M2):
+
+          stale_base   the target drifted between materialization and write.
+                       Its own registered token -- the same one file_ops'
+                       edit_range answers a stale base with, so one word means
+                       one thing whether the drift was caught before the edit
+                       was computed or after.
+          target_gone  the target vanished in that same window. A post-access
+                       race like the three above, and reported as one:
+                       denied/file_not_found with the race marker. That is a
+                       registered token with accurate remediation, which a
+                       `system.target_gone` fallback would not have been.
         """
         reason_code = core.get("reason_code")
         race_diag = {**diagnostics, "race_after_access_check": True}
+        if reason_code == _STALE_BASE:
+            return RoutedWriteResult(
+                outcome="error",
+                failure_class=_STALE_BASE,
+                reason=core.get("error"),
+                diagnostics=race_diag,
+            )
+        if reason_code == "target_gone":
+            return RoutedWriteResult(
+                outcome="denied",
+                reason=_R_FILE_NOT_FOUND,
+                diagnostics=race_diag,
+            )
         if reason_code == "path_validation":
             return RoutedWriteResult(
                 outcome="denied",
@@ -650,6 +834,19 @@ class OperationRouter:
         content = (
             params.content if isinstance(params, WriteContentParams) else None
         )
+        # write/append have no diff to project, so the operator preview is a
+        # projection of the content itself -- through the SAME primitive and
+        # the same ceiling the edit preview uses. delete has no payload and
+        # projects to None. The Hub slices nothing (BL-084 AP-2 F6.2).
+        try:
+            limits = self._access_service.get_client_limits(client_id)
+        except Exception:
+            return RoutedWriteResult(
+                outcome="error",
+                failure_class=_FC_LIMITS_UNAVAILABLE,
+                diagnostics=diagnostics,
+            )
+        preview, preview_truncated = project_preview(content, _diff_cap(limits))
         try:
             request_id = self._confirmation_hub.create_request(
                 client_id=client_id,
@@ -657,6 +854,12 @@ class OperationRouter:
                 path=path,
                 content=content,
                 target_pre_hash=pre_hash,
+                preview=preview,
+                # Stored beside the preview it describes. AP-2 computed this
+                # and told only the requester, so the operator -- the one
+                # deciding on the preview -- could be shown a cut projection
+                # with nothing saying so.
+                preview_truncated=preview_truncated,
                 # Request-time per-client root snapshot for the Hub drift-gate;
                 # authoritative value from check_access, via diagnostics.
                 client_root_at_request=diagnostics["client_workspace_root"],
@@ -684,21 +887,259 @@ class OperationRouter:
             meta=meta,
         )
 
-    def _dispatch_edit(
+    # --- governed Move dispatch --------------------------------------------
+    #
+    # Move does not reuse _dispatch_auto_approve_write / _dispatch_pending_write
+    # and that is not duplication: those two are built around ONE path, one
+    # payload and one content hash, and Move has two paths, no payload and a
+    # pair of endpoint fingerprints. What it does share is the part that must
+    # be shared -- the governance verdict comes from AccessService, the
+    # mutation from the WriteExecutor, and the pending record from the Hub.
+
+    @staticmethod
+    def _move_diagnostics(decision: Any) -> dict[str, Any]:
+        """The governance wrapper for a two-path decision.
+
+        The wrapper has one path slot and six fields fixed by contract, so the
+        SOURCE goes in `resolved_path` -- the endpoint every other write
+        surface would have put there. The destination is deliberately NOT added
+        as a seventh key: it would ride the FUNCTIONAL half of diagnostics and
+        reach the model as an absolute path, while its own counterpart
+        `resolved_path` is stripped as audit. The destination reaches callers
+        where it belongs -- workspace-relative, in the success body.
+
+        Built through the single producer rather than hand-assembled, so the
+        enum-to-wire projection stays in its one chokepoint.
+        """
+        return _diagnostics_from_decision(SimpleNamespace(
+            resolved_path=decision.resolved_source,
+            client_workspace_root=decision.client_workspace_root,
+            requested_path_kind=decision.requested_path_kind,
+            approval_mode=decision.approval_mode,
+            approval_outcome=decision.approval_outcome,
+            client_id=decision.client_id,
+        ))
+
+    def _move_core_to_routed_write(
+        self,
+        core: dict[str, Any],
+        diagnostics: dict[str, Any],
+    ) -> RoutedWriteResult:
+        """Map a Move executor failure to RoutedWriteResult, token intact.
+
+        Deliberately NOT routed through _core_error_to_routed_write: that
+        function's vocabulary is the single-path write family, and every Move
+        refusal it did not know would collapse into `operation_failed` -- the
+        one word that tells a caller nothing. Each declared Move reason
+        (source_changed, destination_appeared, cross_device, symlink_endpoint,
+        ...) already carries its own remediation and issue code from the
+        contract, so it travels as the failure_class verbatim.
+
+        `path_validation` is the exception and keeps the existing treatment: a
+        boundary that no longer holds after the access decision is a race, and
+        races are reported as denied/<reason> with the race marker, not as a
+        new refusal the caller could act on.
+        """
+        race_diag = {**diagnostics, "race_after_access_check": True}
+        if core.get("reason_code") == "path_validation":
+            return RoutedWriteResult(
+                outcome="denied",
+                reason=_R_PATH_VALIDATION_ERROR,
+                diagnostics={**race_diag, **(core.get("details") or {})},
+            )
+        return RoutedWriteResult(
+            outcome="error",
+            failure_class=core.get("reason_code") or _FC_OPERATION_FAILED,
+            reason=core.get("error"),
+            diagnostics={**diagnostics, **(core.get("details") or {})},
+        )
+
+    def _dispatch_move(
         self,
         client_id: str,
-        params: "EditParams",
+        params: MoveParams,
     ) -> RoutedWriteResult:
-        """Route an edit: materialize content_after, then auto-approve or pending.
+        """Route a governed Move: authorize both endpoints, then dry-run, auto or pending.
 
-        edit_file materializes content_after + diff (pure, no write). The Hub
-        sees action='edit' verbatim; WriteExecutor maps 'edit' to a write of
-        the materialized content_after.
+        The whole operation hangs off ONE call to `check_move_access`, which
+        authorizes source and destination together against one resolved client
+        and hands back the MovePlan -- both endpoints resolved, both
+        fingerprinted, the destination's state recorded and the case-only
+        verdict taken. Nothing here re-derives any of that: a second opinion
+        about what the endpoints are is exactly the second policy path D3
+        forbids.
+        """
+        try:
+            decision = self._access_service.check_move_access(
+                client_id,
+                params.source_path,
+                params.destination_path,
+                params.overwrite,
+            )
+        except Exception:
+            return RoutedWriteResult(
+                outcome="error",
+                failure_class=_FC_S1_UNAVAILABLE,
+            )
+
+        if decision.status == "denied":
+            # The refusal's `details` (which endpoint) ride the functional half
+            # of diagnostics, the same carrier invalid_range's line_count uses,
+            # so both channels surface it without either renderer changing.
+            return RoutedWriteResult(
+                outcome="denied",
+                reason=decision.reason,
+                diagnostics={
+                    **self._move_diagnostics(decision),
+                    **(decision.details or {}),
+                },
+            )
+
+        diagnostics = self._move_diagnostics(decision)
+
+        if decision.status == "session_required":
+            return RoutedWriteResult(
+                outcome="error",
+                failure_class=_FC_UNEXPECTED_SESSION_REQUIRED_ON_WRITE,
+                diagnostics=diagnostics,
+            )
+        if decision.status not in ("allow", "pending_confirmation"):
+            return RoutedWriteResult(
+                outcome="error",
+                failure_class=_FC_ACCESS_DECISION_ERROR,
+                diagnostics=diagnostics,
+            )
+
+        plan = decision.plan
+        root = decision.client_workspace_root
+
+        # Dry run answers from the executor's own checks rather than from the
+        # plan, so a preview reports the verdict the real call would reach --
+        # including a drift that happened since the decision. It stops before
+        # the primitive; nothing on disk moves.
+        if params.dry_run:
+            core = self._write_executor.execute_move(
+                source_path=params.source_path,
+                destination_path=params.destination_path,
+                current_client_root=root,
+                plan=plan,
+                dry_run=True,
+            )
+            if core.get("status") != "success":
+                return self._move_core_to_routed_write(core, diagnostics)
+            return RoutedWriteResult(
+                outcome="success",
+                data=_move_success_data(core, dry_run=True),
+                diagnostics=diagnostics,
+            )
+
+        if decision.status == "allow":
+            core = self._write_executor.execute_move(
+                source_path=params.source_path,
+                destination_path=params.destination_path,
+                current_client_root=root,
+                plan=plan,
+            )
+            if core.get("status") != "success":
+                return self._move_core_to_routed_write(core, diagnostics)
+            return RoutedWriteResult(
+                outcome="success",
+                data=_move_success_data(core),
+                diagnostics=diagnostics,
+            )
+
+        # Pending: one row, both endpoints, both fingerprints. The Hub stays
+        # M2-only, so the EC fingerprint type is flattened to plain scalars
+        # HERE -- the Router is the one layer that legitimately sees both.
+        try:
+            request_id = self._confirmation_hub.create_move_request(
+                client_id,
+                source_path=params.source_path,
+                destination_path=params.destination_path,
+                overwrite=plan.overwrite,
+                destination_was_present=plan.destination_was_present,
+                source_fingerprint=_fingerprint_tuple(plan.source_fingerprint),
+                destination_fingerprint=_fingerprint_tuple(
+                    plan.destination_fingerprint
+                ),
+                client_root_at_request=root,
+            )
+        except Exception:
+            return RoutedWriteResult(
+                outcome="error",
+                failure_class=_FC_HUB_UNAVAILABLE,
+                diagnostics=diagnostics,
+            )
+        return RoutedWriteResult(
+            outcome="pending_confirmation",
+            request_id=request_id,
+            # What the operator is being asked to approve, in the requester's
+            # own terms. `replaced` is intent here, not outcome: nothing has
+            # been replaced yet, and the operator may still refuse.
+            data={
+                "source": params.source_path,
+                "destination": params.destination_path,
+                "replaced": plan.destination_was_present,
+                "case_only": plan.case_only,
+            },
+            diagnostics=diagnostics,
+            meta={
+                "expires_in_minutes": self._confirmation_hub.timeout_minutes,
+            },
+        )
+
+    # --- shared materialized-edit dispatch ---------------------------------
+    #
+    # `edit` and `edit_range` differ in ONE step: which file_ops call
+    # materializes content_after. Everything around that step -- the access
+    # decision, boundary resolution, the post-access race checks, the typed
+    # refusal mapping, the dry-run return, the auto/pending fork and the
+    # drift-guard token handed to each -- is identical, and was identical
+    # before edit_range existed. Forking it per verb would have produced two
+    # copies of the governance path that must stay in step forever, which is
+    # the defect class this AP exists to remove, not add to.
+
+    def _materialize_edit(
+        self,
+        params: WriteParams,
+        resolved: ResolvedPath,
+    ) -> dict[str, Any]:
+        """The one step that differs per verb. Pure: no disk write."""
+        if isinstance(params, EditRangeParams):
+            return self._file_ops.edit_range(
+                resolved,
+                params.start,
+                params.end,
+                params.replacement,
+                base_sha256=params.base_sha256,
+            )
+        return self._file_ops.edit_file(resolved, list(cast(EditParams, params).edits))
+
+
+    def _dispatch_materialized_edit(
+        self,
+        client_id: str,
+        action: str,
+        params: WriteParams,
+    ) -> RoutedWriteResult:
+        """Route edit / edit_range: materialize, then dry-run, auto or pending.
+
+        The materializers are pure (in-memory replace, no disk write) and
+        return content_after + diff + source_sha256. source_sha256 identifies
+        the exact bytes the edit was computed against, and is what both
+        downstream paths guard on:
+
+          AUTO     execute_from_content(expected_sha256=source_sha256)
+          PENDING  Hub.create_request(target_pre_hash=source_sha256)
+
+        so an edit is applied only to the bytes it was actually computed from,
+        whether that happens microseconds or hours after materialization. The
+        two paths hand the same token to the same check (M0/M3).
         """
         path = params.path
 
         try:
-            decision = self._access_service.check_access(client_id, "edit", path)
+            decision = self._access_service.check_access(client_id, action, path)
         except Exception:
             return RoutedWriteResult(
                 outcome="error",
@@ -727,8 +1168,21 @@ class OperationRouter:
                 diagnostics=diagnostics,
             )
 
-        # Resolve the boundary once; stateless file_ops (edit_file /
-        # write_file) and the pre-hash all consume it.
+        # Limits: fail-closed, exactly as route_read does. The write path had
+        # no use for them before AP-2 (F3: the write primitives are
+        # limits-free); it has one now, because the shaped diff is capped per
+        # client and an unavailable budget must not silently become no budget.
+        try:
+            limits = self._access_service.get_client_limits(client_id)
+        except Exception:
+            return RoutedWriteResult(
+                outcome="error",
+                failure_class=_FC_LIMITS_UNAVAILABLE,
+                diagnostics=diagnostics,
+            )
+
+        # Resolve the boundary once; the stateless file_ops materializer and
+        # the executor's own resolve both consume this root.
         resolved = resolve_path(diagnostics["client_workspace_root"], path)
         if isinstance(resolved, PathResolutionError):
             return RoutedWriteResult(
@@ -737,9 +1191,46 @@ class OperationRouter:
                 diagnostics=race_diag_base,
             )
 
+        # Existence/type, before materializing. check_access runs this same
+        # check for `edit` from its own verb tuple, so for that verb this is
+        # defense in depth against a post-decision race. For `edit_range` it is
+        # the ONLY such check, and it is load-bearing: without it a directory
+        # target reaches file_ops, raises a bare ValueError("Not a file") and
+        # lands on edit_invalid -> path_validation_error, which tells the model
+        # "the arguments did not validate" for what is really a wrong-type
+        # path. That exact mis-mapping is the observed BL-123 AP-3/R3c defect;
+        # it is not being reintroduced here for a new verb.
+        target_abs = resolved.absolute
+        if not target_abs.exists():
+            return RoutedWriteResult(
+                outcome="denied",
+                reason=_R_FILE_NOT_FOUND,
+                diagnostics=race_diag_base,
+            )
+        if target_abs.is_dir():
+            return RoutedWriteResult(
+                outcome="denied",
+                reason=_R_IS_DIRECTORY,
+                diagnostics=race_diag_base,
+            )
+
         # Materialize content_after (pure: no disk write).
         try:
-            edit_result = self._file_ops.edit_file(resolved, list(params.edits))
+            edit_result = self._materialize_edit(params, resolved)
+        except EditReasonError as e:
+            # The typed refusals reach every channel under their OWN token
+            # (stale_base / invalid_range / mixed_newlines), not folded into
+            # edit_invalid. `details` is merged into diagnostics -- the
+            # functional half, which filter_diagnostics keeps on the default
+            # body -- so invalid_range's line_count arrives as a top-level
+            # field on both MCP and HTTP without either renderer changing.
+            # Same mechanism edit_details already uses.
+            return RoutedWriteResult(
+                outcome="error",
+                failure_class=e.reason,
+                reason=str(e),
+                diagnostics={**diagnostics, **e.details},
+            )
         except EditValidationError as e:
             return RoutedWriteResult(
                 outcome="error",
@@ -774,48 +1265,55 @@ class OperationRouter:
             )
 
         content_after = edit_result["content_after"]
+        source_sha256 = edit_result["source_sha256"]
 
-        # Allow: write content_after via the shared WriteExecutor.
-        # action="edit" preserved (core maps edit->write internally); success
-        # data keeps the edit shape (path/diff/edits_applied), not the core's
-        # bytes_written. Core runs target_pre_hash=None (synchronous
-        # post-access write, no drift window; see _dispatch_auto_approve_write).
+        # Dry run: the materialization IS the answer. Returned after the access
+        # decision and after the base check, so a preview can never describe an
+        # edit the caller would not be allowed -- or able -- to apply.
+        if getattr(params, "dry_run", False):
+            return RoutedWriteResult(
+                outcome="success",
+                data={"dry_run": True, **shape_edit_result(edit_result, limits)},
+                diagnostics=diagnostics,
+            )
+
         if decision.status == "allow":
             core = self._write_executor.execute_from_content(
-                action="edit",
+                action=action,
                 path=path,
                 current_client_root=diagnostics["client_workspace_root"],
                 content=content_after,
+                expected_sha256=source_sha256,
             )
             if core.get("status") != "success":
                 return self._core_error_to_routed_write(core, diagnostics)
             return RoutedWriteResult(
                 outcome="success",
-                data={
-                    "path": edit_result["path"],
-                    "diff": edit_result["diff"],
-                    "edits_applied": edit_result["edits_applied"],
-                },
+                data=shape_edit_result(edit_result, limits),
                 diagnostics=diagnostics,
             )
 
-        # Pending: pre-hash + hub.create_request(action='edit').
-        target_abs = resolved.absolute
-        try:
-            pre_hash = self._file_ops.calculate_file_hash(target_abs)
-        except Exception:
-            return RoutedWriteResult(
-                outcome="error",
-                failure_class=_FC_HASH_UNAVAILABLE,
-                diagnostics=diagnostics,
-            )
+        # Pending: the Hub holds content_after and the base token together.
+        #
+        # The operator's preview is a projection of the SAME canonical diff the
+        # requester is shown, not a prefix of the file being written. Before
+        # AP-2 it was `content[:200]` -- the first 200 characters of the
+        # post-edit file, which for an edit near the end of a file showed the
+        # operator text the edit had not touched and never showed the change
+        # they were approving.
+        shaped = shape_edit_result(edit_result, limits)
+        preview, preview_truncated = project_preview(
+            edit_result["diff"], _diff_cap(limits)
+        )
         try:
             request_id = self._confirmation_hub.create_request(
                 client_id=client_id,
-                action="edit",
+                action=action,
                 path=path,
                 content=content_after,
-                target_pre_hash=pre_hash,
+                target_pre_hash=source_sha256,
+                preview=preview,
+                preview_truncated=preview_truncated,
                 # Request-time per-client root snapshot; see
                 # _dispatch_pending_write.
                 client_root_at_request=diagnostics["client_workspace_root"],
@@ -829,10 +1327,12 @@ class OperationRouter:
         return RoutedWriteResult(
             outcome="pending_confirmation",
             request_id=request_id,
-            data={
-                "diff": edit_result["diff"],
-                "edits_applied": edit_result["edits_applied"],
-            },
+            # preview_truncated rides the requester's pending answer because it
+            # is a fact about what the OPERATOR will see, and the two cuts are
+            # independent: a diff can sit under the client byte cap and still
+            # be cut by the 4 KiB preview ceiling, so one flag cannot stand in
+            # for the other.
+            data={**shaped, "preview_truncated": preview_truncated},
             diagnostics=diagnostics,
             meta={
                 "expires_in_minutes": self._confirmation_hub.timeout_minutes,

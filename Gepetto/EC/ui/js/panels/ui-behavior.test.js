@@ -345,3 +345,197 @@ test('rehydrated pending execution keeps one loading indicator until server-term
   assert.equal(f.view._rehydrateActive, false);
   assert.equal(cleared, 1);
 });
+
+// --- BL-084 AP-3: a pending Move must show BOTH endpoints before approval ---
+// Rendered markup, not the normalizer: the claim is about what an operator
+// sees on the card they are about to approve.
+
+function govPanel(f) {
+  const panel = vm.runInContext('new GovernancePanel()', f.context);
+  // Same seam the chat/launch fixtures use: escapeHtml goes through
+  // document.createElement, which these DOM-free output sinks do not
+  // implement. String() keeps the assertions about the markup shape.
+  panel.escapeHtml = String;
+  return panel;
+}
+
+function moveCard(panel, overrides = {}) {
+  return panel.renderRequestCard({
+    kind: 'write', id: 'req_move01', type: 'write', client_id: 'external_1',
+    created_at: '2026-09-15T12:00:00Z', status: 'pending',
+    summary: 'notes/draft.md', action: 'move',
+    destination_path: 'notes/final.md', destination_was_present: true,
+    raw: { path: 'notes/draft.md' }, ...overrides,
+  });
+}
+
+test('BL084 a pending move card shows source, destination and replace intent', () => {
+  const f = fixture();
+  const panel = govPanel(f);
+  const html = moveCard(panel);
+  assert.match(html, /notes\/draft\.md/, 'source endpoint');
+  assert.match(html, /notes\/final\.md/, 'destination endpoint');
+  assert.match(html, /request-move/, 'the endpoint pair is its own block');
+  assert.match(html, /replaces existing file/, 'the irreversible part is stated');
+  assert.match(html, /MOVE<\/span>/, 'the action label reads MOVE');
+});
+
+test('BL084 a move onto a free path says so instead of warning about replacement', () => {
+  const f = fixture();
+  const panel = govPanel(f);
+  const html = moveCard(panel, { destination_was_present: false });
+  assert.match(html, /new path/);
+  assert.equal(/replaces existing file/.test(html), false);
+});
+
+test('BL084 a move card offers no content Preview button', () => {
+  // A Move's preview IS the endpoint pair: there is no staged payload to show,
+  // and the file's content is not what is being approved.
+  const f = fixture();
+  const panel = govPanel(f);
+  assert.equal(/preview-btn/.test(moveCard(panel)), false);
+});
+
+test('BL084 a write card renders exactly as before the move fields existed', () => {
+  const f = fixture();
+  const panel = govPanel(f);
+  const item = {
+    kind: 'write', id: 'req_write1', type: 'write', client_id: 'external_1',
+    created_at: '2026-09-15T12:00:00Z', status: 'pending',
+    summary: 'notes/draft.md', action: 'write', preview: '# Draft',
+    raw: { path: 'notes/draft.md' },
+  };
+  const before = panel.renderRequestCard(item);
+  // The same item with the Move keys present-but-empty, which is what the
+  // endpoint now sends for every non-Move row.
+  const after = panel.renderRequestCard({
+    ...item, destination_path: null, destination_was_present: null,
+    preview_truncated: false,
+  });
+  assert.equal(after, before);
+  assert.equal(/request-move/.test(before), false);
+  assert.match(before, /preview-btn/, 'a write keeps its Preview button');
+});
+
+test('BL084 both move endpoints go through escapeHtml like every other field', () => {
+  // Asserted at the seam rather than by inspecting output: these sinks have
+  // no DOM, so the real escaper cannot run here. What must hold is that the
+  // two new interpolations are not the ones someone forgot to route through
+  // it -- a destination path is operator-supplied text like any other.
+  const f = fixture();
+  const panel = govPanel(f);
+  const escaped = [];
+  panel.escapeHtml = (value) => { escaped.push(String(value)); return String(value); };
+  moveCard(panel, { destination_path: 'notes/final.md' });
+  assert.ok(escaped.includes('notes/draft.md'), 'source escaped');
+  assert.ok(escaped.includes('notes/final.md'), 'destination escaped');
+});
+
+// --- BL-084 AP-3 (PL R8): Preview shows the STAGED CHANGE, never the file ---
+
+function writeItem(overrides = {}) {
+  return {
+    kind: 'write', id: 'req_w1', type: 'write', client_id: 'external_1',
+    created_at: '2026-09-15T12:00:00Z', status: 'pending',
+    summary: 'notes/draft.md', action: 'edit',
+    preview: '--- a/notes.md +++ b/notes.md', preview_truncated: false,
+    raw: { path: 'notes/draft.md' }, ...overrides,
+  };
+}
+
+test('BL084 preview renders the stored projection and never re-reads the file', () => {
+  const f = fixture();
+  const panel = govPanel(f);
+  const item = writeItem();
+  panel.pendingCards.set('write:req_w1', item);
+  let reads = 0;
+  panel.accessClient.readPreview = async () => { reads++; return { content: 'LIVE FILE' }; };
+  let shown = null;
+  panel.showPreviewModal = (content, id, path, truncated) => {
+    shown = { content, id, path, truncated };
+  };
+
+  panel.handlePreview('write:req_w1');
+
+  assert.equal(reads, 0, 'the filesystem is not consulted');
+  assert.equal(shown.content, item.preview);
+  assert.equal(shown.truncated, false);
+});
+
+test('BL084 a cut preview is reported as cut', () => {
+  const f = fixture();
+  const panel = govPanel(f);
+  panel.pendingCards.set('write:req_w1', writeItem({ preview_truncated: true }));
+  let shown = null;
+  panel.showPreviewModal = (content, id, path, truncated) => { shown = { truncated }; };
+  panel.handlePreview('write:req_w1');
+  assert.equal(shown.truncated, true);
+});
+
+// showPreviewModal wires three buttons out of the markup it just set, which
+// these DOM-free sinks cannot resolve. A capturing createElement gives the
+// modal a node whose innerHTML can be read back and whose querySelector
+// answers with listener stubs -- enough to assert the MARKUP without the test
+// growing a DOM.
+function captureModal(f, panel, ...args) {
+  const node = {
+    innerHTML: '', className: '', id: '',
+    querySelector: () => ({ addEventListener() {} }),
+    addEventListener() {},
+    appendChild() {},
+    remove() {},
+  };
+  const realCreate = f.document.createElement;
+  const realBody = f.document.body;
+  f.document.createElement = () => node;
+  f.document.body = { appendChild() {} };
+  try {
+    panel.showPreviewModal(...args);
+  } finally {
+    f.document.createElement = realCreate;
+    f.document.body = realBody;
+  }
+  return node.innerHTML;
+}
+
+test('BL084 the truncation notice reaches the modal markup', () => {
+  const f = fixture();
+  const panel = govPanel(f);
+  const cut = captureModal(f, panel, 'diff...', 'req_w1', 'notes/draft.md', true);
+  assert.match(cut, /preview-truncated/);
+  assert.match(cut, /not the whole change/);
+});
+
+test('BL084 an untruncated preview carries no notice', () => {
+  const f = fixture();
+  const panel = govPanel(f);
+  const whole = captureModal(f, panel, 'diff...', 'req_w1', 'notes/draft.md', false);
+  assert.equal(/preview-truncated/.test(whole), false);
+  assert.match(whole, /diff\.\.\./, 'the staged projection is what is shown');
+});
+
+test('BL084 the preview button carries the card key, not a path to re-read', () => {
+  const f = fixture();
+  const panel = govPanel(f);
+  const html = panel.renderRequestCard(writeItem());
+  assert.match(html, /data-key="write:req_w1"/);
+  assert.equal(/preview-btn[^>]*data-path=/.test(html), false);
+});
+
+test('BL084 a row with no staged projection offers no Preview', () => {
+  // A delete stages no payload, so there is nothing to show. Offering the
+  // button would take the operator to an empty modal.
+  const f = fixture();
+  const panel = govPanel(f);
+  const html = panel.renderRequestCard(writeItem({ action: 'delete', preview: null }));
+  assert.equal(/preview-btn/.test(html), false);
+});
+
+test('BL084 handlePreview on an unknown card does nothing', () => {
+  const f = fixture();
+  const panel = govPanel(f);
+  let shown = 0;
+  panel.showPreviewModal = () => { shown++; };
+  panel.handlePreview('write:gone');
+  assert.equal(shown, 0);
+});

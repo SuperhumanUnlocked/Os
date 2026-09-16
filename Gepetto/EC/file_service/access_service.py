@@ -13,7 +13,8 @@
 # Status: "Active"
 # Summary: >
 #   Main access service module with request dispatch, config loading,
-#   and session-gate logic. Orchestrates SessionManager,
+#   and session-gate logic. Two gates share one policy prefix: check_access
+#   (single path) and check_move_access (both Move endpoints, one operation). Orchestrates SessionManager,
 #   ConfirmationHub, and per-client governance via MKStore. Reads client
 #   state from MKStore (MK/governance.db). Per-client governance
 #   (workspace_root, read/write_auto_approve flags) is the sole
@@ -33,9 +34,10 @@
 """
 Access Service - central filesystem-governance gatekeeper.
 
-`check_access(client_id, action, path)` returns an AccessDecision; per-client
-governance (workspace_root + auto-approve flags) via MKStore is the sole
-authorization surface. Run `python access_service.py --test-config` for a
+`check_access(client_id, action, path)` returns an AccessDecision and
+`check_move_access(client_id, source, destination)` a MoveAccessDecision; both
+run the same `_policy_prefix`, and per-client governance (workspace_root +
+auto-approve flags) via MKStore is the sole authorization surface. Run `python access_service.py --test-config` for a
 standalone config smoke-check.
 """
 
@@ -47,7 +49,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, Literal, Optional
 
-
+from Gepetto.EC.contracts.domains import fileops as _fileops
 from Gepetto.EC.contracts.governance_vocab import (
     ApprovalMode,
     ApprovalOutcome,
@@ -67,7 +69,13 @@ from Gepetto.MK.governance.tooling import GovernanceTooling
 from Gepetto.persistence.db_registry import make_auto_snapshot_hook
 
 from . import path_resolver
-from .file_ops import ClientLimits, FileOperations
+from .file_ops import (
+    ClientLimits,
+    FileOperations,
+    MovePlan,
+    MoveReasonError,
+    plan_move,
+)
 from .pending_maintenance import (
     DEFAULT_STALE_APPROVED_GRACE_SECONDS,
     run_pending_store_maintenance,
@@ -185,6 +193,106 @@ class AccessDecision:
     approval_outcome: Optional[ApprovalOutcome] = None
 
 
+# Actions whose authorization needs more than one path, and which the generic
+# single-path gate therefore refuses outright. Derived from the routing params,
+# not a hand-kept list: a params type with no `path` field cannot be authorized
+# against "the path" it does not have.
+TWO_PATH_ACTIONS: frozenset[str] = frozenset({"move"})
+
+# Reason the single-path gate answers a two-path action with. Not a model-facing
+# refusal: nothing a caller can send produces it, because the adapters reach the
+# two-path gate directly. It exists so a MIS-WIRED caller is refused loudly
+# instead of being authorized against one of two endpoints.
+TWO_PATH_ACTION_REASON = "move_requires_two_path_authorization"
+
+
+@dataclass(frozen=True)
+class MoveAccessDecision:
+    """Decision for ONE governed Move over TWO endpoints (BL-084/D3).
+
+    Deliberately NOT an AccessDecision with a second path bolted on. Its
+    `path`-shaped fields are `source_path`/`destination_path`, so there is no
+    single `path` for a consumer to read and quietly treat as "the" target --
+    which is exactly the mistake a two-path operation must make impossible.
+
+    `plan` is present on `allow` and `pending_confirmation` and is what the
+    executor re-validates against; it is None on every refusal.
+    """
+
+    status: DecisionStatus
+    client_id: str
+    client_type: str
+    source_path: str
+    destination_path: str
+    overwrite: bool
+    action: str = "move"
+    reason: Optional[str] = None
+    details: Optional[Dict[str, Any]] = None
+    meta: Optional[Dict[str, Any]] = None
+    resolved_source: Optional[str] = None
+    resolved_destination: Optional[str] = None
+    client_workspace_root: Optional[str] = None
+    requested_path_kind: Optional[RequestedPathKind] = None
+    approval_mode: Optional[ApprovalMode] = None
+    approval_outcome: Optional[ApprovalOutcome] = None
+    plan: Optional[MovePlan] = None
+
+
+@dataclass(frozen=True)
+class _PolicyPrefix:
+    """Outcome of the shared policy-decision prefix (BL-084/D3).
+
+    Exactly one of `denial` / `resolved` is set. `client` is carried so a
+    multi-endpoint operation can resolve its remaining endpoints against the
+    SAME authorization: re-looking-up the client per endpoint would be two
+    policy evaluations of one operation, which is the thing D3 forbids.
+    """
+
+    denial: Optional[AccessDecision] = None
+    client: Optional[Any] = None
+    client_type: str = "unknown"
+    resolved: Optional["path_resolver.ResolvedPath"] = None
+    requested_path_kind: Optional[RequestedPathKind] = None
+    diagnostics: Optional[Dict[str, Any]] = None
+
+
+def _as_move_denial(
+    denial: AccessDecision,
+    source_path: str,
+    destination_path: str,
+    overwrite: bool,
+    *,
+    endpoint: str,
+) -> MoveAccessDecision:
+    """Carry a shared-prefix denial over to the two-path decision shape.
+
+    Mechanical on purpose: the prefix decides WHAT the refusal is, and this
+    only re-homes it and records which endpoint raised it. A refusal authored
+    here instead would be a second policy voice.
+
+    The endpoint is attached only to refusals a PATH caused. An identity
+    failure is about the client, not about one of two paths, and naming an
+    endpoint there would invite a caller to go looking at a path that is
+    perfectly fine. `requested_path_kind` is the marker: the prefix sets it
+    only once identity has passed and resolution has been attempted.
+    """
+    path_related = denial.requested_path_kind is not None
+    return MoveAccessDecision(
+        status=denial.status,
+        client_id=denial.client_id,
+        client_type=denial.client_type,
+        source_path=source_path,
+        destination_path=destination_path,
+        overwrite=overwrite,
+        reason=denial.reason,
+        details=({"endpoint": endpoint} if path_related else None),
+        client_workspace_root=denial.client_workspace_root,
+        requested_path_kind=denial.requested_path_kind,
+        approval_mode=denial.approval_mode,
+        approval_outcome=denial.approval_outcome,
+    )
+
+
 def _resolution_error_reason(err: "path_resolver.PathResolutionError") -> str:
     """Map a PathResolutionError code to the AccessDecision.reason string.
 
@@ -197,6 +305,8 @@ def _resolution_error_reason(err: "path_resolver.PathResolutionError") -> str:
         return f"workspace_boundary_violation: {err.detail}"
     if err.code in ("root_missing", "root_not_directory"):
         return f"workspace_root_invalid: {err.detail}"
+    if err.code == "symlink_endpoint":
+        return f"{_fileops.SYMLINK_ENDPOINT.name}: {err.detail}"
     return f"invalid_path: {err.detail}"
 
 
@@ -527,92 +637,82 @@ class AccessService:
     # Core Gatekeeper (Step 0 - Central Access Control)
     # ========================================================================
     
-    def check_access(self, client_id: str, action: str, path: str) -> AccessDecision:
-        """Central access-control gatekeeper: runs all governance checks and
-        returns a deterministic AccessDecision. Adapters MUST go through this,
-        not policy/session directly.
+    def _policy_prefix(
+        self,
+        client_id: str,
+        action: str,
+        path: str,
+        *,
+        client: Optional[Any] = None,
+        endpoint: Optional[str] = None,
+    ) -> _PolicyPrefix:
+        """The policy-decision prefix every gate runs: whitelist, client, boundary.
 
-        Decision Flow (per-client boundary):
-            0a. Client lookup (MKStore): None → unknown_client;
-                display_name None → unoccupied_slot;
-                workspace_root None → no_workspace_assigned.
-            0b. Per-client boundary check via path_resolver.resolve — the
-                per-client root is the only boundary (no global fallback).
-            0.5 File existence + type check (BEFORE the session gate).
-            2.  Session gate for non-auto-approve reads (uniform across
-                client types).
-            3.  Per-client governance: read/write auto-approve flags decide.
-            4.  Write/append/edit/delete → pending_confirmation unless
-                write_auto_approve.
-            5.  Read allowed → allow.
+        Factored out so the single-path and the two-path gate cannot drift into
+        two authorization models (BL-084/D3). Everything ahead of the first
+        operation-specific question lives here and nowhere else; adapter-side
+        authentication (identity_resolver) runs earlier still and is untouched.
+
+        `client`, when supplied, is REUSED instead of looked up. The second
+        endpoint of one Move is not a second request: looking the client up
+        again would evaluate identity twice for one operation and could, under a
+        concurrent workspace-root change, authorize the two endpoints against
+        two different workspaces.
+
+        `endpoint`, when supplied, marks this path as a Move endpoint. The
+        resolver then refuses a symlink/junction LEAF before following it, and
+        the refusal names which endpoint it was -- the caller gave two paths and
+        has to be told which of them to fix.
         """
-        # 0) ACTION WHITELIST (defense-in-depth fence).
-        #    Validate the action verb here — BEFORE any client lookup or
-        #    boundary work — so an unknown verb cannot fall through to
-        #    Step 5 (read allow).
+        # Defense-in-depth fence: validate the verb BEFORE any client lookup or
+        # boundary work, so an unknown verb cannot fall through to a later allow.
         if action not in VALID_ACTIONS:
-            return AccessDecision(
-                status="denied",
-                client_id=client_id,
-                client_type="unknown",
-                action=action,
-                path=path,
-                reason="unknown_action",
-                approval_mode=ApprovalMode.NONE,
-                approval_outcome=ApprovalOutcome.DENIED,
+            return _PolicyPrefix(
+                denial=AccessDecision(
+                    status="denied",
+                    client_id=client_id,
+                    client_type="unknown",
+                    action=action,
+                    path=path,
+                    reason="unknown_action",
+                    approval_mode=ApprovalMode.NONE,
+                    approval_outcome=ApprovalOutcome.DENIED,
+                )
             )
-        
-        # 0a) CLIENT LOOKUP.
-        #     The per-client boundary check below requires client.workspace_root,
-        #     so identity must be resolved first.
-        client = self.mk_store.get_client(client_id)
-        
+
+        def _denied(reason: str, client_type: str) -> _PolicyPrefix:
+            return _PolicyPrefix(
+                denial=AccessDecision(
+                    status="denied",
+                    client_id=client_id,
+                    client_type=client_type,
+                    action=action,
+                    path=path,
+                    reason=reason,
+                    approval_mode=ApprovalMode.NONE,
+                    approval_outcome=ApprovalOutcome.DENIED,
+                )
+            )
+
+        # Identity first: the boundary check below needs client.workspace_root.
         if client is None:
-            return AccessDecision(
-                status="denied",
-                client_id=client_id,
-                client_type="unknown",
-                action=action,
-                path=path,
-                reason="unknown_client",
-                approval_mode=ApprovalMode.NONE,
-                approval_outcome=ApprovalOutcome.DENIED,
-            )
+            client = self.mk_store.get_client(client_id)
+        if client is None:
+            return _denied("unknown_client", "unknown")
         if client.display_name is None:
-            # Reserved/unoccupied slot — no identity to evaluate.
-            return AccessDecision(
-                status="denied",
-                client_id=client_id,
-                client_type=client.client_type,
-                action=action,
-                path=path,
-                reason="unoccupied_slot",
-                approval_mode=ApprovalMode.NONE,
-                approval_outcome=ApprovalOutcome.DENIED,
-            )
+            # Reserved/unoccupied slot -- no identity to evaluate.
+            return _denied("unoccupied_slot", client.client_type)
         if client.workspace_root is None:
-            # NULL workspace_root means "no active boundary"; access denied.
-            # Reserved slots stay NULL; occupants must explicitly receive
-            # a root via PUT /ops/clients/{slot_id}/workspace_root.
-            return AccessDecision(
-                status="denied",
-                client_id=client_id,
-                client_type=client.client_type,
-                action=action,
-                path=path,
-                reason="no_workspace_assigned",
-                approval_mode=ApprovalMode.NONE,
-                approval_outcome=ApprovalOutcome.DENIED,
-            )
-        
+            # NULL workspace_root means "no active boundary". Reserved slots
+            # stay NULL; occupants receive a root explicitly via
+            # PUT /ops/clients/{slot_id}/workspace_root.
+            return _denied("no_workspace_assigned", client.client_type)
+
         client_type = client.client_type
-        
-        # 0b) PER-CLIENT WORKSPACE BOUNDARY CHECK.
-        #     The per-client root is THE boundary — there is no global
-        #     fallback root. PathResolver (S1/EC) is the single technical
-        #     validation: it returns a ResolvedPath or a typed
-        #     PathResolutionError. The ResolvedPath stays EC-internal — only its
-        #     flat string projections travel onto the wire-bound AccessDecision.
+
+        # The per-client root is THE boundary -- there is no global fallback.
+        # PathResolver is the single technical validation and returns a value,
+        # never raises.
         try:
             requested_path_kind = (
                 RequestedPathKind.ABSOLUTE if Path(path).is_absolute()
@@ -621,36 +721,42 @@ class AccessService:
         except Exception:
             requested_path_kind = RequestedPathKind.RELATIVE
 
-        resolution = path_resolver.resolve(client.workspace_root, path)
-
-        if isinstance(resolution, path_resolver.PathResolutionError):
-            return AccessDecision(
-                status="denied",
-                client_id=client_id,
-                client_type=client_type,
-                action=action,
-                path=path,
-                reason=_resolution_error_reason(resolution),
-                resolved_path=(
-                    str(resolution.resolved)
-                    if resolution.resolved is not None else None
-                ),
-                client_workspace_root=client.workspace_root,
-                requested_path_kind=requested_path_kind,
-                approval_mode=ApprovalMode.NONE,
-                approval_outcome=ApprovalOutcome.DENIED,
+        if endpoint is None:
+            resolution = path_resolver.resolve(client.workspace_root, path)
+        else:
+            resolution = path_resolver.resolve_move_endpoint(
+                client.workspace_root, path
             )
 
-        # ResolvedPath: EC-internal local. resolved_path (a Path) feeds the
-        # Step 0.5 existence checks below; the DTO carries only flat strings.
-        resolved_path = resolution.absolute
+        if isinstance(resolution, path_resolver.PathResolutionError):
+            return _PolicyPrefix(
+                client=client,
+                client_type=client_type,
+                requested_path_kind=requested_path_kind,
+                denial=AccessDecision(
+                    status="denied",
+                    client_id=client_id,
+                    client_type=client_type,
+                    action=action,
+                    path=path,
+                    reason=_resolution_error_reason(resolution),
+                    resolved_path=(
+                        str(resolution.resolved)
+                        if resolution.resolved is not None else None
+                    ),
+                    client_workspace_root=client.workspace_root,
+                    requested_path_kind=requested_path_kind,
+                    meta=({"endpoint": endpoint} if endpoint is not None else None),
+                    approval_mode=ApprovalMode.NONE,
+                    approval_outcome=ApprovalOutcome.DENIED,
+                ),
+            )
 
-        # Bundle resolver diagnostics so every Step 0.5 denial below carries
-        # `resolved_path`, `client_workspace_root`, and `requested_path_kind`,
-        # letting callers distinguish file-not-found-because-deleted from
-        # file-not-found-because-root-changed without re-resolving. Identity-
-        # only failures above leave these None. approval_mode/outcome default
-        # to none/denied for the Step 0.5 denials.
+        # Resolver diagnostics, bundled so every later denial carries
+        # resolved_path / client_workspace_root / requested_path_kind and a
+        # caller can tell file-not-found-because-deleted from
+        # -because-root-changed without re-resolving. approval_mode/outcome
+        # default to none/denied and are overridden on the allow paths.
         diagnostics = {
             "resolved_path": str(resolution.absolute),
             "client_workspace_root": client.workspace_root,
@@ -658,6 +764,65 @@ class AccessService:
             "approval_mode": ApprovalMode.NONE,
             "approval_outcome": ApprovalOutcome.DENIED,
         }
+        return _PolicyPrefix(
+            client=client,
+            client_type=client_type,
+            resolved=resolution,
+            requested_path_kind=requested_path_kind,
+            diagnostics=diagnostics,
+        )
+
+    def check_access(self, client_id: str, action: str, path: str) -> AccessDecision:
+        """Central access-control gatekeeper: runs all governance checks and
+        returns a deterministic AccessDecision. Adapters MUST go through this,
+        not policy/session directly.
+
+        Decision Flow (per-client boundary):
+            0.  Two-path actions refused: they have no single path to authorize.
+            0a. Client lookup (MKStore): None → unknown_client;
+                display_name None → unoccupied_slot;
+                workspace_root None → no_workspace_assigned.
+            0b. Per-client boundary check via path_resolver — the per-client
+                root is the only boundary (no global fallback).
+                0a + 0b are _policy_prefix, shared with check_move_access.
+            0.5 File existence + type check (BEFORE the session gate).
+            2.  Session gate for non-auto-approve reads (uniform across
+                client types).
+            3.  Per-client governance: read/write auto-approve flags decide.
+            4.  Write/append/edit/delete → pending_confirmation unless
+                write_auto_approve.
+            5.  Read allowed → allow.
+        """
+        # 0) TWO-PATH ACTIONS ARE REFUSED HERE, EXPLICITLY.
+        #    This gate resolves ONE path. Letting a two-path action through it
+        #    would authorize half an operation and report it as the whole --
+        #    the destination would never be weighed against the workspace at
+        #    all. check_move_access is the only gate that may answer these.
+        if action in TWO_PATH_ACTIONS:
+            return AccessDecision(
+                status="denied",
+                client_id=client_id,
+                client_type="unknown",
+                action=action,
+                path=path,
+                reason=TWO_PATH_ACTION_REASON,
+                approval_mode=ApprovalMode.NONE,
+                approval_outcome=ApprovalOutcome.DENIED,
+            )
+
+        # 0a/0b) SHARED POLICY PREFIX: action whitelist, client lookup,
+        #        per-client workspace resolution. See _policy_prefix.
+        prefix = self._policy_prefix(client_id, action, path)
+        if prefix.denial is not None:
+            return prefix.denial
+
+        client = prefix.client
+        client_type = prefix.client_type
+        # ResolvedPath stays EC-internal: the Step 0.5 existence checks below
+        # consume the Path, while the decision carries only the flat strings
+        # already bundled in `diagnostics`.
+        resolved_path = prefix.resolved.absolute
+        diagnostics = prefix.diagnostics
         
         # 0.5) FILE EXISTENCE + TYPE CHECK (before session gate!)
         # Prevents session requests for non-existent paths.
@@ -878,6 +1043,161 @@ class AccessService:
             },
         )
     
+    def check_move_access(
+        self,
+        client_id: str,
+        source_path: str,
+        destination_path: str,
+        overwrite: bool = False,
+    ) -> MoveAccessDecision:
+        """Authorize ONE Move over BOTH endpoints (BL-084/D3).
+
+        The two-path counterpart of check_access, and the only gate that may
+        answer `move`. It shares check_access's policy prefix rather than
+        re-implementing it, so "who is this client and does this path belong to
+        their workspace" has one answer, asked twice about one operation
+        against ONE resolved client.
+
+        One operation means one verdict: if either endpoint fails, the Move is
+        refused whole. There is deliberately no partial authorization and no
+        second approval -- an operator who approves a Move approves both ends
+        of it, which is the invariant the pending record exists to keep.
+
+        Returns `allow` (write_auto_approve) or `pending_confirmation` with a
+        MovePlan the executor re-validates; any refusal carries a declared
+        reason and no plan.
+        """
+        # The destination leaf AS THE CALLER SPELLED IT. Resolution would fold
+        # it to the casing already on disk, which is precisely what a case-only
+        # rename has to change, so it is captured before anything resolves.
+        requested_leaf = Path(destination_path).name
+        if not requested_leaf:
+            return MoveAccessDecision(
+                status="denied",
+                client_id=client_id,
+                client_type="unknown",
+                source_path=source_path,
+                destination_path=destination_path,
+                overwrite=overwrite,
+                reason="invalid_path: destination_path names no file",
+                approval_mode=ApprovalMode.NONE,
+                approval_outcome=ApprovalOutcome.DENIED,
+            )
+
+        source_prefix = self._policy_prefix(
+            client_id, "move", source_path,
+            endpoint=_fileops.ENDPOINT_SOURCE,
+        )
+        if source_prefix.denial is not None:
+            return _as_move_denial(
+                source_prefix.denial, source_path, destination_path, overwrite,
+                endpoint=_fileops.ENDPOINT_SOURCE,
+            )
+
+        # Same client object, not a second lookup: see _policy_prefix.
+        destination_prefix = self._policy_prefix(
+            client_id, "move", destination_path,
+            client=source_prefix.client,
+            endpoint=_fileops.ENDPOINT_DESTINATION,
+        )
+        if destination_prefix.denial is not None:
+            return _as_move_denial(
+                destination_prefix.denial, source_path, destination_path,
+                overwrite, endpoint=_fileops.ENDPOINT_DESTINATION,
+            )
+
+        client = source_prefix.client
+        client_type = source_prefix.client_type
+        resolved_source = source_prefix.resolved
+        resolved_destination = destination_prefix.resolved
+
+        endpoints = {
+            "resolved_source": str(resolved_source.absolute),
+            "resolved_destination": str(resolved_destination.absolute),
+            "client_workspace_root": client.workspace_root,
+            "requested_path_kind": source_prefix.requested_path_kind,
+        }
+
+        def _refused(
+            reason: str,
+            details: Optional[Dict[str, Any]] = None,
+        ) -> MoveAccessDecision:
+            return MoveAccessDecision(
+                status="denied",
+                client_id=client_id,
+                client_type=client_type,
+                source_path=source_path,
+                destination_path=destination_path,
+                overwrite=overwrite,
+                reason=reason,
+                details=details,
+                approval_mode=ApprovalMode.NONE,
+                approval_outcome=ApprovalOutcome.DENIED,
+                **endpoints,
+            )
+
+        # Source target checks, the same two check_access applies to every
+        # other write action -- stated here rather than reached by sharing,
+        # because only ONE of the two endpoints must already exist.
+        source_abs = resolved_source.absolute
+        if not source_abs.exists():
+            return _refused("file_not_found", {"endpoint": _fileops.ENDPOINT_SOURCE})
+        if not source_abs.is_file():
+            return _refused("not_a_file", {"endpoint": _fileops.ENDPOINT_SOURCE})
+
+        # A directory at the destination is not an occupied destination to
+        # overwrite; it is a destination of the wrong kind, and no `overwrite`
+        # makes it right. Move never moves a file INTO a directory implicitly:
+        # the caller names the full destination path.
+        destination_abs = resolved_destination.absolute
+        if destination_abs.is_dir():
+            return _refused(
+                "not_a_file", {"endpoint": _fileops.ENDPOINT_DESTINATION}
+            )
+
+        # Filesystem truth: classification, fingerprints, destination state.
+        try:
+            plan = plan_move(
+                resolved_source, resolved_destination, requested_leaf, overwrite
+            )
+        except MoveReasonError as refusal:
+            return _refused(refusal.reason, dict(refusal.details) or None)
+        except OSError as e:
+            # A stat that fails after both endpoints resolved is a live
+            # filesystem problem, not a governance answer.
+            return _refused("operation_failed", {"error": str(e)})
+
+        # Governance: identical to check_access's write branch, and it must
+        # stay identical -- Move is a write, and a second approval rule for it
+        # would be a second governance model.
+        if client.write_auto_approve:
+            return MoveAccessDecision(
+                status="allow",
+                client_id=client_id,
+                client_type=client_type,
+                source_path=source_path,
+                destination_path=destination_path,
+                overwrite=overwrite,
+                reason="write_auto_approved",
+                plan=plan,
+                approval_mode=ApprovalMode.AUTO,
+                approval_outcome=ApprovalOutcome.APPROVED,
+                **endpoints,
+            )
+        return MoveAccessDecision(
+            status="pending_confirmation",
+            client_id=client_id,
+            client_type=client_type,
+            source_path=source_path,
+            destination_path=destination_path,
+            overwrite=overwrite,
+            reason="writes_require_confirmation",
+            plan=plan,
+            approval_mode=ApprovalMode.WORKFLOW,
+            approval_outcome=ApprovalOutcome.PENDING,
+            **endpoints,
+        )
+
     def check_session_request_status(self, client_id: str) -> Optional[dict]:
         """Current status of the read-session-approval request for ``client_id``
         (dict with status + context, or None if none was ever created).

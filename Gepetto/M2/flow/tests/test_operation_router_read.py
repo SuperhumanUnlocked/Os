@@ -42,6 +42,7 @@ from Gepetto.EC.contracts.governance_vocab import (
 from Gepetto.EC.contracts.tool_failure_contract import issue_code_and_class
 from Gepetto.EC.file_service.access_service import AccessDecision
 from Gepetto.EC.file_service.file_ops import (
+    ClientLimits,
     EditOperation,
     EditValidationError,
     FileOperations,
@@ -110,7 +111,14 @@ def _make_router(
     if limits_raises is not None:
         access_service.get_client_limits.side_effect = limits_raises
     else:
-        access_service.get_client_limits.return_value = Mock(name="ClientLimits")
+        # Real ClientLimits since BL-084 AP-2: edit_dry_run is now shaped, and
+        # the shaper resolves a byte cap from these. A Mock attribute compares
+        # unorderably against an int. max_bytes=0 is the governance default and
+        # resolves to bounds.DEFAULT_BYTE_CEILING. The other read methods are
+        # mocked, so passing a real value changes nothing for them.
+        access_service.get_client_limits.return_value = ClientLimits(
+            max_lines=0, max_bytes=0
+        )
 
     read_methods = (
         "list_directory", "read_file", "read_preview", "read_tail", "read_range",
@@ -408,17 +416,25 @@ def test_route_read_unsupported_return_type_caught() -> None:
 
 
 # ----------------------------------------------------------------------
-# edit_dry_run: routes via route_read, calls
-# file_ops.edit_file without limits, returns diff payload.
+# edit_dry_run: routes via route_read, calls file_ops.edit_file and returns
+# the SHAPED diff payload (BL-084 AP-2 -- limits now cap that diff).
 # ----------------------------------------------------------------------
 
 def test_route_read_edit_dry_run_success() -> None:
-    """edit_dry_run dispatches to file_ops.edit_file and returns diff/content_after."""
+    """edit_dry_run dispatches to file_ops.edit_file and returns the SHAPED result.
+
+    This asserted `result.data == dry_run_result` until BL-084 AP-2 -- the
+    file_ops dict passed through whole, content_after and all. That
+    pass-through WAS the leak: route_read's data goes straight onto the MCP
+    body, so a caller asking for a preview was handed the entire post-edit
+    file. The dry run now takes the same shaper as the write paths.
+    """
     dry_run_result = {
         "path": "x",
         "content_after": "new",
         "diff": "-old\n+new",
         "edits_applied": 1,
+        "source_sha256": "a1" * 32,
     }
     router, _, file_ops = _make_router(file_ops_return=dry_run_result)
     # _make_router does not configure edit_file specifically; do it now.
@@ -431,7 +447,15 @@ def test_route_read_edit_dry_run_success() -> None:
     result = router.route_read("c1", "edit_dry_run", params)
 
     assert result.outcome == "success"
-    assert result.data == dry_run_result
+    assert result.data == {
+        "path": "x",
+        "diff": "-old\n+new",
+        "diff_truncated": False,
+        "diff_bytes": len("-old\n+new".encode("utf-8")),
+        "edits_applied": 1,
+        "source_sha256": "a1" * 32,
+    }
+    assert "content_after" not in result.data
     file_ops.edit_file.assert_called_once()
     call_args = file_ops.edit_file.call_args
     assert call_args[0][0].relative == "x"

@@ -22,6 +22,11 @@
 
 from unittest.mock import Mock, patch
 
+# target_pre_hash is bare 64 lowercase hex since BL-084 AP-1 M0 unified the
+# two hash spellings; the validator is the contract-bound one, not a re-typed
+# format check here.
+from Gepetto.EC.file_service.file_ops import is_sha256_hex
+
 
 class TestMCPDelete:
     """Delete tool: pending vs approved vs rejected flows, denied edges, hash capture."""
@@ -53,7 +58,7 @@ class TestMCPDelete:
         # Pending companion fields (expires_in_minutes for all pending
         # kinds; target_pre_hash only for delete).
         assert meta['expires_in_minutes'] > 0
-        assert meta['target_pre_hash'].startswith('sha256:')
+        assert is_sha256_hex(meta['target_pre_hash'])
 
         # File still exists (not yet approved).
         assert target.exists()
@@ -170,4 +175,4 @@ class TestMCPDelete:
         assert captured['action'] == 'delete'
         assert captured['content'] is None
         assert captured['target_pre_hash'] is not None
-        assert captured['target_pre_hash'].startswith('sha256:')
+        assert is_sha256_hex(captured['target_pre_hash'])

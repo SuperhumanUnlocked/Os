@@ -34,12 +34,15 @@ methods receive a ResolvedPath (not a raw path string). Tests drive both
 adapters: execute_from_event (pending) and execute_from_content (auto).
 """
 
+import hashlib
 from unittest.mock import Mock
 
 import pytest
 
+from Gepetto.EC.contracts.domains import fileops as _fileops
 from Gepetto.EC.file_service.file_ops import FileOperations
 from Gepetto.EC.file_service.write_executor import (
+    STALE_BASE_REASON,
     TARGET_GONE_REASON_PREFIX,
     WriteExecutor,
 )
@@ -85,6 +88,12 @@ def mock_file_ops(temp_dir):
         return {"path": resolved.relative, "bytes_deleted": size}
 
     file_ops.delete_file = Mock(side_effect=delete_file_side_effect)
+
+    # The drift guard is the one thing that must NOT be faked: since M3 both
+    # the auto and the pending path run it, so a stub return value would mean
+    # the tests below prove nothing about whether drift is actually detected.
+    # Delegated to the real implementation; the mutations stay mocked.
+    file_ops.calculate_file_hash = Mock(side_effect=FileOperations.calculate_file_hash)
 
     return file_ops
 
@@ -320,6 +329,9 @@ def test_execute_edit_writes_content_after(write_executor, mock_file_ops, temp_d
     assert result["status"] == "success"
     assert result["bytes_written"] == len("materialized content".encode("utf-8"))
     # Edit dispatches to file_ops.write_file with the payload content.
+    # WO-1-A routed it through a separate write_file_exact because write_file
+    # still translated newlines; M4 made write_file itself byte-exact, so the
+    # two collapsed back into one primitive.
     mock_file_ops.write_file.assert_called_once()
     call_args = mock_file_ops.write_file.call_args[0]
     assert call_args[0].relative == "edit_target.txt"
@@ -330,7 +342,11 @@ def test_execute_edit_writes_content_after(write_executor, mock_file_ops, temp_d
 
 def test_target_pre_hash_mismatch_integrity_failure(write_executor, mock_file_ops, temp_dir):
     """A recorded target_pre_hash that no longer matches the on-disk target
-    yields an integrity failure BEFORE any mutation."""
+    yields an integrity failure BEFORE any mutation.
+
+    Since M3 the pending path runs the SAME guard as the auto path, so it
+    reports the same typed reason and -- like the auto path -- withholds the
+    current sha rather than echoing it back to the caller."""
     # Create the target so the pre-hash check actually runs.
     target_file = temp_dir["workspace_root"] / "drifted.txt"
     target_file.write_text("current content", encoding="utf-8")
@@ -339,7 +355,7 @@ def test_target_pre_hash_mismatch_integrity_failure(write_executor, mock_file_op
     payload_file.write_text("new content", encoding="utf-8")
 
     # The mock reports a hash that differs from the recorded target_pre_hash.
-    mock_file_ops.calculate_file_hash = Mock(return_value="sha256:actual_now")
+    mock_file_ops.calculate_file_hash = Mock(return_value="a" * 64)
 
     request = {
         "action": "write",
@@ -347,15 +363,18 @@ def test_target_pre_hash_mismatch_integrity_failure(write_executor, mock_file_op
         "current_client_root": str(temp_dir["workspace_root"]),
         "payload_file": str(payload_file),
         "payload_hash": "sha256:payload",
-        "target_pre_hash": "sha256:recorded_at_request",
+        "target_pre_hash": "b" * 64,
     }
 
     result = write_executor.execute_from_event(request)
 
     assert result["status"] == "error"
     assert result["failure_class"] == "integrity"
-    assert result["details"]["expected"] == "sha256:recorded_at_request"
-    assert result["details"]["actual"] == "sha256:actual_now"
+    assert result["reason_code"] == STALE_BASE_REASON
+    # The current sha is NOT handed back: a caller must re-read to satisfy the
+    # guard, not copy the value out of the refusal.
+    assert ("a" * 64) not in repr(result)
+    assert set(result["details"]) == {"path"}
     # No mutation on integrity failure.
     assert not mock_file_ops.write_file.called
 
@@ -465,3 +484,152 @@ def test_reason_code_operation_failed_on_file_ops_error(write_executor, mock_fil
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+# ---------------------------------------------------------------------------
+# Snapshot pre-hash on the auto path (BL-084 AP-1 M5)
+# ---------------------------------------------------------------------------
+#
+# Bare 64-hex over the target's raw bytes, checked immediately before the write.
+# Distinct carrier from target_pre_hash, which is the pending path's
+# "sha256:<hex>" and stays exactly as it was.
+
+
+def _sha(raw: bytes) -> str:
+    return hashlib.sha256(raw).hexdigest()
+
+
+def test_expected_sha256_matching_lets_the_write_through(
+    write_executor, mock_file_ops, temp_dir
+):
+    target = temp_dir["workspace_root"] / "stable.txt"
+    target.write_bytes(b"current\n")
+
+    result = write_executor.execute_from_content(
+        action="edit",
+        path="stable.txt",
+        current_client_root=str(temp_dir["workspace_root"]),
+        content="edited\n",
+        expected_sha256=_sha(b"current\n"),
+    )
+
+    assert result["status"] == "success"
+    mock_file_ops.write_file.assert_called_once()
+
+
+def test_expected_sha256_drift_is_refused_before_any_mutation(
+    write_executor, mock_file_ops, temp_dir
+):
+    """The window this AP closes: the target changed between materialization and
+    the write. Refused as integrity, and NOT as operation_failed -- a drifted
+    target is a correctly refused operation, not a failed one."""
+    target = temp_dir["workspace_root"] / "drifting.txt"
+    target.write_bytes(b"content at snapshot time\n")
+    stale_base = _sha(b"content at snapshot time\n")
+
+    # Someone else writes between the snapshot and the execute.
+    target.write_bytes(b"content someone else wrote\n")
+
+    result = write_executor.execute_from_content(
+        action="edit",
+        path="drifting.txt",
+        current_client_root=str(temp_dir["workspace_root"]),
+        content="edited from the stale view\n",
+        expected_sha256=stale_base,
+    )
+
+    assert result["status"] == "error"
+    assert result["failure_class"] == "integrity"
+    assert result["reason_code"] == STALE_BASE_REASON
+    assert result["reason_code"] != "operation_failed"
+    assert not mock_file_ops.write_file.called
+    # The other writer's content is intact.
+    assert target.read_bytes() == b"content someone else wrote\n"
+
+
+def test_expected_sha256_drift_never_echoes_the_current_sha(
+    write_executor, temp_dir
+):
+    """Same rule the contract declares for stale_base in file_ops: handing back
+    the current sha would let a caller satisfy the guard by echo instead of by
+    re-reading."""
+    target = temp_dir["workspace_root"] / "drifting.txt"
+    target.write_bytes(b"now\n")
+    current = _sha(b"now\n")
+
+    result = write_executor.execute_from_content(
+        action="edit",
+        path="drifting.txt",
+        current_client_root=str(temp_dir["workspace_root"]),
+        content="x",
+        expected_sha256=_sha(b"then\n"),
+    )
+
+    assert result["reason_code"] == STALE_BASE_REASON
+    assert current not in repr(result)
+    assert set(result["details"]) == {"path"}
+
+
+def test_expected_sha256_reason_code_is_the_declared_contract_token():
+    assert STALE_BASE_REASON == _fileops.STALE_BASE.name
+    assert _fileops.STALE_BASE.data_fields == ()
+
+
+def test_expected_sha256_missing_target_is_target_gone_not_a_create(
+    write_executor, mock_file_ops, temp_dir
+):
+    """A base sha asserts a known prior state; an absent target is drift, not a
+    create opportunity. Reuses the existing target_gone family."""
+    result = write_executor.execute_from_content(
+        action="edit",
+        path="vanished.txt",
+        current_client_root=str(temp_dir["workspace_root"]),
+        content="edited\n",
+        expected_sha256=_sha(b"was here\n"),
+    )
+
+    assert result["status"] == "error"
+    assert result["failure_class"] == "integrity"
+    assert result["reason_code"] == "target_gone"
+    assert result["reason"].startswith(TARGET_GONE_REASON_PREFIX)
+    assert not mock_file_ops.write_file.called
+
+
+def test_omitting_expected_sha256_keeps_todays_behaviour(
+    write_executor, mock_file_ops, temp_dir
+):
+    """M5's compatibility half: a caller with no drift window passes nothing,
+    and no hash is read even though the target exists."""
+    target = temp_dir["workspace_root"] / "exists.txt"
+    target.write_bytes(b"old\n")
+    mock_file_ops.calculate_file_hash = Mock()
+
+    result = write_executor.execute_from_content(
+        action="write",
+        path="exists.txt",
+        current_client_root=str(temp_dir["workspace_root"]),
+        content="new",
+    )
+
+    assert result["status"] == "success"
+    assert not mock_file_ops.calculate_file_hash.called
+
+
+def test_expected_sha256_is_not_the_calculate_file_hash_spelling(
+    write_executor, temp_dir
+):
+    """The two carriers use two spellings on purpose; passing the prefixed form
+    into the bare-hex parameter must fail closed, not match by accident."""
+    target = temp_dir["workspace_root"] / "t.txt"
+    target.write_bytes(b"content\n")
+
+    result = write_executor.execute_from_content(
+        action="edit",
+        path="t.txt",
+        current_client_root=str(temp_dir["workspace_root"]),
+        content="x",
+        expected_sha256="sha256:" + _sha(b"content\n"),
+    )
+
+    assert result["status"] == "error"
+    assert result["reason_code"] == STALE_BASE_REASON

@@ -41,6 +41,9 @@ Responsibility boundary (the whole reason the module exists):
   per-operation (read must exist, write-new must not).
 - Request shape (absolute vs relative input) -> NOT here. Derivable from the
   raw input by whoever holds it (check_access), not a product of resolution.
+- Leaf link status -> here, for Move endpoints only (`resolve_move_endpoint`).
+  It has to sit here because resolution is what erases it: once the leaf is
+  followed, a link and its target are indistinguishable.
 
 resolve() returns a value (ResolvedPath | PathResolutionError); it never raises
 for a boundary failure. The leaf is governance-free and isolated-testable.
@@ -83,6 +86,7 @@ class PathResolutionError:
         "invalid_path",
         "root_missing",
         "root_not_directory",
+        "symlink_endpoint",
     ]
     requested_path: str
     client_root: str | None
@@ -100,28 +104,9 @@ def resolve(
     still resolves symbolically -- a symlink whose target lies outside the root
     is still caught, even when that target does not exist.
     """
-    if client_root is None or str(client_root) == "":
-        return PathResolutionError(
-            "root_missing", requested_path, None,
-            "client_root is empty or None",
-        )
-    try:
-        root_resolved = Path(client_root).resolve()
-    except (ValueError, OSError) as e:
-        return PathResolutionError(
-            "root_missing", requested_path, str(client_root),
-            f"client_root could not be resolved: {e}",
-        )
-    if not root_resolved.exists():
-        return PathResolutionError(
-            "root_missing", requested_path, str(client_root),
-            f"client_root does not exist: {root_resolved}",
-        )
-    if not root_resolved.is_dir():
-        return PathResolutionError(
-            "root_not_directory", requested_path, str(client_root),
-            f"client_root is not a directory: {root_resolved}",
-        )
+    root_resolved = _resolve_root(client_root, requested_path)
+    if isinstance(root_resolved, PathResolutionError):
+        return root_resolved
 
     # --- 2. Path syntax. A null byte is universally invalid and must never
     #        reach file I/O; reject it as a typed syntax error here rather
@@ -182,6 +167,95 @@ def resolve(
         relative=canonical_relative,
         client_root=root_resolved,
     )
+
+
+def _resolve_root(
+    client_root: str | Path,
+    requested_path: str,
+) -> Path | PathResolutionError:
+    """Validate the boundary itself and return it resolved.
+
+    Split out so every entry point below validates the root by the SAME rules;
+    a second spelling of "is this root usable" is a second boundary.
+    """
+    if client_root is None or str(client_root) == "":
+        return PathResolutionError(
+            "root_missing", requested_path, None,
+            "client_root is empty or None",
+        )
+    try:
+        root_resolved = Path(client_root).resolve()
+    except (ValueError, OSError) as e:
+        return PathResolutionError(
+            "root_missing", requested_path, str(client_root),
+            f"client_root could not be resolved: {e}",
+        )
+    if not root_resolved.exists():
+        return PathResolutionError(
+            "root_missing", requested_path, str(client_root),
+            f"client_root does not exist: {root_resolved}",
+        )
+    if not root_resolved.is_dir():
+        return PathResolutionError(
+            "root_not_directory", requested_path, str(client_root),
+            f"client_root is not a directory: {root_resolved}",
+        )
+    return root_resolved
+
+
+def resolve_move_endpoint(
+    client_root: str | Path,
+    requested_path: str,
+) -> ResolvedPath | PathResolutionError:
+    """`resolve`, preceded by a refusal of a LINK LEAF (BL-084/D4).
+
+    Containment is unchanged and still `resolve`'s: this adds one rule ahead of
+    it, and only for a Move endpoint.
+
+    The rule has to run BEFORE resolution because resolution is what destroys
+    the distinction. `resolve()` follows the leaf, so a symlink and its target
+    arrive here as the same absolute path -- by then there is no way to tell
+    whether the caller named the link or the file, and Move must not guess: the
+    two are different objects and moving the wrong one is silent damage.
+
+    Exactly two leaf kinds are refused, `is_symlink()` and `is_junction()`.
+    Other Windows reparse tags -- cloud placeholders, dedup stubs -- are
+    ordinary files wearing a tag, and rejecting them would make Move unusable
+    on a OneDrive-backed or deduplicated workspace.
+
+    Only the LEAF. A symlinked directory on the way to the endpoint stays
+    allowed; where it leads is a containment question, and follow-then-jail
+    already answers it.
+    """
+    root_resolved = _resolve_root(client_root, requested_path)
+    if isinstance(root_resolved, PathResolutionError):
+        return root_resolved
+
+    if "\x00" in requested_path:
+        return PathResolutionError(
+            "invalid_path", requested_path, str(client_root),
+            "requested_path contains a null byte",
+        )
+
+    try:
+        req = Path(requested_path)
+        # Unresolved on purpose: the whole point is to look at the leaf as
+        # named, before anything follows it.
+        leaf = req if req.is_absolute() else root_resolved / req
+        is_link = leaf.is_symlink() or leaf.is_junction()
+    except (ValueError, OSError) as e:
+        return PathResolutionError(
+            "invalid_path", requested_path, str(client_root),
+            f"requested_path is not a usable path: {e}",
+        )
+
+    if is_link:
+        return PathResolutionError(
+            "symlink_endpoint", requested_path, str(client_root),
+            f"endpoint leaf is a symlink or junction: {leaf}",
+        )
+
+    return resolve(client_root, requested_path)
 
 
 def _emit_boundary_event(

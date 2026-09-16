@@ -163,5 +163,51 @@ class EditParams(WriteParams):
 
 
 @dataclass(frozen=True, slots=True)
+class EditRangeParams(WriteParams):
+    """Stale-safe line-range replacement (BL-084 AP-1).
+
+    `base_sha256` is the caller's proof of what it last observed -- a
+    read_file / read_range `file_sha256`, or a prior edit's `source_sha256`.
+    It is not optional and has no default: a base token that could be omitted
+    would make the stale-safety opt-in, which is the same as absent.
+
+    `dry_run` lives HERE rather than in a separate read-side params class (the
+    shape `edit` uses via EditDryRunParams) because a range edit's dry run must
+    answer against the same base check as the real thing -- a preview computed
+    without validating the base would preview an edit that cannot be applied.
+    The action stays WRITE for both; the router returns before mutating.
+    """
+    path: str
+    start: int
+    end: int
+    replacement: str
+    base_sha256: str
+    dry_run: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class DeleteParams(WriteParams):
     path: str
+
+
+@dataclass(frozen=True, slots=True)
+class MoveParams(WriteParams):
+    """Governed move/rename: ONE operation over TWO endpoints (BL-084/D3).
+
+    The only params type in this union with no `path` field, and that is the
+    point -- a Move authorized as a single-path write would be authorized
+    against one of its two endpoints. The Router must therefore intercept this
+    type before the `_HasPath` cast the other write shapes rely on, and
+    AccessService answers it through `check_move_access`, not `check_access`.
+
+    `dry_run` rides HERE for EditRangeParams' reason: the checks a dry run
+    reports (both endpoints in the workspace, neither leaf a link, the
+    destination's state, both fingerprints) are the same checks the real move
+    makes, so a preview computed without them would preview a move that cannot
+    be performed. The action stays WRITE for both; execution returns before
+    mutating.
+    """
+    source_path: str
+    destination_path: str
+    overwrite: bool = _DEF("access_move", "overwrite")
+    dry_run: bool = _DEF("access_move", "dry_run")

@@ -200,13 +200,58 @@ class TestPendingRequestDetailDTO:
         with pytest.raises(ValidationError):
             PendingRequestDetailDTO(**payload)
 
-    def test_preview_field_rejected(self):
-        """Detail form must NOT carry `preview` (List-only field).
-        Pin-test against the Detail-vs-List separation."""
+    def test_preview_field_accepted(self):
+        """Reversed at BL-084 AP-3 (WO-3-B M4), deliberately.
+
+        The Detail-vs-List separation this used to pin ("preview is a
+        List-only field") held while the two forms served different readers.
+        This IS the pre-approval detail an operator reads, and requiring them
+        to fetch a second shape to see the thing they are approving is not a
+        separation worth keeping. The drift fence above is untouched: extra
+        keys are still rejected, `preview` is simply declared now.
+        """
         payload = _detail_payload()
-        payload["preview"] = "should not be here"
-        with pytest.raises(ValidationError):
-            PendingRequestDetailDTO(**payload)
+        payload["preview"] = "--- a/notes.md +++ b/notes.md"
+        dto = PendingRequestDetailDTO(**payload)
+        assert dto.preview == "--- a/notes.md +++ b/notes.md"
+
+    def test_preview_truncation_is_reported_beside_the_preview(self):
+        """A cut projection has to say so. AP-2 computed this flag and handed
+        it to the requester only, so the operator deciding on the preview was
+        the one reader who could not see that it had been cut."""
+        payload = _detail_payload()
+        payload["preview"] = "--- a/notes.md"
+        payload["preview_truncated"] = True
+        assert PendingRequestDetailDTO(**payload).preview_truncated is True
+
+    def test_a_single_path_request_needs_none_of_the_move_fields(self):
+        """Omitting them is how a write says "no second endpoint"."""
+        dto = PendingRequestDetailDTO(**_detail_payload())
+        assert dto.destination_path is None
+        assert dto.overwrite is None
+        assert dto.destination_was_present is None
+        assert dto.preview is None
+        assert dto.preview_truncated is None
+
+    def test_a_move_detail_carries_both_endpoints(self):
+        payload = _detail_payload()
+        payload.update({
+            "action": "move",
+            "path": "workspace/notes/draft.md",
+            "payload_hash": None,
+            "target_pre_hash": None,
+            "payload_bytes": 0,
+            "destination_path": "workspace/notes/final.md",
+            "overwrite": True,
+            "destination_was_present": True,
+        })
+        dto = PendingRequestDetailDTO(**payload)
+        assert dto.path == "workspace/notes/draft.md"
+        assert dto.destination_path == "workspace/notes/final.md"
+        assert dto.destination_was_present is True
+        # A Move stages no payload and reads no bytes, so both hashes stay
+        # NULL by design -- the detail form must accept that, not require it.
+        assert dto.payload_hash is None and dto.target_pre_hash is None
 
 
 # ============================================================================
@@ -264,14 +309,18 @@ class TestPendingDetailResponse:
         assert resp.request.payload_bytes == 1024
 
     def test_request_field_carries_detail_shape(self):
-        """Pin-test: `request` must serialize with hash + bytes fields."""
+        """Pin-test: `request` must serialize with hash + bytes fields, and
+        since BL-084 AP-3 with the preview and both Move endpoints too -- the
+        operator decides from this body."""
         detail = PendingRequestDetailDTO(**_detail_payload())
         resp = PendingDetailResponse(status="success", request=detail)
         dumped = resp.model_dump()
-        assert "payload_hash" in dumped["request"]
-        assert "target_pre_hash" in dumped["request"]
-        assert "payload_bytes" in dumped["request"]
-        assert "preview" not in dumped["request"]
+        for field in (
+            "payload_hash", "target_pre_hash", "payload_bytes",
+            "preview", "preview_truncated",
+            "destination_path", "overwrite", "destination_was_present",
+        ):
+            assert field in dumped["request"], field
 
     def test_extra_field_rejected(self):
         detail = PendingRequestDetailDTO(**_detail_payload())

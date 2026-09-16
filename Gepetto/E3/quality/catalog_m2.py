@@ -195,6 +195,12 @@ def m2_families() -> tuple[EvidenceFamily, ...]:
                 "Gepetto/M2/flow/tests/test_operation_router_read.py",
                 "Gepetto/M2/flow/tests/test_operation_router_write.py",
                 "Gepetto/M2/flow/tests/test_operation_router_skeleton.py",
+                # BL-084 AP-3. An ORACLE of this Family's property, not a
+                # consumer of it: route_write's fail-closed dispatch is what
+                # the suite asserts, for the one params shape that carries no
+                # `path` -- and it pins the intercept AT the seam, by making
+                # the _HasPath cast itself fail if a Move ever reaches it.
+                "Gepetto/M2/flow/tests/test_bl084_ap3_move_flow.py",
             ),
             EdgeQuality.INCOMPLETE,
             # BL-138 AP-3d. Two of the five members the M2 boundary promotion
@@ -249,8 +255,22 @@ def m2_families() -> tuple[EvidenceFamily, ...]:
             (
                 "Gepetto/M2/flow/confirmation_hub.py",
                 "Gepetto/M2/flow/tests/test_confirmation_hub.py",
+                # BL-084 AP-X-4 WO-X4b (PL ruling). AP-3 declared this suite a
+                # MEMBER here but no Family's TRIGGER, so a change to it
+                # selected no evidence. It went unseen because the batch that
+                # asserts the partition ran before the commit that tracked the
+                # file: `git ls-files` did not list it yet, and the assertion
+                # passed over a path that did not exist to it.
+                "Gepetto/M2/flow/tests/test_bl084_ap3_move_flow.py",
             ),
-            ("Gepetto/M2/flow/tests/test_confirmation_hub.py",),
+            (
+                "Gepetto/M2/flow/tests/test_confirmation_hub.py",
+                # BL-084 AP-3. The same lifecycle for a request that has TWO
+                # endpoints: pending holds both, approval executes against
+                # re-established state, and rejection and expiry leave both
+                # endpoints untouched.
+                "Gepetto/M2/flow/tests/test_bl084_ap3_move_flow.py",
+            ),
             EdgeQuality.EXPLICIT,
             wiring=(
                 "Gepetto/M2/flow/tests/test_operation_router_write.py",

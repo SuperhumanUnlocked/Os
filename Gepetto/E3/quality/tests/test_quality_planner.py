@@ -143,7 +143,11 @@ class TestBoundedSelection:
                 key=lambda item: item.id,
             )
         )
-        assert len(plan.batches[0].members) == 5
+        # 5 -> 6 at BL-084 AP-3: the governed-Move suite joined as an ORACLE,
+        # `path_resolver.py` having gained the link-leaf rule it asserts. The
+        # count is a consequence of the membership assertion above, kept
+        # explicit so a member arriving or leaving has to be noticed here.
+        assert len(plan.batches[0].members) == 6
 
     def test_multiple_bounded_families_form_complete_union_without_duplicates(self, catalog):
         change = changeset(

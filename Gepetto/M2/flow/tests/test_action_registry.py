@@ -37,13 +37,15 @@ EXPECTED_READ_ACTIONS = {
     "read", "stat", "find", "list", "read_preview", "read_tail", "read_range",
     "search_content", "read_multi", "tree", "edit_dry_run",
 }
-EXPECTED_WRITE_ACTIONS = {"write", "append", "edit", "delete"}
+EXPECTED_WRITE_ACTIONS = {
+    "write", "append", "edit", "edit_range", "delete", "move",
+}
 
 
 def test_registry_key_set() -> None:
-    """REGISTRY contains exactly the 15 routable actions."""
+    """REGISTRY contains exactly the 17 routable actions."""
     assert set(REGISTRY.keys()) == EXPECTED_READ_ACTIONS | EXPECTED_WRITE_ACTIONS
-    assert len(REGISTRY) == 15
+    assert len(REGISTRY) == 17
 
 
 def test_spec_name_matches_key() -> None:
@@ -53,13 +55,13 @@ def test_spec_name_matches_key() -> None:
 
 
 def test_read_write_partition() -> None:
-    """Category partition is exactly 11 read / 4 write."""
+    """Category partition is exactly 11 read / 6 write."""
     read = {k for k, s in REGISTRY.items() if s.category is ActionCategory.READ}
     write = {k for k, s in REGISTRY.items() if s.category is ActionCategory.WRITE}
     assert read == EXPECTED_READ_ACTIONS
     assert write == EXPECTED_WRITE_ACTIONS
     assert len(read) == 11
-    assert len(write) == 4
+    assert len(write) == 6
 
 
 def test_params_type_matches_category() -> None:
@@ -90,9 +92,11 @@ def test_action_spec_is_frozen() -> None:
 def test_mcp_tools_are_registry_subset() -> None:
     """The MCP file tools are a strict subset of the registry actions.
 
-    The 14 file tools (mcp tools minus the poll meta-tool) map to registry
+    The 16 file tools (mcp tools minus the poll meta-tool) map to registry
     actions by short name. edit_dry_run is the dry_run flag on access_edit,
-    not its own MCP tool, so it lives in the registry only.
+    not its own MCP tool, so it lives in the registry only -- access_edit_range
+    and access_move both carry their dry_run in-band and therefore need no
+    such registry twin.
     """
     from Gepetto.EC.contracts.tool_catalog import mcp_tool_names
 
@@ -102,6 +106,6 @@ def test_mcp_tools_are_registry_subset() -> None:
         if name != "access_poll"
     }
     assert mcp_file_tools <= set(REGISTRY.keys())
-    assert len(mcp_file_tools) == 14
+    assert len(mcp_file_tools) == 16
     assert "edit_dry_run" in REGISTRY
     assert "edit_dry_run" not in mcp_file_tools

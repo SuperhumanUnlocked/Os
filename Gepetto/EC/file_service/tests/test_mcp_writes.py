@@ -24,6 +24,11 @@ from unittest.mock import patch
 
 from Gepetto.EC.file_service.adapters.mcp_adapter import MCPAdapter
 
+# target_pre_hash is bare 64 lowercase hex since BL-084 AP-1 M0 unified the
+# two hash spellings; the validator is the contract-bound one, not a re-typed
+# format check here.
+from Gepetto.EC.file_service.file_ops import is_sha256_hex
+
 
 class TestMCPWrites:
     """Write/append pending vs auto flows, target_pre_hash capture, denied paths."""
@@ -96,4 +101,4 @@ class TestMCPWrites:
         assert len(requests_captured) == 1
         assert 'target_pre_hash' in requests_captured[0]
         assert requests_captured[0]['target_pre_hash'] is not None
-        assert requests_captured[0]['target_pre_hash'].startswith('sha256:')
+        assert is_sha256_hex(requests_captured[0]['target_pre_hash'])
