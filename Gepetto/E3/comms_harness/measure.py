@@ -14,8 +14,8 @@
 # Summary: >
 #   Byte accounting over a captured segments JSON by one frozen serialization
 #   method, verified against the baseline anchors on every run. Gates
-#   Gepetto-controlled content against its channel budget -- frozen for the
-#   worker, a governed per-tool growth formula for MCP; reports FastMCP
+#   Gepetto-controlled content against its channel budget -- a governed
+#   per-tool growth formula on both channels since R6; reports FastMCP
 #   framework structure and the real tools/list total as non-gating
 #   observations. A mismatched anchor stops the run; the method never moves to
 #   fit a figure.
@@ -47,7 +47,8 @@ single authorized tool look like a governance breach in BL-084 WO-1-B.
 
 Two budgets, one wire (BL-132 AP-6, PL policy SEPARATE_CONTENT_AND_FRAMEWORK_BUDGET):
 
-  GATED     `mcp.content` and the worker segments, against SECTION_2_5_CEILING.
+  GATED     `mcp.content` and the worker segments, against SECTION_2_5_CEILING
+            -- both now governed growth budgets (R3' and R6).
             This is the Gepetto-controlled tool contract -- the only thing a
             content WO can move, and the only thing BL-123 exists to guard.
   OBSERVED  framework structure (`mcp_framework_structure`) and the real
@@ -85,9 +86,10 @@ MEASUREMENT_SCHEMA_VERSION = 1
 #                     Exact-match, so a payload change that nobody declared, or
 #                     a harness that stopped mirroring the assembly, still stops
 #                     the run.
-#   SECTION_2_5_CEILING  the budget each channel is gated on. The worker row is
-#                     frozen (R2, consumer capacity); the MCP row is a governed
-#                     growth budget (R3) whose derivation sits at the table.
+#   SECTION_2_5_CEILING  the budget each channel is gated on. BOTH rows are
+#                     governed growth budgets since R6 (the worker row was
+#                     frozen under R2 until then); each derivation sits at the
+#                     table.
 #
 # Rebased at BL-123 AP-3 (deletion wave), AP-4a (D10 unification). Rebase this
 # table ONLY with a WO that changes model-facing text, and record the reason.
@@ -148,15 +150,25 @@ MEASUREMENT_SCHEMA_VERSION = 1
 #   wire             9110 -> 10142 (+1032) content + its framework structure
 #   tools_block      6784 -> 6784  (unchanged)
 #
-# tools_block did not move, and that is the design working rather than luck:
-# access_edit_range is deliberately NOT granted the WORKER channel (MK owns
-# that grant; deferred to AP-3), so the consumer-capacity budget R2 protects
-# was never touched by this BL.
+# Rebased again at BL-084 AP-3 (WO-3-C), where the BL finishes what it
+# authorized: access_move joins the MCP channel, and BOTH new tools are granted
+# the WORKER channel under PL R7. Every row moves, including the one that has
+# not moved all BL:
+#
+#   content          7604 -> 8321  (+717)  access_move's authored contract
+#   repo_projection  8068 -> 8814  (+746)
+#   wire            10142 -> 11047 (+905)  content + its framework structure
+#   tools_block      6784 -> 8399  (+1615) BOTH tools, first time on this channel
+#
+# The tools_block row is the one to read twice. It stayed flat through AP-1 and
+# AP-2 because the worker grant was withheld -- the catalog cannot widen a
+# governed surface on its own -- so this is the whole BL's worker cost arriving
+# in one commit, against the ceiling R6 raised for exactly it.
 BASELINE_ANCHORS: dict[tuple[str, str], int] = {
-    (CHANNEL_MCP, MCP_CONTENT_SEGMENT): 7604,
-    (CHANNEL_MCP, MCP_REPO_PROJECTION_SEGMENT): 8068,
-    (CHANNEL_MCP, MCP_WIRE_SEGMENT): 10142,
-    (CHANNEL_WORKER, "tools_block"): 6784,
+    (CHANNEL_MCP, MCP_CONTENT_SEGMENT): 8321,
+    (CHANNEL_MCP, MCP_REPO_PROJECTION_SEGMENT): 8814,
+    (CHANNEL_MCP, MCP_WIRE_SEGMENT): 11047,
+    (CHANNEL_WORKER, "tools_block"): 8399,
 }
 
 # Concept section 2.5, live-verified 2026-08-08, superseded for the MCP row by
@@ -183,6 +195,23 @@ BASELINE_ANCHORS: dict[tuple[str, str], int] = {
 #       bounds what a worker's context can carry, so raising it needs consumer
 #       evidence and its own ruling -- not a WO that happens to want the room.
 #
+#   R6  (2026-09-15, SUPERSEDES R2) worker.tools_block = GOVERNED GROWTH
+#       budget, the same shape as R3'. The "hard" label is withdrawn, and the
+#       consumer evidence R2 asked for is what withdrew it: WO-3-A M8 traced
+#       7038 to the pre-condensation tools block measured on 2026-08-08 and
+#       found no consumer derivation behind it anywhere in the tree, then
+#       measured the consumer it was supposed to be protecting -- a 32 768
+#       token worker context, of which the tools block is 4.6 % today and
+#       6.5 % with both BL-084 tools granted. A budget defended as capacity
+#       was bounding 6.5 % of it.
+#
+#           ceiling = WORKER_TOOLS_BLOCK_BASE + PER_TOOL_ALLOWANCE * (granted)
+#
+#       BL-084 grants two (access_edit_range, access_move), so this BL's
+#       ceiling is 7038 + 850*2 = 8738 B. The base is the frozen R2 figure,
+#       unmoved: as on the MCP row, growth is granted per authorized tool and
+#       never by rebasing the floor.
+#
 #   R3' mcp.content = GOVERNED GROWTH budget, not a frozen figure. A concept
 #       that authorizes new MCP tools buys room for them, and nothing else:
 #
@@ -204,14 +233,22 @@ BASELINE_ANCHORS: dict[tuple[str, str], int] = {
 # The formula is expressed, not pre-computed, so the next BL states its own
 # tool count rather than inheriting a number whose derivation has gone quiet.
 MCP_CONTENT_BASE = 6806
+WORKER_TOOLS_BLOCK_BASE = 7038
 PER_TOOL_ALLOWANCE = 850
 BL_084_AUTHORIZED_MCP_TOOLS = 2
+# The worker count is stated separately from the MCP one on purpose. They are
+# equal today only because BL-084 ended up granting both tools on both
+# channels; a BL that authorizes an MCP tool without a worker grant (which is
+# exactly what AP-1 did, for a whole BL) must not silently buy worker room.
+BL_084_GRANTED_WORKER_TOOLS = 2
 
 SECTION_2_5_CEILING: dict[tuple[str, str], int] = {
     (CHANNEL_MCP, MCP_CONTENT_SEGMENT): (
         MCP_CONTENT_BASE + PER_TOOL_ALLOWANCE * BL_084_AUTHORIZED_MCP_TOOLS
     ),
-    (CHANNEL_WORKER, "tools_block"): 7038,
+    (CHANNEL_WORKER, "tools_block"): (
+        WORKER_TOOLS_BLOCK_BASE + PER_TOOL_ALLOWANCE * BL_084_GRANTED_WORKER_TOOLS
+    ),
 }
 
 # Historical record, never a gate: the section 2.5 figures exactly as BL-123

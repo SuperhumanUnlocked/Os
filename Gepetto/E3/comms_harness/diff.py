@@ -51,10 +51,9 @@ measurement whose shape makes the comparison meaningless:
       structure delta cannot be computed at all.
 
   H2  Parameter descriptions are the declared full sweep INCLUDING
-      `mcp_extra_params` (1 375 B at baseline). The 32-item parameters-only
-      sweep (1 301 B) is a different population and is not comparable to the
-      baseline; a measurement carrying it is rejected rather than silently
-      compared.
+      `mcp_extra_params` (1 375 B at baseline). The parameters-only sweep is a
+      different population and is not comparable to the baseline; a
+      measurement carrying it is rejected rather than silently compared.
 """
 
 from __future__ import annotations
@@ -77,11 +76,12 @@ DIFF_SCHEMA_VERSION = 2
 # H2: the only comparable parameter-description population.
 PARAM_DESCRIPTIONS_SEGMENT = "param_descriptions"
 # 34 -> 40 at BL-084 AP-1 (WO-1-C): access_edit_range declares six parameters.
+# 40 -> 44 at BL-084 AP-3 (WO-3-C): access_move declares four.
 # H2 refuses a CHANGED population as a diff input, so this figure rebases with
 # the content that changed it -- exactly like an anchor (PL R1), and for the
 # same reason: it records what the sweep is, it does not decide what it may be.
-PARAM_DESCRIPTIONS_REQUIRED_COUNT = 40
-PARAM_DESCRIPTIONS_SWEEP_COUNT = 32
+PARAM_DESCRIPTIONS_REQUIRED_COUNT = 44
+PARAM_DESCRIPTIONS_SWEEP_COUNT = 36
 
 
 class HazardRuleViolation(Exception):

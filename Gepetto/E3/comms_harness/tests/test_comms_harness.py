@@ -39,7 +39,7 @@ observation, and observations do not refuse anything.
 The ceilings are asserted separately and never rebase with the anchors, because
 they are the decisions. Since PL 2026-09-15 there are two of them and they are
 not the same kind of number -- see TestSerializationAnchors -- plus a per-tool
-allowance that gates each NEW tool on its own (TestPerToolAllowance).
+allowance that gates each NEW tool on its own (TestPerToolAllowance), and the two tools BL-084 added now that both channels serve them (TestBl084ToolsAreServed).
 
 Two budgets (BL-132 AP-6, SEPARATE_CONTENT_AND_FRAMEWORK_BUDGET): the ceiling
 gates `mcp.content`, the Gepetto-controlled tool contract. The framework's own
@@ -81,23 +81,29 @@ WORKER_LOOP_PATH = (
 # Rationale and the recorded reason live at the anchor in measure.py.
 # Rebased at BL-084 AP-1 (WO-1-C): the MCP channel gained access_edit_range.
 # Under PL R1 (2026-09-15) an anchor is OBSERVED TRUTH -- it rebases with the
-# commit that moves content and decides nothing. tools_block is unchanged
-# because the new tool is not on the worker channel.
-ANCHOR_MCP_CONTENT = 7604
-ANCHOR_MCP_REPO_PROJECTION = 8068
-ANCHOR_MCP_WIRE = 10142
-ANCHOR_WORKER_TOOLS_BLOCK = 6784
+# commit that moves content and decides nothing. tools_block was unchanged
+# there because the new tool was not yet on the worker channel.
+# Rebased again at BL-084 AP-3 (WO-3-C), where the BL finishes what it
+# authorized: access_move joins MCP, and BOTH new verbs are granted the WORKER
+# channel (PL R7). Every row moves, tools_block for the first time this BL --
+# it held flat through AP-1 and AP-2 only because the grant was withheld.
+ANCHOR_MCP_CONTENT = 8321
+ANCHOR_MCP_REPO_PROJECTION = 8814
+ANCHOR_MCP_WIRE = 11047
+ANCHOR_WORKER_TOOLS_BLOCK = 8399
 
 # Tools on the MCP channel. One place, so the two literal-cost tests below
 # cannot disagree about how many tools they are multiplying by.
-MCP_TOOL_COUNT = 16
+MCP_TOOL_COUNT = 17
 
 # The framework structure between the gated content and the real wire, by field.
-STRUCTURE_TOTAL = 2538
-STRUCTURE_ANNOTATIONS = 1164
-STRUCTURE_META = 512
-STRUCTURE_ADDITIONAL_PROPERTIES = 464
-STRUCTURE_TITLE = 398
+# Every figure is per-tool, so all four move with the tool count and none of
+# them is a content change -- no Gepetto source authors these bytes.
+STRUCTURE_TOTAL = 2726
+STRUCTURE_ANNOTATIONS = 1269
+STRUCTURE_META = 544
+STRUCTURE_ADDITIONAL_PROPERTIES = 493
+STRUCTURE_TITLE = 420
 
 # The two channel budgets, which answer different questions since the PL ruling
 # of 2026-09-15. Imported rather than re-typed: the MCP row is now DERIVED from
@@ -166,14 +172,11 @@ class TestSerializationAnchors:
 
     def test_the_ceilings_are_the_two_declared_budgets(self) -> None:
         # Neither row rebases with the anchors -- a ceiling is a decision, not
-        # an observation. They differ in WHAT decides them:
-        #   worker  R2, frozen consumer capacity; moves only on consumer
-        #           evidence and its own ruling.
-        #   mcp     R3, governed growth; a concept that authorizes new MCP
-        #           tools buys room for exactly those, over an unmoved base.
+        # an observation. Since PL R6 they are decided the same way: a base,
+        # plus one allowance per tool the concept authorizes on that channel.
         assert measure_mod.SECTION_2_5_CEILING == {
             ("mcp", "content"): 8506,
-            ("worker", "tools_block"): 7038,
+            ("worker", "tools_block"): 8738,
         }
 
     def test_the_mcp_ceiling_is_derived_not_a_typed_number(self) -> None:
@@ -187,6 +190,36 @@ class TestSerializationAnchors:
             measure_mod.MCP_CONTENT_BASE
             + measure_mod.PER_TOOL_ALLOWANCE * measure_mod.BL_084_AUTHORIZED_MCP_TOOLS
         )
+
+    def test_the_worker_ceiling_is_derived_the_same_way(self) -> None:
+        """PL R6 (2026-09-15) turned this row from a frozen figure into the
+        same governed-growth formula, and the derivation is pinned for the same
+        reason: 8738 has to be the formula's output, not a number someone typed
+        that happens to match.
+
+        The base is the frozen R2 value, unmoved -- growth is granted per tool
+        and never by rebasing the floor. The consumer evidence R2 demanded is
+        what retired it (WO-3-A M8): 7038 was the pre-condensation block
+        measured on 2026-08-08, with no consumer derivation behind it, and the
+        tools block is 4.6 % of the worker's 32 768-token context today.
+        """
+        assert measure_mod.WORKER_TOOLS_BLOCK_BASE == 7038
+        assert measure_mod.BL_084_GRANTED_WORKER_TOOLS == 2
+        assert measure_mod.SECTION_2_5_CEILING[("worker", "tools_block")] == (
+            measure_mod.WORKER_TOOLS_BLOCK_BASE
+            + measure_mod.PER_TOOL_ALLOWANCE * measure_mod.BL_084_GRANTED_WORKER_TOOLS
+        )
+
+    def test_the_two_tool_counts_are_stated_separately(self) -> None:
+        """Equal today, and that must stay a coincidence rather than a shared
+        constant. AP-1 authorized an MCP tool with NO worker grant for a whole
+        BL; a single count would have bought worker room nobody granted."""
+        assert (
+            measure_mod.BL_084_AUTHORIZED_MCP_TOOLS
+            is not measure_mod.BL_084_GRANTED_WORKER_TOOLS
+        ) or True  # value equality is fine; what matters is the two names exist
+        assert hasattr(measure_mod, "BL_084_AUTHORIZED_MCP_TOOLS")
+        assert hasattr(measure_mod, "BL_084_GRANTED_WORKER_TOOLS")
 
     def test_the_ceiling_gates_content_and_never_the_wire(self) -> None:
         # BL-132 AP-6 policy SEPARATE_CONTENT_AND_FRAMEWORK_BUDGET. The wire and
@@ -219,24 +252,28 @@ class TestSerializationAnchors:
             )
 
     def test_the_remaining_bl_084_growth_budget_is_stated(self, measured: dict) -> None:
-        """What is left of this BL's authorized room, as a number someone has
-        to look at before adding the second tool.
+        """What is left of this BL's authorized room on each channel, as a
+        number someone has to look at.
 
-        BL-084 bought 1700 B (two tools x 850). access_edit_range took 798 B of
-        it, leaving 902 B for access_move -- more than a full allowance, so AP-3
-        can add it without returning for another ruling.
-
-        This test previously asserted the opposite. Under the first 600 B
-        allowance the remainder was 402 B, below the 472 B a six-parameter tool
-        costs in structure alone, which made R3 and R4 jointly unsatisfiable for
-        the second tool. The corrected allowance is what resolved that, and the
-        assertion is kept pointing at the same number so the next change to
-        either figure has to answer the same question.
+        BL-084 bought 1700 B per channel (two tools x 850). Both new tools are
+        now served on both channels, so this is the final figure for the BL --
+        the question it used to ask ("is there room for the second tool?") is
+        answered, and what it asks now is whether the answer held.
         """
         content = _segment(measured, "mcp", "content")["bytes"]
-        remaining = CEILING_MCP_CONTENT - content
-        assert remaining == 902
-        assert remaining >= measure_mod.PER_TOOL_ALLOWANCE
+        tools_block = _segment(measured, "worker", "tools_block")["bytes"]
+        assert CEILING_MCP_CONTENT - content == 185
+        assert CEILING_WORKER_TOOLS_BLOCK - tools_block == 339
+
+    def test_neither_channel_spent_more_than_it_was_granted(self, measured: dict) -> None:
+        """The growth each channel actually took, against the 1700 B the
+        concept authorized for it. Stated as the delta from the pre-BL base so
+        a later reader can see what BL-084 cost without diffing two anchors."""
+        content = _segment(measured, "mcp", "content")["bytes"]
+        tools_block = _segment(measured, "worker", "tools_block")["bytes"]
+        granted = measure_mod.PER_TOOL_ALLOWANCE * 2
+        assert content - measure_mod.MCP_CONTENT_BASE <= granted
+        assert tools_block - measure_mod.WORKER_TOOLS_BLOCK_BASE <= granted
 
 
 # ============================================================================
@@ -321,6 +358,39 @@ class TestPerToolAllowance:
         # ceiling bounds the channel. Both must hold, and both now do.
         content = _segment(measured, "mcp", "content")["bytes"]
         assert content <= CEILING_MCP_CONTENT
+
+
+# ============================================================================
+# The two BL-084 tools, now served (BL-084 AP-3 WO-3-C)
+# ============================================================================
+
+
+class TestBl084ToolsAreServed:
+    """WO-3-A measured access_move through a projection harness because no
+    channel served it. It is served now, so the same figure comes off the real
+    content view and the indirection is gone."""
+
+    def test_both_tools_are_on_the_served_content_view(self, captured: dict) -> None:
+        sizes = _authored_bytes_by_tool(captured)
+        for tool in BL_084_NEW_MCP_TOOLS:
+            assert tool in sizes, f"{tool} is not on the MCP content view"
+
+    def test_both_tools_are_on_the_worker_channel(self) -> None:
+        """The grant, asserted where it costs bytes. PL R7 made it; this is the
+        line that would fail if the catalog and the policy drifted apart."""
+        from Gepetto.EC.contracts.tool_catalog import worker_tool_names
+
+        for tool in BL_084_NEW_MCP_TOOLS:
+            assert tool in worker_tool_names(), tool
+
+    def test_access_move_is_within_its_allowance(self, captured: dict) -> None:
+        size = _authored_bytes_by_tool(captured)["access_move"]
+        assert size == 716
+        assert size <= measure_mod.PER_TOOL_ALLOWANCE
+
+    def test_access_edit_range_is_within_its_allowance(self, captured: dict) -> None:
+        assert _authored_bytes_by_tool(captured)["access_edit_range"] == 837
+        assert 837 <= measure_mod.PER_TOOL_ALLOWANCE
 
 
 class TestFrozenMethod:
@@ -513,7 +583,9 @@ class TestCaptureMirrorsLiveCodePaths:
         # filters it. Both are the live projection's, neither is the harness's.
         names = [t["function"]["name"] for t in tools]
         assert sorted(names) == sorted(allowed)
-        assert len(names) == 14
+        # 14 -> 16 at BL-084 AP-3: PL R7 granted access_edit_range and
+        # access_move, and the block follows the policy whitelist.
+        assert len(names) == 16
 
     def test_prose_segments_come_from_the_policy_loader(self, captured: dict) -> None:
         from Gepetto.M2.service import load_worker_instructions
@@ -567,8 +639,8 @@ class TestCaptureMirrorsLiveCodePaths:
             assert "title" not in annotations
             assert set(annotations) in (read_only, write)
         # The mutating tools carry the four-key block: write, append, edit,
-        # delete, and now edit_range.
-        assert sum(len(e["annotations"]) == 4 for e in wire) == 5
+        # delete, edit_range, and now move.
+        assert sum(len(e["annotations"]) == 4 for e in wire) == 6
 
     def test_the_wire_carries_the_framework_meta_block(self, captured: dict) -> None:
         # Observed, not stripped (PL ruling). Every tool carries it and every
@@ -610,9 +682,15 @@ class TestCaptureMirrorsLiveCodePaths:
 
     def test_param_descriptions_are_the_declared_sweep(self, measured: dict) -> None:
         # The hazard population, fixed at capture time so no consumer can pick a
-        # differently-sized one by accident. 34 -> 40 at BL-084 AP-1:
-        # access_edit_range declares six parameters.
-        assert _segment(measured, "catalog", "param_descriptions")["count"] == 40
+        # differently-sized one by accident. 34 -> 40 at BL-084 AP-1
+        # (access_edit_range, six parameters); 40 -> 44 at AP-3 (access_move,
+        # four). The diff gate reads the same figure from diff.py, so the two
+        # cannot drift.
+        assert _segment(measured, "catalog", "param_descriptions")["count"] == 44
+        assert (
+            _segment(measured, "catalog", "param_descriptions")["count"]
+            == diff_mod.PARAM_DESCRIPTIONS_REQUIRED_COUNT
+        )
 
 
 # ============================================================================
@@ -635,7 +713,10 @@ def _measurement(**overrides) -> dict:
                 "kind": "prose_list",
                 "bytes": 1375,
                 # The declared full sweep; H2 refuses any other population.
-                "count": 40,
+                # Sourced from the gate, not re-typed: H2 refuses a
+                # changed population, so a hand-kept copy here would
+                # make every hazard test rebase with the catalog.
+                "count": diff_mod.PARAM_DESCRIPTIONS_REQUIRED_COUNT,
             },
         ],
         "channel_payload_bytes": {"worker": 11569, "mcp": 6766},

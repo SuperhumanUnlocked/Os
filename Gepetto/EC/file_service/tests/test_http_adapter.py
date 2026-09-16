@@ -752,8 +752,14 @@ class TestOpsReadEndpoints:
         assert req["payload_hash"]  # non-empty
         assert "target_pre_hash" in req  # required-nullable, may be None
         assert isinstance(req["payload_bytes"], int)
-        # Detail form does NOT carry `preview` (preview is List-form only).
-        assert "preview" not in req
+        # Detail form carries `preview` + `preview_truncated` since BL-084
+        # AP-3: this is the body an operator approves from, and the old
+        # "preview is List-form only" split made them read two shapes to see
+        # the thing they were approving. A preview is a bounded projection,
+        # NOT payload content -- the two assertions below are the governance
+        # guarantee and are unchanged.
+        assert "preview" in req
+        assert "preview_truncated" in req
         # MUST NOT have payload content
         assert "content" not in req
         assert "payload" not in req

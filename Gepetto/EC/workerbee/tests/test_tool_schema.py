@@ -30,9 +30,11 @@ import pytest
 
 from Gepetto.EC.file_service.adapters.http_endpoints_fileops import (
     DeleteRequest,
+    EditRangeRequest,
     EditRequest,
     FindRequest,
     ListRequest,
+    MoveRequest,
     ReadFileRequest,
     ReadMultiRequest,
     ReadRangeRequest,
@@ -215,9 +217,9 @@ class TestHTTPEndpointLookup:
 
 class TestEnhancedDescriptions:
 
-    def test_all_14_tools_have_descriptions(self):
-        """All 14 canonical tools have non-empty descriptions."""
-        assert len(CANONICAL_TOOLS) == 14
+    def test_all_16_tools_have_descriptions(self):
+        """All 16 canonical tools have non-empty descriptions."""
+        assert len(CANONICAL_TOOLS) == 16
         for name, defn in CANONICAL_TOOLS.items():
             assert len(defn["description"]) > 20, f"{name} description too short"
 
@@ -309,7 +311,13 @@ class TestWorkerProjectionByteIdentical:
     # casing", because the behaviour changed underneath them (fnmatchcase on
     # casefolded operands) and a model cannot infer a fold from a glob. Prose
     # only -- no facet, name, type or required list moved.
-    _BASELINE_SHA256 = "1bc9f33c6e7009a18235e4fa81184f49b735e06651b573414f5886d44a55e611"
+    # Rebased at BL-084 AP-3 (WO-3-C) by the one change this baseline exists
+    # to make visible: the channel gained TWO TOOLS. access_edit_range and
+    # access_move enter the worker projection under PL R7, the MK grant AP-1
+    # deliberately withheld -- so unlike every rebase above, this one is not
+    # prose. No existing tool's text, facet, name, type or required list
+    # moved; the digest changes because the SET does.
+    _BASELINE_SHA256 = "7e4651a8834b4d15470d4e54b460d9dd1834b636b3e178088084f36101a97b2e"
 
     def test_projection_bytes_unchanged(self):
         blob = json.dumps(format_openai_tools(), sort_keys=True)
@@ -377,7 +385,14 @@ class TestWriteToolNames:
         hardcoded set. A divergence here means the hardcode had
         drifted from mcp_hint -> STOP and report as a finding, do not "fix".
         """
-        expected = {"access_write", "access_append", "access_edit", "access_delete"}
+        expected = {
+            "access_write", "access_append", "access_edit", "access_delete",
+            # BL-084 AP-3: both are `destructive` in the catalog and both are
+            # now on this channel, so the per-task write-ops counter must see
+            # them. A granted write verb missing from this set would be a
+            # governed mutation the budget never counted.
+            "access_edit_range", "access_move",
+        }
         assert WRITE_TOOL_NAMES == expected
 
     def test_derived_from_manifest_mcp_hint(self):
@@ -399,8 +414,11 @@ class TestWriteToolNames:
             if cap.mcp_hint in ("write", "destructive")
         )
         assert WRITE_TOOL_NAMES == derived & frozenset(CANONICAL_TOOLS)
-        # The off-channel remainder is exactly the tools the worker cannot call.
-        assert derived - WRITE_TOOL_NAMES == {"access_edit_range"}
+        # Empty since BL-084 AP-3: every write-hinted tool is now on this
+        # channel, so the intersection and the derivation coincide. The filter
+        # stays because it is what keeps the counter honest the next time a
+        # tool is declared without a worker grant.
+        assert derived - WRITE_TOOL_NAMES == set()
 
     def test_is_frozenset(self):
         """WRITE_TOOL_NAMES is immutable."""
@@ -414,7 +432,7 @@ class TestWriteToolNames:
     def test_read_tools_not_in_write_names(self):
         """Read-only tools must not appear in WRITE_TOOL_NAMES."""
         read_tools = set(CANONICAL_TOOLS.keys()) - WRITE_TOOL_NAMES
-        assert len(read_tools) == 10  # 14 total - 4 write = 10 read
+        assert len(read_tools) == 10  # 16 total - 6 write = 10 read
         for name in read_tools:
             assert name not in WRITE_TOOL_NAMES
 
@@ -490,11 +508,12 @@ class TestAccessDeleteTool:
         names = [t["function"]["name"] for t in tools]
         assert "access_delete" in names
 
-    def test_total_tool_count_is_14(self):
-        """Whole-file read; access_stat; access_find -> total = 14."""
-        assert len(CANONICAL_TOOLS) == 14
+    def test_total_tool_count_is_16(self):
+        """Whole-file read; access_stat; access_find; and at BL-084 AP-3 the
+        two governed write verbs MK granted (PL R7) -> total = 16."""
+        assert len(CANONICAL_TOOLS) == 16
         tools = format_openai_tools()
-        assert len(tools) == 14
+        assert len(tools) == 16
 
 
 class TestAccessReadTool:
@@ -559,6 +578,8 @@ _ENDPOINT_DTO = {
     "/access_write": WriteRequest,
     "/access_append": WriteRequest,
     "/access_edit": EditRequest,
+    "/access_edit_range": EditRangeRequest,
+    "/access_move": MoveRequest,
     "/access_delete": DeleteRequest,
 }
 

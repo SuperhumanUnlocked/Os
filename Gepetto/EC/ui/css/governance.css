@@ -480,6 +480,63 @@ DependsOn: []
   word-break: break-all;
 }
 
+/* The preview is a bounded projection of the staged change, so when it was
+   cut the operator has to be told -- approving on a partial view of a change
+   is the failure this notice exists to prevent. */
+.preview-truncated {
+  margin-top: 8px;
+  padding: 6px 10px;
+  border-radius: 4px;
+  font-size: 0.8rem;
+  color: #f0b429;
+  background: rgba(240, 180, 41, 0.12);
+  border: 1px solid rgba(240, 180, 41, 0.35);
+}
+
+/* Move endpoints. The pair IS the thing being approved, so it reads as one
+   line -- source, arrow, destination -- rather than two labelled fields the
+   operator has to assemble. `break-all` matches .request-summary so a long
+   path wraps the same way on both. */
+.request-move {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-family: 'Courier New', monospace;
+  font-size: 0.85rem;
+  color: #aaa;
+  margin-bottom: 12px;
+  word-break: break-all;
+}
+
+.move-arrow {
+  color: #888;
+}
+
+.move-destination {
+  color: #ddd;
+}
+
+/* Replacement is the one irreversible thing a Move can do, so it is the one
+   part of the card that is coloured like a warning. */
+.move-replaces {
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-family: system-ui, sans-serif;
+  font-size: 0.75rem;
+  color: #f0b429;
+  background: rgba(240, 180, 41, 0.12);
+  border: 1px solid rgba(240, 180, 41, 0.35);
+}
+
+.move-new {
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-family: system-ui, sans-serif;
+  font-size: 0.75rem;
+  color: #888;
+}
+
 .request-actions {
   display: flex;
   gap: 10px;

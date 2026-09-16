@@ -14,6 +14,7 @@
 #   UI-facing DTOs for the S1 sessions/pending surface.
 #   Field shapes derived from M² endpoint responses:
 #   PendingRequestDTO mirrors ConfirmationHub.get_pending_requests()
+#   (write/append/edit/delete plus the two-endpoint move)
 #   (Gepetto/M2/flow/confirmation_hub.py); ActiveSessionDTO mirrors
 #   SessionData.to_dict() (Gepetto/M2/identity/stores/session_store.py).
 #   The endpoint routers physically live in M² but are mounted on S1
@@ -39,13 +40,26 @@ from Gepetto.M2.flow.operation_result import (
 
 
 class PendingRequestDTO(BaseModel):
-    """UI projection of a single pending write/append/edit/delete request.
+    """UI projection of a single pending write/append/edit/delete/move request.
 
     Mirrors the dict shape produced by
     ``ConfirmationHub.get_pending_requests`` and ``ConfirmationHub.get_request``.
     Carries metadata only — payload content is never exposed via the Ops
     surface (governance principle: preview is sufficient, full content
     requires confirmation flow).
+
+    Move is ONE request over TWO endpoints (BL-084/D5), so the four Move
+    fields travel together: ``path`` holds the SOURCE (unchanged meaning, so
+    every existing consumer keeps working) and ``destination_path`` /
+    ``overwrite`` / ``destination_was_present`` carry the rest. All three are
+    ``None`` for a single-path action -- not "unknown", but "this operation
+    has no second endpoint". A row is a Move iff ``destination_path`` is set.
+
+    ``preview_truncated`` says whether ``preview`` was CUT. Before BL-084 AP-3
+    the flag existed but reached only the requester, so the operator — the one
+    actually approving what the preview shows — was shown a possibly-cut diff
+    with nothing saying so. ``None`` means the flag was never recorded (a row
+    created before the column existed), which is not the same as ``False``.
 
     Datetimes are ISO-8601 strings (``datetime.isoformat()``
     server-side).
@@ -74,6 +88,19 @@ class PendingRequestDTO(BaseModel):
                     "expires_at": "2026-05-03T14:35:03.119000+00:00",
                     "preview": None,
                 },
+                {
+                    "request_id": "req_c7d8e9f0a1b2",
+                    "status": "pending",
+                    "client_id": "external_1",
+                    "action": "move",
+                    "path": "workspace/notes/draft.md",
+                    "created_at": "2026-05-03T14:31:44.207000+00:00",
+                    "expires_at": "2026-05-03T14:41:44.207000+00:00",
+                    "preview": None,
+                    "destination_path": "workspace/notes/final.md",
+                    "overwrite": True,
+                    "destination_was_present": True,
+                },
             ]
         }
     )
@@ -86,6 +113,10 @@ class PendingRequestDTO(BaseModel):
     created_at: str
     expires_at: str
     preview: Optional[str]
+    preview_truncated: Optional[bool] = None
+    destination_path: Optional[str] = None
+    overwrite: Optional[bool] = None
+    destination_was_present: Optional[bool] = None
 
 
 class ActiveSessionDTO(BaseModel):
@@ -128,7 +159,22 @@ class PendingRequestDetailDTO(BaseModel):
     Mirrors ``ConfirmationHub.get_request()`` (different shape than
     ``get_pending_requests()``; see :class:`PendingRequestDTO` for
     the List form). Detail form has hash + bytes fields for forensic
-    traceability; no ``preview`` field by IST.
+    traceability.
+
+    It now also carries ``preview`` + ``preview_truncated``. The IST decision
+    that kept preview out of this form ("hash + bytes here, preview on the
+    List form") held while the two forms served different readers; BL-084 AP-3
+    ends it, because this IS the pre-approval detail an operator reads and a
+    decision to approve should not require reading two shapes to see the thing
+    being approved. ``preview_truncated`` is what the List form gained at the
+    same time and for the same reason: a cut projection has to say so.
+
+    Move is ONE request over TWO endpoints (BL-084/D5), so the four Move
+    fields travel together: ``path`` holds the SOURCE (unchanged meaning, so
+    every existing consumer keeps working) and ``destination_path`` /
+    ``overwrite`` / ``destination_was_present`` carry the rest. All three are
+    ``None`` for a single-path action -- not "unknown", but "this operation
+    has no second endpoint". A row is a Move iff ``destination_path`` is set.
 
     Outcome fields layer onto the pending-phase metadata. ``current_status``
     is always populated (the DB has a status for every record). ``outcome``
@@ -156,6 +202,11 @@ class PendingRequestDetailDTO(BaseModel):
     created_at: str
     expires_at: str
     payload_bytes: int
+    preview: Optional[str] = None
+    preview_truncated: Optional[bool] = None
+    destination_path: Optional[str] = None
+    overwrite: Optional[bool] = None
+    destination_was_present: Optional[bool] = None
     outcome: Optional[OperationOutcome] = None
     failure_class: Optional[FailureClass] = None
     reason: Optional[str] = None

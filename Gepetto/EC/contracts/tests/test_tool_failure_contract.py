@@ -31,6 +31,7 @@ from __future__ import annotations
 import pytest
 
 from Gepetto.EC.contracts.tool_failure_contract import (
+    _ISSUE_TAXONOMY,
     _REMEDIATION,
     D7_NONCOMPLIANT_CLASSES,
     D7_REMEDIATION_CONSTRAINT,
@@ -440,12 +441,43 @@ def test_edit_surface_reasons_are_keyed_from_the_domain_declaration() -> None:
     """Keyed by identity, not re-typed: the token has one source."""
     from Gepetto.EC.contracts.domains import fileops
 
-    for reason in fileops.FAILURE_REASONS:
+    for reason in fileops.EDIT_FAILURE_REASONS:
         code, klass = issue_code_and_class(reason.name)
         assert code != f"system.{reason.name}", (
             f"{reason.name} fell through to the fallback"
         )
         assert klass != "system"
+
+
+def test_every_declared_reason_has_an_explicit_taxonomy_row() -> None:
+    """The general form of the assertion above, which the Move reasons need in
+    a different spelling.
+
+    `unsupported_platform` classifies to exactly what the fallback would
+    produce -- a host condition no call can correct IS a system issue -- so
+    "differs from the fallback" cannot be the test for it. Declared MEMBERSHIP
+    can: a token nobody classified is absent from the table, whatever its value
+    would have been.
+    """
+    from Gepetto.EC.contracts.domains import fileops
+
+    for reason in fileops.FAILURE_REASONS:
+        assert reason.name in _ISSUE_TAXONOMY, (
+            f"{reason.name} has no declared issue code"
+        )
+
+
+def test_move_reasons_have_their_own_remediation() -> None:
+    """Without these the eleven tokens would serve the UNKNOWN sentinel, which
+    tells a caller not to repeat the call -- the opposite of the truth for a
+    destination_exists a caller fixes by choosing another name."""
+    from Gepetto.EC.contracts.domains import fileops
+
+    sentinel = canonical_remediation(FailureClass.UNKNOWN.value)
+    for reason in fileops.MOVE_FAILURE_REASONS:
+        text = canonical_remediation(reason.name)
+        assert text != sentinel, f"{reason.name} serves the sentinel"
+        assert text.isascii()
 
 
 def test_edit_surface_reasons_did_not_enter_the_closed_taxonomy() -> None:

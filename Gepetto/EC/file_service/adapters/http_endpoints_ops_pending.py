@@ -12,7 +12,9 @@
 # Status: "Active"
 # Summary: >
 #   Ops Pending HTTP endpoints (/ops/pending/*) for Access Service.
-#   List, detail, approve, reject pending write requests.
+#   List, detail, approve, reject pending write requests -- including the
+#   two-endpoint move, whose source and destination both reach the operator
+#   before approval.
 # Version: "1.0.0"
 # DocID: "a789012345678901abcdef1234567890"
 # Visibility: "Visible"
@@ -76,10 +78,16 @@ async def get_pending_list(request: Request, limit: int = 50):
     items = []
     for req in sorted_requests:
         item = dict(req)
-        try:
-            item['path'] = normalize_path(item['path'])
-        except ValueError:
-            pass
+        # Both endpoints of a Move get the same treatment the single path
+        # already had -- an operator screen that showed one canonicalised and
+        # one raw would be inviting the reader to compare two spellings.
+        for key in ('path', 'destination_path'):
+            if item.get(key) is None:
+                continue
+            try:
+                item[key] = normalize_path(item[key])
+            except ValueError:
+                pass
         items.append(PendingRequestDTO(**item))
     
     return PendingListResponse(
@@ -146,7 +154,7 @@ async def get_pending_detail(request: Request, request_id: str):
     )
 
     # details=metadata fields, current_status=DB status, outcome fields for
-    # terminal records. Normalize path on a copy.
+    # terminal records. Normalize both endpoints on a copy.
     item = {
         "request_id": pending.request_id,
         "current_status": pending.current_status,
@@ -157,10 +165,13 @@ async def get_pending_detail(request: Request, request_id: str):
         "resolved_at": pending.resolved_at,
         **dict(pending.details),
     }
-    try:
-        item['path'] = normalize_path(item['path'])
-    except ValueError:
-        pass
+    for key in ('path', 'destination_path'):
+        if item.get(key) is None:
+            continue
+        try:
+            item[key] = normalize_path(item[key])
+        except ValueError:
+            pass
 
     return PendingDetailResponse(
         status="success",

@@ -42,6 +42,7 @@ from Gepetto.M2.flow.operation_params import (
     EditRangeParams,
     FindParams,
     ListParams,
+    MoveParams,
     OperationParams,
     ReadFileParams,
     ReadMultiParams,
@@ -72,7 +73,7 @@ class ActionSpec:
     params_type: type[OperationParams]
 
 
-# The 16 routable actions. write+append share WriteContentParams; the
+# The 17 routable actions. write+append share WriteContentParams; the
 # action string dispatches the file_ops method. edit_dry_run is READ
 # (state-less in-memory replace) but maps file-ops-side to edit_file.
 #
@@ -81,6 +82,12 @@ class ActionSpec:
 # state-less with respect to the target. check_access keys write governance off
 # REGISTRY[action].category, so registering it here is what grants it the same
 # approval gate as edit -- there is no second place that classifies a verb.
+#
+# move is WRITE and is the one action whose params carry no single `path`. It is
+# registered here for that same reason: this is where a verb becomes governable
+# at all. Registration does not expose it -- generic check_access refuses `move`
+# outright and sends it to the two-path gate, the only place both endpoints are
+# authorized as one operation.
 REGISTRY: dict[str, ActionSpec] = {
     spec.name: spec
     for spec in (
@@ -100,5 +107,6 @@ REGISTRY: dict[str, ActionSpec] = {
         ActionSpec("edit", ActionCategory.WRITE, EditParams),
         ActionSpec("edit_range", ActionCategory.WRITE, EditRangeParams),
         ActionSpec("delete", ActionCategory.WRITE, DeleteParams),
+        ActionSpec("move", ActionCategory.WRITE, MoveParams),
     )
 }

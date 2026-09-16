@@ -404,9 +404,50 @@ def test_meta_model_core_carries_no_domain_values() -> None:
 
 
 def test_domain_declares_the_three_edit_refusal_reasons() -> None:
-    assert set(fileops.FAILURE_REASON_NAMES) == {
+    assert {r.name for r in fileops.EDIT_FAILURE_REASONS} == {
         "stale_base", "invalid_range", "mixed_newlines",
     }
+
+
+def test_domain_declares_the_move_refusal_reasons() -> None:
+    """BL-084 AP-3. Two-endpoint refusals, declared beside the edit ones
+    because both are the same kind of contract truth -- the token AND the data
+    it may carry."""
+    assert {r.name for r in fileops.MOVE_FAILURE_REASONS} == {
+        "source_is_destination",
+        "destination_parent_missing",
+        "destination_exists",
+        "destination_appeared",
+        "destination_changed",
+        "source_changed",
+        "cross_device",
+        "symlink_endpoint",
+        "unsupported_platform",
+        "endpoint_permission_denied",
+        "endpoint_sharing_violation",
+    }
+
+
+def test_the_two_reason_families_are_disjoint_and_exhaustive() -> None:
+    """One lookup table, two surfaces. Overlap would let a consumer catch the
+    wrong surface's refusal by token alone."""
+    edit = {r.name for r in fileops.EDIT_FAILURE_REASONS}
+    move = {r.name for r in fileops.MOVE_FAILURE_REASONS}
+    assert edit.isdisjoint(move)
+    assert edit | move == set(fileops.FAILURE_REASON_NAMES)
+
+
+def test_move_endpoint_vocabulary_covers_the_unattributable_case() -> None:
+    """`unknown` is declared, not improvised: Windows reports a sharing or
+    permission failure for the operation rather than per handle, so an
+    attribution that cannot be established has to have a word."""
+    assert fileops.MOVE_ENDPOINTS == ("source", "destination", "unknown")
+    for reason in (
+        fileops.SYMLINK_ENDPOINT,
+        fileops.ENDPOINT_PERMISSION_DENIED,
+        fileops.ENDPOINT_SHARING_VIOLATION,
+    ):
+        assert reason.data_fields == ("endpoint",)
 
 
 def test_invalid_range_carries_line_count_and_nothing_else() -> None:

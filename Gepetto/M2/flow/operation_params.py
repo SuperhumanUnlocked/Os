@@ -188,3 +188,26 @@ class EditRangeParams(WriteParams):
 @dataclass(frozen=True, slots=True)
 class DeleteParams(WriteParams):
     path: str
+
+
+@dataclass(frozen=True, slots=True)
+class MoveParams(WriteParams):
+    """Governed move/rename: ONE operation over TWO endpoints (BL-084/D3).
+
+    The only params type in this union with no `path` field, and that is the
+    point -- a Move authorized as a single-path write would be authorized
+    against one of its two endpoints. The Router must therefore intercept this
+    type before the `_HasPath` cast the other write shapes rely on, and
+    AccessService answers it through `check_move_access`, not `check_access`.
+
+    `dry_run` rides HERE for EditRangeParams' reason: the checks a dry run
+    reports (both endpoints in the workspace, neither leaf a link, the
+    destination's state, both fingerprints) are the same checks the real move
+    makes, so a preview computed without them would preview a move that cannot
+    be performed. The action stays WRITE for both; execution returns before
+    mutating.
+    """
+    source_path: str
+    destination_path: str
+    overwrite: bool = _DEF("access_move", "overwrite")
+    dry_run: bool = _DEF("access_move", "dry_run")

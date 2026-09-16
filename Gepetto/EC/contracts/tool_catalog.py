@@ -29,8 +29,8 @@
 
 """Tool catalog -- one semantics, two channel projections.
 
-The worker channel (local LLMs via the S1 HTTP tools) exposes 14 tools; the
-MCP channel (cloud AI) exposes 15 -- additionally the internal poll tool.
+The worker channel (local LLMs via the S1 HTTP tools) exposes 16 tools; the
+MCP channel (cloud AI) exposes 17 -- additionally the internal poll tool.
 Channel membership and the channel-native description text both live here so the
 two adapters can no longer drift on tool text.
 
@@ -323,17 +323,21 @@ _CATALOG: dict[str, dict[str, Any]] = {
         "mcp_hint": "destructive",
     },
     "access_edit_range": {
-        # MCP + HTTP only. The WORKER channel is deliberately NOT granted:
-        # MK owns the worker tool grant (worker_policy.yaml tool_permissions),
-        # and widening a governed worker surface is an MK decision deferred to
-        # AP-3 -- not something an EC contract edit may do on its own. Omitting
-        # WORKER here is what keeps CANONICAL_TOOLS byte-identical, which a
-        # test asserts.
-        "channels": (MCP,),
+        # WORKER granted at BL-084 AP-3 (PL R7). AP-1 withheld it because the
+        # worker tool grant is MK's (worker_policy.yaml tool_permissions) and
+        # an EC contract edit may not widen a governed surface on its own; the
+        # ruling makes the grant, and worker_policy.yaml now lists the tool.
+        "channels": (WORKER, MCP),
         "http_endpoint": "/access_edit_range",
         "http_method": "POST",
         "governance_fields": ["client_id"],
-        "worker_description": None,
+        # Identical to the MCP docstring, which is the degenerate case of the
+        # D10 reduction rule rather than an exception to it: AP-1 condensed
+        # this text to the two facts a caller cannot work without, and there is
+        # nothing left to drop for the shorter channel. Re-authoring a longer
+        # worker variant would spend tools_block bytes on prose that says the
+        # same thing.
+        "worker_description": "Replace lines start..end of a file with new text, by line number not by matching text like access_edit. Needs base_sha256 from your last read.",
         # Condensed under the PL per-tool allowance ruling (BL-084 WO-1-C).
         # Every cut is a cut to WORDING, never to guidance: this text carries
         # strictly MORE than the pre-condensation one (which stated neither the
@@ -370,6 +374,44 @@ _CATALOG: dict[str, dict[str, Any]] = {
         # access_edit, then the precondition. The access_edit contrast is the
         # one thing no parameter description can carry.
         "mcp_docstring": "Replace lines start..end of a file with new text, by line number not by matching text like access_edit. Needs base_sha256 from your last read.",
+        "mcp_hint": "destructive",
+    },
+    "access_move": {
+        # All three channels from the start (BL-084 AP-3, PL R7). AP-3 WO-3-A
+        # staged this entry outside `_CATALOG` because membership there IS
+        # exposure -- `register_tools` registered every capability the manifest
+        # yielded -- and the PendingStore migration that carries the second
+        # endpoint had not landed. It has (006_pending_move.sql), and the
+        # registration seam now honours the channel declaration, so the entry
+        # lives where every other tool's does.
+        "channels": (WORKER, MCP),
+        "http_endpoint": "/access_move",
+        "http_method": "POST",
+        "governance_fields": ["client_id"],
+        # Same text on both channels: two sentences is already the MCP limit,
+        # and the second one is the only thing a caller can get wrong.
+        "worker_description": "Move or rename a file in one step, given its source and destination path. Set overwrite=true to replace an existing destination; without it an occupied destination is refused.",
+        "parameters": {
+            "source_path": {"type": "string", "description": "File to move or rename"},
+            "destination_path": {
+                "type": "string",
+                # Names the one precondition a caller can get wrong and fix,
+                # and the one genuinely surprising behaviour.
+                "description": "Where it goes; the parent directory must exist. A case-only change renames in place",
+            },
+            "overwrite": {
+                "type": "boolean",
+                "description": "Replace an existing destination; else destination_exists",
+                "default": False,
+            },
+            "dry_run": {"type": "boolean", "description": "Check only, no move", "default": False},
+        },
+        "required": ["source_path", "destination_path"],
+        "mcp_docstring": (
+            "Move or rename a file in one step, given its source and destination path. "
+            "Set overwrite=true to replace an existing destination; without it an "
+            "occupied destination is refused."
+        ),
         "mcp_hint": "destructive",
     },
     "access_delete": {

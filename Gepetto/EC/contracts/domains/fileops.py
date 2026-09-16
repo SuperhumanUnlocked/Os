@@ -23,8 +23,9 @@
 #   imports no Gepetto module -- contracts -> file_service is forbidden.
 #   S1 OUTPUT/safety caps (byte ceilings, scan guards) are NOT here; they are
 #   not model-facing input constraints and stay in bounds.py. Also declares the
-#   stale-safe edit surface's typed refusal REASONS (BL-084 AP-1) and the exact
-#   data payload each may carry.
+#   typed refusal REASONS of the stale-safe edit surface (BL-084 AP-1) and of
+#   the governed Move surface (AP-3), plus the exact data payload each may
+#   carry and the two-endpoint vocabulary Move's reasons name.
 # DocID: "bl122-domain-fileops-001"
 # Visibility: "Visible"
 # Calls: []
@@ -422,10 +423,176 @@ MIXED_NEWLINES = FailureReason(
     ),
 )
 
-FAILURE_REASONS: tuple[FailureReason, ...] = (
+# --- typed refusal reasons for the governed Move surface -------------------
+#
+# BL-084 AP-3 (D7). Same kind of declaration as the three above and for the same
+# reason: the token AND the data it may carry are contract truth. Move differs
+# from the edit surface in one way that shapes this whole group -- it has TWO
+# endpoints, so a refusal that does not say WHICH endpoint failed is not
+# actionable. That is what `endpoint` exists for, and it is the only data field
+# any of these carries.
+#
+# The drift group (source_changed / destination_changed / destination_appeared)
+# carries NO data, for STALE_BASE's reason turned around: Move's fingerprints
+# are taken by the system, never supplied by the caller, so there is nothing a
+# caller could echo back -- and reporting the new fingerprint would invite a
+# caller to re-assert it rather than re-observe the endpoints.
+
+# The two endpoints of a Move, as the `endpoint` data field spells them. One
+# source for producer and consumer; file_ops and the WriteExecutor hold no
+# literal.
+ENDPOINT_SOURCE = "source"
+ENDPOINT_DESTINATION = "destination"
+# A failure that could not be attributed to either endpoint. Honest third
+# value, not a default: Windows reports a sharing/permission failure for the
+# operation, not per handle, and a probe that reproduces neither must say so
+# rather than blame an endpoint at random.
+ENDPOINT_UNKNOWN = "unknown"
+MOVE_ENDPOINTS: tuple[str, ...] = (
+    ENDPOINT_SOURCE,
+    ENDPOINT_DESTINATION,
+    ENDPOINT_UNKNOWN,
+)
+
+SOURCE_IS_DESTINATION = FailureReason(
+    name="source_is_destination",
+    data_fields=(),
+    summary=(
+        "Source and destination name the same filesystem object (a hardlink, or "
+        "the same path twice), so the move has no effect to perform. A "
+        "case-only rename is NOT this: it is the one same-object move that is "
+        "carried out."
+    ),
+)
+
+DESTINATION_PARENT_MISSING = FailureReason(
+    name="destination_parent_missing",
+    data_fields=(),
+    summary=(
+        "The destination's parent directory does not exist. Move never creates "
+        "directories: doing so would make one refusable operation into two "
+        "mutations, only one of which the operator approved."
+    ),
+)
+
+DESTINATION_EXISTS = FailureReason(
+    name="destination_exists",
+    data_fields=(),
+    summary=(
+        "A file already exists at the destination and overwrite was not "
+        "requested. The no-clobber default; the caller chooses another "
+        "destination or asks for the replacement explicitly."
+    ),
+)
+
+DESTINATION_APPEARED = FailureReason(
+    name="destination_appeared",
+    data_fields=(),
+    summary=(
+        "The destination was absent when the move was authorized and exists at "
+        "execution. Refused before mutation, and again by os.rename's own "
+        "no-clobber if the two observations straddle the remaining TOCTOU "
+        "window."
+    ),
+)
+
+DESTINATION_CHANGED = FailureReason(
+    name="destination_changed",
+    data_fields=(),
+    summary=(
+        "The destination approved for replacement is no longer the object that "
+        "was approved -- a different fingerprint, or gone (which would turn an "
+        "approved replace into an unapproved create)."
+    ),
+)
+
+SOURCE_CHANGED = FailureReason(
+    name="source_changed",
+    data_fields=(),
+    summary=(
+        "The source is no longer the object the move was authorized for -- a "
+        "different fingerprint, or gone. Refused before mutation so a move "
+        "never carries a file nobody approved."
+    ),
+)
+
+CROSS_DEVICE = FailureReason(
+    name="cross_device",
+    data_fields=(),
+    summary=(
+        "The endpoints are on different volumes, so no native rename can move "
+        "the file. Refused rather than emulated: a copy-then-delete is a "
+        "different operation with a different failure model, and Move does not "
+        "silently become one."
+    ),
+)
+
+SYMLINK_ENDPOINT = FailureReason(
+    name="symlink_endpoint",
+    data_fields=("endpoint",),
+    summary=(
+        "The named endpoint's own leaf is a symlink or a junction. Rejected "
+        "before the path is followed, because moving a link and moving what it "
+        "points at are different operations and the caller named only one. "
+        "Other Windows reparse tags (cloud placeholders, dedup) are not this "
+        "and stay allowed."
+    ),
+)
+
+UNSUPPORTED_PLATFORM = FailureReason(
+    name="unsupported_platform",
+    data_fields=("platform",),
+    summary=(
+        "Move is implemented on the native Windows rename/replace primitives "
+        "only and the host is not Windows. Carries the observed platform; "
+        "refused before any mutation, never emulated."
+    ),
+)
+
+ENDPOINT_PERMISSION_DENIED = FailureReason(
+    name="endpoint_permission_denied",
+    data_fields=("endpoint",),
+    summary=(
+        "The named endpoint refused the operation on permission grounds "
+        "(read-only attribute, ACL, or a denied replace). Endpoint-specific "
+        "because a generic permission error cannot tell a caller which of two "
+        "paths to fix."
+    ),
+)
+
+ENDPOINT_SHARING_VIOLATION = FailureReason(
+    name="endpoint_sharing_violation",
+    data_fields=("endpoint",),
+    summary=(
+        "The named endpoint is held open by another process with a sharing "
+        "mode that forbids the rename. Distinct from a permission failure: "
+        "nothing about the caller's rights is wrong and the same call may "
+        "succeed once the handle closes."
+    ),
+)
+
+MOVE_FAILURE_REASONS: tuple[FailureReason, ...] = (
+    SOURCE_IS_DESTINATION,
+    DESTINATION_PARENT_MISSING,
+    DESTINATION_EXISTS,
+    DESTINATION_APPEARED,
+    DESTINATION_CHANGED,
+    SOURCE_CHANGED,
+    CROSS_DEVICE,
+    SYMLINK_ENDPOINT,
+    UNSUPPORTED_PLATFORM,
+    ENDPOINT_PERMISSION_DENIED,
+    ENDPOINT_SHARING_VIOLATION,
+)
+
+EDIT_FAILURE_REASONS: tuple[FailureReason, ...] = (
     STALE_BASE,
     INVALID_RANGE,
     MIXED_NEWLINES,
+)
+
+FAILURE_REASONS: tuple[FailureReason, ...] = (
+    EDIT_FAILURE_REASONS + MOVE_FAILURE_REASONS
 )
 
 

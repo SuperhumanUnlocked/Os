@@ -12,8 +12,8 @@
 # Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
-#   Manages pending write/append/edit/delete requests with governance-grade
-#   integrity. SQLite-backed state machine via SQLitePendingStore with
+#   Manages pending write/append/edit/delete/move requests with
+#   governance-grade integrity. A Move is ONE request over TWO endpoints. SQLite-backed state machine via SQLitePendingStore with
 #   hash-verified payload integrity. Mixed return surface: OperationResult for
 #   get/approve/reject, legacy str/list/int for create/list/cleanup.
 # DocID: "c4d5e6f7a8b9012345678901abcdef23"
@@ -23,7 +23,7 @@
 #   - "pip:pyyaml"
 # ---
 
-"""Confirmation Hub — pending write/append/edit/delete request lifecycle.
+"""Confirmation Hub — pending write/append/edit/delete/move request lifecycle.
 
 Cleanup policy: every terminal-state record (rejected/expired/executed/failed)
 has its payload file deleted.
@@ -34,6 +34,7 @@ import json
 import os
 import uuid
 import warnings
+from dataclasses import astuple
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -41,6 +42,8 @@ from typing import Dict, List, Optional, Tuple
 from Gepetto.M2.flow.operation_result import FailureClass, OperationResult
 from Gepetto.M2.flow.stores.pending_store import (
     ApprovalResult,
+    PendingFingerprint,
+    PendingMove,
     PendingWriteRequest,
 )
 from Gepetto.M2.flow.stores.sqlite_pending_store import SQLitePendingStore
@@ -141,6 +144,7 @@ class ConfirmationHub:
                        target_pre_hash: Optional[str] = None,
                        *,
                        preview: Optional[str] = None,
+                       preview_truncated: Optional[bool] = None,
                        client_root_at_request: str) -> str:
         """Create a pending request; returns the request_id (str).
 
@@ -160,6 +164,12 @@ class ConfirmationHub:
         A caller that supplies none gets none. There is deliberately no
         fallback to slicing `content`: a silent second rule is the thing this
         parameter exists to remove.
+
+        `preview_truncated` says whether that projection CUT anything. AP-2
+        computed it and handed it to the requester only, so the operator -- the
+        one actually deciding on the preview -- was shown a possibly-cut diff
+        with nothing saying so. It is stored, never derived: the Hub holds the
+        cut text and the byte budget that produced it is the Router's.
         """
         request_id = f"req_{uuid.uuid4().hex[:12]}"
 
@@ -192,6 +202,7 @@ class ConfirmationHub:
         else:
             payload_hash = None
             preview = None
+            preview_truncated = None
             payload_bytes = 0
 
         now = self._now()
@@ -205,10 +216,79 @@ class ConfirmationHub:
             payload_hash=payload_hash,
             payload_bytes=payload_bytes,
             preview=preview,
+            preview_truncated=preview_truncated,
             target_pre_hash=target_pre_hash,
             created_at=now.isoformat(),
             expires_at=expires_at.isoformat(),
             client_root_at_request=client_root_at_request,
+        ))
+
+        return request_id
+
+    def create_move_request(self,
+                            client_id: str,
+                            *,
+                            source_path: str,
+                            destination_path: str,
+                            overwrite: bool,
+                            destination_was_present: bool,
+                            source_fingerprint: Tuple[str, str, int, int],
+                            destination_fingerprint: Optional[
+                                Tuple[str, str, int, int]
+                            ],
+                            client_root_at_request: str) -> str:
+        """Create ONE pending Move request over BOTH endpoints; returns request_id.
+
+        Its own constructor rather than another optional argument on
+        `create_request`, because a Move is not a write with an extra field:
+        it has no payload, no payload hash and no `target_pre_hash`, and the
+        state it is authorized against is a pair of endpoint fingerprints
+        rather than one file's bytes. Folding it in would have made four of
+        create_request's parameters mean "leave this empty, it is a Move".
+
+        Existing `path` holds the SOURCE, so every consumer that reads a
+        pending row's path -- the list projection, the ownership gate, the
+        approval audit -- keeps working without knowing Move exists.
+
+        Fingerprints arrive as plain (dev, ino, size, mtime_ns) tuples. The Hub
+        stays M2-only (see the drift-gate note above): the EC type that
+        produced them is the Router's to hold, and a stored record must not
+        depend on it.
+
+        One request means one approval. There is deliberately no path that
+        creates two rows for the two endpoints -- an operator approving a Move
+        approves both ends of it, which is the invariant this row exists to
+        keep.
+        """
+        request_id = f"req_{uuid.uuid4().hex[:12]}"
+        now = self._now()
+        expires_at = now + timedelta(minutes=self.timeout_minutes)
+
+        self.store.create(PendingWriteRequest(
+            request_id=request_id,
+            client_id=client_id,
+            action="move",
+            path=source_path,
+            # A Move moves bytes it never reads: no payload staged, nothing to
+            # hash, and `target_pre_hash` stays NULL by design (concept D5).
+            payload_hash=None,
+            payload_bytes=0,
+            preview=None,
+            preview_truncated=None,
+            target_pre_hash=None,
+            created_at=now.isoformat(),
+            expires_at=expires_at.isoformat(),
+            client_root_at_request=client_root_at_request,
+            move=PendingMove(
+                destination_path=destination_path,
+                overwrite=overwrite,
+                destination_was_present=destination_was_present,
+                source=PendingFingerprint(*source_fingerprint),
+                destination=(
+                    PendingFingerprint(*destination_fingerprint)
+                    if destination_fingerprint is not None else None
+                ),
+            ),
         ))
 
         return request_id
@@ -294,6 +374,12 @@ class ConfirmationHub:
                 "created_at": record.created_at,
                 "expires_at": record.expires_at,
                 "payload_bytes": record.payload_bytes,
+                # The operator decides on the detail view, so the two things
+                # AP-2 left on the requester's side -- the preview and whether
+                # it was cut -- have to reach it too.
+                "preview": record.preview,
+                "preview_truncated": record.preview_truncated,
+                **self._move_fields(record),
             },
         )
 
@@ -470,6 +556,17 @@ class ConfirmationHub:
                 "target_hash_after": result.get("target_hash_after"),
                 "executor_status": "success",
             }
+            if record.move is not None:
+                # A Move writes no bytes, so the byte count above says nothing
+                # about it. What the approval actually produced is the pair of
+                # endpoints and whether a file was replaced -- record that, or
+                # the audit trail of an approved Move is a zero.
+                executed_details.update({
+                    "source": result.get("source"),
+                    "destination": result.get("destination"),
+                    "replaced": result.get("replaced"),
+                    "case_only": result.get("case_only"),
+                })
             self.store.mark_executed(request_id, executed_details)
             self._cleanup_payload(request_id)
             # Re-read record to surface accurate resolved_by/_at: the store is
@@ -636,7 +733,27 @@ class ConfirmationHub:
     # Internal mapping helpers.
 
     @staticmethod
-    def _record_to_pending_dict(record) -> Dict:
+    def _move_fields(record) -> Dict:
+        """The Move half of a pending projection; all None for a single-path row.
+
+        Always the same keys, so a consumer reads one shape and asks whether
+        `destination_path` is set rather than whether a key exists.
+        """
+        move = record.move
+        if move is None:
+            return {
+                "destination_path": None,
+                "overwrite": None,
+                "destination_was_present": None,
+            }
+        return {
+            "destination_path": move.destination_path,
+            "overwrite": move.overwrite,
+            "destination_was_present": move.destination_was_present,
+        }
+
+    @classmethod
+    def _record_to_pending_dict(cls, record) -> Dict:
         """Map a PendingWriteRecord to the legacy get_pending_requests dict."""
         return {
             "request_id": record.request_id,
@@ -647,6 +764,8 @@ class ConfirmationHub:
             "created_at": record.created_at,
             "expires_at": record.expires_at,
             "preview": record.preview,
+            "preview_truncated": record.preview_truncated,
+            **cls._move_fields(record),
         }
 
     def _record_terminal_fields(
@@ -727,6 +846,7 @@ class ConfirmationHub:
         else:
             payload_file_abs = None
 
+        move = record.move
         return {
             "request_id": record.request_id,
             "client_id": record.client_id,
@@ -738,6 +858,22 @@ class ConfirmationHub:
             "preview": record.preview,
             "target_pre_hash": record.target_pre_hash,
             "expires_at": record.expires_at,
+            # Move endpoints as plain scalars. The executor rebuilds its own
+            # plan object from these and then re-establishes every one of them
+            # against the live filesystem -- they are what was APPROVED, never
+            # state to act on. None for every other action.
+            "destination_path": move.destination_path if move else None,
+            "overwrite": move.overwrite if move else None,
+            "destination_was_present": (
+                move.destination_was_present if move else None
+            ),
+            "source_fingerprint": (
+                astuple(move.source) if move else None
+            ),
+            "destination_fingerprint": (
+                astuple(move.destination)
+                if move is not None and move.destination is not None else None
+            ),
             # Carrier for the validated current per-client root (== the
             # request-time snapshot the drift-gate just confirmed); the
             # WriteExecutor resolves the target path against this root.

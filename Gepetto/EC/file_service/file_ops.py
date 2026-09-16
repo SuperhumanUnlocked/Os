@@ -16,7 +16,10 @@
 #   stateless: every method consumes a ResolvedPath (boundary already
 #   resolved by PathResolver upstream); holds no workspace_root. The edit and
 #   read paths share one snapshot loader (BL-084 AP-1), so content, sha, line
-#   model and newline convention always describe the same single read.
+#   model and newline convention always describe the same single read. Also
+#   owns the governed Move surface (AP-3): endpoint fingerprints, the
+#   case-only/same-object classification, and the two native Windows
+#   rename/replace calls -- filesystem truth only, never policy.
 # Version: "0.1.0"
 # DocID: "f1e2d3c4b5a6978890abcdef12345678"
 # Visibility: "Visible"
@@ -47,9 +50,11 @@ adapters for consistent behavior.
 """
 
 import difflib
+import errno
 import hashlib
 import os
 import re
+import sys
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from fnmatch import fnmatchcase
@@ -129,20 +134,19 @@ class EditValidationError(Exception):
         self.details = details
 
 
-class EditReasonError(ValueError):
-    """A typed refusal from the stale-safe edit surface (BL-084 AP-1).
+class ReasonError(ValueError):
+    """A typed refusal carrying a token declared in contracts.domains.fileops.
 
-    Carries a `reason` token declared in contracts.domains.fileops and a
-    `details` dict whose keys are exactly that reason's declared `data_fields`
-    -- enforced in __init__, so a producer cannot quietly add a field (or leak
-    one, which for stale_base is the whole point) and have it reach a surface.
+    `details` keys are exactly that reason's declared `data_fields` -- enforced
+    in __init__, so a producer cannot quietly add a field (or leak one, which
+    for stale_base is the whole point) and have it reach a surface.
 
     Subclasses ValueError DELIBERATELY: every current consumer of the edit path
     already maps ValueError onto its typed edit_invalid family, so these
     refusals degrade into an existing, handled shape instead of escaping as an
     unclassified exception. A consumer that wants the precise token catches
-    EditReasonError first and reads `.reason` / `.details`; one that does not
-    keeps working unchanged.
+    this first and reads `.reason` / `.details`; one that does not keeps
+    working unchanged.
     """
 
     def __init__(self, reason: str, message: str, **details: object) -> None:
@@ -157,6 +161,20 @@ class EditReasonError(ValueError):
             )
         self.reason = reason
         self.details: dict[str, object] = dict(details)
+
+
+class EditReasonError(ReasonError):
+    """A typed refusal from the stale-safe edit surface (BL-084 AP-1)."""
+
+
+class MoveReasonError(ReasonError):
+    """A typed refusal from the governed Move surface (BL-084 AP-3).
+
+    Its own class, not a shared one: a consumer that handles Move refusals must
+    not accidentally catch an edit refusal (or the reverse) just because both
+    are typed. The reason vocabularies are disjoint by declaration, and so are
+    the surfaces that raise them.
+    """
 
 
 def truncate_to_bytes_safe(content: str, max_bytes: int) -> tuple[str, bool]:
@@ -378,6 +396,326 @@ def is_sha256_hex(value: object) -> bool:
     shared a single check.
     """
     return isinstance(value, str) and _SHA256_HEX.fullmatch(value) is not None
+
+
+# ============================================================================
+# Governed Move: endpoint identity, classification, and the native primitive
+# ============================================================================
+#
+# BL-084/D4 and /D6. The whole Move surface below is filesystem TRUTH: what the
+# endpoints are, whether they are still what they were, and the two native
+# calls that carry one out. No policy lives here -- who may move what is
+# AccessService's answer, and this module never sees a client.
+
+
+@dataclass(frozen=True, slots=True)
+class MoveFingerprint:
+    """Identity + mtime of one Move endpoint, as observed by stat.
+
+    `dev` and `ino` are STRINGS. Not a stylistic choice: a Windows volume
+    serial and file index routinely exceed a signed 64-bit integer (this tree
+    measured st_dev = 17729686738252587219), so anything persisting them as an
+    integer column would silently misrepresent them. Keeping the observed
+    decimal form as text is the representation that survives intact from stat
+    through the pending record and back.
+
+    No content hash, by design. Move does not read the file: hashing a
+    multi-gigabyte source in order to rename it would make the cost of the
+    operation proportional to the size of a file whose bytes never move.
+    Identity plus size plus mtime_ns answers the only question Move asks --
+    "is this still the object that was authorized?" -- at O(1).
+    """
+
+    dev: str
+    ino: str
+    size: int
+    mtime_ns: int
+
+    @classmethod
+    def of(cls, abs_path: Path) -> "MoveFingerprint":
+        """Fingerprint an existing path. Propagates OSError if it cannot stat."""
+        st = abs_path.stat()
+        return cls(
+            dev=str(st.st_dev),
+            ino=str(st.st_ino),
+            size=st.st_size,
+            mtime_ns=st.st_mtime_ns,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class MovePlan:
+    """Everything a Move needs in order to be re-checked and then carried out.
+
+    Produced once at authorization and re-validated at execution against the
+    live filesystem -- a record of what was observed and approved, never a
+    cache to act on. `destination` is the EXECUTION destination and may differ
+    in letter case from the resolved destination path; see
+    `execution_destination`.
+
+    `destination_fingerprint` is None exactly when `destination_was_present` is
+    False. Absence is recorded as absence: a placeholder would be a fingerprint
+    nothing ever observed, and the execution check comparing against it would
+    be comparing against a fiction.
+    """
+
+    source: Path
+    destination: Path
+    source_relative: str
+    destination_relative: str
+    source_fingerprint: MoveFingerprint
+    destination_fingerprint: Optional[MoveFingerprint]
+    destination_was_present: bool
+    overwrite: bool
+    case_only: bool
+
+
+# How the source/destination pair relate, by filesystem identity.
+MOVE_DISTINCT = "distinct"
+MOVE_CASE_ONLY = "case_only"
+MOVE_SAME_OBJECT = "same_object"
+
+
+def classify_move_pair(source: Path, destination: Path) -> str:
+    """Distinct, case-only, or the same object.
+
+    A case-only rename is the ONE same-object move that is performed, so it has
+    to be separated from every other way two paths can name one file. All four
+    conditions are required (BL-084/D4):
+
+      same parent      -- a same-name move across directories is not a rename
+      normcase-equal   -- the leaves differ only in how they are spelled
+      spelling differs -- an identical spelling is a no-op, not a rename
+      samefile         -- on a case-SENSITIVE filesystem the two would be
+                          different files, and renaming would then be an
+                          ordinary move that must not claim case_only
+
+    Anything else `samefile` reports true -- a hardlink, the same path given
+    twice -- is `same_object`: there is no rename to perform and the caller has
+    almost certainly named the wrong destination.
+
+    `samefile` needs both paths to exist; a missing destination raises OSError,
+    which means the two cannot be one object, so it classifies as distinct.
+    """
+    try:
+        same = os.path.samefile(source, destination)
+    except OSError:
+        return MOVE_DISTINCT
+    if not same:
+        return MOVE_DISTINCT
+
+    same_parent = os.path.normcase(str(source.parent)) == os.path.normcase(
+        str(destination.parent)
+    )
+    normcase_equal = os.path.normcase(source.name) == os.path.normcase(
+        destination.name
+    )
+    spelling_differs = source.name != destination.name
+    if same_parent and normcase_equal and spelling_differs:
+        return MOVE_CASE_ONLY
+    return MOVE_SAME_OBJECT
+
+
+def execution_destination(resolved_destination: Path, requested_leaf: str) -> Path:
+    """The path a Move actually writes to: resolved parent + the leaf as asked.
+
+    A case-only rename would otherwise be inexpressible. `Path.resolve`
+    canonicalizes the leaf to the casing already on disk, so resolving
+    "notes.MD" over an existing "notes.md" hands back "notes.md" -- rename to
+    that and nothing changes. The parent comes from the resolved path (it is
+    jailed and link-followed, and containment depends on it); only the final
+    component is restored to what the caller wrote.
+    """
+    return resolved_destination.parent / requested_leaf
+
+
+def plan_move(
+    source: ResolvedPath,
+    destination: ResolvedPath,
+    requested_destination_leaf: str,
+    overwrite: bool,
+) -> MovePlan:
+    """Observe both endpoints and produce the MovePlan, or refuse.
+
+    Raises MoveReasonError with a declared token:
+      source_is_destination       the pair names one object and it is not a
+                                  case-only rename
+      destination_parent_missing  nothing to move INTO; Move never creates
+                                  directories, because that would turn one
+                                  approved operation into two mutations
+      destination_exists          occupied, and overwrite was not asked for
+
+    Order matters. Classification runs FIRST: on a case-insensitive filesystem
+    a case-only rename's destination reports `exists()` -- it IS the source --
+    so checking occupancy first would refuse the one same-object move that is
+    legal.
+    """
+    src_abs = source.absolute
+    dest_abs = execution_destination(destination.absolute, requested_destination_leaf)
+
+    relation = classify_move_pair(src_abs, dest_abs)
+    if relation == MOVE_SAME_OBJECT:
+        raise MoveReasonError(
+            _fileops.SOURCE_IS_DESTINATION.name,
+            "source and destination are the same file",
+        )
+    case_only = relation == MOVE_CASE_ONLY
+
+    if not dest_abs.parent.is_dir():
+        raise MoveReasonError(
+            _fileops.DESTINATION_PARENT_MISSING.name,
+            "destination parent directory does not exist",
+        )
+
+    # A case-only rename has no independent destination object to weigh: what
+    # sits at that path IS the source. Recording it as present would demand an
+    # overwrite the caller should never have to ask for to change a letter.
+    destination_present = False if case_only else dest_abs.exists()
+    if destination_present and not overwrite:
+        raise MoveReasonError(
+            _fileops.DESTINATION_EXISTS.name,
+            "destination already exists and overwrite was not requested",
+        )
+
+    return MovePlan(
+        source=src_abs,
+        destination=dest_abs,
+        source_relative=source.relative,
+        destination_relative=destination.relative,
+        source_fingerprint=MoveFingerprint.of(src_abs),
+        destination_fingerprint=(
+            MoveFingerprint.of(dest_abs) if destination_present else None
+        ),
+        destination_was_present=destination_present,
+        overwrite=overwrite,
+        case_only=case_only,
+    )
+
+
+# Windows error codes this module has to tell apart. errno collapses all the
+# permission-ish outcomes onto EACCES, so the distinction exists only in
+# `winerror` -- measured on this tree's S1 host, not inferred.
+_WINERROR_ACCESS_DENIED = 5
+_WINERROR_SHARING_VIOLATION = 32
+_WINERROR_LOCK_VIOLATION = 33
+_WINERROR_NOT_SAME_DEVICE = 17
+
+
+def _is_sharing_violation(err: OSError) -> bool:
+    return getattr(err, "winerror", None) in (
+        _WINERROR_SHARING_VIOLATION,
+        _WINERROR_LOCK_VIOLATION,
+    )
+
+
+def _is_cross_device(err: OSError) -> bool:
+    """EXDEV by either spelling: CPython reports errno 18 AND winerror 17 for a
+    cross-volume rename on Windows; other hosts report only errno."""
+    return (
+        err.errno == errno.EXDEV
+        or getattr(err, "winerror", None) == _WINERROR_NOT_SAME_DEVICE
+    )
+
+
+def blocked_move_endpoint(source: Path, destination: Path) -> str:
+    """Which endpoint a sharing/permission failure came from, by probing.
+
+    Windows reports these failures for the OPERATION, not for a handle, so the
+    endpoint has to be established rather than read off the error.
+
+    The probe is `os.replace(path, path)`: renaming a path onto ITSELF. That is
+    not a roundabout way of opening the file, it is the only probe that asks
+    the right question -- an ordinary open succeeds against a handle another
+    process opened with default sharing, while a rename does not, which is
+    exactly the failure being attributed. Renaming a file onto itself is a
+    documented no-op that leaves the bytes and the name untouched (verified on
+    this tree's NTFS host), so a diagnostic never mutates anything.
+
+    Endpoints are probed in the order the operation touches them. Returns the
+    declared `unknown` when neither reproduces the failure -- honest, and
+    better than blaming an endpoint at random in a message whose only job is to
+    tell the caller which path to look at.
+    """
+    for endpoint, path in (
+        (_fileops.ENDPOINT_SOURCE, source),
+        (_fileops.ENDPOINT_DESTINATION, destination),
+    ):
+        if not path.exists():
+            continue
+        try:
+            os.replace(path, path)
+        except OSError:
+            return endpoint
+    return _fileops.ENDPOINT_UNKNOWN
+
+
+# The one platform Move's primitives exist on. Both the guard the executor
+# reports through and the guard inside the primitive read this predicate, so
+# there is one rule rather than two literals to keep level.
+MOVE_PLATFORM = "win32"
+
+
+def move_platform_supported() -> bool:
+    """True when the host provides the native rename/replace Move relies on."""
+    return sys.platform == MOVE_PLATFORM
+
+
+def move_file(source: Path, destination: Path, *, replace: bool) -> None:
+    """The native primitive: os.rename, or os.replace for an approved replace.
+
+    Two calls and nothing else (BL-084/D6). There is deliberately no
+    shutil.move, no copy-then-delete, no hardlink-and-unlink and no lock
+    manager: each is a DIFFERENT operation -- non-atomic, with its own
+    partial-failure states and its own cost -- and a Move that silently became
+    one would be approved as a rename and executed as something else.
+
+    `replace=False` uses os.rename, whose Windows no-clobber is the last line
+    of the destination-absent guarantee: if a file appears between the check
+    and this call, the rename fails rather than destroying it.
+
+    Raises MoveReasonError with a declared token; every other OSError
+    propagates, because a failure this function cannot name must not be
+    reported as one it can.
+    """
+    if not move_platform_supported():
+        raise MoveReasonError(
+            _fileops.UNSUPPORTED_PLATFORM.name,
+            "move is implemented on the native Windows primitives only",
+            platform=sys.platform,
+        )
+    try:
+        if replace:
+            os.replace(source, destination)
+        else:
+            os.rename(source, destination)
+    except FileExistsError:
+        # Reachable only on the no-clobber path, and only by losing the race
+        # the pre-checks narrowed: something arrived at the destination after
+        # they ran. Nothing was overwritten.
+        raise MoveReasonError(
+            _fileops.DESTINATION_APPEARED.name,
+            "a file appeared at the destination before the move ran",
+        ) from None
+    except PermissionError as e:
+        endpoint = blocked_move_endpoint(source, destination)
+        if _is_sharing_violation(e):
+            raise MoveReasonError(
+                _fileops.ENDPOINT_SHARING_VIOLATION.name,
+                f"{endpoint} endpoint is held open by another process",
+                endpoint=endpoint,
+            ) from None
+        raise MoveReasonError(
+            _fileops.ENDPOINT_PERMISSION_DENIED.name,
+            f"{endpoint} endpoint denied the move",
+            endpoint=endpoint,
+        ) from None
+    except OSError as e:
+        if _is_cross_device(e):
+            raise MoveReasonError(
+                _fileops.CROSS_DEVICE.name,
+                "source and destination are on different volumes",
+            ) from None
+        raise
 
 
 class FileOperations:

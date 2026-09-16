@@ -25,8 +25,8 @@
 
 Domain leaf: imports nothing from workerbee, file_service, or M2, so it can
 never re-acquire a cross-domain cycle. Its one Gepetto import is the sibling
-contracts.domains.fileops -- itself stdlib-only -- so the edit-surface reason
-tokens are keyed by identity rather than re-typed here; that is the same
+contracts.domains.fileops -- itself stdlib-only -- so the edit- and move-surface
+reason tokens are keyed by identity rather than re-typed here; that is the same
 direction tool_catalog already takes. Consumers import top-down from here
 (workerbee result/decode/loop; the M2 operation_router for the denied-reason
 map absorbed in AP2).
@@ -41,7 +41,7 @@ from dataclasses import dataclass
 from enum import Enum
 
 # Sibling contract module, itself a stdlib-only leaf: importing it keeps the
-# stale-safe edit reason tokens single-sourced instead of re-typed here. The
+# edit- and move-surface reason tokens single-sourced instead of re-typed here. The
 # "stdlib-only leaf" property this module claims is about workerbee /
 # file_service / M2 -- contracts -> contracts.domains is the same direction
 # tool_catalog already takes.
@@ -336,6 +336,57 @@ _REMEDIATION: dict[str, str] = {
         "The file mixes CRLF and LF line endings, so an edit cannot be written "
         "back without rewriting endings it did not touch. Normalize the file "
         "to one convention first, then retry.",
+    # --- Governed Move surface (BL-084 AP-3, BL-084/D7) --------------------
+    #
+    # Same mechanism as the three edit tokens above: keyed by the domain's own
+    # declarations so the token has one source, and registered here so none of
+    # them serves the UNKNOWN sentinel. Move's shape drives the wording: the
+    # caller supplied TWO paths, so every string has to say which one to change,
+    # and for the group that cannot be corrected at all it has to say that
+    # plainly instead of suggesting a path edit that will fail identically.
+    _fileops.SOURCE_IS_DESTINATION.name:
+        "Source and destination are the same file, so there is nothing to "
+        "move. Give a destination_path that names a different file, then "
+        "retry.",
+    _fileops.DESTINATION_PARENT_MISSING.name:
+        "The destination's parent directory does not exist and this call does "
+        "not create one. Give a destination_path inside an existing directory, "
+        "then retry.",
+    _fileops.DESTINATION_EXISTS.name:
+        "A file already exists at the destination and overwrite was not set. "
+        "Either give an unused destination_path or set overwrite=true to "
+        "replace it, then retry.",
+    _fileops.DESTINATION_APPEARED.name:
+        "A file appeared at the destination after this move was prepared, so "
+        "nothing was overwritten. Choose a different destination_path, or set "
+        "overwrite=true to replace what is now there.",
+    _fileops.DESTINATION_CHANGED.name:
+        "The destination is no longer the file this move was approved to "
+        "replace, so it was not applied. Establish what is at the destination "
+        "now and send the move again against that state.",
+    _fileops.SOURCE_CHANGED.name:
+        "The source is no longer the file this move was prepared for, so it "
+        "was not applied. Establish the source's current state and send the "
+        "move again against it.",
+    _fileops.CROSS_DEVICE.name:
+        "Source and destination are on different volumes and this call moves "
+        "files only within one. Give a destination_path on the same volume as "
+        "the source, then retry.",
+    _fileops.SYMLINK_ENDPOINT.name:
+        "The refusal names an endpoint whose own last path component is a "
+        "symlink or junction, which this call will not move. Name that "
+        "endpoint's real path instead, then retry.",
+    _fileops.UNSUPPORTED_PLATFORM.name:
+        "This operation runs on Windows only and the host is not Windows. "
+        "Stop and report; no argument change will make it succeed.",
+    _fileops.ENDPOINT_PERMISSION_DENIED.name:
+        "The endpoint named in the refusal denied the operation on permission "
+        "grounds. Nothing in the arguments can grant it; use a path you may "
+        "write, or stop and report.",
+    _fileops.ENDPOINT_SHARING_VIOLATION.name:
+        "The endpoint named in the refusal is held open by another process, "
+        "so it cannot be moved right now. Your arguments are correct; retry "
+        "once, and stop and report if it recurs.",
     # Sentinel -- one corrective attempt, then stop.
     FailureClass.UNKNOWN.value:
         "Unexpected failure. Do not repeat the same call; adjust the arguments "
@@ -456,6 +507,26 @@ _ISSUE_TAXONOMY: dict[str, tuple[str, str]] = {
     _fileops.STALE_BASE.name: ("file.stale_base", "write"),
     _fileops.INVALID_RANGE.name: ("file.invalid_range", "input"),
     _fileops.MIXED_NEWLINES.name: ("file.mixed_newlines", "target"),
+    # --- Governed Move reasons (BL-084 AP-3), keyed by identity from the same
+    # domain declaration. Classed by what a consumer must DO, which is why they
+    # do not all land in one family: the two-path INPUT mistakes, the drift
+    # group that is a WRITE refusal, a TARGET-shape rejection, and the one
+    # SYSTEM condition no call can correct. ---
+    _fileops.SOURCE_IS_DESTINATION.name: ("file.source_is_destination", "input"),
+    _fileops.DESTINATION_PARENT_MISSING.name: ("path.destination_parent_missing", "not_found"),
+    _fileops.DESTINATION_EXISTS.name: ("file.destination_exists", "target"),
+    _fileops.DESTINATION_APPEARED.name: ("file.destination_appeared", "write"),
+    _fileops.DESTINATION_CHANGED.name: ("file.destination_changed", "write"),
+    _fileops.SOURCE_CHANGED.name: ("file.source_changed", "write"),
+    _fileops.CROSS_DEVICE.name: ("file.cross_device", "input"),
+    _fileops.SYMLINK_ENDPOINT.name: ("path.symlink_endpoint", "target"),
+    # Deliberately identical to what the fallback would produce. Registered
+    # anyway: a host condition no call can correct IS a system issue, and an
+    # explicit row records that as the decision rather than leaving it to look
+    # like a token nobody classified.
+    _fileops.UNSUPPORTED_PLATFORM.name: ("system.unsupported_platform", "system"),
+    _fileops.ENDPOINT_PERMISSION_DENIED.name: ("file.permission_denied", "write"),
+    _fileops.ENDPOINT_SHARING_VIOLATION.name: ("file.sharing_violation", "write"),
     # --- ConfirmationHub 2-value recovery-hint literal (operation_result.py)
     # that leaks onto the EC wire via _route_poll_hub 'failed' (Part D finding):
     # mapped explicitly to the write family, NOT the generic fallback. ---

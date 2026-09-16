@@ -148,7 +148,10 @@ def test_registration_logs_exactly_one_fingerprint_line(caplog) -> None:
     assert len(lines) == 1, f"expected one fingerprint line, got {len(lines)}"
     message = lines[0].getMessage()
     assert mcp_adapter.schema_fingerprint(tools) in message
-    assert "tools=16" in message
+    # 16 -> 17 at BL-084 AP-3: access_move joins the channel. The count is
+    # the number REGISTERED, not the manifest size -- registration honours the
+    # channel declaration since this AP, so the two can legitimately differ.
+    assert "tools=17" in message
 
 
 def test_fingerprint_makes_no_cache_claim() -> None:

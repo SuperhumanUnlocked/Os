@@ -143,6 +143,15 @@ def s1_families() -> tuple[EvidenceFamily, ...]:
                     "Gepetto/M2/flow/tests/test_operation_router_write.py",
                     MemberRole.WIRING,
                 ),
+                # BL-084 AP-3. ORACLE: containment for a TWO-endpoint operation
+                # is this Family's property applied to a case it had no evidence
+                # for -- both Move endpoints jailed in ONE workspace, and the
+                # link-leaf rule that has to run BEFORE resolution because
+                # following the leaf is what erases the distinction the rule
+                # exists to draw.
+                _pytest_member(
+                    "Gepetto/EC/file_service/tests/test_bl084_ap3_move.py"
+                ),
             ),
             fallback="OWNER:S1",
         ),
@@ -223,6 +232,14 @@ def s1_families() -> tuple[EvidenceFamily, ...]:
                 _pytest_member(
                     "Gepetto/EC/file_service/tests/test_bl084_ap2_edit_result_shape.py"
                 ),
+                # BL-084 AP-3 WO-3-C. The new /access_move route, asserted as
+                # this Family's property reads: the request model, the response
+                # body, and the failure semantics -- the last of which is
+                # checked AGAINST the MCP body, so "preserve" means the same
+                # thing on both transports rather than each one separately.
+                _pytest_member(
+                    "Gepetto/EC/file_service/tests/test_bl084_ap3_move_channels.py"
+                ),
             ),
             fallback="OWNER:S1",
         ),
@@ -272,6 +289,13 @@ def s1_families() -> tuple[EvidenceFamily, ...]:
                 # why membership, not a trigger, is the right instrument here.
                 _pytest_member(
                     "Gepetto/EC/file_service/tests/test_bl084_ap2_edit_result_shape.py"
+                ),
+                # BL-084 AP-3 WO-3-C. "inputs, outputs, errors, and write
+                # dispatch" in this Family's property, for the tool the BL
+                # adds: the handler and its dispatch row, the success body,
+                # and two typed refusals with the remediation each projects.
+                _pytest_member(
+                    "Gepetto/EC/file_service/tests/test_bl084_ap3_move_channels.py"
                 ),
             ),
             fallback="OWNER:S1",
@@ -412,6 +436,22 @@ def s1_families() -> tuple[EvidenceFamily, ...]:
                     "Gepetto/M2/flow/tests/test_confirmation_hub.py",
                     MemberRole.WIRING,
                 ),
+                # BL-084 AP-3. ORACLE: this Family's property in Move's terms --
+                # a move is carried out only on the objects it was authorized
+                # for. The guard is a pair of endpoint fingerprints rather than
+                # a content pre-hash, and the suite asserts that every way
+                # either endpoint can drift is refused BEFORE the primitive
+                # runs, with nothing overwritten.
+                _pytest_member(
+                    "Gepetto/EC/file_service/tests/test_bl084_ap3_move.py"
+                ),
+                # BL-084 AP-3 WO-3-B. The same property one layer out: an
+                # approval arriving through the Ops surface applies the move
+                # only to the endpoints it was approved for, and a drifted one
+                # is refused with nothing moved.
+                _pytest_member(
+                    "Gepetto/EC/file_service/tests/test_bl084_ap3_move_surface.py"
+                ),
             ),
             fallback="OWNER:S1",
         ),
@@ -457,6 +497,13 @@ def s1_families() -> tuple[EvidenceFamily, ...]:
                 _pytest_member(
                     "Gepetto/EC/file_service/tests/test_dtos_ui_sessions_pending_responses.py"
                 ),
+                # BL-084 AP-3. ORACLE: the DTO change this AP makes is only
+                # worth anything if the shape survives to the body an operator
+                # screen reads, and this suite asserts it there -- through the
+                # real app, on a Move row and a write row side by side.
+                _pytest_member(
+                    "Gepetto/EC/file_service/tests/test_bl084_ap3_move_surface.py"
+                ),
             ),
             fallback="OWNER:S1",
         ),
@@ -489,6 +536,14 @@ def s1_families() -> tuple[EvidenceFamily, ...]:
                 _pytest_member(
                     "Gepetto/EC/file_service/tests/test_mcp_manifest_pilot.py",
                     MemberRole.NON_VACUITY,
+                ),
+                # BL-084 AP-3 WO-3-C. "dispatch surfaces agree with canonical
+                # tool declarations" is precisely the defect this suite closes:
+                # registration walked the whole manifest, so `channels` was a
+                # declaration nothing enforced. The suite asserts the seam
+                # honours it, in both directions.
+                _pytest_member(
+                    "Gepetto/EC/file_service/tests/test_bl084_ap3_move_channels.py"
                 ),
             ),
             fallback="GLOBAL",

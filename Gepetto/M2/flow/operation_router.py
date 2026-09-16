@@ -17,7 +17,7 @@
 #   contract, dispatches to FileOperations, orchestrates
 #   ConfirmationHub for write approvals. Transport-neutral.
 #   route_read covers 6 read actions + edit_dry_run; route_write
-#   covers write/append/delete and edit. Result DTOs + vocabulary
+#   covers write/append/delete, edit and the two-endpoint move. Result DTOs + vocabulary
 #   live in routed_results.
 # DocID: "bl058-op-router-001"
 # Visibility: "Visible"
@@ -37,6 +37,7 @@ maps it to a write of the materialized content_after.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any, Optional, Protocol, cast
 
 from Gepetto.EC.contracts.domains import fileops as _fileops
@@ -69,6 +70,7 @@ from Gepetto.M2.flow.operation_params import (
     EditRangeParams,
     FindParams,
     ListParams,
+    MoveParams,
     ReadFileParams,
     ReadParams,
     ReadPreviewParams,
@@ -209,6 +211,44 @@ def shape_edit_result(edit_result: dict[str, Any], limits: Any) -> dict[str, Any
 # router, file_ops and the WriteExecutor all answer target drift with the same
 # word (BL-084 AP-1 M6).
 _STALE_BASE = _fileops.STALE_BASE.name
+
+
+def _fingerprint_tuple(fingerprint: Any) -> Optional[tuple[str, str, int, int]]:
+    """An EC MoveFingerprint as the plain scalars the M2 stores carry.
+
+    The conversion lives at the Router because the Router is the one layer
+    allowed to see both sides: the Hub and the pending store are M2-only by
+    rule, and a persisted row must not depend on the filesystem type that
+    produced it.
+    """
+    if fingerprint is None:
+        return None
+    return (
+        fingerprint.dev,
+        fingerprint.ino,
+        fingerprint.size,
+        fingerprint.mtime_ns,
+    )
+
+
+def _move_success_data(
+    core: dict[str, Any],
+    *,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """The canonical Move success body: {source, destination, replaced, case_only}.
+
+    Built by naming the four keys rather than passing the executor's dict
+    through, so the executor's internal fields can never become wire contract
+    by accident -- the mistake AP-2 removed from the edit surface.
+    """
+    data = {
+        "source": core["source"],
+        "destination": core["destination"],
+        "replaced": core["replaced"],
+        "case_only": core["case_only"],
+    }
+    return {"dry_run": True, **data} if dry_run else data
 
 
 class _HasPath(Protocol):
@@ -566,6 +606,13 @@ class OperationRouter:
         if isinstance(params, (EditParams, EditRangeParams)):
             return self._dispatch_materialized_edit(client_id, action, params)
 
+        # Move is intercepted HERE, above the cast, because it is the one write
+        # shape with no `path` at all (BL-084/D3). Reaching the cast would not
+        # merely fail -- it would ask a two-endpoint operation which of its two
+        # paths is "the" path, and any answer to that is wrong.
+        if isinstance(params, MoveParams):
+            return self._dispatch_move(client_id, params)
+
         # All remaining actions carry params.path.
         path = cast(_HasPath, params).path
 
@@ -799,7 +846,7 @@ class OperationRouter:
                 failure_class=_FC_LIMITS_UNAVAILABLE,
                 diagnostics=diagnostics,
             )
-        preview, _preview_truncated = project_preview(content, _diff_cap(limits))
+        preview, preview_truncated = project_preview(content, _diff_cap(limits))
         try:
             request_id = self._confirmation_hub.create_request(
                 client_id=client_id,
@@ -808,6 +855,11 @@ class OperationRouter:
                 content=content,
                 target_pre_hash=pre_hash,
                 preview=preview,
+                # Stored beside the preview it describes. AP-2 computed this
+                # and told only the requester, so the operator -- the one
+                # deciding on the preview -- could be shown a cut projection
+                # with nothing saying so.
+                preview_truncated=preview_truncated,
                 # Request-time per-client root snapshot for the Hub drift-gate;
                 # authoritative value from check_access, via diagnostics.
                 client_root_at_request=diagnostics["client_workspace_root"],
@@ -833,6 +885,207 @@ class OperationRouter:
             request_id=request_id,
             diagnostics=diagnostics,
             meta=meta,
+        )
+
+    # --- governed Move dispatch --------------------------------------------
+    #
+    # Move does not reuse _dispatch_auto_approve_write / _dispatch_pending_write
+    # and that is not duplication: those two are built around ONE path, one
+    # payload and one content hash, and Move has two paths, no payload and a
+    # pair of endpoint fingerprints. What it does share is the part that must
+    # be shared -- the governance verdict comes from AccessService, the
+    # mutation from the WriteExecutor, and the pending record from the Hub.
+
+    @staticmethod
+    def _move_diagnostics(decision: Any) -> dict[str, Any]:
+        """The governance wrapper for a two-path decision.
+
+        The wrapper has one path slot and six fields fixed by contract, so the
+        SOURCE goes in `resolved_path` -- the endpoint every other write
+        surface would have put there. The destination is deliberately NOT added
+        as a seventh key: it would ride the FUNCTIONAL half of diagnostics and
+        reach the model as an absolute path, while its own counterpart
+        `resolved_path` is stripped as audit. The destination reaches callers
+        where it belongs -- workspace-relative, in the success body.
+
+        Built through the single producer rather than hand-assembled, so the
+        enum-to-wire projection stays in its one chokepoint.
+        """
+        return _diagnostics_from_decision(SimpleNamespace(
+            resolved_path=decision.resolved_source,
+            client_workspace_root=decision.client_workspace_root,
+            requested_path_kind=decision.requested_path_kind,
+            approval_mode=decision.approval_mode,
+            approval_outcome=decision.approval_outcome,
+            client_id=decision.client_id,
+        ))
+
+    def _move_core_to_routed_write(
+        self,
+        core: dict[str, Any],
+        diagnostics: dict[str, Any],
+    ) -> RoutedWriteResult:
+        """Map a Move executor failure to RoutedWriteResult, token intact.
+
+        Deliberately NOT routed through _core_error_to_routed_write: that
+        function's vocabulary is the single-path write family, and every Move
+        refusal it did not know would collapse into `operation_failed` -- the
+        one word that tells a caller nothing. Each declared Move reason
+        (source_changed, destination_appeared, cross_device, symlink_endpoint,
+        ...) already carries its own remediation and issue code from the
+        contract, so it travels as the failure_class verbatim.
+
+        `path_validation` is the exception and keeps the existing treatment: a
+        boundary that no longer holds after the access decision is a race, and
+        races are reported as denied/<reason> with the race marker, not as a
+        new refusal the caller could act on.
+        """
+        race_diag = {**diagnostics, "race_after_access_check": True}
+        if core.get("reason_code") == "path_validation":
+            return RoutedWriteResult(
+                outcome="denied",
+                reason=_R_PATH_VALIDATION_ERROR,
+                diagnostics={**race_diag, **(core.get("details") or {})},
+            )
+        return RoutedWriteResult(
+            outcome="error",
+            failure_class=core.get("reason_code") or _FC_OPERATION_FAILED,
+            reason=core.get("error"),
+            diagnostics={**diagnostics, **(core.get("details") or {})},
+        )
+
+    def _dispatch_move(
+        self,
+        client_id: str,
+        params: MoveParams,
+    ) -> RoutedWriteResult:
+        """Route a governed Move: authorize both endpoints, then dry-run, auto or pending.
+
+        The whole operation hangs off ONE call to `check_move_access`, which
+        authorizes source and destination together against one resolved client
+        and hands back the MovePlan -- both endpoints resolved, both
+        fingerprinted, the destination's state recorded and the case-only
+        verdict taken. Nothing here re-derives any of that: a second opinion
+        about what the endpoints are is exactly the second policy path D3
+        forbids.
+        """
+        try:
+            decision = self._access_service.check_move_access(
+                client_id,
+                params.source_path,
+                params.destination_path,
+                params.overwrite,
+            )
+        except Exception:
+            return RoutedWriteResult(
+                outcome="error",
+                failure_class=_FC_S1_UNAVAILABLE,
+            )
+
+        if decision.status == "denied":
+            # The refusal's `details` (which endpoint) ride the functional half
+            # of diagnostics, the same carrier invalid_range's line_count uses,
+            # so both channels surface it without either renderer changing.
+            return RoutedWriteResult(
+                outcome="denied",
+                reason=decision.reason,
+                diagnostics={
+                    **self._move_diagnostics(decision),
+                    **(decision.details or {}),
+                },
+            )
+
+        diagnostics = self._move_diagnostics(decision)
+
+        if decision.status == "session_required":
+            return RoutedWriteResult(
+                outcome="error",
+                failure_class=_FC_UNEXPECTED_SESSION_REQUIRED_ON_WRITE,
+                diagnostics=diagnostics,
+            )
+        if decision.status not in ("allow", "pending_confirmation"):
+            return RoutedWriteResult(
+                outcome="error",
+                failure_class=_FC_ACCESS_DECISION_ERROR,
+                diagnostics=diagnostics,
+            )
+
+        plan = decision.plan
+        root = decision.client_workspace_root
+
+        # Dry run answers from the executor's own checks rather than from the
+        # plan, so a preview reports the verdict the real call would reach --
+        # including a drift that happened since the decision. It stops before
+        # the primitive; nothing on disk moves.
+        if params.dry_run:
+            core = self._write_executor.execute_move(
+                source_path=params.source_path,
+                destination_path=params.destination_path,
+                current_client_root=root,
+                plan=plan,
+                dry_run=True,
+            )
+            if core.get("status") != "success":
+                return self._move_core_to_routed_write(core, diagnostics)
+            return RoutedWriteResult(
+                outcome="success",
+                data=_move_success_data(core, dry_run=True),
+                diagnostics=diagnostics,
+            )
+
+        if decision.status == "allow":
+            core = self._write_executor.execute_move(
+                source_path=params.source_path,
+                destination_path=params.destination_path,
+                current_client_root=root,
+                plan=plan,
+            )
+            if core.get("status") != "success":
+                return self._move_core_to_routed_write(core, diagnostics)
+            return RoutedWriteResult(
+                outcome="success",
+                data=_move_success_data(core),
+                diagnostics=diagnostics,
+            )
+
+        # Pending: one row, both endpoints, both fingerprints. The Hub stays
+        # M2-only, so the EC fingerprint type is flattened to plain scalars
+        # HERE -- the Router is the one layer that legitimately sees both.
+        try:
+            request_id = self._confirmation_hub.create_move_request(
+                client_id,
+                source_path=params.source_path,
+                destination_path=params.destination_path,
+                overwrite=plan.overwrite,
+                destination_was_present=plan.destination_was_present,
+                source_fingerprint=_fingerprint_tuple(plan.source_fingerprint),
+                destination_fingerprint=_fingerprint_tuple(
+                    plan.destination_fingerprint
+                ),
+                client_root_at_request=root,
+            )
+        except Exception:
+            return RoutedWriteResult(
+                outcome="error",
+                failure_class=_FC_HUB_UNAVAILABLE,
+                diagnostics=diagnostics,
+            )
+        return RoutedWriteResult(
+            outcome="pending_confirmation",
+            request_id=request_id,
+            # What the operator is being asked to approve, in the requester's
+            # own terms. `replaced` is intent here, not outcome: nothing has
+            # been replaced yet, and the operator may still refuse.
+            data={
+                "source": params.source_path,
+                "destination": params.destination_path,
+                "replaced": plan.destination_was_present,
+                "case_only": plan.case_only,
+            },
+            diagnostics=diagnostics,
+            meta={
+                "expires_in_minutes": self._confirmation_hub.timeout_minutes,
+            },
         )
 
     # --- shared materialized-edit dispatch ---------------------------------
@@ -1060,6 +1313,7 @@ class OperationRouter:
                 content=content_after,
                 target_pre_hash=source_sha256,
                 preview=preview,
+                preview_truncated=preview_truncated,
                 # Request-time per-client root snapshot; see
                 # _dispatch_pending_write.
                 client_root_at_request=diagnostics["client_workspace_root"],

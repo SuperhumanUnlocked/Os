@@ -57,6 +57,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 
+from Gepetto.EC.contracts.domains import fileops as _fileops
 from Gepetto.EC.contracts.tool_failure_contract import (
     BASE_DENIED_REASON_FAILURE_CLASS_MAP as _REASON_MAP,
 )
@@ -95,6 +96,40 @@ _FAILURE_CLASS_MAP: dict[str, str] = {
     "domain": FailureClass.WRITE_FAILED.value,
     "operation_failed": FailureClass.WRITE_FAILED.value,
     "integrity": FailureClass.WRITE_INTEGRITY_ERROR.value,
+    # BL-084 AP-3. The stale-safe edit and governed Move surfaces answer with
+    # typed reason tokens that the Router puts on the wire AS the
+    # failure_class. They are not enum members by design, so each needs the
+    # same treatment edit_invalid gets: the closed-taxonomy member whose budget
+    # and remediation already say the right thing. Entered when the worker was
+    # granted both verbs (PL R7) -- before that the tokens could not reach this
+    # channel, and an unmapped one lands on the `unknown` sentinel, which stops
+    # the task after a single refusal a caller could have corrected.
+    #
+    # Drift: the file is not what the operation was computed against. Exactly
+    # write_integrity_error -- "rebuild the call against the current content".
+    _fileops.STALE_BASE.name: FailureClass.WRITE_INTEGRITY_ERROR.value,
+    _fileops.SOURCE_CHANGED.name: FailureClass.WRITE_INTEGRITY_ERROR.value,
+    _fileops.DESTINATION_CHANGED.name: FailureClass.WRITE_INTEGRITY_ERROR.value,
+    _fileops.DESTINATION_APPEARED.name: FailureClass.WRITE_INTEGRITY_ERROR.value,
+    # Correctable by changing an argument.
+    _fileops.INVALID_RANGE.name: FailureClass.PATH_VALIDATION_ERROR.value,
+    _fileops.CROSS_DEVICE.name: FailureClass.PATH_VALIDATION_ERROR.value,
+    _fileops.SYMLINK_ENDPOINT.name: FailureClass.PATH_VALIDATION_ERROR.value,
+    _fileops.DESTINATION_EXISTS.name: FailureClass.PATH_VALIDATION_ERROR.value,
+    _fileops.SOURCE_IS_DESTINATION.name: FailureClass.PATH_VALIDATION_ERROR.value,
+    _fileops.DESTINATION_PARENT_MISSING.name: FailureClass.PATH_NOT_FOUND.value,
+    # The call is right and something outside it is in the way: the file must
+    # change first, or a handle must close, or the rights must. write_failed
+    # is the no-auto-retry write class, which is the honest budget for all
+    # three.
+    _fileops.MIXED_NEWLINES.name: FailureClass.WRITE_FAILED.value,
+    _fileops.ENDPOINT_SHARING_VIOLATION.name: FailureClass.WRITE_FAILED.value,
+    _fileops.ENDPOINT_PERMISSION_DENIED.name: FailureClass.WRITE_FAILED.value,
+    # unsupported_platform is DELIBERATELY absent. No member fits a host that
+    # cannot perform the operation at all, and the `unknown` sentinel it falls
+    # to is the correct answer for once: one occurrence, then stop. Mapping it
+    # to a retryable class would have the worker try again on a host that will
+    # never succeed.
 }
 
 _VALID_FAILURE_CLASSES: frozenset[str] = frozenset(fc.value for fc in FailureClass)

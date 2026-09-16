@@ -140,6 +140,13 @@ from Gepetto.EC.workerbee.tool_schema import CANONICAL_TOOLS
 # access_edit.edits.items schema deliberately keeps its own
 # `additionalProperties: true`: that one IS declared, by WithJsonSchema.
 # The schema fingerprint moves with this, by design.
+#
+# BL-084 AP-3 (WO-3-C) rebases it by ONE TOOL, not by prose: access_move joins
+# the channel. That is the whole diff -- no existing tool's description,
+# annotation, property, facet, required list or nested schema moved, and the
+# new row is the same shape as the other write verbs (four properties, two
+# required, destructive annotations). The schema fingerprint moves with it, by
+# design.
 _BASELINE_JSON = r"""
 {
   "access_append": {"annotations": {"destructiveHint": false, "idempotentHint": false, "openWorldHint": false, "readOnlyHint": false, "title": null}, "description": "Append content to the end of an existing file.", "inputSchema": {"additionalProperties": false, "properties": {"content": {"description": "Content to append", "type": "string"}, "path": {"description": "Relative path of the file to append to", "type": "string"}}, "required": ["path", "content"], "type": "object"}},
@@ -148,6 +155,7 @@ _BASELINE_JSON = r"""
   "access_edit_range": {"annotations": {"destructiveHint": true, "idempotentHint": false, "openWorldHint": false, "readOnlyHint": false, "title": null}, "description": "Replace lines start..end of a file with new text, by line number not by matching text like access_edit. Needs base_sha256 from your last read.", "inputSchema": {"additionalProperties": false, "properties": {"base_sha256": {"description": "file_sha256 from your last read. Refusals: stale_base, invalid_range, mixed_newlines", "maxLength": 64, "minLength": 64, "type": "string"}, "dry_run": {"default": false, "description": "Preview, no write", "type": "boolean"}, "end": {"description": "Last line replaced, inclusive", "type": "integer"}, "path": {"description": "File to edit", "type": "string"}, "replacement": {"description": "Replaces those lines; empty deletes. No insert/append", "type": "string"}, "start": {"description": "First line replaced, 1-based", "type": "integer"}}, "required": ["path", "start", "end", "replacement", "base_sha256"], "type": "object"}},
   "access_find": {"annotations": {"destructiveHint": null, "idempotentHint": null, "openWorldHint": false, "readOnlyHint": true, "title": null}, "description": "Find files or directories by glob pattern on the name, not the content. Glob pattern matched case-insensitively against entry names; returned paths preserve actual casing.", "inputSchema": {"additionalProperties": false, "properties": {"max_results": {"default": 20, "description": "Maximum matches to return", "maximum": 100, "minimum": 1, "type": "integer"}, "path": {"default": ".", "description": "Directory to search under, i.e. the search root", "type": "string"}, "pattern": {"default": "*", "description": "Glob pattern matched case-insensitively against entry names, e.g. '*.py'; returned paths preserve actual casing", "type": "string"}, "type": {"default": "any", "description": "Filter by entry type", "enum": ["any", "file", "directory"], "type": "string"}}, "type": "object"}},
   "access_list": {"annotations": {"destructiveHint": null, "idempotentHint": null, "openWorldHint": false, "readOnlyHint": true, "title": null}, "description": "List directory contents for a relative path.", "inputSchema": {"additionalProperties": false, "properties": {"path": {"description": "Relative path to the directory", "type": "string"}}, "required": ["path"], "type": "object"}},
+  "access_move": {"annotations": {"destructiveHint": true, "idempotentHint": false, "openWorldHint": false, "readOnlyHint": false, "title": null}, "description": "Move or rename a file in one step, given its source and destination path. Set overwrite=true to replace an existing destination; without it an occupied destination is refused.", "inputSchema": {"additionalProperties": false, "properties": {"destination_path": {"description": "Where it goes; the parent directory must exist. A case-only change renames in place", "type": "string"}, "dry_run": {"default": false, "description": "Check only, no move", "type": "boolean"}, "overwrite": {"default": false, "description": "Replace an existing destination; else destination_exists", "type": "boolean"}, "source_path": {"description": "File to move or rename", "type": "string"}}, "required": ["source_path", "destination_path"], "type": "object"}},
   "access_poll": {"annotations": {"destructiveHint": null, "idempotentHint": null, "openWorldHint": false, "readOnlyHint": true, "title": null}, "description": "Poll the status of a pending operation by request_id.\n\nUse this when a previous tool call returned status='pending_confirmation'\nor status='session_required' with a request_id in meta. Returns the\ncurrent state of the operation.\n\nOn approved (read-session): meta.repeat_original_call=True signals\nthat you should repeat the original read tool call with the same\nparameters; the now-active session will deliver the file content.\n\nOn success (write): the executed operation result is in data.\nOn pending: meta.retry_after_seconds suggests when to poll again.\nOn denied/rejected/expired/error: terminal, do not retry.", "inputSchema": {"additionalProperties": false, "properties": {"request_id": {"description": "request_id of the pending operation to poll", "type": "string"}}, "required": ["request_id"], "type": "object"}},
   "access_read": {"annotations": {"destructiveHint": null, "idempotentHint": null, "openWorldHint": false, "readOnlyHint": true, "title": null}, "description": "Read the complete contents of a file. Output is truncated at the client byte budget (32 MiB default).", "inputSchema": {"additionalProperties": false, "properties": {"path": {"description": "Relative path to the file", "type": "string"}}, "required": ["path"], "type": "object"}},
   "access_read_multi": {"annotations": {"destructiveHint": null, "idempotentHint": null, "openWorldHint": false, "readOnlyHint": true, "title": null}, "description": "Read several files in one call, first N lines each or complete files when full=true. Returns partial results on per-file errors; a full batch over 64 MiB is rejected whole.", "inputSchema": {"additionalProperties": false, "properties": {"full": {"default": false, "description": "Read complete files instead of the first N lines", "type": "boolean"}, "lines": {"default": 80, "description": "Lines to read per file", "maximum": 500, "minimum": 1, "type": "integer"}, "paths": {"description": "List of relative file paths", "items": {"type": "string"}, "maxItems": 50, "minItems": 1, "type": "array"}}, "required": ["paths"], "type": "object"}},
@@ -401,7 +409,7 @@ def _regenerated_tools():
     return {t.name: t for t in tools}
 
 
-def test_guard2_regeneration_byte_identical_all_16() -> None:
+def test_guard2_regeneration_byte_identical_all_17() -> None:
     # GUARD #2: a signature rebuilt from mcp_signature regenerates a canonical
     # snapshot byte-identical to the frozen baseline, for ALL 16 tools.
     # Any failure => a field is missing from the manifest source.
@@ -649,10 +657,10 @@ def test_fastmcp_major_is_at_least_4() -> None:
     assert major >= 4, f"fastmcp major {major} < 4 (got {fastmcp.__version__})"
 
 
-def test_registration_yields_exactly_fifteen_tools() -> None:
+def test_registration_yields_exactly_seventeen_tools() -> None:
     """15 tools through 1 seam. A drop here means registration silently skipped."""
     tools = _registered_tools()
-    assert len(tools) == 16, f"expected 16 registered tools, got {len(tools)}"
+    assert len(tools) == 17, f"expected 17 registered tools, got {len(tools)}"
     assert set(tools) == set(_DISPATCH), "registered set != dispatch map"
 
 
@@ -724,7 +732,7 @@ def test_wire_title_is_the_humanized_canonical_name() -> None:
 
     tools = _registered_tools()
     # Guard: a vacuous loop below would pass on an empty registration.
-    assert len(tools) == 16
+    assert len(tools) == 17
 
     wire = {
         name: tool.to_mcp_tool().model_dump(

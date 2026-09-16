@@ -87,12 +87,64 @@ class DuplicateRequestError(Exception):
 
 
 @dataclass(frozen=True)
+class PendingFingerprint:
+    """One Move endpoint's identity + mtime, as the store carries it.
+
+    Declared HERE, in plain scalars, rather than imported from EC's
+    `MoveFingerprint`: this layer and the ConfirmationHub above it are M2-only
+    by rule, and a stored record must not depend on the filesystem type that
+    produced it. The Router converts at the one boundary that may see both.
+
+    `dev` and `ino` are STRINGS. Not stylistic: an observed Windows volume
+    serial exceeds a signed 64-bit integer, so an integer column would
+    misrepresent it.
+    """
+
+    dev: str
+    ino: str
+    size: int
+    mtime_ns: int
+
+
+@dataclass(frozen=True)
+class PendingMove:
+    """The second endpoint of a pending Move, and the state it was authorized against.
+
+    ONE optional object rather than eleven parallel optional fields, because
+    eleven-or-none is the only valid combination and a shape that can express
+    "three of them" is a shape someone will eventually produce. A record is a
+    Move iff this is present.
+
+    `destination` is None exactly when `destination_was_present` is False --
+    absence recorded as absence, never a placeholder fingerprint.
+    """
+
+    destination_path: str
+    overwrite: bool
+    destination_was_present: bool
+    source: PendingFingerprint
+    destination: Optional[PendingFingerprint] = None
+
+    def __post_init__(self) -> None:
+        if self.destination_was_present != (self.destination is not None):
+            raise ValueError(
+                "destination fingerprint must be present exactly when "
+                f"destination_was_present is True (got present="
+                f"{self.destination_was_present}, fingerprint="
+                f"{self.destination is not None})"
+            )
+
+
+@dataclass(frozen=True)
 class PendingWriteRequest:
     """Input shape for PendingStore.create().
 
     All timestamp fields are UTC ISO-8601 strings. The store does not
     rewrite or normalise these on insert; callers are responsible for
     producing UTC.
+
+    `path` is the target for a single-path action and the SOURCE for a Move;
+    `move` carries everything the second endpoint needs.
     """
 
     request_id: str
@@ -106,15 +158,23 @@ class PendingWriteRequest:
     created_at: str
     expires_at: str
     client_root_at_request: str
+    # Both default to None so every existing construction site stays valid:
+    # a write/append/edit/delete has no second endpoint, and a caller that
+    # does not know whether its preview was cut says so by not claiming.
+    move: Optional[PendingMove] = None
+    preview_truncated: Optional[bool] = None
 
 
 @dataclass(frozen=True)
 class PendingWriteRecord:
     """Read shape returned by PendingStore.get() / list_*() methods.
 
-    Mirrors the pending_writes table schema. `result_json` is the raw
-    JSON string as stored (always valid JSON); callers deserialise on
-    demand via json.loads().
+    Mirrors the pending_writes table schema, except that the eleven Move
+    columns are rehydrated into one `move` object -- the table is flat because
+    SQLite is, not because the record wants to be.
+
+    `result_json` is the raw JSON string as stored (always valid JSON);
+    callers deserialise on demand via json.loads().
     """
 
     request_id: str
@@ -132,6 +192,11 @@ class PendingWriteRecord:
     resolved_by: Optional[str]
     result_json: Optional[str]
     client_root_at_request: Optional[str] = None
+    # Move rows only; None for every other action and for pre-006 rows.
+    move: Optional[PendingMove] = None
+    # None means "never recorded" (pre-006 row), which is NOT the same as
+    # "not truncated" -- an operator screen must be able to tell those apart.
+    preview_truncated: Optional[bool] = None
 
 
 class PendingStore(Protocol):

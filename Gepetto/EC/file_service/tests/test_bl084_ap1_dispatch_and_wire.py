@@ -113,21 +113,28 @@ def test_m0_no_prefixed_spelling_survives(tmp_path):
 # ===========================================================================
 
 
-def test_edit_range_is_declared_on_mcp_and_http_only():
+def test_edit_range_is_declared_on_every_channel():
+    """AP-1 declared this tool MCP+HTTP only and asserted the withheld worker
+    grant here, because that was the MK decision of the day. PL R7 made the
+    grant at AP-3; the assertion follows the decision rather than outliving
+    it."""
     spec = tool_catalog._CATALOG["access_edit_range"]
-    assert spec["channels"] == (tool_catalog.MCP,)
+    assert spec["channels"] == (tool_catalog.WORKER, tool_catalog.MCP)
     assert spec["http_endpoint"] == "/access_edit_range"
-    assert spec["worker_description"] is None
+    assert spec["worker_description"]
     assert spec["mcp_hint"] == "destructive"
 
 
-def test_canonical_tools_is_unchanged_by_the_new_verb():
-    """The MK decision, asserted where it bites: the governed worker surface
-    did not move. A WORKER channel on the catalog entry would have widened
-    CANONICAL_TOOLS without MK ever approving the grant, and worker_policy.yaml
-    (which MK owns) would still not list the tool."""
-    assert "access_edit_range" not in CANONICAL_TOOLS
-    assert len(CANONICAL_TOOLS) == 14
+def test_the_worker_grant_is_the_policy_and_the_catalog_together():
+    """The property AP-1 was protecting, kept: CANONICAL_TOOLS may not widen
+    without MK. It did widen -- and MK's own file is why, so the two halves are
+    asserted together rather than the catalog alone."""
+    from Gepetto.M2.service import load_worker_policy
+
+    assert "access_edit_range" in CANONICAL_TOOLS
+    assert len(CANONICAL_TOOLS) == 16
+    granted = load_worker_policy()["tool_permissions"]["internal_2"]["allowed_tools"]
+    assert "access_edit_range" in granted
 
 
 def test_base_sha256_length_is_declared_not_retyped():

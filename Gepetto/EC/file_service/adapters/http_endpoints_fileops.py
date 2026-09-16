@@ -40,6 +40,7 @@ from Gepetto.M2.flow.operation_params import (
     EditRangeParams,
     FindParams,
     ListParams,
+    MoveParams,
     ReadFileParams,
     ReadPreviewParams,
     ReadRangeParams,
@@ -157,6 +158,20 @@ class EditRangeRequest(BaseModel):
         max_length=_BASE_SHA256_LEN[1],
     )
     dry_run: bool = False
+
+
+class MoveRequest(BaseModel):
+    """Two paths, one operation (BL-084 AP-3).
+
+    No `path` field, deliberately: a Move has no single target, and a model
+    carrying one would let a caller send a request the Router cannot route.
+    Defaults come from the catalog declaration, not re-typed here.
+    """
+    client_id: Optional[str] = None
+    source_path: str
+    destination_path: str
+    overwrite: bool = _DEF("access_move", "overwrite")
+    dry_run: bool = _DEF("access_move", "dry_run")
 
 
 class DeleteRequest(BaseModel):
@@ -319,6 +334,46 @@ async def fs_edit_range(
             end=req.end,
             replacement=req.replacement,
             base_sha256=req.base_sha256,
+            dry_run=req.dry_run,
+        ),
+    )
+    status_code, body = routed_write_to_http(result)
+    return JSONResponse(status_code=status_code, content=body)
+
+
+@router.post("/access_move")
+async def fs_move(
+    req: MoveRequest,
+    request: Request,
+    router = Depends(get_operation_router)
+):
+    """Move or rename a file — one governed operation over two endpoints.
+
+    Parity with /access_edit_range, and for the same reasons: a single path
+    through the Router (dry_run does NOT fork to a read action, because a Move
+    preview has to answer against both live endpoints), and no local body
+    rebuild. The shared renderer carries the canonical success shape
+    {source, destination, replaced, case_only} and, on a typed refusal, the
+    reason's own failure_class plus its functional fields -- `endpoint` arrives
+    as a top-level key exactly as it does on MCP, because both flow through
+    filter_diagnostics.
+    """
+    client_id, error = extract_client_id(request, req.client_id)
+    if error:
+        status_code = 403 if error["status"] == "denied" else 400
+        return JSONResponse(status_code=status_code, content=error)
+
+    error = validate_client_id_for_ip(request, client_id)
+    if error:
+        return JSONResponse(status_code=403, content=error)
+
+    result = router.route_write(
+        client_id,
+        "move",
+        MoveParams(
+            source_path=req.source_path,
+            destination_path=req.destination_path,
+            overwrite=req.overwrite,
             dry_run=req.dry_run,
         ),
     )

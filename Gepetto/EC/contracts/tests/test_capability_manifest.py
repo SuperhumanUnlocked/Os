@@ -288,10 +288,11 @@ def test_validate_rejects_malformed_poll_binding() -> None:
 # Tools that are deliberately NOT first-class on every transport. Each entry
 # is a decision with an owner, not an oversight:
 #   access_poll        one capability, three physical realizations (below).
-#   access_edit_range  MCP + HTTP only. The worker grant is MK's to make in
-#                      worker_policy.yaml and is deferred to AP-3, so the
-#                      catalog withholds the WORKER channel (BL-084 AP-1 M1).
-_NON_UNIFORM_EXPOSURE = {"access_poll", "access_edit_range"}
+# access_edit_range left this set at BL-084 AP-3: the worker grant AP-1
+# deferred to MK was made (PL R7, worker_policy.yaml), and access_move joined
+# uniformly, so every access_* tool but the poll meta-capability is now
+# first-class on all three transports.
+_NON_UNIFORM_EXPOSURE = {"access_poll"}
 
 
 def test_exposure_kind_uniform_for_access_tools() -> None:
@@ -302,15 +303,22 @@ def test_exposure_kind_uniform_for_access_tools() -> None:
         assert cap.exposure_kind == {"mcp": "tool", "http": "tool", "worker": "tool"}, name
 
 
-def test_edit_range_is_mcp_and_http_but_not_worker() -> None:
-    """The MK decision, asserted as data: the tool exists on both live
-    transports and is withheld from the governed worker surface."""
-    cap = MANIFEST["access_edit_range"]
-    assert cap.exposure_kind == {
-        "mcp": "tool",
-        "http": "tool",
-        "worker": "not-exposed",
-    }
+def test_both_bl084_verbs_are_uniformly_exposed() -> None:
+    """The MK decision, asserted as data -- now the other way.
+
+    AP-1 withheld the worker surface and this test pinned the withholding.
+    PL R7 granted it at AP-3, and access_move arrived on all three transports,
+    so what the data has to say is that both governed write verbs are
+    first-class everywhere. The `_NON_UNIFORM_EXPOSURE` guard above now covers
+    this from the other side: anything but access_poll being non-uniform fails
+    there.
+    """
+    for name in ("access_edit_range", "access_move"):
+        assert MANIFEST[name].exposure_kind == {
+            "mcp": "tool",
+            "http": "tool",
+            "worker": "tool",
+        }, name
 
 
 def test_access_poll_asymmetry_declared_as_data() -> None:
@@ -359,6 +367,15 @@ def test_poll_binding_only_on_access_poll_and_sourced_from_catalog() -> None:
 
 
 def test_manifest_and_registry_cover_same_actions() -> None:
+    """Every routable action belongs to a declared tool, and vice versa.
+
+    Restored to a plain equality at BL-084 AP-3 WO-3-C. WO-3-A had to widen it
+    for one AP because `access_move` was staged outside `_CATALOG` -- its
+    action was registered (that is where a verb becomes governable) while the
+    tool itself was served by nothing. The tool is in the catalog now, so the
+    exception is gone rather than left standing as a hole the next staged tool
+    could slip through.
+    """
     covered_actions = set().union(*(set(cap.actions) for cap in MANIFEST.values()))
     assert covered_actions == set(REGISTRY)
     assert MANIFEST["access_poll"].actions == ()

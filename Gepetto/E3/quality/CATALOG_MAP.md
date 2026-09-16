@@ -33,7 +33,7 @@ re-derived structurally and the scope is refutable, both by
 `tests/test_evidence_category.py`.
 
 
-95 Families over 385 members and 14 owner boundaries.
+95 Families over 394 members and 14 owner boundaries.
 
 
 ### E3 — boundary incomplete
