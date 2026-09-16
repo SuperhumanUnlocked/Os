@@ -55,11 +55,11 @@ class PendingRequestDTO(BaseModel):
     ``None`` for a single-path action -- not "unknown", but "this operation
     has no second endpoint". A row is a Move iff ``destination_path`` is set.
 
-    ``preview_truncated`` says whether ``preview`` was CUT. Before BL-084 AP-3
-    the flag existed but reached only the requester, so the operator — the one
-    actually approving what the preview shows — was shown a possibly-cut diff
-    with nothing saying so. ``None`` means the flag was never recorded (a row
-    created before the column existed), which is not the same as ``False``.
+    ``preview_truncated`` says whether ``preview`` was CUT: the operator
+    deciding on a preview is told when it is partial, rather than approving a
+    possibly-cut diff with nothing saying so. ``None`` means the flag was
+    never recorded (a row created before the column existed), which is not the
+    same as ``False``.
 
     Datetimes are ISO-8601 strings (``datetime.isoformat()``
     server-side).
@@ -157,24 +157,13 @@ class PendingRequestDetailDTO(BaseModel):
     """UI projection of a single pending request — DETAIL form.
 
     Mirrors ``ConfirmationHub.get_request()`` (different shape than
-    ``get_pending_requests()``; see :class:`PendingRequestDTO` for
-    the List form). Detail form has hash + bytes fields for forensic
-    traceability.
+    ``get_pending_requests()``; see :class:`PendingRequestDTO` for the List
+    form, and for the Move and ``preview_truncated`` semantics both forms
+    share). Detail form has hash + bytes fields for forensic traceability.
 
-    It now also carries ``preview`` + ``preview_truncated``. The IST decision
-    that kept preview out of this form ("hash + bytes here, preview on the
-    List form") held while the two forms served different readers; BL-084 AP-3
-    ends it, because this IS the pre-approval detail an operator reads and a
-    decision to approve should not require reading two shapes to see the thing
-    being approved. ``preview_truncated`` is what the List form gained at the
-    same time and for the same reason: a cut projection has to say so.
-
-    Move is ONE request over TWO endpoints (BL-084/D5), so the four Move
-    fields travel together: ``path`` holds the SOURCE (unchanged meaning, so
-    every existing consumer keeps working) and ``destination_path`` /
-    ``overwrite`` / ``destination_was_present`` carry the rest. All three are
-    ``None`` for a single-path action -- not "unknown", but "this operation
-    has no second endpoint". A row is a Move iff ``destination_path`` is set.
+    Carries ``preview`` + ``preview_truncated`` as well: this is the
+    pre-approval detail an operator reads, and a decision to approve must not
+    require reading two shapes to see the thing being approved.
 
     Outcome fields layer onto the pending-phase metadata. ``current_status``
     is always populated (the DB has a status for every record). ``outcome``

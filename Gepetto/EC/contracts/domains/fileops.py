@@ -448,11 +448,6 @@ ENDPOINT_DESTINATION = "destination"
 # operation, not per handle, and a probe that reproduces neither must say so
 # rather than blame an endpoint at random.
 ENDPOINT_UNKNOWN = "unknown"
-MOVE_ENDPOINTS: tuple[str, ...] = (
-    ENDPOINT_SOURCE,
-    ENDPOINT_DESTINATION,
-    ENDPOINT_UNKNOWN,
-)
 
 SOURCE_IS_DESTINATION = FailureReason(
     name="source_is_destination",

@@ -88,7 +88,11 @@ class TestChannelDeclaration:
         """WO-3-A parked this entry in a side table because catalog membership
         WAS exposure. The seam honours `channels` now, so the staging table has
         no reason to exist and is gone -- an empty one would be a place for the
-        next tool to be forgotten in."""
+        next tool to be forgotten in.
+
+        Sole guard for the staging table's absence: it asserts catalog
+        membership alongside, so it proves the seam rather than only the
+        removal."""
         assert "access_move" in tool_catalog.catalog_tool_names()
         assert not hasattr(tool_catalog, "_DECLARED_UNEXPOSED")
 

@@ -150,7 +150,7 @@ re-derived structurally and the scope is refutable, both by
 | `m2.caller_gate` | product | — | EXPLICIT | OWNER:M2 | 2 exact | M2 UI execution and result endpoints fail closed unless effective origin and governed caller binding agree. |
 | `m2.component_journey` | product | — | INCOMPLETE | OWNER:M2 | 4 exact | The M2 execute component journey preserves routing, governance, response, and unavailable-state behavior. |
 | `m2.config_dynamic_endpoint` | product | — | INCOMPLETE | OWNER:M2 | 3 exact | M2 configuration and dynamic endpoint resolution obey precedence, normalization, and deterministic selection. |
-| `m2.confirmation_lifecycle` | product | — | EXPLICIT | OWNER:M2 | 2 exact | M2 confirmation requests transition deterministically through pending, execution, rejection, and expiry. |
+| `m2.confirmation_lifecycle` | product | — | EXPLICIT | OWNER:M2 | 3 exact | M2 confirmation requests transition deterministically through pending, execution, rejection, and expiry. |
 | `m2.correlation` | product | — | DERIVABLE_COMPLETE | OWNER:M2 | 3 exact | M2 requires canonical correlation identity and preserves it across execute and result boundaries. |
 | `m2.discovery` | product | — | INCOMPLETE | OWNER:M2 | 2 exact | M2 worker discovery filters runtime capability and carries governed worker metadata without legacy sources. |
 | `m2.displaced_s1_evidence` | product | — | INCOMPLETE | OWNER:M2 | 4 exact | S1-located identity, authorization, and approval evidence continues to protect M2 enforcement semantics. |

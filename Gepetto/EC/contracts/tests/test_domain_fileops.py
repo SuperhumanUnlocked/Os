@@ -441,7 +441,9 @@ def test_move_endpoint_vocabulary_covers_the_unattributable_case() -> None:
     """`unknown` is declared, not improvised: Windows reports a sharing or
     permission failure for the operation rather than per handle, so an
     attribution that cannot be established has to have a word."""
-    assert fileops.MOVE_ENDPOINTS == ("source", "destination", "unknown")
+    assert fileops.ENDPOINT_SOURCE == "source"
+    assert fileops.ENDPOINT_DESTINATION == "destination"
+    assert fileops.ENDPOINT_UNKNOWN == "unknown"
     for reason in (
         fileops.SYMLINK_ENDPOINT,
         fileops.ENDPOINT_PERMISSION_DENIED,

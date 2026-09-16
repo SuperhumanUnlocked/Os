@@ -704,7 +704,7 @@ class TestMigration006:
         assert store.approve("req_legacy", resolved_by="internal_0").value == "success"
         assert store.get("req_legacy").status == "approved"
 
-    def test_the_migration_declares_no_backfill(self, tmp_path):
+    def test_the_migration_declares_no_backfill(self):
         """A default or an UPDATE would give a non-Move row a Move-shaped
         value, and `destination_path` is the discriminator the store reads."""
         sql = (MIGRATIONS_DIR / "006_pending_move.sql").read_text(encoding="utf-8")

@@ -53,6 +53,7 @@ from Gepetto.EC.file_service.file_ops import (
     is_sha256_hex,
     load_snapshot,
 )
+from Gepetto.EC.file_service.path_resolver import resolve as _resolve_path
 from Gepetto.EC.file_service.test_support import (
     TESTCLIENT_ADDR,
     apply_access_migrations,
@@ -193,7 +194,7 @@ def test_pending_approval_of_a_crlf_edit_writes_the_materialized_bytes(
 
     # What the edit materializes, computed independently of the Hub.
     expected_after = FileOperations().edit_range(
-        _resolved(mcp_adapter, temp_workspace, "crlf.txt"),
+        _resolved(temp_workspace, "crlf.txt"),
         2, 2, "BETA", base_sha256=_sha(raw),
     )["content_after"].encode("utf-8")
     assert expected_after == b"alpha\r\nBETA\r\ngamma\r\n"
@@ -264,10 +265,8 @@ def test_pending_approval_refuses_a_target_that_moved(mcp_adapter, temp_workspac
     assert target.read_bytes() == b"someone else was here\n"
 
 
-def _resolved(adapter, temp_workspace, rel):
-    from Gepetto.EC.file_service.path_resolver import resolve as _r
-    out = _r(str(temp_workspace["workspace"]), rel)
-    return out
+def _resolved(temp_workspace, rel):
+    return _resolve_path(str(temp_workspace["workspace"]), rel)
 
 
 # ===========================================================================

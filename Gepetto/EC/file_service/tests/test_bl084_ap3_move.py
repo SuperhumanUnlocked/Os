@@ -921,9 +921,3 @@ class TestCatalogDeclarationIsExposure:
         assert spec["http_endpoint"] == "/access_move"
         assert "access_move" in tool_catalog.mcp_tool_names()
         assert "access_move" in tool_catalog.worker_tool_names()
-
-    def test_the_staging_table_is_gone(self):
-        """Not emptied -- removed. An empty staging table is a place for the
-        next tool to be forgotten in, and the seam that made it necessary
-        (registration ignoring `channels`) is fixed."""
-        assert not hasattr(tool_catalog, "_DECLARED_UNEXPOSED")
