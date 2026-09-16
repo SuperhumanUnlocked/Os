@@ -68,6 +68,8 @@ from Gepetto.EC.contracts.tool_failure_contract import (
     TerminalScope,
     canonical_outcome,
     canonical_terminal_scope,
+    has_canonical_remediation,
+    reason_key,
     remediation_for,
 )
 
@@ -220,6 +222,49 @@ def _classification_for_wire(body: object, failure_class: str) -> str:
     return FailureClass.UNKNOWN.value
 
 
+def _declared_token(body: object) -> str | None:
+    """The declared fileops refusal token this wire body names, or None.
+
+    The Router puts these tokens on the wire AS `failure_class`; a denied-branch
+    body names one in `reason`, bare or prefixed with detail. Same normalisation
+    the MCP adapter's `_declared_reason_token` applies, so both channels read
+    one token out of one wire shape.
+    """
+    if not isinstance(body, dict):
+        return None
+    for field in ("failure_class", "reason"):
+        raw = body.get(field)
+        if not raw:
+            continue
+        token = reason_key(str(raw))
+        if token in _fileops.FAILURE_REASON_BY_NAME:
+            return token
+    return None
+
+
+def _remediation_for_wire(body: object, failure_class: str) -> str | None:
+    """Remediation for a wire failure: the TOKEN's own text when it has one,
+    else the resolved class's.
+
+    BL-084 AP-X-2. The typed refusals are tokens, not FailureClass members, so
+    `_FAILURE_CLASS_MAP` folds each onto the closed-taxonomy member whose BUDGET
+    fits -- stale_base -> write_integrity_error. Keying remediation off that
+    resolved class handed the model the generic integrity line ("Rebuild the
+    call against the file's current content"), which names no argument. The
+    token's own text names the one that must change ("Read the file again and
+    retry with the sha it reports"), and the MCP channel has always emitted it
+    (`mcp_adapter._apply_failure_policy` passes the token). This is the same
+    lookup on this channel.
+
+    `failure_class` is NOT touched: it is the budget-keying field, and the loop
+    policy that governs the retry stays keyed on the taxonomy member.
+    """
+    token = _declared_token(body)
+    if token is not None and has_canonical_remediation(token):
+        return remediation_for(WORKER_PROJECTION, token)
+    return remediation_for(WORKER_PROJECTION, failure_class)
+
+
 def decode_tool_failure(
     status_code: int,
     body: dict,
@@ -267,7 +312,7 @@ def decode_tool_failure(
         failure_class=failure_class,
         outcome=canonical_outcome(failure_class),
         terminal_scope=canonical_terminal_scope(failure_class),
-        remediation=remediation_for(WORKER_PROJECTION, failure_class),
+        remediation=_remediation_for_wire(body, failure_class),
         classification=_classification_for_wire(body, failure_class),
     )
 

@@ -153,6 +153,12 @@ class ToolResultEnvelope:
     line_truncated: bool | None = None   # S1: read omitted trailing lines
     continuation_hint: str | None = None # S1 marker, or worker note if char-cut
     content_char_truncated: bool | None = None  # worker char-cut the shown text
+    # S1: sha256 of the file the read observed. Lifted for the same reason the
+    # line metadata is -- it is the operand of the NEXT call (access_edit_range
+    # takes it as base_sha256), so leaving it in the payload where a char cut
+    # can eat it, or dropping it entirely, costs the model the one value it
+    # cannot compute for itself (BL-084 AP-X-2).
+    file_sha256: str | None = None
 
     # --- Reserved Phase 3.x (schema-present, value=None in Phase 1) ---
     source_stage: str | None = None
@@ -202,6 +208,7 @@ def make_success_envelope(
     line_truncated: bool | None = None,
     continuation_hint: str | None = None,
     content_char_truncated: bool | None = None,
+    file_sha256: str | None = None,
 ) -> ToolResultEnvelope:
     """Create a success envelope, applying truncation if needed. The optional
     read-metadata fields are set for single-file reads (lifted from S1) and
@@ -233,6 +240,7 @@ def make_success_envelope(
         line_truncated=line_truncated,
         continuation_hint=continuation_hint,
         content_char_truncated=content_char_truncated,
+        file_sha256=file_sha256,
     )
 
 

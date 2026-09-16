@@ -403,6 +403,21 @@ def canonical_remediation(failure_class: str) -> str:
     return _REMEDIATION.get(failure_class, _REMEDIATION[FailureClass.UNKNOWN.value])
 
 
+def has_canonical_remediation(key: str) -> bool:
+    """True when `key` has its own authored remediation in the SSOT.
+
+    `key` is a FailureClass value OR a declared reason token -- `_REMEDIATION`
+    is keyed by string precisely so a token can register prose the closed
+    taxonomy has no member for. A caller that wants token-specific guidance
+    asks this FIRST and falls back to the class, because
+    `canonical_remediation` is total: handed an unregistered token it answers
+    with the UNKNOWN sentinel ("Unexpected failure. Do not repeat the same
+    call"), which for a correctable refusal is worse than the class text it
+    replaced.
+    """
+    return key in _REMEDIATION
+
+
 # Denied-branch reason token -> canonical FailureClass. The S1 AccessService
 # collapses resolver codes into stable reason strings (sometimes prefixed
 # "<token>: <detail>"). Single source for two consumers: the M2 OperationRouter
