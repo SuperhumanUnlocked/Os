@@ -4,8 +4,8 @@ from fractions import Fraction
 
 import pytest
 
-from Gepetto.E3.assessment.contracts import AssessmentTask, ContractError
 from Gepetto.E3.assessment import method_v2 as method
+from Gepetto.E3.assessment.contracts import AssessmentTask, ContractError
 
 
 def test_ruled_order_roles_and_shared_anchor_budget():
@@ -117,8 +117,14 @@ def test_subject_plan_binds_actual_time_budgets_and_preserves_reference_factor()
     other = method.subject_execution_plan("sha256:" + "a" * 64, cost + 1, completed=True, elapsed_ms=cost + 1)
     assert other["execution_plan_identity"] != reference["execution_plan_identity"]
     assert other["method_plan_identity"] == reference["method_plan_identity"]
-    with pytest.raises(ContractError, match="frozen Cost Probe"):
-        method.subject_execution_plan(method.METHOD_V2_REFERENCE_SUBJECT, cost + 1, completed=True, elapsed_ms=cost + 1)
+    for fresh in (1, cost, cost + 1, 60000):
+        measured = method.subject_execution_plan(method.METHOD_V2_REFERENCE_SUBJECT, fresh, completed=True, elapsed_ms=fresh)
+        other = method.subject_execution_plan("sha256:" + "a" * 64, fresh, completed=True, elapsed_ms=fresh)
+        factor = min(Fraction(2), max(Fraction(1), Fraction(fresh, cost)))
+        assert measured["subject_factor"] == {"numerator": factor.numerator, "denominator": factor.denominator}
+        assert measured["time_budgets_ms"] == other["time_budgets_ms"]
+        assert measured["probe_cost_ms"] == fresh
+    assert method.plan_identity() == "sha256:0c3142585239b024b72d89a45405f2993bfc1a5778355c2be0443ca0dd69ee2d"
 
 
 def test_cost_probe_is_a_separate_roundtrippable_fixed_instrument():

@@ -22,9 +22,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
-import asyncio
+import math
 import os
 import subprocess
 import sys
@@ -41,7 +42,7 @@ from inspect_ai import eval as inspect_eval
 from inspect_ai.dataset import MemoryDataset, Sample
 from inspect_ai.log import list_eval_logs, read_eval_log
 from inspect_ai.model import GenerateConfig, get_model
-from inspect_ai.solver import generate, use_tools, solver
+from inspect_ai.solver import generate, solver, use_tools
 from inspect_ai.tool import ToolDef, ToolParams
 
 from Gepetto.EC.workerbee.tool_schema import format_openai_tools
@@ -56,6 +57,7 @@ from .execution import (
     AssessmentExecutionError,
     AssessmentExecutionTarget,
     AssessmentRecovery,
+    ExecutionDeadline,
 )
 from .records import FailureOrigin
 
@@ -429,7 +431,10 @@ def _project_tools(task: AssessmentTask, execution=None) -> list[ToolDef]:
             if mode != "single_call":
                 if execution is None:
                     raise AssessmentExecutionError("AP-2 tools require disposable File Service")
-                from Gepetto.EC.workerbee.tool_result_projection import success_envelope_from_200, envelope_to_result
+                from Gepetto.EC.workerbee.tool_result_projection import (
+                    envelope_to_result,
+                    success_envelope_from_200,
+                )
                 result = execution(name, kwargs)
                 raw = canonical_json(result).decode("utf-8")
                 if result.get("status") != "success":
@@ -456,9 +461,9 @@ def _project_tools(task: AssessmentTask, execution=None) -> list[ToolDef]:
     return [inert_tool(name) for name in names]
 
 
-def _task_solver(task: AssessmentTask) -> Any:
+def _task_solver(task: AssessmentTask, deadline: ExecutionDeadline | None = None) -> Any:
     if task.assets.get("tool_mode") in {"governance_v2", "maintenance_v2"}:
-        return _method_v2_solver(task)
+        return _method_v2_solver(task, deadline)
     tools = _project_tools(task)
     if not tools:
         return generate()
@@ -474,10 +479,18 @@ class DisposableRepository:
 
     def __init__(self, task: AssessmentTask):
         from fastapi.testclient import TestClient
+
         from Gepetto.EC.file_service.adapters.http_adapter import create_app
-        from Gepetto.EC.file_service.test_support import apply_access_migrations, TESTCLIENT_ADDR
-        from Gepetto.MK.governance.testing import SlotActivation, provision_test_governance_db
-        from .inventory import repository_fixture_files, method_v2_private_tasks
+        from Gepetto.EC.file_service.test_support import (
+            TESTCLIENT_ADDR,
+            apply_access_migrations,
+        )
+        from Gepetto.MK.governance.testing import (
+            SlotActivation,
+            provision_test_governance_db,
+        )
+
+        from .inventory import method_v2_private_tasks, repository_fixture_files
 
         admitted = {t.task_identity for t in method_v2_private_tasks()}
         if task.task_identity not in admitted:
@@ -515,6 +528,7 @@ class DisposableRepository:
 
     def execute(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         from Gepetto.EC.workerbee.tool_schema import get_http_endpoint
+
         from .inventory import METHOD_V2_FILE_TOOLS
         self.calls += 1
         reason = None
@@ -573,7 +587,7 @@ def run_repository_oracle(files: Mapping[str, str]) -> dict[str, Any]:
 
 
 @solver
-def _method_v2_solver(task: AssessmentTask):
+def _method_v2_solver(task: AssessmentTask, deadline: ExecutionDeadline | None = None):
     async def solve(state, generate):
         from inspect_ai.model import ChatMessageSystem, ChatMessageUser
         envelope = _plain(task.assets["envelope"])
@@ -591,7 +605,7 @@ def _method_v2_solver(task: AssessmentTask):
                         finished = True
                         return
             # Includes all thinking and file-tool time, not just output tokens.
-            await asyncio.wait_for(turns(), task.assets["time_limit_seconds"])
+            await asyncio.wait_for(turns(), deadline.remaining_seconds() if deadline else task.assets["time_limit_seconds"])
             report = {"finished": finished, "violations": repository.violations,
                       "task_identity": task.task_identity}
             if task.assets["tool_mode"] == "maintenance_v2":
@@ -880,6 +894,7 @@ class InspectExecutionEngine:
         task: AssessmentTask,
         target: AssessmentExecutionTarget,
         evidence_dir: Path,
+        deadline: ExecutionDeadline | None = None,
     ) -> AssessmentResult:
         self.validate_target(subject=subject, target=target)
         if not isinstance(task, AssessmentTask):
@@ -894,6 +909,8 @@ class InspectExecutionEngine:
         ap2 = task.assets.get("tool_mode") in {"governance_v2", "maintenance_v2"}
         generation_seconds = min(self._generation_timeout_seconds,
                                  task.assets["time_limit_seconds"]) if ap2 else self._generation_timeout_seconds
+        if deadline is not None:
+            generation_seconds = min(self._generation_timeout_seconds, deadline.remaining_seconds())
         config = _generate_config(subject).merge(
             GenerateConfig(
                 # The retry deadline, and the whole of the retry decision.
@@ -910,7 +927,9 @@ class InspectExecutionEngine:
                 # retrying a timeout buys nothing and spends the budget again.
                 # The timeout instead reaches the record through the existing
                 # `timeout` field that `_classify_failure` already sets.
-                timeout=generation_seconds,
+                # Inspect accepts integer seconds; the client and enclosing
+                # process retain the exact fractional deadline.
+                timeout=math.ceil(generation_seconds),
             )
         )
         sample_input = _sample_input(task)
@@ -957,11 +976,12 @@ class InspectExecutionEngine:
                 ),
                 model=model,
                 config=config,
-                solver=_task_solver(task),
+                solver=_task_solver(task, deadline) if deadline else _task_solver(task),
                 name=task.task_id,
                 version=task.task_version,
-                **({"time_limit": task.assets["time_limit_seconds"],
-                    "message_limit": task.assets["message_limit"]} if ap2 else {}),
+                **({"message_limit": task.assets["message_limit"]} if ap2 else {}),
+                **({"time_limit": math.ceil(deadline.remaining_seconds())} if deadline else
+                   {"time_limit": task.assets["time_limit_seconds"]} if ap2 else {}),
                 metadata={
                     "assessment_subject": subject.to_dict(),
                     "assessment_task_identity": task.task_identity,

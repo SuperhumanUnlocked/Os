@@ -10,15 +10,21 @@ from types import SimpleNamespace
 import pytest
 
 from Gepetto.E3.assessment.contracts import AssessmentResult
-from Gepetto.E3.assessment.inventory import (
-    METHOD_V2_FILE_TOOLS, METHOD_V2_FIXTURE, method_v2_private_tasks,
-    repository_fixture_files, private_task_entries,
-)
 from Gepetto.E3.assessment.inspect_adapter import (
-    DisposableRepository, _project_tools, _semantic_evidence, run_repository_oracle,
+    DisposableRepository,
+    _project_tools,
+    _semantic_evidence,
+    run_repository_oracle,
 )
-from Gepetto.E3.assessment.scoring import evaluate_task
+from Gepetto.E3.assessment.inventory import (
+    METHOD_V2_FILE_TOOLS,
+    METHOD_V2_FIXTURE,
+    method_v2_private_tasks,
+    private_task_entries,
+    repository_fixture_files,
+)
 from Gepetto.E3.assessment.method_v2 import plan_identity
+from Gepetto.E3.assessment.scoring import evaluate_task
 from Gepetto.E3.assessment.tests.test_metrics import subject
 
 
@@ -219,7 +225,8 @@ def test_solver_hard_turn_boundary_without_model(monkeypatch, endless, index, li
     assert state.messages[0].content == "You are a Gepetto Worker Bee."
 
 
-def test_solver_reasoning_deadline_and_cleanup(monkeypatch):
+@pytest.mark.parametrize("remaining", [None, 960, 0.25])
+def test_solver_reasoning_deadline_and_cleanup(monkeypatch, remaining):
     import Gepetto.E3.assessment.inspect_adapter as adapter
     task = method_v2_private_tasks()[0]
     state = SimpleNamespace(messages=[], tools=[], metadata={})
@@ -230,15 +237,17 @@ def test_solver_reasoning_deadline_and_cleanup(monkeypatch):
         roots.append(repo.root)
         return repo
     async def timed_out(coro, seconds):
-        assert seconds == 480
+        assert seconds == (480 if remaining is None else remaining)
         coro.close()
         raise TimeoutError("reasoning deadline")
     async def generate(*args, **kwargs):
         raise AssertionError("model must never be called")
     monkeypatch.setattr(adapter, "DisposableRepository", create)
     monkeypatch.setattr(adapter.asyncio, "wait_for", timed_out)
+    from Gepetto.E3.assessment.execution import ExecutionDeadline
+    deadline = ExecutionDeadline(remaining, lambda: 0) if remaining is not None else None
     with pytest.raises(TimeoutError):
-        asyncio.run(adapter._method_v2_solver(task)(state, generate))
+        asyncio.run(adapter._method_v2_solver(task, deadline)(state, generate))
     assert roots and all(not root.exists() for root in roots)
 
 
@@ -249,11 +258,18 @@ def test_assessor_metadata_survives_mapping_without_changing_legacy():
 
 
 @pytest.mark.parametrize("index,seconds", [(0, 480), (1, 900)])
-def test_engine_caps_generation_and_sample_without_model(monkeypatch, tmp_path, index, seconds):
+@pytest.mark.parametrize("scaled", [False, True])
+def test_engine_caps_generation_and_sample_without_model(monkeypatch, tmp_path, index, seconds, scaled):
     import Gepetto.E3.assessment.inspect_adapter as adapter
-    from Gepetto.E3.assessment.tests.test_inspect_adapter import subject as engine_subject, durable_log
+    from Gepetto.E3.assessment.tests.test_inspect_adapter import durable_log
+    from Gepetto.E3.assessment.tests.test_inspect_adapter import (
+        subject as engine_subject,
+    )
     task = method_v2_private_tasks()[index]
     value = engine_subject()
+    from Gepetto.E3.assessment.execution import ExecutionDeadline
+    if scaled:
+        seconds *= 2
     captured = {}
     def model(name, **kwargs):
         captured.update(kwargs)
@@ -268,6 +284,7 @@ def test_engine_caps_generation_and_sample_without_model(monkeypatch, tmp_path, 
         subject=value, task=task,
         target=adapter.AssessmentExecutionTarget(endpoint="http://unused.invalid/v1", provider_model_id="test"),
         evidence_dir=tmp_path,
+        **({"deadline": ExecutionDeadline(seconds, lambda: 0)} if scaled else {}),
     )
     assert captured["config"].timeout == seconds
     assert captured["client_timeout"] == float(seconds)

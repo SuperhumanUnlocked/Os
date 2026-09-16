@@ -1167,7 +1167,8 @@ def test_a_v1_budget_that_is_not_a_positive_integer_is_refused(value):
         InspectExecutionEngine(generation_timeout_seconds=value)
 
 
-def test_the_v1_budget_reaches_both_deadlines(monkeypatch, tmp_path):
+@pytest.mark.parametrize("remaining", [None, 17.25])
+def test_the_v1_budget_reaches_both_deadlines(monkeypatch, tmp_path, remaining):
     """Both routes, because either one alone leaves the defect in place.
 
     `GenerateConfig.timeout` bounds Inspect's retry loop and never reaches the
@@ -1192,7 +1193,9 @@ def test_the_v1_budget_reaches_both_deadlines(monkeypatch, tmp_path):
     monkeypatch.setattr(
         "Gepetto.E3.assessment.inspect_adapter.inspect_eval", fake_eval
     )
-    InspectExecutionEngine(generation_timeout_seconds=1234).execute(
+    from Gepetto.E3.assessment.execution import ExecutionDeadline
+    engine = InspectExecutionEngine(generation_timeout_seconds=1234)
+    engine.execute(
         subject=subject(),
         task=task(),
         target=AssessmentExecutionTarget(
@@ -1200,12 +1203,14 @@ def test_the_v1_budget_reaches_both_deadlines(monkeypatch, tmp_path):
             provider_model_id="nvidia/Qwen3-32B-NVFP4",
         ),
         evidence_dir=tmp_path,
+        **({"deadline": ExecutionDeadline(remaining, lambda: 0)} if remaining is not None else {}),
     )
 
-    assert captured["model_kwargs"]["config"].timeout == 1234
-    assert captured["model_kwargs"]["client_timeout"] == 1234.0
+    assert captured["model_kwargs"]["config"].timeout == (1234 if remaining is None else 18)
+    assert captured["model_kwargs"]["client_timeout"] == (1234.0 if remaining is None else remaining)
     assert isinstance(captured["model_kwargs"]["client_timeout"], float)
-    assert captured["task_config"].timeout == 1234
+    assert captured["task_config"].timeout == (1234 if remaining is None else 18)
+    assert engine.generation_timeout_seconds == 1234
     # The merge adds the budget and displaces nothing the Subject declared.
     assert captured["model_kwargs"]["config"].temperature == 0.0
     assert captured["model_kwargs"]["config"].seed == 7

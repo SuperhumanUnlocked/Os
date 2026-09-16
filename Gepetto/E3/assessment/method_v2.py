@@ -23,7 +23,12 @@ import hashlib
 from fractions import Fraction
 
 from .contracts import AssessmentTask, ContractError, canonical_json
-from .inventory import ContextScaleSpec, catalog_portfolio_entries, private_task_entries, scale_context_task
+from .inventory import (
+    ContextScaleSpec,
+    catalog_portfolio_entries,
+    private_task_entries,
+    scale_context_task,
+)
 
 METHOD_V2_REFERENCE_SUBJECT = "sha256:31a1bdb65e0d7becb3efa5e96e1bdf242a3aab5bda8bf691c1ccd07090d7a3db"
 METHOD_V2_MAX_COST_FACTOR = 2
@@ -171,15 +176,13 @@ def subject_time_budgets(probe_cost_ms: int, *, completed: bool, elapsed_ms: int
 def subject_execution_plan(subject_identity: str, probe_cost_ms: int, *, completed: bool, elapsed_ms: int) -> dict:
     """Bind the fixed method and exact scaled deadlines to one measured Subject.
 
-    The frozen reference uses its frozen probe observation (factor exactly 1).
+    Every Subject uses its fresh probe; the frozen reference is the denominator.
     Readiness and calibration must separately satisfy their independent ceilings;
     this constructor does not perform or assert those observations.
     """
     if not isinstance(subject_identity, str) or len(subject_identity) != 71 or not subject_identity.startswith("sha256:") or any(c not in "0123456789abcdef" for c in subject_identity[7:]):
         raise ContractError("execution plan requires a canonical Subject identity")
     factor = subject_cost_factor(probe_cost_ms, completed=completed, elapsed_ms=elapsed_ms)
-    if subject_identity == METHOD_V2_REFERENCE_SUBJECT and probe_cost_ms != METHOD_V2_REFERENCE_PROBE_COST_MS:
-        raise ContractError("reference plan requires its frozen Cost Probe observation")
     payload = {
         "method_plan_identity": plan_identity(), "subject_identity": subject_identity,
         "probe_cost_ms": probe_cost_ms,

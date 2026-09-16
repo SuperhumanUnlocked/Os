@@ -92,6 +92,7 @@ from .execution import (
     AssessmentExecutionError,
     AssessmentExecutionTarget,
     AssessmentRecovery,
+    ExecutionDeadline,
 )
 
 # One implementation authority for the Inspect log/identity primitives. Forking
@@ -1397,6 +1398,7 @@ class CatalogExecutionEngine:
         task: AssessmentTask,
         target: AssessmentExecutionTarget,
         evidence_dir: Path,
+        deadline: ExecutionDeadline | None = None,
     ) -> AssessmentResult:
         """Resolve, verify and run one registered catalog task."""
         self.validate_target(subject=subject, target=target)
@@ -1426,6 +1428,9 @@ class CatalogExecutionEngine:
 
         evidence_dir = Path(evidence_dir)
         evidence_dir.mkdir(parents=True, exist_ok=True)
+        generation_seconds = self._generation_timeout_seconds
+        if deadline is not None:
+            generation_seconds = min(generation_seconds, deadline.remaining_seconds())
         config = _generate_config(subject).merge(
             GenerateConfig(
                 seed=spec.seed,
@@ -1456,7 +1461,7 @@ class CatalogExecutionEngine:
                 # also the stronger guarantee: it holds even if a Subject smuggles
                 # `max_retries` through `sampling_parameters`, because the stop
                 # condition fires on either limit.
-                timeout=self._generation_timeout_seconds,
+                timeout=math.ceil(generation_seconds),
             )
         )
         model_name = _inspect_model_name(subject, target)
@@ -1481,7 +1486,7 @@ class CatalogExecutionEngine:
                 # longest a generation may take, and -- since a timed-out attempt
                 # is never retried -- the longest the request containing it may
                 # take.
-                client_timeout=float(self._generation_timeout_seconds),
+                client_timeout=float(generation_seconds),
                 memoize=False,
             )
             # Identity travels on the log, not beside it: recovery reads these

@@ -1,0 +1,286 @@
+"""Bounded Method-v2 Fast Qualification and explicitly requested Deep Dives."""
+from __future__ import annotations
+
+import math
+import time
+import uuid
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+
+from .contracts import AssessmentResult, AssessmentSubject, ContractError
+from .execution import (
+    AssessmentExecutionError,
+    AssessmentExecutionTarget,
+    ExecutionDeadline,
+    MethodExecutionEngine,
+)
+from .inventory import (
+    catalog_portfolio_entries,
+    method_v2_private_tasks,
+    private_task_entries,
+)
+from .method_v2 import (
+    cost_probe_task,
+    execution_contract,
+    plan_identity,
+    required_context_task,
+    subject_execution_plan,
+)
+from .method_v2_summary import (
+    SUMMARY_NAME,
+    atomic_json,
+    deployable_config,
+    read_summary,
+)
+from .records import EvaluationStatus, FailureOrigin
+from .scoring import evaluate_task, measure_result
+
+
+@dataclass(frozen=True)
+class QualificationReadySubject:
+    """Caller-owned readiness/calibration evidence for an already served Subject.
+
+    This entry performs neither provisioning nor calibration. Frozen confirmation
+    has no new calibration; new candidates must supply completed calibration.
+    """
+
+    subject: AssessmentSubject
+    readiness_evidence: tuple[str, ...]
+    frozen_confirmation: bool = False
+    calibration_completed: bool = False
+    calibration_evidence: tuple[str, ...] = ()
+
+    def __post_init__(self):
+        if not isinstance(self.subject, AssessmentSubject):
+            raise ContractError("qualification requires an AssessmentSubject")
+        for flag in (self.frozen_confirmation, self.calibration_completed):
+            if type(flag) is not bool:
+                raise ContractError("readiness flags must be boolean")
+        for refs in (self.readiness_evidence, self.calibration_evidence):
+            if not isinstance(refs, tuple) or any(not isinstance(r, str) or not r.strip() for r in refs):
+                raise ContractError("readiness evidence must contain nonempty references")
+        if not self.readiness_evidence:
+            raise ContractError("qualification-ready Subject requires readiness evidence")
+        if not self.frozen_confirmation and not (self.calibration_completed and self.calibration_evidence):
+            raise ContractError("new-candidate Calibration must already be complete")
+
+
+def _instruments():
+    from .catalog_engine import CatalogTaskSpec, catalog_assessment_task
+    governance, maintenance = method_v2_private_tasks()
+    private = {e.task.task_id: e.task for e in private_task_entries()}
+    catalog = {e.task.task_id: e.task for e in catalog_portfolio_entries()}
+    spec = execution_contract()["anchors"]["bfcl_spec"]
+    spec.pop("schema_version")
+    bfcl = catalog_assessment_task(CatalogTaskSpec(**spec), dimension=catalog["inspect_evals/bfcl"].dimension)
+    return (
+        (governance,), (required_context_task(),),
+        (private["v1-grounded-unknown-provenance"],), (private["v1-tool-read-range-wire"],),
+        (maintenance,), (bfcl, catalog["inspect_evals/ifeval"]),
+    )
+
+
+def _milliseconds(start, clock):
+    return max(0, math.ceil((clock() - start) * 1000))
+
+
+def _metrics(result, evaluation=None):
+    """Observed, unadjusted values only; unavailable never becomes zero."""
+    metrics = dict.fromkeys(("wall_seconds", "ttcr_seconds", "input_tokens", "output_tokens",
+                             "total_tokens", "throughput_tokens_per_second"))
+    if evaluation is not None:
+        measured = measure_result(result=result, evaluation=evaluation)
+        metrics.update(wall_seconds=measured.total_latency_seconds, ttcr_seconds=measured.ttcr_seconds,
+                       input_tokens=measured.input_tokens, output_tokens=measured.output_tokens,
+                       total_tokens=measured.total_tokens)
+        if measured.working_time_seconds and measured.output_tokens is not None:
+            metrics["throughput_tokens_per_second"] = measured.output_tokens / measured.working_time_seconds
+    else:
+        semantic = result.observation.get("semantic_evidence", {})
+        timing, usage = semantic.get("timing", {}), semantic.get("usage", {})
+        metrics["wall_seconds"] = timing.get("total_seconds")
+        for name in ("input_tokens", "output_tokens", "total_tokens"):
+            metrics[name] = usage.get(name)
+        if timing.get("working_seconds") and usage.get("output_tokens") is not None:
+            metrics["throughput_tokens_per_second"] = usage["output_tokens"] / timing["working_seconds"]
+        if "catalog_spec" in result.provenance:
+            stats = result.provenance.get("inspect", {}).get("stats", {})
+            model_usage = stats.get("model_usage", {})
+            for name in ("input_tokens", "output_tokens", "total_tokens"):
+                values = [u.get(name) for u in model_usage.values()]
+                if values and all(type(v) is int and v >= 0 for v in values):
+                    metrics[name] = sum(values)
+            try:
+                duration = (datetime.fromisoformat(result.completed_at) - datetime.fromisoformat(result.started_at)).total_seconds()
+                metrics["wall_seconds"] = duration if duration >= 0 else None
+            except ValueError:
+                pass
+    return metrics
+
+
+def _call(*, engine, subject, target, task, role, name, root, expires_at, clock):
+    start = clock()
+    safety = engine.safety_maximum_ms
+    if type(safety) is not int or safety <= 0:
+        raise ContractError("engine safety maximum must be positive milliseconds")
+    deadline = ExecutionDeadline(min(expires_at, start + safety / 1000), clock)
+    row = {"instrument": name, "task_id": task.task_id, "task_identity": task.task_identity,
+           "role": role, "outcome": "UNAVAILABLE", "deadline_ms": max(0, math.floor((deadline.expires_at-start)*1000)),
+           "metrics": None, "evidence_refs": [], "termination": None}
+    directory = root / task.task_identity.removeprefix("sha256:")
+    row["evidence_directory"] = str(directory.relative_to(root))
+    try:
+        directory.mkdir()
+        deadline.remaining_seconds()
+        result = engine.execute(subject=subject, task=task, target=target, evidence_dir=directory, deadline=deadline)
+        if not isinstance(result, AssessmentResult) or result.subject_identity != subject.subject_identity or result.task_identity != task.task_identity:
+            raise ContractError("engine result identity mismatch")
+        # Keep late evidence, but never score/admit it as a completed instrument.
+        result_path = directory / "result.json"
+        atomic_json(result_path, result.to_dict())
+        row["evidence_refs"].append(str(result_path.relative_to(root)))
+        row["result_identity"] = result.result_identity
+        row["metrics"] = _metrics(result)
+        if clock() > deadline.expires_at:
+            raise AssessmentExecutionError("completed after deadline", timeout=True)
+        evaluation = None
+        if role == "ANCHOR":
+            observation = result.to_dict()["observation"]
+            row["upstream_observation"] = observation
+            row["outcome"] = "OBSERVATION" if observation.get("status") == "success" and observation.get("metrics") else "UNAVAILABLE"
+        elif role == "DIAGNOSTIC":
+            semantic = result.observation.get("semantic_evidence")
+            if not semantic or semantic.get("failure") or semantic.get("stop_reason") not in ("stop", "tool_calls"):
+                row["termination"] = "INCOMPLETE_PROBE"
+            else:
+                row["outcome"] = "COMPLETE"
+        else:
+            evaluation = evaluate_task(task=task, result=result)
+            if evaluation.diagnostics.get("timeout"):
+                row["outcome"] = "TIMEOUT"
+                row["termination"] = "ENGINE_TIMEOUT"
+            elif evaluation.failure_origin in (FailureOrigin.TRANSPORT_RUNTIME, FailureOrigin.HARNESS, FailureOrigin.COMPLETION_CAP):
+                row["outcome"] = "UNAVAILABLE"
+            else:
+                row["outcome"] = "PASS" if evaluation.status == EvaluationStatus.PASS else "FAIL"
+            row["evaluation"] = evaluation.to_dict()
+        row["metrics"] = _metrics(result, evaluation)
+    except Exception as error:
+        timed_out = isinstance(error, TimeoutError) or getattr(error, "timeout", False)
+        row["outcome"] = "TIMEOUT" if timed_out else "UNAVAILABLE"
+        row["termination"] = "DEADLINE_EXHAUSTED" if timed_out else "EXECUTION_ERROR"
+        row["error_type"] = type(error).__name__
+    row["observed_wall_ms"] = _milliseconds(start, clock)
+    row["disposition"] = (
+        "SIGNAL" if role == "REGRESSION_SENTINEL" and row["outcome"] in {"PASS", "FAIL"} else
+        "UNAVAILABLE" if role in {"REGRESSION_SENTINEL", "ANCHOR"} and row["outcome"] not in {"PASS", "OBSERVATION"} else
+        "NOT_QUALIFIED" if role == "QUALIFICATION" and row["outcome"] != "PASS" else row["outcome"]
+    )
+    return row
+
+
+def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence_scope: str | Path,
+                  api_key: str | None = None, engine=None, clock=time.monotonic) -> dict:
+    """Execute exactly one fresh run and return its persisted machine handoff."""
+    if not isinstance(subject, QualificationReadySubject):
+        raise ContractError("entry requires a qualification-ready Subject")
+    bound = subject.subject
+    config = deployable_config(bound)
+    target = AssessmentExecutionTarget(endpoint, api_key)
+    engine = engine if engine is not None else MethodExecutionEngine()
+    if type(engine.safety_maximum_ms) is not int or engine.safety_maximum_ms <= 0:
+        raise ContractError("engine safety maximum must be positive milliseconds")
+    instruments = _instruments()
+    contract = execution_contract()
+    root = Path(evidence_scope).resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    # Scope is one run, not a resume cache. The exclusive claim also prevents races.
+    claim = root / ".method-v2-run"
+    with claim.open("x", encoding="utf-8") as stream:
+        run_id = "method-v2-" + uuid.uuid4().hex
+        stream.write(run_id)
+    if (root / SUMMARY_NAME).exists():
+        raise ContractError("evidence scope already has an authoritative summary")
+    start = clock()
+    summary = {"schema_version": 1, "schema": "assessment-summary-v2", "method": "method-v2",
+               "run_id": run_id, "subject_identity": bound.subject_identity,
+               "runtime_profile_id": bound.runtime_profile_id, "method_plan_identity": plan_identity(),
+               "endpoint": endpoint,
+               "subject_plan": None, "deployable_config": config,
+               "calibration": "N/A — already frozen" if subject.frozen_confirmation else "COMPLETE",
+               "readiness_evidence": list(subject.readiness_evidence),
+               "calibration_evidence": list(subject.calibration_evidence),
+               "instruments": [], "workload_suitability": "INCOMPLETE", "role_qualification": "NOT_QUALIFIED",
+               "termination": {"reason": "BLOCKED/INCOMPLETE", "stage": "cost-probe"},
+               "subject_budget_ms": None, "evidence_scope": str(root)}
+    probe = _call(engine=engine, subject=bound, target=target, task=cost_probe_task(), role="DIAGNOSTIC",
+                  name="cost-probe", root=root, expires_at=start+60, clock=clock)
+    summary["instruments"].append(probe)
+    elapsed = _milliseconds(start, clock)
+    if probe["outcome"] == "COMPLETE" and 0 < elapsed <= 60000:
+        plan = subject_execution_plan(bound.subject_identity, elapsed, completed=True, elapsed_ms=elapsed)
+        summary["subject_plan"] = plan
+        summary["subject_budget_ms"] = sum(plan["time_budgets_ms"].values())
+        subject_start = clock()
+        subject_end = subject_start + summary["subject_budget_ms"] / 1000
+        summary["termination"] = {"reason": "COMPLETE", "stage": None}
+        for stage, tasks in zip(contract["stages"], instruments, strict=True):
+            name, role = stage["instrument"], stage["role"]
+            stage_end = min(subject_end, clock() + plan["time_budgets_ms"][name] / 1000)
+            for task in tasks:
+                if clock() >= stage_end:
+                    summary["termination"] = {"reason": "SUBJECT_EXHAUSTED" if clock() >= subject_end else "STAGE_EXHAUSTED", "stage": name}
+                    break
+                row = _call(engine=engine, subject=bound, target=target, task=task, role=role, name=name,
+                            root=root, expires_at=stage_end, clock=clock)
+                summary["instruments"].append(row)
+                if role == "GATE" and row["outcome"] != "PASS":
+                    summary["workload_suitability"] = "FAIL" if row["outcome"] == "FAIL" else "INCOMPLETE"
+                    summary["termination"] = {"reason": "WORKLOAD_SUITABILITY_FAIL" if row["outcome"] == "FAIL" else "GATE_INCOMPLETE", "stage": name}
+                    break
+                if name == "required-context":
+                    summary["workload_suitability"] = "PASS"
+                if role == "QUALIFICATION":
+                    summary["role_qualification"] = "QUALIFIED" if row["outcome"] == "PASS" else "NOT_QUALIFIED"
+                if clock() >= stage_end:
+                    summary["termination"] = {"reason": "SUBJECT_EXHAUSTED" if clock() >= subject_end else "STAGE_EXHAUSTED", "stage": name}
+                    break
+            if summary["termination"]["reason"] != "COMPLETE":
+                break
+        summary["subject_observed_wall_ms"] = _milliseconds(subject_start, clock)
+    summary["observed_wall_ms"] = _milliseconds(start, clock)
+    summary["evidence_refs"] = [ref for row in summary["instruments"] for ref in row["evidence_refs"]]
+    atomic_json(root / SUMMARY_NAME, summary)
+    return read_summary(root)
+
+
+def run_method_v2_deep_dive(*, question: str, instruments: tuple, budget_ms: int,
+                            subject: QualificationReadySubject, endpoint: str, evidence_scope: str | Path,
+                            engine=None, clock=time.monotonic) -> dict:
+    """Separate explicit diagnostic entry; never called by Fast Qualification."""
+    from .contracts import AssessmentTask
+    if not isinstance(question, str) or not question.strip() or not instruments:
+        raise ContractError("Deep Dive requires a question and instruments")
+    if type(budget_ms) is not int or budget_ms <= 0:
+        raise ContractError("Deep Dive requires a finite positive budget")
+    if not isinstance(subject, QualificationReadySubject) or any(not isinstance(t, AssessmentTask) for t in instruments):
+        raise ContractError("invalid Deep Dive subject or instruments")
+    if len({t.task_identity for t in instruments}) != len(instruments):
+        raise ContractError("Deep Dive repeats an instrument")
+    root = Path(evidence_scope).resolve()
+    root.mkdir(parents=True, exist_ok=False)
+    target = AssessmentExecutionTarget(endpoint)
+    engine = engine if engine is not None else MethodExecutionEngine()
+    end = clock() + budget_ms / 1000
+    rows = []
+    for task in instruments:
+        if clock() >= end:
+            break
+        rows.append(_call(engine=engine, subject=subject.subject, target=target, task=task,
+                          role="ANCHOR" if "catalog_spec" in task.inputs else "DIAGNOSTIC",
+                          name=task.task_id, root=root, expires_at=end, clock=clock))
+    result = {"method": "method-v2-deep-dive", "question": question, "budget_ms": budget_ms,
+              "instruments": rows, "termination": "BUDGET_EXHAUSTED" if clock() >= end else "COMPLETE"}
+    atomic_json(root / "deep_dive_summary.json", result)
+    return result
