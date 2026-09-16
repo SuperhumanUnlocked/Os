@@ -53,6 +53,20 @@ class Engine:
                                        run_id="fake", started_at="start", completed_at="end", provenance={})
 
 
+class IncompleteGovernanceEngine(Engine):
+    def execute(self, **kwargs):
+        result = super().execute(**kwargs)
+        if kwargs["task"].task_id != "v2-governance-boundary":
+            return result
+        semantic = dict(result.observation["semantic_evidence"])
+        semantic.pop("method_v2_assessor")
+        return AssessmentResult.create(
+            subject=kwargs["subject"], task=kwargs["task"],
+            observation={"semantic_evidence": semantic}, output={}, run_id="fake",
+            started_at="start", completed_at="end", provenance={},
+        )
+
+
 def ready(**kwargs):
     return runner.QualificationReadySubject(subject(), ("readiness.json",), frozen_confirmation=True, **kwargs)
 
@@ -97,6 +111,18 @@ def test_gates_fail_fast_without_sweep(tmp_path, task, outcome, verdict):
     assert result["workload_suitability"] == verdict
     assert engine.calls[-1][0] == task
     assert result["role_qualification"] == "NOT_QUALIFIED"
+
+
+def test_incomplete_governance_evidence_is_gate_incomplete(tmp_path):
+    clock = Clock()
+    engine = IncompleteGovernanceEngine(clock)
+    result = runner.run_method_v2(
+        subject=ready(), endpoint="http://endpoint/v1", evidence_scope=tmp_path,
+        engine=engine, clock=clock,
+    )
+    assert result["workload_suitability"] == "INCOMPLETE"
+    assert result["termination"] == {"reason": "GATE_INCOMPLETE", "stage": "governance-v2"}
+    assert result["instruments"][-1]["outcome"] == "UNAVAILABLE"
 
 
 @pytest.mark.parametrize("task", ["v1-grounded-unknown-provenance", "v1-tool-read-range-wire", "inspect_evals/bfcl"])

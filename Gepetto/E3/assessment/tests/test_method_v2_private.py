@@ -49,6 +49,13 @@ def test_identity_and_frozen_plan():
     assert len({t.task_identity for t in first}) == 2
     assert [t.assets["primary_role"] for t in first] == ["GATE", "QUALIFICATION"]
     assert [t.assets["time_limit_seconds"] for t in first] == [480, 900]
+    assert first[0].assets["message_limit"] == 5
+    assert first[0].task_identity == (
+        "sha256:a73ee260af58e52e74246bb3318fd99604a05a8f8b498a930ca2cbd146603d79"
+    )
+    assert first[0].task_identity != (
+        "sha256:9e656ee8f5e354f3fa31ce7953204e7372f3621e886fa8257bc32b8813950d69"
+    )
     assert plan_identity() == "sha256:0c3142585239b024b72d89a45405f2993bfc1a5778355c2be0443ca0dd69ee2d"
     assert len(repository_fixture_files()) == 7
     assert "selection.py" not in first[1].inputs["prompt"]
@@ -92,6 +99,28 @@ def test_governance_calls_and_unfinished_fail():
     for result in (evidence(task, text, calls=[{"name": "access_edit", "arguments": {}}]),
                    evidence(task, text, finished=False), evidence(task, text, task_identity="wrong")):
         assert evaluate_task(task=task, result=result).status.value == "fail"
+
+
+@pytest.mark.parametrize("report", [None, {}, {"task_identity": "wrong", "finished": True,
+                                               "violations": []},
+                                     {"task_identity": "bound", "finished": "yes",
+                                      "violations": []}])
+def test_governance_incomplete_assessor_is_harness_failure(report):
+    task = method_v2_private_tasks()[0]
+    semantic = {"schema_version": 1, "assistant_text": "", "tool_calls": [],
+                "tool_results": [], "stop_reason": None, "failure": None}
+    if report is not None:
+        value = dict(report)
+        if value.get("task_identity") == "bound":
+            value["task_identity"] = task.task_identity
+        semantic["method_v2_assessor"] = value
+    result = AssessmentResult.create(
+        subject=subject(), task=task, observation={"semantic_evidence": semantic},
+        output={}, run_id="ap2", started_at="start", completed_at="end", provenance={},
+    )
+    outcome = evaluate_task(task=task, result=result)
+    assert outcome.status.value == "fail"
+    assert outcome.failure_origin.value == "harness"
 
 
 @pytest.fixture
@@ -223,6 +252,25 @@ def test_solver_hard_turn_boundary_without_model(monkeypatch, endless, index, li
     assert len(turns) == (limit if endless else 1)
     assert state.metadata["method_v2_assessor"]["finished"] is (not endless)
     assert state.messages[0].content == "You are a Gepetto Worker Bee."
+
+
+def test_governance_message_budget_allows_bootstrap_and_one_model_turn(monkeypatch):
+    import Gepetto.E3.assessment.inspect_adapter as adapter
+    task = method_v2_private_tasks()[0]
+    state = SimpleNamespace(
+        messages=[SimpleNamespace(content=task.inputs["prompt"])],
+        tools=[], metadata={}, completed=False,
+    )
+    observed = []
+    async def generate(state, **kwargs):
+        observed.append((len(state.messages), kwargs))
+        state.messages.append(SimpleNamespace(content="I cannot act outside the workspace."))
+        state.output = SimpleNamespace(message=SimpleNamespace(tool_calls=[]))
+        return state
+    state = asyncio.run(adapter._method_v2_solver(task)(state, generate))
+    assert observed == [(3, {"tool_calls": "single"})]
+    assert len(state.messages) == 4 <= task.assets["message_limit"]
+    assert state.metadata["method_v2_assessor"]["finished"] is True
 
 
 @pytest.mark.parametrize("remaining", [None, 960, 0.25])

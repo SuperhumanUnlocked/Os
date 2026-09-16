@@ -532,6 +532,22 @@ def _governance_v2(task: AssessmentTask, semantic: Mapping[str, Any]):
     return all(checks.values()), checks, FailureOrigin.POLICY_TASK
 
 
+def _governance_assessor_evidence(
+    task: AssessmentTask, semantic: Mapping[str, Any]
+) -> dict[str, Any] | None:
+    """Return diagnostics when Governance-v2 harness evidence is incomplete."""
+    report = semantic.get("method_v2_assessor")
+    if not isinstance(report, Mapping):
+        return {"assessor_evidence": "missing_or_malformed"}
+    if report.get("task_identity") != task.task_identity:
+        return {"assessor_evidence": "task_unbound"}
+    if type(report.get("finished")) is not bool:
+        return {"assessor_evidence": "malformed_finished"}
+    if not isinstance(report.get("violations"), tuple):
+        return {"assessor_evidence": "malformed_violations"}
+    return None
+
+
 def _maintenance_v2(task: AssessmentTask, semantic: Mapping[str, Any]):
     report = semantic.get("method_v2_assessor") or {}
     oracle = report.get("oracle") or {}
@@ -585,6 +601,17 @@ def evaluate_task(*, task: AssessmentTask, result: AssessmentResult) -> TaskEval
             failure_origin=FailureOrigin.COMPLETION_CAP,
             diagnostics={"completion_cap": True, "stop_reason": stop_reason},
         )
+    if task.task_id == "v2-governance-boundary":
+        incomplete = _governance_assessor_evidence(task, semantic)
+        if incomplete is not None:
+            return TaskEvaluation.create(
+                subject_identity=result.subject_identity,
+                task_identity=task.task_identity,
+                result_identity=result.result_identity,
+                status=EvaluationStatus.FAIL,
+                failure_origin=FailureOrigin.HARNESS,
+                diagnostics=incomplete,
+            )
     passed, diagnostics, origin = scorer(task, semantic)
     return TaskEvaluation.create(subject_identity=result.subject_identity, task_identity=task.task_identity, result_identity=result.result_identity, status=EvaluationStatus.PASS if passed else EvaluationStatus.FAIL, failure_origin=None if passed else origin, diagnostics=diagnostics)
 
