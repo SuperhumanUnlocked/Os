@@ -22,9 +22,15 @@
 
 from __future__ import annotations
 
+import math
+import multiprocessing
+import os
+import signal
+import subprocess
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Protocol, runtime_checkable
+from typing import Callable, Protocol, runtime_checkable
 
 from .contracts import AssessmentResult, AssessmentSubject, AssessmentTask
 from .records import FailureOrigin
@@ -130,3 +136,110 @@ class AssessmentExecutionEngine(Protocol):
         target: AssessmentExecutionTarget,
         evidence_dir: Path,
     ) -> AssessmentResult: ...
+
+
+@dataclass(frozen=True)
+class ExecutionDeadline:
+    """Absolute monotonic deadline; includes setup, tools and evidence mapping."""
+
+    expires_at: float
+    clock: Callable[[], float] = field(default=time.monotonic, repr=False, compare=False)
+
+    def __post_init__(self):
+        if type(self.expires_at) not in (int, float) or not math.isfinite(self.expires_at):
+            raise AssessmentExecutionError("deadline must be finite")
+
+    def remaining_seconds(self) -> float:
+        remaining = self.expires_at - self.clock()
+        if remaining <= 0:
+            raise AssessmentExecutionError("execution deadline exhausted", timeout=True)
+        return remaining
+
+
+def _method_worker(connection, payload):
+    """Spawn entry: only plain JSON values cross the process boundary."""
+    if os.name != "nt":
+        os.setsid()
+    try:
+        from .inspect_adapter import InspectExecutionEngine
+        task = AssessmentTask.from_dict(payload["task"])
+        subject = AssessmentSubject.from_dict(payload["subject"])
+        target = AssessmentExecutionTarget(**payload["target"])
+        deadline = ExecutionDeadline(payload["expires_at"])
+        if "catalog_spec" in task.inputs:
+            from .catalog_engine import CatalogExecutionEngine, CatalogTaskSpec
+            spec = dict(task.inputs["catalog_spec"])
+            spec.pop("schema_version")
+            engine = CatalogExecutionEngine([CatalogTaskSpec(**spec)])
+        else:
+            engine = InspectExecutionEngine()
+        deadline.remaining_seconds()
+        target = engine.preflight_target(subject=subject, target=target)
+        result = engine.execute(subject=subject, task=task, target=target,
+                                evidence_dir=Path(payload["evidence_dir"]), deadline=deadline)
+        deadline.remaining_seconds()
+        connection.send({"result": result.to_dict()})
+    except Exception as error:
+        connection.send({"error": type(error).__name__,
+                         "timeout": isinstance(error, TimeoutError) or getattr(error, "timeout", False)})
+    finally:
+        connection.close()
+
+
+def _stop_worker(process):
+    """Kill the owned process tree, including any repository oracle child."""
+    if not process.is_alive():
+        return
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                       capture_output=True, timeout=5, check=False,
+                       creationflags=subprocess.CREATE_NO_WINDOW)
+    else:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            process.kill()
+    process.join(timeout=1)
+    if process.is_alive():
+        process.kill()
+        process.join(timeout=1)
+
+
+class MethodExecutionEngine:
+    """Hard wall boundary for Method-v2; V1's synchronous seam is unchanged.
+
+    The worker's request deadlines are cooperative; the parent's process deadline
+    also bounds imports, preflight, dataset construction and blocking file tools.
+    """
+
+    safety_maximum_ms = 18000000
+
+    def execute(self, *, subject, task, target, evidence_dir, deadline):
+        from dataclasses import asdict
+        context = multiprocessing.get_context("spawn")
+        reader, writer = context.Pipe(duplex=False)
+        payload = {"subject": subject.to_dict(), "task": task.to_dict(),
+                   "target": asdict(target), "evidence_dir": str(evidence_dir),
+                   "expires_at": deadline.expires_at}
+        process = context.Process(target=_method_worker, args=(writer, payload))
+        try:
+            deadline.remaining_seconds()
+            process.start()
+            writer.close()
+            if not reader.poll(deadline.remaining_seconds()):
+                raise AssessmentExecutionError("execution deadline exhausted", timeout=True)
+            try:
+                message = reader.recv()
+            except EOFError as error:
+                raise AssessmentExecutionError("execution worker exited without evidence") from error
+            deadline.remaining_seconds()
+            if "error" in message:
+                raise AssessmentExecutionError(message["error"], timeout=message["timeout"])
+            return AssessmentResult.from_dict(message["result"])
+        finally:
+            if process.pid is not None:
+                _stop_worker(process)
+                process.join(timeout=1)
+                process.close()
+            reader.close()
+            writer.close()

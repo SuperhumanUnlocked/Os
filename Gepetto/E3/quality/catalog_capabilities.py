@@ -256,6 +256,7 @@ def capability_families() -> tuple[EvidenceFamily, ...]:
             # edits retain their callers without adding foreign-root triggers.
             # Consumers inside the prefix are already covered by the root oracle.
             wiring=(
+                "Gepetto/E3/assessment/tests/test_method_v2_runner.py::test_canonical_or_null_quantization_projects_unchanged",
                 "Gepetto/EC/profiles/tests/test_cli.py",
                 "Gepetto/EC/profiles/tests/test_provisioning.py",
                 "Gepetto/EC/profiles/tests/test_reconcile.py",

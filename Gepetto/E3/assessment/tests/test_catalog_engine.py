@@ -1267,7 +1267,8 @@ def test_a_subject_may_not_declare_the_generation_budget(monkeypatch, tmp_path):
         )
 
 
-def test_the_generation_budget_reaches_both_deadlines(monkeypatch, tmp_path):
+@pytest.mark.parametrize("remaining", [None, 17.25])
+def test_the_generation_budget_reaches_both_deadlines(monkeypatch, tmp_path, remaining):
     """Both, because neither one alone is the fix.
 
     `GenerateConfig.timeout` is Inspect's budget for an entire request including
@@ -1283,6 +1284,7 @@ def test_the_generation_budget_reaches_both_deadlines(monkeypatch, tmp_path):
         raise RuntimeError("stop before the eval")
 
     value, engine = offline_engine(monkeypatch, generation_timeout_seconds=900)
+    from Gepetto.E3.assessment.execution import ExecutionDeadline
     monkeypatch.setattr(
         "Gepetto.E3.assessment.catalog_engine.get_model", fake_get_model
     )
@@ -1292,9 +1294,11 @@ def test_the_generation_budget_reaches_both_deadlines(monkeypatch, tmp_path):
             task=catalog_assessment_task(value, dimension="capability_quality"),
             target=target(),
             evidence_dir=tmp_path / "scratch",
+            **({"deadline": ExecutionDeadline(remaining, lambda: 0)} if remaining is not None else {}),
         )
-    assert captured["config"].timeout == 900
-    assert captured["client_timeout"] == 900.0
+    assert captured["config"].timeout == (900 if remaining is None else 18)
+    assert captured["client_timeout"] == (900.0 if remaining is None else remaining)
+    assert engine.generation_timeout_seconds == 900
     # The Subject still owns sampling and the spec still owns the seed.
     assert captured["config"].temperature == 0.0
     assert captured["config"].seed == value.seed
