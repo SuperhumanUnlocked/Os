@@ -633,3 +633,59 @@ def test_expected_sha256_is_not_the_calculate_file_hash_spelling(
 
     assert result["status"] == "error"
     assert result["reason_code"] == STALE_BASE_REASON
+
+
+# ============================================================================
+# BL-154 M4 — uniform refusal keys across the drift guard's two branches
+# ============================================================================
+
+
+def test_stale_base_and_target_gone_carry_the_same_keys(write_executor, temp_dir):
+    """Both branches of the expected_sha256 drift guard are refusals of the same
+    kind and must hand back the same key set.
+
+    stale_base used to omit `reason` while its target_gone sibling carried it.
+    The hub's `reason or error` fallback hid that, so the hole was invisible
+    rather than harmless: any consumer reading `reason` alone got a populated
+    payload from one branch and nothing from the other. The assertion is on the
+    key sets being EQUAL, not on `reason` being present, so the two branches
+    cannot drift apart again in either direction.
+    """
+    root = temp_dir["workspace_root"]
+
+    # Branch 1: the target drifted -> stale_base.
+    drifted = root / "drifted.txt"
+    drifted.write_bytes(b"content at snapshot time\n")
+    stale_base = _sha(b"content at snapshot time\n")
+    drifted.write_bytes(b"content someone else wrote\n")
+    stale = write_executor.execute_from_content(
+        action="edit",
+        path="drifted.txt",
+        current_client_root=str(root),
+        content="edited from the stale view\n",
+        expected_sha256=stale_base,
+    )
+
+    # Branch 2: the target vanished -> target_gone.
+    gone = write_executor.execute_from_content(
+        action="edit",
+        path="never_existed.txt",
+        current_client_root=str(root),
+        content="edited from the stale view\n",
+        expected_sha256=_sha(b"anything\n"),
+    )
+
+    assert stale["reason_code"] == STALE_BASE_REASON
+    assert gone["reason_code"] == "target_gone"
+    assert set(stale) == set(gone)
+
+    # `reason` and `error` are the same single string on both branches: one
+    # refusal, one sentence, whichever field the consumer happens to read.
+    for result in (stale, gone):
+        assert result["reason"] == result["error"]
+        assert result["reason"]
+
+    # The stale_base sentence still tells the caller what to do about it, and
+    # still withholds the current sha (the guard exists to demand a re-read).
+    assert "re-read the file" in stale["reason"]
+    assert _sha(b"content someone else wrote\n") not in repr(stale)
