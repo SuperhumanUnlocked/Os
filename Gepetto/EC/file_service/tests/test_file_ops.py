@@ -395,7 +395,7 @@ class TestStat:
 
 
 class TestFind:
-    """access_find: name/glob search — iterative os.scandir,
+    """access_find: name/glob search — iterative os.scandir, BREADTH-FIRST,
     deterministic (per-dir alphabetical), jailed (symlinks not followed), and
     bounded (scan_ceiling / max_depth / max_results). Boundary escape at the
     root -> denied upstream; here we exercise the file_ops walk contract."""
@@ -430,9 +430,11 @@ class TestFind:
         r2 = self.file_ops.find(_rp(self.workspace, "."), pattern="*",
                                 type_filter="any", max_results=100)
         assert r1["matches"] == r2["matches"]
-        # sorted per-directory: root entries before their descendants.
+        # Breadth-first (BL-154): the whole of depth 0 -- alphabetical -- comes
+        # first, then depth 1, alphabetical within each parent and with the
+        # parents in the order depth 0 produced them.
         assert r1["matches"] == [
-            "a.py", "b.txt", "sub", "sub/c.py", "sub/d.md", "sub2", "sub2/e.py",
+            "a.py", "b.txt", "sub", "sub2", "sub/c.py", "sub/d.md", "sub2/e.py",
         ]
 
     def test_type_directory_filter(self):
@@ -516,6 +518,183 @@ class TestFind:
             assert "escape" not in r["matches"]  # symlink != real dir/file
         finally:
             shutil.rmtree(outside, ignore_errors=True)
+
+
+class TestBreadthFirstStarvation:
+    """BL-154: the walk is BREADTH-FIRST, so a bounded budget is spent across a
+    level instead of being sunk into whichever subtree sorts first.
+
+    The defect: one fat directory sorting before its siblings consumed the whole
+    scan_ceiling / max_results / max_entries budget, and the search root's own
+    files -- the shallowest, likeliest answer -- fell out of the result
+    entirely. `find` reported match_count 0 for a file sitting in the root it
+    was pointed at. These tests pin the shallow entries surviving every ceiling;
+    the limit VALUES and their precedence are unchanged and covered above.
+    """
+
+    FAT = "adata"          # sorts before the root file below
+    ROOT_FILE = "worker-smoke.txt"
+
+    def _starving_root(self, tmp_path, fat_children: int):
+        """F2's shape, scaled down: a fat directory that sorts first, plus one
+        file in the root. Depth-first reaches the root file only after every
+        child of the fat directory."""
+        fat = tmp_path / self.FAT
+        fat.mkdir()
+        for i in range(fat_children):
+            (fat / f"f{i:05d}.txt").write_text("x")
+        (tmp_path / self.ROOT_FILE).write_text("x")
+        return tmp_path
+
+    # -- find -------------------------------------------------------------
+
+    def test_find_scan_ceiling_does_not_starve_the_root_file(self, tmp_path,
+                                                             monkeypatch):
+        """scan_ceiling: the root's own file is found even though the fat
+        directory alone holds more entries than the ceiling allows."""
+        root = self._starving_root(tmp_path, fat_children=50)
+        monkeypatch.setattr(bounds, "MAX_SCANNED_ENTRIES", 10)
+
+        r = FileOperations().find(_rp(root, "."), pattern=self.ROOT_FILE,
+                                  type_filter="any", max_results=20)
+
+        assert r["matches"] == [self.ROOT_FILE]
+        assert r["match_count"] == 1
+        # The tree really is incomplete, so the walk still says so -- the fix is
+        # WHICH entries the budget buys, not the ceiling or its reason.
+        assert r["truncated"] is True
+        assert r["truncated_reason"] == "scan_ceiling"
+        assert r["scanned_entries"] == 10
+
+    def test_find_max_results_does_not_starve_the_root_file(self, tmp_path):
+        """max_results: the shallow entries fill the result, not the first five
+        children of the fat directory."""
+        root = self._starving_root(tmp_path, fat_children=50)
+
+        r = FileOperations().find(_rp(root, "."), pattern="*",
+                                  type_filter="any", max_results=5)
+
+        # Depth 0 is complete and comes first: the fat dir itself, then the
+        # root file. Only then does depth 1 spend what is left.
+        assert r["matches"][:2] == [self.FAT, self.ROOT_FILE]
+        assert r["match_count"] == 5
+        assert r["truncated"] is True
+        assert r["truncated_reason"] == "max_results"
+
+    def test_find_visits_every_entry_of_a_level_before_any_deeper_one(
+            self, tmp_path):
+        """Level order, stated directly: on a three-level tree every depth-0
+        match precedes every depth-1 match, which precedes every depth-2 one."""
+        (tmp_path / "a_dir").mkdir()
+        (tmp_path / "a_dir" / "inner").mkdir()
+        (tmp_path / "a_dir" / "inner" / "deep.txt").write_text("x")
+        (tmp_path / "a_dir" / "mid.txt").write_text("x")
+        (tmp_path / "b_dir").mkdir()
+        (tmp_path / "b_dir" / "mid2.txt").write_text("x")
+        (tmp_path / "z_root.txt").write_text("x")
+
+        r = FileOperations().find(_rp(tmp_path, "."), pattern="*",
+                                  type_filter="any", max_results=100)
+
+        assert r["matches"] == [
+            # depth 0, alphabetical
+            "a_dir", "b_dir", "z_root.txt",
+            # depth 1: parents in the order depth 0 produced them
+            "a_dir/inner", "a_dir/mid.txt", "b_dir/mid2.txt",
+            # depth 2
+            "a_dir/inner/deep.txt",
+        ]
+        assert r["truncated"] is False
+        assert r["truncated_reason"] is None
+        assert r["scanned_entries"] == 7  # every entry examined, none twice
+
+    def test_find_scanned_entries_counts_entries_examined(self, tmp_path):
+        """scanned_entries keeps its meaning under the level walk: one count per
+        directory entry examined, excluded dirs included (they are examined,
+        then skipped)."""
+        (tmp_path / "keep").mkdir()
+        (tmp_path / "keep" / "x.txt").write_text("x")
+        (tmp_path / "__pycache__").mkdir()
+        (tmp_path / "__pycache__" / "junk.pyc").write_text("x")
+        (tmp_path / "r.txt").write_text("x")
+
+        r = FileOperations().find(_rp(tmp_path, "."), pattern="*",
+                                  type_filter="any", max_results=100)
+
+        # Examined: __pycache__ (skipped), keep, r.txt, keep/x.txt = 4.
+        # junk.pyc is never examined -- __pycache__ is not traversed.
+        assert r["scanned_entries"] == 4
+        assert r["matches"] == ["keep", "r.txt", "keep/x.txt"]
+
+    # -- directory_tree ---------------------------------------------------
+
+    def test_tree_max_entries_does_not_starve_the_root_file(self, tmp_path):
+        """max_entries: the root's own file is in the tree even though the fat
+        directory holds more children than the budget allows."""
+        root = self._starving_root(tmp_path, fat_children=50)
+
+        t = FileOperations().directory_tree(_rp(root, "."), max_depth=3,
+                                            max_entries=10)
+
+        names = [n["name"] for n in t["tree"]]
+        assert names == [self.FAT, self.ROOT_FILE]
+        assert t["entry_count"] == 10
+        assert t["truncated"] is True
+        # The budget left over after depth 0 went to the fat dir's children.
+        assert len(t["tree"][0]["children"]) == 8
+
+    def test_tree_keeps_its_nested_structure_and_result_keys(self, tmp_path):
+        """An untruncated tree is unchanged by the level walk: same nesting,
+        same keys, same per-node shape."""
+        (tmp_path / "a_dir").mkdir()
+        (tmp_path / "a_dir" / "inner").mkdir()
+        (tmp_path / "a_dir" / "inner" / "deep.txt").write_text("xy")
+        (tmp_path / "a_dir" / "mid.txt").write_text("x")
+        (tmp_path / "z_root.txt").write_text("xyz")
+
+        t = FileOperations().directory_tree(_rp(tmp_path, "."), max_depth=3,
+                                            max_entries=1000)
+
+        assert set(t) == {"path", "tree", "entry_count", "truncated",
+                          "max_depth", "max_entries"}
+        assert t["entry_count"] == 5
+        assert t["truncated"] is False
+        assert t["tree"] == [
+            {
+                "name": "a_dir", "path": "a_dir", "type": "directory",
+                "children": [
+                    {
+                        "name": "inner", "path": "a_dir/inner",
+                        "type": "directory",
+                        "children": [
+                            {"name": "deep.txt", "path": "a_dir/inner/deep.txt",
+                             "type": "file", "size": 2},
+                        ],
+                    },
+                    {"name": "mid.txt", "path": "a_dir/mid.txt",
+                     "type": "file", "size": 1},
+                ],
+            },
+            {"name": "z_root.txt", "path": "z_root.txt", "type": "file",
+             "size": 3},
+        ]
+
+    def test_tree_max_depth_still_bounds_the_walk(self, tmp_path):
+        """max_depth is unchanged: a directory whose entries would sit deeper
+        than max_depth gets no "children" key at all."""
+        (tmp_path / "a_dir").mkdir()
+        (tmp_path / "a_dir" / "inner").mkdir()
+        (tmp_path / "a_dir" / "inner" / "deep.txt").write_text("x")
+        (tmp_path / "z_root.txt").write_text("x")
+
+        t = FileOperations().directory_tree(_rp(tmp_path, "."), max_depth=1,
+                                            max_entries=1000)
+
+        a_dir, z_root = t["tree"]
+        assert "children" not in z_root                  # a file, never has one
+        assert [n["name"] for n in a_dir["children"]] == ["inner"]
+        assert "children" not in a_dir["children"][0]    # depth 1 == max_depth
+        assert t["entry_count"] == 3                     # deep.txt never counted
 
 
 class TestFindCaseSemantics:

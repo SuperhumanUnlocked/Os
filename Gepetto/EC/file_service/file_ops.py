@@ -1248,6 +1248,16 @@ class FileOperations:
         """Build a recursive directory tree (max_depth, max_entries caps;
         default-excludes VCS/build dirs). Entry paths are relativized against
         resolved.client_root. Returns tree + entry_count + truncated flag.
+
+        The tree is BUILT breadth-first (every entry at one depth is recorded
+        before any entry one level deeper) while the RESULT stays the same
+        nested structure it always was. Depth-first spent the whole
+        ``max_entries`` budget inside whichever subtree sorted first, so one fat
+        directory could truncate the tree before its own siblings -- or the
+        root's remaining files -- were ever recorded (BL-154). Level order
+        spends the budget across the breadth, so a truncated tree is a complete
+        shallow tree rather than one deep spike. Entries within a directory stay
+        alphabetical, so the walk remains deterministic across machines.
         """
         if exclude_patterns is None:
             exclude_patterns = ["__pycache__", ".git", "node_modules", "venv"]
@@ -1261,64 +1271,75 @@ class FileOperations:
         if not abs_path.is_dir():
             raise NotADirectoryError(f"Not a directory: {rel_path}")
         
-        entry_count = [0]  # mutable counter for nested closure
-        truncated = [False]
+        entry_count = 0
+        truncated = False
         client_root = resolved.client_root
-        
-        def walk(dir_path: Path, current_depth: int) -> list:
-            if truncated[0]:
-                return []
-            
-            try:
-                items = sorted(dir_path.iterdir())
-            except PermissionError:
-                return []
-            
-            result = []
-            for item in items:
-                if truncated[0]:
+
+        # Nesting is decoupled from visit order: a directory node's "children"
+        # list is attached to the node the moment the node is created, then
+        # handed to the next level to fill. So the caller still receives the
+        # nested tree while the walk itself proceeds level by level.
+        # `frontier` holds (directory, the children list to fill, depth of that
+        # directory's own entries).
+        tree: list = []
+        frontier: List[tuple] = [(abs_path, tree, 0)]
+
+        while frontier and not truncated:
+            next_frontier: List[tuple] = []
+            for dir_path, container, current_depth in frontier:
+                if truncated:
                     break
-                
-                if entry_count[0] >= max_entries:
-                    truncated[0] = True
-                    break
-                
-                if item.is_dir() and item.name in exclude_patterns:
+
+                try:
+                    items = sorted(dir_path.iterdir())
+                except PermissionError:
                     continue
-                
-                entry_count[0] += 1
-                item_rel = str(item.relative_to(client_root)).replace("\\", "/")
-                
-                if item.is_dir():
-                    node = {
-                        "name": item.name,
-                        "path": item_rel,
-                        "type": _TYPE_DIRECTORY,
-                    }
-                    if current_depth < max_depth:
-                        node["children"] = walk(item, current_depth + 1)
-                    result.append(node)
-                else:
-                    try:
-                        size = item.stat().st_size
-                    except OSError:
-                        size = None
-                    result.append({
-                        "name": item.name,
-                        "path": item_rel,
-                        "type": _TYPE_FILE,
-                        "size": size,
-                    })
-            
-            return result
-        
-        tree = walk(abs_path, 0)
-        
+
+                for item in items:
+                    if entry_count >= max_entries:
+                        truncated = True
+                        break
+
+                    if item.is_dir() and item.name in exclude_patterns:
+                        continue
+
+                    entry_count += 1
+                    item_rel = str(item.relative_to(client_root)).replace("\\", "/")
+
+                    if item.is_dir():
+                        node = {
+                            "name": item.name,
+                            "path": item_rel,
+                            "type": _TYPE_DIRECTORY,
+                        }
+                        if current_depth < max_depth:
+                            # Empty now; the next level fills it in place. A
+                            # directory the budget never reaches keeps the empty
+                            # list -- the same shape depth-first produced when
+                            # it recursed into an already-truncated walk.
+                            children: list = []
+                            node["children"] = children
+                            next_frontier.append((item, children, current_depth + 1))
+                        container.append(node)
+                    else:
+                        try:
+                            size = item.stat().st_size
+                        except OSError:
+                            size = None
+                        container.append({
+                            "name": item.name,
+                            "path": item_rel,
+                            "type": _TYPE_FILE,
+                            "size": size,
+                        })
+
+            frontier = next_frontier
+
         return {
             "path": rel_path,
             "tree": tree,
-            "entry_count": entry_count[0],
-            "truncated": truncated[0],
+            "entry_count": entry_count,
+            "truncated": truncated,
             "max_depth": max_depth,
             "max_entries": max_entries,
         }
@@ -1341,17 +1362,25 @@ class FileOperations:
 
         Deliberately NOT a content search and NOT ``os.walk``/``glob.glob``
         (those read the whole tree before any limit can fire). The walk is an
-        iterative ``os.scandir`` DFS that enforces every ceiling *inside* the
-        loop:
+        iterative ``os.scandir`` BREADTH-FIRST walk that enforces every ceiling
+        *inside* the loop:
 
+        * Level order: every entry at one depth is examined before any entry one
+          level deeper. A depth-first walk spends the whole budget on whichever
+          subtree sorts first, so a single fat directory could starve a sibling
+          -- or the search root's own files -- out of the result entirely
+          (BL-154). Breadth-first spends the budget across the level, so the
+          shallowest entries, which are also the likeliest answer, are the ones
+          that survive a ceiling.
         * ``scanned_entries`` is incremented per directory entry and the walk
           hard-breaks at ``bounds.MAX_SCANNED_ENTRIES`` (read at call time so an
           env override / test monkeypatch applies) -> the I/O-explosion guard.
-        * Entries within each directory are sorted by name before iteration, so
-          a truncated result is identical across machines (OS scandir order is
-          not stable).
-        * Recursion is depth-bounded by ``bounds.MAX_DEPTH`` (root entries at
-          depth 0; a child dir is entered only while ``depth < max_depth``).
+        * Entries within each directory are sorted by name before iteration, and
+          directories within a level keep the order the previous level produced
+          them in, so a truncated result is identical across machines (OS
+          scandir order is not stable).
+        * The walk is depth-bounded by ``bounds.MAX_DEPTH`` (root entries at
+          depth 0; a child dir is enqueued only while ``depth < max_depth``).
         * Symlinked directories are never followed (``follow_symlinks=False``),
           so the walk can never escape the client jail; the root itself is
           boundary-resolved upstream (escape -> denied, never reaches here).
@@ -1390,61 +1419,75 @@ class FileOperations:
                 return is_dir
             return is_dir or is_file  # _TYPE_ANY
 
-        def walk(dir_path: str, depth: int) -> None:
-            if state["stop"]:
-                return
+        def _entries_sorted(dir_path: str) -> List[os.DirEntry]:
+            """One directory's entries, alphabetical. Unreadable -> empty."""
             try:
                 with os.scandir(dir_path) as it:
                     entries = list(it)
             except (PermissionError, OSError):
-                return
+                return []
             entries.sort(key=lambda e: e.name)
+            return entries
 
-            for entry in entries:
+        # Breadth-first, level by level: `frontier` holds every directory whose
+        # own entries sit at `depth`. The whole level is examined before any
+        # directory that level discovered is opened, so a bounded budget is
+        # spread across the breadth of the tree instead of being sunk into
+        # whichever subtree happens to sort first. Determinism is unchanged:
+        # entries within a directory stay alphabetical, and directories within a
+        # level keep the order the previous level produced them in.
+        frontier = [str(abs_path)]
+        depth = 0
+        while frontier and not state["stop"]:
+            next_frontier: List[str] = []
+            for dir_path in frontier:
                 if state["stop"]:
-                    return
-                if state["scanned"] >= max_scanned:
-                    state["hit_scan"] = True
-                    state["stop"] = True
-                    return
-                state["scanned"] += 1
-
-                # Real type only; a symlink is neither (never followed).
-                is_dir = entry.is_dir(follow_symlinks=False)
-                is_file = entry.is_file(follow_symlinks=False)
-
-                # VCS/build dirs: neither matched nor traversed (parity with
-                # search_content / directory_tree; also bounds the walk).
-                if is_dir and entry.name in exclude:
-                    continue
-
-                # Case-insensitive by contract, and identically so on every
-                # platform: `fnmatchcase` on two casefolded operands, never
-                # `fnmatch` -- the latter delegates to the OS convention, which
-                # would make the same pattern mean different things on Windows
-                # and Linux. `entry.name` itself is untouched, so `matches`
-                # carries the real on-disk casing.
-                if _type_matches(is_dir, is_file) and fnmatchcase(
-                    entry.name.casefold(), pattern.casefold()
-                ):
-                    rel = os.path.relpath(entry.path, client_root).replace("\\", "/")
-                    matches.append(rel)
-                    if len(matches) >= max_results:
-                        state["hit_results"] = True
+                    break
+                for entry in _entries_sorted(dir_path):
+                    if state["scanned"] >= max_scanned:
+                        state["hit_scan"] = True
                         state["stop"] = True
-                        return
+                        break
+                    state["scanned"] += 1
 
-                if is_dir:
-                    if depth < max_depth:
-                        walk(entry.path, depth + 1)
-                        if state["stop"]:
-                            return
-                    else:
-                        # A real subdirectory we refused to descend into: the
-                        # result is structurally incomplete below max_depth.
-                        state["hit_depth"] = True
+                    # Real type only; a symlink is neither (never followed).
+                    is_dir = entry.is_dir(follow_symlinks=False)
+                    is_file = entry.is_file(follow_symlinks=False)
 
-        walk(str(abs_path), 0)
+                    # VCS/build dirs: neither matched nor traversed (parity with
+                    # search_content / directory_tree; also bounds the walk).
+                    if is_dir and entry.name in exclude:
+                        continue
+
+                    # Case-insensitive by contract, and identically so on every
+                    # platform: `fnmatchcase` on two casefolded operands, never
+                    # `fnmatch` -- the latter delegates to the OS convention,
+                    # which would make the same pattern mean different things on
+                    # Windows and Linux. `entry.name` itself is untouched, so
+                    # `matches` carries the real on-disk casing.
+                    if _type_matches(is_dir, is_file) and fnmatchcase(
+                        entry.name.casefold(), pattern.casefold()
+                    ):
+                        rel = os.path.relpath(
+                            entry.path, client_root
+                        ).replace("\\", "/")
+                        matches.append(rel)
+                        if len(matches) >= max_results:
+                            state["hit_results"] = True
+                            state["stop"] = True
+                            break
+
+                    if is_dir:
+                        if depth < max_depth:
+                            next_frontier.append(entry.path)
+                        else:
+                            # A real subdirectory we refused to descend into:
+                            # the result is structurally incomplete below
+                            # max_depth.
+                            state["hit_depth"] = True
+
+            frontier = next_frontier
+            depth += 1
 
         if state["hit_depth"]:
             truncated_reason: Optional[str] = "max_depth"

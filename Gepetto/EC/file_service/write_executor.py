@@ -537,14 +537,22 @@ class WriteExecutor:
             # non-UTF-8 has still drifted, and must be reported as drift rather
             # than raise out of the guard.
             if self.file_ops.calculate_file_hash(abs_target) != expected_sha256:
+                # Same key set as its target_gone sibling above: `reason` AND
+                # `error`, one string in both. Both are drift refusals from the
+                # same guard, and a consumer that reads one field must not get a
+                # populated payload from one branch and a hole from the other --
+                # the hub's `reason or error` fallback made the omission
+                # invisible rather than harmless (BL-154 M4).
+                stale_base_reason = (
+                    "Target file changed after this write was prepared; "
+                    "re-read the file and rebuild the call"
+                )
                 return {
                     "status": "error",
                     "failure_class": "integrity",
                     "reason_code": STALE_BASE_REASON,
-                    "error": (
-                        "Target file changed after this write was prepared; "
-                        "re-read the file and rebuild the call"
-                    ),
+                    "reason": stale_base_reason,
+                    "error": stale_base_reason,
                     "details": {"path": str(abs_target)},
                 }
 
