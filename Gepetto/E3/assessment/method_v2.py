@@ -15,7 +15,7 @@
 
 The reference prompt and anchor sample selection are identical for every Subject.
 Bootstrap completion is required before a time-scaled plan can be constituted.
-Governance-v2 and repository-maintenance task implementations belong to AP-2.
+Governance-v2 and repository-maintenance are separate private instruments.
 """
 from __future__ import annotations
 
@@ -38,7 +38,7 @@ METHOD_V2_CONTEXT_TARGET_TOKENS = 40960
 METHOD_V2_READINESS_CEILING_MS = 120000
 METHOD_V2_CALIBRATION_CEILING_MS = 60000
 METHOD_V2_COST_PROBE_CEILING_MS = 60000
-# Wall-cost reference measured by BL-151 WO-1; rounded upward to milliseconds.
+# Measured wall-cost reference, rounded upward to milliseconds.
 METHOD_V2_REFERENCE_PROBE_COST_MS = 24220
 METHOD_V2_BFCL_DEPTH = 20
 

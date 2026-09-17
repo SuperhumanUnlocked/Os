@@ -21,6 +21,7 @@ from .inventory import (
     private_task_entries,
 )
 from .method_v2 import (
+    METHOD_V2_COST_PROBE_CEILING_MS,
     cost_probe_task,
     execution_contract,
     plan_identity,
@@ -215,10 +216,11 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
                "termination": {"reason": "BLOCKED/INCOMPLETE", "stage": "cost-probe"},
                "subject_budget_ms": None, "evidence_scope": str(root)}
     probe = _call(engine=engine, subject=bound, target=target, task=cost_probe_task(), role="DIAGNOSTIC",
-                  name="cost-probe", root=root, expires_at=start+60, clock=clock)
+                  name="cost-probe", root=root,
+                  expires_at=start + METHOD_V2_COST_PROBE_CEILING_MS / 1000, clock=clock)
     summary["instruments"].append(probe)
     elapsed = _milliseconds(start, clock)
-    if probe["outcome"] == "COMPLETE" and 0 < elapsed <= 60000:
+    if probe["outcome"] == "COMPLETE" and 0 < elapsed <= METHOD_V2_COST_PROBE_CEILING_MS:
         plan = subject_execution_plan(bound.subject_identity, elapsed, completed=True, elapsed_ms=elapsed)
         summary["subject_plan"] = plan
         summary["subject_budget_ms"] = sum(plan["time_budgets_ms"].values())

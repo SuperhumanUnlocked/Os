@@ -1,4 +1,4 @@
-"""AP-2 deterministic instruments and disposable production file-seam acceptance.
+"""Method-v2 deterministic instruments and disposable file-seam acceptance.
 
 The sandbox matrix is model-free and requires the explicitly provisioned WSL
 Inspect runtime on Windows. Failure to reach it is an error, never a host fallback.

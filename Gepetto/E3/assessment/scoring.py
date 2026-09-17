@@ -578,7 +578,7 @@ _SCORERS: dict[str, Callable[[AssessmentTask, Mapping[str, Any]], tuple[bool, di
 
 
 def evaluate_task(*, task: AssessmentTask, result: AssessmentResult) -> TaskEvaluation:
-    """Evaluate a legacy inventory task or an AP-2 instrument from Gepetto semantics."""
+    """Evaluate an inventory task or Method-v2 instrument from Gepetto semantics."""
     if result.task_identity != task.task_identity:
         raise AssessmentEvaluationError("result is not bound to the supplied task")
     scorer = _SCORERS.get(task.task_id) or _METHOD_V2_SCORERS.get(task.task_id)

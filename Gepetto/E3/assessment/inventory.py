@@ -736,10 +736,10 @@ def repository_fixture_files() -> dict[str, str]:
 
 
 def method_v2_private_tasks() -> tuple[AssessmentTask, AssessmentTask]:
-    """AP-2 instruments; AP-3 owns portfolio orchestration, not this accessor.
+    """Private instruments; the runner owns portfolio orchestration.
 
-    Legacy inventory and AP-1 plan identities remain unchanged. Task identities
-    bind the represented envelope, production tool schemas and exact fixture.
+    Task identities bind the represented envelope, production tool schemas and
+    exact fixture.
     """
     from Gepetto.EC.workerbee.result_envelope import BootstrapSlots, Limits, Permissions
     from Gepetto.EC.workerbee.tool_schema import format_openai_tools
