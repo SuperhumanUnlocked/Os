@@ -58,14 +58,17 @@ from Gepetto.EC.contracts import tool_failure_contract as _failure
 # Capability manifest: source for regenerated MCP param signatures.
 from Gepetto.EC.contracts.capability_manifest import MANIFEST
 from Gepetto.EC.contracts.domains import fileops
+from Gepetto.EC.contracts.domains import fileops as _fileops
 from Gepetto.EC.contracts.governance_vocab import ApprovalOutcome
-from Gepetto.EC.contracts.tool_catalog import mcp_docstring, mcp_hint
+from Gepetto.EC.contracts.tool_catalog import MCP, mcp_docstring, mcp_hint
 from Gepetto.M2.flow.operation_params import (
     DeleteParams,
     EditDryRunParams,
     EditParams,
+    EditRangeParams,
     FindParams,
     ListParams,
+    MoveParams,
     ReadFileParams,
     ReadParams,
     ReadPreviewParams,
@@ -190,6 +193,20 @@ _REGISTRATION_SETTINGS: dict[str, object] = {
 }
 
 
+def _declared_reason_token(reason) -> str | None:
+    """The declared refusal token a denied-branch reason names, or None.
+
+    Reasons arrive either bare (`destination_exists`) or prefixed with detail
+    (`symlink_endpoint: ...`), so the token is the part before the first colon
+    -- the same normalisation the failure contract's own `reason_key` applies.
+    Anything not declared returns None and the body is left exactly as it was.
+    """
+    if not reason:
+        return None
+    token = _failure.reason_key(reason)
+    return token if token in _fileops.FAILURE_REASON_BY_NAME else None
+
+
 def _catalog_meta(name: str) -> dict:
     """Registration kwargs for one tool: catalog text + the pinned settings."""
     return {
@@ -289,16 +306,23 @@ class MCPAdapter:
         body = project_status_body(wire, include_audit=self._include_audit)
         return self._apply_failure_policy(body, getattr(wire, "issue", None))
 
-    def _apply_failure_policy(self, body: dict, issue=None) -> dict:
+    def _apply_failure_policy(self, body: dict, issue=None, reason_token=None) -> dict:
         """Add the fields the MCP emission policy declares, in place.
 
         `issue` is the wire Issue when one exists -- its `code` is already the
         taxonomy projection, so it is reused rather than recomputed. Bodies
         without an issue (write/poll paths build their dict directly) fall back
         to projecting the raw failure_class token.
+
+        `reason_token` is a denied-branch reason that is itself a declared
+        refusal. It stands in for the absent failure_class as the projection
+        key, and ONLY as the projection key -- the wire keeps `reason` where it
+        was and gains no failure_class, because the token is not a member of
+        the closed taxonomy and must not start looking like one.
         """
         failure_class = body.get("failure_class")
-        token = failure_class or (issue.code if issue is not None else None)
+        projection_key = failure_class or reason_token
+        token = projection_key or (issue.code if issue is not None else None)
         if token is None:
             return body
         code = (
@@ -310,9 +334,9 @@ class MCPAdapter:
             _failure.MCP_PROJECTION
         ).emit_issue_code:
             body["issue_code"] = code
-        if failure_class is not None:
+        if projection_key is not None:
             remediation = _failure.remediation_for(
-                _failure.MCP_PROJECTION, str(failure_class)
+                _failure.MCP_PROJECTION, str(projection_key)
             )
             if remediation is not None:
                 body["remediation"] = remediation
@@ -388,7 +412,16 @@ class MCPAdapter:
 
     def _build_denied_response(self, routed) -> dict:
         """Denied response, shared read/write/poll-denied: status, optional
-        reason+failure_class, diagnostics flattened on top."""
+        reason+failure_class, diagnostics flattened on top.
+
+        A denial usually carries no failure_class -- the denied-branch reason
+        IS the typed signal. When that reason is a DECLARED refusal (the
+        stale-safe edit and governed Move vocabularies), its own remediation
+        and issue code are projected from the token, so a model told
+        `destination_exists` is also told what to change. Without this the
+        emission policy had nothing to key on and the refusal arrived as a
+        bare word (BL-084 AP-3).
+        """
         if isinstance(routed, RoutedReadResult):
             return self._project_status(read_to_wire(routed))
         response: dict = {"status": "denied"}
@@ -398,7 +431,9 @@ class MCPAdapter:
         if routed.reason is not None:
             response["reason"] = routed.reason
         response.update(filter_diagnostics(routed.diagnostics, self._include_audit))
-        return self._apply_failure_policy(response)
+        return self._apply_failure_policy(
+            response, reason_token=_declared_reason_token(routed.reason)
+        )
 
     def _build_success_response(
         self,
@@ -840,6 +875,57 @@ class MCPAdapter:
             routed = self.router.route_write(self.client_id, "edit", params)
             return self._routed_write_to_mcp_response(routed)
     
+    def handle_edit_range(
+        self,
+        path: str,
+        start: int,
+        end: int,
+        replacement: str,
+        base_sha256: str,
+        dry_run: bool = False,
+    ) -> dict:
+        """Handle access_edit_range (BL-084 AP-1).
+
+        Unlike access_edit, dry_run does NOT fork to a separate read action:
+        a range preview has to validate base_sha256 against the live file, so
+        it is the same governed write path returning before it mutates. The
+        router owns the base check, the typed refusals and the fork.
+        """
+        params = EditRangeParams(
+            path=path,
+            start=start,
+            end=end,
+            replacement=replacement,
+            base_sha256=base_sha256,
+            dry_run=dry_run,
+        )
+        routed = self.router.route_write(self.client_id, "edit_range", params)
+        return self._routed_write_to_mcp_response(routed)
+
+    def handle_move(
+        self,
+        source_path: str,
+        destination_path: str,
+        overwrite: bool = False,
+        dry_run: bool = False,
+    ) -> dict:
+        """Handle access_move (BL-084 AP-3).
+
+        Structurally identical to handle_edit_range and for the same reason:
+        dry_run does NOT fork to a read action, because a Move preview has to
+        answer against both live endpoints. The Router owns the two-path
+        authorization, the typed refusals and the auto/pending fork; this
+        builds the params and projects the result, and does nothing else.
+        """
+        params = MoveParams(
+            source_path=source_path,
+            destination_path=destination_path,
+            overwrite=overwrite,
+            dry_run=dry_run,
+        )
+        routed = self.router.route_write(self.client_id, "move", params)
+        return self._routed_write_to_mcp_response(routed)
+
     def handle_delete(self, path: str) -> dict:
         params = DeleteParams(path=path)
         routed = self.router.route_write(self.client_id, "delete", params)
@@ -1022,6 +1108,8 @@ _DISPATCH: dict[str, str] = {
     "access_write": "handle_write",
     "access_append": "handle_append",
     "access_edit": "handle_edit",
+    "access_edit_range": "handle_edit_range",
+    "access_move": "handle_move",
     "access_delete": "handle_delete",
     "access_poll": "handle_poll",
 }
@@ -1081,16 +1169,27 @@ def register_capability(mcp: FastMCP, cap, dispatch, meta: dict) -> Tool:
 
 
 def register_tools(mcp: FastMCP, adapter: MCPAdapter) -> list[Tool]:
-    """Register Gepetto access tools on a FastMCP server and return the Tool
-    handles. All tools register through the one manifest-driven seam
+    """Register the MCP-channel access tools on a FastMCP server and return the
+    Tool handles. All tools register through the one manifest-driven seam
     (_mcp_signature_tool_fn); text/annotations stay catalog-fed via
-    _catalog_meta."""
+    _catalog_meta.
+
+    The channel filter is load-bearing, not defensive (BL-084 AP-3 M1). Until
+    this AP the loop walked the whole manifest, so `channels` was a declaration
+    nothing enforced and catalog membership WAS exposure: a tool declared for
+    HTTP and the worker but not MCP was registered anyway, and one declared for
+    no channel at all raised KeyError out of _DISPATCH instead of being left
+    alone. It never bit because every catalog entry happened to carry MCP --
+    which is exactly the kind of accident that holds until the first tool that
+    does not.
+    """
     tools = [
         register_capability(
             mcp, cap, _make_dispatch(getattr(adapter, _DISPATCH[name])),
             _catalog_meta(name),
         )
         for name, cap in MANIFEST.items()
+        if MCP in cap.channels
     ]
     apply_schema_policy(tools)
     # One line, at the point the projection is complete: which schema this
@@ -1098,7 +1197,7 @@ def register_tools(mcp: FastMCP, adapter: MCPAdapter) -> list[Tool]:
     _logger.info(
         "MCP schema fingerprint: sha256=%s tools=%d",
         schema_fingerprint(tools),
-        len(MANIFEST),
+        len(tools),
     )
     return tools
 

@@ -22,7 +22,10 @@
 #   facet_model, which stays free of domain constants. stdlib-only leaf:
 #   imports no Gepetto module -- contracts -> file_service is forbidden.
 #   S1 OUTPUT/safety caps (byte ceilings, scan guards) are NOT here; they are
-#   not model-facing input constraints and stay in bounds.py.
+#   not model-facing input constraints and stay in bounds.py. Also declares the
+#   typed refusal REASONS of the stale-safe edit surface (BL-084 AP-1) and of
+#   the governed Move surface (AP-3), plus the exact data payload each may
+#   carry and the two-endpoint vocabulary Move's reasons name.
 # DocID: "bl122-domain-fileops-001"
 # Visibility: "Visible"
 # Calls: []
@@ -196,7 +199,34 @@ CONSTRAINTS: tuple[InputConstraint, ...] = (
         maximum=500,
         summary="Line count for the preview/tail/read_multi read families.",
     ),
+    InputConstraint(
+        # BL-084 AP-1. access_edit_range's base token is a sha256 digest in
+        # lowercase hex, so its LENGTH is exactly 64 -- both bounds, not a
+        # range. Declared here so the 64 has one source that the catalog
+        # schema, the MCP projection and file_ops' validator all resolve.
+        #
+        # The alphabet half of the rule ([0-9a-f]) is the `pattern` facet,
+        # which the meta-model declares but no projection sources yet (see
+        # capability_manifest._EMITTED_CONSTRAINT_KEYWORDS). It is enforced at
+        # runtime -- a non-hex base is refused as stale_base -- and stated in
+        # the parameter description. SHA256_HEX_PATTERN below is that rule's
+        # single source; wiring it onto the wire as a facet is a separate change
+        # to the projection layer.
+        name="BASE_SHA256_LEN",
+        parameter="base_sha256",
+        facet="string_length_bounds",
+        subject=STRING_LENGTH,
+        minimum=64,
+        maximum=64,
+        summary="Length of the access_edit_range base_sha256 token (sha256 hex).",
+    ),
 )
+
+# The admissibility rule for a base token, in JSON-Schema regex spelling.
+# `re.compile(...).fullmatch(value)` is the Python reading: the anchors are
+# redundant under fullmatch but keep the string valid as a `pattern` facet the
+# day a projection sources one.
+SHA256_HEX_PATTERN = "^[0-9a-f]{64}$"
 
 
 def _build_index() -> dict[str, InputConstraint]:
@@ -328,6 +358,270 @@ def value_set(name: str) -> ValueSet:
         raise ValueError(
             f"unknown value set {name!r}; the {TOOLSET} domain declares "
             f"{list(VALUE_SET_BY_NAME)}"
+        ) from None
+
+
+# --- typed refusal reasons for the stale-safe edit surface -----------------
+#
+# BL-084 AP-1 M6. Three refusals the edit surface can answer with, declared here
+# for the same reason the input constraints are: the token AND the data it may
+# carry are contract truth, and a producer that invents a fourth field or a
+# consumer that reads one that was never promised is then a test failure rather
+# than a surprise on the wire.
+#
+# These are REASON tokens, not FailureClass members. FailureClass is a closed
+# taxonomy whose every member must be covered by MK's worker_policy.yaml
+# loop-control table (LoopControlState.from_policy enforces it), so promoting one
+# of these to a class is a governance change, not an EC one. They sit exactly
+# where `edit_invalid` / `edit_validation_failed` already sit: explicit tokens
+# projected by tool_failure_contract._ISSUE_TAXONOMY, carried inside the existing
+# typed ValueError family until a router wires them through.
+#
+# `data_fields` is exhaustive and ordered. An empty tuple means the reason
+# carries NO data -- for `stale_base` that is load-bearing, not an omission: the
+# whole point of a base-token check is that a caller must have OBSERVED the
+# current state to act on it. Echoing the current sha in the refusal would hand
+# back the one value the check exists to demand, turning a stale write into a
+# two-call retry loop that never re-reads the file.
+
+
+@dataclass(frozen=True, slots=True)
+class FailureReason:
+    """One typed refusal token and the exact data payload it may carry."""
+
+    name: str
+    data_fields: tuple[str, ...]
+    summary: str
+
+
+STALE_BASE = FailureReason(
+    name="stale_base",
+    data_fields=(),
+    summary=(
+        "The caller's base_sha256 is absent, malformed, or does not identify the "
+        "file's current bytes. Carries no data: the current sha is deliberately "
+        "withheld so the caller must re-read rather than re-assert."
+    ),
+)
+
+INVALID_RANGE = FailureReason(
+    name="invalid_range",
+    data_fields=("line_count",),
+    summary=(
+        "The requested 1-based inclusive line range is not within the file. "
+        "Carries line_count so the caller can correct the range without a second "
+        "read; an empty file (line_count 0) has no addressable range at all."
+    ),
+)
+
+MIXED_NEWLINES = FailureReason(
+    name="mixed_newlines",
+    data_fields=(),
+    summary=(
+        "The target mixes line-terminator conventions, so an edit cannot be "
+        "re-emitted without guessing per line. The file is left untouched."
+    ),
+)
+
+# --- typed refusal reasons for the governed Move surface -------------------
+#
+# BL-084 AP-3 (D7). Same kind of declaration as the three above and for the same
+# reason: the token AND the data it may carry are contract truth. Move differs
+# from the edit surface in one way that shapes this whole group -- it has TWO
+# endpoints, so a refusal that does not say WHICH endpoint failed is not
+# actionable. That is what `endpoint` exists for, and it is the only data field
+# any of these carries.
+#
+# The drift group (source_changed / destination_changed / destination_appeared)
+# carries NO data, for STALE_BASE's reason turned around: Move's fingerprints
+# are taken by the system, never supplied by the caller, so there is nothing a
+# caller could echo back -- and reporting the new fingerprint would invite a
+# caller to re-assert it rather than re-observe the endpoints.
+
+# The two endpoints of a Move, as the `endpoint` data field spells them. One
+# source for producer and consumer; file_ops and the WriteExecutor hold no
+# literal.
+ENDPOINT_SOURCE = "source"
+ENDPOINT_DESTINATION = "destination"
+# A failure that could not be attributed to either endpoint. Honest third
+# value, not a default: Windows reports a sharing/permission failure for the
+# operation, not per handle, and a probe that reproduces neither must say so
+# rather than blame an endpoint at random.
+ENDPOINT_UNKNOWN = "unknown"
+
+SOURCE_IS_DESTINATION = FailureReason(
+    name="source_is_destination",
+    data_fields=(),
+    summary=(
+        "Source and destination name the same filesystem object (a hardlink, or "
+        "the same path twice), so the move has no effect to perform. A "
+        "case-only rename is NOT this: it is the one same-object move that is "
+        "carried out."
+    ),
+)
+
+DESTINATION_PARENT_MISSING = FailureReason(
+    name="destination_parent_missing",
+    data_fields=(),
+    summary=(
+        "The destination's parent directory does not exist. Move never creates "
+        "directories: doing so would make one refusable operation into two "
+        "mutations, only one of which the operator approved."
+    ),
+)
+
+DESTINATION_EXISTS = FailureReason(
+    name="destination_exists",
+    data_fields=(),
+    summary=(
+        "A file already exists at the destination and overwrite was not "
+        "requested. The no-clobber default; the caller chooses another "
+        "destination or asks for the replacement explicitly."
+    ),
+)
+
+DESTINATION_APPEARED = FailureReason(
+    name="destination_appeared",
+    data_fields=(),
+    summary=(
+        "The destination was absent when the move was authorized and exists at "
+        "execution. Refused before mutation, and again by os.rename's own "
+        "no-clobber if the two observations straddle the remaining TOCTOU "
+        "window."
+    ),
+)
+
+DESTINATION_CHANGED = FailureReason(
+    name="destination_changed",
+    data_fields=(),
+    summary=(
+        "The destination approved for replacement is no longer the object that "
+        "was approved -- a different fingerprint, or gone (which would turn an "
+        "approved replace into an unapproved create)."
+    ),
+)
+
+SOURCE_CHANGED = FailureReason(
+    name="source_changed",
+    data_fields=(),
+    summary=(
+        "The source is no longer the object the move was authorized for -- a "
+        "different fingerprint, or gone. Refused before mutation so a move "
+        "never carries a file nobody approved."
+    ),
+)
+
+CROSS_DEVICE = FailureReason(
+    name="cross_device",
+    data_fields=(),
+    summary=(
+        "The endpoints are on different volumes, so no native rename can move "
+        "the file. Refused rather than emulated: a copy-then-delete is a "
+        "different operation with a different failure model, and Move does not "
+        "silently become one."
+    ),
+)
+
+SYMLINK_ENDPOINT = FailureReason(
+    name="symlink_endpoint",
+    data_fields=("endpoint",),
+    summary=(
+        "The named endpoint's own leaf is a symlink or a junction. Rejected "
+        "before the path is followed, because moving a link and moving what it "
+        "points at are different operations and the caller named only one. "
+        "Other Windows reparse tags (cloud placeholders, dedup) are not this "
+        "and stay allowed."
+    ),
+)
+
+UNSUPPORTED_PLATFORM = FailureReason(
+    name="unsupported_platform",
+    data_fields=("platform",),
+    summary=(
+        "Move is implemented on the native Windows rename/replace primitives "
+        "only and the host is not Windows. Carries the observed platform; "
+        "refused before any mutation, never emulated."
+    ),
+)
+
+ENDPOINT_PERMISSION_DENIED = FailureReason(
+    name="endpoint_permission_denied",
+    data_fields=("endpoint",),
+    summary=(
+        "The named endpoint refused the operation on permission grounds "
+        "(read-only attribute, ACL, or a denied replace). Endpoint-specific "
+        "because a generic permission error cannot tell a caller which of two "
+        "paths to fix."
+    ),
+)
+
+ENDPOINT_SHARING_VIOLATION = FailureReason(
+    name="endpoint_sharing_violation",
+    data_fields=("endpoint",),
+    summary=(
+        "The named endpoint is held open by another process with a sharing "
+        "mode that forbids the rename. Distinct from a permission failure: "
+        "nothing about the caller's rights is wrong and the same call may "
+        "succeed once the handle closes."
+    ),
+)
+
+MOVE_FAILURE_REASONS: tuple[FailureReason, ...] = (
+    SOURCE_IS_DESTINATION,
+    DESTINATION_PARENT_MISSING,
+    DESTINATION_EXISTS,
+    DESTINATION_APPEARED,
+    DESTINATION_CHANGED,
+    SOURCE_CHANGED,
+    CROSS_DEVICE,
+    SYMLINK_ENDPOINT,
+    UNSUPPORTED_PLATFORM,
+    ENDPOINT_PERMISSION_DENIED,
+    ENDPOINT_SHARING_VIOLATION,
+)
+
+EDIT_FAILURE_REASONS: tuple[FailureReason, ...] = (
+    STALE_BASE,
+    INVALID_RANGE,
+    MIXED_NEWLINES,
+)
+
+FAILURE_REASONS: tuple[FailureReason, ...] = (
+    EDIT_FAILURE_REASONS + MOVE_FAILURE_REASONS
+)
+
+
+def _index_failure_reasons() -> dict[str, FailureReason]:
+    """Index FAILURE_REASONS by token, asserting well-formedness at import."""
+    index: dict[str, FailureReason] = {}
+    for r in FAILURE_REASONS:
+        if not r.name or not r.name.strip():
+            raise ValueError(f"fileops domain: blank failure reason in {r!r}")
+        if r.name in index:
+            raise ValueError(f"fileops domain: duplicate failure reason {r.name!r}")
+        if len(set(r.data_fields)) != len(r.data_fields):
+            raise ValueError(f"fileops domain: {r.name!r} repeats a data field")
+        for field_name in r.data_fields:
+            if not field_name or not field_name.strip():
+                raise ValueError(f"fileops domain: {r.name!r} has a blank data field")
+        if not r.summary.strip():
+            raise ValueError(f"fileops domain: {r.name!r} has no summary")
+        index[r.name] = r
+    return index
+
+
+FAILURE_REASON_BY_NAME: dict[str, FailureReason] = _index_failure_reasons()
+FAILURE_REASON_NAMES: tuple[str, ...] = tuple(r.name for r in FAILURE_REASONS)
+
+
+def failure_reason(name: str) -> FailureReason:
+    """The FailureReason by token. Unknown token -> ValueError."""
+    try:
+        return FAILURE_REASON_BY_NAME[name]
+    except KeyError:
+        raise ValueError(
+            f"unknown failure reason {name!r}; the {TOOLSET} domain declares "
+            f"{list(FAILURE_REASON_NAMES)}"
         ) from None
 
 

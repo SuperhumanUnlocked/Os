@@ -61,6 +61,8 @@ from typing import Any, Iterator, Optional
 from Gepetto.M2.flow.stores.pending_store import (
     ApprovalResult,
     DuplicateRequestError,
+    PendingFingerprint,
+    PendingMove,
     PendingWriteRecord,
     PendingWriteRequest,
 )
@@ -161,6 +163,38 @@ def _serialise_details(
     return json.dumps(fallback, ensure_ascii=False)
 
 
+def _as_int(value: Optional[bool]) -> Optional[int]:
+    """SQLite has no boolean type; None stays None (not recorded)."""
+    return None if value is None else int(value)
+
+
+def _fingerprint_columns(
+    fingerprint: "Optional[PendingFingerprint]",
+) -> tuple[Any, Any, Any, Any]:
+    """One endpoint's four columns, all NULL when it was never observed."""
+    if fingerprint is None:
+        return (None, None, None, None)
+    return (
+        fingerprint.dev,
+        fingerprint.ino,
+        fingerprint.size,
+        fingerprint.mtime_ns,
+    )
+
+
+def _move_columns(move: "Optional[PendingMove]") -> tuple[Any, ...]:
+    """The eleven Move columns, in INSERT order. All NULL for a single-path row."""
+    if move is None:
+        return (None,) * 11
+    return (
+        move.destination_path,
+        _as_int(move.overwrite),
+        _as_int(move.destination_was_present),
+        *_fingerprint_columns(move.source),
+        *_fingerprint_columns(move.destination),
+    )
+
+
 class SQLitePendingStore:
     """SQLite backend for PendingStore.
 
@@ -219,7 +253,55 @@ class SQLitePendingStore:
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _row_to_record(row: sqlite3.Row) -> PendingWriteRecord:
+    def _fingerprint(row: sqlite3.Row, endpoint: str) -> Optional[PendingFingerprint]:
+        """Rehydrate one endpoint's fingerprint, or None when it was not recorded.
+
+        All four columns move together: a partially-written fingerprint is not
+        a value to reconstruct, it is a corrupt row, and reading it as a
+        half-known identity would let an approval compare against a fiction.
+        """
+        parts = (
+            row[f"{endpoint}_dev"],
+            row[f"{endpoint}_ino"],
+            row[f"{endpoint}_size"],
+            row[f"{endpoint}_mtime_ns"],
+        )
+        if all(part is None for part in parts):
+            return None
+        if any(part is None for part in parts):
+            raise ValueError(
+                f"pending_writes row {row['request_id']!r} has a partial "
+                f"{endpoint} fingerprint"
+            )
+        dev, ino, size, mtime_ns = parts
+        return PendingFingerprint(
+            dev=str(dev), ino=str(ino), size=int(size), mtime_ns=int(mtime_ns)
+        )
+
+    @classmethod
+    def _move(cls, row: sqlite3.Row) -> Optional[PendingMove]:
+        """Rehydrate the Move endpoints, or None for a single-path row.
+
+        `destination_path` is the discriminator: a row is a Move iff it is set.
+        """
+        if row["destination_path"] is None:
+            return None
+        source = cls._fingerprint(row, "source")
+        if source is None:
+            raise ValueError(
+                f"pending_writes row {row['request_id']!r} is a move without a "
+                "source fingerprint"
+            )
+        return PendingMove(
+            destination_path=row["destination_path"],
+            overwrite=bool(row["overwrite"]),
+            destination_was_present=bool(row["destination_was_present"]),
+            source=source,
+            destination=cls._fingerprint(row, "destination"),
+        )
+
+    @classmethod
+    def _row_to_record(cls, row: sqlite3.Row) -> PendingWriteRecord:
         return PendingWriteRecord(
             request_id=row["request_id"],
             client_id=row["client_id"],
@@ -236,6 +318,11 @@ class SQLitePendingStore:
             resolved_by=row["resolved_by"],
             result_json=row["result_json"],
             client_root_at_request=row["client_root_at_request"],
+            move=cls._move(row),
+            preview_truncated=(
+                None if row["preview_truncated"] is None
+                else bool(row["preview_truncated"])
+            ),
         )
 
     # ------------------------------------------------------------------
@@ -254,12 +341,18 @@ class SQLitePendingStore:
                 f"(request_id={request.request_id!r})"
             )
 
+        move = request.move
         sql = (
             "INSERT INTO pending_writes ("
             "request_id, client_id, action, path, payload_hash, "
-            "payload_bytes, preview, target_pre_hash, status, "
-            "created_at, expires_at, client_root_at_request"
-            ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)"
+            "payload_bytes, preview, preview_truncated, target_pre_hash, "
+            "status, created_at, expires_at, client_root_at_request, "
+            "destination_path, overwrite, destination_was_present, "
+            "source_dev, source_ino, source_size, source_mtime_ns, "
+            "destination_dev, destination_ino, destination_size, "
+            "destination_mtime_ns"
+            ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, "
+            "?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         )
         params = (
             request.request_id,
@@ -269,10 +362,12 @@ class SQLitePendingStore:
             request.payload_hash,
             request.payload_bytes,
             request.preview,
+            _as_int(request.preview_truncated),
             request.target_pre_hash,
             request.created_at,
             request.expires_at,
             request.client_root_at_request,
+            *_move_columns(move),
         )
         try:
             with self._connect() as conn:

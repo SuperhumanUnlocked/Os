@@ -1,0 +1,923 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "Governed Move - Authorization, Endpoint State and Native Execution Tests"
+# DocType: "Test"
+# CodeType: "Tests"
+# System: "Gepetto"
+# Component: "Gepetto.EC.FileService.Tests.GovernedMove"
+# FilePath: "Gepetto/EC/file_service/tests/test_bl084_ap3_move.py"
+# Layer: "Test"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "1 - Emerging"
+# Status: "Active"
+# Summary: >
+#   BL-084 AP-3 WO-3-A: the two-path Move gate (check_move_access sharing one
+#   policy prefix with check_access, and check_access refusing `move`
+#   outright), endpoint preparation (link-leaf rejection, fingerprints,
+#   case-only classification), and the native Windows rename/replace executor
+#   with its re-validation and typed refusals.
+# DocID: "bl084-ap3-governed-move-tests-001"
+# Visibility: "Visible"
+# Calls:
+#   - "Gepetto.EC.FileService.AccessService"
+#   - "Gepetto.EC.FileService.FileOps"
+#   - "Gepetto.EC.FileService.PathResolver"
+#   - "Gepetto.EC.FileService.WriteExecutor"
+# DependsOn:
+#   - "pip:pytest"
+# ---
+
+"""BL-084 AP-3 (WO-3-A): governed Move on the S1/EC side.
+
+Every filesystem claim here is made against a real NTFS path rather than a
+mock. Move's whole difficulty is behaviour the filesystem decides -- that a
+case-only rename's destination reports `exists()`, that a hardlink is
+`samefile` without being a rename, that Windows answers a cross-volume rename
+with EXDEV and a sharing violation with winerror 32 -- and a mocked filesystem
+would simply agree with whatever the implementation assumed.
+"""
+
+from __future__ import annotations
+
+import ast
+import os
+import string
+import tempfile
+from pathlib import Path
+
+import pytest
+
+from Gepetto.EC.contracts import tool_catalog
+from Gepetto.EC.contracts.domains import fileops as domain
+from Gepetto.EC.contracts.tool_failure_contract import (
+    _ISSUE_TAXONOMY,
+    FailureClass,
+    canonical_remediation,
+    issue_code_and_class,
+)
+from Gepetto.EC.file_service.access_service import (
+    TWO_PATH_ACTION_REASON,
+    TWO_PATH_ACTIONS,
+    AccessService,
+)
+from Gepetto.EC.file_service.file_ops import (
+    MOVE_DISTINCT,
+    FileOperations,
+    MoveFingerprint,
+    MoveReasonError,
+    blocked_move_endpoint,
+    classify_move_pair,
+    move_file,
+    plan_move,
+)
+from Gepetto.EC.file_service.path_resolver import (
+    PathResolutionError,
+    ResolvedPath,
+)
+from Gepetto.EC.file_service.path_resolver import (
+    resolve_move_endpoint as resolve_endpoint,
+)
+from Gepetto.EC.file_service.test_support import apply_access_migrations
+from Gepetto.EC.file_service.write_executor import WriteExecutor
+from Gepetto.M2.flow.action_registry import REGISTRY, ActionCategory
+from Gepetto.M2.flow.operation_params import MoveParams, WriteParams
+from Gepetto.MK.governance.testing import (
+    SlotActivation,
+    provision_test_governance_db,
+)
+
+WINDOWS_ONLY = pytest.mark.skipif(
+    os.name != "nt", reason="Move is implemented on the native Windows primitives"
+)
+
+
+# ============================================================================
+# Fixtures
+# ============================================================================
+
+
+@pytest.fixture
+def workspace(tmp_path):
+    root = tmp_path / "workspace"
+    root.mkdir()
+    return root
+
+
+@pytest.fixture
+def executor():
+    return WriteExecutor(file_ops=FileOperations())
+
+
+def _rp(workspace: Path, rel: str) -> ResolvedPath:
+    """Resolve a Move endpoint through the real resolver, as production does."""
+    result = resolve_endpoint(str(workspace), rel)
+    assert isinstance(result, ResolvedPath), f"unexpected resolution: {result}"
+    return result
+
+
+def _plan(workspace: Path, source: str, destination: str, overwrite: bool = False):
+    return plan_move(
+        _rp(workspace, source),
+        _rp(workspace, destination),
+        Path(destination).name,
+        overwrite,
+    )
+
+
+def _move(executor, workspace: Path, source: str, destination: str, **kw) -> dict:
+    """Authorize-then-execute, the sequence the Router performs."""
+    dry_run = kw.pop("dry_run", False)
+    plan = _plan(workspace, source, destination, kw.pop("overwrite", False))
+    assert not kw, f"unexpected kwargs {kw}"
+    return executor.execute_move(
+        source, destination, str(workspace), plan, dry_run=dry_run
+    )
+
+
+def _make_junction(link: Path, target: Path) -> bool:
+    """A real NTFS junction, or False when the host will not make one."""
+    target.mkdir(parents=True, exist_ok=True)
+    rc = os.system('cmd /c mklink /J "%s" "%s" >nul 2>&1' % (link, target))
+    return rc == 0 and link.is_junction()
+
+
+def _second_volume_dir(beside: Path) -> Path | None:
+    """A temp directory on a volume other than `beside`'s, or None.
+
+    Cross-volume behaviour cannot be simulated: EXDEV comes from the kernel
+    refusing to rename across devices, so without a second volume there is
+    nothing to observe and the test skips rather than assert a fake. The
+    reference volume is the workspace's, not the process temp dir's -- under
+    the lane basetemp those are frequently the same drive.
+    """
+    here = beside.resolve().drive.lower()
+    for letter in string.ascii_uppercase:
+        root = Path(f"{letter}:\\")
+        if root.drive.lower() == here or not root.exists():
+            continue
+        candidate = root / "Temp"
+        try:
+            candidate.mkdir(parents=True, exist_ok=True)
+            return Path(tempfile.mkdtemp(prefix="bl084-xvol-", dir=str(candidate)))
+        except OSError:
+            continue
+    return None
+
+
+# ============================================================================
+# Endpoint resolution: the link-leaf rule (M3)
+# ============================================================================
+
+
+class TestEndpointResolution:
+    def test_plain_endpoint_resolves(self, workspace):
+        (workspace / "a.txt").write_text("x")
+        assert _rp(workspace, "a.txt").relative == "a.txt"
+
+    def test_absent_endpoint_still_resolves(self, workspace):
+        """Existence is the operation's question, not the resolver's: a Move
+        destination is normally absent and must resolve all the same."""
+        assert _rp(workspace, "new.txt").relative == "new.txt"
+
+    @WINDOWS_ONLY
+    def test_junction_leaf_is_refused(self, workspace):
+        if not _make_junction(workspace / "link", workspace / "target"):
+            pytest.skip("host would not create a junction")
+        result = resolve_endpoint(str(workspace), "link")
+        assert isinstance(result, PathResolutionError)
+        assert result.code == domain.SYMLINK_ENDPOINT.name
+
+    @WINDOWS_ONLY
+    def test_symlink_leaf_is_refused(self, workspace):
+        (workspace / "real.txt").write_text("x")
+        try:
+            os.symlink(workspace / "real.txt", workspace / "link.txt")
+        except OSError:
+            pytest.skip("host does not grant the symlink-creation privilege")
+        result = resolve_endpoint(str(workspace), "link.txt")
+        assert isinstance(result, PathResolutionError)
+        assert result.code == domain.SYMLINK_ENDPOINT.name
+
+    @WINDOWS_ONLY
+    def test_a_junction_on_the_way_is_allowed(self, workspace):
+        """Only the LEAF is refused. Where a linked parent leads is a
+        containment question, and follow-then-jail already answers it."""
+        if not _make_junction(workspace / "link", workspace / "target"):
+            pytest.skip("host would not create a junction")
+        (workspace / "target" / "inner.txt").write_text("x")
+        assert _rp(workspace, "link/inner.txt").relative == "target/inner.txt"
+
+    def test_escape_is_still_a_boundary_violation(self, workspace):
+        result = resolve_endpoint(str(workspace), "../outside.txt")
+        assert isinstance(result, PathResolutionError)
+        assert result.code == "outside_client_root"
+
+
+# ============================================================================
+# Endpoint preparation: fingerprints and classification (M3, M4)
+# ============================================================================
+
+
+class TestEndpointPreparation:
+    def test_fingerprint_identity_fields_are_strings(self, workspace):
+        """A Windows volume serial / file index routinely exceeds int64, so the
+        two identity fields persist as text or they persist wrong."""
+        (workspace / "a.txt").write_text("hello")
+        fp = MoveFingerprint.of(workspace / "a.txt")
+        assert isinstance(fp.dev, str) and isinstance(fp.ino, str)
+        assert isinstance(fp.size, int) and isinstance(fp.mtime_ns, int)
+        assert fp.size == 5
+
+    def test_fingerprint_is_not_a_content_hash(self, workspace):
+        """Same bytes at two paths are two different objects to Move."""
+        (workspace / "a.txt").write_text("same")
+        (workspace / "b.txt").write_text("same")
+        assert MoveFingerprint.of(workspace / "a.txt") != MoveFingerprint.of(
+            workspace / "b.txt"
+        )
+
+    def test_source_is_always_fingerprinted(self, workspace):
+        (workspace / "a.txt").write_text("x")
+        plan = _plan(workspace, "a.txt", "b.txt")
+        assert plan.source_fingerprint is not None
+
+    def test_absent_destination_records_absence_not_a_value(self, workspace):
+        (workspace / "a.txt").write_text("x")
+        plan = _plan(workspace, "a.txt", "b.txt")
+        assert plan.destination_was_present is False
+        assert plan.destination_fingerprint is None
+
+    def test_approved_replacement_fingerprints_the_destination(self, workspace):
+        (workspace / "a.txt").write_text("x")
+        (workspace / "b.txt").write_text("yy")
+        plan = _plan(workspace, "a.txt", "b.txt", overwrite=True)
+        assert plan.destination_was_present is True
+        assert plan.destination_fingerprint.size == 2
+
+    def test_occupied_destination_without_overwrite_is_refused(self, workspace):
+        (workspace / "a.txt").write_text("x")
+        (workspace / "b.txt").write_text("y")
+        with pytest.raises(MoveReasonError) as err:
+            _plan(workspace, "a.txt", "b.txt")
+        assert err.value.reason == domain.DESTINATION_EXISTS.name
+
+    def test_missing_destination_parent_is_refused(self, workspace):
+        (workspace / "a.txt").write_text("x")
+        with pytest.raises(MoveReasonError) as err:
+            _plan(workspace, "a.txt", "nodir/b.txt")
+        assert err.value.reason == domain.DESTINATION_PARENT_MISSING.name
+
+    @WINDOWS_ONLY
+    def test_case_only_is_classified_and_is_not_an_occupied_destination(
+        self, workspace
+    ):
+        """The load-bearing case. On a case-insensitive filesystem the
+        destination of a case-only rename reports exists() -- it IS the source
+        -- so an occupancy check that ran first would refuse the one
+        same-object move that is legal."""
+        (workspace / "notes.md").write_text("x")
+        plan = _plan(workspace, "notes.md", "Notes.MD")
+        assert plan.case_only is True
+        assert plan.destination_was_present is False
+        assert plan.destination.name == "Notes.MD"
+
+    @WINDOWS_ONLY
+    def test_hardlink_is_the_same_object_not_a_rename(self, workspace):
+        (workspace / "a.txt").write_text("x")
+        os.link(workspace / "a.txt", workspace / "b.txt")
+        with pytest.raises(MoveReasonError) as err:
+            _plan(workspace, "a.txt", "b.txt", overwrite=True)
+        assert err.value.reason == domain.SOURCE_IS_DESTINATION.name
+
+    @WINDOWS_ONLY
+    def test_identical_spelling_is_the_same_object(self, workspace):
+        (workspace / "a.txt").write_text("x")
+        with pytest.raises(MoveReasonError) as err:
+            _plan(workspace, "a.txt", "a.txt", overwrite=True)
+        assert err.value.reason == domain.SOURCE_IS_DESTINATION.name
+
+    @WINDOWS_ONLY
+    def test_same_name_in_another_directory_is_not_case_only(self, workspace):
+        (workspace / "sub").mkdir()
+        (workspace / "a.txt").write_text("x")
+        plan = _plan(workspace, "a.txt", "sub/a.txt")
+        assert plan.case_only is False
+
+    def test_classification_of_a_missing_destination_is_distinct(self, workspace):
+        (workspace / "a.txt").write_text("x")
+        assert (
+            classify_move_pair(workspace / "a.txt", workspace / "gone.txt")
+            == MOVE_DISTINCT
+        )
+
+
+# ============================================================================
+# Native execution (M5)
+# ============================================================================
+
+
+@WINDOWS_ONLY
+class TestExecution:
+    def test_rename_in_place(self, executor, workspace):
+        (workspace / "a.txt").write_text("payload")
+        result = _move(executor, workspace, "a.txt", "b.txt")
+        assert result["status"] == "success"
+        assert (result["source"], result["destination"]) == ("a.txt", "b.txt")
+        assert result["replaced"] is False and result["case_only"] is False
+        assert not (workspace / "a.txt").exists()
+        assert (workspace / "b.txt").read_text() == "payload"
+
+    def test_move_across_directories(self, executor, workspace):
+        (workspace / "sub").mkdir()
+        (workspace / "a.txt").write_text("payload")
+        result = _move(executor, workspace, "a.txt", "sub/a.txt")
+        assert result["status"] == "success"
+        assert result["destination"] == "sub/a.txt"
+        assert (workspace / "sub" / "a.txt").read_text() == "payload"
+
+    def test_approved_overwrite_replaces(self, executor, workspace):
+        (workspace / "a.txt").write_text("new")
+        (workspace / "b.txt").write_text("old")
+        result = _move(executor, workspace, "a.txt", "b.txt", overwrite=True)
+        assert result["replaced"] is True
+        assert (workspace / "b.txt").read_text() == "new"
+
+    def test_case_only_rename_changes_the_spelling_on_disk(self, executor, workspace):
+        (workspace / "notes.md").write_text("x")
+        result = _move(executor, workspace, "notes.md", "Notes.MD")
+        assert result["case_only"] is True and result["replaced"] is False
+        assert result["destination"] == "Notes.MD"
+        assert [p.name for p in workspace.iterdir()] == ["Notes.MD"]
+
+    def test_dry_run_checks_everything_and_moves_nothing(self, executor, workspace):
+        (workspace / "a.txt").write_text("x")
+        result = _move(executor, workspace, "a.txt", "b.txt", dry_run=True)
+        assert result["status"] == "success" and result["dry_run"] is True
+        assert result["destination"] == "b.txt"
+        assert (workspace / "a.txt").exists() and not (workspace / "b.txt").exists()
+
+    def test_dry_run_reports_the_same_refusal_as_the_real_call(
+        self, executor, workspace
+    ):
+        (workspace / "a.txt").write_text("x")
+        plan = _plan(workspace, "a.txt", "b.txt")
+        (workspace / "a.txt").write_text("drifted")
+        preview = executor.execute_move(
+            "a.txt", "b.txt", str(workspace), plan, dry_run=True
+        )
+        assert preview["reason_code"] == domain.SOURCE_CHANGED.name
+
+    def test_non_windows_host_is_refused_before_any_filesystem_work(
+        self, executor, workspace, monkeypatch
+    ):
+        (workspace / "a.txt").write_text("x")
+        plan = _plan(workspace, "a.txt", "b.txt")
+        monkeypatch.setattr("sys.platform", "linux")
+        result = executor.execute_move("a.txt", "b.txt", str(workspace), plan)
+        assert result["reason_code"] == domain.UNSUPPORTED_PLATFORM.name
+        assert result["details"]["platform"] == "linux"
+        assert (workspace / "a.txt").exists()
+
+    def test_the_primitive_refuses_a_non_windows_host_too(
+        self, workspace, monkeypatch
+    ):
+        """The executor guard is the reported one; the primitive keeps its own
+        so no other caller can reach os.rename on a host without it."""
+        (workspace / "a.txt").write_text("x")
+        monkeypatch.setattr("sys.platform", "linux")
+        with pytest.raises(MoveReasonError) as err:
+            move_file(workspace / "a.txt", workspace / "b.txt", replace=False)
+        assert err.value.reason == domain.UNSUPPORTED_PLATFORM.name
+
+
+# ============================================================================
+# Re-validation before mutation (M5)
+# ============================================================================
+
+
+@WINDOWS_ONLY
+class TestRevalidation:
+    def test_source_content_drift_refuses(self, executor, workspace):
+        (workspace / "a.txt").write_text("x")
+        plan = _plan(workspace, "a.txt", "b.txt")
+        (workspace / "a.txt").write_text("different length")
+        result = executor.execute_move("a.txt", "b.txt", str(workspace), plan)
+        assert result["reason_code"] == domain.SOURCE_CHANGED.name
+        assert result["failure_class"] == "integrity"
+        assert (workspace / "a.txt").exists()
+
+    def test_source_replaced_by_another_file_refuses(self, executor, workspace):
+        (workspace / "a.txt").write_text("x")
+        plan = _plan(workspace, "a.txt", "b.txt")
+        (workspace / "a.txt").unlink()
+        (workspace / "a.txt").write_text("x")
+        result = executor.execute_move("a.txt", "b.txt", str(workspace), plan)
+        assert result["reason_code"] == domain.SOURCE_CHANGED.name
+
+    def test_vanished_source_refuses(self, executor, workspace):
+        (workspace / "a.txt").write_text("x")
+        plan = _plan(workspace, "a.txt", "b.txt")
+        (workspace / "a.txt").unlink()
+        result = executor.execute_move("a.txt", "b.txt", str(workspace), plan)
+        assert result["reason_code"] == domain.SOURCE_CHANGED.name
+
+    def test_destination_appearing_refuses_and_destroys_nothing(
+        self, executor, workspace
+    ):
+        (workspace / "a.txt").write_text("x")
+        plan = _plan(workspace, "a.txt", "b.txt")
+        (workspace / "b.txt").write_text("arrived later")
+        result = executor.execute_move("a.txt", "b.txt", str(workspace), plan)
+        assert result["reason_code"] == domain.DESTINATION_APPEARED.name
+        assert result["failure_class"] == "integrity"
+        assert (workspace / "b.txt").read_text() == "arrived later"
+        assert (workspace / "a.txt").exists()
+
+    def test_approved_destination_changing_refuses(self, executor, workspace):
+        (workspace / "a.txt").write_text("x")
+        (workspace / "b.txt").write_text("approved")
+        plan = _plan(workspace, "a.txt", "b.txt", overwrite=True)
+        (workspace / "b.txt").write_text("something else entirely")
+        result = executor.execute_move("a.txt", "b.txt", str(workspace), plan)
+        assert result["reason_code"] == domain.DESTINATION_CHANGED.name
+        assert (workspace / "b.txt").read_text() == "something else entirely"
+
+    def test_approved_destination_vanishing_refuses(self, executor, workspace):
+        """An approved replace whose target is gone would become an unapproved
+        create."""
+        (workspace / "a.txt").write_text("x")
+        (workspace / "b.txt").write_text("approved")
+        plan = _plan(workspace, "a.txt", "b.txt", overwrite=True)
+        (workspace / "b.txt").unlink()
+        result = executor.execute_move("a.txt", "b.txt", str(workspace), plan)
+        assert result["reason_code"] == domain.DESTINATION_CHANGED.name
+        assert not (workspace / "b.txt").exists()
+
+    def test_destination_parent_removed_refuses(self, executor, workspace):
+        (workspace / "sub").mkdir()
+        (workspace / "a.txt").write_text("x")
+        plan = _plan(workspace, "a.txt", "sub/a.txt")
+        (workspace / "sub").rmdir()
+        result = executor.execute_move("a.txt", "sub/a.txt", str(workspace), plan)
+        assert result["reason_code"] == domain.DESTINATION_PARENT_MISSING.name
+
+    def test_hardlink_created_after_authorization_refuses(self, executor, workspace):
+        """Re-classification is not a formality: the pair can become the same
+        object between authorization and execution."""
+        (workspace / "a.txt").write_text("x")
+        plan = _plan(workspace, "a.txt", "b.txt")
+        os.link(workspace / "a.txt", workspace / "b.txt")
+        result = executor.execute_move("a.txt", "b.txt", str(workspace), plan)
+        assert result["reason_code"] == domain.SOURCE_IS_DESTINATION.name
+
+    def test_endpoint_leaving_the_workspace_refuses(self, executor, workspace):
+        (workspace / "a.txt").write_text("x")
+        plan = _plan(workspace, "a.txt", "b.txt")
+        result = executor.execute_move(
+            "a.txt", "../escaped.txt", str(workspace), plan
+        )
+        assert result["reason_code"] == "path_validation"
+        assert result["details"]["endpoint"] == domain.ENDPOINT_DESTINATION
+
+
+# ============================================================================
+# Typed native failures (M5, M6)
+# ============================================================================
+
+
+@WINDOWS_ONLY
+class TestNativeFailures:
+    def test_cross_volume_is_refused_not_emulated(self, workspace):
+        other = _second_volume_dir(workspace)
+        if other is None:
+            pytest.skip("no second volume on this host to observe EXDEV")
+        try:
+            source = workspace / "a.txt"
+            source.write_text("x")
+            with pytest.raises(MoveReasonError) as err:
+                move_file(source, other / "a.txt", replace=False)
+            assert err.value.reason == domain.CROSS_DEVICE.name
+            assert source.exists(), "a refused cross-volume move copies nothing"
+            assert not (other / "a.txt").exists()
+        finally:
+            for leftover in other.iterdir():
+                leftover.unlink()
+            other.rmdir()
+
+    def test_no_clobber_survives_the_last_window(self, workspace):
+        """os.rename's own refusal is the final guarantee behind the checks:
+        a file that arrives after them is not overwritten."""
+        (workspace / "a.txt").write_text("x")
+        (workspace / "b.txt").write_text("keep me")
+        with pytest.raises(MoveReasonError) as err:
+            move_file(workspace / "a.txt", workspace / "b.txt", replace=False)
+        assert err.value.reason == domain.DESTINATION_APPEARED.name
+        assert (workspace / "b.txt").read_text() == "keep me"
+
+    def test_open_source_is_a_sharing_violation_naming_the_source(self, workspace):
+        source = workspace / "a.txt"
+        source.write_text("x")
+        with source.open("r+b"):
+            with pytest.raises(MoveReasonError) as err:
+                move_file(source, workspace / "b.txt", replace=False)
+        assert err.value.reason == domain.ENDPOINT_SHARING_VIOLATION.name
+        assert err.value.details["endpoint"] == domain.ENDPOINT_SOURCE
+        assert source.exists()
+
+    def test_open_destination_names_the_destination(self, workspace):
+        (workspace / "a.txt").write_text("x")
+        destination = workspace / "b.txt"
+        destination.write_text("held")
+        with destination.open("r+b"):
+            with pytest.raises(MoveReasonError) as err:
+                move_file(workspace / "a.txt", destination, replace=True)
+        assert err.value.details["endpoint"] == domain.ENDPOINT_DESTINATION
+
+    def test_endpoint_attribution_admits_when_it_cannot_tell(self, workspace):
+        """`unknown` is a declared value, not a fallback nobody meant: probing
+        two healthy endpoints must not blame one of them."""
+        (workspace / "a.txt").write_text("x")
+        (workspace / "b.txt").write_text("y")
+        assert (
+            blocked_move_endpoint(workspace / "a.txt", workspace / "b.txt")
+            == domain.ENDPOINT_UNKNOWN
+        )
+
+    def test_no_copy_delete_or_link_fallback_exists(self):
+        """Structural: a fallback is not something a behavioural test can prove
+        absent, but the modules that would host one can be read.
+
+        Parsed rather than grepped -- the modules discuss the fallbacks they
+        refuse to have, and a substring search would fail on the comment
+        explaining why they are absent.
+        """
+        for module in ("file_ops.py", "write_executor.py"):
+            tree = ast.parse(
+                (Path(__file__).parents[1] / module).read_text(encoding="utf-8")
+            )
+            imported = {
+                alias.name.split(".")[0]
+                for node in ast.walk(tree)
+                if isinstance(node, ast.Import)
+                for alias in node.names
+            } | {
+                node.module.split(".")[0]
+                for node in ast.walk(tree)
+                if isinstance(node, ast.ImportFrom) and node.module
+            }
+            assert "shutil" not in imported, f"{module} imports shutil"
+            called = {
+                ast.unparse(node.func)
+                for node in ast.walk(tree)
+                if isinstance(node, ast.Call)
+            }
+            assert "os.link" not in called, f"{module} creates a hardlink"
+
+
+# ============================================================================
+# The two-path gate (M1, M2)
+# ============================================================================
+
+
+@pytest.fixture
+def governed(tmp_path):
+    """AccessService over a real governance db: one auto-approve client, one
+    confirming client, both rooted at the same workspace."""
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / "data").mkdir()
+    config_dir = workspace / "config"
+    config_dir.mkdir()
+    apply_access_migrations(workspace / "data" / "access.db")
+
+    governance_db = provision_test_governance_db(
+        tmp_path,
+        default_workspace_root=workspace,
+        activate=[
+            SlotActivation(
+                slot="internal_2",
+                display_name="auto_client",
+                read_auto_approve=True,
+                write_auto_approve=True,
+            ),
+            SlotActivation(
+                slot="internal_3",
+                display_name="confirm_client",
+                read_auto_approve=True,
+                write_auto_approve=False,
+            ),
+        ],
+    )
+    service = AccessService(
+        config_dir=str(config_dir), mk_db_path=governance_db
+    )
+    return {"service": service, "workspace": workspace}
+
+
+class TestSinglePathGateRefusesMove:
+    def test_move_is_a_declared_two_path_action(self):
+        assert TWO_PATH_ACTIONS == {"move"}
+
+    def test_check_access_refuses_move_explicitly(self, governed):
+        (governed["workspace"] / "a.txt").write_text("x")
+        decision = governed["service"].check_access("internal_2", "move", "a.txt")
+        assert decision.status == "denied"
+        assert decision.reason == TWO_PATH_ACTION_REASON
+
+    def test_the_refusal_is_not_the_unknown_action_fence(self, governed):
+        """`move` IS a registered action -- it is refused for being two-path,
+        not for being unknown. Conflating them would hide a real misrouting
+        behind a vocabulary error."""
+        decision = governed["service"].check_access("internal_2", "move", "a.txt")
+        assert decision.reason != "unknown_action"
+        assert "move" in REGISTRY
+
+    def test_an_auto_approving_client_is_refused_just_the_same(self, governed):
+        """The refusal is structural, not a permission outcome."""
+        (governed["workspace"] / "a.txt").write_text("x")
+        decision = governed["service"].check_access("internal_2", "move", "a.txt")
+        assert decision.status == "denied"
+
+
+class TestTwoPathGate:
+    def test_auto_approved_move_is_allowed_with_a_plan(self, governed):
+        (governed["workspace"] / "a.txt").write_text("x")
+        decision = governed["service"].check_move_access(
+            "internal_2", "a.txt", "b.txt"
+        )
+        assert decision.status == "allow"
+        assert decision.action == "move"
+        assert decision.plan is not None
+        assert decision.plan.destination_was_present is False
+
+    def test_confirming_client_gets_one_pending_operation(self, governed):
+        (governed["workspace"] / "a.txt").write_text("x")
+        decision = governed["service"].check_move_access(
+            "internal_3", "a.txt", "b.txt"
+        )
+        assert decision.status == "pending_confirmation"
+        assert decision.reason == "writes_require_confirmation"
+        assert decision.plan is not None
+        # Both endpoints travel with the pending decision: the operator screen
+        # has to show what it is approving, and an approval that reached the
+        # store carrying only one of them would not be one operation.
+        assert decision.resolved_source and decision.resolved_destination
+        assert decision.client_workspace_root
+
+    def test_both_endpoints_are_authorized_against_one_client_lookup(
+        self, governed, monkeypatch
+    ):
+        """One operation, one identity. Two lookups could, under a concurrent
+        workspace-root change, authorize the two endpoints against two
+        different workspaces."""
+        (governed["workspace"] / "a.txt").write_text("x")
+        service = governed["service"]
+        calls = []
+        original = service.mk_store.get_client
+
+        def counting(client_id):
+            calls.append(client_id)
+            return original(client_id)
+
+        monkeypatch.setattr(service.mk_store, "get_client", counting)
+        decision = service.check_move_access("internal_2", "a.txt", "b.txt")
+        assert decision.status == "allow"
+        assert calls == ["internal_2"]
+
+    def test_the_decision_carries_no_single_path_field(self, governed):
+        """A two-path decision must not offer a `path` a consumer could read
+        as "the" target."""
+        (governed["workspace"] / "a.txt").write_text("x")
+        decision = governed["service"].check_move_access(
+            "internal_2", "a.txt", "b.txt"
+        )
+        assert not hasattr(decision, "path")
+        assert decision.source_path == "a.txt"
+        assert decision.destination_path == "b.txt"
+
+    def test_source_escaping_the_workspace_is_denied(self, governed):
+        decision = governed["service"].check_move_access(
+            "internal_2", "../outside.txt", "b.txt"
+        )
+        assert decision.status == "denied"
+        assert decision.reason.startswith("workspace_boundary_violation")
+        assert decision.details["endpoint"] == domain.ENDPOINT_SOURCE
+
+    def test_destination_escaping_the_workspace_is_denied(self, governed):
+        (governed["workspace"] / "a.txt").write_text("x")
+        decision = governed["service"].check_move_access(
+            "internal_2", "a.txt", "../outside.txt"
+        )
+        assert decision.status == "denied"
+        assert decision.reason.startswith("workspace_boundary_violation")
+        assert decision.details["endpoint"] == domain.ENDPOINT_DESTINATION
+
+    @WINDOWS_ONLY
+    def test_a_link_leaf_endpoint_is_denied_by_its_own_token(self, governed):
+        workspace = governed["workspace"]
+        if not _make_junction(workspace / "link", workspace / "target"):
+            pytest.skip("host would not create a junction")
+        decision = governed["service"].check_move_access(
+            "internal_2", "link", "moved"
+        )
+        assert decision.status == "denied"
+        assert decision.reason.startswith(domain.SYMLINK_ENDPOINT.name)
+        assert decision.details["endpoint"] == domain.ENDPOINT_SOURCE
+
+    def test_missing_source_is_denied(self, governed):
+        decision = governed["service"].check_move_access(
+            "internal_2", "gone.txt", "b.txt"
+        )
+        assert decision.status == "denied"
+        assert decision.reason == "file_not_found"
+
+    def test_directory_source_is_denied(self, governed):
+        (governed["workspace"] / "sub").mkdir()
+        decision = governed["service"].check_move_access(
+            "internal_2", "sub", "b.txt"
+        )
+        assert decision.status == "denied"
+        assert decision.reason == "not_a_file"
+
+    def test_directory_destination_is_denied_even_with_overwrite(self, governed):
+        """Move never places a file INTO a directory implicitly, and no
+        overwrite makes a directory the right kind of destination."""
+        (governed["workspace"] / "a.txt").write_text("x")
+        (governed["workspace"] / "sub").mkdir()
+        decision = governed["service"].check_move_access(
+            "internal_2", "a.txt", "sub", overwrite=True
+        )
+        assert decision.status == "denied"
+        assert decision.reason == "not_a_file"
+        assert decision.details["endpoint"] == domain.ENDPOINT_DESTINATION
+
+    def test_occupied_destination_is_denied_by_its_declared_token(self, governed):
+        (governed["workspace"] / "a.txt").write_text("x")
+        (governed["workspace"] / "b.txt").write_text("y")
+        decision = governed["service"].check_move_access(
+            "internal_2", "a.txt", "b.txt"
+        )
+        assert decision.status == "denied"
+        assert decision.reason == domain.DESTINATION_EXISTS.name
+
+    def test_overwrite_authorizes_the_replacement(self, governed):
+        (governed["workspace"] / "a.txt").write_text("x")
+        (governed["workspace"] / "b.txt").write_text("y")
+        decision = governed["service"].check_move_access(
+            "internal_2", "a.txt", "b.txt", overwrite=True
+        )
+        assert decision.status == "allow"
+        assert decision.plan.destination_was_present is True
+        assert decision.plan.destination_fingerprint is not None
+
+    @WINDOWS_ONLY
+    def test_case_only_rename_is_authorized(self, governed):
+        (governed["workspace"] / "notes.md").write_text("x")
+        decision = governed["service"].check_move_access(
+            "internal_2", "notes.md", "Notes.MD"
+        )
+        assert decision.status == "allow"
+        assert decision.plan.case_only is True
+
+    def test_an_empty_destination_leaf_is_denied(self, governed):
+        (governed["workspace"] / "a.txt").write_text("x")
+        decision = governed["service"].check_move_access("internal_2", "a.txt", "")
+        assert decision.status == "denied"
+        assert decision.reason.startswith("invalid_path")
+
+    def test_an_unknown_client_is_denied_by_the_shared_prefix(self, governed):
+        decision = governed["service"].check_move_access(
+            "internal_9", "a.txt", "b.txt"
+        )
+        assert decision.status == "denied"
+        assert decision.reason == "unknown_client"
+
+    def test_gate_and_executor_agree_end_to_end(self, governed, executor):
+        """The plan the gate produced is the plan the executor accepts."""
+        workspace = governed["workspace"]
+        (workspace / "a.txt").write_text("payload")
+        decision = governed["service"].check_move_access(
+            "internal_2", "a.txt", "b.txt"
+        )
+        result = executor.execute_move(
+            decision.source_path,
+            decision.destination_path,
+            decision.client_workspace_root,
+            decision.plan,
+        )
+        assert result["status"] == "success"
+        assert (workspace / "b.txt").read_text() == "payload"
+
+
+# ============================================================================
+# Contract registration (M1, M6)
+# ============================================================================
+
+
+class TestMoveContract:
+    MOVE_TOKENS = tuple(r.name for r in domain.MOVE_FAILURE_REASONS)
+
+    def test_the_concept_reasons_are_all_declared(self):
+        required = {
+            "source_is_destination",
+            "destination_parent_missing",
+            "destination_exists",
+            "destination_appeared",
+            "destination_changed",
+            "source_changed",
+            "cross_device",
+            "symlink_endpoint",
+            "unsupported_platform",
+        }
+        assert required <= set(domain.FAILURE_REASON_NAMES)
+
+    def test_permission_and_sharing_reasons_are_endpoint_specific(self):
+        for reason in (
+            domain.ENDPOINT_PERMISSION_DENIED,
+            domain.ENDPOINT_SHARING_VIOLATION,
+            domain.SYMLINK_ENDPOINT,
+        ):
+            assert reason.data_fields == ("endpoint",)
+
+    def test_the_drift_group_echoes_nothing_back(self):
+        """Move's fingerprints are taken by the system, never supplied, so
+        there is nothing a caller could re-assert instead of re-observing."""
+        for reason in (
+            domain.SOURCE_CHANGED,
+            domain.DESTINATION_CHANGED,
+            domain.DESTINATION_APPEARED,
+        ):
+            assert reason.data_fields == ()
+
+    @pytest.mark.parametrize("token", MOVE_TOKENS)
+    def test_every_token_has_its_own_remediation(self, token):
+        text = canonical_remediation(token)
+        assert text != canonical_remediation(FailureClass.UNKNOWN.value)
+        assert text.isascii()
+
+    @pytest.mark.parametrize("token", MOVE_TOKENS)
+    def test_every_token_is_explicitly_classified(self, token):
+        """Declared, not merely resolvable: the fallback would file a refused
+        move under 'system' and hide it from the families consumers branch
+        on."""
+        assert token in _ISSUE_TAXONOMY
+        code, _klass = issue_code_and_class(token)
+        assert code == _ISSUE_TAXONOMY[token][0]
+
+    @pytest.mark.parametrize("token", MOVE_TOKENS)
+    def test_no_token_entered_the_closed_failure_class_taxonomy(self, token):
+        """A new FailureClass member would oblige MK's worker_policy loop
+        table to cover it -- a governance change this contract cannot make."""
+        assert token not in {fc.value for fc in FailureClass}
+
+    def test_move_is_registered_as_a_write_action(self):
+        spec = REGISTRY["move"]
+        assert spec.category is ActionCategory.WRITE
+        assert spec.params_type is MoveParams
+
+    def test_move_params_are_a_write_shape_with_no_single_path(self):
+        params = MoveParams(source_path="a", destination_path="b")
+        assert isinstance(params, WriteParams)
+        assert not hasattr(params, "path")
+        assert (params.overwrite, params.dry_run) == (False, False)
+
+    def test_move_param_defaults_come_from_the_catalog(self):
+        assert MoveParams(source_path="a", destination_path="b").overwrite is (
+            tool_catalog.param_default("access_move", "overwrite")
+        )
+        assert MoveParams(source_path="a", destination_path="b").dry_run is (
+            tool_catalog.param_default("access_move", "dry_run")
+        )
+
+
+class TestCatalogDeclarationIsExposure:
+    """WO-3-A asserted the opposite of this class, and was right to.
+
+    Move could not be served before the additive PendingStore migration that
+    carries its second endpoint, so the entry was staged outside `_CATALOG` and
+    these tests pinned that nothing served it. The migration landed in WO-3-B
+    and the registration seam learned to honour `channels` in WO-3-C, so the
+    entry lives where every other tool's does and the assertions follow.
+    """
+
+    def test_the_tool_is_in_the_catalog(self):
+        assert "access_move" in tool_catalog.catalog_tool_names()
+
+    def test_it_documents_overwrite_and_dry_run(self):
+        spec = tool_catalog._CATALOG["access_move"]
+        assert set(spec["required"]) == {"source_path", "destination_path"}
+        for optional in ("overwrite", "dry_run"):
+            assert spec["parameters"][optional]["description"]
+            assert spec["parameters"][optional]["default"] is False
+        assert "overwrite" in spec["mcp_docstring"]
+
+    def test_every_channel_serves_it(self):
+        """The three surfaces, from the one declaration. Channel exposure and
+        the Worker grant are WO-3-C's subject and are asserted in full in
+        test_bl084_ap3_move_channels.py; this is the declaration half."""
+        spec = tool_catalog._CATALOG["access_move"]
+        assert spec["channels"] == (tool_catalog.WORKER, tool_catalog.MCP)
+        assert spec["http_endpoint"] == "/access_move"
+        assert "access_move" in tool_catalog.mcp_tool_names()
+        assert "access_move" in tool_catalog.worker_tool_names()

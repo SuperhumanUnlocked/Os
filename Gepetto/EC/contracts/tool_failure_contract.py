@@ -23,8 +23,11 @@
 
 """Tool-failure contract: the shared failure vocabulary and its pure projections.
 
-stdlib-only leaf: imports nothing from workerbee, file_service, or M2, so it
-can never re-acquire a cross-domain cycle. Consumers import top-down from here
+Domain leaf: imports nothing from workerbee, file_service, or M2, so it can
+never re-acquire a cross-domain cycle. Its one Gepetto import is the sibling
+contracts.domains.fileops -- itself stdlib-only -- so the edit- and move-surface
+reason tokens are keyed by identity rather than re-typed here; that is the same
+direction tool_catalog already takes. Consumers import top-down from here
 (workerbee result/decode/loop; the M2 operation_router for the denied-reason
 map absorbed in AP2).
 
@@ -36,6 +39,13 @@ literal.
 """
 from dataclasses import dataclass
 from enum import Enum
+
+# Sibling contract module, itself a stdlib-only leaf: importing it keeps the
+# edit- and move-surface reason tokens single-sourced instead of re-typed here. The
+# "stdlib-only leaf" property this module claims is about workerbee /
+# file_service / M2 -- contracts -> contracts.domains is the same direction
+# tool_catalog already takes.
+from Gepetto.EC.contracts.domains import fileops as _fileops
 
 
 class Outcome(str, Enum):
@@ -302,6 +312,81 @@ _REMEDIATION: dict[str, str] = {
     FailureClass.APPROVAL_TIMEOUT.value:
         "The operator did not approve in time. Stop and report; this task "
         "cannot continue.",
+    # --- Stale-safe edit surface (BL-084 AP-2 M4) ---------------------------
+    #
+    # These three are reason TOKENS, not FailureClass members (see
+    # _ISSUE_TAXONOMY for why the enum stays closed). `canonical_remediation`
+    # is keyed by string, so registering them here is what stops them serving
+    # the UNKNOWN sentinel -- "Unexpected failure. Do not repeat the same
+    # call" -- which is the opposite of the truth for all three: each has a
+    # precise, correctable cause, and a stale base in particular is EXPECTED
+    # under concurrency and must be retried, not abandoned.
+    #
+    # Each names the one thing that must change, in the house style: cause,
+    # then the argument to correct.
+    _fileops.STALE_BASE.name:
+        "The file changed after you read it, so base_sha256 no longer matches "
+        "and the edit was not applied. Read the file again and retry with the "
+        "sha it reports.",
+    _fileops.INVALID_RANGE.name:
+        "The line range is outside the file. Lines are 1-based and both ends "
+        "are inclusive; the refusal reports line_count. Correct start and end "
+        "to sit within it, then retry.",
+    _fileops.MIXED_NEWLINES.name:
+        "The file mixes CRLF and LF line endings, so an edit cannot be written "
+        "back without rewriting endings it did not touch. Normalize the file "
+        "to one convention first, then retry.",
+    # --- Governed Move surface (BL-084 AP-3, BL-084/D7) --------------------
+    #
+    # Same mechanism as the three edit tokens above: keyed by the domain's own
+    # declarations so the token has one source, and registered here so none of
+    # them serves the UNKNOWN sentinel. Move's shape drives the wording: the
+    # caller supplied TWO paths, so every string has to say which one to change,
+    # and for the group that cannot be corrected at all it has to say that
+    # plainly instead of suggesting a path edit that will fail identically.
+    _fileops.SOURCE_IS_DESTINATION.name:
+        "Source and destination are the same file, so there is nothing to "
+        "move. Give a destination_path that names a different file, then "
+        "retry.",
+    _fileops.DESTINATION_PARENT_MISSING.name:
+        "The destination's parent directory does not exist and this call does "
+        "not create one. Give a destination_path inside an existing directory, "
+        "then retry.",
+    _fileops.DESTINATION_EXISTS.name:
+        "A file already exists at the destination and overwrite was not set. "
+        "Either give an unused destination_path or set overwrite=true to "
+        "replace it, then retry.",
+    _fileops.DESTINATION_APPEARED.name:
+        "A file appeared at the destination after this move was prepared, so "
+        "nothing was overwritten. Choose a different destination_path, or set "
+        "overwrite=true to replace what is now there.",
+    _fileops.DESTINATION_CHANGED.name:
+        "The destination is no longer the file this move was approved to "
+        "replace, so it was not applied. Establish what is at the destination "
+        "now and send the move again against that state.",
+    _fileops.SOURCE_CHANGED.name:
+        "The source is no longer the file this move was prepared for, so it "
+        "was not applied. Establish the source's current state and send the "
+        "move again against it.",
+    _fileops.CROSS_DEVICE.name:
+        "Source and destination are on different volumes and this call moves "
+        "files only within one. Give a destination_path on the same volume as "
+        "the source, then retry.",
+    _fileops.SYMLINK_ENDPOINT.name:
+        "The refusal names an endpoint whose own last path component is a "
+        "symlink or junction, which this call will not move. Name that "
+        "endpoint's real path instead, then retry.",
+    _fileops.UNSUPPORTED_PLATFORM.name:
+        "This operation runs on Windows only and the host is not Windows. "
+        "Stop and report; no argument change will make it succeed.",
+    _fileops.ENDPOINT_PERMISSION_DENIED.name:
+        "The endpoint named in the refusal denied the operation on permission "
+        "grounds. Nothing in the arguments can grant it; use a path you may "
+        "write, or stop and report.",
+    _fileops.ENDPOINT_SHARING_VIOLATION.name:
+        "The endpoint named in the refusal is held open by another process, "
+        "so it cannot be moved right now. Your arguments are correct; retry "
+        "once, and stop and report if it recurs.",
     # Sentinel -- one corrective attempt, then stop.
     FailureClass.UNKNOWN.value:
         "Unexpected failure. Do not repeat the same call; adjust the arguments "
@@ -316,6 +401,21 @@ def canonical_remediation(failure_class: str) -> str:
     layer's UNKNOWN resolution. Both render paths (reject + wire-decode)
     consume this; neither holds its own prose."""
     return _REMEDIATION.get(failure_class, _REMEDIATION[FailureClass.UNKNOWN.value])
+
+
+def has_canonical_remediation(key: str) -> bool:
+    """True when `key` has its own authored remediation in the SSOT.
+
+    `key` is a FailureClass value OR a declared reason token -- `_REMEDIATION`
+    is keyed by string precisely so a token can register prose the closed
+    taxonomy has no member for. A caller that wants token-specific guidance
+    asks this FIRST and falls back to the class, because
+    `canonical_remediation` is total: handed an unregistered token it answers
+    with the UNKNOWN sentinel ("Unexpected failure. Do not repeat the same
+    call"), which for a correctable refusal is worse than the class text it
+    replaced.
+    """
+    return key in _REMEDIATION
 
 
 # Denied-branch reason token -> canonical FailureClass. The S1 AccessService
@@ -410,6 +510,38 @@ _ISSUE_TAXONOMY: dict[str, tuple[str, str]] = {
     # outside the enum): explicit, not the generic fallback. ---
     "edit_invalid": ("file.edit_invalid", "write"),
     "edit_validation_failed": ("file.edit_validation_failed", "write"),
+    # --- Stale-safe edit-surface reasons (BL-084 AP-1 M6), declared in
+    # contracts.domains.fileops and keyed here by identity, not re-typed.
+    # Registered as TOKENS, not FailureClass members, for the same reason the
+    # edit_* pair above is: the enum is closed and every member of it must be
+    # covered by MK's worker_policy loop-control table, so promoting one of these
+    # is a governance change. Without these three entries they would still
+    # resolve -- to the ("system.<token>", "system") fallback, which would file a
+    # stale base and a bad line range under "system" and hide both from the write
+    # and input families the consumers actually branch on. ---
+    _fileops.STALE_BASE.name: ("file.stale_base", "write"),
+    _fileops.INVALID_RANGE.name: ("file.invalid_range", "input"),
+    _fileops.MIXED_NEWLINES.name: ("file.mixed_newlines", "target"),
+    # --- Governed Move reasons (BL-084 AP-3), keyed by identity from the same
+    # domain declaration. Classed by what a consumer must DO, which is why they
+    # do not all land in one family: the two-path INPUT mistakes, the drift
+    # group that is a WRITE refusal, a TARGET-shape rejection, and the one
+    # SYSTEM condition no call can correct. ---
+    _fileops.SOURCE_IS_DESTINATION.name: ("file.source_is_destination", "input"),
+    _fileops.DESTINATION_PARENT_MISSING.name: ("path.destination_parent_missing", "not_found"),
+    _fileops.DESTINATION_EXISTS.name: ("file.destination_exists", "target"),
+    _fileops.DESTINATION_APPEARED.name: ("file.destination_appeared", "write"),
+    _fileops.DESTINATION_CHANGED.name: ("file.destination_changed", "write"),
+    _fileops.SOURCE_CHANGED.name: ("file.source_changed", "write"),
+    _fileops.CROSS_DEVICE.name: ("file.cross_device", "input"),
+    _fileops.SYMLINK_ENDPOINT.name: ("path.symlink_endpoint", "target"),
+    # Deliberately identical to what the fallback would produce. Registered
+    # anyway: a host condition no call can correct IS a system issue, and an
+    # explicit row records that as the decision rather than leaving it to look
+    # like a token nobody classified.
+    _fileops.UNSUPPORTED_PLATFORM.name: ("system.unsupported_platform", "system"),
+    _fileops.ENDPOINT_PERMISSION_DENIED.name: ("file.permission_denied", "write"),
+    _fileops.ENDPOINT_SHARING_VIOLATION.name: ("file.sharing_violation", "write"),
     # --- ConfirmationHub 2-value recovery-hint literal (operation_result.py)
     # that leaks onto the EC wire via _route_poll_hub 'failed' (Part D finding):
     # mapped explicitly to the write family, NOT the generic fallback. ---

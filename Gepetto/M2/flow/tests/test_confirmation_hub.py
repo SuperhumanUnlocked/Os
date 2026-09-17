@@ -119,6 +119,10 @@ def test_create_request_creates_row_and_payload(confirmation_hub, temp_dir):
         path="test.txt",
         content="Hello World",
         target_pre_hash=None,
+        # Supplied, not derived: since BL-084 AP-2 the Hub stores the preview
+        # the Router projected and computes none of its own, so a test that
+        # wants one on the record has to pass one -- exactly as the Router does.
+        preview="Hello World",
         client_root_at_request=CLIENT_ROOT,
     )
 
@@ -443,6 +447,7 @@ def test_create_request_with_content_still_works(confirmation_hub, temp_dir):
         action="write",
         path="test.txt",
         content="Hello World",
+        preview="Hello World",
         client_root_at_request=CLIENT_ROOT,
     )
 
@@ -453,6 +458,39 @@ def test_create_request_with_content_still_works(confirmation_hub, temp_dir):
     assert record.payload_hash is not None
     assert record.preview == "Hello World"
     assert record.payload_bytes == len("Hello World".encode('utf-8'))
+
+
+def test_create_request_stores_the_supplied_preview_verbatim(confirmation_hub):
+    """The Hub is storage, not text policy (BL-084 AP-2).
+
+    It must not re-slice, re-cap or otherwise improve on what it is handed:
+    the projection already happened once, at the Router, against the client's
+    byte budget. A Hub that adjusted it would be the second cut this AP exists
+    to remove.
+    """
+    request_id = confirmation_hub.create_request(
+        client_id="test_client",
+        action="edit",
+        path="test.txt",
+        content="the whole post-edit file, which is NOT the preview",
+        preview="--- a/test.txt\n+++ b/test.txt\n-old\n+new\n",
+        client_root_at_request=CLIENT_ROOT,
+    )
+    record = confirmation_hub.store.get(request_id)
+    assert record.preview == "--- a/test.txt\n+++ b/test.txt\n-old\n+new\n"
+
+
+def test_create_request_without_a_preview_stores_none(confirmation_hub):
+    """No silent fallback to slicing content: a caller that supplies no
+    preview gets none, rather than a second rule quietly filling it in."""
+    request_id = confirmation_hub.create_request(
+        client_id="test_client",
+        action="write",
+        path="test.txt",
+        content="Hello World",
+        client_root_at_request=CLIENT_ROOT,
+    )
+    assert confirmation_hub.store.get(request_id).preview is None
 
 
 def test_approve_request_content_none_skips_payload_hash(confirmation_hub, temp_dir):

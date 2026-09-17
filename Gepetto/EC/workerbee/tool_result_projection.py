@@ -80,6 +80,10 @@ def envelope_to_result(envelope) -> dict[str, Any]:
             d["line_truncated"] = envelope.line_truncated
             d["continuation_hint"] = envelope.continuation_hint
             d["content_char_truncated"] = envelope.content_char_truncated
+            # Same single-read gate as the line metadata: None on a read whose
+            # S1 body carried no sha, so the key is absent rather than null.
+            if envelope.file_sha256 is not None:
+                d["file_sha256"] = envelope.file_sha256
     if envelope.error_type:
         d["error_type"] = envelope.error_type
     if envelope.message:
@@ -487,6 +491,13 @@ def success_envelope_from_200(
             line_truncated=payload["truncated"],
             continuation_hint=hint,
             content_char_truncated=char_cut,
+            # The operand of the next call, not telemetry. access_edit_range
+            # requires base_sha256 and the model cannot compute it, so a read
+            # that does not hand the sha over leaves the only correct value
+            # unreachable -- observed live: the model sent sha256("") and the
+            # edit was refused as stale. Lifted to the envelope rather than
+            # left in `content`, because content is what the char cut eats.
+            file_sha256=payload.get("file_sha256"),
         )
         if char_cut:
             envelope = dataclasses.replace(
@@ -551,6 +562,10 @@ def llm_tool_content(result: dict[str, Any]) -> dict[str, Any]:
     for _read_field in (
         "lines_returned", "total_lines", "line_truncated",
         "continuation_hint", "content_char_truncated",
+        # Decision-relevant, exactly like the line metadata beside it: this is
+        # the value access_edit_range's base_sha256 takes. Dropping it here
+        # would put it in the envelope and still not in the model's context.
+        "file_sha256",
     ):
         if result.get(_read_field) is not None:
             lean[_read_field] = result[_read_field]

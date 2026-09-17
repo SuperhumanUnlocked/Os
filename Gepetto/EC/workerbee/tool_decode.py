@@ -57,6 +57,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 
+from Gepetto.EC.contracts.domains import fileops as _fileops
 from Gepetto.EC.contracts.tool_failure_contract import (
     BASE_DENIED_REASON_FAILURE_CLASS_MAP as _REASON_MAP,
 )
@@ -67,6 +68,8 @@ from Gepetto.EC.contracts.tool_failure_contract import (
     TerminalScope,
     canonical_outcome,
     canonical_terminal_scope,
+    has_canonical_remediation,
+    reason_key,
     remediation_for,
 )
 
@@ -95,6 +98,40 @@ _FAILURE_CLASS_MAP: dict[str, str] = {
     "domain": FailureClass.WRITE_FAILED.value,
     "operation_failed": FailureClass.WRITE_FAILED.value,
     "integrity": FailureClass.WRITE_INTEGRITY_ERROR.value,
+    # BL-084 AP-3. The stale-safe edit and governed Move surfaces answer with
+    # typed reason tokens that the Router puts on the wire AS the
+    # failure_class. They are not enum members by design, so each needs the
+    # same treatment edit_invalid gets: the closed-taxonomy member whose budget
+    # and remediation already say the right thing. Entered when the worker was
+    # granted both verbs (PL R7) -- before that the tokens could not reach this
+    # channel, and an unmapped one lands on the `unknown` sentinel, which stops
+    # the task after a single refusal a caller could have corrected.
+    #
+    # Drift: the file is not what the operation was computed against. Exactly
+    # write_integrity_error -- "rebuild the call against the current content".
+    _fileops.STALE_BASE.name: FailureClass.WRITE_INTEGRITY_ERROR.value,
+    _fileops.SOURCE_CHANGED.name: FailureClass.WRITE_INTEGRITY_ERROR.value,
+    _fileops.DESTINATION_CHANGED.name: FailureClass.WRITE_INTEGRITY_ERROR.value,
+    _fileops.DESTINATION_APPEARED.name: FailureClass.WRITE_INTEGRITY_ERROR.value,
+    # Correctable by changing an argument.
+    _fileops.INVALID_RANGE.name: FailureClass.PATH_VALIDATION_ERROR.value,
+    _fileops.CROSS_DEVICE.name: FailureClass.PATH_VALIDATION_ERROR.value,
+    _fileops.SYMLINK_ENDPOINT.name: FailureClass.PATH_VALIDATION_ERROR.value,
+    _fileops.DESTINATION_EXISTS.name: FailureClass.PATH_VALIDATION_ERROR.value,
+    _fileops.SOURCE_IS_DESTINATION.name: FailureClass.PATH_VALIDATION_ERROR.value,
+    _fileops.DESTINATION_PARENT_MISSING.name: FailureClass.PATH_NOT_FOUND.value,
+    # The call is right and something outside it is in the way: the file must
+    # change first, or a handle must close, or the rights must. write_failed
+    # is the no-auto-retry write class, which is the honest budget for all
+    # three.
+    _fileops.MIXED_NEWLINES.name: FailureClass.WRITE_FAILED.value,
+    _fileops.ENDPOINT_SHARING_VIOLATION.name: FailureClass.WRITE_FAILED.value,
+    _fileops.ENDPOINT_PERMISSION_DENIED.name: FailureClass.WRITE_FAILED.value,
+    # unsupported_platform is DELIBERATELY absent. No member fits a host that
+    # cannot perform the operation at all, and the `unknown` sentinel it falls
+    # to is the correct answer for once: one occurrence, then stop. Mapping it
+    # to a retryable class would have the worker try again on a host that will
+    # never succeed.
 }
 
 _VALID_FAILURE_CLASSES: frozenset[str] = frozenset(fc.value for fc in FailureClass)
@@ -185,6 +222,49 @@ def _classification_for_wire(body: object, failure_class: str) -> str:
     return FailureClass.UNKNOWN.value
 
 
+def _declared_token(body: object) -> str | None:
+    """The declared fileops refusal token this wire body names, or None.
+
+    The Router puts these tokens on the wire AS `failure_class`; a denied-branch
+    body names one in `reason`, bare or prefixed with detail. Same normalisation
+    the MCP adapter's `_declared_reason_token` applies, so both channels read
+    one token out of one wire shape.
+    """
+    if not isinstance(body, dict):
+        return None
+    for field in ("failure_class", "reason"):
+        raw = body.get(field)
+        if not raw:
+            continue
+        token = reason_key(str(raw))
+        if token in _fileops.FAILURE_REASON_BY_NAME:
+            return token
+    return None
+
+
+def _remediation_for_wire(body: object, failure_class: str) -> str | None:
+    """Remediation for a wire failure: the TOKEN's own text when it has one,
+    else the resolved class's.
+
+    BL-084 AP-X-2. The typed refusals are tokens, not FailureClass members, so
+    `_FAILURE_CLASS_MAP` folds each onto the closed-taxonomy member whose BUDGET
+    fits -- stale_base -> write_integrity_error. Keying remediation off that
+    resolved class handed the model the generic integrity line ("Rebuild the
+    call against the file's current content"), which names no argument. The
+    token's own text names the one that must change ("Read the file again and
+    retry with the sha it reports"), and the MCP channel has always emitted it
+    (`mcp_adapter._apply_failure_policy` passes the token). This is the same
+    lookup on this channel.
+
+    `failure_class` is NOT touched: it is the budget-keying field, and the loop
+    policy that governs the retry stays keyed on the taxonomy member.
+    """
+    token = _declared_token(body)
+    if token is not None and has_canonical_remediation(token):
+        return remediation_for(WORKER_PROJECTION, token)
+    return remediation_for(WORKER_PROJECTION, failure_class)
+
+
 def decode_tool_failure(
     status_code: int,
     body: dict,
@@ -232,7 +312,7 @@ def decode_tool_failure(
         failure_class=failure_class,
         outcome=canonical_outcome(failure_class),
         terminal_scope=canonical_terminal_scope(failure_class),
-        remediation=remediation_for(WORKER_PROJECTION, failure_class),
+        remediation=_remediation_for_wire(body, failure_class),
         classification=_classification_for_wire(body, failure_class),
     )
 

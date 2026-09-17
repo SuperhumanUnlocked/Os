@@ -42,7 +42,28 @@ worker_policy:
     # (tool_decode._REASON_MAP). Ops maps new S1 reasons here without an
     # S5 redeploy. Override wins on conflict; base fills the rest.
     # Format:  "<s1_reason_prefix>": "<failure_class>"
-    reason_map: {}
+    #
+    # BL-084 AP-3: the governed Move gate refuses with typed REASON tokens.
+    # They are deliberately not FailureClass members (the enum is closed and
+    # every member must be covered in failure_class_actions below), so without
+    # an entry here each one decodes to the `unknown` sentinel -- n=1, stop --
+    # and the worker would end a task on the first destination_exists, which a
+    # caller fixes by choosing another name. Each maps to the closed-taxonomy
+    # member whose BUDGET and REMEDIATION already say the right thing.
+    #
+    # The error-branch tokens (drift, cross-device, permission) are the same
+    # problem on the other branch and are mapped in tool_decode's
+    # _FAILURE_CLASS_MAP; reason_map only reaches the denied branch.
+    reason_map:
+      # correctable by changing an argument -> the error-family class whose
+      # budget is same_call_signature n=3 (identical re-submits capped, a
+      # corrected call still runs).
+      destination_exists: path_validation_error
+      source_is_destination: path_validation_error
+      symlink_endpoint: path_validation_error
+      # nothing exists at the destination's parent -- the not-found class says
+      # exactly that, and its remediation names the path argument to correct.
+      destination_parent_missing: path_not_found
     # failure_class -> {retry, budget}. Governed by MK, consumed by S5
     # LoopControlState (AP-4). Reset semantics are structural per budget.kind
     # (NOT here): same_failure_class never resets, same_call_signature resets
@@ -111,4 +132,6 @@ worker_policy:
         - access_write
         - access_append
         - access_edit
+        - access_edit_range
+        - access_move
         - access_delete

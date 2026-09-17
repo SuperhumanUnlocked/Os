@@ -187,7 +187,7 @@ HOLES = [c for c in MATRIX if not c.applicable]
 
 
 def test_matrix_covers_every_tool_and_projection() -> None:
-    assert len(CAT) == 15
+    assert len(CAT) == 17
     assert set(facet_model.PROJECTIONS) == {MCP, WORKER}
     assert {c.tool for c in MATRIX} <= set(CAT)
     assert {c.projection for c in MATRIX} == {MCP, WORKER}
@@ -206,13 +206,16 @@ def test_every_hole_is_justified_by_declared_topology() -> None:
 
 
 def test_holes_are_exactly_the_declared_topology_consequences() -> None:
-    """Restated independently: the only holes are access_poll (MCP-only tool)
-    and the two mcp_extra_params, all on the worker side."""
+    """Restated independently: the only holes are the MCP-only meta tool
+    (access_poll) and the two mcp_extra_params, all on the worker side."""
     assert {c.projection for c in HOLES} == {WORKER}
     off_channel = {c.tool for c in HOLES if c.hole_reason == HOLE_TOOL_OFF_CHANNEL}
     mcp_only = {
         (c.tool, c.param) for c in HOLES if c.hole_reason == HOLE_MCP_ONLY_PARAM
     }
+    # access_edit_range left this set at BL-084 AP-3: PL R7 made the worker
+    # grant AP-1 had deferred, and access_move arrived on all three channels,
+    # so access_poll is once again the only off-channel tool.
     assert off_channel == {"access_poll"}
     assert mcp_only == {
         ("access_tree", "exclude_patterns"),

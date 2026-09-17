@@ -98,8 +98,9 @@ class TestReductionOnly:
             remaining = remaining[remaining.index(sentence) + 1:]
 
     def test_every_worker_tool_is_covered(self) -> None:
-        # 14 worker tools; access_poll is MCP-only and has no canonical twin.
-        assert len(_both_channel_tools()) == 14
+        # 16 worker tools since BL-084 AP-3 (PL R7 granted both new verbs);
+        # access_poll is MCP-only and has no canonical twin.
+        assert len(_both_channel_tools()) == 16
 
 
 class TestMcpHouseRules:
