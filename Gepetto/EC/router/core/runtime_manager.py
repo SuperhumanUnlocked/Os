@@ -55,6 +55,7 @@ from ._agent_helpers import (
     resolve_via_agent as _resolve_via_agent,
 )
 from ._health import (
+    HealthVerdict,
     health_poll,
     warmup,
 )
@@ -637,7 +638,7 @@ class RuntimeManager:
         logger.info("Readiness confirmed for attached runtime %s", profile.id)
         return self._readiness
 
-    async def _readiness_health(self, profile: ProfileConfig) -> str:
+    async def _readiness_health(self, profile: ProfileConfig) -> HealthVerdict:
         """Bounded health poll. Returns health_poll's VERDICT, or TIMEOUT when
         the wall-clock budget runs out first.
 
@@ -1516,7 +1517,7 @@ class RuntimeManager:
     # Health Polling (delegates to _health module)
     # =========================================================================
 
-    async def _health_poll(self, profile: ProfileConfig) -> str:
+    async def _health_poll(self, profile: ProfileConfig) -> HealthVerdict:
         """Poll health endpoint with backoff. Delegates to _health.health_poll."""
         self._set_state(HeavyState.CHECKING, "Starting health checks...")
         health_config = self.config.runtimes.heavy.health_defaults

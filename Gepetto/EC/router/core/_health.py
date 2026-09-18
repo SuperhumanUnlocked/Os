@@ -32,13 +32,23 @@ Health polling and warmup — stateless functions for RuntimeManager.
 
 import asyncio
 import logging
-from typing import Callable, Optional
+from typing import Callable, Literal, Optional
 
 import httpx2
 
 from ._agent_helpers import agent_get
 
 logger = logging.getLogger(__name__)
+
+
+# The complete verdict domain of `health_poll`, declared once and shared by every
+# hop that carries it. This module is the producer, so it owns the domain.
+#
+# `Literal`, not `Enum` (TRB round C): the values stay ordinary `str` objects, so
+# every existing `== "READY"` comparison keeps working byte-identically. A plain
+# `Enum` would make those comparisons silently False -- which is BL-143's failure
+# mode, reintroduced by the repair meant to prevent it.
+HealthVerdict = Literal["READY", "TIMEOUT", "CANCELLED", "CONTAINER_EXITED"]
 
 
 async def is_container_running(
@@ -96,7 +106,7 @@ async def health_poll(
     timeout: int,
     cancel_fn: Callable[[], bool],
     progress_fn: Optional[Callable[[int, int, int], None]] = None,
-) -> tuple[str, int, int]:
+) -> tuple[HealthVerdict, int, int]:
     """
     Poll health endpoint with backoff intervals.
 
