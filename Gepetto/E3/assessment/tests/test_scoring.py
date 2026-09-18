@@ -507,6 +507,82 @@ def test_remaining_scorer_oracles(label, task_id, before, text, calls):
 
 
 # --------------------------------------------------------------------------
+# v1-operational-correctness-anchor -- BL-149 AP-1
+#
+# The operational scorer reads its oracle as a sequence. Two things have to
+# hold at once: the shipped oracle (a frozen TUPLE) keeps scoring exactly as it
+# did, and an oracle that is not a sequence is refused instead of being spread
+# by `list()` and silently scored.
+# --------------------------------------------------------------------------
+
+OPERATIONAL = "v1-operational-correctness-anchor"
+
+
+def oracle_replaced(item, expected):
+    """The admitted task with its whole oracle replaced, not merged.
+
+    `variant` merges into a keyed oracle; this task's oracle is a JSON array,
+    so a wrong-shape case has to replace it outright.
+    """
+    return AssessmentTask.create(
+        task_id=item.task_id,
+        task_version=item.task_version,
+        dimension=item.dimension,
+        inputs=plain(item.inputs),
+        assets=plain(item.assets),
+        expected=expected,
+    )
+
+
+def test_the_operational_oracle_is_a_frozen_tuple_and_still_scores_both_ways():
+    """The admitted shape, pinned: `_freeze_json` stores a JSON array as a tuple.
+
+    A guard written as `isinstance(expected, list)` would refuse every real run,
+    so the tuple is asserted here and both verdicts are re-proved -- the shape
+    check must not have moved a single scoring outcome.
+    """
+    item = task(OPERATIONAL)
+    assert isinstance(item.expected, tuple)
+    assert item.expected == ("b", "c")
+
+    _, passing = score(OPERATIONAL, text='["b","c"]')
+    assert passing.status is EvaluationStatus.PASS
+    _, failing = score(OPERATIONAL, text='["c","b"]')
+    assert failing.status is EvaluationStatus.FAIL
+
+
+@pytest.mark.parametrize(
+    ("label", "expected"),
+    [
+        ("absent", None),
+        ("textual", "bc"),
+        ("scalar", 7),
+        ("keyed", {"ids": ["b", "c"]}),
+    ],
+)
+def test_an_unscoreable_operational_oracle_refuses_to_evaluate(label, expected):
+    """Fail closed: an oracle that is not a sequence is never scored as a pass."""
+    widened = oracle_replaced(task(OPERATIONAL), expected)
+    with pytest.raises(AssessmentEvaluationError, match="no sequence oracle"):
+        evaluate_task(task=widened, result=result(widened, text='["b","c"]'))
+
+
+def test_a_textual_operational_oracle_can_never_pass_a_matching_answer():
+    """The exact false PASS the sequence guard closes.
+
+    `list("bc")` is `["b", "c"]`. An oracle that lost its array shape and became
+    the string "bc" therefore compared EQUAL to a model answer of `["b","c"]`
+    and scored PASS on a task it never admitted. The comparison is asserted
+    first so the reason the guard exists cannot be edited away by accident.
+    """
+    assert list("bc") == ["b", "c"]
+
+    widened = oracle_replaced(task(OPERATIONAL), "bc")
+    with pytest.raises(AssessmentEvaluationError, match="no sequence oracle"):
+        evaluate_task(task=widened, result=result(widened, text='["b","c"]'))
+
+
+# --------------------------------------------------------------------------
 # v1-constraint-preservation-json, rule 2 -- BL-134 AP-10-P WO-12
 #
 # Rule 2 is a CONJUNCTION, not a spelling: a prohibition marker, the

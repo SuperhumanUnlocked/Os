@@ -1054,9 +1054,14 @@ class InspectExecutionEngine:
         completed_at = (
             getattr(sample, "completed_at", None) if sample is not None else None
         ) or getattr(stats, "completed_at", None)
-        if not all(
-            isinstance(item, str) and item
-            for item in (run_id, started_at, completed_at)
+        # Spelled out per name rather than as `all(...)` over a generator: the
+        # guard is unchanged -- each must be a non-empty `str` -- but a checker
+        # reads this form as narrowing all three to `str` for the
+        # `AssessmentResult.create` call below, whose parameters are strict.
+        if not (
+            isinstance(run_id, str) and run_id
+            and isinstance(started_at, str) and started_at
+            and isinstance(completed_at, str) and completed_at
         ):
             raise AssessmentExecutionError(
                 "Inspect log lacks canonical run or timing identity"

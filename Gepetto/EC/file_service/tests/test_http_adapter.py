@@ -29,12 +29,16 @@ create_app() factory (no inline FastAPI apps): IP allowlist, IP→client-ID
 binding, header-first identity, read/write governance, policy enforcement.
 """
 
+import asyncio
+import json
 import shutil
+import sys
 import tempfile
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from starlette.requests import Request
 
 # Import the factory from the real adapter
 try:
@@ -1317,3 +1321,102 @@ class TestHttpDefaultOmitsDiagnostics(TestHTTPAdapter):
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+# ==============================================================================
+# BL-149 AP-1: an unresolvable peer is denied before the allowlist is asked.
+#
+# `request.client` is `Address | None` -- Starlette leaves it None when the
+# transport reports no peer. `ip_allowlisted(mk_store, client_ip: str)` takes a
+# `str`, so the peer has to be resolved and refused BEFORE that call, on both
+# middleware paths: the module-level `app` and the one `create_app` wires.
+# ==============================================================================
+
+# The module object the app was actually built from, so the patch below lands on
+# the same globals the middleware reads (this file imports create_app through a
+# try/except that can resolve either spelling).
+_adapter = sys.modules[create_app.__module__]
+
+
+class TestNoPeerFailsClosed:
+
+    def setup_method(self):
+        self.temp_dir = tempfile.mkdtemp()
+        self.workspace = Path(self.temp_dir)
+        self.config_dir = self.workspace / "config"
+        self.config_dir.mkdir()
+        (self.workspace / "data").mkdir()
+        apply_access_migrations(self.workspace / "data" / "access.db")
+        self.governance_db = provision_test_governance_db(
+            self.workspace,
+            default_workspace_root=self.workspace,
+            activate=[
+                SlotActivation(
+                    slot="internal_0",
+                    read_auto_approve=True,
+                    write_auto_approve=True,
+                ),
+            ],
+            filename="governance_no_peer.db",
+        )
+        seed_ip_bindings(self.governance_db, {"internal_0": ["127.0.0.1"]})
+        self.app = create_app(self.config_dir, mk_db_path=self.governance_db)
+
+    def teardown_method(self):
+        shutil.rmtree(self.temp_dir)
+
+    def _peerless_request(self):
+        """A request whose transport reported no peer: the scope has no `client`."""
+        return Request({
+            "type": "http",
+            "method": "GET",
+            "path": "/files",
+            "headers": [],
+            "query_string": b"",
+            "app": self.app,
+        })
+
+    def _wired_dispatch(self, name):
+        """The real closure `create_app` registered, taken off the built app."""
+        return next(
+            mw.kwargs["dispatch"]
+            for mw in self.app.user_middleware
+            if getattr(mw.kwargs.get("dispatch"), "__name__", None) == name
+        )
+
+    @pytest.mark.parametrize("path", ["global_app", "create_app"])
+    def test_a_request_with_no_peer_is_denied_before_the_allowlist(
+        self, path, monkeypatch
+    ):
+        reached = {"allowlist": False, "downstream": False}
+
+        def never_asked(mk_store, client_ip):
+            reached["allowlist"] = True
+            raise AssertionError(
+                "ip_allowlisted must not be reached without a resolved peer"
+            )
+
+        async def never_called(_request):
+            reached["downstream"] = True
+            raise AssertionError(
+                "the route behind the middleware must not be reached"
+            )
+
+        monkeypatch.setattr(_adapter, "ip_allowlisted", never_asked)
+
+        middleware = (
+            _adapter.ip_allowlist_middleware if path == "global_app"
+            else self._wired_dispatch("_ip_allowlist")
+        )
+
+        request = self._peerless_request()
+        assert request.client is None
+
+        response = asyncio.run(middleware(request, never_called))
+
+        assert response.status_code == 403
+        assert json.loads(bytes(response.body)) == {
+            "status": "denied",
+            "reason": "client address unavailable",
+        }
+        assert reached == {"allowlist": False, "downstream": False}

@@ -53,6 +53,7 @@ import logging
 import sqlite3
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Sequence, TypeVar
 
 import httpx2
 import uvicorn
@@ -262,8 +263,16 @@ def _selection_key(instance) -> tuple[int, int, str]:
     )
 
 
-def select_instance(instances):
-    """Pick the routing instance for a model. Returns None only for an empty list.
+_Instance = TypeVar("_Instance")
+
+
+def select_instance(instances: Sequence[_Instance]) -> _Instance | None:
+    """Pick the routing instance for a model. Returns None only for an empty sequence.
+
+    `Sequence`, not `Iterable`: the caller guards emptiness with `if not
+    instances` and reports `len(instances)`, neither of which is meaningful for
+    a one-shot iterator -- a generator would pass that guard and then select
+    from nothing.
 
     Deterministic by construction: the third criterion is a unique primary key,
     so the same input always yields the same choice regardless of input order.
@@ -642,6 +651,18 @@ async def execute(
 
             # RUNNING first, then runtime priority, then runtime_profile_id.
             instance = select_instance(instances)
+            if instance is None:
+                # Unreachable: `instances` is non-empty (the 404 above returned
+                # otherwise) and select_instance returns None only for an empty
+                # sequence. Stated rather than assumed, so the invariant is
+                # enforced in production instead of asserted away -- and so the
+                # non-None proof is carried by code rather than by a comment.
+                # The outer handler captures this as `internal_error` and
+                # re-raises it unchanged.
+                raise RuntimeError(
+                    f"select_instance returned None for {len(instances)} "
+                    f"candidate(s) of model_id '{req.model_id}'"
+                )
             if not is_running(instance):
                 # Ordinary during startup and model switching, but it means the
                 # governance bundle below — context_limit included — describes a

@@ -1123,7 +1123,7 @@ class RuntimeManager:
     async def load_profile(
         self,
         profile_id: str,
-        overrides: dict = None
+        overrides: dict | None = None
     ) -> dict:
         """
         Load a Heavy profile with C3 parameter resolution.

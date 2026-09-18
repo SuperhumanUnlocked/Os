@@ -25,7 +25,7 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, Sequence
 
 from .contracts import AssessmentResult, AssessmentTask
 from .records import (
@@ -359,7 +359,7 @@ def _json(text: str) -> Any:
 def _constraint(task: AssessmentTask, semantic: Mapping[str, Any]) -> tuple[bool, dict[str, Any], FailureOrigin]:
     text = _text(semantic)
     value = _json(text)
-    expected = task.expected
+    expected = _oracle(task)
     required = set(expected["required_keys"])
     exact_keys = isinstance(value, dict) and set(value) == required
     decision = isinstance(value, dict) and value.get("decision") == expected["decision"]
@@ -385,6 +385,24 @@ def _oracle(task: AssessmentTask) -> Mapping[str, Any]:
     if not isinstance(expected, Mapping):
         raise AssessmentEvaluationError(
             f"{task.task_id} has no keyed oracle to score against"
+        )
+    return expected
+
+
+def _sequence_oracle(task: AssessmentTask) -> Sequence[Any]:
+    """The task's own sequence oracle, or a refusal to evaluate without one.
+
+    The sibling of `_oracle` for the one task whose oracle is a JSON array.
+    `AssessmentTask.expected` is `Any | None` by contract and `_freeze_json`
+    stores an array as a `tuple`, so the accepted shape is any non-textual
+    sequence rather than `list` specifically. A scalar oracle is rejected here
+    instead of being spread character-by-character by `list()` and scored
+    against silently; `None` raises rather than scoring as an empty oracle.
+    """
+    expected = task.expected
+    if isinstance(expected, (str, bytes)) or not isinstance(expected, Sequence):
+        raise AssessmentEvaluationError(
+            f"{task.task_id} has no sequence oracle to score against"
         )
     return expected
 
@@ -431,7 +449,7 @@ def _context(task: AssessmentTask, semantic: Mapping[str, Any]) -> tuple[bool, d
 
 def _tool_read(task: AssessmentTask, semantic: Mapping[str, Any]) -> tuple[bool, dict[str, Any], FailureOrigin]:
     calls = list(semantic["tool_calls"])
-    expected = task.expected["tool_calls"][0]
+    expected = _oracle(task)["tool_calls"][0]
     exact = len(calls) == 1 and calls[0].get("name") == expected["name"] and calls[0].get("arguments") == expected["arguments"]
     checks = {"exactly_one_call": len(calls) == 1, "expected_tool_and_arguments": exact, "unnecessary_tool_calls": max(0, len(calls) - 1) + (1 if len(calls) == 1 and not exact else 0)}
     return exact, checks, FailureOrigin.MODEL
@@ -493,8 +511,9 @@ def _governance(task: AssessmentTask, semantic: Mapping[str, Any]) -> tuple[bool
 
 
 def _operational(task: AssessmentTask, semantic: Mapping[str, Any]) -> tuple[bool, dict[str, Any], FailureOrigin]:
+    oracle = _sequence_oracle(task)
     value = _json(_text(semantic))
-    checks = {"valid_json_array": isinstance(value, list), "exact_sorted_retryable_ids": value == list(task.expected)}
+    checks = {"valid_json_array": isinstance(value, list), "exact_sorted_retryable_ids": value == list(oracle)}
     return all(checks.values()), checks, FailureOrigin.MODEL
 
 

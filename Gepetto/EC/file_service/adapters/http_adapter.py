@@ -121,7 +121,15 @@ async def ip_allowlist_middleware(request: Request, call_next):
     if request.url.path == "/health":
         return await call_next(request)
 
-    client_ip = request.client.host
+    # `request.client` is `Address | None` -- a peer Starlette could not resolve
+    # denies here rather than reaching `ip_allowlisted`, whose `client_ip` is
+    # `str`. Fail-closed: an unidentifiable peer cannot be on the allowlist.
+    client_ip = getattr(request.client, "host", None)
+    if client_ip is None:
+        return JSONResponse(
+            status_code=403,
+            content={"status": "denied", "reason": "client address unavailable"}
+        )
     mk_store = request.app.state.access_service.mk_store
 
     if not ip_allowlisted(mk_store, client_ip):
@@ -226,8 +234,8 @@ def _register_ops_routes():
 
 
 def create_app(
-    config_dir: Path = None,
-    mk_db_path: Path = None,
+    config_dir: Path | None = None,
+    mk_db_path: Path | None = None,
 ) -> FastAPI:
     """Factory for testable app instances — injects a custom config dir.
 
@@ -271,7 +279,12 @@ def create_app(
     async def _ip_allowlist(request: Request, call_next):
         if request.url.path == "/health":
             return await call_next(request)
-        client_ip = request.client.host
+        client_ip = getattr(request.client, "host", None)
+        if client_ip is None:
+            return JSONResponse(
+                status_code=403,
+                content={"status": "denied", "reason": "client address unavailable"}
+            )
         mk_store = request.app.state.access_service.mk_store
         if not ip_allowlisted(mk_store, client_ip):
             return JSONResponse(

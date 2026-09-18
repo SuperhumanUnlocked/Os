@@ -314,8 +314,8 @@ class AccessService:
 
     def __init__(
         self,
-        config_dir: str = None,
-        mk_db_path: str = None,
+        config_dir: str | Path | None = None,
+        mk_db_path: str | Path | None = None,
         *,
         run_startup_maintenance: bool = False,
     ):
