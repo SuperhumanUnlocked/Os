@@ -326,3 +326,58 @@ class TestCli:
         assert rc == 0
         data = json.loads(spec.baseline_path.read_text(encoding="utf-8"))
         assert len(data["tables"]["widgets"]["rows"]) == 1
+
+
+# === BL-149 AP-3: a duplicate mapping key is refused, not resolved ===
+
+def test_load_manifest_refuses_a_duplicate_key(tmp_path):
+    """Owner semantics: raise. `load_manifest` has no fallback and wraps nothing.
+
+    Written as raw text on purpose — `yaml.safe_dump` cannot emit a duplicate
+    key, so no dict-based fixture can express this bug.
+    """
+    p = tmp_path / "classification_manifest.yaml"
+    p.write_text(
+        "classification_manifest:\n"
+        "  db_role: owner\n"
+        "  schema_owner: persistence\n"
+        "  tables:\n"
+        "    - table: secrets\n"
+        "      table_class: RESTRICTED\n"
+        "      table_class: PUBLIC\n"
+        "      columns: []\n",
+        encoding="utf-8",
+    )
+
+    # What the old behaviour did: silently downgrade the classification.
+    assert yaml.safe_load(p.read_text(encoding="utf-8"))[
+        "classification_manifest"]["tables"][0]["table_class"] == "PUBLIC"
+
+    with pytest.raises(yaml.YAMLError, match="duplicate key 'table_class'"):
+        load_manifest(p)
+
+
+def test_load_manifest_still_reports_a_duplicate_table_entry(tmp_path):
+    """The pre-existing list-level guard keeps its own error. Strictness is additive.
+
+    These are different defects: two list entries naming one table (caught by
+    `parse_manifest`) versus one mapping declaring a key twice (caught by the
+    loader, which is what the entry-level guard could never see).
+    """
+    p = tmp_path / "classification_manifest.yaml"
+    p.write_text(
+        "classification_manifest:\n"
+        "  db_role: owner\n"
+        "  schema_owner: persistence\n"
+        "  tables:\n"
+        "    - table: t\n"
+        "      table_class: PUBLIC\n"
+        "      columns: []\n"
+        "    - table: t\n"
+        "      table_class: PUBLIC\n"
+        "      columns: []\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ManifestParseError, match="duplicate table entry"):
+        load_manifest(p)

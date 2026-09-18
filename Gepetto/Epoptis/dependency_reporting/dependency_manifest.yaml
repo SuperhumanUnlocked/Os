@@ -157,6 +157,14 @@
 #   VENDOR digest OF THE INSTALLED EXECUTABLE could, and for both vendor
 #   binaries in this manifest no such digest is published at all.
 #
+#   NO VERIFICATION CAPABILITY IS PLANNED, and `not_pinned` is therefore a
+#   standing state rather than a pending one. Gepetto verifies a published
+#   DIGEST; it has adopted no tooling for any richer attestation, such as the
+#   sigstore bundle the tunnel-client row describes, and no BL carries that
+#   adoption — BL-151 closed RELEASED on 2026-09-17 with no successor. Read
+#   these keys as a record of what is and is not attested today, never as a
+#   gap awaiting a capability. Corrected under BL-149 AP-3.
+#
 # VERIFICATION
 #   Every row in this file was probed live on the ASUS ProArt host on
 #   2026-08-16; per-row evidence is in the AP-4a lane-1 report. Values here are
@@ -442,16 +450,30 @@ dependencies:
     # Second, independent vendor assertion about the SAME archive. winget's
     # digest and this one are published by different parties (Microsoft's
     # package index vs the Caddy project), so agreement between them is real
-    # corroboration rather than one source quoted twice. This is also the only
-    # SIGNED digest in the chain: the checksums file ships sigstore `.sig` and
-    # `.pem` sidecars. Recorded because it exists and is stronger than what the
-    # acquisition path uses — not because anything here consumes it yet.
+    # corroboration rather than one source quoted twice.
+    #
+    # SIGNATURE COVERAGE, corrected under BL-149 AP-3. This comment previously
+    # said the signing reached the archive only through the checksums file. It
+    # does not: the vendor signs the PINNED ARCHIVE DIRECTLY, publishing
+    # caddy_2.11.4_windows_amd64.zip.sig with certificate
+    # caddy_2.11.4_windows_amd64.zip.pem beside the asset. The checksums file
+    # carries its own sidecars as well, but that route reaches the archive one
+    # indirection away — sign the list, trust the entry — whereas these sidecars
+    # attest the exact bytes this row pins. The row's supply-chain position was
+    # understated, which is the same class of error BL-150 corrected on the
+    # tunnel-client row in the opposite direction.
+    #
+    # Recorded because it exists and is stronger than what the acquisition path
+    # uses. Nothing here consumes it, and NO CAPABILITY TO CONSUME IT IS
+    # PLANNED — see the INTEGRITY EVIDENCE note above. The flag below stays
+    # false regardless: the signature covers the archive, and the extracted
+    # caddy.exe still has no vendor digest of any kind.
     vendor_attested_digests:
       - algorithm: sha512
         value: "cd5ccfd86a4b40732cf715890d0dca5bf3f63adefec5a7914de85adf240c60ce7e5d2791631b88ef9758e46b23bb1730e020b9c5d696889740b284ffd4788e35"
         artifact_kind: archive
         artifact_name: "caddy_2.11.4_windows_amd64.zip"
-        provenance: "caddyserver/caddy release asset caddy_2.11.4_checksums.txt (42 entries, sha512), signed by sidecar caddy_2.11.4_checksums.txt.sig with caddy_2.11.4_checksums.txt.pem"
+        provenance: "caddyserver/caddy release asset caddy_2.11.4_checksums.txt (42 entries, sha512), itself signed by sidecar caddy_2.11.4_checksums.txt.sig with caddy_2.11.4_checksums.txt.pem; the pinned archive is additionally signed in its own right by caddy_2.11.4_windows_amd64.zip.sig with caddy_2.11.4_windows_amd64.zip.pem"
         covers_installed_executable: false
     # NOT vendor truth. winget's portable install index records a sha256 per
     # extracted file; the value below is that record, and today's on-disk hash
@@ -557,12 +579,21 @@ dependencies:
     # exists to prevent. Recorded so the next reader inherits the correction and
     # not the claim.
     #
-    # The key stays omitted because Gepetto cannot yet VERIFY such a bundle:
-    # no sigstore verification tooling is adopted, and the bundle is not held
+    # The key stays omitted because Gepetto cannot VERIFY such a bundle: no
+    # sigstore verification tooling is adopted, and the bundle is not held
     # locally. Recording a digest this instrument cannot check would assert
-    # exactly the verification it has not performed. Adopting that capability
-    # is tracked by BL-151; until it lands, this row carries the local witness
-    # below and nothing stronger.
+    # exactly the verification it has not performed.
+    #
+    # NO VERIFICATION CAPABILITY IS PLANNED. This comment previously said the
+    # capability was tracked by BL-151; BL-151 closed RELEASED on 2026-09-17
+    # with no successor carrying it, so that sentence had become a promise
+    # nobody owned — the reader inherited an expectation of coverage that was
+    # not coming. Corrected under BL-149 AP-3. This row's supply-chain position
+    # rests on expected_sha alone: the pinned ARCHIVE is checked against a
+    # vendor digest, the extracted executable is not, and the local witness
+    # below is drift evidence rather than verification. If that ever changes,
+    # it will be because a BL adopted the tooling, not because this comment
+    # anticipated one.
     #
     # This row's witness is WEAKER than caddy's in a way that matters: caddy's
     # was written by the installer at extraction time, this one was measured by

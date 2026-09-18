@@ -57,7 +57,6 @@ from typing import Sequence, TypeVar
 
 import httpx2
 import uvicorn
-import yaml
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
@@ -70,6 +69,7 @@ from Gepetto.config.models import (
     RuntimeTargetConfig,
     ServiceEndpoint,
 )
+from Gepetto.config.yaml_strict import strict_safe_load
 
 # Registry import (AD-3.8 amended — shared infra OK). Same package deployment
 # as M²; a missing module breaks imports elsewhere first, so no optional-import.
@@ -134,7 +134,7 @@ def load_worker_policy(policies_dir: Path | None = None) -> dict:
         logger.warning("worker_policy.yaml not found: %s", path)
         return {}
     with open(path, encoding="utf-8") as f:
-        raw = yaml.safe_load(f)
+        raw = strict_safe_load(f)
     return raw.get("worker_policy", {})
 
 
@@ -145,7 +145,7 @@ def load_worker_instructions(policies_dir: Path | None = None) -> dict:
         logger.warning("worker_instructions.yaml not found: %s", path)
         return {}
     with open(path, encoding="utf-8") as f:
-        raw = yaml.safe_load(f)
+        raw = strict_safe_load(f)
     return raw.get("worker_instructions", {})
 
 

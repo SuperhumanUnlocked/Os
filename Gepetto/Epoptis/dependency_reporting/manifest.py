@@ -39,8 +39,58 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from yaml.constructor import ConstructorError
+from yaml.nodes import MappingNode
 
 from .constraints import AnchorError, anchor_of
+
+_MERGE_TAG = "tag:yaml.org,2002:merge"
+
+
+class _StrictSafeLoader(yaml.SafeLoader):
+    """``SafeLoader`` that refuses a mapping declaring one key twice.
+
+    A deliberate local copy of ``Gepetto.config.yaml_strict``. Epoptis observes
+    the rest of the system and imports nothing from it — the package has no
+    cross-domain edges at all — and one small duplicated loader is a cheaper
+    price than the first such edge, which the Target-Architecture §11.2 import
+    direction has not been ruled on (BL-148). Revisit when it is.
+
+    Duplicate keys matter here for the same reason as everywhere else, plus one
+    local reason: check ``2-unique-ids`` compares ids across the dependencies
+    *list*, so a key written twice inside one row collapses before that check
+    can see the collision.
+    """
+
+    def construct_mapping(
+        self, node: MappingNode, deep: bool = False
+    ) -> dict[Any, Any]:
+        # Checked before flattening: a merge key plus an explicit key of the
+        # same name is valid YAML in which the explicit one wins, not a
+        # duplicate, and after flattening the two are indistinguishable.
+        seen: dict[Any, int] = {}
+        for key_node, _ in node.value:
+            if key_node.tag == _MERGE_TAG:
+                continue
+            key = self.construct_object(key_node, deep=deep)
+            try:
+                hash(key)
+            except TypeError:
+                continue
+            first = seen.get(key)
+            if first is not None:
+                raise ConstructorError(
+                    "while constructing a mapping",
+                    node.start_mark,
+                    f"found duplicate key {key!r} (first declared on line {first})",
+                    key_node.start_mark,
+                )
+            seen[key] = key_node.start_mark.line + 1
+
+        # Load-bearing: without it `<<` reaches the constructor as an ordinary
+        # key and every merge document fails to parse.
+        self.flatten_mapping(node)
+        return super().construct_mapping(node, deep=deep)
 
 # A citation that ends in a position rather than a name. Banned since BL-133
 # AP-2: the form was false in five of twenty-one entries when BL-132 audited it,
@@ -149,7 +199,7 @@ class Manifest:
 def _check_1_parses(path: Path) -> tuple[str, dict[str, Any]]:
     raw = path.read_text(encoding="utf-8")
     try:
-        doc = yaml.safe_load(raw)
+        doc = yaml.load(raw, Loader=_StrictSafeLoader)
     except yaml.YAMLError as exc:
         raise ManifestError("1-yaml-parse", f"{path.name} is not valid YAML: {exc}") from exc
     if not isinstance(doc, dict) or "meta" not in doc or "dependencies" not in doc:

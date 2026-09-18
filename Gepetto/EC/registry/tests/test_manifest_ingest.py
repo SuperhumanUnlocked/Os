@@ -1217,3 +1217,47 @@ class TestOverlayIdempotency:
         assert row.endpoint == "http://127.0.0.1:8001"
         assert row.health_url == "http://127.0.0.1:8001/v1/models"
         assert report.written[0].projection_evidence["endpoint_port"] == 8103
+
+
+# === BL-149 AP-3: duplicate keys in frozen launch truth ===
+
+def test_load_manifest_refuses_a_duplicate_key(tmp_path):
+    """Owner semantics unchanged: `yaml.YAMLError` still becomes `ManifestIngestError`.
+
+    This path writes frozen launch truth onto canonical Registry rows, so a
+    silently overridden value becomes canonical state under a `FROZEN` label.
+    """
+    p = tmp_path / "manifest.yaml"
+    p.write_text(
+        "profiles:\n"
+        "  - profile_key: p1\n"
+        "    state: FROZEN\n"
+        "    state: DRAFT\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ManifestIngestError, match="manifest unreadable") as excinfo:
+        load_manifest(p)
+    assert "duplicate key 'state'" in str(excinfo.value)
+
+
+def test_load_addendum_refuses_a_duplicate_key(tmp_path):
+    """Same translation for the evidence overlay.
+
+    The overlay exists so that every recovered value carries provenance; a
+    duplicate silently rewrites the value or the `source` that vouches for it.
+    """
+    from Gepetto.EC.registry.manifest_ingest import load_addendum
+
+    p = tmp_path / "addendum.yaml"
+    p.write_text(
+        "profiles:\n"
+        "  - profile_key: p1\n"
+        "    source: measured\n"
+        "    source: guessed\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ManifestIngestError, match="addendum unreadable") as excinfo:
+        load_addendum(p)
+    assert "duplicate key 'source'" in str(excinfo.value)

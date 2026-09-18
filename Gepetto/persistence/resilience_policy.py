@@ -49,6 +49,8 @@ from typing import Literal
 
 import yaml
 
+from Gepetto.config.yaml_strict import strict_safe_load
+
 logger = logging.getLogger(__name__)
 
 # Canonical MK policy location (Gepetto/MK/policies/resilience_policy.yaml).
@@ -356,6 +358,10 @@ def load_resilience_policy(path: Path | None = None) -> PolicyLoadResult:
     YAML / failed validation engages ``DEFAULT_FAIL_CLOSED_POLICY`` and is
     recorded in ``faults`` with ``source="fallback"``. ``path`` defaults to the
     canonical MK location.
+
+    A mapping that declares one key twice counts as invalid YAML and takes the
+    ``INVALID_YAML`` fallback. Previously the duplicate resolved silently and a
+    dropped policy field never reached this fallback at all.
     """
     path = Path(path) if path is not None else _DEFAULT_POLICY_PATH
 
@@ -379,7 +385,7 @@ def load_resilience_policy(path: Path | None = None) -> PolicyLoadResult:
         return _fallback(PolicyLoadFault.UNREADABLE, str(e))
 
     try:
-        raw = yaml.safe_load(text)
+        raw = strict_safe_load(text)
     except yaml.YAMLError as e:
         return _fallback(PolicyLoadFault.INVALID_YAML, str(e))
 

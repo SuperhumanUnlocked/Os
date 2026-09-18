@@ -244,3 +244,61 @@ class TestCli:
         assert "source: fallback" in out
         assert "missing_file" in out
         assert "version: builtin-safe-default" in out
+
+
+# === BL-149 AP-3: a duplicate key takes the fallback, it does not raise ===
+
+def test_duplicate_key_engages_the_fallback_and_never_raises(tmp_path):
+    """Owner semantics: fail closed, never raise. The docstring contract holds.
+
+    This loader runs at bootstrap before M2 is up, so a raise here is a dead
+    immune system rather than a loud one. Strictness must reach it as an
+    ordinary INVALID_YAML fault and nothing more.
+    """
+    p = tmp_path / "resilience_policy.yaml"
+    p.write_text(
+        "resilience_policy:\n"
+        "  policy_version: 1\n"
+        "  policy_version: 2\n",
+        encoding="utf-8",
+    )
+
+    result = load_resilience_policy(p)  # must not raise
+
+    assert result.source == "fallback"
+    assert result.faults == (PolicyLoadFault.INVALID_YAML,)
+    assert result.policy == DEFAULT_FAIL_CLOSED_POLICY
+
+
+def test_duplicate_key_that_drops_a_whole_section_still_never_raises(tmp_path):
+    """The case that used to bypass the fallback entirely.
+
+    A duplicated section key discarded the first block silently, so the policy
+    arrived one field short without ever being treated as a load failure.
+    """
+    p = tmp_path / "resilience_policy.yaml"
+    p.write_text(
+        "resilience_policy:\n"
+        "  policy_version: 1\n"
+        "  classes:\n"
+        "    ok: boot\n"
+        "resilience_policy:\n"
+        "  policy_version: 1\n",
+        encoding="utf-8",
+    )
+
+    result = load_resilience_policy(p)  # must not raise
+
+    assert result.source == "fallback"
+    assert result.faults == (PolicyLoadFault.INVALID_YAML,)
+    assert result.policy == DEFAULT_FAIL_CLOSED_POLICY
+
+
+def test_a_clean_policy_file_is_unaffected(tmp_path):
+    """Strictness changes nothing for a file without duplicates."""
+    path = _write_policy(tmp_path / "resilience_policy.yaml", _valid_raw())
+
+    result = load_resilience_policy(path)
+
+    assert result.source == "file"
+    assert result.faults == ()

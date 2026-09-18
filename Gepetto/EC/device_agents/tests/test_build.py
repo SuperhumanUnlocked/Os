@@ -396,3 +396,31 @@ def test_bundled_shell_scripts_are_lf(tmp_path, release_dir):
             if _CRLF in tar.extractfile(name).read()
         ]
     assert offenders == []
+
+
+# === BL-149 AP-3: the target manifest is read strictly ===
+
+def test_build_refuses_a_duplicate_key_in_the_target_manifest(tmp_path, monkeypatch):
+    """Owner semantics: raise, before anything is staged or written.
+
+    `platform` and `target_type` are copied straight into the emitted
+    `ReleaseManifest`, so a silently overridden value would leave the repository
+    inside a release artefact.
+    """
+    from yaml.constructor import ConstructorError
+
+    tt = tmp_path / "targets" / "dgx_spark"
+    tt.mkdir(parents=True)
+    (tt / "manifest.yaml").write_text(
+        "platform: linux\nplatform: windows\ntarget_type: dgx_spark\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(build, "_DA_ROOT", tmp_path)
+
+    out = tmp_path / "bundle.tar.gz"
+    with pytest.raises(ConstructorError, match="duplicate key 'platform'"):
+        build.build_bundle(
+            "dgx_spark", out,
+            profiles_dir=tmp_path / "rel", client_id=CLIENT_ID, today=FIXED_DAY,
+        )
+    assert not out.exists()  # refused before any archive is written

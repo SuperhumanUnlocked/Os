@@ -34,8 +34,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
-import yaml
-
+from Gepetto.config.yaml_strict import strict_safe_load
 from Gepetto.persistence.state_root import deployment_binding_path
 
 # Still the anchor for target-type MANIFESTS, which are source artifacts that
@@ -94,7 +93,7 @@ def _read_binding_doc(path: Path) -> dict:
     """
     if not path.is_file():
         raise BindingError(f"binding file not found: {path}")
-    doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    doc = strict_safe_load(path.read_text(encoding="utf-8")) or {}
     if not isinstance(doc, dict):
         raise BindingError(f"binding file is not a mapping of targets: {path}")
     return doc
@@ -182,4 +181,4 @@ def load_target_manifest(target_type: str) -> dict:
     manifest = _DA_ROOT / "targets" / target_type / "manifest.yaml"
     if not manifest.is_file():
         raise BindingError(f"no manifest for target_type '{target_type}': {manifest}")
-    return yaml.safe_load(manifest.read_text(encoding="utf-8")) or {}
+    return strict_safe_load(manifest.read_text(encoding="utf-8")) or {}

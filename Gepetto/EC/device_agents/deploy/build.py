@@ -33,6 +33,8 @@ from pathlib import Path
 
 import yaml
 
+from Gepetto.config.yaml_strict import strict_safe_load
+
 from ..app import __version__ as AGENT_VERSION
 from .git_read import GitError, make_git_runner
 from .manifests import (
@@ -316,7 +318,7 @@ def build_bundle(
     elif source.dirty:
         print(f"  [WARN] building from a DIRTY worktree ({source.branch}) - source.dirty=true")
 
-    manifest = yaml.safe_load((targets / "manifest.yaml").read_text(encoding="utf-8"))
+    manifest = strict_safe_load((targets / "manifest.yaml").read_text(encoding="utf-8"))
 
     with tempfile.TemporaryDirectory() as tmp:
         staging = Path(tmp)
