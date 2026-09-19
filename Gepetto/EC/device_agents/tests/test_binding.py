@@ -21,12 +21,14 @@
 # ---
 import pytest
 import yaml
+from yaml.constructor import ConstructorError
 
 from Gepetto.EC.device_agents.deploy import binding as binding_mod
 from Gepetto.EC.device_agents.deploy.binding import (
     BindingError,
     list_bindings,
     load_binding,
+    load_target_manifest,
 )
 from Gepetto.EC.device_agents.deploy.unit import SERVICE_NAME, render_unit
 
@@ -210,8 +212,6 @@ def test_duplicate_target_name_no_longer_hides_a_client_id_collision(tmp_path):
     to one before that guard could ever see the collision, and the surviving
     block silently won.
     """
-    from yaml.constructor import ConstructorError
-
     p = tmp_path / "deployment_targets.yaml"
     p.write_text(
         "spark:\n"
@@ -248,8 +248,6 @@ def test_duplicate_target_name_no_longer_hides_a_client_id_collision(tmp_path):
 
 def test_duplicate_field_inside_one_target_is_refused(tmp_path):
     """A repeated `host` silently retargets a deployment. It must not parse."""
-    from yaml.constructor import ConstructorError
-
     entry = dict(_VALID)
     p = tmp_path / "deployment_targets.yaml"
     p.write_text(
@@ -263,10 +261,6 @@ def test_duplicate_field_inside_one_target_is_refused(tmp_path):
 
 def test_load_target_manifest_refuses_a_duplicate_key(tmp_path, monkeypatch):
     """The target-type manifest is read strictly too, with no wrapper."""
-    from yaml.constructor import ConstructorError
-
-    from Gepetto.EC.device_agents.deploy.binding import load_target_manifest
-
     tt = tmp_path / "targets" / "dgx_spark"
     tt.mkdir(parents=True)
     (tt / "manifest.yaml").write_text(

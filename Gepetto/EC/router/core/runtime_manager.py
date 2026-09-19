@@ -879,10 +879,11 @@ class RuntimeManager:
     def _heavy_rows(self) -> list:
         """The Heavy subset, drawn by the same helper startup uses so the two
         paths cannot disagree about what Heavy means."""
+        from Gepetto.EC.registry.store import RegistryStore
+
         # Local import: bootstrap imports from core/, so importing it at module
         # scope here would couple the two directions for no benefit.
         from ..bootstrap import select_heavy_rows
-        from Gepetto.EC.registry.store import RegistryStore
 
         if self._registry_store is not None:
             instances = self._registry_store.list_instances()

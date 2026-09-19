@@ -24,11 +24,15 @@ import json
 import os
 
 import pytest
+import yaml
+from yaml.constructor import ConstructorError
 
 from Gepetto.config.errors import ConfigSourceError
 from Gepetto.M2.service import (
     _listen_port,
     _load_service_urls,
+    load_worker_instructions,
+    load_worker_policy,
 )
 
 # Mirrors the committed config/runtime.json values so a drift in either surfaces
@@ -144,12 +148,6 @@ def test_worker_policy_refuses_a_duplicate_tool_permission_block(tmp_path):
     narrows what a worker may do. There is nothing downstream to catch it,
     which is why the refusal has to happen at the parse.
     """
-    import pytest
-    import yaml
-    from yaml.constructor import ConstructorError
-
-    from Gepetto.M2.service import load_worker_policy
-
     (tmp_path / "worker_policy.yaml").write_text(
         "worker_policy:\n"
         "  tool_permissions:\n"
@@ -173,11 +171,6 @@ def test_worker_policy_refuses_a_duplicate_tool_permission_block(tmp_path):
 
 def test_worker_instructions_refuses_a_duplicate_key(tmp_path):
     """Same owner, same semantics: the instruction bundle is read strictly too."""
-    import pytest
-    from yaml.constructor import ConstructorError
-
-    from Gepetto.M2.service import load_worker_instructions
-
     (tmp_path / "worker_instructions.yaml").write_text(
         "worker_instructions:\n"
         "  system_prompt: be careful\n"
@@ -191,16 +184,12 @@ def test_worker_instructions_refuses_a_duplicate_key(tmp_path):
 
 def test_a_missing_policy_file_still_returns_empty(tmp_path):
     """Unchanged: absent is not invalid. Strictness did not make this fail."""
-    from Gepetto.M2.service import load_worker_instructions, load_worker_policy
-
     assert load_worker_policy(policies_dir=tmp_path) == {}
     assert load_worker_instructions(policies_dir=tmp_path) == {}
 
 
 def test_a_clean_policy_file_still_loads(tmp_path):
     """Strictness changes nothing for a file without duplicates."""
-    from Gepetto.M2.service import load_worker_policy
-
     (tmp_path / "worker_policy.yaml").write_text(
         "worker_policy:\n  safety_limits:\n    max_turns: 7\n",
         encoding="utf-8",

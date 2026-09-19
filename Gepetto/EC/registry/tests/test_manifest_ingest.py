@@ -35,6 +35,7 @@ import yaml
 from Gepetto.EC.registry.manifest_ingest import (
     ManifestIngestError,
     ingest_launch_manifest,
+    load_addendum,
     load_manifest,
 )
 from Gepetto.EC.registry.models import RuntimeInstance
@@ -1247,8 +1248,6 @@ def test_load_addendum_refuses_a_duplicate_key(tmp_path):
     The overlay exists so that every recovered value carries provenance; a
     duplicate silently rewrites the value or the `source` that vouches for it.
     """
-    from Gepetto.EC.registry.manifest_ingest import load_addendum
-
     p = tmp_path / "addendum.yaml"
     p.write_text(
         "profiles:\n"

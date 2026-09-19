@@ -65,7 +65,7 @@ def test_check_1_yaml_parse(tmp_path):
     _expect(bad, "1-yaml-parse")
 
 
-def test_check_1_rejects_missing_sections(tmp_path, manifest_factory):
+def test_check_1_rejects_missing_sections(manifest_factory):
     _expect(manifest_factory({"meta": {}}), "1-yaml-parse")
 
 
@@ -473,12 +473,12 @@ def test_duplicate_inside_one_dependency_row_is_rejected(tmp_path):
     assert "duplicate key 'id'" in str(error)
 
 
-def test_check_count_is_unchanged(tmp_path):
+def test_check_count_is_unchanged():
     """Strictness reused check 1; it did not introduce a twelfth."""
     assert len(CHECKS) == 11
     assert CHECKS[0] == "1-yaml-parse"
 
 
-def test_the_real_manifest_still_loads(tmp_path):
+def test_the_real_manifest_still_loads():
     """The shipped manifest carries no duplicate key and is unaffected."""
     assert load_manifest(REAL_MANIFEST).rows

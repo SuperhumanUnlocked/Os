@@ -11,7 +11,7 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "Loads dependency_manifest.yaml behind a hard-fail contract of ten checks. Every check is a load error, never a warning, so no consumer can read a manifest that lies about itself."
+# Summary: "Loads dependency_manifest.yaml behind a hard-fail contract of eleven checks. Every check is a load error, never a warning, so no consumer can read a manifest that lies about itself."
 # DocID: "7f8b0a27577792514df4b34d34c544eb"
 # Visibility: "Visible"
 # Calls: []
@@ -19,11 +19,11 @@
 # ---
 """Manifest loading with a hard-fail validation contract.
 
-The ten checks below are the AP-4a validation set promoted from hand-run
-commands into load-time enforcement, plus the BL-133 AP-2 anchor check. They are
-deliberately *errors*, not warnings: a manifest that fails any of them describes
-a dependency graph that does not exist, and a report generated from it would be
-confidently wrong.
+The eleven checks below are the AP-4a validation set promoted from hand-run
+commands into load-time enforcement, plus the BL-133 AP-2 anchor check and the
+watchlist check. They are deliberately *errors*, not warnings: a manifest that
+fails any of them describes a dependency graph that does not exist, and a report
+generated from it would be confidently wrong.
 
 Comparison capability per version scheme is read from ``meta.version_schemes``,
 never from a constant in this module. That is the point of the meta block: a
@@ -91,6 +91,7 @@ class _StrictSafeLoader(yaml.SafeLoader):
         # key and every merge document fails to parse.
         self.flatten_mapping(node)
         return super().construct_mapping(node, deep=deep)
+
 
 # A citation that ends in a position rather than a name. Banned since BL-133
 # AP-2: the form was false in five of twenty-one entries when BL-132 audited it,
@@ -192,7 +193,7 @@ class Manifest:
 
 
 # --------------------------------------------------------------------------
-# the ten checks
+# the eleven checks
 # --------------------------------------------------------------------------
 
 
@@ -329,7 +330,7 @@ def _check_10_anchors_well_formed(rows: list[dict[str, Any]]) -> None:
     """Every provenance anchor is one of the declared kinds, and none is a line.
 
     A load-time check rather than a report-time degradation, for the same reason
-    the other nine are: a malformed anchor describes provenance that does not
+    the other ten are: a malformed anchor describes provenance that does not
     exist, and a report built on it would cite a location nobody can check. The
     line-number ban is enforced here too — the form is gone from the manifest
     (BL-133 AP-2), and this is what stops it coming back one entry at a time.

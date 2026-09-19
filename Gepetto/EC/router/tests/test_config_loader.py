@@ -442,14 +442,13 @@ runtime:
 
 # === BL-149 AP-3: a duplicate key reaches the router's own YAML translation ===
 
-def test_duplicate_key_is_reported_as_invalid_yaml(tmp_path, monkeypatch):
+def test_duplicate_key_is_reported_as_invalid_yaml(tmp_path, clean_env):
     """Owner semantics unchanged: `yaml.YAMLError` still becomes `ValueError`.
 
     The duplicate used to slip past the `except yaml.YAMLError` clause entirely
     because `safe_load` never raised. It now arrives through that same clause
     and needs no new handler.
     """
-    monkeypatch.delenv("GEPETTO_CONFIG_FINGERPRINT", raising=False)
     p = tmp_path / "router.yaml"
     p.write_text(
         "backends: []\n"
