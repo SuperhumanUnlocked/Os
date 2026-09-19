@@ -2,9 +2,9 @@
 
 **Component:** Gepetto.EC.Router  
 **Fact Sheet Version:** v2.3.0
-**Describes Code Version:** BL-143 complete (AP-1 .. AP-X-4)
-**Verified against:** `27d20679`
-**Last Updated:** 2026-09-05
+**Describes Code Version:** `c5764141`
+**Verified against:** `c5764141`
+**Last Updated:** 2026-09-19
 **Maintainer:** Mirko Kubin
 **Status:** Stable
 
@@ -91,7 +91,13 @@ Control is not persisted; it is reconstructed at startup from Registry rows + a 
 | 0 live, all conclusive | `STOPPED` + `CONTROLLED` |
 | any inconclusive · unknown action · >1 live | `UNRESOLVED`, no attach |
 
-**Axes.** `HeavyState` (`config/runtimes_schema.py`) STOPPED·STARTING·CHECKING·WARMING·READY·**RUNNING**·STOPPING·ERROR · `ControlState` (same file) RECONCILING·CONTROLLED·UNRESOLVED, transient, never persisted · `ReadinessState` (`core/_observation.py`) READY·NOT_READY·INDETERMINATE
+**Axes.** `HeavyState` (`config/runtimes_schema.py`) STOPPED·STARTING·CHECKING·WARMING·READY·**RUNNING**·STOPPING·ERROR · `ControlState` (same file) RECONCILING·CONTROLLED·UNRESOLVED, transient, never persisted · `ReadinessState` (`core/_observation.py`) READY·NOT_READY·INDETERMINATE · `HealthVerdict` (`core/_health.py`) READY·TIMEOUT·CANCELLED·CONTAINER_EXITED
+
+`HealthVerdict` is the complete verdict domain of `health_poll`, declared once
+by the producing module and carried by every hop that relays it
+(`_health_poll`, `_readiness_health`). It is a `Literal` of `str` values, not an
+`Enum`: the verdicts stay ordinary strings, so a `== "READY"` comparison
+anywhere in the chain keeps comparing what it always compared.
 
 | HeavyState | ControlState | Readiness | Meaning |
 |---|---|---|---|
@@ -149,6 +155,12 @@ Control is not persisted; it is reconstructed at startup from Registry rows + a 
 | `runtime.cors_origins[]` | Additive Router-owned CORS origins; Access origin is derived first |
 | `runtime.log_level` | Router logging level |
 | `health.*` | cache_ttl_s, http_timeout_s, retry_backoff_s |
+
+`router.yaml` is parsed strictly: a mapping that declares one key twice is
+refused as invalid YAML syntax, naming the file, rather than resolved
+last-wins. A duplicated `backends` or `health` block would otherwise silently
+discard the first declaration and the service would start on a configuration
+nobody wrote.
 
 ### Registry DB (Heavy + Ollama — primary source)
 

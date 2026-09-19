@@ -2,8 +2,8 @@
 
 **Component:** Gepetto.M2  
 **Fact Sheet Version:** v1.0.1
-**Describes Code Version:** v1.0.0  
-**Last Updated:** 2026-08-31
+**Describes Code Version:** `c5764141`  
+**Last Updated:** 2026-09-19
 **Maintainer:** Mirko Kubin  
 **Status:** Production-Ready
 
@@ -73,6 +73,14 @@ POST /execute {message, runtime, model_id, ...}
 | `MK/policies/worker_policy.yaml` | Worker authorization, safety limits, stagnation thresholds, tool permissions |
 | `MK/policies/worker_instructions.yaml` | Approved worker instruction bundle (system prompt, codebase overview) — AD-3.10 |
 
+Both are read once in the lifespan through `strict_safe_load`, so a mapping
+that declares one key twice fails M² startup instead of resolving last-wins.
+An absent file is not an error — it logs a warning and yields `{}`, which is
+the documented degraded path; a *malformed* file is, because a policy whose
+duplicated `limits` or `permissions` key silently lost its first value would
+govern every worker run from then on. A missing instruction bundle leaves S5 on
+its defaults.
+
 Worker-governance fields (`worker_status`, `default_max_tokens`, `default_temperature`, `worker_context_limit`, `worker_capable`) live on `runtime_instances` columns in `EC/registry/data/registry.db` — read at request time.
 
 `runtime_context_ceiling` is a derived launch-conformance projection:
@@ -140,6 +148,7 @@ configuration failure.
 - **Dual role:** M² is both HTTP service (port 8200) AND library (imported by S1 for identity/audit/pending-hub)
 - **S5 not Caddy-exposed:** All worker requests go through M² — never directly to S5
 - **Registry DB mandatory:** M² fails fast at startup if `registry.db` missing
+- **MK policy YAML is parsed strictly:** a duplicate mapping key is a startup failure, not a last-wins merge — missing files degrade, malformed ones refuse
 - **`llm_endpoint` dynamic:** Resolved from Registry per-request via fresh `RegistryStore` (WAL snapshot freshness across processes)
 - **Multi-active Heavies:** Registry permits multiple RUNNING Heavies per device; `get_running_heavy_instance` returns deterministic first by `runtime_profile_id` (interim single-Heavy routing — per-client routing is a future architectural step)
 - **Messages passthrough sanitization:** History truncated to 50 msgs / 100k chars, only `{role, content}` keys

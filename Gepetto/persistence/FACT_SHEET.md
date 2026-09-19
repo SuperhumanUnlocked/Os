@@ -20,8 +20,8 @@
 
 **Component:** Gepetto.Persistence
 **Fact Sheet Version:** v1.0.1
-**Describes Code Version:** BL-050 AP-3
-**Last Updated:** 2026-09-06
+**Describes Code Version:** `c5764141`
+**Last Updated:** 2026-09-19
 **Maintainer:** Mirko Kubin
 **Status:** Stable
 
@@ -70,7 +70,12 @@ deliberately narrow:
 - `Gepetto/MK/policies/resilience_policy.yaml` is the MK-owned resilience
   policy contract consumed directly by Persistence during preflight. A missing
   or invalid policy produces the named fail-closed fallback and visible faults;
-  it is not a MainHost runtime-config fallback.
+  it is not a MainHost runtime-config fallback. **Invalid includes a mapping
+  that declares one key twice**: both this loader and `classification.py` read
+  YAML through `Gepetto.config.yaml_strict.strict_safe_load`, so a duplicate is
+  a parse error rather than a last-wins resolution. `load_resilience_policy`
+  classifies it as `INVALID_YAML` and takes the fallback — it still never
+  raises — while `load_manifest` lets the `yaml.YAMLError` reach the caller.
 - Snapshot, recovery-breaker and panic paths derive from the selected database
   path. Explicit CLI/library paths are invocation or dependency-injection
   inputs, not competing persistent authorities.
@@ -219,6 +224,7 @@ Tests in `Gepetto/persistence/tests/` deliberately keep direct `sqlite3.connect`
 - **`current_version()` is strictly read-only** — does not create the DB file, does not create `_schema_version`. Required so `bootstrap.check` can call it against pre-framework DBs without side-effects.
 - **Fingerprint comparison excludes framework + SQLite tables.** Only domain tables and indexes are compared. The exclusion rule is `name.startswith("sqlite_") or name.startswith("_")`.
 - **Empty migrations directory** = development-state error, reported as `ERROR | No migrations configured (migrations_dir is empty)`. Not a runtime failure.
+- **A duplicated key inside one classification entry is a load error, not a silent overwrite.** The manifest's own duplicate guards compare entries across a list, so a `table:` written twice inside a single entry would collapse before `parse_manifest` could see the collision. Strict YAML loading is what stops the collision disappearing on the way in.
 - **`seed --force` overrides only the non-empty refusal.** Version mismatch, missing DB, validation errors, malformed filenames all still fail.
 
 ---

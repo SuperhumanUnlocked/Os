@@ -127,6 +127,25 @@ Governance task identity: `sha256:a73ee260af58e52e74246bb3318fd99604a05a8f8b498a
 
 Repository-maintenance final executable verification is assessor-owned in an isolated Assessment sandbox. Productive Gepetto currently has no governed coding test-execution tool; successor BL-156 owns that capability gap.
 
+### Oracle admission
+
+Every scorer reads its task's oracle through an accessor that proves the shape
+it needs before any comparison runs, and raises `AssessmentEvaluationError`
+naming the task when the shape is absent or wrong. `AssessmentTask.expected` is
+`Any | None` by contract, so the check is what stands between a malformed task
+and a scored verdict.
+
+| Oracle form | Accessor | Refused |
+|---|---|---|
+| mapping (`required_keys`, `decision`, `tool_calls`, ...) | `_oracle` | anything that is not a mapping, `None` included |
+| JSON array, stored frozen as a `tuple` | `_sequence_oracle` | a scalar, a `str`/`bytes`, `None` |
+
+A missing or wrong-shaped oracle is a task-authoring fault, and it terminates
+the evaluation rather than producing a score. Scoring a scalar as a sequence —
+`list("abc")` spread character by character, or `None` read as an empty oracle —
+would return a comparable-looking FAIL that measures the task, not the
+Subject.
+
 ---
 
 ## 7. Standardized Anchors
@@ -234,3 +253,4 @@ Final BL-151 cleanup acceptance: T1 PASS, 1,057/1,057 nodes; frozen Method/Gover
 | frozen task/plan text changes | identity must move; old evidence stays old |
 | broad Tool/Agent claim from one maintenance fixture | forbidden; coverage remains capability-specific |
 | productive coding test execution assumed from assessor sandbox | forbidden; BL-156 gap remains |
+| task carries no oracle, or one of the wrong shape | refuse to evaluate; never score against an absent or coerced oracle |

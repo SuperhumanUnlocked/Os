@@ -2,8 +2,8 @@
 
 **Component:** Gepetto.EC.WorkerBee  
 **Fact Sheet Version:** v1.0.2
-**Describes Code Version:** v0.1.0  
-**Last Updated:** 2026-08-31
+**Describes Code Version:** `c5764141`  
+**Last Updated:** 2026-09-19
 **Maintainer:** Mirko Kubin  
 **Status:** Production-Ready
 
