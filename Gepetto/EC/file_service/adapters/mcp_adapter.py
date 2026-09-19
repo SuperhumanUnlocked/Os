@@ -804,7 +804,7 @@ class MCPAdapter:
 
     def handle_tree(self, path: str = _DEF_TREE_PATH,
                      max_depth: int = _DEF_TREE_MAX_DEPTH,
-                     exclude_patterns: list[str] = None) -> dict:
+                     exclude_patterns: list[str] | None = None) -> dict:
         md_low, md_high = BOUNDS.MAX_DEPTH
         if max_depth < md_low or max_depth > md_high:
             return _bound_error("max_depth", max_depth, BOUNDS.MAX_DEPTH)

@@ -65,7 +65,7 @@ def test_check_1_yaml_parse(tmp_path):
     _expect(bad, "1-yaml-parse")
 
 
-def test_check_1_rejects_missing_sections(tmp_path, manifest_factory):
+def test_check_1_rejects_missing_sections(manifest_factory):
     _expect(manifest_factory({"meta": {}}), "1-yaml-parse")
 
 
@@ -430,3 +430,55 @@ def test_the_python_row_probe_is_not_resolved_through_path():
     assert "/" in binary or "\\" in binary, binary
     assert binary.startswith("%USERPROFILE%"), binary
     assert row["install_location"] in binary, "the probe and the declared location must agree"
+
+
+# === BL-149 AP-3: a duplicate key is check 1, not a twelfth check ===
+
+def test_check_1_rejects_a_duplicate_key(tmp_path):
+    """Owner semantics unchanged: the existing handler reports `1-yaml-parse`.
+
+    A duplicate is a parse failure, so it reuses check 1 rather than adding a
+    check. `CHECKS` stays at eleven and no call site changed.
+
+    Raw text on purpose: `manifest_factory` round-trips through `yaml.safe_dump`,
+    which cannot emit a duplicate key.
+    """
+    bad = tmp_path / "dependency_manifest.yaml"
+    bad.write_text(
+        "meta:\n"
+        "  version_schemes: {}\n"
+        "  version_schemes: {}\n"
+        "dependencies:\n"
+        "  - id: x\n",
+        encoding="utf-8",
+    )
+
+    error = _expect(bad, "1-yaml-parse")
+    assert "duplicate key 'version_schemes'" in str(error)
+
+
+def test_duplicate_inside_one_dependency_row_is_rejected(tmp_path):
+    """Check 2 compares ids across the list, so it cannot see this one."""
+    bad = tmp_path / "dependency_manifest.yaml"
+    bad.write_text(
+        "meta:\n"
+        "  version_schemes: {}\n"
+        "dependencies:\n"
+        "  - id: x\n"
+        "    id: y\n",
+        encoding="utf-8",
+    )
+
+    error = _expect(bad, "1-yaml-parse")
+    assert "duplicate key 'id'" in str(error)
+
+
+def test_check_count_is_unchanged():
+    """Strictness reused check 1; it did not introduce a twelfth."""
+    assert len(CHECKS) == 11
+    assert CHECKS[0] == "1-yaml-parse"
+
+
+def test_the_real_manifest_still_loads():
+    """The shipped manifest carries no duplicate key and is unaffected."""
+    assert load_manifest(REAL_MANIFEST).rows

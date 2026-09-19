@@ -438,3 +438,25 @@ engines:
 runtime:
   log_level: "info"
 {extra}"""
+
+
+# === BL-149 AP-3: a duplicate key reaches the router's own YAML translation ===
+
+def test_duplicate_key_is_reported_as_invalid_yaml(tmp_path, clean_env):
+    """Owner semantics unchanged: `yaml.YAMLError` still becomes `ValueError`.
+
+    The duplicate used to slip past the `except yaml.YAMLError` clause entirely
+    because `safe_load` never raised. It now arrives through that same clause
+    and needs no new handler.
+    """
+    p = tmp_path / "router.yaml"
+    p.write_text(
+        "backends: []\n"
+        "engines: []\n"
+        "backends: [{name: sneaky}]\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="Invalid YAML syntax") as excinfo:
+        load_config(str(p))
+    assert "duplicate key 'backends'" in str(excinfo.value)

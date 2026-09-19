@@ -33,7 +33,7 @@ from __future__ import annotations
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.persistence.state_root import registry_db_path
@@ -365,7 +365,10 @@ class RegistryStore:
     def __enter__(self) -> "RegistryStore":
         return self
 
-    def __exit__(self, exc_type, exc_val, exc_tb) -> bool:
+    def __exit__(self, exc_type, exc_val, exc_tb) -> Literal[False]:
+        # Narrower than `bool` on purpose: the single return path never
+        # suppresses, so a `with` body's exception always propagates and the
+        # checker can see that the block does not swallow it.
         self.close()
         return False
 

@@ -61,6 +61,7 @@ from typing import Any, Optional
 
 import yaml
 
+from Gepetto.config.yaml_strict import strict_safe_load
 from Gepetto.EC.registry.launch_schema import (
     GENERATOR_RELEVANT_PROFILE_FIELDS,
     LaunchVocabularyError,
@@ -268,7 +269,7 @@ def _is_evidenced(value: Any) -> bool:
 def load_manifest(manifest_path: Path) -> dict[str, Any]:
     """Parse the manifest, refusing anything that is not the expected shape."""
     try:
-        raw = yaml.safe_load(Path(manifest_path).read_text(encoding="utf-8"))
+        raw = strict_safe_load(Path(manifest_path).read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as error:
         raise ManifestIngestError(f"manifest unreadable: {error}") from None
     if not isinstance(raw, dict):
@@ -321,7 +322,7 @@ def load_addendum(addendum_path: Path) -> Addendum:
     so a target-level fact is as provenanced as a per-profile one.
     """
     try:
-        raw = yaml.safe_load(Path(addendum_path).read_text(encoding="utf-8"))
+        raw = strict_safe_load(Path(addendum_path).read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as error:
         raise ManifestIngestError(f"addendum unreadable: {error}") from None
     if not isinstance(raw, dict):

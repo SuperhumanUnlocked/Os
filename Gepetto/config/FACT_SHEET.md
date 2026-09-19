@@ -20,8 +20,8 @@
 
 **Component:** Gepetto.Config
 **Fact Sheet Version:** v1.4.0
-**Describes Code Version:** BL-050 AP-5 WO-5-B1 (state root + externality gate)
-**Last Updated:** 2026-09-07
+**Describes Code Version:** `c5764141`
+**Last Updated:** 2026-09-19
 **Maintainer:** Mirko Kubin
 **Status:** Stable
 
@@ -39,6 +39,32 @@ cfg = load_config()
 agent_endpoint = cfg.runtime_target.agent.endpoint
 port = cfg.services.router.port
 ```
+
+### `yaml_strict` — strict YAML loading for governance data
+
+A second, independent entry point of this layer. `strict_safe_load(stream)` is
+`yaml.safe_load` with one difference: a mapping that declares the same key
+twice is an error instead of a silent last-wins resolution. It accepts the same
+stream forms — a `str` and an open text file both work — and returns the same
+value for every document the two agree on.
+
+```python
+from Gepetto.config.yaml_strict import strict_safe_load
+policy = strict_safe_load(path.read_text(encoding="utf-8"))
+```
+
+The failure is a plain `yaml.constructor.ConstructorError`, an ordinary member
+of the `yaml.YAMLError` family. The module defines no duplicate-specific error
+type and no error policy: the parser decides whether the file is valid, the
+owning domain decides what an invalid file means. A caller that already
+translates `YAMLError` keeps its own translation; a caller that lets malformed
+YAML fail hard keeps failing hard. Neither needs a new `except`.
+
+Merge keys are not duplicates — `<<: *anchor` beside an explicit key of the
+same name is valid YAML in which the explicit key wins, and it loads without
+complaint. Only two *explicit* occurrences of one key are refused.
+`StrictSafeLoader` is exported for a caller that needs the loader class rather
+than the function.
 
 ---
 
@@ -177,6 +203,14 @@ the binding, generate, deploy): `Gepetto/EC/registry/FACT_SHEET.md`.
 - `Gepetto/EC/bootstrap/` (L3 ENV export to child services)
 - `Gepetto/smoke_test.ps1` (ENV export for smoke runs)
 - `Gepetto/EC/router/config/runtimes_loader.py` (Spark endpoint resolution)
+- `yaml_strict.strict_safe_load` is the governance-data YAML reader for five
+  domains: `EC/device_agents/deploy` (deployment binding, target-type
+  manifests), `EC/registry/manifest_ingest` (launch manifest + addendum),
+  `EC/router/config/loader` (`router.yaml`), `M2/service` (MK worker policy and
+  worker instructions), and `persistence` (resilience policy, classification
+  manifest). `Epoptis/dependency_reporting` enforces the same rule through a
+  deliberate local copy rather than an import, because that package holds no
+  cross-domain edges at all.
 
 S1 Access, M², S5 Worker, and Router independently hydrate this typed contract.
 Bootstrap exports Caddy/process transport values plus the static fingerprint;
@@ -194,6 +228,7 @@ independent child hydration must agree with that fingerprint before use.
 - **Neutral projection** — admitted consumers use `RuntimeTargetConfig.project()` with semantic target, capability, and `mainhost` network context. Agent uses the supplier endpoint directly; Ollama and Registry Heavy retain their authoritative scheme/port/path while only the routable address is projected.
 - **Retired facts** — `spark.host`, `spark.agent_port`, `spark.timeout_ms`, and `GEPETTO_SPARK_HOST` are rejected/absent rather than reinterpreted or defaulted. `test_connectivity.py` guards both the production surface and tracked test artifacts (fixtures/mocks/examples), which is the reintroduction path a production-only scan misses.
 - **No `{}` domains** — an absent top-level domain is a named failure. Path normalization does not default `paths` to an empty section.
+- **A duplicate YAML key is refused, not resolved** — `strict_safe_load` is the reader for governance data precisely because `yaml.safe_load` drops the first of two occurrences without a word, and nothing downstream can then tell a value that was overridden from one that was never declared. It carries no error policy of its own, so each caller's existing `YAMLError` handling decides the consequence.
 
 ---
 
@@ -205,6 +240,7 @@ Gepetto/config/
 ├── models.py                     # domain-scoped typed projections
 ├── errors.py                     # named source/validation/snapshot failures
 ├── env_registry.py               # governed source and direct-ENV registry
+├── yaml_strict.py                # StrictSafeLoader / strict_safe_load — duplicate keys are an error
 ├── runtime.json                  # Committed defaults
 ├── runtime.local.json            # Machine-specific (gitignored)
 ├── runtime.local.template.json   # Template for new installs
@@ -213,7 +249,8 @@ Gepetto/config/
     ├── test_contract.py          # hydration/failure/fingerprint contract
     ├── test_connectivity.py      # neutral projection + retired-fact guards
     ├── test_spark_defaulted.py   # provenance-based defaulted-endpoint warning
-    └── test_env_architecture.py  # direct-ENV architecture guard
+    ├── test_env_architecture.py  # direct-ENV architecture guard
+    └── test_yaml_strict.py       # duplicate-key refusal, merge-key acceptance, stream forms
 ```
 
 ---

@@ -384,12 +384,61 @@ class TestHealthPollContract:
     """The verdict is one field of a 3-tuple, not the tuple."""
 
     def test_health_poll_returns_verdict_attempted_max(self):
+        """Slot 0 is the verdict domain itself, not a bare `str` (BL-149 AP-2).
+
+        The old pin read `tuple[str, int, int]`. That spelling is what let the
+        BL-143 fake-shaped return through two green gates: any string satisfied
+        it. The arity check below is the original intent, kept.
+        """
         import inspect
+        import typing
 
         from Gepetto.EC.router.core import _health
 
         annotation = inspect.signature(_health.health_poll).return_annotation
-        assert str(annotation) == "tuple[str, int, int]"
+        slots = typing.get_args(annotation)
+        assert len(slots) == 3, "the verdict is one field of a 3-tuple"
+        assert slots[1] is int and slots[2] is int
+        assert slots[0] is _health.HealthVerdict
+        assert typing.get_args(slots[0]) == (
+            "READY", "TIMEOUT", "CANCELLED", "CONTAINER_EXITED",
+        )
+
+    def test_every_hop_carries_the_same_verdict_alias(self):
+        """One shared contract, not three spellings that can drift apart.
+
+        Both wrappers used to declare `-> str`, which erased the domain one hop
+        out of the producer. A retrofit that typed only `health_poll` would have
+        left the consumers reading a bare string.
+        """
+        import inspect
+        import typing
+
+        from Gepetto.EC.router.core import _health
+        from Gepetto.EC.router.core.runtime_manager import RuntimeManager
+
+        producer = typing.get_args(
+            inspect.signature(_health.health_poll).return_annotation
+        )[0]
+        for wrapper in (RuntimeManager._readiness_health, RuntimeManager._health_poll):
+            assert (
+                inspect.signature(wrapper).return_annotation is _health.HealthVerdict
+            ), f"{wrapper.__name__} erases the verdict domain"
+        assert producer is _health.HealthVerdict
+
+    def test_verdict_members_stay_plain_strings(self):
+        """`Literal`, not `Enum`: the retrofit may not change runtime behaviour.
+
+        A plain `Enum` would make every existing `== "READY"` comparison False --
+        BL-143's failure mode, reintroduced by the repair meant to prevent it.
+        """
+        import typing
+
+        from Gepetto.EC.router.core import _health
+
+        members = typing.get_args(_health.HealthVerdict)
+        assert all(type(m) is str for m in members)
+        assert "READY" in members and "READY" == members[0]
 
     async def test_readiness_health_returns_only_the_verdict(
         self, tmp_path, monkeypatch

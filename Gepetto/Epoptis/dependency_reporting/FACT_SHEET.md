@@ -2,8 +2,8 @@
 
 **Component:** Gepetto.Epoptis.dependency_reporting
 **Fact Sheet Version:** v1.2.1
-**Describes Code Version:** BL-139 AP-7
-**Last Updated:** 2026-08-31
+**Describes Code Version:** `c5764141`
+**Last Updated:** 2026-09-19
 **Maintainer:** Mirko Kubin
 **Status:** Production-Ready
 
@@ -138,6 +138,7 @@ A capability with no consumer import edge is **not probed at all** and carries `
 
 ## Gotchas
 
+- **A mapping key written twice is a parse failure, not a last-wins resolution.** Check `1-yaml-parse` loads the manifest through a strict loader, so a duplicate refuses the whole file. It matters here beyond the general reason: check `2-unique-ids` compares ids across the dependencies *list*, so a key duplicated inside one row would collapse before that check could see the collision. The loader is a deliberate local copy rather than an import — Epoptis observes the rest of the system and has no cross-domain edges at all, and one small duplicated loader is cheaper than the first such edge.
 - **A line number into a foreign file is banned, and the loader enforces it.** Check 10 rejects any `source` or `expected_sha.provenance` ending in a position. The form was false in five of twenty-one entries when BL-132 audited it: a wrong line number does not break, it points confidently at unrelated text.
 - **A text anchor must match exactly one line.** Two matches is a failure, never a first-match — "the first of several" is the same quiet wrong answer the line numbers gave. Anchor snippets deliberately exclude the declared value, so the manifest still stores no constraint text.
 - **`version_check.bin` is absolute wherever the row's identity depends on which copy answers.** A bare name is resolved through PATH, so the reading follows the launching shell: that is how the `python` row reported the root world's uv interpreter under `lane-exec` and the Winget one under the reporter's own launcher (BL-133 AP-1 F1, repaired in AP-2).

@@ -54,7 +54,7 @@ from __future__ import annotations
 import copy
 import dataclasses
 import json
-from typing import Any, Callable
+from typing import Any, Callable, NotRequired, TypedDict, TypeGuard
 
 from Gepetto.EC.contracts.governance_diagnostics import GovernanceWrapper
 
@@ -343,10 +343,31 @@ def collection_continuation_hint(payload: object, tool_name: str) -> str | None:
     return build_sentence(payload)
 
 
-def is_single_read_result(payload: object) -> bool:
+class SingleReadResult(TypedDict):
+    """The single-file read body as this module reads it, and no wider.
+
+    Local to the projection: it names the four fields the shape check proves
+    and the one optional field the reader consults, not S1's whole read
+    contract. `truncation_marker` is `NotRequired` because the guard below does
+    not test it -- the reader reaches it with `.get`.
+    """
+
+    content: str
+    lines_returned: int
+    total_lines: int
+    truncated: bool
+    truncation_marker: NotRequired[str | None]
+
+
+def is_single_read_result(payload: object) -> TypeGuard[SingleReadResult]:
     """True for a single-file read body: content + line metadata at top level.
     Shape, not name -- paired with a tool-name guard at the call site so a
-    field-name collision in another tool's body cannot be read as a file."""
+    field-name collision in another tool's body cannot be read as a file.
+
+    `TypeGuard`, not `TypeIs`: the checked keys are a subset of the body's, so
+    a false result proves nothing about the argument and must not narrow the
+    negative branch.
+    """
     return (
         isinstance(payload, dict)
         and isinstance(payload.get("content"), str)

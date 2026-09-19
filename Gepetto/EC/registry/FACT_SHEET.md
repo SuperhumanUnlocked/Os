@@ -21,7 +21,7 @@
 
 **Component:** `Gepetto.EC.Registry`
 **Path:** `Gepetto/EC/registry/`
-**Last refreshed:** 2026-09-07 (BL-050 AP-5 WO-5-B1) · **Verified against:** `b8736aea` + working tree
+**Last refreshed:** 2026-09-19 · **Verified against:** `c5764141`
 
 ---
 
@@ -182,6 +182,12 @@ rows. CLI: `ingest-manifest <manifest.yaml> [--addendum <overlay.yaml>]
 so no run can ingest a manifest nobody named. Every write goes through
 `RegistryTooling.update_instance`; the module holds no `RegistryStore`
 reference.
+
+Both files are parsed strictly: a mapping that declares one key twice is
+refused as `manifest unreadable` / `addendum unreadable` rather than resolved
+last-wins. The merge rule below reasons about one value per key per side, so a
+key written twice on either side would silently drop the losing value before
+`OVERLAY_CONFLICT` could ever be raised over it.
 
 **Two inputs (BL-050 AP-2 WO-2-B2b).** The frozen base manifest is byte-stable
 by ruling and is never edited. Facts recovered *after* the freeze live in an

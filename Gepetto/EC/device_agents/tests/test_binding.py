@@ -21,12 +21,14 @@
 # ---
 import pytest
 import yaml
+from yaml.constructor import ConstructorError
 
 from Gepetto.EC.device_agents.deploy import binding as binding_mod
 from Gepetto.EC.device_agents.deploy.binding import (
     BindingError,
     list_bindings,
     load_binding,
+    load_target_manifest,
 )
 from Gepetto.EC.device_agents.deploy.unit import SERVICE_NAME, render_unit
 
@@ -198,3 +200,74 @@ def test_render_unit_missing_key_raises():
 
 def test_service_name_fixed():
     assert SERVICE_NAME == "gepetto-device-agent"  # C-12
+
+
+# === BL-149 AP-3: a duplicate key is refused, not resolved ===
+
+def test_duplicate_target_name_no_longer_hides_a_client_id_collision(tmp_path):
+    """Owner semantics: raise. This is the guard-bypass the strict loader closes.
+
+    `list_bindings` refuses two targets claiming one `client_id`, but it
+    iterates the parsed mapping — so two blocks sharing a target name collapsed
+    to one before that guard could ever see the collision, and the surviving
+    block silently won.
+    """
+    p = tmp_path / "deployment_targets.yaml"
+    p.write_text(
+        "spark:\n"
+        "  target_type: dgx_spark\n"
+        "  host: 10.0.0.1\n"
+        "  ssh_user: gep\n"
+        "  client_id: internal_2\n"
+        "  agent_id: a_i2\n"
+        "  device_id: dev-xyz\n"
+        "  device_name: spark-1\n"
+        "  uv_bin: /usr/bin/uv\n"
+        "spark:\n"
+        "  target_type: dgx_spark\n"
+        "  host: 10.0.0.99\n"
+        "  ssh_user: gep\n"
+        "  client_id: internal_2\n"
+        "  agent_id: a_i2\n"
+        "  device_id: dev-xyz\n"
+        "  device_name: spark-1\n"
+        "  uv_bin: /usr/bin/uv\n",
+        encoding="utf-8",
+    )
+
+    # The old behaviour: one target survives, the guard never fires, and the
+    # deployment quietly points at the wrong host.
+    silent = yaml.safe_load(p.read_text(encoding="utf-8"))
+    assert list(silent) == ["spark"] and silent["spark"]["host"] == "10.0.0.99"
+
+    with pytest.raises(ConstructorError, match="duplicate key 'spark'"):
+        list_bindings(path=p)
+    with pytest.raises(ConstructorError, match="duplicate key 'spark'"):
+        load_binding("spark", path=p)
+
+
+def test_duplicate_field_inside_one_target_is_refused(tmp_path):
+    """A repeated `host` silently retargets a deployment. It must not parse."""
+    entry = dict(_VALID)
+    p = tmp_path / "deployment_targets.yaml"
+    p.write_text(
+        yaml.safe_dump({"spark": entry}).rstrip("\n") + "\n  host: 10.0.0.99\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ConstructorError, match="duplicate key 'host'"):
+        load_binding("spark", path=p)
+
+
+def test_load_target_manifest_refuses_a_duplicate_key(tmp_path, monkeypatch):
+    """The target-type manifest is read strictly too, with no wrapper."""
+    tt = tmp_path / "targets" / "dgx_spark"
+    tt.mkdir(parents=True)
+    (tt / "manifest.yaml").write_text(
+        "platform: linux\nplatform: windows\ntarget_type: dgx_spark\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(binding_mod, "_DA_ROOT", tmp_path)
+
+    with pytest.raises(ConstructorError, match="duplicate key 'platform'"):
+        load_target_manifest("dgx_spark")

@@ -2,8 +2,8 @@
 
 **Component:** Gepetto.EC.FileService  
 **Fact Sheet Version:** v4.0.2
-**Describes Code Version:** BL-150 AP-X-1 (worktree HEAD `616e6bad`; the T3 closure commit is not yet created)
-**Last Updated:** 2026-09-15
+**Describes Code Version:** `c5764141`
+**Last Updated:** 2026-09-19
 **Maintainer:** Mirko Kubin  
 **Status:** Production-Ready (full suite green, 1715 tests)
 
@@ -147,7 +147,7 @@ owner:
 | `ACCESS_CLIENT_ID` | Required MCP process identity slot, registered as `PROCESS_BOUNDARY`; missing/empty fails adapter startup |
 | `ACCESS_ADAPTER_ANCHOR` | External-client process binding, registered as `PROCESS_BOUNDARY`; missing/mismatch fails identity closed |
 | `config/claude_desktop_mcp.json.template` | Host-launch template for machine-local MCP client configuration; not an Access runtime config source |
-| `AccessService(config_dir=...)` | Legacy-named dependency-injection seam that relocates the Access data tree for tests; it loads no config file |
+| `AccessService(config_dir=...)` | Legacy-named dependency-injection seam that relocates the Access data tree for tests; it loads no config file. `config_dir` and `mk_db_path` each accept a `str` or a `Path`, and `None` — the default — means the production tree. `create_app()` takes the same two, same meaning. |
 
 The production bind is therefore `services.access.host` — loopback `127.0.0.1` today, not the wildcard the retired file carried.
 
@@ -214,6 +214,7 @@ Decision flow uses a single governance source (governance.db via MKStore) for al
 - `GovernanceTooling` MUST be the sole writer to `governance.db`; all other code (including S1) reads via `MKStore`
 - Audit log MUST be append-only; MCP MUST NOT write to stdout
 - HTTP MUST enforce IP allowlist; non-whitelisted IPs = 403
+- A request whose peer address cannot be resolved MUST be denied 403 (`{"status": "denied", "reason": "client address unavailable"}`) — an unidentifiable peer cannot be on an allowlist, so it is refused rather than allowed or raised on. Both the module-level middleware and the one `create_app()` installs enforce this identically; `/health` is the only path either lets past unchecked
 - Ops endpoints MUST verify governance_authorized (Layer 3 in `extract_and_validate_ops_client`)
 - Ops approve/reject on `/ops/pending/*` MUST enforce Actor≠Actor (no self-approval)
 - Edit dry_run MUST NOT create pending request (preview only)
@@ -231,7 +232,7 @@ Decision flow uses a single governance source (governance.db via MKStore) for al
 - **Per-slot `workspace_root` scoping** → Each slot has its own root; there is no global fallback root
 - **Workspace root change is per-slot, not global** → Only the target slot's session/pending state is invalidated; other slots untouched
 - **Existence checks BEFORE session gate** → Read non-existent file = denied (no session request)
-- **IP whitelist strict** → HTTP requests from unlisted IPs = 403
+- **IP whitelist strict** → HTTP requests from unlisted IPs = 403; a request with no resolvable peer address is denied the same way, not served and not crashed on
 - **Append requires existing file** → Append to non-existent file = denied
 - **Ops endpoints require `governance_authorized`** → Layer 3 check in `extract_and_validate_ops_client`; not all slots may access `/ops/*`
 - **MCP uses module invocation** → `python -m Gepetto.EC.file_service.adapters.mcp_adapter` with `PYTHONPATH=D:\Gepetto_Os` and `ACCESS_CLIENT_ID=<slot_id>`

@@ -55,6 +55,7 @@ from ._agent_helpers import (
     resolve_via_agent as _resolve_via_agent,
 )
 from ._health import (
+    HealthVerdict,
     health_poll,
     warmup,
 )
@@ -637,7 +638,7 @@ class RuntimeManager:
         logger.info("Readiness confirmed for attached runtime %s", profile.id)
         return self._readiness
 
-    async def _readiness_health(self, profile: ProfileConfig) -> str:
+    async def _readiness_health(self, profile: ProfileConfig) -> HealthVerdict:
         """Bounded health poll. Returns health_poll's VERDICT, or TIMEOUT when
         the wall-clock budget runs out first.
 
@@ -878,10 +879,11 @@ class RuntimeManager:
     def _heavy_rows(self) -> list:
         """The Heavy subset, drawn by the same helper startup uses so the two
         paths cannot disagree about what Heavy means."""
+        from Gepetto.EC.registry.store import RegistryStore
+
         # Local import: bootstrap imports from core/, so importing it at module
         # scope here would couple the two directions for no benefit.
         from ..bootstrap import select_heavy_rows
-        from Gepetto.EC.registry.store import RegistryStore
 
         if self._registry_store is not None:
             instances = self._registry_store.list_instances()
@@ -1123,7 +1125,7 @@ class RuntimeManager:
     async def load_profile(
         self,
         profile_id: str,
-        overrides: dict = None
+        overrides: dict | None = None
     ) -> dict:
         """
         Load a Heavy profile with C3 parameter resolution.
@@ -1516,7 +1518,7 @@ class RuntimeManager:
     # Health Polling (delegates to _health module)
     # =========================================================================
 
-    async def _health_poll(self, profile: ProfileConfig) -> str:
+    async def _health_poll(self, profile: ProfileConfig) -> HealthVerdict:
         """Poll health endpoint with backoff. Delegates to _health.health_poll."""
         self._set_state(HeavyState.CHECKING, "Starting health checks...")
         health_config = self.config.runtimes.heavy.health_defaults

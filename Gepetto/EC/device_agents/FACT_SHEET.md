@@ -5,7 +5,7 @@
 # Title: "Device Agent — Fact Sheet & Deploy Guide"
 # Version: "1.0.9"
 # Status: "Production (live on spark-509a)"
-# VerifiedAgainst: "27d20679"
+# VerifiedAgainst: "c5764141"
 # Summary: >
 #   Authoritative component doc for the device agent: structure, API, deploy
 #   channel (build/deploy/bootstrap), versioning, lock procedure, invariants.
@@ -126,6 +126,7 @@ curl http://192.168.50.151:8000/info
 - **`~/.gepetto-deploy` is a machine-wide singleton** on the device: one deploy at a time, `SERIAL_GLOBAL`. Two lanes must not deploy concurrently — the staging directory is shared and would be overwritten mid-flight (registry entry lands in AP-9c).
 - **Binding loader search path:** `deploy/binding.py` resolves `deployment_targets.yaml` on the **configured state root** via `state_root.deployment_binding_path()` (BL-050 AP-3) — it is operator state, not a source artifact. `_DEFAULT_BINDING_PATH` survives as a test override slot (`None` = ask the resolver). The template stays in `deploy/` as `deployment_targets.yaml.template`, named for what it becomes rather than for where it sits. `deploy/` runs on the MainHost only — the device bundle carries `app/` alone — so the state-root import never has to resolve on a device.
 - **Enumeration:** `list_bindings(path=None)` returns every binding keyed by `client_id` (BL-050 AP-3, for the WO-3-B2 reconciler/CLI). A duplicate `client_id` raises `BindingError` naming both targets rather than last-wins; entries are validated through the same path as `load_binding`.
+- **Strict YAML on every deploy-side read.** `deployment_targets.yaml` and the target-type `manifest.yaml` (both in `binding.py`, plus the build's own manifest read in `build.py`) are parsed with duplicate mapping keys as an error. The binding file is keyed by TARGET NAME, and the `client_id` collision check above runs over the already-parsed mapping, so it cannot see a collision the parser resolved first: a target name written twice would take one whole deployment's host, user and identity with it. Two targets claiming one `client_id` is the `BindingError`; one target name written twice is a parse failure.
 - `deploy` is non-interactive (ssh BatchMode); precondition on device: 3 NOPASSWD rules `systemctl stop|start|restart gepetto-device-agent` (set at bootstrap time via `sudoers.d/gepetto-device-agent`).
 - `bootstrap --target <n> --bundle <b>`: one-time interactive provisioning (layout+chown, identity.json, unit install, first deploy). Port 8000 must be free first. **sudo over ssh needs `-t`.**
 - On-target `activate.sh` **`--mode full`** (default; ships in every bundle, exit codes 0/10–16 in its header): flock, idempotent UNCHANGED short-circuit, hash+version validation (`bundle_verify.py`, stdlib-only), staged per-release venv via `uv python install --project` + `uv sync --locked --managed-python --no-build` (the interpreter comes from the staged bundle's own `.python-version`; activate.sh carries no version literal, BL-132 AP-4), `UV_BIN` passed via `--uv-bin`, `UV_PROJECT_ENVIRONMENT=venv`, device-scoped `UV_CACHE_DIR`), atomic dual current/previous flip, health gate (`HEALTH_TIMEOUT` env, default 60), dual rollback, first-deploy semantics, retention current+previous.

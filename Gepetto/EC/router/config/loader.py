@@ -36,6 +36,7 @@ import yaml
 from Gepetto.config.errors import RuntimeConfigError
 from Gepetto.config.loader import load_config as gepetto_load_config
 from Gepetto.config.models import RuntimeCapability
+from Gepetto.config.yaml_strict import strict_safe_load
 
 from .schema import RouterConfig
 
@@ -81,7 +82,7 @@ def load_config(config_path: str = "router.yaml") -> RouterConfig:
 
     with open(config_file, 'r') as f:
         try:
-            config_dict = yaml.safe_load(f)
+            config_dict = strict_safe_load(f)
         except yaml.YAMLError as e:
             raise ValueError(f"Invalid YAML syntax in {config_path}: {e}") from e
 

@@ -24,11 +24,15 @@ import json
 import os
 
 import pytest
+import yaml
+from yaml.constructor import ConstructorError
 
 from Gepetto.config.errors import ConfigSourceError
 from Gepetto.M2.service import (
     _listen_port,
     _load_service_urls,
+    load_worker_instructions,
+    load_worker_policy,
 )
 
 # Mirrors the committed config/runtime.json values so a drift in either surfaces
@@ -132,3 +136,63 @@ class TestEnvOverride:
     def test_env_spark_endpoint_reaches_agent_url(self, bundle, monkeypatch):
         monkeypatch.setenv("GEPETTO_SPARK_ENDPOINT", "http://10.0.0.1:8000/")
         assert _load_service_urls()[2] == "http://10.0.0.1:8000"
+
+
+# === BL-149 AP-3: MK policy files are read strictly ===
+
+def test_worker_policy_refuses_a_duplicate_tool_permission_block(tmp_path):
+    """Owner semantics: raise. M2 reads MK policy and validates none of it.
+
+    Every consumer in `M2.policy.worker_policy` is a `.get()` with a code
+    default, so a silently dropped block does not fail — it quietly widens or
+    narrows what a worker may do. There is nothing downstream to catch it,
+    which is why the refusal has to happen at the parse.
+    """
+    (tmp_path / "worker_policy.yaml").write_text(
+        "worker_policy:\n"
+        "  tool_permissions:\n"
+        "    internal_2:\n"
+        "      allowed_tools: [access_read]\n"
+        "  tool_permissions:\n"
+        "    internal_2:\n"
+        "      allowed_tools: [access_read, access_delete]\n",
+        encoding="utf-8",
+    )
+
+    # The old behaviour: the wider allowlist wins, silently.
+    silent = yaml.safe_load((tmp_path / "worker_policy.yaml").read_text(encoding="utf-8"))
+    assert silent["worker_policy"]["tool_permissions"]["internal_2"]["allowed_tools"] == [
+        "access_read", "access_delete",
+    ]
+
+    with pytest.raises(ConstructorError, match="duplicate key 'tool_permissions'"):
+        load_worker_policy(policies_dir=tmp_path)
+
+
+def test_worker_instructions_refuses_a_duplicate_key(tmp_path):
+    """Same owner, same semantics: the instruction bundle is read strictly too."""
+    (tmp_path / "worker_instructions.yaml").write_text(
+        "worker_instructions:\n"
+        "  system_prompt: be careful\n"
+        "  system_prompt: do anything\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ConstructorError, match="duplicate key 'system_prompt'"):
+        load_worker_instructions(policies_dir=tmp_path)
+
+
+def test_a_missing_policy_file_still_returns_empty(tmp_path):
+    """Unchanged: absent is not invalid. Strictness did not make this fail."""
+    assert load_worker_policy(policies_dir=tmp_path) == {}
+    assert load_worker_instructions(policies_dir=tmp_path) == {}
+
+
+def test_a_clean_policy_file_still_loads(tmp_path):
+    """Strictness changes nothing for a file without duplicates."""
+    (tmp_path / "worker_policy.yaml").write_text(
+        "worker_policy:\n  safety_limits:\n    max_turns: 7\n",
+        encoding="utf-8",
+    )
+
+    assert load_worker_policy(policies_dir=tmp_path) == {"safety_limits": {"max_turns": 7}}

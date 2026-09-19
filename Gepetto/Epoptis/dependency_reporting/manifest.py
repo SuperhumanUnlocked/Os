@@ -11,7 +11,7 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "Loads dependency_manifest.yaml behind a hard-fail contract of ten checks. Every check is a load error, never a warning, so no consumer can read a manifest that lies about itself."
+# Summary: "Loads dependency_manifest.yaml behind a hard-fail contract of eleven checks. Every check is a load error, never a warning, so no consumer can read a manifest that lies about itself."
 # DocID: "7f8b0a27577792514df4b34d34c544eb"
 # Visibility: "Visible"
 # Calls: []
@@ -19,11 +19,11 @@
 # ---
 """Manifest loading with a hard-fail validation contract.
 
-The ten checks below are the AP-4a validation set promoted from hand-run
-commands into load-time enforcement, plus the BL-133 AP-2 anchor check. They are
-deliberately *errors*, not warnings: a manifest that fails any of them describes
-a dependency graph that does not exist, and a report generated from it would be
-confidently wrong.
+The eleven checks below are the AP-4a validation set promoted from hand-run
+commands into load-time enforcement, plus the BL-133 AP-2 anchor check and the
+watchlist check. They are deliberately *errors*, not warnings: a manifest that
+fails any of them describes a dependency graph that does not exist, and a report
+generated from it would be confidently wrong.
 
 Comparison capability per version scheme is read from ``meta.version_schemes``,
 never from a constant in this module. That is the point of the meta block: a
@@ -39,8 +39,59 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from yaml.constructor import ConstructorError
+from yaml.nodes import MappingNode
 
 from .constraints import AnchorError, anchor_of
+
+_MERGE_TAG = "tag:yaml.org,2002:merge"
+
+
+class _StrictSafeLoader(yaml.SafeLoader):
+    """``SafeLoader`` that refuses a mapping declaring one key twice.
+
+    A deliberate local copy of ``Gepetto.config.yaml_strict``. Epoptis observes
+    the rest of the system and imports nothing from it — the package has no
+    cross-domain edges at all — and one small duplicated loader is a cheaper
+    price than the first such edge, which the Target-Architecture §11.2 import
+    direction has not been ruled on (BL-148). Revisit when it is.
+
+    Duplicate keys matter here for the same reason as everywhere else, plus one
+    local reason: check ``2-unique-ids`` compares ids across the dependencies
+    *list*, so a key written twice inside one row collapses before that check
+    can see the collision.
+    """
+
+    def construct_mapping(
+        self, node: MappingNode, deep: bool = False
+    ) -> dict[Any, Any]:
+        # Checked before flattening: a merge key plus an explicit key of the
+        # same name is valid YAML in which the explicit one wins, not a
+        # duplicate, and after flattening the two are indistinguishable.
+        seen: dict[Any, int] = {}
+        for key_node, _ in node.value:
+            if key_node.tag == _MERGE_TAG:
+                continue
+            key = self.construct_object(key_node, deep=deep)
+            try:
+                hash(key)
+            except TypeError:
+                continue
+            first = seen.get(key)
+            if first is not None:
+                raise ConstructorError(
+                    "while constructing a mapping",
+                    node.start_mark,
+                    f"found duplicate key {key!r} (first declared on line {first})",
+                    key_node.start_mark,
+                )
+            seen[key] = key_node.start_mark.line + 1
+
+        # Load-bearing: without it `<<` reaches the constructor as an ordinary
+        # key and every merge document fails to parse.
+        self.flatten_mapping(node)
+        return super().construct_mapping(node, deep=deep)
+
 
 # A citation that ends in a position rather than a name. Banned since BL-133
 # AP-2: the form was false in five of twenty-one entries when BL-132 audited it,
@@ -142,14 +193,14 @@ class Manifest:
 
 
 # --------------------------------------------------------------------------
-# the ten checks
+# the eleven checks
 # --------------------------------------------------------------------------
 
 
 def _check_1_parses(path: Path) -> tuple[str, dict[str, Any]]:
     raw = path.read_text(encoding="utf-8")
     try:
-        doc = yaml.safe_load(raw)
+        doc = yaml.load(raw, Loader=_StrictSafeLoader)
     except yaml.YAMLError as exc:
         raise ManifestError("1-yaml-parse", f"{path.name} is not valid YAML: {exc}") from exc
     if not isinstance(doc, dict) or "meta" not in doc or "dependencies" not in doc:
@@ -279,7 +330,7 @@ def _check_10_anchors_well_formed(rows: list[dict[str, Any]]) -> None:
     """Every provenance anchor is one of the declared kinds, and none is a line.
 
     A load-time check rather than a report-time degradation, for the same reason
-    the other nine are: a malformed anchor describes provenance that does not
+    the other ten are: a malformed anchor describes provenance that does not
     exist, and a report built on it would cite a location nobody can check. The
     line-number ban is enforced here too — the form is gone from the manifest
     (BL-133 AP-2), and this is what stops it coming back one entry at a time.

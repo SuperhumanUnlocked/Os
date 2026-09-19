@@ -52,8 +52,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
-import yaml
-
+from Gepetto.config.yaml_strict import strict_safe_load
 from Gepetto.persistence._db import connect_read
 from Gepetto.persistence.identity import IdentityState, verify_identity
 from Gepetto.persistence.resilience_policy import ResiliencePolicy
@@ -193,9 +192,14 @@ def load_manifest(path: str | Path) -> DbClassificationManifest:
         ManifestParseError: the file is missing the top-level
             ``classification_manifest`` key or is structurally malformed.
         OSError:            the file cannot be read.
+        yaml.YAMLError:     the file is not well-formed YAML, which includes a
+            mapping declaring one key twice. A duplicate is refused rather than
+            resolved because this module's own duplicate guards compare list
+            entries: a ``table:`` written twice inside one entry collapses
+            before ``parse_manifest`` can see the collision.
     """
     path = Path(path)
-    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    raw = strict_safe_load(path.read_text(encoding="utf-8"))
     if not isinstance(raw, Mapping) or "classification_manifest" not in raw:
         raise ManifestParseError(
             "top-level 'classification_manifest' key missing"
