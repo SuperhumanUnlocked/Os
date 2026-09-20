@@ -25,7 +25,7 @@ DependsOn:
 """
 
 from enum import Enum
-from typing import Literal
+from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -194,3 +194,51 @@ class HeavyChatResponse(BaseModel):
     tokens: dict
     context_trimmed: bool = Field(default=False, description="True if messages were dropped to fit context window")
     messages_dropped: int = Field(default=0, description="Number of messages dropped by truncation")
+
+
+# === Client profile-bundle redeploy (BL-152 AP-3B-2c, D6) ==================
+#
+# Operator control models, not UI DTOs: this route is an operator action on a
+# device, and `dtos/ui` is the wire contract for the workbench panels. Kept
+# here with the other non-UI request/response models rather than widened into
+# the UI vocabulary for a surface no panel renders (AP-4 owns that decision).
+
+class ClientDeployRequest(BaseModel):
+    """Request model for POST /api/profiles/deploy."""
+
+    client_id: str = Field(
+        ..., min_length=1,
+        description="The client whose WHOLE profile bundle is redeployed",
+    )
+
+
+class ClientDeployLeg(BaseModel):
+    """One client's leg of a reconcile, typed verbatim from the reconciler."""
+
+    client_id: str
+    status: str = Field(..., description="ClientSyncStatus value")
+    profile_bundle_id: Optional[str] = None
+    profile_ids: list[str] = Field(default_factory=list)
+    refusals: list[str] = Field(default_factory=list)
+    phase: Optional[str] = None
+    detail: str = ""
+
+
+class ClientDeployResponse(BaseModel):
+    """Response model for POST /api/profiles/deploy.
+
+    Carries the reconciler's own typed vocabulary — `ProfileSyncStatus` as
+    `status`, `ClientSyncStatus` per leg — so a caller branches on closed
+    values and never parses `message`.
+
+    `scope` is stated rather than implied: this route redeploys the client's
+    COMPLETE profile bundle, which is the only thing the reconciler can do.
+    There is no single-profile deploy, and a caller must not read one into it.
+    """
+
+    ok: bool = Field(..., description="True iff every leg converged")
+    client_id: str
+    scope: Literal["client_profile_bundle"] = "client_profile_bundle"
+    status: str = Field(..., description="ProfileSyncStatus value")
+    message: str = ""
+    clients: list[ClientDeployLeg] = Field(default_factory=list)

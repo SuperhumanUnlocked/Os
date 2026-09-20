@@ -45,6 +45,7 @@ from .ollama import (
 )
 from .profiles import router as profiles_router
 from .profiles import set_registry_store as set_profiles_registry_store
+from .profiles import set_runtime_manager as set_profiles_runtime_manager
 from .routes import router
 
 __all__ = [
@@ -56,6 +57,7 @@ __all__ = [
     "set_ollama_desired_state_store",
     "profiles_router",
     "set_profiles_registry_store",
+    "set_profiles_runtime_manager",
     "clients_router",
     "set_clients_registry_store",
     "set_clients_mk_store",

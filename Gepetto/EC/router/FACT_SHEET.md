@@ -1,9 +1,9 @@
 # Router vNext - Fact Sheet
 
 **Component:** Gepetto.EC.Router  
-**Fact Sheet Version:** v2.6.0
-**Describes Code Version:** `5f7f47e5` + BL-152 AP-3B-2b
-**Verified against:** `5f7f47e5` + BL-152 AP-3B-2b
+**Fact Sheet Version:** v2.7.0
+**Describes Code Version:** `fd90d2b6` + BL-152 AP-3B-2c
+**Verified against:** `fd90d2b6` + BL-152 AP-3B-2c
 **Last Updated:** 2026-09-20
 **Maintainer:** Mirko Kubin
 **Status:** Stable
@@ -37,8 +37,11 @@
 |----------|--------|---------|----------|
 | `/api/profiles` | GET | Read-only productive profile/status projection | `RuntimeProfileDTO[]` |
 | `/api/clients/{slot_id}/status` | GET | Per-slot active profile/status projection | `ClientRuntimeStatusDTO` |
+| `/api/profiles/deploy` | POST | Redeploy ONE client's **whole** profile bundle (D6) | `ClientDeployResponse`; 409 operation in progress, 503 no store/manager |
 
-There is no `/api/profiles/{profile_id}` write route. `RuntimeProfileDTO`
+There is no `/api/profiles/{profile_id}` write route, and `/api/profiles/deploy`
+is not one: its unit is the CLIENT, never a profile (see Client bundle
+redeploy). `RuntimeProfileDTO`
 contains identity, display, `worker_capable`, lifecycle status, and the
 Assessment-owned read-only `kv_cache_budget_ui_max` operator ceiling. It does
 not project writable `*_ui_value` fields or other launch/UI-value columns.
@@ -342,6 +345,75 @@ would open a socket to whatever `agent_url` names.
 
 AP-4 is the remaining consumer: `get_last_deploy_refusal()` holds the typed
 verdict that last refused a start, and no DTO carries it yet.
+
+#### Client bundle redeploy — `POST /api/profiles/deploy` (BL-152 AP-3B-2c, D6)
+
+Re-runs reconcile for one client so an operator can converge a device from the
+Router instead of a shell.
+
+**Scope is the CLIENT's whole profile bundle.** There is no single-profile
+deploy and this is not one: the reconciler generates the client's COMPLETE
+desired release and ships it as one immutable bundle — which is how a profile
+deleted from the Registry actually leaves the device. The response states it in
+`scope: "client_profile_bundle"`.
+
+**Enters through `reconcile_all(clients={client_id}, …)`, never
+`reconcile_client` and never `ops` directly.** Not a style preference: the
+F152-01B authority gate — *are these rows the Registry of the active state
+root?* — sits at the top of `reconcile_all`, and `reconcile_client` does not
+pass it. The AP-3B-1 per-device single-flight applies underneath. A structural
+test pins the call.
+
+**Exclusive with Heavy start and stop through the ONE existing operation
+slot**, not a second lock: `RuntimeManager.run_exclusive()` claims
+`_active_task` the way `refresh` does, holds it for the entire reconcile
+sequence, and releases it in a `finally` — on success, on exception and on
+cancellation of the awaiting request. While a deploy runs, `/api/heavy/load`
+and `/stop` refuse as for any operation in progress; during a load or stop, a
+deploy is refused **409**. Two locks would be two answers to one question, and
+the one the UI renders would be the stale one.
+
+**Never on the event loop.** The reconcile is synchronous and talks to a device
+over ssh under a multi-minute `RemoteBudget`; `run_exclusive` hands it to
+`asyncio.to_thread`. Proven by test, not asserted: another request is served
+and the loop turns >10 times while a deploy is in flight.
+
+**A `sqlite3` connection belongs to its creating thread**, so the work opens
+its OWN `RegistryStore` on the same db path inside the worker thread. Passing
+the Router's injected connection across the boundary raises *"SQLite objects
+created in a thread can only be used in that same thread"* — in production
+exactly as in a test.
+
+**Synchronous, deliberately.** The caller is an operator who asked whether the
+device now has what the Registry says, and the answer is the point. A 202 would
+need a polling surface to carry the outcome — a new DTO and a UI decision that
+belongs to AP-4 — and until that existed the outcome would live in a log line
+nobody reads, the failure this BL has spent three WOs removing. The work is
+bounded and runs off-loop, so holding the request open costs the caller its
+wait and costs the Router nothing.
+
+**Typed outcomes, no 500 for an answer.** The response carries
+`ProfileSyncStatus` as `status` and `ClientSyncStatus` per leg, verbatim from
+the reconciler. An unknown client, an absent binding and a non-authoritative
+Registry are all **200** with a typed body (`no clients in the universe`,
+`UNBOUND`, `NOT_STATE_ROOT_REGISTRY`) — they are answers, not faults. Only a
+malformed `deployment_targets.yaml` is a 503.
+
+**No UI DTO.** `ClientDeployRequest` / `ClientDeployResponse` live in
+`config/runtimes_schema.py` with the other non-UI operator models, not under
+`dtos/ui`: no panel renders this and AP-4 owns that decision. The route is not
+in the `UI_STABLE_ENDPOINTS` allowlist and is not a Class-A UI endpoint.
+
+**⚠ PRECONDITION F152-05 — loopback-only control surface.** This is an
+**unauthenticated** control action that reaches a device over ssh, using the
+Router process's own ambient ssh identity. It is safe only because the
+Router's control surface is loopback-bound: `services.router.host` and
+`services.caddy.host` are both `127.0.0.1` (`Gepetto/config/runtime.json`), no
+tunnel or external ingress reaches `/api/*`, and M2 forwards only two fixed
+chat paths (BL-152 AP-3B-0 Q2). **Binding the Router or Caddy to any other
+interface makes this route reachable by anything that can open a socket to the
+host**, and nothing in the Router stands in front of it — there is no authn or
+authz anywhere in it.
 
 | ENV Variable | Overrides | Purpose |
 |---|---|---|

@@ -89,6 +89,14 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+
+class OperationInProgress(Exception):
+    """The single operation slot is held by something else.
+
+    Raised before any work is attempted, so a caller that sees it knows
+    nothing was started and nothing needs undoing.
+    """
+
 # Persisted statuses that claim something should be running, and therefore
 # make a row a candidate for the canonical stop target.
 _STOPPABLE_STATUSES = frozenset({"LOADING", "RUNNING"})
@@ -1335,6 +1343,48 @@ class RuntimeManager:
 
     def is_operation_in_progress(self) -> bool:
         return self._active_task is not None and not self._active_task.done()
+
+    async def run_exclusive(self, label: str, work):
+        """Claim the single operation slot, run `work` OFF the event loop.
+
+        The Router has exactly one operation at a time and `_active_task` is
+        how it says so — `try_begin_load`, `can_start`, `can_stop` and
+        `can_refresh` all read it. An operation that needs to exclude Heavy
+        start and stop therefore claims THAT, and does not invent a second
+        lock beside it: two locks are two answers to one question, and the
+        one the UI renders would be the stale one.
+
+        Claimed the way `refresh` claims it — `asyncio.current_task()`, not a
+        task created for the purpose — because this runs inside the request
+        that asked for it and must be released when that request ends, however
+        it ends.
+
+        `work` is a BLOCKING callable and is run in a worker thread. The
+        reconcile path underneath it is synchronous and talks to a device over
+        ssh under a multi-minute budget; running it on the event loop would
+        stop the Router answering anything at all for the duration — including
+        the `/api/health` a watchdog reads.
+
+        Raises `OperationInProgress` when the slot is already held, BEFORE
+        doing anything. Releases in a `finally`, so an exception inside `work`
+        and a cancellation of the awaiting request both free the slot.
+        """
+        if self.is_operation_in_progress():
+            raise OperationInProgress(
+                f"{label} refused: another operation is in progress"
+            )
+
+        task = asyncio.current_task()
+        self._active_task = task
+        try:
+            async with self._operation_lock:
+                logger.info("%s: holding the operation slot", label)
+                return await asyncio.to_thread(work)
+        finally:
+            # Only clear what we claimed; a nested owner keeps its own.
+            if self._active_task is task:
+                self._active_task = None
+            logger.info("%s: released the operation slot", label)
 
     # =========================================================================
     # Load Profile

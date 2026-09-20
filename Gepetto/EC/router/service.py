@@ -61,6 +61,7 @@ from .api import (
     set_ollama_config,
     set_ollama_desired_state_store,
     set_profiles_registry_store,
+    set_profiles_runtime_manager,
     set_runtime_manager,
 )
 from .config import RuntimesConfig, load_config
@@ -189,6 +190,10 @@ async def lifespan(app: FastAPI):
     app.state.agent_url = agent_url
 
     set_runtime_manager(_runtime_manager)
+    # The Profiles API needs the manager too: POST /api/profiles/deploy holds
+    # the SAME single operation slot Heavy start and stop use, so the two
+    # cannot run at once (BL-152 AP-3B-2c).
+    set_profiles_runtime_manager(_runtime_manager)
     set_ollama_config(runtimes_config)
 
     # S2 is the sole writer of Ollama desired-state. Shares the
