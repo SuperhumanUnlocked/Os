@@ -19,7 +19,7 @@
 # ---
 """
 S0 Registry Data Models — the unified RuntimeInstance dataclass for the
-runtime_instances table (60 columns).
+runtime_instances table (55 columns).
 
 Lifecycle states (canonical): OFF, LOADING, RUNNING, ERROR.
 Lowercase values are forbidden.
@@ -46,7 +46,7 @@ class RuntimeInstance:
     happen at the SQL layer (see RegistryStore.update_status), the dataclass
     is a read-only snapshot of DB state.
 
-    Field count matches runtime_instances live schema (60 columns);
+    Field count matches runtime_instances live schema (55 columns);
     asserted against store._INSTANCE_COLUMNS by the intake writability test.
     """
 
@@ -105,10 +105,6 @@ class RuntimeInstance:
     # --- KV-cache + Profile-Start -------------------------------------
     # *_max_technical / *_ui_max are bounds (Assessment-Center-written);
     # kv_cache_budget_ui_max is the read-only RuntimeLaunch operator ceiling.
-    # *_ui_value / *_ui_min are RETAINED LEGACY columns only: their S2/operator
-    # writer is retired, RuntimeLaunch neither reads nor writes them, and they
-    # survive so a full Registry backup still round-trips. Historic cap relation:
-    # *_ui_min ≤ *_ui_value ≤ *_ui_max ≤ *_max_technical.
     context_max_technical: Optional[int] = None
     context_ui_max: Optional[int] = None
     kv_cache_budget_max_technical: Optional[float] = None

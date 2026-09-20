@@ -37,14 +37,12 @@ a tmp file (`make_authoritative`), never by pointing at the real one.
 """
 from __future__ import annotations
 
-import json
 import os
 import shutil
 
 import pytest
 import yaml
 
-import Gepetto.EC.registry.generator.vllm  # noqa: F401 - registers the emitter
 from Gepetto.EC.profiles.contracts import ClientSyncStatus, ProfileSyncStatus
 from Gepetto.EC.registry import cli
 from Gepetto.EC.registry.cli import main

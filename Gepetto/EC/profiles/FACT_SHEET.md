@@ -21,7 +21,7 @@
 
 **Component:** `Gepetto.EC.Profiles`
 **Path:** `Gepetto/EC/profiles/`
-**Last refreshed:** 2026-09-20 (BL-152 AP-3B WO-3B-1) · **Verified against:** `0bec1931` + BL-152 AP-3B
+**Last refreshed:** 2026-09-20 · **Verified against:** `08e8fd80`
 
 ---
 

@@ -185,8 +185,8 @@ class ClientSyncStatus(str, Enum):
     what the deploy port observed, and a translation table here would be a
     second vocabulary to keep in step with the first.
 
-    The rest are the reconciler's own, and every one of them means *no remote
-    call was made*:
+    Five are the reconciler's own, and all five mean *no remote call was
+    made*:
 
       UNBOUND            an EC client with no deployment binding. Not a
                          failure: the profiles are real, the device is not

@@ -5,7 +5,7 @@
 # Title: "Device Agent — Fact Sheet & Deploy Guide"
 # Version: "1.0.10"
 # Status: "Production (live on spark-509a)"
-# VerifiedAgainst: "0bec1931 + BL-152 AP-3B"
+# VerifiedAgainst: "08e8fd80"
 # Summary: >
 #   Authoritative component doc for the device agent: structure, API, deploy
 #   channel (build/deploy/bootstrap), versioning, lock procedure, invariants.

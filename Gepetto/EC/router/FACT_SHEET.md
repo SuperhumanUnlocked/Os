@@ -2,7 +2,7 @@
 
 **Component:** Gepetto.EC.Router  
 **Fact Sheet Version:** v2.7.0
-**Describes Code Version:** `fd90d2b6` + BL-152 AP-3B-2c
+**Describes Code Version:** `08e8fd80`
 **Verified against:** `fd90d2b6` + BL-152 AP-3B-2c
 **Last Updated:** 2026-09-20
 **Maintainer:** Mirko Kubin

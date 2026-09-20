@@ -23,8 +23,10 @@ class RuntimeClient extends GepettoApiClient {
    * List runtime-launch profiles as RuntimeProfileDTO[].
    *
    * Distinct from HeavyClient.getProfiles() (legacy /api/heavy/profiles).
-   * Backend skips unrenderable profiles silently — UI does NOT need
-   * to filter again.
+   * The backend excludes only always-on Ollama rows. Every other row is
+   * LISTED, including one that cannot be generated or projected — it
+   * arrives carrying NOT_GENERATABLE and the field that names the problem
+   * (AC4). The UI must render those rows, never filter them out.
    *
    * @returns {Promise<Array<object>>} Array of RuntimeProfileDTO. Each
    *   item carries (verified against Gepetto/EC/router/dtos/ui/runtime.py):

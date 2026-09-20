@@ -49,6 +49,12 @@ from typing import Any, Optional, Protocol
 
 import yaml
 
+# ``resolve_field`` is imported, never redefined here. It reads a launch
+# fact off a row by its declared name, and the name is launch_schema's
+# vocabulary — the same dotted spelling an emitter's ``required_fields``
+# uses and that ``FIELD_UNITS`` is keyed by. Two traversals would be two
+# chances for "cli_flags.runtime.max_batch_size" to mean something
+# slightly different depending on who asked.
 from Gepetto.EC.registry.launch_schema import resolve_field
 
 logger = logging.getLogger(__name__)
@@ -151,15 +157,6 @@ def register_emitter(emitter: Emitter) -> None:
     no plugin.
     """
     _EMITTERS[emitter.runtime] = emitter
-
-
-# ``resolve_field`` is re-exported, not redefined. It reads a launch fact
-# off a row by its declared name, and the name is launch_schema's
-# vocabulary — the same dotted spelling that an emitter's
-# ``required_fields`` uses and that ``FIELD_UNITS`` is keyed by. Two
-# traversals would be two chances for "cli_flags.runtime.max_batch_size" to
-# mean something slightly different depending on who asked. Imported here
-# because this is where the emitters already reach for it.
 
 
 def _missing_required(row: Any, required: tuple[str, ...]) -> tuple[str, ...]:

@@ -50,8 +50,6 @@ from pathlib import Path
 
 import pytest
 
-import Gepetto.EC.registry.generator.tensorrt  # noqa: F401 - registers the emitter
-import Gepetto.EC.registry.generator.vllm  # noqa: F401 - registers the emitter
 from Gepetto.EC.registry.generator import check_generatable, generate_client_release
 from Gepetto.EC.registry.generator.core import _EMITTERS
 from Gepetto.EC.registry.generator.tensorrt import TensorrtEmitter

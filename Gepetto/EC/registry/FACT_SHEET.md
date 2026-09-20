@@ -21,7 +21,7 @@
 
 **Component:** `Gepetto.EC.Registry`
 **Path:** `Gepetto/EC/registry/`
-**Last refreshed:** 2026-09-20 (BL-152 AP-3B WO-3B-1) · **Verified against:** `0bec1931` + BL-152 AP-3B
+**Last refreshed:** 2026-09-20 · **Verified against:** `08e8fd80`
 
 ---
 
@@ -151,7 +151,7 @@ existing JSON-string owner default lives.
 - Router's known-capability model requires all four current flags
   (`openai_chat`, `openai_models`, `tools`, `json_mode`); missing or invalid
   profile facts raise a sanitized `RegistryProfileProjectionError`. **That
-  failure is row-local** (F152-04). Since BL-050 AP-2 both producers of Heavy
+  failure is row-local** (F152-04). Since BL-152 AP-2 both producers of Heavy
   profiles — the boot loader and `RuntimeManager._get_live_profiles` — go
   through `runtimes_loader.project_heavy_profiles`, which catches exactly that
   exception per row, records a `ProfileProjectionIssue` and continues. One

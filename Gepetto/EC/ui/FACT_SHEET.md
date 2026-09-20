@@ -2,8 +2,8 @@
 
 **Component:** Gepetto.EC.UI  
 **Fact Sheet Version:** v3.2.1
-**Describes Code Version:** BL-139 AP-6 WO-2
-**Last Updated:** 2026-08-31
+**Describes Code Version:** `08e8fd80`
+**Last Updated:** 2026-09-20
 **Maintainer:** Mirko Kubin
 **Status:** Active
 

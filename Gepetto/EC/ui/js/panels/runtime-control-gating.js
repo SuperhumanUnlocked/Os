@@ -66,7 +66,8 @@ const RuntimeControlGating = {
    *   needs to be able to Stop and Refresh.
    * @returns {{start: {disabled: boolean, label: string},
    *            stop: {disabled: boolean, label: string},
-   *            refresh: {disabled: boolean, label: string}}}
+   *            refresh: {disabled: boolean, label: string},
+   *            redeploy: {disabled: boolean, label: string}}}
    */
   decide(heavy, opts = {}) {
     const stale = opts.stale === true;

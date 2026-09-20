@@ -214,7 +214,7 @@ def _auto_export(
 def _instance_to_dict(inst: RuntimeInstance) -> dict[str, Any]:
     """Render a RuntimeInstance to a JSON-serializable dict.
 
-    Preserves all 61 columns. Used by auto-backup and CLI export.
+    Preserves all 55 columns. Used by auto-backup and CLI export.
     """
     return {
         # Identity
@@ -247,7 +247,7 @@ def _instance_to_dict(inst: RuntimeInstance) -> dict[str, Any]:
         "reasoning_parser": inst.reasoning_parser,
         "chat_template": inst.chat_template,
         "served_model_name": inst.served_model_name,
-        # KV-cache + Profile-Start (bounds + default + UI-values)
+        # KV-cache + Profile-Start (bounds + default)
         "context_max_technical": inst.context_max_technical,
         "context_ui_max": inst.context_ui_max,
         "kv_cache_budget_max_technical": inst.kv_cache_budget_max_technical,
@@ -363,10 +363,8 @@ class InstanceWriteModel(BaseModel):
     served_model_name: Optional[str] = None
 
     # --- KV-cache + Profile-Start -------------------------------------
-    # *_ui_max bounds are tooling-authored. The *_ui_value / *_ui_min are
-    # retained legacy columns whose S2/operator writer is retired; tooling never
-    # authors them but MUST accept them so a full backup round-trips
-    # (extra="forbid"). No bounds here by design — restored as-is.
+    # *_ui_max bounds are tooling-authored. No bounds here by design —
+    # restored as-is.
     context_max_technical: Optional[int] = Field(default=None, ge=1)
     context_ui_max: Optional[int] = Field(default=None, ge=1)
     kv_cache_budget_max_technical: Optional[float] = Field(default=None, gt=0.0, le=1.0)

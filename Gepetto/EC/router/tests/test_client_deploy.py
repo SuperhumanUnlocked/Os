@@ -561,7 +561,13 @@ class TestExclusionWithHeavyOperations:
             raise RuntimeError("the port exploded")
 
         profiles_module.set_deploy_port(boom)
-        with pytest.raises(Exception):
+        # The concrete type, not a blind `Exception`: nothing on this path
+        # catches broadly (`reconcile.py`'s one `except Exception` is the
+        # hook wrapper, a different entry), and the route catches only
+        # `OperationInProgress` — so a port fault must arrive verbatim. A
+        # blind assertion would also pass on an HTTPException, which is
+        # exactly the regression this test exists to catch.
+        with pytest.raises(RuntimeError, match="the port exploded"):
             await _deploy()
 
         assert wired.manager.is_operation_in_progress() is False

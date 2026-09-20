@@ -184,7 +184,7 @@ _INSTANCE_COLUMNS = [
     # Canonical launch schema (BL-050 AP-2, migration 010)
     "model_revision", "dtype", "tool_parser", "reasoning_parser",
     "chat_template", "served_model_name",
-    # KV-cache + Profile-Start (bounds + default + UI-values)
+    # KV-cache + Profile-Start (bounds + default)
     "context_max_technical", "context_ui_max",
     "kv_cache_budget_max_technical", "kv_cache_budget_ui_max",
     "kv_cache_budget_default",
@@ -322,7 +322,7 @@ def _row_to_instance(row: sqlite3.Row) -> RuntimeInstance:
         reasoning_parser=row["reasoning_parser"],
         chat_template=row["chat_template"],
         served_model_name=row["served_model_name"],
-        # KV-cache + Profile-Start (bounds + default + UI-values)
+        # KV-cache + Profile-Start (bounds + default)
         context_max_technical=row["context_max_technical"],
         context_ui_max=row["context_ui_max"],
         kv_cache_budget_max_technical=row["kv_cache_budget_max_technical"],

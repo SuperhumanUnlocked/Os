@@ -34,7 +34,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 from .binding import load_target_manifest
@@ -54,9 +54,9 @@ ACTIVATED = "ACTIVATED"
 UNCHANGED = "UNCHANGED"
 UNREACHABLE = "UNREACHABLE"
 # The DEVICE refused because its own activate.sh lock was held. Distinct from
-# DEPLOY_IN_PROGRESS below, which is this MainHost refusing before it touched
-# the device at all -- one says "the far end is busy", the other says "we did
-# not go". `DEPLOY_IN_PROGRESS` is imported from `single_flight`, which owns
+# DEPLOY_IN_PROGRESS, which is this MainHost refusing before it touched the
+# device at all -- one says "the far end is busy", the other says "we did not
+# go". `DEPLOY_IN_PROGRESS` is imported above from `single_flight`, which owns
 # the mechanism that produces it, and re-exported here so a caller reads the
 # whole D8 vocabulary off one module.
 DEPLOYMENT_BUSY = "DEPLOYMENT_BUSY"
