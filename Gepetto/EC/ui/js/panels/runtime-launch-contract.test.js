@@ -236,3 +236,162 @@ test('UI assets are served with revalidation, so a stale panel cannot persist', 
     'the header directive must be inside the UI handler, before file_server',
   );
 });
+
+// ---------------------------------------------------------------------------
+// BL-152 AP-4 — the deploy axis is keyed on the reason code, and the set is closed
+// ---------------------------------------------------------------------------
+
+// The ten members of `DeployReason` in Gepetto/EC/router/core/deploy_state.py,
+// written out rather than derived. If the backend ever grows an eleventh, this
+// list is what fails — which is the point: an operator must never be shown a
+// blank where an action should be, and the UI must not invent one either.
+const DEPLOY_REASON_CODES = [
+  'AGENT_INVENTORY_INCOMPLETE',
+  'AGENT_TOO_OLD',
+  'AGENT_UNREACHABLE',
+  'CLIENT_UNBOUND',
+  'PROFILE_ABSENT_ON_DEVICE',
+  'PROFILE_NOT_PROJECTABLE',
+  'REGISTRY_ROW_NOT_GENERATABLE',
+  'REVISION_MATCHES',
+  'REVISION_MISMATCH',
+  'REVISION_NOT_REPORTED',
+];
+
+test('the next-action map covers exactly the ten backend reason codes', () => {
+  const map = rendererContext.mixin.DEPLOY_REASON_ACTIONS;
+  assert.deepStrictEqual(Object.keys(map).sort(), DEPLOY_REASON_CODES);
+});
+
+test('every reason code carries a usable detail, and only DEPLOYED needs no action', () => {
+  const map = rendererContext.mixin.DEPLOY_REASON_ACTIONS;
+  for (const code of DEPLOY_REASON_CODES) {
+    assert.ok(map[code].detail.trim(), `${code} has no detail`);
+    if (code === 'REVISION_MATCHES') {
+      // The device holds what the Registry describes; there is nothing to do,
+      // and inventing an action would be noise on the one good state.
+      assert.strictEqual(map[code].text, '');
+    } else {
+      assert.ok(map[code].text.trim(), `${code} has no next action`);
+    }
+  }
+});
+
+test('the action is keyed on the reason, so one state can demand opposite actions', () => {
+  // The property the concept asks for (D3). All five of these are UNVERIFIED;
+  // a state-keyed map would give them one sentence and leave an operator
+  // waiting on a device that will never answer.
+  const map = rendererContext.mixin.DEPLOY_REASON_ACTIONS;
+  const unverified = [
+    'CLIENT_UNBOUND', 'AGENT_UNREACHABLE', 'AGENT_TOO_OLD',
+    'REVISION_NOT_REPORTED', 'AGENT_INVENTORY_INCOMPLETE',
+  ];
+  const actions = new Set(unverified.map(code => map[code].text));
+  assert.ok(actions.size >= 4, 'UNVERIFIED reasons collapsed to one action');
+  // The two the WO calls out by name: transient versus structural.
+  assert.match(map.AGENT_UNREACHABLE.text, /device/i);
+  assert.match(map.AGENT_TOO_OLD.text, /agent/i);
+  assert.notStrictEqual(map.AGENT_UNREACHABLE.text, map.AGENT_TOO_OLD.text);
+  // The three that mean the bundle has to go out again.
+  for (const code of ['REVISION_NOT_REPORTED', 'PROFILE_ABSENT_ON_DEVICE', 'REVISION_MISMATCH']) {
+    assert.match(map[code].text, /redeploy/i, code);
+  }
+  // And the two that never reached a device, which name a Registry column.
+  for (const code of ['REGISTRY_ROW_NOT_GENERATABLE', 'PROFILE_NOT_PROJECTABLE']) {
+    assert.match(map[code].text, /registry row/i, code);
+    assert.strictEqual(map[code].naming, 'field');
+  }
+});
+
+// ---------------------------------------------------------------------------
+// BL-152 AP-4 — the client keeps a dict `detail` instead of discarding it
+// ---------------------------------------------------------------------------
+
+const heavyContext = { window: {}, console, fetch: () => {} };
+for (const name of ['api-client.js', 'heavy-client.js']) {
+  const file = path.join(__dirname, '..', 'services', name);
+  vm.runInNewContext(
+    `${fs.readFileSync(file, 'utf8')}\nthis.HeavyClient = typeof HeavyClient === 'function' ? HeavyClient : this.HeavyClient;`
+    + `\nthis.GepettoApiClient = typeof GepettoApiClient === 'function' ? GepettoApiClient : this.GepettoApiClient;`,
+    heavyContext,
+    { filename: file },
+  );
+}
+
+function heavyClient() {
+  return new heavyContext.HeavyClient();
+}
+
+function response(status, body) {
+  return { status, ok: false, json: async () => body };
+}
+
+test('BL152 a dict detail survives as .refusal with its message as .detail', () => {
+  // `router/api/heavy.py::_deploy_refusal_detail`. Before AP-4 this function
+  // tested `typeof raw === 'string'` and dropped everything else, so the ONE
+  // refusal carrying machine-readable reasons was the one reduced to
+  // "Load failed" — the operator was told less, the worse the failure.
+  const detail = {
+    error: 'deploy_state_refused',
+    profile_id: 'vllm-a',
+    message: 'Refusing to start vllm-a: the device does not have it (NOT_DEPLOYED/PROFILE_ABSENT_ON_DEVICE)',
+    deploy_state: 'NOT_DEPLOYED',
+    deploy_reason: 'PROFILE_ABSENT_ON_DEVICE',
+    source_code: '',
+    field: '',
+  };
+  return heavyClient()._errorFromResponse(response(409, { detail }), 'Load failed')
+    .then(error => {
+      assert.strictEqual(error.status, 409);
+      assert.deepStrictEqual(error.refusal, detail);
+      assert.strictEqual(error.detail, detail.message);
+      assert.strictEqual(error.message, detail.message);
+      assert.notStrictEqual(error.message, 'Load failed');
+    });
+});
+
+test('BL152 a string detail behaves exactly as it did before', () => {
+  return heavyClient()
+    ._errorFromResponse(response(409, { detail: '  Another operation in progress  ' }), 'Load failed')
+    .then(error => {
+      assert.strictEqual(error.detail, 'Another operation in progress');
+      assert.strictEqual(error.refusal, null);
+      assert.strictEqual(error.message, 'Another operation in progress');
+    });
+});
+
+test('BL152 a body with no usable detail still falls back, and says nothing false', () => {
+  const cases = [{}, { detail: '' }, { detail: null }, { detail: ['a'] }];
+  return Promise.all(cases.map(body =>
+    heavyClient()._errorFromResponse(response(500, body), 'Load failed').then(error => {
+      assert.strictEqual(error.message, 'Load failed');
+      assert.strictEqual(error.detail, null);
+      // An array is not a refusal the panel can read; it must not be offered
+      // as one, or `_commandFailureText` would print `undefined/undefined`.
+      assert.strictEqual(error.refusal, null);
+    })
+  ));
+});
+
+test('BL152 a dict detail without a message still carries its codes', () => {
+  // The panel renders the closed values even when the server sent no prose,
+  // which is the half that must never depend on wording.
+  return heavyClient()
+    ._errorFromResponse(response(409, { detail: { deploy_state: 'STALE', deploy_reason: 'REVISION_MISMATCH' } }), 'Load failed')
+    .then(error => {
+      assert.strictEqual(error.detail, null);
+      assert.strictEqual(error.message, 'Load failed');
+      assert.strictEqual(error.refusal.deploy_state, 'STALE');
+    });
+});
+
+test('BL152 the three command paths still share one error reader', () => {
+  // The count fence this WO deliberately did NOT move: keeping a dict is a
+  // change INSIDE `_errorFromResponse`, so load, stop and refresh still route
+  // through exactly one reader and no fourth call site appeared.
+  const client = fs.readFileSync(
+    path.join(__dirname, '..', 'services', 'heavy-client.js'), 'utf8',
+  );
+  const uses = client.split('await this._errorFromResponse(response').length - 1;
+  assert.strictEqual(uses, 3);
+});

@@ -26,7 +26,21 @@ class RuntimeClient extends GepettoApiClient {
    * @returns {Promise<Array<object>>} Array of RuntimeProfileDTO. Each
    *   item carries (verified against Gepetto/EC/router/dtos/ui/runtime.py):
    *     profile_id, client_id, runtime, model_id, model_display_name,
-   *     worker_capable, runtime_status, runtime_status_since.
+   *     worker_capable, kv_cache_budget_ui_max, runtime_status,
+   *     runtime_status_since — and, since BL-152 AP-4, the DEPLOY axis:
+   *     deploy_state (NOT_GENERATABLE | UNVERIFIED | NOT_DEPLOYED | STALE |
+   *     DEPLOYED, or null for a row with no deploy axis) and deploy_reason
+   *     ({code, source_code, field} or null).
+   *
+   *   BOTH DEPLOY FIELDS ARE OPTIONAL TO THIS CLIENT. A Router older than
+   *   AP-4a sends neither key, and the panel must behave as it did before the
+   *   axis existed — see `runtime-launch-renderer.js::deployAxisMarkup`. The
+   *   UI is served as static files from the worktree while the Router is a
+   *   long-running process, so "the backend already has it" is never safe to
+   *   assume here.
+   *
+   *   Each request costs the Router ONE bounded agent read per device
+   *   (F152-08). Nothing may put this call on a timer.
    * @throws {Error} On non-2xx response.
    */
   async getProfiles() {

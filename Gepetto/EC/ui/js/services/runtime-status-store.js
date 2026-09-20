@@ -562,6 +562,36 @@ class RuntimeStatusStore {
     }
   }
 
+  /**
+   * Refetch the profile lane unconditionally. OPERATOR-TRIGGERED ONLY.
+   *
+   * `ensureProfiles` returns early on a non-empty lane, which is right for a
+   * panel opening on a cache that is merely warm and wrong for Refresh: since
+   * BL-152 AP-4 each entry carries a DEPLOY state derived from what the device
+   * reported at that instant, so a lane held from page load can be arbitrarily
+   * old while looking complete. Refresh means "look again", and this is the
+   * looking.
+   *
+   * DELIBERATELY NOT ON A TIMER, and nothing here starts one. `/api/profiles`
+   * now costs one bounded agent read per device per request (F152-08), so a
+   * periodic reload would turn the listing into de-facto device polling that
+   * nobody asked for. The 2 s loop carries heavy + ollama status and must keep
+   * carrying only that.
+   *
+   * Soft-guarded like every other read: a failure leaves the previous lane
+   * standing rather than blanking the panel, and answers `false` so the caller
+   * can say the list is unchanged.
+   *
+   * @returns {Promise<boolean>} whether the lane was replaced
+   */
+  async reloadProfiles() {
+    const r = await this._safe(() => this._runtimeClient.getProfiles(), 4000);
+    if (!r.ok) return false;
+    this._profiles = r.value || [];
+    this._notify();
+    return true;
+  }
+
   // ==========================================================================
   // Internal — snapshot construction
   // ==========================================================================

@@ -535,6 +535,22 @@ class RuntimeLaunchPanel {
   _commandFailureText(verb, error) {
     const detail = error && error.detail ? error.detail : null;
     if (error && error.status === 409) {
+      // BL-152 AP-4: a deploy refusal arrives as a structured `detail`. Say
+      // the closed values, not only the sentence — they are what the operator
+      // matches against the badge on the profile, and what they can quote to
+      // whoever owns the device. The prose stays, because it is the same
+      // sentence the Router logs.
+      const refusal = error.refusal || null;
+      if (refusal && refusal.deploy_state) {
+        const parts = [`${refusal.deploy_state}/${refusal.deploy_reason || '?'}`];
+        if (refusal.field) {
+          parts.push(`${refusal.source_code || 'field'}: ${refusal.field}`);
+        }
+        const codes = parts.join(' — ');
+        return detail
+          ? `${verb} refused [${codes}]: ${detail}`
+          : `${verb} refused [${codes}]`;
+      }
       return detail ? `${verb} refused: ${detail}` : `${verb} refused (409)`;
     }
     return `${verb} failed: ${detail || (error && error.message) || 'unknown error'}`;
@@ -671,6 +687,18 @@ class RuntimeLaunchPanel {
       // what has to be looked at.
       this.renewResolvePreviews();
 
+      // BL-152 AP-4 (concept D3, "Refresh is never stale"). The profile lane
+      // is the other half of what has to be looked at: every entry now carries
+      // a deploy state derived from what the device reported at the instant it
+      // was fetched, and that lane was last filled when the page loaded. Until
+      // this AP, Refresh re-observed the Heavy scope and left the deploy axis
+      // showing whatever it showed an hour ago.
+      //
+      // Awaited so `store` notifies once and the repaint below already has the
+      // new lane; `reloadProfiles` is soft-guarded, so a failed reload leaves
+      // the previous lane standing and the refresh still counts.
+      if (store) await store.reloadProfiles();
+
     } catch (e) {
       console.error(`[RuntimeLaunchPanel] Refresh failed:`, e);
       this.showFeedback(
@@ -751,9 +779,54 @@ class RuntimeLaunchPanel {
 
   // === UI Updates ===
 
+  /**
+   * The selected profile's DTO, or null. The deploy axis and the Start gate
+   * both read it, so they cannot disagree about which profile they mean.
+   */
+  getSelectedProfileDto(slot, runtimeId) {
+    const profileId = this.selectedProfiles?.[slot]?.[runtimeId];
+    if (!profileId) return null;
+    return (this.profiles || []).find(p => p.profile_id === profileId) || null;
+  }
+
+  /**
+   * Whether the deploy axis refuses a START of the selected profile.
+   *
+   * BL-152 AP-4 (concept AC6): ONLY `DEPLOYED` permits. Every other state is a
+   * refusal, including every flavour of "cannot tell" — starting a runtime
+   * whose Spec on the device could not be confirmed is how a start runs
+   * against the profile the device happens to hold rather than the one that
+   * was asked for. The backend refuses it too; this only stops the operator
+   * being offered a button whose answer is already known.
+   *
+   * MUST 1: a DTO with no `deploy_state` KEY is an older Router, and there is
+   * nothing to refuse on — `can_start` alone decides, exactly as before AP-4.
+   * A present `null` is the backend saying this row has no deploy axis, which
+   * is likewise not a refusal.
+   */
+  isDeployRefused(slot, runtimeId) {
+    if (runtimeId === 'ollama') return false;
+    const dto = this.getSelectedProfileDto(slot, runtimeId);
+    if (!dto || !('deploy_state' in dto)) return false;
+    const state = dto.deploy_state;
+    if (state === null || state === undefined) return false;
+    return state !== 'DEPLOYED';
+  }
+
+  /** Repaint every deploy axis from the current profile lane. */
+  updateDeployAxis() {
+    for (const { slot_id: slot } of this._clientSlots) {
+      for (const rt of RUNTIME_OPTIONS) {
+        const host = document.getElementById(`deploy-axis-${slot}-${rt}`);
+        if (host) host.innerHTML = this.deployAxisMarkup(slot, rt);
+      }
+    }
+  }
+
   updateUI() {
     this.updateLamps();
     this.updateStateDisplay();
+    this.updateDeployAxis();
     this.updateButtonStates();
     this.updateAccordionTitles();
     this.updateCardNotices();
@@ -1012,10 +1085,6 @@ class RuntimeLaunchPanel {
     if (!store) return;
     const stale = store.getStatusQuality() === 'UNKNOWN_STATUS_STALE';
     const heavy = store.getActiveHeavy();
-    const gate = window.RuntimeControlGating.decide(heavy, {
-      stale, busy: this._busyControls,
-    });
-    const why = window.RuntimeControlGating.explain(heavy, { stale });
 
     for (const { slot_id: slot } of this._clientSlots) {
       const locked = store.isSelectorLocked(slot);
@@ -1024,6 +1093,15 @@ class RuntimeLaunchPanel {
 
       for (const rt of RUNTIME_OPTIONS) {
         const state = store.getRuntimeState(slot, rt).state;
+
+        // Decided per (slot, runtime) since BL-152 AP-4: the control axis is
+        // scope-global but the deploy refusal is a fact about the profile
+        // selected HERE, so one verdict for the whole panel would refuse a
+        // Start on a card whose profile is perfectly deployed.
+        const deployRefused = this.isDeployRefused(slot, rt);
+        const opts = { stale, busy: this._busyControls, deployRefused };
+        const gate = window.RuntimeControlGating.decide(heavy, opts);
+        const why = window.RuntimeControlGating.explain(heavy, opts);
 
         const apply = (id, decision) => {
           const btn = document.getElementById(id);

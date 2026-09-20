@@ -62,6 +62,60 @@ RuntimeLaunchPanel (orchestrator, owns state)
 - Effective-launch data may traverse the internal resolve response, but no
   RuntimeLaunch tab, accordion, rendering or operator state exposes it.
 
+#### Deploy axis (BL-152 AP-4)
+
+Two axes per card, separately sourced and neither derivable from the other.
+The **control axis** (`renderControlAxis`) is scope-global — what this Router
+knows it controls. The **deploy axis** (`renderDeployAxis`, under the profile
+dropdown because it describes THAT profile) is per profile: is the device
+holding the Spec the Registry describes.
+
+| Element | Content |
+|---|---|
+| `.deploy-state` | `NOT_GENERATABLE` · `UNVERIFIED` · `NOT_DEPLOYED` · `STALE` · `DEPLOYED` |
+| `.deploy-reason` | the `DeployReason` code, verbatim; its sentence is the `title` |
+| `.deploy-field` | the Registry column a `NOT_GENERATABLE` refusal names |
+| `.deploy-action` | THE next operator action |
+
+**The action is keyed on the REASON CODE, never on the state.** The state says
+how much is known; the reason says what to do, and two reasons under one state
+can need opposite actions — `UNVERIFIED / AGENT_UNREACHABLE` is a device that
+may be back in a minute, `UNVERIFIED / AGENT_TOO_OLD` is an agent that will
+never answer until somebody deploys a new one. `DEPLOY_REASON_ACTIONS` in
+`runtime-launch-renderer.js` is a **closed** map of exactly the ten
+`DeployReason` members in `router/core/deploy_state.py`; a contract test fails
+if the two differ. An unrecognised code renders the **raw code** — never
+nothing, because the state nobody has seen before is the one that must not be
+hidden.
+
+**Start = `can_start` AND `deploy_state === 'DEPLOYED'`.** `can_start` keeps
+its meaning exactly (concept P1): it is the scope-global heavy-slot predicate
+and it stays one. The deploy refusal is passed INTO
+`RuntimeControlGating.decide` as `opts.deployRefused`, the same way `stale` and
+`busy` are, so both paint paths apply it and neither can turn a `false` backend
+flag into an enabled button. It refuses **Start only** — an unverified profile
+is exactly the one an operator most needs to be able to Stop and Refresh.
+
+**Backward tolerant, and it matters today.** A DTO with **no `deploy_state`
+key** is a Router older than AP-4a: no badge is rendered and `can_start` alone
+decides, exactly as before this AP. That is not hypothetical — the live
+workbench is served from this worktree while the running Router still predates
+AP-4a (`GEPETTO_UI_ROOT`, §Gotchas). A present `null` is different: the backend
+saying this row carries no deploy axis, which renders nothing and refuses
+nothing either.
+
+**A refused start says the codes.** `heavy-client.js::_errorFromResponse` keeps
+an object `detail` on `error.refusal` (`.detail` stays the string, taking the
+dict's own `message`), so `_commandFailureText` prints
+`Start refused [NOT_DEPLOYED/PROFILE_ABSENT_ON_DEVICE]: …` — the closed values
+the operator matches against the badge. It used to test
+`typeof raw === 'string'` and drop everything else, so the one refusal carrying
+machine-readable reasons was the one reduced to "Load failed".
+
+**Refresh reloads the profile lane** (`store.reloadProfiles()`) in addition to
+`POST /api/heavy/refresh` and the preview renewal, so "Refresh is never stale"
+(concept D3) covers the deploy axis too. It adds **no timer** — see §Polling.
+
 ### ServiceHub — DOM Caching
 
 Hides/shows panel wrappers instead of destroying DOM. ChatView skips `renderMessages()` on re-activation. State survives tab switches.
@@ -99,10 +153,23 @@ Hides/shows panel wrappers instead of destroying DOM. ChatView skips `renderMess
 |----------|--------|-----------|------|
 | 30s | Router + Access health | Always | `main.js` |
 | 10s | Pending badge count | Always | `main.js` |
-| 2s | RuntimeLaunch state | Panel active + tab visible | `runtime-launch-panel.js` |
+| 2s | Heavy + Ollama status | Document visible (NOT panel-scoped) | `runtime-status-store.js` `startPolling`, begun in `main.js` |
 | 2s | Chat status (Heavy) | View active | `chat-view.js` |
 | 2s | Governance pending | Panel active + tab visible | `governance-panel.js` |
 | 30s | Governance sessions | Panel active | `governance-panel.js` |
+
+**`/api/profiles` is on NO timer, deliberately.** The row above used to read
+"RuntimeLaunch state / panel active / `runtime-launch-panel.js`", which was
+wrong on all three counts: the loop is store-owned, starts at bootstrap and
+runs whenever `document.visibilityState === 'visible'`, regardless of the
+active panel. It carries heavy + ollama status and nothing else.
+
+The profile lane is fetched on **bootstrap** (`hydrate`), **lazily** when a
+consumer finds it empty (`ensureProfiles`), on two **one-shot error edges**,
+and on **Refresh** (`reloadProfiles`). Since BL-152 AP-4 each entry carries a
+deploy state derived from a bounded agent read per device per request
+(F152-08), so putting that listing on a clock would turn it into device
+polling nobody asked for. Adding a timer for it is a decision, not a tweak.
 
 ---
 
@@ -145,6 +212,17 @@ Hides/shows panel wrappers instead of destroying DOM. ChatView skips `renderMess
 - **M2Client is sole execution path:** UI never calls S2 or S5 directly for chat
 - **HeavyClient still used** for status polling (not via M2)
 - **RuntimeClient** is the typed DTO surface (`/router/api/profiles`, `/api/heavy/status`, per-client status)
+- **⚠ THIS DIRECTORY IS THE LIVE UI.** Caddy serves `root * "{$GEPETTO_UI_ROOT}"`
+  (`EC/caddy/Caddyfile`), and the running stack sets
+  `GEPETTO_UI_ROOT = D:\Gepetto_Os\Gepetto\EC\ui` — this worktree
+  (`Gepetto/var/log/bootstrap/panes/pane-caddy.ps1`, derived by
+  `EC/bootstrap/facts.py::_CADDY_ENV`). With `Cache-Control: no-cache` on the
+  handler, **a saved JS file is live at the operator's next browser reload** —
+  no build, no deploy, no restart. The Router beside it is a long-running
+  process and does **not** pick up backend edits the same way, so a UI saved
+  here always has to tolerate the backend that is actually running, not the one
+  in the tree. That asymmetry is why every DTO field this panel reads is
+  treated as optional until the Router that serves it has been restarted.
 
 ---
 

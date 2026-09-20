@@ -36,8 +36,18 @@ DependsOn: []
 // The only thing layered on top is transport reality:
 //   * a stale snapshot means the flags describe a moment we can no longer
 //     vouch for, so nothing is offered;
-//   * a button with a request in flight is disabled until the poll answers.
-// Both are refusals. Neither can turn a `false` flag into an enabled button.
+//   * a button with a request in flight is disabled until the poll answers;
+//   * BL-152 AP-4: the SELECTED PROFILE is not verified as deployed on its
+//     device, so starting it would start whatever the device happens to hold.
+// All three are refusals. None can turn a `false` flag into an enabled button.
+//
+// The deploy refusal is passed IN, exactly as `stale` and `busy` are, and for
+// the same reason: `can_start` is a scope-global heavy-slot predicate — is the
+// scope known, is nothing attached, is nothing else running — and a deploy
+// state is a fact about ONE profile. Folding the second into the first would
+// make a slot-wide flag answer a question it cannot see, and the operator
+// would read "Start unavailable" with no way to learn which profile caused it.
+// `can_start` keeps its meaning exactly (concept P1); this composes with it.
 
 const RCG_BUSY_LABEL = '…';   // '…' — request in flight
 
@@ -50,6 +60,10 @@ const RuntimeControlGating = {
    * @param {object} [opts]
    * @param {boolean} [opts.stale] - snapshot quality is UNKNOWN_STATUS_STALE
    * @param {Set<string>|null} [opts.busy] - control ids currently in flight
+   * @param {boolean} [opts.deployRefused] - the selected profile is not
+   *   verified as DEPLOYED on its device (BL-152 AP-4). Refuses START only:
+   *   a profile the device cannot confirm is exactly the one an operator most
+   *   needs to be able to Stop and Refresh.
    * @returns {{start: {disabled: boolean, label: string},
    *            stop: {disabled: boolean, label: string},
    *            refresh: {disabled: boolean, label: string}}}
@@ -57,6 +71,7 @@ const RuntimeControlGating = {
   decide(heavy, opts = {}) {
     const stale = opts.stale === true;
     const busy = opts.busy || null;
+    const deployRefused = opts.deployRefused === true;
     const h = heavy || {};
 
     // Fail closed on every unknown: an absent flag is not permission.
@@ -66,12 +81,14 @@ const RuntimeControlGating = {
       refresh: h.canRefresh === true,
     };
 
+    const refusedByDeploy = { start: deployRefused, stop: false, refresh: false };
+
     const decide = (name, label) => {
       const inFlight = !!(busy && busy.has(name));
       return {
-        // Order matters only for readability — all three are refusals, so no
-        // combination of them can enable a control the backend refused.
-        disabled: !can[name] || stale || inFlight,
+        // Order matters only for readability — all of these are refusals, so
+        // no combination of them can enable a control the backend refused.
+        disabled: !can[name] || stale || inFlight || refusedByDeploy[name],
         label: inFlight ? RCG_BUSY_LABEL : label,
       };
     };
@@ -94,6 +111,13 @@ const RuntimeControlGating = {
   explain(heavy, opts = {}) {
     if (opts.stale === true) {
       return 'Status is stale — the backend did not answer. Controls are disabled.';
+    }
+    // Named before the control state, because when it applies it is the reason
+    // Start is refused and the scope has nothing to do with it. Stop and
+    // Refresh stay available, and the sentence says so.
+    if (opts.deployRefused === true) {
+      return 'This profile is not confirmed on its device, so Start is refused. '
+        + 'Stop and Refresh stay available.';
     }
     const h = heavy || {};
     switch (h.controlState) {

@@ -20,20 +20,40 @@ class HeavyClient extends GepettoApiClient {
    * FastAPI never sends (stop), so every one of those reasons was discarded in
    * transit and the operator saw a generic literal. The reason IS the message.
    *
+   * BL-152 AP-4: a `detail` may also be an OBJECT. The deploy gate refuses a
+   * start with `{error, profile_id, message, deploy_state, deploy_reason,
+   * source_code, field}` (`router/api/heavy.py::_deploy_refusal_detail`), and
+   * this function used to test `typeof raw === 'string'` and drop everything
+   * that failed it — so the one refusal carrying machine-readable reasons was
+   * the one refusal reduced to "Load failed". The dict is kept on `.refusal`;
+   * `.detail` stays a STRING so every existing caller is unaffected, taking
+   * the dict's own `message` when there is one.
+   *
    * @param {Response} response - non-2xx response
    * @param {string} fallback - message when the body carries no usable detail
-   * @returns {Promise<Error>} error carrying .status and .detail
+   * @returns {Promise<Error>} error carrying .status, .detail and .refusal
    */
   async _errorFromResponse(response, fallback) {
     const data = await response.json().catch(() => ({}));
     // `detail` is FastAPI's shape; `error` and `message` are tolerated so a
     // non-FastAPI hop (a proxy, a gateway) is not silently reduced to fallback.
     const raw = data.detail ?? data.error ?? data.message ?? null;
-    const detail = typeof raw === 'string' && raw.trim() ? raw.trim() : null;
+
+    let detail = null;
+    let refusal = null;
+    if (typeof raw === 'string') {
+      detail = raw.trim() || null;
+    } else if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      refusal = raw;
+      detail = typeof raw.message === 'string' ? raw.message.trim() || null : null;
+    }
 
     const error = new Error(detail || fallback);
     error.status = response.status;
     error.detail = detail;
+    // The structured refusal, or null when the server sent prose. A caller
+    // branches on `refusal.deploy_reason`; nothing has to parse `detail`.
+    error.refusal = refusal;
     return error;
   }
 

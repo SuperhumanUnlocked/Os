@@ -251,6 +251,64 @@ DependsOn: []
   opacity: 0.85;
 }
 
+/* BL-152 AP-4: the DEPLOY axis of the selected profile. Deliberately the same
+   shape as the control axis above -- both are backend truth the UI renders and
+   never derives, and giving them one visual language says so. It sits directly
+   under the profile dropdown because it describes THAT profile, where the
+   control axis describes the slot. Empty (no element content) for a Router
+   that sends no deploy_state, so an older backend renders no empty frame. */
+.deploy-axis {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: baseline;
+  font-size: 0.8rem;
+  color: #888;
+  margin-bottom: 0.75rem;
+}
+
+.deploy-axis:empty { display: none; }
+
+.deploy-axis .deploy-state {
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  padding: 0.05rem 0.4rem;
+  border-radius: 3px;
+  border: 1px solid currentColor;
+}
+
+/* Only DEPLOYED is startable, so only DEPLOYED reads as settled. The rest are
+   graded by what the operator can conclude: STALE and NOT-DEPLOYED are facts
+   the device stated, UNVERIFIED is the Router saying it cannot tell, and
+   NOT-GENERATABLE never reached a device at all. */
+.deploy-axis .deploy-state-deployed { color: #2f9e44; }
+.deploy-axis .deploy-state-stale { color: #f0a020; }
+.deploy-axis .deploy-state-not-deployed { color: #e8590c; }
+.deploy-axis .deploy-state-unverified { color: #b08000; }
+.deploy-axis .deploy-state-not-generatable { color: #c92a2a; }
+
+.deploy-axis .deploy-reason {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  opacity: 0.85;
+}
+
+/* The column a NOT_GENERATABLE refusal names. Monospace because it is a
+   Registry field name the operator will go and look up verbatim. */
+.deploy-axis .deploy-field {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #c92a2a;
+}
+
+/* The next action. Full width under the badge row for the same reason the
+   control diagnostic is: it is a sentence, not a badge. */
+.deploy-axis .deploy-action {
+  flex-basis: 100%;
+  font-size: 0.75rem;
+  color: #c9c9c9;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
 /* Profile */
 .runtime-profile {
   font-size: 0.9rem;

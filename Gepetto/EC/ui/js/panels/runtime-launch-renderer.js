@@ -27,7 +27,73 @@ DependsOn: []
 // then params. All DOM ids carry a `${slot}-` prefix so multi-slot rendering
 // can never alias.
 
+// BL-152 AP-4 (concept D3). THE next operator action is keyed on the REASON
+// CODE, never on the state — the state says how much is known, the reason says
+// what to do about it, and two reasons under one state can need opposite
+// actions. `UNVERIFIED / AGENT_UNREACHABLE` is a device that may be back in a
+// minute; `UNVERIFIED / AGENT_TOO_OLD` is a Device Agent that will never
+// answer until somebody deploys a new one. A state-keyed map would give both
+// the same sentence and the operator would wait for one of them forever.
+//
+// CLOSED SET. These are exactly the ten members of `DeployReason` in
+// `Gepetto/EC/router/core/deploy_state.py`; `ui-behavior.test.js` fails if the
+// two ever differ. Listed literally rather than derived, because a UI that
+// invented an action for a code it had never seen would be guessing at the one
+// moment the operator needs to be told the truth.
+const DEPLOY_REASON_ACTIONS = {
+  // --- NOT_GENERATABLE: nothing was ever sent, and none could be ----------
+  REGISTRY_ROW_NOT_GENERATABLE: {
+    text: 'Complete the Registry row',
+    detail: 'The row cannot produce a device Spec.',
+    naming: 'field',
+  },
+  PROFILE_NOT_PROJECTABLE: {
+    text: 'Complete the Registry row',
+    detail: 'The Router cannot project this row.',
+    naming: 'field',
+  },
+  // --- UNVERIFIED: the Router cannot say. Never read as absence -----------
+  CLIENT_UNBOUND: {
+    text: 'Bind the client to a device',
+    detail: 'This profile names no client, so no device owes it anything.',
+  },
+  AGENT_UNREACHABLE: {
+    text: 'Check the device and its agent',
+    detail: 'The device did not answer in time. Transient — try Refresh.',
+  },
+  AGENT_TOO_OLD: {
+    text: 'Update the Device Agent',
+    detail: 'This agent predates 1.0.10 and serves no profile inventory.',
+  },
+  REVISION_NOT_REPORTED: {
+    text: 'Redeploy the client bundle',
+    detail: 'The device holds this profile but cannot say which version.',
+  },
+  AGENT_INVENTORY_INCOMPLETE: {
+    text: 'Inspect the device Specs',
+    detail: 'The device could not account for everything it holds, '
+      + 'so its silence about this profile means nothing.',
+  },
+  // --- NOT_DEPLOYED / STALE: the device answered, and the answer is no ----
+  PROFILE_ABSENT_ON_DEVICE: {
+    text: 'Redeploy the client bundle',
+    detail: 'The device answered completely and does not have this profile.',
+  },
+  REVISION_MISMATCH: {
+    text: 'Redeploy the client bundle',
+    detail: 'The device holds a different version than the Registry describes.',
+  },
+  // --- DEPLOYED: nothing to do, and saying so is the point ----------------
+  REVISION_MATCHES: {
+    text: '',
+    detail: 'The device holds exactly the version the Registry describes.',
+  },
+};
+
 const RuntimeLaunchRenderer = {
+
+  //: Exposed on the mixin so the panel and the node suites read ONE map.
+  DEPLOY_REASON_ACTIONS,
 
   renderContent() {
     const container = document.getElementById('runtime-launch-container');
@@ -156,6 +222,7 @@ const RuntimeLaunchRenderer = {
     return `
       <div class="runtime-body" data-runtime="${runtimeId}">
         ${profileSection}
+        ${isOllama ? '' : this.renderDeployAxis(slot, runtimeId)}
         <div class="runtime-profile">
           Active Profile: <span class="profile-value">${this.escapeHtml(activeLabel)}</span>
         </div>
@@ -170,6 +237,84 @@ const RuntimeLaunchRenderer = {
         </div>
       </div>
     `;
+  },
+
+  /**
+   * The DEPLOY axis of the SELECTED profile: state, reason, next action.
+   *
+   * Per profile, unlike `renderControlAxis` beside it, which is scope-global.
+   * That is the whole distinction the operator needs: the control axis says
+   * whether this Router can command the slot at all, and this says whether the
+   * device is holding the thing they are about to start.
+   *
+   * BACKWARD TOLERANT (WO-4b MUST 1). A DTO with no `deploy_state` key is a
+   * Router that predates AP-4a — which is exactly what is serving the live
+   * workbench until the maintenance window — and it renders NOTHING: no badge,
+   * no reason, no empty frame. `null` is different and does render: the
+   * backend says this row carries no deploy axis (an always-on runtime), which
+   * is an answer.
+   */
+  renderDeployAxis(slot, runtimeId) {
+    const id = `deploy-axis-${slot}-${runtimeId}`;
+    return `<div class="deploy-axis" id="${id}">${this.deployAxisMarkup(slot, runtimeId)}</div>`;
+  },
+
+  /**
+   * Inner markup of the deploy axis, rebuilt on every repaint.
+   *
+   * Split from the container so the live updater can rewrite the contents
+   * without touching the element the profile dropdown sits next to — the same
+   * split `renderWarnings` / `updateWarnings` already uses.
+   */
+  deployAxisMarkup(slot, runtimeId) {
+    if (runtimeId === 'ollama') return '';
+
+    const profileId = this.selectedProfiles?.[slot]?.[runtimeId];
+    if (!profileId) return '';
+    const dto = (this.profiles || []).find(p => p.profile_id === profileId);
+    // MUST 1: an OLD Router sends no such key. Absent is not null.
+    if (!dto || !('deploy_state' in dto)) return '';
+
+    const state = dto.deploy_state;
+    if (state === null || state === undefined) return '';
+
+    const reason = dto.deploy_reason || null;
+    const code = reason && reason.code ? String(reason.code) : '';
+    const known = Object.prototype.hasOwnProperty.call(DEPLOY_REASON_ACTIONS, code)
+      ? DEPLOY_REASON_ACTIONS[code]
+      : null;
+
+    const cssState = String(state).toLowerCase().replace(/_/g, '-');
+    const parts = [
+      `<span class="deploy-state deploy-state-${cssState}">${this.escapeHtml(state)}</span>`,
+    ];
+
+    // The reason, always — including for a code this UI has never heard of.
+    // Rendering the raw code is worse than a sentence and far better than
+    // silence: an operator can carry a code to whoever owns it.
+    if (code) {
+      const detail = known ? known.detail : `Unrecognised reason code: ${code}`;
+      parts.push(
+        `<span class="deploy-reason" title="${this.escapeHtml(detail)}">`
+        + this.escapeHtml(code) + '</span>'
+      );
+    }
+
+    // The field a NOT_GENERATABLE refusal names — the one thing that turns
+    // "cannot generate" into something an operator can go and fix.
+    const named = known && known.naming ? reason?.[known.naming] : null;
+    if (named) {
+      parts.push(`<span class="deploy-field">${this.escapeHtml(named)}</span>`);
+    }
+
+    let action = '';
+    const text = known ? known.text : `Report reason code ${code}`;
+    if (text) {
+      const suffix = named ? `: ${named}` : '';
+      action = `<div class="deploy-action">→ ${this.escapeHtml(text + suffix)}</div>`;
+    }
+
+    return parts.join(' ') + action;
   },
 
   renderProfileDropdown(slot, runtimeId) {
@@ -237,8 +382,17 @@ const RuntimeLaunchRenderer = {
       ? this.store.getStatusQuality() === 'UNKNOWN_STATUS_STALE'
       : false;
 
-    const gate = window.RuntimeControlGating.decide(heavy, { stale });
-    const why = window.RuntimeControlGating.explain(heavy, { stale });
+    // BL-152 AP-4: the same deploy refusal the live repaint applies. Both
+    // paint paths take it from `isDeployRefused`, so the first paint cannot
+    // offer a Start that the next 2 s snapshot immediately withdraws.
+    const opts = {
+      stale,
+      deployRefused: this.isDeployRefused
+        ? this.isDeployRefused(slot, runtimeId)
+        : false,
+    };
+    const gate = window.RuntimeControlGating.decide(heavy, opts);
+    const why = window.RuntimeControlGating.explain(heavy, opts);
 
     return `
       <div class="runtime-buttons" title="${this.escapeHtml(why)}">
