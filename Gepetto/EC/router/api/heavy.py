@@ -39,6 +39,10 @@ from ..config.runtimes_schema import (
     HeavyChatResponse,
     HeavyLoadRequest,
 )
+from ..core.deploy_state import (
+    deploy_refusal_payload,
+    deploy_refusal_text,
+)
 from ..core.runtime_manager import RuntimeManager
 from ..dtos.ui import (
     HeavyLoadResponse,
@@ -261,6 +265,27 @@ def _start_block_detail(manager) -> str:
     return "Start is not available right now"
 
 
+def _deploy_refusal_detail(profile_id: str, verdict) -> dict:
+    """The 409 body for a deploy refusal.
+
+    A dict rather than a string, so the reason is READABLE WITHOUT PARSING
+    TEXT — the shape `/api/heavy/chat` already uses for its 503. The three
+    older refusals on this endpoint keep their plain-string details verbatim:
+    a caller written against them must not have to change because a new
+    refusal was added beside them.
+
+    `message` is the same sentence the task result carries, and the typed
+    fields are the same `deploy_refusal_payload` the task result carries, so
+    the two paths are indistinguishable to a client that reads either.
+    """
+    return {
+        "error": "deploy_state_refused",
+        "profile_id": profile_id,
+        "message": deploy_refusal_text(profile_id, verdict),
+        **deploy_refusal_payload(verdict),
+    }
+
+
 @router.post("/load", status_code=202, response_model=HeavyLoadResponse)
 async def load_profile(request: HeavyLoadRequest):
     """
@@ -298,6 +323,28 @@ async def load_profile(request: HeavyLoadRequest):
     if not manager.can_start():
         detail = _start_block_detail(manager)
         logger.info("Load refused (can_start is false): %s", detail)
+        raise HTTPException(status_code=409, detail=detail)
+
+    # BL-152 AP-3B-2b: deploy pre-flight. Placed with the other refusals and
+    # BEFORE try_begin_load, so a refusal schedules nothing and changes no
+    # state — the same discipline the can_start check above follows.
+    #
+    # This does NOT replace the gate inside the task, and the task's gate does
+    # not make this redundant. Without this one, `/load` would answer 202 and
+    # the task would decline "in a log line nobody reads" (WO-7d M1, the
+    # failure this endpoint already carries a comment about). Without the
+    # one in the task, the state could change in the moment between them —
+    # the device is shared and a deploy can land mid-request.
+    try:
+        verdict = await manager.deploy_refusal(request.profile_id)
+    except LookupError as e:
+        # The row vanished between start_refusal and here: still the 400 an
+        # unknown profile has always produced.
+        raise HTTPException(status_code=400, detail=str(e)) from e
+
+    if verdict is not None:
+        detail = _deploy_refusal_detail(request.profile_id, verdict)
+        logger.info("Load refused (deploy state): %s", detail["message"])
         raise HTTPException(status_code=409, detail=detail)
 
     if not manager.try_begin_load(request.profile_id):

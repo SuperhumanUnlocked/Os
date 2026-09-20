@@ -76,7 +76,12 @@ from ._observation import (
     observe_runtime,
 )
 from ._reconciler import reconcile_heavy_scope
-from .deploy_state import derive_deploy_state
+from .deploy_state import (
+    DeployState,
+    deploy_refusal_payload,
+    deploy_refusal_text,
+    derive_deploy_state,
+)
 
 if TYPE_CHECKING:
     from Gepetto.EC.registry.runtime_lifecycle_store import RuntimeLifecycleStore
@@ -164,6 +169,7 @@ class RuntimeManager:
         registry_store: Optional["RegistryStore"] = None,
         lifecycle_store: Optional["RuntimeLifecycleStore"] = None,
         observe=None,
+        read_inventory=None,
     ):
         """
         Initialize RuntimeManager.
@@ -177,6 +183,12 @@ class RuntimeManager:
         only by the readiness path's process-loss re-observation. Injected so a
         test can supply one; defaults to the typed observer bound to this
         manager's agent_url, so no new configuration is introduced.
+        read_inventory: async (agent_url, *, timeout) -> InventoryRead, the
+        device's profile inventory. Injected for the same reason `observe` is,
+        and it matters more: since BL-152 AP-3B-2b the START PATH reads it, so
+        a test that drives `load_profile` without supplying one would open a
+        socket to whatever `agent_url` names. `TestTheStartPathCannotReachTheNetwork`
+        makes omitting it a test failure rather than a habit.
         """
         self.config = config
         self._agent_url = agent_url
@@ -184,6 +196,10 @@ class RuntimeManager:
         self._lifecycle_store = lifecycle_store
         self._observe = observe if observe is not None else partial(
             observe_runtime, agent_url
+        )
+        self._read_inventory = (
+            read_inventory if read_inventory is not None
+            else read_profile_inventory
         )
 
         self._state = HeavyState.STOPPED
@@ -219,6 +235,12 @@ class RuntimeManager:
         # the result of the most recent pass, and the accessor below never
         # hands it back without running one.
         self._profile_projection_issues: tuple[ProfileProjectionIssue, ...] = ()
+
+        # The deploy verdict that last refused a start, or None. Typed, so a
+        # reader branches on a member of a closed set instead of parsing the
+        # `_last_error` text beside it. Replaced on every refusal and cleared
+        # by a start that gets through; it is not history.
+        self._last_deploy_refusal = None
 
         self._effective_max_seq_len: Optional[int] = None
 
@@ -1115,20 +1137,10 @@ class RuntimeManager:
         `read` is the injected inventory reader, so a test drives every branch
         without a device; production leaves it None.
         """
-        # Importing an emitter module is what REGISTERS it — the generator's
-        # own convention, mirrored from `registry.cli.cmd_generate` and
-        # `profiles.reconcile`. Without these two imports `check_generatable`
-        # answers UNSUPPORTED_RUNTIME for every row, and every profile would
-        # read as NOT_GENERATABLE.
-        import Gepetto.EC.registry.generator.tensorrt  # noqa: F401
-        import Gepetto.EC.registry.generator.vllm  # noqa: F401
-        from Gepetto.EC.registry.generator.core import check_generatable
-
-        reader = read if read is not None else read_profile_inventory
-        issues = {
-            issue.runtime_profile_id: issue
-            for issue in self.get_profile_projection_issues()
-        }
+        reader = read if read is not None else self._read_inventory
+        # Refresh the projection snapshot once for the whole pass;
+        # `_derive_for_row` reads it per row.
+        self.get_profile_projection_issues()
 
         reads: dict[str, InventoryRead] = {}
 
@@ -1147,18 +1159,122 @@ class RuntimeManager:
                 # derivation reaches the same verdict from the row; skipping
                 # the read here is what keeps "one read per device" true for
                 # a set that contains unbound rows.
-                verdicts[profile_id] = derive_deploy_state(
-                    row, check_generatable(row), issues.get(profile_id),
-                    InventoryRead(status=InventoryStatus.AGENT_UNREACHABLE),
+                verdicts[profile_id] = self._derive_for_row(
+                    row, InventoryRead(status=InventoryStatus.AGENT_UNREACHABLE)
                 )
                 continue
-            verdicts[profile_id] = derive_deploy_state(
-                row,
-                check_generatable(row),
-                issues.get(profile_id),
-                await inventory_for(row),
+            verdicts[profile_id] = self._derive_for_row(
+                row, await inventory_for(row)
             )
         return verdicts
+
+    async def deploy_verdict(self, profile_id: str, *, read=None):
+        """This profile's deploy state RIGHT NOW: one fresh inventory read.
+
+        Fresh on every call and never cached. A cached verdict is a claim
+        about a device at some earlier instant, and the whole point of asking
+        before a start is that the earlier instant is not the one the start
+        happens in.
+
+        Raises LookupError when no Registry row carries this id — the same
+        shape `_project_row` uses, and the caller maps it to the 400 an
+        unknown profile has always produced.
+        """
+        row = self._read_row(profile_id)
+        if row is None:
+            raise LookupError(f"no Registry row for {profile_id!r}")
+
+        # Refresh the projection snapshot: a row repaired since the last pass
+        # must not be refused on a stale issue, and one that broke since must
+        # not be permitted on a stale absence.
+        self.get_profile_projection_issues()
+        reader = read if read is not None else self._read_inventory
+        if not (getattr(row, "client_id", None) or "").strip():
+            # No client, no device to ask. The derivation reaches
+            # CLIENT_UNBOUND from the row alone, so no read is issued.
+            return self._derive_for_row(
+                row, InventoryRead(status=InventoryStatus.AGENT_UNREACHABLE)
+            )
+        return self._derive_for_row(
+            row, await reader(self._agent_url_for(row), timeout=DEFAULT_INVENTORY_TIMEOUT)
+        )
+
+    async def deploy_refusal(self, profile_id: str, *, read=None):
+        """The verdict when it refuses a start, or None when it permits one.
+
+        ONLY `DEPLOYED` permits. Every other state is a refusal, including
+        every flavour of "cannot tell": starting a runtime whose Spec on the
+        device could not be confirmed is how a start runs against the profile
+        the device happens to hold rather than the one that was asked for.
+        """
+        verdict = await self.deploy_verdict(profile_id, read=read)
+        return None if verdict.state is DeployState.DEPLOYED else verdict
+
+    async def _deploy_gate(self, profile_id: str):
+        """Refuse a start whose deploy state is not DEPLOYED, or permit it.
+
+        Returns the task-result dict for a refusal, or None to proceed.
+        Publishes the refusal the same way every other task-level gate does —
+        `_set_refusal`, never `_set_error`: a refusal is not a fault, nothing
+        was attempted and the runtime the operator already has is untouched.
+        """
+        try:
+            verdict = await self.deploy_refusal(profile_id)
+        except LookupError:
+            # The row disappeared between `_find_profile` and here. Treat it
+            # as the unknown profile it now is rather than inventing a deploy
+            # state for a row that no longer exists.
+            reason = f"Profile not found: {profile_id}"
+            self._set_error(reason)
+            return {"ok": False, "reason": reason}
+
+        if verdict is None:
+            self._last_deploy_refusal = None
+            return None
+
+        self._last_deploy_refusal = verdict
+        reason = deploy_refusal_text(profile_id, verdict)
+        logger.warning("%s", reason)
+        self._set_refusal(reason)
+        return {
+            "ok": False,
+            "reason": reason,
+            # MACHINE-READABLE, beside the text and never instead of it. A
+            # caller branches on these closed values; nothing has to parse
+            # `reason` to learn why a start was declined.
+            "deploy": deploy_refusal_payload(verdict),
+        }
+
+    def get_last_deploy_refusal(self):
+        """The verdict that last refused a start, or None.
+
+        Not history: replaced by the next refusal and cleared by a start that
+        gets through. AP-4 consumes it; no DTO carries it today.
+        """
+        return self._last_deploy_refusal
+
+    def _derive_for_row(self, row, read: InventoryRead):
+        """One row + one inventory read -> one verdict.
+
+        The single derivation step. `get_profile_deploy_states` and the start
+        path both go through it, so the listing and the gate cannot disagree
+        about the same row at the same instant.
+        """
+        # Importing an emitter module is what REGISTERS it — the generator's
+        # own convention. Without these `check_generatable` answers
+        # UNSUPPORTED_RUNTIME for every row.
+        import Gepetto.EC.registry.generator.tensorrt  # noqa: F401
+        import Gepetto.EC.registry.generator.vllm  # noqa: F401
+        from Gepetto.EC.registry.generator.core import check_generatable
+
+        issues = {
+            issue.runtime_profile_id: issue
+            for issue in self._profile_projection_issues
+        }
+        return derive_deploy_state(
+            row, check_generatable(row),
+            issues.get(row.runtime_profile_id), read,
+        )
 
     def _agent_url_for(self, row) -> str:
         """The agent that answers for this row's client.
@@ -1295,6 +1411,27 @@ class RuntimeManager:
 
         async with self._operation_lock:
             try:
+                # BL-152 AP-3B-2b — THE AUTHORITATIVE DEPLOY GATE.
+                #
+                # First inside the operation, before resolve and before
+                # cleanup, because both of those have side-effect potential and
+                # this must refuse while nothing has happened yet.
+                #
+                # It cannot be folded into `/resolve`, and that is the whole
+                # reason it exists: for a STALE profile `/resolve` SUCCEEDS.
+                # The agent validates the Spec it is holding, which is the old
+                # one — so the Router would resolve cleanly, clean up, and
+                # start the profile the device happens to have rather than the
+                # one the Registry describes. Only `DEPLOYED` gets through.
+                #
+                # Re-asked here even though `/load` already asked
+                # synchronously: that answer is one round trip old, the device
+                # is shared, and the cost of acting on a stale permission is a
+                # destroyed container.
+                refusal = await self._deploy_gate(profile_id)
+                if refusal is not None:
+                    return refusal
+
                 exec_config = await self._resolve_phase(profile, overrides)
                 if exec_config is self._ABORT:
                     return {"ok": False, "reason": self._last_error}

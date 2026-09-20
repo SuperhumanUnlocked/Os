@@ -1,9 +1,9 @@
 # Router vNext - Fact Sheet
 
 **Component:** Gepetto.EC.Router  
-**Fact Sheet Version:** v2.5.0
-**Describes Code Version:** `038950f1` + BL-152 AP-3B-2a
-**Verified against:** `038950f1` + BL-152 AP-3B-2a
+**Fact Sheet Version:** v2.6.0
+**Describes Code Version:** `5f7f47e5` + BL-152 AP-3B-2b
+**Verified against:** `5f7f47e5` + BL-152 AP-3B-2b
 **Last Updated:** 2026-09-20
 **Maintainer:** Mirko Kubin
 **Status:** Stable
@@ -25,7 +25,7 @@
 |----------|--------|---------|----------|
 | `/api/heavy/profiles` | GET | List Heavy profiles (live from Registry) | `{"profiles": [{"id", "runtime", "display", "model_name", "max_seq_len", "capabilities"}]}` |
 | `/api/heavy/status` | GET | Lifecycle + control snapshot | `RuntimeStatusUiDTO` — 15 required fields, see Reconciliation |
-| `/api/heavy/load` | POST | Start profile (async, 202) | `HeavyLoadResponse`; 400 unknown profile, 409 refused |
+| `/api/heavy/load` | POST | Start profile (async, 202) | `HeavyLoadResponse`; 400 unknown profile, 409 refused. A **deploy** refusal's 409 `detail` is an object (see Deploy gate); the three older refusals keep their plain-string details |
 | `/api/heavy/stop` | POST | Stop the canonical target | `HeavyStopResponse{ok, was_running, was_cancelled, reason}`; 409 when no target resolves |
 | `/api/heavy/refresh` | POST | Operator re-reconciliation | `HeavyRefreshResponse{control_state, readiness, attached_profile_id, instance_id, diagnostics}`; 409 when busy |
 | `/api/heavy/resolve-preview` | POST | Preview parameter resolution | `HeavyResolvePreviewResponse` (ok/agent_down/agent_error via `status`, all 200; `effective_launch`/`ui_schema` opaque pass-through) |
@@ -272,9 +272,76 @@ client precisely so two clients on one agent share a read and a future
 per-client agent does not.
 
 **The two profile lists stay separate.** `/api/profiles` keeps reading raw
-Registry rows through `dtos/ui/factory.py` and is untouched. This derivation is
-**consumed by nobody** as of AP-3B-2a — AP-3B-2b and AP-4 are its callers — and
-it changes no start, stop, listing, DTO or UI behaviour.
+Registry rows through `dtos/ui/factory.py` and is untouched.
+
+#### The deploy gate on the start path (BL-152 AP-3B-2b)
+
+**A Heavy start proceeds only for a profile the device currently confirms at
+the exact revision the Registry describes.** Only `DEPLOYED` passes; every
+other state — including every flavour of "cannot tell" — refuses.
+
+**Two checks, and both are needed.**
+
+| Where | When | Answer |
+|---|---|---|
+| `POST /api/heavy/load` pre-flight | with the other refusals, **before `try_begin_load`** | **409**, object `detail` |
+| `RuntimeManager.load_profile` | **first inside the operation**, after ownership is held and before `resolve` and `cleanup` | `{"ok": false, "reason": …, "deploy": {…}}` |
+
+Neither replaces the other. Without the pre-flight, `/load` would answer 202
+and the task would decline "in a log line nobody reads" — the exact failure
+this endpoint already carries a WO-7d comment about. Without the in-task gate,
+the state could change in the moment between the request and the task: the
+device is shared and a deploy can land mid-request. The task therefore re-asks
+rather than trusting an answer one round trip old, which costs one extra
+inventory read and buys the only guarantee that matters at the moment the
+start actually happens.
+
+**Why it cannot be folded into `/resolve`.** For a `STALE` profile `/resolve`
+**succeeds**: the agent validates the Spec it is holding, which is the old one.
+The Router would resolve cleanly, run `cleanup`, and start the profile the
+device happens to have rather than the one that was asked for. The gate is
+placed ahead of both because both have side-effect potential, and a refusal
+must land while nothing has happened yet.
+
+**Refusal shape.** Every deploy refusal carries the state and reason as closed
+values, so a caller never parses text:
+
+```json
+{"error": "deploy_state_refused", "profile_id": "…",
+ "message": "Refusing to start …",
+ "deploy_state": "UNVERIFIED", "deploy_reason": "AGENT_TOO_OLD",
+ "source_code": "", "field": ""}
+```
+
+The 409 `detail` object and the task result's `deploy` key carry the **same**
+four typed fields from the same builder, and `message` is the same sentence as
+the task result's `reason` — a client written against one works against the
+other. `source_code` and `field` are always present and empty where the reason
+alone is the whole answer. **The three refusals that predate this WO keep their
+plain-string `detail` verbatim**, and `start_refusal` stays the pure, cheap
+pre-flight it was documented as: no I/O was added to it, and a structural test
+fails if any is.
+
+An unknown or unprojectable profile keeps today's **400** — `start_refusal`
+raises before the deploy check is consulted. `can_start`, stop, cleanup, the
+existing START GATE and health are unchanged.
+
+**⚠ Operational consequence, today.** `spark-509a` runs agent **1.0.9**, which
+answers 404 on `/profiles`. Until an agent **≥ 1.0.10** is deployed to the
+device, **every Heavy start is refused** `UNVERIFIED / AGENT_TOO_OLD`. That is
+the gate working as specified, not a fault: the Router will not start a runtime
+whose Spec on the device it cannot confirm. Agent 1.0.10 exists in the tree
+(BL-152 AP-3A) and reaches a device only through the operator-invoked
+`deploy build --kind full` + `deploy deploy`.
+
+**Test seam.** `RuntimeManager(read_inventory=…)` injects the reader, beside
+the `observe=` seam it mirrors. Every router test suite that drives
+`load_profile` supplies one, and `test_deploy_gate.TestTheStartPathCannotReachTheNetwork`
+fails if a manager in such a suite omits it — without the seam a unit test
+would open a socket to whatever `agent_url` names.
+
+AP-4 is the remaining consumer: `get_last_deploy_refusal()` holds the typed
+verdict that last refused a start, and no DTO carries it yet.
 
 | ENV Variable | Overrides | Purpose |
 |---|---|---|

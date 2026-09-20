@@ -42,6 +42,8 @@ from Gepetto.EC.router.core._observation import PresenceState, ReadinessState
 from Gepetto.EC.router.core._reconciler import ReconcileAction, RowReconcileResult
 from Gepetto.EC.router.core.runtime_manager import RuntimeManager
 
+from ._inventory_seam import unreachable_reader
+
 _CAPABILITIES = json.dumps({
     "openai_chat": True, "openai_models": True, "tools": True, "json_mode": True,
 })
@@ -90,12 +92,21 @@ class _RecordingLifecycle:
         return self._returns
 
 
-def _manager(lifecycle=None, registry_store=None, config=None):
+def _manager(lifecycle=None, registry_store=None, config=None,
+             read_inventory=None):
     return RuntimeManager(
         config=config if config is not None else MagicMock(),
         agent_url="http://agent:8000",
         registry_store=registry_store,
         lifecycle_store=lifecycle,
+        # This suite's one `load_profile` call names an unknown profile and is
+        # refused before the deploy gate, so the reader is never consulted.
+        # Injected anyway: "it does not reach the gate today" is a fact about
+        # today, and the cost of being wrong is a unit test dialling a device.
+        read_inventory=(
+            read_inventory if read_inventory is not None
+            else unreachable_reader()
+        ),
     )
 
 

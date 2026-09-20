@@ -52,6 +52,8 @@ from Gepetto.EC.router.core._observation import (
 )
 from Gepetto.EC.router.core.runtime_manager import RuntimeManager
 
+from ._inventory_seam import deployed_reader, generatable
+
 _MANAGER = "Gepetto.EC.router.core.runtime_manager"
 _CAPABILITIES = json.dumps({
     "openai_chat": True, "openai_models": True, "tools": True, "json_mode": True,
@@ -118,6 +120,13 @@ def _store(tmp_path, rows=((PROFILE, "OFF", {}),)):
             stop_script="vllm_stop.sh", context_ui_max=32768,
             capabilities=_CAPABILITIES, model_display_name="Test",
             warmup_timeout_sec=1, runtime_status="OFF",
+            # Complete enough for the vLLM emitter (BL-152 AP-3B-2b). The row
+            # used to carry only what the START path reads, which meant
+            # `check_generatable` refused it — and once a start is gated on
+            # deploy state, a row that cannot generate is refused before it
+            # reaches the gate these tests are about. A fixture that cannot be
+            # generated is not a fixture for a profile anybody could start.
+            **generatable(served_model_name=profile_id),
         )
         fields.update(extra)
         store.add_instance(RuntimeInstance(**fields))
@@ -141,11 +150,19 @@ def _config():
     return config
 
 
-def _manager(store, *, observe=None, control=ControlState.CONTROLLED):
+def _manager(store, *, observe=None, control=ControlState.CONTROLLED,
+             read_inventory=None):
     m = RuntimeManager(
         config=_config(), agent_url="http://agent:8000", registry_store=store,
         lifecycle_store=RuntimeLifecycleStore(store),
         observe=observe if observe is not None else _observer(PresenceState.ABSENT),
+        # ALWAYS injected. Since BL-152 AP-3B-2b the start path reads the
+        # device inventory, so a manager built without this would open a
+        # socket to `agent_url` from a unit test.
+        read_inventory=(
+            read_inventory if read_inventory is not None
+            else deployed_reader(store)
+        ),
     )
     m._control_state = control
     return m
@@ -320,6 +337,8 @@ class TestStartRefusedBeforeAnyAgentCall:
     async def test_api_409_when_busy(self):
         manager = MagicMock()
         manager.start_refusal.return_value = None
+        # Permits: this case is about the busy refusal, which comes after it.
+        manager.deploy_refusal = AsyncMock(return_value=None)
         manager.try_begin_load.return_value = False
         heavy_module.set_runtime_manager(manager)
         try:
@@ -823,6 +842,10 @@ def _blocked_manager(*, control="CONTROLLED", attached=None, in_flight=False):
     manager.get_control_state.return_value = control
     manager.get_attached_profile_id.return_value = attached
     manager.is_operation_in_progress.return_value = in_flight
+    # Permits (BL-152 AP-3B-2b): these cases are about the control-state
+    # refusals that come BEFORE the deploy check, and a MagicMock would
+    # otherwise hand the endpoint a non-awaitable.
+    manager.deploy_refusal = AsyncMock(return_value=None)
     return manager
 
 
@@ -896,6 +919,7 @@ class TestLoadRefusesWhatStatusAlreadyRefuses:
         manager = MagicMock()
         manager.start_refusal.return_value = None
         manager.can_start.return_value = True
+        manager.deploy_refusal = AsyncMock(return_value=None)
         manager.try_begin_load.return_value = True
         manager.load_profile = AsyncMock(return_value={"ok": True, "reason": None})
 

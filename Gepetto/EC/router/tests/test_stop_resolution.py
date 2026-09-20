@@ -32,11 +32,10 @@ import ast
 import asyncio
 import json
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import HTTPException
-from fastapi.testclient import TestClient
 
 from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.EC.registry.runtime_lifecycle_store import RuntimeLifecycleStore
@@ -44,16 +43,18 @@ from Gepetto.EC.registry.store import RegistryStore
 from Gepetto.EC.registry.test_support import apply_registry_migrations
 from Gepetto.EC.router.api import heavy as heavy_module
 from Gepetto.EC.router.config.runtimes_schema import ControlState, HeavyState
+from Gepetto.EC.router.core._agent_helpers import AgentResolveResult
 from Gepetto.EC.router.core._observation import (
     PhysicalEvidence,
     PresenceState,
     ReadinessState,
     RuntimeObservation,
 )
-from Gepetto.EC.router.core._agent_helpers import AgentResolveResult
 from Gepetto.EC.router.core._reconciler import ReconcileAction, RowReconcileResult
 from Gepetto.EC.router.core.runtime_manager import RuntimeManager
 from Gepetto.EC.router.dtos.ui import HeavyStopResponse
+
+from ._inventory_seam import deployed_reader, generatable
 
 _MANAGER = "Gepetto.EC.router.core.runtime_manager"
 _CAPABILITIES = json.dumps({
@@ -108,6 +109,9 @@ def _store(tmp_path, rows):
             container_name="vllm_real", start_script="s.sh", stop_script="x.sh",
             context_ui_max=32768, capabilities=_CAPABILITIES,
             model_display_name="Test", runtime_status="OFF",
+            # Generatable, so the BL-152 AP-3B-2b deploy gate lets the load
+            # this suite needs in flight actually get in flight.
+            **generatable(served_model_name=profile_id),
         )
         fields.update(extra)
         store.add_instance(RuntimeInstance(**fields))
@@ -129,7 +133,7 @@ def _config():
     return config
 
 
-def _manager(store, *, observe=None, lifecycle=None):
+def _manager(store, *, observe=None, lifecycle=None, read_inventory=None):
     return RuntimeManager(
         config=_config(), agent_url="http://agent:8000",
         registry_store=store,
@@ -137,6 +141,12 @@ def _manager(store, *, observe=None, lifecycle=None):
         else RuntimeLifecycleStore(store),
         observe=observe if observe is not None
         else _observer(PresenceState.ABSENT),
+        # ALWAYS injected: the start path reads the device inventory, and a
+        # manager without this seam would open a socket from a unit test.
+        read_inventory=(
+            read_inventory if read_inventory is not None
+            else deployed_reader(store)
+        ),
     )
 
 

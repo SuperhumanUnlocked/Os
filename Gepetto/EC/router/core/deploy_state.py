@@ -260,3 +260,63 @@ def derive_deploy_state(
     if entry.profile_revision == wanted:
         return DeployVerdict(DeployState.DEPLOYED, DeployReason.REVISION_MATCHES)
     return DeployVerdict(DeployState.STALE, DeployReason.REVISION_MISMATCH)
+
+
+# ---------------------------------------------------------------------------
+# How a refusal is said — once, so the 409 and the task result cannot diverge
+# ---------------------------------------------------------------------------
+
+#: What each refusing state means to the operator, in one sentence.
+#:
+#: Prose for a human, beside the codes rather than instead of them. A caller
+#: never has to read it: `deploy_refusal_payload` carries the same fact as
+#: closed values.
+_EXPLANATION: dict[DeployState, str] = {
+    DeployState.NOT_GENERATABLE: (
+        "its Registry row cannot produce a device Spec"
+    ),
+    DeployState.UNVERIFIED: (
+        "the device could not confirm which version it holds"
+    ),
+    DeployState.NOT_DEPLOYED: (
+        "the device does not have it"
+    ),
+    DeployState.STALE: (
+        "the device holds a different version than the Registry describes"
+    ),
+}
+
+
+def deploy_refusal_text(profile_id: str, verdict: DeployVerdict) -> str:
+    """The human sentence for one refusal.
+
+    Names the profile, the state, the reason and — where there is one — the
+    field, so a log line is self-contained. The machine-readable form is
+    `deploy_refusal_payload`; this is never the thing a caller parses.
+    """
+    detail = _EXPLANATION.get(verdict.state, "it is not deployed")
+    text = (
+        f"Refusing to start {profile_id}: {detail} "
+        f"({verdict.state.value}/{verdict.reason.value})"
+    )
+    if verdict.field:
+        text += f" — {verdict.source_code or 'field'}: {verdict.field}"
+    return text
+
+
+def deploy_refusal_payload(verdict: DeployVerdict) -> dict:
+    """The machine-readable refusal.
+
+    Flat, closed values, no prose. Carried on the 409 body and on the task
+    result, so both say the same thing in the same shape and a caller written
+    against one works against the other.
+
+    `source_code` and `field` are present but empty where the reason alone is
+    the whole answer — a fixed shape beats a key that comes and goes.
+    """
+    return {
+        "deploy_state": verdict.state.value,
+        "deploy_reason": verdict.reason.value,
+        "source_code": verdict.source_code,
+        "field": verdict.field,
+    }
