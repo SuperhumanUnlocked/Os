@@ -3,9 +3,9 @@
 # Component: "Gepetto.EC.DeviceAgents"
 # FilePath: "Gepetto/EC/device_agents/FACT_SHEET.md"
 # Title: "Device Agent — Fact Sheet & Deploy Guide"
-# Version: "1.0.9"
+# Version: "1.0.10"
 # Status: "Production (live on spark-509a)"
-# VerifiedAgainst: "c5764141"
+# VerifiedAgainst: "0d255799 + BL-152 AP-3A"
 # Summary: >
 #   Authoritative component doc for the device agent: structure, API, deploy
 #   channel (build/deploy/bootstrap), versioning, lock procedure, invariants.
@@ -26,7 +26,7 @@
 `deploy/` = CLI (build/deploy/bootstrap, ops, binding, unit template, `remote/activate.sh` + `remote/bundle_verify.py`). `tests/` in suite. Device scripts are tested by **running them on Linux under WSL** (`tests/device_sim/`): Git Bash has no `flock` and turns `ln -s` into a copy, so `[[ -L ]]` is false there and the whole current/previous mechanism would pass vacuously. The module skips when WSL is absent rather than pretending. Exactly one win32 skip remains — `test_exec_script_executes_a_real_script_posix`, which runs an actual `#!` script; every other exec-script case is platform-neutral through the runner seam (WO-15).
 
 ## API
-`/health` (liveness: status, version = `app.__version__`, specs_path, specs_count) · `/info` (inventory, **10** nullable fields from three sources: release-manifest code-adjacent, profile-manifest at parent of `GEPETTO_SCRIPTS_DIR`, identity at `GEPETTO_IDENTITY_FILE`). `profile_bundle_id` (1.0.8) is the profile release's content identity and is what a profiles-only activation is verified against; `null` means the release predates the field, which the probe reads as *cannot verify*, never as a mismatch · `/resolve` (qualified launch contract below) · `/report-failure` (classification + Capability Store) · `/runtime/*` (script execution, container status, workload observation, Ollama lifecycle).
+`/health` (liveness: status, version = `app.__version__`, specs_path, specs_count) · `/info` (inventory, **10** nullable fields from three sources: release-manifest code-adjacent, profile-manifest at parent of `GEPETTO_SCRIPTS_DIR`, identity at `GEPETTO_IDENTITY_FILE`). `profile_bundle_id` (1.0.8) is the profile release's content identity and is what a profiles-only activation is verified against; `null` means the release predates the field, which the probe reads as *cannot verify*, never as a mismatch · `/resolve` (qualified launch contract below) · `/profiles` (installed-profile inventory below, 1.0.10) · `/report-failure` (classification + Capability Store) · `/runtime/*` (script execution, container status, workload observation, Ollama lifecycle).
 
 ## Physical runtime observation contract (BL-143)
 `GET /runtime/workload/{name}/observation` → `RuntimeObservation`: the device-neutral, typed observation a reconciler is allowed to act on. Always HTTP 200 — an inability to observe is reported *inside* the contract, never as a transport error.
@@ -90,6 +90,35 @@ are independent execution copies guarded for conformance against the Specs.
 Tracked target count: six Registry Heavy profiles ↔ six Specs ↔ six start
 adapters; tracked model/image/context facts conform. Script-local secret and
 environment handling remains owned by the execution adapters.
+
+## Installed-profile inventory (`GET /profiles`, 1.0.10)
+
+Answers one question: **which profiles could this agent launch from what it holds right now, and at which revision.** Read-only, no side effects, **always HTTP 200** — an agent that holds nothing, or cannot tell what it holds, is answering the question rather than failing to, and those answers belong in the body where a caller can read them.
+
+```json
+{"profile_bundle_id": "sha256…|null", "inventory_complete": true,
+ "profiles": [{"profile_id": "…", "profile_revision": "…|null"}],
+ "issues":   [{"code": "…", "spec_file": "…", "profile_id": "…|null"}]}
+```
+
+**Enumeration.** Every `*.yaml` under `GEPETTO_SPECS_DIR` is listed directly and in sorted order, and each file is classified exactly once — one entry, or one issue. It uses the resolver's own reading (`spec_loader.read_spec_file`) and the resolver's own launch-contract check (`_validate_spec`): no second parser, no weaker validation, so a profile is reported as launchable only if `/resolve` would agree. It is emphatically **not** built on `load_spec`'s alias scan, which exists to find one named profile and walks past whatever it cannot parse — an enumerator that skipped would report a short list as a complete one.
+
+**Identity.** `profile_id` is the canonical `profile.id` from inside the Spec, never the file stem and never an alias. Profiles are ordered by it, so renaming files cannot move the answer. For generated Specs `profile.id` **is** the Registry `runtime_profile_id` verbatim (`generator/vllm.py:135`, `generator/tensorrt.py:174`), so the two systems share one vocabulary with nothing to map.
+
+**Issue codes — closed set.** A caller branches on these values, never on log prose.
+
+| Code | Means |
+|---|---|
+| `SPEC_UNREADABLE` | I/O or YAML error; the file could not be read or parsed |
+| `SPEC_INVALID` | Fails `_validate_spec`, or carries no canonical `profile.id` |
+| `DUPLICATE_PROFILE_ID` | Two or more files yield the same `profile.id`. **None** of them is reported as a profile and **all** of them are named — there is no arbitrary winner, because picking one would claim "installed" about content the agent cannot determine, by an order the filesystem happens to give |
+| `INVENTORY_UNAVAILABLE` | The specs directory is missing or unlistable; `profiles` is `[]` |
+
+**Fail-closed rule.** Any issue at all sets `inventory_complete: false`, and while it is false **a missing `profile_id` is NOT proof of absence** — only that this pass could not account for everything the device holds. A caller may read absence as absence only while `inventory_complete` is `true`. An empty directory with no issues is therefore a different answer from an unreadable one: the first says *none installed*, the second says *cannot tell*. No Spec is ever dropped without appearing in `issues`.
+
+**Revision.** `profile_revision` is `metadata.profile_revision` reported verbatim. `null` means the agent cannot name the version it holds — the Spec states none, or states one that is not a string — and is **not** an issue: the profile is installed either way. Inventory integrity and revision verifiability are separate facts.
+
+**Fence.** Observation only. Nothing in this response is an input to any permission, trust or admission decision, here or in any caller — the same D-8 fence `identity.json` carries. The response carries no runtime-technology vocabulary; it names profiles and revisions, not engines or containers.
 
 ## Env contract (bound by the systemd unit)
 `GEPETTO_SPECS_DIR` → `<profiles_root>/current/specs` · `GEPETTO_SCRIPTS_DIR` → `<profiles_root>/current/scripts` · `GEPETTO_IDENTITY_FILE` → `<agent_root>/config/identity.json`. Loop: `GEPETTO_LOOP` (unit default `auto`; `EnvironmentFile=-<agent_root>/config/agent.env` override; ExecStart `--loop $GEPETTO_LOOP`); `UnsetEnvironment=PYTHONASYNCIODEBUG`. Dev default (env unset): `Gepetto/var/dev-release` (gitignored; fill it with `registry.cli generate --out`) — there are no checked-in Specs since AP-4.
@@ -188,9 +217,11 @@ curl http://192.168.50.151:8000/info
 `pyproject.toml` (direct deps + `requires-python=">=3.14,<3.15"` + `[tool.uv] required-version=">=0.12.2"` — a minimum, never an exact pin, because winget keeps uv current on the machine and reproducibility comes from `uv.lock`, not from the uv binary version (D28), `package=false`) + `uv.lock` (universal — plain `uv lock`, carries linux-aarch64 cp314 wheels) + `.python-version=3.14.7` (exact pin). On-device install = `uv sync --locked --no-build` (BL-111). Regeneration: edit `pyproject.toml` → `uv lock` → validate via the agent tests → commit. Lesson retained: the lock is authoritative precisely because a live `pip freeze` once carried 51 phantom packages / ~4.7G torch-CUDA contamination. Refresh cadence: BL-039 andock.
 
 ## Observed version & device state
-**In-tree (live code):** `app/__init__.py` `__version__ = "1.0.9"` — bumped with `/info.profile_bundle_id` (BL-050 AP-4), which is why `DEFAULT_MIN_AGENT_VERSION` is `1.0.8`: a generated profile bundle needs an agent that can report the id its activation is verified by. **1.0.9 adds `artifact_id` to the runtime observation and does NOT move that floor** — profiles neither produce nor consume the field, so a profiles-only bundle still runs on a 1.0.8 agent. A full bundle's floor is the agent it ships (`deploy/build.py:311`). `release_id = agent-<version>-<agent_payload_id[:12]>` (`deploy/build.py`).
+**In-tree (live code):** `app/__init__.py` `__version__ = "1.0.10"`. The floor `DEFAULT_MIN_AGENT_VERSION` is still `1.0.8`, set when `/info.profile_bundle_id` arrived (BL-050 AP-4): a generated profile bundle needs an agent that can report the id its activation is verified by. Neither version since has moved it — **1.0.9 added `artifact_id` to the runtime observation**, and **1.0.10 added `GET /profiles`**, which reports on profiles the device already holds and changes nothing a profile bundle must contain. A profiles-only bundle therefore still runs on a 1.0.8 agent. A full bundle's floor is the agent it ships (`deploy/build.py:311`). `release_id = agent-<version>-<agent_payload_id[:12]>` (`deploy/build.py`).
 
-**On spark-509a:** agent **1.0.9** (`agent-1.0.9-dbe59d39f9dd`), deployed 2026-09-11 during BL-134 AP-3 with **TEST provenance** — the bundle's `release-manifest.json` `source` block names the BL-134 feature branch, not `master`. This is expected and self-identifying; the **final deploy originates from verified `master` after release** — do not rebuild from `master` before that, it would ship an agent without `artifact_id`. Attested live by the AP-3 operator smoke: `GET /runtime/workload/vllm_qwen32b/observation` returned `ALIVE` with `instance_id e4f34ba5…` and `artifact_id sha256:112beae3…`, and a stopped-container probe returned `ABSENT` with `artifact_id: null`, so both branches of the invariant are proved on the device.
+**1.0.10 is in-tree only and is not on any device.** An agent version reaches a device exclusively through the operator-invoked `deploy build --kind full` + `deploy deploy` path above: `app.__version__` is read only by `deploy/build.py:38` → `build_bundle`, whose single production caller is the CLI (`deploy/__main__.py:51`). The automatic boot-campaign path (`bootstrap/campaign.py:425` → `python -m Gepetto.EC.profiles reconcile` → `ops.deploy_profiles` → `build_profiles_bundle`) ships **profiles only** and never reads the agent version. Bumping `__version__` therefore cannot deploy anything by itself.
+
+**On spark-509a:** agent **1.0.9** (`agent-1.0.9-dbe59d39f9dd`) — unchanged by this work, deployed 2026-09-11 during BL-134 AP-3 with **TEST provenance** — the bundle's `release-manifest.json` `source` block names the BL-134 feature branch, not `master`. This is expected and self-identifying; the **final deploy originates from verified `master` after release** — do not rebuild from `master` before that, it would ship an agent without `artifact_id`. Attested live by the AP-3 operator smoke: `GET /runtime/workload/vllm_qwen32b/observation` returned `ALIVE` with `instance_id e4f34ba5…` and `artifact_id sha256:112beae3…`, and a stopped-container probe returned `ABSENT` with `artifact_id: null`, so both branches of the invariant are proved on the device.
 
 **Platform (BL-132 AP-4, 2026-08-21, not re-observed):** unit `gepetto-device-agent.service` enabled/active; **Python 3.14.7 under uv** (moved from 3.14.6 through the bundled `.python-version`, device uv `0.12.1 → 0.12.5`); the 3.14.6 release remains on the device as the rollback target. Loop = uvloop 0.22.1 interim, `GEPETTO_LOOP=auto` via `config/agent.env`; `PYTHONASYNCIODEBUG` unset by the unit (uvloop#715). Layout: `/opt/gepetto/device-agent/{releases,current,previous,config,cache}`, `/opt/gepetto/profiles/{releases,current}`. Run manifests: `/tmp/gepetto_run_<container>.json` (ephemeral).
 

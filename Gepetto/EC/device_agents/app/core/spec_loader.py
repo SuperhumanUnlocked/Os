@@ -156,9 +156,8 @@ def load_spec(profile_id: str) -> Dict[str, Any]:
     
     for yaml_file in SPECS_DIR.glob("*.yaml"):
         try:
-            with yaml_file.open("r", encoding="utf-8") as f:
-                spec = yaml.safe_load(f)
-            
+            spec = read_spec_file(yaml_file)
+
             if not spec or "profile" not in spec:
                 continue
             
@@ -171,19 +170,42 @@ def load_spec(profile_id: str) -> Dict[str, Any]:
                 logger.info(f"Alias match: '{profile_id}' → '{canonical_id}' (file: {yaml_file.name})")
                 return _validate_spec(spec, canonical_id)
                 
-        except yaml.YAMLError:
-            continue  # Skip broken files during scan
+        except yaml.YAMLError as e:
+            # Skip broken files during scan -- but say so. A file that cannot
+            # be parsed is a fact about this device, and a scan that swallows
+            # it makes an absent profile and a broken Spec look identical.
+            # `GET /profiles` reports the same file as SPEC_UNREADABLE; this
+            # line is what keeps the launch path from being the quieter of
+            # the two. Resolution behaviour is unchanged.
+            logger.warning(
+                "Alias scan skipped unparseable spec %s: %s", yaml_file.name, e
+            )
+            continue
     
     # No match found
     logger.warning(f"Spec not found: {profile_id} (no direct file, no alias match)")
     raise SpecNotFoundError(f"Profile spec not found: {profile_id}")
 
 
+def read_spec_file(spec_path: Path) -> Any:
+    """Read and parse ONE spec file. The single reading of a Spec from disk.
+
+    Raises what the I/O and the parser raise -- `OSError` and
+    `yaml.YAMLError` -- rather than folding them together. The launch path
+    below wants one class for both, because `/resolve` answers the same way
+    either way; the inventory has to tell an unreadable file from an invalid
+    one and so needs them apart. Both callers parse with the same parser on
+    the same bytes, which is the point: a second reading of a Spec could
+    disagree with the one that launches it.
+    """
+    with spec_path.open("r", encoding="utf-8") as f:
+        return yaml.safe_load(f)
+
+
 def _load_and_validate(spec_path: Path, profile_id: str) -> Dict[str, Any]:
     """Load and validate a spec file."""
     try:
-        with spec_path.open("r", encoding="utf-8") as f:
-            spec = yaml.safe_load(f)
+        spec = read_spec_file(spec_path)
         return _validate_spec(spec, profile_id)
     except yaml.YAMLError as e:
         logger.error(f"YAML parse error in {spec_path}: {e}")

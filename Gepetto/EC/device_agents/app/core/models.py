@@ -362,3 +362,107 @@ class InfoResponse(BaseModel):
     agent_id: Optional[str] = None
     device_id: Optional[str] = None
     device_name: Optional[str] = None
+
+
+# === Profile Inventory Models (BL-152 AP-3A) ===
+
+class ProfileInventoryIssueCode(str, Enum):
+    """The closed set of reasons a Spec file did not become an inventory entry.
+
+    Closed on purpose. A caller decides what to do about an incomplete
+    inventory by branching on these values, so a new reason is a deliberate
+    edit here and never free text arriving from a log line.
+    """
+
+    SPEC_UNREADABLE = "SPEC_UNREADABLE"
+    SPEC_INVALID = "SPEC_INVALID"
+    DUPLICATE_PROFILE_ID = "DUPLICATE_PROFILE_ID"
+    INVENTORY_UNAVAILABLE = "INVENTORY_UNAVAILABLE"
+
+
+class ProfileInventoryIssue(BaseModel):
+    """One file this agent holds that it could not turn into an entry."""
+
+    code: ProfileInventoryIssueCode = Field(
+        ..., description="Closed-set reason this file yielded no entry"
+    )
+    spec_file: str = Field(
+        ...,
+        description=(
+            "File name the reason is about. For INVENTORY_UNAVAILABLE it is "
+            "the directory that could not be listed, because that is the thing "
+            "which could not be read."
+        ),
+    )
+    profile_id: Optional[str] = Field(
+        default=None,
+        description=(
+            "Canonical profile.id, present only when the file yielded one and "
+            "was still refused — a duplicate is the case that has both."
+        ),
+    )
+
+
+class InstalledProfile(BaseModel):
+    """One profile this agent could launch from what it holds right now."""
+
+    profile_id: str = Field(
+        ...,
+        description=(
+            "Canonical profile.id from the Spec. Never the file stem and never "
+            "an alias: the file name is a storage detail and an alias is a "
+            "second name for the same thing, so neither is an identity."
+        ),
+    )
+    profile_revision: Optional[str] = Field(
+        default=None,
+        description=(
+            "metadata.profile_revision as the Spec carries it. Null means "
+            "this agent cannot name the version it holds — the Spec states no "
+            "revision, or states one that is not readable as a string. The "
+            "profile is installed either way: presence and "
+            "revision-verifiability are separate facts."
+        ),
+    )
+
+
+class ProfilesResponse(BaseModel):
+    """GET /profiles response — what this agent could launch right now.
+
+    Read-only observation of files on this device. It reports; it decides
+    nothing. Nothing in this response is an input to any permission, trust or
+    admission decision, here or in any caller.
+
+    FAIL-CLOSED READING. `inventory_complete` is false as soon as anything at
+    all was refused, and a false value changes what absence means: a
+    profile_id missing from `profiles` is then NOT evidence that this agent
+    lacks it, only that this pass could not account for everything it holds.
+    A caller may treat absence as absence only while `inventory_complete` is
+    true.
+    """
+
+    profile_bundle_id: Optional[str] = Field(
+        default=None,
+        description=(
+            "Content identity of the linked profile release, as /info reports "
+            "it. Null means this agent cannot name the release it is serving."
+        ),
+    )
+    inventory_complete: bool = Field(
+        ...,
+        description=(
+            "True only when every file was accounted for and `issues` is "
+            "empty. False means absence from `profiles` proves nothing."
+        ),
+    )
+    profiles: List[InstalledProfile] = Field(
+        default_factory=list,
+        description="Installed profiles, ordered by profile_id.",
+    )
+    issues: List[ProfileInventoryIssue] = Field(
+        default_factory=list,
+        description=(
+            "Every file that yielded no entry, and why. No file is ever "
+            "dropped without appearing here."
+        ),
+    )
