@@ -975,3 +975,242 @@ test('BL152 the listing reloads exactly once per outcome, and no timer is armed'
   assert.equal(f.reloads, 2, 'one reload per completed outcome, no more and no fewer');
   assert.equal(f.intervals.size, before, 'redeploy armed a timer');
 });
+
+// ---------------------------------------------------------------------------
+// BL-152 AP-4 WO-4d — the redeploy control signals when it is needed
+// ---------------------------------------------------------------------------
+
+function signalFixture(...profiles) {
+  const f = fixture();
+  f.elements.set('btn-redeploy-internal_2', output());
+  f.launch.selectedProfiles = { internal_2: { vllm: 'vllm-a' } };
+  f.launch.profiles = profiles.map((p, index) => Object.assign({
+    profile_id: `vllm-${index}`, client_id: 'internal_2',
+    runtime: 'vllm', model_id: 'model-a',
+  }, p));
+  f.paint = (extra = {}) => {
+    f.store._applyHeavy({
+      state: 'STOPPED', active_runtime: null, active_profile_id: null,
+      can_start: true, can_stop: false, can_refresh: true,
+      control_state: 'CONTROLLED', readiness: 'NOT_READY', ...extra,
+    });
+    f.launch.updateButtonStates();
+  };
+  f.button = () => f.elements.get('btn-redeploy-internal_2');
+  f.signal = () => f.launch.classifyBundleSignal('internal_2');
+  return f;
+}
+
+function withReason(state, code, extra = {}) {
+  return { deploy_state: state, deploy_reason: Object.assign({ code }, extra) };
+}
+
+test('BL152 every reason code carries a bundle classification', () => {
+  // MUST 5. The classification is a property of the code and lives in the ONE
+  // map; a code without one would silently fall through to neutral, which is
+  // the failure mode this guard exists for.
+  const map = f_map();
+  const allowed = new Set(['needed', 'blocked', 'unhelped', 'settled']);
+  for (const [code, entry] of Object.entries(map)) {
+    assert.ok(entry.bundle, `${code} has no bundle classification`);
+    assert.ok(allowed.has(entry.bundle), `${code}: ${entry.bundle}`);
+  }
+  // And the classification matches what the next action already says, so the
+  // two halves of the map cannot disagree about the same code.
+  for (const [code, entry] of Object.entries(map)) {
+    if (entry.bundle === 'needed') assert.match(entry.text, /redeploy/i, code);
+    if (entry.bundle === 'blocked') assert.match(entry.text, /registry row/i, code);
+  }
+});
+
+function f_map() {
+  return fixture().launch.DEPLOY_REASON_ACTIONS;
+}
+
+test('BL152 exactly the three redeploy reasons are classified as needed', () => {
+  const map = f_map();
+  const needed = Object.keys(map).filter(code => map[code].bundle === 'needed');
+  assert.deepEqual(needed.sort(), [
+    'PROFILE_ABSENT_ON_DEVICE', 'REVISION_MISMATCH', 'REVISION_NOT_REPORTED',
+  ]);
+  const blocked = Object.keys(map).filter(code => map[code].bundle === 'blocked');
+  assert.deepEqual(blocked.sort(), [
+    'PROFILE_NOT_PROJECTABLE', 'REGISTRY_ROW_NOT_GENERATABLE',
+  ]);
+});
+
+for (const code of [
+  'PROFILE_ABSENT_ON_DEVICE', 'REVISION_MISMATCH', 'REVISION_NOT_REPORTED',
+]) {
+  test(`BL152 ${code} marks the bundle control as needed`, () => {
+    const f = signalFixture(withReason('NOT_DEPLOYED', code));
+    f.paint();
+    assert.equal(f.signal().state, 'needed');
+    assert.match(f.button().className, /btn-redeploy-needed/);
+    assert.match(f.button().title, /1 profile needs a redeploy/);
+    // Still usable: a redeploy is idempotent and the operator may always ask.
+    assert.equal(f.button().disabled, false);
+  });
+}
+
+test('BL152 the hint names how many profiles need it, and which', () => {
+  // MUST 1. The count is the thing an operator reads at a glance; the names
+  // are what they check against the badges once the accordion is open.
+  const f = signalFixture(
+    withReason('NOT_DEPLOYED', 'PROFILE_ABSENT_ON_DEVICE'),
+    withReason('STALE', 'REVISION_MISMATCH'),
+    withReason('DEPLOYED', 'REVISION_MATCHES'),
+  );
+  f.paint();
+  const signal = f.signal();
+  assert.equal(signal.state, 'needed');
+  assert.equal(signal.count, 2);
+  assert.match(f.button().title, /2 profiles need a redeploy/);
+  assert.match(f.button().title, /vllm-0, vllm-1/);
+  // The purpose is still said first; the signal is added, not substituted.
+  assert.match(f.button().title, /Ship this client's whole profile bundle/);
+});
+
+for (const code of [
+  'AGENT_UNREACHABLE', 'AGENT_TOO_OLD', 'CLIENT_UNBOUND',
+  'AGENT_INVENTORY_INCOMPLETE',
+]) {
+  test(`BL152 ${code} never signals, because a redeploy cannot fix it`, () => {
+    // MUST 3. These are real problems whose remedy is elsewhere. An attention
+    // badge on this control would send the operator to press a button that
+    // changes nothing about any of them.
+    const f = signalFixture(withReason('UNVERIFIED', code));
+    f.paint();
+    assert.equal(f.signal().state, 'neutral');
+    assert.doesNotMatch(f.button().className, /btn-redeploy-needed/);
+    assert.equal(f.button().title, f.launch.REDEPLOY_BASE_TITLE);
+    assert.equal(f.button().disabled, false);
+  });
+}
+
+test('BL152 a NOT_GENERATABLE row blocks, names the row and its field', () => {
+  // MUST 2. The reconciler ships all-or-nothing, so this redeploy WOULD be
+  // refused. Saying "needs a redeploy" here would be advice that cannot work.
+  const f = signalFixture(withReason('NOT_GENERATABLE', 'REGISTRY_ROW_NOT_GENERATABLE', {
+    source_code: 'REQUIRED_FIELD_NULL', field: 'dtype',
+  }));
+  f.paint();
+  const signal = f.signal();
+  assert.equal(signal.state, 'blocked');
+  // Field-by-field: `blockers` is built inside the vm realm, so its objects
+  // carry that realm's Object.prototype and deepStrictEqual refuses them.
+  assert.equal(signal.blockers.length, 1);
+  assert.equal(signal.blockers[0].profile_id, 'vllm-0');
+  assert.equal(signal.blockers[0].field, 'dtype');
+  assert.doesNotMatch(f.button().className, /btn-redeploy-needed/);
+  assert.match(f.button().title, /REFUSED/);
+  assert.match(f.button().title, /vllm-0 \(dtype\)/);
+  assert.match(f.button().title, /all or nothing/);
+  // What the device already runs is untouched — the operator must not read
+  // this as "everything is down".
+  assert.match(f.button().title, /already runs is unaffected/);
+});
+
+test('BL152 an unprojectable row blocks too, even with no field to name', () => {
+  const f = signalFixture(withReason('NOT_GENERATABLE', 'PROFILE_NOT_PROJECTABLE'));
+  f.paint();
+  assert.equal(f.signal().state, 'blocked');
+  assert.match(f.button().title, /vllm-0/);
+  assert.doesNotMatch(f.button().title, /\(\)/, 'an empty field rendered as ()');
+});
+
+test('BL152 BLOCKED takes precedence over NEEDED', () => {
+  // The precedence that matters: two profiles want a redeploy, a third cannot
+  // be built, so the redeploy is guaranteed to refuse. No attention style.
+  const f = signalFixture(
+    withReason('NOT_DEPLOYED', 'PROFILE_ABSENT_ON_DEVICE'),
+    withReason('STALE', 'REVISION_MISMATCH'),
+    withReason('NOT_GENERATABLE', 'REGISTRY_ROW_NOT_GENERATABLE', { field: 'port' }),
+  );
+  f.paint();
+  assert.equal(f.signal().state, 'blocked');
+  assert.doesNotMatch(f.button().className, /btn-redeploy-needed/);
+  assert.match(f.button().title, /REFUSED/);
+  assert.doesNotMatch(f.button().title, /profiles need a redeploy/);
+});
+
+test('BL152 only this client counts; another client never moves the signal', () => {
+  const f = signalFixture(withReason('DEPLOYED', 'REVISION_MATCHES'));
+  f.launch.profiles.push({
+    profile_id: 'other-a', client_id: 'internal_3', runtime: 'vllm',
+    ...withReason('NOT_DEPLOYED', 'PROFILE_ABSENT_ON_DEVICE'),
+  });
+  f.paint();
+  assert.equal(f.signal().state, 'neutral');
+  assert.doesNotMatch(f.button().className, /btn-redeploy-needed/);
+});
+
+test('BL152 all deployed is neutral, and the control stays usable', () => {
+  // MUST 4. Redeploy is idempotent; an operator may always ask, they just are
+  // not being told to.
+  const f = signalFixture(
+    withReason('DEPLOYED', 'REVISION_MATCHES'),
+    withReason('DEPLOYED', 'REVISION_MATCHES'),
+  );
+  f.paint();
+  assert.equal(f.signal().state, 'neutral');
+  assert.equal(f.button().title, f.launch.REDEPLOY_BASE_TITLE);
+  assert.equal(f.button().disabled, false);
+});
+
+test('BL152 an older Router is neutral with no hint at all', () => {
+  // MUST 6. No `deploy_state` key anywhere — which is every Router until the
+  // maintenance window. The control renders exactly as WO-4c left it.
+  const f = signalFixture({}, {});
+  f.paint();
+  assert.equal(f.signal().state, 'neutral');
+  assert.equal(f.signal().hint, '');
+  assert.equal(f.button().className, 'btn-redeploy');
+  assert.equal(f.button().title, f.launch.REDEPLOY_BASE_TITLE);
+});
+
+test('BL152 an unrecognised reason code is never signalled on', () => {
+  // The control claims to know the remedy; for a code the UI has never seen it
+  // does not. The deploy axis still shows the code verbatim (WO-4b).
+  const f = signalFixture(withReason('UNVERIFIED', 'SOMETHING_NEW'));
+  f.paint();
+  assert.equal(f.signal().state, 'neutral');
+  assert.doesNotMatch(f.button().className, /btn-redeploy-needed/);
+});
+
+test('BL152 the signal follows the profile lane, with no timer', () => {
+  // MUST 7. Every path that replaces the lane — Refresh, a redeploy outcome,
+  // a profile change — ends in updateUI/updateButtonStates, so recomputing
+  // here is what makes all three current. Nothing is scheduled.
+  const f = signalFixture(withReason('STALE', 'REVISION_MISMATCH'));
+  const before = f.intervals.size;
+  f.paint();
+  assert.match(f.button().className, /btn-redeploy-needed/);
+
+  // The lane reloads and the device now holds everything.
+  f.launch.profiles = [Object.assign(
+    { profile_id: 'vllm-0', client_id: 'internal_2', runtime: 'vllm' },
+    withReason('DEPLOYED', 'REVISION_MATCHES'),
+  )];
+  f.paint();
+  assert.equal(f.button().className, 'btn-redeploy');
+  assert.equal(f.button().title, f.launch.REDEPLOY_BASE_TITLE);
+  assert.equal(f.intervals.size, before, 'the signal armed a timer');
+});
+
+test('BL152 the need is visible with the accordion collapsed', () => {
+  // MUST 1. The button row is a sibling of <details>, so it stays on screen
+  // when the accordion is closed — which is why the signal is carried by the
+  // control and not by a readout the layout fences forbid.
+  const f = signalFixture(withReason('NOT_DEPLOYED', 'PROFILE_ABSENT_ON_DEVICE'));
+  f.launch.specs = { runtimes: [{ id: 'vllm', groups: [] }] };
+  f.launch.store = f.store;
+  const card = f.launch.renderClientAccordion({ slot_id: 'internal_2', display_name: 'Spark' });
+
+  const buttons = card.slice(card.indexOf('<div class="runtime-buttons"'));
+  const beforeDetails = buttons.slice(0, buttons.indexOf('<details'));
+  assert.match(beforeDetails, /btn-redeploy-needed/,
+    'the signal is not in the always-visible button row');
+  // And it is a CLASS on the control, never status text in the summary.
+  assert.doesNotMatch(card, /state-text-inline/);
+});

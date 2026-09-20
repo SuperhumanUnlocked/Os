@@ -200,6 +200,29 @@ DependsOn: []
   background: #3a3520;
 }
 
+/* BL-152 AP-4 WO-4d: at least one profile of this client needs the bundle
+   shipped again. No new colour system — this is the same amber the control
+   already carries, filled rather than outlined, which is exactly the
+   start/idle relationship `.btn-start` already uses in this row. Visible with
+   the accordion COLLAPSED, because the button row is a sibling of <details>;
+   that is what lets the need be seen without a status readout the layout
+   fences forbid.
+
+   Deliberately NOT applied when a row is unbuildable: the bundle ships all or
+   nothing, so a redeploy would refuse, and calling the operator to a button
+   that cannot help is worse than saying nothing. The tooltip carries that
+   case instead. */
+.runtime-buttons .btn-redeploy-needed:not(:disabled) {
+  background: #b08000;
+  border-color: #d9b44a;
+  color: #14140c;
+  font-weight: 600;
+}
+
+.runtime-buttons .btn-redeploy-needed:not(:disabled):hover {
+  background: #c79a08;
+}
+
 .runtime-buttons .btn-stop:not(:disabled) {
   background: #dc3545;
   color: white;

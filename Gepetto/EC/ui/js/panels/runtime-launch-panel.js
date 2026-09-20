@@ -1249,6 +1249,12 @@ class RuntimeLaunchPanel {
       if (redeployBtn) {
         redeployBtn.disabled = bundle.disabled;
         redeployBtn.textContent = bundle.label;
+        // WO-4d: the same signal the first paint applied, recomputed from the
+        // current profile lane. `className` rather than a classList toggle so
+        // this and `renderButtons` produce the identical class string — two
+        // spellings of one state is how they drift.
+        redeployBtn.className = this.redeployClass(slot);
+        redeployBtn.title = this.redeployTitle(slot);
       }
 
       for (const rt of RUNTIME_OPTIONS) {

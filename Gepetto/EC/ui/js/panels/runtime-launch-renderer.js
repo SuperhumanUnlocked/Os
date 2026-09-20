@@ -40,53 +40,81 @@ DependsOn: []
 // two ever differ. Listed literally rather than derived, because a UI that
 // invented an action for a code it had never seen would be guessing at the one
 // moment the operator needs to be told the truth.
+//
+// `bundle` (WO-4d) is what the CLIENT-BUNDLE control makes of this reason, and
+// it lives HERE rather than in a second table on purpose: a separate list of
+// "codes that need a redeploy" would be a second answer to a question this map
+// already answers, and the two would drift the first time a reason moved. One
+// map, one classification per code, and a test that fails on an unclassified
+// one.
+//
+//   needed    a redeploy of this client's bundle fixes it
+//   blocked   a redeploy would be REFUSED until a Registry row is completed;
+//             the reconciler ships all-or-nothing, so one unbuildable row of
+//             the client stops the whole bundle (`EC/profiles/reconcile.py`).
+//             Takes precedence over `needed`: offering redeploy as the remedy
+//             while it is guaranteed to refuse is worse than saying nothing
+//   unhelped  real, and a redeploy cannot touch it. Never signalled on the
+//             control — the operator's next action is elsewhere, and an
+//             attention badge here would send them to the wrong place
+//   settled   nothing to do
 const DEPLOY_REASON_ACTIONS = {
   // --- NOT_GENERATABLE: nothing was ever sent, and none could be ----------
   REGISTRY_ROW_NOT_GENERATABLE: {
     text: 'Complete the Registry row',
     detail: 'The row cannot produce a device Spec.',
     naming: 'field',
+    bundle: 'blocked',
   },
   PROFILE_NOT_PROJECTABLE: {
     text: 'Complete the Registry row',
     detail: 'The Router cannot project this row.',
     naming: 'field',
+    bundle: 'blocked',
   },
   // --- UNVERIFIED: the Router cannot say. Never read as absence -----------
   CLIENT_UNBOUND: {
     text: 'Bind the client to a device',
     detail: 'This profile names no client, so no device owes it anything.',
+    bundle: 'unhelped',
   },
   AGENT_UNREACHABLE: {
     text: 'Check the device and its agent',
     detail: 'The device did not answer in time. Transient — try Refresh.',
+    bundle: 'unhelped',
   },
   AGENT_TOO_OLD: {
     text: 'Update the Device Agent',
     detail: 'This agent predates 1.0.10 and serves no profile inventory.',
+    bundle: 'unhelped',
   },
   REVISION_NOT_REPORTED: {
     text: 'Redeploy the client bundle',
     detail: 'The device holds this profile but cannot say which version.',
+    bundle: 'needed',
   },
   AGENT_INVENTORY_INCOMPLETE: {
     text: 'Inspect the device Specs',
     detail: 'The device could not account for everything it holds, '
       + 'so its silence about this profile means nothing.',
+    bundle: 'unhelped',
   },
   // --- NOT_DEPLOYED / STALE: the device answered, and the answer is no ----
   PROFILE_ABSENT_ON_DEVICE: {
     text: 'Redeploy the client bundle',
     detail: 'The device answered completely and does not have this profile.',
+    bundle: 'needed',
   },
   REVISION_MISMATCH: {
     text: 'Redeploy the client bundle',
     detail: 'The device holds a different version than the Registry describes.',
+    bundle: 'needed',
   },
   // --- DEPLOYED: nothing to do, and saying so is the point ----------------
   REVISION_MATCHES: {
     text: '',
     detail: 'The device holds exactly the version the Registry describes.',
+    bundle: 'settled',
   },
 };
 
@@ -287,6 +315,111 @@ const RuntimeLaunchRenderer = {
     `;
   },
 
+  //: The bundle control's base purpose, always said first.
+  REDEPLOY_BASE_TITLE: "Ship this client's whole profile bundle to its device",
+
+  /**
+   * Class list for the bundle control (WO-4d).
+   *
+   * The signal is carried by the CONTROL, never by status text: the button row
+   * is a sibling of `<details>` and stays visible when the accordion is
+   * collapsed, so styling it is what makes the need visible without adding a
+   * readout the layout fences forbid.
+   */
+  redeployClass(slot) {
+    const signal = this.classifyBundleSignal(slot);
+    return signal.state === 'needed'
+      ? 'btn-redeploy btn-redeploy-needed'
+      : 'btn-redeploy';
+  },
+
+  /** Tooltip for the bundle control: purpose, then what this client needs. */
+  redeployTitle(slot) {
+    const signal = this.classifyBundleSignal(slot);
+    return signal.hint
+      ? `${this.REDEPLOY_BASE_TITLE}. ${signal.hint}`
+      : this.REDEPLOY_BASE_TITLE;
+  },
+
+  /**
+   * What the client-bundle control should say about THIS client (WO-4d).
+   *
+   * Reads every profile of the client — not the selected one — because the
+   * bundle is every profile the client owns and ships all-or-nothing.
+   *
+   * Derived entirely from `DEPLOY_REASON_ACTIONS[...].bundle`. There is no
+   * second list of "codes that mean redeploy": a code's classification is a
+   * property of the code, so it lives with the code.
+   *
+   * PRECEDENCE: `blocked` beats `needed`, always. If any row of the client
+   * cannot be generated, the reconciler makes NO remote call and the device
+   * keeps exactly what it has (`EC/profiles/reconcile.py`) — so a redeploy is
+   * guaranteed to refuse, and dressing the control in attention colours would
+   * send the operator to press a button that cannot help. What already runs on
+   * the device keeps running; only changes are held up until the row is fixed.
+   *
+   * @returns {{state: 'blocked'|'needed'|'neutral', count: number,
+   *            blockers: Array<{profile_id: string, field: string}>,
+   *            hint: string}}
+   */
+  classifyBundleSignal(slot) {
+    const mine = (this.profiles || []).filter(p => p && p.client_id === slot);
+    const needed = [];
+    const blockers = [];
+
+    for (const dto of mine) {
+      // MUST 6: a Router older than AP-4a sends no such key. Nothing to say.
+      if (!dto || !('deploy_state' in dto)) continue;
+      const code = dto.deploy_reason && dto.deploy_reason.code
+        ? String(dto.deploy_reason.code)
+        : '';
+      const entry = Object.prototype.hasOwnProperty.call(DEPLOY_REASON_ACTIONS, code)
+        ? DEPLOY_REASON_ACTIONS[code]
+        : null;
+      // An unrecognised code is never signalled on: this control claims to
+      // know the remedy, and for a code the UI has never seen it does not.
+      // The deploy axis still shows it verbatim (WO-4b).
+      if (!entry) continue;
+
+      if (entry.bundle === 'blocked') {
+        blockers.push({
+          profile_id: dto.profile_id,
+          field: (dto.deploy_reason && dto.deploy_reason.field) || '',
+        });
+      } else if (entry.bundle === 'needed') {
+        needed.push(dto.profile_id);
+      }
+    }
+
+    if (blockers.length) {
+      const named = blockers
+        .map(b => (b.field ? `${b.profile_id} (${b.field})` : b.profile_id))
+        .join(', ');
+      return {
+        state: 'blocked',
+        count: blockers.length,
+        blockers,
+        hint: `A redeploy will be REFUSED until ${
+          blockers.length === 1 ? 'this row is' : 'these rows are'
+        } completed: ${named}. The bundle ships all or nothing, so nothing `
+          + 'reaches the device until then; what the device already runs is '
+          + 'unaffected.',
+      };
+    }
+
+    if (needed.length) {
+      return {
+        state: 'needed',
+        count: needed.length,
+        blockers: [],
+        hint: `${needed.length} profile${needed.length === 1 ? '' : 's'} need`
+          + `${needed.length === 1 ? 's' : ''} a redeploy: ${needed.join(', ')}.`,
+      };
+    }
+
+    return { state: 'neutral', count: 0, blockers: [], hint: '' };
+  },
+
   /**
    * The DEPLOY axis of the SELECTED profile: state, reason, next action.
    *
@@ -454,7 +587,7 @@ const RuntimeLaunchRenderer = {
         <button id="btn-start-${slot}-${runtimeId}" class="btn-start" ${gate.start.disabled ? 'disabled' : ''}>${gate.start.label}</button>
         <button id="btn-stop-${slot}-${runtimeId}" class="btn-stop" ${gate.stop.disabled ? 'disabled' : ''}>${gate.stop.label}</button>
         <button id="btn-refresh-${slot}-${runtimeId}" class="btn-refresh" ${gate.refresh.disabled ? 'disabled' : ''}>${gate.refresh.label}</button>
-        <button id="btn-redeploy-${slot}" class="btn-redeploy" title="Ship this client's whole profile bundle to its device" ${gate.redeploy.disabled ? 'disabled' : ''}>${gate.redeploy.label}</button>
+        <button id="btn-redeploy-${slot}" class="${this.redeployClass(slot)}" title="${this.escapeHtml(this.redeployTitle(slot))}" ${gate.redeploy.disabled ? 'disabled' : ''}>${gate.redeploy.label}</button>
       </div>
     `;
   },

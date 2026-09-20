@@ -184,6 +184,53 @@ three call sites by a backend contract test, and a fourth would have meant
 editing it. The error shape is identical (`.status`, `.detail`, `.refusal`,
 plus `.unsupported`), so the panel reads both the same way.
 
+##### When the control signals (WO-4d)
+
+`classifyBundleSignal(slot)` reads **every profile of that client** — the
+bundle is all of them — and answers one of three states. It is derived
+entirely from `DEPLOY_REASON_ACTIONS[...].bundle`: the classification is a
+property of the reason code, so it lives **in the same map** as the next
+action. A separate list of "codes that mean redeploy" would be a second answer
+to a question that map already answers, and the two would drift the first time
+a reason moved. A test fails on any code without a classification, and on a
+`needed`/`blocked` code whose next action disagrees with it.
+
+| `bundle` | Codes | The control |
+|---|---|---|
+| `needed` | `PROFILE_ABSENT_ON_DEVICE` · `REVISION_MISMATCH` · `REVISION_NOT_REPORTED` | `.btn-redeploy-needed` + a hint naming the count and the profiles |
+| `blocked` | `REGISTRY_ROW_NOT_GENERATABLE` · `PROFILE_NOT_PROJECTABLE` | **no** attention style; the hint names the row, its `field`, and that a redeploy will be REFUSED until it is completed |
+| `unhelped` | `AGENT_UNREACHABLE` · `AGENT_TOO_OLD` · `CLIENT_UNBOUND` · `AGENT_INVENTORY_INCOMPLETE` | never signalled — the remedy is elsewhere, and an attention badge here would send the operator to press a button that changes nothing |
+| `settled` | `REVISION_MATCHES` | nothing to say |
+
+**`blocked` takes precedence over `needed`, always.** The reconciler ships
+all-or-nothing: if any row of the client is refused by the generator there is
+no remote call and the device keeps exactly what it has
+(`EC/profiles/reconcile.py`). So a redeploy is guaranteed to refuse, and
+dressing the control in attention colours would be advice that cannot work.
+The hint says so — including that **what the device already runs is
+unaffected**, so the operator does not read a blocked bundle as an outage.
+Existing deployed profiles stay startable; only changes are held up.
+
+**The signal is carried by the CONTROL, never by status text.** The button row
+is a sibling of `<details>`, so it stays visible with the accordion collapsed —
+which is what lets the need be seen at a glance without the readout the layout
+fences forbid. The attention style is the amber the control already carries,
+filled rather than outlined: the same idle/active relationship `.btn-start`
+already uses in that row, and no new colour system.
+
+**Neutral is still usable.** A redeploy is idempotent and the operator may
+always ask; they are simply not being told to. An unrecognised reason code is
+never signalled on either — this control claims to know the remedy, and for a
+code the UI has never seen it does not. The deploy axis still shows that code
+verbatim.
+
+**Older Router:** no `deploy_state` key anywhere → neutral, no hint, the
+control exactly as WO-4c left it.
+
+The signal recomputes in `updateButtonStates`, so it follows the profile lane
+through every path that replaces it — Refresh, a completed redeploy outcome, a
+profile change. **No timer.**
+
 ### ServiceHub — DOM Caching
 
 Hides/shows panel wrappers instead of destroying DOM. ChatView skips `renderMessages()` on re-activation. State survives tab switches.
