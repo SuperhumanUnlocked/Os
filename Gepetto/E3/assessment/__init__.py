@@ -38,14 +38,6 @@ from .contracts import (
     canonical_json,
     serialize,
 )
-from .ec_bridge import (
-    PROVISIONING_REQUIRED,
-    AssessmentEcBridgeError,
-    EcVerification,
-    EcWriteSheet,
-    emit_ec_write_sheet,
-    verify_ec_write,
-)
 from .execution import (
     AssessmentExecutionEngine,
     AssessmentExecutionError,
@@ -122,7 +114,6 @@ __all__ = [
     "AssessmentExecutionTarget",
     "AssessmentObservationError",
     "AssessmentRecovery",
-    "AssessmentEcBridgeError",
     "AssessmentRollupError",
     "AssessmentSweepError",
     "AssessmentResult",
@@ -148,12 +139,9 @@ __all__ = [
     "FailureOrigin",
     "MeasurementObservation",
     "ObservedRunSummary",
-    "EcVerification",
-    "EcWriteSheet",
     "OperatorInput",
     "OperatorValue",
     "OutputMode",
-    "PROVISIONING_REQUIRED",
     "ProvenanceState",
     "ProvenanceVerdict",
     "RunDepthDecision",
@@ -165,7 +153,6 @@ __all__ = [
     "V1TaskInventory",
     "canonical_json",
     "catalog_portfolio_entries",
-    "emit_ec_write_sheet",
     "evaluate_task",
     "is_qualified",
     "measure_result",
@@ -184,6 +171,5 @@ __all__ = [
     "scale_context_task",
     "serialize",
     "unrecorded_constitutive_fields",
-    "verify_ec_write",
     "v2_task_inventory",
 ]

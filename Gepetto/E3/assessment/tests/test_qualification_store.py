@@ -1377,21 +1377,24 @@ def test_a_record_without_notes_is_qualified_on_the_same_evidence_as_before():
     assert "model_artifact" not in CONSTITUTIVE_FIELDS
 
 
-def test_notes_reach_no_write_sheet_and_no_verdict():
-    """The EC bridge is the one consumer that could leak commentary outward."""
-    from Gepetto.E3.assessment.ec_bridge import emit_ec_write_sheet
+def test_a_note_changes_neither_the_tier_nor_the_measurement_identity():
+    """A note is commentary about a measurement, not part of one.
 
+    BL-152 AP-5: this test used to open by rendering the EC write sheet and
+    asserting no note reached it. That half went with the bridge — a deleted
+    module leaks nothing. What is kept is what it proved about the STORE, and
+    on a complete qualified record rather than a bare one: writing a note down
+    must not be able to move the tier or mint a different
+    `qualification_identity`, because anything holding the old identity would
+    then be pointing at evidence that no longer exists.
+    """
     noted = qualification(
         tier=Tier.STACK,
         adoption_ruling=ruling(),
         context_max_technical=262144,
         qualification_notes=NOTES,
     )
-    sheet = emit_ec_write_sheet(noted, runtime_profile_id="vllm-qwen36-27b-nvfp4")
-    rendered = json.dumps(sheet.to_dict(), sort_keys=True)
-    assert "qualification_notes" not in rendered
-    for sentence in NOTES.values():
-        assert sentence not in rendered
+    assert noted.qualification_notes == NOTES, "the record must still carry it"
     # The verdict side is untouched: a note neither earns nor costs a tier.
     assert noted.tier is Tier.STACK
     assert noted.qualification_identity == qualification(
@@ -1837,24 +1840,24 @@ def test_both_new_fields_round_trip_through_the_store(store_path):
     assert restored.upstream_primary_metrics[GPQA]["metric"] == "accuracy"
 
 
-def test_notes_reach_no_write_sheet_and_neither_does_the_latency():
-    """MUST 3: no verdict, tier or write sheet reads the new fields."""
-    from Gepetto.E3.assessment.ec_bridge import emit_ec_write_sheet
-
-    record = qualification(
-        tier=Tier.STACK,
-        adoption_ruling=ruling(),
-        context_max_technical=262144,
-        sequential_ttcr=AP10_SEQUENTIAL_TTCR,
-        upstream_primary_metrics=AP10_POINTERS,
-    )
-    rendered = json.dumps(
-        emit_ec_write_sheet(record, runtime_profile_id="vllm-qwen36-27b").to_dict(),
-        sort_keys=True,
-    )
-    assert "sequential_ttcr" not in rendered
-    assert "upstream_primary_metrics" not in rendered
-    assert "237" not in rendered
+# BL-152 AP-5. `test_notes_reach_no_write_sheet_and_neither_does_the_latency`
+# stood here and is RETIRED with the EC bridge. Its body asserted one thing
+# only — that the two AP-10 fields did not appear in a rendered write sheet —
+# which is the bridge coupling and nothing else.
+#
+# Its NAME promised more than it asserted ("no verdict, tier or write sheet
+# reads the new fields"), and the store half of that promise is held whole by
+# the two tests immediately below, on records these fields actually vary:
+#
+#   * `..._are_not_constitutive_...` — `is_qualified` and
+#     `unrecorded_constitutive_fields` are unchanged by them, and neither field
+#     is in `CONSTITUTIVE_FIELDS`. That is "no verdict reads them".
+#   * `test_both_new_fields_are_hashed_because_they_are_measurements` — both
+#     DO move `qualification_identity`, and `qualification_notes` does not.
+#
+# Worth writing down because it is the opposite of what the retired name
+# suggests: these two are measurements and are hashed. A replacement test
+# asserting they left the identity alone would have been false.
 
 
 def test_the_ledger_legend_explains_which_ttcr_this_is():
