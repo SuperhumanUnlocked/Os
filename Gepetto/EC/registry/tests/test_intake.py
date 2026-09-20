@@ -1,0 +1,648 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "S0 Registry Profile Intake Tests"
+# DocType: "Test"
+# System: "Gepetto"
+# Component: "Gepetto.EC.Registry.Tests"
+# FilePath: "Gepetto/EC/registry/tests/test_intake.py"
+# Layer: "Infrastructure"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: "intake command: accept path, refusal matrix, write-nothing proof, hook discipline, and the writer coverage every emitter-required field must have."
+# DocID: "bl152-ap1-registry-intake-tests-001"
+# Visibility: "Visible"
+# Calls: ["Gepetto.EC.Registry"]
+# DependsOn: ["pip:pytest", "pip:pyyaml"]
+# ---
+"""
+Intake tests.
+
+The property this module exists to hold is **refuse and write nothing**.
+Every refusal case asserts the same two facts — the row count did not move
+and the database file's bytes did not change — because "it printed an
+error" is not the same claim as "the Registry is untouched", and the
+second one is what the command promises.
+
+Reconciliation is no longer prevented by test infrastructure. WO-1C put
+the guarantee in production code — a Registry that is not the active state
+root's cannot converge a device (`store.is_state_root_registry`) — so the
+fixtures imported below only OBSERVE it. `deploy_seam` is the assertion
+that it held: it leaves the real hook factory and the real reconciler in
+place and fails if anything reaches the deploy port.
+"""
+from __future__ import annotations
+
+import json
+
+import pytest
+import yaml
+
+import Gepetto.EC.registry.generator.tensorrt  # noqa: F401 - registers the emitter
+import Gepetto.EC.registry.generator.vllm  # noqa: F401 - registers the emitter
+from Gepetto.EC.registry.cli import _UPDATE_FIELD_BY_ARG, main
+from Gepetto.EC.registry.generator.core import _EMITTERS
+from Gepetto.EC.registry.generator.tensorrt import TensorrtEmitter
+from Gepetto.EC.registry.generator.vllm import VllmEmitter
+from Gepetto.EC.registry.intake import (
+    IntakeFileError,
+    load_intake_file,
+    plan_intake,
+)
+from Gepetto.EC.registry.launch_schema import FIELD_UNITS, intake_writable
+from Gepetto.EC.registry.models import RuntimeInstance
+from Gepetto.EC.registry.store import (
+    NOT_STATE_ROOT_REGISTRY,
+    RegistryStore,
+)
+from Gepetto.EC.registry.test_support import apply_registry_migrations
+
+# Fixtures are bound by their presence in this module's namespace. A plain
+# helper module rather than a conftest: `planner.py:236` broadens any
+# `/conftest.py` change to T2 GLOBAL.
+from Gepetto.EC.registry.tests._reconcile_probe import (  # noqa: F401
+    deploy_seam,
+    reconcile_hook,
+)
+from Gepetto.EC.registry.tests._reconcile_probe import make_authoritative
+
+TS = "2026-09-06T00:00:00+00:00"
+
+
+@pytest.fixture
+def db_path(tmp_path):
+    path = tmp_path / "intake.db"
+    apply_registry_migrations(path)
+    return path
+
+
+def _vllm_payload(**kw) -> dict:
+    """A complete vLLM launch-parameter file: every emitter-required field."""
+    base = {
+        "runtime_profile_id": "vllm-intake",
+        "model_id": "nvidia/Qwen3-32B-NVFP4",
+        "runtime": "vllm",
+        "device": "spark",
+        "client_id": "internal_2",
+        "container_name": "vllm_intake",
+        "container_image": "bl052/vllm:26.07-xgrammar0.2.1",
+        "port": 8199,
+        "dtype": "bfloat16",
+        "kv_cache_dtype": "fp8",
+        "kv_cache_dtype_allowed": ["auto", "fp8"],
+        "tool_parser": "hermes",
+        "reasoning_parser": "qwen3",
+        "served_model_name": "bl052-qwen32b",
+        "quantization": "modelopt_nvfp4",
+        "context_ui_max": 40960,
+        "context_max_technical": 40960,
+        "kv_cache_budget_default": 0.85,
+        "kv_cache_budget_ui_max": 0.85,
+        "kv_cache_budget_max_technical": 0.9,
+        "cli_flags": {
+            "runtime": {"enable_auto_tool_choice": True, "trust_remote_code": True},
+        },
+    }
+    base.update(kw)
+    return base
+
+
+def _trt_payload(**kw) -> dict:
+    """A complete TensorRT file — the nested required fact included."""
+    base = {
+        "runtime_profile_id": "trt-intake",
+        "model_id": "nvidia/Qwen3-30B-A3B-FP4",
+        "runtime": "tensorrt",
+        "device": "spark",
+        "client_id": "internal_2",
+        "container_name": "trt_intake",
+        "container_image": "nvcr.io/nvidia/tensorrt-llm/release:1.3.0rc25",
+        "port": 8198,
+        "tool_parser": "qwen3",
+        "reasoning_parser": "qwen3",
+        "quantization": "modelopt_nvfp4",
+        "context_ui_max": 40960,
+        "context_max_technical": 40960,
+        "kv_cache_budget_default": 0.8,
+        "kv_cache_budget_ui_max": 0.8,
+        "kv_cache_budget_max_technical": 0.8,
+        "cli_flags": {
+            "runtime": {
+                "max_batch_size": 1,
+                "max_num_tokens": 40960,
+                "trust_remote_code": True,
+            },
+        },
+    }
+    base.update(kw)
+    return base
+
+
+def _write(tmp_path, payload, name="profile.yaml") -> str:
+    path = tmp_path / name
+    if path.suffix == ".json":
+        path.write_text(json.dumps(payload), encoding="utf-8")
+    else:
+        path.write_text(yaml.safe_dump(payload), encoding="utf-8")
+    return str(path)
+
+
+def _intake(db_path, source, *extra) -> int:
+    return main([
+        "--db", str(db_path), "intake", str(source),
+        "--created-via", "assessment", *extra,
+    ])
+
+
+def _fingerprint(db_path) -> tuple[int, bytes]:
+    """Row count and the database file's bytes — the write-nothing proof."""
+    with RegistryStore(db_path) as store:
+        count = store.count_instances()
+    return count, db_path.read_bytes()
+
+
+# =====================================================================
+# Accept path
+# =====================================================================
+
+class TestAcceptPath:
+
+    def test_a_complete_vllm_file_becomes_a_row(self, db_path, tmp_path):
+        assert _intake(db_path, _write(tmp_path, _vllm_payload())) == 0
+        with RegistryStore(db_path) as store:
+            row = store.get_instance("vllm-intake")
+        assert row.runtime == "vllm"
+        assert row.port == 8199
+        assert row.dtype == "bfloat16"
+        assert row.created_via == "assessment"
+
+    def test_a_complete_tensorrt_file_becomes_a_row(self, db_path, tmp_path):
+        assert _intake(db_path, _write(tmp_path, _trt_payload())) == 0
+        with RegistryStore(db_path) as store:
+            row = store.get_instance("trt-intake")
+        assert row.runtime == "tensorrt"
+        assert json.loads(row.cli_flags)["runtime"]["max_batch_size"] == 1
+
+    def test_the_accepted_row_is_generatable(self, db_path, tmp_path):
+        """The point of the whole command: what lands in the table is a row
+        the emitter has already agreed it can read."""
+        from Gepetto.EC.registry.generator import check_generatable
+
+        _intake(db_path, _write(tmp_path, _trt_payload()))
+        with RegistryStore(db_path) as store:
+            row = store.get_instance("trt-intake")
+        assert check_generatable(row) == []
+
+    def test_structural_columns_are_stored_as_canonical_json(self, db_path, tmp_path):
+        """The file states cli_flags as an object; the column holds a string
+        with sorted keys, so the same facts in a different order produce the
+        same `profile_revision`."""
+        a, b = tmp_path / "a", tmp_path / "b"
+        a.mkdir(), b.mkdir()
+        _intake(db_path, _write(a, _vllm_payload(cli_flags={
+            "runtime": {"trust_remote_code": True, "enable_auto_tool_choice": True},
+        })))
+        _intake(db_path, _write(b, _vllm_payload(
+            runtime_profile_id="vllm-intake-2",
+            container_name="vllm_intake_2",
+            port=8200,
+            cli_flags={
+                "runtime": {"enable_auto_tool_choice": True, "trust_remote_code": True},
+            },
+        )))
+        with RegistryStore(db_path) as store:
+            one = store.get_instance("vllm-intake")
+            two = store.get_instance("vllm-intake-2")
+        assert one.cli_flags == two.cli_flags
+        assert isinstance(one.cli_flags, str)
+
+    def test_a_json_file_is_accepted_too(self, db_path, tmp_path):
+        source = _write(tmp_path, _vllm_payload(), name="profile.json")
+        assert _intake(db_path, source) == 0
+
+    @pytest.mark.parametrize("marker", ["assessment", "admin_bootstrap"])
+    def test_created_via_comes_from_the_flag(self, db_path, tmp_path, marker):
+        source = _write(tmp_path, _vllm_payload())
+        assert main([
+            "--db", str(db_path), "intake", source, "--created-via", marker,
+        ]) == 0
+        with RegistryStore(db_path) as store:
+            assert store.get_instance("vllm-intake").created_via == marker
+
+    def test_created_via_is_required(self, db_path, tmp_path):
+        """argparse refuses before the command runs — provenance is never
+        defaulted into a row."""
+        source = _write(tmp_path, _vllm_payload())
+        with pytest.raises(SystemExit) as exc:
+            main(["--db", str(db_path), "intake", source])
+        assert exc.value.code == 2
+
+    def test_stamped_columns_are_filled_by_the_command(self, db_path, tmp_path):
+        _intake(db_path, _write(tmp_path, _vllm_payload()))
+        with RegistryStore(db_path) as store:
+            row = store.get_instance("vllm-intake")
+        assert row.registered_at and row.last_updated and row.created_at
+
+
+# =====================================================================
+# Refusal matrix
+# =====================================================================
+
+class TestRefusalMatrix:
+    """Every refusal proves the same two things: non-zero exit, and a
+    Registry that did not move."""
+
+    def _refuses(self, db_path, tmp_path, payload, *extra):
+        before = _fingerprint(db_path)
+        rc = _intake(db_path, _write(tmp_path, payload), *extra)
+        assert rc != 0
+        assert _fingerprint(db_path) == before, "intake wrote something"
+        return rc
+
+    @pytest.mark.parametrize("field", VllmEmitter.required_fields)
+    def test_a_missing_vllm_required_field_refuses(self, db_path, tmp_path, field, capsys):
+        payload = _vllm_payload()
+        payload.pop(field)
+        self._refuses(db_path, tmp_path, payload)
+        assert field in capsys.readouterr().err
+
+    @pytest.mark.parametrize(
+        "field",
+        [n for n in TensorrtEmitter.required_fields if "." not in n],
+    )
+    def test_a_missing_tensorrt_required_field_refuses(self, db_path, tmp_path, field, capsys):
+        payload = _trt_payload()
+        payload.pop(field)
+        self._refuses(db_path, tmp_path, payload)
+        assert field in capsys.readouterr().err
+
+    def test_a_missing_nested_required_fact_refuses_by_its_dotted_name(
+        self, db_path, tmp_path, capsys,
+    ):
+        payload = _trt_payload()
+        del payload["cli_flags"]["runtime"]["max_batch_size"]
+        self._refuses(db_path, tmp_path, payload)
+        assert "cli_flags.runtime.max_batch_size" in capsys.readouterr().err
+
+    def test_a_value_out_of_range_refuses(self, db_path, tmp_path, capsys):
+        self._refuses(db_path, tmp_path, _vllm_payload(kv_cache_budget_default=1.5))
+        err = capsys.readouterr().err
+        assert "kv_cache_budget_default" in err and "OUT_OF_RANGE" in err
+
+    def test_a_context_on_the_fraction_scale_refuses(self, db_path, tmp_path, capsys):
+        """The unit confusion FIELD_UNITS exists for."""
+        self._refuses(db_path, tmp_path, _vllm_payload(context_ui_max=0.85))
+        assert "context_ui_max" in capsys.readouterr().err
+
+    def test_an_ordering_violation_refuses(self, db_path, tmp_path, capsys):
+        self._refuses(db_path, tmp_path, _vllm_payload(
+            kv_cache_budget_default=0.9, kv_cache_budget_ui_max=0.85,
+        ))
+        assert "ORDER_VIOLATION" in capsys.readouterr().err
+
+    def test_an_unknown_key_refuses(self, db_path, tmp_path, capsys):
+        self._refuses(db_path, tmp_path, _vllm_payload(prt=8199))
+        err = capsys.readouterr().err
+        assert "prt" in err and "UNKNOWN_KEY" in err
+
+    @pytest.mark.parametrize("column", [
+        "runtime_status", "created_via", "last_updated", "chat_template",
+        "kv_cache_budget_ui_value",
+    ])
+    def test_a_non_writable_key_refuses_with_its_reason(
+        self, db_path, tmp_path, column, capsys,
+    ):
+        self._refuses(db_path, tmp_path, _vllm_payload(**{column: "x"}))
+        err = capsys.readouterr().err
+        assert column in err and "NOT_WRITABLE" in err
+
+    def test_a_non_canonical_value_refuses_and_names_the_canonical_set(
+        self, db_path, tmp_path, capsys,
+    ):
+        """Campaign P19: intake never rewrites. The manifest spelling is
+        refused with the canonical spelling shown, not silently mapped."""
+        self._refuses(db_path, tmp_path, _vllm_payload(quantization="ModelOpt_NVFP4"))
+        err = capsys.readouterr().err
+        assert "NOT_CANONICAL" in err and "modelopt_nvfp4" in err
+
+    def test_an_unsupported_runtime_refuses(self, db_path, tmp_path, capsys):
+        """`sglang` is a canonical family with no emitter — a row that could
+        never generate does not enter the table."""
+        self._refuses(db_path, tmp_path, _vllm_payload(runtime="sglang"))
+        assert "UNSUPPORTED_RUNTIME" in capsys.readouterr().err
+
+    def test_a_duplicate_profile_id_refuses(self, db_path, tmp_path, capsys):
+        assert _intake(db_path, _write(tmp_path, _vllm_payload())) == 0
+        second = tmp_path / "again"
+        second.mkdir()
+        before = _fingerprint(db_path)
+        assert _intake(db_path, _write(second, _vllm_payload())) != 0
+        assert _fingerprint(db_path) == before
+        err = capsys.readouterr().err
+        assert "DUPLICATE_PROFILE_ID" in err and "update-instance" in err
+
+    def test_a_missing_identity_column_refuses(self, db_path, tmp_path, capsys):
+        payload = _vllm_payload()
+        del payload["client_id"]
+        self._refuses(db_path, tmp_path, payload)
+        assert "MISSING_REQUIRED_KEY" in capsys.readouterr().err
+
+    def test_every_problem_is_reported_in_one_pass(self, db_path, tmp_path, capsys):
+        """Four distinct faults, one run. An operator correcting a
+        hand-written file otherwise pays one round trip per mistake."""
+        payload = _vllm_payload(
+            prt=8199, created_via="migration", quantization="ModelOpt_NVFP4",
+        )
+        del payload["port"]
+        self._refuses(db_path, tmp_path, payload)
+        err = capsys.readouterr().err
+        assert "prt" in err
+        assert "created_via" in err
+        assert "quantization" in err
+        assert "port" in err
+        assert "Nothing was written." in err
+
+    def test_a_typo_names_both_the_bad_key_and_the_field_it_failed_to_supply(
+        self, db_path, tmp_path, capsys,
+    ):
+        payload = _vllm_payload(prt=8199)
+        del payload["port"]
+        self._refuses(db_path, tmp_path, payload)
+        err = capsys.readouterr().err
+        assert "prt: UNKNOWN_KEY" in err
+        assert "port: REQUIRED_FIELD_NULL" in err
+
+
+class TestFileShape:
+
+    def test_a_list_is_not_an_intake_file(self, tmp_path):
+        path = tmp_path / "rows.yaml"
+        path.write_text("- a: 1\n", encoding="utf-8")
+        with pytest.raises(IntakeFileError):
+            load_intake_file(path)
+
+    def test_an_empty_file_is_refused(self, tmp_path):
+        path = tmp_path / "empty.yaml"
+        path.write_text("", encoding="utf-8")
+        with pytest.raises(IntakeFileError):
+            load_intake_file(path)
+
+    def test_an_unparseable_file_refuses_without_writing(self, db_path, tmp_path, capsys):
+        path = tmp_path / "broken.json"
+        path.write_text("{not json", encoding="utf-8")
+        before = _fingerprint(db_path)
+        assert _intake(db_path, path) != 0
+        assert _fingerprint(db_path) == before
+        assert "Nothing was written." in capsys.readouterr().err
+
+    def test_a_missing_file_refuses_without_writing(self, db_path, tmp_path):
+        before = _fingerprint(db_path)
+        assert _intake(db_path, tmp_path / "nope.yaml") != 0
+        assert _fingerprint(db_path) == before
+
+
+# =====================================================================
+# Reconcile hook discipline
+# =====================================================================
+
+class TestReconcileHook:
+    """The hook DECISION, observed through the factory spy.
+
+    These tests make `db_path` authoritative first, because otherwise the
+    WO-1C guard answers before the factory is ever consulted and every
+    count would be zero for the wrong reason.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _authoritative(self, monkeypatch, db_path):
+        make_authoritative(monkeypatch, db_path)
+
+    def test_the_hook_fires_once_on_success(self, db_path, tmp_path, reconcile_hook):
+        assert _intake(db_path, _write(tmp_path, _vllm_payload())) == 0
+        assert reconcile_hook.calls == 1
+        assert reconcile_hook.profile_ids == ("vllm-intake",)
+
+    def test_the_hook_never_fires_on_a_refusal(self, db_path, tmp_path, reconcile_hook):
+        payload = _vllm_payload()
+        del payload["port"]
+        assert _intake(db_path, _write(tmp_path, payload)) != 0
+        assert reconcile_hook.calls == 0
+
+    def test_the_hook_never_fires_on_a_duplicate(self, db_path, tmp_path, reconcile_hook):
+        _intake(db_path, _write(tmp_path, _vllm_payload()))
+        second = tmp_path / "again"
+        second.mkdir()
+        assert _intake(db_path, _write(second, _vllm_payload())) != 0
+        assert reconcile_hook.calls == 1, "only the first, successful intake"
+
+    def test_no_reconcile_is_honoured(self, db_path, tmp_path, reconcile_hook):
+        """The write still commits; only the convergence is deferred."""
+        assert _intake(
+            db_path, _write(tmp_path, _vllm_payload()), "--no-reconcile",
+        ) == 0
+        assert reconcile_hook.calls == 0
+        with RegistryStore(db_path) as store:
+            assert store.get_instance("vllm-intake") is not None
+
+
+class TestATempRegistryNeverConverges:
+    """WO-1C, F152-01A. The property the incident cost us.
+
+    No `--no-reconcile` anywhere in this class, and no fake hook factory:
+    the real composition runs and `deploy_seam` fails the test if anything
+    reaches the deploy port. `db_path` is an ordinary tmp database, which
+    is exactly what every test and every scratch experiment uses.
+    """
+
+    def test_intake_commits_and_contacts_nothing(
+        self, db_path, tmp_path, deploy_seam, capsys,
+    ):
+        assert _intake(db_path, _write(tmp_path, _vllm_payload())) == 0
+        assert not deploy_seam.reached
+        with RegistryStore(db_path) as store:
+            assert store.get_instance("vllm-intake") is not None
+        assert NOT_STATE_ROOT_REGISTRY in capsys.readouterr().out
+
+    def test_add_instance_commits_and_contacts_nothing(self, db_path, deploy_seam):
+        assert main([
+            "--db", str(db_path), "add-instance", "vllm-probe", "model/x", "vllm",
+            "--client-id", "internal_2", "--container-name", "vllm_probe",
+            "--image", "img:1", "--port", "8299",
+            "--tool-parser", "hermes", "--reasoning-parser", "qwen3",
+        ]) == 0
+        assert not deploy_seam.reached
+
+    def test_update_instance_commits_and_contacts_nothing(
+        self, db_path, tmp_path, deploy_seam,
+    ):
+        """A complete, generatable row updated on a generator-relevant
+        column — the exact shape that owed reconciliation and published a
+        bundle to the device during WO-1B."""
+        assert _intake(db_path, _write(tmp_path, _vllm_payload())) == 0
+        assert main([
+            "--db", str(db_path), "update-instance", "vllm-intake",
+            "--kv-cache-budget-default", "0.5",
+        ]) == 0
+        assert not deploy_seam.reached
+        with RegistryStore(db_path) as store:
+            assert store.get_instance("vllm-intake").kv_cache_budget_default == 0.5
+
+    def test_the_skip_is_reported_not_silent(self, db_path, tmp_path, deploy_seam, capsys):
+        """A withheld convergence has to be visible. Silence here is
+        indistinguishable from `--no-reconcile`, which is a different fact:
+        there, the operator asked."""
+        _intake(db_path, _write(tmp_path, _vllm_payload()))
+        out = capsys.readouterr().out
+        assert "UNCHANGED" in out
+        assert NOT_STATE_ROOT_REGISTRY in out
+        assert "reconcile --all" in out
+
+
+# =====================================================================
+# update-instance: the two missing launch flags (M5)
+# =====================================================================
+
+class TestUpdateInstanceLaunchFlags:
+    """Both columns were updatable in the store all along; only the
+    operator-facing flag was missing. Proven through the real parser."""
+
+    def _seed(self, db_path, tmp_path):
+        assert _intake(
+            db_path, _write(tmp_path, _vllm_payload()), "--no-reconcile",
+        ) == 0
+
+    def test_dtype_round_trips(self, db_path, tmp_path):
+        self._seed(db_path, tmp_path)
+        assert main([
+            "--db", str(db_path), "update-instance", "vllm-intake",
+            "--dtype", "float16", "--no-reconcile",
+        ]) == 0
+        with RegistryStore(db_path) as store:
+            assert store.get_instance("vllm-intake").dtype == "float16"
+
+    def test_model_revision_round_trips(self, db_path, tmp_path):
+        self._seed(db_path, tmp_path)
+        assert main([
+            "--db", str(db_path), "update-instance", "vllm-intake",
+            "--model-revision", "16426c6eb87be9e27c14cc9fb318f9c7a5f8588c",
+            "--no-reconcile",
+        ]) == 0
+        with RegistryStore(db_path) as store:
+            row = store.get_instance("vllm-intake")
+        assert row.model_revision == "16426c6eb87be9e27c14cc9fb318f9c7a5f8588c"
+
+    def test_both_in_one_patch(self, db_path, tmp_path):
+        self._seed(db_path, tmp_path)
+        assert main([
+            "--db", str(db_path), "update-instance", "vllm-intake",
+            "--dtype", "float16", "--model-revision", "abc123",
+            "--no-reconcile",
+        ]) == 0
+        with RegistryStore(db_path) as store:
+            row = store.get_instance("vllm-intake")
+        assert (row.dtype, row.model_revision) == ("float16", "abc123")
+
+    def test_every_mapped_arg_exists_on_the_parser(self):
+        """Guards the dest->column table against a rename on either side: an
+        entry whose dest no longer exists would silently stop patching."""
+        from Gepetto.EC.registry.cli import build_parser
+
+        parsed = build_parser().parse_args(["update-instance", "x"])
+        missing = [arg for arg in _UPDATE_FIELD_BY_ARG if not hasattr(parsed, arg)]
+        assert missing == []
+
+    def test_every_mapped_column_is_really_a_column(self):
+        columns = set(RuntimeInstance.__dataclass_fields__)
+        assert set(_UPDATE_FIELD_BY_ARG.values()) <= columns
+
+
+# =====================================================================
+# Every emitter-required field has a writer (M6)
+# =====================================================================
+
+CLI_WRITABLE_COLUMNS = frozenset(_UPDATE_FIELD_BY_ARG.values())
+
+
+class TestEveryRequiredFieldHasAWriter:
+    """The chain this AP exists to close.
+
+    A field an emitter cannot launch without, that no sanctioned writer can
+    set, is a row the Registry can never be brought to generate — the
+    operator's only remaining move is a hand-written UPDATE against the
+    live database, which is the practice BL-152 is replacing.
+
+    Driven from `_EMITTERS` so a future required field enrols itself. A
+    hand-listed set would be complete only until the next emitter change,
+    which is exactly when it matters.
+    """
+
+    @pytest.mark.parametrize("runtime", sorted(_EMITTERS))
+    def test_each_required_field_has_a_declared_unit(self, runtime):
+        missing = [
+            name for name in _EMITTERS[runtime].required_fields
+            if name not in FIELD_UNITS
+        ]
+        assert missing == [], f"{runtime}: no FIELD_UNITS entry for {missing}"
+
+    @pytest.mark.parametrize("runtime", sorted(_EMITTERS))
+    def test_each_required_field_has_a_sanctioned_writer(self, runtime):
+        """A nested fact is written through the column that carries it:
+        `cli_flags.runtime.max_batch_size` is reachable because `cli_flags`
+        is intake-writable and `--cli-flags` exists."""
+        unwritable = []
+        for name in _EMITTERS[runtime].required_fields:
+            root = name.split(".")[0]
+            if not (intake_writable(root) or root in CLI_WRITABLE_COLUMNS):
+                unwritable.append(name)
+        assert unwritable == [], (
+            f"{runtime} requires {unwritable}, which no intake key and no CLI "
+            "flag can set"
+        )
+
+    def test_the_emitters_are_actually_registered(self):
+        """The two tests above pass vacuously against an empty table."""
+        assert set(_EMITTERS) >= {"vllm", "tensorrt"}
+
+    def test_intake_alone_can_supply_every_required_field(self):
+        """Stronger than the disjunction above, and the claim MUST 1 makes:
+        a single intake file is enough — no follow-up update-instance is
+        needed to make a row generatable."""
+        not_intakeable = sorted(
+            name for emitter in _EMITTERS.values()
+            for name in emitter.required_fields
+            if not intake_writable(name.split(".")[0])
+        )
+        assert not_intakeable == []
+
+
+# =====================================================================
+# plan_intake purity
+# =====================================================================
+
+class TestPlanIntakeIsStoreFree:
+
+    def test_it_decides_without_a_database(self):
+        """The candidate is judged in memory; the command owns the
+        transaction. Never persist-then-check."""
+        plan = plan_intake(_vllm_payload(), created_via="assessment", now=TS)
+        assert plan.ok
+        assert isinstance(plan.candidate, RuntimeInstance)
+        assert plan.candidate.created_via == "assessment"
+
+    def test_a_refusing_plan_carries_no_candidate(self):
+        payload = _vllm_payload()
+        del payload["port"]
+        plan = plan_intake(payload, created_via="assessment", now=TS)
+        assert not plan.ok
+        assert plan.candidate is None
+        assert [r.field for r in plan.refusals] == ["port"]
+
+    def test_the_file_cannot_claim_its_own_provenance(self):
+        plan = plan_intake(
+            _vllm_payload(created_via="migration"),
+            created_via="assessment", now=TS,
+        )
+        assert [(r.field, r.code) for r in plan.refusals] == [
+            ("created_via", "NOT_WRITABLE"),
+        ]

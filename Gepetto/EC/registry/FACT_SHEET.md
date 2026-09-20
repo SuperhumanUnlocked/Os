@@ -99,7 +99,7 @@ Neither can break the other.
 
 ---
 
-## Data model — `runtime_instances` (61 columns)
+## Data model — `runtime_instances` (60 columns)
 
 PK = `runtime_profile_id` (e.g. `vllm-qwen32b-fp4`). Dataclass: `RuntimeInstance` in `models.py`, frozen + kw_only.
 
@@ -541,6 +541,45 @@ OFF → LOADING → RUNNING → OFF
 
 Status writes target only the named instance; no cross-instance side-effects. Single-active per device is a UI-state-machine concern, not a DB invariant.
 
+### Reconcile authority — only the state root's Registry (BL-152 AP-1, F152-01A)
+
+**A device is converged only by the Registry of the active state root.** Every
+sanctioned write composes through `cli._write_tooling`, which asks
+`store.is_state_root_registry(store.db_path)` before wiring the post-commit
+reconcile hook:
+
+| The database the write went to | Reconcile |
+|---|---|
+| The Registry of the active state root (`persistence.state_root.registry_db_path()`), however spelled — case, `.`/`..` segments, relative or absolute all resolve to one answer | **Enabled.** Existing behaviour, unchanged |
+| Anything else — a temp DB, a copy, a second state root | **Skipped**, reason `NOT_STATE_ROOT_REGISTRY`. The write still commits |
+
+The skip is reported, never silent: the hook returns a `ProfileSyncResult` with
+status `UNCHANGED`, an empty `per_client` (no client leg ran) and a `message`
+prefixed `NOT_STATE_ROOT_REGISTRY`, so `--no-reconcile` ("the operator asked to
+defer") and this ("these rows have no authority over any device") do not print
+the same thing.
+
+Why it is not `ROOT_NOT_EXTERNAL`: that guard (`profiles/reconcile.py:279` →
+`state_root.py:199-233`) asks where the **state root** is, never where the
+**rows** came from. On any host with a real external state root — every
+productive host — it cannot fire for a temp database, and during BL-152 AP-1 a
+single `intake` run against a pytest-shaped temp DB published a one-profile
+bundle onto the live device. The two guards are complementary and both remain.
+
+`is_state_root_registry` is **fail-closed**: an unresolvable state root answers
+`False`. A wrong `False` costs a convergence an operator can re-run; a wrong
+`True` costs an unrelated database published to a device. It deliberately
+ignores the `store._DEFAULT_DB_PATH` override slot, which is a test seam no
+production code sets — honouring it would let a redirected default make a tmp
+database authoritative, disarming the guard exactly inside a test suite.
+
+⚠ **Not yet bound:** the direct `python -m Gepetto.EC.profiles reconcile --db
+<path>` entry does **not** consult this rule yet. It is bound to the same
+function in **F152-01B (AP-3B)**; until then, `--db` on that command can still
+converge a device from a non-authoritative Registry.
+
+---
+
 ### Reconciliation contracts (BL-143)
 
 Two symmetric contracts converge a row to physical reality. **Neither adds an
@@ -606,10 +645,81 @@ Subcommands:
 | `list` | List all runtime instances |
 | `show <runtime_profile_id>` | Show full detail for one instance |
 | `add-instance <runtime_profile_id> <model_id> <runtime> ...` | Register new instance (Pydantic-validated, FK-checked) |
-| `update-instance <runtime_profile_id> [fields]` | Partial update (Pydantic-validated) |
+| `intake <file> --created-via {assessment\|admin_bootstrap}` | Register a **validated, generatable** instance from one launch-parameter file. See below |
+| `update-instance <runtime_profile_id> [fields]` | Partial update (Pydantic-validated). BL-152 AP-1 added `--dtype` and `--model-revision`: both are canonical launch columns the generator reads and both were updatable in the store all along, so until now the only way to correct either was a hand-written UPDATE against the live database |
 | `delete-instance <runtime_profile_id>` | Delete instance (pre-delete auto-backup) |
 | `export --output <path>` | JSON snapshot of all instances |
 | `import --source <path>` | Restore from JSON (pre-import auto-backup, clears + reinserts) |
+
+### `intake` — validated profile intake (BL-152 AP-1)
+
+`python -m Gepetto.EC.registry.cli intake <file> --created-via {assessment|admin_bootstrap} [--no-reconcile] [--allow-dev-root]`
+
+One JSON or YAML file holding **one object** whose keys are `runtime_instances`
+column names. Structural columns (`cli_flags`, `quirks`, `capabilities`,
+`kv_cache_dtype_allowed`, `strengths`) are written as objects/arrays, not as
+embedded JSON strings; intake serializes them with sorted keys, so the same
+facts in a different order produce the same `profile_revision`.
+
+The difference from `add-instance` is what is guaranteed on exit 0: the row is
+**generatable**. Four checks run, in this order, all of them before the
+transaction opens (`intake.plan_intake`):
+
+| # | Check | Refuses on |
+|---|---|---|
+| 1 | Key admissibility | a key that is not a column (`UNKNOWN_KEY`), or one closed to intake (`NOT_WRITABLE`, quoting `INTAKE_NOT_WRITABLE[column]`) |
+| 2 | `launch_schema.validate_launch_fields` | `WRONG_TYPE`, `OUT_OF_RANGE`, `NOT_CANONICAL`, `MALFORMED_JSON`, `CLI_FLAGS_SHAPE`, `ORDER_VIOLATION` |
+| 3 | Candidate built in memory | `MISSING_REQUIRED_KEY` for the identity columns |
+| 4 | `generator.check_generatable` | `REQUIRED_FIELD_NULL`, `UNSUPPORTED_RUNTIME`, `EMITTER_REFUSED` |
+
+Then, still before the write, create-only: an existing `runtime_profile_id` is
+`DUPLICATE_PROFILE_ID` — intake never overwrites, use `update-instance`.
+
+Rules that are easy to get wrong:
+
+* **Every offending field is named in one pass.** A file with four faults
+  reports four refusals and exits 1. A typo'd column is reported twice over —
+  once as `UNKNOWN_KEY`, once as the `REQUIRED_FIELD_NULL` it failed to supply.
+* **Nothing is written on any refusal**, and the reconcile hook does not fire.
+  `check_generatable` runs on the UNPERSISTED candidate; there is no
+  insert-then-check and so no compensating delete.
+* **Intake never rewrites a value** (Campaign P19). A manifest spelling such as
+  `ModelOpt_NVFP4` is refused with the canonical set named, not mapped.
+  `canonical_quantization` belongs to `ingest-manifest`, which is translating
+  an external document; intake is recording an operator's claim.
+* **`created_via` comes only from the flag.** Naming it in the file is a
+  `NOT_WRITABLE` refusal, so the provenance marker stays falsifiable.
+* On success the write goes through `tooling.add_instance` — the same
+  sanctioned path as `add-instance`, so Pydantic, the MK client FK (exit 2),
+  the auto-snapshot and the reconcile hook all apply unchanged. Whether that
+  hook converges a device depends on the authority rule below: a temp or
+  copied Registry commits and reports `NOT_STATE_ROOT_REGISTRY` instead.
+
+### Generatability and writability authority (BL-152 AP-1)
+
+Three facts that used to live inside the generator's loop, or nowhere, are now
+callable:
+
+| Authority | Where | Answers |
+|---|---|---|
+| `generator.check_generatable(row)` | `generator/core.py` | "would this row generate?" — the same `ProfileRefusal` list `generate_client_release` acts on, from the same `_evaluate` call. Pure: no filesystem, network, device or Registry. One row; the derived-name collision guard stays with the release, where the set exists |
+| `launch_schema.FIELD_UNITS` | `launch_schema.py` | the declared type, unit and range of every launch column. `kv_cache_budget_*` are GPU-memory **fractions** (`0 < x <= 1`), `context_*` are **token counts** (`int >= 1`) — the confusion the table exists to stop. Keyed by `GENERATOR_RELEVANT_PROFILE_FIELDS` plus dotted nested facts (`cli_flags.runtime.max_batch_size`) |
+| `launch_schema.intake_writable(column)` | `launch_schema.py` | whether an intake path may set a column. A **positive allowlist** of 47, with 13 closed columns each carrying an operator-facing reason. Raises `LaunchVocabularyError` on an unclassified column — an unknown column is a schema change nobody ruled on, and defaulting it to read-only would let that land looking deliberate |
+
+`validate_launch_fields` judges only values the row **states**; absence is
+UNRECORDED and is `check_generatable`'s question, answered against a named
+emitter. The two are deliberately separate, so a row can be told "this number
+is on the wrong scale" without also being told which runtime it fails to launch.
+
+The closed 13: `runtime_status`, `runtime_status_since`, `registered_at`,
+`last_updated`, `created_via`, `created_by`, `created_at`,
+`max_context_ui_value`, `max_context_ui_min`, `kv_cache_budget_ui_value`,
+`kv_cache_budget_ui_min`, `kv_cache_dtype_ui_value`, `chat_template`.
+
+A test asserts every `_INSTANCE_COLUMNS` entry is classified, and another that
+every emitter-required field — nested paths included — is intake-writable and
+has a `FIELD_UNITS` entry. A future required field with no writer fails the
+suite rather than surfacing as a row nothing can provision.
 
 ### Auto-backup
 
@@ -687,13 +797,18 @@ python -m Gepetto.EC.registry.cli update-instance <profile_id> \
     --container-name <name> --port <port> --no-reconcile
 ```
 
-`--no-reconcile` on each write, then converge once at the end. Run
-`reconcile --all` before this step and the answer is **`REFUSED`, exit 3** —
-not `PROVISIONING_REQUIRED` — because `container_name` is outside
-`PROVISIONABLE_FIELDS` (`{port, kv_cache_budget_default}`) and the
-classification is all-or-nothing per client. Exit 3 stops a startup campaign.
-`kv_cache_budget_default` *is* carried by the baseline and is non-NULL after a
-restore; set it only where the ruled ceiling differs from the seeded one.
+`--no-reconcile` on each write, then converge once at the end. Running
+`reconcile --all` before this step reports **`PROVISIONING_REQUIRED`**, not a
+hard refusal: `PROVISIONABLE_FIELDS` is `{port, kv_cache_budget_default,
+container_name}` (`profiles/contracts.py:271-275`). `container_name` was added
+to that set precisely because the earlier two-field version did nothing on the
+one state a fresh host is guaranteed to be in — classification is
+all-or-nothing per client, and `container_name` is NULL alongside `port` after
+every restore, so the set that existed to keep first boot alive was never
+reached. Of the three, only `port` and `container_name` are actually NULL after
+a restore; `kv_cache_budget_default` *is* seedable-public, comes back
+populated, and needs setting only where the ruled ceiling differs from the
+seeded one.
 
 **7 — Ingest the frozen launch manifest**, if this host owns one:
 `python -m Gepetto.EC.registry.cli ingest-manifest <manifest.yaml> [--addendum <overlay.yaml>] --no-reconcile`.

@@ -30,6 +30,7 @@ Key invariants:
 """
 from __future__ import annotations
 
+import os
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
@@ -50,6 +51,72 @@ from Gepetto.persistence.state_root import registry_db_path
 # do it as a net); those all keep working unchanged, and each is now the only
 # thing that can point the default anywhere but the configured root.
 _DEFAULT_DB_PATH: Optional[Path] = None
+
+
+# ======================================================================
+# Authoritative-Registry identity (BL-152 AP-1, F152-01A)
+# ======================================================================
+
+# The reason a write on a non-authoritative Registry reports instead of
+# converging. Named once, here, because it is a value two packages read:
+# the write composition that skips, and (F152-01B) the direct
+# `EC.profiles --db` entry that will bind to the same rule.
+NOT_STATE_ROOT_REGISTRY = "NOT_STATE_ROOT_REGISTRY"
+
+
+def _comparable_db_path(path: str | Path) -> str:
+    """One spelling for one file.
+
+    `.resolve()` is the canonicalisation the state-root code already uses
+    (`state_root.is_external_state_root`), and it absolutises, follows
+    links and collapses `.`/`..` — so a `.\\registry.db` spelling, a relative path and
+    an absolute one reduce to the same string. `os.path.normcase` adds the
+    platform's case rule on top (lowercase on Windows, identity on POSIX),
+    matching how the repo already compares paths for identity
+    (`EC/file_service/file_ops.py:507-514`).
+
+    A plain `==` on two `Path` objects is not enough: on Windows it is
+    case-insensitive but NOT normalising, so `D:/x/../registry/registry.db`
+    compares unequal to the real file it names.
+    """
+    return os.path.normcase(str(Path(path).expanduser().resolve()))
+
+
+def is_state_root_registry(db_path: str | Path) -> bool:
+    """True iff ``db_path`` IS the Registry database of the ACTIVE state root.
+
+    The authority question behind every device-mutating action: a
+    reconciliation deploys what a Registry says, so the Registry it read has
+    to be the one this host is actually run from. Before BL-152 nothing
+    asked it — `ROOT_NOT_EXTERNAL` (`profiles/reconcile.py:279`) asks where
+    the STATE ROOT is, never where the ROWS came from, so on a host whose
+    state root is external (every productive host, and every dev host with
+    a real `D:\\Gepetto_State`) a write to a temp or copied database
+    converged the real device from rows that were never the Registry's.
+    That is not hypothetical: it published a one-profile bundle onto
+    `spark-509a` during BL-152 AP-1.
+
+    Deliberately compared against ``registry_db_path()`` and NOT against
+    ``_DEFAULT_DB_PATH``. That slot is a TEST seam — no production code
+    sets it, and every setter in the tree is a test or a fixture. Honouring
+    it here would let a redirected default make a tmp database
+    authoritative, which is precisely the state a test suite is in, and the
+    guard would then be disarmed exactly where it is needed most.
+
+    FAIL-CLOSED. An unresolvable state root answers False: if this cannot
+    be PROVEN to be the authoritative Registry it is treated as not being
+    one, because the cost of a wrong False is a skipped convergence an
+    operator can re-run, and the cost of a wrong True is an unrelated
+    database published to a device.
+    """
+    try:
+        authoritative = registry_db_path()
+    except Exception:  # noqa: BLE001 - unresolvable root is a refusal, not a crash
+        return False
+    try:
+        return _comparable_db_path(db_path) == _comparable_db_path(authoritative)
+    except (OSError, ValueError):
+        return False
 
 # Valid status values and transitions (canonical uppercase, lowercase forbidden).
 VALID_STATUSES = {"OFF", "LOADING", "RUNNING", "ERROR"}

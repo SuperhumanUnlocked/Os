@@ -41,7 +41,6 @@ All-or-nothing write:
 """
 from __future__ import annotations
 
-import json
 import logging
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -49,6 +48,8 @@ from pathlib import Path
 from typing import Any, Optional, Protocol
 
 import yaml
+
+from Gepetto.EC.registry.launch_schema import resolve_field
 
 logger = logging.getLogger(__name__)
 
@@ -152,37 +153,106 @@ def register_emitter(emitter: Emitter) -> None:
     _EMITTERS[emitter.runtime] = emitter
 
 
-def resolve_field(row: Any, name: str) -> Any:
-    """Read a required field, following a dotted path into a JSON column.
-
-    ``port`` is a column; ``cli_flags.runtime.max_batch_size`` is a fact
-    living inside one. Both are things an emitter cannot produce a correct
-    artefact without, so both have to be expressible in ``required_fields``
-    — otherwise a nested fact could only be checked by the emitter, and its
-    absence would surface as a crash rather than a named refusal.
-    """
-    head, _, rest = name.partition(".")
-    value = getattr(row, head, None)
-    if not rest:
-        return value
-    if isinstance(value, str):
-        try:
-            value = json.loads(value or "{}")
-        except ValueError:
-            return None
-    for key in rest.split("."):
-        if not isinstance(value, dict):
-            return None
-        value = value.get(key)
-        if value is None:
-            return None
-    return value
+# ``resolve_field`` is re-exported, not redefined. It reads a launch fact
+# off a row by its declared name, and the name is launch_schema's
+# vocabulary — the same dotted spelling that an emitter's
+# ``required_fields`` uses and that ``FIELD_UNITS`` is keyed by. Two
+# traversals would be two chances for "cli_flags.runtime.max_batch_size" to
+# mean something slightly different depending on who asked. Imported here
+# because this is where the emitters already reach for it.
 
 
 def _missing_required(row: Any, required: tuple[str, ...]) -> tuple[str, ...]:
     return tuple(
         name for name in required if resolve_field(row, name) is None
     )
+
+
+def _evaluate(row: Any) -> tuple[list[ProfileRefusal], list[GeneratedFile]]:
+    """The single decision procedure: may this row be generated, and if so,
+    what does it produce?
+
+    Both questions are answered here because they are one question asked
+    twice. ``EMITTER_REFUSED`` is only discoverable by running ``emit()``,
+    so any "can this be generated?" check that did not run the emitter
+    would be a different, weaker predicate wearing the same name — and the
+    two would diverge the first time an emitter grew a refusal. Returning
+    the artefacts alongside the refusals is what lets
+    ``generate_client_release`` reuse this verdict instead of re-deriving
+    it, so there is exactly one place where a refusal is decided.
+
+    Refusal is terminal per row: the first failing check returns, matching
+    the order a release has to apply them in (an emitter must exist before
+    its required fields can be named, and the fields must be present before
+    ``emit()`` may be called on them).
+    """
+    emitter = _EMITTERS.get(row.runtime)
+    if emitter is None:
+        return [ProfileRefusal(
+            runtime_profile_id=row.runtime_profile_id,
+            code="UNSUPPORTED_RUNTIME",
+            detail=(
+                f"no emitter registered for runtime '{row.runtime}'; "
+                f"registered: {sorted(_EMITTERS)}"
+            ),
+        )], []
+
+    missing = _missing_required(row, emitter.required_fields)
+    if missing:
+        return [ProfileRefusal(
+            runtime_profile_id=row.runtime_profile_id,
+            code="REQUIRED_FIELD_NULL",
+            missing_fields=missing,
+        )], []
+
+    try:
+        emitted = emitter.emit(row)
+    except GenerationError as error:
+        return [ProfileRefusal(
+            runtime_profile_id=row.runtime_profile_id,
+            code="EMITTER_REFUSED",
+            detail=str(error),
+        )], []
+
+    return [], emitted
+
+
+def check_generatable(row: Any) -> list[ProfileRefusal]:
+    """Would ``row`` generate? Returns the refusals, empty when it would.
+
+    THE callable authority on the question. Before this existed the answer
+    lived inside ``generate_client_release`` as three inline checks, so
+    asking it meant generating a release — which is why every caller that
+    only wanted to know (an intake validating a candidate, an operator
+    checking a row before committing to it) either wrote a private copy of
+    the rules or wrote a file it did not want. A private copy is the worse
+    of the two: it agrees on the day it is written and drifts silently
+    afterwards, and its disagreement shows up as a release that refuses a
+    row something else just promised was fine.
+
+    PURE. No filesystem, no network, no device, no Registry. The row is the
+    only input and it is not mutated. This holds because ``emit()`` is pure
+    in memory — it builds strings and returns them, and ``_write`` is the
+    only thing in this module that touches disk. The purity is therefore
+    inherited, not enforced, and the tests assert it on both halves so that
+    an emitter that later reaches for a file fails here rather than turning
+    every caller of this function into an I/O path.
+
+    Scope is ONE ROW. The derived-name collision guard is a property of a
+    SET of rows — two rows whose containers derive the same script name —
+    so it cannot be answered here and is not attempted; it stays in
+    ``generate_client_release``, where the set exists, and raises rather
+    than refusing because a collision invalidates the whole release rather
+    than excusing one profile from it.
+
+    The return is a list, though a row refuses for at most one reason
+    today: the checks are ordered and terminal (an absent emitter has no
+    required fields to name). A list keeps the shape honest if that ever
+    stops being true, and keeps the caller writing the same code either
+    way.
+    """
+    refusals, _files = _evaluate(row)
+    return refusals
 
 
 def generate_client_release(
@@ -194,10 +264,11 @@ def generate_client_release(
 ) -> ReleaseResult:
     """Generate Specs and lifecycle scripts for ``rows`` into ``out_dir``.
 
-    ``rows`` are canonical ``RuntimeInstance`` rows. Each is dispatched to
-    the emitter registered for its ``runtime``; a family with no emitter
-    refuses rather than being skipped. A profile missing any of its
-    emitter's ``required_fields`` refuses by name and field.
+    ``rows`` are canonical ``RuntimeInstance`` rows. Whether each may be
+    generated is decided by ``check_generatable`` — literally the same
+    ``_evaluate`` call, not a parallel copy of it — so a row this function
+    refuses is exactly a row that function refuses, by construction rather
+    than by two implementations being kept in step.
 
     Two derived names colliding fails the WHOLE set, not just the pair: a
     release in which one profile's script silently overwrites another's is
@@ -213,41 +284,15 @@ def generate_client_release(
     families: set[str] = set()
 
     for row in sorted(rows, key=lambda r: r.runtime_profile_id):
-        emitter = _EMITTERS.get(row.runtime)
-        if emitter is None:
-            result.refusals.append(ProfileRefusal(
-                runtime_profile_id=row.runtime_profile_id,
-                code="UNSUPPORTED_RUNTIME",
-                detail=(
-                    f"no emitter registered for runtime '{row.runtime}'; "
-                    f"registered: {sorted(_EMITTERS)}"
-                ),
-            ))
-            continue
-
-        missing = _missing_required(row, emitter.required_fields)
-        if missing:
-            result.refusals.append(ProfileRefusal(
-                runtime_profile_id=row.runtime_profile_id,
-                code="REQUIRED_FIELD_NULL",
-                missing_fields=missing,
-            ))
-            continue
-
-        try:
-            emitted = emitter.emit(row)
-        except GenerationError as error:
-            result.refusals.append(ProfileRefusal(
-                runtime_profile_id=row.runtime_profile_id,
-                code="EMITTER_REFUSED",
-                detail=str(error),
-            ))
+        refusals, emitted = _evaluate(row)
+        if refusals:
+            result.refusals.extend(refusals)
             continue
 
         files.extend(emitted)
         generated.append(row.runtime_profile_id)
         families.add(row.runtime)
-        emit_notes = getattr(emitter, "notes", None)
+        emit_notes = getattr(_EMITTERS[row.runtime], "notes", None)
         if emit_notes is not None:
             result.notes.extend(emit_notes(row))
 

@@ -31,6 +31,7 @@ from Gepetto.EC.registry.generator.core import (
     GenerationError,
     ProfileRefusal,
     ReleaseResult,
+    check_generatable,
     generate_client_release,
     verify_specs,
 )
@@ -40,6 +41,10 @@ __all__ = [
     "GenerationError",
     "ProfileRefusal",
     "ReleaseResult",
+    # The callable authority on "would this row generate?" — the same
+    # verdict `generate_client_release` acts on, askable without writing
+    # anything (BL-152 AP-1).
+    "check_generatable",
     "generate_client_release",
     "verify_specs",
 ]

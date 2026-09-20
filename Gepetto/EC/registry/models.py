@@ -19,7 +19,7 @@
 # ---
 """
 S0 Registry Data Models — the unified RuntimeInstance dataclass for the
-runtime_instances table (61 columns).
+runtime_instances table (60 columns).
 
 Lifecycle states (canonical): OFF, LOADING, RUNNING, ERROR.
 Lowercase values are forbidden.
@@ -46,7 +46,8 @@ class RuntimeInstance:
     happen at the SQL layer (see RegistryStore.update_status), the dataclass
     is a read-only snapshot of DB state.
 
-    Field count matches runtime_instances live schema (61 columns).
+    Field count matches runtime_instances live schema (60 columns);
+    asserted against store._INSTANCE_COLUMNS by the intake writability test.
     """
 
     # --- Identity -----------------------------------------------------
