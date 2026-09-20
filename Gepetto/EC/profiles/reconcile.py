@@ -125,6 +125,15 @@ _DEGRADING = frozenset({
     # The CLI keeps exit 3 for REFUSED and binding errors: those say the
     # desired state cannot be produced, which no amount of waiting fixes.
     ClientSyncStatus.ROOT_NOT_EXTERNAL,
+    # BL-152 AP-3B. Degrading for exactly ROOT_NOT_EXTERNAL's reason: the guard
+    # HELD, nothing was generated, nothing was deployed and nothing is corrupt.
+    # Writing to a database that is not the state root's Registry is also the
+    # NORMAL condition of every test and every copy, so a precondition failure
+    # here would make exit 3 the ordinary outcome of ordinary work.
+    ClientSyncStatus.NOT_STATE_ROOT_REGISTRY,
+    # Someone else is converging this device right now. Retrying later is
+    # precisely the right advice, which is what DEGRADED means.
+    ClientSyncStatus.DEPLOY_IN_PROGRESS,
 })
 
 # The generator's code for "this column is NULL and I need it". The only
@@ -334,6 +343,7 @@ def reconcile_all(
     clients: Optional[set[str]] = None,
     deploy: Optional[Callable[..., Any]] = None,
     is_external_root: Optional[Callable[[], bool]] = None,
+    is_authoritative: Optional[Callable[[], bool]] = None,
 ) -> ProfileSyncResult:
     """Converge every client in the universe, sequentially, and report once.
 
@@ -347,7 +357,29 @@ def reconcile_all(
     desired set and the deploy port answers UNCHANGED when the device already
     holds that bundle id. Two runs against an unchanged world therefore report
     only UNCHANGED and UNBOUND — asserted by test, not assumed.
+
+    AUTHORITY GATE (BL-152 AP-3B, F152-01B). Asked once, here, before anything
+    is generated: are these rows the Registry of the ACTIVE state root? A
+    reconciliation publishes what a database says onto a real device, so the
+    database it read has to be the one this host is run from. The question
+    belongs to the RUN and not to a client leg — it has the same answer for
+    every client, and `reconcile_client` cannot be reached with a different
+    one — so it is asked where the store is bound rather than N times inside
+    the loop.
+
+    This binds EVERY entry to the rule `registry.cli` already applies at the
+    write hook's composition: the hook (through `make_reconcile_hook`), the
+    boot campaign's out-of-process `reconcile --all`, and the operator's
+    `--db`. Before this, `python -m Gepetto.EC.profiles --db <anything>
+    reconcile` was unguarded, which is how a temp database published a
+    one-profile bundle onto `spark-509a` during AP-1.
     """
+    if is_authoritative is None:
+        from Gepetto.EC.registry.store import is_state_root_registry
+
+        def is_authoritative() -> bool:
+            return is_state_root_registry(store.db_path)
+
     universe = set(bindings) | {
         row.client_id
         for row in store.list_instances()
@@ -355,6 +387,45 @@ def reconcile_all(
     }
     if clients is not None:
         universe &= set(clients)
+
+    if not is_authoritative():
+        # Fail closed and say so per client, so the answer reads the same way
+        # every other refusal does. Nothing was generated -- the guard sits
+        # ahead of the loop precisely so that no release is even built from
+        # rows that may not be published.
+        logger.warning(
+            "reconcile refused: the rows are not the Registry of the active "
+            "state root; no release generated, no device contacted"
+        )
+        results = tuple(
+            ClientSyncResult(
+                client_id=client_id,
+                status=ClientSyncStatus.NOT_STATE_ROOT_REGISTRY,
+                detail=(
+                    "the Registry read is not the database of the active "
+                    "state root; converge the authoritative Registry with "
+                    "`python -m Gepetto.EC.profiles reconcile --all`"
+                ),
+            )
+            for client_id in sorted(universe)
+        )
+        status = aggregate(results)
+        return ProfileSyncResult(
+            status=status,
+            per_client={r.client_id: r.status for r in results},
+            # Stated rather than derived from the legs: an empty universe has
+            # no legs to summarise, and the refusal must be readable even
+            # then -- otherwise a non-authoritative run with no clients is
+            # indistinguishable from an authoritative run with nothing to do.
+            message=(
+                f"{ClientSyncStatus.NOT_STATE_ROOT_REGISTRY.value}: the "
+                "Registry read is not the database of the active state root; "
+                "nothing was generated and no device was contacted. Converge "
+                "the authoritative Registry with "
+                "`python -m Gepetto.EC.profiles reconcile --all`"
+            ),
+            clients=results,
+        )
 
     results = tuple(
         reconcile_client(
@@ -405,6 +476,7 @@ def make_reconcile_hook(
     allow_dev_root: bool = False,
     deploy: Optional[Callable[..., Any]] = None,
     is_external_root: Optional[Callable[[], bool]] = None,
+    is_authoritative: Optional[Callable[[], bool]] = None,
 ):
     """Build the post-commit `ReconcileHook` a productive composition wires.
 
@@ -447,6 +519,7 @@ def make_reconcile_hook(
                 clients=set(targets),
                 deploy=deploy,
                 is_external_root=is_external_root,
+                is_authoritative=is_authoritative,
             )
         except Exception as error:  # noqa: BLE001 - surfaced as a result, by contract
             logger.error(

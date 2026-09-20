@@ -494,8 +494,10 @@ class TestATempRegistryNeverConverges:
         there, the operator asked."""
         _intake(db_path, _write(tmp_path, _vllm_payload()))
         out = capsys.readouterr().out
-        assert "UNCHANGED" in out
+        # The per-client line carries the TYPED reason (BL-152 AP-3B); the
+        # aggregate is DEGRADED because the guard held rather than failed.
         assert NOT_STATE_ROOT_REGISTRY in out
+        assert "DEGRADED" in out
         assert "reconcile --all" in out
 
 

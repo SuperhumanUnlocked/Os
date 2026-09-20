@@ -21,7 +21,7 @@
 
 **Component:** `Gepetto.EC.Registry`
 **Path:** `Gepetto/EC/registry/`
-**Last refreshed:** 2026-09-19 · **Verified against:** `c5764141`
+**Last refreshed:** 2026-09-20 (BL-152 AP-3B WO-3B-1) · **Verified against:** `0bec1931` + BL-152 AP-3B
 
 ---
 
@@ -541,10 +541,22 @@ OFF → LOADING → RUNNING → OFF
 
 Status writes target only the named instance; no cross-instance side-effects. Single-active per device is a UI-state-machine concern, not a DB invariant.
 
-### Reconcile authority — only the state root's Registry (BL-152 AP-1, F152-01A)
+### Reconcile authority — only the state root's Registry (BL-152 AP-1 F152-01A, AP-3B F152-01B)
 
-**A device is converged only by the Registry of the active state root.** Every
-sanctioned write composes through `cli._write_tooling`, which asks
+**A device is converged only by the Registry of the active state root**, from
+**every** entry. The rule is one function, `store.is_state_root_registry`,
+consulted in two places that are now both closed:
+
+| Entry | Where the rule is applied |
+|---|---|
+| Registry write hook | `cli._write_tooling` → `_reconcile_hook_for`, before the hook is wired |
+| `python -m Gepetto.EC.profiles reconcile` (operator **and** boot campaign, incl. `--db`) | `profiles.reconcile.reconcile_all`, before the loop and before any release is generated |
+
+The composition check below is the first layer; the second lives in
+`EC/profiles` and covers the doors this package never sees. Both call the same
+function — defence in depth, not two rules that can drift.
+
+Every sanctioned write composes through `cli._write_tooling`, which asks
 `store.is_state_root_registry(store.db_path)` before wiring the post-commit
 reconcile hook:
 
@@ -553,11 +565,20 @@ reconcile hook:
 | The Registry of the active state root (`persistence.state_root.registry_db_path()`), however spelled — case, `.`/`..` segments, relative or absolute all resolve to one answer | **Enabled.** Existing behaviour, unchanged |
 | Anything else — a temp DB, a copy, a second state root | **Skipped**, reason `NOT_STATE_ROOT_REGISTRY`. The write still commits |
 
-The skip is reported, never silent: the hook returns a `ProfileSyncResult` with
-status `UNCHANGED`, an empty `per_client` (no client leg ran) and a `message`
-prefixed `NOT_STATE_ROOT_REGISTRY`, so `--no-reconcile` ("the operator asked to
-defer") and this ("these rows have no authority over any device") do not print
-the same thing.
+The skip is reported, never silent, and since AP-3B it is **typed**: the hook
+returns a `ProfileSyncResult` whose `per_client` carries
+`ClientSyncStatus.NOT_STATE_ROOT_REGISTRY` for every client the write touched,
+aggregating to `DEGRADED`. A caller branches on a member of the status set; the
+message-prefix convention that stood in for the missing member is gone.
+`--no-reconcile` ("the operator asked to defer") and this ("these rows have no
+authority over any device") therefore still do not print the same thing, and
+they no longer have to be told apart by reading prose.
+
+`DEGRADED`, not a precondition failure, for the reason `ROOT_NOT_EXTERNAL` is:
+the guard *held*, nothing was generated and nothing on any device moved — and
+writing to a database that is not the state root's Registry is the ordinary
+condition of every copy and every test. **The Registry write itself commits and
+stays committed**; the hook runs after the commit and never reports on it.
 
 Why it is not `ROOT_NOT_EXTERNAL`: that guard (`profiles/reconcile.py:279` →
 `state_root.py:199-233`) asks where the **state root** is, never where the
@@ -573,10 +594,13 @@ ignores the `store._DEFAULT_DB_PATH` override slot, which is a test seam no
 production code sets — honouring it would let a redirected default make a tmp
 database authoritative, disarming the guard exactly inside a test suite.
 
-⚠ **Not yet bound:** the direct `python -m Gepetto.EC.profiles reconcile --db
-<path>` entry does **not** consult this rule yet. It is bound to the same
-function in **F152-01B (AP-3B)**; until then, `--db` on that command can still
-converge a device from a non-authoritative Registry.
+**F152-01B is closed (BL-152 AP-3B).** The direct `python -m
+Gepetto.EC.profiles reconcile --db <path>` entry now consults the same
+function, inside `reconcile_all`, ahead of generation: a non-authoritative
+`--db` generates nothing, contacts no device, and reports
+`NOT_STATE_ROOT_REGISTRY` per client with exit 2. That door is how a temp
+database published a one-profile bundle onto `spark-509a` during AP-1 — the
+write hook was guarded and this entry was not.
 
 ---
 

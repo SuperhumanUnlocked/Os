@@ -45,6 +45,7 @@ import pytest
 import yaml
 
 import Gepetto.EC.registry.generator.vllm  # noqa: F401 - registers the emitter
+from Gepetto.EC.profiles.contracts import ClientSyncStatus, ProfileSyncStatus
 from Gepetto.EC.registry import cli
 from Gepetto.EC.registry.cli import main
 from Gepetto.EC.registry.store import (
@@ -226,9 +227,15 @@ class TestHookSelection:
             clients = frozenset({"internal_2"})
 
         result = hook(_Change())
-        assert result.status.value == "UNCHANGED"
-        assert dict(result.per_client) == {}
-        assert result.message.startswith(NOT_STATE_ROOT_REGISTRY)
+        # TYPED since BL-152 AP-3B: the reason is a member of the status set,
+        # per client, not a token a caller has to find at the front of a
+        # message. DEGRADED for the same reason ROOT_NOT_EXTERNAL is: the
+        # guard held, and nothing on any device moved.
+        assert dict(result.per_client) == {
+            "internal_2": ClientSyncStatus.NOT_STATE_ROOT_REGISTRY
+        }
+        assert result.status is ProfileSyncStatus.DEGRADED
+        assert NOT_STATE_ROOT_REGISTRY in result.message
 
     def test_the_skip_names_the_database_it_refused(self, scratch_db):
         with RegistryStore(scratch_db) as store:

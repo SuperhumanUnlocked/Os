@@ -86,6 +86,9 @@ _PROFILE_EXIT = {
     ops.INVALID_RELEASE_ROLLED_BACK: 14,
     ops.ROLLBACK_FAILED: 15,
     ops.ACTIVATION_UNVERIFIED: 16,
+    # MainHost-side refusal: this host declined to start, so no device code
+    # ran and none of activate.sh's 10-16 answers applies.
+    ops.DEPLOY_IN_PROGRESS: ops.EXIT_DEPLOY_IN_PROGRESS,
 }
 
 

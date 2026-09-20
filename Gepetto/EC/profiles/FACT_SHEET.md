@@ -21,7 +21,7 @@
 
 **Component:** `Gepetto.EC.Profiles`
 **Path:** `Gepetto/EC/profiles/`
-**Last refreshed:** 2026-09-07 (BL-050 AP-5 WO-5-B2) · **Verified against:** `bf06adba` + working tree
+**Last refreshed:** 2026-09-20 (BL-152 AP-3B WO-3B-1) · **Verified against:** `0bec1931` + BL-152 AP-3B
 
 ---
 
@@ -54,6 +54,11 @@ Registry disappears from the next release because it was never generated into
 it, not because anything computed a deletion.
 
 ```
+reconcile_all(*, store, bindings, clients=None, ...)
+
+    authority? → NOT_STATE_ROOT_REGISTRY   nothing generated, no remote call
+               → per client:
+
 reconcile_client(client_id, *, store, bindings, budget, allow_dev_root=False)
 
     generate → refusals?  → REFUSED                no remote call
@@ -61,7 +66,34 @@ reconcile_client(client_id, *, store, bindings, budget, allow_dev_root=False)
              → binding?   → UNBOUND                no remote call
              → root?      → ROOT_NOT_EXTERNAL      no remote call
              → deploy_profiles(...)                the port's class, verbatim
+                                                   incl. DEPLOY_IN_PROGRESS
 ```
+
+### The authority gate — asked once, ahead of everything (BL-152 AP-3B)
+
+`reconcile_all` asks `registry.store.is_state_root_registry(store.db_path)`
+**before the loop and before any release is generated**: are these rows the
+Registry of the ACTIVE state root? A reconciliation publishes what a database
+says onto a real device, so the database it read has to be the one this host is
+run from. A `False` answer yields `NOT_STATE_ROOT_REGISTRY` for every client in
+the universe — nothing generated, nothing transferred, no device addressed.
+
+The question belongs to the RUN, not to a client leg: it has the same answer
+for every client, and `reconcile_client` cannot be reached with a different
+one. Asking it in `reconcile_all` binds **every** entry to one rule — the
+Registry write hook (through `make_reconcile_hook`), the boot campaign's
+out-of-process `reconcile --all`, and the operator's `--db`.
+
+**F152-01B, closed here.** Until BL-152 AP-3B, `python -m Gepetto.EC.profiles
+--db <anything> reconcile` consulted no such rule. That is how a temp database
+published a one-profile bundle onto `spark-509a` during AP-1: `registry/cli.py`
+guarded the write hook's composition and this door was open beside it. The
+reason is now a typed `ClientSyncStatus` member rather than a token prefixed
+onto a message.
+
+`is_authoritative` is injectable on `reconcile_all` and `make_reconcile_hook`
+for the same reason `is_external_root` is — so a test can drive both branches —
+and defaults to the shared rule, never to a second copy of it.
 
 ### `PROVISIONING_REQUIRED` — the expected slice of `REFUSED` (WO-3-B2b)
 
@@ -156,7 +188,7 @@ a fact about that device when it is really a fact about the run.
 
 | | Type | Members |
 |---|---|---|
-| leg | `ClientSyncStatus` | the seven `deploy.ops` D8 classes **verbatim**, plus `UNBOUND`, `REFUSED`, `PROVISIONING_REQUIRED`, `ROOT_NOT_EXTERNAL` (all four mean *no remote call was made*) and `FAILED` |
+| leg | `ClientSyncStatus` | the **eight** `deploy.ops` D8 classes **verbatim** (incl. `DEPLOY_IN_PROGRESS`), plus `UNBOUND`, `REFUSED`, `PROVISIONING_REQUIRED`, `ROOT_NOT_EXTERNAL`, `NOT_STATE_ROOT_REGISTRY` (all five mean *no remote call was made*) and `FAILED` |
 | aggregate | `ProfileSyncStatus` | `SYNCED`, `UNCHANGED`, `ACTIVATION_UNVERIFIED`, `DEGRADED`, `FAILED`, `REGISTRY_COMMITTED_PROFILE_SYNC_FAILED` |
 
 The deploy classes are carried through rather than re-spelled: the reconciler
@@ -171,7 +203,7 @@ reconciliation, against a real device, in the state hardest to reproduce.
 | Any leg in | Aggregate | CLI exit | What the operator does |
 |---|---|---|---|
 | `REFUSED`, `INVALID_RELEASE_ROLLED_BACK`, `ROLLBACK_FAILED`, `FAILED` | `FAILED` | **3** | act now — retrying changes nothing |
-| `UNREACHABLE`, `ACTIVATION_UNVERIFIED`, `DEPLOYMENT_BUSY`, `PROVISIONING_REQUIRED`, `ROOT_NOT_EXTERNAL` | `DEGRADED` | **2** | retry when the device is back, once the host is provisioned, or from a productive root |
+| `UNREACHABLE`, `ACTIVATION_UNVERIFIED`, `DEPLOYMENT_BUSY`, `DEPLOY_IN_PROGRESS`, `PROVISIONING_REQUIRED`, `ROOT_NOT_EXTERNAL`, `NOT_STATE_ROOT_REGISTRY` | `DEGRADED` | **2** | retry when the device is back or free, once the host is provisioned, from a productive root, or against the authoritative Registry |
 | any `ACTIVATED` | `SYNCED` | 0 | nothing |
 | only `UNCHANGED` / `UNBOUND` / empty | `UNCHANGED` | 0 | nothing |
 
@@ -188,7 +220,7 @@ implies, so neither belongs there.
 ## Entry points
 
 **Post-commit trigger.** `make_reconcile_hook(*, store, bindings_loader, budget,
-allow_dev_root)` returns the `ReconcileHook` that `registry/cli.py` wires into
+allow_dev_root, is_authoritative)` returns the `ReconcileHook` that `registry/cli.py` wires into
 `RegistryTooling` beside the snapshot hook. It reconciles
 `old_clients ∪ new_clients` (D5) and converts **every** exception into
 `REGISTRY_COMMITTED_PROFILE_SYNC_FAILED`: the Registry write is committed by the

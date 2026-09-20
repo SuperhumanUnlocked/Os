@@ -76,8 +76,13 @@ from Gepetto.EC.registry.manifest_ingest import (
     ManifestIngestError,
     ingest_launch_manifest,
 )
-from Gepetto.EC.profiles.contracts import ProfileSyncResult, ProfileSyncStatus
+from Gepetto.EC.profiles.contracts import (
+    ClientSyncResult,
+    ClientSyncStatus,
+    ProfileSyncResult,
+)
 from Gepetto.EC.profiles.reconcile import (
+    aggregate as aggregate_sync,
     load_bindings_or_empty,
     make_reconcile_hook,
 )
@@ -101,13 +106,17 @@ def _skipping_reconcile_hook(db_path: Path):
     two would print "not run" for both and leave the operator to guess
     which.
 
-    `UNCHANGED` is the honest aggregate: no device was contacted and
-    nothing on any device moved. `per_client` is empty for the same reason
-    the reconciler leaves it empty when no remote call is made. The reason
-    itself travels in `message`, prefixed with the named token, because
-    `ClientSyncStatus` has no member for it — adding one is a change to
-    `EC/profiles/contracts.py` and therefore outside this WO (see the
-    report: it is the smallest typed fix).
+    The reason is TYPED (BL-152 AP-3B): every client the write touched is
+    reported as `ClientSyncStatus.NOT_STATE_ROOT_REGISTRY`, so a caller
+    branches on a member of the status set instead of parsing a token off
+    the front of a message. The message-prefix convention this used to rely
+    on is gone — it existed only because the member did not.
+
+    The aggregate follows the per-client statuses through `aggregate`, which
+    puts this run in DEGRADED for the same reason `ROOT_NOT_EXTERNAL` is
+    there: the guard held, nothing was generated and nothing on any device
+    moved. **The Registry write itself is committed and stays committed** —
+    this hook runs after the commit and never reports on it.
     """
     def hook(change):
         logger.warning(
@@ -115,9 +124,22 @@ def _skipping_reconcile_hook(db_path: Path):
             "root; the write is committed, no device was contacted",
             NOT_STATE_ROOT_REGISTRY, db_path,
         )
+        targets = tuple(change.clients)
+        per_client = {
+            client: ClientSyncStatus.NOT_STATE_ROOT_REGISTRY
+            for client in targets
+        }
         return ProfileSyncResult(
-            status=ProfileSyncStatus.UNCHANGED,
-            per_client={},
+            status=(
+                aggregate_sync(tuple(
+                    ClientSyncResult(
+                        client_id=client,
+                        status=ClientSyncStatus.NOT_STATE_ROOT_REGISTRY,
+                    )
+                    for client in targets
+                ))
+            ),
+            per_client=per_client,
             message=(
                 f"{NOT_STATE_ROOT_REGISTRY}: '{db_path}' is not the Registry "
                 "database of the active state root; the write is committed "
