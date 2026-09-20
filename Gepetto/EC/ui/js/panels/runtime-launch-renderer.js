@@ -90,10 +90,58 @@ const DEPLOY_REASON_ACTIONS = {
   },
 };
 
+// BL-152 AP-4 WO-4c. How ONE client's leg of a bundle reconcile ended, in the
+// reconciler's own words. Exactly the fourteen members of `ClientSyncStatus`
+// in `Gepetto/EC/profiles/contracts.py`; `runtime-launch-contract.test.js`
+// fails if the two differ.
+//
+// The operator reads the LEG, not the aggregate: the aggregate says whether
+// the run as a whole converged, the leg says what this device did. Rendered
+// from these closed values and never by parsing `message` — a UI that matched
+// on prose would break the first time somebody improved a sentence.
+//
+// `converged` marks the two that mean the device now holds what the Registry
+// describes. `ACTIVATION_UNVERIFIED` is deliberately NOT one of them: it says
+// a mutation may have happened and could not be confirmed, which is the one
+// state that must never be reported as either success or failure.
+const DEPLOY_OUTCOMES = {
+  // --- the device converged ------------------------------------------------
+  ACTIVATED: { converged: true, text: 'Bundle activated on the device.' },
+  UNCHANGED: { converged: true, text: 'The device already held this bundle. Nothing was shipped.' },
+  // --- a mutation that could not be confirmed ------------------------------
+  ACTIVATION_UNVERIFIED: {
+    converged: false,
+    text: 'The bundle was sent but activation could not be confirmed. Check the device before retrying.',
+  },
+  // --- no remote call was made ---------------------------------------------
+  UNBOUND: { converged: false, text: 'This client has no deployment binding, so no device owes it anything.' },
+  REFUSED: { converged: false, text: 'The release did not generate. Complete the Registry rows it names.' },
+  PROVISIONING_REQUIRED: { converged: false, text: 'The release needs host provisioning before it can be built.' },
+  ROOT_NOT_EXTERNAL: { converged: false, text: 'Refused: this state root is a checkout, not a production root.' },
+  NOT_STATE_ROOT_REGISTRY: {
+    converged: false,
+    text: 'Refused: these rows are not the Registry of the active state root.',
+  },
+  DEPLOY_IN_PROGRESS: { converged: false, text: 'Another deploy already holds this device. Try again when it finishes.' },
+  // --- the remote call was made and did not succeed ------------------------
+  UNREACHABLE: { converged: false, text: 'The device did not answer. Check the device and its agent.' },
+  DEPLOYMENT_BUSY: { converged: false, text: 'The device is busy with another deployment.' },
+  INVALID_RELEASE_ROLLED_BACK: {
+    converged: false,
+    text: 'The release was invalid and the device was rolled back to the previous one.',
+  },
+  ROLLBACK_FAILED: {
+    converged: false,
+    text: 'The release was invalid AND the rollback failed. The device needs an operator.',
+  },
+  FAILED: { converged: false, text: 'The deploy failed. The detail below is the reconciler’s own.' },
+};
+
 const RuntimeLaunchRenderer = {
 
   //: Exposed on the mixin so the panel and the node suites read ONE map.
   DEPLOY_REASON_ACTIONS,
+  DEPLOY_OUTCOMES,
 
   renderContent() {
     const container = document.getElementById('runtime-launch-container');
@@ -394,11 +442,19 @@ const RuntimeLaunchRenderer = {
     const gate = window.RuntimeControlGating.decide(heavy, opts);
     const why = window.RuntimeControlGating.explain(heavy, opts);
 
+    // BL-152 AP-4 WO-4c: the redeploy button's id is CLIENT-scoped, unlike its
+    // three neighbours. That is the contract, not an inconsistency — the
+    // reconciler ships the client's whole bundle and there is no per-profile
+    // deploy, so an id carrying a runtime would promise a scope that does not
+    // exist. It sits in this row because the row is already per client (one
+    // per accordion, rendered as a sibling of <details>), never beside a
+    // single profile entry.
     return `
       <div class="runtime-buttons" title="${this.escapeHtml(why)}">
         <button id="btn-start-${slot}-${runtimeId}" class="btn-start" ${gate.start.disabled ? 'disabled' : ''}>${gate.start.label}</button>
         <button id="btn-stop-${slot}-${runtimeId}" class="btn-stop" ${gate.stop.disabled ? 'disabled' : ''}>${gate.stop.label}</button>
         <button id="btn-refresh-${slot}-${runtimeId}" class="btn-refresh" ${gate.refresh.disabled ? 'disabled' : ''}>${gate.refresh.label}</button>
+        <button id="btn-redeploy-${slot}" class="btn-redeploy" title="Ship this client's whole profile bundle to its device" ${gate.redeploy.disabled ? 'disabled' : ''}>${gate.redeploy.label}</button>
       </div>
     `;
   },

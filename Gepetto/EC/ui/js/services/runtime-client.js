@@ -1,6 +1,9 @@
 // Gepetto/EC/ui/js/services/runtime-client.js
-// Runtime API client for read-only /api/profiles, /api/heavy/status, and
-// /api/clients/{slot}/status.
+// Runtime API client for /api/profiles, /api/heavy/status and
+// /api/clients/{slot}/status — read-only except for the ONE client-scoped
+// control action on the same path family, `POST /api/profiles/deploy`
+// (BL-152 D6). There is still no per-profile write transport here, and a
+// contract test keeps it that way.
 // Typed DTO surface for runtime-launch UI — ChatView consumes Heavy status and
 // per-client status through this client. HeavyClient remains the lifecycle/
 // control path (load/stop, ollama daemon, resolve-preview).
@@ -48,6 +51,70 @@ class RuntimeClient extends GepettoApiClient {
     if (!response.ok) {
       throw new Error(`Failed to load profiles (HTTP ${response.status})`);
     }
+    return await response.json();
+  }
+
+  /**
+   * POST /api/profiles/deploy — redeploy ONE client's WHOLE profile bundle.
+   *
+   * SCOPE IS THE CLIENT. The reconciler generates the client's complete
+   * desired release and ships it as one immutable bundle — that is how a
+   * profile deleted from the Registry actually leaves the device — so there is
+   * no single-profile deploy and this is not one. The response says so in
+   * `scope: "client_profile_bundle"`.
+   *
+   * SYNCHRONOUS and slow by design: the Router holds the request open for the
+   * whole reconcile (bounded by its own remote budget) because the outcome is
+   * the point. Callers must show a busy affordance and refuse a second press.
+   *
+   * Lives on this client rather than on HeavyClient for one concrete reason:
+   * `heavy-client.js::_errorFromResponse` is pinned to exactly three call
+   * sites by a contract test, and a fourth would have meant editing a backend
+   * test file. The error shape below is the same one it produces
+   * (`.status`, `.detail`, `.refusal`), so the panel reads both identically.
+   *
+   * @param {string} clientId - the client whose whole bundle is redeployed
+   * @returns {Promise<object>} ClientDeployResponse
+   *   `{ok, client_id, scope, status, message, clients[]}`; every `status` is
+   *   a closed reconciler value (`ProfileSyncStatus` aggregate, per-leg
+   *   `ClientSyncStatus`), so a caller branches on values and never on prose.
+   * @throws {Error} carrying `.status`, `.detail`, `.refusal`, and
+   *   `.unsupported === true` when this Router has no such route at all
+   *   (404/405) — which is every Router older than BL-152 AP-3B-2c, including
+   *   the one serving this UI until the maintenance window.
+   */
+  async deployClientBundle(clientId) {
+    const response = await this.request('POST', '/api/profiles/deploy', {
+      client_id: clientId,
+    });
+
+    if (response.status === 404 || response.status === 405) {
+      const absent = new Error('This Router does not offer redeploy yet');
+      absent.status = response.status;
+      absent.unsupported = true;
+      absent.detail = null;
+      absent.refusal = null;
+      throw absent;
+    }
+
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}));
+      const raw = body.detail ?? null;
+      const refusal = raw && typeof raw === 'object' && !Array.isArray(raw)
+        ? raw
+        : null;
+      const detail = typeof raw === 'string'
+        ? raw.trim() || null
+        : (refusal && typeof refusal.message === 'string'
+          ? refusal.message.trim() || null
+          : null);
+      const error = new Error(detail || `Redeploy failed (HTTP ${response.status})`);
+      error.status = response.status;
+      error.detail = detail;
+      error.refusal = refusal;
+      throw error;
+    }
+
     return await response.json();
   }
 

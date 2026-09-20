@@ -17,7 +17,7 @@
 |-------|----|--------------|------------|
 | ChatPanel | `chat` | ChatView (+ Renderer mixin, Worker mixin) | M2Client, HeavyClient |
 | GovernancePanel | `governance` | self-contained | AccessClient |
-| RuntimeLaunchPanel | `runtime-launch` | Renderer mixin, Overrides mixin | RouterClient, HeavyClient |
+| RuntimeLaunchPanel | `runtime-launch` | Renderer mixin, Overrides mixin | RouterClient, HeavyClient, AccessClient, RuntimeClient |
 
 ### ChatView — Unified
 
@@ -116,6 +116,74 @@ machine-readable reasons was the one reduced to "Load failed".
 `POST /api/heavy/refresh` and the preview renewal, so "Refresh is never stale"
 (concept D3) covers the deploy axis too. It adds **no timer** — see §Polling.
 
+#### Redeploy client bundle (BL-152 AP-4 WO-4c, D6)
+
+**One control per client**, `btn-redeploy-${slot}`, in the accordion's existing
+button row. Its id is **client-scoped** unlike its three neighbours, and that
+is the contract rather than an inconsistency: the reconciler generates the
+client's complete desired release and ships it as one immutable bundle — which
+is how a profile deleted from the Registry actually leaves the device — so a
+per-profile deploy does not exist and an id promising one would be a lie. It
+is never rendered beside or inside a single profile entry.
+
+**⚠ F152-05 — safe only on a loopback-bound control surface.** Pressing this
+makes the Router ship a bundle to a real device over ssh **with its own ambient
+identity and no authentication**. It is safe only because
+`services.router.host` and `services.caddy.host` are both `127.0.0.1`
+(`Gepetto/config/runtime.json`). If either ever leaves loopback without
+authentication in front of the control routes, this button becomes reachable by
+anything that can open a socket to the host. The finding is open; this control
+does not change it, it inherits it.
+
+**Explicit confirmation**, following the UI's one precedent for a consequential
+operator action — the bare `confirm(...)` in `governance-panel.js`
+`handleRevokeSession`. It names the client and says the WHOLE bundle is shipped,
+replacing what the device holds. Declining sends nothing at all.
+
+**Enablement** is decided in `RuntimeControlGating.decide(...).redeploy`, so
+there is still one place that answers "is this control offerable" — but on
+different inputs, deliberately:
+
+- there is **no `can_redeploy`** flag and this borrows none. The `can_*` trio
+  describes the Heavy SLOT; a bundle redeploy is client-scoped work against a
+  device, and reading `can_start` for it would refuse a redeploy exactly when a
+  runtime is attached, which is when an operator most likely needs one. `can_*`
+  keep their meaning;
+- **any** control in flight refuses it, not just a redeploy — all four share
+  the Router's single operation slot, so a request sent during any of them is a
+  409 waiting to happen;
+- a **stale** snapshot refuses it, like everything else;
+- the authority on concurrency is still the route, which answers 409. The
+  refusal only stops the operator being offered a button whose answer is known.
+
+**Outcome rendering is from CLOSED values, never by parsing `message`.**
+`DEPLOY_OUTCOMES` in `runtime-launch-renderer.js` maps exactly the fourteen
+`ClientSyncStatus` members from `Gepetto/EC/profiles/contracts.py`; a contract
+test fails if the two differ. The operator reads the **leg**, not the
+aggregate: the aggregate says whether the run converged, the leg says what this
+device did. Both closed values are quoted verbatim so they can be carried to
+whoever owns the device, and `message` / `detail` / `refusals` are appended as
+the reconciler's own words. An unrecognised status renders its **raw value**.
+
+`ACTIVATION_UNVERIFIED` is deliberately not counted as converged: it says a
+mutation may have happened and could not be confirmed, which is the one state
+that must never be reported as either success or failure.
+
+Transport failures are told apart by status: **409** busy, **503** binding
+error (naming `deployment_targets.yaml`), and **404/405** → *"This Router does
+not offer redeploy yet"*, rendered at `info` rather than `error` because that
+is the ordinary state of affairs until the Router is restarted (see §Gotchas).
+
+**Every completed outcome reloads the listing exactly once**, refusals
+included — the operator is about to read the deploy badges and they must be
+current. No timer.
+
+The transport is `RuntimeClient.deployClientBundle`, not `HeavyClient`, for one
+concrete reason: `heavy-client.js::_errorFromResponse` is pinned to exactly
+three call sites by a backend contract test, and a fourth would have meant
+editing it. The error shape is identical (`.status`, `.detail`, `.refusal`,
+plus `.unsupported`), so the panel reads both the same way.
+
 ### ServiceHub — DOM Caching
 
 Hides/shows panel wrappers instead of destroying DOM. ChatView skips `renderMessages()` on re-activation. State survives tab switches.
@@ -126,7 +194,7 @@ Hides/shows panel wrappers instead of destroying DOM. ChatView skips `renderMess
 |--------|----------|---------|
 | M2Client | `/m2` | Sole execution path (AD-3.2), unified profiles |
 | HeavyClient | `/router` | Heavy status polling, legacy |
-| RuntimeClient | `/router` | Read-only profile/status DTOs |
+| RuntimeClient | `/router` | Profile/status DTOs (read-only) + the one client-scoped control action, `POST /api/profiles/deploy` |
 | RouterClient | `/router` | Health, legacy models |
 | AccessClient | `/access` | Pending, sessions, workspace, client settings |
 
@@ -211,7 +279,10 @@ polling nobody asked for. Adding a timer for it is a decision, not a tweak.
 - **DOM Caching:** ServiceHub hides panels, doesn't destroy — memory trade-off for state preservation
 - **M2Client is sole execution path:** UI never calls S2 or S5 directly for chat
 - **HeavyClient still used** for status polling (not via M2)
-- **RuntimeClient** is the typed DTO surface (`/router/api/profiles`, `/api/heavy/status`, per-client status)
+- **RuntimeClient** is the typed DTO surface (`/router/api/profiles`, `/api/heavy/status`,
+  per-client status) plus `POST /api/profiles/deploy` — read-only except for that one
+  client-scoped control action. There is still no per-profile write transport, and a
+  contract test keeps it that way
 - **⚠ THIS DIRECTORY IS THE LIVE UI.** Caddy serves `root * "{$GEPETTO_UI_ROOT}"`
   (`EC/caddy/Caddyfile`), and the running stack sets
   `GEPETTO_UI_ROOT = D:\Gepetto_Os\Gepetto\EC\ui` — this worktree

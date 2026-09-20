@@ -187,6 +187,19 @@ DependsOn: []
   background: #218838;
 }
 
+/* BL-152 AP-4 WO-4c: the client-bundle redeploy. Deliberately the quietest
+   button in the row despite being the most consequential one — it ships a
+   bundle to a real device, so it must not compete with Start for a hurried
+   click. The confirmation, not the colour, is what stands in front of it. */
+.runtime-buttons .btn-redeploy {
+  border-color: #b08000;
+  color: #d9b44a;
+}
+
+.runtime-buttons .btn-redeploy:not(:disabled):hover {
+  background: #3a3520;
+}
+
 .runtime-buttons .btn-stop:not(:disabled) {
   background: #dc3545;
   color: white;

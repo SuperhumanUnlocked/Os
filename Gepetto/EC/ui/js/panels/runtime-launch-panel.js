@@ -84,6 +84,10 @@ class RuntimeLaunchPanel {
     this.routerClient = new RouterClient();
     // AccessClient is consumed for the slot list.
     this.accessClient = new AccessClient();
+    // BL-152 AP-4 WO-4c: the client-bundle redeploy transport. The store owns
+    // its own RuntimeClient for the read lanes; this one is the panel's, for
+    // the one control action it issues directly.
+    this.runtimeClient = new RuntimeClient();
 
     this.boundHandleTooltip = null;
     this.boundHideTooltip = null;
@@ -91,10 +95,13 @@ class RuntimeLaunchPanel {
     this.boundStartHandlers = {};
     this.boundStopHandlers = {};
     this.boundRefreshHandlers = {};
+    // Keyed by SLOT, not by `${slot}-${runtime}`: the bundle is the client's.
+    this.boundRedeployHandlers = {};
     this.boundProfileChangeHandlers = {};
     this.boundLowLevelHandlers = {};
 
-    // Controls with a request in flight ('start' | 'stop' | 'refresh'). Purely
+    // Controls with a request in flight ('start' | 'stop' | 'refresh' |
+    // 'redeploy'). Purely
     // a transport affordance: the gating helper turns these into a temporary
     // refusal, and the next snapshot-driven repaint clears them. It can never
     // enable a control the backend refused.
@@ -466,6 +473,17 @@ class RuntimeLaunchPanel {
           selector.addEventListener('change', this.boundProfileChangeHandlers[key]);
         }
       }
+
+      // Client-scoped, so bound once per slot rather than per runtime — the
+      // bundle is the client's and there is only ever one such button in the
+      // accordion, whichever runtime is selected.
+      const redeployBtn = document.getElementById(`btn-redeploy-${slot}`);
+      if (redeployBtn) {
+        this.boundRedeployHandlers[slot] = (e) => {
+          e.preventDefault(); e.stopPropagation(); this.handleRedeploy(slot);
+        };
+        redeployBtn.addEventListener('click', this.boundRedeployHandlers[slot]);
+      }
     }
   }
 
@@ -486,9 +504,14 @@ class RuntimeLaunchPanel {
       const sel = document.getElementById(`profile-select-${key}`);
       if (sel && handler) sel.removeEventListener('change', handler);
     }
+    for (const [slot, handler] of Object.entries(this.boundRedeployHandlers)) {
+      const btn = document.getElementById(`btn-redeploy-${slot}`);
+      if (btn && handler) btn.removeEventListener('click', handler);
+    }
     this.boundStartHandlers = {};
     this.boundStopHandlers = {};
     this.boundRefreshHandlers = {};
+    this.boundRedeployHandlers = {};
     this.boundProfileChangeHandlers = {};
   }
 
@@ -710,6 +733,132 @@ class RuntimeLaunchPanel {
       this._endControl('refresh');
       if (store) store.pokePoll();
     }
+  }
+
+  /**
+   * Operator-facing text for ONE completed bundle reconcile.
+   *
+   * Read off the CLOSED values and never off `message`: `ok` for the headline,
+   * the per-leg `ClientSyncStatus` for what this device did, the aggregate
+   * `ProfileSyncStatus` beside it. `message` is appended as the reconciler's
+   * own words, never parsed.
+   *
+   * An unrecognised status renders its RAW value — the same fail-loud rule the
+   * deploy axis follows. A status nobody has seen before is exactly the one an
+   * operator must be able to quote.
+   */
+  _redeployOutcomeText(clientId, response) {
+    const legs = Array.isArray(response?.clients) ? response.clients : [];
+    const leg = legs.find(item => item && item.client_id === clientId) || legs[0] || null;
+    const legStatus = leg && leg.status ? String(leg.status) : '';
+    const known = Object.prototype.hasOwnProperty.call(this.DEPLOY_OUTCOMES, legStatus)
+      ? this.DEPLOY_OUTCOMES[legStatus]
+      : null;
+
+    const aggregate = response?.status ? String(response.status) : '?';
+    const head = response?.ok === true ? 'Redeploy converged' : 'Redeploy did not converge';
+    const parts = [`${head} [${legStatus || '?'} / ${aggregate}]`];
+
+    parts.push(known ? known.text : `Unrecognised outcome: ${legStatus || '(none)'}.`);
+
+    if (leg && Array.isArray(leg.refusals) && leg.refusals.length) {
+      parts.push(`Refusals: ${leg.refusals.join('; ')}`);
+    }
+    if (leg && leg.detail) parts.push(String(leg.detail));
+    else if (response && response.message) parts.push(String(response.message));
+
+    return parts.join(' — ');
+  }
+
+  /** Whether a completed outcome reads as success for the feedback level. */
+  _redeployLevel(clientId, response) {
+    const legs = Array.isArray(response?.clients) ? response.clients : [];
+    const leg = legs.find(item => item && item.client_id === clientId) || legs[0] || null;
+    const known = leg && this.DEPLOY_OUTCOMES[String(leg.status)];
+    return response?.ok === true && known && known.converged ? 'info' : 'warning';
+  }
+
+  /**
+   * Redeploy ONE client's whole profile bundle (BL-152 D6).
+   *
+   * ⚠ This ships a real bundle to a real device over ssh, using the Router's
+   * own ambient identity, and it is UNAUTHENTICATED — safe only because the
+   * Router's control surface is loopback-bound (F152-05). Hence the explicit
+   * confirmation, which names the client and says the WHOLE bundle goes.
+   *
+   * The confirmation follows the one precedent this UI has for a consequential
+   * operator action: `governance-panel.js` `handleRevokeSession`, a bare
+   * `confirm(...)` that returns early on decline.
+   */
+  async handleRedeploy(slot) {
+    const store = this._getStore();
+    const runtimeId = store ? store.getEffectiveRuntime(slot) : 'vllm';
+
+    const approved = confirm(
+      `Redeploy the WHOLE profile bundle of ${slot} to its device?\n\n`
+      + 'Every profile this client owns is regenerated and shipped as one '
+      + 'bundle, replacing what the device holds. This is not a single-profile '
+      + 'deploy and there is no per-profile option.',
+    );
+    if (!approved) {
+      console.log(`[RuntimeLaunchPanel] Redeploy declined for ${slot}`);
+      return;
+    }
+
+    console.log(`[RuntimeLaunchPanel] Redeploying bundle for ${slot}`);
+    this._beginControl('redeploy', `btn-redeploy-${slot}`);
+    // Repaint immediately: every other control is refused while this runs,
+    // and the operator must not be able to press this one twice.
+    this.updateButtonStates();
+
+    try {
+      const response = await this.runtimeClient.deployClientBundle(slot);
+      this.showFeedback(
+        slot, runtimeId,
+        this._redeployLevel(slot, response),
+        this._redeployOutcomeText(slot, response),
+      );
+    } catch (e) {
+      console.error('[RuntimeLaunchPanel] Redeploy failed:', e);
+      this.showFeedback(
+        slot, runtimeId,
+        e && e.unsupported ? 'info' : 'error',
+        this._redeployFailureText(e),
+      );
+    } finally {
+      this._endControl('redeploy');
+      // MUST 6: ANY completed outcome reloads the listing exactly once, so the
+      // deploy axis stops describing the device as it was before the attempt.
+      // A refusal counts: NOT_STATE_ROOT_REGISTRY changed nothing, but the
+      // operator is about to read the badges and they must be current. No
+      // timer — the listing costs a bounded device read (F152-08).
+      if (store) await store.reloadProfiles();
+      this.updateUI();
+    }
+  }
+
+  /** A redeploy that never produced an outcome, told apart by status. */
+  _redeployFailureText(error) {
+    if (error && error.unsupported) {
+      // MUST 5. The route landed in AP-3B-2c; every older Router 404s. This is
+      // the ordinary state of affairs until the maintenance window, so it
+      // reads as information rather than as a fault.
+      return 'This Router does not offer redeploy yet — it predates the '
+        + 'client-bundle deploy route. Restart the Router to use this control.';
+    }
+    if (error && error.status === 409) {
+      return 'Redeploy refused: another operation is in progress. '
+        + 'Wait for it to finish and try again.';
+    }
+    if (error && error.status === 503) {
+      const refusal = error.refusal || null;
+      if (refusal && refusal.error === 'binding_error') {
+        return 'Redeploy refused: the deployment binding file could not be read '
+          + `— ${error.detail || 'no detail given'}. Fix deployment_targets.yaml.`;
+      }
+      return `Redeploy unavailable: ${error.detail || 'the Router is not ready'}.`;
+    }
+    return `Redeploy failed: ${(error && (error.detail || error.message)) || 'unknown error'}`;
   }
 
   // === Ollama Lifecycle ===
@@ -1090,6 +1239,17 @@ class RuntimeLaunchPanel {
       const locked = store.isSelectorLocked(slot);
       const runtimeSel = document.getElementById(`runtime-select-${slot}`);
       if (runtimeSel) runtimeSel.disabled = locked;
+
+      // Client-scoped, so decided once per slot. It carries no per-profile
+      // input at all: the bundle is every profile this client owns.
+      const bundle = window.RuntimeControlGating.decide(store.getActiveHeavy(), {
+        stale, busy: this._busyControls,
+      }).redeploy;
+      const redeployBtn = document.getElementById(`btn-redeploy-${slot}`);
+      if (redeployBtn) {
+        redeployBtn.disabled = bundle.disabled;
+        redeployBtn.textContent = bundle.label;
+      }
 
       for (const rt of RUNTIME_OPTIONS) {
         const state = store.getRuntimeState(slot, rt).state;

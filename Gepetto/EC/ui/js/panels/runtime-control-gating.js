@@ -93,10 +93,33 @@ const RuntimeControlGating = {
       };
     };
 
+    // BL-152 AP-4 WO-4c: the client-bundle redeploy. Decided here so there is
+    // still ONE place that answers "is this control offerable", but on
+    // different inputs, and deliberately so:
+    //
+    //   * there is NO `can_redeploy` flag and this does not borrow one. The
+    //     `can_*` trio describes the Heavy SLOT; a bundle redeploy is a client
+    //     -scoped operation against a device, and reading `can_start` for it
+    //     would refuse a redeploy precisely when a runtime is attached — which
+    //     is when an operator is most likely to need one. `can_*` keep their
+    //     meaning exactly;
+    //   * the authority on concurrency is the ROUTE, which answers 409 while
+    //     another operation holds the slot. This refusal only stops the
+    //     operator being offered a button whose answer is already known;
+    //   * ANY control in flight refuses it, not just a redeploy in flight: all
+    //     four share the Router's single operation slot, so a second request
+    //     sent during any of them is a 409 waiting to happen.
+    const anyInFlight = !!(busy && busy.size > 0);
+    const redeployBusy = !!(busy && busy.has('redeploy'));
+
     return {
       start: decide('start', 'Start'),
       stop: decide('stop', 'Stop'),
       refresh: decide('refresh', 'Refresh'),
+      redeploy: {
+        disabled: stale || anyInFlight,
+        label: redeployBusy ? RCG_BUSY_LABEL : 'Redeploy client bundle',
+      },
     };
   },
 

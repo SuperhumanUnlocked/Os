@@ -49,6 +49,11 @@ function fixture() {
     setInterval(callback) { const id = {}; intervals.set(id, callback); return id; },
     clearInterval(id) { intervals.delete(id); },
     M2Client: class {}, HeavyClient: class {}, RouterClient: class {}, AccessClient: class {},
+    RuntimeClient: class {},
+    // BL-152 AP-4 WO-4c: the confirmation seam. Overridden per test; the
+    // default declines, so a suite that forgets to answer cannot fire a
+    // bundle deploy at a device.
+    confirm: () => false,
   });
   for (const name of [
     '../services/runtime-status-store.js', 'runtime-control-gating.js',
@@ -212,8 +217,23 @@ test('control permissions fail closed for stale, missing and non-boolean flags; 
   const f = fixture();
   const gating = f.context.window.RuntimeControlGating;
   for (const flags of [{}, { canStart: 'true', canStop: 1, canRefresh: null }]) {
-    for (const decision of Object.values(gating.decide(flags))) assert.equal(decision.disabled, true);
+    // The three controls the backend publishes a `can_*` flag for. Named
+    // rather than iterated over the whole verdict since BL-152 AP-4 WO-4c:
+    // `redeploy` is deliberately NOT one of them (there is no `can_redeploy`,
+    // and borrowing one would refuse a bundle redeploy exactly when a runtime
+    // is attached), so it is asserted on its own rule below.
+    for (const name of ['start', 'stop', 'refresh']) {
+      assert.equal(gating.decide(flags)[name].disabled, true, name);
+    }
   }
+  // The bundle control fails closed on the two facts that DO bear on it: a
+  // snapshot nobody can vouch for, and any control already holding the
+  // Router's single operation slot.
+  assert.equal(gating.decide({}).redeploy.disabled, false);
+  assert.equal(gating.decide({}, { stale: true }).redeploy.disabled, true);
+  assert.equal(
+    gating.decide({}, { busy: new Set(['start']) }).redeploy.disabled, true,
+  );
   f.status('RUNNING');
   f.store._statusQuality = 'UNKNOWN_STATUS_STALE';
   f.launch.updateButtonStates();
@@ -743,4 +763,215 @@ test('BL152 a plain-string 409 detail reads exactly as it did before', () => {
     f.launch._commandFailureText('Start', error),
     'Start refused: Another operation in progress',
   );
+});
+
+// ---------------------------------------------------------------------------
+// BL-152 AP-4 WO-4c — the client-bundle redeploy control
+// ---------------------------------------------------------------------------
+
+function redeployFixture() {
+  const f = fixture();
+  f.elements.set('btn-redeploy-internal_2', output());
+  f.elements.set('rtl-accordion-internal_2', output());
+  f.launch.selectedProfiles = { internal_2: { vllm: 'vllm-a' } };
+  f.launch.profiles = [{
+    profile_id: 'vllm-a', client_id: 'internal_2', runtime: 'vllm', model_id: 'model-a',
+  }];
+  f.answers = true;                      // the confirmation's answer
+  f.context.confirm = (message) => { f.confirmed = message; return f.answers; };
+  f.calls = [];
+  f.launch.runtimeClient = {
+    deployClientBundle: async (clientId) => {
+      f.calls.push(clientId);
+      if (f.reject) throw f.reject;
+      return f.response;
+    },
+  };
+  f.reloads = 0;
+  f.store.reloadProfiles = async () => { f.reloads++; return true; };
+  f.said = null;
+  f.launch.showFeedback = (slot, rt, level, text) => { f.said = { slot, level, text }; };
+  f.launch.updateUI = () => {};
+  f.button = () => f.elements.get('btn-redeploy-internal_2');
+  f.paint = (extra = {}) => {
+    f.store._applyHeavy({
+      state: 'STOPPED', active_runtime: null, active_profile_id: null,
+      can_start: true, can_stop: false, can_refresh: true,
+      control_state: 'CONTROLLED', readiness: 'NOT_READY', ...extra,
+    });
+    f.launch.updateButtonStates();
+  };
+  return f;
+}
+
+function converged(status, legStatus, extra = {}) {
+  return {
+    ok: status === 'SYNCED' || status === 'UNCHANGED',
+    client_id: 'internal_2',
+    scope: 'client_profile_bundle',
+    status,
+    message: 'reconciler said so',
+    clients: [Object.assign({
+      client_id: 'internal_2', status: legStatus, profile_bundle_id: 'a'.repeat(64),
+      profile_ids: ['vllm-a'], refusals: [], phase: 'activate', detail: '',
+    }, extra)],
+  };
+}
+
+test('BL152 the redeploy control is one per client and names the bundle', () => {
+  const f = redeployFixture();
+  const html = f.launch.renderButtons('internal_2', 'vllm', 'OFF');
+  // Client-scoped id: there is no per-profile deploy and the id must not
+  // promise one.
+  assert.match(html, /id="btn-redeploy-internal_2"/);
+  assert.doesNotMatch(html, /id="btn-redeploy-internal_2-vllm"/);
+  assert.match(html, /Redeploy client bundle/);
+  // It lives in the existing per-client button row, not beside a profile.
+  assert.match(html, /class="runtime-buttons"/);
+});
+
+test('BL152 redeploy is refused while stale or while any control is in flight', () => {
+  const f = redeployFixture();
+  f.paint();
+  assert.equal(f.button().disabled, false);
+
+  f.store._statusQuality = 'UNKNOWN_STATUS_STALE';
+  f.launch.updateButtonStates();
+  assert.equal(f.button().disabled, true, 'offered on a snapshot nobody can vouch for');
+
+  f.store._statusQuality = 'LIVE';
+  // Any control, not just a redeploy: all four share one operation slot.
+  f.launch._beginControl('start', 'btn-start-internal_2-vllm');
+  f.launch.updateButtonStates();
+  assert.equal(f.button().disabled, true, 'offered while a start holds the slot');
+  f.launch._endControl('start');
+  f.launch.updateButtonStates();
+  assert.equal(f.button().disabled, false);
+});
+
+test('BL152 a declined confirmation sends no request at all', async () => {
+  const f = redeployFixture();
+  f.answers = false;
+  await f.launch.handleRedeploy('internal_2');
+  assert.deepEqual(f.calls, [], 'a declined confirmation still shipped a bundle');
+  assert.equal(f.reloads, 0);
+  assert.equal(f.said, null);
+  // And the operator was told what they were agreeing to.
+  assert.match(f.confirmed, /internal_2/);
+  assert.match(f.confirmed, /WHOLE profile bundle/i);
+});
+
+test('BL152 a second press while the first runs cannot reach the route', async () => {
+  const f = redeployFixture();
+  let release;
+  f.launch.runtimeClient.deployClientBundle = (clientId) => {
+    f.calls.push(clientId);
+    return new Promise(resolve => { release = () => resolve(converged('SYNCED', 'ACTIVATED')); });
+  };
+  const first = f.launch.handleRedeploy('internal_2');
+  await Promise.resolve();
+  assert.equal(f.calls.length, 1);
+  // The button is latched by the in-flight refusal the moment the request goes.
+  assert.equal(f.button().disabled, true);
+  assert.equal(f.button().textContent, '…');
+  release();
+  await first;
+  assert.equal(f.calls.length, 1, 'the route was entered more than once');
+});
+
+for (const [status, legStatus, level, expected] of [
+  ['SYNCED', 'ACTIVATED', 'info', /Bundle activated/],
+  ['UNCHANGED', 'UNCHANGED', 'info', /already held this bundle/],
+  ['DEGRADED', 'UNBOUND', 'warning', /no deployment binding/],
+  ['DEGRADED', 'NOT_STATE_ROOT_REGISTRY', 'warning', /not the Registry of the active state root/],
+  ['DEGRADED', 'DEPLOY_IN_PROGRESS', 'warning', /Another deploy already holds this device/],
+  ['DEGRADED', 'UNREACHABLE', 'warning', /did not answer/],
+  ['ACTIVATION_UNVERIFIED', 'ACTIVATION_UNVERIFIED', 'warning', /could not be confirmed/],
+  ['FAILED', 'ROLLBACK_FAILED', 'warning', /rollback failed/],
+]) {
+  test(`BL152 outcome ${status}/${legStatus} renders from the closed values`, async () => {
+    const f = redeployFixture();
+    f.response = converged(status, legStatus);
+    await f.launch.handleRedeploy('internal_2');
+
+    assert.equal(f.said.level, level);
+    assert.match(f.said.text, expected);
+    // Both closed values are quoted verbatim, so an operator can carry them.
+    assert.match(f.said.text, new RegExp(legStatus));
+    assert.match(f.said.text, new RegExp(status));
+    // MUST 6: exactly one listing reload per completed outcome.
+    assert.equal(f.reloads, 1);
+  });
+}
+
+test('BL152 an unrecognised leg status renders its raw value, never nothing', async () => {
+  const f = redeployFixture();
+  f.response = converged('DEGRADED', 'SOMETHING_NEW');
+  await f.launch.handleRedeploy('internal_2');
+  assert.match(f.said.text, /SOMETHING_NEW/);
+  assert.match(f.said.text, /Unrecognised outcome/);
+  assert.equal(f.reloads, 1);
+});
+
+test('BL152 a refusing leg surfaces its refusals and detail without parsing prose', async () => {
+  const f = redeployFixture();
+  f.response = converged('DEGRADED', 'REFUSED', {
+    refusals: ['vllm-a: REQUIRED_FIELD_NULL dtype'],
+    detail: 'the release did not generate',
+  });
+  await f.launch.handleRedeploy('internal_2');
+  assert.match(f.said.text, /REFUSED/);
+  assert.match(f.said.text, /REQUIRED_FIELD_NULL dtype/);
+  assert.match(f.said.text, /the release did not generate/);
+});
+
+test('BL152 a 409 says the slot is busy and still refreshes the list', async () => {
+  const f = redeployFixture();
+  f.reject = Object.assign(new Error('busy'), {
+    status: 409, detail: 'another operation is in progress', refusal: null,
+  });
+  await f.launch.handleRedeploy('internal_2');
+  assert.equal(f.said.level, 'error');
+  assert.match(f.said.text, /another operation is in progress/i);
+  assert.equal(f.reloads, 1);
+});
+
+test('BL152 a 503 binding error names the file to fix', async () => {
+  const f = redeployFixture();
+  f.reject = Object.assign(new Error('binding'), {
+    status: 503,
+    detail: "two targets claim client_id 'internal_2'",
+    refusal: { error: 'binding_error', client_id: 'internal_2', message: "two targets claim client_id 'internal_2'" },
+  });
+  await f.launch.handleRedeploy('internal_2');
+  assert.match(f.said.text, /binding/i);
+  assert.match(f.said.text, /deployment_targets\.yaml/);
+  assert.equal(f.reloads, 1);
+});
+
+test('BL152 an older Router without the route says so, and nothing else breaks', async () => {
+  // MUST 5. Every Router before AP-3B-2c 404s here — which is the one serving
+  // this UI until the maintenance window, so it reads as information.
+  const f = redeployFixture();
+  f.reject = Object.assign(new Error('absent'), {
+    status: 404, unsupported: true, detail: null, refusal: null,
+  });
+  await f.launch.handleRedeploy('internal_2');
+  assert.equal(f.said.level, 'info');
+  assert.match(f.said.text, /does not offer redeploy yet/i);
+  assert.equal(f.reloads, 1);
+  // The control is usable again afterwards; a 404 is not a latch.
+  f.paint();
+  assert.equal(f.button().disabled, false);
+});
+
+test('BL152 the listing reloads exactly once per outcome, and no timer is armed', async () => {
+  const f = redeployFixture();
+  const before = f.intervals.size;
+  f.response = converged('SYNCED', 'ACTIVATED');
+  await f.launch.handleRedeploy('internal_2');
+  await f.launch.handleRedeploy('internal_2');
+  assert.equal(f.calls.length, 2);
+  assert.equal(f.reloads, 2, 'one reload per completed outcome, no more and no fewer');
+  assert.equal(f.intervals.size, before, 'redeploy armed a timer');
 });

@@ -395,3 +395,85 @@ test('BL152 the three command paths still share one error reader', () => {
   const uses = client.split('await this._errorFromResponse(response').length - 1;
   assert.strictEqual(uses, 3);
 });
+
+// ---------------------------------------------------------------------------
+// BL-152 AP-4 WO-4c — the bundle-outcome map is closed on ClientSyncStatus
+// ---------------------------------------------------------------------------
+
+// The fourteen members of `ClientSyncStatus` in
+// Gepetto/EC/profiles/contracts.py, written out rather than derived. Eight are
+// `deploy.ops`' own D8 primitive classes carried through verbatim; the rest are
+// the reconciler's own, and every one of those means NO remote call was made.
+const CLIENT_SYNC_STATUSES = [
+  'ACTIVATED',
+  'ACTIVATION_UNVERIFIED',
+  'DEPLOYMENT_BUSY',
+  'DEPLOY_IN_PROGRESS',
+  'FAILED',
+  'INVALID_RELEASE_ROLLED_BACK',
+  'NOT_STATE_ROOT_REGISTRY',
+  'PROVISIONING_REQUIRED',
+  'REFUSED',
+  'ROLLBACK_FAILED',
+  'ROOT_NOT_EXTERNAL',
+  'UNBOUND',
+  'UNCHANGED',
+  'UNREACHABLE',
+];
+
+test('the bundle-outcome map covers exactly the fourteen leg statuses', () => {
+  const map = rendererContext.mixin.DEPLOY_OUTCOMES;
+  assert.deepStrictEqual(Object.keys(map).sort(), CLIENT_SYNC_STATUSES);
+});
+
+test('every leg status carries a sentence, and only two count as converged', () => {
+  const map = rendererContext.mixin.DEPLOY_OUTCOMES;
+  for (const status of CLIENT_SYNC_STATUSES) {
+    assert.ok(map[status].text.trim(), `${status} has no sentence`);
+    assert.strictEqual(typeof map[status].converged, 'boolean', status);
+  }
+  const converged = CLIENT_SYNC_STATUSES.filter(s => map[s].converged);
+  assert.deepStrictEqual(converged.sort(), ['ACTIVATED', 'UNCHANGED']);
+});
+
+test('an unconfirmed activation is never reported as success or as failure', () => {
+  // R25: `ACTIVATION_UNVERIFIED` says a mutation MAY have happened and could
+  // not be confirmed. Counting it as converged would hide a half-deployed
+  // device; counting it as a plain failure would invite a retry over a device
+  // whose actual state nobody has established.
+  const entry = rendererContext.mixin.DEPLOY_OUTCOMES.ACTIVATION_UNVERIFIED;
+  assert.strictEqual(entry.converged, false);
+  assert.match(entry.text, /could not be confirmed/i);
+  assert.match(entry.text, /check the device/i);
+});
+
+test('the two rollback outcomes are told apart, because one needs a human', () => {
+  const map = rendererContext.mixin.DEPLOY_OUTCOMES;
+  assert.match(map.INVALID_RELEASE_ROLLED_BACK.text, /rolled back to the previous/i);
+  assert.match(map.ROLLBACK_FAILED.text, /needs an operator/i);
+  assert.notStrictEqual(
+    map.INVALID_RELEASE_ROLLED_BACK.text, map.ROLLBACK_FAILED.text,
+  );
+});
+
+test('the redeploy transport lives on RuntimeClient and adds no fourth error reader', () => {
+  // The placement is load-bearing: `heavy-client.js::_errorFromResponse` is
+  // pinned to exactly three call sites by a backend contract test, so putting
+  // this control there would have meant editing a backend file.
+  const runtime = fs.readFileSync(
+    path.join(__dirname, '..', 'services', 'runtime-client.js'), 'utf8',
+  );
+  assert.match(runtime, /async deployClientBundle\(/);
+  assert.match(runtime, /'\/api\/profiles\/deploy'/);
+  // Still no per-profile write transport.
+  assert.ok(!runtime.includes('updateProfile'));
+  assert.ok(!runtime.includes("method: 'PUT'"));
+
+  const heavy = fs.readFileSync(
+    path.join(__dirname, '..', 'services', 'heavy-client.js'), 'utf8',
+  );
+  assert.strictEqual(
+    heavy.split('await this._errorFromResponse(response').length - 1, 3,
+  );
+  assert.ok(!heavy.includes('/api/profiles/deploy'));
+});
