@@ -23,6 +23,11 @@ from __future__ import annotations
 from typing import Optional
 
 from Gepetto.EC.registry.models import RuntimeInstance
+from Gepetto.EC.router.core.deploy_state import (
+    DeployReason,
+    DeployState,
+    DeployVerdict,
+)
 from Gepetto.EC.router.dtos.ui import RuntimeProfileDTO
 from Gepetto.EC.router.dtos.ui.factory import (
     ACTIVE_RUNTIME_STATUSES,
@@ -91,6 +96,11 @@ class TestFullMapping:
             "kv_cache_budget_ui_max": 0.95,
             "runtime_status": "RUNNING",
             "runtime_status_since": "2026-05-03T12:14:08+00:00",
+            # No verdict was supplied, so the deploy axis is absent — the
+            # mapper never invents one, because inventing one would mean
+            # answering a question about a device it has not consulted.
+            "deploy_state": None,
+            "deploy_reason": None,
         }
 
     def test_legacy_launch_fields_are_neither_parsed_nor_projected(self):
@@ -104,12 +114,62 @@ class TestFullMapping:
         assert set(runtime_instance_to_profile_dto(inst).model_dump()) == {
             "profile_id", "client_id", "runtime", "model_id",
             "model_display_name", "worker_capable", "kv_cache_budget_ui_max", "runtime_status",
-            "runtime_status_since",
+            "runtime_status_since", "deploy_state", "deploy_reason",
         }
 
     def test_projects_assessment_owned_kv_operator_ceiling_read_only(self):
         inst = _make_instance(kv_cache_budget_ui_max=0.85)
         assert runtime_instance_to_profile_dto(inst).kv_cache_budget_ui_max == 0.85
+
+
+class TestDeployAxisProjection:
+    """BL-152 AP-4. The mapper carries a verdict; it never derives one."""
+
+    def test_a_verdict_becomes_state_plus_reason(self):
+        dto = runtime_instance_to_profile_dto(
+            _make_instance(),
+            DeployVerdict(DeployState.DEPLOYED, DeployReason.REVISION_MATCHES),
+        )
+        assert dto.deploy_state is DeployState.DEPLOYED
+        assert dto.deploy_reason.code is DeployReason.REVISION_MATCHES
+
+    def test_the_naming_fields_travel_when_there_are_any(self):
+        dto = runtime_instance_to_profile_dto(
+            _make_instance(),
+            DeployVerdict(
+                DeployState.NOT_GENERATABLE,
+                DeployReason.REGISTRY_ROW_NOT_GENERATABLE,
+                source_code="REQUIRED_FIELD_NULL",
+                field="dtype",
+            ),
+        )
+        assert dto.deploy_reason.source_code == "REQUIRED_FIELD_NULL"
+        assert dto.deploy_reason.field == "dtype"
+
+    def test_the_verdicts_empty_strings_become_null_on_the_wire(self):
+        """`DeployVerdict` spells "no such fact" as `""` for a fixed shape;
+        the wire spells it `null`, so a UI has one absence test, not two."""
+        dto = runtime_instance_to_profile_dto(
+            _make_instance(),
+            DeployVerdict(DeployState.STALE, DeployReason.REVISION_MISMATCH),
+        )
+        assert dto.deploy_reason.source_code is None
+        assert dto.deploy_reason.field is None
+
+    def test_no_verdict_nulls_both_fields_together(self):
+        dto = runtime_instance_to_profile_dto(_make_instance(), None)
+        assert dto.deploy_state is None
+        assert dto.deploy_reason is None
+
+    def test_the_mapper_reads_no_registry_and_asks_no_device(self):
+        """It is handed the verdict precisely so it stays a pure projection:
+        a mapper that derived would be a second place deriving."""
+        import inspect
+
+        source = inspect.getsource(runtime_instance_to_profile_dto)
+        assert "derive_deploy_state" not in source
+        assert "get_profile_deploy_states" not in source
+
 
 class TestStatusSince:
     """runtime_status_since defaults to empty string when DB row is NULL."""

@@ -73,6 +73,8 @@ from Gepetto.EC.router.core.deploy_state import (
     derive_deploy_state,
 )
 
+from ._inventory_seam import unreachable_reader
+
 CORE = Path(__file__).resolve().parents[1] / "core"
 
 TS = "2026-09-07T00:00:00+00:00"
@@ -635,6 +637,12 @@ def _manager(store):
         AGENT,
         registry_store=store,
         lifecycle_store=RuntimeLifecycleStore(store),
+        # Every case here passes `read=` explicitly, so this default is never
+        # the reader that answers. It exists because the one that forgets
+        # would otherwise dial AGENT for real —
+        # `TestTheDeviceReadingPathsCannotReachTheNetwork` requires the seam
+        # of every manager in a module that reaches an inventory read.
+        read_inventory=unreachable_reader(),
     )
 
 
@@ -785,45 +793,48 @@ class TestThroughTheManager:
 
 
 class TestNothingElseChanged:
-    """MUST 4 and the WO's target: derived, consumed by nobody yet."""
+    """What this derivation is still not allowed to become.
 
-    def test_the_two_profile_lists_are_still_separate(self):
-        """`/api/profiles` keeps reading raw Registry rows. It must not have
-        been quietly unified with the manager's projection or with this
-        derivation — that is AP-4's decision to make, not this WO's."""
-        source = (
-            Path(__file__).resolve().parents[1] / "api" / "profiles.py"
-        ).read_text(encoding="utf-8")
-        assert "store.list_instances()" in source
-        assert "deploy_state" not in source
-        assert "get_profile_deploy_states" not in source
-        assert "get_runtime_manager" not in source
+    AP-3B-2a's two "consumed by nobody yet" fences lived here and are RETIRED
+    by AP-4 WO-4a, which is the AP they named as their own expiry: the listing
+    now derives deploy state, so `deploy_state` appears in `api/profiles.py`
+    and `runtime_manager.py` is no longer the only production caller. What was
+    load-bearing about them is not the absence of a consumer — it is that the
+    listing keeps reading RAW rows rather than the manager's projection, and
+    that is now pinned positively in `test_api_profiles.py`
+    (`TestTheTwoProfileListsStaySeparate`) from the response body rather than
+    from the absence of a substring.
+    """
 
-    def test_no_production_module_consumes_the_derivation_yet(self):
-        """Unused on purpose. AP-3B-2b and AP-4 are the callers; a consumer
-        appearing here before them would be behaviour this WO promised not to
-        add."""
-        root = Path(__file__).resolve().parents[1]
-        callers = sorted(
-            str(path.relative_to(root))
-            for path in root.rglob("*.py")
-            if "tests" not in path.parts and "__pycache__" not in path.parts
-            and "get_profile_deploy_states" in path.read_text(encoding="utf-8")
-        )
-        assert callers == [str(Path("core") / "runtime_manager.py")], callers
+    def test_can_start_never_becomes_a_function_of_deploy_state(self):
+        """Concept P1, and the reason it survives AP-4.
 
-    def test_the_start_path_is_untouched_by_deploy_state(self):
-        """No deploy-state refusal exists yet: `load_profile` and
-        `start_refusal` are AP-3B-2b's business."""
+        `can_start` is the scope-global heavy-slot predicate the UI renders. A
+        deploy state is a PER-PROFILE fact, so folding one into the other
+        would make a slot-wide flag answer a question it cannot see — and the
+        operator would get "Start unavailable" with no way to learn which
+        profile caused it. The refusal belongs on the start path, where
+        `_deploy_gate` already puts it, and on the DTO, where WO-4a puts it.
+        """
         source = (
             Path(__file__).resolve().parents[1] / "core" / "runtime_manager.py"
         ).read_text(encoding="utf-8")
         tree = ast.parse(source)
+        checked = []
         for node in ast.walk(tree):
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
-            if node.name not in ("load_profile", "start_refusal", "can_start"):
+            if node.name not in ("start_refusal", "can_start", "load_profile"):
                 continue
+            checked.append(node.name)
             body = ast.get_source_segment(source, node) or ""
-            assert "derive_deploy_state" not in body
-            assert "DeployState" not in body
+            assert "derive_deploy_state" not in body, node.name
+            assert "DeployState" not in body, node.name
+            assert "deploy_state" not in body, node.name
+        # `load_profile` is in the set for a neighbouring reason: its deploy
+        # refusal must stay factored into `_deploy_gate`, so the listing and
+        # the gate keep deriving through one step (`_derive_for_row`) and
+        # cannot drift into two answers about the same row.
+        assert sorted(checked) == [
+            "can_start", "load_profile", "start_refusal",
+        ], checked

@@ -78,6 +78,8 @@ from typing import Any, Callable, Mapping, Optional
 
 from Gepetto.EC.profiles.contracts import (
     PROVISIONABLE_FIELDS,
+    BundleRefusal,
+    ClientBundleOutcome,
     ClientSyncResult,
     ClientSyncStatus,
     ProfileChange,
@@ -230,13 +232,11 @@ def reconcile_client(
     identified by `profile_bundle_id`; leaving it on disk would create a
     second copy of the desired state that nothing keeps in step.
     """
-    # Importing an emitter module is what registers it (the generator's own
-    # convention, mirrored from `registry.cli.cmd_generate`): explicit, not
-    # discovered, so a runtime family whose module is missing refuses loudly
-    # instead of being silently absent from a release that then looks complete.
-    import Gepetto.EC.registry.generator.tensorrt  # noqa: F401
-    import Gepetto.EC.registry.generator.vllm  # noqa: F401
-    from Gepetto.EC.registry.generator.core import generate_client_release
+    # ONE import, from the PACKAGE (BL-152 AP-4). Registration is the
+    # generator's own business now, so a release cannot be built against a
+    # half-registered emitter table — which would have produced a bundle that
+    # silently omitted a whole runtime family and still looked complete.
+    from Gepetto.EC.registry.generator import generate_client_release
     from Gepetto.persistence.state_root import is_external_state_root
 
     if deploy is None:
@@ -560,3 +560,77 @@ def load_bindings_or_empty() -> Mapping[str, Any]:
         if "not found" in str(error):
             return {}
         raise
+
+
+def reconcile_client_bundle(
+    *,
+    db_path: Any,
+    client_id: str,
+    deploy: Optional[Callable[..., Any]] = None,
+    budget: Any = None,
+) -> ClientBundleOutcome:
+    """Converge ONE client's whole profile bundle. The service entry.
+
+    THE entry for "make this client's device hold what the Registry says",
+    and the only thing an out-of-package caller needs. Before it existed, the
+    Router's D6 route composed the steps itself: it loaded the bindings,
+    imported `BindingError` from `device_agents.deploy.binding` to classify
+    what the loader raised, opened its own store and called `reconcile_all`.
+    That put binding resolution and its failure vocabulary in an HTTP layer —
+    PL declined to certify the edge (F152-09 #8) — and it meant a second
+    caller would have had to repeat all four steps correctly.
+
+    SCOPE IS THE CLIENT. The reconciler generates the client's COMPLETE
+    desired release and ships it as one immutable bundle; that is how a
+    profile deleted from the Registry actually leaves the device. There is no
+    single-profile reconcile and this is not one.
+
+    ENTERS THROUGH `reconcile_all`, never `reconcile_client`. The F152-01B
+    authority gate — *are these rows the Registry of the active state root?* —
+    sits at the top of `reconcile_all` and `reconcile_client` does not pass
+    it. The per-device single-flight (AP-3B-1) applies underneath either way.
+
+    BLOCKING, and takes a DB PATH rather than a store. A `sqlite3` connection
+    belongs to the thread that made it, and this function is written to be run
+    off an event loop by a caller that has one — handing it a connection made
+    on the loop raises "SQLite objects created in a thread can only be used in
+    that same thread", in production exactly as in a test. So it opens its own
+    connection to the same file, and closes it with the `with`: a connection
+    left open in a pool thread outlives the request that needed it.
+
+    A malformed `deployment_targets.yaml` comes back as a typed
+    `BundleRefusal`, not an exception. It is a real fault and the reconciler
+    would raise on it, but the caller asked a question and is owed a
+    classified answer rather than a traceback; a file that merely does not
+    exist is already "this host deploys to nothing" and yields an ordinary
+    run in which every client is UNBOUND.
+
+    `deploy` is the injected deploy port, `None` meaning the real
+    `device_agents.deploy.ops.deploy_profiles`, which opens ssh to a device.
+    Every test must replace it.
+    """
+    from Gepetto.EC.device_agents.deploy.binding import BindingError
+    from Gepetto.EC.registry.store import RegistryStore
+
+    try:
+        bindings = load_bindings_or_empty()
+    except BindingError as error:
+        logger.warning(
+            "Bundle reconcile for %s refused: binding file unreadable (%s)",
+            client_id, error,
+        )
+        return ClientBundleOutcome(
+            client_id=client_id,
+            refusal=BundleRefusal.BINDING_FILE_UNREADABLE,
+            detail=str(error),
+        )
+
+    with RegistryStore(db_path) as store:
+        sync = reconcile_all(
+            store=store,
+            bindings=bindings,
+            clients={client_id},
+            deploy=deploy,
+            budget=budget,
+        )
+    return ClientBundleOutcome(client_id=client_id, sync=sync)

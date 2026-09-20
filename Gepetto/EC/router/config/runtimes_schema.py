@@ -31,6 +31,44 @@ from pydantic import BaseModel, Field
 
 from Gepetto.config.models import RuntimeTargetConfig
 
+#: The reconciler's two status vocabularies, closed on the wire.
+#:
+#: Spelled here as `Literal` rather than imported as
+#: `EC.profiles.contracts.ClientSyncStatus` / `ProfileSyncStatus`, and NOT
+#: because a restated list is better: it is worse, and it is pinned against the
+#: enums by `tests/test_client_deploy.py::TestTheDeployStatusVocabularyIsClosed`
+#: so the two cannot drift. The import would make this module a foreign
+#: consumer of the `Gepetto/EC/profiles/` capability root, which is a
+#: cross-capability production edge requiring a reviewed disposition in
+#: `E3/quality/tests/test_consumer_containment.py` — an E3-owned decision, and
+#: a wide one to take for two response fields. A test-side import costs
+#: nothing: the containment graph skips test modules.
+ClientSyncStatusLiteral = Literal[
+    "ACTIVATED",
+    "UNCHANGED",
+    "UNREACHABLE",
+    "DEPLOYMENT_BUSY",
+    "DEPLOY_IN_PROGRESS",
+    "INVALID_RELEASE_ROLLED_BACK",
+    "ROLLBACK_FAILED",
+    "ACTIVATION_UNVERIFIED",
+    "UNBOUND",
+    "REFUSED",
+    "PROVISIONING_REQUIRED",
+    "ROOT_NOT_EXTERNAL",
+    "NOT_STATE_ROOT_REGISTRY",
+    "FAILED",
+]
+
+ProfileSyncStatusLiteral = Literal[
+    "SYNCED",
+    "UNCHANGED",
+    "ACTIVATION_UNVERIFIED",
+    "DEGRADED",
+    "FAILED",
+    "REGISTRY_COMMITTED_PROFILE_SYNC_FAILED",
+]
+
 
 class HeavyState(str, Enum):
     """
@@ -213,10 +251,18 @@ class ClientDeployRequest(BaseModel):
 
 
 class ClientDeployLeg(BaseModel):
-    """One client's leg of a reconcile, typed verbatim from the reconciler."""
+    """One client's leg of a reconcile, typed verbatim from the reconciler.
+
+    `status` is closed to the reconciler's `ClientSyncStatus` values, so an
+    invalid leg status can no longer reach a client; the wire values are
+    unchanged. `ClientSyncStatusLiteral` above says why it is a `Literal` and
+    what keeps it from drifting off the enum it mirrors.
+    """
 
     client_id: str
-    status: str = Field(..., description="ClientSyncStatus value")
+    status: ClientSyncStatusLiteral = Field(
+        ..., description="How converging THIS client ended (a leg result)"
+    )
     profile_bundle_id: Optional[str] = None
     profile_ids: list[str] = Field(default_factory=list)
     refusals: list[str] = Field(default_factory=list)
@@ -239,6 +285,8 @@ class ClientDeployResponse(BaseModel):
     ok: bool = Field(..., description="True iff every leg converged")
     client_id: str
     scope: Literal["client_profile_bundle"] = "client_profile_bundle"
-    status: str = Field(..., description="ProfileSyncStatus value")
+    status: ProfileSyncStatusLiteral = Field(
+        ..., description="Outcome of the run as a whole (an aggregate)"
+    )
     message: str = ""
     clients: list[ClientDeployLeg] = Field(default_factory=list)

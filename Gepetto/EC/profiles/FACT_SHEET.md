@@ -219,6 +219,42 @@ implies, so neither belongs there.
 
 ## Entry points
 
+**Service entry — `reconcile_client_bundle` (BL-152 AP-4, F152-09 #8).** The
+one thing a caller outside this package needs, re-exported from
+`Gepetto.EC.profiles` so a consumer imports the PACKAGE and never a module
+inside it.
+
+```python
+from Gepetto.EC.profiles import reconcile_client_bundle, BundleRefusal
+
+outcome = reconcile_client_bundle(
+    db_path=<path>, client_id="internal_2", deploy=<port or None>,
+)
+```
+
+It loads the bindings, **opens its own store from the db path**, enters
+through `reconcile_all(clients={client_id}, …)` — so the F152-01B authority
+gate and the per-device single-flight both apply — and answers a frozen
+`ClientBundleOutcome` carrying exactly one of `sync` (the reconciler's verdict,
+verbatim) or `refusal`.
+
+| Property | Why |
+|---|---|
+| **db PATH, not a store** | It is written to be run off an event loop by a caller that has one. A `sqlite3` connection belongs to the thread that made it; a connection handed in from the loop raises "SQLite objects created in a thread can only be used in that same thread". It opens its own and closes it with the `with`. |
+| **BLOCKING** | The caller owns the thread. `run_exclusive`/`to_thread` is the Router's business, not this package's. |
+| **`BindingError` → typed refusal** | `BundleRefusal.BINDING_FILE_UNREADABLE` + `detail`. A malformed `deployment_targets.yaml` is a real fault, but the caller asked a question and is owed a classified answer, not a traceback. A file that merely does not exist is already "this host deploys to nothing": an ordinary run in which every client is `UNBOUND`. |
+| **`deploy=` injected** | `None` means the real `device_agents.deploy.ops.deploy_profiles`, which opens ssh to a device. Every test replaces it. |
+| **Scope is the CLIENT** | The reconciler generates the client's COMPLETE desired release and ships it as one immutable bundle — which is how a profile deleted from the Registry actually leaves the device. There is no single-profile reconcile. |
+
+**Why it exists.** The Router's D6 route composed these four steps itself: it
+loaded the bindings, imported `BindingError` from
+`device_agents.deploy.binding` to classify what the loader raised, opened its
+own store and called `reconcile_all`. That put binding resolution and a deploy
+transport's failure vocabulary inside an HTTP layer — PL declined to certify
+the edge — and a second caller would have had to repeat all four correctly.
+The route now makes one call and does what an API layer is for: turn a typed
+outcome into a status code and a body.
+
 **Post-commit trigger.** `make_reconcile_hook(*, store, bindings_loader, budget,
 allow_dev_root, is_authoritative)` returns the `ReconcileHook` that `registry/cli.py` wires into
 `RegistryTooling` beside the snapshot hook. It reconciles

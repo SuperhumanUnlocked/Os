@@ -11,10 +11,11 @@
 # Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
-#   Factory mapping a Registry RuntimeInstance to a RuntimeProfileDTO.
-#   The DTO module itself stays purely structural (Pydantic-only, no
-#   domain imports); the Instance→DTO mapping lives here so the import
-#   graph is one-way: factory → DTO + RuntimeInstance.
+#   Factory mapping a Registry RuntimeInstance (+ its BL-152 DeployVerdict)
+#   to a RuntimeProfileDTO. The DTO module imports only the Router's own
+#   closed wire vocabularies from core/; no Registry or MK model reaches
+#   it. The Instance→DTO mapping lives here so the import graph is one-way:
+#   factory → DTO + RuntimeInstance.
 # Version: "0.1.0"
 # DocID: "dto-factory-001"
 # Visibility: "Visible"
@@ -23,10 +24,10 @@
 
 """Factory mapping ``RuntimeInstance`` rows to UI DTOs.
 
-The mapper is kept out of both the DTO module (``dtos/ui/runtime.py`` — purely
-structural) and the runtime loader (``config/runtimes_loader.py`` — projects the
-same rows into ``ProfileConfig`` for the launch path), so the import graph stays
-one-way.
+The mapper is kept out of both the DTO module (``dtos/ui/runtime.py`` — shapes
+and the Router's own closed enums, never a Registry or MK model) and the runtime
+loader (``config/runtimes_loader.py`` — projects the same rows into
+``ProfileConfig`` for the launch path), so the import graph stays one-way.
 
 Launch override and Registry UI-value columns are not projected: Device Agent
 resolve owns that contract, and the columns remain read-model facts until a
@@ -40,9 +41,12 @@ from typing import Iterable, Optional
 from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.MK.governance.models import Client
 
+from ...core.deploy_state import DeployVerdict
+
 from .runtime import (
     ActiveProfileDTO,
     ClientRuntimeStatusDTO,
+    DeployReasonDTO,
     RuntimeProfileDTO,
 )
 
@@ -52,10 +56,37 @@ from .runtime import (
 ACTIVE_RUNTIME_STATUSES: frozenset[str] = frozenset({"LOADING", "RUNNING", "ERROR"})
 
 
+def deploy_reason_dto(
+    verdict: Optional[DeployVerdict],
+) -> Optional[DeployReasonDTO]:
+    """Project a verdict's reason onto the wire, or `None` for no verdict.
+
+    The verdict spells "no such fact" as `""` because a NamedTuple with two
+    optional naming fields is cheaper to read with a fixed shape; the wire
+    spells it `null`. Translating here rather than in the DTO keeps
+    `runtime.py` free of the internal convention.
+    """
+    if verdict is None:
+        return None
+    return DeployReasonDTO(
+        code=verdict.reason,
+        source_code=verdict.source_code or None,
+        field=verdict.field or None,
+    )
+
+
 def runtime_instance_to_profile_dto(
     inst: RuntimeInstance,
+    verdict: Optional[DeployVerdict] = None,
 ) -> RuntimeProfileDTO:
-    """Map a Registry row to productive read-only profile/status facts."""
+    """Map a Registry row (+ its deploy verdict) to read-only UI facts.
+
+    `verdict` is the row's :class:`DeployVerdict`, already derived by the
+    caller — the mapper performs no I/O and asks no device, exactly as it
+    performs no Registry read. `None` means the derivation covered no such
+    row, and both deploy fields are then `null` together; it never means
+    "unknown", which is what `UNVERIFIED` is for.
+    """
 
     # Migration 007 made the column nullable; supply empty string so the
     # contract holds for not-yet-touched rows.
@@ -74,6 +105,9 @@ def runtime_instance_to_profile_dto(
 
         runtime_status=inst.runtime_status,
         runtime_status_since=status_since,
+
+        deploy_state=verdict.state if verdict is not None else None,
+        deploy_reason=deploy_reason_dto(verdict),
     )
 
 

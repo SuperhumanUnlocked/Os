@@ -35,7 +35,7 @@
 
 | Endpoint | Method | Purpose | Response |
 |----------|--------|---------|----------|
-| `/api/profiles` | GET | Read-only productive profile/status projection | `RuntimeProfileDTO[]` |
+| `/api/profiles` | GET | Read-only productive profile/status projection **+ derived deploy state** | `RuntimeProfileDTO[]`; 503 no store or no manager |
 | `/api/clients/{slot_id}/status` | GET | Per-slot active profile/status projection | `ClientRuntimeStatusDTO` |
 | `/api/profiles/deploy` | POST | Redeploy ONE client's **whole** profile bundle (D6) | `ClientDeployResponse`; 409 operation in progress, 503 no store/manager |
 
@@ -45,6 +45,49 @@ redeploy). `RuntimeProfileDTO`
 contains identity, display, `worker_capable`, lifecycle status, and the
 Assessment-owned read-only `kv_cache_budget_ui_max` operator ceiling. It does
 not project writable `*_ui_value` fields or other launch/UI-value columns.
+
+#### Deploy axis on `RuntimeProfileDTO` (BL-152 AP-4, D3)
+
+Two axes, separately sourced and neither derivable from the other.
+`runtime_status` is the per-profile LIFECYCLE axis, read from the Registry row.
+`deploy_state` + `deploy_reason` are the DEPLOY axis, **derived per request and
+never stored**: a deploy state is a statement about a device at an instant.
+
+| Field | Closed values |
+|---|---|
+| `deploy_state` | `NOT_GENERATABLE` · `UNVERIFIED` · `NOT_DEPLOYED` · `STALE` · `DEPLOYED` (`core/deploy_state.DeployState`), or `null` |
+| `deploy_reason` | `{code, source_code, field}` (`DeployReasonDTO`, `extra="forbid"`), or `null` |
+| `deploy_reason.code` | `REGISTRY_ROW_NOT_GENERATABLE` · `PROFILE_NOT_PROJECTABLE` · `CLIENT_UNBOUND` · `AGENT_UNREACHABLE` · `AGENT_TOO_OLD` · `REVISION_NOT_REPORTED` · `AGENT_INVENTORY_INCOMPLETE` · `PROFILE_ABSENT_ON_DEVICE` · `REVISION_MISMATCH` · `REVISION_MATCHES` (`core/deploy_state.DeployReason`) |
+
+Both are the enums themselves, not a restatement of their spellings, and both
+are **required of the producer with no default** — the same discipline the
+control axis on `RuntimeStatusUiDTO` follows. `source_code` / `field` are the
+producing layer's own code and the column it names (`REQUIRED_FIELD_NULL` /
+`dtype`, `REGISTRY_PROFILE_PROJECTION_ERROR` / `capabilities`); they are `null`
+where the reason alone is the whole answer, unlike the internal `DeployVerdict`
+which spells that `""`.
+
+`null` on **both** fields means the derivation covered no such row — an
+always-on runtime, or a row that left the Registry between the listing read and
+the derivation read. It never means "unknown": `UNVERIFIED` says that.
+
+**Read budget on the listing.** `RuntimeManager.get_profile_deploy_states()`
+issues **exactly ONE agent read per agent URL per request** — not one per
+profile — bounded by `DEFAULT_INVENTORY_TIMEOUT = 3.0 s`
+(`core/_inventory.py`). Nothing is cached: each request reads again. The budget
+is a ceiling on the ANSWER, not a condition for one — a device that does not
+reply in time yields `UNVERIFIED / AGENT_UNREACHABLE` for its profiles and the
+listing still returns **200** (AC9).
+
+**The two profile lists stay separate.** This route lists RAW Registry rows and
+looks the verdict up beside them; it is never a filter over the manager's
+projection. That is what keeps AC4 true: a row that cannot be generated or
+cannot be projected **stays listed**, carrying `NOT_GENERATABLE` and the field
+that names the problem, where a projection-backed listing would have dropped
+the rows the operator most needs to see.
+
+`can_start` is untouched (concept P1) and stays the scope-global heavy-slot
+predicate; a structural test fails if a deploy state ever enters it.
 
 ### Ollama Endpoints (`/api/ollama/*`)
 
@@ -223,7 +266,7 @@ projection_issue, read)` has no I/O, no clock and no manager state:
 | Input | Source |
 |---|---|
 | `row` | the raw Registry row (`RuntimeInstance`) |
-| `refusals` | `registry.generator.check_generatable(row)` — pure, but emitter-dependent, so the caller runs it |
+| `refusals` | `check_generatable(row)`, imported from the `registry.generator` **package** — pure, but emitter-dependent, so the caller runs it. ONE import, and deliberately nothing narrower: the package registers its own emitters (BL-152 AP-4), so the Router never names a runtime family and a third emitter needs no edit here. Until AP-4 this module imported `generator.vllm` and `generator.tensorrt` for their registration side effect, which PL declined to certify (CI-4/CI-9, F152-09 #4–6) |
 | `projection_issue` | the AP-2 `ProfileProjectionIssue` for that id, or `None` |
 | `read` | the `InventoryRead` for that row's device |
 
@@ -338,13 +381,16 @@ whose Spec on the device it cannot confirm. Agent 1.0.10 exists in the tree
 `deploy build --kind full` + `deploy deploy`.
 
 **Test seam.** `RuntimeManager(read_inventory=…)` injects the reader, beside
-the `observe=` seam it mirrors. Every router test suite that drives
-`load_profile` supplies one, and `test_deploy_gate.TestTheStartPathCannotReachTheNetwork`
-fails if a manager in such a suite omits it — without the seam a unit test
-would open a socket to whatever `agent_url` names.
+the `observe=` seam it mirrors. Every router test suite that reaches an
+inventory read supplies one — via `load_profile`, `deploy_verdict`,
+`deploy_refusal`, `get_profile_deploy_states`, or the `/api/profiles` listing —
+and `test_deploy_gate.TestTheDeviceReadingPathsCannotReachTheNetwork` fails if
+a manager in such a suite omits it. Without the seam a unit test would open a
+socket to whatever `agent_url` names.
 
-AP-4 is the remaining consumer: `get_last_deploy_refusal()` holds the typed
-verdict that last refused a start, and no DTO carries it yet.
+`get_last_deploy_refusal()` holds the typed verdict that last refused a start.
+No DTO carries it: AP-4 put the deploy axis on the LISTING instead, where every
+profile answers for itself rather than only the one that was refused last.
 
 #### Client bundle redeploy — `POST /api/profiles/deploy` (BL-152 AP-3B-2c, D6)
 
@@ -357,12 +403,38 @@ desired release and ships it as one immutable bundle — which is how a profile
 deleted from the Registry actually leaves the device. The response states it in
 `scope: "client_profile_bundle"`.
 
-**Enters through `reconcile_all(clients={client_id}, …)`, never
-`reconcile_client` and never `ops` directly.** Not a style preference: the
-F152-01B authority gate — *are these rows the Registry of the active state
-root?* — sits at the top of `reconcile_all`, and `reconcile_client` does not
-pass it. The AP-3B-1 per-device single-flight applies underneath. A structural
-test pins the call.
+**Enters through `EC.profiles.reconcile_client_bundle(db_path=…,
+client_id=…, deploy=…)` — ONE call, and nothing below it** (BL-152 AP-4
+WO-4a-L1, F152-09 #8). Loading the bindings, classifying what the loader
+raises, opening the store and reaching `reconcile_all` (never
+`reconcile_client`, which does not pass the F152-01B authority gate) are that
+package's composition; the AP-3B-1 per-device single-flight applies underneath.
+What is left on this side is what an API layer is for: turn the typed
+`ClientBundleOutcome` into a status code and a body —
+`BundleRefusal.BINDING_FILE_UNREADABLE` → **503** `{"error": "binding_error",
+…}`, otherwise the 200 response built from `outcome.sync`.
+
+Until AP-4 the route did all four steps itself and imported `BindingError`
+from `device_agents/deploy/binding.py` to classify the loader's failure. PL
+declined to certify that edge: binding resolution and a deploy transport's
+vocabulary do not belong in an HTTP layer. Structural tests pin both halves —
+the route calls the entry and nothing lower, imports nothing from
+`Gepetto.EC.device_agents`, and imports exactly `Gepetto.EC.profiles` (the
+package, never a module inside it); the entry still enters through
+`reconcile_all`.
+
+**Concurrency authority precedes request-specific validation** (PM ruling
+2026-09-20). The binding load runs inside the worker, so the slot is asked
+first: with a malformed `deployment_targets.yaml`, a **busy** slot answers
+**409** `operation_in_progress` and the file is never opened, while the **same**
+request with a free slot answers **503** `binding_error`. This route asks for an
+exclusive operation, so "you cannot have the slot" is a true and complete answer
+that costs nothing to give; "your binding file is malformed" is a verdict about
+work this caller was never going to be allowed to start, and reporting it while
+another operation holds the slot would send an operator to fix a file that was
+not the reason they were refused. Pinned from one malformed file, both halves,
+by `test_client_deploy.py::TestExclusionWithHeavyOperations::`
+`test_the_slot_is_asked_before_the_binding_file_is_read`.
 
 **Exclusive with Heavy start and stop through the ONE existing operation
 slot**, not a second lock: `RuntimeManager.run_exclusive()` claims
@@ -392,17 +464,34 @@ nobody reads, the failure this BL has spent three WOs removing. The work is
 bounded and runs off-loop, so holding the request open costs the caller its
 wait and costs the Router nothing.
 
-**Typed outcomes, no 500 for an answer.** The response carries
-`ProfileSyncStatus` as `status` and `ClientSyncStatus` per leg, verbatim from
-the reconciler. An unknown client, an absent binding and a non-authoritative
-Registry are all **200** with a typed body (`no clients in the universe`,
-`UNBOUND`, `NOT_STATE_ROOT_REGISTRY`) — they are answers, not faults. Only a
-malformed `deployment_targets.yaml` is a 503.
+**Typed outcomes, no 500 for an answer.** The response carries the
+reconciler's `ProfileSyncStatus` values as `status` and its `ClientSyncStatus`
+values per leg. Since AP-4 WO-4a both are **closed** — `ProfileSyncStatusLiteral`
+/ `ClientSyncStatusLiteral` in `config/runtimes_schema.py` — where they were
+bare `str` annotated with the enum's name; an invalid status can no longer
+reach a client, and the wire values are unchanged.
+
+They are `Literal`s rather than the imported enums **on purpose**: importing
+`EC.profiles.contracts` here would make a Router config module a foreign
+consumer of the `Gepetto/EC/profiles/` capability root, which is a
+cross-capability production edge needing a reviewed disposition in
+`E3/quality/tests/test_consumer_containment.py`. `test_client_deploy.py::`
+`TestTheDeployStatusVocabularyIsClosed` welds each `Literal` to its enum — a
+member added, removed or renamed fails there — and imports the enums from the
+test side, which the containment graph does not count.
+
+An unknown client, an absent binding and a non-authoritative Registry are all
+**200** with a typed body (`no clients in the universe`, `UNBOUND`,
+`NOT_STATE_ROOT_REGISTRY`) — they are answers, not faults. Only a malformed
+`deployment_targets.yaml` is a 503.
 
 **No UI DTO.** `ClientDeployRequest` / `ClientDeployResponse` live in
 `config/runtimes_schema.py` with the other non-UI operator models, not under
-`dtos/ui`: no panel renders this and AP-4 owns that decision. The route is not
-in the `UI_STABLE_ENDPOINTS` allowlist and is not a Class-A UI endpoint.
+`dtos/ui`. The route is not in the `UI_STABLE_ENDPOINTS` allowlist and is not a
+Class-A UI endpoint. AP-4 WO-4a left that as it is: moving the models under
+`dtos/ui` to register them would make every future edit to them a
+`cross.ui_dto_discipline` trigger, and the UI WO has not yet decided whether a
+panel calls this route at all.
 
 **⚠ PRECONDITION F152-05 — loopback-only control surface.** This is an
 **unauthenticated** control action that reaches a device over ssh, using the

@@ -231,27 +231,14 @@ RELATIONS = (('ec_bootstrap.start_decision_core',
   'WIRING',
   'Consumer asserts Registry-backed identity, lifecycle, generated release, governance binding or '
   'restore-result projection.'),
- ('ec_registry.instance_lifecycle_authority',
-  'Gepetto/EC/registry/generator/core.py',
-  'Gepetto/EC/profiles/reconcile.py',
-  'Gepetto/EC/profiles/tests/test_reconcile.py',
-  'WIRING',
-  'Consumer asserts Registry-backed identity, lifecycle, generated release, governance binding or '
-  'restore-result projection.'),
- ('ec_registry.instance_lifecycle_authority',
-  'Gepetto/EC/registry/generator/tensorrt.py',
-  'Gepetto/EC/profiles/reconcile.py',
-  'Gepetto/EC/profiles/tests/test_reconcile.py',
-  'WIRING',
-  'Consumer asserts Registry-backed identity, lifecycle, generated release, governance binding or '
-  'restore-result projection.'),
- ('ec_registry.instance_lifecycle_authority',
-  'Gepetto/EC/registry/generator/vllm.py',
-  'Gepetto/EC/profiles/reconcile.py',
-  'Gepetto/EC/profiles/tests/test_reconcile.py',
-  'WIRING',
-  'Consumer asserts Registry-backed identity, lifecycle, generated release, governance binding or '
-  'restore-result projection.'),
+ # BL-152 AP-4 WO-4a-L2. The three rows that stood here —
+ # `profiles/reconcile.py` <- `generator/{core,vllm,tensorrt}.py` — are RETIRED.
+ # The reconciler named two concrete emitters to register them; the generator
+ # package owns registration now, so the three edges collapsed into the single
+ # package edge reviewed in BL152_RELATIONS below. Removed rather than left
+ # standing: a reviewed row for an import nobody performs is a certification of
+ # nothing, and `test_no_new_external_production_relation_can_hide_behind_
+ # complete_true` reports it as stale.
  ('ec_registry.instance_lifecycle_authority',
   'Gepetto/EC/registry/models.py',
   'Gepetto/EC/router/config/runtimes_loader.py',
@@ -552,6 +539,86 @@ INTERNAL_RELATIONS = (('s1.workspace_root_isolation',
   'WIRING',
   'The hub must preserve validation failures instead of treating them as successful execution.'))
 RELATIONS += INTERNAL_RELATIONS
+
+# BL-152 AP-4 (F152-09), PL certification 2026-09-20 + addendum. Every
+# cross-capability edge the BL leaves, reviewed as the boundary it should be
+# rather than as the one the concept happened to produce. Two of the original
+# eight were NOT certified and are gone rather than listed here: the Router no
+# longer names concrete emitters (it asks the generator PACKAGE), and the D6
+# route no longer imports `device_agents.deploy.binding` (it asks one
+# `EC.profiles` entry). WO-4a-L1 narrowed them; these rows certify what is left.
+#
+# Each selector is a consumer-side test that asserts the RELATION, not merely a
+# suite that touches the consumer -- what each one proves is stated in its
+# reason, and `test_losing_foreign_assertions_is_red` fails if the member that
+# covers it ever stops existing.
+BL152_RELATIONS = (
+    ('ec_profiles.desired_release_convergence',
+     'Gepetto/EC/profiles/contracts.py',
+     'Gepetto/EC/registry/cli.py',
+     'Gepetto/EC/registry/tests/test_reconcile_authority.py::TestHookSelection',
+     'WIRING',
+     'The Registry write hook reports its outcome in the reconciler vocabulary: a non-authoritative database '
+     'must answer the typed ClientSyncStatus.NOT_STATE_ROOT_REGISTRY and ProfileSyncStatus.DEGRADED, not a '
+     'message the writer parses.'),
+    ('ec_registry.instance_lifecycle_authority',
+     'Gepetto/EC/registry/store.py',
+     'Gepetto/EC/profiles/reconcile.py',
+     'Gepetto/EC/profiles/tests/test_reconcile_authority.py::TestReconcileAllIsBoundToTheAuthorityRule',
+     'WIRING',
+     'One authority check for every reconcile entry: the gate must read the Registry own '
+     'store.is_state_root_registry and not a private copy -- the class patches exactly that function and '
+     'proves the reconciler moves with it, generating and deploying nothing when it says no.'),
+    ('ec_registry.instance_lifecycle_authority',
+     'Gepetto/EC/registry/launch_schema.py',
+     'Gepetto/EC/router/core/deploy_state.py',
+     'Gepetto/EC/router/tests/test_deploy_state.py::TestTheStateReasonMatrix',
+     'WIRING',
+     'DEPLOYED/STALE is a comparison against launch_schema.profile_revision(row) and not against a second '
+     'digest of the Router own: the matrix pins that the desired revision defaults to the row own computed '
+     'value.'),
+    ('ec_registry.instance_lifecycle_authority',
+     'Gepetto/EC/registry/generator/__init__.py',
+     'Gepetto/EC/router/core/runtime_manager.py',
+     'Gepetto/EC/router/tests/test_deploy_gate.py::TestTheInTaskGate',
+     'WIRING',
+     'The start gate refuses NOT_GENERATABLE on the generator own verdict, carrying the generator own refusal '
+     'code and named field; the Router asks the PACKAGE and names no emitter, so a second runtime family '
+     'answers with its own verdict instead of UNSUPPORTED_RUNTIME.'),
+    ('ec_registry.instance_lifecycle_authority',
+     'Gepetto/EC/registry/generator/__init__.py',
+     'Gepetto/EC/profiles/reconcile.py',
+     'Gepetto/EC/profiles/tests/test_reconcile.py::TestRefusalBlocksTheRemoteCall',
+     'WIRING',
+     'A release that does not fully generate reaches no device: the reconciler decision is the generator '
+     'verdict, so a REQUIRED_FIELD_NULL row stops the whole client before any remote call and reports no '
+     'bundle identity.'),
+    ('ec_profiles.desired_release_convergence',
+     'Gepetto/EC/profiles/__init__.py',
+     'Gepetto/EC/router/api/profiles.py',
+     'Gepetto/EC/router/tests/test_client_deploy.py::TestTypedOutcomes',
+     'WIRING',
+     'D6 has no second deploy implementation: the route answers the reconciler own ProfileSyncStatus and '
+     'per-leg ClientSyncStatus verbatim, through the one EC.profiles bundle entry, for every outcome class '
+     'the reconciler can produce.'),
+)
+RELATIONS += BL152_RELATIONS
+
+REQUIRED_WIRING.update({
+    'ec_profiles.desired_release_convergence': REQUIRED_WIRING[
+        'ec_profiles.desired_release_convergence'
+    ] + [
+        'Gepetto/EC/registry/tests/test_reconcile_authority.py::TestHookSelection',
+        'Gepetto/EC/router/tests/test_client_deploy.py::TestTypedOutcomes',
+    ],
+    'ec_registry.instance_lifecycle_authority': REQUIRED_WIRING[
+        'ec_registry.instance_lifecycle_authority'
+    ] + [
+        'Gepetto/EC/profiles/tests/test_reconcile_authority.py::TestReconcileAllIsBoundToTheAuthorityRule',
+        'Gepetto/EC/router/tests/test_deploy_state.py::TestTheStateReasonMatrix',
+        'Gepetto/EC/router/tests/test_deploy_gate.py::TestTheInTaskGate',
+    ],
+})
 TRIGGER_PINS.update({'m2.action_vocabulary': ('Gepetto/M2/flow/action_registry.py',
                           'Gepetto/M2/flow/tests/test_action_registry.py'),
  'm2.confirmation_lifecycle': ('Gepetto/M2/flow/confirmation_hub.py',

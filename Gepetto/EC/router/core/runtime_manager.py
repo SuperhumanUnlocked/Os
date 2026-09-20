@@ -193,10 +193,12 @@ class RuntimeManager:
         manager's agent_url, so no new configuration is introduced.
         read_inventory: async (agent_url, *, timeout) -> InventoryRead, the
         device's profile inventory. Injected for the same reason `observe` is,
-        and it matters more: since BL-152 AP-3B-2b the START PATH reads it, so
-        a test that drives `load_profile` without supplying one would open a
-        socket to whatever `agent_url` names. `TestTheStartPathCannotReachTheNetwork`
-        makes omitting it a test failure rather than a habit.
+        and it matters more: since BL-152 AP-3B-2b the START PATH reads it and
+        since AP-4 the PROFILE LISTING does too, so a test that drives
+        `load_profile` or `GET /api/profiles` without supplying one would open
+        a socket to whatever `agent_url` names.
+        `TestTheDeviceReadingPathsCannotReachTheNetwork` makes omitting it a
+        test failure rather than a habit.
         """
         self.config = config
         self._agent_url = agent_url
@@ -1268,12 +1270,14 @@ class RuntimeManager:
         path both go through it, so the listing and the gate cannot disagree
         about the same row at the same instant.
         """
-        # Importing an emitter module is what REGISTERS it — the generator's
-        # own convention. Without these `check_generatable` answers
-        # UNSUPPORTED_RUNTIME for every row.
-        import Gepetto.EC.registry.generator.tensorrt  # noqa: F401
-        import Gepetto.EC.registry.generator.vllm  # noqa: F401
-        from Gepetto.EC.registry.generator.core import check_generatable
+        # ONE import, from the PACKAGE, and deliberately nothing more. The
+        # generator package registers its own emitters (BL-152 AP-4), so this
+        # is complete on its own and stays complete when a third runtime
+        # family is added. The Router must not name a concrete emitter: it
+        # asks whether a row generates, and which families exist is the
+        # Registry's business, not a fact the Router is entitled to hold
+        # (CI-4/CI-9, PL certification F152-09).
+        from Gepetto.EC.registry.generator import check_generatable
 
         issues = {
             issue.runtime_profile_id: issue

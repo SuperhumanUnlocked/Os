@@ -32,4 +32,20 @@ committed change without knowing who converges it. Putting the
 announcement vocabulary in the reconciling package keeps that direction
 one-way — `registry` imports `profiles.contracts`, never the reverse, and
 `persistence` is on neither side of it (concept R14).
+
+PUBLIC SURFACE (BL-152 AP-4, F152-09). `reconcile_client_bundle` is what a
+caller outside this package asks for "converge this client's device". It is
+re-exported here so a consumer imports the PACKAGE and not a module inside it:
+the composition of binding load, store lifetime, authority gate and deploy
+port is this package's business, and a consumer that reached past this line
+would be re-implementing it — which is exactly what the Router's D6 route was
+doing before this AP.
 """
+from Gepetto.EC.profiles.contracts import BundleRefusal, ClientBundleOutcome
+from Gepetto.EC.profiles.reconcile import reconcile_client_bundle
+
+__all__ = [
+    "BundleRefusal",
+    "ClientBundleOutcome",
+    "reconcile_client_bundle",
+]

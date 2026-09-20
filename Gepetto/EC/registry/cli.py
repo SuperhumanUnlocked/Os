@@ -988,16 +988,14 @@ def cmd_generate(args: argparse.Namespace) -> int:
     Exit 0 only when every selected profile generated. `--dry-run` runs
     every check and renders every byte without writing.
     """
+    # One import, from the PACKAGE. Registration is the generator's own
+    # business since BL-152 AP-4, so naming the emitter modules here would be
+    # a second place that has to remember a third family exists.
     from Gepetto.EC.registry.generator import (
         GenerationError,
         generate_client_release,
         verify_specs,
     )
-    # Importing an emitter module registers it. Explicit, not discovered:
-    # a family whose module is not imported must refuse loudly rather than
-    # be silently absent from the release.
-    import Gepetto.EC.registry.generator.tensorrt  # noqa: F401
-    import Gepetto.EC.registry.generator.vllm  # noqa: F401
 
     with RegistryStore(args.db) as store:
         rows = [

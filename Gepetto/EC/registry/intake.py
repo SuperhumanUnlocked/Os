@@ -61,13 +61,12 @@ from typing import Any, Optional
 
 import yaml
 
-# Importing an emitter module registers it. Intake asks `check_generatable`
-# whether a candidate would generate, and that question has no meaning
-# against an empty emitter table: an unregistered family answers
-# UNSUPPORTED_RUNTIME for every row, so a missing import here would refuse
-# every vLLM profile in the name of a check that never ran.
-import Gepetto.EC.registry.generator.tensorrt  # noqa: F401
-import Gepetto.EC.registry.generator.vllm  # noqa: F401
+# The generator package registers its own emitters (BL-152 AP-4), so this one
+# import is the whole dependency. It used to be three, with intake naming the
+# concrete families: against an empty emitter table `check_generatable` answers
+# UNSUPPORTED_RUNTIME for every row, so a forgotten import here would have
+# refused every vLLM profile in the name of a check that never ran. That risk
+# now belongs to the package that owns the emitters.
 from Gepetto.EC.registry.generator import check_generatable
 from Gepetto.EC.registry.launch_schema import (
     INTAKE_NOT_WRITABLE,

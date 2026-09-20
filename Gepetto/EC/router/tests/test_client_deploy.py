@@ -47,9 +47,11 @@ import json
 import time
 from pathlib import Path
 from types import SimpleNamespace
+from typing import get_args
 
 import pytest
 from fastapi import HTTPException
+from pydantic import ValidationError
 
 from Gepetto.EC.device_agents.deploy import single_flight
 from Gepetto.EC.device_agents.deploy.ops import (
@@ -68,9 +70,14 @@ from Gepetto.EC.registry.test_support import apply_registry_migrations
 from Gepetto.EC.router.api import heavy as heavy_module
 from Gepetto.EC.router.api import profiles as profiles_module
 from Gepetto.EC.router.config.runtimes_schema import (
+    ClientDeployLeg,
     ClientDeployRequest,
+    ClientDeployResponse,
+    ClientSyncStatusLiteral,
     ControlState,
+    ProfileSyncStatusLiteral,
 )
+from Gepetto.EC.router.core.deploy_state import DeployReason, DeployState
 from Gepetto.EC.router.core.runtime_manager import (
     RuntimeManager,
 )
@@ -127,31 +134,77 @@ class TestTheDeployRouteCannotReachADevice:
         )
         assert self._modules(), "the scanner found no module to check"
 
-    def test_the_route_calls_reconcile_all_and_never_a_lower_layer(self):
-        """MUST 2: the F152-01B authority gate lives at the top of
-        `reconcile_all`. `reconcile_client` does NOT pass it, and a direct
-        `ops` call passes neither it nor the per-device single-flight."""
-        source = (
-            TESTS.parent / "api" / "profiles.py"
-        ).read_text(encoding="utf-8")
+    def _calls_in(self, source: str, function: str) -> set[str]:
         tree = ast.parse(source)
         node = next(
             n for n in ast.walk(tree)
             if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
-            and n.name == "deploy_client_profiles"
+            and n.name == function
         )
-        called = {
+        return {
             n.func.id for n in ast.walk(node)
             if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
         } | {
             n.func.attr for n in ast.walk(node)
             if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
         }
-        assert "reconcile_all" in called, called
-        assert "reconcile_client" not in called, (
-            "the route reaches past the authority gate"
+
+    def test_the_route_calls_the_profiles_entry_and_never_a_lower_layer(self):
+        """AP-4 WO-4a-L1. The route used to call `reconcile_all` itself, with
+        the binding load and its `device_agents` failure vocabulary inline;
+        that boundary was not certified (F152-09 #8). It now makes ONE call,
+        and the composition below it belongs to `EC.profiles`."""
+        called = self._calls_in(
+            (TESTS.parent / "api" / "profiles.py").read_text(encoding="utf-8"),
+            "deploy_client_profiles",
         )
-        assert "deploy_profiles" not in called
+        assert "reconcile_client_bundle" in called, called
+        for lower in ("reconcile_all", "reconcile_client", "deploy_profiles",
+                      "load_bindings_or_empty", "list_bindings"):
+            assert lower not in called, (
+                f"the route reaches past its service entry: {lower}"
+            )
+
+    def test_the_profiles_entry_still_passes_the_authority_gate(self):
+        """The property the retired half of this test protected, held where it
+        now lives: the F152-01B gate is at the top of `reconcile_all`, and
+        `reconcile_client` does NOT pass it — a direct `ops` call passes
+        neither it nor the per-device single-flight."""
+        import Gepetto.EC.profiles.reconcile as reconcile_module
+
+        called = self._calls_in(
+            Path(reconcile_module.__file__).read_text(encoding="utf-8"),
+            "reconcile_client_bundle",
+        )
+        assert "reconcile_all" in called, called
+        assert "reconcile_client" not in called, called
+        assert "deploy_profiles" not in called, called
+
+    def test_the_route_module_imports_no_device_agents_anything(self):
+        """F152-09 #8, held positively and where the ledger measures it: the
+        IMPORTS of the module, not its prose. Binding resolution and its
+        failure classification live below the API; an import here would put a
+        deploy transport's vocabulary back inside an HTTP layer."""
+        source = (
+            TESTS.parent / "api" / "profiles.py"
+        ).read_text(encoding="utf-8")
+        imported = set()
+        for node in ast.walk(ast.parse(source)):
+            if isinstance(node, ast.ImportFrom) and node.module:
+                imported.add(node.module)
+            elif isinstance(node, ast.Import):
+                imported.update(alias.name for alias in node.names)
+
+        offenders = sorted(
+            name for name in imported
+            if name.startswith("Gepetto.EC.device_agents")
+        )
+        assert offenders == [], offenders
+        # And exactly one import from the profiles package, at the package.
+        profiles = sorted(
+            name for name in imported if name.startswith("Gepetto.EC.profiles")
+        )
+        assert profiles == ["Gepetto.EC.profiles"], profiles
 
     def test_the_default_deploy_port_is_the_real_one(self):
         """Non-vacuity for the guard: `None` really does mean production ssh,
@@ -430,6 +483,62 @@ class TestExclusionWithHeavyOperations:
         finally:
             await task
 
+    async def test_the_slot_is_asked_before_the_binding_file_is_read(
+        self, wired, monkeypatch
+    ):
+        """Concurrency authority precedes request-specific validation.
+
+        PM ruling 2026-09-20, recorded because AP-4 WO-4a-L1 moved the binding
+        load into `EC.profiles.reconcile_client_bundle` — which is the worker,
+        so it now runs INSIDE the operation slot rather than ahead of it. The
+        same request therefore answers differently depending on the slot, and
+        that ordering is the accepted one: this route asks for an EXCLUSIVE
+        operation, so "you cannot have the slot" is a true and complete answer
+        that costs nothing to give, while "your binding file is malformed" is
+        a verdict about work this caller was never going to be allowed to
+        start. Reporting the second while the first holds would tell an
+        operator to go and fix a file that was not the reason they were
+        refused.
+
+        Both halves are asserted from ONE malformed binding file, because the
+        claim is about the ordering and not about either answer alone.
+        """
+        from Gepetto.EC.device_agents.deploy.binding import BindingError
+
+        def boom():
+            raise BindingError("two targets claim client_id 'internal_2'")
+
+        monkeypatch.setattr(
+            "Gepetto.EC.profiles.reconcile.load_bindings_or_empty", boom
+        )
+
+        # 1. Slot busy: the concurrency answer wins, and the binding file is
+        #    never opened.
+        async def occupy():
+            await asyncio.sleep(0.3)
+
+        task = asyncio.create_task(occupy())
+        wired.manager.set_active_task(task)
+        try:
+            with pytest.raises(HTTPException) as busy:
+                await _deploy()
+            assert busy.value.status_code == 409
+            assert busy.value.detail["error"] == "operation_in_progress"
+        finally:
+            await task
+
+        # 2. Slot free, SAME request: the binding error is reported, and the
+        #    503 body is exactly what it was before the load moved.
+        with pytest.raises(HTTPException) as free:
+            await _deploy()
+        assert free.value.status_code == 503
+        assert free.value.detail == {
+            "error": "binding_error",
+            "client_id": CLIENT,
+            "message": "two targets claim client_id 'internal_2'",
+        }
+        assert wired.port.calls == [], "a refused deploy still reached a device"
+
     async def test_two_deploys_exclude_each_other(self, wired):
         wired.port.delay = 0.3
         first = asyncio.create_task(_deploy())
@@ -539,11 +648,60 @@ class TestTheRouterStaysResponsive:
 # Nothing else moved
 # =====================================================================
 
+class TestTheDeployStatusVocabularyIsClosed:
+    """WO-4a MUST 4. The response statuses are closed, and stay the
+    reconciler's.
+
+    `runtimes_schema` spells the two vocabularies as `Literal` instead of
+    importing the enums, to avoid making a Router config module a foreign
+    consumer of the `Gepetto/EC/profiles/` capability root. That choice is only
+    honest if the restatement cannot drift, which is what this pins: a member
+    added to, removed from or renamed in either enum fails HERE, in the suite
+    that owns the route, rather than silently on the wire.
+
+    The import below costs nothing structurally — the consumer-containment
+    graph skips test modules — which is precisely why the duplication is
+    affordable.
+    """
+
+    def test_the_leg_status_literal_is_exactly_client_sync_status(self):
+        assert set(get_args(ClientSyncStatusLiteral)) == {
+            member.value for member in ClientSyncStatus
+        }
+
+    def test_the_aggregate_status_literal_is_exactly_profile_sync_status(self):
+        assert set(get_args(ProfileSyncStatusLiteral)) == {
+            member.value for member in ProfileSyncStatus
+        }
+
+    def test_an_invented_status_is_refused_on_both_fields(self):
+        """Non-vacuity: the closure has to actually refuse something."""
+        with pytest.raises(ValidationError):
+            ClientDeployLeg(client_id=CLIENT, status="PROBABLY_FINE")
+        with pytest.raises(ValidationError):
+            ClientDeployResponse(
+                ok=True, client_id=CLIENT, status="PROBABLY_FINE",
+            )
+
+    def test_the_schema_module_stays_out_of_the_profiles_capability(self):
+        """The reason the Literal exists. An import here would be a
+        cross-capability production edge needing an E3-owned disposition."""
+        source = (
+            TESTS.parent / "config" / "runtimes_schema.py"
+        ).read_text(encoding="utf-8")
+        assert "Gepetto.EC.profiles" not in source
+
+
 class TestNothingElseChanged:
 
-    async def test_the_listing_route_is_untouched(self, wired):
+    async def test_the_listing_route_still_lists_the_same_rows(self, wired):
+        """AP-4 added the deploy axis to this route; it did not change WHICH
+        rows it serves. The agent is unreachable here (`unreachable_reader`),
+        which is exactly the case that must still list everything."""
         served = await profiles_module.get_profiles()
         assert [p.profile_id for p in served] == [PROFILE]
+        assert served[0].deploy_state is DeployState.UNVERIFIED
+        assert served[0].deploy_reason.code is DeployReason.AGENT_UNREACHABLE
 
     def test_no_ui_dto_was_added_or_changed(self):
         """MUST 6. The operator control models live with the other non-UI

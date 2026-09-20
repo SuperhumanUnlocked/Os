@@ -364,6 +364,52 @@ class ProfileSyncResult:
         )
 
 
+class BundleRefusal(str, Enum):
+    """Why a client-bundle reconcile was not ATTEMPTED at all.
+
+    Closed, and deliberately not a `ClientSyncStatus`: those describe how
+    converging a client ENDED, and every one of them presupposes that the run
+    got far enough to have a client universe. A binding file that will not
+    parse is a fault in the question, not an answer to it, and folding it into
+    the leg vocabulary would put a machine fault where a caller reads device
+    outcomes.
+
+    One member today. It is an enum rather than a bool so the second reason —
+    whatever it turns out to be — arrives as a value here rather than as a
+    string somebody parses (CI-5).
+    """
+
+    BINDING_FILE_UNREADABLE = "BINDING_FILE_UNREADABLE"
+
+
+@dataclass(frozen=True)
+class ClientBundleOutcome:
+    """The answer to "reconcile this client's whole profile bundle".
+
+    Exactly one of `sync` and `refusal` is set. `sync` is the reconciler's own
+    verdict, carried verbatim — this type adds no judgement to it. `refusal`
+    means nothing was generated, nothing was shipped and no device was
+    contacted, so there is no sync result to report and inventing an empty one
+    would read as a run that found nothing to do.
+    """
+
+    client_id: str
+    sync: Optional[ProfileSyncResult] = None
+    refusal: Optional[BundleRefusal] = None
+    detail: str = ""
+
+    def __post_init__(self) -> None:
+        if (self.sync is None) == (self.refusal is None):
+            raise ValueError(
+                "ClientBundleOutcome carries exactly one of sync / refusal"
+            )
+
+    @property
+    def attempted(self) -> bool:
+        """Whether the reconciler ran. False means the request never started."""
+        return self.refusal is None
+
+
 @runtime_checkable
 class ReconcileHook(Protocol):
     """The post-commit seam: one committed change in, one answer out.

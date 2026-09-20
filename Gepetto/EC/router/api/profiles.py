@@ -13,7 +13,10 @@ Owner: "Mirko Kubin"
 Maturity: "3 - Stable"
 Status: "Active"
 Summary: >
-  GET /api/profiles — list of RuntimeProfileDTO for the runtime-launch UI.
+  GET /api/profiles — list of RuntimeProfileDTO for the runtime-launch UI,
+  each row carrying its derived BL-152 deploy state and reason (one bounded
+  agent read per agent URL per request).
+  POST /api/profiles/deploy — redeploy ONE client's whole profile bundle.
   Distinct from /api/heavy/profiles, which keeps the HeavyProfileResponse
   contract for its existing consumers.
 DocID: "api-profiles-001"
@@ -73,8 +76,12 @@ _runtime_manager = None
 
 
 def set_runtime_manager(manager) -> None:
-    """Inject (or reset) the RuntimeManager this router uses for the operation
-    slot. Called from service.py during startup."""
+    """Inject (or reset) the RuntimeManager this router uses.
+
+    Two callers need it: `POST /api/profiles/deploy` claims the operation slot
+    through it, and `GET /api/profiles` derives deploy state through it.
+    Called from service.py during startup.
+    """
     global _runtime_manager
     _runtime_manager = manager
 
@@ -111,15 +118,48 @@ async def get_profiles() -> List[RuntimeProfileDTO]:
     comes from the Agent, and it carries no KV-cache or context surface, so it
     has no RuntimeProfileDTO projection. What remains is what the panel can
     actually start and stop.
+
+    DEPLOY STATE IS DERIVED HERE, per request and never stored (BL-152 D3).
+    `get_profile_deploy_states` issues exactly ONE agent read per agent URL for
+    the whole listing — not one per profile — bounded by the 3.0 s inventory
+    budget. That budget is a ceiling on the answer, not a condition for it: the
+    reader is total, so an agent that does not reply in time yields
+    `UNVERIFIED / AGENT_UNREACHABLE` for every profile of that device and this
+    listing still returns 200 (AC9).
+
+    THE TWO PROFILE LISTS STAY SEPARATE. This route still reads RAW Registry
+    rows, and the derivation is a lookup beside them — never a filter over
+    them. That is what keeps AC4 true: a row that cannot be generated or
+    cannot be projected is STILL LISTED, carrying `NOT_GENERATABLE` and the
+    field that names the problem. A listing built from the manager's projected
+    profiles would drop exactly the rows the operator most needs to see.
+
+    A row the derivation did not cover answers `null` on both deploy fields —
+    an always-on runtime, or a row that left the Registry between the two
+    reads. `null` is "no deploy axis here", never "unknown"; `UNVERIFIED` is
+    how not-knowing is said.
+
+    Errors:
+    - 503: the Router has no Registry store, or no runtime manager to derive
+      deploy state with. A listing that silently dropped the deploy axis
+      because the manager was missing would be indistinguishable from a
+      Registry full of always-on rows.
     """
     store = _get_store()
+    manager = _get_manager()
+
     instances = store.list_instances()
+    verdicts = await manager.get_profile_deploy_states()
 
     result: List[RuntimeProfileDTO] = []
     for inst in instances:
         if inst.runtime == "ollama":
             continue
-        result.append(runtime_instance_to_profile_dto(inst))
+        result.append(
+            runtime_instance_to_profile_dto(
+                inst, verdicts.get(inst.runtime_profile_id)
+            )
+        )
 
     return result
 
@@ -209,11 +249,15 @@ async def deploy_client_profiles(
     OFF the event loop, so holding the request open costs this caller its wait
     and costs the Router nothing.
 
-    ENTERS THROUGH `reconcile_all`, never `reconcile_client` and never `ops`
-    directly. That is not a stylistic preference: the F152-01B authority gate
-    — *are these rows the Registry of the active state root?* — sits at the
-    top of `reconcile_all`, and `reconcile_client` does not pass it. The
-    per-device single-flight (AP-3B-1) applies underneath either way.
+    ENTERS THROUGH `EC.profiles.reconcile_client_bundle` — ONE call, and
+    deliberately nothing below it. Loading the bindings, classifying what the
+    loader raises, opening the store and reaching `reconcile_all` (never
+    `reconcile_client`, which does not pass the F152-01B authority gate) are
+    all that package's composition. This route used to perform them itself,
+    which put binding resolution and `device_agents`' failure vocabulary
+    inside an HTTP layer; PL declined to certify that boundary (F152-09 #8).
+    What is left here is what an API layer is for: turn a typed outcome into a
+    status code and a body.
 
     EXCLUSIVE with Heavy start and stop through the one operation slot, held
     for the entire reconcile. While this runs, `/api/heavy/load` and `/stop`
@@ -228,55 +272,28 @@ async def deploy_client_profiles(
       200 body (`UNBOUND`, `NOT_STATE_ROOT_REGISTRY`, ...), because they are
       answers rather than faults.
     """
-    from Gepetto.EC.device_agents.deploy.binding import BindingError
-    from Gepetto.EC.profiles.reconcile import load_bindings_or_empty, reconcile_all
+    from Gepetto.EC.profiles import BundleRefusal, reconcile_client_bundle
 
     manager = _get_manager()
     client_id = request.client_id
 
     # The DB PATH, not the store. A `sqlite3` connection belongs to the thread
-    # that made it, and the reconcile below runs in a worker thread — handing
-    # it this module's injected connection raises
-    # "SQLite objects created in a thread can only be used in that same
-    # thread", in production exactly as in a test. So the work opens its own
-    # connection to the same file, which is what every other out-of-process
-    # reconcile entry already does.
+    # that made it, and the bundle reconcile below runs in a worker thread —
+    # handing it this module's injected connection raises "SQLite objects
+    # created in a thread can only be used in that same thread", in production
+    # exactly as in a test. `reconcile_client_bundle` opens its own connection
+    # to the same file, which is what every other out-of-process reconcile
+    # entry already does.
     db_path = _get_store().db_path
 
-    try:
-        bindings = load_bindings_or_empty()
-    except BindingError as e:
-        # A malformed binding file is a real fault and the reconciler would
-        # raise on it. Reported as a refusal rather than a 500: the operator
-        # asked a question and is owed a classified answer.
-        raise HTTPException(
-            status_code=503,
-            detail={
-                "error": "binding_error",
-                "client_id": client_id,
-                "message": str(e),
-            },
-        ) from e
-
     def work():
-        """The blocking reconcile. Runs in a worker thread, never on the loop.
-
-        Opens its own read connection for the reason above, and closes it with
-        the `with`: a connection left open in a pool thread outlives the
-        request that needed it.
-        """
-        from Gepetto.EC.registry.store import RegistryStore
-
-        with RegistryStore(db_path) as thread_store:
-            return reconcile_all(
-                store=thread_store,
-                bindings=bindings,
-                clients={client_id},
-                deploy=_deploy_port,
-            )
+        """The blocking bundle reconcile. In a worker thread, never the loop."""
+        return reconcile_client_bundle(
+            db_path=db_path, client_id=client_id, deploy=_deploy_port,
+        )
 
     try:
-        sync = await manager.run_exclusive(
+        outcome = await manager.run_exclusive(
             f"deploy client {client_id}", work
         )
     except OperationInProgress as e:
@@ -289,7 +306,20 @@ async def deploy_client_profiles(
             },
         ) from e
 
-    response = _response(client_id, sync)
+    if outcome.refusal is BundleRefusal.BINDING_FILE_UNREADABLE:
+        # A malformed binding file is a real fault and the reconciler would
+        # raise on it. Reported as a refusal rather than a 500: the operator
+        # asked a question and is owed a classified answer.
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "binding_error",
+                "client_id": client_id,
+                "message": outcome.detail,
+            },
+        )
+
+    response = _response(client_id, outcome.sync)
     logger.info(
         "Deploy for client %s: %s (%s)",
         client_id, response.status,

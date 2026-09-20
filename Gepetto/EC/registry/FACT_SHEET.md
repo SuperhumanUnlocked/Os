@@ -387,6 +387,40 @@ reasoning_parser`. `quantization`, `model_revision` and `served_model_name` are
 optional: their flags are simply omitted when NULL. A runtime with no
 registered emitter refuses loudly rather than being skipped.
 
+**The PACKAGE owns emitter registration** (BL-152 AP-4, F152-09). Registration
+happens as an import side effect of an emitter module, and
+`generator/__init__.py` performs those imports, so
+
+```python
+from Gepetto.EC.registry.generator import check_generatable   # complete
+```
+
+is complete on its own and **no consumer names a concrete emitter**. Before
+this, every consumer imported `generator.vllm` and `generator.tensorrt`
+itself, which made the answer to "would this row generate?" a function of what
+the caller remembered to import: a third emitter would have been registered
+only where someone added the line, and everywhere else the row would have read
+`UNSUPPORTED_RUNTIME` — a refusal indistinguishable from a genuinely
+unsupported runtime, on a perfectly generatable row. It also made the Router
+name runtime families it must not know about (CI-4/CI-9), which is the edge PL
+declined to certify.
+
+Still **explicit, never discovered**, for the reason `register_emitter` already
+gives: a family whose module is missing must refuse loudly, not be silently
+skipped by a scan that found no plugin. The price is a list that can be
+forgotten, and `tests/test_generator_registration.py` is what makes forgetting
+fail there — it derives the emitter set from the module-level
+`register_emitter(...)` calls the package ships, proves a FRESH interpreter
+importing only the package sees every one of them, and fails on any production
+module outside `Gepetto/EC/registry/` that names an emitter.
+
+**Inside the Registry too.** `cli.py cmd_generate` carried the same two imports
+and no longer does — intra-capability, so no ledger edge ever recorded it, but a
+second place that has to remember a third family exists is a second place that
+can forget. The reviewed cross-capability edges into the generator are now
+exactly two, both at the package: `router/core/runtime_manager.py` and
+`profiles/reconcile.py` (`test_consumer_containment.BL152_RELATIONS`).
+
 **Determinism.** Same rows in, same bytes out: sorted emission, fixed key
 order, no timestamp/hostname/run-id anywhere in the output. That is what makes
 `metadata.profile_revision` an honest claim — a changed generator-relevant

@@ -58,19 +58,22 @@ def generator_spy(monkeypatch):
     """Records whether a release was ever generated.
 
     `reconcile_client` imports `generate_client_release` inside the call, so
-    the patch has to land on the defining module rather than on a name bound
-    at import time.
+    the patch has to land where that lookup reads — and since BL-152 AP-4 that
+    is the generator PACKAGE, not `core`. The package owns emitter
+    registration now, so every consumer imports from it; patching `core` would
+    replace a name the reconciler no longer reads and the spy would record
+    nothing while the real release was generated underneath it.
     """
     calls: list[str] = []
-    import Gepetto.EC.registry.generator.core as core
+    import Gepetto.EC.registry.generator as generator
 
-    real = core.generate_client_release
+    real = generator.generate_client_release
 
     def spy(rows, dest, *, client_id, **kwargs):
         calls.append(client_id)
         return real(rows, dest, client_id=client_id, **kwargs)
 
-    monkeypatch.setattr(core, "generate_client_release", spy)
+    monkeypatch.setattr(generator, "generate_client_release", spy)
     return calls
 
 

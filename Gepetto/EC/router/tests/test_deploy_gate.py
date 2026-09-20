@@ -27,8 +27,8 @@
 """The deploy gate, on both paths.
 
 Nothing here opens a socket: every manager is built with an injected inventory
-reader, and `TestTheStartPathCannotReachTheNetwork` makes that a property of
-the whole package rather than a habit of this module.
+reader, and `TestTheDeviceReadingPathsCannotReachTheNetwork` makes that a
+property of the whole package rather than a habit of this module.
 """
 
 from __future__ import annotations
@@ -65,27 +65,59 @@ TESTS = Path(__file__).resolve().parent
 # Step 2 of F152-06: the old suite cannot reach the network
 # =====================================================================
 
-class TestTheStartPathCannotReachTheNetwork:
-    """Since this WO, `load_profile` reads the device inventory.
+class TestTheDeviceReadingPathsCannotReachTheNetwork:
+    """Every Router path that reads the device inventory, in one guard.
 
-    A manager built without `read_inventory=` therefore falls back to the real
-    reader and opens a socket to whatever `agent_url` names — from a unit
-    test, against a host that in this repository's own config is
-    `spark-509a`. The seam is not a convenience; it is the thing standing
-    between the suite and the production device, and "remember to pass it" is
-    not a guarantee.
+    A manager built without `read_inventory=` falls back to the real reader
+    and opens a socket to whatever `agent_url` names — from a unit test,
+    against a host that in this repository's own config is `spark-509a`. The
+    seam is not a convenience; it is the thing standing between the suite and
+    the production device, and "remember to pass it" is not a guarantee.
+
+    AP-3B-2b made this true of the START path. AP-4 WO-4a makes it true of the
+    LISTING as well: `GET /api/profiles` now derives deploy state, so a suite
+    driving that route — over HTTP, or through the manager method behind it —
+    reaches a device exactly as a start does. The trigger below therefore
+    names every entry point that issues an inventory read, not `load_profile`
+    alone.
     """
+
+    #: Manager methods that issue an inventory read, by AST call name, plus
+    #: the listing route that reaches one through whichever manager is wired.
+    READING_CALLS = frozenset({
+        "load_profile",
+        "deploy_verdict",
+        "deploy_refusal",
+        "get_profile_deploy_states",
+        "get_profiles",
+    })
+
+    #: The same reach over HTTP rather than by direct call.
+    READING_TEXT = ("/api/profiles",)
 
     def _modules(self):
         return sorted(TESTS.glob("test_*.py"))
 
-    def _calls_load_profile(self, tree) -> bool:
-        return any(
+    def _is_reading_call(self, node) -> bool:
+        if not (
             isinstance(node, ast.Call)
             and isinstance(node.func, ast.Attribute)
-            and node.func.attr == "load_profile"
-            for node in ast.walk(tree)
-        )
+            and node.func.attr in self.READING_CALLS
+        ):
+            return False
+        if node.func.attr != "get_profiles":
+            return True
+        # `manager.get_profiles()` is the Registry projection and reads no
+        # device; only the ROUTE of that name does. They are told apart by
+        # what they are called on — the api module, never a manager — so the
+        # Registry suites are not swept in for reading nothing.
+        target = node.func.value
+        return isinstance(target, ast.Name) and "profiles_module" in target.id
+
+    def _reaches_the_device(self, source: str, tree) -> bool:
+        if any(marker in source for marker in self.READING_TEXT):
+            return True
+        return any(self._is_reading_call(node) for node in ast.walk(tree))
 
     def _manager_constructions(self, tree):
         return [
@@ -95,14 +127,14 @@ class TestTheStartPathCannotReachTheNetwork:
             and node.func.id == "RuntimeManager"
         ]
 
-    def test_every_suite_that_starts_a_profile_injects_the_reader(self):
+    def test_every_suite_that_reads_a_device_injects_the_reader(self):
         offenders = []
         covered = []
         for path in self._modules():
-            tree = ast.parse(path.read_text(encoding="utf-8"))
-            if not self._calls_load_profile(tree):
+            source = path.read_text(encoding="utf-8")
+            if not self._reaches_the_device(source, ast.parse(source)):
                 continue
-            constructions = self._manager_constructions(tree)
+            constructions = self._manager_constructions(ast.parse(source))
             if constructions:
                 covered.append(path.name)
             for call in constructions:
@@ -112,12 +144,24 @@ class TestTheStartPathCannotReachTheNetwork:
 
         assert offenders == [], (
             f"these managers would use the REAL inventory reader: {offenders}. "
-            "A start now reads the device, so an omitted read_inventory= is a "
-            "unit test dialling whatever agent_url names."
+            "A start AND a profile listing now read the device, so an omitted "
+            "read_inventory= is a unit test dialling whatever agent_url names."
         )
         assert covered, (
             "no suite was checked; the scanner is looking for the wrong thing"
         )
+
+    def test_the_scanner_covers_the_listing_as_well_as_the_start(self):
+        """Non-vacuity of the WO-4a widening: each entry point trips it, and
+        the manager's own Registry projection does not."""
+        assert self._reaches_the_device("", ast.parse("await m.load_profile(p)"))
+        assert self._reaches_the_device(
+            "", ast.parse("await m.get_profile_deploy_states()")
+        )
+        assert self._reaches_the_device(
+            "", ast.parse("await profiles_module.get_profiles()")
+        )
+        assert not self._reaches_the_device("", ast.parse("mgr.get_profiles()"))
 
     def test_the_scanner_would_notice_an_omission(self):
         """Non-vacuity: the check must fail on a construction without it."""
@@ -310,6 +354,54 @@ class TestTheInTaskGate:
         assert seen == {"resolve": 0, "cleanup": 0}, (
             "the gate let a refused start reach a side-effecting phase"
         )
+
+    async def test_a_second_runtime_family_answers_with_its_own_verdict(
+        self, tmp_path
+    ):
+        """F152-09 #4-6, and the reason PL declined to certify the old edge.
+
+        Until AP-4 this manager imported `generator.vllm` and
+        `generator.tensorrt` BY NAME to register them. The answer to "would
+        this row generate?" was therefore a function of what the Router
+        remembered to import, and a THIRD family would have read
+        `UNSUPPORTED_RUNTIME` on a perfectly generatable row — a refusal
+        indistinguishable from a family nobody supports.
+
+        The Router now imports the generator PACKAGE and names no emitter, so
+        every registered family is visible to it. A TensorRT row proves that
+        from this side: it reaches a real deploy verdict, and the refusal it
+        gets is about the DEVICE rather than about the Router not knowing what
+        a `tensorrt` profile is.
+        """
+        from Gepetto.EC.registry.tests.test_generator_tensorrt import _qwen
+
+        trt = "trt-qwen30b-moe-fp4"
+        store = _store(tmp_path)
+        store.add_instance(_qwen(
+            client_id="internal_2",
+            endpoint="http://127.0.0.1:8103",
+            health_url="http://127.0.0.1:8103/health",
+            start_script="trt_qwen30b_start.sh",
+            stop_script="trt_stop.sh",
+            capabilities=CAPABILITIES,
+            model_display_name="Qwen3 30B",
+            warmup_timeout_sec=1,
+            runtime_status="OFF",
+        ))
+        manager = _manager(store, _Reader(_inventory([])))
+        seen = _spy_phases(manager)
+
+        result = await manager.load_profile(trt)
+
+        assert result["deploy"]["deploy_state"] == DeployState.NOT_DEPLOYED.value
+        assert (
+            result["deploy"]["deploy_reason"]
+            == DeployReason.PROFILE_ABSENT_ON_DEVICE.value
+        )
+        # The point of the case: NOT a generator refusal, and above all not
+        # the one a half-registered emitter table produces.
+        assert result["deploy"]["source_code"] != "UNSUPPORTED_RUNTIME"
+        assert seen == {"resolve": 0, "cleanup": 0}
 
     async def test_a_deployed_profile_proceeds_past_the_gate(self, tmp_path):
         """The gate is a gate, not a wall: resolve IS reached, which is what

@@ -27,14 +27,16 @@ presence, type stability, sub-DTO composition, or json_schema_extra examples
 fails the test rather than silently breaking the UI contract.
 """
 
-from typing import get_type_hints
+from typing import Optional, get_type_hints
 
 import pytest
 from pydantic import ValidationError
 
+from Gepetto.EC.router.core.deploy_state import DeployReason, DeployState
 from Gepetto.EC.router.dtos.ui import (
     ActiveProfileDTO,
     ClientRuntimeStatusDTO,
+    DeployReasonDTO,
     RuntimeProfileDTO,
     RuntimeStatusUiDTO,
 )
@@ -109,6 +111,9 @@ class TestRuntimeProfileDTO:
         "kv_cache_budget_ui_max",
         "runtime_status",
         "runtime_status_since",
+        # BL-152 AP-4 deploy axis.
+        "deploy_state",
+        "deploy_reason",
     }
 
     def test_input_fields_match_contract(self):
@@ -152,9 +157,97 @@ class TestRuntimeProfileDTO:
             kv_cache_budget_ui_max=0.85,
             runtime_status="RUNNING",
             runtime_status_since="2026-05-03T12:14:08+00:00",
+            deploy_state=DeployState.DEPLOYED,
+            deploy_reason=DeployReasonDTO(code=DeployReason.REVISION_MATCHES),
         )
         defaults.update(overrides)
         return RuntimeProfileDTO(**defaults)
+
+
+# DeployReasonDTO + the deploy axis on RuntimeProfileDTO
+
+class TestDeployAxis:
+    """BL-152 AP-4. Closed on the wire, and required of every producer."""
+
+    EXPECTED_REASON_FIELDS = {"code", "source_code", "field"}
+
+    def test_reason_input_fields_match_contract(self):
+        assert (
+            set(DeployReasonDTO.model_fields.keys())
+            == self.EXPECTED_REASON_FIELDS
+        )
+
+    def test_the_state_is_the_closed_enum_not_a_string(self):
+        """A bare `str` here would let any spelling reach the UI, and the UI
+        keys the operator's next action on these values."""
+        hints = get_type_hints(RuntimeProfileDTO)
+        assert hints["deploy_state"] == Optional[DeployState]
+        assert hints["deploy_reason"] == Optional[DeployReasonDTO]
+
+    def test_an_unknown_state_is_refused(self):
+        with pytest.raises(ValidationError):
+            TestRuntimeProfileDTO()._build(deploy_state="PROBABLY_FINE")
+
+    def test_an_unknown_reason_code_is_refused(self):
+        with pytest.raises(ValidationError):
+            DeployReasonDTO(code="SEEMS_OK")
+
+    def test_the_reason_refuses_an_unknown_key(self):
+        """`extra="forbid"`: a field the UI would silently ignore is a
+        contract change nobody would notice."""
+        with pytest.raises(ValidationError):
+            DeployReasonDTO(
+                code=DeployReason.REVISION_MATCHES, explanation="because",
+            )
+
+    def test_both_deploy_fields_are_required_of_the_producer(self):
+        """No defaults, for the reason the control axis has none: a producer
+        that forgot to derive must fail here, not reach the UI as a plausible
+        `DEPLOYED`."""
+        for missing in ("deploy_state", "deploy_reason"):
+            defaults = dict(
+                profile_id="p",
+                client_id="internal_2",
+                runtime="vllm",
+                model_id="qwen3-8b",
+                model_display_name="Qwen3 8B",
+                worker_capable=True,
+                kv_cache_budget_ui_max=0.85,
+                runtime_status="RUNNING",
+                runtime_status_since="2026-05-03T12:14:08+00:00",
+                deploy_state=DeployState.DEPLOYED,
+                deploy_reason=DeployReasonDTO(
+                    code=DeployReason.REVISION_MATCHES
+                ),
+            )
+            defaults.pop(missing)
+            with pytest.raises(ValidationError):
+                RuntimeProfileDTO(**defaults)
+
+    def test_null_is_accepted_for_a_row_with_no_deploy_axis(self):
+        dto = TestRuntimeProfileDTO()._build(
+            deploy_state=None, deploy_reason=None,
+        )
+        assert dto.deploy_state is None
+        assert dto.deploy_reason is None
+
+    def test_the_examples_show_both_a_deployed_and_a_refusing_row(self):
+        """The schema examples are the shape contract the UI reads, so they
+        have to cover the case the UI has to render an action for."""
+        states = {ex["deploy_state"] for ex in _examples(RuntimeProfileDTO)}
+        assert DeployState.DEPLOYED.value in states
+        assert DeployState.NOT_GENERATABLE.value in states
+        naming = [
+            ex["deploy_reason"] for ex in _examples(RuntimeProfileDTO)
+            if ex["deploy_state"] == DeployState.NOT_GENERATABLE.value
+        ]
+        assert naming and naming[0]["field"]
+
+    def test_reason_examples_round_trip(self):
+        examples = _examples(DeployReasonDTO)
+        assert len(examples) >= 1
+        for example in examples:
+            assert DeployReasonDTO(**example).model_dump() == example
 
 
 # ClientRuntimeStatusDTO
