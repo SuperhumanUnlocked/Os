@@ -31,8 +31,15 @@
 # Class vocabulary is the MK resilience policy's classification_vocabulary;
 # this file assigns columns to those names, it does not define them.
 #
-# Partition (64 columns): 50 seedable-public, 6 seedable-local,
+# Partition (58 columns): 44 seedable-public, 6 seedable-local,
 # 8 runtime-never-seed, 0 secret-never-seed. registry.db holds no secrets.
+#
+# The count is the sum over BOTH tables below (55 runtime_instances +
+# 3 runtime_desired_state). It read "64 / 50" until BL-152 AP-6: the
+# header was not decremented when migration 011 dropped max_seq_len, and
+# 012 then dropped five more. The rows have always been right -- the
+# engine reads them, not this comment -- but a stale count in the one
+# file that hard-aborts on an unclassified column is worth keeping true.
 #
 # Two tables: runtime_instances (durable-curated, seeded) and
 # runtime_desired_state (transient-runtime, BL-102 AP-1). The latter is
@@ -71,16 +78,11 @@ classification_manifest:
         - { column: served_model_name,             column_class: seedable-public }
         - { column: context_max_technical,         column_class: seedable-public }
         - { column: context_ui_max,                column_class: seedable-public }
-        - { column: max_context_ui_value,          column_class: seedable-public }
-        - { column: max_context_ui_min,            column_class: seedable-public }
         - { column: kv_cache_budget_max_technical, column_class: seedable-public }
         - { column: kv_cache_budget_ui_max,        column_class: seedable-public }
         - { column: kv_cache_budget_default,       column_class: seedable-public }
-        - { column: kv_cache_budget_ui_value,      column_class: seedable-public }
-        - { column: kv_cache_budget_ui_min,        column_class: seedable-public }
         - { column: kv_cache_dtype,                column_class: seedable-public }
         - { column: kv_cache_dtype_allowed,        column_class: seedable-public }
-        - { column: kv_cache_dtype_ui_value,       column_class: seedable-public }
         - { column: worker_status,                 column_class: seedable-public }
         - { column: default_max_tokens,            column_class: seedable-public }
         - { column: default_temperature,           column_class: seedable-public }

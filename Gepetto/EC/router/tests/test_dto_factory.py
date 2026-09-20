@@ -56,17 +56,12 @@ def _make_instance(**overrides) -> RuntimeInstance:
 
         context_max_technical=32768,
         context_ui_max=32768,
-        max_context_ui_value=16384,
-        max_context_ui_min=4096,
 
         kv_cache_budget_max_technical=0.95,
         kv_cache_budget_ui_max=0.95,
-        kv_cache_budget_ui_value=0.85,
-        kv_cache_budget_ui_min=0.10,
 
         kv_cache_dtype="fp8_e4m3",
         kv_cache_dtype_allowed='["auto", "fp8_e4m3", "fp8_e5m2"]',
-        kv_cache_dtype_ui_value="fp8_e4m3",
 
         worker_context_limit=16384,
         worker_context_ui_value=8192,
@@ -104,11 +99,14 @@ class TestFullMapping:
         }
 
     def test_legacy_launch_fields_are_neither_parsed_nor_projected(self):
+        """Migration 012 dropped three of the columns this used to set to
+        None; setting them was never what the test proved. What it proves is
+        the projection's shape — a row full of legacy launch truth yields
+        exactly the ten DTO keys below and nothing else — and the unparsed
+        kv_cache_dtype_allowed is the part that would raise if the factory
+        reached for a field it has no business reading."""
         inst = _make_instance(
             kv_cache_dtype_allowed="not-json",
-            max_context_ui_value=None,
-            kv_cache_budget_ui_value=None,
-            kv_cache_dtype_ui_value=None,
             worker_context_ui_value=None,
         )
         assert set(runtime_instance_to_profile_dto(inst).model_dump()) == {

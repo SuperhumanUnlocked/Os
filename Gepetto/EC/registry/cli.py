@@ -655,6 +655,64 @@ def cmd_export(args: argparse.Namespace) -> int:
     return 0
 
 
+#: Columns a migration REMOVED, and the migration that did it.
+#:
+#: A JSON export taken before one of those migrations still carries them, and
+#: such a file is deliberately not importable (BL-050 precedent, restated by
+#: BL-152 AP-6: old JSON backups need not stay importable). What this table
+#: buys is the difference between an operator reading "unexpected keyword
+#: argument 'kv_cache_budget_ui_value'" — or, worse, nothing at all — and
+#: reading that their file predates a named migration and which artefact to
+#: restore from instead.
+#:
+#: Note the asymmetry this is correcting: an unknown key was SILENTLY DROPPED
+#: here, so a pre-012 backup would have imported "successfully" while five
+#: columns quietly went missing. Silence is the wrong answer for a key that
+#: used to mean something.
+_RETIRED_COLUMNS: dict[str, int] = {
+    "max_seq_len": 11,
+    "max_context_ui_value": 12,
+    "max_context_ui_min": 12,
+    "kv_cache_budget_ui_value": 12,
+    "kv_cache_budget_ui_min": 12,
+    "kv_cache_dtype_ui_value": 12,
+}
+
+
+def _retired_keys_refusal(
+    payloads: "list[dict[str, Any]]", source: object
+) -> Optional[str]:
+    """The operator-facing refusal for a payload carrying dropped columns.
+
+    ``None`` when nothing retired is present. Reports every retired key found
+    across the whole batch, not just the first row's, so one run names
+    everything that has to be dealt with.
+    """
+    found: dict[str, int] = {}
+    for payload in payloads:
+        for key in payload:
+            if key in _RETIRED_COLUMNS:
+                found[key] = _RETIRED_COLUMNS[key]
+    if not found:
+        return None
+
+    migrations = sorted({version for version in found.values()})
+    named = ", ".join(sorted(found))
+    plural = "s" if len(found) != 1 else ""
+    which = ", ".join(f"{version:03d}" for version in migrations)
+    return (
+        f"Refusing {source}: it carries {len(found)} column{plural} this "
+        f"Registry has dropped — {named} "
+        f"(migration{'s' if len(migrations) != 1 else ''} {which}).\n"
+        "This export predates that migration. Exports taken before a column "
+        "drop are not importable and are not meant to be.\n"
+        "To restore a pre-migration state, use the whole-file .db snapshot "
+        "written beside the database (registry/snapshots/, tag "
+        "'pre_migration'); to import current data, re-export from a Registry "
+        "at this schema version."
+    )
+
+
 def cmd_import(args: argparse.Namespace) -> int:
     source = Path(args.source)
     if not source.exists():
@@ -663,6 +721,14 @@ def cmd_import(args: argparse.Namespace) -> int:
 
     data = json.loads(source.read_text(encoding="utf-8"))
     instances_data = data.get("instances", [])
+
+    # A key a migration RETIRED is refused by name (BL-152 AP-6 M4). Checked
+    # before the filter below, because that filter would otherwise drop it in
+    # silence and report a clean import of an incomplete row.
+    refusal = _retired_keys_refusal(instances_data, source)
+    if refusal is not None:
+        print(refusal, file=sys.stderr)
+        return 1
 
     # Reconstruct RuntimeInstance objects from the dict payloads.
     # Unknown fields in the JSON are silently dropped; missing fields
@@ -861,6 +927,15 @@ def restore_baseline_into(
         # timestamps with one UTC value for the whole run.
         now_utc = datetime.now(timezone.utc).isoformat()
         rows = data["tables"]["runtime_instances"]["rows"]
+
+        # A retired column reaches this loop only if someone edited the
+        # baseline's schema_version past the guard above, so the mismatch
+        # message would be actively misleading. Name the real cause instead
+        # of letting RuntimeInstance raise TypeError on the first row.
+        refusal = _retired_keys_refusal(rows, source)
+        if refusal is not None:
+            return BaselineRestoreResult(False, refusal)
+
         instances: list[RuntimeInstance] = []
         for row in rows:
             kwargs = dict(row)

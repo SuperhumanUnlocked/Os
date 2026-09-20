@@ -308,7 +308,6 @@ class TestRefusalMatrix:
 
     @pytest.mark.parametrize("column", [
         "runtime_status", "created_via", "last_updated", "chat_template",
-        "kv_cache_budget_ui_value",
     ])
     def test_a_non_writable_key_refuses_with_its_reason(
         self, db_path, tmp_path, column, capsys,
@@ -316,6 +315,25 @@ class TestRefusalMatrix:
         self._refuses(db_path, tmp_path, _vllm_payload(**{column: "x"}))
         err = capsys.readouterr().err
         assert column in err and "NOT_WRITABLE" in err
+
+    @pytest.mark.parametrize("column", [
+        "max_context_ui_value", "max_context_ui_min",
+        "kv_cache_budget_ui_value", "kv_cache_budget_ui_min",
+        "kv_cache_dtype_ui_value",
+    ])
+    def test_a_column_dropped_by_012_refuses_as_unknown(
+        self, db_path, tmp_path, column, capsys,
+    ):
+        """These five were NOT_WRITABLE until migration 012 dropped them, and
+        the refusal changed class with the drop: a closed column is a ruling,
+        a dropped one is not a column at all. An operator carrying a manifest
+        written before the drop should read the second answer, not the first
+        — and either way the row is not written.
+        """
+        self._refuses(db_path, tmp_path, _vllm_payload(**{column: "x"}))
+        err = capsys.readouterr().err
+        assert column in err and "UNKNOWN_KEY" in err
+        assert "NOT_WRITABLE" not in err
 
     def test_a_non_canonical_value_refuses_and_names_the_canonical_set(
         self, db_path, tmp_path, capsys,

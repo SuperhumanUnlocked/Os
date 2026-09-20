@@ -186,11 +186,9 @@ _INSTANCE_COLUMNS = [
     "chat_template", "served_model_name",
     # KV-cache + Profile-Start (bounds + default + UI-values)
     "context_max_technical", "context_ui_max",
-    "max_context_ui_value", "max_context_ui_min",
     "kv_cache_budget_max_technical", "kv_cache_budget_ui_max",
     "kv_cache_budget_default",
-    "kv_cache_budget_ui_value", "kv_cache_budget_ui_min",
-    "kv_cache_dtype", "kv_cache_dtype_allowed", "kv_cache_dtype_ui_value",
+    "kv_cache_dtype", "kv_cache_dtype_allowed",
     # Worker Governance
     "worker_status", "default_max_tokens", "default_temperature",
     "worker_context_limit", "worker_context_ui_value",
@@ -228,12 +226,12 @@ _UPDATABLE_INSTANCE_FIELDS = {
     "model_revision", "dtype", "tool_parser", "reasoning_parser",
     "chat_template", "served_model_name",
     # KV-cache + Profile-Start (bounds + default).
-    # The five retained legacy UI columns — max_context_ui_value,
-    # max_context_ui_min, kv_cache_budget_ui_value, kv_cache_budget_ui_min,
-    # kv_cache_dtype_ui_value — are deliberately ABSENT from this set
-    # (BL-050 AP-2 R5). Their writer is retired, so update_instance() must
-    # not offer a way to write them; the columns, the dataclass fields and
-    # the backup DTO all stay so a full Registry backup round-trips.
+    # BL-050 AP-2 R5 closed this set against the five retained legacy UI
+    # columns, and BL-152 AP-6 (migration 012) removed the columns
+    # themselves. There is nothing left to exclude: a writer that never
+    # existed and a column that no longer does cannot disagree.
+    # `worker_context_ui_value` below shares the suffix and nothing else —
+    # it is worker-governance truth with live readers.
     "context_max_technical", "context_ui_max",
     "kv_cache_budget_max_technical", "kv_cache_budget_ui_max",
     "kv_cache_budget_default",
@@ -327,16 +325,11 @@ def _row_to_instance(row: sqlite3.Row) -> RuntimeInstance:
         # KV-cache + Profile-Start (bounds + default + UI-values)
         context_max_technical=row["context_max_technical"],
         context_ui_max=row["context_ui_max"],
-        max_context_ui_value=row["max_context_ui_value"],
-        max_context_ui_min=row["max_context_ui_min"],
         kv_cache_budget_max_technical=row["kv_cache_budget_max_technical"],
         kv_cache_budget_ui_max=row["kv_cache_budget_ui_max"],
         kv_cache_budget_default=row["kv_cache_budget_default"],
-        kv_cache_budget_ui_value=row["kv_cache_budget_ui_value"],
-        kv_cache_budget_ui_min=row["kv_cache_budget_ui_min"],
         kv_cache_dtype=row["kv_cache_dtype"],
         kv_cache_dtype_allowed=row["kv_cache_dtype_allowed"] or "[]",
-        kv_cache_dtype_ui_value=row["kv_cache_dtype_ui_value"],
         # Worker Governance
         worker_status=row["worker_status"],
         default_max_tokens=row["default_max_tokens"],

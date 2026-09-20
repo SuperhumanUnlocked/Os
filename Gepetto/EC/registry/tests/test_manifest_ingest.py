@@ -62,8 +62,10 @@ def _row(**kw) -> RuntimeInstance:
         context_max_technical=32768,
         context_ui_max=32768,
         kv_cache_dtype_allowed='["auto"]',
-        # A legacy UI value the ingest must never touch.
-        max_context_ui_value=4096,
+        # A _ui_value column the ingest must never touch. This used to be
+        # max_context_ui_value; migration 012 dropped it, and the surviving
+        # member of that suffix family carries the same guard.
+        worker_context_ui_value=4096,
     )
     base.update(kw)
     return RuntimeInstance(**base)
@@ -405,9 +407,19 @@ class TestUntouchedColumns:
         assert "--enforce-eager" not in after.get("runtime", {})
         assert after["runtime"]["enable_auto_tool_choice"] is True
 
-    def test_legacy_ui_columns_are_never_written(self, tooling, tmp_path):
+    def test_a_ui_value_column_is_never_written(self, tooling, tmp_path):
+        """The ingest is authority for launch facts it evidences and for
+        nothing else. `worker_context_ui_value` is worker-governance truth
+        with its own writer; a manifest run must leave the operator's value
+        exactly where it found it.
+
+        Until migration 012 this was asserted on max_context_ui_value, one of
+        the five retired RuntimeLaunch columns. Those are gone, so the claim
+        moved to the one `_ui_value` column that survived — the ingest names
+        none of them, and that is the property under test.
+        """
         ingest_launch_manifest(tooling, _write(tmp_path, [_profile()]))
-        assert tooling.get_instance("vllm-x").max_context_ui_value == 4096
+        assert tooling.get_instance("vllm-x").worker_context_ui_value == 4096
 
     def test_kv_cache_budget_default_stays_null(self, tooling, tmp_path):
         """A tested ceiling is not a default ruling (manifest L16/L63); the

@@ -1,0 +1,110 @@
+-- ============================================================
+-- S0 Registry: BL-152 AP-6 — drop the five retired UI columns
+-- ============================================================
+-- Removes the last carry-forward of the BL-051 RuntimeLaunch slider model.
+--
+-- Background:
+--   Migration 007 (BL-051) added six UI columns so the RuntimeLaunch panel
+--   could remember what an operator had chosen and where the sliders
+--   stopped. BL-050 AP-2 R5 retired their writer: update_instance() was
+--   closed against them and RegistryStore.update_runtime_ui_values() was
+--   removed. AP-4 finished the other half — /api/profiles projects
+--   kv_cache_budget_ui_max and nothing else, so the panel neither reads nor
+--   writes them.
+--
+--   What remained was plumbing: five dataclass fields, two column lists,
+--   the backup DTO in both directions, an entry each in the classification
+--   manifest and the committed seed — and no code anywhere that made a
+--   decision from any of them. A retained column with no reader is a worse
+--   contract than an absent one: it looks authoritative to the next reader,
+--   it is the obvious thing to set when a budget needs setting, and setting
+--   it changes nothing that launches. The same reasoning as 011, applied to
+--   the columns 011 left behind.
+--
+--   worker_context_ui_value is NOT dropped. It shares the _ui_value suffix
+--   and nothing else: it is worker-governance truth with live readers, and
+--   suffix is not semantics.
+--
+--   chat_template is NOT dropped (PL disposition 2026-09-20, F152-11). It is
+--   a real launch fact with a live writer in manifest_ingest.py; it is
+--   dormant rather than retired, and the change that teaches an emitter to
+--   read it is the change that activates it.
+--
+-- WHAT IS LOST, stated rather than implied:
+--   The AP-6 census (WO-6-0, on an operator copy of the productive DB) found
+--   all six rows carrying all five columns:
+--     max_context_ui_value     4096  on every row
+--     max_context_ui_min       2048  on every row
+--     kv_cache_budget_ui_min   0.1   on every row
+--     kv_cache_dtype_ui_value  'auto' on every row
+--     kv_cache_budget_ui_value 0.15 (2 rows) / 0.7 (3) / 0.85 (1)
+--   Four are constants — retired slider positions that distinguish no
+--   profile from another. The fifth is the only one carrying a per-profile
+--   value that exists nowhere else, and PL ruled it dropped WITHOUT export:
+--   it is the last UI-chosen budget from a control that no longer exists,
+--   and the launch path reads kv_cache_budget_default, which is untouched.
+--
+-- DROP COLUMN mechanics:
+--   Native ALTER TABLE ... DROP COLUMN, as 010 used for fc_parser and 011
+--   for max_seq_len (SQLite >= 3.35; this workspace runs 3.53). One
+--   statement per column: SQLite drops one column at a time, and five
+--   statements in one migration are one transaction because the runner
+--   wraps the file.
+--
+-- Column count:
+--   runtime_instances before 012: 60 columns
+--   runtime_instances after  012: 55 columns
+--
+-- Pre-conditions verified 2026-09-20 against an operator copy of the
+-- productive database (6 rows, schema 11):
+--   * none of the five is the PRIMARY KEY — that is runtime_profile_id
+--   * none is UNIQUE: the only unique index is
+--     sqlite_autoindex_runtime_instances_1, the PK's own
+--   * no CHECK constraint names any of them; the table's two CHECKs
+--     constrain worker_status and created_via
+--   * the six indices on runtime_instances — sqlite_autoindex_runtime_
+--     instances_1, idx_ri_model_id, idx_ri_device, idx_ri_runtime,
+--     idx_ri_client_id, idx_ri_worker_capable — name none of them
+--   * the database contains NO view and NO trigger at all
+--   * all five are plain typed columns (INTEGER / REAL / TEXT), no
+--     generated columns, no defaults
+--
+-- Idempotence / refusal, as 011:
+--   Not idempotent by itself and not written to be. The runner applies a
+--   migration exactly once, recorded in _schema_version, and re-running
+--   migrate_up() reports "no pending migrations". Applied by hand a second
+--   time SQLite refuses with "no such column", which is the correct answer:
+--   a migration that silently tolerated an already-dropped column would
+--   also tolerate being pointed at the wrong database.
+--
+-- Recovery:
+--   The migrate CLI takes a verified pre_migration snapshot before the
+--   first apply and aborts if the snapshot fails, so the pre-drop content
+--   remains recoverable as a whole-file .db snapshot beside the database.
+--   A pre-drop JSON export is NOT importable afterwards. That is intended
+--   (PL: old JSON backups need not stay importable, precedent BL-050), so
+--   the point is that the operator can tell WHY. `import` used to drop an
+--   unknown key in silence and report success; cli.py now checks the payload
+--   against _RETIRED_COLUMNS first and refuses by name, naming this
+--   migration and pointing at the pre_migration snapshot. `import-baseline`
+--   refuses earlier still, on the schema_version guard, and carries the same
+--   named refusal behind it.
+--
+-- Migration runner contract:
+--   The Gepetto persistence MigrationRunner owns transactions and FK
+--   pragmas. This file therefore contains plain DDL only -- no
+--   BEGIN/COMMIT/ROLLBACK, no PRAGMA foreign_keys, no CREATE TRIGGER.
+--   See Gepetto/persistence/runner.py docstring "Migration format
+--   restrictions".
+--
+-- Concept reference: BL-152 AP-6 (D5), WO-6 M1.
+-- ============================================================
+
+-- ------------------------------------------------------------
+-- Step 1: Drop the retired RuntimeLaunch slider columns.
+-- ------------------------------------------------------------
+ALTER TABLE runtime_instances DROP COLUMN max_context_ui_value;
+ALTER TABLE runtime_instances DROP COLUMN max_context_ui_min;
+ALTER TABLE runtime_instances DROP COLUMN kv_cache_budget_ui_value;
+ALTER TABLE runtime_instances DROP COLUMN kv_cache_budget_ui_min;
+ALTER TABLE runtime_instances DROP COLUMN kv_cache_dtype_ui_value;

@@ -228,10 +228,16 @@ def test_get_projects_only_productive_profile_and_status_facts():
 
 
 def test_only_read_only_ceiling_survives_legacy_registry_ui_values():
+    """The wire carries the operator ceiling and no slider state.
+
+    Three of the four names below are no longer columns — migration 012
+    dropped them — so the row cannot carry them in. They stay in the
+    assertion as WIRE names: this endpoint has never published them, and a
+    future mapper that revived one under its old name would be reintroducing
+    the contract the drop closed. `worker_context_ui_value` is still a
+    column, is set here, and still must not surface.
+    """
     instance = _make_instance(
-        max_context_ui_value=16384,
-        kv_cache_budget_ui_value=0.85,
-        kv_cache_dtype_ui_value="legacy",
         kv_cache_dtype_allowed="not-json",
         worker_context_ui_value=8192,
     )
@@ -262,7 +268,7 @@ def test_put_profile_contract_is_retired():
     _wire([_make_instance()])
     response = TestClient(_make_app()).put(
         "/api/profiles/vllm-qwen3-8b-fp4",
-        json={"kv_cache_budget_ui_value": 0.5},
+        json={"kv_cache_budget_ui_max": 0.5},
     )
     assert response.status_code == 404
 

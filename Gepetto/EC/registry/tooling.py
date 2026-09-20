@@ -250,16 +250,11 @@ def _instance_to_dict(inst: RuntimeInstance) -> dict[str, Any]:
         # KV-cache + Profile-Start (bounds + default + UI-values)
         "context_max_technical": inst.context_max_technical,
         "context_ui_max": inst.context_ui_max,
-        "max_context_ui_value": inst.max_context_ui_value,
-        "max_context_ui_min": inst.max_context_ui_min,
         "kv_cache_budget_max_technical": inst.kv_cache_budget_max_technical,
         "kv_cache_budget_ui_max": inst.kv_cache_budget_ui_max,
         "kv_cache_budget_default": inst.kv_cache_budget_default,
-        "kv_cache_budget_ui_value": inst.kv_cache_budget_ui_value,
-        "kv_cache_budget_ui_min": inst.kv_cache_budget_ui_min,
         "kv_cache_dtype": inst.kv_cache_dtype,
         "kv_cache_dtype_allowed": inst.kv_cache_dtype_allowed,
-        "kv_cache_dtype_ui_value": inst.kv_cache_dtype_ui_value,
         # Worker Governance
         "worker_status": inst.worker_status,
         "default_max_tokens": inst.default_max_tokens,
@@ -374,19 +369,14 @@ class InstanceWriteModel(BaseModel):
     # (extra="forbid"). No bounds here by design — restored as-is.
     context_max_technical: Optional[int] = Field(default=None, ge=1)
     context_ui_max: Optional[int] = Field(default=None, ge=1)
-    max_context_ui_value: Optional[int] = None
-    max_context_ui_min: Optional[int] = None
     kv_cache_budget_max_technical: Optional[float] = Field(default=None, gt=0.0, le=1.0)
     kv_cache_budget_ui_max: Optional[float] = Field(default=None, gt=0.0, le=1.0)
     # The operator default is bounded like the ceilings it sits under; the
     # ordering relation against them is not asserted here because a partial
     # UPDATE may supply the default without the ceilings.
     kv_cache_budget_default: Optional[float] = Field(default=None, gt=0.0, le=1.0)
-    kv_cache_budget_ui_value: Optional[float] = None
-    kv_cache_budget_ui_min: Optional[float] = None
     kv_cache_dtype: Optional[str] = None
     kv_cache_dtype_allowed: Optional[str] = None
-    kv_cache_dtype_ui_value: Optional[str] = None
 
     # --- Worker Governance --------------------------------------------
     worker_status: Optional[str] = None

@@ -111,19 +111,14 @@ class RuntimeInstance:
     # *_ui_min ≤ *_ui_value ≤ *_ui_max ≤ *_max_technical.
     context_max_technical: Optional[int] = None
     context_ui_max: Optional[int] = None
-    max_context_ui_value: Optional[int] = None
-    max_context_ui_min: Optional[int] = None
     kv_cache_budget_max_technical: Optional[float] = None
     kv_cache_budget_ui_max: Optional[float] = None
     # The operator DEFAULT — the value a launch uses when nothing is
     # overridden (Agent Spec `defaults.kv_cache_budget`). Distinct from
     # both ceilings above: a tested ceiling is not a default ruling.
     kv_cache_budget_default: Optional[float] = None
-    kv_cache_budget_ui_value: Optional[float] = None
-    kv_cache_budget_ui_min: Optional[float] = None
     kv_cache_dtype: Optional[str] = None
     kv_cache_dtype_allowed: str = "[]"      # JSON array string
-    kv_cache_dtype_ui_value: Optional[str] = None  # ∈ kv_cache_dtype_allowed
 
     # --- Worker Governance --------------------------------------------
     worker_status: Optional[str] = None     # recommended|supported|experimental|paused

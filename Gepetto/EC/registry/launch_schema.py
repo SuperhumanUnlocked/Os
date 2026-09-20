@@ -284,8 +284,11 @@ def canonical_runtime_family(value: str | None) -> str | None:
 # exists to catch. Membership follows the field's role, not its column
 # block.
 #   * max_context_ui_value, max_context_ui_min, kv_cache_budget_ui_value,
-#     kv_cache_budget_ui_min, kv_cache_dtype_ui_value -- retained legacy
-#     UI columns whose writer is retired (models.py).
+#     kv_cache_budget_ui_min, kv_cache_dtype_ui_value -- retired legacy UI
+#     columns, DROPPED in migration 012 (BL-152 AP-6). Listed here as
+#     history, for the same reason max_seq_len is: their absence from this
+#     set is why they could be dropped without moving a single
+#     profile_revision, and the AP-6 tests assert exactly that.
 #   * max_seq_len -- superseded as the context source by context_ui_max
 #     (BL-050 AP-2 M5) and DROPPED in migration 011 (AP-X). Listed here
 #     as history: this set is why it could be dropped at all -- nothing
@@ -920,21 +923,21 @@ INTAKE_NOT_WRITABLE: dict[str, str] = {
     "created_via": "provenance; stamped by the writing path",
     "created_by": "provenance; stamped by the writing path",
     "created_at": "provenance; stamped at insert",
-    # Retired legacy UI columns. Their S2/operator writer is gone and
-    # RuntimeLaunch neither reads nor writes them; they survive only so a
-    # full Registry backup round-trips. Opening them would start refilling
-    # columns nothing reads.
-    "max_context_ui_value": "retired legacy UI column; no live reader",
-    "max_context_ui_min": "retired legacy UI column; no live reader",
-    "kv_cache_budget_ui_value": "retired legacy UI column; no live reader",
-    "kv_cache_budget_ui_min": "retired legacy UI column; no live reader",
-    "kv_cache_dtype_ui_value": "retired legacy UI column; no live reader",
-    # Dormant. chat_template is a real launch fact, but no emitter projects
-    # it (BL-050 AP-5 WO-5-B0 M4) and it is outside the revision digest, so
-    # a value written here would change nothing that launches while looking
-    # like it had. Open it in the same change that teaches an emitter to
-    # read it, never before.
-    "chat_template": "dormant; no emitter projects it and no revision digests it",
+    # The five retired legacy UI columns stood here until BL-152 AP-6. They
+    # are not classified any more because they are not columns any more:
+    # migration 012 dropped them, and `intake_writable` raises on a name
+    # this module has not classified — which is the right answer for a
+    # column that no longer exists.
+    #
+    # DORMANT, and not the same thing as retired. `chat_template` is a real
+    # launch fact with a live writer (`manifest_ingest.py`); what it lacks is
+    # a READER. No emitter projects it (BL-050 AP-5 WO-5-B0 M4) and it is
+    # outside the revision digest, so a value written here would change
+    # nothing that launches while looking like it had. It survived AP-6's
+    # drop for exactly that reason (PL disposition 2026-09-20, F152-11):
+    # a column waiting for its reader is not a column nobody wants. Open it
+    # in the same change that teaches an emitter to read it, never before.
+    "chat_template": "dormant: no emitter reads it and no revision digests it",
 }
 
 

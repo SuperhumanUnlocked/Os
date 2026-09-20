@@ -221,7 +221,14 @@ class TestMigration010WriteSurface:
 
     def test_retired_legacy_ui_columns_are_not_updatable(self, migrated_db):
         """R5: the five legacy UI columns keep their storage but lose their
-        write path — update_instance() must refuse them by name."""
+        write path — update_instance() must refuse them by name.
+
+        Read AT 010, as the fixture is pinned. "Keep their storage" was true
+        for exactly two migrations: 012 dropped all five. The assertion below
+        that they are still columns is a statement about the schema 010 left,
+        which does not change; what the current schema holds is
+        test_migration_012's subject.
+        """
         from Gepetto.EC.registry.store import _UPDATABLE_INSTANCE_FIELDS
         retired = {
             "max_context_ui_value",
