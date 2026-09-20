@@ -1,9 +1,9 @@
 # Router vNext - Fact Sheet
 
 **Component:** Gepetto.EC.Router  
-**Fact Sheet Version:** v2.4.0
-**Describes Code Version:** `529a2da8` + BL-152 AP-2
-**Verified against:** `529a2da8` + BL-152 AP-2
+**Fact Sheet Version:** v2.5.0
+**Describes Code Version:** `038950f1` + BL-152 AP-3B-2a
+**Verified against:** `038950f1` + BL-152 AP-3B-2a
 **Last Updated:** 2026-09-20
 **Maintainer:** Mirko Kubin
 **Status:** Stable
@@ -206,6 +206,75 @@ history: a repaired row loses its issue on the next read, and a fail-closed
 read (Registry unavailable) reports zero profiles and zero issues, because no
 row was looked at. The record is internal state for deploy-state readers
 (AP-3B/AP-4); it changes no DTO, endpoint, or UI surface.
+
+#### Profile deploy state — derived, never stored (BL-152 AP-3B-2a)
+
+`core/deploy_state.py` answers, per Heavy profile, **is this on its device and
+at which revision**. Every answer is recomputed from what was just read; no
+field anywhere remembers one, because a stored deploy state is a claim that
+outlives the fact it describes.
+
+**Four inputs, one pure function.** `derive_deploy_state(row, refusals,
+projection_issue, read)` has no I/O, no clock and no manager state:
+
+| Input | Source |
+|---|---|
+| `row` | the raw Registry row (`RuntimeInstance`) |
+| `refusals` | `registry.generator.check_generatable(row)` — pure, but emitter-dependent, so the caller runs it |
+| `projection_issue` | the AP-2 `ProfileProjectionIssue` for that id, or `None` |
+| `read` | the `InventoryRead` for that row's device |
+
+**Five states, each with a closed reason set.** First match wins; the order is
+the design, not a preference.
+
+| State | Reason | Means |
+|---|---|---|
+| `NOT_GENERATABLE` | `REGISTRY_ROW_NOT_GENERATABLE` | the row refuses to generate; carries the generator's own `code` + `field` |
+| | `PROFILE_NOT_PROJECTABLE` | the Router refuses to project it; carries the AP-2 `error_code` + `field` |
+| `UNVERIFIED` | `CLIENT_UNBOUND` | the row names no client, so no device answers for it |
+| | `AGENT_UNREACHABLE` | the device did not answer usably |
+| | `AGENT_TOO_OLD` | the agent predates 1.0.10 and serves no inventory |
+| | `REVISION_NOT_REPORTED` | listed, but the agent cannot say which version |
+| | `AGENT_INVENTORY_INCOMPLETE` | absent from an inventory that was not complete |
+| `NOT_DEPLOYED` | `PROFILE_ABSENT_ON_DEVICE` | absent from a **complete** inventory |
+| `STALE` | `REVISION_MISMATCH` | held at a different revision than the row describes |
+| `DEPLOYED` | `REVISION_MATCHES` | held at exactly that revision |
+
+`UNVERIFIED` is **never** read as absence. `NOT_DEPLOYED` is the only state
+entitled to claim it, and only because the agent said `inventory_complete`.
+Generatability is asked first for a second reason: `check_generatable` runs the
+emitter, which computes `profile_revision(row)` while building the Spec, so a
+row with no refusals has provably already had its revision computed.
+
+**The read.** `core/_inventory.read_profile_inventory(agent_url)` performs ONE
+`GET /profiles`, schema-validated against a mirror of the agent 1.0.10
+contract, and is TOTAL in the sense `observe_runtime` is — no exception
+escapes. Timeout, transport fault, non-JSON body, schema violation and any
+status error other than 404 become `AGENT_UNREACHABLE`; **404 alone** becomes
+`AGENT_TOO_OLD`, because an agent without the endpoint is an undone deploy and
+not a broken machine.
+
+**Read budget: 3.0 s** (`DEFAULT_INVENTORY_TIMEOUT`), deliberately tighter than
+the 10 s `observe_runtime` default. An observation interrogates Docker about a
+live container; an inventory is a sorted listing of a handful of YAML files in
+one local directory. A reply that has not arrived in three seconds is an agent
+not answering, and this read sits behind a per-profile listing where ten
+seconds spent to learn "unverified" is the worse trade. Being impatient is
+cheap here because every failure lands in `UNVERIFIED` — an honest "cannot
+say", never a claim of absence.
+
+**One read per device, not per row.** `RuntimeManager.get_profile_deploy_states()`
+returns `{runtime_profile_id: DeployVerdict}` for all Heavy rows and memoises
+the inventory read by agent URL for the duration of the call. The Router
+addresses one agent today (`service.py` binds one `agent_url` per process), so
+every client resolves to that URL; the memo is keyed on the URL rather than the
+client precisely so two clients on one agent share a read and a future
+per-client agent does not.
+
+**The two profile lists stay separate.** `/api/profiles` keeps reading raw
+Registry rows through `dtos/ui/factory.py` and is untouched. This derivation is
+**consumed by nobody** as of AP-3B-2a — AP-3B-2b and AP-4 are its callers — and
+it changes no start, stop, listing, DTO or UI behaviour.
 
 | ENV Variable | Overrides | Purpose |
 |---|---|---|

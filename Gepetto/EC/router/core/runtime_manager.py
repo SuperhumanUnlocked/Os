@@ -63,6 +63,12 @@ from ._health import (
     health_poll,
     warmup,
 )
+from ._inventory import (
+    DEFAULT_INVENTORY_TIMEOUT,
+    InventoryRead,
+    InventoryStatus,
+    read_profile_inventory,
+)
 from ._observation import (
     PresenceState,
     ReadinessState,
@@ -70,6 +76,7 @@ from ._observation import (
     observe_runtime,
 )
 from ._reconciler import reconcile_heavy_scope
+from .deploy_state import derive_deploy_state
 
 if TYPE_CHECKING:
     from Gepetto.EC.registry.runtime_lifecycle_store import RuntimeLifecycleStore
@@ -1076,6 +1083,93 @@ class RuntimeManager:
         """
         self._get_live_profiles()
         return self._profile_projection_issues
+
+    async def get_profile_deploy_states(
+        self,
+        *,
+        read=None,
+        timeout: float = DEFAULT_INVENTORY_TIMEOUT,
+    ) -> dict:
+        """Every Heavy row's deploy state, derived, with ONE agent read per device.
+
+        Returns `{runtime_profile_id: DeployVerdict}` — a `(state, reason, ...)`
+        tuple per row. Nothing is stored: each call recomputes from a fresh
+        Registry read and a fresh inventory read, because a deploy state is a
+        statement about a device at an instant.
+
+        ONE READ PER DEVICE, not per row. Every row of one client resolves to
+        one agent, and asking that agent once per profile would multiply a
+        listing into N round trips against a machine that answered the whole
+        question the first time. Reads are memoised by agent URL for the
+        duration of this call and no longer.
+
+        The Router addresses exactly one agent today (`service.py` binds one
+        `agent_url` for the process), so the grouping is by `client_id` and
+        every client resolves to that same URL — which is why the memo is by
+        URL rather than by client: two clients on one agent must share one
+        read, and a future per-client agent must not.
+
+        Consumed by nobody yet. BL-152 AP-3B-2b and AP-4 are its callers;
+        this WO adds no behaviour to start, stop, listing, DTOs or UI.
+
+        `read` is the injected inventory reader, so a test drives every branch
+        without a device; production leaves it None.
+        """
+        # Importing an emitter module is what REGISTERS it — the generator's
+        # own convention, mirrored from `registry.cli.cmd_generate` and
+        # `profiles.reconcile`. Without these two imports `check_generatable`
+        # answers UNSUPPORTED_RUNTIME for every row, and every profile would
+        # read as NOT_GENERATABLE.
+        import Gepetto.EC.registry.generator.tensorrt  # noqa: F401
+        import Gepetto.EC.registry.generator.vllm  # noqa: F401
+        from Gepetto.EC.registry.generator.core import check_generatable
+
+        reader = read if read is not None else read_profile_inventory
+        issues = {
+            issue.runtime_profile_id: issue
+            for issue in self.get_profile_projection_issues()
+        }
+
+        reads: dict[str, InventoryRead] = {}
+
+        async def inventory_for(row) -> InventoryRead:
+            """This row's device, read at most once per call."""
+            agent_url = self._agent_url_for(row)
+            if agent_url not in reads:
+                reads[agent_url] = await reader(agent_url, timeout=timeout)
+            return reads[agent_url]
+
+        verdicts: dict = {}
+        for row in self._heavy_rows():
+            profile_id = row.runtime_profile_id
+            if not (getattr(row, "client_id", None) or "").strip():
+                # No device to ask, so no read is issued for it at all. The
+                # derivation reaches the same verdict from the row; skipping
+                # the read here is what keeps "one read per device" true for
+                # a set that contains unbound rows.
+                verdicts[profile_id] = derive_deploy_state(
+                    row, check_generatable(row), issues.get(profile_id),
+                    InventoryRead(status=InventoryStatus.AGENT_UNREACHABLE),
+                )
+                continue
+            verdicts[profile_id] = derive_deploy_state(
+                row,
+                check_generatable(row),
+                issues.get(profile_id),
+                await inventory_for(row),
+            )
+        return verdicts
+
+    def _agent_url_for(self, row) -> str:
+        """The agent that answers for this row's client.
+
+        One URL for the whole process today (BL-152 AP-3B-0 verified there is
+        no per-device resolution anywhere in the Router). Named as a method
+        rather than inlined so the day a second device exists has one place to
+        change, and so the memo above is keyed on the thing that actually
+        identifies an agent.
+        """
+        return self._agent_url
 
     def get_effective_max_seq_len(self) -> Optional[int]:
         """
