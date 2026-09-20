@@ -39,7 +39,11 @@ from typing import TYPE_CHECKING, Optional
 
 import httpx2
 
-from ..config.runtimes_loader import _instance_to_profile
+from ..config.runtimes_loader import (
+    ProfileProjectionIssue,
+    _instance_to_profile,
+    project_heavy_profiles,
+)
 from ..config.runtimes_schema import (
     ControlState,
     HeavyState,
@@ -202,6 +206,12 @@ class RuntimeManager:
         self._host_exiting = False
 
         self._warnings: list[dict] = []
+
+        # Rows the last Heavy projection pass refused, and why. Empty until
+        # the first live read: this is not boot state carried forward, it is
+        # the result of the most recent pass, and the accessor below never
+        # hands it back without running one.
+        self._profile_projection_issues: tuple[ProfileProjectionIssue, ...] = ()
 
         self._effective_max_seq_len: Optional[int] = None
 
@@ -1010,6 +1020,12 @@ class RuntimeManager:
         after construction is visible without a restart.
 
         Returns empty list if Registry is unavailable (fail-closed).
+
+        A row that cannot be projected does not empty this list: the shared
+        pass isolates that row, records why, and returns every profile that
+        did project. One malformed row used to abort the whole read, so a
+        single bad value made the Router answer "no profiles" — a lie the
+        caller had no way to tell from an empty Registry.
         """
         from Gepetto.EC.registry.store import RegistryStore
 
@@ -1022,16 +1038,18 @@ class RuntimeManager:
                     all_instances = store.list_instances()
         except Exception as e:
             logger.warning("Registry DB unavailable for profile read: %s", e)
+            # No rows were read, so no row was refused. Keeping the previous
+            # pass's issues here would turn the snapshot into history and
+            # report a row that nothing has looked at since.
+            self._profile_projection_issues = ()
             return []
 
-        profiles = []
-        for inst in all_instances:
-            if inst.runtime == "ollama":
-                continue
-            profile = _instance_to_profile(inst, runtime_target)
-            if profile is not None:
-                profiles.append(profile)
-        return profiles
+        projection = project_heavy_profiles(all_instances, runtime_target)
+        # Replace, never extend: the snapshot describes THIS pass, so a row
+        # repaired since the last one loses its issue here rather than keeping
+        # it until something remembers to clear it.
+        self._profile_projection_issues = projection.issues
+        return list(projection.profiles)
 
     def _find_profile(self, profile_id: str) -> Optional[ProfileConfig]:
         """Find profile by ID (live read from Registry)."""
@@ -1043,6 +1061,21 @@ class RuntimeManager:
     def get_profiles(self) -> list[ProfileConfig]:
         """Return all configured Heavy profiles (live read from Registry)."""
         return self._get_live_profiles()
+
+    def get_profile_projection_issues(self) -> tuple[ProfileProjectionIssue, ...]:
+        """Rows the CURRENT projection pass refused, and why.
+
+        Runs the pass rather than reporting whatever the last caller happened
+        to leave behind, so the answer can never be stale and a repaired row
+        stops being reported the moment it is repaired. Reading profiles and
+        reading their refusals are two views of one pass; asking for either
+        refreshes both.
+
+        Empty is the ordinary answer and means every Heavy row projected — it
+        does not mean nothing has been checked.
+        """
+        self._get_live_profiles()
+        return self._profile_projection_issues
 
     def get_effective_max_seq_len(self) -> Optional[int]:
         """

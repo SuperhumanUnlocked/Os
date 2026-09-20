@@ -1,10 +1,10 @@
 # Router vNext - Fact Sheet
 
 **Component:** Gepetto.EC.Router  
-**Fact Sheet Version:** v2.3.0
-**Describes Code Version:** `c5764141`
-**Verified against:** `c5764141`
-**Last Updated:** 2026-09-19
+**Fact Sheet Version:** v2.4.0
+**Describes Code Version:** `529a2da8` + BL-152 AP-2
+**Verified against:** `529a2da8` + BL-152 AP-2
+**Last Updated:** 2026-09-20
 **Maintainer:** Mirko Kubin
 **Status:** Stable
 
@@ -175,6 +175,38 @@ warmup fallback. Ordinary status write-back stays fire-and-forget; BL-143
 reconciliation writes do NOT — an attach commits and is checked before memory
 is published.
 
+#### One unprojectable row is contained (BL-152 AP-2)
+
+`runtimes_loader.project_heavy_profiles()` is the single Heavy projection
+pass. Boot (`load_from_registry`) and the live read
+(`RuntimeManager._get_live_profiles`) both go through it and hold no row loop
+of their own, so the two cannot answer differently about the same database.
+
+A `RegistryProfileProjectionError` is a statement about ONE row, so the pass
+catches that type alone, at the row, and continues. The refused row is left
+out of this pass, logged at WARNING with its profile id and field, and
+recorded as a `ProfileProjectionIssue` (`runtime_profile_id`, `error_code`
+from the closed `ProfileProjectionErrorCode` set, `field`). Boot succeeds;
+Router starts with whatever projected. Zero Heavy profiles is a legal
+outcome — the Router has always been allowed to start against an empty
+Registry — and the issue set is what distinguishes an empty Registry from a
+refused one. No profile is skipped silently.
+
+Every other exception still propagates. An unreadable or structurally
+unavailable Registry is not a row fact and remains **FATAL at startup**:
+`service.py` turns any failure of the Registry load into a `RuntimeError` and
+catches `RegistryProfileProjectionError` nowhere. `_project_row` — the
+single-row attach path — is deliberately NOT contained: a request to load one
+named profile fails with that row's named error rather than resolving to
+nothing.
+
+`RuntimeManager.get_profile_projection_issues()` returns the issues of the
+CURRENT pass and runs one to answer, so the snapshot is never stale and never
+history: a repaired row loses its issue on the next read, and a fail-closed
+read (Registry unavailable) reports zero profiles and zero issues, because no
+row was looked at. The record is internal state for deploy-state readers
+(AP-3B/AP-4); it changes no DTO, endpoint, or UI surface.
+
 | ENV Variable | Overrides | Purpose |
 |---|---|---|
 | `GEPETTO_SPARK_ENDPOINT` | Transitional runtime-target supplier | Full Agent URL and MainHost-routable address |
@@ -195,7 +227,7 @@ context; Registry Heavy port/path/health facts remain unchanged.
 
 | Dependency | Purpose | Failure Mode |
 |------------|---------|--------------|
-| S0 Registry DB (local SQLite) | Profile data, status write-back | FATAL at startup |
+| S0 Registry DB (local SQLite) | Profile data, status write-back | Unreadable DB: FATAL at startup. One unprojectable row: that row only, recorded as a `ProfileProjectionIssue` |
 | Agent2 (spark:8000) | `/resolve`, `/runtime/*`, `/report-failure` | Heavy load aborted, Ollama lifecycle 503 |
 | Ollama (spark:11434) | Always-on LLM inference | Legacy engines degraded |
 | Caddy (localhost:8080) | Reverse proxy | UI cannot reach Router |
