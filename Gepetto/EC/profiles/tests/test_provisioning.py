@@ -132,6 +132,7 @@ class TestClassification:
         this line it falls on, so the set is enumerated rather than derived."""
         assert PROVISIONABLE_FIELDS == {
             "port", "kv_cache_budget_default", "container_name",
+            "start_script", "stop_script",
         }
 
 
@@ -143,6 +144,10 @@ class TestClassification:
 _SEED_ONLY_NULLS = {
     "port": None,
     "container_name": None,
+    # Absent from the seed's column list for the same reason `container_name`
+    # is, and NULL on a restored row (BL-152 F152-14). They are provisionable.
+    "start_script": None,
+    "stop_script": None,
     # Not classified seedable-public either, and NULL on a restored row for the
     # same reason. They are not provisionable and not required, so they do not
     # change the classification -- included so the fixture is the real shape.
@@ -197,6 +202,78 @@ class TestThroughTheReconciler:
         )
         assert leg.status is ClientSyncStatus.PROVISIONING_REQUIRED
         assert set(leg.refusals) == {"vllm-a: container_name"}
+
+    def test_a_null_start_script_degrades_and_names_the_file_to_write(
+        self, store
+    ):
+        """F152-14 / D1, the half that must NOT fail a first boot.
+
+        This is the state a restored host reaches after `port` and
+        `container_name` have been provisioned: the two script columns are
+        still NULL, because the public baseline does not carry them either.
+        Before this ruling the client answered REFUSED (exit 3) and stopped
+        the campaign. The operator is not choosing a name here — the
+        generator already derived it — so the line hands it to them.
+        """
+        store.add_instance(_row("vllm-a", client_id="internal_2",
+                                start_script=None))
+        leg = reconcile_client(
+            "internal_2", store=store,
+            bindings={"internal_2": _Binding("internal_2")},
+            deploy=_FakeDeploy(), is_external_root=_external,
+        )
+        assert leg.status is ClientSyncStatus.PROVISIONING_REQUIRED
+        assert set(leg.refusals) == {
+            "vllm-a: start_script (expected 'vllm_a_start.sh')"
+        }
+
+    def test_a_null_stop_script_degrades_on_both_families(self, store):
+        """The same for the family artefact, and for TensorRT — the rule is
+        the emitter's, not vLLM's."""
+        store.add_instance(_row("vllm-a", client_id="internal_2",
+                                stop_script=None))
+        leg = reconcile_client(
+            "internal_2", store=store,
+            bindings={"internal_2": _Binding("internal_2")},
+            deploy=_FakeDeploy(), is_external_root=_external,
+        )
+        assert leg.status is ClientSyncStatus.PROVISIONING_REQUIRED
+        assert set(leg.refusals) == {
+            "vllm-a: stop_script (expected 'vllm_stop.sh')"
+        }
+
+    def test_a_stale_script_name_stays_refused(self, store):
+        """The other half, and the reason the two are different codes: the
+        column is FILLED, nothing about the host is missing, and "provision
+        the host" would be the wrong advice. A defect stays a defect."""
+        store.add_instance(_row("vllm-a", client_id="internal_2",
+                                start_script="vllm_former_name_start.sh"))
+        deploy = _FakeDeploy()
+        leg = reconcile_client(
+            "internal_2", store=store,
+            bindings={"internal_2": _Binding("internal_2")},
+            deploy=deploy, is_external_root=_external,
+        )
+        assert leg.status is ClientSyncStatus.REFUSED
+        assert set(leg.refusals) == {"vllm-a: SCRIPT_NAME_MISMATCH (start_script)"}
+        assert deploy.calls == []
+
+    def test_a_null_script_plus_an_evidence_gap_is_still_refused(self, store):
+        """Mixed: the all-or-nothing rule is unchanged by the new code. One
+        row short a host fact, one row short real launch evidence — the
+        client deploys nothing and says so as a refusal, not as provisioning.
+        """
+        store.add_instance(_row("vllm-a", client_id="internal_2",
+                                start_script=None))
+        store.add_instance(_row("vllm-b", client_id="internal_2", dtype=None))
+        deploy = _FakeDeploy()
+        leg = reconcile_client(
+            "internal_2", store=store,
+            bindings={"internal_2": _Binding("internal_2")},
+            deploy=deploy, is_external_root=_external,
+        )
+        assert leg.status is ClientSyncStatus.REFUSED
+        assert deploy.calls == []
 
     def test_the_report_names_every_profile_and_its_missing_fields(self, store):
         store.add_instance(_row("vllm-a", client_id="internal_2", port=None,

@@ -35,6 +35,12 @@ Two properties carry this module, and they are the two that make
     has never been in the Registry; if asking cost a file, the answer
     would arrive too late to be useful.
 
+  * **Startability.** A row that generates must be a row that can be
+    launched (F152-14). The emitter derives the lifecycle-script names, the
+    Router refuses a start when the Registry disagrees with them, so a
+    disagreement is a generatability refusal rather than a surprise at the
+    device.
+
 The parametrizations are driven from each emitter's own
 ``required_fields`` rather than from a list copied into the test. An
 emitter that gains a required field gains a case here automatically, which
@@ -51,7 +57,11 @@ from pathlib import Path
 import pytest
 
 from Gepetto.EC.registry.generator import check_generatable, generate_client_release
-from Gepetto.EC.registry.generator.core import _EMITTERS
+from Gepetto.EC.registry.generator.core import (
+    _EMITTERS,
+    SCRIPT_NAME_MISMATCH,
+    SCRIPT_NAME_NULL,
+)
 from Gepetto.EC.registry.generator.tensorrt import TensorrtEmitter
 from Gepetto.EC.registry.generator.vllm import VllmEmitter
 from Gepetto.EC.registry.launch_schema import FIELD_UNITS
@@ -154,7 +164,7 @@ class TestAgreesWithTheGenerator:
         assert refusals[0].code == "EMITTER_REFUSED"
         assert refusals[0].detail
 
-    def test_all_three_codes_are_exercised(self, tmp_path):
+    def test_all_four_codes_are_exercised(self, tmp_path):
         """States the coverage claim as an assertion rather than leaving it
         to be counted by eye."""
         seen = {
@@ -163,9 +173,19 @@ class TestAgreesWithTheGenerator:
                 _vllm_row(port=None),
                 _vllm_row(runtime="sglang"),
                 _vllm_row(cli_flags=json.dumps({"runtime": {"prefix_caching": False}})),
+                _vllm_row(start_script="something_else.sh"),
             )
         }
-        assert seen == {"REQUIRED_FIELD_NULL", "UNSUPPORTED_RUNTIME", "EMITTER_REFUSED"}
+        assert seen == {
+            "REQUIRED_FIELD_NULL", "UNSUPPORTED_RUNTIME", "EMITTER_REFUSED",
+            SCRIPT_NAME_MISMATCH,
+        }
+
+    def test_the_null_script_code_is_exercised_too(self):
+        """The fifth code, and the one with a classification consequence."""
+        assert check_generatable(
+            _vllm_row(start_script=None)
+        )[0].code == SCRIPT_NAME_NULL
 
     def test_several_null_required_fields_report_all_of_them(self, tmp_path):
         """A refusal names every missing field, not the first — an operator
@@ -174,6 +194,120 @@ class TestAgreesWithTheGenerator:
         refusals = check_generatable(row)
         assert refusals == _generator_refusals(row, tmp_path)
         assert refusals[0].missing_fields == ("port", "dtype")
+
+
+# =====================================================================
+# The lifecycle-script columns must name what is emitted (F152-14)
+# =====================================================================
+
+class TestTheScriptColumnsMustNameTheArtefacts:
+    """`DEPLOYED` has to mean startable.
+
+    A row may carry every emitter-required field and still be unlaunchable:
+    the Router compares the Agent-resolved `script_name` against the
+    Registry's `start_script` and aborts the start when they differ, and it
+    projects a NULL column as `""`. Before this rule such a row generated,
+    deployed and reported DEPLOYED — the operator learned about it at the one
+    moment nothing could be done. The completeness authority refuses it now,
+    so it is NOT_GENERATABLE from the first question anyone asks.
+    """
+
+    @pytest.mark.parametrize("row_of, column, expected", [
+        (lambda **kw: _vllm_row(**kw), "start_script", "vllm_qwen32b_start.sh"),
+        (lambda **kw: _vllm_row(**kw), "stop_script", "vllm_stop.sh"),
+        (lambda **kw: _qwen(**kw), "start_script", "trt_qwen30b_start.sh"),
+        (lambda **kw: _qwen(**kw), "stop_script", "trt_stop.sh"),
+    ])
+    @pytest.mark.parametrize("stated, code", [
+        (None, SCRIPT_NAME_NULL),
+        ("wrong_name.sh", SCRIPT_NAME_MISMATCH),
+    ])
+    def test_null_and_mismatch_both_refuse_under_their_own_code(
+        self, tmp_path, row_of, column, expected, stated, code
+    ):
+        """Both families, both columns, both ways of being wrong.
+
+        Both refuse — the row is NOT_GENERATABLE either way — but under
+        different codes, because an EMPTY column is a per-host provisioning
+        gap while a WRONG one is a defect, and `EC.profiles` classifies the
+        two differently. Either way the refusal names the column and the name
+        it should carry, because that string is the operator's next action.
+        """
+        row = row_of(**{column: stated})
+        refusals = check_generatable(row)
+        assert refusals == _generator_refusals(row, tmp_path)
+        assert [(r.code, r.missing_fields) for r in refusals] == [
+            (code, (column,))
+        ]
+        assert refusals[0].expected == expected
+        assert expected in refusals[0].detail
+        assert repr(stated) in refusals[0].detail
+
+    def test_the_expected_name_is_carried_structurally(self):
+        """`EC.profiles` prints the expected filename in its provisioning
+        list and must not scrape it out of `detail` — the message-prefix
+        convention this package removed elsewhere. So it is a field."""
+        refusal = check_generatable(_vllm_row(start_script=None))[0]
+        assert refusal.expected == "vllm_qwen32b_start.sh"
+
+    def test_both_columns_wrong_are_both_reported(self, tmp_path):
+        """One pass, every problem — the same contract the NULL refusal has,
+        so an operator fixing a hand-written row pays one round trip."""
+        row = _vllm_row(start_script=None, stop_script=None)
+        refusals = check_generatable(row)
+        assert refusals == _generator_refusals(row, tmp_path)
+        assert [r.missing_fields[0] for r in refusals] == [
+            "start_script", "stop_script"
+        ]
+
+    def test_a_renamed_container_moves_the_expected_start_name(self):
+        """The expected name is DERIVED, never a constant: renaming the
+        container renames the artefact, and the row has to follow."""
+        row = _vllm_row(container_name="vllm_elsewhere", start_script=None)
+        assert "vllm_elsewhere_start.sh" in check_generatable(row)[0].detail
+
+    def test_a_null_container_name_still_refuses_as_a_required_field(self):
+        """Ordering: the derived name cannot be computed without the column it
+        derives from, so `container_name` stays a REQUIRED_FIELD_NULL — the
+        refusal `EC.profiles` classifies as PROVISIONING_REQUIRED on a fresh
+        host. A SCRIPT_NAME_MISMATCH naming `None_start.sh` would have been
+        both useless and a reclassification."""
+        refusals = check_generatable(_vllm_row(container_name=None))
+        assert refusals[0].code == "REQUIRED_FIELD_NULL"
+        assert "container_name" in refusals[0].missing_fields
+
+    def test_the_refusal_renders_its_field_and_its_reason(self):
+        """`__str__` is what `generate` prints and what `EC.profiles` puts in
+        a sync message; a refusal about a wrong VALUE must not print as
+        "required field(s) NULL"."""
+        text = str(check_generatable(_vllm_row(start_script="x.sh"))[0])
+        assert SCRIPT_NAME_MISMATCH in text
+        assert "start_script" in text
+        assert "NULL" not in text
+
+    @pytest.mark.parametrize("runtime", sorted(_EMITTERS))
+    def test_every_emitter_declares_its_lifecycle_scripts(self, runtime):
+        """Applies to every registered emitter, not to vLLM only: a third
+        family that did not answer would be a family whose rows are never
+        checked, which is the silent skip this package refuses everywhere
+        else."""
+        row = _vllm_row() if runtime == "vllm" else _qwen()
+        declared = _EMITTERS[runtime].lifecycle_scripts(row)
+        assert set(declared) == {"start_script", "stop_script"}
+        assert all(name.endswith(".sh") for name in declared.values())
+
+    @pytest.mark.parametrize("runtime", sorted(_EMITTERS))
+    def test_the_declared_names_are_the_names_actually_emitted(self, runtime):
+        """The claim is about the RELEASE, not about a second constant: the
+        start name must be a file the emitter writes and the stop name must be
+        one its family artefacts write."""
+        row = _vllm_row() if runtime == "vllm" else _qwen()
+        emitter = _EMITTERS[runtime]
+        declared = emitter.lifecycle_scripts(row)
+        produced = {item.path for item in emitter.emit(row)}
+        produced |= {item.path for item in emitter.family_files()}
+        assert declared["start_script"] in produced
+        assert declared["stop_script"] in produced
 
 
 # =====================================================================
@@ -221,6 +355,7 @@ class TestPurity:
         _qwen,
         lambda: _vllm_row(port=None),
         lambda: _vllm_row(runtime="sglang"),
+        lambda: _vllm_row(start_script="wrong.sh"),
         _trt_without_batch_size,
     ])
     def test_no_io_on_any_path(self, no_io, row_of):

@@ -97,19 +97,22 @@ and defaults to the shared rule, never to a second copy of it.
 
 ### `PROVISIONING_REQUIRED` — the expected slice of `REFUSED` (WO-3-B2b)
 
-A refused release is classified `PROVISIONING_REQUIRED` iff **every** refusal is
-`REQUIRED_FIELD_NULL` **and** every missing field is in
-`PROVISIONABLE_FIELDS` = `{port, kv_cache_budget_default, container_name}`.
+A refused release is classified `PROVISIONING_REQUIRED` iff **every** refusal
+carries a provisioning code — `REQUIRED_FIELD_NULL` or `SCRIPT_NAME_NULL` —
+**and** every missing field is in `PROVISIONABLE_FIELDS` =
+`{port, kv_cache_budget_default, container_name, start_script, stop_script}`.
 Anything else stays `REFUSED`.
 
-All three are per-**host** operator decisions, not facts about a model: the port
+All five are per-**host** operator decisions, not facts about a model: the port
 is deployment convention (WO-3-B1b M7 removed it from the ingest precisely
 because no manifest owns it), the KV budget default is a ruling on a qualified
-ceiling, and `container_name` is the docker name this host runs the profile
-under. A fresh MainHost restored from the seed baseline has NULLs in `port` and
-`container_name` by construction — neither is `seedable-public`, so no restore
-supplies them — which made **every first boot** exit 3 and fail startup on the
-one condition a first boot is guaranteed to have.
+ceiling, `container_name` is the docker name this host runs the profile under,
+and the two script columns name the files the generator writes for that
+container. A fresh MainHost restored from the seed baseline has NULLs in all of
+them except `kv_cache_budget_default` by construction — none of the others is
+`seedable-public`, so no restore supplies them — which made **every first boot**
+exit 3 and fail startup on the one condition a first boot is guaranteed to
+have.
 
 **`container_name` joined the set in AP-5 (WO-5-B2, PM ruling A), and the reason
 is that the degrade had never once fired on a real fresh host.** WO-5-B1
@@ -121,13 +124,28 @@ members the set described a state no restore actually produces. Of those two,
 `port` was the only member that was ever genuinely NULL after a restore, and it
 never appeared alone.
 
+**The two script columns joined the set in BL-152 F152-14 (WO-F14-A), for the
+same reason and after the same kind of evidence.** Once `check_generatable`
+started refusing a row whose `start_script` / `stop_script` does not name the
+artefact the emitter writes — which is what makes `DEPLOYED` mean startable —
+a restored host that had just been given its `port` and `container_name`
+answered `REFUSED` again, on the next step of the very sequence the degrade
+exists to keep alive. The refusals are split by code so the line stays where it
+was: **`SCRIPT_NAME_NULL`** (column empty — a host fact nobody has written yet)
+is provisioning, **`SCRIPT_NAME_MISMATCH`** (column filled, names a file that
+will not exist) is a defect and stays `REFUSED`.
+
 Degrading instead means the boot continues and the report says what is
-outstanding, per profile and per field:
+outstanding, per profile and per field — and, for a script column, the exact
+string to write, taken from the refusal's own `expected` (the emitter's
+`lifecycle_scripts` is the one authority on what a generated file is called;
+this module never re-derives it):
 
 ```
   internal_2  PROVISIONING_REQUIRED   6 profile(s)  -
                 refused: vllm-gptoss120b: container_name, port
                 refused: trt-qwen30b-moe-fp4: container_name, kv_cache_budget_default, port
+                refused: vllm-qwen32b-fp4: start_script (expected 'vllm_qwen32b_start.sh')
 ```
 
 The classification is all-or-nothing **per client**, matching the release it

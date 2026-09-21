@@ -75,6 +75,20 @@ def db_path(tmp_path):
     return path
 
 
+def _apply_script_names(payload: dict, stop: str) -> None:
+    """Complete the two lifecycle-script keys unless the case states them.
+
+    A file whose `start_script` does not name what the emitter writes is
+    refused (F152-14), so a complete payload carries them — and a case that
+    renames the container, or drops a key to assert the refusal, still says
+    exactly what it means.
+    """
+    container = payload.get("container_name")
+    if container is not None:
+        payload.setdefault("start_script", f"{container}_start.sh")
+    payload.setdefault("stop_script", stop)
+
+
 def _vllm_payload(**kw) -> dict:
     """A complete vLLM launch-parameter file: every emitter-required field."""
     base = {
@@ -103,6 +117,7 @@ def _vllm_payload(**kw) -> dict:
         },
     }
     base.update(kw)
+    _apply_script_names(base, "vllm_stop.sh")
     return base
 
 
@@ -134,6 +149,7 @@ def _trt_payload(**kw) -> dict:
         },
     }
     base.update(kw)
+    _apply_script_names(base, "trt_stop.sh")
     return base
 
 
@@ -274,6 +290,44 @@ class TestRefusalMatrix:
         payload.pop(field)
         self._refuses(db_path, tmp_path, payload)
         assert field in capsys.readouterr().err
+
+    @pytest.mark.parametrize("column", ["start_script", "stop_script"])
+    def test_a_missing_lifecycle_script_refuses(
+        self, db_path, tmp_path, column, capsys,
+    ):
+        """F152-14. Without this the file is accepted, the row deploys, the
+        listing says DEPLOYED — and the Router then refuses the start."""
+        payload = _vllm_payload()
+        payload.pop(column)
+        self._refuses(db_path, tmp_path, payload)
+        err = capsys.readouterr().err
+        assert column in err
+        # Its own code: an empty column is a per-host provisioning gap, and
+        # `EC.profiles` classifies it differently from a wrong name.
+        assert "SCRIPT_NAME_NULL" in err
+
+    def test_a_stale_start_script_refuses_and_names_the_expected_file(
+        self, db_path, tmp_path, capsys,
+    ):
+        """The case a NULL check alone would have missed: the column is
+        filled, and filled with the name the container had BEFORE it was
+        renamed. The refusal has to carry the name to write instead, because
+        that string is the operator's whole next action."""
+        payload = _vllm_payload(start_script="vllm_former_name_start.sh")
+        self._refuses(db_path, tmp_path, payload)
+        err = capsys.readouterr().err
+        assert "start_script" in err
+        assert "vllm_intake_start.sh" in err
+
+    def test_renaming_the_container_alone_refuses(
+        self, db_path, tmp_path, capsys,
+    ):
+        """The same defect from the other side: editing `container_name` and
+        forgetting the scripts is the ordinary way a good row goes stale."""
+        payload = _vllm_payload(container_name="vllm_renamed")
+        payload["start_script"] = "vllm_intake_start.sh"
+        self._refuses(db_path, tmp_path, payload)
+        assert "vllm_renamed_start.sh" in capsys.readouterr().err
 
     def test_a_missing_nested_required_fact_refuses_by_its_dotted_name(
         self, db_path, tmp_path, capsys,
@@ -582,6 +636,31 @@ class TestUpdateInstanceLaunchFlags:
 CLI_WRITABLE_COLUMNS = frozenset(_UPDATE_FIELD_BY_ARG.values())
 
 
+def _checked_fields(runtime: str) -> list[str]:
+    """Every field the completeness authority reads for ``runtime``.
+
+    `required_fields` plus the lifecycle-script columns the emitter derives
+    and compares (F152-14). Both halves come from the emitter itself, so a
+    field that enters either one enrols itself in the coverage below; a
+    hand-listed set would be complete only until the next emitter change.
+    """
+    emitter = _EMITTERS[runtime]
+    probe = _vllm_probe_row() if runtime == "vllm" else _trt_probe_row()
+    return [*emitter.required_fields, *emitter.lifecycle_scripts(probe)]
+
+
+def _vllm_probe_row() -> RuntimeInstance:
+    return plan_intake(
+        _vllm_payload(), created_via="assessment", now=TS
+    ).candidate
+
+
+def _trt_probe_row() -> RuntimeInstance:
+    return plan_intake(
+        _trt_payload(), created_via="assessment", now=TS
+    ).candidate
+
+
 class TestEveryRequiredFieldHasAWriter:
     """The chain this AP exists to close.
 
@@ -596,39 +675,47 @@ class TestEveryRequiredFieldHasAWriter:
     """
 
     @pytest.mark.parametrize("runtime", sorted(_EMITTERS))
-    def test_each_required_field_has_a_declared_unit(self, runtime):
+    def test_each_checked_field_has_a_declared_unit(self, runtime):
         missing = [
-            name for name in _EMITTERS[runtime].required_fields
-            if name not in FIELD_UNITS
+            name for name in _checked_fields(runtime) if name not in FIELD_UNITS
         ]
         assert missing == [], f"{runtime}: no FIELD_UNITS entry for {missing}"
 
     @pytest.mark.parametrize("runtime", sorted(_EMITTERS))
-    def test_each_required_field_has_a_sanctioned_writer(self, runtime):
+    def test_each_checked_field_has_a_sanctioned_writer(self, runtime):
         """A nested fact is written through the column that carries it:
         `cli_flags.runtime.max_batch_size` is reachable because `cli_flags`
         is intake-writable and `--cli-flags` exists."""
         unwritable = []
-        for name in _EMITTERS[runtime].required_fields:
+        for name in _checked_fields(runtime):
             root = name.split(".")[0]
             if not (intake_writable(root) or root in CLI_WRITABLE_COLUMNS):
                 unwritable.append(name)
         assert unwritable == [], (
-            f"{runtime} requires {unwritable}, which no intake key and no CLI "
+            f"{runtime} checks {unwritable}, which no intake key and no CLI "
             "flag can set"
         )
+
+    @pytest.mark.parametrize("runtime", sorted(_EMITTERS))
+    def test_the_lifecycle_script_columns_are_inside_the_checked_set(
+        self, runtime
+    ):
+        """Non-vacuity of the two tests above for F152-14: they would still
+        pass if `lifecycle_scripts` silently returned nothing, and an emitter
+        whose columns are never checked is exactly the defect this closes."""
+        assert {"start_script", "stop_script"} <= set(_checked_fields(runtime))
 
     def test_the_emitters_are_actually_registered(self):
         """The two tests above pass vacuously against an empty table."""
         assert set(_EMITTERS) >= {"vllm", "tensorrt"}
 
-    def test_intake_alone_can_supply_every_required_field(self):
+    def test_intake_alone_can_supply_every_checked_field(self):
         """Stronger than the disjunction above, and the claim MUST 1 makes:
         a single intake file is enough — no follow-up update-instance is
         needed to make a row generatable."""
         not_intakeable = sorted(
-            name for emitter in _EMITTERS.values()
-            for name in emitter.required_fields
+            name for runtime in _EMITTERS
+            for name in _checked_fields(runtime)
             if not intake_writable(name.split(".")[0])
         )
         assert not_intakeable == []

@@ -319,10 +319,17 @@ def plan_intake(
             # One refusal per field, not one naming all of them: the
             # operator fixes them field by field and the report is read
             # the same way.
+            #
+            # `detail` when the generator wrote one, because a refusal that
+            # is ABOUT a value — a script name that does not match what the
+            # emitter produces (F152-14) — carries the expected value there.
+            # "required by the emitter" would be both wrong and useless for
+            # it: the field is present, and the operator needs the name.
             refusals.extend(
                 IntakeRefusal(
                     name, refusal.code,
-                    f"required by the '{candidate.runtime}' emitter",
+                    refusal.detail
+                    or f"required by the '{candidate.runtime}' emitter",
                 )
                 for name in refusal.missing_fields
             )

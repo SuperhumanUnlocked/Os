@@ -62,9 +62,21 @@ GENERATABLE_FIELDS = {
 
 
 def generatable(**overrides) -> dict:
-    """`GENERATABLE_FIELDS` with per-row overrides applied."""
+    """`GENERATABLE_FIELDS` with per-row overrides applied.
+
+    Pass `container_name` and the two lifecycle-script columns are derived
+    from it, because since F152-14 a row whose `start_script` does not name
+    what the emitter writes is refused exactly like a NULL required field —
+    and every suite here wants a row that CAN be started. An explicit
+    `start_script` / `stop_script` override still wins, which is how a case
+    asserts the refusal itself.
+    """
     fields = dict(GENERATABLE_FIELDS)
     fields.update(overrides)
+    container = fields.get("container_name")
+    if container:
+        fields.setdefault("start_script", f"{container}_start.sh")
+        fields.setdefault("stop_script", "vllm_stop.sh")
     return fields
 
 

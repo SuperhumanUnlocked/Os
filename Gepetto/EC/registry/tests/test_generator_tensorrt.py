@@ -102,6 +102,10 @@ def _qwen(**kw) -> RuntimeInstance:
         cli_flags=_QWEN_FLAGS,
     )
     base.update(kw)
+    # See test_generator_vllm._row: the script columns follow the container
+    # name unless a case states otherwise (F152-14).
+    base.setdefault("start_script", f"{base['container_name']}_start.sh")
+    base.setdefault("stop_script", "trt_stop.sh")
     return RuntimeInstance(**base)
 
 
@@ -130,6 +134,10 @@ def _gptoss(**kw) -> RuntimeInstance:
         cli_flags=_GPTOSS_FLAGS,
     )
     base.update(kw)
+    # See test_generator_vllm._row: the script columns follow the container
+    # name unless a case states otherwise (F152-14).
+    base.setdefault("start_script", f"{base['container_name']}_start.sh")
+    base.setdefault("stop_script", "trt_stop.sh")
     return RuntimeInstance(**base)
 
 

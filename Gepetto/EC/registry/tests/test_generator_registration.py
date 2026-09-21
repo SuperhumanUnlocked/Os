@@ -198,13 +198,29 @@ class TestThePackageOwnsRegistration:
 # The six tracked profiles are byte-identical
 # =====================================================================
 
-#: The two launch columns the tracked export omits because they are HOST
-#: facts, not profile facts: which container the MainHost runs the profile in
-#: and which port it binds. Supplied here, deterministically, so the six REAL
-#: rows can be emitted at all — every other value below comes from the tracked
-#: baseline verbatim.
+#: The launch columns the tracked export omits because they are HOST facts,
+#: not profile facts: which container the MainHost runs the profile in, which
+#: port it binds, and — since F152-14 — the two lifecycle-script columns,
+#: which are derived from the container name and which a row must state
+#: correctly to be generatable at all. Supplied here, deterministically, so
+#: the six REAL rows can be emitted; every other value below comes from the
+#: tracked baseline verbatim.
+#:
+#: These four are inside `GENERATOR_RELEVANT_PROFILE_FIELDS`, so the digests
+#: pinned below are digests of THIS reconstruction, not of the productive
+#: release: the real rows carry their own container names (`vllm_qwen32b`,
+#: not `vllm_qwen32b_fp4`). What the pins hold is that emitting the six does
+#: not move unless an emitter does. The productive release itself is proven
+#: unchanged against a copy of the production Registry, outside the suite.
 def _host_facts(profile_id: str, index: int) -> dict:
-    return {"container_name": profile_id.replace("-", "_"), "port": 8001 + index}
+    container = profile_id.replace("-", "_")
+    family = "vllm" if profile_id.startswith("vllm") else "trt"
+    return {
+        "container_name": container,
+        "port": 8001 + index,
+        "start_script": f"{container}_start.sh",
+        "stop_script": f"{family}_stop.sh",
+    }
 
 
 #: `registered_at` / `last_updated` are NOT NULL on the model and absent from
@@ -241,27 +257,27 @@ TRACKED_REVISIONS = {
 #: are supplied. Sixteen files: one Spec plus one start script per profile,
 #: one stop script per family, and the TensorRT llmargs sidecars.
 TRACKED_ARTEFACTS = {
-    "trt-gptoss120b.yaml": "d2e6cb98c7be89c39c5361f7b30bee8ae2b19206e62a745322c509b5407b79e2",
-    "trt-qwen30b-moe-fp4.yaml": "a62e9cdae61242e106ea021b602421e5507e27647d2374ce5d987b7c46fc85f4",
-    "trt_gptoss120b.llmargs.yaml": "600ddc0ee29dc7a239bb132b414f03d2eeb5c29be2283a9ea960f033ca45db81",
-    "trt_gptoss120b_start.sh": "1cd312e0e3150d47e0078ad31368126a3eca953219de9b9f45db213279e6d20b",
-    "trt_qwen30b_moe_fp4.llmargs.yaml": "962391554f960f5cb8630372a5f35269c5166931bc49249386c5cf3d1cac1305",
-    "trt_qwen30b_moe_fp4_start.sh": "3c899fe1154e767e5b878d694397dc2596bf5410a6e9abfffa70080e6b66a12b",
+    "trt-gptoss120b.yaml": "8f522de9333c6508efca3fbb5df857b1c8844ea091bb3828c7e22e22d433e60f",
+    "trt-qwen30b-moe-fp4.yaml": "b7323ef11ed3de176a7ff26db035f17e9dfcecdb8bc363e23eec9cb5fd503422",
+    "trt_gptoss120b.llmargs.yaml": "e36ac60918d4d94273302b519e27df8942e5f6d67751ff34b77fc9f3970faaaa",
+    "trt_gptoss120b_start.sh": "f3ada0a52b74628a2822e1d2302aeb2afe08eaf06baadadbc9a801125e7c0bf1",
+    "trt_qwen30b_moe_fp4.llmargs.yaml": "de32be6e8d7c6d90906a254b8bb9c7c92642dd6a73a155e581070a9485173939",
+    "trt_qwen30b_moe_fp4_start.sh": "6a176a3ea63c4389d049b5e8f4308a1858cd2a81b9e9bdf5b1198ee3602d88a0",
     "trt_stop.sh": "16a4fc51194cb242a7f51bf4079e54f74dd4fa6754fa412a028449048b99c228",
-    "vllm-gptoss120b.yaml": "879d3356e336a46947dcfcfd5997ee611f4c00fe3cd6edd8df73d2907661ffca",
-    "vllm-llama70b-fp4.yaml": "bf2179e0d9f777d87f86025d0f32ace6acfd6c1f541f6d929e5affc5dd407f66",
-    "vllm-nemotron-nano30b.yaml": "798baece5d823ce821d151b71a8592f13940dc078f985f803e00717cde781318",
-    "vllm-qwen32b-fp4.yaml": "61118e60f348d33ef11132ab39a11725fd56fd6d16267828933ef457d45fb28a",
-    "vllm_gptoss120b_start.sh": "9afabe04492340e85e0f49704963e436926362bd8e23949799d6acc072a20fee",
-    "vllm_llama70b_fp4_start.sh": "0136139aed7838c3b80a305d13e0196b10dda36b48db8ddad683dc6881ed60ff",
-    "vllm_nemotron_nano30b_start.sh": "c924c6ea0073db67a13069cc264a085be50bba51a87586500990beabe73290fe",
-    "vllm_qwen32b_fp4_start.sh": "edaa06c6e355206b4127c92fa65a4a524470ac0bbb9ddf8cfad2f58158b344cb",
+    "vllm-gptoss120b.yaml": "b93ecaf4d01082b61b968f127fe7673a054174acc22ead3380eda99e622997d9",
+    "vllm-llama70b-fp4.yaml": "df779327627a6fdd7389b36283a2267830b37f4c3d6fc058c4ea865e12720312",
+    "vllm-nemotron-nano30b.yaml": "e1ecce9f937df8754fd792f2b2650e60a16c582d70b8abf42830ef23162af34b",
+    "vllm-qwen32b-fp4.yaml": "d548053571c4ec4627d572567c7e262aa923a921d9a1bba42d162c7ec82a367c",
+    "vllm_gptoss120b_start.sh": "d1d38df3f55ff372300092fa29400e6a9414a7f3679ff1c07e12e0ca26de8bda",
+    "vllm_llama70b_fp4_start.sh": "6ee791ab088afa6b5607d6dd448ccc0680280399086bb5025dc5564ec4793a69",
+    "vllm_nemotron_nano30b_start.sh": "b688011af89d720a6884759f8769ba7be2dfe36a7e5852b013a9050ecc66206e",
+    "vllm_qwen32b_fp4_start.sh": "0a1b1773860fbe88de8c172b46f7dd9254dec4ca481fc410de74fdebe3df179d",
     "vllm_stop.sh": "b2ee2b116e14f95c9dcbe3c6e8e744a590bc92eff90fce7c18d9775c30b60763",
 }
 
 #: The bundle identity the sixteen artefacts add up to.
 TRACKED_BUNDLE_ID = (
-    "2203ae4f82750ab40cb6469e52101ad399351945dd41d3687baea64266ca1ef4"
+    "4cd8b5cb0d13651b0c8328ae7565caab1aa0adf2f73180c530727c5b42b6ce55"
 )
 
 

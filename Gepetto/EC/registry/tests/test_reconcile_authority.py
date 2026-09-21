@@ -90,6 +90,11 @@ def _payload(**kw) -> dict:
         "client_id": "internal_2",
         "container_name": "vllm_auth",
         "container_image": "bl052/vllm:26.07",
+        # A row whose script columns do not name what the emitter writes is
+        # not generatable (F152-14); these tests are about the reconcile
+        # authority, so the row has to be one that would generate.
+        "start_script": "vllm_auth_start.sh",
+        "stop_script": "vllm_stop.sh",
         "port": 8299,
         "dtype": "bfloat16",
         "kv_cache_dtype": "fp8",

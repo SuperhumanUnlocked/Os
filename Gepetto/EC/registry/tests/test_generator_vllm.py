@@ -89,6 +89,12 @@ def _row(**kw) -> RuntimeInstance:
         cli_flags=_CLI_FLAGS,
     )
     base.update(kw)
+    # The lifecycle-script columns follow the container name unless a case
+    # states otherwise: a row whose `start_script` does not name what the
+    # emitter writes is not generatable (F152-14), and every case that
+    # overrides `container_name` means the row to stay valid.
+    base.setdefault("start_script", f"{base['container_name']}_start.sh")
+    base.setdefault("stop_script", "vllm_stop.sh")
     return RuntimeInstance(**base)
 
 

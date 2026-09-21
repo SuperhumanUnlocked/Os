@@ -106,7 +106,8 @@ def _store(tmp_path, rows):
             registered_at="2026-09-01T00:00:00Z", client_id="internal_2",
             endpoint="http://127.0.0.1:8001",
             health_url="http://127.0.0.1:8001/health",
-            container_name="vllm_real", start_script="s.sh", stop_script="x.sh",
+            container_name="vllm_real",
+            start_script="vllm_real_start.sh", stop_script="vllm_stop.sh",
             context_ui_max=32768, capabilities=_CAPABILITIES,
             model_display_name="Test", runtime_status="OFF",
             # Generatable, so the BL-152 AP-3B-2b deploy gate lets the load
@@ -472,7 +473,7 @@ class TestVerifiedStop:
         m = _manager(store, observe=_observer(PresenceState.ABSENT))
         try:
             await m.stop()
-            assert seen == [{"script": "x.sh", "argv": ["vllm_real"]}]
+            assert seen == [{"script": "vllm_stop.sh", "argv": ["vllm_real"]}]
         finally:
             store.close()
 
@@ -756,7 +757,9 @@ class TestStopIsOfferableDuringALoad:
                         "max_context": 32768,
                     },
                 },
-                "exec": {"script_name": "s.sh", "argv": ["0.85"]},
+                "exec": {
+                    "script_name": "vllm_real_start.sh", "argv": ["0.85"],
+                },
             },
         }
         monkeypatch.setattr(

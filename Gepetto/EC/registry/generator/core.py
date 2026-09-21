@@ -27,6 +27,12 @@ Refusal over invention:
   number: every one of those would produce a file that looks launchable and
   is not, which is the failure mode BL-052 spent a campaign correcting.
 
+  The same rule reaches the row's own claims about the artefacts: a
+  `start_script` / `stop_script` that does not name the file this emitter
+  produces refuses too (F152-14). A row may not both generate and describe
+  a launch that cannot be executed. An EMPTY such column is a per-host
+  provisioning gap and says so with its own code; a WRONG one is a defect.
+
 Determinism:
   Same rows in, same bytes out. Profiles are emitted in sorted order,
   mappings are written in a fixed key order, and nothing carries a
@@ -81,16 +87,60 @@ class GeneratedFile:
     executable: bool = False
 
 
+#: The two refusals a lifecycle-script column can earn (BL-152 F152-14).
+#:
+#: SPLIT, not one code with a flag, because the two are different operator
+#: situations and the difference decides a CLASSIFICATION, not only a message:
+#:
+#:   SCRIPT_NAME_NULL      the column is empty. On a host whose Registry was
+#:                         just restored from the public baseline that is the
+#:                         NORMAL state — the column is `seedable-local`, like
+#:                         `port` and `container_name` — so it is a per-host
+#:                         provisioning gap and `EC.profiles.reconcile` may
+#:                         read it as PROVISIONING_REQUIRED.
+#:   SCRIPT_NAME_MISMATCH  the column is filled and names a file that will not
+#:                         exist. Nothing about the host is missing; a value
+#:                         is wrong. That is an evidence defect and stays
+#:                         REFUSED, because "provision the host" is the wrong
+#:                         advice for it.
+#:
+#: A consumer that does not care about the difference branches on neither: both
+#: are refusals and both keep the row NOT_GENERATABLE.
+SCRIPT_NAME_NULL = "SCRIPT_NAME_NULL"
+SCRIPT_NAME_MISMATCH = "SCRIPT_NAME_MISMATCH"
+
+
 @dataclass(frozen=True)
 class ProfileRefusal:
-    """A profile deliberately not generated, and why."""
+    """A profile deliberately not generated, and why.
+
+    ``missing_fields`` is the NAMING channel, not only the NULL one: every
+    consumer that reports which column an operator must fix reads it
+    (`intake.plan_intake`, `router.core.deploy_state._first_field`,
+    `EC.profiles.reconcile.classify_refusals`). A refusal that named its
+    field only in prose would be a refusal those three could not act on, so
+    a code that is about one column states it here and explains itself in
+    ``detail``.
+    """
 
     runtime_profile_id: str
     code: str
     missing_fields: tuple[str, ...] = ()
     detail: str = ""
+    #: The value the named column must hold, when the refusal knows it.
+    #: Structured rather than left inside ``detail``: `EC.profiles` prints the
+    #: expected filename in its provisioning list and must not scrape it back
+    #: out of a sentence — the message-prefix convention this package removed
+    #: from `NOT_STATE_ROOT_REGISTRY` for exactly that reason. Empty wherever
+    #: the refusal is about absence rather than about a specific value.
+    expected: str = ""
 
     def __str__(self) -> str:
+        if self.missing_fields and self.detail:
+            return (
+                f"{self.runtime_profile_id}: {self.code} — "
+                f"{', '.join(self.missing_fields)}: {self.detail}"
+            )
         if self.missing_fields:
             return (
                 f"{self.runtime_profile_id}: {self.code} — required field(s) "
@@ -142,6 +192,16 @@ class Emitter(Protocol):
     def family_files(self) -> list[GeneratedFile]:
         """Artefacts shared by every profile of the family (stop script)."""
 
+    def lifecycle_scripts(self, row: Any) -> dict[str, str]:
+        """Registry column -> the artefact name this emitter derives for it.
+
+        The emitter answers because the emitter is where the name is
+        derived; a second derivation anywhere else would be a second
+        authority on what a generated file is called (BL-152 F152-14).
+        Called only after ``required_fields`` are known non-NULL, so an
+        implementation may read `container_name` without guarding it.
+        """
+
     def notes(self, row: Any) -> list[str]:
         """Optional: facts deliberately projected nowhere, and why."""
 
@@ -165,6 +225,46 @@ def _missing_required(row: Any, required: tuple[str, ...]) -> tuple[str, ...]:
     )
 
 
+def _script_name_refusals(emitter: Emitter, row: Any) -> list[ProfileRefusal]:
+    """Refuse every lifecycle-script column that does not name what is emitted.
+
+    Why this is a generatability question and not a Router one (F152-14):
+    the Router aborts a start when the Agent-resolved ``script_name`` differs
+    from the Registry's ``start_script`` (`router/core/runtime_manager.py`),
+    and it projects a NULL column as ``""``. So a row with a NULL or stale
+    script name generates, deploys, reports DEPLOYED — and then refuses to
+    start, at the one moment the operator has no move left. Asking here makes
+    that row NOT_GENERATABLE instead: refused by intake before it is written,
+    and named with its field in the listing if it is already in the table.
+
+    NULL and a wrong name are both refusals, and both are fixed by writing the
+    expected name — but they are not the same fact about the host, so they
+    carry different codes (see ``SCRIPT_NAME_NULL`` / ``SCRIPT_NAME_MISMATCH``
+    above). An empty column on a freshly restored Registry is a provisioning
+    gap; a filled column naming a file that will not exist is a defect.
+
+    One refusal PER column, so each carries its own expected name in
+    ``expected``: intake renders one line per offending field, and
+    `EC.profiles` puts the filename straight into its provisioning list.
+    """
+    refusals: list[ProfileRefusal] = []
+    for column, expected in sorted(emitter.lifecycle_scripts(row).items()):
+        stated = resolve_field(row, column)
+        if stated == expected:
+            continue
+        refusals.append(ProfileRefusal(
+            runtime_profile_id=row.runtime_profile_id,
+            code=SCRIPT_NAME_NULL if stated is None else SCRIPT_NAME_MISMATCH,
+            missing_fields=(column,),
+            detail=(
+                f"must name the generated artefact: expected "
+                f"'{expected}', row states {stated!r}"
+            ),
+            expected=expected,
+        ))
+    return refusals
+
+
 def _evaluate(row: Any) -> tuple[list[ProfileRefusal], list[GeneratedFile]]:
     """The single decision procedure: may this row be generated, and if so,
     what does it produce?
@@ -180,8 +280,9 @@ def _evaluate(row: Any) -> tuple[list[ProfileRefusal], list[GeneratedFile]]:
 
     Refusal is terminal per row: the first failing check returns, matching
     the order a release has to apply them in (an emitter must exist before
-    its required fields can be named, and the fields must be present before
-    ``emit()`` may be called on them).
+    its required fields can be named, the fields must be present before the
+    artefact names can be derived from them, and the names must be right
+    before ``emit()`` is worth calling).
     """
     emitter = _EMITTERS.get(row.runtime)
     if emitter is None:
@@ -201,6 +302,10 @@ def _evaluate(row: Any) -> tuple[list[ProfileRefusal], list[GeneratedFile]]:
             code="REQUIRED_FIELD_NULL",
             missing_fields=missing,
         )], []
+
+    mismatched = _script_name_refusals(emitter, row)
+    if mismatched:
+        return mismatched, []
 
     try:
         emitted = emitter.emit(row)

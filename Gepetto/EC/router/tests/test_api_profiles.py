@@ -73,7 +73,9 @@ def _make_instance(**overrides) -> RuntimeInstance:
         "endpoint": "http://127.0.0.1:8001",
         "health_url": "http://127.0.0.1:8001/health",
         "container_name": "vllm_qwen3",
-        "start_script": "vllm_start.sh",
+        # The emitter derives the start name from the container, and a row
+        # that disagrees is NOT_GENERATABLE (F152-14).
+        "start_script": "vllm_qwen3_start.sh",
         "stop_script": "vllm_stop.sh",
         "context_ui_max": 32768,
         "capabilities": CAPABILITIES,
@@ -403,6 +405,26 @@ class TestStateAndReasonOnTheWire:
             "code": DeployReason.REGISTRY_ROW_NOT_GENERATABLE.value,
             "source_code": "REQUIRED_FIELD_NULL",
             "field": "dtype",
+        }
+
+    def test_not_generatable_names_a_stale_start_script(self):
+        """F152-14 through the same route, because this is the case AC4 was
+        silently missing: every emitter-required column is filled, so the row
+        WOULD have been generated, deployed and shown DEPLOYED — and the
+        Router would then have refused the start, with nothing in the listing
+        having said so. The listing now names the column and the expected
+        name is in the operator's reach through the same refusal.
+        """
+        row = self._one(
+            reader=lambda i: _CountingReader(_reported()),
+            start_script="vllm_renamed_start.sh",
+        )
+        assert row["profile_id"] == self.PID
+        assert row["deploy_state"] == DeployState.NOT_GENERATABLE.value
+        assert row["deploy_reason"] == {
+            "code": DeployReason.REGISTRY_ROW_NOT_GENERATABLE.value,
+            "source_code": "SCRIPT_NAME_MISMATCH",
+            "field": "start_script",
         }
 
     def test_not_generatable_when_the_row_generates_but_will_not_project(self):

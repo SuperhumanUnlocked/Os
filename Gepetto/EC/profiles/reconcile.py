@@ -138,44 +138,67 @@ _DEGRADING = frozenset({
     ClientSyncStatus.DEPLOY_IN_PROGRESS,
 })
 
-# The generator's code for "this column is NULL and I need it". The only
-# refusal code that can ever be provisioning rather than a real evidence gap.
+# The generator's codes for "this column is NULL and I need it". The only
+# refusal codes that can ever be provisioning rather than a real evidence gap.
+#
+# `SCRIPT_NAME_NULL` is the lifecycle-script half (BL-152 F152-14): the
+# generator refuses a row whose `start_script` / `stop_script` does not name
+# the artefact it writes, and an EMPTY such column is the normal state of a
+# Registry restored from the public baseline. Its sibling
+# `SCRIPT_NAME_MISMATCH` -- the column is filled and wrong -- is deliberately
+# absent: nothing about the host is missing there, so provisioning is the
+# wrong advice and the client stays REFUSED.
+#
+# Spelled as literals rather than imported, like the code above it: this
+# module reads refusals duck-typed and takes no import edge on the generator
+# to hold a string.
 _REQUIRED_FIELD_NULL = "REQUIRED_FIELD_NULL"
+_SCRIPT_NAME_NULL = "SCRIPT_NAME_NULL"
+_PROVISIONABLE_CODES = frozenset({_REQUIRED_FIELD_NULL, _SCRIPT_NAME_NULL})
 
 
 def classify_refusals(refusals: Any) -> tuple[ClientSyncStatus, tuple[str, ...]]:
     """Split a refused release into "not provisioned yet" and "not evidenced".
 
-    PROVISIONING_REQUIRED iff **every** refusal is `REQUIRED_FIELD_NULL` and
-    **every** missing field is in `PROVISIONABLE_FIELDS`. Both quantifiers are
-    load-bearing:
+    PROVISIONING_REQUIRED iff **every** refusal carries a provisioning code
+    (`REQUIRED_FIELD_NULL` or `SCRIPT_NAME_NULL`) and **every** missing field
+    is in `PROVISIONABLE_FIELDS`. Both quantifiers are load-bearing:
 
       one non-provisionable field   the Registry does not know what to launch,
                                     and setting a port will not tell it. The
                                     whole client is REFUSED.
-      one non-NULL-field refusal    an unsupported runtime or a name collision
-                                    is a defect, not a missing host fact.
+      one other refusal code        an unsupported runtime, a name collision,
+                                    or a script column filled with the WRONG
+                                    name, is a defect, not a missing host
+                                    fact.
 
     So the classification is deliberately all-or-nothing per CLIENT, matching
     the release it describes: a release is complete or it is not, and a client
     two thirds provisioned still deploys nothing.
 
-    Returns the status and the per-profile report lines. Provisioning lines
-    name only the fields -- the status already says they were NULL, and
-    repeating the code in every line buries the one thing the operator has to
-    go and set.
+    Returns the status and the per-profile report lines. A provisioning line
+    names the fields -- the status already says they were NULL, and repeating
+    the code in every line buries the one thing the operator has to go and
+    set. When the refusal knows the value the column must hold, the line
+    carries it: for a lifecycle script the operator is not choosing a name,
+    they are copying the one the generator already derived. That string comes
+    from the refusal's own `expected`, never from a second derivation here --
+    `Emitter.lifecycle_scripts` is the one authority on what a generated file
+    is called, and this module must not grow a private copy of the rule.
     """
     missing: set[str] = set()
     provisionable = True
     for item in refusals:
         fields = tuple(getattr(item, "missing_fields", ()) or ())
-        if getattr(item, "code", "") != _REQUIRED_FIELD_NULL or not fields:
+        if getattr(item, "code", "") not in _PROVISIONABLE_CODES or not fields:
             provisionable = False
         missing.update(fields)
 
     if provisionable and missing and missing <= PROVISIONABLE_FIELDS:
         return ClientSyncStatus.PROVISIONING_REQUIRED, tuple(
             f"{item.runtime_profile_id}: {', '.join(item.missing_fields)}"
+            + (f" (expected '{item.expected}')"
+               if getattr(item, "expected", "") else "")
             for item in refusals
         )
 

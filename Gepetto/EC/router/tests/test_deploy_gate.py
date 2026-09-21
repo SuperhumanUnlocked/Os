@@ -202,7 +202,7 @@ def _store(tmp_path, *, profile_id=PROFILE, generatable_row=True, **over):
         registered_at="2026-09-01T00:00:00Z", client_id="internal_2",
         endpoint="http://127.0.0.1:8001",
         health_url="http://127.0.0.1:8001/health",
-        container_name=CONTAINER, start_script="vllm_start.sh",
+        container_name=CONTAINER, start_script=f"{CONTAINER}_start.sh",
         stop_script="vllm_stop.sh", context_ui_max=32768,
         capabilities=CAPABILITIES, model_display_name="Test",
         warmup_timeout_sec=1, runtime_status="OFF",

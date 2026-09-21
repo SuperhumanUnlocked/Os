@@ -358,6 +358,12 @@ def _production_shaped_db(tmp_path) -> Path:
             # bundle comparison below would compare two empty releases.
             payload["container_name"] = profile_id.replace("-", "_")
             payload["port"] = 8001 + order.index(profile_id)
+            # Same reason, since F152-14: a script column that does not name
+            # what the emitter writes refuses the row too.
+            payload["start_script"] = f"{payload['container_name']}_start.sh"
+            payload["stop_script"] = (
+                "vllm_stop.sh" if row["runtime"] == "vllm" else "trt_stop.sh"
+            )
             conn.execute(
                 "INSERT INTO runtime_instances ({}) VALUES ({})".format(
                     ", ".join(payload), ", ".join("?" * len(payload))

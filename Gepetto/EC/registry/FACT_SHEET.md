@@ -392,8 +392,8 @@ already does.
 | Piece | Where | What |
 |---|---|---|
 | orchestration | `generator/core.py` | emitter dispatch, required-field refusal, collision guard, all-or-nothing write, `verify_specs` |
-| vLLM emitter | `generator/vllm.py` | Spec + start script; `required_fields`; quantization flag lookup |
-| TensorRT-LLM emitter | `generator/tensorrt.py` | Spec + start script + derived `LlmArgs` config; argv/config split |
+| vLLM emitter | `generator/vllm.py` | Spec + start script; `required_fields`; `lifecycle_scripts`; quantization flag lookup |
+| TensorRT-LLM emitter | `generator/tensorrt.py` | Spec + start script + derived `LlmArgs` config; `lifecycle_scripts`; argv/config split |
 | script frame | `generator/scripts.py` | docker anatomy, labels, run manifest, family stop script |
 | serialisation | `spec_generator.py` | `_derive_filename` (PK + `.yaml`), `_spec_to_yaml` |
 
@@ -406,6 +406,30 @@ container_name, container_image, port, dtype, kv_cache_dtype, tool_parser,
 reasoning_parser`. `quantization`, `model_revision` and `served_model_name` are
 optional: their flags are simply omitted when NULL. A runtime with no
 registered emitter refuses loudly rather than being skipped.
+
+**A generatable row must also be a startable one** (BL-152 F152-14). Each
+emitter declares the artefacts it names for a row —
+`Emitter.lifecycle_scripts(row)` returns `{start_script: "<container>_start.sh",
+stop_script: "<family>_stop.sh"}` — and `check_generatable` refuses the row
+when either Registry column disagrees, under two codes that name the column and
+carry the expected filename in `ProfileRefusal.expected`:
+
+| Code | The column | Why it is its own code |
+|---|---|---|
+| `SCRIPT_NAME_NULL` | empty | the normal state of a Registry just restored from the public baseline, so it is a per-host provisioning gap; `EC.profiles.reconcile` may read it as `PROVISIONING_REQUIRED` |
+| `SCRIPT_NAME_MISMATCH` | filled, names a file that will not exist | nothing about the host is missing, a value is wrong; stays `REFUSED` |
+
+The reason
+is not tidiness: the Router aborts a start with `AGENT_RESOLVE_INCOMPLETE` when
+the Agent-resolved `script_name` differs from `start_script`
+(`router/core/runtime_manager.py`) and projects a NULL column as `""`, so
+without this check a row generates, deploys, reports `DEPLOYED` and then
+refuses to launch — at the one moment the operator has no move left. The check
+lives beside the derivation, in the emitter, so there is no second authority on
+what a generated file is called; the Router's start-time comparison is
+unchanged. `container_name` stays a `REQUIRED_FIELD_NULL` (the derived name
+cannot be computed without it), which keeps a fresh host's provisioning
+classification intact.
 
 **The PACKAGE owns emitter registration** (BL-152 AP-4, F152-09). Registration
 happens as an import side effect of an emitter module, and
@@ -748,7 +772,7 @@ transaction opens (`intake.plan_intake`):
 | 1 | Key admissibility | a key that is not a column (`UNKNOWN_KEY`), or one closed to intake (`NOT_WRITABLE`, quoting `INTAKE_NOT_WRITABLE[column]`) |
 | 2 | `launch_schema.validate_launch_fields` | `WRONG_TYPE`, `OUT_OF_RANGE`, `NOT_CANONICAL`, `MALFORMED_JSON`, `CLI_FLAGS_SHAPE`, `ORDER_VIOLATION` |
 | 3 | Candidate built in memory | `MISSING_REQUIRED_KEY` for the identity columns |
-| 4 | `generator.check_generatable` | `REQUIRED_FIELD_NULL`, `UNSUPPORTED_RUNTIME`, `EMITTER_REFUSED` |
+| 4 | `generator.check_generatable` | `REQUIRED_FIELD_NULL`, `UNSUPPORTED_RUNTIME`, `EMITTER_REFUSED`, `SCRIPT_NAME_NULL` / `SCRIPT_NAME_MISMATCH` (a `start_script` / `stop_script` that does not name what the emitter writes — empty vs wrong; the refusal carries the expected filename) |
 
 Then, still before the write, create-only: an existing `runtime_profile_id` is
 `DUPLICATE_PROFILE_ID` — intake never overwrites, use `update-instance`.

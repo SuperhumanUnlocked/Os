@@ -116,8 +116,7 @@ def _store(tmp_path, rows=((PROFILE, "OFF", {}),)):
             registered_at="2026-09-01T00:00:00Z", client_id="internal_2",
             endpoint="http://127.0.0.1:8001",
             health_url="http://127.0.0.1:8001/health",
-            container_name=CONTAINER, start_script="vllm_start.sh",
-            stop_script="vllm_stop.sh", context_ui_max=32768,
+            context_ui_max=32768,
             capabilities=_CAPABILITIES, model_display_name="Test",
             warmup_timeout_sec=1, runtime_status="OFF",
             # Complete enough for the vLLM emitter (BL-152 AP-3B-2b). The row
@@ -126,7 +125,9 @@ def _store(tmp_path, rows=((PROFILE, "OFF", {}),)):
             # deploy state, a row that cannot generate is refused before it
             # reaches the gate these tests are about. A fixture that cannot be
             # generated is not a fixture for a profile anybody could start.
-            **generatable(served_model_name=profile_id),
+            **generatable(
+                served_model_name=profile_id, container_name=CONTAINER,
+            ),
         )
         fields.update(extra)
         store.add_instance(RuntimeInstance(**fields))
@@ -184,7 +185,10 @@ def _wire_launch(monkeypatch, agent, *, health="READY", warm=True):
                     "max_context": 32768,
                 },
             },
-            "exec": {"script_name": "vllm_start.sh", "argv": ["0.85"]},
+            # The Agent resolves the name the generator derives from the
+            # container, and `_resolve_phase` compares it against the row's
+            # `start_script` — which since F152-14 is that same name.
+            "exec": {"script_name": f"{CONTAINER}_start.sh", "argv": ["0.85"]},
         },
     }
     monkeypatch.setattr(
@@ -368,7 +372,9 @@ class TestStartObservationGate:
             result = await m.load_profile(PROFILE)
 
             assert result["ok"] is True
-            assert agent.scripts == [{"script": "vllm_start.sh", "argv": ["0.85"]}]
+            assert agent.scripts == [
+                {"script": f"{CONTAINER}_start.sh", "argv": ["0.85"]}
+            ]
         finally:
             store.close()
 
@@ -666,7 +672,9 @@ class TestHappyPath:
             assert m.get_readiness() is ReadinessState.READY
             assert m.get_attached_profile_id() == PROFILE
             assert m.get_instance_id() == ID_A
-            assert agent.scripts == [{"script": "vllm_start.sh", "argv": ["0.85"]}]
+            assert agent.scripts == [
+                {"script": f"{CONTAINER}_start.sh", "argv": ["0.85"]}
+            ]
         finally:
             store.close()
 

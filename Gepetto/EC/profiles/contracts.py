@@ -281,14 +281,36 @@ class ClientSyncStatus(str, Enum):
 #: after a restore: `kv_cache_budget_default` IS seedable-public and comes back
 #: populated.
 #:
+#:   start_script / stop_script
+#:                              the names of the files the generator writes
+#:                              for this host's container. They joined the set
+#:                              in BL-152 F152-14 (WO-F14-A), for the reason
+#:                              `container_name` joined it: both are
+#:                              `seedable-local`, both come back NULL from a
+#:                              baseline restore, and once the generator
+#:                              started refusing a row that does not name its
+#:                              own artefacts, a restored-and-half-provisioned
+#:                              client answered REFUSED (exit 3) on the one
+#:                              state first boot is guaranteed to be in. They
+#:                              follow `container_name` and are the same class
+#:                              of decision -- and, unlike it, the operator
+#:                              does not even choose the value: the refusal
+#:                              states the exact string to write.
+#:
 #: Anything else missing is a real evidence gap: the Registry does not know
 #: what to launch, and no amount of provisioning fixes it. That is the line
 #: this set draws, and why it is a closed enumeration rather than a rule --
 #: a new required field is a deliberate decision about which side it falls on.
+#:
+#: NULL is the whole qualification. A script column holding the WRONG name is
+#: not provisioning and is not in this set's remit: `classify_refusals` sees a
+#: different refusal code for it and answers REFUSED.
 PROVISIONABLE_FIELDS: frozenset[str] = frozenset({
     "port",
     "kv_cache_budget_default",
     "container_name",
+    "start_script",
+    "stop_script",
 })
 
 
