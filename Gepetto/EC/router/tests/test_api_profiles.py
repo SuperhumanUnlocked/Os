@@ -67,6 +67,10 @@ def _make_instance(**overrides) -> RuntimeInstance:
         "registered_at": "2026-05-01T09:00:00+00:00",
         "client_id": "internal_2",
         "model_display_name": "Qwen3 8B",
+        # BL-152 AP-7 (F152-21). `container_image` also comes from the shared
+        # seam below (the emitter requires it); it is pinned here for the same
+        # reason the ceiling is — the projection assertions name both.
+        "runtime_version": "0.11.0",
         "worker_capable": True,
         "runtime_status": "RUNNING",
         "runtime_status_since": "2026-05-03T12:14:08+00:00",
@@ -216,6 +220,8 @@ def test_get_projects_only_productive_profile_and_status_facts():
         "runtime": "vllm",
         "model_id": "qwen3-8b",
         "model_display_name": "Qwen3 8B",
+        "container_image": "nvcr.io/nvidia/vllm:26.07-py3",
+        "runtime_version": "0.11.0",
         "worker_capable": True,
         "kv_cache_budget_ui_max": 0.85,
         "runtime_status": "RUNNING",
@@ -587,3 +593,252 @@ class TestTheTwoProfileListsStaySeparate:
         assert row["profile_id"] == "vllm-listed"
         assert row["deploy_state"] is None
         assert row["deploy_reason"] is None
+
+
+# =====================================================================
+# BL-152 AP-7 / F152-22: the row that was NEVER completed
+# =====================================================================
+
+def _staged_row(profile_id="vllm-f152-10-probe", **overrides):
+    """A row shaped EXACTLY as `registry.cli.cmd_add_instance` writes it.
+
+    Constructed positionally rather than through `_make_instance`, and that is
+    the whole point: every fixture in this module starts from a COMPLETE row
+    and removes one column, so none of them ever produced the shape an
+    operator actually creates. `add-instance` writes six identity columns, a
+    client and its provenance markers — and cannot set `kv_cache_budget_ui_max`
+    at all, because the subparser has no flag for it.
+    """
+    values = {
+        "runtime_profile_id": profile_id,
+        "model_id": "probe/model",
+        "runtime": "vllm",
+        "device": "spark",
+        "last_updated": "2026-09-21T14:00:00+00:00",
+        "registered_at": "2026-09-21T14:00:00+00:00",
+        "client_id": "internal_2",
+        "created_via": "admin_bootstrap",
+    }
+    values.update(overrides)
+    return RuntimeInstance(**values)
+
+
+class TestANeverCompletedRowStaysListed:
+    """AC4 against the shape that actually reaches it.
+
+    Before AP-7 a single such row raised `ValidationError` inside the mapper —
+    `kv_cache_budget_ui_max` was a required `float` against a nullable column —
+    and the exception escaped the handler, so `GET /api/profiles` answered
+    **500 for the whole listing**. The row did not "vanish from the listing";
+    the listing vanished. The UI kept its previous lane standing (its reload is
+    soft-guarded), which is why it read as a missing row.
+    """
+
+    STAGED = "vllm-f152-10-probe"
+    REAL = "vllm-qwen3-8b-fp4"
+
+    def _listing(self):
+        real = _make_instance()
+        _wire(
+            [real, _staged_row()],
+            _CountingReader(
+                _reported((real.runtime_profile_id, profile_revision(real)))
+            ),
+        )
+        return _get()
+
+    def test_the_listing_still_answers_200(self):
+        assert self._listing().status_code == 200
+
+    def test_the_staged_row_is_listed(self):
+        assert self.STAGED in _rows(self._listing())
+
+    def test_it_carries_not_generatable_and_names_a_column(self):
+        row = _rows(self._listing())[self.STAGED]
+        assert row["deploy_state"] == DeployState.NOT_GENERATABLE.value
+        assert row["deploy_reason"]["code"] == (
+            DeployReason.REGISTRY_ROW_NOT_GENERATABLE.value
+        )
+        assert row["deploy_reason"]["source_code"] == "REQUIRED_FIELD_NULL"
+        # The emitter's own first missing field, not a name this layer chose.
+        assert row["deploy_reason"]["field"] == "kv_cache_budget_default"
+
+    def test_its_empty_columns_are_null_not_invented(self):
+        row = _rows(self._listing())[self.STAGED]
+        assert row["kv_cache_budget_ui_max"] is None
+        assert row["container_image"] is None
+        assert row["runtime_version"] is None
+        assert row["model_display_name"] is None
+
+    def test_the_complete_row_beside_it_is_untouched(self):
+        """The blast radius is the point: one incomplete row must cost the
+        operator that row and nothing else."""
+        row = _rows(self._listing())[self.REAL]
+        assert row["deploy_state"] == DeployState.DEPLOYED.value
+        assert row["deploy_reason"]["code"] == DeployReason.REVISION_MATCHES.value
+        assert row["kv_cache_budget_ui_max"] == 0.85
+        assert row["container_image"] == "nvcr.io/nvidia/vllm:26.07-py3"
+        assert row["runtime_version"] == "0.11.0"
+
+    def test_many_staged_rows_do_not_compound(self):
+        """Five of them, and the listing is still a listing."""
+        real = _make_instance()
+        _wire(
+            [real] + [_staged_row(f"vllm-staged-{i}") for i in range(5)],
+            _CountingReader(
+                _reported((real.runtime_profile_id, profile_revision(real)))
+            ),
+        )
+        response = _get()
+        assert response.status_code == 200
+        assert len(response.json()) == 6
+        assert all(
+            row["deploy_state"] == DeployState.NOT_GENERATABLE.value
+            for row in response.json()
+            if row["profile_id"] != real.runtime_profile_id
+        )
+
+
+# =====================================================================
+# BL-152 AP-7 / F152-18: the Registry-only change token
+# =====================================================================
+
+class _ExplodingManager:
+    """Any use at all is a failure.
+
+    The claim under test is not "the token is cheap" but "the token asks no
+    device", and a manager that merely counted calls would still let a future
+    edit reach one. Nothing about this object can be used without raising.
+    """
+
+    def __getattr__(self, name):
+        raise AssertionError(
+            f"the token route consulted the RuntimeManager ({name!r}); it must "
+            "answer from the Registry alone"
+        )
+
+
+def _token(instances, *, manager=None):
+    store = _FakeStore(instances)
+    profiles_module.set_registry_store(store)
+    profiles_module.set_runtime_manager(
+        _ExplodingManager() if manager is None else manager
+    )
+    return store, TestClient(_make_app()).get("/api/profiles/token")
+
+
+class TestProfilesToken:
+
+    def test_it_answers_without_a_runtime_manager_at_all(self):
+        """503 is reserved for a missing Registry; a missing manager is not an
+        error here, because there is no deploy axis in this answer."""
+        profiles_module.set_registry_store(_FakeStore([_make_instance()]))
+        profiles_module.set_runtime_manager(None)
+        response = TestClient(_make_app()).get("/api/profiles/token")
+        assert response.status_code == 200
+        assert response.json()["token"]
+
+    def test_it_never_touches_the_manager(self):
+        _, response = _token([_make_instance()])
+        assert response.status_code == 200
+
+    def test_it_never_opens_a_socket(self):
+        """The reader is the seam every device read in this package goes
+        through. It is handed to a real manager here and must stay untouched:
+        `_ExplodingManager` proves the route does not ask, this proves nothing
+        else asked on its behalf."""
+        store = _FakeStore([_make_instance()])
+        reader = _CountingReader(_reported())
+        profiles_module.set_registry_store(store)
+        profiles_module.set_runtime_manager(_manager(store, reader))
+        response = TestClient(_make_app()).get("/api/profiles/token")
+        assert response.status_code == 200
+        assert reader.agents == []
+
+    def test_it_reports_the_row_count_it_digested(self):
+        _, response = _token([
+            _make_instance(runtime_profile_id=f"vllm-{i}") for i in range(7)
+        ])
+        assert response.json()["profile_count"] == 7
+
+    def test_it_requires_a_registry_store(self):
+        """An empty-set digest is a real value, and serving it for a Registry
+        this Router cannot read would say "seven rows became zero"."""
+        response = TestClient(_make_app()).get("/api/profiles/token")
+        assert response.status_code == 503
+        assert "RegistryStore not initialized" in response.json()["detail"]
+
+    # --- what it must and must not notice ---------------------------------
+
+    def _tok(self, instances):
+        _, response = _token(instances)
+        return response.json()["token"]
+
+    def test_it_is_stable_across_reads(self):
+        rows = [_make_instance()]
+        assert self._tok(rows) == self._tok(rows)
+
+    def test_it_is_stable_when_nothing_moved(self):
+        """Two equal row sets built independently digest alike — the token is
+        a function of the rows, not of the request."""
+        assert self._tok([_make_instance()]) == self._tok([_make_instance()])
+
+    def test_a_new_row_moves_it(self):
+        one = self._tok([_make_instance(runtime_profile_id="vllm-a")])
+        two = self._tok([
+            _make_instance(runtime_profile_id="vllm-a"),
+            _make_instance(runtime_profile_id="vllm-b"),
+        ])
+        assert one != two
+
+    def test_a_deleted_row_moves_it(self):
+        both = self._tok([
+            _make_instance(runtime_profile_id="vllm-a"),
+            _make_instance(runtime_profile_id="vllm-b"),
+        ])
+        one = self._tok([_make_instance(runtime_profile_id="vllm-a")])
+        assert both != one
+
+    def test_an_updated_row_moves_it(self):
+        """`update_instance` stamps `last_updated` on every write it performs,
+        so a sanctioned edit always moves the token even though the id set is
+        unchanged."""
+        before = self._tok([_make_instance(last_updated="2026-09-21T10:00:00+00:00")])
+        after = self._tok([_make_instance(last_updated="2026-09-21T10:00:01+00:00")])
+        assert before != after
+
+    def test_a_swapped_row_moves_it_although_the_count_does_not(self):
+        """The case `profile_count` cannot catch, which is why the digest is
+        the signal and the count is only beside it."""
+        a = self._tok([_make_instance(runtime_profile_id="vllm-a")])
+        b = self._tok([_make_instance(runtime_profile_id="vllm-b")])
+        assert a != b
+
+    def test_row_order_does_not_move_it(self):
+        """A caller handing the rows back in another order has not changed the
+        Registry, and a token that said otherwise would make the UI refetch
+        forever."""
+        rows = [
+            _make_instance(runtime_profile_id="vllm-a"),
+            _make_instance(runtime_profile_id="vllm-b"),
+        ]
+        assert self._tok(rows) == self._tok(list(reversed(rows)))
+
+    def test_no_two_row_sets_collide_through_the_separator(self):
+        """An id carrying the field separator must not be able to imitate a
+        different row set. Ids cannot contain a tab, so this is a guard on the
+        serialisation rather than a reachable case — and it is cheap."""
+        a = self._tok([_make_instance(
+            runtime_profile_id="vllm-a", last_updated="x",
+        )])
+        b = self._tok([_make_instance(
+            runtime_profile_id="vllm-a\tx", last_updated="",
+        )])
+        assert a != b
+
+    def test_the_token_is_opaque_and_fixed_width(self):
+        """A consumer compares it; it does not read a time or a count out of
+        it. Pinned so a change of construction is a deliberate act."""
+        token = self._tok([_make_instance()])
+        assert len(token) == 64
+        assert all(c in "0123456789abcdef" for c in token)

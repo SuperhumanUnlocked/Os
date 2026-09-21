@@ -16,6 +16,8 @@ Summary: >
   GET /api/profiles — list of RuntimeProfileDTO for the runtime-launch UI,
   each row carrying its derived BL-152 deploy state and reason (one bounded
   agent read per agent URL per request).
+  GET /api/profiles/token — opaque Registry-only change token for the same
+  listing; one Registry read, no device call, safe to poll.
   POST /api/profiles/deploy — redeploy ONE client's whole profile bundle.
   Distinct from /api/heavy/profiles, which keeps the HeavyProfileResponse
   contract for its existing consumers.
@@ -45,6 +47,7 @@ from ..config.runtimes_schema import (
 from ..core.runtime_manager import OperationInProgress
 from ..dtos.ui import RuntimeProfileDTO
 from ..dtos.ui.factory import runtime_instance_to_profile_dto
+from .models import ProfilesTokenResponse
 
 if TYPE_CHECKING:
     from Gepetto.EC.registry.store import RegistryStore
@@ -162,6 +165,75 @@ async def get_profiles() -> List[RuntimeProfileDTO]:
         )
 
     return result
+
+
+# =============================================================================
+# GET /api/profiles/token — "has anything changed?", at Registry cost
+# =============================================================================
+#
+# Registered BEFORE the parameterless listing above is irrelevant — the paths
+# are distinct — but it is placed here, next to it, because the two answer the
+# same question at two prices and a reader must see that choice in one place.
+
+#: Domain separator for the digest below. A row id may not contain a tab or a
+#: newline, so no two different row sets can serialise to the same string.
+_TOKEN_FIELD_SEP = "\t"
+_TOKEN_ROW_SEP = "\n"
+
+
+def _profiles_token(instances) -> str:
+    """Digest the identity and mtime of every row, in a stable order.
+
+    OVER `runtime_profile_id` + `last_updated`, and nothing else. Those two
+    cover every change a sanctioned writer can make: `add-instance` and
+    `delete-instance` move the id set, and `update_instance` stamps
+    `last_updated` on every write it performs (it sets the column itself when
+    the caller did not). Digesting the whole row instead would cost a
+    `profile_revision` per row for the one case this does not catch — a column
+    edited by something that is not a sanctioned writer — which is not a case
+    the operator surface is entitled to assume happens.
+
+    Sorted here rather than trusted from the store: `list_instances` orders by
+    id today, and a token whose value depended on that staying true would break
+    silently the day a caller passes a differently-ordered sequence.
+    """
+    import hashlib
+
+    payload = _TOKEN_ROW_SEP.join(
+        f"{inst.runtime_profile_id}{_TOKEN_FIELD_SEP}{inst.last_updated or ''}"
+        for inst in sorted(instances, key=lambda i: i.runtime_profile_id)
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+@router.get("/profiles/token", response_model=ProfilesTokenResponse)
+async def get_profiles_token() -> ProfilesTokenResponse:
+    """A change token for the profile listing. ONE Registry read, NO device.
+
+    THE ABSENCE OF A DEVICE READ IS THE CONTRACT, not an optimisation. This
+    route exists so the UI can ask "should I refetch?" as often as it likes;
+    the moment it consulted an agent it would be `/api/profiles` with extra
+    steps, and the 3.0 s inventory budget would be on a timer.
+
+    It therefore needs NO RuntimeManager and asks for none — a deploy state is
+    a statement about a device, and this route makes no statement about any
+    device. It answers 503 for a missing Registry store alone.
+
+    THE TOKEN IS NOT A LISTING AND NOT A SUBSTITUTE FOR ONE. It says only
+    whether the rows moved. Everything the operator reads — deploy state,
+    readiness, which column a refusal names — still comes from `/api/profiles`,
+    which still pays for the device read that makes those answers true.
+
+    Errors:
+    - 503: no Registry store. There is no honest token for a Registry this
+      Router cannot read, and an empty-set digest is a real value that would
+      read as "seven rows became zero".
+    """
+    instances = _get_store().list_instances()
+    return ProfilesTokenResponse(
+        token=_profiles_token(instances),
+        profile_count=len(instances),
+    )
 
 
 # =============================================================================

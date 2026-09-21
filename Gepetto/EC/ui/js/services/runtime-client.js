@@ -57,6 +57,46 @@ class RuntimeClient extends GepettoApiClient {
   }
 
   /**
+   * GET /api/profiles/token — "did the profile rows move?", at Registry cost.
+   *
+   * THE POINT OF THIS ROUTE IS WHAT IT DOES NOT DO. It reads the Registry once
+   * and contacts NO device, which is what makes it safe to ask on the 2 s
+   * status loop; `getProfiles()` above costs one bounded agent read per device
+   * and must stay operator-triggered. Anything that put the listing on a timer
+   * would be de-facto device polling nobody asked for (F152-08).
+   *
+   * THE TOKEN IS OPAQUE. Compare two of them for EQUALITY and nothing else —
+   * never parse it, never order two of them, never read a length or a prefix
+   * out of it. It is a digest over row ids and their `last_updated` stamps
+   * (`router/api/profiles.py::_profiles_token`), and that composition is the
+   * backend's to change without telling anyone.
+   *
+   * IT IS NOT A LISTING AND NOT A SUBSTITUTE FOR ONE. A changed token says
+   * only that the rows moved; every fact an operator reads — deploy state,
+   * which column a refusal names — still comes from `getProfiles()`.
+   *
+   * `profile_count` rides along for diagnosis and for a human reading a log.
+   * It is deliberately NOT a second change signal: two different row sets can
+   * have the same count, so a caller that watched it would miss a swap.
+   *
+   * OPTIONAL TO THIS CLIENT, exactly as the deploy axis is. Every Router older
+   * than BL-152 AP-7 answers 404 here, which is the one serving this UI until
+   * the maintenance window. A caller treats ANY failure as "no answer" and
+   * behaves as it did before the route existed — never as "nothing changed",
+   * and never as a fault worth telling the operator about.
+   *
+   * @returns {Promise<{token: string, profile_count: number}>}
+   * @throws {Error} On non-2xx response, 404 included.
+   */
+  async getProfilesToken() {
+    const response = await this.request('GET', '/api/profiles/token');
+    if (!response.ok) {
+      throw new Error(`Failed to load profiles token (HTTP ${response.status})`);
+    }
+    return await response.json();
+  }
+
+  /**
    * POST /api/profiles/deploy — redeploy ONE client's WHOLE profile bundle.
    *
    * SCOPE IS THE CLIENT. The reconciler generates the client's complete

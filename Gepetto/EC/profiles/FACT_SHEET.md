@@ -61,8 +61,9 @@ reconcile_all(*, store, bindings, clients=None, ...)
 
 reconcile_client(client_id, *, store, bindings, budget, allow_dev_root=False)
 
-    generate → refusals?  → REFUSED                no remote call
-                          | PROVISIONING_REQUIRED  no remote call
+    generate → refusals?  → REFUSED                     no remote call
+                          | PROVISIONING_REQUIRED       no remote call
+                          | PROFILE_COMPLETION_REQUIRED no remote call
              → binding?   → UNBOUND                no remote call
              → root?      → ROOT_NOT_EXTERNAL      no remote call
              → deploy_profiles(...)                the port's class, verbatim
@@ -95,13 +96,32 @@ onto a message.
 for the same reason `is_external_root` is — so a test can drive both branches —
 and defaults to the shared rule, never to a second copy of it.
 
-### `PROVISIONING_REQUIRED` — the expected slice of `REFUSED` (WO-3-B2b)
+### The two expected slices of `REFUSED` (WO-3-B2b, extended BL-152 AP-7)
 
-A refused release is classified `PROVISIONING_REQUIRED` iff **every** refusal
-carries a provisioning code — `REQUIRED_FIELD_NULL` or `SCRIPT_NAME_NULL` —
-**and** every missing field is in `PROVISIONABLE_FIELDS` =
-`{port, kv_cache_budget_default, container_name, start_script, stop_script}`.
-Anything else stays `REFUSED`.
+`classify_refusals` asks **two independent questions, in this order**:
+
+1. **The CODES decide degrade-or-refuse.** If every refusal carries an
+   *absence* code — `REQUIRED_FIELD_NULL` or `SCRIPT_NAME_NULL`, each naming
+   at least one field — then nothing is WRONG, only missing, and the release
+   degrades (exit 2). Any other code is a *defect* — an unsupported runtime, a
+   name collision, a script column filled with a name that will not exist —
+   and the client is `REFUSED` (exit 3), **also when mixed** with absences:
+   one defect is enough, because that release will not improve on its own.
+2. **The FIELDS decide only which advice.** Every missing field in
+   `PROVISIONABLE_FIELDS` = `{port, kv_cache_budget_default, container_name,
+   start_script, stop_script}` → `PROVISIONING_REQUIRED` ("go provision the
+   host"). Otherwise → `PROFILE_COMPLETION_REQUIRED` ("go finish the row").
+   Same exit code, same absence of a remote call; different machine.
+
+`PROFILE_COMPLETION_REQUIRED` was added in BL-152 AP-7 on F152-22's evidence.
+A row staged by `add-instance` and not yet completed is the normal intermediate
+state of the two-step write path, and as a precondition failure ONE such row
+made the next `gepetto start` of the whole MainHost exit 3 and spawn nothing —
+a boot refusing over work nobody had started yet. It degrades for
+`ROOT_NOT_EXTERNAL`'s reason rather than `PROVISIONING_REQUIRED`'s: the guard
+HELD. Nothing was generated, nothing was deployed, and no device can diverge
+while it stands — which is also why **redeploy stays blocked** until the row is
+finished (PL ruling A).
 
 All five are per-**host** operator decisions, not facts about a model: the port
 is deployment convention (WO-3-B1b M7 removed it from the ingest precisely
@@ -149,8 +169,11 @@ this module never re-derives it):
 ```
 
 The classification is all-or-nothing **per client**, matching the release it
-describes: one non-provisionable field means the Registry does not know what to
-launch, and a client two thirds provisioned still deploys nothing. Neither class
+describes: a release is complete or it is not, and a client two thirds
+provisioned still deploys nothing. One field outside `PROVISIONABLE_FIELDS` no
+longer refuses the client — it moves the whole client to
+`PROFILE_COMPLETION_REQUIRED`, because the advice follows the column that is
+not the host's. Neither class
 makes a remote call, and both are decided before the binding and the root guard,
 so a dev lane and a production host report the same actionable thing.
 
@@ -206,7 +229,7 @@ a fact about that device when it is really a fact about the run.
 
 | | Type | Members |
 |---|---|---|
-| leg | `ClientSyncStatus` | the **eight** `deploy.ops` D8 classes **verbatim** (incl. `DEPLOY_IN_PROGRESS`), plus `UNBOUND`, `REFUSED`, `PROVISIONING_REQUIRED`, `ROOT_NOT_EXTERNAL`, `NOT_STATE_ROOT_REGISTRY` (all five mean *no remote call was made*) and `FAILED` |
+| leg | `ClientSyncStatus` | the **eight** `deploy.ops` D8 classes **verbatim** (incl. `DEPLOY_IN_PROGRESS`), plus `UNBOUND`, `REFUSED`, `PROVISIONING_REQUIRED`, `PROFILE_COMPLETION_REQUIRED`, `ROOT_NOT_EXTERNAL`, `NOT_STATE_ROOT_REGISTRY` (all six mean *no remote call was made*) and `FAILED` |
 | aggregate | `ProfileSyncStatus` | `SYNCED`, `UNCHANGED`, `ACTIVATION_UNVERIFIED`, `DEGRADED`, `FAILED`, `REGISTRY_COMMITTED_PROFILE_SYNC_FAILED` |
 
 The deploy classes are carried through rather than re-spelled: the reconciler
@@ -221,7 +244,7 @@ reconciliation, against a real device, in the state hardest to reproduce.
 | Any leg in | Aggregate | CLI exit | What the operator does |
 |---|---|---|---|
 | `REFUSED`, `INVALID_RELEASE_ROLLED_BACK`, `ROLLBACK_FAILED`, `FAILED` | `FAILED` | **3** | act now — retrying changes nothing |
-| `UNREACHABLE`, `ACTIVATION_UNVERIFIED`, `DEPLOYMENT_BUSY`, `DEPLOY_IN_PROGRESS`, `PROVISIONING_REQUIRED`, `ROOT_NOT_EXTERNAL`, `NOT_STATE_ROOT_REGISTRY` | `DEGRADED` | **2** | retry when the device is back or free, once the host is provisioned, from a productive root, or against the authoritative Registry |
+| `UNREACHABLE`, `ACTIVATION_UNVERIFIED`, `DEPLOYMENT_BUSY`, `DEPLOY_IN_PROGRESS`, `PROVISIONING_REQUIRED`, `PROFILE_COMPLETION_REQUIRED`, `ROOT_NOT_EXTERNAL`, `NOT_STATE_ROOT_REGISTRY` | `DEGRADED` | **2** | retry when the device is back or free, once the host is provisioned **or the row is finished**, from a productive root, or against the authoritative Registry |
 | any `ACTIVATED` | `SYNCED` | 0 | nothing |
 | only `UNCHANGED` / `UNBOUND` / empty | `UNCHANGED` | 0 | nothing |
 

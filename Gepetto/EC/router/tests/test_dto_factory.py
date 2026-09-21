@@ -52,6 +52,9 @@ def _make_instance(**overrides) -> RuntimeInstance:
         client_id="internal_2",
         model_display_name="Qwen3 8B",
 
+        container_image="nvcr.io/nvidia/vllm:26.07-py3",
+        runtime_version="0.11.0",
+
         worker_capable=True,
 
         context_max_technical=32768,
@@ -87,6 +90,8 @@ class TestFullMapping:
             "runtime": "vllm",
             "model_id": "qwen3-8b",
             "model_display_name": "Qwen3 8B",
+            "container_image": "nvcr.io/nvidia/vllm:26.07-py3",
+            "runtime_version": "0.11.0",
             "worker_capable": True,
             "kv_cache_budget_ui_max": 0.95,
             "runtime_status": "RUNNING",
@@ -102,7 +107,7 @@ class TestFullMapping:
         """Migration 012 dropped three of the columns this used to set to
         None; setting them was never what the test proved. What it proves is
         the projection's shape — a row full of legacy launch truth yields
-        exactly the ten DTO keys below and nothing else — and the unparsed
+        exactly the thirteen DTO keys below and nothing else — and the unparsed
         kv_cache_dtype_allowed is the part that would raise if the factory
         reached for a field it has no business reading."""
         inst = _make_instance(
@@ -111,13 +116,74 @@ class TestFullMapping:
         )
         assert set(runtime_instance_to_profile_dto(inst).model_dump()) == {
             "profile_id", "client_id", "runtime", "model_id",
-            "model_display_name", "worker_capable", "kv_cache_budget_ui_max", "runtime_status",
+            "model_display_name", "container_image", "runtime_version",
+            "worker_capable", "kv_cache_budget_ui_max", "runtime_status",
             "runtime_status_since", "deploy_state", "deploy_reason",
         }
 
     def test_projects_assessment_owned_kv_operator_ceiling_read_only(self):
         inst = _make_instance(kv_cache_budget_ui_max=0.85)
         assert runtime_instance_to_profile_dto(inst).kv_cache_budget_ui_max == 0.85
+
+    # --- BL-152 AP-7 ------------------------------------------------------
+
+    def test_a_null_ceiling_maps_rather_than_raises(self):
+        """The column is nullable and `add-instance` cannot set it. This
+        mapper raising on such a row is what took the whole listing down with
+        a 500 (F152-22); it now maps, and the row stays listed."""
+        inst = _make_instance(kv_cache_budget_ui_max=None)
+        assert runtime_instance_to_profile_dto(inst).kv_cache_budget_ui_max is None
+
+    def test_a_null_ceiling_is_not_replaced_with_a_number(self):
+        """Not `0.0`, not the technical ceiling, not anything. `0.0` is a real
+        ruling ("no KV budget permitted") and the mapper does not make one."""
+        inst = _make_instance(
+            kv_cache_budget_ui_max=None, kv_cache_budget_max_technical=0.95,
+        )
+        dumped = runtime_instance_to_profile_dto(inst).model_dump()
+        assert dumped["kv_cache_budget_ui_max"] is None
+
+    def test_runtime_build_columns_are_carried_verbatim(self):
+        """F152-21. Both raw, neither parsed, neither derived from the other."""
+        inst = _make_instance(
+            container_image="nvcr.io/nvidia/tensorrt-llm/release:1.3.0rc25",
+            runtime_version="1.3.0rc25.dev2026081200",
+        )
+        dto = runtime_instance_to_profile_dto(inst)
+        assert dto.container_image == (
+            "nvcr.io/nvidia/tensorrt-llm/release:1.3.0rc25"
+        )
+        assert dto.runtime_version == "1.3.0rc25.dev2026081200"
+
+    def test_absent_runtime_build_columns_project_as_null(self):
+        """A staged row carries neither; `null` says the column is empty."""
+        inst = _make_instance(container_image=None, runtime_version=None)
+        dto = runtime_instance_to_profile_dto(inst)
+        assert dto.container_image is None
+        assert dto.runtime_version is None
+
+    def test_the_whole_staged_row_projects(self):
+        """The shape `cli.cmd_add_instance` writes, end to end through the
+        mapper: an id, a client, a runtime and nothing else. Every optional
+        column is null and the DTO still builds."""
+        inst = RuntimeInstance(
+            runtime_profile_id="vllm-staged-probe",
+            model_id="probe/model",
+            runtime="vllm",
+            device="spark",
+            last_updated="2026-09-21T14:00:00+00:00",
+            registered_at="2026-09-21T14:00:00+00:00",
+            client_id="internal_2",
+            created_via="admin_bootstrap",
+        )
+        dto = runtime_instance_to_profile_dto(inst)
+        assert dto.profile_id == "vllm-staged-probe"
+        assert dto.kv_cache_budget_ui_max is None
+        assert dto.container_image is None
+        assert dto.runtime_version is None
+        assert dto.model_display_name is None
+        # Migration 007 left the column nullable; the wire says "".
+        assert dto.runtime_status_since == ""
 
 
 class TestDeployAxisProjection:

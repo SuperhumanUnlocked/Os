@@ -84,6 +84,74 @@ const RSS_QUALITY_STALE = 'UNKNOWN_STATUS_STALE';
 
 const RSS_LS_PREFIX = 'gepetto.rtl.';
 
+// BL-152 AP-7 (MUST 5). What ONE profile-lane replacement changed, as data.
+//
+// PURE and module-level so the node suites can assert it without a store, a
+// transport or a clock. Keyed on `profile_id`, which is the Registry's primary
+// key — never on an index, because the listing is id-sorted and an insert
+// shifts every position after it, which would read as "everything changed".
+//
+// THREE kinds, and they are not interchangeable to an operator:
+//   adopted        an id the previous lane did not carry. A row was created,
+//                  or one that existed became listable
+//   removed        an id the new lane does not carry. Deleted, or no longer
+//                  listable — the UI cannot tell those apart and does not
+//                  pretend to
+//   deployChanged  the same id, a different `deploy_state`. The row stood
+//                  still and the DEVICE moved underneath it
+//
+// A row whose `deploy_state` KEY is absent on either side is never reported as
+// changed: absent is a Router that does not publish the axis (WO-4b MUST 1),
+// and "the backend stopped telling us" is not a fact about a device. `null` on
+// both sides is likewise unchanged; `null` on one side only IS a change, and
+// is reported with its raw values.
+//
+// Names, never ids, in the operator-facing halves: `model_display_name` is
+// what the dropdown and the accordion already call the profile, and an id the
+// operator has never seen is not a sentence they can act on. The id rides
+// along beside it for anyone reading a console.
+function rssDiffProfileLanes(before, after) {
+  const index = (lane) => {
+    const map = new Map();
+    for (const dto of (Array.isArray(lane) ? lane : [])) {
+      if (dto && dto.profile_id) map.set(String(dto.profile_id), dto);
+    }
+    return map;
+  };
+  const was = index(before);
+  const now = index(after);
+  const entry = (id, dto) => ({
+    profile_id: id,
+    name: (dto && dto.model_display_name) || id,
+    client_id: (dto && dto.client_id) || '',
+  });
+
+  const adopted = [];
+  const removed = [];
+  const deployChanged = [];
+
+  for (const [id, dto] of now) {
+    if (!was.has(id)) adopted.push(entry(id, dto));
+  }
+  for (const [id, dto] of was) {
+    if (!now.has(id)) removed.push(entry(id, dto));
+  }
+  for (const [id, dto] of now) {
+    const old = was.get(id);
+    if (!old) continue;
+    // Absent on EITHER side: no axis was published, so nothing moved that this
+    // store is entitled to report.
+    if (!('deploy_state' in old) || !('deploy_state' in dto)) continue;
+    if (old.deploy_state === dto.deploy_state) continue;
+    deployChanged.push(Object.assign(entry(id, dto), {
+      from: old.deploy_state,
+      to: dto.deploy_state,
+    }));
+  }
+
+  return { adopted, removed, deployChanged };
+}
+
 const RSS_DEFAULT_RUNTIME_STATE = Object.freeze({
   state: 'UNKNOWN',
   profile: null,
@@ -152,6 +220,27 @@ class RuntimeStatusStore {
     // inactive->active edge (daemon started after boot) — set true once fetched,
     // re-armed when the daemon leaves active. Never loops.
     this._ollamaModelsFetched = false;
+
+    // BL-152 AP-7 (MUST 5) — the change signal.
+    //
+    // `_profilesToken` is the last token this store accepted. `null` means no
+    // token has ever been seen, and the FIRST one is a BASELINE: it establishes
+    // what "unchanged" looks like and must never be announced, or every page
+    // load would tell the operator the whole Registry had just appeared.
+    //
+    // It is advanced ONLY after a listing reload that actually replaced the
+    // lane. A token advanced over a failed reload would leave the panel showing
+    // rows the store has already agreed are old, with nothing left to trigger a
+    // retry until the NEXT change.
+    this._profilesToken = null;
+    // Latch so a listing that keeps failing says so ONCE per episode rather
+    // than every 2 s. Re-armed by the first reload that succeeds.
+    this._profileReloadFailed = false;
+    // The last change, for the panel to announce. Carries its own sequence
+    // number because a snapshot is delivered on every poll and the panel must
+    // be able to tell "a new change" from "the same change, redelivered".
+    this._profileChange = null;
+    this._profileChangeSeq = 0;
   }
 
   // ==========================================================================
@@ -181,6 +270,26 @@ class RuntimeStatusStore {
   /** Ollama lane snapshot { active, models }. */
   getOllama() {
     return { active: this._ollama.active, models: this._ollama.models.slice() };
+  }
+
+  /**
+   * The last profile-lane change, or null before anything has changed.
+   *
+   * `{seq, adopted[], removed[], deployChanged[], reloadFailed}`. `seq` is
+   * monotone and is the ONLY safe way to tell a new change from the same one
+   * arriving again on the next 2 s snapshot — the arrays can legitimately be
+   * identical two changes running (a row adopted, removed, and adopted again).
+   */
+  getProfileChange() {
+    const change = this._profileChange;
+    if (!change) return null;
+    return {
+      seq: change.seq,
+      reloadFailed: change.reloadFailed === true,
+      adopted: change.adopted.map(item => ({ ...item })),
+      removed: change.removed.map(item => ({ ...item })),
+      deployChanged: change.deployChanged.map(item => ({ ...item })),
+    };
   }
 
   /** Snapshot quality: INIT | LIVE | UNKNOWN_STATUS_STALE. */
@@ -385,6 +494,7 @@ class RuntimeStatusStore {
       ollama: { active: this._ollama.active, models: this._ollama.models.slice() },
       effectiveRuntime: { ...this._effectiveRuntime },
       statusQuality: this._statusQuality,
+      profileChange: this.getProfileChange(),
     };
   }
 
@@ -525,9 +635,20 @@ class RuntimeStatusStore {
    */
   async _poll() {
     const gen = ++this._pollGeneration;
-    const [heavyR, ollamaR] = await Promise.all([
+    // BL-152 AP-7 MUST 5: the change TOKEN rides this cycle, in the SAME
+    // Promise.all as the two status reads rather than after them, so watching
+    // the Registry costs the loop no extra wall clock. It is one Registry read
+    // and NO device call (`router/api/profiles.py::get_profiles_token`), which
+    // is the entire reason it is allowed here — the listing itself still costs
+    // a bounded agent read per device and still has no timer anywhere.
+    //
+    // No separate visibility gate: `startPolling` already refuses to fire this
+    // method on a hidden tab, so the token inherits exactly the gate the
+    // status reads have and cannot drift from it.
+    const [heavyR, ollamaR, tokenR] = await Promise.all([
       this._safe(() => this._runtimeClient.getHeavyStatus(), 2000),
       this._safe(() => this._heavyClient.ollamaStatus(), 2000),
+      this._safe(() => this._fetchProfilesToken(), 2000),
     ]);
 
     if (!this._canApply(gen)) return;   // out-of-order response → drop stale
@@ -546,6 +667,89 @@ class RuntimeStatusStore {
     this._statusQuality = heavyR.ok ? RSS_QUALITY_LIVE : RSS_QUALITY_STALE;
 
     this._reconcileAll();
+    this._notify();
+
+    // LAST, and awaited: a changed token replaces the profile lane, which
+    // notifies again. Done after the status notify so the two never race for
+    // the same repaint, and awaited so a caller that awaits a poke sees the
+    // lane it is about to read.
+    await this._applyProfilesToken(tokenR);
+  }
+
+  /**
+   * Ask the Router for the change token. Separated from `_applyProfilesToken`
+   * so the transport call is the only thing inside the soft timeout.
+   *
+   * A Router that has no such route (every one older than BL-152 AP-7) throws
+   * here, `_safe` turns that into `{ok: false}`, and the caller does nothing —
+   * which is the pre-AP-7 behaviour exactly.
+   */
+  async _fetchProfilesToken() {
+    return await this._runtimeClient.getProfilesToken();
+  }
+
+  /**
+   * Decide what one token answer means, and act on it exactly once.
+   *
+   * THE ONLY OPERATION ON A TOKEN IS EQUALITY. Nothing here parses it, orders
+   * two of them, or reads anything out of its value; it is a digest whose
+   * composition is the backend's business (`_profiles_token`).
+   *
+   * FAILURE IS SILENT, in every flavour — a 404 from an older Router, a
+   * timeout, a malformed body. It is NOT treated as "nothing changed" (that
+   * would be a claim) and NOT reported to the operator (a background probe
+   * that cannot reach a route it was never promised is not a fault). The panel
+   * behaves exactly as it did before this signal existed, which is the
+   * behaviour the live workbench has today.
+   */
+  async _applyProfilesToken(result) {
+    if (!result || result.ok !== true) return;
+    const value = result.value;
+    const token = value && typeof value.token === 'string' ? value.token.trim() : '';
+    if (!token) return;
+
+    // BASELINE. The first token establishes "unchanged" and says nothing —
+    // announcing it would report every row on the page as newly adopted on
+    // every page load.
+    if (this._profilesToken === null) {
+      this._profilesToken = token;
+      return;
+    }
+
+    if (token === this._profilesToken) return;
+
+    // The rows moved. ONE listing reload — this is the only place on the
+    // 2 s loop that is allowed to ask for one, and it asks because something
+    // actually changed, never on a timer.
+    const before = this._profiles.slice();
+    const replaced = await this.reloadProfiles();
+
+    if (!replaced) {
+      // MUST 6. The token is deliberately NOT advanced: the lane on screen is
+      // known-old and the next cycle must try again rather than wait for the
+      // next change. Announced once per episode so a persistently unreachable
+      // listing does not become a message every 2 s.
+      if (!this._profileReloadFailed) {
+        this._profileReloadFailed = true;
+        this._publishProfileChange({ reloadFailed: true });
+      }
+      return;
+    }
+
+    this._profileReloadFailed = false;
+    this._profilesToken = token;
+    this._publishProfileChange(rssDiffProfileLanes(before, this._profiles));
+  }
+
+  /** Stamp a change with its sequence number and tell the subscribers. */
+  _publishProfileChange(change) {
+    this._profileChange = {
+      seq: ++this._profileChangeSeq,
+      reloadFailed: change.reloadFailed === true,
+      adopted: change.adopted || [],
+      removed: change.removed || [],
+      deployChanged: change.deployChanged || [],
+    };
     this._notify();
   }
 

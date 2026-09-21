@@ -185,7 +185,7 @@ class ClientSyncStatus(str, Enum):
     what the deploy port observed, and a translation table here would be a
     second vocabulary to keep in step with the first.
 
-    Five are the reconciler's own, and all five mean *no remote call was
+    Six are the reconciler's own, and all six mean *no remote call was
     made*:
 
       UNBOUND            an EC client with no deployment binding. Not a
@@ -202,6 +202,20 @@ class ClientSyncStatus(str, Enum):
                          and calling it REFUSED would fail a first boot on
                          the one condition a first boot is guaranteed to
                          have.
+      PROFILE_COMPLETION the other expected slice of REFUSED: every refusal
+      _REQUIRED          is still only "this column is NULL", but at least
+                         one of the columns is NOT a per-host fact — so
+                         provisioning is the wrong advice and completing the
+                         row is the right one. A row staged by `add-instance`
+                         and not yet finished is in this state by
+                         construction, and as REFUSED it made the next
+                         `gepetto start` of the whole MainHost exit 3 and
+                         spawn nothing (BL-152 F152-22). Nothing has been
+                         generated and nothing was ever deployed, so no
+                         device can diverge while it stands. It degrades for
+                         ROOT_NOT_EXTERNAL's reason and not
+                         PROVISIONING_REQUIRED's: the boot is not the place
+                         to refuse work nobody has started yet.
       ROOT_NOT_EXTERNAL  the fail-closed root guard. The state root sits
                          inside a checkout, so this is a dev lane and must
                          not mutate a device.
@@ -236,6 +250,7 @@ class ClientSyncStatus(str, Enum):
     UNBOUND = "UNBOUND"
     REFUSED = "REFUSED"
     PROVISIONING_REQUIRED = "PROVISIONING_REQUIRED"
+    PROFILE_COMPLETION_REQUIRED = "PROFILE_COMPLETION_REQUIRED"
     ROOT_NOT_EXTERNAL = "ROOT_NOT_EXTERNAL"
     NOT_STATE_ROOT_REGISTRY = "NOT_STATE_ROOT_REGISTRY"
     FAILED = "FAILED"
@@ -254,7 +269,7 @@ class ClientSyncStatus(str, Enum):
 #: The fields a profile can be missing and still be merely *unprovisioned*
 #: rather than *unevidenced* (BL-050 AP-3 WO-3-B2b).
 #:
-#: All three are per-HOST operator decisions, not facts about a model:
+#: All five are per-HOST operator decisions, not facts about a model:
 #:
 #:   port                       deployment convention — one LLM per device,
 #:                              one port per runtime family. WO-3-B1b M7
@@ -297,14 +312,17 @@ class ClientSyncStatus(str, Enum):
 #:                              does not even choose the value: the refusal
 #:                              states the exact string to write.
 #:
-#: Anything else missing is a real evidence gap: the Registry does not know
-#: what to launch, and no amount of provisioning fixes it. That is the line
-#: this set draws, and why it is a closed enumeration rather than a rule --
-#: a new required field is a deliberate decision about which side it falls on.
+#: Anything else missing is a column of the ROW rather than of the host, so
+#: the advice is to finish the row and the status is
+#: `PROFILE_COMPLETION_REQUIRED` (BL-152 AP-7). Both degrade; this set decides
+#: only WHICH of the two, which is why it stays a closed enumeration rather
+#: than a rule -- a new required field is a deliberate decision about which
+#: machine its absence sends the operator to.
 #:
-#: NULL is the whole qualification. A script column holding the WRONG name is
-#: not provisioning and is not in this set's remit: `classify_refusals` sees a
-#: different refusal code for it and answers REFUSED.
+#: NULL is the whole qualification, and it decides neither status on its own.
+#: A script column holding the WRONG name is a defect, not an absence, and
+#: leaves this set's remit entirely: `classify_refusals` sees a different
+#: refusal code for it and answers REFUSED.
 PROVISIONABLE_FIELDS: frozenset[str] = frozenset({
     "port",
     "kv_cache_budget_default",

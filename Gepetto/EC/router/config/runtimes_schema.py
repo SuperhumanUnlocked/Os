@@ -55,6 +55,7 @@ ClientSyncStatusLiteral = Literal[
     "UNBOUND",
     "REFUSED",
     "PROVISIONING_REQUIRED",
+    "PROFILE_COMPLETION_REQUIRED",
     "ROOT_NOT_EXTERNAL",
     "NOT_STATE_ROOT_REGISTRY",
     "FAILED",

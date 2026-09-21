@@ -136,6 +136,8 @@ class RuntimeProfileDTO(BaseModel):
                     "runtime": "vllm",
                     "model_id": "qwen3-8b",
                     "model_display_name": "Qwen3 8B",
+                    "container_image": "nvcr.io/nvidia/vllm:26.07-py3",
+                    "runtime_version": "0.11.0",
                     "worker_capable": True,
                     "kv_cache_budget_ui_max": 0.85,
                     "runtime_status": "RUNNING",
@@ -153,17 +155,48 @@ class RuntimeProfileDTO(BaseModel):
                     "runtime": "tensorrt",
                     "model_id": "llama-3.1-70b",
                     "model_display_name": "Llama 3.1 70B",
+                    "container_image": (
+                        "nvcr.io/nvidia/tensorrt-llm/release:1.3.0rc25"
+                    ),
+                    "runtime_version": "1.3.0rc25",
                     "worker_capable": False,
                     "kv_cache_budget_ui_max": 0.25,
                     "runtime_status": "OFF",
                     "runtime_status_since": "2026-05-03T09:02:11+00:00",
                     # AC4: an incomplete row stays LISTED and says what is
-                    # missing, rather than vanishing from the listing.
+                    # missing, rather than vanishing from the listing. This is
+                    # the "was complete, lost one column" shape.
                     "deploy_state": "NOT_GENERATABLE",
                     "deploy_reason": {
                         "code": "REGISTRY_ROW_NOT_GENERATABLE",
                         "source_code": "REQUIRED_FIELD_NULL",
                         "field": "dtype",
+                    },
+                },
+                {
+                    # The OTHER AC4 shape, and the one that used to 500 the
+                    # whole listing (BL-152 F152-22): a row staged by
+                    # `add-instance` and never completed. It has an id, a
+                    # client and a runtime and NOTHING else — every optional
+                    # column is null, including the operator ceiling. It is
+                    # LISTED, it names the first column to fill, and it is
+                    # unstartable by itself alone.
+                    "profile_id": "vllm-staged-probe",
+                    "client_id": "internal_2",
+                    "runtime": "vllm",
+                    "model_id": "probe/model",
+                    "model_display_name": None,
+                    "container_image": None,
+                    "runtime_version": None,
+                    "worker_capable": False,
+                    "kv_cache_budget_ui_max": None,
+                    "runtime_status": "OFF",
+                    "runtime_status_since": "",
+                    "deploy_state": "NOT_GENERATABLE",
+                    "deploy_reason": {
+                        "code": "REGISTRY_ROW_NOT_GENERATABLE",
+                        "source_code": "REQUIRED_FIELD_NULL",
+                        "field": "kv_cache_budget_default",
                     },
                 },
             ]
@@ -182,13 +215,37 @@ class RuntimeProfileDTO(BaseModel):
     model_id: str
     model_display_name: Optional[str]
 
+    # --- Which runtime build, verbatim (BL-152 F152-21) ----------------------
+    # The container image and the runtime version the Registry row names, RAW:
+    # whatever is in the column, never parsed, never split into name and tag,
+    # never defaulted. The operator's question is "which build is this profile
+    # on", and a UI that derived an answer would be answering a question the
+    # Registry alone can answer.
+    #
+    # Nullable because both columns are (`registry/models.py`): a row staged by
+    # `add-instance` carries neither, and `runtime_version` is Spec metadata
+    # that a row may legitimately never have had. `null` means the column is
+    # empty, which is exactly what the operator needs to see.
+    container_image: Optional[str]
+    runtime_version: Optional[str]
+
     # Worker capability flag (whether this profile can serve worker traffic)
     worker_capable: bool
 
     # Assessment-owned, read-only operator ceiling. This is not a stored UI
     # preference or a launch default; RuntimeLaunch uses it only to bound the
     # optional PROCESS_START selector and Agent /resolve remains final validator.
-    kv_cache_budget_ui_max: float
+    #
+    # NULLABLE since BL-152 F152-22. The column is nullable in the DB and a row
+    # staged by `add-instance` cannot set it at all, so a required `float` here
+    # made ONE such row raise inside the mapper and take the WHOLE listing down
+    # with a 500 — the opposite of AC4, which exists so that a row that cannot
+    # be generated does not vanish from the listing. `null` is the honest
+    # reading of an empty column and is NOT coalesced to `0.0`: `0.0` is a real
+    # ceiling meaning "no KV budget permitted", and inventing it here would put
+    # a fabricated Assessment ruling on the wire. The UI already treats a
+    # non-finite ceiling as "no choices to offer".
+    kv_cache_budget_ui_max: Optional[float]
 
     # Lifecycle
     runtime_status: RuntimeStatusLiteral

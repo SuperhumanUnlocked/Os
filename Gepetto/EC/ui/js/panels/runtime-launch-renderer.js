@@ -145,6 +145,21 @@ const DEPLOY_OUTCOMES = {
   UNBOUND: { converged: false, text: 'This client has no deployment binding, so no device owes it anything.' },
   REFUSED: { converged: false, text: 'The release did not generate. Complete the Registry rows it names.' },
   PROVISIONING_REQUIRED: { converged: false, text: 'The release needs host provisioning before it can be built.' },
+  // BL-152 AP-7 MUST 3 (F152-22). The narrow slice of REFUSED where every
+  // refusal is still only "this column is NULL" but at least one of those
+  // columns is NOT a per-host fact — so "provision the host" is the wrong
+  // advice and "finish the row" is the right one. A row staged by
+  // `add-instance` and not yet completed is in this state by construction.
+  //
+  // Read as a WARNING, never an error, and `_redeployLevel` gives it one
+  // because it is not converged: the guard HELD. Nothing was generated,
+  // nothing was shipped, and the device keeps exactly what it had — which is
+  // the half of the sentence that stops an operator reading this as an outage.
+  PROFILE_COMPLETION_REQUIRED: {
+    converged: false,
+    text: 'A Registry row is not finished. Complete the columns it names; '
+      + 'nothing was shipped and the device keeps what it has.',
+  },
   ROOT_NOT_EXTERNAL: { converged: false, text: 'Refused: this state root is a checkout, not a production root.' },
   NOT_STATE_ROOT_REGISTRY: {
     converged: false,
@@ -165,11 +180,121 @@ const DEPLOY_OUTCOMES = {
   FAILED: { converged: false, text: 'The deploy failed. The detail below is the reconciler’s own.' },
 };
 
+// BL-152 AP-7 MUST 2. The two control-axis enums, TOGETHER, in operator prose.
+//
+// Why a map over the PAIR and not two maps. `control_state` says whether this
+// Router knows what it controls; `readiness` says whether the workload can
+// serve. They are independent axes (`router/core/_observation.py`), and the
+// same readiness means opposite things under two control states: INDETERMINATE
+// under CONTROLLED is a settled idle slot with nothing to be ready — the
+// ORDINARY state of a stopped runtime — while INDETERMINATE under UNRESOLVED
+// is the Router unable to say anything at all. Rendering them as two
+// independent sentences is how `Refreshed: CONTROLLED / readiness
+// INDETERMINATE` came to read as a fault to the one operator who has to act on
+// it (`router/FACT_SHEET.md`, BL-152 AP-7 WO-7-A §9).
+//
+// CLOSED SET: exactly the nine pairs of `ControlState` (RECONCILING,
+// CONTROLLED, UNRESOLVED — `router/config/runtimes_schema.py`) and
+// `ReadinessState` (READY, NOT_READY, INDETERMINATE —
+// `router/core/_observation.py`). `runtime-launch-contract.test.js` fails if
+// either enum grows a member this map does not carry.
+//
+// `fault` is what the FEEDBACK LEVEL reads, and it is a property of the pair
+// for the same reason the sentence is. Only the pairs where the Router cannot
+// vouch for the scope are faults; a slot that is simply not running is not one.
+//
+// UNKNOWN is deliberately NOT a member. It is the store's pre-first-poll
+// placeholder, not a backend value, and `controlReadinessText` answers for it
+// (and for anything unrecognised) without this map having to pretend it is an
+// enum member.
+const CONTROL_READINESS_TEXT = {
+  // --- RECONCILING: startup reconciliation has not concluded ---------------
+  'RECONCILING/READY': {
+    fault: false,
+    text: 'Startup reconciliation is still running; a runtime is already serving.',
+  },
+  'RECONCILING/NOT_READY': {
+    fault: false,
+    text: 'Startup reconciliation is still running; nothing is serving yet.',
+  },
+  'RECONCILING/INDETERMINATE': {
+    fault: false,
+    text: 'Startup reconciliation is still running; readiness is not established yet.',
+  },
+  // --- CONTROLLED: the scope was fully resolved ----------------------------
+  'CONTROLLED/READY': {
+    fault: false,
+    text: 'The scope is resolved and the runtime is serving.',
+  },
+  'CONTROLLED/NOT_READY': {
+    fault: false,
+    text: 'The scope is resolved; the runtime is attached but not serving yet.',
+  },
+  'CONTROLLED/INDETERMINATE': {
+    // THE ONE THIS MAP EXISTS FOR. A settled idle slot reads exactly this, and
+    // it is the ordinary state of a stopped runtime: the scope is known, and
+    // there is nothing running to be ready or not.
+    fault: false,
+    text: 'The scope is resolved and idle — nothing is running, so there is '
+      + 'nothing to be ready. Normal for a stopped slot.',
+  },
+  // --- UNRESOLVED: the scope could not be resolved -------------------------
+  'UNRESOLVED/READY': {
+    fault: true,
+    text: 'A runtime is serving, but the scope could not be resolved — the '
+      + 'Router cannot vouch for what else is on the device. Refresh to re-observe.',
+  },
+  'UNRESOLVED/NOT_READY': {
+    fault: true,
+    text: 'The scope could not be resolved and nothing is serving. Refresh to '
+      + 're-observe; Start stays refused until it resolves.',
+  },
+  'UNRESOLVED/INDETERMINATE': {
+    fault: true,
+    text: 'The scope could not be resolved and readiness is unknown. Refresh to '
+      + 're-observe; Start stays refused until it resolves.',
+  },
+};
+
+//: Between `.deploy-state`, `.deploy-reason` and `.deploy-field`. A real text
+//: node (MUST 2), so it is part of what an operator copies out of the page —
+//: CSS spacing is invisible to the clipboard.
+const DEPLOY_PART_SEPARATOR = ' <span class="deploy-sep">·</span> ';
+
 const RuntimeLaunchRenderer = {
 
   //: Exposed on the mixin so the panel and the node suites read ONE map.
   DEPLOY_REASON_ACTIONS,
   DEPLOY_OUTCOMES,
+  CONTROL_READINESS_TEXT,
+
+  /**
+   * Operator prose for one (control_state, readiness) pair (MUST 2).
+   *
+   * Returns `{fault, text, raw}`. `raw` is the two enum values as the backend
+   * sent them, kept so a caller can put them in a `title` — they are what an
+   * operator quotes to whoever owns the Router, and losing them to make a
+   * sentence readable would trade one audience for the other.
+   *
+   * An unrecognised pair — including the store's pre-first-poll UNKNOWN —
+   * renders the raw values and says it does not recognise them. FAIL LOUD, the
+   * same rule the deploy axis follows: a pair nobody has seen before is
+   * precisely the one that must not be smoothed into a reassuring sentence.
+   * It is not marked a fault, because not recognising a pair is a fact about
+   * this UI, not about the scope.
+   */
+  controlReadinessText(control, readiness) {
+    const c = control ? String(control) : 'UNKNOWN';
+    const r = readiness ? String(readiness) : 'UNKNOWN';
+    const raw = `${c} / readiness ${r}`;
+    const entry = Object.prototype.hasOwnProperty.call(CONTROL_READINESS_TEXT, `${c}/${r}`)
+      ? CONTROL_READINESS_TEXT[`${c}/${r}`]
+      : null;
+    if (!entry) {
+      return { fault: false, raw, text: `Control state not recognised by this UI: ${raw}.` };
+    }
+    return { fault: entry.fault, raw, text: entry.text };
+  },
 
   renderContent() {
     const container = document.getElementById('runtime-launch-container');
@@ -283,7 +408,7 @@ const RuntimeLaunchRenderer = {
     const activeDto = state.profile
       ? this.profiles.find(p => p.profile_id === state.profile)
       : null;
-    const activeLabel = activeDto?.model_display_name || state.profile || 'n/a';
+    const activeLabel = this.activeProfileLabel(state.profile, activeDto);
 
     // Buttons are rendered by renderClientAccordion as siblings of
     // <details>, not inside the body. The body carries content that
@@ -313,6 +438,68 @@ const RuntimeLaunchRenderer = {
         </div>
       </div>
     `;
+  },
+
+  /**
+   * The "Active profile" line: display name · runtime · build (MUST 4, F152-21).
+   *
+   * PURE, and the ONE spelling of this line. The first paint used the display
+   * name while the live repaint wrote the raw `profile_id`, so the same slot
+   * said two different things depending on whether a snapshot had landed yet.
+   * Both go through here now.
+   *
+   * WHY THE BUILD BELONGS HERE. `runtime` alone says "vllm", which every
+   * profile of that family says; what distinguishes what is actually loaded is
+   * the VERSION, and until BL-152 AP-7 the DTO could not carry it. A staged
+   * row has neither, so the image tag is the fallback — it is the only other
+   * place the build is written down, and an operator reading `v0.6.3` off an
+   * image name is reading the same fact from the other end.
+   *
+   * NEVER A BARE `null` OR `undefined`. Every segment is admitted only as a
+   * non-empty trimmed string, so a DTO whose `runtime_version` is null (a
+   * never-completed row — `dtos/ui/runtime.py`) drops the segment instead of
+   * printing the word. An id with no DTO behind it renders as the id: that is
+   * still true, and inventing "n/a" over a real id would be worse.
+   */
+  activeProfileLabel(profileId, dto) {
+    const id = profileId === null || profileId === undefined ? '' : String(profileId).trim();
+    // The store's own placeholder for "the lane has not answered yet". It is
+    // already a sentence to the operator; decorating it would be noise.
+    if (id === '(loading...)') return id;
+    if (!id) return 'n/a';
+    if (!dto) return id;
+
+    const clean = (value) => (value === null || value === undefined ? '' : String(value).trim());
+    const parts = [clean(dto.model_display_name) || id];
+
+    const runtime = clean(dto.runtime);
+    if (runtime) parts.push(runtime);
+
+    // `runtime_version` first: it is the Spec's own statement of the build.
+    // The image tag is the fallback, never both — two builds on one line reads
+    // as a disagreement even when they agree.
+    const build = clean(dto.runtime_version) || this.imageTag(dto.container_image);
+    if (build) parts.push(build);
+
+    return parts.join(' · ');
+  },
+
+  /**
+   * The tag of a container image reference, or '' when it names none.
+   *
+   * `vllm/vllm-openai:v0.6.3` -> `v0.6.3`. A REGISTRY PORT IS NOT A TAG:
+   * `registry.local:5000/vllm` has a colon that belongs to the host, and
+   * printing `5000/vllm` as a build would be worse than printing nothing. The
+   * test is positional and needs no parsing of the reference — a colon with a
+   * slash after it is not a tag separator.
+   */
+  imageTag(image) {
+    const ref = image === null || image === undefined ? '' : String(image).trim();
+    if (!ref) return '';
+    const colon = ref.lastIndexOf(':');
+    if (colon === -1) return '';
+    if (ref.indexOf('/', colon) !== -1) return '';
+    return ref.slice(colon + 1);
   },
 
   //: The bundle control's base purpose, always said first.
@@ -358,7 +545,34 @@ const RuntimeLaunchRenderer = {
    * send the operator to press a button that cannot help. What already runs on
    * the device keeps running; only changes are held up until the row is fixed.
    *
-   * @returns {{state: 'blocked'|'needed'|'neutral', count: number,
+   * BL-152 AP-7 MUST 1 added the FOURTH state, `unknown`, and it is the reason
+   * the control can now be refused at all. Before AP-7 every answer this
+   * function could not make was spelled `neutral`, which the control read as
+   * "nothing to do" — fine while `neutral` only styled a button, and a lie the
+   * moment it DISABLES one. Two situations were hiding in there:
+   *
+   *   neutral   EVERY row is positively settled — the device answered and
+   *             named the revision the Registry describes. A press ships
+   *             nothing, and the control now says so instead of offering it
+   *   unknown   the workbench cannot conclude. Three ways in, one meaning:
+   *             no row publishes a deploy axis at all (a Router older than
+   *             AP-4a, or a client with no readable profiles); a row carries
+   *             a reason code classified `unhelped`; or a row carries a code
+   *             this UI has never seen
+   *
+   * `neutral` IS A POSITIVE FINDING, NOT THE ABSENCE OF ONE, and that is the
+   * whole correction. Reading it as "no row asked for a redeploy" would file
+   * `AGENT_UNREACHABLE` under "up to date": the device never answered, so
+   * whether it holds the bundle is precisely what nobody knows — and the
+   * control would have disabled itself with a tooltip claiming the opposite.
+   * `unhelped` means a redeploy cannot FIX the problem; it never meant there
+   * was nothing to fix.
+   *
+   * A row whose `deploy_state` is present but `null` is evidence of nothing
+   * either way: the backend is saying that row carries no deploy axis, which
+   * is not a statement about a device.
+   *
+   * @returns {{state: 'blocked'|'needed'|'neutral'|'unknown', count: number,
    *            blockers: Array<{profile_id: string, field: string}>,
    *            hint: string}}
    */
@@ -366,20 +580,40 @@ const RuntimeLaunchRenderer = {
     const mine = (this.profiles || []).filter(p => p && p.client_id === slot);
     const needed = [];
     const blockers = [];
+    //: Rows the device positively accounted for. The ONLY evidence that can
+    //: justify calling the bundle up to date.
+    let settled = 0;
+    //: Rows this UI cannot conclude anything about, and the reason codes that
+    //: made them so. Two sources, one meaning: a code classified `unhelped`
+    //: (the Router could not tell, or the remedy is elsewhere) and a code this
+    //: UI has never seen. Both mean the same to this control -- not settled,
+    //: not actionable -- and folding them together is what stops "no row asked
+    //: for a redeploy" being mistaken for "every row is where it should be".
+    const unreadable = [];
 
     for (const dto of mine) {
       // MUST 6: a Router older than AP-4a sends no such key. Nothing to say.
       if (!dto || !('deploy_state' in dto)) continue;
+      // Present but null: the backend says this row carries no deploy axis.
+      // An answer, and not one about a device, so it is not evidence either.
+      if (dto.deploy_state === null || dto.deploy_state === undefined) continue;
+
       const code = dto.deploy_reason && dto.deploy_reason.code
         ? String(dto.deploy_reason.code)
         : '';
       const entry = Object.prototype.hasOwnProperty.call(DEPLOY_REASON_ACTIONS, code)
         ? DEPLOY_REASON_ACTIONS[code]
         : null;
-      // An unrecognised code is never signalled on: this control claims to
-      // know the remedy, and for a code the UI has never seen it does not.
-      // The deploy axis still shows it verbatim (WO-4b).
-      if (!entry) continue;
+
+      // An unrecognised code is never signalled ON: this control claims to know
+      // the remedy, and for a code the UI has never seen it does not. It is
+      // still COUNTED, as unreadable -- the deploy axis shows it verbatim
+      // (WO-4b), and pretending it was not there would let one unknown row make
+      // a half-checked client read as fully checked.
+      if (!entry) {
+        unreadable.push({ profile_id: dto.profile_id, code: code || '(no reason)' });
+        continue;
+      }
 
       if (entry.bundle === 'blocked') {
         blockers.push({
@@ -388,6 +622,15 @@ const RuntimeLaunchRenderer = {
         });
       } else if (entry.bundle === 'needed') {
         needed.push(dto.profile_id);
+      } else if (entry.bundle === 'settled') {
+        settled += 1;
+      } else {
+        // `unhelped`. Real, and a redeploy cannot fix it -- but "cannot fix it"
+        // is NOT "nothing to fix". AGENT_UNREACHABLE means the device never
+        // answered, so whether it holds this profile is exactly what nobody
+        // knows, and calling that bundle up to date would be the UI inventing
+        // the answer the Router refused to give.
+        unreadable.push({ profile_id: dto.profile_id, code });
       }
     }
 
@@ -417,7 +660,44 @@ const RuntimeLaunchRenderer = {
       };
     }
 
-    return { state: 'neutral', count: 0, blockers: [], hint: '' };
+    // NOTHING KNOWN, in its three flavours. All offered, none signalled on:
+    // the workbench cannot say a press would be pointless, so it does not take
+    // the press away -- and cannot say one is wanted, so it does not ask for it.
+    if (unreadable.length) {
+      const named = unreadable
+        .map(item => `${item.profile_id} (${item.code})`)
+        .join(', ');
+      return {
+        state: 'unknown',
+        count: unreadable.length,
+        blockers: [],
+        hint: `${unreadable.length} profile${unreadable.length === 1 ? '' : 's'} `
+          + `could not be checked against the device: ${named}. The workbench `
+          + 'cannot tell whether a redeploy is needed.',
+      };
+    }
+
+    if (settled === 0) {
+      return {
+        state: 'unknown',
+        count: 0,
+        blockers: [],
+        hint: mine.length === 0
+          ? 'This client owns no profiles the workbench can read, so there is '
+            + 'nothing to compare against the device.'
+          : 'This Router does not report deploy state, so the workbench cannot '
+            + 'tell whether the device is current.',
+      };
+    }
+
+    return {
+      state: 'neutral',
+      count: settled,
+      blockers: [],
+      hint: `The device already holds every profile of this client (${settled}`
+        + `${settled === 1 ? ' row' : ' rows'}), so a redeploy would ship `
+        + 'nothing. Use Refresh to re-read the device.',
+    };
   },
 
   /**
@@ -495,7 +775,14 @@ const RuntimeLaunchRenderer = {
       action = `<div class="deploy-action">→ ${this.escapeHtml(text + suffix)}</div>`;
     }
 
-    return parts.join(' ') + action;
+    // BL-152 AP-7 MUST 2. The badges are joined by a SEPARATOR CHARACTER, not
+    // by whitespace and a stylesheet. Two spans a few pixels apart read as one
+    // token — `NOT_DEPLOYED PROFILE_ABSENT_ON_DEVICE` was being quoted back as
+    // a single value — and, worse, a selection copied out of the page carried
+    // only the space, so the state and the reason arrived in a chat window
+    // fused together. A '·' is in the text node, so it survives the copy and
+    // the two values arrive as two.
+    return parts.join(DEPLOY_PART_SEPARATOR) + action;
   },
 
   renderProfileDropdown(slot, runtimeId) {
@@ -571,6 +858,11 @@ const RuntimeLaunchRenderer = {
       deployRefused: this.isDeployRefused
         ? this.isDeployRefused(slot, runtimeId)
         : false,
+      // BL-152 AP-7 MUST 1: the bundle signal decides the REDEPLOY control, and
+      // it is passed the same way `stale` and `deployRefused` are, for the same
+      // reason — it is a fact about this client, and the gating helper answers
+      // "is this offerable" without owning any of the facts that decide it.
+      bundle: this.classifyBundleSignal(slot),
     };
     const gate = window.RuntimeControlGating.decide(heavy, opts);
     const why = window.RuntimeControlGating.explain(heavy, opts);

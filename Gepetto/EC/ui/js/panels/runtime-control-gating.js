@@ -64,6 +64,9 @@ const RuntimeControlGating = {
    *   verified as DEPLOYED on its device (BL-152 AP-4). Refuses START only:
    *   a profile the device cannot confirm is exactly the one an operator most
    *   needs to be able to Stop and Refresh.
+   * @param {{state: string}} [opts.bundle] - what the client's whole profile
+   *   bundle needs, as `classifyBundleSignal` reads it (BL-152 AP-7 MUST 1).
+   *   Refuses REDEPLOY only. See the note on the return value below.
    * @returns {{start: {disabled: boolean, label: string},
    *            stop: {disabled: boolean, label: string},
    *            refresh: {disabled: boolean, label: string},
@@ -73,6 +76,7 @@ const RuntimeControlGating = {
     const stale = opts.stale === true;
     const busy = opts.busy || null;
     const deployRefused = opts.deployRefused === true;
+    const bundle = opts.bundle || null;
     const h = heavy || {};
 
     // Fail closed on every unknown: an absent flag is not permission.
@@ -113,12 +117,42 @@ const RuntimeControlGating = {
     const anyInFlight = !!(busy && busy.size > 0);
     const redeployBusy = !!(busy && busy.has('redeploy'));
 
+    // BL-152 AP-7 MUST 1: no control invites a press whose answer is known.
+    //
+    // A redeploy is idempotent, so the old rule — always offerable — was not
+    // unsafe; it was uninformative. When every row of the client is DEPLOYED
+    // the press ships nothing, and when one row cannot be generated the
+    // reconciler refuses the bundle whole and reaches no device at all. Both
+    // answers are already on screen in the tooltip; the control now agrees
+    // with them instead of leaving the operator to read one and press the
+    // other.
+    //
+    // THE ASYMMETRY WITH `can_*` IS DELIBERATE AND IS NOT A LAPSE. Those three
+    // fail CLOSED because an absent flag is an absent PERMISSION. This is not
+    // a permission question — it is "do we already know the answer" — and an
+    // absent or unrecognised signal means we do NOT know it. Refusing on
+    // ignorance would take the remedy away exactly when the workbench cannot
+    // see the problem, so an unstated signal leaves the control offered. Only
+    // the two states that positively say a press is pointless refuse it:
+    //
+    //   needed    at least one row wants the bundle    offered
+    //   unknown   no row publishes a deploy axis       offered — nothing known
+    //   (absent)  the caller stated no signal          offered — nothing known
+    //   neutral   every row is where it should be      refused, and says so
+    //   blocked   the reconciler will refuse it        refused, and names why
+    //
+    // The WHY is not duplicated here: the control's own `title` carries the
+    // hint that `classifyBundleSignal` produced, so there is one sentence per
+    // state and one place that writes it.
+    const bundleState = bundle && bundle.state ? String(bundle.state) : '';
+    const bundleRefused = bundleState === 'neutral' || bundleState === 'blocked';
+
     return {
       start: decide('start', 'Start'),
       stop: decide('stop', 'Stop'),
       refresh: decide('refresh', 'Refresh'),
       redeploy: {
-        disabled: stale || anyInFlight,
+        disabled: stale || anyInFlight || bundleRefused,
         label: redeployBusy ? RCG_BUSY_LABEL : 'Redeploy client bundle',
       },
     };

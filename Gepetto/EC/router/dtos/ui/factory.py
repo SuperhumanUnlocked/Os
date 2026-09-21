@@ -100,7 +100,17 @@ def runtime_instance_to_profile_dto(
         model_id=inst.model_id,
         model_display_name=inst.model_display_name,
 
+        # Verbatim, both of them (BL-152 F152-21). No parsing, no splitting an
+        # image into name and tag, no falling back from one to the other: the
+        # operator is being shown what the Registry row says, and a mapper that
+        # tidied it would be showing them something else.
+        container_image=inst.container_image,
+        runtime_version=inst.runtime_version,
+
         worker_capable=inst.worker_capable,
+        # Passed through as-is, `None` included. The DTO is nullable here since
+        # F152-22 and the mapper does not substitute a ceiling the Assessment
+        # never ruled — see the field's own note in `runtime.py`.
         kv_cache_budget_ui_max=inst.kv_cache_budget_ui_max,
 
         runtime_status=inst.runtime_status,

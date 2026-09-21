@@ -107,6 +107,9 @@ class TestRuntimeProfileDTO:
         "runtime",
         "model_id",
         "model_display_name",
+        # BL-152 AP-7 (F152-21): which runtime build this profile is on.
+        "container_image",
+        "runtime_version",
         "worker_capable",
         "kv_cache_budget_ui_max",
         "runtime_status",
@@ -144,6 +147,71 @@ class TestRuntimeProfileDTO:
         assert "RUNNING" in statuses
         assert "OFF" in statuses
 
+    # --- BL-152 AP-7: the never-completed row (F152-22) --------------------
+
+    def test_kv_cache_budget_ui_max_accepts_null(self):
+        """The column is nullable and `add-instance` cannot set it.
+
+        A required `float` here is what made ONE staged row raise inside the
+        mapper and return 500 for the WHOLE listing — the exact opposite of
+        AC4. `null` is the honest reading of an empty column.
+        """
+        dto = self._build(kv_cache_budget_ui_max=None)
+        assert dto.kv_cache_budget_ui_max is None
+
+    def test_null_ceiling_is_not_coalesced_to_zero(self):
+        """`0.0` is a real ceiling — "no KV budget permitted". Substituting it
+        for an absent one would put an Assessment ruling nobody made on the
+        wire, which is the one thing this DTO must never do."""
+        assert self._build(kv_cache_budget_ui_max=None).model_dump()[
+            "kv_cache_budget_ui_max"
+        ] is None
+
+    def test_a_ceiling_that_is_present_is_still_a_float(self):
+        """Nullable is not untyped: a non-numeric ceiling is still refused."""
+        with pytest.raises(ValidationError):
+            self._build(kv_cache_budget_ui_max="0.85 or so")
+
+    def test_examples_include_a_never_completed_row(self):
+        """Non-vacuity for the case above: the schema itself carries the shape
+        that used to break the listing, so a reader sees it without having to
+        find this suite."""
+        nulls = [
+            ex for ex in _examples(RuntimeProfileDTO)
+            if ex["kv_cache_budget_ui_max"] is None
+        ]
+        assert len(nulls) == 1
+        assert nulls[0]["deploy_state"] == DeployState.NOT_GENERATABLE.value
+        assert nulls[0]["deploy_reason"]["source_code"] == "REQUIRED_FIELD_NULL"
+        assert nulls[0]["deploy_reason"]["field"]
+
+    # --- BL-152 AP-7: which runtime build (F152-21) ------------------------
+
+    def test_runtime_build_fields_are_nullable_strings(self):
+        """Both columns are nullable in the Registry, and a staged row carries
+        neither. `null` means the column is empty, which is what the operator
+        needs to see."""
+        dto = self._build(container_image=None, runtime_version=None)
+        assert dto.container_image is None
+        assert dto.runtime_version is None
+
+    def test_runtime_build_fields_are_carried_verbatim(self):
+        """Raw Registry values. The DTO does not split an image into name and
+        tag, and does not derive one field from the other — the operator's
+        question is which build, and only the row can answer it."""
+        dto = self._build(
+            container_image="nvcr.io/nvidia/vllm:26.07-py3",
+            runtime_version="0.11.0",
+        )
+        assert dto.container_image == "nvcr.io/nvidia/vllm:26.07-py3"
+        assert dto.runtime_version == "0.11.0"
+
+    def test_runtime_version_is_independent_of_container_image(self):
+        """Either can be present without the other: `runtime_version` is Spec
+        metadata a row may never have had, and an image is a launch input."""
+        assert self._build(runtime_version=None).container_image is not None
+        assert self._build(container_image=None).runtime_version is not None
+
     # ----- helpers -----
 
     def _build(self, **overrides):
@@ -153,6 +221,8 @@ class TestRuntimeProfileDTO:
             runtime="vllm",
             model_id="qwen3-8b",
             model_display_name="Qwen3 8B",
+            container_image="nvcr.io/nvidia/vllm:26.07-py3",
+            runtime_version="0.11.0",
             worker_capable=True,
             kv_cache_budget_ui_max=0.85,
             runtime_status="RUNNING",

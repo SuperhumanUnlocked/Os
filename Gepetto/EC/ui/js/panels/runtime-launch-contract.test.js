@@ -412,6 +412,7 @@ const CLIENT_SYNC_STATUSES = [
   'FAILED',
   'INVALID_RELEASE_ROLLED_BACK',
   'NOT_STATE_ROOT_REGISTRY',
+  'PROFILE_COMPLETION_REQUIRED',
   'PROVISIONING_REQUIRED',
   'REFUSED',
   'ROLLBACK_FAILED',
@@ -421,7 +422,7 @@ const CLIENT_SYNC_STATUSES = [
   'UNREACHABLE',
 ];
 
-test('the bundle-outcome map covers exactly the fourteen leg statuses', () => {
+test('the bundle-outcome map covers exactly the fifteen leg statuses', () => {
   const map = rendererContext.mixin.DEPLOY_OUTCOMES;
   assert.deepStrictEqual(Object.keys(map).sort(), CLIENT_SYNC_STATUSES);
 });
@@ -476,4 +477,234 @@ test('the redeploy transport lives on RuntimeClient and adds no fourth error rea
     heavy.split('await this._errorFromResponse(response').length - 1, 3,
   );
   assert.ok(!heavy.includes('/api/profiles/deploy'));
+});
+
+// ---------------------------------------------------------------------------
+// BL-152 AP-7 MUST 2 — the ControlState x ReadinessState text map
+// ---------------------------------------------------------------------------
+
+// The two closed enums, spelled here for the same reason CLIENT_SYNC_STATUSES
+// above is: this suite is the thing that fails when the backend grows a member
+// the UI has no sentence for, and a list derived from the map it checks would
+// agree with itself forever.
+//   ControlState   Gepetto/EC/router/config/runtimes_schema.py
+//   ReadinessState Gepetto/EC/router/core/_observation.py
+const CONTROL_STATES = ['CONTROLLED', 'RECONCILING', 'UNRESOLVED'];
+const READINESS_STATES = ['INDETERMINATE', 'NOT_READY', 'READY'];
+
+test('the control/readiness map covers exactly the nine pairs', () => {
+  const map = rendererContext.mixin.CONTROL_READINESS_TEXT;
+  const expected = [];
+  for (const control of CONTROL_STATES) {
+    for (const readiness of READINESS_STATES) expected.push(`${control}/${readiness}`);
+  }
+  assert.deepStrictEqual(Object.keys(map).sort(), expected.sort());
+});
+
+test('every pair carries a sentence and a fault verdict', () => {
+  const map = rendererContext.mixin.CONTROL_READINESS_TEXT;
+  for (const key of Object.keys(map)) {
+    assert.ok(map[key].text.trim(), `${key} has no sentence`);
+    assert.strictEqual(typeof map[key].fault, 'boolean', key);
+    // The sentence is PROSE. A map whose entries just re-spelled the enums
+    // would pass every other assertion here and change nothing on screen.
+    assert.ok(!/[A-Z]{4,}_[A-Z]/.test(map[key].text), `${key} reads as an enum`);
+  }
+});
+
+test('exactly the UNRESOLVED pairs are faults', () => {
+  // The axis that decides the feedback level is CONTROL, not readiness: a scope
+  // the Router cannot vouch for is a fault under every readiness, and a
+  // resolved one under none. `control === 'CONTROLLED'` — the old test — got
+  // RECONCILING wrong in the other direction, reporting an ordinary startup as
+  // a warning.
+  const map = rendererContext.mixin.CONTROL_READINESS_TEXT;
+  const faults = Object.keys(map).filter(key => map[key].fault).sort();
+  assert.deepStrictEqual(faults, [
+    'UNRESOLVED/INDETERMINATE', 'UNRESOLVED/NOT_READY', 'UNRESOLVED/READY',
+  ]);
+});
+
+test('a settled idle slot does not read as a fault', () => {
+  // THE ENTRY THIS MAP EXISTS FOR (WO-7-A §9). `CONTROLLED / INDETERMINATE` is
+  // what a stopped slot legitimately reports — the scope is known and there is
+  // nothing running to be ready — and rendered as two raw enums it was being
+  // read as a failure by the one person who has to act on it.
+  const entry = rendererContext.mixin.CONTROL_READINESS_TEXT['CONTROLLED/INDETERMINATE'];
+  assert.strictEqual(entry.fault, false);
+  assert.match(entry.text, /idle/i);
+  assert.match(entry.text, /normal/i);
+  assert.doesNotMatch(entry.text, /INDETERMINATE/);
+});
+
+test('controlReadinessText keeps the raw values beside the prose', () => {
+  const said = rendererContext.mixin.controlReadinessText('CONTROLLED', 'INDETERMINATE');
+  assert.strictEqual(said.fault, false);
+  // The sentence is for deciding; the raw pair is for quoting. Both survive.
+  assert.strictEqual(said.raw, 'CONTROLLED / readiness INDETERMINATE');
+  assert.doesNotMatch(said.text, /CONTROLLED/);
+});
+
+test('an unrecognised pair fails loud and claims no fault of its own', () => {
+  const mixin = rendererContext.mixin;
+  for (const [control, readiness] of [
+    ['UNKNOWN', 'UNKNOWN'],          // the store, before the first poll answers
+    ['SOMETHING_NEW', 'READY'],      // a ControlState this UI has never seen
+    [null, null],
+  ]) {
+    const said = mixin.controlReadinessText(control, readiness);
+    assert.match(said.text, /not recognised/i);
+    // The raw values are IN the sentence here: there is no prose to replace
+    // them with, and an operator must be able to carry them to whoever owns it.
+    assert.match(said.text, new RegExp(control ? String(control) : 'UNKNOWN'));
+    // Not recognising a pair is a fact about this UI, not about the scope.
+    assert.strictEqual(said.fault, false);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// BL-152 AP-7 MUST 3 — the fifteenth leg status
+// ---------------------------------------------------------------------------
+
+test('PROFILE_COMPLETION_REQUIRED says the row is unfinished and nothing shipped', () => {
+  // F152-22. The refusal that used to exit 3 and stop a whole MainHost boot is
+  // degrading now, and the sentence has to carry the half that stops an
+  // operator reading it as an outage: the guard held, so the device is
+  // untouched and keeps serving whatever it already had.
+  const entry = rendererContext.mixin.DEPLOY_OUTCOMES.PROFILE_COMPLETION_REQUIRED;
+  assert.strictEqual(entry.converged, false);
+  assert.match(entry.text, /registry row/i);
+  assert.match(entry.text, /complete the columns/i);
+  assert.match(entry.text, /nothing was shipped/i);
+  assert.match(entry.text, /keeps what it has/i);
+  // Distinct from its neighbour: one says provision the HOST, the other says
+  // finish the ROW, and they send the operator to different places.
+  const provisioning = rendererContext.mixin.DEPLOY_OUTCOMES.PROVISIONING_REQUIRED;
+  assert.notStrictEqual(entry.text, provisioning.text);
+  assert.match(provisioning.text, /provisioning/i);
+});
+
+// ---------------------------------------------------------------------------
+// BL-152 AP-7 MUST 4 — the Active profile line
+// ---------------------------------------------------------------------------
+
+test('the active profile line is name, runtime and build', () => {
+  const label = rendererContext.mixin.activeProfileLabel('vllm-a', {
+    model_display_name: 'Llama-3.1-70B', runtime: 'vllm',
+    runtime_version: '0.6.3', container_image: 'vllm/vllm-openai:v0.6.0',
+  });
+  // `runtime_version` WINS over the image tag. Two builds on one line reads as
+  // a disagreement even when they agree, and the Spec's own version is the one
+  // the Agent launches with.
+  assert.strictEqual(label, 'Llama-3.1-70B \u00b7 vllm \u00b7 0.6.3');
+});
+
+test('the image tag is the fallback build, and only when there is one', () => {
+  const mixin = rendererContext.mixin;
+  assert.strictEqual(
+    mixin.activeProfileLabel('vllm-a', {
+      model_display_name: 'Qwen3-32B', runtime: 'vllm',
+      runtime_version: null, container_image: 'vllm/vllm-openai:v0.6.3',
+    }),
+    'Qwen3-32B \u00b7 vllm \u00b7 v0.6.3',
+  );
+  // A registry PORT is not a tag. `5000/vllm` as a build would be worse than
+  // no build at all.
+  assert.strictEqual(mixin.imageTag('registry.local:5000/vllm'), '');
+  assert.strictEqual(mixin.imageTag('vllm/vllm-openai'), '');
+  assert.strictEqual(mixin.imageTag('registry.local:5000/vllm:v1'), 'v1');
+  assert.strictEqual(mixin.imageTag(null), '');
+  assert.strictEqual(mixin.imageTag(''), '');
+});
+
+test('a never-completed row never renders a bare null or undefined', () => {
+  // The shape WO-7-A made reachable: `container_image`, `runtime_version` and
+  // `kv_cache_budget_ui_max` are all nullable now, and a staged row carries
+  // nulls in every one of them. The line drops the segment; it never prints
+  // the word.
+  const mixin = rendererContext.mixin;
+  const staged = mixin.activeProfileLabel('vllm-staged', {
+    model_display_name: null, runtime: 'vllm',
+    runtime_version: null, container_image: null,
+  });
+  assert.strictEqual(staged, 'vllm-staged \u00b7 vllm');
+  for (const label of [
+    staged,
+    mixin.activeProfileLabel('vllm-a', { runtime: null, runtime_version: undefined }),
+    mixin.activeProfileLabel(null, null),
+    mixin.activeProfileLabel(undefined, undefined),
+    mixin.activeProfileLabel('vllm-a', null),
+  ]) {
+    assert.ok(!/null|undefined/.test(label), label);
+  }
+  // No profile at all is still a sentence, and an id with no DTO behind it is
+  // still true — inventing "n/a" over a real id would be worse.
+  assert.strictEqual(mixin.activeProfileLabel(null, null), 'n/a');
+  assert.strictEqual(mixin.activeProfileLabel('vllm-a', null), 'vllm-a');
+  // The store's own "not answered yet" placeholder is already a sentence.
+  assert.strictEqual(mixin.activeProfileLabel('(loading...)', null), '(loading...)');
+});
+
+// ---------------------------------------------------------------------------
+// BL-152 AP-7 MUST 5 — the change token transport
+// ---------------------------------------------------------------------------
+
+test('the token lives on RuntimeClient and states that it costs no device read', () => {
+  const runtime = fs.readFileSync(
+    path.join(__dirname, '..', 'services', 'runtime-client.js'), 'utf8',
+  );
+  assert.match(runtime, /async getProfilesToken\(/);
+  assert.match(runtime, /'\/api\/profiles\/token'/);
+  // The property that makes it safe on a 2 s loop, written where the next
+  // person to add a caller will read it.
+  assert.match(runtime, /OPAQUE/);
+  assert.match(runtime, /NO DEVICE|NOT DO/);
+  // Still no per-profile write transport, and still no second listing route.
+  assert.ok(!runtime.includes('updateProfile'));
+  assert.ok(!runtime.includes("method: 'PUT'"));
+});
+
+test('nothing in the UI puts the LISTING on a timer', () => {
+  // F152-08. `/api/profiles` costs one bounded agent read per device per call;
+  // the token exists precisely so the listing does not need a timer. The guard
+  // is spelled against the store, which is the only file that owns an interval.
+  const store = fs.readFileSync(
+    path.join(__dirname, '..', 'services', 'runtime-status-store.js'), 'utf8',
+  );
+  const intervals = store.match(/setInterval\(/g) || [];
+  assert.strictEqual(intervals.length, 1, 'a second timer appeared in the store');
+  // The one interval is the 2 s status loop, and what it calls is `_poll`.
+  assert.match(store, /this\._pollTimer = setInterval\(/);
+  // The listing reload is reachable only from the token path and from operator
+  // actions — never scheduled.
+  assert.ok(!/setInterval\([^)]*reloadProfiles/.test(store));
+  assert.ok(!/setTimeout\([^)]*reloadProfiles/.test(store));
+});
+
+// ---------------------------------------------------------------------------
+// BL-152 AP-7 MUST 7 — the build marker and its release discipline
+// ---------------------------------------------------------------------------
+
+test('config.js carries a build marker and says how it must be maintained', () => {
+  const config = fs.readFileSync(path.join(__dirname, '..', '..', 'config.js'), 'utf8');
+  const found = /uiBuild:\s*["']([^"']+)["']/.exec(config);
+  assert.ok(found, 'config.js carries no uiBuild marker');
+  assert.ok(found[1].trim(), 'the marker is empty');
+  // The discipline is the contract, so it is written beside the value rather
+  // than in a document nobody opens while editing a panel.
+  assert.match(config, /RELEASE DISCIPLINE/);
+  assert.match(config, /same (commit|change)/i);
+  assert.match(config, /equality/i);
+});
+
+test('the marker is read as text and never re-executed', () => {
+  // Re-running a newer config.js would swap the live configuration underneath
+  // a page already using it — repairing the symptom by causing the disease.
+  const panel = fs.readFileSync(
+    path.join(__dirname, 'runtime-launch-panel.js'), 'utf8',
+  );
+  assert.match(panel, /uiBuild/);
+  assert.match(panel, /cache: 'no-store'/);
+  assert.ok(!panel.includes('eval('), 'the marker check evaluates fetched script');
+  assert.ok(!panel.includes('new Function('), 'the marker check compiles fetched script');
 });

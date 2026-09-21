@@ -412,6 +412,15 @@ class RuntimeManager:
     _CONCLUSIVE_ABSENT_ACTIONS = frozenset({"NOOP_OFF", "WROTE_OFF"})
     # Row outcomes that mean the scope could not be resolved at all.
     _INCONCLUSIVE_ACTIONS = frozenset({"NO_WRITE_INDETERMINATE", "WRITE_FAILED"})
+    # Row outcomes that say nothing about the slot either way, and therefore
+    # do not vote. A row that names no workload and is persisted OFF could not
+    # be running under any name, so its silence is not uncertainty about the
+    # scope — counting it as such let ONE staged `add-instance` row refuse the
+    # Start of every other profile (BL-152 F152-22). Kept as an EXPLICIT set
+    # rather than an omission: the `unknown_action` clause below treats every
+    # action it does not recognise as inconclusive, so an action that is merely
+    # left out of the first two sets still unresolves the scope.
+    _NON_VOTING_ACTIONS = frozenset({"NO_WORKLOAD"})
 
     def get_control_state(self) -> ControlState:
         """Scope-global control state. Explicit, never derived."""
@@ -447,9 +456,20 @@ class RuntimeManager:
           - no live row, every row conclusive                         -> STOPPED, CONTROLLED
           - anything inconclusive, or more than one live row          -> UNRESOLVED
 
+        NON-VOTING ROWS ARE DROPPED FIRST. `NO_WORKLOAD` says the row names
+        nothing observable and the Registry agrees nothing ever ran under it,
+        so it is not evidence about the slot in either direction. It is
+        excluded from the verdict and from the diagnostic — it still reaches
+        the operator through `_refresh_outcome`, which reports every row.
+        A scope consisting ONLY of such rows is CONTROLLED for the same reason
+        an empty scope is: every row that could be running was accounted for.
+
         Returns the settled ControlState. Never raises.
         """
-        rows = list(results or ())
+        rows = [
+            r for r in (results or ())
+            if r.action.value not in self._NON_VOTING_ACTIONS
+        ]
 
         alive = [r for r in rows if r.action.value == "NO_WRITE_ALIVE"]
         inconclusive = [r for r in rows if r.action.value in self._INCONCLUSIVE_ACTIONS]
@@ -473,6 +493,13 @@ class RuntimeManager:
             # Every row answered, and every answer was "not here".
             self._control_state = ControlState.CONTROLLED
             self._control_diagnostic = None
+            # Nothing is attached, so there is no workload for readiness to be
+            # a statement about. NOT_READY would claim a subject that does not
+            # exist — it means "attached and known not to be serving" — and
+            # readiness is an independent axis, never derived from presence.
+            # This is why an idle, fully settled slot reads
+            # STOPPED / CONTROLLED / INDETERMINATE, which is the state an
+            # operator meets on every quiet boot (BL-152 F152-18).
             self._readiness = ReadinessState.INDETERMINATE
             self._instance_id = None
             self._active_profile = None

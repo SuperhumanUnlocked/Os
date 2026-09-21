@@ -239,8 +239,8 @@ operator's next action:
 | Exit | `apply` does | Why |
 |---|---|---|
 | `0` | continues, silently | converged |
-| `2` | continues, appends a `profile reconcile DEGRADED: …` warning plus a line per client | a device is offline, or the host is not provisioned yet. Refusing to boot a MainHost because one device is unreachable is the opposite of resilient |
-| `3` | `FAILED`, `cause=PROFILE_RECONCILE_FAILED`, nothing spawned | the desired state cannot be produced: a release that will not generate, or a malformed binding file |
+| `2` | continues, appends a `profile reconcile DEGRADED: …` warning plus a line per client | a device is offline, the host is not provisioned yet, or a Registry row was staged and never finished (BL-152 AP-7 `PROFILE_COMPLETION_REQUIRED`). All three are absences, not defects: nothing was generated and no device can diverge, so the boot continues and the warning names the rows and columns. Refusing to boot a MainHost because one device is unreachable — or because one unfinished row exists — is the opposite of resilient |
+| `3` | `FAILED`, `cause=PROFILE_RECONCILE_FAILED`, nothing spawned | something is WRONG rather than merely absent: a release refused on a defect (an unsupported runtime, a name collision, a script column naming a file the generator will not write), or a malformed binding file. Waiting does not fix any of them |
 | `-1` | `FAILED`, same cause | the step could not be run, or did not answer within 600 s. A timeout is FAILED and not degraded on purpose — a step that never answered is not evidence that the devices are merely stale |
 
 `PROFILE_RECONCILE_FAILED` is distinct from `PREFLIGHT_FAILED` although the two

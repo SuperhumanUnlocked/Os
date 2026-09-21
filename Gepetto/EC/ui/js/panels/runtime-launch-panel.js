@@ -110,6 +110,16 @@ class RuntimeLaunchPanel {
     this.boundRuntimeSelectHandlers = {};
     // Composite keys: `card-${slot}`, `pg-${slot}-${runtime}`.
     this.boundCollapseHandlers = {};
+
+    // BL-152 AP-7 MUST 5: the last change already announced. Compared by
+    // sequence, never by content.
+    this._lastProfileChangeSeq = 0;
+
+    // BL-152 AP-7 MUST 7 (F152-17): this page's scripts are older than the
+    // ones on disk. LATCHED — the condition cannot un-happen without a reload,
+    // and a hint that came and went would be worse than none.
+    this._buildStale = false;
+    this.boundVisibilityCheck = null;
   }
 
   init() {
@@ -162,6 +172,18 @@ class RuntimeLaunchPanel {
     }
     this.updateUI();           // initial paint from the current snapshot
 
+    // MUST 7. A tab coming back to the foreground is the moment a stale page is
+    // most likely and least noticed: it was hidden across the edit. Paired
+    // removal in deactivate — a leaked listener would outlive the panel and
+    // write a notice into a card that is no longer rendered.
+    if (typeof document.addEventListener === 'function') {
+      this.boundVisibilityCheck = () => {
+        if (document.visibilityState === 'visible') this.checkBuildMarker();
+      };
+      document.addEventListener('visibilitychange', this.boundVisibilityCheck);
+    }
+    this.checkBuildMarker();
+
     // Initial preview for any slot whose effective runtime is vllm/tensorrt and
     // a profile is already chosen.
     for (const { slot_id: slot } of this._clientSlots) {
@@ -185,6 +207,11 @@ class RuntimeLaunchPanel {
     this.removeCollapseHandlers();
     this.removeOverrideHandlers();
 
+    if (this.boundVisibilityCheck && typeof document.removeEventListener === 'function') {
+      document.removeEventListener('visibilitychange', this.boundVisibilityCheck);
+      this.boundVisibilityCheck = null;
+    }
+
     if (this.resolveDebounceTimer) {
       clearTimeout(this.resolveDebounceTimer);
       this.resolveDebounceTimer = null;
@@ -203,6 +230,130 @@ class RuntimeLaunchPanel {
     this._syncSelectionsFromSnapshot();
     this._persistLastSuccessFromSnapshot();
     this.updateUI();
+    // AFTER the repaint: the message names rows the operator is about to look
+    // at, and telling them before the badges move would point at the old ones.
+    this._announceProfileChange();
+  }
+
+  /**
+   * Say what the last profile-lane change actually changed (MUST 5).
+   *
+   * THE POINT IS THAT NOBODY ASKED. An operator who completes a Registry row
+   * in a terminal has no reason to come back to this tab and press Refresh —
+   * the workbench looked fine before, and it looks equally fine afterwards
+   * while showing a lane that predates their edit. The store watches a
+   * Registry-only change token on the 2 s loop and reloads the listing once
+   * when it moves; this turns that reload into a sentence.
+   *
+   * DEDUPED ON `seq`, not on content: the same snapshot is delivered on every
+   * poll, and two genuinely different changes can carry identical arrays (a
+   * row adopted, deleted, and adopted again).
+   */
+  _announceProfileChange() {
+    const store = this._getStore();
+    if (!store || !store.getProfileChange) return;
+    const change = store.getProfileChange();
+    if (!change || change.seq === this._lastProfileChangeSeq) return;
+    this._lastProfileChangeSeq = change.seq;
+
+    // MUST 7. The rows moving is the best free evidence that SOMEBODY has been
+    // working on this host, which is when a tab open since yesterday is most
+    // likely to be running yesterday's scripts. Not awaited: the message below
+    // must not wait on a file fetch.
+    this.checkBuildMarker();
+
+    for (const item of this.profileChangeMessages(change, this._clientSlots)) {
+      const rt = store.getEffectiveRuntime(item.slot);
+      this.showFeedback(item.slot, rt, item.level, item.text);
+    }
+  }
+
+  /**
+   * One change -> the messages to put on which cards. PURE.
+   *
+   * Split out so the wording is testable without a DOM, and so the attribution
+   * rule is written down once:
+   *
+   *   * a change is grouped BY CLIENT, because that is the card an operator is
+   *     looking at. `internal_2` adopting a profile is not news on `internal_3`;
+   *   * an entry naming a client with no card — a client that is unbound, or
+   *     hidden from the UI — is still REPORTED, appended to the first card with
+   *     its client id spelled out. It is a real change to the Registry this
+   *     workbench reads, and dropping it because there is no obvious place to
+   *     put it is how a listing quietly stops matching the database;
+   *   * a failed reload is not attributable to any client at all — nothing was
+   *     read — so it goes on every card.
+   */
+  profileChangeMessages(change, slots) {
+    const cards = (slots || []).map(s => s.slot_id).filter(Boolean);
+    if (!change || cards.length === 0) return [];
+
+    if (change.reloadFailed) {
+      return cards.map(slot => ({
+        slot,
+        level: 'warning',
+        text: 'The profile rows changed, but ' + this.LISTING_RELOAD_FAILED_TEXT
+          .charAt(0).toLowerCase() + this.LISTING_RELOAD_FAILED_TEXT.slice(1),
+      }));
+    }
+
+    const known = new Set(cards);
+    const clauses = new Map();     // slot -> string[]
+    const foreign = [];            // clauses for clients with no card
+    const push = (clientId, clause) => {
+      if (known.has(clientId)) {
+        if (!clauses.has(clientId)) clauses.set(clientId, []);
+        clauses.get(clientId).push(clause);
+      } else {
+        foreign.push(clientId ? `${clause} (${clientId})` : clause);
+      }
+    };
+
+    const names = list => list.map(item => item.name).join(', ');
+    const group = (list, verb) => {
+      const byClient = new Map();
+      for (const item of list) {
+        if (!byClient.has(item.client_id)) byClient.set(item.client_id, []);
+        byClient.get(item.client_id).push(item);
+      }
+      for (const [clientId, items] of byClient) {
+        push(clientId, `${verb}: ${names(items)}`);
+      }
+    };
+
+    group(change.adopted, 'adopted');
+    group(change.removed, 'no longer listed');
+    // The deploy clause names both ends: "went from DEPLOYED to STALE" is the
+    // fact; "changed" would send the operator to look it up.
+    const byClientDeploy = new Map();
+    for (const item of change.deployChanged) {
+      if (!byClientDeploy.has(item.client_id)) byClientDeploy.set(item.client_id, []);
+      byClientDeploy.get(item.client_id).push(item);
+    }
+    for (const [clientId, items] of byClientDeploy) {
+      push(clientId, 'deploy state changed: ' + items
+        .map(i => `${i.name} ${this._deployValue(i.from)} → ${this._deployValue(i.to)}`)
+        .join(', '));
+    }
+
+    const out = [];
+    for (const slot of cards) {
+      const parts = clauses.get(slot) || [];
+      if (slot === cards[0] && foreign.length) parts.push(...foreign);
+      if (!parts.length) continue;
+      out.push({
+        slot,
+        level: 'info',
+        text: `The profile list changed — ${parts.join('; ')}.`,
+      });
+    }
+    return out;
+  }
+
+  /** A deploy_state as it reads in a sentence; `null` is a real answer. */
+  _deployValue(state) {
+    if (state === null || state === undefined) return 'no deploy axis';
+    return String(state);
   }
 
   _mapProfiles(dtos) {
@@ -690,13 +841,13 @@ class RuntimeLaunchPanel {
     this._beginControl('refresh', `btn-refresh-${slot}-${runtimeId}`);
     try {
       const result = await this.heavyClient.refresh();
-      const control = result?.control_state || 'UNKNOWN';
-      const readiness = result?.readiness || 'UNKNOWN';
-      const level = control === 'CONTROLLED' ? 'info' : 'warning';
-      this.showFeedback(
-        slot, runtimeId, level,
-        `Refreshed: ${control} / readiness ${readiness}`,
-      );
+      // MUST 2. `Refreshed: CONTROLLED / readiness INDETERMINATE` was the
+      // line an operator read as a fault on a slot that was merely idle. The
+      // pair decides the sentence AND the level — `control === 'CONTROLLED'`
+      // was never the right test, because an UNRESOLVED scope is a fault under
+      // every readiness and a CONTROLLED one under none.
+      const said = this.controlReadinessText(result?.control_state, result?.readiness);
+      const level = said.fault ? 'warning' : 'info';
       if (Array.isArray(result?.diagnostics) && result.diagnostics.length) {
         // Diagnostics are one line per observed row — useful when the scope
         // stayed UNRESOLVED, too long for the inline feedback strip.
@@ -720,7 +871,15 @@ class RuntimeLaunchPanel {
       // Awaited so `store` notifies once and the repaint below already has the
       // new lane; `reloadProfiles` is soft-guarded, so a failed reload leaves
       // the previous lane standing and the refresh still counts.
-      if (store) await store.reloadProfiles();
+      //
+      // MUST 6: the ANSWER matters, not just the attempt. F152-22 is exactly
+      // this call swallowing an HTTP 500 and leaving the old lane standing
+      // while the operator read a cheerful "Refreshed" — so a reload that did
+      // not replace the lane is now part of what Refresh reports, in the same
+      // message rather than as a second one that would replace the first.
+      const reloaded = store ? await store.reloadProfiles() : true;
+      const outcome = this._withListingReload(level, `Refreshed: ${said.text}`, reloaded);
+      this.showFeedback(slot, runtimeId, outcome.level, outcome.text, said.raw);
 
     } catch (e) {
       console.error(`[RuntimeLaunchPanel] Refresh failed:`, e);
@@ -732,6 +891,9 @@ class RuntimeLaunchPanel {
     } finally {
       this._endControl('refresh');
       if (store) store.pokePoll();
+      // MUST 7. Refresh is the operator saying "look again", and the scripts
+      // running this page are part of what has to be looked at.
+      await this.checkBuildMarker();
     }
   }
 
@@ -755,9 +917,17 @@ class RuntimeLaunchPanel {
       ? this.DEPLOY_OUTCOMES[legStatus]
       : null;
 
-    const aggregate = response?.status ? String(response.status) : '?';
     const head = response?.ok === true ? 'Redeploy converged' : 'Redeploy did not converge';
-    const parts = [`${head} [${legStatus || '?'} / ${aggregate}]`];
+    // BL-152 AP-7 MUST 2. `Redeploy converged [ACTIVATED / SYNCED]` opened the
+    // one line an operator reads with two values they cannot act on. Both
+    // survive, in `title` — see `_redeployRawValues` — so the sentence is
+    // readable AND the enums are still there to be quoted.
+    //
+    // An UNRECOGNISED status is the exception, and deliberately: there is no
+    // sentence to replace it with, so the raw value stays where it will
+    // certainly be read. Fail loud outranks readability when the alternative
+    // is saying nothing at all.
+    const parts = [head];
 
     parts.push(known ? known.text : `Unrecognised outcome: ${legStatus || '(none)'}.`);
 
@@ -811,20 +981,25 @@ class RuntimeLaunchPanel {
     // and the operator must not be able to press this one twice.
     this.updateButtonStates();
 
+    // BL-152 AP-7 MUST 2 + MUST 6. The outcome is DECIDED here and SAID once,
+    // below, after the listing reload has answered. It used to be said inside
+    // each branch and the reload done afterwards in `finally`, so a reload that
+    // failed had no way to reach the sentence — and any message it did add
+    // would have REPLACED the outcome (`showFeedback` keeps one line per card),
+    // trading the thing the operator pressed for a footnote about it.
+    let level = 'info';
+    let text = '';
+    let raw = '';
     try {
       const response = await this.runtimeClient.deployClientBundle(slot);
-      this.showFeedback(
-        slot, runtimeId,
-        this._redeployLevel(slot, response),
-        this._redeployOutcomeText(slot, response),
-      );
+      level = this._redeployLevel(slot, response);
+      text = this._redeployOutcomeText(slot, response);
+      raw = this._redeployRawValues(slot, response);
     } catch (e) {
       console.error('[RuntimeLaunchPanel] Redeploy failed:', e);
-      this.showFeedback(
-        slot, runtimeId,
-        e && e.unsupported ? 'info' : 'error',
-        this._redeployFailureText(e),
-      );
+      level = e && e.unsupported ? 'info' : 'error';
+      text = this._redeployFailureText(e);
+      raw = e && e.status ? `HTTP ${e.status}` : '';
     } finally {
       this._endControl('redeploy');
       // MUST 6: ANY completed outcome reloads the listing exactly once, so the
@@ -832,9 +1007,61 @@ class RuntimeLaunchPanel {
       // A refusal counts: NOT_STATE_ROOT_REGISTRY changed nothing, but the
       // operator is about to read the badges and they must be current. No
       // timer — the listing costs a bounded device read (F152-08).
-      if (store) await store.reloadProfiles();
+      const reloaded = store ? await store.reloadProfiles() : true;
+      const outcome = this._withListingReload(level, text, reloaded);
+      this.showFeedback(slot, runtimeId, outcome.level, outcome.text, raw);
       this.updateUI();
     }
+  }
+
+  /**
+   * The raw closed values behind a redeploy outcome, for the message `title`.
+   *
+   * MUST 2: `[ACTIVATED / SYNCED]` left the sentence an operator reads and
+   * stayed available to the operator quoting it. Both audiences are real and
+   * one line cannot serve both — the enums made the sentence unreadable, and
+   * dropping them would have taken away the only thing worth pasting into a
+   * bug report.
+   */
+  _redeployRawValues(clientId, response) {
+    const legs = Array.isArray(response?.clients) ? response.clients : [];
+    const leg = legs.find(item => item && item.client_id === clientId) || legs[0] || null;
+    const legStatus = leg && leg.status ? String(leg.status) : '?';
+    const aggregate = response?.status ? String(response.status) : '?';
+    return `${legStatus} / ${aggregate}`;
+  }
+
+  /**
+   * MUST 6. Said whenever a listing reload did not answer, in the SAME message
+   * as whatever the operator was told about the action itself.
+   *
+   * F152-22 is what happens when this goes unsaid: `reloadProfiles()` swallowed
+   * an HTTP 500, the old lane stayed on screen, and the operator read every
+   * badge on it as current.
+   *
+   * A getter rather than a class field, because this is a `class` body and the
+   * renderer mixin beside it is an object literal — the two spell a constant
+   * differently and only one of them is valid here.
+   */
+  get LISTING_RELOAD_FAILED_TEXT() {
+    return 'The profile list could not be reloaded, so the deploy states below '
+      + 'may be out of date. Press Refresh to try again.';
+  }
+
+  /**
+   * Fold a failed listing reload into an outcome message.
+   *
+   * ESCALATES A LEVEL, NEVER LOWERS ONE. An `info` outcome becomes a warning
+   * because something the operator can see is now untrustworthy; an `error`
+   * stays an error, because a stale list is not the worse of the two facts and
+   * demoting the first to report the second would be a strange trade.
+   */
+  _withListingReload(level, text, reloaded) {
+    if (reloaded) return { level, text };
+    return {
+      level: level === 'error' ? 'error' : 'warning',
+      text: `${text} — ${this.LISTING_RELOAD_FAILED_TEXT}`,
+    };
   }
 
   /** A redeploy that never produced an outcome, told apart by status. */
@@ -893,7 +1120,17 @@ class RuntimeLaunchPanel {
     }
   }
 
-  showFeedback(slot, runtimeId, type, message) {
+  /**
+   * One inline message on a slot's card.
+   *
+   * `title` (BL-152 AP-7 MUST 2) is the RAW machine vocabulary behind the
+   * sentence — the enum values, the leg status, the aggregate. The sentence is
+   * for the operator deciding what to do; the title is for the same operator
+   * quoting the state to whoever owns the Router. Writing the enums into the
+   * sentence served neither: it made the line unreadable AND still left them
+   * with a sentence to strip before pasting.
+   */
+  showFeedback(slot, runtimeId, type, message, title = '') {
     console.log(`[RuntimeLaunchPanel] Feedback (${slot}/${runtimeId}): ${type} - ${message}`);
 
     const accordion = document.getElementById(`rtl-accordion-${slot}`);
@@ -911,6 +1148,7 @@ class RuntimeLaunchPanel {
     const feedback = document.createElement('div');
     feedback.className = `runtime-feedback feedback-${type}`;
     feedback.textContent = message;
+    if (title) feedback.title = title;
 
     const profileSelector = accordion.querySelector('.profile-selector');
     if (profileSelector) {
@@ -972,7 +1210,110 @@ class RuntimeLaunchPanel {
     }
   }
 
+  /**
+   * Is this page running scripts older than the ones on disk? (MUST 7, F152-17)
+   *
+   * THE PROBLEM IS THE DEPLOYMENT MODEL, not the browser. `EC/ui` is static
+   * files served straight out of the worktree, so an edit is live at the next
+   * reload — and a tab left open across one keeps running the OLD scripts
+   * against the NEW backend, with nothing on screen saying so. Every symptom
+   * of that reads as a backend fault.
+   *
+   * THE MECHANISM IS `config.js` ITSELF, re-fetched uncached and read as TEXT.
+   * Not re-executed: `config.js` assigns `window.GEPETTO_CONFIG`, and running
+   * a newer one would swap the live configuration underneath a page that is
+   * already using it — repairing the symptom by causing the disease. A regex
+   * over the text reads the one string we need and changes nothing. It is also
+   * the only file guaranteed to be fetched from the page's own origin and
+   * guaranteed to exist, which is why the marker lives there rather than in a
+   * file of its own.
+   *
+   * SILENT ON EVERY FAILURE, and that is a rule rather than an omission: a
+   * fetch that is blocked, a `config.js` that predates the marker, a body that
+   * does not match. Each one means "this check has nothing to say", and a
+   * check that announced its own failure as a stale UI would cry wolf on every
+   * offline blip.
+   *
+   * LATCHED. Once the page is known old it stays known old — reloading is the
+   * only cure, and re-checking could only ever un-say it wrongly.
+   *
+   * @returns {Promise<boolean>} whether the page is now known to be stale
+   */
+  async checkBuildMarker() {
+    if (this._buildStale) {
+      this.showBuildNotice();       // survive a re-render of the container
+      return true;
+    }
+    const cfg = (typeof window !== 'undefined' && window.GEPETTO_CONFIG) || {};
+    const running = cfg.uiBuild ? String(cfg.uiBuild) : '';
+    if (!running) return false;     // this page predates the marker; nothing to compare
+
+    let body = '';
+    try {
+      if (typeof fetch !== 'function') return false;
+      // Cache-busted BOTH ways: `no-store` for the fetch layer, a unique query
+      // for any proxy that ignores it. This file is served with whatever
+      // caching the front end likes, and the check must not be answered out of
+      // the same cache that is serving the stale page.
+      const response = await fetch(`config.js?_=${Date.now()}`, { cache: 'no-store' });
+      if (!response || !response.ok) return false;
+      body = await response.text();
+    } catch (e) {
+      console.warn('[RuntimeLaunchPanel] build marker check failed:', e);
+      return false;
+    }
+
+    const found = /uiBuild\s*:\s*["']([^"']*)["']/.exec(body);
+    if (!found) return false;       // an older config.js carries no marker
+    if (found[1] === running) return false;
+
+    console.warn(
+      `[RuntimeLaunchPanel] UI build moved: page ${running}, server ${found[1]}`,
+    );
+    this._buildStale = true;
+    this.showBuildNotice();
+    return true;
+  }
+
+  //: The one sentence the stale-page hint says. Short on purpose: it is
+  //: permanent, it sits above every card, and the remedy is one word.
+  get BUILD_STALE_TEXT() {
+    return 'The workbench was updated on the server — this page is still '
+      + 'running the previous version. Reload the page.';
+  }
+
+  /**
+   * Put (or keep) the stale-page hint above the cards.
+   *
+   * ABOVE the accordions rather than inside one: it is true of the whole page
+   * and of no particular client, and a per-card notice would say it once per
+   * card and be dismissed once per card. Not dismissable, for the same reason
+   * it is latched — the page really is old until it is reloaded.
+   *
+   * Re-asserted from `updateUI` because `renderContent` rewrites the
+   * container's innerHTML on activate, which would otherwise quietly drop it
+   * the first time the operator switched tabs and came back.
+   */
+  showBuildNotice() {
+    if (!this._buildStale) return;
+    const container = document.getElementById('runtime-launch-container');
+    if (!container) return;
+    let notice = document.getElementById('rtl-build-notice');
+    if (!notice) {
+      notice = document.createElement('div');
+      notice.id = 'rtl-build-notice';
+      notice.className = 'rtl-build-notice';
+      if (typeof container.insertBefore === 'function') {
+        container.insertBefore(notice, container.firstChild);
+      } else {
+        container.appendChild(notice);
+      }
+    }
+    notice.textContent = this.BUILD_STALE_TEXT;
+  }
+
   updateUI() {
+    this.showBuildNotice();
     this.updateLamps();
     this.updateStateDisplay();
     this.updateDeployAxis();
@@ -1106,12 +1447,16 @@ class RuntimeLaunchPanel {
 
       if (lamp) lamp.className = `runtime-lamp ${this.getLampClass(state.state)}`;
       if (profile) {
-        const profileId = state.profile || 'n/a';
-        const dto = profileId !== 'n/a'
-          ? this.profiles.find(p => p.profile_id === profileId)
+        // MUST 4 (F152-21). This used to write the raw `profile_id` while the
+        // first paint wrote the display name, so the same slot said two
+        // different things depending on whether a snapshot had landed. Both
+        // now go through `activeProfileLabel`, which is also what keeps a
+        // never-completed row from rendering a bare `null` build.
+        const dto = state.profile
+          ? this.profiles.find(p => p.profile_id === state.profile)
           : null;
         const badge = dto?.worker_capable ? ' \u{1F41D}' : '';
-        profile.textContent = profileId + badge;
+        profile.textContent = this.activeProfileLabel(state.profile, dto) + badge;
       }
     }
   }
@@ -1244,6 +1589,10 @@ class RuntimeLaunchPanel {
       // input at all: the bundle is every profile this client owns.
       const bundle = window.RuntimeControlGating.decide(store.getActiveHeavy(), {
         stale, busy: this._busyControls,
+        // MUST 1: the same signal `renderButtons` gives the first paint, from
+        // the same one function, so the two paints cannot offer different
+        // answers about the same client.
+        bundle: this.classifyBundleSignal(slot),
       }).redeploy;
       const redeployBtn = document.getElementById(`btn-redeploy-${slot}`);
       if (redeployBtn) {

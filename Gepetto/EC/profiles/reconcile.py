@@ -127,6 +127,14 @@ _DEGRADING = frozenset({
     # The CLI keeps exit 3 for REFUSED and binding errors: those say the
     # desired state cannot be produced, which no amount of waiting fixes.
     ClientSyncStatus.ROOT_NOT_EXTERNAL,
+    # BL-152 F152-22. Degrading for ROOT_NOT_EXTERNAL's reason rather than
+    # PROVISIONING_REQUIRED's: the guard HELD. Nothing generated, nothing
+    # deployed, no device can diverge. A row staged by `add-instance` and not
+    # yet completed is the NORMAL intermediate state of the two-step write
+    # path, and as a precondition failure it made ONE such row exit 3 on the
+    # next `gepetto start` and spawn nothing — a boot refusing over work
+    # nobody had started yet.
+    ClientSyncStatus.PROFILE_COMPLETION_REQUIRED,
     # BL-152 AP-3B. Degrading for exactly ROOT_NOT_EXTERNAL's reason: the guard
     # HELD, nothing was generated, nothing was deployed and nothing is corrupt.
     # Writing to a database that is not the state root's Registry is also the
@@ -160,20 +168,28 @@ _PROVISIONABLE_CODES = frozenset({_REQUIRED_FIELD_NULL, _SCRIPT_NAME_NULL})
 def classify_refusals(refusals: Any) -> tuple[ClientSyncStatus, tuple[str, ...]]:
     """Split a refused release into "not provisioned yet" and "not evidenced".
 
-    PROVISIONING_REQUIRED iff **every** refusal carries a provisioning code
-    (`REQUIRED_FIELD_NULL` or `SCRIPT_NAME_NULL`) and **every** missing field
-    is in `PROVISIONABLE_FIELDS`. Both quantifiers are load-bearing:
+    THE CODE decides whether this is a defect; THE FIELDS decide whose job it
+    is to fix. Two independent questions, asked in that order:
 
-      one non-provisionable field   the Registry does not know what to launch,
-                                    and setting a port will not tell it. The
-                                    whole client is REFUSED.
-      one other refusal code        an unsupported runtime, a name collision,
-                                    or a script column filled with the WRONG
-                                    name, is a defect, not a missing host
-                                    fact.
+      every code is `REQUIRED_FIELD_NULL` / `SCRIPT_NAME_NULL`
+        -> nothing is WRONG, something is merely ABSENT. Degrading.
+           every missing field in `PROVISIONABLE_FIELDS`  PROVISIONING_REQUIRED
+           otherwise                                 PROFILE_COMPLETION_REQUIRED
+      any other code
+        -> an unsupported runtime, a name collision, or a script column
+           filled with the WRONG name, is a defect, not an absence. REFUSED,
+           and it stays REFUSED when mixed with absences: one defect is
+           enough, because the release it describes will not improve on its
+           own.
 
-    So the classification is deliberately all-or-nothing per CLIENT, matching
-    the release it describes: a release is complete or it is not, and a client
+    The field split is advice, not severity. `PROVISIONABLE_FIELDS` are the
+    per-host facts nobody can know before a host exists, so "provision this
+    host" is the action; anything else is a column of the row itself, so
+    "finish the row" is. Telling an operator to provision a host when what is
+    missing is a `dtype` sends them to the wrong machine.
+
+    Both degrading statuses are all-or-nothing per CLIENT, matching the
+    release they describe: a release is complete or it is not, and a client
     two thirds provisioned still deploys nothing.
 
     Returns the status and the per-profile report lines. A provisioning line
@@ -187,15 +203,22 @@ def classify_refusals(refusals: Any) -> tuple[ClientSyncStatus, tuple[str, ...]]
     is called, and this module must not grow a private copy of the rule.
     """
     missing: set[str] = set()
-    provisionable = True
+    absences_only = True
     for item in refusals:
         fields = tuple(getattr(item, "missing_fields", ()) or ())
         if getattr(item, "code", "") not in _PROVISIONABLE_CODES or not fields:
-            provisionable = False
+            absences_only = False
         missing.update(fields)
 
-    if provisionable and missing and missing <= PROVISIONABLE_FIELDS:
-        return ClientSyncStatus.PROVISIONING_REQUIRED, tuple(
+    if absences_only and missing:
+        status = (
+            ClientSyncStatus.PROVISIONING_REQUIRED
+            if missing <= PROVISIONABLE_FIELDS
+            else ClientSyncStatus.PROFILE_COMPLETION_REQUIRED
+        )
+        # One line shape for both: the operator needs the row and the columns,
+        # and the status above already said which machine to go to.
+        return status, tuple(
             f"{item.runtime_profile_id}: {', '.join(item.missing_fields)}"
             + (f" (expected '{item.expected}')"
                if getattr(item, "expected", "") else "")
@@ -284,12 +307,23 @@ def reconcile_client(
                 "reconcile %s: %s, no remote call (%s)",
                 client_id, status.value, "; ".join(refusals),
             )
-            detail = (
-                "awaiting per-host provisioning: "
-                + ", ".join(sorted(PROVISIONABLE_FIELDS))
-                if status is ClientSyncStatus.PROVISIONING_REQUIRED
-                else f"{len(refusals)} profile(s) could not be generated"
-            )
+            # Each status says WHERE the work is. The per-profile lines beside
+            # it already name the rows and their columns, so this says only
+            # what kind of work it is and, for provisioning, which columns the
+            # host owns at all.
+            if status is ClientSyncStatus.PROVISIONING_REQUIRED:
+                detail = (
+                    "awaiting per-host provisioning: "
+                    + ", ".join(sorted(PROVISIONABLE_FIELDS))
+                )
+            elif status is ClientSyncStatus.PROFILE_COMPLETION_REQUIRED:
+                detail = (
+                    f"{len(refusals)} Registry row(s) are not finished; "
+                    "complete the columns named above. Nothing was generated "
+                    "and the device keeps what it has."
+                )
+            else:
+                detail = f"{len(refusals)} profile(s) could not be generated"
             return ClientSyncResult(
                 client_id=client_id,
                 status=status,

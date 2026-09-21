@@ -224,6 +224,108 @@ class TestMissingWorkloadName:
 
 
 # ---------------------------------------------------------------------------
+# BL-152 AP-7: the row that names nothing AND is persisted OFF
+# ---------------------------------------------------------------------------
+
+class TestNoWorkloadRows:
+    """`NO_WORKLOAD` is not a flavour of uncertainty.
+
+    Both clauses of `names_no_workload` are load-bearing, so each is pinned on
+    its own below. The consequence — that such a row does not vote on the
+    scope-global verdict — belongs to `reconcile_control` and is pinned in
+    `test_control_reconciliation.py`.
+    """
+
+    @pytest.mark.parametrize("name", [None, "", "   "])
+    async def test_nameless_and_off_is_no_workload(self, name):
+        seen: list[dict] = []
+        lifecycle = _RecordingLifecycle()
+
+        (result,) = await reconcile_heavy_scope(
+            [_Row(container_name=name, runtime_status="OFF")],
+            _observer(PresenceState.ABSENT, seen=seen),
+            lifecycle,
+        )
+
+        assert result.action is ReconcileAction.NO_WORKLOAD
+        assert result.presence is PresenceState.INDETERMINATE
+        assert seen == []              # still never observed
+        assert lifecycle.mark_calls == []   # and still never written
+
+    async def test_it_still_reports_a_diagnostic(self):
+        """The row stays visible to the operator through the result list —
+        excluded from the verdict is not excluded from the report."""
+        (result,) = await reconcile_heavy_scope(
+            [_Row(runtime_profile_id="staged", container_name=None,
+                  runtime_status="OFF")],
+            _observer(PresenceState.ABSENT),
+            _RecordingLifecycle(),
+        )
+        assert result.runtime_profile_id == "staged"
+        assert result.diagnostic
+
+    @pytest.mark.parametrize("status", ["RUNNING", "LOADING", "ERROR"])
+    async def test_nameless_but_not_off_stays_inconclusive(self, status):
+        """The second clause. A row whose name was cleared after something ran
+        under it is exactly the case a bare name test would wave through, and
+        the persisted status is the only record that something did."""
+        (result,) = await reconcile_heavy_scope(
+            [_Row(container_name=None, runtime_status=status)],
+            _observer(PresenceState.ABSENT),
+            _RecordingLifecycle(),
+        )
+        assert result.action is ReconcileAction.NO_WRITE_INDETERMINATE
+
+    @pytest.mark.parametrize("presence", [
+        PresenceState.ABSENT, PresenceState.ALIVE, PresenceState.INDETERMINATE,
+    ])
+    async def test_a_named_row_keeps_voting_whatever_it_reports(self, presence):
+        """The first clause, from the other side: carrying a `container_name`
+        is what makes a row observable, and an observable row is never
+        excluded — generatability has nothing to do with it."""
+        (result,) = await reconcile_heavy_scope(
+            [_Row(container_name="ctr", runtime_status="OFF")],
+            _observer(presence, instance_id=ID_A),
+            _RecordingLifecycle(),
+        )
+        assert result.action is not ReconcileAction.NO_WORKLOAD
+
+    async def test_a_named_ungeneratable_row_is_not_excluded(self):
+        """The trap this predicate exists to avoid. A row can fail to generate
+        on a column the reconciler never reads while still naming a container
+        that once ran; excluding it would be an unobserved absence claim."""
+        (result,) = await reconcile_heavy_scope(
+            # Everything the emitter needs is absent from this stand-in — it
+            # carries only the three fields the reconciler reads — yet the row
+            # names a workload, so it is observed and it votes.
+            [_Row(runtime_profile_id="ungeneratable", container_name="ctr",
+                  runtime_status="OFF")],
+            _observer(PresenceState.ALIVE, instance_id=ID_A),
+            _RecordingLifecycle(),
+        )
+        assert result.action is ReconcileAction.NO_WRITE_ALIVE
+
+    async def test_it_does_not_disturb_the_rows_beside_it(self):
+        rows = [
+            _Row(runtime_profile_id="staged", container_name=None,
+                 runtime_status="OFF"),
+            _Row(runtime_profile_id="named", container_name="ctr",
+                 runtime_status="RUNNING"),
+        ]
+        lifecycle = _RecordingLifecycle()
+
+        results = await reconcile_heavy_scope(
+            rows, _observer(PresenceState.ABSENT), lifecycle,
+        )
+
+        assert [r.action for r in results] == [
+            ReconcileAction.NO_WORKLOAD,
+            ReconcileAction.WROTE_OFF,
+        ]
+        assert lifecycle.mark_calls == ["named"]
+
+
+# ---------------------------------------------------------------------------
 # Failure isolation and totality
 # ---------------------------------------------------------------------------
 
@@ -421,7 +523,7 @@ class TestResultShape:
     def test_actions_are_the_documented_set(self):
         assert {a.value for a in ReconcileAction} == {
             "WROTE_OFF", "NOOP_OFF", "NO_WRITE_ALIVE",
-            "NO_WRITE_INDETERMINATE", "WRITE_FAILED",
+            "NO_WRITE_INDETERMINATE", "NO_WORKLOAD", "WRITE_FAILED",
         }
 
     async def test_one_result_per_input_row(self):
@@ -443,7 +545,7 @@ class TestResultShape:
         ])
         assert counts == {
             "WROTE_OFF": 1, "NOOP_OFF": 1, "NO_WRITE_ALIVE": 0,
-            "NO_WRITE_INDETERMINATE": 0, "WRITE_FAILED": 0,
+            "NO_WRITE_INDETERMINATE": 0, "NO_WORKLOAD": 0, "WRITE_FAILED": 0,
         }
 
 

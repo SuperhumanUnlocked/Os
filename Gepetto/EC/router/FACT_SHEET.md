@@ -36,15 +36,49 @@
 | Endpoint | Method | Purpose | Response |
 |----------|--------|---------|----------|
 | `/api/profiles` | GET | Read-only productive profile/status projection **+ derived deploy state** | `RuntimeProfileDTO[]`; 503 no store or no manager |
+| `/api/profiles/token` | GET | Opaque change token for that listing — **one Registry read, no device call** | `ProfilesTokenResponse`; 503 no store (a manager is neither used nor required) |
 | `/api/clients/{slot_id}/status` | GET | Per-slot active profile/status projection | `ClientRuntimeStatusDTO` |
 | `/api/profiles/deploy` | POST | Redeploy ONE client's **whole** profile bundle (D6) | `ClientDeployResponse`; 409 operation in progress, 503 no store/manager |
 
 There is no `/api/profiles/{profile_id}` write route, and `/api/profiles/deploy`
 is not one: its unit is the CLIENT, never a profile (see Client bundle
 redeploy). `RuntimeProfileDTO`
-contains identity, display, `worker_capable`, lifecycle status, and the
-Assessment-owned read-only `kv_cache_budget_ui_max` operator ceiling. It does
-not project writable `*_ui_value` fields or other launch/UI-value columns.
+contains identity, display, the runtime build (`container_image`,
+`runtime_version` — raw Registry values, never parsed or derived),
+`worker_capable`, lifecycle status, and the Assessment-owned read-only
+`kv_cache_budget_ui_max` operator ceiling. It does not project writable
+`*_ui_value` fields or other launch/UI-value columns.
+
+`kv_cache_budget_ui_max` is **nullable** (BL-152 AP-7, F152-22) and is never
+coalesced. The column is nullable in the DB and `add-instance` cannot set it,
+so a required `float` made ONE staged row raise inside
+`dtos/ui/factory.runtime_instance_to_profile_dto` and take the WHOLE listing
+down with a 500 — the exact opposite of AC4. `0.0` is a real ceiling meaning
+"no KV budget permitted", so substituting it would put an Assessment ruling
+nobody made on the wire. `container_image` and `runtime_version` are nullable
+for the same reason: a staged row carries neither.
+
+#### `GET /api/profiles/token` (BL-152 AP-7, F152-18)
+
+The cheapest honest answer to *has the listing changed*. `sha256` over
+`runtime_profile_id` + `last_updated` of every row, sorted by id — the
+Registry read and nothing else. Response
+`ProfilesTokenResponse{token, profile_count}` in **`api/models.py`**, beside
+`HealthResponse`, not in `dtos/ui`: it is a route-local cache validator with
+one consumer, not a published UI contract.
+
+**The absence of a device read is the contract**, not an optimisation:
+`/api/profiles` costs one bounded agent read per device per request, so a UI
+polling it for change detection would put the 3.0 s inventory budget on a
+timer (F152-08). This route therefore needs no `RuntimeManager` and asks for
+none; `tests/test_api_profiles.py::TestProfilesToken` drives it against a
+manager stand-in that raises on **any** attribute access.
+
+The token is **opaque**: compare for equality, never parse, never order two of
+them. It moves on add, delete and every sanctioned update (`update_instance`
+stamps `last_updated` on every write it performs) and on a row swapped at
+constant count; it does not move on row order. `profile_count` is beside it for
+diagnosis, never as a second signal — a swap leaves it identical.
 
 #### Deploy axis on `RuntimeProfileDTO` (BL-152 AP-4, D3)
 
@@ -129,13 +163,28 @@ Control is not persisted; it is reconstructed at startup from Registry rows + a 
 | `.reconcile_control` | scope-global verdict; Registry commit precedes memory publish |
 | `.evaluate_readiness` | pure `_health.health_poll`/`warmup`; never gates or rolls back the attach |
 
-`ReconcileAction` = `WROTE_OFF` · `NOOP_OFF` · `NO_WRITE_ALIVE` · `NO_WRITE_INDETERMINATE` · `WRITE_FAILED`
+`ReconcileAction` = `WROTE_OFF` · `NOOP_OFF` · `NO_WRITE_ALIVE` · `NO_WRITE_INDETERMINATE` · `NO_WORKLOAD` · `WRITE_FAILED`
 
 | Rows | Verdict |
 |---|---|
 | 1 × `NO_WRITE_ALIVE`, rest conclusively absent | attach → `RUNNING` + `CONTROLLED` |
 | 0 live, all conclusive | `STOPPED` + `CONTROLLED` |
 | any inconclusive · unknown action · >1 live | `UNRESOLVED`, no attach |
+| `NO_WORKLOAD` | **does not vote** — dropped before the verdict, and from its diagnostic |
+
+**`NO_WORKLOAD` (BL-152 AP-7, F152-22).** `_reconciler.names_no_workload(row)`
+= blank `container_name` **AND** persisted `runtime_status == "OFF"`. Both
+clauses: the first says no container can exist under a name the row does not
+have (a launch projects from a row the emitter accepted, and the emitter
+requires the column); the second closes a row whose name was CLEARED after
+something ran — no CLI path does that, `store.update_instance` can. It is the
+only non-voting action, held in an EXPLICIT `_NON_VOTING_ACTIONS` set because
+`reconcile_control` reads any action it does not recognise as inconclusive.
+Generatability is **not** the test: a row can fail to generate on `dtype` or
+`SCRIPT_NAME_MISMATCH` while naming a container that once ran, and excluding
+that one would be the unobserved-absence claim BL-143 forbids. A scope of only
+such rows is `CONTROLLED`, for the reason an empty scope is. Before this, ONE
+staged `add-instance` row refused the Start of every profile.
 
 **Axes.** `HeavyState` (`config/runtimes_schema.py`) STOPPED·STARTING·CHECKING·WARMING·READY·**RUNNING**·STOPPING·ERROR · `ControlState` (same file) RECONCILING·CONTROLLED·UNRESOLVED, transient, never persisted · `ReadinessState` (`core/_observation.py`) READY·NOT_READY·INDETERMINATE · `HealthVerdict` (`core/_health.py`) READY·TIMEOUT·CANCELLED·CONTAINER_EXITED
 
@@ -150,6 +199,7 @@ anywhere in the chain keeps comparing what it always compared.
 | `RUNNING` | `CONTROLLED` | `INDETERMINATE` | re-acquired, readiness pending |
 | `RUNNING` | `CONTROLLED` | `NOT_READY` | alive, controllable, not serving |
 | `READY` | `CONTROLLED` | `READY` | fully serving |
+| `STOPPED` | `CONTROLLED` | `INDETERMINATE` | idle and fully settled — the quiet-boot state. Nothing is attached, so there is no workload for readiness to describe; `NOT_READY` means *attached* and not serving, and `evaluate_readiness` is not even called with nothing attached (`reconcile_control`, `_refresh_locked`) |
 | any | `UNRESOLVED` | any | control truth insufficient |
 
 **Commands** (`api/heavy.py` → `core/runtime_manager.py`)

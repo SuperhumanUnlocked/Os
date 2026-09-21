@@ -67,6 +67,22 @@ DependsOn: []
   color: #e0e8f7;
 }
 
+/* BL-152 AP-7 MUST 7 (F152-17) -- the stale-page hint.
+   ABOVE the cards and not inside one: it is true of the whole page and of no
+   particular client. Deliberately louder than .rtl-card-notice and with no
+   dismiss control -- the page really is running old scripts until it is
+   reloaded, so there is nothing to acknowledge and nothing to defer. */
+.rtl-build-notice {
+  margin: 0 0 0.75rem 0;
+  padding: 0.55rem 0.75rem;
+  border-radius: 4px;
+  border-left: 3px solid #ffc107;
+  background: rgba(255, 193, 7, 0.14);
+  color: #ffe066;
+  font-size: 0.85rem;
+  line-height: 1.35;
+}
+
 .rtl-notice-dismiss {
   flex: 0 0 auto;
   padding: 0 0.4rem;
@@ -326,6 +342,16 @@ DependsOn: []
 .deploy-axis .deploy-reason {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   opacity: 0.85;
+}
+
+/* BL-152 AP-7 MUST 2. The separator is a TEXT NODE, not this rule -- copying a
+   selection out of the page takes the characters and leaves the stylesheet
+   behind, and `NOT_DEPLOYED PROFILE_ABSENT_ON_DEVICE` pasted into a chat
+   window is one value where there are two. This only makes it quiet enough to
+   read past. */
+.deploy-axis .deploy-sep {
+  color: #666;
+  user-select: none;
 }
 
 /* The column a NOT_GENERATABLE refusal names. Monospace because it is a

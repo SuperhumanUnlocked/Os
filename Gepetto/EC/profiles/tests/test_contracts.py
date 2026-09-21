@@ -85,6 +85,7 @@ class TestVocabularyStaysInStepWithTheDeployPort:
             ClientSyncStatus.UNBOUND,
             ClientSyncStatus.REFUSED,
             ClientSyncStatus.PROVISIONING_REQUIRED,
+            ClientSyncStatus.PROFILE_COMPLETION_REQUIRED,
             ClientSyncStatus.ROOT_NOT_EXTERNAL,
             ClientSyncStatus.NOT_STATE_ROOT_REGISTRY,
             ClientSyncStatus.FAILED,
@@ -98,6 +99,7 @@ class TestVocabularyStaysInStepWithTheDeployPort:
             ClientSyncStatus.UNBOUND.value,
             ClientSyncStatus.REFUSED.value,
             ClientSyncStatus.PROVISIONING_REQUIRED.value,
+            ClientSyncStatus.PROFILE_COMPLETION_REQUIRED.value,
             ClientSyncStatus.ROOT_NOT_EXTERNAL.value,
             ClientSyncStatus.NOT_STATE_ROOT_REGISTRY.value,
             ClientSyncStatus.FAILED.value,
@@ -140,6 +142,9 @@ class TestConverged:
             (ClientSyncStatus.UNBOUND, False),
             (ClientSyncStatus.REFUSED, False),
             (ClientSyncStatus.PROVISIONING_REQUIRED, False),
+            # Degrading, and still not converged: nothing was generated, so
+            # the device holds whatever it held before.
+            (ClientSyncStatus.PROFILE_COMPLETION_REQUIRED, False),
             (ClientSyncStatus.ROOT_NOT_EXTERNAL, False),
             (ClientSyncStatus.UNREACHABLE, False),
             (ClientSyncStatus.DEPLOYMENT_BUSY, False),
