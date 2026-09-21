@@ -3,7 +3,7 @@
 # Component: "Gepetto.EC.DeviceAgents"
 # FilePath: "Gepetto/EC/device_agents/FACT_SHEET.md"
 # Title: "Device Agent — Fact Sheet & Deploy Guide"
-# Version: "1.0.10"
+# Version: "1.0.11"
 # Status: "Production (live on spark-509a)"
 # VerifiedAgainst: "27e87165"
 # Summary: >
@@ -223,9 +223,9 @@ curl http://192.168.50.151:8000/info
 `pyproject.toml` (direct deps + `requires-python=">=3.14,<3.15"` + `[tool.uv] required-version=">=0.12.2"` — a minimum, never an exact pin, because winget keeps uv current on the machine and reproducibility comes from `uv.lock`, not from the uv binary version (D28), `package=false`) + `uv.lock` (universal — plain `uv lock`, carries linux-aarch64 cp314 wheels) + `.python-version=3.14.7` (exact pin). On-device install = `uv sync --locked --no-build` (BL-111). Regeneration: edit `pyproject.toml` → `uv lock` → validate via the agent tests → commit. Lesson retained: the lock is authoritative precisely because a live `pip freeze` once carried 51 phantom packages / ~4.7G torch-CUDA contamination. Refresh cadence: BL-039 andock.
 
 ## Observed version & device state
-**In-tree (live code):** `app/__init__.py` `__version__ = "1.0.10"`. The floor `DEFAULT_MIN_AGENT_VERSION` is still `1.0.8`, set when `/info.profile_bundle_id` arrived (BL-050 AP-4): a generated profile bundle needs an agent that can report the id its activation is verified by. Neither version since has moved it — **1.0.9 added `artifact_id` to the runtime observation**, and **1.0.10 added `GET /profiles`**, which reports on profiles the device already holds and changes nothing a profile bundle must contain. A profiles-only bundle therefore still runs on a 1.0.8 agent. A full bundle's floor is the agent it ships (`deploy/build.py:311`). `release_id = agent-<version>-<agent_payload_id[:12]>` (`deploy/build.py`).
+**In-tree (live code):** `app/__init__.py` `__version__ = "1.0.11"`. The floor `DEFAULT_MIN_AGENT_VERSION` is still `1.0.8`, set when `/info.profile_bundle_id` arrived (BL-050 AP-4): a generated profile bundle needs an agent that can report the id its activation is verified by. No version since has moved it — **1.0.9 added `artifact_id` to the runtime observation**, **1.0.10 added `GET /profiles`**, which reports on profiles the device already holds and changes nothing a profile bundle must contain, and **1.0.11 made an unusable `docker` a result rather than an exception**, which changes no endpoint's contract and nothing a bundle must carry. A profiles-only bundle therefore still runs on a 1.0.8 agent. A full bundle's floor is the agent it ships (`deploy/build.py:311`). `release_id = agent-<version>-<agent_payload_id[:12]>` (`deploy/build.py`).
 
-**1.0.10 is in-tree only and is not on any device.** An agent version reaches a device exclusively through the operator-invoked `deploy build --kind full` + `deploy deploy` path above: `app.__version__` is read only by `deploy/build.py:38` → `build_bundle`, whose single production caller is the CLI (`deploy/__main__.py:51`). The automatic boot-campaign path (`bootstrap/campaign.py:425` → `python -m Gepetto.EC.profiles reconcile` → `ops.deploy_profiles` → `build_profiles_bundle`) ships **profiles only** and never reads the agent version. Bumping `__version__` therefore cannot deploy anything by itself.
+**1.0.11 is in-tree only and is not on any device.** An agent version reaches a device exclusively through the operator-invoked `deploy build --kind full` + `deploy deploy` path above: `app.__version__` is read only by `deploy/build.py:38` → `build_bundle`, whose single production caller is the CLI (`deploy/__main__.py:51`). The automatic boot-campaign path (`bootstrap/campaign.py:425` → `python -m Gepetto.EC.profiles reconcile` → `ops.deploy_profiles` → `build_profiles_bundle`) ships **profiles only** and never reads the agent version. Bumping `__version__` therefore cannot deploy anything by itself.
 
 **On spark-509a:** agent **1.0.9** (`agent-1.0.9-dbe59d39f9dd`) — unchanged by this work, deployed 2026-09-11 during BL-134 AP-3 with **TEST provenance** — the bundle's `release-manifest.json` `source` block names the BL-134 feature branch, not `master`. This is expected and self-identifying; the **final deploy originates from verified `master` after release** — do not rebuild from `master` before that, it would ship an agent without `artifact_id`. Attested live by the AP-3 operator smoke: `GET /runtime/workload/vllm_qwen32b/observation` returned `ALIVE` with `instance_id e4f34ba5…` and `artifact_id sha256:112beae3…`, and a stopped-container probe returned `ABSENT` with `artifact_id: null`, so both branches of the invariant are proved on the device.
 
@@ -233,33 +233,65 @@ curl http://192.168.50.151:8000/info
 
 Refreshing the platform lines needs a live device observation, not an edit here.
 
-## Known limit — the resolver's dropdown filter is silently skipped without `docker`
+## An unusable `docker` is a result, not an exception
 
-`resolver.py` Step 8.5 removes HARD-blocked values from `ui_schema` dropdowns.
-The whole step sits under one broad `except Exception` that logs
-`Step 8.5 dropdown filter failed (non-fatal)` and continues, so a failure costs
-the operator a dropdown that still offers a value the Capability Store knows is
-bad — quietly.
+`DockerInspector._run` catches `subprocess.TimeoutExpired` **and**
+`(OSError, subprocess.SubprocessError)`, and answers all of them the same way:
+the non-zero `CompletedProcess` (`returncode=-1`) that every method built on
+`_run` already reads. `stderr` carries `not-executable: <ExceptionType>: <msg>`
+so a log still names which fault occurred.
 
-**Cause, measured.** `DockerInspector._run` catches only
-`subprocess.TimeoutExpired`. When the `docker` binary is absent from `PATH`, or
-the agent's account may not exec it, `subprocess.run` raises `FileNotFoundError`
-/ `PermissionError`, which escapes `_run`, escapes `image_identity`, and lands
-in that broad handler. Reproduced directly: `DockerInspector(docker_bin=<absent>)
-.image_identity(...)` raises `FileNotFoundError` instead of returning `None`,
-which is the documented "image not found locally" answer.
+**Why it was widened.** `subprocess.run` raises `FileNotFoundError` when
+`docker_bin` is not on `PATH` and `PermissionError` when the account may not
+exec it. Catching only the timeout let those escape `_run`, escape every method
+on it, and surface wherever the caller happened to wrap them:
 
-**Scope.** `_run` is shared, so every `DockerInspector` call has the same gap;
-Step 8.5 is simply the one that names itself in a log line.
+* `image_identity` **raised** instead of answering its documented `None`;
+* the resolver's Step 8.5 dropdown filter reported a missing `docker` as its
+  own failure (`Step 8.5 dropdown filter failed (non-fatal)`), observed on the
+  MainHost, which has no docker.
 
-**Fix shape** (not applied — `platform/linux/container_inspector.py` was outside
-the authority of the work that found this): widen `_run`'s handler to
-`except (OSError, subprocess.SubprocessError)` and return the same non-zero
-`CompletedProcess` it already returns for a timeout, so a missing or unusable
-`docker` reads as "cannot resolve a digest" rather than as an exception. The
-broad handler in `resolver.py` should also log `type(e).__name__`; a swallowed
-exception whose type is not recorded is why this needed a source hunt rather
-than a log read.
+Both mean the same thing — the probe produced no observation — so they get the
+timeout's answer rather than a second vocabulary.
+
+**What this does NOT change, and the distinction is the point.**
+`inspect()` returning `exists=False` is the **absence of an observation**, never
+a claim that the container is absent. The presence verdict the Router turns into
+ALIVE / ABSENT comes from `observe_container`, a module-level function with its
+own runner that has **always** been total and has always answered
+`INDETERMINATE` for a binary it cannot execute. Nothing in this change touches
+it, and a test asserts that it stayed put.
+
+Traced before the change was made, per caller:
+
+| Caller | Before (docker unusable) | After |
+|---|---|---|
+| `api/failure.py` → `inspect()` | `FileNotFoundError` escaped the endpoint → HTTP 500 | `exists=False` → the existing "container not found" early return, HTTP 200 `ok=False` |
+| `core/resolver.py:371` → `image_identity()` | raised into Step 8.5's broad handler | returns `None` |
+
+Neither changes a decision: the failure endpoint reaches no classification and
+writes no Capability Store entry in **either** case (it returns before
+`classify_failure`), the Router consumes `/report-failure` fire-and-forget and
+never reads its body, and the resolver's Step 9 launch preflight is guarded by
+`if _digest and _store:` — `None` in both cases, so `KNOWN_FAILURE_RUNTIME`
+could not fire before and cannot fire now.
+
+**Still true of Step 8.5:** it remains a broad `except Exception` and the filter
+is still skipped when no digest can be resolved, so a dropdown may still offer a
+value the Capability Store knows is bad on a host without docker. That is the
+honest state: the filter needs an image digest, and there is none. It now logs
+`type(e).__name__` alongside the message, so anything still reaching that
+handler is a fault nobody has classified yet and the reader gets its name.
+
+**`container_running` is deliberately different.** It backs
+`GET /runtime/container/{name}/running`, the health-poll alive-guard (see the
+observation section). It keeps its own runner and catches only
+`subprocess.TimeoutExpired`, so an unusable docker raises and the route
+answers HTTP 500. That 500 is the contract, not a defect: the Router's
+alive-guard reads an HTTP error as "the probe failed", a different fact from
+"the container is gone" (`EC/router/tests/test_restart_matrix.py`, case M4b).
+Do not give it `_run`'s answer — `running=False` would tell the alive-guard
+the container is gone when only the probe failed.
 
 ## Invariants
 IDs formed at assignment, never derived after (device_id ≠ hostname mechanism; conventions owned by BL-106). identity.json = EC-owned advisory, never authorization. Uniform unit name across all devices (C-12); host selects the device, not the service name. New tool for worker clients ≠ this component (see worker_policy). σ-Pivot honored: every artifact here has a live consumer.
