@@ -12,7 +12,7 @@
 # Maturity: "2 - Draft"
 # Status: "Active"
 # Summary: >
-#   PROVISIONING_REQUIRED (BL-050 AP-3 WO-3-B2b): a fresh host missing only
+#   PROVISIONING_REQUIRED: a fresh host missing only
 #   per-host facts degrades (exit 2) instead of failing startup, while any real
 #   evidence gap stays REFUSED (exit 3). Neither reaches a device.
 # DocID: "2eaf0b1c2d3e456789012345678ef2ea"
@@ -37,8 +37,7 @@ therefore whether a boot may continue:
                             `add-instance` and not yet finished. Also the
                             normal intermediate state of a two-step write,
                             and as exit 3 it stopped the next boot of the
-                            whole MainHost over work nobody had started
-                            (BL-152 F152-22).
+                            whole MainHost over work nobody had started.
     REFUSED                 something is WRONG, not merely absent — an
                             unsupported runtime, a name collision, a script
                             column naming a file that will not exist. No
@@ -207,7 +206,7 @@ _SEED_ONLY_NULLS = {
     "port": None,
     "container_name": None,
     # Absent from the seed's column list for the same reason `container_name`
-    # is, and NULL on a restored row (BL-152 F152-14). They are provisionable.
+    # is, and NULL on a restored row. They are provisionable.
     "start_script": None,
     "stop_script": None,
     # Not classified seedable-public either, and NULL on a restored row for the
@@ -228,7 +227,7 @@ class TestThroughTheReconciler:
         `container_name` with it, and one non-provisionable field takes the
         whole client back to REFUSED. Exit 3 stops a startup campaign, so the
         degrade did nothing on the one state first boot is guaranteed to be in.
-        Ruling A (WO-5-B2) put `container_name` in the set; this fixture is now
+        Ruling A put `container_name` in the set; this fixture is now
         the restore's real column shape rather than a subset of it.
         """
         for i in range(3):

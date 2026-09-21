@@ -26,7 +26,7 @@ Verifies:
   - No lowercase status values remain.
   - Re-applying the migration is idempotent (handled by MigrationRunner).
 
-Scope note (BL-152 AP-6): every fixture here stops AT 007. Five of the seven
+Scope note: every fixture here stops AT 007. Five of the seven
 columns 007 added were dropped again by migration 012, so a fixture that ran
 the whole chain would assert that 012 never happened. What 007 did is a fact
 about 007 and does not change; what the CURRENT schema looks like is

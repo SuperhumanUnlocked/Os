@@ -1,6 +1,6 @@
 """Qualified Device-Spec launch contract for the six tracked profiles.
 
-The Specs and start scripts under test are **generated** (BL-050 AP-4): there
+The Specs and start scripts under test are **generated**: there
 are no hand-written copies in the tree any more, so this module builds a release
 from the git-tracked Registry baseline and asserts the contract against that.
 
@@ -33,7 +33,7 @@ from Gepetto.EC.device_agents.app.core.spec_loader import SpecParseError, _valid
 from Gepetto.EC.device_agents.deploy.build import _stage_release
 
 # One import of the PACKAGE: it registers every emitter it ships, so a consumer
-# never names a concrete family (BL-152 AP-4 F152-09, residue F152-12).
+# never names a concrete family (residue F152-12).
 from Gepetto.EC.registry.generator import generate_client_release
 from Gepetto.EC.registry.models import RuntimeInstance
 

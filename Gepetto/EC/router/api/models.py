@@ -53,8 +53,8 @@ class ProfilesTokenResponse(BaseModel):
     looked" — and deliberately NOT a second listing. It reads the Registry and
     asks NO device, which is the entire reason it exists: `/api/profiles` costs
     one bounded agent read per device per request, so a UI that polled it for
-    change detection would turn a listing into device polling nobody asked for
-    (BL-152 F152-08). The operator surface had no "something changed" signal at
+    change detection would turn a listing into device polling nobody asked for.
+    The operator surface had no "something changed" signal at
     all before this (F152-18/-19); this is that signal, at Registry cost.
 
     IT LIVES HERE AND NOT IN `dtos/ui`. That module is the UI's published

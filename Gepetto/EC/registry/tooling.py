@@ -240,7 +240,7 @@ def _instance_to_dict(inst: RuntimeInstance) -> dict[str, Any]:
         # Capabilities
         "capabilities": inst.capabilities,
         "worker_capable": inst.worker_capable,
-        # Canonical launch schema (BL-050 AP-2, migration 010)
+        # Canonical launch schema (migration 010)
         "model_revision": inst.model_revision,
         "dtype": inst.dtype,
         "tool_parser": inst.tool_parser,
@@ -351,7 +351,7 @@ class InstanceWriteModel(BaseModel):
     capabilities: Optional[str] = None
     worker_capable: Optional[bool] = None
 
-    # --- Canonical launch schema (BL-050 AP-2, migration 010) ---------
+    # --- Canonical launch schema (migration 010) ----------------------
     # None means UNRECORDED. The parser tokens are checked against the
     # single allowlist in launch_schema; 'none' there is the explicit
     # "evidenced to use no parser" value, which None does not express.
@@ -672,7 +672,7 @@ class RegistryTooling:
                       caller in `WriteResult.sync`, and a raise becomes
                       REGISTRY_COMMITTED_PROFILE_SYNC_FAILED rather than
                       propagating — the EC write is already committed by
-                      then and must not be made to look failed (R14).
+                      then and must not be made to look failed.
     """
 
     def __init__(
@@ -1012,7 +1012,7 @@ class RegistryTooling:
         All payloads are validated as a batch before any DB write begins —
         a single bad row aborts the whole import (no partial state).
 
-        Exactly one reconcile hook call for the whole batch (D5), not one
+        Exactly one reconcile hook call for the whole batch, not one
         per row: the reconciler's unit of work is a client's complete
         desired release, so N calls would rebuild the same release N times
         and publish N-1 intermediate ones that were never a desired state.

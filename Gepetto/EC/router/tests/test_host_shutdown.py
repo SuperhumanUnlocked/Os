@@ -11,7 +11,7 @@
 # Maturity: "2 - Draft"
 # Status: "Active"
 # Summary: >
-#   BL-145 AP-3: Router host shutdown releases local work without canonical
+#   Router host shutdown releases local work without canonical
 #   Heavy STOP. RUNNING survives; STARTING/CHECKING/WARMING abandon locally;
 #   explicit manager.stop(cancel=True) still verifies remote Heavy STOP.
 # DocID: "router-test-host-shutdown-001"

@@ -67,7 +67,7 @@ def _make_instance(**overrides) -> RuntimeInstance:
         "registered_at": "2026-05-01T09:00:00+00:00",
         "client_id": "internal_2",
         "model_display_name": "Qwen3 8B",
-        # BL-152 AP-7 (F152-21). `container_image` also comes from the shared
+        # `container_image` also comes from the shared
         # seam below (the emitter requires it); it is pinned here for the same
         # reason the ceiling is — the projection assertions name both.
         "runtime_version": "0.11.0",
@@ -78,7 +78,7 @@ def _make_instance(**overrides) -> RuntimeInstance:
         "health_url": "http://127.0.0.1:8001/health",
         "container_name": "vllm_qwen3",
         # The emitter derives the start name from the container, and a row
-        # that disagrees is NOT_GENERATABLE (F152-14).
+        # that disagrees is NOT_GENERATABLE.
         "start_script": "vllm_qwen3_start.sh",
         "stop_script": "vllm_stop.sh",
         "context_ui_max": 32768,
@@ -302,7 +302,7 @@ def test_get_requires_a_runtime_manager_to_derive_with():
 
 
 # =====================================================================
-# BL-152 AP-4: the deploy axis on the wire
+# The deploy axis on the wire
 # =====================================================================
 
 class TestStateAndReasonOnTheWire:
@@ -596,7 +596,7 @@ class TestTheTwoProfileListsStaySeparate:
 
 
 # =====================================================================
-# BL-152 AP-7 / F152-22: the row that was NEVER completed
+# The row that was NEVER completed
 # =====================================================================
 
 def _staged_row(profile_id="vllm-f152-10-probe", **overrides):
@@ -700,7 +700,7 @@ class TestANeverCompletedRowStaysListed:
 
 
 # =====================================================================
-# BL-152 AP-7 / F152-18: the Registry-only change token
+# The Registry-only change token
 # =====================================================================
 
 class _ExplodingManager:

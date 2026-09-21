@@ -106,7 +106,7 @@ def _skipping_reconcile_hook(db_path: Path):
     two would print "not run" for both and leave the operator to guess
     which.
 
-    The reason is TYPED (BL-152 AP-3B): every client the write touched is
+    The reason is TYPED: every client the write touched is
     reported as `ClientSyncStatus.NOT_STATE_ROOT_REGISTRY`, so a caller
     branches on a member of the status set instead of parsing a token off
     the front of a message. The message-prefix convention this used to rely
@@ -151,13 +151,13 @@ def _skipping_reconcile_hook(db_path: Path):
 
 
 def _reconcile_hook_for(store: RegistryStore, *, allow_dev_root: bool):
-    """Wire the real hook only for the authoritative Registry (F152-01A).
+    """Wire the real hook only for the authoritative Registry.
 
     The decision is made here, at the composition, rather than inside
     `make_reconcile_hook`: that function belongs to `EC.profiles` and this
     WO does not touch it. `store.is_state_root_registry` is the shared
     rule, so the direct `EC.profiles --db` entry can bind to the same
-    function rather than a second copy of it (F152-01B).
+    function rather than a second copy of it.
     """
     if is_state_root_registry(store.db_path):
         return make_reconcile_hook(
@@ -172,7 +172,7 @@ def _write_tooling(
     store: RegistryStore, *, reconcile: bool = True,
     allow_dev_root: bool = False,
 ) -> RegistryTooling:
-    """The productive Registry write composition (BL-050 AP-3, ruling R20).
+    """The productive Registry write composition.
 
     Every operator write goes through this one function, so "a productive
     write validates client_id against MK and snapshots afterwards" is a
@@ -190,7 +190,7 @@ def _write_tooling(
     composition that cannot check its foreign key is broken, not degraded;
     the exception names the bootstrap command that fixes it.
 
-    The reconcile hook is wired here too (BL-050 AP-3 WO-3-B2), beside the
+    The reconcile hook is wired here too, beside the
     snapshot hook and with the opposite failure contract: a snapshot failure
     is swallowed, a sync failure is returned to the operator. `reconcile` is
     False for `--no-reconcile`, which exists because an operator editing six
@@ -333,6 +333,11 @@ def _format_show(store: RegistryStore, profile_id: str) -> str:
     lines.append(line("Context UI max:", inst.context_ui_max))
     lines.append(line("KV-cache max tech:", inst.kv_cache_budget_max_technical))
     lines.append(line("KV-cache UI max:", inst.kv_cache_budget_ui_max))
+    # The operator's chosen operating point on the qualified ceiling, and the
+    # only per-host decision in this block. It is a provisionable column: a
+    # release refuses to generate while it is NULL, and the refusal names it by
+    # name -- so an operator sent here to fix it has to be able to read it.
+    lines.append(line("KV-cache default:", inst.kv_cache_budget_default))
     lines.append(line("KV-cache dtype:", inst.kv_cache_dtype))
     lines.append(line("KV dtypes allowed:", inst.kv_cache_dtype_allowed))
     lines.append("")
@@ -388,7 +393,7 @@ def cmd_show(args: argparse.Namespace) -> int:
 def cmd_add_instance(args: argparse.Namespace) -> int:
     """Add a new runtime instance with optional sedcard + capability fields.
 
-    client_id is validated against MK governance (BL-050 AP-3, R20): the
+    client_id is validated against MK governance: the
     slot must exist and be active. An unknown or retired client is exit 2,
     distinct from exit 1 for every other refusal, because it is the one
     failure an operator fixes in MK rather than in the command line.
@@ -658,8 +663,8 @@ def cmd_export(args: argparse.Namespace) -> int:
 #: Columns a migration REMOVED, and the migration that did it.
 #:
 #: A JSON export taken before one of those migrations still carries them, and
-#: such a file is deliberately not importable (BL-050 precedent, restated by
-#: BL-152 AP-6: old JSON backups need not stay importable). What this table
+#: such a file is deliberately not importable -- old JSON backups need not
+#: stay importable, and nothing pretends otherwise. What this table
 #: buys is the difference between an operator reading "unexpected keyword
 #: argument 'kv_cache_budget_ui_value'" — or, worse, nothing at all — and
 #: reading that their file predates a named migration and which artefact to
@@ -722,7 +727,7 @@ def cmd_import(args: argparse.Namespace) -> int:
     data = json.loads(source.read_text(encoding="utf-8"))
     instances_data = data.get("instances", [])
 
-    # A key a migration RETIRED is refused by name (BL-152 AP-6 M4). Checked
+    # A key a migration RETIRED is refused by name. Checked
     # before the filter below, because that filter would otherwise drop it in
     # silence and report a clean import of an incomplete row.
     refusal = _retired_keys_refusal(instances_data, source)
@@ -1242,7 +1247,7 @@ def build_parser() -> argparse.ArgumentParser:
     up_p.add_argument("--worker-capable", dest="worker_capable",
                       type=lambda s: s.lower() in ("1", "true", "yes", "on"),
                       help="Boolean as 1|true|yes|on or 0|false|no|off")
-    # BL-152 AP-1. Both are canonical launch columns the generator reads and
+    # Both are canonical launch columns the generator reads and
     # both were updatable in the store all along; only the operator-facing
     # flag was missing, so the single way to correct either was a hand-written
     # UPDATE against the live database.
@@ -1341,7 +1346,7 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
 
-    # BL-050 AP-3 WO-3-B2. Registered on every subcommand that performs a
+    # Registered on every subcommand that performs a
     # sanctioned generator-relevant write, rather than globally, because the
     # read-only commands would then advertise an opt-out from something they
     # never do.

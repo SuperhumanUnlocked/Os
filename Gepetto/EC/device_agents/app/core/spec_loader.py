@@ -39,7 +39,7 @@ logger = logging.getLogger("spark-agent.spec_loader")
 # repo-local dev default under var/, which is gitignored and is already where the
 # build writes its artefacts.
 #
-# There are no checked-in Specs any more (BL-050 AP-4): they are GENERATED from the
+# There are no checked-in Specs any more: they are GENERATED from the
 # Registry, so a hand-maintained copy in the tree could only drift from the rows that
 # are their source of truth. A dev run therefore either sets GEPETTO_SPECS_DIR or
 # generates a release into this path:

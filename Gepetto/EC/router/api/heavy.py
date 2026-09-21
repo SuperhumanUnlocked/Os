@@ -313,7 +313,7 @@ async def load_profile(request: HeavyLoadRequest):
         logger.info("Load refused: %s", refusal)
         raise HTTPException(status_code=409, detail=refusal)
 
-    # WO-7d M1: enforce the truth this same API publishes. `/status` says
+    # Enforce the truth this same API publishes. `/status` says
     # can_start:false, and until now `/load` still answered 202 and let the
     # task refuse in a log line nobody reads (AP-4a S7: an attached READY
     # runtime, 202 Accepted, container untouched, caller none the wiser).
@@ -325,7 +325,7 @@ async def load_profile(request: HeavyLoadRequest):
         logger.info("Load refused (can_start is false): %s", detail)
         raise HTTPException(status_code=409, detail=detail)
 
-    # BL-152 AP-3B-2b: deploy pre-flight. Placed with the other refusals and
+    # Deploy pre-flight. Placed with the other refusals and
     # BEFORE try_begin_load, so a refusal schedules nothing and changes no
     # state — the same discipline the can_start check above follows.
     #
@@ -413,7 +413,7 @@ async def stop_profile():
 # POST /api/heavy/refresh
 # =============================================================================
 
-# `HeavyRefreshResponse` now lives in `dtos/ui/runtime.py` (BL-143 AP-3): the
+# `HeavyRefreshResponse` now lives in `dtos/ui/runtime.py`: the
 # control facts it carries became UI contract when `/status` began publishing
 # the same axis, and the published UI contract has one home.
 
@@ -564,8 +564,8 @@ async def chat(request: HeavyChatRequest):
         # `or ""`, not a `.get` default: the key is PRESENT and null whenever a
         # reasoning-parser profile hits max_tokens inside its reasoning block,
         # so the default never fires and `HeavyChatResponse.content: str` used
-        # to reject its own payload -- a 502 for an upstream that answered 200
-        # (BL-050 AP-5 WO-5-B1, ruling F5). Observed live on both qwen3 profiles.
+        # to reject its own payload -- a 502 for an upstream that answered 200.
+        # Observed live on both qwen3 profiles.
         content = choice.get("message", {}).get("content") or ""
         
         return HeavyChatResponse(

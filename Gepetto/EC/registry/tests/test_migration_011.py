@@ -203,7 +203,7 @@ class TestDataSurvivesTheDrop:
 
 
 class TestEverySurfaceAgrees:
-    """The five descriptions of a row must not diverge (F1)."""
+    """The five descriptions of a row must not diverge."""
 
     def test_dataclass_matches_the_column_list(self):
         assert {f.name for f in fields(RuntimeInstance)} == set(_INSTANCE_COLUMNS)

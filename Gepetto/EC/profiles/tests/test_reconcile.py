@@ -12,7 +12,7 @@
 # Maturity: "2 - Draft"
 # Status: "Active"
 # Summary: >
-#   Reconciler contract (BL-050 AP-3, D5/D6/R15/R19): universe math over
+#   Reconciler contract: universe math over
 #   bindings u EC, refusal blocks the remote call, the fail-closed root guard,
 #   DEGRADED aggregation, idempotency, and the trigger hook's client union.
 # DocID: "8a6b7c8d9e0f123456789012345ab8a6"
@@ -84,7 +84,7 @@ class TestUniverse:
         assert leg.profile_ids == ()
 
     def test_the_empty_release_has_a_stable_identity_and_no_files(self, store):
-        """The empty release is content-addressed like any other (AP-5 M6).
+        """The empty release is content-addressed like any other.
 
         Two properties the case above does not reach. **The id is stable**:
         zero rows always digest to the same value, so a client that is empty
@@ -214,7 +214,7 @@ class TestRefusalBlocksTheRemoteCall:
         """Degrading is about the BOOT, never about the device. `dtype` NULL
         is an absence, so the run continues — but the release still did not
         generate, so nothing is shipped and the device keeps what it has
-        (BL-152 F152-22, PL ruling A: "redeploy stays blocked")."""
+        (PL ruling A: "redeploy stays blocked")."""
         store.add_instance(_row("vllm-a", client_id="internal_2", dtype=None))
         deploy = _FakeDeploy()
         result = reconcile_client(
@@ -505,7 +505,7 @@ class TestReconcileHook:
 
     def test_the_hook_reconciles_the_union_of_both_client_sides(self, store):
         """A client move owes work to the losing client as much as the gaining
-        one (D5). A hook that took only `new_clients` would leave the old
+        one. A hook that took only `new_clients` would leave the old
         device still serving a profile the Registry moved away."""
         store.add_instance(_row("vllm-a", client_id="internal_2"))
         deploy = _FakeDeploy()

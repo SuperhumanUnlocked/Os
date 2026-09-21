@@ -463,7 +463,7 @@ class TestRealLifecycleWriter:
     async def test_traversal_never_comes_to_rest_in_error(self, tmp_path, monkeypatch):
         """The LOADING walk passes through ERROR but must not be observable
         there: ERROR has no edge back to LOADING or RUNNING, and no probe
-        revisits it, so a row resting there would be stuck (F139-06)."""
+        revisits it, so a row resting there would be stuck."""
         store = _real_store(tmp_path, status="LOADING")
         lifecycle = RuntimeLifecycleStore(store)
         seen: list[str] = []

@@ -12,7 +12,7 @@
 # Status: "Active"
 # Summary: >
 #   EC-owned classification of registry.db (runtime_instances). Drives the
-#   manifest-validated baseline export (BL-054 AP-1c). Class vocabulary is
+#   manifest-validated baseline export. Class vocabulary is
 #   owned by the MK resilience policy; this file only assigns columns to it.
 # DocID: "b1c2d3e4f5a6789012345678901bce10"
 # Visibility: "Visible"
@@ -66,7 +66,7 @@ classification_manifest:
         - { column: client_id,                     column_class: seedable-public }
         - { column: capabilities,                  column_class: seedable-public }
         - { column: worker_capable,                column_class: seedable-public }
-        # Canonical launch schema (BL-050 AP-2, migration 010). Portable
+        # Canonical launch schema (migration 010). Portable
         # evidence-backed launch facts; chat_template is a path *inside*
         # the container image, so it is machine-independent like the rest.
         # fc_parser was dropped by 010 and is superseded by tool_parser.
@@ -119,7 +119,7 @@ classification_manifest:
         - { column: registered_at,                 column_class: runtime-never-seed }
         - { column: created_at,                    column_class: runtime-never-seed }
 
-    # BL-102 AP-1: operator's desired Ollama lifecycle intent. S2 sole writer.
+    # Operator's desired Ollama lifecycle intent. S2 sole writer.
     # transient-runtime -> never seeded; absent row => accessor default 'running'.
     - table: runtime_desired_state
       table_class: transient-runtime

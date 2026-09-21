@@ -12,7 +12,7 @@
 # Maturity: "2 - Draft"
 # Status: "Active"
 # Summary: >
-#   BL-152 AP-3B-2c: POST /api/profiles/deploy re-runs reconcile for one
+#   POST /api/profiles/deploy re-runs reconcile for one
 #   client through reconcile_all, exclusive with Heavy start/stop through the
 #   single operation slot, off the event loop, with typed outcomes. Two
 #   independent barriers keep this suite away from spark-509a.
@@ -152,7 +152,7 @@ class TestTheDeployRouteCannotReachADevice:
     def test_the_route_calls_the_profiles_entry_and_never_a_lower_layer(self):
         """AP-4 WO-4a-L1. The route used to call `reconcile_all` itself, with
         the binding load and its `device_agents` failure vocabulary inline;
-        that boundary was not certified (F152-09 #8). It now makes ONE call,
+        that boundary was not certified. It now makes ONE call,
         and the composition below it belongs to `EC.profiles`."""
         called = self._calls_in(
             (TESTS.parent / "api" / "profiles.py").read_text(encoding="utf-8"),
@@ -251,7 +251,7 @@ def store(tmp_path, monkeypatch):
     """A migrated Registry on tmp_path, answering as the AUTHORITATIVE one.
 
     `reconcile_all` refuses outright unless the rows it read are the Registry
-    of the active state root (F152-01B), so without this redirect every case
+    of the active state root, so without this redirect every case
     here would exercise that refusal instead of the route.
     """
     db = tmp_path / "deploy.db"

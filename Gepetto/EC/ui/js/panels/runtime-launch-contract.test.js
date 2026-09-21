@@ -238,7 +238,7 @@ test('UI assets are served with revalidation, so a stale panel cannot persist', 
 });
 
 // ---------------------------------------------------------------------------
-// BL-152 AP-4 — the deploy axis is keyed on the reason code, and the set is closed
+// The deploy axis is keyed on the reason code, and the set is closed
 // ---------------------------------------------------------------------------
 
 // The ten members of `DeployReason` in Gepetto/EC/router/core/deploy_state.py,
@@ -278,7 +278,7 @@ test('every reason code carries a usable detail, and only DEPLOYED needs no acti
 });
 
 test('the action is keyed on the reason, so one state can demand opposite actions', () => {
-  // The property the concept asks for (D3). All five of these are UNVERIFIED;
+  // The property the concept asks for. All five of these are UNVERIFIED;
   // a state-keyed map would give them one sentence and leave an operator
   // waiting on a device that will never answer.
   const map = rendererContext.mixin.DEPLOY_REASON_ACTIONS;
@@ -304,7 +304,7 @@ test('the action is keyed on the reason, so one state can demand opposite action
 });
 
 // ---------------------------------------------------------------------------
-// BL-152 AP-4 — the client keeps a dict `detail` instead of discarding it
+// The client keeps a dict `detail` instead of discarding it
 // ---------------------------------------------------------------------------
 
 const heavyContext = { window: {}, console, fetch: () => {} };
@@ -397,7 +397,7 @@ test('BL152 the three command paths still share one error reader', () => {
 });
 
 // ---------------------------------------------------------------------------
-// BL-152 AP-4 WO-4c — the bundle-outcome map is closed on ClientSyncStatus
+// The bundle-outcome map is closed on ClientSyncStatus
 // ---------------------------------------------------------------------------
 
 // The fourteen members of `ClientSyncStatus` in
@@ -480,7 +480,7 @@ test('the redeploy transport lives on RuntimeClient and adds no fourth error rea
 });
 
 // ---------------------------------------------------------------------------
-// BL-152 AP-7 MUST 2 — the ControlState x ReadinessState text map
+// The ControlState x ReadinessState text map
 // ---------------------------------------------------------------------------
 
 // The two closed enums, spelled here for the same reason CLIENT_SYNC_STATUSES
@@ -563,11 +563,11 @@ test('an unrecognised pair fails loud and claims no fault of its own', () => {
 });
 
 // ---------------------------------------------------------------------------
-// BL-152 AP-7 MUST 3 — the fifteenth leg status
+// The fifteenth leg status
 // ---------------------------------------------------------------------------
 
 test('PROFILE_COMPLETION_REQUIRED says the row is unfinished and nothing shipped', () => {
-  // F152-22. The refusal that used to exit 3 and stop a whole MainHost boot is
+  // The refusal that used to exit 3 and stop a whole MainHost boot is
   // degrading now, and the sentence has to carry the half that stops an
   // operator reading it as an outage: the guard held, so the device is
   // untouched and keeps serving whatever it already had.
@@ -585,7 +585,7 @@ test('PROFILE_COMPLETION_REQUIRED says the row is unfinished and nothing shipped
 });
 
 // ---------------------------------------------------------------------------
-// BL-152 AP-7 MUST 4 — the Active profile line
+// The Active profile line
 // ---------------------------------------------------------------------------
 
 test('the active profile line is name, runtime and build', () => {
@@ -646,7 +646,7 @@ test('a never-completed row never renders a bare null or undefined', () => {
 });
 
 // ---------------------------------------------------------------------------
-// BL-152 AP-7 MUST 5 — the change token transport
+// The change token transport
 // ---------------------------------------------------------------------------
 
 test('the token lives on RuntimeClient and states that it costs no device read', () => {
@@ -665,7 +665,7 @@ test('the token lives on RuntimeClient and states that it costs no device read',
 });
 
 test('nothing in the UI puts the LISTING on a timer', () => {
-  // F152-08. `/api/profiles` costs one bounded agent read per device per call;
+  // `/api/profiles` costs one bounded agent read per device per call;
   // the token exists precisely so the listing does not need a timer. The guard
   // is spelled against the store, which is the only file that owns an interval.
   const store = fs.readFileSync(
@@ -682,7 +682,7 @@ test('nothing in the UI puts the LISTING on a timer', () => {
 });
 
 // ---------------------------------------------------------------------------
-// BL-152 AP-7 MUST 7 — the build marker and its release discipline
+// The build marker and its release discipline
 // ---------------------------------------------------------------------------
 
 test('config.js carries a build marker and says how it must be maintained', () => {
@@ -707,4 +707,38 @@ test('the marker is read as text and never re-executed', () => {
   assert.match(panel, /cache: 'no-store'/);
   assert.ok(!panel.includes('eval('), 'the marker check evaluates fetched script');
   assert.ok(!panel.includes('new Function('), 'the marker check compiles fetched script');
+});
+
+test('the deploy separator is never made unselectable by the stylesheet', () => {
+  // The separator is a text node precisely so that a copied selection carries
+  // it. `user-select: none` on that span would put the dot on screen and leave
+  // it out of the clipboard -- visually identical, and the exact failure the
+  // character exists to prevent. It shipped once because the markup was tested
+  // and the stylesheet was not.
+  const css = fs.readFileSync(
+    path.join(__dirname, '..', '..', 'css', 'runtime-launch.css'), 'utf8',
+  );
+  const rule = /\.deploy-axis\s+\.deploy-sep\s*\{([^}]*)\}/.exec(css);
+  assert.ok(rule, 'the .deploy-sep rule is gone');
+  assert.doesNotMatch(rule[1], /user-select\s*:\s*none/);
+  // Still muted, so it reads as punctuation rather than as a third value.
+  assert.match(rule[1], /color\s*:/);
+});
+
+test('user-select: none in EC/ui is confined to click-to-toggle summaries', () => {
+  // Suppressing selection is right on an accordion header -- dragging to select
+  // there toggles the <details> instead. It is wrong on anything that carries
+  // information, so the selectors that use it are enumerated rather than left
+  // to whoever adds the next one.
+  const dir = path.join(__dirname, '..', '..', 'css');
+  const offenders = [];
+  for (const name of fs.readdirSync(dir).filter(f => f.endsWith('.css'))) {
+    const css = fs.readFileSync(path.join(dir, name), 'utf8');
+    for (const match of css.matchAll(/([^{}]+)\{([^}]*user-select\s*:\s*none[^}]*)\}/g)) {
+      const selector = match[1].trim().split('\n').pop().trim();
+      if (!/summary/.test(selector)) offenders.push(`${name}: ${selector}`);
+    }
+  }
+  assert.deepStrictEqual(offenders, [],
+    'user-select: none on something that is not a toggle summary');
 });

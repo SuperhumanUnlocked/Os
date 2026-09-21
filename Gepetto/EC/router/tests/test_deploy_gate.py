@@ -12,7 +12,7 @@
 # Maturity: "2 - Draft"
 # Status: "Active"
 # Summary: >
-#   BL-152 AP-3B-2b: a Heavy start proceeds only for a profile the device
+#   A Heavy start proceeds only for a profile the device
 #   confirms at the exact revision. Both checks — the synchronous 409
 #   pre-flight and the in-task gate — refused per state, and the proof that
 #   no start-path suite can reach the network.

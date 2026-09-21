@@ -173,7 +173,7 @@ const RuntimeLaunchOverrides = {
       this.executeResolvePreview(slot, runtimeId);
     }
 
-    // BL-152 AP-4: the deploy axis and the Start gate are both facts about the
+    // The deploy axis and the Start gate are both facts about the
     // SELECTED profile, so a selection is a repaint. Without this they would
     // keep describing the previous profile until the next 2 s snapshot — two
     // seconds in which Start can be offered for a profile the device does not

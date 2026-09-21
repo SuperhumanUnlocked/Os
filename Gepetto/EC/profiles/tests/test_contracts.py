@@ -45,14 +45,14 @@ from Gepetto.EC.profiles.contracts import (
     ProfileSyncStatus,
 )
 
-# The D8 primitive result classes, named on the port itself (F2). Read off the
+# The D8 primitive result classes, named on the port itself. Read off the
 # module rather than restated, so this list cannot drift from the source.
 _DEPLOY_CLASSES = (
     ops.ACTIVATED,
     ops.UNCHANGED,
     ops.UNREACHABLE,
     ops.DEPLOYMENT_BUSY,
-    # BL-152 AP-3B. A port class even though no remote call is made: the port
+    # A port class even though no remote call is made: the port
     # is what holds the device lock, so it is the only layer that can know it
     # was already held.
     ops.DEPLOY_IN_PROGRESS,
@@ -159,7 +159,7 @@ class TestConverged:
 
     def test_an_unverified_activation_is_never_converged(self):
         """Treating it as success is how an unverified activation becomes an
-        unnoticed one (R25)."""
+        unnoticed one."""
         assert ClientSyncStatus.ACTIVATION_UNVERIFIED.converged is False
 
 

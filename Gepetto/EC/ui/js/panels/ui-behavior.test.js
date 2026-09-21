@@ -17,7 +17,7 @@ function output() {
     },
     querySelector(selector) { return this.selectors.get(selector) || this.children.find(child => selector === '.' + child.className) || null; },
     appendChild(child) { child.parentElement = this; this.children.push(child); },
-    // BL-152 AP-7: the stale-build notice is PREPENDED, and "is it already
+    // The stale-build notice is PREPENDED, and "is it already
     // there" is load-bearing — a sink that always appended would hide a notice
     // being created twice, which is exactly what the re-assert from updateUI
     // risks. `firstChild` is a getter so it tracks removals.
@@ -82,13 +82,13 @@ function fixture() {
     setTimeout, clearTimeout,
     setInterval(callback) { const id = {}; intervals.set(id, callback); return id; },
     clearInterval(id) { intervals.delete(id); },
-    // BL-152 AP-7 MUST 7. Absent by default: `checkBuildMarker` must degrade to
+    // Absent by default: `checkBuildMarker` must degrade to
     // silence where there is no fetch at all, and every suite that does not
     // care about the build marker proves that by not providing one.
     fetch: undefined,
     M2Client: class {}, HeavyClient: class {}, RouterClient: class {}, AccessClient: class {},
     RuntimeClient: class {},
-    // BL-152 AP-4 WO-4c: the confirmation seam. Overridden per test; the
+    // The confirmation seam. Overridden per test; the
     // default declines, so a suite that forgets to answer cannot fire a
     // bundle deploy at a device.
     confirm: () => false,
@@ -116,7 +116,7 @@ function fixture() {
   launch.escapeHtml = String;
   for (const runtime of ['vllm', 'tensorrt', 'ollama']) {
     for (const control of ['start', 'stop', 'refresh']) elements.set(`btn-${control}-internal_2-${runtime}`, output());
-    // BL-152 AP-4: the per-profile deploy axis the live repaint writes into.
+    // The per-profile deploy axis the live repaint writes into.
     elements.set(`deploy-axis-internal_2-${runtime}`, output());
   }
   function status(state, extra = {}) {
@@ -406,7 +406,7 @@ test('rehydrated pending execution keeps one loading indicator until server-term
   assert.equal(cleared, 1);
 });
 
-// --- BL-084 AP-3: a pending Move must show BOTH endpoints before approval ---
+// --- a pending Move must show BOTH endpoints before approval ----------------
 // Rendered markup, not the normalizer: the claim is about what an operator
 // sees on the card they are about to approve.
 
@@ -491,7 +491,7 @@ test('BL084 both move endpoints go through escapeHtml like every other field', (
   assert.ok(escaped.includes('notes/final.md'), 'destination escaped');
 });
 
-// --- BL-084 AP-3 (PL R8): Preview shows the STAGED CHANGE, never the file ---
+// --- Preview shows the STAGED CHANGE, never the file ------------------------
 
 function writeItem(overrides = {}) {
   return {
@@ -602,7 +602,7 @@ test('BL084 handlePreview on an unknown card does nothing', () => {
 
 
 // ---------------------------------------------------------------------------
-// BL-152 AP-4 — deploy truth: shown, gating Start, tolerant of an old Router
+// Deploy truth: shown, gating Start, tolerant of an old Router
 // ---------------------------------------------------------------------------
 
 function deployFixture(profile = {}) {
@@ -679,7 +679,7 @@ for (const [state, code, action] of [
     assert.match(f.axis(), new RegExp(state));
     assert.match(f.axis(), new RegExp(code));
     assert.match(f.axis(), action);
-    // MUST 3: can_start is TRUE here. Only the deploy axis refuses.
+    // Can_start is TRUE here. Only the deploy axis refuses.
     assert.equal(f.start().disabled, true, 'Start offered on an unverified profile');
   });
 }
@@ -757,7 +757,7 @@ test('BL152 Refresh reloads the profile lane and starts no timer', async () => {
 });
 
 test('BL152 a structured 409 refusal reaches the operator as codes plus prose', () => {
-  // MUST 4. The Router answers a deploy refusal with a DICT detail; the client
+  // The Router answers a deploy refusal with a DICT detail; the client
   // keeps it on `.refusal` and the panel says the closed values, which are what
   // the operator matches against the badge on the profile.
   const f = deployFixture();
@@ -804,7 +804,7 @@ test('BL152 a plain-string 409 detail reads exactly as it did before', () => {
 });
 
 // ---------------------------------------------------------------------------
-// BL-152 AP-4 WO-4c — the client-bundle redeploy control
+// The client-bundle redeploy control
 // ---------------------------------------------------------------------------
 
 function redeployFixture() {
@@ -942,7 +942,7 @@ for (const [status, legStatus, level, expected] of [
     // the operator reading it, and both of them are the same person.
     assert.equal(f.said.title, `${legStatus} / ${status}`);
     assert.doesNotMatch(f.said.text, new RegExp(`\\[${legStatus}`));
-    // MUST 6: exactly one listing reload per completed outcome.
+    // Exactly one listing reload per completed outcome.
     assert.equal(f.reloads, 1);
   });
 }
@@ -963,7 +963,7 @@ test('BL152 a refusing leg surfaces its refusals and detail without parsing pros
     detail: 'the release did not generate',
   });
   await f.launch.handleRedeploy('internal_2');
-  // The leg status moved to the title (AP-7 MUST 2); the REFUSALS did not, and
+  // The leg status moved to the title; the REFUSALS did not, and
   // must not — `vllm-a: REQUIRED_FIELD_NULL dtype` names the row and the column
   // an operator has to go and fix, which is the sentence, not a machine value
   // beside it.
@@ -997,7 +997,7 @@ test('BL152 a 503 binding error names the file to fix', async () => {
 });
 
 test('BL152 an older Router without the route says so, and nothing else breaks', async () => {
-  // MUST 5. Every Router before AP-3B-2c 404s here — which is the one serving
+  // Every Router before AP-3B-2c 404s here — which is the one serving
   // this UI until the maintenance window, so it reads as information.
   const f = redeployFixture();
   f.reject = Object.assign(new Error('absent'), {
@@ -1024,7 +1024,7 @@ test('BL152 the listing reloads exactly once per outcome, and no timer is armed'
 });
 
 // ---------------------------------------------------------------------------
-// BL-152 AP-4 WO-4d — the redeploy control signals when it is needed
+// The redeploy control signals when it is needed
 // ---------------------------------------------------------------------------
 
 function signalFixture(...profiles) {
@@ -1053,7 +1053,7 @@ function withReason(state, code, extra = {}) {
 }
 
 test('BL152 every reason code carries a bundle classification', () => {
-  // MUST 5. The classification is a property of the code and lives in the ONE
+  // The classification is a property of the code and lives in the ONE
   // map; a code without one would silently fall through to neutral, which is
   // the failure mode this guard exists for.
   const map = f_map();
@@ -1101,7 +1101,7 @@ for (const code of [
 }
 
 test('BL152 the hint names how many profiles need it, and which', () => {
-  // MUST 1. The count is the thing an operator reads at a glance; the names
+  // The count is the thing an operator reads at a glance; the names
   // are what they check against the badges once the accordion is open.
   const f = signalFixture(
     withReason('NOT_DEPLOYED', 'PROFILE_ABSENT_ON_DEVICE'),
@@ -1147,7 +1147,7 @@ for (const code of [
 }
 
 test('BL152 a NOT_GENERATABLE row blocks, names the row and its field', () => {
-  // MUST 2. The reconciler ships all-or-nothing, so this redeploy WOULD be
+  // The reconciler ships all-or-nothing, so this redeploy WOULD be
   // refused. Saying "needs a redeploy" here would be advice that cannot work.
   const f = signalFixture(withReason('NOT_GENERATABLE', 'REGISTRY_ROW_NOT_GENERATABLE', {
     source_code: 'REQUIRED_FIELD_NULL', field: 'dtype',
@@ -1306,9 +1306,9 @@ test('BL152 a client with no readable profiles is unknown, never settled', () =>
 
 test('BL152 an unrecognised reason code is never signalled on, and never settled', () => {
   // The control claims to know the remedy; for a code the UI has never seen it
-  // does not. The deploy axis still shows the code verbatim (WO-4b).
+  // does not. The deploy axis still shows the code verbatim.
   //
-  // AP-7: it is also COUNTED now. A code nobody has seen is evidence of
+  // It is also COUNTED now. A code nobody has seen is evidence of
   // nothing, so it must not be silently skipped into a client that then reads
   // as fully checked — that is the same arithmetic error as `unhelped`.
   const f = signalFixture(withReason('UNVERIFIED', 'SOMETHING_NEW'));
@@ -1320,7 +1320,7 @@ test('BL152 an unrecognised reason code is never signalled on, and never settled
 });
 
 test('BL152 the signal follows the profile lane, with no timer', () => {
-  // MUST 7. Every path that replaces the lane — Refresh, a redeploy outcome,
+  // Every path that replaces the lane — Refresh, a redeploy outcome,
   // a profile change — ends in updateUI/updateButtonStates, so recomputing
   // here is what makes all three current. Nothing is scheduled.
   const f = signalFixture(withReason('STALE', 'REVISION_MISMATCH'));
@@ -1343,7 +1343,7 @@ test('BL152 the signal follows the profile lane, with no timer', () => {
 });
 
 test('BL152 the need is visible with the accordion collapsed', () => {
-  // MUST 1. The button row is a sibling of <details>, so it stays on screen
+  // The button row is a sibling of <details>, so it stays on screen
   // when the accordion is closed — which is why the signal is carried by the
   // control and not by a readout the layout fences forbid.
   const f = signalFixture(withReason('NOT_DEPLOYED', 'PROFILE_ABSENT_ON_DEVICE'));
@@ -1360,7 +1360,7 @@ test('BL152 the need is visible with the accordion collapsed', () => {
 });
 
 // ---------------------------------------------------------------------------
-// BL-152 AP-7 WO-7-B — the operator surface
+// The operator surface
 // ---------------------------------------------------------------------------
 
 /**
@@ -1424,7 +1424,7 @@ function bundleResponse(status, legStatus, extra = {}) {
   };
 }
 
-// --- MUST 2: an idle slot stops reading as a fault --------------------------
+// --- an idle slot stops reading as a fault ----------------------------------
 
 test('BL152 AP7 a settled idle slot refreshes as information, not a warning', async () => {
   // THE LINE THIS WO EXISTS FOR. `Refreshed: CONTROLLED / readiness
@@ -1475,7 +1475,7 @@ test('BL152 AP7 a control state this UI has never seen is quoted, not smoothed',
   assert.match(f.last().text, /SOMETHING_NEW/);
 });
 
-// --- MUST 2: the redeploy outcome ------------------------------------------
+// --- the redeploy outcome --------------------------------------------------
 
 test('BL152 AP7 a redeploy outcome reads as prose and keeps its enums in the title', async () => {
   const f = operatorFixture();
@@ -1502,7 +1502,7 @@ test('BL152 AP7 an unrecognised leg status still reaches the operator verbatim',
   assert.equal(f.last().title, 'SOMETHING_NEW / DEGRADED');
 });
 
-// --- MUST 3: the fifteenth leg status --------------------------------------
+// --- the fifteenth leg status ----------------------------------------------
 
 test('BL152 AP7 PROFILE_COMPLETION_REQUIRED is a warning, not an error', async () => {
   // F152-22 end to end. A row staged by `add-instance` and not yet finished is
@@ -1524,7 +1524,7 @@ test('BL152 AP7 PROFILE_COMPLETION_REQUIRED is a warning, not an error', async (
   assert.equal(f.reloads, 1);
 });
 
-// --- MUST 6: a failed listing reload is never silent ------------------------
+// --- a failed listing reload is never silent --------------------------------
 
 test('BL152 AP7 a refresh whose listing reload failed says the list may be stale', async () => {
   // F152-22's other half: `reloadProfiles()` swallowed an HTTP 500 and left the
@@ -1574,7 +1574,7 @@ test('BL152 AP7 a successful reload adds nothing to the message', async () => {
   assert.equal(f.last().level, 'info');
 });
 
-// --- MUST 5: the change signal ---------------------------------------------
+// --- the change signal -----------------------------------------------------
 
 function tokenFixture(...answers) {
   const f = operatorFixture();
@@ -1809,7 +1809,7 @@ test('BL152 AP7 a failed background reload warns on every card', () => {
   }
 });
 
-// --- MUST 1: the control agrees with its own tooltip ------------------------
+// --- the control agrees with its own tooltip --------------------------------
 
 test('BL152 AP7 both paint paths agree about whether redeploy is offerable', () => {
   // The divergence this whole helper exists to prevent, now that the signal
@@ -1843,7 +1843,7 @@ test('BL152 AP7 both paint paths agree about whether redeploy is offerable', () 
   }
 });
 
-// --- MUST 2: the deploy axis is two values, including in the clipboard ------
+// --- the deploy axis is two values, including in the clipboard --------------
 
 test('BL152 AP7 the deploy state and its reason are separated by a character', () => {
   const f = operatorFixture();
@@ -1877,7 +1877,7 @@ test('BL152 AP7 the named field is separated too, and the action still stands ap
   assert.match(markup, /class="deploy-action"/);
 });
 
-// --- MUST 4: the Active profile line ----------------------------------------
+// --- the Active profile line ------------------------------------------------
 
 test('BL152 AP7 both paints of the Active profile line say the same thing', () => {
   // They did not: the first paint wrote the display name and the live repaint
@@ -1932,7 +1932,7 @@ test('BL152 AP7 a never-completed row shows no null anywhere on the card', () =>
   assert.ok(!/null|undefined/.test(line), line);
 });
 
-// --- MUST 7: the stale tab ---------------------------------------------------
+// --- the stale tab -----------------------------------------------------------
 
 function markerFixture(served) {
   const f = operatorFixture();

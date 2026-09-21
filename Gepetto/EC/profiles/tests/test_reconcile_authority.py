@@ -12,7 +12,7 @@
 # Maturity: "2 - Draft"
 # Status: "Active"
 # Summary: >
-#   BL-152 AP-3B F152-01B: every reconcile entry is bound to
+#   Every reconcile entry is bound to
 #   is_state_root_registry. A non-authoritative database generates nothing,
 #   deploys nothing, and reports the typed NOT_STATE_ROOT_REGISTRY status —
 #   through the library, the operator CLI and the Registry write hook alike.
@@ -205,7 +205,7 @@ class TestReconcileAllIsBoundToTheAuthorityRule:
 
 
 # =====================================================================
-# The operator CLI entry — F152-01B
+# The operator CLI entry
 # =====================================================================
 
 class TestTheDirectCliEntryIsBound:

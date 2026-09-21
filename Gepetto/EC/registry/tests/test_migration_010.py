@@ -111,7 +111,7 @@ class TestMigration010Columns:
     def test_max_seq_len_is_retained(self, migrated_db):
         """M5 retired the *reader*, not the column — at 010 a full Registry
         backup still had to round-trip it. Migration 011 dropped it once the
-        last reader was gone (AP-X); this assertion is the historical record
+        last reader was gone; this assertion is the historical record
         of what 010 chose, and `test_migration_011.py` carries the sequel."""
         assert "max_seq_len" in _columns(migrated_db)
 

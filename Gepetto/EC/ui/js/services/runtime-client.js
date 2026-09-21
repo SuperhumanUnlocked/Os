@@ -1,8 +1,8 @@
 // Gepetto/EC/ui/js/services/runtime-client.js
 // Runtime API client for /api/profiles, /api/heavy/status and
 // /api/clients/{slot}/status — read-only except for the ONE client-scoped
-// control action on the same path family, `POST /api/profiles/deploy`
-// (BL-152 D6). There is still no per-profile write transport here, and a
+// control action on the same path family, `POST /api/profiles/deploy`.
+// There is still no per-profile write transport here, and a
 // contract test keeps it that way.
 // Typed DTO surface for runtime-launch UI — ChatView consumes Heavy status and
 // per-client status through this client. HeavyClient remains the lifecycle/
@@ -25,8 +25,8 @@ class RuntimeClient extends GepettoApiClient {
    * Distinct from HeavyClient.getProfiles() (legacy /api/heavy/profiles).
    * The backend excludes only always-on Ollama rows. Every other row is
    * LISTED, including one that cannot be generated or projected — it
-   * arrives carrying NOT_GENERATABLE and the field that names the problem
-   * (AC4). The UI must render those rows, never filter them out.
+   * arrives carrying NOT_GENERATABLE and the field that names the problem.
+   * The UI must render those rows, never filter them out.
    *
    * @returns {Promise<Array<object>>} Array of RuntimeProfileDTO. Each
    *   item carries (verified against Gepetto/EC/router/dtos/ui/runtime.py):
@@ -45,7 +45,7 @@ class RuntimeClient extends GepettoApiClient {
    *   assume here.
    *
    *   Each request costs the Router ONE bounded agent read per device
-   *   (F152-08). Nothing may put this call on a timer.
+   *   . Nothing may put this call on a timer.
    * @throws {Error} On non-2xx response.
    */
   async getProfiles() {
@@ -63,7 +63,7 @@ class RuntimeClient extends GepettoApiClient {
    * and contacts NO device, which is what makes it safe to ask on the 2 s
    * status loop; `getProfiles()` above costs one bounded agent read per device
    * and must stay operator-triggered. Anything that put the listing on a timer
-   * would be de-facto device polling nobody asked for (F152-08).
+   * would be de-facto device polling nobody asked for.
    *
    * THE TOKEN IS OPAQUE. Compare two of them for EQUALITY and nothing else —
    * never parse it, never order two of them, never read a length or a prefix
@@ -179,7 +179,7 @@ class RuntimeClient extends GepettoApiClient {
    *
    * @returns {Promise<object>} RuntimeStatusUiDTO. Carries the lifecycle axis:
    *   state, active_profile_id, active_runtime, since, last_error,
-   *   activity, health_checks, warnings — and the control axis (AP-3):
+   *   activity, health_checks, warnings — and the control axis:
    *   control_state (RECONCILING|CONTROLLED|UNRESOLVED),
    *   readiness (READY|NOT_READY|INDETERMINATE), instance_id,
    *   can_start, can_stop, can_refresh. The control axis is rendered by

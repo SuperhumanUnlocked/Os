@@ -12,7 +12,7 @@
 # Maturity: "2 - Draft"
 # Status: "Active"
 # Summary: >
-#   BL-152 AP-4 (F152-09 #8): reconcile_client_bundle is the one entry an
+#   Reconcile_client_bundle is the one entry an
 #   out-of-package caller needs. It loads the bindings, opens its own store
 #   from a db path, enters through reconcile_all, and turns a malformed
 #   binding file into a typed refusal instead of an exception.
@@ -56,7 +56,7 @@ PROFILE = "vllm-bundle"
 
 @pytest.fixture
 def locks_dir(tmp_path, monkeypatch):
-    """The device lock never lands on the live state root (F152-06)."""
+    """The device lock never lands on the live state root."""
     monkeypatch.setattr(
         single_flight, "_DEFAULT_LOCKS_DIR", tmp_path / "deploy-locks"
     )
@@ -203,7 +203,7 @@ class TestTheOutcomeShape:
 
     def test_the_entry_is_reachable_from_the_package(self):
         """A consumer imports the PACKAGE, never a module inside it — the
-        composition below this line is the package's business (F152-09 #8)."""
+        composition below this line is the package's business."""
         import Gepetto.EC.profiles as package
 
         assert "reconcile_client_bundle" in package.__all__

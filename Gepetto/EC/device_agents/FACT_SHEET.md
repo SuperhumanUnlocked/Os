@@ -5,7 +5,7 @@
 # Title: "Device Agent — Fact Sheet & Deploy Guide"
 # Version: "1.0.10"
 # Status: "Production (live on spark-509a)"
-# VerifiedAgainst: "08e8fd80"
+# VerifiedAgainst: "27e87165"
 # Summary: >
 #   Authoritative component doc for the device agent: structure, API, deploy
 #   channel (build/deploy/bootstrap), versioning, lock procedure, invariants.
@@ -232,6 +232,34 @@ curl http://192.168.50.151:8000/info
 **Platform (BL-132 AP-4, 2026-08-21, not re-observed):** unit `gepetto-device-agent.service` enabled/active; **Python 3.14.7 under uv** (moved from 3.14.6 through the bundled `.python-version`, device uv `0.12.1 → 0.12.5`); the 3.14.6 release remains on the device as the rollback target. Loop = uvloop 0.22.1 interim, `GEPETTO_LOOP=auto` via `config/agent.env`; `PYTHONASYNCIODEBUG` unset by the unit (uvloop#715). Layout: `/opt/gepetto/device-agent/{releases,current,previous,config,cache}`, `/opt/gepetto/profiles/{releases,current}`. Run manifests: `/tmp/gepetto_run_<container>.json` (ephemeral).
 
 Refreshing the platform lines needs a live device observation, not an edit here.
+
+## Known limit — the resolver's dropdown filter is silently skipped without `docker`
+
+`resolver.py` Step 8.5 removes HARD-blocked values from `ui_schema` dropdowns.
+The whole step sits under one broad `except Exception` that logs
+`Step 8.5 dropdown filter failed (non-fatal)` and continues, so a failure costs
+the operator a dropdown that still offers a value the Capability Store knows is
+bad — quietly.
+
+**Cause, measured.** `DockerInspector._run` catches only
+`subprocess.TimeoutExpired`. When the `docker` binary is absent from `PATH`, or
+the agent's account may not exec it, `subprocess.run` raises `FileNotFoundError`
+/ `PermissionError`, which escapes `_run`, escapes `image_identity`, and lands
+in that broad handler. Reproduced directly: `DockerInspector(docker_bin=<absent>)
+.image_identity(...)` raises `FileNotFoundError` instead of returning `None`,
+which is the documented "image not found locally" answer.
+
+**Scope.** `_run` is shared, so every `DockerInspector` call has the same gap;
+Step 8.5 is simply the one that names itself in a log line.
+
+**Fix shape** (not applied — `platform/linux/container_inspector.py` was outside
+the authority of the work that found this): widen `_run`'s handler to
+`except (OSError, subprocess.SubprocessError)` and return the same non-zero
+`CompletedProcess` it already returns for a timeout, so a missing or unusable
+`docker` reads as "cannot resolve a digest" rather than as an exception. The
+broad handler in `resolver.py` should also log `type(e).__name__`; a swallowed
+exception whose type is not recorded is why this needed a source hunt rather
+than a log read.
 
 ## Invariants
 IDs formed at assignment, never derived after (device_id ≠ hostname mechanism; conventions owned by BL-106). identity.json = EC-owned advisory, never authorization. Uniform unit name across all devices (C-12); host selects the device, not the service name. New tool for worker clients ≠ this component (see worker_policy). σ-Pivot honored: every artifact here has a live consumer.

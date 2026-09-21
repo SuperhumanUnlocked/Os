@@ -46,7 +46,7 @@ from .single_flight import (
 )
 from .unit import SERVICE_NAME, render_unit
 
-# === deployment result classes (concept D8) ===============================
+# === deployment result classes ===============================
 #
 # Every deploy_profiles() outcome is exactly one of these. They are the whole
 # vocabulary the caller reasons over; nothing else escapes the function.
@@ -316,7 +316,7 @@ def deploy_profiles(binding, release_dir, *, manifest=None, budget=None,
     honest class is UNREACHABLE. The same timeout one leg later means it
     provably did start, and the outcome is genuinely unknown: ACTIVATION_UNVERIFIED.
 
-    SINGLE-FLIGHT (BL-152 AP-3B). All three legs run under one cross-process
+    SINGLE-FLIGHT. All three legs run under one cross-process
     lock on this target device, taken before the build and released however the
     body ends. A second caller gets DEPLOY_IN_PROGRESS and runs no leg at all:
     the remote unpack wipes `~/.gepetto-deploy/bundle` before `activate.sh`
@@ -605,7 +605,7 @@ def _bootstrap(binding, manifest, bundle_path, *, runner=subprocess.run) -> int:
     _provision_file(runner, host, identity, "~/.gepetto-identity.json",
                     f"{agent_root}/config/identity.json", owner)
 
-    # Step 3b - loop fallback seed: agent.env=auto, only if absent (D5). A re-bootstrap
+    # Step 3b - loop fallback seed: agent.env=auto, only if absent. A re-bootstrap
     # must never overwrite an operator's active GEPETTO_LOOP=asyncio fallback.
     _provision_file(runner, host, "GEPETTO_LOOP=auto\n", "~/.gepetto-agent.env",
                     f"{agent_root}/config/agent.env", owner, only_if_absent=True)

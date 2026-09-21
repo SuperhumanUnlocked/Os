@@ -12,7 +12,7 @@ C4_Level: "Component"
 Owner: "Mirko Kubin"
 Maturity: "2 - Draft"
 Status: "Active"
-Summary: "Single backend-fed UI runtime-status snapshot store at the ServiceHub (BL-073 AP-1a). Owns the status snapshot, its refresh lifecycle, subscriber notification, and the gepetto.rtl.* preference bundle. A projection of backend truth, never a second truth."
+Summary: "Single backend-fed UI runtime-status snapshot store at the ServiceHub. Owns the status snapshot, its refresh lifecycle, subscriber notification, and the gepetto.rtl.* preference bundle. A projection of backend truth, never a second truth."
 DocID: "bl073-runtime-status-store-001"
 Visibility: "Visible"
 Calls:
@@ -44,7 +44,7 @@ const RSS_HEAVY_RUNTIMES = ['vllm', 'tensorrt'];
 // Lifecycle states that mean "up or coming up" — used for isRunning /
 // isSelectorLocked.
 //
-// BL-143 AP-3: RUNNING is a real backend state (HeavyState.RUNNING — a runtime
+// RUNNING is a real backend state (HeavyState.RUNNING — a runtime
 // this Router did NOT start, verified alive and attached at startup), and it
 // was missing from every set in this file. It read as "not active", so the
 // selector stayed unlocked over a live runtime. It is a first-class member now.
@@ -84,7 +84,7 @@ const RSS_QUALITY_STALE = 'UNKNOWN_STATUS_STALE';
 
 const RSS_LS_PREFIX = 'gepetto.rtl.';
 
-// BL-152 AP-7 (MUST 5). What ONE profile-lane replacement changed, as data.
+// What ONE profile-lane replacement changed, as data.
 //
 // PURE and module-level so the node suites can assert it without a store, a
 // transport or a clock. Keyed on `profile_id`, which is the Registry's primary
@@ -101,7 +101,7 @@ const RSS_LS_PREFIX = 'gepetto.rtl.';
 //                  still and the DEVICE moved underneath it
 //
 // A row whose `deploy_state` KEY is absent on either side is never reported as
-// changed: absent is a Router that does not publish the axis (WO-4b MUST 1),
+// changed: absent is a Router that does not publish the axis,
 // and "the backend stopped telling us" is not a fact about a device. `null` on
 // both sides is likewise unchanged; `null` on one side only IS a change, and
 // is reported with its raw values.
@@ -184,7 +184,7 @@ class RuntimeStatusStore {
       healthChecks: null,
       lastError: null,
       // Control axis before the first poll answers: nothing is known, so
-      // nothing is offerable. Fail closed (BL-143 AP-3).
+      // nothing is offerable. Fail closed.
       controlState: 'UNKNOWN',
       readiness: 'UNKNOWN',
       instanceId: null,
@@ -221,7 +221,7 @@ class RuntimeStatusStore {
     // re-armed when the daemon leaves active. Never loops.
     this._ollamaModelsFetched = false;
 
-    // BL-152 AP-7 (MUST 5) — the change signal.
+    // The change signal.
     //
     // `_profilesToken` is the last token this store accepted. `null` means no
     // token has ever been seen, and the FIRST one is a BASELINE: it establishes
@@ -597,8 +597,8 @@ class RuntimeStatusStore {
       if (r && r.ok) this._seedFromRegistry(slot_id, r.value?.active_profiles || []);
     });
 
-    // Quality is a statement about the HEAVY lane, and about nothing else
-    // (BL-143 AP-3). It used to go LIVE if the Ollama daemon or any registry
+    // Quality is a statement about the HEAVY lane, and about nothing else.
+    // It used to go LIVE if the Ollama daemon or any registry
     // seed answered, so a dead heavy/status behind a healthy Ollama read as
     // LIVE and the stale guard never fired — the operator was shown control
     // state from a snapshot nobody had refreshed.
@@ -635,7 +635,7 @@ class RuntimeStatusStore {
    */
   async _poll() {
     const gen = ++this._pollGeneration;
-    // BL-152 AP-7 MUST 5: the change TOKEN rides this cycle, in the SAME
+    // The change TOKEN rides this cycle, in the SAME
     // Promise.all as the two status reads rather than after them, so watching
     // the Registry costs the loop no extra wall clock. It is one Registry read
     // and NO device call (`router/api/profiles.py::get_profiles_token`), which
@@ -725,7 +725,7 @@ class RuntimeStatusStore {
     const replaced = await this.reloadProfiles();
 
     if (!replaced) {
-      // MUST 6. The token is deliberately NOT advanced: the lane on screen is
+      // The token is deliberately NOT advanced: the lane on screen is
       // known-old and the next cycle must try again rather than wait for the
       // next change. Announced once per episode so a persistently unreachable
       // listing does not become a message every 2 s.
@@ -777,7 +777,7 @@ class RuntimeStatusStore {
    * looking.
    *
    * DELIBERATELY NOT ON A TIMER, and nothing here starts one. `/api/profiles`
-   * now costs one bounded agent read per device per request (F152-08), so a
+   * now costs one bounded agent read per device per request, so a
    * periodic reload would turn the listing into de-facto device polling that
    * nobody asked for. The 2 s loop carries heavy + ollama status and must keep
    * carrying only that.
@@ -854,7 +854,7 @@ class RuntimeStatusStore {
       activeProfileId,
       healthChecks: status.health_checks || null,
       lastError: status.last_error || null,
-      // Control axis, passed through UNTOUCHED (BL-143 AP-3). Not defaulted,
+      // Control axis, passed through UNTOUCHED. Not defaulted,
       // not combined with `state`, not second-guessed: these are the backend's
       // answers and the UI renders them. `?? false` on the flags applies only
       // when the field is absent entirely (an older Router), and it fails
@@ -865,7 +865,7 @@ class RuntimeStatusStore {
       canStart: status.can_start ?? false,
       canStop: status.can_stop ?? false,
       canRefresh: status.can_refresh ?? false,
-      // BL-143 AP-X: the reason behind an UNRESOLVED scope. Backend-supplied
+      // The reason behind an UNRESOLVED scope. Backend-supplied
       // and null in every other state, so it is passed through with the same
       // discipline as the rest of the axis — not defaulted to a placeholder.
       controlDiagnostic: status.control_diagnostic ?? null,
@@ -1013,7 +1013,7 @@ class RuntimeStatusStore {
    * Seed a slot's runtimes from the registry (clients/{slot}/status), bootstrap
    * only. Applies ONLY where the Heavy lane left the runtime idle (heavy wins).
    *
-   * BL-143 AP-3: this no longer INVENTS a Heavy state. The old table mapped
+   * This no longer INVENTS a Heavy state. The old table mapped
    * registry RUNNING onto a UI-only sentinel that the backend never emits, to
    * paper over a cold Router that had lost track of a live runtime. That is now
    * the backend's own job: it re-acquires at startup and says RUNNING, and it

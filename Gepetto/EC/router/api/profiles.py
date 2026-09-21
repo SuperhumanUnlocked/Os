@@ -122,13 +122,13 @@ async def get_profiles() -> List[RuntimeProfileDTO]:
     has no RuntimeProfileDTO projection. What remains is what the panel can
     actually start and stop.
 
-    DEPLOY STATE IS DERIVED HERE, per request and never stored (BL-152 D3).
+    DEPLOY STATE IS DERIVED HERE, per request and never stored.
     `get_profile_deploy_states` issues exactly ONE agent read per agent URL for
     the whole listing — not one per profile — bounded by the 3.0 s inventory
     budget. That budget is a ceiling on the answer, not a condition for it: the
     reader is total, so an agent that does not reply in time yields
     `UNVERIFIED / AGENT_UNREACHABLE` for every profile of that device and this
-    listing still returns 200 (AC9).
+    listing still returns 200.
 
     THE TWO PROFILE LISTS STAY SEPARATE. This route still reads RAW Registry
     rows, and the derivation is a lookup beside them — never a filter over
@@ -237,14 +237,14 @@ async def get_profiles_token() -> ProfilesTokenResponse:
 
 
 # =============================================================================
-# POST /api/profiles/deploy — redeploy one client's whole profile bundle (D6)
+# POST /api/profiles/deploy — redeploy one client's whole profile bundle
 # =============================================================================
 #
 # PRECONDITION F152-05: this is an unauthenticated control action that reaches
 # a device over ssh. It is safe only because the Router's control surface is
 # LOOPBACK-ONLY — `services.router.host` and `services.caddy.host` are both
 # `127.0.0.1` (`Gepetto/config/runtime.json`), and no tunnel or external
-# ingress reaches `/api/*` (BL-152 AP-3B-0 Q2). Binding the Router or Caddy to
+# ingress reaches `/api/*`. Binding the Router or Caddy to
 # anything else makes this route reachable by anything that can open a socket
 # to the host, and nothing in the Router stands in front of it.
 
@@ -327,7 +327,7 @@ async def deploy_client_profiles(
     `reconcile_client`, which does not pass the F152-01B authority gate) are
     all that package's composition. This route used to perform them itself,
     which put binding resolution and `device_agents`' failure vocabulary
-    inside an HTTP layer; PL declined to certify that boundary (F152-09 #8).
+    inside an HTTP layer; PL declined to certify that boundary.
     What is left here is what an API layer is for: turn a typed outcome into a
     status code and a body.
 

@@ -12,7 +12,7 @@
 # Maturity: "2 - Draft"
 # Status: "Active"
 # Summary: >
-#   BL-152 AP-3B: one deploy per target device at a time, across PROCESSES.
+#   One deploy per target device at a time, across PROCESSES.
 #   A second caller is refused before any leg; the lock covers build through
 #   activate; it is released on every failure path and by the OS on a kill;
 #   different devices do not block; full and profiles deploys exclude each

@@ -224,7 +224,7 @@ class TestMissingWorkloadName:
 
 
 # ---------------------------------------------------------------------------
-# BL-152 AP-7: the row that names nothing AND is persisted OFF
+# The row that names nothing AND is persisted OFF
 # ---------------------------------------------------------------------------
 
 class TestNoWorkloadRows:
@@ -550,7 +550,7 @@ class TestResultShape:
 
 
 # ---------------------------------------------------------------------------
-# Device neutrality (M5), checked structurally
+# Device neutrality, checked structurally
 # ---------------------------------------------------------------------------
 
 class TestDeviceNeutrality:

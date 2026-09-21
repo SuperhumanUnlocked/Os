@@ -1,8 +1,8 @@
 # Gepetto Workbench UI — Fact Sheet
 
 **Component:** Gepetto.EC.UI  
-**Fact Sheet Version:** v3.3.0
-**Describes Code Version:** `bb2c34cc` + the uncommitted BL-152 AP-7 set
+**Fact Sheet Version:** v3.4.0
+**Describes Code Version:** `27e87165` + the uncommitted BL-152 AP-X closure set
 **Last Updated:** 2026-09-21
 **Maintainer:** Mirko Kubin
 **Status:** Active
@@ -374,6 +374,19 @@ with a **`·` text node**, not with CSS spacing: a selection copied out of the
 page takes the characters and leaves the stylesheet behind, and
 `NOT_DEPLOYED PROFILE_ABSENT_ON_DEVICE` pasted into a chat window is one value
 where there are two.
+
+**The stylesheet must not take it back.** `.deploy-sep` carried
+`user-select: none`, which put the dot on screen and left it out of the
+clipboard — visually identical to working, and the exact failure the text node
+exists to prevent. The markup was under test and the stylesheet was not, so the
+page passed its suite while the property it claimed was already gone. Two node
+tests now read `runtime-launch.css` directly: one asserts `.deploy-sep` never
+carries `user-select: none`, the other asserts that across all of `EC/ui` the
+property is confined to click-to-toggle `summary` elements, where suppressing
+selection is right because dragging to select would toggle the `<details>`.
+
+**Invariant:** anything that carries information stays selectable. Only a
+control affordance may refuse selection.
 
 ##### `DEPLOY_OUTCOMES` is fifteen members now
 

@@ -78,14 +78,14 @@ class RuntimeInstance:
     # --- Capabilities -------------------------------------------------
     # The context ceiling is context_ui_max, below. `max_seq_len` was
     # retained here through AP-2 for backup round-trip and was dropped in
-    # migration 011 once it had no reader left (BL-050 AP-X). Downstream
+    # migration 011 once it had no reader left. Downstream
     # DTOs that still carry the NAME -- Router ProfileConfig.max_seq_len,
     # M2 UnifiedProfileDTO.max_seq_len -- are fed from context_ui_max and
     # are UI contracts, not this table's.
     capabilities: str = "{}"                # JSON string
     worker_capable: bool = False
 
-    # --- Canonical launch schema (BL-050 AP-2, migration 010) ---------
+    # --- Canonical launch schema (migration 010) ----------------------
     # NULL means UNRECORDED: BL-052 persisted no authoritative evidence
     # for this field on this row, and it must not be inferred from legacy
     # defaults. The parser columns additionally accept the token 'none',

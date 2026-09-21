@@ -82,7 +82,7 @@ class HeavyState(str, Enum):
         ↑
       ERROR ← (any failure)
 
-    RUNNING is the re-acquisition state (BL-143 AP-2B): a runtime this Router
+    RUNNING is the re-acquisition state: a runtime this Router
     did NOT start, verified alive and attached at startup. It is deliberately
     NOT READY — this process never ran the health poll or the warmup for that
     incarnation, so claiming READY would assert a check nobody performed.
@@ -235,7 +235,7 @@ class HeavyChatResponse(BaseModel):
     messages_dropped: int = Field(default=0, description="Number of messages dropped by truncation")
 
 
-# === Client profile-bundle redeploy (BL-152 AP-3B-2c, D6) ==================
+# === Client profile-bundle redeploy ==================
 #
 # Operator control models, not UI DTOs: this route is an operator action on a
 # device, and `dtos/ui` is the wire contract for the workbench panels. Kept

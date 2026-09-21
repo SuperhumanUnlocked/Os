@@ -79,7 +79,7 @@ def _apply_script_names(payload: dict, stop: str) -> None:
     """Complete the two lifecycle-script keys unless the case states them.
 
     A file whose `start_script` does not name what the emitter writes is
-    refused (F152-14), so a complete payload carries them — and a case that
+    refused, so a complete payload carries them — and a case that
     renames the container, or drops a key to assert the refusal, still says
     exactly what it means.
     """
@@ -564,7 +564,7 @@ class TestATempRegistryNeverConverges:
         there, the operator asked."""
         _intake(db_path, _write(tmp_path, _vllm_payload()))
         out = capsys.readouterr().out
-        # The per-client line carries the TYPED reason (BL-152 AP-3B); the
+        # The per-client line carries the TYPED reason; the
         # aggregate is DEGRADED because the guard held rather than failed.
         assert NOT_STATE_ROOT_REGISTRY in out
         assert "DEGRADED" in out
@@ -572,7 +572,7 @@ class TestATempRegistryNeverConverges:
 
 
 # =====================================================================
-# update-instance: the two missing launch flags (M5)
+# update-instance: the two missing launch flags
 # =====================================================================
 
 class TestUpdateInstanceLaunchFlags:
@@ -630,7 +630,7 @@ class TestUpdateInstanceLaunchFlags:
 
 
 # =====================================================================
-# Every emitter-required field has a writer (M6)
+# Every emitter-required field has a writer
 # =====================================================================
 
 CLI_WRITABLE_COLUMNS = frozenset(_UPDATE_FIELD_BY_ARG.values())
@@ -640,7 +640,7 @@ def _checked_fields(runtime: str) -> list[str]:
     """Every field the completeness authority reads for ``runtime``.
 
     `required_fields` plus the lifecycle-script columns the emitter derives
-    and compares (F152-14). Both halves come from the emitter itself, so a
+    and compares. Both halves come from the emitter itself, so a
     field that enters either one enrols itself in the coverage below; a
     hand-listed set would be complete only until the next emitter change.
     """

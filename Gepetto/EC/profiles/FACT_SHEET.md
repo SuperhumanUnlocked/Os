@@ -21,7 +21,7 @@
 
 **Component:** `Gepetto.EC.Profiles`
 **Path:** `Gepetto/EC/profiles/`
-**Last refreshed:** 2026-09-20 · **Verified against:** `08e8fd80`
+**Last refreshed:** 2026-09-21 · **Verified against:** `27e87165` + the uncommitted BL-152 AP-X closure set
 
 ---
 

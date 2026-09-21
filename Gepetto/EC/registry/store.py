@@ -54,12 +54,12 @@ _DEFAULT_DB_PATH: Optional[Path] = None
 
 
 # ======================================================================
-# Authoritative-Registry identity (BL-152 AP-1, F152-01A)
+# Authoritative-Registry identity
 # ======================================================================
 
 # The reason a write on a non-authoritative Registry reports instead of
 # converging. Named once, here, because it is a value two packages read:
-# the write composition that skips, and (F152-01B) the direct
+# the write composition that skips, and the direct
 # `EC.profiles --db` entry that will bind to the same rule.
 NOT_STATE_ROOT_REGISTRY = "NOT_STATE_ROOT_REGISTRY"
 
@@ -144,7 +144,7 @@ DEAD_RUNTIME_RECONCILE_PATH: dict[str, tuple[str, ...]] = {
     "ERROR":   ("OFF",),
 }
 
-# The mirror contract (BL-143 AP-2B, concept D5b): which existing edges a
+# The mirror contract: which existing edges a
 # runtime CONFIRMED alive walks forward to RUNNING. Adds no edge either — every
 # step below is already in VALID_TRANSITIONS, and the guard test walks both
 # tables against it so neither can drift.
@@ -181,7 +181,7 @@ _INSTANCE_COLUMNS = [
     "start_script", "stop_script",
     # Capabilities
     "capabilities", "worker_capable",
-    # Canonical launch schema (BL-050 AP-2, migration 010)
+    # Canonical launch schema (migration 010)
     "model_revision", "dtype", "tool_parser", "reasoning_parser",
     "chat_template", "served_model_name",
     # KV-cache + Profile-Start (bounds + default)
@@ -222,7 +222,7 @@ _UPDATABLE_INSTANCE_FIELDS = {
     "start_script", "stop_script",
     # Capabilities
     "capabilities", "worker_capable",
-    # Canonical launch schema (BL-050 AP-2, migration 010)
+    # Canonical launch schema (migration 010)
     "model_revision", "dtype", "tool_parser", "reasoning_parser",
     "chat_template", "served_model_name",
     # KV-cache + Profile-Start (bounds + default).
@@ -315,7 +315,7 @@ def _row_to_instance(row: sqlite3.Row) -> RuntimeInstance:
         # Capabilities
         capabilities=row["capabilities"] or "{}",
         worker_capable=bool(row["worker_capable"]),
-        # Canonical launch schema (BL-050 AP-2, migration 010)
+        # Canonical launch schema (migration 010)
         model_revision=row["model_revision"],
         dtype=row["dtype"],
         tool_parser=row["tool_parser"],
@@ -677,7 +677,7 @@ class RegistryStore:
         The whole walk is ONE transaction: the row ends at OFF or, if any step
         fails, rolls back to exactly the status it had. It never comes to rest in
         the intermediate ERROR — which matters, because ERROR has no edge back to
-        LOADING or RUNNING and no probe would revisit it (F139-06 / BL-143).
+        LOADING or RUNNING and no probe would revisit it.
 
         Returns True if the instance existed, False if it did not.
         Raises ValueError if the current status has no defined dead-runtime path.
@@ -692,7 +692,7 @@ class RegistryStore:
     def reconcile_alive_runtime_to_running(self, runtime_profile_id: str) -> bool:
         """Converge a runtime whose physical presence is confirmed to RUNNING.
 
-        The mirror of reconcile_dead_runtime_to_off (concept D5b). The caller
+        The mirror of reconcile_dead_runtime_to_off. The caller
         states the physical fact — this runtime is verifiably alive and is the
         row's own incarnation — and the lifecycle layer decides which existing
         edges that requires. Establishing the fact is emphatically NOT this

@@ -415,7 +415,7 @@ async def test_alive_guard_still_returns_none_on_error(exc):
 
 
 # ===========================================================================
-# BL-143 AP-X — the mirrored contract, compared rather than described
+# The mirrored contract, compared rather than described
 # ===========================================================================
 
 def _type_name(annotation) -> str:
@@ -489,7 +489,7 @@ def test_the_two_sides_speak_the_same_vocabulary(enum_name):
 
 
 # ===========================================================================
-# BL-143 AP-X — the legacy boolean observer stays confined
+# The legacy boolean observer stays confined
 # ===========================================================================
 
 _ROUTER_ROOT = Path(_observation.__file__).resolve().parents[1]

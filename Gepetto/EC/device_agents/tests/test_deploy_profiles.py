@@ -269,7 +269,7 @@ def test_nothing_escapes_as_an_exception(release, locks):
 
 
 # =====================================================================
-# Bootstrap fails closed (M2)
+# Bootstrap fails closed
 # =====================================================================
 
 

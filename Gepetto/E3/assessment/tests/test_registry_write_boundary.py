@@ -25,7 +25,7 @@
 
 """The one profile authority, held as a property of the whole package.
 
-BL-152 AP-5. These two scans lived in `test_ec_bridge.py` and are the reason
+These two scans lived in `test_ec_bridge.py` and are the reason
 that file could be deleted without losing anything: they were never about the
 bridge. The bridge had a third, narrower scan of its own module — that one went
 with it, because a file that does not exist cannot import anything.
@@ -122,7 +122,7 @@ def test_the_scan_sees_the_package_it_claims_to_cover():
     assert len(modules) >= 5, sorted(modules)
     assert "records.py" in modules
     assert "qualification_store.py" in modules
-    # The retired bridge, gone rather than merely unreferenced (AP-5).
+    # The retired bridge, gone rather than merely unreferenced.
     assert "ec_bridge.py" not in modules
     # And no test module leaked into the production scan: a test may import a
     # write surface to assert something about it, which would read as an

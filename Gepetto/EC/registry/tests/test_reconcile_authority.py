@@ -17,7 +17,7 @@
 # DependsOn: ["pip:pytest", "pip:pyyaml"]
 # ---
 """
-The reconcile authority guard (BL-152 AP-1 WO-1C, F152-01A).
+The reconcile authority guard.
 
 One rule, tested at three depths: the pure path predicate, the composition
 that consumes it, and the command paths an operator actually runs.
@@ -91,7 +91,7 @@ def _payload(**kw) -> dict:
         "container_name": "vllm_auth",
         "container_image": "bl052/vllm:26.07",
         # A row whose script columns do not name what the emitter writes is
-        # not generatable (F152-14); these tests are about the reconcile
+        # not generatable; these tests are about the reconcile
         # authority, so the row has to be one that would generate.
         "start_script": "vllm_auth_start.sh",
         "stop_script": "vllm_stop.sh",
@@ -337,8 +337,8 @@ class TestNonAuthoritativeRegistryIsSkipped:
 class TestTheGuardCoversEverySanctionedWriter:
 
     def test_every_writer_composes_through_the_guard(self):
-        """`_write_tooling` is the single productive write composition
-        (ruling R20), so guarding it there covers add-instance, intake,
+        """`_write_tooling` is the single productive write composition,
+        so guarding it there covers add-instance, intake,
         update-instance, delete-instance, import, import-baseline and
         ingest-manifest at once. Stated as a test so a future command that
         builds its own tooling is visible."""

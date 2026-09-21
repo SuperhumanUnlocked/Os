@@ -29,7 +29,7 @@ Refusal over invention:
 
   The same rule reaches the row's own claims about the artefacts: a
   `start_script` / `stop_script` that does not name the file this emitter
-  produces refuses too (F152-14). A row may not both generate and describe
+  produces refuses too. A row may not both generate and describe
   a launch that cannot be executed. An EMPTY such column is a per-host
   provisioning gap and says so with its own code; a WRONG one is a defect.
 
@@ -87,7 +87,7 @@ class GeneratedFile:
     executable: bool = False
 
 
-#: The two refusals a lifecycle-script column can earn (BL-152 F152-14).
+#: The two refusals a lifecycle-script column can earn.
 #:
 #: SPLIT, not one code with a flag, because the two are different operator
 #: situations and the difference decides a CLASSIFICATION, not only a message:
@@ -163,7 +163,7 @@ class ReleaseResult:
     # dropped fact must be visible: silence here would be the generator
     # quietly deciding a row carries something no artefact needs.
     notes: list[str] = field(default_factory=list)
-    # Identity of exactly this artefact set (BL-050 AP-4): full sha256 over
+    # Identity of exactly this artefact set: full sha256 over
     # every generated path and its bytes. Computed from `files`, so a dry run
     # reports the same id the written release would carry -- the operator can
     # see whether a release would change before anything touches disk. An empty
@@ -197,7 +197,7 @@ class Emitter(Protocol):
 
         The emitter answers because the emitter is where the name is
         derived; a second derivation anywhere else would be a second
-        authority on what a generated file is called (BL-152 F152-14).
+        authority on what a generated file is called.
         Called only after ``required_fields`` are known non-NULL, so an
         implementation may read `container_name` without guarding it.
         """
@@ -228,7 +228,7 @@ def _missing_required(row: Any, required: tuple[str, ...]) -> tuple[str, ...]:
 def _script_name_refusals(emitter: Emitter, row: Any) -> list[ProfileRefusal]:
     """Refuse every lifecycle-script column that does not name what is emitted.
 
-    Why this is a generatability question and not a Router one (F152-14):
+    Why this is a generatability question and not a Router one:
     the Router aborts a start when the Agent-resolved ``script_name`` differs
     from the Registry's ``start_script`` (`router/core/runtime_manager.py`),
     and it projects a NULL column as ``""``. So a row with a NULL or stale

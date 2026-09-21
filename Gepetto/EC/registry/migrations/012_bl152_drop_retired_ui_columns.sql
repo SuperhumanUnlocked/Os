@@ -4,7 +4,7 @@
 -- Removes the last carry-forward of the BL-051 RuntimeLaunch slider model.
 --
 -- Background:
---   Migration 007 (BL-051) added six UI columns so the RuntimeLaunch panel
+--   Migration 007 added six UI columns so the RuntimeLaunch panel
 --   could remember what an operator had chosen and where the sliders
 --   stopped. BL-050 AP-2 R5 retired their writer: update_instance() was
 --   closed against them and RegistryStore.update_runtime_ui_values() was
@@ -31,7 +31,7 @@
 --   read it is the change that activates it.
 --
 -- WHAT IS LOST, stated rather than implied:
---   The AP-6 census (WO-6-0, on an operator copy of the productive DB) found
+--   The AP-6 census (on an operator copy of the productive DB) found
 --   all six rows carrying all five columns:
 --     max_context_ui_value     4096  on every row
 --     max_context_ui_min       2048  on every row
@@ -97,7 +97,7 @@
 --   See Gepetto/persistence/runner.py docstring "Migration format
 --   restrictions".
 --
--- Concept reference: BL-152 AP-6 (D5), WO-6 M1.
+-- Concept reference: BL-152 AP-6, WO-6 M1.
 -- ============================================================
 
 -- ------------------------------------------------------------

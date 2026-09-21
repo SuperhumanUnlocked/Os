@@ -26,7 +26,7 @@ against its declared unit, a candidate ``RuntimeInstance`` is built in
 memory, and the generator is asked whether that candidate would actually
 produce artefacts. Only if all four pass does the caller write.
 
-The ordering is the point (BL-152 AP-1). Persisting first and checking
+The ordering is the point. Persisting first and checking
 afterwards would leave the Registry holding rows that cannot generate,
 which is the state BL-052 spent a campaign draining: a row that looks
 registered, passes every schema constraint, and refuses the moment someone
@@ -61,7 +61,7 @@ from typing import Any, Optional
 
 import yaml
 
-# The generator package registers its own emitters (BL-152 AP-4), so this one
+# The generator package registers its own emitters, so this one
 # import is the whole dependency. It used to be three, with intake naming the
 # concrete families: against an empty emitter table `check_generatable` answers
 # UNSUPPORTED_RUNTIME for every row, so a forgotten import here would have
@@ -322,7 +322,7 @@ def plan_intake(
             #
             # `detail` when the generator wrote one, because a refusal that
             # is ABOUT a value — a script name that does not match what the
-            # emitter produces (F152-14) — carries the expected value there.
+            # emitter produces — carries the expected value there.
             # "required by the emitter" would be both wrong and useless for
             # it: the field is present, and the operator needs the name.
             refusals.extend(

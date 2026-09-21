@@ -110,7 +110,7 @@ def write_release(root: Path, *, profiles=None) -> Path:
 # quantization suffix is dropped inconsistently.
 #
 # The scripts DO follow the container name, because the emitter derives them
-# from it and refuses a row that says otherwise (BL-152 F152-14). They are
+# from it and refuses a row that says otherwise. They are
 # spelled out here rather than imported from the emitter on purpose: this
 # fixture states what a machine-local operator would have written, and the
 # release it generates is then checked against the emitter's own answer.
@@ -175,9 +175,9 @@ def baseline_instances():
 
 def generate_baseline_release(dest: Path, staged: Path):
     """Generate the six tracked profiles and stage them as specs/ + scripts/."""
-    # One import of the PACKAGE, which owns emitter registration since
-    # BL-152 AP-4 (F152-09/F152-12). Naming the concrete emitters here was a
-    # second place that had to remember a third family exists.
+    # One import of the PACKAGE, which owns emitter registration itself.
+    # Naming the concrete emitters here would be a second place that had to
+    # remember a third family exists.
     from Gepetto.EC.device_agents.deploy.build import _stage_release
     from Gepetto.EC.registry.generator import generate_client_release
 

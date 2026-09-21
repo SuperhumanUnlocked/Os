@@ -12,7 +12,7 @@
 # Maturity: "2 - Draft"
 # Status: "Active"
 # Summary: >
-#   BL-152 AP-4 (F152-09): the generator PACKAGE owns emitter registration, so
+#   The generator PACKAGE owns emitter registration, so
 #   one import of it is complete on its own, no consumer names a concrete
 #   emitter, and the six tracked profiles emit byte-identical artefacts.
 # DocID: "reg-generator-registration-001"
@@ -242,7 +242,7 @@ def _tracked_rows() -> list[dict]:
 
 
 #: `profile_revision` of each tracked row EXACTLY as exported — the identity
-#: `derive_deploy_state` compares a device's report against (BL-152 D3). A
+#: `derive_deploy_state` compares a device's report against. A
 #: change here means every deployed profile reads STALE.
 TRACKED_REVISIONS = {
     "trt-gptoss120b": "b925b4f3adb6897fc284212a283d6f5da4d155976c53117fa4566fac2a680557",

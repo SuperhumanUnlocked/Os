@@ -20,7 +20,7 @@
 """
 TensorRT-LLM emitter — one canonical row -> Spec + start script + config.
 
-The evidenced launches (WO-2-C, `bl052_freeze_containers.docker_inspect.json`)
+The evidenced launches (`bl052_freeze_containers.docker_inspect.json`)
 used TWO shapes for the same family: `trt-gptoss120b` put every LlmArgs value
 on argv, `trt-qwen30b-moe-fp4` put four of them in a mounted `--config` YAML
 and pinned the revision under a different flag name. Reproducing both shapes
@@ -113,14 +113,14 @@ def start_script_name(row: Any) -> str:
     that compares the Registry's `start_script` column against it. The Device
     Agent resolves a start by this name and the Router refuses a start when
     the column disagrees with it, so a second spelling anywhere would be a
-    profile that deploys and then cannot be launched (F152-14).
+    profile that deploys and then cannot be launched.
     """
     return f"{row.container_name}_start.sh"
 
 
 # Evidenced 'uses no parser' tokens. `none` is the explicit-absence token;
 # `runtime_native_harmony` is GPT-OSS's runtime-native path, for which the
-# manifest is explicit that no external parser flag may be invented (L231)
+# manifest is explicit that no external parser flag may be invented
 # and whose frozen argv carries no parser flag at all.
 _NO_FLAG_PARSERS = frozenset({"none", "runtime_native_harmony"})
 
@@ -241,7 +241,7 @@ def build_start_script(row: Any) -> str:
         f"--port {row.port}",
     ]
     if row.model_revision:
-        # Canonical revision flag (D7 R10). `--hf_revision` was the other
+        # Canonical revision flag. `--hf_revision` was the other
         # evidenced spelling of this same fact and is deliberately not used.
         serve.append(f"--revision {row.model_revision}")
     serve.extend([
@@ -385,7 +385,7 @@ class TensorrtEmitter:
 
     def lifecycle_scripts(self, row: Any) -> dict[str, str]:
         """The two columns that must name what `emit` and `family_files`
-        write. Same expressions, not copies of them (F152-14)."""
+        write. Same expressions, not copies of them."""
         return {
             "start_script": start_script_name(row),
             "stop_script": STOP_SCRIPT_NAME,

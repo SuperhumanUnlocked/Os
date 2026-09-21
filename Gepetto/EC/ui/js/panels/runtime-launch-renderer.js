@@ -27,7 +27,7 @@ DependsOn: []
 // then params. All DOM ids carry a `${slot}-` prefix so multi-slot rendering
 // can never alias.
 
-// BL-152 AP-4 (concept D3). THE next operator action is keyed on the REASON
+// THE next operator action is keyed on the REASON
 // CODE, never on the state — the state says how much is known, the reason says
 // what to do about it, and two reasons under one state can need opposite
 // actions. `UNVERIFIED / AGENT_UNREACHABLE` is a device that may be back in a
@@ -41,7 +41,7 @@ DependsOn: []
 // invented an action for a code it had never seen would be guessing at the one
 // moment the operator needs to be told the truth.
 //
-// `bundle` (WO-4d) is what the CLIENT-BUNDLE control makes of this reason, and
+// `bundle` is what the CLIENT-BUNDLE control makes of this reason, and
 // it lives HERE rather than in a second table on purpose: a separate list of
 // "codes that need a redeploy" would be a second answer to a question this map
 // already answers, and the two would drift the first time a reason moved. One
@@ -118,7 +118,7 @@ const DEPLOY_REASON_ACTIONS = {
   },
 };
 
-// BL-152 AP-4 WO-4c. How ONE client's leg of a bundle reconcile ended, in the
+// How ONE client's leg of a bundle reconcile ended, in the
 // reconciler's own words. Exactly the fourteen members of `ClientSyncStatus`
 // in `Gepetto/EC/profiles/contracts.py`; `runtime-launch-contract.test.js`
 // fails if the two differ.
@@ -145,7 +145,7 @@ const DEPLOY_OUTCOMES = {
   UNBOUND: { converged: false, text: 'This client has no deployment binding, so no device owes it anything.' },
   REFUSED: { converged: false, text: 'The release did not generate. Complete the Registry rows it names.' },
   PROVISIONING_REQUIRED: { converged: false, text: 'The release needs host provisioning before it can be built.' },
-  // BL-152 AP-7 MUST 3 (F152-22). The narrow slice of REFUSED where every
+  // The narrow slice of REFUSED where every
   // refusal is still only "this column is NULL" but at least one of those
   // columns is NOT a per-host fact — so "provision the host" is the wrong
   // advice and "finish the row" is the right one. A row staged by
@@ -180,7 +180,7 @@ const DEPLOY_OUTCOMES = {
   FAILED: { converged: false, text: 'The deploy failed. The detail below is the reconciler’s own.' },
 };
 
-// BL-152 AP-7 MUST 2. The two control-axis enums, TOGETHER, in operator prose.
+// The two control-axis enums, TOGETHER, in operator prose.
 //
 // Why a map over the PAIR and not two maps. `control_state` says whether this
 // Router knows what it controls; `readiness` says whether the workload can
@@ -256,8 +256,8 @@ const CONTROL_READINESS_TEXT = {
   },
 };
 
-//: Between `.deploy-state`, `.deploy-reason` and `.deploy-field`. A real text
-//: node (MUST 2), so it is part of what an operator copies out of the page —
+//: Between `.deploy-state`, `.deploy-reason` and `.deploy-field`. A real text:
+// node, so it is part of what an operator copies out of the page —
 //: CSS spacing is invisible to the clipboard.
 const DEPLOY_PART_SEPARATOR = ' <span class="deploy-sep">·</span> ';
 
@@ -269,7 +269,7 @@ const RuntimeLaunchRenderer = {
   CONTROL_READINESS_TEXT,
 
   /**
-   * Operator prose for one (control_state, readiness) pair (MUST 2).
+   * Operator prose for one (control_state, readiness) pair.
    *
    * Returns `{fault, text, raw}`. `raw` is the two enum values as the backend
    * sent them, kept so a caller can put them in a `title` — they are what an
@@ -441,7 +441,7 @@ const RuntimeLaunchRenderer = {
   },
 
   /**
-   * The "Active profile" line: display name · runtime · build (MUST 4, F152-21).
+   * The "Active profile" line: display name · runtime · build.
    *
    * PURE, and the ONE spelling of this line. The first paint used the display
    * name while the live repaint wrote the raw `profile_id`, so the same slot
@@ -506,7 +506,7 @@ const RuntimeLaunchRenderer = {
   REDEPLOY_BASE_TITLE: "Ship this client's whole profile bundle to its device",
 
   /**
-   * Class list for the bundle control (WO-4d).
+   * Class list for the bundle control.
    *
    * The signal is carried by the CONTROL, never by status text: the button row
    * is a sibling of `<details>` and stays visible when the accordion is
@@ -529,7 +529,7 @@ const RuntimeLaunchRenderer = {
   },
 
   /**
-   * What the client-bundle control should say about THIS client (WO-4d).
+   * What the client-bundle control should say about THIS client.
    *
    * Reads every profile of the client — not the selected one — because the
    * bundle is every profile the client owns and ships all-or-nothing.
@@ -580,19 +580,19 @@ const RuntimeLaunchRenderer = {
     const mine = (this.profiles || []).filter(p => p && p.client_id === slot);
     const needed = [];
     const blockers = [];
-    //: Rows the device positively accounted for. The ONLY evidence that can
-    //: justify calling the bundle up to date.
+    //: Rows the device positively accounted for. The ONLY evidence that can:
+    // justify calling the bundle up to date.
     let settled = 0;
-    //: Rows this UI cannot conclude anything about, and the reason codes that
-    //: made them so. Two sources, one meaning: a code classified `unhelped`
-    //: (the Router could not tell, or the remedy is elsewhere) and a code this
-    //: UI has never seen. Both mean the same to this control -- not settled,
-    //: not actionable -- and folding them together is what stops "no row asked
-    //: for a redeploy" being mistaken for "every row is where it should be".
+    //: Rows this UI cannot conclude anything about, and the reason codes that:
+    // made them so. Two sources, one meaning: a code classified `unhelped`:
+    // (the Router could not tell, or the remedy is elsewhere) and a code this:
+    // UI has never seen. Both mean the same to this control -- not settled,
+    //: not actionable -- and folding them together is what stops "no row asked:
+    // for a redeploy" being mistaken for "every row is where it should be".
     const unreadable = [];
 
     for (const dto of mine) {
-      // MUST 6: a Router older than AP-4a sends no such key. Nothing to say.
+      // A Router older than AP-4a sends no such key. Nothing to say.
       if (!dto || !('deploy_state' in dto)) continue;
       // Present but null: the backend says this row carries no deploy axis.
       // An answer, and not one about a device, so it is not evidence either.
@@ -607,8 +607,8 @@ const RuntimeLaunchRenderer = {
 
       // An unrecognised code is never signalled ON: this control claims to know
       // the remedy, and for a code the UI has never seen it does not. It is
-      // still COUNTED, as unreadable -- the deploy axis shows it verbatim
-      // (WO-4b), and pretending it was not there would let one unknown row make
+      // still COUNTED, as unreadable -- the deploy axis shows it verbatim,
+      // and pretending it was not there would let one unknown row make
       // a half-checked client read as fully checked.
       if (!entry) {
         unreadable.push({ profile_id: dto.profile_id, code: code || '(no reason)' });
@@ -708,7 +708,7 @@ const RuntimeLaunchRenderer = {
    * whether this Router can command the slot at all, and this says whether the
    * device is holding the thing they are about to start.
    *
-   * BACKWARD TOLERANT (WO-4b MUST 1). A DTO with no `deploy_state` key is a
+   * BACKWARD TOLERANT. A DTO with no `deploy_state` key is a
    * Router that predates AP-4a — which is exactly what is serving the live
    * workbench until the maintenance window — and it renders NOTHING: no badge,
    * no reason, no empty frame. `null` is different and does render: the
@@ -733,7 +733,7 @@ const RuntimeLaunchRenderer = {
     const profileId = this.selectedProfiles?.[slot]?.[runtimeId];
     if (!profileId) return '';
     const dto = (this.profiles || []).find(p => p.profile_id === profileId);
-    // MUST 1: an OLD Router sends no such key. Absent is not null.
+    // An OLD Router sends no such key. Absent is not null.
     if (!dto || !('deploy_state' in dto)) return '';
 
     const state = dto.deploy_state;
@@ -775,7 +775,7 @@ const RuntimeLaunchRenderer = {
       action = `<div class="deploy-action">→ ${this.escapeHtml(text + suffix)}</div>`;
     }
 
-    // BL-152 AP-7 MUST 2. The badges are joined by a SEPARATOR CHARACTER, not
+    // The badges are joined by a SEPARATOR CHARACTER, not
     // by whitespace and a stylesheet. Two spans a few pixels apart read as one
     // token — `NOT_DEPLOYED PROFILE_ABSENT_ON_DEVICE` was being quoted back as
     // a single value — and, worse, a selection copied out of the page carried
@@ -838,8 +838,8 @@ const RuntimeLaunchRenderer = {
   },
 
   renderButtons(slot, runtimeId, state) {
-    // Initial paint. The state-name ladder that used to live here is gone
-    // (BL-143 AP-3): gating comes from the backend can_* flags through the one
+    // Initial paint. The state-name ladder that used to live here is gone:
+    // gating comes from the backend can_* flags through the one
     // shared helper, so this paint and the live repaint in
     // runtime-launch-panel.js `updateButtonStates()` cannot diverge again.
     // `state` is no longer read for gating and is kept only for the signature.
@@ -850,7 +850,7 @@ const RuntimeLaunchRenderer = {
       ? this.store.getStatusQuality() === 'UNKNOWN_STATUS_STALE'
       : false;
 
-    // BL-152 AP-4: the same deploy refusal the live repaint applies. Both
+    // The same deploy refusal the live repaint applies. Both
     // paint paths take it from `isDeployRefused`, so the first paint cannot
     // offer a Start that the next 2 s snapshot immediately withdraws.
     const opts = {
@@ -858,7 +858,7 @@ const RuntimeLaunchRenderer = {
       deployRefused: this.isDeployRefused
         ? this.isDeployRefused(slot, runtimeId)
         : false,
-      // BL-152 AP-7 MUST 1: the bundle signal decides the REDEPLOY control, and
+      // The bundle signal decides the REDEPLOY control, and
       // it is passed the same way `stale` and `deployRefused` are, for the same
       // reason — it is a fact about this client, and the gating helper answers
       // "is this offerable" without owning any of the facts that decide it.
@@ -867,7 +867,7 @@ const RuntimeLaunchRenderer = {
     const gate = window.RuntimeControlGating.decide(heavy, opts);
     const why = window.RuntimeControlGating.explain(heavy, opts);
 
-    // BL-152 AP-4 WO-4c: the redeploy button's id is CLIENT-scoped, unlike its
+    // The redeploy button's id is CLIENT-scoped, unlike its
     // three neighbours. That is the contract, not an inconsistency — the
     // reconciler ships the client's whole bundle and there is no per-profile
     // deploy, so an id carrying a runtime would promise a scope that does not
@@ -917,7 +917,7 @@ const RuntimeLaunchRenderer = {
       );
     }
 
-    // BL-143 AP-X: WHY, not just that. An UNRESOLVED badge with no reason
+    // WHY, not just that. An UNRESOLVED badge with no reason
     // leaves the operator with the one question the state cannot answer, and
     // until now the reason existed only in a refresh response they may never
     // have asked for. Rendered only in that state — the backend sends null

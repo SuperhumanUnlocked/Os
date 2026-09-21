@@ -12,7 +12,7 @@
 # Maturity: "2 - Draft"
 # Status: "Active"
 # Summary: >
-#   BL-152 AP-3B-2a: the full state x reason matrix of derive_deploy_state,
+#   The full state x reason matrix of derive_deploy_state,
 #   the total inventory reader driven entirely through an injected transport,
 #   one agent read per device, and the fence that /api/profiles is unchanged.
 #   No HTTP, no agent, no device.

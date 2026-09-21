@@ -154,7 +154,7 @@ class TestMapping:
         assert row.chat_template is None
         assert row.served_model_name is None
         # `port` used to be asserted here. It is no longer an ingest column
-        # at all (M7), so its NULLing would prove nothing about UNRECORDED.
+        # at all, so its NULLing would prove nothing about UNRECORDED.
 
     def test_yaml_null_is_evidenced_absence_not_unknown(self, tooling, tmp_path):
         """The distinction the design exists for: `reasoning_parser: null`
@@ -359,7 +359,7 @@ class TestUntouchedColumns:
     def test_cli_flags_is_not_written_when_nothing_is_evidenced(
         self, tooling, tmp_path
     ):
-        """Ruling F4 (BL-050 AP-X): NO WRITE, not `{}`.
+        """Ruling F4: NO WRITE, not `{}`.
 
         An empty result means no evidenced `launch.*` key contributed -- the
         absence of evidence. Writing `{}` for it makes the ingest delete an
@@ -572,7 +572,7 @@ class TestReport:
         assert "chat_template" not in worklist
         # `port` is generator-relevant, so a NULL one is still worklisted --
         # but the fixture row carries the operator's 8001 and the ingest no
-        # longer clears it (M7), so it is not outstanding here.
+        # longer clears it, so it is not outstanding here.
         assert "port" not in worklist
 
     def test_a_null_port_is_still_worklisted(self, tmp_path):
@@ -603,7 +603,7 @@ class TestReport:
     def test_model_native_max_position_embeddings_is_not_persisted(
         self, tooling, tmp_path
     ):
-        """BL-050 AP-3 WO-3-B1b (D3, ruling F4). It is a property of the
+        """BL-050 AP-3 WO-3-B1b. It is a property of the
         MODEL — the checkpoint's own positional-embedding ceiling — not a
         launch argument: no runtime takes it on a command line, and both
         emitters already refuse to project it. WO-2-B4 filed it under
@@ -696,7 +696,7 @@ class TestReport:
 
 
 # =====================================================================
-# Evidence overlay (BL-050 AP-2 WO-2-B2b)
+# Evidence overlay
 # =====================================================================
 
 def _addendum(tmp_path, profiles, name="addendum.yaml", common_frame=None):
@@ -914,7 +914,7 @@ class TestCliFlagsNamespaces:
 
 
 # =====================================================================
-# Target common frame + historical mounts (BL-050 AP-5 WO-5-B0 M1)
+# Target common frame + historical mounts
 # =====================================================================
 
 def _mounts(tooling, key="vllm-x") -> dict:
@@ -1138,7 +1138,7 @@ class TestCliFlagsValidator:
     def test_empty_object_is_accepted(self, tooling):
         assert tooling.update_instance("vllm-x", cli_flags="{}")
 
-    # --- container.env (BL-050 AP-5 WO-5-B0 M2) ---------------------------
+    # --- container.env ----------------------------------------------------
 
     def test_container_env_is_accepted(self, tooling):
         payload = json.dumps(

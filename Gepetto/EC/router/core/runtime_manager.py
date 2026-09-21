@@ -215,7 +215,7 @@ class RuntimeManager:
         self._state = HeavyState.STOPPED
         self._active_profile: Optional[ProfileConfig] = None
 
-        # Scope-global control facts (BL-143 AP-2B). Both are set EXPLICITLY and
+        # Scope-global control facts. Both are set EXPLICITLY and
         # never inferred from _active_task: that field says whether this process
         # is busy, which is not the same question as whether this Router knows
         # what it controls. Startup begins not knowing.
@@ -340,7 +340,7 @@ class RuntimeManager:
         this process no longer claims, and they are stale rather than merely
         old: AP-4a S5 observed `attempted: 29` still being served next to
         STOPPED/UNRESOLVED, which reads as an operation in flight. Every site
-        that clears `_active_profile` clears these too (BL-143 AP-X).
+        that clears `_active_profile` clears these too.
         """
         self._health_attempted = 0
         self._health_max = 0
@@ -362,7 +362,7 @@ class RuntimeManager:
     def get_status(self) -> dict:
         """Return status dict (HeavyStatus API schema).
 
-        Two axes in one snapshot (BL-143 AP-3): the lifecycle fields, and the
+        Two axes in one snapshot: the lifecycle fields, and the
         control fields read straight off the explicit accessors and the pure
         `can_*` predicates. Read here rather than derived so the UI renders one
         consistent snapshot instead of recomputing control truth from `state`.
@@ -385,7 +385,7 @@ class RuntimeManager:
             "can_start": self.can_start(),
             "can_stop": self.can_stop(),
             "can_refresh": self.can_refresh(),
-            # BL-143 AP-X: WHY the scope is unresolved, not just that it is.
+            # WHY the scope is unresolved, not just that it is.
             # Held here since AP-2B but published only on the refresh response,
             # so an operator who had not just pressed Refresh could see the
             # UNRESOLVED badge and never the reason. Reported only in that
@@ -405,7 +405,7 @@ class RuntimeManager:
         return None
 
     # =========================================================================
-    # Startup Control Reconciliation (BL-143 AP-2B)
+    # Startup Control Reconciliation
     # =========================================================================
 
     # Row outcomes that conclusively say "no live runtime here".
@@ -416,7 +416,7 @@ class RuntimeManager:
     # do not vote. A row that names no workload and is persisted OFF could not
     # be running under any name, so its silence is not uncertainty about the
     # scope — counting it as such let ONE staged `add-instance` row refuse the
-    # Start of every other profile (BL-152 F152-22). Kept as an EXPLICIT set
+    # Start of every other profile. Kept as an EXPLICIT set
     # rather than an omission: the `unknown_action` clause below treats every
     # action it does not recognise as inconclusive, so an action that is merely
     # left out of the first two sets still unresolves the scope.
@@ -499,7 +499,7 @@ class RuntimeManager:
             # readiness is an independent axis, never derived from presence.
             # This is why an idle, fully settled slot reads
             # STOPPED / CONTROLLED / INDETERMINATE, which is the state an
-            # operator meets on every quiet boot (BL-152 F152-18).
+            # operator meets on every quiet boot.
             self._readiness = ReadinessState.INDETERMINATE
             self._instance_id = None
             self._active_profile = None
@@ -621,7 +621,7 @@ class RuntimeManager:
         ) or "scope could not be resolved"
 
     # =========================================================================
-    # Bounded Readiness Evaluation (BL-143 AP-2B WO-6b)
+    # Bounded Readiness Evaluation
     # =========================================================================
 
     # Startup readiness is a BOUNDED question, not the load-time one. A load may
@@ -874,7 +874,7 @@ class RuntimeManager:
         return self._readiness
 
     # =========================================================================
-    # Refresh + Command Availability (BL-143 AP-2B WO-7b)
+    # Refresh + Command Availability
     # =========================================================================
 
     async def refresh(self) -> "RefreshOutcome":
@@ -1080,7 +1080,7 @@ class RuntimeManager:
         path that ignored the injection and always opened the default: harmless
         in `service.py`, where the two are the same database, but it meant a
         manager built against a temp store still reached the operator's, and
-        tests had to rebind it to stay off that file (BL-143 AP-X).
+        tests had to rebind it to stay off that file.
 
         Every call still reads live rather than caching, so a profile added
         after construction is visible without a restart.
@@ -1298,7 +1298,7 @@ class RuntimeManager:
         about the same row at the same instant.
         """
         # ONE import, from the PACKAGE, and deliberately nothing more. The
-        # generator package registers its own emitters (BL-152 AP-4), so this
+        # generator package registers its own emitters, so this
         # is complete on its own and stays complete when a third runtime
         # family is added. The Router must not name a concrete emitter: it
         # asks whether a row generates, and which families exist is the
@@ -1492,7 +1492,7 @@ class RuntimeManager:
 
         async with self._operation_lock:
             try:
-                # BL-152 AP-3B-2b — THE AUTHORITATIVE DEPLOY GATE.
+                # THE AUTHORITATIVE DEPLOY GATE.
                 #
                 # First inside the operation, before resolve and before
                 # cleanup, because both of those have side-effect potential and
@@ -1536,7 +1536,7 @@ class RuntimeManager:
                 # M2: the last check before the destructive Agent call.
                 refusal = await self._start_observation_gate(profile)
                 if refusal is not None:
-                    # WO-7d M2: the gate stays a pure predicate — it observes
+                    # The gate stays a pure predicate — it observes
                     # and answers, it does not touch state. Surfacing the
                     # refusal is the orchestrator's job, alongside every other
                     # outcome it publishes.

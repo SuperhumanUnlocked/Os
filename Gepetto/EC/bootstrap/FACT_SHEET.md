@@ -19,7 +19,7 @@
 
 **Component:** Gepetto.EC.Bootstrap
 **Fact Sheet Version:** v1.1.0
-**Describes Code Version:** v0.1.0-dev (`__version__`), BL-145 AP-4B
+**Describes Code Version:** v0.1.0-dev (`__version__`) · **Verified against:** `27e87165` + the uncommitted BL-152 AP-X closure set
 **Last Updated:** 2026-09-06
 **Maintainer:** Mirko Kubin
 **Status:** Active — decision core, apply, entry wrappers and operator CLI all delivered. The legacy PowerShell launcher no longer exists.

@@ -192,7 +192,7 @@ async def lifespan(app: FastAPI):
     set_runtime_manager(_runtime_manager)
     # The Profiles API needs the manager too: POST /api/profiles/deploy holds
     # the SAME single operation slot Heavy start and stop use, so the two
-    # cannot run at once (BL-152 AP-3B-2c).
+    # cannot run at once.
     set_profiles_runtime_manager(_runtime_manager)
     set_ollama_config(runtimes_config)
 

@@ -12,7 +12,7 @@ Owner: "Mirko Kubin"
 Maturity: "2 - Draft"
 Status: "Active"
 Summary: >
-  BL-143 AP-2B WO-6a: the reconcile_control verdict matrix, commit-before-publish
+  The reconcile_control verdict matrix, commit-before-publish
   ordering on attach, attach from every persisted status against a real migrated
   Registry, the _set_error/_active_task fix with unchanged 409 semantics, and the
   manager-side control attributes (M6 moved to AP-3: the published UI DTO
@@ -226,7 +226,7 @@ class TestVerdictMatrix:
         m = _manager(_RecordingLifecycle())
         assert m.reconcile_control(None) is ControlState.CONTROLLED
 
-    # --- BL-152 AP-7: the row that does not vote --------------------------
+    # --- the row that does not vote ---------------------------------------
 
     def test_a_no_workload_row_does_not_unresolve_the_scope(self):
         """ONE staged `add-instance` row used to refuse the Start of every
@@ -682,7 +682,7 @@ class TestControlFactsArePublishedOnGetStatus:
     to AP-3 and the published UI DTO was to stay untouched in that WO. Those
     negative pins are reversed here deliberately: get_status() is now the single
     producer of both axes, and the UI renders the control facts instead of
-    deriving them (concept AC7/D8). The manager-side accessors below are
+    deriving them. The manager-side accessors below are
     unchanged — this class now asserts that the projection carries them too.
     """
 
@@ -693,7 +693,7 @@ class TestControlFactsArePublishedOnGetStatus:
     CONTROL_KEYS = {
         "control_state", "readiness", "instance_id",
         "can_start", "can_stop", "can_refresh",
-        # BL-143 AP-X: the reason behind an UNRESOLVED scope. Held on the
+        # The reason behind an UNRESOLVED scope. Held on the
         # manager since AP-2B and published only on the refresh response, so
         # an operator who had not just pressed Refresh saw the state and never
         # the cause.

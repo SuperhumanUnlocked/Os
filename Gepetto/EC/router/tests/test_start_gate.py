@@ -12,7 +12,7 @@ Owner: "Mirko Kubin"
 Maturity: "2 - Draft"
 Status: "Active"
 Summary: >
-  BL-143 AP-2B WO-7c: START refusals before any Agent call (unresolved scope,
+  START refusals before any Agent call (unresolved scope,
   reconciling, busy), the pre-start observation gate across all three presences
   with a recording fake Agent, the unverified-cleanup abort, incarnation capture
   after READY and its use by a subsequent stop's identity check, the full happy
@@ -119,7 +119,7 @@ def _store(tmp_path, rows=((PROFILE, "OFF", {}),)):
             context_ui_max=32768,
             capabilities=_CAPABILITIES, model_display_name="Test",
             warmup_timeout_sec=1, runtime_status="OFF",
-            # Complete enough for the vLLM emitter (BL-152 AP-3B-2b). The row
+            # Complete enough for the vLLM emitter. The row
             # used to carry only what the START path reads, which meant
             # `check_generatable` refused it — and once a start is gated on
             # deploy state, a row that cannot generate is refused before it
@@ -735,13 +735,13 @@ class TestHappyPath:
 # ---------------------------------------------------------------------------
 # Structural invariants of the start path
 #
-# The two HEAD-relative pins that used to live here (a `git show` AST compare
-# of five functions, and a `git diff --stat` over six paths) were retired at
-# BL-143 AP-X. They asserted "this WO did not touch that", which is evidence
-# ABOUT a work order rather than a property of the system: they passed or
-# failed depending on what HEAD happened to be, went green the moment their own
-# change was committed, and broke WO-9c for a reason that had nothing to do
-# with the code. What remains below is true of the source alone.
+# The two HEAD-relative pins that used to live here -- a `git show` AST compare
+# of five functions, and a `git diff --stat` over six paths -- are gone. They
+# asserted "this change did not touch that", which is evidence ABOUT a work
+# order rather than a property of the system: they passed or failed depending on
+# what HEAD happened to be, went green the moment their own change was
+# committed, and once broke an unrelated change for a reason that had nothing to
+# do with the code. What remains below is true of the source alone.
 # ---------------------------------------------------------------------------
 
 def _attribute_calls_in_source_order(node: ast.AST) -> list[str]:
@@ -831,7 +831,7 @@ class TestNoStartPathBypassesTheGate:
 
 
 # ---------------------------------------------------------------------------
-# WO-7d M1 — the load endpoint enforces the control truth it publishes
+# The load endpoint enforces the control truth it publishes
 # ---------------------------------------------------------------------------
 
 def _blocked_manager(*, control="CONTROLLED", attached=None, in_flight=False):
@@ -850,7 +850,7 @@ def _blocked_manager(*, control="CONTROLLED", attached=None, in_flight=False):
     manager.get_control_state.return_value = control
     manager.get_attached_profile_id.return_value = attached
     manager.is_operation_in_progress.return_value = in_flight
-    # Permits (BL-152 AP-3B-2b): these cases are about the control-state
+    # Permits: these cases are about the control-state
     # refusals that come BEFORE the deploy check, and a MagicMock would
     # otherwise hand the endpoint a non-awaitable.
     manager.deploy_refusal = AsyncMock(return_value=None)
@@ -963,7 +963,7 @@ class TestLoadRefusesWhatStatusAlreadyRefuses:
 
 
 # ---------------------------------------------------------------------------
-# WO-7d M2 — a task-level refusal reaches the status projection
+# A task-level refusal reaches the status projection
 # ---------------------------------------------------------------------------
 
 class TestTaskRefusalIsVisibleOnStatus:
@@ -1091,7 +1091,7 @@ class TestTaskRefusalIsVisibleOnStatus:
 
 
 # ---------------------------------------------------------------------------
-# WO-7d — the load handler consults the control truth it publishes
+# The load handler consults the control truth it publishes
 # ---------------------------------------------------------------------------
 
 class TestLoadHandlerOrdering:

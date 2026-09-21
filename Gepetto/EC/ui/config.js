@@ -3,7 +3,7 @@
 window.GEPETTO_CONFIG = {
   clientId: "internal_0",
 
-  // BL-152 AP-7 (F152-17) — THE BUILD MARKER. Bump it in the SAME change that
+  // THE BUILD MARKER. Bump it in the SAME change that
   // touches any file under `Gepetto/EC/ui/**`.
   //
   // Why it exists: this UI is static files served by Caddy straight out of the
@@ -28,7 +28,7 @@ window.GEPETTO_CONFIG = {
   //   * an older `config.js` with no marker at all, and a config.js that cannot
   //     be fetched, both read as "nothing to say" and show the operator
   //     nothing. The check may never invent a fault out of its own failure.
-  uiBuild: "2026-09-21.1",
+  uiBuild: "2026-09-21.2",
 
   services: {
     router: {

@@ -2,6 +2,8 @@
 
 Current operating truth for `Gepetto.E3.assessment`. Code wins on implementation detail; `E3_Assessment_Center_Concept.md` owns stable semantics.
 
+**Verified against:** `27e87165` + the uncommitted BL-152 AP-X closure set (2026-09-21)
+
 ---
 
 ## 1. Boundary / authority

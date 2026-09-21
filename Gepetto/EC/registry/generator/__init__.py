@@ -38,7 +38,7 @@ from Gepetto.EC.registry.generator.core import (
 
 # --- Emitter registration is the PACKAGE's job, not the caller's -------------
 #
-# BL-152 AP-4 WO-4a-L1 (F152-09). Registration happens as an import side effect
+# Registration happens as an import side effect
 # of an emitter module, and until now every consumer performed that import
 # itself:
 #
@@ -81,7 +81,7 @@ __all__ = [
     "ReleaseResult",
     # The callable authority on "would this row generate?" — the same
     # verdict `generate_client_release` acts on, askable without writing
-    # anything (BL-152 AP-1).
+    # anything.
     "check_generatable",
     "generate_client_release",
     "verify_specs",

@@ -18,7 +18,7 @@
 # DependsOn: []
 # ---
 """
-EC Profiles — the profile-reconcile composition seam (BL-050 AP-3).
+EC Profiles — the profile-reconcile composition seam.
 
 The package a Registry write notifies, and the package that owns the
 reconciler which converges a client's generated profile release onto its
@@ -31,9 +31,9 @@ authority for what a profile *is*, and it must be able to announce a
 committed change without knowing who converges it. Putting the
 announcement vocabulary in the reconciling package keeps that direction
 one-way — `registry` imports `profiles.contracts`, never the reverse, and
-`persistence` is on neither side of it (concept R14).
+`persistence` is on neither side of it.
 
-PUBLIC SURFACE (BL-152 AP-4, F152-09). `reconcile_client_bundle` is what a
+PUBLIC SURFACE. `reconcile_client_bundle` is what a
 caller outside this package asks for "converge this client's device". It is
 re-exported here so a consumer imports the PACKAGE and not a module inside it:
 the composition of binding load, store lifetime, authority gate and deploy

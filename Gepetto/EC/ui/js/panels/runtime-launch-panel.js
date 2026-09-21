@@ -12,7 +12,7 @@ C4_Level: "Component"
 Owner: "Mirko Kubin"
 Maturity: "4 - Mature"
 Status: "Active"
-Summary: "Per-client accordion orchestrator for RuntimeLaunch. Pure consumer of the ServiceHub RuntimeStatusStore (BL-073 AP-1b): renders from snapshots, subscribes/unsubscribes, store-driven selector lock + D4 states. Owns no status polling and no localStorage."
+Summary: "Per-client accordion orchestrator for RuntimeLaunch. Pure consumer of the ServiceHub RuntimeStatusStore: renders from snapshots, subscribes/unsubscribes, store-driven selector lock + D4 states. Owns no status polling and no localStorage."
 DocID: "a1b2c3d4e5f6789001020304050607a1"
 Visibility: "Visible"
 Calls:
@@ -84,7 +84,7 @@ class RuntimeLaunchPanel {
     this.routerClient = new RouterClient();
     // AccessClient is consumed for the slot list.
     this.accessClient = new AccessClient();
-    // BL-152 AP-4 WO-4c: the client-bundle redeploy transport. The store owns
+    // The client-bundle redeploy transport. The store owns
     // its own RuntimeClient for the read lanes; this one is the panel's, for
     // the one control action it issues directly.
     this.runtimeClient = new RuntimeClient();
@@ -111,11 +111,11 @@ class RuntimeLaunchPanel {
     // Composite keys: `card-${slot}`, `pg-${slot}-${runtime}`.
     this.boundCollapseHandlers = {};
 
-    // BL-152 AP-7 MUST 5: the last change already announced. Compared by
+    // The last change already announced. Compared by
     // sequence, never by content.
     this._lastProfileChangeSeq = 0;
 
-    // BL-152 AP-7 MUST 7 (F152-17): this page's scripts are older than the
+    // This page's scripts are older than the
     // ones on disk. LATCHED — the condition cannot un-happen without a reload,
     // and a hint that came and went would be worse than none.
     this._buildStale = false;
@@ -172,7 +172,7 @@ class RuntimeLaunchPanel {
     }
     this.updateUI();           // initial paint from the current snapshot
 
-    // MUST 7. A tab coming back to the foreground is the moment a stale page is
+    // A tab coming back to the foreground is the moment a stale page is
     // most likely and least noticed: it was hidden across the edit. Paired
     // removal in deactivate — a leaked listener would outlive the panel and
     // write a notice into a card that is no longer rendered.
@@ -236,7 +236,7 @@ class RuntimeLaunchPanel {
   }
 
   /**
-   * Say what the last profile-lane change actually changed (MUST 5).
+   * Say what the last profile-lane change actually changed.
    *
    * THE POINT IS THAT NOBODY ASKED. An operator who completes a Registry row
    * in a terminal has no reason to come back to this tab and press Refresh —
@@ -256,7 +256,7 @@ class RuntimeLaunchPanel {
     if (!change || change.seq === this._lastProfileChangeSeq) return;
     this._lastProfileChangeSeq = change.seq;
 
-    // MUST 7. The rows moving is the best free evidence that SOMEBODY has been
+    // The rows moving is the best free evidence that SOMEBODY has been
     // working on this host, which is when a tab open since yesterday is most
     // likely to be running yesterday's scripts. Not awaited: the message below
     // must not wait on a file fetch.
@@ -701,7 +701,7 @@ class RuntimeLaunchPanel {
   /**
    * Operator-facing text for a failed command.
    *
-   * The server's `detail` IS the message (BL-143 AP-3): the START gate's
+   * The server's `detail` IS the message: the START gate's
    * refusal, the stop that resolved no target, the refresh that raced another
    * operation. A 409 is a refusal with a reason, not an anonymous conflict, so
    * it is shown as such rather than replaced with a fixed literal.
@@ -709,7 +709,7 @@ class RuntimeLaunchPanel {
   _commandFailureText(verb, error) {
     const detail = error && error.detail ? error.detail : null;
     if (error && error.status === 409) {
-      // BL-152 AP-4: a deploy refusal arrives as a structured `detail`. Say
+      // A deploy refusal arrives as a structured `detail`. Say
       // the closed values, not only the sentence — they are what the operator
       // matches against the badge on the profile, and what they can quote to
       // whoever owns the device. The prose stays, because it is the same
@@ -748,7 +748,7 @@ class RuntimeLaunchPanel {
     const hasOverrides = Object.keys(overrides).length > 0;
 
     if (state?.lastResolved?.status !== 'ok' || state?.lastResolved?.validated !== true) {
-      // BL-143 AP-X (smoke finding 3): the gate itself is unchanged — server
+      // The gate itself is unchanged — server
       // truth still decides, and no Start goes out without a validated
       // preview. What changes is what the operator is told. "Unavailable"
       // described a dead end; in practice the preview is simply absent or was
@@ -825,7 +825,7 @@ class RuntimeLaunchPanel {
   }
 
   /**
-   * Refresh: the third control operation (BL-143 AP-3).
+   * Refresh: the third control operation.
    *
    * Re-reconciles the Heavy scope — observe, settle control, evaluate
    * readiness. Operator-triggered only; there is no background loop on either
@@ -841,7 +841,7 @@ class RuntimeLaunchPanel {
     this._beginControl('refresh', `btn-refresh-${slot}-${runtimeId}`);
     try {
       const result = await this.heavyClient.refresh();
-      // MUST 2. `Refreshed: CONTROLLED / readiness INDETERMINATE` was the
+      // `Refreshed: CONTROLLED / readiness INDETERMINATE` was the
       // line an operator read as a fault on a slot that was merely idle. The
       // pair decides the sentence AND the level — `control === 'CONTROLLED'`
       // was never the right test, because an UNRESOLVED scope is a fault under
@@ -854,14 +854,14 @@ class RuntimeLaunchPanel {
         console.info('[RuntimeLaunchPanel] Refresh diagnostics:', result.diagnostics);
       }
 
-      // BL-143 AP-X (smoke finding 3): a preview cached while the Agent was
+      // A preview cached while the Agent was
       // down never renewed itself, so Start kept refusing with "Device launch
       // validation is unavailable" long after the Agent came back. A refresh
       // is the operator saying "look again" — the launch preview is part of
       // what has to be looked at.
       this.renewResolvePreviews();
 
-      // BL-152 AP-4 (concept D3, "Refresh is never stale"). The profile lane
+      // The profile lane
       // is the other half of what has to be looked at: every entry now carries
       // a deploy state derived from what the device reported at the instant it
       // was fetched, and that lane was last filled when the page loaded. Until
@@ -872,7 +872,7 @@ class RuntimeLaunchPanel {
       // new lane; `reloadProfiles` is soft-guarded, so a failed reload leaves
       // the previous lane standing and the refresh still counts.
       //
-      // MUST 6: the ANSWER matters, not just the attempt. F152-22 is exactly
+      // The ANSWER matters, not just the attempt. F152-22 is exactly
       // this call swallowing an HTTP 500 and leaving the old lane standing
       // while the operator read a cheerful "Refreshed" — so a reload that did
       // not replace the lane is now part of what Refresh reports, in the same
@@ -891,7 +891,7 @@ class RuntimeLaunchPanel {
     } finally {
       this._endControl('refresh');
       if (store) store.pokePoll();
-      // MUST 7. Refresh is the operator saying "look again", and the scripts
+      // Refresh is the operator saying "look again", and the scripts
       // running this page are part of what has to be looked at.
       await this.checkBuildMarker();
     }
@@ -918,7 +918,7 @@ class RuntimeLaunchPanel {
       : null;
 
     const head = response?.ok === true ? 'Redeploy converged' : 'Redeploy did not converge';
-    // BL-152 AP-7 MUST 2. `Redeploy converged [ACTIVATED / SYNCED]` opened the
+    // `Redeploy converged [ACTIVATED / SYNCED]` opened the
     // one line an operator reads with two values they cannot act on. Both
     // survive, in `title` — see `_redeployRawValues` — so the sentence is
     // readable AND the enums are still there to be quoted.
@@ -949,11 +949,11 @@ class RuntimeLaunchPanel {
   }
 
   /**
-   * Redeploy ONE client's whole profile bundle (BL-152 D6).
+   * Redeploy ONE client's whole profile bundle.
    *
    * ⚠ This ships a real bundle to a real device over ssh, using the Router's
    * own ambient identity, and it is UNAUTHENTICATED — safe only because the
-   * Router's control surface is loopback-bound (F152-05). Hence the explicit
+   * Router's control surface is loopback-bound. Hence the explicit
    * confirmation, which names the client and says the WHOLE bundle goes.
    *
    * The confirmation follows the one precedent this UI has for a consequential
@@ -981,7 +981,7 @@ class RuntimeLaunchPanel {
     // and the operator must not be able to press this one twice.
     this.updateButtonStates();
 
-    // BL-152 AP-7 MUST 2 + MUST 6. The outcome is DECIDED here and SAID once,
+    // The outcome is DECIDED here and SAID once,
     // below, after the listing reload has answered. It used to be said inside
     // each branch and the reload done afterwards in `finally`, so a reload that
     // failed had no way to reach the sentence — and any message it did add
@@ -1002,11 +1002,11 @@ class RuntimeLaunchPanel {
       raw = e && e.status ? `HTTP ${e.status}` : '';
     } finally {
       this._endControl('redeploy');
-      // MUST 6: ANY completed outcome reloads the listing exactly once, so the
+      // ANY completed outcome reloads the listing exactly once, so the
       // deploy axis stops describing the device as it was before the attempt.
       // A refusal counts: NOT_STATE_ROOT_REGISTRY changed nothing, but the
       // operator is about to read the badges and they must be current. No
-      // timer — the listing costs a bounded device read (F152-08).
+      // timer — the listing costs a bounded device read.
       const reloaded = store ? await store.reloadProfiles() : true;
       const outcome = this._withListingReload(level, text, reloaded);
       this.showFeedback(slot, runtimeId, outcome.level, outcome.text, raw);
@@ -1017,7 +1017,7 @@ class RuntimeLaunchPanel {
   /**
    * The raw closed values behind a redeploy outcome, for the message `title`.
    *
-   * MUST 2: `[ACTIVATED / SYNCED]` left the sentence an operator reads and
+   * `[ACTIVATED / SYNCED]` left the sentence an operator reads and
    * stayed available to the operator quoting it. Both audiences are real and
    * one line cannot serve both — the enums made the sentence unreadable, and
    * dropping them would have taken away the only thing worth pasting into a
@@ -1032,7 +1032,7 @@ class RuntimeLaunchPanel {
   }
 
   /**
-   * MUST 6. Said whenever a listing reload did not answer, in the SAME message
+   * Said whenever a listing reload did not answer, in the SAME message
    * as whatever the operator was told about the action itself.
    *
    * F152-22 is what happens when this goes unsaid: `reloadProfiles()` swallowed
@@ -1067,7 +1067,7 @@ class RuntimeLaunchPanel {
   /** A redeploy that never produced an outcome, told apart by status. */
   _redeployFailureText(error) {
     if (error && error.unsupported) {
-      // MUST 5. The route landed in AP-3B-2c; every older Router 404s. This is
+      // The route landed in AP-3B-2c; every older Router 404s. This is
       // the ordinary state of affairs until the maintenance window, so it
       // reads as information rather than as a fault.
       return 'This Router does not offer redeploy yet — it predates the '
@@ -1123,7 +1123,7 @@ class RuntimeLaunchPanel {
   /**
    * One inline message on a slot's card.
    *
-   * `title` (BL-152 AP-7 MUST 2) is the RAW machine vocabulary behind the
+   * `title` is the RAW machine vocabulary behind the
    * sentence — the enum values, the leg status, the aggregate. The sentence is
    * for the operator deciding what to do; the title is for the same operator
    * quoting the state to whoever owns the Router. Writing the enums into the
@@ -1179,14 +1179,14 @@ class RuntimeLaunchPanel {
   /**
    * Whether the deploy axis refuses a START of the selected profile.
    *
-   * BL-152 AP-4 (concept AC6): ONLY `DEPLOYED` permits. Every other state is a
+   * ONLY `DEPLOYED` permits. Every other state is a
    * refusal, including every flavour of "cannot tell" — starting a runtime
    * whose Spec on the device could not be confirmed is how a start runs
    * against the profile the device happens to hold rather than the one that
    * was asked for. The backend refuses it too; this only stops the operator
    * being offered a button whose answer is already known.
    *
-   * MUST 1: a DTO with no `deploy_state` KEY is an older Router, and there is
+   * A DTO with no `deploy_state` KEY is an older Router, and there is
    * nothing to refuse on — `can_start` alone decides, exactly as before AP-4.
    * A present `null` is the backend saying this row has no deploy axis, which
    * is likewise not a refusal.
@@ -1211,7 +1211,7 @@ class RuntimeLaunchPanel {
   }
 
   /**
-   * Is this page running scripts older than the ones on disk? (MUST 7, F152-17)
+   * Is this page running scripts older than the ones on disk?
    *
    * THE PROBLEM IS THE DEPLOYMENT MODEL, not the browser. `EC/ui` is static
    * files served straight out of the worktree, so an edit is live at the next
@@ -1275,8 +1275,8 @@ class RuntimeLaunchPanel {
     return true;
   }
 
-  //: The one sentence the stale-page hint says. Short on purpose: it is
-  //: permanent, it sits above every card, and the remedy is one word.
+  //: The one sentence the stale-page hint says. Short on purpose: it is:
+  // permanent, it sits above every card, and the remedy is one word.
   get BUILD_STALE_TEXT() {
     return 'The workbench was updated on the server — this page is still '
       + 'running the previous version. Reload the page.';
@@ -1325,7 +1325,7 @@ class RuntimeLaunchPanel {
   }
 
   /**
-   * Renew the launch preview when the Heavy lane comes back (BL-143 AP-X).
+   * Renew the launch preview when the Heavy lane comes back.
    *
    * The second half of smoke finding 3. A refresh is one way the Agent returns;
    * the other is the poll simply succeeding again after a stale window, with
@@ -1447,7 +1447,7 @@ class RuntimeLaunchPanel {
 
       if (lamp) lamp.className = `runtime-lamp ${this.getLampClass(state.state)}`;
       if (profile) {
-        // MUST 4 (F152-21). This used to write the raw `profile_id` while the
+        // This used to write the raw `profile_id` while the
         // first paint wrote the display name, so the same slot said two
         // different things depending on whether a snapshot had landed. Both
         // now go through `activeProfileLabel`, which is also what keeps a
@@ -1472,7 +1472,7 @@ class RuntimeLaunchPanel {
       const accordion = document.getElementById(`rtl-accordion-${slot}`);
       if (!accordion) continue;
 
-      // BL-143 AP-X (smoke finding 1): ONE status readout, in the Active
+      // ONE status readout, in the Active
       // Profile block. The summary line used to carry a second copy of this
       // exact string directly beneath the Start button — the pre-BL placement,
       // kept alive after the control axis started saying the same thing a few
@@ -1563,7 +1563,7 @@ class RuntimeLaunchPanel {
   /**
    * Paint the controls from backend truth.
    *
-   * BL-143 AP-3: the state-name ladder is gone. Start/Stop/Refresh come from
+   * The state-name ladder is gone. Start/Stop/Refresh come from
    * `can_start` / `can_stop` / `can_refresh` through the one shared helper
    * (runtime-control-gating.js), which the renderer's initial paint uses too —
    * there is no second copy to diverge. No button path reads a state name, so
@@ -1589,7 +1589,7 @@ class RuntimeLaunchPanel {
       // input at all: the bundle is every profile this client owns.
       const bundle = window.RuntimeControlGating.decide(store.getActiveHeavy(), {
         stale, busy: this._busyControls,
-        // MUST 1: the same signal `renderButtons` gives the first paint, from
+        // The same signal `renderButtons` gives the first paint, from
         // the same one function, so the two paints cannot offer different
         // answers about the same client.
         bundle: this.classifyBundleSignal(slot),
@@ -1598,7 +1598,7 @@ class RuntimeLaunchPanel {
       if (redeployBtn) {
         redeployBtn.disabled = bundle.disabled;
         redeployBtn.textContent = bundle.label;
-        // WO-4d: the same signal the first paint applied, recomputed from the
+        // The same signal the first paint applied, recomputed from the
         // current profile lane. `className` rather than a classList toggle so
         // this and `renderButtons` produce the identical class string — two
         // spellings of one state is how they drift.
@@ -1693,7 +1693,7 @@ class RuntimeLaunchPanel {
           }
         }
 
-        // BL-143 AP-X: the UNRESOLVED reason, created and removed live.
+        // The UNRESOLVED reason, created and removed live.
         //
         // The initial paint only emits this element when the scope is ALREADY
         // unresolved, and the interesting case is the scope that BECOMES
@@ -1719,7 +1719,7 @@ class RuntimeLaunchPanel {
   }
 
   /**
-   * Inline per-card notices. Priority (BL-143 AP-3):
+   * Inline per-card notices. Priority:
    * stale > unresolved scope > reconciling scope > unattributable-running >
    * reconcile-restored > "other runtime still running" hint.
    *

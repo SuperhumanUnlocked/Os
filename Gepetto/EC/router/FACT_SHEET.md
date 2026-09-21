@@ -2,7 +2,7 @@
 
 **Component:** Gepetto.EC.Router  
 **Fact Sheet Version:** v2.7.0
-**Describes Code Version:** `08e8fd80`
+**Describes Code Version:** `27e87165` + the uncommitted BL-152 AP-X closure set
 **Verified against:** `fd90d2b6` + BL-152 AP-3B-2c
 **Last Updated:** 2026-09-20
 **Maintainer:** Mirko Kubin
@@ -112,6 +112,26 @@ profile — bounded by `DEFAULT_INVENTORY_TIMEOUT = 3.0 s`
 is a ceiling on the ANSWER, not a condition for one — a device that does not
 reply in time yields `UNVERIFIED / AGENT_UNREACHABLE` for its profiles and the
 listing still returns **200** (AC9).
+
+**LIMIT — the deploy axis is checked ON DEMAND, never on a schedule.** A
+`deploy_state` is derived only when something asks: a `GET /api/profiles`
+listing, the operator pressing **Refresh** (which is that same listing), and
+the start gate for the one profile being started. **There is no periodic agent
+poll and no background device health check anywhere in the Router.** Three
+consequences an operator has to know:
+
+* a value on screen is as old as the last listing, not as old as the last
+  second. A device that went down since is still shown as `DEPLOYED` until
+  something re-reads it;
+* nothing detects a device drifting while nobody is looking. Divergence is
+  discovered at the next listing, not when it happens;
+* `GET /api/profiles/token` does **not** close this gap and is not meant to.
+  It watches the REGISTRY rows, at one Registry read and no device call, so it
+  fires when the desired state moves and stays silent when the DEVICE moves.
+
+This is a deliberate ceiling, not a missing feature: the listing costs one
+bounded agent read per device per request, so putting it on a timer would make
+the workbench poll every device forever for an answer nobody asked for.
 
 **The two profile lists stay separate.** This route lists RAW Registry rows and
 looks the verdict up beside them; it is never a filter over the manager's

@@ -13,14 +13,14 @@ class HeavyClient extends GepettoApiClient {
   /**
    * Read the server's own account of a failure off the response body.
    *
-   * BL-143 AP-3: the Router answers a refusal as FastAPI's
+   * The Router answers a refusal as FastAPI's
    * `{"detail": <reason>}` — the START gate's refusal, the stop that resolved
    * no target, the refresh that raced another operation. The old paths built
    * an Error from the status code alone (load) or read a `data.error` key that
    * FastAPI never sends (stop), so every one of those reasons was discarded in
    * transit and the operator saw a generic literal. The reason IS the message.
    *
-   * BL-152 AP-4: a `detail` may also be an OBJECT. The deploy gate refuses a
+   * A `detail` may also be an OBJECT. The deploy gate refuses a
    * start with `{error, profile_id, message, deploy_state, deploy_reason,
    * source_code, field}` (`router/api/heavy.py::_deploy_refusal_detail`), and
    * this function used to test `typeof raw === 'string'` and drop everything

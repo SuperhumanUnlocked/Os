@@ -12,7 +12,7 @@ Owner: "Mirko Kubin"
 Maturity: "2 - Draft"
 Status: "Active"
 Summary: >
-  BL-143 AP-2B WO-7a: canonical stop-target resolution from persisted facts,
+  Canonical stop-target resolution from persisted facts,
   the verified stop sequence on a real migrated Registry (OFF only after a
   confirmed ABSENT), the incarnation-mismatch refusal, the 409 for a stop with
   no target, the _pre_start_cleanup regression, and the AST pin that

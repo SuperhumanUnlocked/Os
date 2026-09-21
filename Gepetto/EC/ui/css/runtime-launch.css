@@ -40,13 +40,13 @@ DependsOn: []
   position: relative;
 }
 
-/* BL-073 D4 — Recovery-stop card: backend reports a running runtime we cannot
+/* Recovery-stop card: backend reports a running runtime we cannot
    attribute. Dashed amber border distinguishes it from the normal solid card. */
 .runtime-card.recovery-unknown {
   border: 1px dashed #ffc107;
 }
 
-/* BL-073 — inline per-card notice (D4 states + reconcile UX). Low-key, matches
+/* Inline per-card notice (D4 states + reconcile UX). Low-key, matches
    the .runtime-feedback chrome. margin-right clears the absolute button band. */
 .rtl-card-notice {
   display: flex;
@@ -67,7 +67,7 @@ DependsOn: []
   color: #e0e8f7;
 }
 
-/* BL-152 AP-7 MUST 7 (F152-17) -- the stale-page hint.
+/* The stale-page hint.
    ABOVE the cards and not inside one: it is true of the whole page and of no
    particular client. Deliberately louder than .rtl-card-notice and with no
    dismiss control -- the page really is running old scripts until it is
@@ -203,7 +203,7 @@ DependsOn: []
   background: #218838;
 }
 
-/* BL-152 AP-4 WO-4c: the client-bundle redeploy. Deliberately the quietest
+/* The client-bundle redeploy. Deliberately the quietest
    button in the row despite being the most consequential one — it ships a
    bundle to a real device, so it must not compete with Start for a hurried
    click. The confirmation, not the colour, is what stands in front of it. */
@@ -216,7 +216,7 @@ DependsOn: []
   background: #3a3520;
 }
 
-/* BL-152 AP-4 WO-4d: at least one profile of this client needs the bundle
+/* At least one profile of this client needs the bundle
    shipped again. No new colour system — this is the same amber the control
    already carries, filled rather than outlined, which is exactly the
    start/idle relationship `.btn-start` already uses in this row. Visible with
@@ -248,7 +248,7 @@ DependsOn: []
   background: #c82333;
 }
 
-/* Refresh — the third control operation (BL-143 AP-3). Deliberately neutral:
+/* Refresh — the third control operation. Deliberately neutral:
    it observes and reconciles, it does not start or stop anything. */
 .runtime-buttons .btn-refresh:not(:disabled) {
   background: #4a5568;
@@ -259,7 +259,7 @@ DependsOn: []
   background: #2d3748;
 }
 
-/* Control axis (BL-143 AP-3) — control_state / readiness / instance_id.
+/* Control axis — control_state / readiness / instance_id.
    Rendered OVER the lifecycle state: an UNRESOLVED scope is invisible in
    `state`, and it is what decides whether commands are offered at all. */
 .control-axis {
@@ -272,7 +272,7 @@ DependsOn: []
   margin-bottom: 0.75rem;
 }
 
-/* BL-143 AP-X: the UNRESOLVED reason. Full width under the badge row, since
+/* The UNRESOLVED reason. Full width under the badge row, since
    a reconciler diagnostic names a profile and an action and does not fit
    beside them. Wraps rather than truncates -- the tail carries the cause. */
 .control-axis .control-diagnostic {
@@ -303,7 +303,7 @@ DependsOn: []
   opacity: 0.85;
 }
 
-/* BL-152 AP-4: the DEPLOY axis of the selected profile. Deliberately the same
+/* The DEPLOY axis of the selected profile. Deliberately the same
    shape as the control axis above -- both are backend truth the UI renders and
    never derives, and giving them one visual language says so. It sits directly
    under the profile dropdown because it describes THAT profile, where the
@@ -344,14 +344,17 @@ DependsOn: []
   opacity: 0.85;
 }
 
-/* BL-152 AP-7 MUST 2. The separator is a TEXT NODE, not this rule -- copying a
-   selection out of the page takes the characters and leaves the stylesheet
-   behind, and `NOT_DEPLOYED PROFILE_ABSENT_ON_DEVICE` pasted into a chat
-   window is one value where there are two. This only makes it quiet enough to
-   read past. */
+/* The separator between the deploy badges is a TEXT NODE, so that a selection
+   copied out of the page carries it: `NOT_DEPLOYED PROFILE_ABSENT_ON_DEVICE`
+   pasted into a chat window is one value where there are two.
+
+   It therefore MUST stay selectable. `user-select: none` here would undo the
+   whole point of using a character instead of CSS spacing -- the dot would be
+   on screen and absent from the clipboard, which is the failure this element
+   exists to prevent. Muting it with colour alone is what makes it quiet enough
+   to read past without taking it out of the copy. */
 .deploy-axis .deploy-sep {
   color: #666;
-  user-select: none;
 }
 
 /* The column a NOT_GENERATABLE refusal names. Monospace because it is a

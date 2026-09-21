@@ -36,7 +36,7 @@ Two properties carry this module, and they are the two that make
     would arrive too late to be useful.
 
   * **Startability.** A row that generates must be a row that can be
-    launched (F152-14). The emitter derives the lifecycle-script names, the
+    launched. The emitter derives the lifecycle-script names, the
     Router refuses a start when the Registry disagrees with them, so a
     disagreement is a generatability refusal rather than a surprise at the
     device.
@@ -197,7 +197,7 @@ class TestAgreesWithTheGenerator:
 
 
 # =====================================================================
-# The lifecycle-script columns must name what is emitted (F152-14)
+# The lifecycle-script columns must name what is emitted
 # =====================================================================
 
 class TestTheScriptColumnsMustNameTheArtefacts:

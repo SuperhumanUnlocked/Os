@@ -19,7 +19,7 @@ Calls: []
 DependsOn: []
 ---
 */
-// Why this file exists (BL-143 AP-3 concept AC7/D8).
+// Why this file exists.
 //
 // Command availability used to be a state-name ladder, written TWICE — once in
 // runtime-launch-panel.js `updateButtonStates()` for the live repaint, once in
@@ -47,7 +47,7 @@ DependsOn: []
 // state is a fact about ONE profile. Folding the second into the first would
 // make a slot-wide flag answer a question it cannot see, and the operator
 // would read "Start unavailable" with no way to learn which profile caused it.
-// `can_start` keeps its meaning exactly (concept P1); this composes with it.
+// `can_start` keeps its meaning exactly; this composes with it.
 
 const RCG_BUSY_LABEL = '…';   // '…' — request in flight
 
@@ -61,11 +61,11 @@ const RuntimeControlGating = {
    * @param {boolean} [opts.stale] - snapshot quality is UNKNOWN_STATUS_STALE
    * @param {Set<string>|null} [opts.busy] - control ids currently in flight
    * @param {boolean} [opts.deployRefused] - the selected profile is not
-   *   verified as DEPLOYED on its device (BL-152 AP-4). Refuses START only:
+   *   verified as DEPLOYED on its device. Refuses START only:
    *   a profile the device cannot confirm is exactly the one an operator most
    *   needs to be able to Stop and Refresh.
    * @param {{state: string}} [opts.bundle] - what the client's whole profile
-   *   bundle needs, as `classifyBundleSignal` reads it (BL-152 AP-7 MUST 1).
+   *   bundle needs, as `classifyBundleSignal` reads it.
    *   Refuses REDEPLOY only. See the note on the return value below.
    * @returns {{start: {disabled: boolean, label: string},
    *            stop: {disabled: boolean, label: string},
@@ -98,7 +98,7 @@ const RuntimeControlGating = {
       };
     };
 
-    // BL-152 AP-4 WO-4c: the client-bundle redeploy. Decided here so there is
+    // The client-bundle redeploy. Decided here so there is
     // still ONE place that answers "is this control offerable", but on
     // different inputs, and deliberately so:
     //
@@ -117,7 +117,7 @@ const RuntimeControlGating = {
     const anyInFlight = !!(busy && busy.size > 0);
     const redeployBusy = !!(busy && busy.has('redeploy'));
 
-    // BL-152 AP-7 MUST 1: no control invites a press whose answer is known.
+    // No control invites a press whose answer is known.
     //
     // A redeploy is idempotent, so the old rule — always offerable — was not
     // unsafe; it was uninformative. When every row of the client is DEPLOYED

@@ -110,7 +110,7 @@ def resolve_field(row: Any, name: str) -> Any:
 #   * 'none' is the explicit-absence token: evidenced to use no parser.
 #   * 'runtime_native_harmony' is retained: GPT-OSS reasoning/tool
 #     handling is runtime-native and the manifest is explicit that no
-#     external parser flag may be invented for it (L231). It is a real
+#     external parser flag may be invented for it. It is a real
 #     evidenced value, not a placeholder.
 #   * Any other non-NULL token is rejected.
 #
@@ -274,7 +274,7 @@ def canonical_runtime_family(value: str | None) -> str | None:
 #     work_quality, response_time_avg -- sedcard: how a model is
 #     DESCRIBED, not how it is launched.
 #
-# quantization is INCLUDED (BL-050 AP-2 WO-2-B1b). It is stored in the
+# quantization is INCLUDED. It is stored in the
 # sedcard block for historical reasons, but it is not a description: it
 # is `qualified.quantization` in the Agent Spec and reaches the command
 # line as the vLLM --quantization flag, so two rows differing only in
@@ -285,12 +285,12 @@ def canonical_runtime_family(value: str | None) -> str | None:
 # block.
 #   * max_context_ui_value, max_context_ui_min, kv_cache_budget_ui_value,
 #     kv_cache_budget_ui_min, kv_cache_dtype_ui_value -- retired legacy UI
-#     columns, DROPPED in migration 012 (BL-152 AP-6). Listed here as
+#     columns, DROPPED in migration 012. Listed here as
 #     history, for the same reason max_seq_len is: their absence from this
 #     set is why they could be dropped without moving a single
 #     profile_revision, and the AP-6 tests assert exactly that.
 #   * max_seq_len -- superseded as the context source by context_ui_max
-#     (BL-050 AP-2 M5) and DROPPED in migration 011 (AP-X). Listed here
+#      and DROPPED in migration 011. Listed here
 #     as history: this set is why it could be dropped at all -- nothing
 #     read it, so nothing digested it, so removing it moves no revision.
 #   * chat_template -- REMOVED at BL-050 AP-5 WO-5-B0 M4. It is a real
@@ -352,7 +352,7 @@ GENERATOR_RELEVANT_PROFILE_FIELDS: frozenset[str] = frozenset({
 # digest for a now-different contract. Narrowing it invalidates them too,
 # and must: v2 and v3 read the same row differently, so they are not
 # allowed to agree on a digest.
-#   v2 -> v3 (AP-5 WO-5-B0): chat_template removed.
+#   v2 -> v3: chat_template removed.
 REVISION_SCHEMA_TAG = "bl050.ap2.v3"
 
 
@@ -390,7 +390,7 @@ def profile_revision(instance: Any) -> str:
 
 
 # ======================================================================
-# cli_flags shape (BL-050 AP-2 WO-2-B2b)
+# cli_flags shape
 # ======================================================================
 
 # cli_flags carries two structurally different kinds of launch fact, and
@@ -406,7 +406,7 @@ def profile_revision(instance: Any) -> str:
 #                Mechanical launch configuration, never CLI flags.
 #
 # The container namespace carries environment facts in two shapes, and the
-# split is about SECRECY, not convenience (BL-050 AP-5 WO-5-B0 M2):
+# split is about SECRECY, not convenience:
 #
 #   env_names -- a NAME whose value the Registry must never hold. Projected
 #                as a bare `--env NAME`, so docker forwards whatever the
@@ -429,7 +429,7 @@ CLI_FLAGS_CONTAINER_KEYS: frozenset[str] = frozenset({"env", "env_names", "mount
 # ever recorded, but a name alone is enough to point at a credential, and
 # recording one invites the next change to record its value beside it.
 #
-# Matching is SEGMENT-wise, not substring (BL-050 AP-2 WO-2-B3 M1): the name
+# Matching is SEGMENT-wise, not substring: the name
 # is split on underscores and a segment must EQUAL a marker. A substring test
 # rejected `TIKTOKEN_RS_CACHE_DIR` — a real, non-secret launch fact — because
 # "TIKTOKEN" contains "TOKEN". Segments keep `HF_TOKEN`, `MY_API_KEY` and
@@ -560,7 +560,7 @@ def validate_cli_flags(value: str | None) -> str | None:
 
 
 # ======================================================================
-# Launch field units, ranges and ordering (BL-152 AP-1)
+# Launch field units, ranges and ordering
 # ======================================================================
 
 # What a launch column's value MEANS, declared beside the column rather
@@ -852,7 +852,7 @@ def validate_launch_fields(row: Any) -> list[FieldViolation]:
 
 
 # ======================================================================
-# Intake writability (BL-152 AP-1)
+# Intake writability
 # ======================================================================
 
 # Which runtime_instances columns an intake path may set, as a POSITIVE
@@ -931,7 +931,7 @@ INTAKE_NOT_WRITABLE: dict[str, str] = {
     #
     # DORMANT, and not the same thing as retired. `chat_template` is a real
     # launch fact with a live writer (`manifest_ingest.py`); what it lacks is
-    # a READER. No emitter projects it (BL-050 AP-5 WO-5-B0 M4) and it is
+    # a READER. No emitter projects it and it is
     # outside the revision digest, so a value written here would change
     # nothing that launches while looking like it had. It survived AP-6's
     # drop for exactly that reason (PL disposition 2026-09-20, F152-11):

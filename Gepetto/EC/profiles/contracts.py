@@ -20,14 +20,14 @@
 # Calls: []
 # DependsOn: []
 # ---
-"""Contracts for the BL-050 trigger seam (concept D5/D10, ruling R14).
+"""Contracts for the BL-050 trigger seam.
 
 Deliberately dependency-free: no Registry import, no `persistence` import,
 no I/O. `EC/registry/tooling.py` imports this module on every write, and a
 contracts module that dragged a store or a config loader in with it would
 put that weight on the Registry's import path for nothing.
 
-Two vocabularies, kept apart on purpose (D10):
+Two vocabularies, kept apart on purpose:
 
     RegistryResult    = COMMITTED            <- EC decided and persisted
     ProfileSyncResult = SYNCED | UNCHANGED | ACTIVATION_UNVERIFIED
@@ -74,7 +74,7 @@ class ProfileSyncStatus(str, Enum):
     The first five are D10's vocabulary. `ACTIVATION_UNVERIFIED` is not a
     failure claim: it says a mutation may have happened and could not be
     confirmed, which is the one state that must never be reported as
-    either success or a bad release (R25).
+    either success or a bad release.
 
     `REGISTRY_COMMITTED_PROFILE_SYNC_FAILED` is the combined operator-facing
     answer required by AC11, and is only ever an aggregate `status` —
@@ -102,7 +102,7 @@ class ProfileChange:
     first one's transaction.
 
     `old_clients` / `new_clients` are separate because the reconciler owes
-    work to both sides of a client move (D5): the client that lost the
+    work to both sides of a client move: the client that lost the
     profile needs a release without it just as much as the one that gained
     it. ADD has an empty `old_clients`, DELETE an empty `new_clients`, and
     a plain field edit has both equal.
@@ -132,7 +132,7 @@ class ProfileChange:
 
         `client_id` is deliberately absent from
         `GENERATOR_RELEVANT_PROFILE_FIELDS` — it is a target dimension, not
-        content, and it must not move `profile_revision` (R21). But a move
+        content, and it must not move `profile_revision`. But a move
         still changes two clients' desired releases: one loses a spec, the
         other gains one, with byte-identical content on both sides. A
         content-only trigger would miss exactly the case D5's `old u new`
@@ -160,7 +160,7 @@ class ProfileChange:
 
         WO-3-B1b's MUST named only the content half —
         `written_fields ∩ GENERATOR_RELEVANT_PROFILE_FIELDS`. That is not
-        enough on its own: `client_id` is deliberately outside that set (R21),
+        enough on its own: `client_id` is deliberately outside that set,
         so a pure client move would announce nothing and leave one client
         shipping a spec it no longer owns while the other never receives it.
         It would also make `old_clients` and `new_clients` two fields that can
@@ -190,7 +190,7 @@ class ClientSyncStatus(str, Enum):
 
       UNBOUND            an EC client with no deployment binding. Not a
                          failure: the profiles are real, the device is not
-                         configured here (D5).
+                         configured here.
       REFUSED            the release did not generate. A local, semantic
                          refusal — the Registry does not hold enough
                          evidence to launch a profile, and shipping a
@@ -210,7 +210,7 @@ class ClientSyncStatus(str, Enum):
                          and not yet finished is in this state by
                          construction, and as REFUSED it made the next
                          `gepetto start` of the whole MainHost exit 3 and
-                         spawn nothing (BL-152 F152-22). Nothing has been
+                         spawn nothing. Nothing has been
                          generated and nothing was ever deployed, so no
                          device can diverge while it stands. It degrades for
                          ROOT_NOT_EXTERNAL's reason and not
@@ -267,7 +267,7 @@ class ClientSyncStatus(str, Enum):
 
 
 #: The fields a profile can be missing and still be merely *unprovisioned*
-#: rather than *unevidenced* (BL-050 AP-3 WO-3-B2b).
+#: rather than *unevidenced*.
 #:
 #: All five are per-HOST operator decisions, not facts about a model:
 #:
@@ -285,7 +285,7 @@ class ClientSyncStatus(str, Enum):
 #:                              convention per host is the whole content of
 #:                              the decision.
 #:
-#: `container_name` joined the set in BL-050 AP-5 (WO-5-B2, PM ruling A) after
+#: `container_name` joined the set in BL-050 AP-5 (PM ruling A) after
 #: WO-5-B1 replayed a real fresh host and found the degrade did not fire: with
 #: only the first two members, a baseline-restored client answered `REFUSED`
 #: (exit 3) rather than `PROVISIONING_REQUIRED` (exit 2), because the
@@ -299,7 +299,7 @@ class ClientSyncStatus(str, Enum):
 #:   start_script / stop_script
 #:                              the names of the files the generator writes
 #:                              for this host's container. They joined the set
-#:                              in BL-152 F152-14 (WO-F14-A), for the reason
+#:                              in BL-152 F152-14, for the reason
 #:                              `container_name` joined it: both are
 #:                              `seedable-local`, both come back NULL from a
 #:                              baseline restore, and once the generator
@@ -314,7 +314,7 @@ class ClientSyncStatus(str, Enum):
 #:
 #: Anything else missing is a column of the ROW rather than of the host, so
 #: the advice is to finish the row and the status is
-#: `PROFILE_COMPLETION_REQUIRED` (BL-152 AP-7). Both degrade; this set decides
+#: `PROFILE_COMPLETION_REQUIRED`. Both degrade; this set decides
 #: only WHICH of the two, which is why it stays a closed enumeration rather
 #: than a rule -- a new required field is a deliberate decision about which
 #: machine its absence sends the operator to.
@@ -455,7 +455,7 @@ class ReconcileHook(Protocol):
     """The post-commit seam: one committed change in, one answer out.
 
     Unlike the snapshot hook beside it, this one **surfaces** its result to
-    the writer instead of swallowing it (R14) — the writer returns it, and
+    the writer instead of swallowing it — the writer returns it, and
     the operator sees both halves of D10. It must never raise to signal a
     sync failure (`ProfileSyncResult.FAILED` says that far better), but the
     writers treat a raise as a failed sync rather than trusting the

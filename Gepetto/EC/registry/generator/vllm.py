@@ -21,7 +21,7 @@
 vLLM emitter — one canonical row -> one Agent Spec + one start script.
 
 The argv form is the one BL-052 actually froze, recovered from the surviving
-freeze container (WO-2-C, `bl052_freeze_containers.docker_inspect.json`):
+freeze container (`bl052_freeze_containers.docker_inspect.json`):
 
     vllm serve <model> --host 0.0.0.0 --port <p> --served-model-name <s>
       --dtype <d> --gpu-memory-utilization <f> --max-model-len <n>
@@ -100,7 +100,7 @@ def start_script_name(row: Any) -> str:
     that compares the Registry's `start_script` column against it. The Device
     Agent resolves a start by this name and the Router refuses a start when
     the column disagrees with it, so a second spelling anywhere would be a
-    profile that deploys and then cannot be launched (F152-14).
+    profile that deploys and then cannot be launched.
     """
     return f"{row.container_name}_start.sh"
 
@@ -327,7 +327,7 @@ class VllmEmitter:
 
     def lifecycle_scripts(self, row: Any) -> dict[str, str]:
         """The two columns that must name what `emit` and `family_files`
-        write. Same expressions, not copies of them (F152-14)."""
+        write. Same expressions, not copies of them."""
         return {
             "start_script": start_script_name(row),
             "stop_script": STOP_SCRIPT_NAME,

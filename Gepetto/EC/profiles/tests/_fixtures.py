@@ -49,7 +49,7 @@ def store(tmp_path, monkeypatch):
 
     The redirect is not a convenience: since BL-152 AP-3B `reconcile_all`
     refuses outright unless the rows it read are the Registry of the ACTIVE
-    state root (F152-01B), and a bare `tmp_path` database is not. Without it
+    state root, and a bare `tmp_path` database is not. Without it
     every suite here would exercise the refusal instead of the reconciler.
 
     Redirecting `registry_db_path` is the same seam

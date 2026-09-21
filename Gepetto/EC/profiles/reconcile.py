@@ -27,7 +27,7 @@
 #   - "Gepetto.Persistence"
 # ---
 
-"""One idempotent reconciler, called from three places (concept D5/D6).
+"""One idempotent reconciler, called from three places.
 
 The post-commit Registry trigger, the productive startup campaign and an
 explicit operator `reconcile` all enter here. That is the point of the
@@ -42,12 +42,12 @@ mechanism. A profile deleted from the Registry disappears from the next release
 because it was never generated into it, not because anything computed a
 deletion.
 
-**The universe** (D5/R15) is `bindings ∪ EC clients`, and the two halves fail
+**The universe** is `bindings ∪ EC clients`, and the two halves fail
 differently:
 
     binding, no EC rows   a real device that should be serving nothing.
                           It gets an EMPTY release, which is a complete
-                          release with zero files (R19) — and deploying it
+                          release with zero files — and deploying it
                           is how a decommissioned client's last profile
                           actually leaves the device.
     EC rows, no binding   UNBOUND. The profiles are real; this machine has
@@ -63,8 +63,8 @@ checkout, or when an operator says `--allow-dev-root` in as many words. A dev
 lane holds test rows; without this gate, running the suite could deploy them to
 a real device.
 
-**Sequential, with a finite budget per client.** Current scope is one Agent
-(R18). No scheduler, no concurrency: clients are processed in sorted order and
+**Sequential, with a finite budget per client.** Current scope is one Agent.
+No scheduler, no concurrency: clients are processed in sorted order and
 a client that times out is classified and the run continues. The alternative —
 stopping at the first unreachable device — would let one offline machine block
 every other client's convergence.
@@ -112,13 +112,13 @@ _DEGRADING = frozenset({
     ClientSyncStatus.UNREACHABLE,
     ClientSyncStatus.ACTIVATION_UNVERIFIED,
     ClientSyncStatus.DEPLOYMENT_BUSY,
-    # BL-050 AP-3 WO-3-B2b. Degrading, not a precondition failure: a host that
+    # Degrading, not a precondition failure: a host that
     # has not been provisioned yet is the NORMAL state of a fresh MainHost, and
     # exit 3 would fail its first boot on the one condition a first boot is
     # guaranteed to have. The operator still has work to do -- the run says so,
     # per profile and per field -- but it is provisioning work, not a repair.
     ClientSyncStatus.PROVISIONING_REQUIRED,
-    # BL-050 AP-3 WO-3-B3 (PM ruling). Degrading, not a precondition failure,
+    # Degrading, not a precondition failure,
     # because the guard HELD: nothing was deployed, nothing is corrupt, and the
     # state root being inside a checkout is the permanent and correct condition
     # of every dev host. Exit 3 here meant every dev host with a binding failed
@@ -127,7 +127,7 @@ _DEGRADING = frozenset({
     # The CLI keeps exit 3 for REFUSED and binding errors: those say the
     # desired state cannot be produced, which no amount of waiting fixes.
     ClientSyncStatus.ROOT_NOT_EXTERNAL,
-    # BL-152 F152-22. Degrading for ROOT_NOT_EXTERNAL's reason rather than
+    # Degrading for ROOT_NOT_EXTERNAL's reason rather than
     # PROVISIONING_REQUIRED's: the guard HELD. Nothing generated, nothing
     # deployed, no device can diverge. A row staged by `add-instance` and not
     # yet completed is the NORMAL intermediate state of the two-step write
@@ -135,7 +135,7 @@ _DEGRADING = frozenset({
     # next `gepetto start` and spawn nothing — a boot refusing over work
     # nobody had started yet.
     ClientSyncStatus.PROFILE_COMPLETION_REQUIRED,
-    # BL-152 AP-3B. Degrading for exactly ROOT_NOT_EXTERNAL's reason: the guard
+    # Degrading for exactly ROOT_NOT_EXTERNAL's reason: the guard
     # HELD, nothing was generated, nothing was deployed and nothing is corrupt.
     # Writing to a database that is not the state root's Registry is also the
     # NORMAL condition of every test and every copy, so a precondition failure
@@ -149,7 +149,7 @@ _DEGRADING = frozenset({
 # The generator's codes for "this column is NULL and I need it". The only
 # refusal codes that can ever be provisioning rather than a real evidence gap.
 #
-# `SCRIPT_NAME_NULL` is the lifecycle-script half (BL-152 F152-14): the
+# `SCRIPT_NAME_NULL` is the lifecycle-script half: the
 # generator refuses a row whose `start_script` / `stop_script` does not name
 # the artefact it writes, and an EMPTY such column is the normal state of a
 # Registry restored from the public baseline. Its sibling
@@ -278,7 +278,7 @@ def reconcile_client(
     identified by `profile_bundle_id`; leaving it on disk would create a
     second copy of the desired state that nothing keeps in step.
     """
-    # ONE import, from the PACKAGE (BL-152 AP-4). Registration is the
+    # ONE import, from the PACKAGE. Registration is the
     # generator's own business now, so a release cannot be built against a
     # half-registered emitter table — which would have produced a bundle that
     # silently omitted a whole runtime family and still looked complete.
@@ -370,7 +370,7 @@ def reconcile_client(
 
 
 def aggregate(results: tuple[ClientSyncResult, ...]) -> ProfileSyncStatus:
-    """Fold per-client legs into the run's single aggregate status (F3).
+    """Fold per-client legs into the run's single aggregate status.
 
     Precedence is worst-first and deliberate: a precondition failure outranks a
     degradation because the two ask different things of the operator. DEGRADED
@@ -406,7 +406,7 @@ def reconcile_all(
 
     `clients` restricts the universe to a named subset — what the trigger hook
     passes when a write touched two clients out of six. Left `None`, the
-    universe is `bindings ∪ {row.client_id}` (D5/R15): both halves matter, and
+    universe is `bindings ∪ {row.client_id}`: both halves matter, and
     taking only the EC half would never send an empty release to a device whose
     last profile was just deleted.
 
@@ -415,7 +415,7 @@ def reconcile_all(
     holds that bundle id. Two runs against an unchanged world therefore report
     only UNCHANGED and UNBOUND — asserted by test, not assumed.
 
-    AUTHORITY GATE (BL-152 AP-3B, F152-01B). Asked once, here, before anything
+    AUTHORITY GATE. Asked once, here, before anything
     is generated: are these rows the Registry of the ACTIVE state root? A
     reconciliation publishes what a database says onto a real device, so the
     database it read has to be the one this host is run from. The question
@@ -537,7 +537,7 @@ def make_reconcile_hook(
 ):
     """Build the post-commit `ReconcileHook` a productive composition wires.
 
-    The factory lives here and never in `persistence` (R14): the hook needs a
+    The factory lives here and never in `persistence`: the hook needs a
     reconciler, a binding loader and a deploy port, and a persistence layer that
     knew about any of those would be the wrong place for all three.
 
@@ -546,7 +546,7 @@ def make_reconcile_hook(
     binding file the operator edited since startup, and a mapping captured once
     would pin the process to whatever was configured when it booted.
 
-    The change's `old_clients ∪ new_clients` is the reconcile set (D5): a client
+    The change's `old_clients ∪ new_clients` is the reconcile set: a client
     move owes work to the client that lost the profile just as much as to the
     one that gained it.
 
@@ -634,7 +634,7 @@ def reconcile_client_bundle(
     imported `BindingError` from `device_agents.deploy.binding` to classify
     what the loader raised, opened its own store and called `reconcile_all`.
     That put binding resolution and its failure vocabulary in an HTTP layer —
-    PL declined to certify the edge (F152-09 #8) — and it meant a second
+    PL declined to certify the edge — and it meant a second
     caller would have had to repeat all four steps correctly.
 
     SCOPE IS THE CLIENT. The reconciler generates the client's COMPLETE
@@ -645,7 +645,7 @@ def reconcile_client_bundle(
     ENTERS THROUGH `reconcile_all`, never `reconcile_client`. The F152-01B
     authority gate — *are these rows the Registry of the active state root?* —
     sits at the top of `reconcile_all` and `reconcile_client` does not pass
-    it. The per-device single-flight (AP-3B-1) applies underneath either way.
+    it. The per-device single-flight applies underneath either way.
 
     BLOCKING, and takes a DB PATH rather than a store. A `sqlite3` connection
     belongs to the thread that made it, and this function is written to be run

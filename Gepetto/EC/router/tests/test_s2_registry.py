@@ -336,7 +336,7 @@ class TestHeavyProfileFields:
 
         The disagreement this test used to stage -- context_ui_max 131072
         against a retired max_seq_len 32768 -- is no longer constructible:
-        migration 011 dropped the second column (AP-X). What survives is the
+        migration 011 dropped the second column. What survives is the
         half that still has content: the projection reads context_ui_max and
         carries a value that is NOT the fixture default, so a hard-coded
         ceiling anywhere in the projection would still fail here."""
@@ -896,7 +896,7 @@ class TestInjectedStoreDiscipline:
 
 
 # =====================================================================
-# BL-152 AP-2 — one unprojectable row is contained, not fatal
+# One unprojectable row is contained, not fatal
 # =====================================================================
 
 GOOD = "vllm-projectable"

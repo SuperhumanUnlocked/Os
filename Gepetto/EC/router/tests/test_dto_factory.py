@@ -130,7 +130,7 @@ class TestFullMapping:
     def test_a_null_ceiling_maps_rather_than_raises(self):
         """The column is nullable and `add-instance` cannot set it. This
         mapper raising on such a row is what took the whole listing down with
-        a 500 (F152-22); it now maps, and the row stays listed."""
+        a 500; it now maps, and the row stays listed."""
         inst = _make_instance(kv_cache_budget_ui_max=None)
         assert runtime_instance_to_profile_dto(inst).kv_cache_budget_ui_max is None
 

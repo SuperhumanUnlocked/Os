@@ -269,7 +269,7 @@ class TestDataSurvivesTheDrop:
 # =====================================================================
 
 class TestEverySurfaceAgrees:
-    """The six descriptions of a row must not diverge (F1)."""
+    """The six descriptions of a row must not diverge."""
 
     def test_dataclass_matches_the_column_list(self):
         assert {f.name for f in fields(RuntimeInstance)} == set(_INSTANCE_COLUMNS)
@@ -616,7 +616,7 @@ class TestTheSuffixIsNotTheSemantics:
         assert "worker_context_ui_value" in _INSTANCE_COLUMNS
 
     def test_chat_template_survives(self, migrated_db):
-        """PL disposition 2026-09-20 (F152-11). It has a live writer in
+        """PL disposition 2026-09-20. It has a live writer in
         manifest_ingest.py and is dormant rather than retired — the change
         that teaches an emitter to read it is the change that activates it,
         and a dropped column could not be activated at all.

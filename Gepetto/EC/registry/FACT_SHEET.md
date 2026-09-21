@@ -21,7 +21,7 @@
 
 **Component:** `Gepetto.EC.Registry`
 **Path:** `Gepetto/EC/registry/`
-**Last refreshed:** 2026-09-20 · **Verified against:** `08e8fd80`
+**Last refreshed:** 2026-09-21 · **Verified against:** `27e87165` + the uncommitted BL-152 AP-X closure set
 
 ---
 
@@ -745,7 +745,7 @@ Subcommands:
 | Command | Purpose |
 |---------|---------|
 | `list` | List all runtime instances |
-| `show <runtime_profile_id>` | Show full detail for one instance |
+| `show <runtime_profile_id>` | Show full detail for one instance. **Renders every provisionable column** — a column a release can refuse over must be readable here |
 | `add-instance <runtime_profile_id> <model_id> <runtime> ...` | Register new instance (Pydantic-validated, FK-checked) |
 | `intake <file> --created-via {assessment\|admin_bootstrap}` | Register a **validated, generatable** instance from one launch-parameter file. See below |
 | `update-instance <runtime_profile_id> [fields]` | Partial update (Pydantic-validated). BL-152 AP-1 added `--dtype` and `--model-revision`: both are canonical launch columns the generator reads and both were updatable in the store all along, so until now the only way to correct either was a hand-written UPDATE against the live database |

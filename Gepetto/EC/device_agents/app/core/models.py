@@ -158,7 +158,7 @@ class OllamaModelsResponse(BaseModel):
     reachable: bool
 
 
-# === Physical Runtime Observation (BL-143) ===
+# === Physical Runtime Observation ===
 #
 # Device-neutral observation contract. Field names and enum values carry NO
 # runtime-technology vocabulary (no docker/container/systemd/spark): the same
@@ -350,7 +350,7 @@ class InfoResponse(BaseModel):
     No status field (liveness lives on /health)."""
     agent_version: Optional[str] = None
     profile_bundle_version: Optional[str] = None
-    # Content identity of the linked profile release (BL-050 AP-4). The deploy
+    # Content identity of the linked profile release. The deploy
     # asks for exactly this after a profiles-only flip; null means the release
     # predates the field, which the caller must treat as "cannot verify" rather
     # than as a mismatch.
@@ -364,7 +364,7 @@ class InfoResponse(BaseModel):
     device_name: Optional[str] = None
 
 
-# === Profile Inventory Models (BL-152 AP-3A) ===
+# === Profile Inventory Models ===
 
 class ProfileInventoryIssueCode(str, Enum):
     """The closed set of reasons a Spec file did not become an inventory entry.
