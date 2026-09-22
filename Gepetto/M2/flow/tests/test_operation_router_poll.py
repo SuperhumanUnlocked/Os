@@ -276,6 +276,49 @@ def test_route_poll_hub_executed_returns_success_with_data() -> None:
     assert result.data["request_id"] == "req-exec"
 
 
+def test_route_poll_hub_mixed_newlines_stays_specific() -> None:
+    """A failed hub row with domain + mixed_newlines polls as that token."""
+    router, _, _ = _make_router(
+        hub_result=OperationResult(
+            operation="get",
+            outcome="failed",
+            request_id="req-mixed",
+            current_status="failed",
+            failure_class="domain",
+            reason="mixed_newlines",
+            details={"client_id": "c1"},
+        ),
+    )
+
+    result = router.route_poll("c1", "req-mixed")
+
+    assert result.outcome == "error"
+    assert result.failure_class == "mixed_newlines"
+    assert result.reason == "mixed_newlines"
+    assert result.failure_class not in ("domain", "operation_failed")
+
+
+def test_route_poll_hub_domain_sentence_stays_domain() -> None:
+    """A coarse domain failure whose reason is a sentence is not retokenized."""
+    router, _, _ = _make_router(
+        hub_result=OperationResult(
+            operation="get",
+            outcome="failed",
+            request_id="req-disk",
+            current_status="failed",
+            failure_class="domain",
+            reason="disk full",
+            details={"client_id": "c1"},
+        ),
+    )
+
+    result = router.route_poll("c1", "req-disk")
+
+    assert result.outcome == "error"
+    assert result.failure_class == "domain"
+    assert result.reason == "disk full"
+
+
 def test_route_poll_hub_rejected_returns_rejected_with_reason() -> None:
     """Hub anchor, current_status=rejected -> outcome=rejected,
     reason propagated verbatim from the Hub.

@@ -308,6 +308,19 @@ def render_lines(lines: tuple[str, ...], newline: str, ends_with_newline: bool) 
     return sep.join(lines) + (sep if ends_with_newline else "")
 
 
+def _project_append_text(content: str, newline: str) -> str:
+    """Re-emit caller text under one already-classified convention.
+
+    LF-normalize with the same substitution `load_snapshot` uses, then
+    `render_lines`, so each terminator is emitted once. A CRLF caller
+    appended to a CRLF target therefore stays CRLF, not ``\\r\\r\\n``.
+    The caller's own final-newline state is kept: append does not add or
+    drop a terminator the caller did not write.
+    """
+    lf = _NON_LF_TERMINATORS.sub("\n", content)
+    return render_lines(split_lines(lf), newline, lf.endswith("\n"))
+
+
 @dataclass(frozen=True, slots=True)
 class FileSnapshot:
     """Everything one read of a file yields. file_ops-internal, never a wire shape.
@@ -1510,15 +1523,16 @@ class FileOperations:
         }
 
     def append_file(self, resolved: ResolvedPath, content: str) -> dict:
-        """Append content to an existing file, BYTE-EXACTLY (FileNotFoundError
-        if absent).
+        """Append content to an existing file (FileNotFoundError if absent).
 
-        BL-084 AP-1 M4. Appending in text mode translated "\\n" to os.linesep,
-        so on Windows appending to an LF file spliced CRLF lines onto it and
-        left the file with two conventions -- which the edit paths then
-        correctly refuse as mixed_newlines. Appending bytes keeps an LF file LF
-        and a CRLF file CRLF, so append can no longer manufacture the very state
-        that blocks a later edit.
+        The caller text adopts the target's newline convention through the
+        same classifier and LF-normalization the edit paths use. An LF target
+        emits LF, a CRLF target emits CRLF once (a CRLF caller is not doubled
+        into ``\\r\\r\\n``), and a MIXED target is refused with
+        ``mixed_newlines`` before any write. A target with no terminator has
+        no convention to adopt, so the caller bytes are written unchanged.
+        ``bytes_written`` counts the caller UTF-8 bytes, not the bytes that
+        landed after that translation.
         """
         abs_path = resolved.absolute
         rel_path = resolved.relative
@@ -1526,9 +1540,27 @@ class FileOperations:
         if not abs_path.exists():
             raise FileNotFoundError(f"Cannot append to non-existent file: {rel_path}")
 
-        with abs_path.open('ab') as f:
-            f.write(content.encode('utf-8'))
+        raw = abs_path.read_bytes()
+        try:
+            decoded = raw.decode('utf-8')
+        except UnicodeDecodeError:
+            # The classifier is defined on decoded UTF-8. Bytes it cannot
+            # decode stay on the historical verbatim append.
+            emitted = content
+        else:
+            newline = detect_newline_convention(decoded)
+            if newline == NEWLINE_MIXED:
+                raise EditReasonError(
+                    _fileops.MIXED_NEWLINES.name,
+                    f"Cannot append to file with mixed line endings: {rel_path}",
+                )
+            if _LINE_TERMINATORS.search(decoded):
+                emitted = _project_append_text(content, newline)
+            else:
+                emitted = content
 
+        with abs_path.open('ab') as f:
+            f.write(emitted.encode('utf-8'))
 
         return {
             "status": "success",

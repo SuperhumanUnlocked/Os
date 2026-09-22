@@ -211,6 +211,7 @@ def shape_edit_result(edit_result: dict[str, Any], limits: Any) -> dict[str, Any
 # router, file_ops and the WriteExecutor all answer target drift with the same
 # word (BL-084 AP-1 M6).
 _STALE_BASE = _fileops.STALE_BASE.name
+_MIXED_NEWLINES = _fileops.MIXED_NEWLINES.name
 
 
 def _fingerprint_tuple(fingerprint: Any) -> Optional[tuple[str, str, int, int]]:
@@ -734,6 +735,10 @@ class OperationRouter:
                        denied/file_not_found with the race marker. That is a
                        registered token with accurate remediation, which a
                        `system.target_gone` fallback would not have been.
+          mixed_newlines
+                       an append onto a mixed-convention target. The same
+                       token the edit paths answer with, kept on the auto
+                       path instead of collapsed into operation_failed.
         """
         reason_code = core.get("reason_code")
         race_diag = {**diagnostics, "race_after_access_check": True}
@@ -743,6 +748,13 @@ class OperationRouter:
                 failure_class=_STALE_BASE,
                 reason=core.get("error"),
                 diagnostics=race_diag,
+            )
+        if reason_code == _MIXED_NEWLINES:
+            return RoutedWriteResult(
+                outcome="error",
+                failure_class=_MIXED_NEWLINES,
+                reason=core.get("reason") or core.get("error"),
+                diagnostics=diagnostics,
             )
         if reason_code == "target_gone":
             return RoutedWriteResult(
@@ -1518,9 +1530,16 @@ class OperationRouter:
                 outcome="expired",
             )
         if current == "failed":
+            # Coarse class stays domain/integrity on the hub record. A
+            # specific FileOps token persisted as the reason is what the
+            # poll wire must show, or the refusal degrades to the coarse
+            # class or to operation_failed.
+            failure_class = op_result.failure_class or _FC_OPERATION_FAILED
+            if op_result.reason == _MIXED_NEWLINES:
+                failure_class = _MIXED_NEWLINES
             return RoutedPollResult(
                 outcome="error",
-                failure_class=op_result.failure_class or _FC_OPERATION_FAILED,
+                failure_class=failure_class,
                 reason=op_result.reason,
             )
 

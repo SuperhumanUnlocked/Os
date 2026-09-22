@@ -175,11 +175,13 @@ def deploy_seam(monkeypatch) -> DeploySpy:
 
 @pytest.fixture
 def quiet_deploy_seam(monkeypatch) -> DeploySpy:
-    """`deploy_seam`, but recording instead of raising.
+    """The complete successful real-reconcile environment.
 
-    For the one case that must observe a SUCCESSFUL convergence — the
-    authoritative Registry — where reaching the port is the expected result
-    rather than the failure.
+    The real hook, reconciler and release generator stay in place. Three
+    host facts are fixed so a dev checkout reaches the deploy port: the
+    binding loader returns the unreachable probe target, the state-root
+    guard answers external, and the deploy port records the call and
+    returns ACTIVATED. Reaching the port is the expected result.
     """
     spy = DeploySpy()
 
@@ -200,6 +202,10 @@ def quiet_deploy_seam(monkeypatch) -> DeploySpy:
     monkeypatch.setattr(
         "Gepetto.EC.registry.cli.load_bindings_or_empty",
         lambda: {"internal_2": UNREACHABLE_TEST_BINDING},
+    )
+    monkeypatch.setattr(
+        "Gepetto.persistence.state_root.is_external_state_root",
+        lambda **_: True,
     )
     return spy
 

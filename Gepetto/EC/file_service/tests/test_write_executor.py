@@ -40,7 +40,7 @@ from unittest.mock import Mock
 import pytest
 
 from Gepetto.EC.contracts.domains import fileops as _fileops
-from Gepetto.EC.file_service.file_ops import FileOperations
+from Gepetto.EC.file_service.file_ops import EditReasonError, FileOperations
 from Gepetto.EC.file_service.write_executor import (
     STALE_BASE_REASON,
     TARGET_GONE_REASON_PREFIX,
@@ -125,6 +125,41 @@ def test_execute_write_calls_file_ops(write_executor, mock_file_ops, temp_dir):
     call_args = mock_file_ops.write_file.call_args[0]
     assert call_args[0].relative == "test.txt"
     assert call_args[1] == "Test Content"
+
+
+def test_append_mixed_newlines_is_not_flattened(write_executor, mock_file_ops, temp_dir):
+    """An append-side mixed_newlines refusal stays that token on both adapters.
+
+    The generic mutate handler files unknown exceptions as
+    operation_failed/domain. This refusal is typed and must not take that path.
+    """
+    mock_file_ops.append_file.side_effect = EditReasonError(
+        _fileops.MIXED_NEWLINES.name,
+        "Cannot append to file with mixed line endings: test.txt",
+    )
+    root = str(temp_dir["workspace_root"])
+    auto = write_executor.execute_from_content(
+        action="append",
+        path="test.txt",
+        current_client_root=root,
+        content="z\n",
+    )
+    assert auto["status"] == "error"
+    assert auto["failure_class"] == _fileops.MIXED_NEWLINES.name
+    assert auto["reason_code"] == _fileops.MIXED_NEWLINES.name
+    assert auto["reason"] == auto["error"]
+
+    payload = temp_dir["payload_dir"] / "req_mixed.txt"
+    payload.write_bytes(b"z\n")
+    pending = write_executor.execute_from_event({
+        "action": "append",
+        "path": "test.txt",
+        "current_client_root": root,
+        "payload_file": str(payload),
+    })
+    assert pending["failure_class"] == _fileops.MIXED_NEWLINES.name
+    assert pending["reason_code"] == _fileops.MIXED_NEWLINES.name
+    assert pending["reason_code"] != "operation_failed"
 
 
 def test_execute_append_prehash_absent_target_gone(write_executor, mock_file_ops, temp_dir):
