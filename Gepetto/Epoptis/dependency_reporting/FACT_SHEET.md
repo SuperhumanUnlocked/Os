@@ -136,6 +136,19 @@ A capability with no consumer import edge is **not probed at all** and carries `
 
 ---
 
+## Watchlist
+
+The manifest's second list. A `dependencies` row records what a thing IS; a
+`watchlist` entry records a condition somebody is waiting for that **no
+comparison axis can express**. Six entries today.
+
+- **Required fields:** `id` (kebab-case, unique), `subject`, `kind`, `condition`, `rationale`, `recorded`. `subject` is either a `dependencies` row id or `null` — a watch about something that is not a row (a transitive package, an alternative we do not use) is legitimate and must say `null` rather than invent a row.
+- **`kind` is a closed vocabulary declared in `meta.watchlist_kinds`,** not in code: `release-threshold | component-threshold | transitive-retirement | maturity`. An undeclared kind refuses the manifest (check `11-watchlist`).
+- **An entry may not carry a verdict.** Check 11 rejects `status`, `verdict`, `met`, `satisfied`, `triggered`, `action`, `due`, `priority`, `severity` outright. The entry says what is being watched for; whether it happened is not this instrument's judgement to make, and a field for it could not be maintained honestly.
+- **Why a watch exists at all:** the upstream axis answers "is the installed version the newest published one". Several real conditions are invisible to that question — a newest release that is still inside an advisory's affected range (`caddy-2-11-5`, `nltk-pathsec-fix-release`), a version that moves while its embedded component does not (`tunnel-client-x-net-0-55-0`), a package nobody can retire by decision (`httpx-transitive-retirement`), a pin that can only be strengthened once upstream publishes at all (`ifbench-pypi-release`), or a maturity nobody may threshold yet (`httpxr-maturity`).
+
+---
+
 ## Gotchas
 
 - **A mapping key written twice is a parse failure, not a last-wins resolution.** Check `1-yaml-parse` loads the manifest through a strict loader, so a duplicate refuses the whole file. It matters here beyond the general reason: check `2-unique-ids` compares ids across the dependencies *list*, so a key duplicated inside one row would collapse before that check could see the collision. The loader is a deliberate local copy rather than an import — Epoptis observes the rest of the system and has no cross-domain edges at all, and one small duplicated loader is cheaper than the first such edge.
@@ -147,6 +160,7 @@ A capability with no consumer import edge is **not probed at all** and carries `
 - **A capability floor is only as current as the code it was read from.** It is re-extracted every run, so a renamed constant or a rewritten comparison changes `floor_status` to `version-dependent-usage-without-parsable-floor` rather than silently keeping the old number.
 - **The capability registry is code, not manifest.** A runtime-bundled capability has no acquisition kind and no upstream channel, so it does not fit a manifest row without a governed schema extension. Adding one is a `capabilities.py` registry entry plus its evidence proof — never a special case in the mechanism.
 - **`uv-world-device-agents` observed on ProArt says nothing about Spark.** `uv.lock` resolves universally; the installed set follows from the projection for platform and interpreter, so a Linux target differs by construction.
+- **A device-world lock refresh without a local sync reports `environment: violates`, and that is the honest reading.** The device `.venv` on the build host is not the deployment; a dependency wave that refreshes `Gepetto/EC/device_agents/uv.lock` and verifies it with `uv lock --check` alone leaves that venv behind its own lock. The verdict then comes out `violates` with `missing: []`, `extraneous: []` and one mismatch per moved package — expected count equal to installed count, every version pair `expected` newer than `installed`. BL-161 AP-2 produced exactly that state on purpose (14 mismatches) and Spark was healthy throughout, because the target syncs from the bundle during activation. Read the mismatch shape before treating a `violates` here as drift: `missing`/`extraneous` non-empty is a different and worse finding. The same cause also shows on the upstream axis — a direct declaration whose installed version is stale reads `behind` even though the lock is current (AP-2: `uvicorn`, `httpx2`).
 - **Bootstrap limit.** Environment observation holds only while the reporter's own runtime prerequisites remain executable. A failed start is a failed observation, never proof of conformity.
 - **The reporter cannot observe itself.** Its runtime dependencies live in the observed `uv-world-root`; a defect in them appears as a crash, not as a row.
 - **`uv tree --preview-features json-output` is an experimental interface.** A schema change degrades the environment check to `unknown`/`parse-failed`, never to an empty expected set. A uv upgrade is the triggering event.
