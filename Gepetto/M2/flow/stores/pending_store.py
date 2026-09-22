@@ -318,8 +318,8 @@ class PendingStore(Protocol):
         The store wraps error + failure_class into a dict shaped
         ``{"error": <error>, "failed_at": <iso>, "failure_class":
         <failure_class>}`` and serialises to result_json internally.
-        When ``reason_code`` is set, that token is stored beside them
-        under the same key. It is not a second failure class.
+        When ``reason_code`` is set, that token is stored beside those
+        fields under its own key. It is not a second failure class.
 
         Args:
             request_id: Target record.
