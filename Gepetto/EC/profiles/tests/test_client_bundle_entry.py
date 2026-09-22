@@ -107,9 +107,15 @@ class TestTheEntryConverges:
         assert port.calls == [CLIENT]
         assert outcome.sync.clients[0].profile_ids == (PROFILE, "vllm-second")
 
-    def test_it_opens_its_own_store_from_the_path(self, seeded):
+    def test_it_opens_its_own_store_from_the_path(self, seeded, monkeypatch):
         """A db PATH, not a store: the caller runs this in a worker thread and
         a `sqlite3` connection belongs to the thread that made it."""
+        # The dev-root guard is a fact about this machine. This case is the
+        # successful convergence, so the root is external for the call only.
+        monkeypatch.setattr(
+            "Gepetto.persistence.state_root.is_external_state_root",
+            lambda **_: True,
+        )
         port = _FakeDeploy()
         outcome = reconcile_client_bundle(
             db_path=str(_db(seeded)), client_id=CLIENT, deploy=port,
