@@ -110,6 +110,7 @@ EXPECTED_IDS = (
     "dev.t0_parallel_policy",
     "dev.quality_engine_surface",
     "dev.worktree_mode_observation",
+    "dev.dev_binary_channel",
 )
 
 
@@ -201,7 +202,11 @@ class TestDevInfraFamilies:
         # one thing a snapshot claims about the machine rather than about content
         # -- the Git file mode it derives from live inode state.
         # AP-2 adds the dedicated validated catalog-map oracle.
-        assert len(DEV_INFRA_FAMILY_IDS) == len(set(DEV_INFRA_FAMILY_IDS)) == 18
+        # Nineteen since BL-161 AP-1b: `dev.dev_binary_channel` claims
+        # `tools/fetch_dev_binaries.py` and `tools/bin/manifest.toml`, the last
+        # unclaimed corner of `tools/` and the one deciding whether an executed
+        # binary is the artifact its audited digest names.
+        assert len(DEV_INFRA_FAMILY_IDS) == len(set(DEV_INFRA_FAMILY_IDS)) == 19
         assert all(catalog.family(family_id).owner == "E3" for family_id in EXPECTED_IDS)
         assert_catalog_owners(catalog)
 

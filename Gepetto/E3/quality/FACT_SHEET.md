@@ -41,13 +41,13 @@ every receipt, so a catalog edit invalidates a plan built before it
 (`planner.py:207-208`, `execution.py:470`).
 
 **Live shape on this branch** (`catalog.py::representative_catalog`, standard context):
-95 Families, 400 declared members (summed across Families), 14 owner boundaries,
+96 Families, 405 declared members (summed across Families), 14 owner boundaries,
 5 provider contexts (`pytest`, `pytest_elevated`, `full_pytest`, `powershell_smoke`,
 `node_test`). The one irrelevant surface is `Gepetto/EC/ui/Gepetto.ico`, a decorative
 favicon. The two machine-consumed documents are `tools/dev-lanes.FACT_SHEET.md` and
 `Gepetto/E3/quality/CATALOG_MAP.md`. The full per-Family map is §10, generated.
 
-Edge quality across those 95: `DERIVABLE_COMPLETE` 47, `INCOMPLETE` 31, `EXPLICIT` 17.
+Edge quality across those 96: `DERIVABLE_COMPLETE` 47, `INCOMPLETE` 31, `EXPLICIT` 18.
 Member roles: `oracle` 226, `wiring` 147, `non_vacuity` 26, `diagnostic` 1
 (`catalog.py::representative_catalog`; counts include optional diagnostic members,
 not just the members bound by a particular plan).

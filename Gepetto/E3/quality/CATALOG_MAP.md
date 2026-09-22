@@ -33,7 +33,7 @@ re-derived structurally and the scope is refutable, both by
 `tests/test_evidence_category.py`.
 
 
-95 Families over 400 members and 14 owner boundaries.
+96 Families over 405 members and 14 owner boundaries.
 
 
 ### E3 — boundary incomplete
@@ -47,6 +47,7 @@ re-derived structurally and the scope is refutable, both by
 | `dev.catalog_map_consistency` | devinfra | **repo_wide** | EXPLICIT | GLOBAL | 2 exact | The generated catalog map matches the live catalog and preserves its validated-document declarations. |
 | `dev.child_sequencing` | devinfra | **bounded** | EXPLICIT | OWNER:E3 | 2 exact | Provenance, interpreter binding, shell resolution, and child execution occur in fail-closed order. |
 | `dev.dependency_surface_preflight` | cross | — | DERIVABLE_COMPLETE | OWNER:E3 | `Gepetto/E3/tests/**` · 18 exact | Dependency-contract changes are detected from the intended branch and require declared maintenance authority; a dependency-contract artifact re-proves that control surface, never the consumer impact of the change it carries. |
+| `dev.dev_binary_channel` | devinfra | **bounded** | EXPLICIT | OWNER:E3 | 3 exact | Every pinned development binary is the artifact its manifest digest names: a single-file entry extracts and verifies its one member, a bundle entry verifies every member's own digest before writing any of them and writes nothing at all if one fails, the entry point must resolve to a member that verified, and --check reports 0/1/2 naming the member at fault without ever repairing it. |
 | `dev.environment_mutation` | devinfra | **bounded** | DERIVABLE_COMPLETE | OWNER:E3 | 2 exact | Central environment fingerprints detect lock, interpreter configuration, and installed-surface mutation without mutating state. |
 | `dev.gate_declaration` | devinfra | **bounded** | DERIVABLE_COMPLETE | OWNER:E3 | 2 exact | Every test execution declares a supported gate and applicable lane before any basetemp or child work. |
 | `dev.gate_evidence_verified` | devinfra | **bounded** | DERIVABLE_COMPLETE | OWNER:E3 | 12 exact | VERIFIED is reached only after candidate identity remains stable and declared gate evidence has been accepted. |

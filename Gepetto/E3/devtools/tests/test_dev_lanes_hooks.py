@@ -28,6 +28,7 @@ from Gepetto.E3.devtools.tests.dev_lanes_harness import (
     _TOOL,
     EXIT_OK,
     _posix_sh,
+    _posix_sh_env,
 )
 
 pytestmark = [
@@ -51,7 +52,7 @@ class TestHookCheckoutContract:
         shell = _posix_sh()
         assert shell is not None, "Git POSIX sh is required for hook smoke"
         syntax = subprocess.run(
-            [shell, "-n", str(hook)], cwd=checkout,
+            [shell, "-n", str(hook)], cwd=checkout, env=_posix_sh_env(),
             capture_output=True, text=True,
         )
         assert syntax.returncode == EXIT_OK, syntax.stdout + syntax.stderr

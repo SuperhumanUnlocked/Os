@@ -71,6 +71,11 @@ DEV_INFRA_FAMILY_IDS: tuple[str, ...] = (
     # changeset stops describing bytes and starts describing the operating
     # system.
     "dev.worktree_mode_observation",
+    # BL-161 AP-1b. The dev-binary channel was the last unclaimed surface in
+    # `tools/`: measured on plan `sha256:f9311496...`, editing the fetcher or its
+    # manifest produced `INCOMPLETE_EDGE` and swept 88 of 95 Families into a
+    # GLOBAL T2 that still executed nothing testing the change.
+    "dev.dev_binary_channel",
 )
 
 # BL-138 AP-7b. `source.py` maps live inode state onto Git's mode vocabulary,
@@ -167,6 +172,14 @@ DRILL_TREE = "Gepetto/E3/tests/**"
 
 OWNERSHIP_INVENTORY = "Gepetto/E3/devtools/ownership_inventory.json"
 OWNERSHIP_RATCHET_TESTS = "Gepetto/E3/devtools/tests/test_ownership_ratchet.py"
+
+# BL-161 AP-1b. The checksum-pinned dev-binary channel: the fetcher, the manifest
+# it is the only reader of, and the module that proves the pair. All three are
+# triggers -- a digest edited in the manifest is exactly as load-bearing as a
+# branch edited in the fetcher, and neither is observable from the other.
+DEV_BINARY_FETCHER = "tools/fetch_dev_binaries.py"
+DEV_BINARY_MANIFEST = "tools/bin/manifest.toml"
+DEV_BINARY_TESTS = "Gepetto/E3/devtools/tests/test_fetch_dev_binaries.py"
 
 # BL-138 AP-10 WO-B, PL ownership invariant. Every newly collected node must be
 # Family-owned before acceptance, and the ratchet is what measures that -- but
@@ -728,5 +741,47 @@ def devinfra_families() -> tuple[EvidenceFamily, ...]:
             # (`test_source_modes.py:165`), so a symlink-mode file added
             # anywhere -- product included -- changes its verdict.
             observation_scope=ObservationScope.REPO_WIDE,
+        ),
+        # BL-161 AP-1b. `tools/` had one unclaimed corner left, and it was the one
+        # that decides whether a binary this repository executes is the artifact
+        # its audited digest names. The gap was not theoretical: AP-1's own WO-1b
+        # plan (`sha256:f9311496...`) reported `INCOMPLETE_EDGE` on
+        # `tools/fetch_dev_binaries.py` and `tools/bin/manifest.toml`, broadened to
+        # GLOBAL over 95 Families, dragged in an elevated batch nothing had
+        # triggered -- and among all of it ran no test of the fetcher, because none
+        # existed.
+        #
+        # A non-package path is a first-class trigger here and always has been:
+        # `dev.shell_python_identity` and `dev.gate_declaration` already trigger on
+        # `tools/lane-exec.ps1`, and `dev.mutation_sentinel` on the whole
+        # `dev-lanes` controller set. What was missing was the oracle, not the form.
+        #
+        # EXPLICIT rather than DERIVABLE_COMPLETE: the channel is exactly these two
+        # files plus the module that proves them: no naming rule derives the set,
+        # and a third file joining the channel must be added here deliberately.
+        # BOUNDED: the oracle builds its own fixture archive in `tmp_path` and
+        # redirects the script's `BIN` there, so it observes nothing of the live
+        # repository except the one module it imports by path.
+        _family(
+            "dev.dev_binary_channel",
+            "Every pinned development binary is the artifact its manifest digest names: a single-file entry extracts and verifies its one member, a bundle entry verifies every member's own digest before writing any of them and writes nothing at all if one fails, the entry point must resolve to a member that verified, and --check reports 0/1/2 naming the member at fault without ever repairing it.",
+            "dev_binary_channel",
+            (DEV_BINARY_FETCHER, DEV_BINARY_MANIFEST, DEV_BINARY_TESTS),
+            EdgeQuality.EXPLICIT,
+            (
+                _member(f"{DEV_BINARY_TESTS}::TestSingleFileEntry"),
+                _member(f"{DEV_BINARY_TESTS}::TestBundleEntry"),
+                _member(f"{DEV_BINARY_TESTS}::TestVerifyExitCodes"),
+                _member(f"{DEV_BINARY_TESTS}::TestBundleWritesNothingOnAMismatch"),
+                # Every other member here asserts a refusal, and a verifier that
+                # refused everything would satisfy them all. This one pins the
+                # hinge: the same member verified, flipped by one bit, verified
+                # again.
+                _member(
+                    f"{DEV_BINARY_TESTS}::TestDigestCheckIsLoadBearing",
+                    role=MemberRole.NON_VACUITY,
+                ),
+            ),
+            non_vacuity_required=True,
         ),
     )

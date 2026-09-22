@@ -41,7 +41,10 @@ CATALOG_OWNERS: frozenset[str] = frozenset({
 OWNER_BOUNDARY_SHAPE: dict[str, tuple[int, bool]] = {
     "S1": (18, False),
     "M2": (34, True),
-    "E3": (27, False),
+    # 27 -> 28 at BL-161 AP-1b for `dev.dev_binary_channel`. Growth of the
+    # blocking set is the expected direction; `complete` is the half that may
+    # not move, and it has not.
+    "E3": (28, False),
 }
 
 

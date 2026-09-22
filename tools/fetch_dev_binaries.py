@@ -12,6 +12,19 @@ EXIT 0 = every binary present and verified. EXIT 1 = --check found one missing. 
 SHA-256 mismatch. A mismatch is never repaired automatically: the file is left where it is and
 the run stops, because a wrong digest means the asset is not the one that was audited.
 
+Two entry shapes (BL-161 AP-1). A SINGLE-FILE entry names one `exe` and one `exe_sha256`, and
+optionally one `archive_member` to lift out of a zip. A BUNDLE entry names `bundle_dir` plus
+`archive_members` -- several members of one asset, each with its own sha256 -- and carries no
+`exe_sha256`, because every digest it needs already lives once in `archive_members`; its `exe`
+names the bundle's entry point relative to tools/bin/. A bundle exists because some tools are
+not one file: POSIX sh needs its msys runtime and the coreutils the hooks call, and a shell
+without them would verify clean and then fail at the first `date`.
+
+Bundle members are digest-checked IN FULL BEFORE ANY of them is written, so a tampered member
+cannot leave a half-extracted bundle on disk that the next --check would report as merely
+"missing" something. Member digests are verified only after the enclosing asset's own digest
+has passed, never instead of it.
+
 The binaries are gitignored; only this script and manifest.toml are tracked. Runtime binaries
 belong under Gepetto/EC/Tools/, never here (PL ruling 2026-09-10).
 """
@@ -20,7 +33,7 @@ import sys
 import tomllib
 import urllib.request
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 BIN = Path(__file__).resolve().parent / "bin"
 
@@ -31,8 +44,38 @@ def _sha256(path):
             digest.update(chunk)
     return digest.hexdigest()
 
+def _members(entry):
+    """[(path_in_archive, destination, sha256)] for a bundle entry, [] for a single-file one.
+
+    Each member keeps its archive-relative path under BIN/<bundle_dir>/ -- it is NOT flattened
+    to a basename. That layout is load-bearing, not cosmetic: msys derives its virtual root
+    from where msys-2.0.dll sits (two levels up from the dll), and then looks for programs on
+    /usr/bin:/bin under that root. Flattened into BIN/<bundle_dir>/, the dll would put the root
+    at BIN/ and every one of sh's own utilities would fall outside the search path -- measured,
+    BL-161 AP-1: `uname: command not found`, and the same for date, tr and cat. Kept at
+    usr/bin/, the root lands on BIN/<bundle_dir>/ and the shell finds its siblings.
+    """
+    specs = entry.get("archive_members")
+    if not specs:
+        return []
+    root = BIN / entry["bundle_dir"]
+    return [(s["path"], root / PurePosixPath(s["path"]), s["sha256"]) for s in specs]
+
 def _verify(entry):
-    """(ok, message) for the executable currently on disk."""
+    """(ok, message) for what this entry should have on disk right now."""
+    members = _members(entry)
+    if members:
+        for _, destination, expected in members:
+            if not destination.is_file():
+                return False, "MISSING %s" % destination.name
+            got = _sha256(destination)
+            if got != expected:
+                return False, "MISMATCH %s sha256=%s..." % (destination.name, got[:16])
+        # The entry point is what every consumer actually invokes, so a manifest whose `exe`
+        # does not name one of the members it just verified is a defect, not a fetch problem.
+        if not (BIN / entry["exe"]).is_file():
+            return False, "MISSING %s" % entry["exe"]
+        return True, "OK"
     exe = BIN / entry["exe"]
     if not exe.is_file():
         return False, "MISSING"
@@ -40,6 +83,24 @@ def _verify(entry):
     if got != entry["exe_sha256"]:
         return False, "MISMATCH exe sha256=%s..." % got[:16]
     return True, "OK"
+
+def _extract_bundle(archive_path, members):
+    """Read every member, digest it, and only then write any of them. Error string or None."""
+    payloads = []
+    with zipfile.ZipFile(archive_path) as archive:
+        for name, destination, expected in members:
+            try:
+                blob = archive.read(name)
+            except KeyError:
+                return "MEMBER ABSENT %s not in %s" % (name, archive_path.name)
+            got = hashlib.sha256(blob).hexdigest()
+            if got != expected:
+                return "MEMBER MISMATCH %s expected=%s... got=%s..." % (name, expected[:16], got[:16])
+            payloads.append((destination, blob))
+    for destination, blob in payloads:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(blob)
+    return None
 
 def _fetch(entry):
     """Download, verify the archive digest, extract. Returns an error string or None."""
@@ -51,6 +112,13 @@ def _fetch(entry):
     got = _sha256(tmp)
     if got != entry["sha256"]:
         return "DOWNLOAD MISMATCH %s expected=%s... got=%s..." % (tmp.name, entry["sha256"][:16], got[:16])
+    members = _members(entry)
+    if members:
+        error = _extract_bundle(tmp, members)
+        if error:
+            return error
+        tmp.unlink()
+        return None
     member = entry.get("archive_member")
     if member:
         with zipfile.ZipFile(tmp) as archive:
