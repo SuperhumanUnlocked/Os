@@ -45,13 +45,17 @@ from Gepetto.EC.profiles.contracts import (
     ProfileSyncStatus,
 )
 
-# The D8 primitive result classes, named on the port itself (F2). Read off the
+# The D8 primitive result classes, named on the port itself. Read off the
 # module rather than restated, so this list cannot drift from the source.
 _DEPLOY_CLASSES = (
     ops.ACTIVATED,
     ops.UNCHANGED,
     ops.UNREACHABLE,
     ops.DEPLOYMENT_BUSY,
+    # A port class even though no remote call is made: the port
+    # is what holds the device lock, so it is the only layer that can know it
+    # was already held.
+    ops.DEPLOY_IN_PROGRESS,
     ops.INVALID_RELEASE_ROLLED_BACK,
     ops.ROLLBACK_FAILED,
     ops.ACTIVATION_UNVERIFIED,
@@ -67,26 +71,37 @@ class TestVocabularyStaysInStepWithTheDeployPort:
         assert ClientSyncStatus(deploy_class)
 
     def test_the_reconcilers_own_classes_are_not_deploy_classes(self):
-        """UNBOUND, REFUSED and ROOT_NOT_EXTERNAL all mean *no remote call was
-        made*. If one of them ever came back from the port it would mean the
-        port had made a call and then claimed it had not."""
+        """These are decided BEFORE the port is entered at all — the
+        reconciler has not called it and will not. If one of them ever came
+        back from the port it would mean the port had answered a question it
+        was never asked.
+
+        The line is who decides, not whether a remote call happened:
+        `DEPLOY_IN_PROGRESS` also means no call was made, and it is a port
+        class because the port is what holds the lock and therefore the only
+        layer that can observe it held.
+        """
         local = {
             ClientSyncStatus.UNBOUND,
             ClientSyncStatus.REFUSED,
             ClientSyncStatus.PROVISIONING_REQUIRED,
+            ClientSyncStatus.PROFILE_COMPLETION_REQUIRED,
             ClientSyncStatus.ROOT_NOT_EXTERNAL,
+            ClientSyncStatus.NOT_STATE_ROOT_REGISTRY,
             ClientSyncStatus.FAILED,
         }
         assert not {s.value for s in local} & set(_DEPLOY_CLASSES)
 
     def test_the_two_sets_together_are_the_whole_enum(self):
         """No third category can appear unnoticed: every member is either a
-        deploy class carried through, or one of the four decided here."""
+        deploy class carried through, or one decided by the reconciler."""
         accounted = set(_DEPLOY_CLASSES) | {
             ClientSyncStatus.UNBOUND.value,
             ClientSyncStatus.REFUSED.value,
             ClientSyncStatus.PROVISIONING_REQUIRED.value,
+            ClientSyncStatus.PROFILE_COMPLETION_REQUIRED.value,
             ClientSyncStatus.ROOT_NOT_EXTERNAL.value,
+            ClientSyncStatus.NOT_STATE_ROOT_REGISTRY.value,
             ClientSyncStatus.FAILED.value,
         }
         assert {s.value for s in ClientSyncStatus} == accounted
@@ -127,6 +142,9 @@ class TestConverged:
             (ClientSyncStatus.UNBOUND, False),
             (ClientSyncStatus.REFUSED, False),
             (ClientSyncStatus.PROVISIONING_REQUIRED, False),
+            # Degrading, and still not converged: nothing was generated, so
+            # the device holds whatever it held before.
+            (ClientSyncStatus.PROFILE_COMPLETION_REQUIRED, False),
             (ClientSyncStatus.ROOT_NOT_EXTERNAL, False),
             (ClientSyncStatus.UNREACHABLE, False),
             (ClientSyncStatus.DEPLOYMENT_BUSY, False),
@@ -141,7 +159,7 @@ class TestConverged:
 
     def test_an_unverified_activation_is_never_converged(self):
         """Treating it as success is how an unverified activation becomes an
-        unnoticed one (R25)."""
+        unnoticed one."""
         assert ClientSyncStatus.ACTIVATION_UNVERIFIED.converged is False
 
 

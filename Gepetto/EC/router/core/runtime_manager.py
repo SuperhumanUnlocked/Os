@@ -39,7 +39,11 @@ from typing import TYPE_CHECKING, Optional
 
 import httpx2
 
-from ..config.runtimes_loader import _instance_to_profile
+from ..config.runtimes_loader import (
+    ProfileProjectionIssue,
+    _instance_to_profile,
+    project_heavy_profiles,
+)
 from ..config.runtimes_schema import (
     ControlState,
     HeavyState,
@@ -59,6 +63,12 @@ from ._health import (
     health_poll,
     warmup,
 )
+from ._inventory import (
+    DEFAULT_INVENTORY_TIMEOUT,
+    InventoryRead,
+    InventoryStatus,
+    read_profile_inventory,
+)
 from ._observation import (
     PresenceState,
     ReadinessState,
@@ -66,12 +76,26 @@ from ._observation import (
     observe_runtime,
 )
 from ._reconciler import reconcile_heavy_scope
+from .deploy_state import (
+    DeployState,
+    deploy_refusal_payload,
+    deploy_refusal_text,
+    derive_deploy_state,
+)
 
 if TYPE_CHECKING:
     from Gepetto.EC.registry.runtime_lifecycle_store import RuntimeLifecycleStore
     from Gepetto.EC.registry.store import RegistryStore
 
 logger = logging.getLogger(__name__)
+
+
+class OperationInProgress(Exception):
+    """The single operation slot is held by something else.
+
+    Raised before any work is attempted, so a caller that sees it knows
+    nothing was started and nothing needs undoing.
+    """
 
 # Persisted statuses that claim something should be running, and therefore
 # make a row a candidate for the canonical stop target.
@@ -153,6 +177,7 @@ class RuntimeManager:
         registry_store: Optional["RegistryStore"] = None,
         lifecycle_store: Optional["RuntimeLifecycleStore"] = None,
         observe=None,
+        read_inventory=None,
     ):
         """
         Initialize RuntimeManager.
@@ -166,6 +191,14 @@ class RuntimeManager:
         only by the readiness path's process-loss re-observation. Injected so a
         test can supply one; defaults to the typed observer bound to this
         manager's agent_url, so no new configuration is introduced.
+        read_inventory: async (agent_url, *, timeout) -> InventoryRead, the
+        device's profile inventory. Injected for the same reason `observe` is,
+        and it matters more: since BL-152 AP-3B-2b the START PATH reads it and
+        since AP-4 the PROFILE LISTING does too, so a test that drives
+        `load_profile` or `GET /api/profiles` without supplying one would open
+        a socket to whatever `agent_url` names.
+        `TestTheDeviceReadingPathsCannotReachTheNetwork` makes omitting it a
+        test failure rather than a habit.
         """
         self.config = config
         self._agent_url = agent_url
@@ -174,11 +207,15 @@ class RuntimeManager:
         self._observe = observe if observe is not None else partial(
             observe_runtime, agent_url
         )
+        self._read_inventory = (
+            read_inventory if read_inventory is not None
+            else read_profile_inventory
+        )
 
         self._state = HeavyState.STOPPED
         self._active_profile: Optional[ProfileConfig] = None
 
-        # Scope-global control facts (BL-143 AP-2B). Both are set EXPLICITLY and
+        # Scope-global control facts. Both are set EXPLICITLY and
         # never inferred from _active_task: that field says whether this process
         # is busy, which is not the same question as whether this Router knows
         # what it controls. Startup begins not knowing.
@@ -202,6 +239,18 @@ class RuntimeManager:
         self._host_exiting = False
 
         self._warnings: list[dict] = []
+
+        # Rows the last Heavy projection pass refused, and why. Empty until
+        # the first live read: this is not boot state carried forward, it is
+        # the result of the most recent pass, and the accessor below never
+        # hands it back without running one.
+        self._profile_projection_issues: tuple[ProfileProjectionIssue, ...] = ()
+
+        # The deploy verdict that last refused a start, or None. Typed, so a
+        # reader branches on a member of a closed set instead of parsing the
+        # `_last_error` text beside it. Replaced on every refusal and cleared
+        # by a start that gets through; it is not history.
+        self._last_deploy_refusal = None
 
         self._effective_max_seq_len: Optional[int] = None
 
@@ -291,7 +340,7 @@ class RuntimeManager:
         this process no longer claims, and they are stale rather than merely
         old: AP-4a S5 observed `attempted: 29` still being served next to
         STOPPED/UNRESOLVED, which reads as an operation in flight. Every site
-        that clears `_active_profile` clears these too (BL-143 AP-X).
+        that clears `_active_profile` clears these too.
         """
         self._health_attempted = 0
         self._health_max = 0
@@ -313,7 +362,7 @@ class RuntimeManager:
     def get_status(self) -> dict:
         """Return status dict (HeavyStatus API schema).
 
-        Two axes in one snapshot (BL-143 AP-3): the lifecycle fields, and the
+        Two axes in one snapshot: the lifecycle fields, and the
         control fields read straight off the explicit accessors and the pure
         `can_*` predicates. Read here rather than derived so the UI renders one
         consistent snapshot instead of recomputing control truth from `state`.
@@ -336,7 +385,7 @@ class RuntimeManager:
             "can_start": self.can_start(),
             "can_stop": self.can_stop(),
             "can_refresh": self.can_refresh(),
-            # BL-143 AP-X: WHY the scope is unresolved, not just that it is.
+            # WHY the scope is unresolved, not just that it is.
             # Held here since AP-2B but published only on the refresh response,
             # so an operator who had not just pressed Refresh could see the
             # UNRESOLVED badge and never the reason. Reported only in that
@@ -356,13 +405,22 @@ class RuntimeManager:
         return None
 
     # =========================================================================
-    # Startup Control Reconciliation (BL-143 AP-2B)
+    # Startup Control Reconciliation
     # =========================================================================
 
     # Row outcomes that conclusively say "no live runtime here".
     _CONCLUSIVE_ABSENT_ACTIONS = frozenset({"NOOP_OFF", "WROTE_OFF"})
     # Row outcomes that mean the scope could not be resolved at all.
     _INCONCLUSIVE_ACTIONS = frozenset({"NO_WRITE_INDETERMINATE", "WRITE_FAILED"})
+    # Row outcomes that say nothing about the slot either way, and therefore
+    # do not vote. A row that names no workload and is persisted OFF could not
+    # be running under any name, so its silence is not uncertainty about the
+    # scope — counting it as such let ONE staged `add-instance` row refuse the
+    # Start of every other profile. Kept as an EXPLICIT set
+    # rather than an omission: the `unknown_action` clause below treats every
+    # action it does not recognise as inconclusive, so an action that is merely
+    # left out of the first two sets still unresolves the scope.
+    _NON_VOTING_ACTIONS = frozenset({"NO_WORKLOAD"})
 
     def get_control_state(self) -> ControlState:
         """Scope-global control state. Explicit, never derived."""
@@ -398,9 +456,20 @@ class RuntimeManager:
           - no live row, every row conclusive                         -> STOPPED, CONTROLLED
           - anything inconclusive, or more than one live row          -> UNRESOLVED
 
+        NON-VOTING ROWS ARE DROPPED FIRST. `NO_WORKLOAD` says the row names
+        nothing observable and the Registry agrees nothing ever ran under it,
+        so it is not evidence about the slot in either direction. It is
+        excluded from the verdict and from the diagnostic — it still reaches
+        the operator through `_refresh_outcome`, which reports every row.
+        A scope consisting ONLY of such rows is CONTROLLED for the same reason
+        an empty scope is: every row that could be running was accounted for.
+
         Returns the settled ControlState. Never raises.
         """
-        rows = list(results or ())
+        rows = [
+            r for r in (results or ())
+            if r.action.value not in self._NON_VOTING_ACTIONS
+        ]
 
         alive = [r for r in rows if r.action.value == "NO_WRITE_ALIVE"]
         inconclusive = [r for r in rows if r.action.value in self._INCONCLUSIVE_ACTIONS]
@@ -424,6 +493,13 @@ class RuntimeManager:
             # Every row answered, and every answer was "not here".
             self._control_state = ControlState.CONTROLLED
             self._control_diagnostic = None
+            # Nothing is attached, so there is no workload for readiness to be
+            # a statement about. NOT_READY would claim a subject that does not
+            # exist — it means "attached and known not to be serving" — and
+            # readiness is an independent axis, never derived from presence.
+            # This is why an idle, fully settled slot reads
+            # STOPPED / CONTROLLED / INDETERMINATE, which is the state an
+            # operator meets on every quiet boot.
             self._readiness = ReadinessState.INDETERMINATE
             self._instance_id = None
             self._active_profile = None
@@ -545,7 +621,7 @@ class RuntimeManager:
         ) or "scope could not be resolved"
 
     # =========================================================================
-    # Bounded Readiness Evaluation (BL-143 AP-2B WO-6b)
+    # Bounded Readiness Evaluation
     # =========================================================================
 
     # Startup readiness is a BOUNDED question, not the load-time one. A load may
@@ -798,7 +874,7 @@ class RuntimeManager:
         return self._readiness
 
     # =========================================================================
-    # Refresh + Command Availability (BL-143 AP-2B WO-7b)
+    # Refresh + Command Availability
     # =========================================================================
 
     async def refresh(self) -> "RefreshOutcome":
@@ -1004,12 +1080,18 @@ class RuntimeManager:
         path that ignored the injection and always opened the default: harmless
         in `service.py`, where the two are the same database, but it meant a
         manager built against a temp store still reached the operator's, and
-        tests had to rebind it to stay off that file (BL-143 AP-X).
+        tests had to rebind it to stay off that file.
 
         Every call still reads live rather than caching, so a profile added
         after construction is visible without a restart.
 
         Returns empty list if Registry is unavailable (fail-closed).
+
+        A row that cannot be projected does not empty this list: the shared
+        pass isolates that row, records why, and returns every profile that
+        did project. One malformed row used to abort the whole read, so a
+        single bad value made the Router answer "no profiles" — a lie the
+        caller had no way to tell from an empty Registry.
         """
         from Gepetto.EC.registry.store import RegistryStore
 
@@ -1022,16 +1104,18 @@ class RuntimeManager:
                     all_instances = store.list_instances()
         except Exception as e:
             logger.warning("Registry DB unavailable for profile read: %s", e)
+            # No rows were read, so no row was refused. Keeping the previous
+            # pass's issues here would turn the snapshot into history and
+            # report a row that nothing has looked at since.
+            self._profile_projection_issues = ()
             return []
 
-        profiles = []
-        for inst in all_instances:
-            if inst.runtime == "ollama":
-                continue
-            profile = _instance_to_profile(inst, runtime_target)
-            if profile is not None:
-                profiles.append(profile)
-        return profiles
+        projection = project_heavy_profiles(all_instances, runtime_target)
+        # Replace, never extend: the snapshot describes THIS pass, so a row
+        # repaired since the last one loses its issue here rather than keeping
+        # it until something remembers to clear it.
+        self._profile_projection_issues = projection.issues
+        return list(projection.profiles)
 
     def _find_profile(self, profile_id: str) -> Optional[ProfileConfig]:
         """Find profile by ID (live read from Registry)."""
@@ -1043,6 +1127,204 @@ class RuntimeManager:
     def get_profiles(self) -> list[ProfileConfig]:
         """Return all configured Heavy profiles (live read from Registry)."""
         return self._get_live_profiles()
+
+    def get_profile_projection_issues(self) -> tuple[ProfileProjectionIssue, ...]:
+        """Rows the CURRENT projection pass refused, and why.
+
+        Runs the pass rather than reporting whatever the last caller happened
+        to leave behind, so the answer can never be stale and a repaired row
+        stops being reported the moment it is repaired. Reading profiles and
+        reading their refusals are two views of one pass; asking for either
+        refreshes both.
+
+        Empty is the ordinary answer and means every Heavy row projected — it
+        does not mean nothing has been checked.
+        """
+        self._get_live_profiles()
+        return self._profile_projection_issues
+
+    async def get_profile_deploy_states(
+        self,
+        *,
+        read=None,
+        timeout: float = DEFAULT_INVENTORY_TIMEOUT,
+    ) -> dict:
+        """Every Heavy row's deploy state, derived, with ONE agent read per device.
+
+        Returns `{runtime_profile_id: DeployVerdict}` — a `(state, reason, ...)`
+        tuple per row. Nothing is stored: each call recomputes from a fresh
+        Registry read and a fresh inventory read, because a deploy state is a
+        statement about a device at an instant.
+
+        ONE READ PER DEVICE, not per row. Every row of one client resolves to
+        one agent, and asking that agent once per profile would multiply a
+        listing into N round trips against a machine that answered the whole
+        question the first time. Reads are memoised by agent URL for the
+        duration of this call and no longer.
+
+        The Router addresses exactly one agent today (`service.py` binds one
+        `agent_url` for the process), so the grouping is by `client_id` and
+        every client resolves to that same URL — which is why the memo is by
+        URL rather than by client: two clients on one agent must share one
+        read, and a future per-client agent must not.
+
+        Consumed by nobody yet. BL-152 AP-3B-2b and AP-4 are its callers;
+        this WO adds no behaviour to start, stop, listing, DTOs or UI.
+
+        `read` is the injected inventory reader, so a test drives every branch
+        without a device; production leaves it None.
+        """
+        reader = read if read is not None else self._read_inventory
+        # Refresh the projection snapshot once for the whole pass;
+        # `_derive_for_row` reads it per row.
+        self.get_profile_projection_issues()
+
+        reads: dict[str, InventoryRead] = {}
+
+        async def inventory_for(row) -> InventoryRead:
+            """This row's device, read at most once per call."""
+            agent_url = self._agent_url_for(row)
+            if agent_url not in reads:
+                reads[agent_url] = await reader(agent_url, timeout=timeout)
+            return reads[agent_url]
+
+        verdicts: dict = {}
+        for row in self._heavy_rows():
+            profile_id = row.runtime_profile_id
+            if not (getattr(row, "client_id", None) or "").strip():
+                # No device to ask, so no read is issued for it at all. The
+                # derivation reaches the same verdict from the row; skipping
+                # the read here is what keeps "one read per device" true for
+                # a set that contains unbound rows.
+                verdicts[profile_id] = self._derive_for_row(
+                    row, InventoryRead(status=InventoryStatus.AGENT_UNREACHABLE)
+                )
+                continue
+            verdicts[profile_id] = self._derive_for_row(
+                row, await inventory_for(row)
+            )
+        return verdicts
+
+    async def deploy_verdict(self, profile_id: str, *, read=None):
+        """This profile's deploy state RIGHT NOW: one fresh inventory read.
+
+        Fresh on every call and never cached. A cached verdict is a claim
+        about a device at some earlier instant, and the whole point of asking
+        before a start is that the earlier instant is not the one the start
+        happens in.
+
+        Raises LookupError when no Registry row carries this id — the same
+        shape `_project_row` uses, and the caller maps it to the 400 an
+        unknown profile has always produced.
+        """
+        row = self._read_row(profile_id)
+        if row is None:
+            raise LookupError(f"no Registry row for {profile_id!r}")
+
+        # Refresh the projection snapshot: a row repaired since the last pass
+        # must not be refused on a stale issue, and one that broke since must
+        # not be permitted on a stale absence.
+        self.get_profile_projection_issues()
+        reader = read if read is not None else self._read_inventory
+        if not (getattr(row, "client_id", None) or "").strip():
+            # No client, no device to ask. The derivation reaches
+            # CLIENT_UNBOUND from the row alone, so no read is issued.
+            return self._derive_for_row(
+                row, InventoryRead(status=InventoryStatus.AGENT_UNREACHABLE)
+            )
+        return self._derive_for_row(
+            row, await reader(self._agent_url_for(row), timeout=DEFAULT_INVENTORY_TIMEOUT)
+        )
+
+    async def deploy_refusal(self, profile_id: str, *, read=None):
+        """The verdict when it refuses a start, or None when it permits one.
+
+        ONLY `DEPLOYED` permits. Every other state is a refusal, including
+        every flavour of "cannot tell": starting a runtime whose Spec on the
+        device could not be confirmed is how a start runs against the profile
+        the device happens to hold rather than the one that was asked for.
+        """
+        verdict = await self.deploy_verdict(profile_id, read=read)
+        return None if verdict.state is DeployState.DEPLOYED else verdict
+
+    async def _deploy_gate(self, profile_id: str):
+        """Refuse a start whose deploy state is not DEPLOYED, or permit it.
+
+        Returns the task-result dict for a refusal, or None to proceed.
+        Publishes the refusal the same way every other task-level gate does —
+        `_set_refusal`, never `_set_error`: a refusal is not a fault, nothing
+        was attempted and the runtime the operator already has is untouched.
+        """
+        try:
+            verdict = await self.deploy_refusal(profile_id)
+        except LookupError:
+            # The row disappeared between `_find_profile` and here. Treat it
+            # as the unknown profile it now is rather than inventing a deploy
+            # state for a row that no longer exists.
+            reason = f"Profile not found: {profile_id}"
+            self._set_error(reason)
+            return {"ok": False, "reason": reason}
+
+        if verdict is None:
+            self._last_deploy_refusal = None
+            return None
+
+        self._last_deploy_refusal = verdict
+        reason = deploy_refusal_text(profile_id, verdict)
+        logger.warning("%s", reason)
+        self._set_refusal(reason)
+        return {
+            "ok": False,
+            "reason": reason,
+            # MACHINE-READABLE, beside the text and never instead of it. A
+            # caller branches on these closed values; nothing has to parse
+            # `reason` to learn why a start was declined.
+            "deploy": deploy_refusal_payload(verdict),
+        }
+
+    def get_last_deploy_refusal(self):
+        """The verdict that last refused a start, or None.
+
+        Not history: replaced by the next refusal and cleared by a start that
+        gets through. AP-4 consumes it; no DTO carries it today.
+        """
+        return self._last_deploy_refusal
+
+    def _derive_for_row(self, row, read: InventoryRead):
+        """One row + one inventory read -> one verdict.
+
+        The single derivation step. `get_profile_deploy_states` and the start
+        path both go through it, so the listing and the gate cannot disagree
+        about the same row at the same instant.
+        """
+        # ONE import, from the PACKAGE, and deliberately nothing more. The
+        # generator package registers its own emitters, so this
+        # is complete on its own and stays complete when a third runtime
+        # family is added. The Router must not name a concrete emitter: it
+        # asks whether a row generates, and which families exist is the
+        # Registry's business, not a fact the Router is entitled to hold
+        # (CI-4/CI-9, PL certification F152-09).
+        from Gepetto.EC.registry.generator import check_generatable
+
+        issues = {
+            issue.runtime_profile_id: issue
+            for issue in self._profile_projection_issues
+        }
+        return derive_deploy_state(
+            row, check_generatable(row),
+            issues.get(row.runtime_profile_id), read,
+        )
+
+    def _agent_url_for(self, row) -> str:
+        """The agent that answers for this row's client.
+
+        One URL for the whole process today (BL-152 AP-3B-0 verified there is
+        no per-device resolution anywhere in the Router). Named as a method
+        rather than inlined so the day a second device exists has one place to
+        change, and so the memo above is keyed on the thing that actually
+        identifies an agent.
+        """
+        return self._agent_url
 
     def get_effective_max_seq_len(self) -> Optional[int]:
         """
@@ -1092,6 +1374,48 @@ class RuntimeManager:
 
     def is_operation_in_progress(self) -> bool:
         return self._active_task is not None and not self._active_task.done()
+
+    async def run_exclusive(self, label: str, work):
+        """Claim the single operation slot, run `work` OFF the event loop.
+
+        The Router has exactly one operation at a time and `_active_task` is
+        how it says so — `try_begin_load`, `can_start`, `can_stop` and
+        `can_refresh` all read it. An operation that needs to exclude Heavy
+        start and stop therefore claims THAT, and does not invent a second
+        lock beside it: two locks are two answers to one question, and the
+        one the UI renders would be the stale one.
+
+        Claimed the way `refresh` claims it — `asyncio.current_task()`, not a
+        task created for the purpose — because this runs inside the request
+        that asked for it and must be released when that request ends, however
+        it ends.
+
+        `work` is a BLOCKING callable and is run in a worker thread. The
+        reconcile path underneath it is synchronous and talks to a device over
+        ssh under a multi-minute budget; running it on the event loop would
+        stop the Router answering anything at all for the duration — including
+        the `/api/health` a watchdog reads.
+
+        Raises `OperationInProgress` when the slot is already held, BEFORE
+        doing anything. Releases in a `finally`, so an exception inside `work`
+        and a cancellation of the awaiting request both free the slot.
+        """
+        if self.is_operation_in_progress():
+            raise OperationInProgress(
+                f"{label} refused: another operation is in progress"
+            )
+
+        task = asyncio.current_task()
+        self._active_task = task
+        try:
+            async with self._operation_lock:
+                logger.info("%s: holding the operation slot", label)
+                return await asyncio.to_thread(work)
+        finally:
+            # Only clear what we claimed; a nested owner keeps its own.
+            if self._active_task is task:
+                self._active_task = None
+            logger.info("%s: released the operation slot", label)
 
     # =========================================================================
     # Load Profile
@@ -1168,6 +1492,27 @@ class RuntimeManager:
 
         async with self._operation_lock:
             try:
+                # THE AUTHORITATIVE DEPLOY GATE.
+                #
+                # First inside the operation, before resolve and before
+                # cleanup, because both of those have side-effect potential and
+                # this must refuse while nothing has happened yet.
+                #
+                # It cannot be folded into `/resolve`, and that is the whole
+                # reason it exists: for a STALE profile `/resolve` SUCCEEDS.
+                # The agent validates the Spec it is holding, which is the old
+                # one — so the Router would resolve cleanly, clean up, and
+                # start the profile the device happens to have rather than the
+                # one the Registry describes. Only `DEPLOYED` gets through.
+                #
+                # Re-asked here even though `/load` already asked
+                # synchronously: that answer is one round trip old, the device
+                # is shared, and the cost of acting on a stale permission is a
+                # destroyed container.
+                refusal = await self._deploy_gate(profile_id)
+                if refusal is not None:
+                    return refusal
+
                 exec_config = await self._resolve_phase(profile, overrides)
                 if exec_config is self._ABORT:
                     return {"ok": False, "reason": self._last_error}
@@ -1191,7 +1536,7 @@ class RuntimeManager:
                 # M2: the last check before the destructive Agent call.
                 refusal = await self._start_observation_gate(profile)
                 if refusal is not None:
-                    # WO-7d M2: the gate stays a pure predicate — it observes
+                    # The gate stays a pure predicate — it observes
                     # and answers, it does not touch state. Surfacing the
                     # refusal is the orchestrator's job, alongside every other
                     # outcome it publishes.

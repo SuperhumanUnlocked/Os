@@ -71,6 +71,16 @@ CONSUMERS = {
         "Gepetto/config/tests/test_contract.py", "Gepetto/config/tests/test_loader.py",
         )},
     "Gepetto/EC/registry/tests/test_migration_011.py": ("NOT_MATERIAL", "Reads M2 DTO source, not owned EC/UI files; ui path token is a different tree."),
+    # BL-152 AP-4 (F152-09 #9-10), PL certification 2026-09-20. Neither file
+    # reads a byte under `Gepetto/EC/ui/`. `test_client_deploy.py` matches on
+    # `TESTS.parent / "dtos" / "ui"`, the Router's own DTO package; the ledger
+    # scan's `/ "ui"` alternative cannot tell those two path expressions apart.
+    # `test_deploy_state.py` matches on the literal `"ui_root": "EC/ui"` inside
+    # a config-key fixture it asserts the Router does NOT consult.
+    **{path: ("NOT_MATERIAL", "false-positive textual match in test fixture; no UI production dependency") for path in (
+        "Gepetto/EC/router/tests/test_client_deploy.py",
+        "Gepetto/EC/router/tests/test_deploy_state.py",
+        )},
 }
 
 

@@ -214,7 +214,7 @@ def _auto_export(
 def _instance_to_dict(inst: RuntimeInstance) -> dict[str, Any]:
     """Render a RuntimeInstance to a JSON-serializable dict.
 
-    Preserves all 61 columns. Used by auto-backup and CLI export.
+    Preserves all 55 columns. Used by auto-backup and CLI export.
     """
     return {
         # Identity
@@ -240,26 +240,21 @@ def _instance_to_dict(inst: RuntimeInstance) -> dict[str, Any]:
         # Capabilities
         "capabilities": inst.capabilities,
         "worker_capable": inst.worker_capable,
-        # Canonical launch schema (BL-050 AP-2, migration 010)
+        # Canonical launch schema (migration 010)
         "model_revision": inst.model_revision,
         "dtype": inst.dtype,
         "tool_parser": inst.tool_parser,
         "reasoning_parser": inst.reasoning_parser,
         "chat_template": inst.chat_template,
         "served_model_name": inst.served_model_name,
-        # KV-cache + Profile-Start (bounds + default + UI-values)
+        # KV-cache + Profile-Start (bounds + default)
         "context_max_technical": inst.context_max_technical,
         "context_ui_max": inst.context_ui_max,
-        "max_context_ui_value": inst.max_context_ui_value,
-        "max_context_ui_min": inst.max_context_ui_min,
         "kv_cache_budget_max_technical": inst.kv_cache_budget_max_technical,
         "kv_cache_budget_ui_max": inst.kv_cache_budget_ui_max,
         "kv_cache_budget_default": inst.kv_cache_budget_default,
-        "kv_cache_budget_ui_value": inst.kv_cache_budget_ui_value,
-        "kv_cache_budget_ui_min": inst.kv_cache_budget_ui_min,
         "kv_cache_dtype": inst.kv_cache_dtype,
         "kv_cache_dtype_allowed": inst.kv_cache_dtype_allowed,
-        "kv_cache_dtype_ui_value": inst.kv_cache_dtype_ui_value,
         # Worker Governance
         "worker_status": inst.worker_status,
         "default_max_tokens": inst.default_max_tokens,
@@ -356,7 +351,7 @@ class InstanceWriteModel(BaseModel):
     capabilities: Optional[str] = None
     worker_capable: Optional[bool] = None
 
-    # --- Canonical launch schema (BL-050 AP-2, migration 010) ---------
+    # --- Canonical launch schema (migration 010) ----------------------
     # None means UNRECORDED. The parser tokens are checked against the
     # single allowlist in launch_schema; 'none' there is the explicit
     # "evidenced to use no parser" value, which None does not express.
@@ -368,25 +363,18 @@ class InstanceWriteModel(BaseModel):
     served_model_name: Optional[str] = None
 
     # --- KV-cache + Profile-Start -------------------------------------
-    # *_ui_max bounds are tooling-authored. The *_ui_value / *_ui_min are
-    # retained legacy columns whose S2/operator writer is retired; tooling never
-    # authors them but MUST accept them so a full backup round-trips
-    # (extra="forbid"). No bounds here by design — restored as-is.
+    # *_ui_max bounds are tooling-authored. No bounds here by design —
+    # restored as-is.
     context_max_technical: Optional[int] = Field(default=None, ge=1)
     context_ui_max: Optional[int] = Field(default=None, ge=1)
-    max_context_ui_value: Optional[int] = None
-    max_context_ui_min: Optional[int] = None
     kv_cache_budget_max_technical: Optional[float] = Field(default=None, gt=0.0, le=1.0)
     kv_cache_budget_ui_max: Optional[float] = Field(default=None, gt=0.0, le=1.0)
     # The operator default is bounded like the ceilings it sits under; the
     # ordering relation against them is not asserted here because a partial
     # UPDATE may supply the default without the ceilings.
     kv_cache_budget_default: Optional[float] = Field(default=None, gt=0.0, le=1.0)
-    kv_cache_budget_ui_value: Optional[float] = None
-    kv_cache_budget_ui_min: Optional[float] = None
     kv_cache_dtype: Optional[str] = None
     kv_cache_dtype_allowed: Optional[str] = None
-    kv_cache_dtype_ui_value: Optional[str] = None
 
     # --- Worker Governance --------------------------------------------
     worker_status: Optional[str] = None
@@ -684,7 +672,7 @@ class RegistryTooling:
                       caller in `WriteResult.sync`, and a raise becomes
                       REGISTRY_COMMITTED_PROFILE_SYNC_FAILED rather than
                       propagating — the EC write is already committed by
-                      then and must not be made to look failed (R14).
+                      then and must not be made to look failed.
     """
 
     def __init__(
@@ -1024,7 +1012,7 @@ class RegistryTooling:
         All payloads are validated as a batch before any DB write begins —
         a single bad row aborts the whole import (no partial state).
 
-        Exactly one reconcile hook call for the whole batch (D5), not one
+        Exactly one reconcile hook call for the whole batch, not one
         per row: the reconciler's unit of work is a client's complete
         desired release, so N calls would rebuild the same release N times
         and publish N-1 intermediate ones that were never a desired state.

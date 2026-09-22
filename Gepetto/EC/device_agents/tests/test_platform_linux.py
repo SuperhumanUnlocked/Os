@@ -21,10 +21,14 @@
 import subprocess
 from unittest.mock import MagicMock
 
+import pytest
+
+from Gepetto.EC.device_agents.app.core.models import PresenceState
 from Gepetto.EC.device_agents.app.platform.linux import service_manager
 from Gepetto.EC.device_agents.app.platform.linux.container_inspector import (
     DockerInspector,
     container_running,
+    observe_container,
 )
 
 # === stdlib shadow: subpackage named `platform` must not shadow the stdlib module ===
@@ -124,6 +128,96 @@ def test_inspect_timeout_error_path():
     r = DockerInspector(runner=timeout_runner).inspect("hang")
     assert r.exists is False
     assert r.error == "timeout"
+
+
+# === an unusable docker is a RESULT, not an exception =======================
+#
+# `subprocess.run` raises when the binary cannot be executed at all:
+# FileNotFoundError when `docker_bin` is not on PATH, PermissionError when the
+# account may not exec it. `_run` used to catch only TimeoutExpired, so those
+# escaped every method built on it -- `image_identity` raised instead of
+# answering its documented `None`, and the resolver's dropdown filter reported
+# a missing docker as its own failure.
+#
+# Both now take the timeout path's answer, because both mean the same thing:
+# the probe produced no observation. The timeout test above is unchanged and
+# still pins that original path.
+
+
+def _unrunnable(exc):
+    def _run(cmd, **kwargs):
+        raise exc
+    return _run
+
+
+_UNUSABLE = [
+    FileNotFoundError(2, "The system cannot find the file specified"),
+    PermissionError(13, "Permission denied"),
+]
+
+
+@pytest.mark.parametrize("exc", _UNUSABLE, ids=lambda e: type(e).__name__)
+def test_run_returns_a_result_when_docker_cannot_be_executed(exc):
+    """`_run` answers, and the answer is the one every caller already reads."""
+    cp = DockerInspector(runner=_unrunnable(exc))._run(["inspect", "x"])
+    assert cp.returncode == -1
+    # The type survives into the result, so a log still says which fault it was.
+    assert type(exc).__name__ in cp.stderr
+    assert cp.stdout == ""
+
+
+@pytest.mark.parametrize("exc", _UNUSABLE, ids=lambda e: type(e).__name__)
+def test_image_identity_answers_none_when_docker_cannot_be_executed(exc):
+    """The documented "image not found locally" answer, not an exception.
+
+    This is the case that reached production: the resolver asks for a digest on
+    a host with no docker, and an exception there is indistinguishable to the
+    caller from the resolver itself being broken.
+    """
+    inspector = DockerInspector(runner=_unrunnable(exc))
+    assert inspector.image_identity("vllm/vllm-openai:v0.6.3") is None
+
+
+@pytest.mark.parametrize("exc", _UNUSABLE, ids=lambda e: type(e).__name__)
+def test_inspect_reads_an_unusable_docker_exactly_like_a_timeout(exc):
+    """Same shape as `test_inspect_timeout_error_path`, and deliberately so.
+
+    `exists=False` is NOT a claim that the container is absent -- it is the
+    absence of an observation, which is what `inspect`'s non-zero branch has
+    always meant. The presence verdict the Router consumes comes from
+    `observe_container`, which never went through `_run` at all.
+    """
+    r = DockerInspector(runner=_unrunnable(exc)).inspect("anything")
+    assert r.exists is False
+    assert r.running is False
+    assert r.error and type(exc).__name__ in r.error
+
+
+def test_an_absent_docker_bin_is_the_same_result_with_a_real_subprocess():
+    """The `docker_bin` seam, against the real `subprocess.run`.
+
+    The injected-runner tests above prove the handler; this one proves the
+    exception it handles is the one a real absent binary produces, so the two
+    cannot drift apart on a host where docker genuinely is not installed.
+    """
+    inspector = DockerInspector(docker_bin="gepetto-docker-that-does-not-exist")
+    assert inspector.image_identity("vllm/vllm-openai:v0.6.3") is None
+    cp = inspector._run(["inspect", "x"])
+    assert cp.returncode == -1
+    assert "FileNotFoundError" in cp.stderr
+
+
+def test_observe_container_was_already_total_and_is_untouched():
+    """The reconciliation observer does not go through `_run`, and must not.
+
+    `observe_container` has its own runner and has always answered
+    INDETERMINATE for a binary it cannot execute. It is asserted here because
+    it is the one path whose verdict the Router turns into ALIVE / ABSENT: the
+    change to `_run` must leave it exactly where it was.
+    """
+    o = observe_container("c", runner=_unrunnable(FileNotFoundError(2, "nope")))
+    assert o.presence is PresenceState.INDETERMINATE
+    assert "could not be executed" in o.physical_evidence.diagnostic
 
 
 # === container_running (F1): lightweight docker inspect running-check ===

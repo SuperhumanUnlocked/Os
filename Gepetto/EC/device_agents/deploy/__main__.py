@@ -86,6 +86,9 @@ _PROFILE_EXIT = {
     ops.INVALID_RELEASE_ROLLED_BACK: 14,
     ops.ROLLBACK_FAILED: 15,
     ops.ACTIVATION_UNVERIFIED: 16,
+    # MainHost-side refusal: this host declined to start, so no device code
+    # ran and none of activate.sh's 10-16 answers applies.
+    ops.DEPLOY_IN_PROGRESS: ops.EXIT_DEPLOY_IN_PROGRESS,
 }
 
 
@@ -181,7 +184,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_bootstrap.add_argument("--target", required=True, help="Deployment name in <state_root>/deployment_targets.yaml.")
     p_bootstrap.add_argument("--bundle", required=True, help="Path to the built bundle (.tar.gz).")
 
-    # Leaf dispatch (BL-097): each leaf binds its handler; no if/elif ladder.
+    # Leaf dispatch: each leaf binds its handler; no if/elif ladder.
     p_build.set_defaults(func=cmd_build)
     # --target-type is meaningless for a profiles bundle (no agent part, so no
     # platform/target_type to stamp) but mandatory for a full one; argparse

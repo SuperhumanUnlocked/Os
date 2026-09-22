@@ -302,6 +302,34 @@ class DockerInspector:
             return subprocess.CompletedProcess(
                 args=cmd, returncode=-1, stdout="", stderr="timeout"
             )
+        except (OSError, subprocess.SubprocessError) as e:
+            # A docker that cannot be RUN is a result, not an exception.
+            #
+            # `subprocess.run` raises FileNotFoundError when `docker_bin` is not
+            # on PATH and PermissionError when the account may not exec it --
+            # both OSError -- and SubprocessError covers the rest of the
+            # family's non-timeout faults. Catching only TimeoutExpired let
+            # those escape `_run`, escape every method built on it, and surface
+            # in whatever the caller happened to wrap: `image_identity` raised
+            # instead of answering its documented `None`, and the resolver's
+            # dropdown filter reported it as its own failure.
+            #
+            # The answer is the timeout path's answer, deliberately: both mean
+            # "the probe did not produce an observation", and every reader of
+            # `_run` already handles a non-zero return. `stderr` names the
+            # exception type so a log still says which of the two it was.
+            #
+            # This is NOT a presence verdict. `observe_container` in this same
+            # module is the reconciliation observer and has always been total
+            # in its own right; nothing here feeds it.
+            logger.warning(
+                "docker command could not be executed (%s): %s",
+                type(e).__name__, " ".join(cmd),
+            )
+            return subprocess.CompletedProcess(
+                args=cmd, returncode=-1, stdout="",
+                stderr=f"not-executable: {type(e).__name__}: {e}",
+            )
 
     # ------------------------------------------------------------------
     # Inspect

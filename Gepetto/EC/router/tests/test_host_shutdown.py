@@ -11,7 +11,7 @@
 # Maturity: "2 - Draft"
 # Status: "Active"
 # Summary: >
-#   BL-145 AP-3: Router host shutdown releases local work without canonical
+#   Router host shutdown releases local work without canonical
 #   Heavy STOP. RUNNING survives; STARTING/CHECKING/WARMING abandon locally;
 #   explicit manager.stop(cancel=True) still verifies remote Heavy STOP.
 # DocID: "router-test-host-shutdown-001"
@@ -43,6 +43,8 @@ from Gepetto.EC.router.core._observation import (
 )
 from Gepetto.EC.router.core._reconciler import ReconcileAction, RowReconcileResult
 from Gepetto.EC.router.core.runtime_manager import RuntimeManager
+
+from ._inventory_seam import deployed_reader, generatable
 
 _MANAGER = "Gepetto.EC.router.core.runtime_manager"
 _CAPABILITIES = json.dumps({
@@ -89,9 +91,13 @@ def _store(tmp_path, rows):
             registered_at="2026-09-01T00:00:00Z", client_id="internal_2",
             endpoint="http://127.0.0.1:8001",
             health_url="http://127.0.0.1:8001/health",
-            container_name=CONTAINER, start_script="s.sh", stop_script="x.sh",
+            container_name=CONTAINER,
+            start_script=f"{CONTAINER}_start.sh", stop_script="vllm_stop.sh",
             context_ui_max=32768, capabilities=_CAPABILITIES,
             model_display_name="Test", runtime_status="OFF",
+            # Generatable, so the BL-152 AP-3B-2b deploy gate lets the load
+            # this suite needs in flight actually get in flight.
+            **generatable(served_model_name=profile_id),
         )
         fields.update(extra)
         store.add_instance(RuntimeInstance(**fields))
@@ -113,12 +119,18 @@ def _config():
     return config
 
 
-def _manager(store, *, observe=None):
+def _manager(store, *, observe=None, read_inventory=None):
     return RuntimeManager(
         config=_config(), agent_url="http://agent:8000",
         registry_store=store,
         lifecycle_store=RuntimeLifecycleStore(store),
         observe=observe if observe is not None else _observer(PresenceState.ABSENT),
+        # ALWAYS injected: the start path reads the device inventory, and a
+        # manager without this seam would open a socket from a unit test.
+        read_inventory=(
+            read_inventory if read_inventory is not None
+            else deployed_reader(store)
+        ),
     )
 
 
@@ -159,7 +171,7 @@ def _wire_launch(monkeypatch, *, health, agent_post=None, warmup=None):
                     "max_context": 32768,
                 },
             },
-            "exec": {"script_name": "s.sh", "argv": ["0.85"]},
+            "exec": {"script_name": f"{CONTAINER}_start.sh", "argv": ["0.85"]},
         },
     }
     monkeypatch.setattr(
@@ -335,7 +347,7 @@ class TestExplicitHeavyStopRemainsCanonical:
         try:
             result = await manager.stop(cancel=True)
             assert result["ok"] is True
-            assert any(item.get("script") == "x.sh" for item in scripts)
+            assert any(item.get("script") == "vllm_stop.sh" for item in scripts)
             assert store.get_instance(PROFILE).runtime_status == "OFF"
             assert manager._state is HeavyState.STOPPED
         finally:
@@ -357,7 +369,7 @@ class TestExplicitHeavyStopRemainsCanonical:
         try:
             response = await heavy_module.stop_profile()
             assert response.ok is True
-            assert any(item.get("script") == "x.sh" for item in scripts)
+            assert any(item.get("script") == "vllm_stop.sh" for item in scripts)
             assert store.get_instance(PROFILE).runtime_status == "OFF"
         finally:
             heavy_module.set_runtime_manager(None)

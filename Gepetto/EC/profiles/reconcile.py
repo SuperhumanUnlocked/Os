@@ -27,7 +27,7 @@
 #   - "Gepetto.Persistence"
 # ---
 
-"""One idempotent reconciler, called from three places (concept D5/D6).
+"""One idempotent reconciler, called from three places.
 
 The post-commit Registry trigger, the productive startup campaign and an
 explicit operator `reconcile` all enter here. That is the point of the
@@ -42,12 +42,12 @@ mechanism. A profile deleted from the Registry disappears from the next release
 because it was never generated into it, not because anything computed a
 deletion.
 
-**The universe** (D5/R15) is `bindings ∪ EC clients`, and the two halves fail
+**The universe** is `bindings ∪ EC clients`, and the two halves fail
 differently:
 
     binding, no EC rows   a real device that should be serving nothing.
                           It gets an EMPTY release, which is a complete
-                          release with zero files (R19) — and deploying it
+                          release with zero files — and deploying it
                           is how a decommissioned client's last profile
                           actually leaves the device.
     EC rows, no binding   UNBOUND. The profiles are real; this machine has
@@ -63,8 +63,8 @@ checkout, or when an operator says `--allow-dev-root` in as many words. A dev
 lane holds test rows; without this gate, running the suite could deploy them to
 a real device.
 
-**Sequential, with a finite budget per client.** Current scope is one Agent
-(R18). No scheduler, no concurrency: clients are processed in sorted order and
+**Sequential, with a finite budget per client.** Current scope is one Agent.
+No scheduler, no concurrency: clients are processed in sorted order and
 a client that times out is classified and the run continues. The alternative —
 stopping at the first unreachable device — would let one offline machine block
 every other client's convergence.
@@ -78,6 +78,8 @@ from typing import Any, Callable, Mapping, Optional
 
 from Gepetto.EC.profiles.contracts import (
     PROVISIONABLE_FIELDS,
+    BundleRefusal,
+    ClientBundleOutcome,
     ClientSyncResult,
     ClientSyncStatus,
     ProfileChange,
@@ -110,13 +112,13 @@ _DEGRADING = frozenset({
     ClientSyncStatus.UNREACHABLE,
     ClientSyncStatus.ACTIVATION_UNVERIFIED,
     ClientSyncStatus.DEPLOYMENT_BUSY,
-    # BL-050 AP-3 WO-3-B2b. Degrading, not a precondition failure: a host that
+    # Degrading, not a precondition failure: a host that
     # has not been provisioned yet is the NORMAL state of a fresh MainHost, and
     # exit 3 would fail its first boot on the one condition a first boot is
     # guaranteed to have. The operator still has work to do -- the run says so,
     # per profile and per field -- but it is provisioning work, not a repair.
     ClientSyncStatus.PROVISIONING_REQUIRED,
-    # BL-050 AP-3 WO-3-B3 (PM ruling). Degrading, not a precondition failure,
+    # Degrading, not a precondition failure,
     # because the guard HELD: nothing was deployed, nothing is corrupt, and the
     # state root being inside a checkout is the permanent and correct condition
     # of every dev host. Exit 3 here meant every dev host with a binding failed
@@ -125,46 +127,101 @@ _DEGRADING = frozenset({
     # The CLI keeps exit 3 for REFUSED and binding errors: those say the
     # desired state cannot be produced, which no amount of waiting fixes.
     ClientSyncStatus.ROOT_NOT_EXTERNAL,
+    # Degrading for ROOT_NOT_EXTERNAL's reason rather than
+    # PROVISIONING_REQUIRED's: the guard HELD. Nothing generated, nothing
+    # deployed, no device can diverge. A row staged by `add-instance` and not
+    # yet completed is the NORMAL intermediate state of the two-step write
+    # path, and as a precondition failure it made ONE such row exit 3 on the
+    # next `gepetto start` and spawn nothing — a boot refusing over work
+    # nobody had started yet.
+    ClientSyncStatus.PROFILE_COMPLETION_REQUIRED,
+    # Degrading for exactly ROOT_NOT_EXTERNAL's reason: the guard
+    # HELD, nothing was generated, nothing was deployed and nothing is corrupt.
+    # Writing to a database that is not the state root's Registry is also the
+    # NORMAL condition of every test and every copy, so a precondition failure
+    # here would make exit 3 the ordinary outcome of ordinary work.
+    ClientSyncStatus.NOT_STATE_ROOT_REGISTRY,
+    # Someone else is converging this device right now. Retrying later is
+    # precisely the right advice, which is what DEGRADED means.
+    ClientSyncStatus.DEPLOY_IN_PROGRESS,
 })
 
-# The generator's code for "this column is NULL and I need it". The only
-# refusal code that can ever be provisioning rather than a real evidence gap.
+# The generator's codes for "this column is NULL and I need it". The only
+# refusal codes that can ever be provisioning rather than a real evidence gap.
+#
+# `SCRIPT_NAME_NULL` is the lifecycle-script half: the
+# generator refuses a row whose `start_script` / `stop_script` does not name
+# the artefact it writes, and an EMPTY such column is the normal state of a
+# Registry restored from the public baseline. Its sibling
+# `SCRIPT_NAME_MISMATCH` -- the column is filled and wrong -- is deliberately
+# absent: nothing about the host is missing there, so provisioning is the
+# wrong advice and the client stays REFUSED.
+#
+# Spelled as literals rather than imported, like the code above it: this
+# module reads refusals duck-typed and takes no import edge on the generator
+# to hold a string.
 _REQUIRED_FIELD_NULL = "REQUIRED_FIELD_NULL"
+_SCRIPT_NAME_NULL = "SCRIPT_NAME_NULL"
+_PROVISIONABLE_CODES = frozenset({_REQUIRED_FIELD_NULL, _SCRIPT_NAME_NULL})
 
 
 def classify_refusals(refusals: Any) -> tuple[ClientSyncStatus, tuple[str, ...]]:
     """Split a refused release into "not provisioned yet" and "not evidenced".
 
-    PROVISIONING_REQUIRED iff **every** refusal is `REQUIRED_FIELD_NULL` and
-    **every** missing field is in `PROVISIONABLE_FIELDS`. Both quantifiers are
-    load-bearing:
+    THE CODE decides whether this is a defect; THE FIELDS decide whose job it
+    is to fix. Two independent questions, asked in that order:
 
-      one non-provisionable field   the Registry does not know what to launch,
-                                    and setting a port will not tell it. The
-                                    whole client is REFUSED.
-      one non-NULL-field refusal    an unsupported runtime or a name collision
-                                    is a defect, not a missing host fact.
+      every code is `REQUIRED_FIELD_NULL` / `SCRIPT_NAME_NULL`
+        -> nothing is WRONG, something is merely ABSENT. Degrading.
+           every missing field in `PROVISIONABLE_FIELDS`  PROVISIONING_REQUIRED
+           otherwise                                 PROFILE_COMPLETION_REQUIRED
+      any other code
+        -> an unsupported runtime, a name collision, or a script column
+           filled with the WRONG name, is a defect, not an absence. REFUSED,
+           and it stays REFUSED when mixed with absences: one defect is
+           enough, because the release it describes will not improve on its
+           own.
 
-    So the classification is deliberately all-or-nothing per CLIENT, matching
-    the release it describes: a release is complete or it is not, and a client
+    The field split is advice, not severity. `PROVISIONABLE_FIELDS` are the
+    per-host facts nobody can know before a host exists, so "provision this
+    host" is the action; anything else is a column of the row itself, so
+    "finish the row" is. Telling an operator to provision a host when what is
+    missing is a `dtype` sends them to the wrong machine.
+
+    Both degrading statuses are all-or-nothing per CLIENT, matching the
+    release they describe: a release is complete or it is not, and a client
     two thirds provisioned still deploys nothing.
 
-    Returns the status and the per-profile report lines. Provisioning lines
-    name only the fields -- the status already says they were NULL, and
-    repeating the code in every line buries the one thing the operator has to
-    go and set.
+    Returns the status and the per-profile report lines. A provisioning line
+    names the fields -- the status already says they were NULL, and repeating
+    the code in every line buries the one thing the operator has to go and
+    set. When the refusal knows the value the column must hold, the line
+    carries it: for a lifecycle script the operator is not choosing a name,
+    they are copying the one the generator already derived. That string comes
+    from the refusal's own `expected`, never from a second derivation here --
+    `Emitter.lifecycle_scripts` is the one authority on what a generated file
+    is called, and this module must not grow a private copy of the rule.
     """
     missing: set[str] = set()
-    provisionable = True
+    absences_only = True
     for item in refusals:
         fields = tuple(getattr(item, "missing_fields", ()) or ())
-        if getattr(item, "code", "") != _REQUIRED_FIELD_NULL or not fields:
-            provisionable = False
+        if getattr(item, "code", "") not in _PROVISIONABLE_CODES or not fields:
+            absences_only = False
         missing.update(fields)
 
-    if provisionable and missing and missing <= PROVISIONABLE_FIELDS:
-        return ClientSyncStatus.PROVISIONING_REQUIRED, tuple(
+    if absences_only and missing:
+        status = (
+            ClientSyncStatus.PROVISIONING_REQUIRED
+            if missing <= PROVISIONABLE_FIELDS
+            else ClientSyncStatus.PROFILE_COMPLETION_REQUIRED
+        )
+        # One line shape for both: the operator needs the row and the columns,
+        # and the status above already said which machine to go to.
+        return status, tuple(
             f"{item.runtime_profile_id}: {', '.join(item.missing_fields)}"
+            + (f" (expected '{item.expected}')"
+               if getattr(item, "expected", "") else "")
             for item in refusals
         )
 
@@ -221,13 +278,11 @@ def reconcile_client(
     identified by `profile_bundle_id`; leaving it on disk would create a
     second copy of the desired state that nothing keeps in step.
     """
-    # Importing an emitter module is what registers it (the generator's own
-    # convention, mirrored from `registry.cli.cmd_generate`): explicit, not
-    # discovered, so a runtime family whose module is missing refuses loudly
-    # instead of being silently absent from a release that then looks complete.
-    import Gepetto.EC.registry.generator.tensorrt  # noqa: F401
-    import Gepetto.EC.registry.generator.vllm  # noqa: F401
-    from Gepetto.EC.registry.generator.core import generate_client_release
+    # ONE import, from the PACKAGE. Registration is the
+    # generator's own business now, so a release cannot be built against a
+    # half-registered emitter table — which would have produced a bundle that
+    # silently omitted a whole runtime family and still looked complete.
+    from Gepetto.EC.registry.generator import generate_client_release
     from Gepetto.persistence.state_root import is_external_state_root
 
     if deploy is None:
@@ -252,12 +307,23 @@ def reconcile_client(
                 "reconcile %s: %s, no remote call (%s)",
                 client_id, status.value, "; ".join(refusals),
             )
-            detail = (
-                "awaiting per-host provisioning: "
-                + ", ".join(sorted(PROVISIONABLE_FIELDS))
-                if status is ClientSyncStatus.PROVISIONING_REQUIRED
-                else f"{len(refusals)} profile(s) could not be generated"
-            )
+            # Each status says WHERE the work is. The per-profile lines beside
+            # it already name the rows and their columns, so this says only
+            # what kind of work it is and, for provisioning, which columns the
+            # host owns at all.
+            if status is ClientSyncStatus.PROVISIONING_REQUIRED:
+                detail = (
+                    "awaiting per-host provisioning: "
+                    + ", ".join(sorted(PROVISIONABLE_FIELDS))
+                )
+            elif status is ClientSyncStatus.PROFILE_COMPLETION_REQUIRED:
+                detail = (
+                    f"{len(refusals)} Registry row(s) are not finished; "
+                    "complete the columns named above. Nothing was generated "
+                    "and the device keeps what it has."
+                )
+            else:
+                detail = f"{len(refusals)} profile(s) could not be generated"
             return ClientSyncResult(
                 client_id=client_id,
                 status=status,
@@ -304,7 +370,7 @@ def reconcile_client(
 
 
 def aggregate(results: tuple[ClientSyncResult, ...]) -> ProfileSyncStatus:
-    """Fold per-client legs into the run's single aggregate status (F3).
+    """Fold per-client legs into the run's single aggregate status.
 
     Precedence is worst-first and deliberate: a precondition failure outranks a
     degradation because the two ask different things of the operator. DEGRADED
@@ -334,12 +400,13 @@ def reconcile_all(
     clients: Optional[set[str]] = None,
     deploy: Optional[Callable[..., Any]] = None,
     is_external_root: Optional[Callable[[], bool]] = None,
+    is_authoritative: Optional[Callable[[], bool]] = None,
 ) -> ProfileSyncResult:
     """Converge every client in the universe, sequentially, and report once.
 
     `clients` restricts the universe to a named subset — what the trigger hook
     passes when a write touched two clients out of six. Left `None`, the
-    universe is `bindings ∪ {row.client_id}` (D5/R15): both halves matter, and
+    universe is `bindings ∪ {row.client_id}`: both halves matter, and
     taking only the EC half would never send an empty release to a device whose
     last profile was just deleted.
 
@@ -347,7 +414,29 @@ def reconcile_all(
     desired set and the deploy port answers UNCHANGED when the device already
     holds that bundle id. Two runs against an unchanged world therefore report
     only UNCHANGED and UNBOUND — asserted by test, not assumed.
+
+    AUTHORITY GATE. Asked once, here, before anything
+    is generated: are these rows the Registry of the ACTIVE state root? A
+    reconciliation publishes what a database says onto a real device, so the
+    database it read has to be the one this host is run from. The question
+    belongs to the RUN and not to a client leg — it has the same answer for
+    every client, and `reconcile_client` cannot be reached with a different
+    one — so it is asked where the store is bound rather than N times inside
+    the loop.
+
+    This binds EVERY entry to the rule `registry.cli` already applies at the
+    write hook's composition: the hook (through `make_reconcile_hook`), the
+    boot campaign's out-of-process `reconcile --all`, and the operator's
+    `--db`. Before this, `python -m Gepetto.EC.profiles --db <anything>
+    reconcile` was unguarded, which is how a temp database published a
+    one-profile bundle onto `spark-509a` during AP-1.
     """
+    if is_authoritative is None:
+        from Gepetto.EC.registry.store import is_state_root_registry
+
+        def is_authoritative() -> bool:
+            return is_state_root_registry(store.db_path)
+
     universe = set(bindings) | {
         row.client_id
         for row in store.list_instances()
@@ -355,6 +444,45 @@ def reconcile_all(
     }
     if clients is not None:
         universe &= set(clients)
+
+    if not is_authoritative():
+        # Fail closed and say so per client, so the answer reads the same way
+        # every other refusal does. Nothing was generated -- the guard sits
+        # ahead of the loop precisely so that no release is even built from
+        # rows that may not be published.
+        logger.warning(
+            "reconcile refused: the rows are not the Registry of the active "
+            "state root; no release generated, no device contacted"
+        )
+        results = tuple(
+            ClientSyncResult(
+                client_id=client_id,
+                status=ClientSyncStatus.NOT_STATE_ROOT_REGISTRY,
+                detail=(
+                    "the Registry read is not the database of the active "
+                    "state root; converge the authoritative Registry with "
+                    "`python -m Gepetto.EC.profiles reconcile --all`"
+                ),
+            )
+            for client_id in sorted(universe)
+        )
+        status = aggregate(results)
+        return ProfileSyncResult(
+            status=status,
+            per_client={r.client_id: r.status for r in results},
+            # Stated rather than derived from the legs: an empty universe has
+            # no legs to summarise, and the refusal must be readable even
+            # then -- otherwise a non-authoritative run with no clients is
+            # indistinguishable from an authoritative run with nothing to do.
+            message=(
+                f"{ClientSyncStatus.NOT_STATE_ROOT_REGISTRY.value}: the "
+                "Registry read is not the database of the active state root; "
+                "nothing was generated and no device was contacted. Converge "
+                "the authoritative Registry with "
+                "`python -m Gepetto.EC.profiles reconcile --all`"
+            ),
+            clients=results,
+        )
 
     results = tuple(
         reconcile_client(
@@ -405,10 +533,11 @@ def make_reconcile_hook(
     allow_dev_root: bool = False,
     deploy: Optional[Callable[..., Any]] = None,
     is_external_root: Optional[Callable[[], bool]] = None,
+    is_authoritative: Optional[Callable[[], bool]] = None,
 ):
     """Build the post-commit `ReconcileHook` a productive composition wires.
 
-    The factory lives here and never in `persistence` (R14): the hook needs a
+    The factory lives here and never in `persistence`: the hook needs a
     reconciler, a binding loader and a deploy port, and a persistence layer that
     knew about any of those would be the wrong place for all three.
 
@@ -417,7 +546,7 @@ def make_reconcile_hook(
     binding file the operator edited since startup, and a mapping captured once
     would pin the process to whatever was configured when it booted.
 
-    The change's `old_clients ∪ new_clients` is the reconcile set (D5): a client
+    The change's `old_clients ∪ new_clients` is the reconcile set: a client
     move owes work to the client that lost the profile just as much as to the
     one that gained it.
 
@@ -447,6 +576,7 @@ def make_reconcile_hook(
                 clients=set(targets),
                 deploy=deploy,
                 is_external_root=is_external_root,
+                is_authoritative=is_authoritative,
             )
         except Exception as error:  # noqa: BLE001 - surfaced as a result, by contract
             logger.error(
@@ -487,3 +617,77 @@ def load_bindings_or_empty() -> Mapping[str, Any]:
         if "not found" in str(error):
             return {}
         raise
+
+
+def reconcile_client_bundle(
+    *,
+    db_path: Any,
+    client_id: str,
+    deploy: Optional[Callable[..., Any]] = None,
+    budget: Any = None,
+) -> ClientBundleOutcome:
+    """Converge ONE client's whole profile bundle. The service entry.
+
+    THE entry for "make this client's device hold what the Registry says",
+    and the only thing an out-of-package caller needs. Before it existed, the
+    Router's D6 route composed the steps itself: it loaded the bindings,
+    imported `BindingError` from `device_agents.deploy.binding` to classify
+    what the loader raised, opened its own store and called `reconcile_all`.
+    That put binding resolution and its failure vocabulary in an HTTP layer —
+    PL declined to certify the edge — and it meant a second
+    caller would have had to repeat all four steps correctly.
+
+    SCOPE IS THE CLIENT. The reconciler generates the client's COMPLETE
+    desired release and ships it as one immutable bundle; that is how a
+    profile deleted from the Registry actually leaves the device. There is no
+    single-profile reconcile and this is not one.
+
+    ENTERS THROUGH `reconcile_all`, never `reconcile_client`. The F152-01B
+    authority gate — *are these rows the Registry of the active state root?* —
+    sits at the top of `reconcile_all` and `reconcile_client` does not pass
+    it. The per-device single-flight applies underneath either way.
+
+    BLOCKING, and takes a DB PATH rather than a store. A `sqlite3` connection
+    belongs to the thread that made it, and this function is written to be run
+    off an event loop by a caller that has one — handing it a connection made
+    on the loop raises "SQLite objects created in a thread can only be used in
+    that same thread", in production exactly as in a test. So it opens its own
+    connection to the same file, and closes it with the `with`: a connection
+    left open in a pool thread outlives the request that needed it.
+
+    A malformed `deployment_targets.yaml` comes back as a typed
+    `BundleRefusal`, not an exception. It is a real fault and the reconciler
+    would raise on it, but the caller asked a question and is owed a
+    classified answer rather than a traceback; a file that merely does not
+    exist is already "this host deploys to nothing" and yields an ordinary
+    run in which every client is UNBOUND.
+
+    `deploy` is the injected deploy port, `None` meaning the real
+    `device_agents.deploy.ops.deploy_profiles`, which opens ssh to a device.
+    Every test must replace it.
+    """
+    from Gepetto.EC.device_agents.deploy.binding import BindingError
+    from Gepetto.EC.registry.store import RegistryStore
+
+    try:
+        bindings = load_bindings_or_empty()
+    except BindingError as error:
+        logger.warning(
+            "Bundle reconcile for %s refused: binding file unreadable (%s)",
+            client_id, error,
+        )
+        return ClientBundleOutcome(
+            client_id=client_id,
+            refusal=BundleRefusal.BINDING_FILE_UNREADABLE,
+            detail=str(error),
+        )
+
+    with RegistryStore(db_path) as store:
+        sync = reconcile_all(
+            store=store,
+            bindings=bindings,
+            clients={client_id},
+            deploy=deploy,
+            budget=budget,
+        )
+    return ClientBundleOutcome(client_id=client_id, sync=sync)

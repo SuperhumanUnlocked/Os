@@ -28,6 +28,8 @@ DependsOn:
 from .loader import load_config
 from .runtimes_loader import (
     ConfigurationError,
+    ProfileProjectionErrorCode,
+    ProfileProjectionIssue,
     load_from_registry,
 )
 from .runtimes_schema import (
@@ -51,4 +53,7 @@ __all__ = [
     "ProfileConfig",
     "load_from_registry",
     "ConfigurationError",
+    # Contained per-row projection failures (consumed by deploy-state readers)
+    "ProfileProjectionIssue",
+    "ProfileProjectionErrorCode",
 ]

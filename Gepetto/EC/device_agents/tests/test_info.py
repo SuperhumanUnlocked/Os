@@ -146,7 +146,7 @@ def test_health_unchanged():
 
 
 # =====================================================================
-# profile_bundle_id (BL-050 AP-4 WO-4-B2, Agent 1.0.8)
+# profile_bundle_id (Agent 1.0.8)
 # =====================================================================
 
 
@@ -187,10 +187,20 @@ def test_the_agent_may_run_ahead_of_the_profile_floor():
     They were equal until 1.0.9, and asserting that equality read as an
     invariant when it was really a coincidence. 1.0.9 added `artifact_id` to the
     runtime observation — something profiles neither produce nor consume — so
-    the floor stayed at 1.0.8 while the agent moved. The real invariant is the
-    ORDERING: a profile bundle must accept an agent at or above its floor and
+    the floor stayed at 1.0.8 while the agent moved. 1.0.10 moved it again, for
+    `GET /profiles` — an inventory the agent reports about the profiles it
+    already holds, which changes nothing a profile bundle must contain — and
+    the floor stayed where it was a second time. 1.0.11 moved it a third time,
+    to make an unusable `docker` a result rather than an exception inside
+    `DockerInspector._run`: no endpoint contract changed and nothing a profile
+    bundle must carry changed, so the floor was considered and stayed at 1.0.8
+    again. The real invariant is the ORDERING: a profile bundle must accept an agent at or above its floor and
     refuse one below it, which is what actually keeps an older bundle running on
     a newer agent.
+
+    The literal below is a tripwire, not the invariant: it makes a version bump
+    stop here and confirm the floor was considered, rather than moved along out
+    of habit.
     """
     from Gepetto.EC.device_agents.app import __version__
     from Gepetto.EC.device_agents.deploy.manifests import (
@@ -199,7 +209,7 @@ def test_the_agent_may_run_ahead_of_the_profile_floor():
         check_min_agent_version,
     )
 
-    assert __version__ == "1.0.9"
+    assert __version__ == "1.0.11"
     assert DEFAULT_MIN_AGENT_VERSION == "1.0.8"
     assert __version__ != DEFAULT_MIN_AGENT_VERSION
 

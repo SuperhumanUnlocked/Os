@@ -27,6 +27,12 @@ Refusal over invention:
   number: every one of those would produce a file that looks launchable and
   is not, which is the failure mode BL-052 spent a campaign correcting.
 
+  The same rule reaches the row's own claims about the artefacts: a
+  `start_script` / `stop_script` that does not name the file this emitter
+  produces refuses too. A row may not both generate and describe
+  a launch that cannot be executed. An EMPTY such column is a per-host
+  provisioning gap and says so with its own code; a WRONG one is a defect.
+
 Determinism:
   Same rows in, same bytes out. Profiles are emitted in sorted order,
   mappings are written in a fixed key order, and nothing carries a
@@ -41,7 +47,6 @@ All-or-nothing write:
 """
 from __future__ import annotations
 
-import json
 import logging
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -49,6 +54,14 @@ from pathlib import Path
 from typing import Any, Optional, Protocol
 
 import yaml
+
+# ``resolve_field`` is imported, never redefined here. It reads a launch
+# fact off a row by its declared name, and the name is launch_schema's
+# vocabulary — the same dotted spelling an emitter's ``required_fields``
+# uses and that ``FIELD_UNITS`` is keyed by. Two traversals would be two
+# chances for "cli_flags.runtime.max_batch_size" to mean something
+# slightly different depending on who asked.
+from Gepetto.EC.registry.launch_schema import resolve_field
 
 logger = logging.getLogger(__name__)
 
@@ -74,16 +87,60 @@ class GeneratedFile:
     executable: bool = False
 
 
+#: The two refusals a lifecycle-script column can earn.
+#:
+#: SPLIT, not one code with a flag, because the two are different operator
+#: situations and the difference decides a CLASSIFICATION, not only a message:
+#:
+#:   SCRIPT_NAME_NULL      the column is empty. On a host whose Registry was
+#:                         just restored from the public baseline that is the
+#:                         NORMAL state — the column is `seedable-local`, like
+#:                         `port` and `container_name` — so it is a per-host
+#:                         provisioning gap and `EC.profiles.reconcile` may
+#:                         read it as PROVISIONING_REQUIRED.
+#:   SCRIPT_NAME_MISMATCH  the column is filled and names a file that will not
+#:                         exist. Nothing about the host is missing; a value
+#:                         is wrong. That is an evidence defect and stays
+#:                         REFUSED, because "provision the host" is the wrong
+#:                         advice for it.
+#:
+#: A consumer that does not care about the difference branches on neither: both
+#: are refusals and both keep the row NOT_GENERATABLE.
+SCRIPT_NAME_NULL = "SCRIPT_NAME_NULL"
+SCRIPT_NAME_MISMATCH = "SCRIPT_NAME_MISMATCH"
+
+
 @dataclass(frozen=True)
 class ProfileRefusal:
-    """A profile deliberately not generated, and why."""
+    """A profile deliberately not generated, and why.
+
+    ``missing_fields`` is the NAMING channel, not only the NULL one: every
+    consumer that reports which column an operator must fix reads it
+    (`intake.plan_intake`, `router.core.deploy_state._first_field`,
+    `EC.profiles.reconcile.classify_refusals`). A refusal that named its
+    field only in prose would be a refusal those three could not act on, so
+    a code that is about one column states it here and explains itself in
+    ``detail``.
+    """
 
     runtime_profile_id: str
     code: str
     missing_fields: tuple[str, ...] = ()
     detail: str = ""
+    #: The value the named column must hold, when the refusal knows it.
+    #: Structured rather than left inside ``detail``: `EC.profiles` prints the
+    #: expected filename in its provisioning list and must not scrape it back
+    #: out of a sentence — the message-prefix convention this package removed
+    #: from `NOT_STATE_ROOT_REGISTRY` for exactly that reason. Empty wherever
+    #: the refusal is about absence rather than about a specific value.
+    expected: str = ""
 
     def __str__(self) -> str:
+        if self.missing_fields and self.detail:
+            return (
+                f"{self.runtime_profile_id}: {self.code} — "
+                f"{', '.join(self.missing_fields)}: {self.detail}"
+            )
         if self.missing_fields:
             return (
                 f"{self.runtime_profile_id}: {self.code} — required field(s) "
@@ -106,7 +163,7 @@ class ReleaseResult:
     # dropped fact must be visible: silence here would be the generator
     # quietly deciding a row carries something no artefact needs.
     notes: list[str] = field(default_factory=list)
-    # Identity of exactly this artefact set (BL-050 AP-4): full sha256 over
+    # Identity of exactly this artefact set: full sha256 over
     # every generated path and its bytes. Computed from `files`, so a dry run
     # reports the same id the written release would carry -- the operator can
     # see whether a release would change before anything touches disk. An empty
@@ -135,6 +192,16 @@ class Emitter(Protocol):
     def family_files(self) -> list[GeneratedFile]:
         """Artefacts shared by every profile of the family (stop script)."""
 
+    def lifecycle_scripts(self, row: Any) -> dict[str, str]:
+        """Registry column -> the artefact name this emitter derives for it.
+
+        The emitter answers because the emitter is where the name is
+        derived; a second derivation anywhere else would be a second
+        authority on what a generated file is called.
+        Called only after ``required_fields`` are known non-NULL, so an
+        implementation may read `container_name` without guarding it.
+        """
+
     def notes(self, row: Any) -> list[str]:
         """Optional: facts deliberately projected nowhere, and why."""
 
@@ -152,37 +219,142 @@ def register_emitter(emitter: Emitter) -> None:
     _EMITTERS[emitter.runtime] = emitter
 
 
-def resolve_field(row: Any, name: str) -> Any:
-    """Read a required field, following a dotted path into a JSON column.
-
-    ``port`` is a column; ``cli_flags.runtime.max_batch_size`` is a fact
-    living inside one. Both are things an emitter cannot produce a correct
-    artefact without, so both have to be expressible in ``required_fields``
-    — otherwise a nested fact could only be checked by the emitter, and its
-    absence would surface as a crash rather than a named refusal.
-    """
-    head, _, rest = name.partition(".")
-    value = getattr(row, head, None)
-    if not rest:
-        return value
-    if isinstance(value, str):
-        try:
-            value = json.loads(value or "{}")
-        except ValueError:
-            return None
-    for key in rest.split("."):
-        if not isinstance(value, dict):
-            return None
-        value = value.get(key)
-        if value is None:
-            return None
-    return value
-
-
 def _missing_required(row: Any, required: tuple[str, ...]) -> tuple[str, ...]:
     return tuple(
         name for name in required if resolve_field(row, name) is None
     )
+
+
+def _script_name_refusals(emitter: Emitter, row: Any) -> list[ProfileRefusal]:
+    """Refuse every lifecycle-script column that does not name what is emitted.
+
+    Why this is a generatability question and not a Router one:
+    the Router aborts a start when the Agent-resolved ``script_name`` differs
+    from the Registry's ``start_script`` (`router/core/runtime_manager.py`),
+    and it projects a NULL column as ``""``. So a row with a NULL or stale
+    script name generates, deploys, reports DEPLOYED — and then refuses to
+    start, at the one moment the operator has no move left. Asking here makes
+    that row NOT_GENERATABLE instead: refused by intake before it is written,
+    and named with its field in the listing if it is already in the table.
+
+    NULL and a wrong name are both refusals, and both are fixed by writing the
+    expected name — but they are not the same fact about the host, so they
+    carry different codes (see ``SCRIPT_NAME_NULL`` / ``SCRIPT_NAME_MISMATCH``
+    above). An empty column on a freshly restored Registry is a provisioning
+    gap; a filled column naming a file that will not exist is a defect.
+
+    One refusal PER column, so each carries its own expected name in
+    ``expected``: intake renders one line per offending field, and
+    `EC.profiles` puts the filename straight into its provisioning list.
+    """
+    refusals: list[ProfileRefusal] = []
+    for column, expected in sorted(emitter.lifecycle_scripts(row).items()):
+        stated = resolve_field(row, column)
+        if stated == expected:
+            continue
+        refusals.append(ProfileRefusal(
+            runtime_profile_id=row.runtime_profile_id,
+            code=SCRIPT_NAME_NULL if stated is None else SCRIPT_NAME_MISMATCH,
+            missing_fields=(column,),
+            detail=(
+                f"must name the generated artefact: expected "
+                f"'{expected}', row states {stated!r}"
+            ),
+            expected=expected,
+        ))
+    return refusals
+
+
+def _evaluate(row: Any) -> tuple[list[ProfileRefusal], list[GeneratedFile]]:
+    """The single decision procedure: may this row be generated, and if so,
+    what does it produce?
+
+    Both questions are answered here because they are one question asked
+    twice. ``EMITTER_REFUSED`` is only discoverable by running ``emit()``,
+    so any "can this be generated?" check that did not run the emitter
+    would be a different, weaker predicate wearing the same name — and the
+    two would diverge the first time an emitter grew a refusal. Returning
+    the artefacts alongside the refusals is what lets
+    ``generate_client_release`` reuse this verdict instead of re-deriving
+    it, so there is exactly one place where a refusal is decided.
+
+    Refusal is terminal per row: the first failing check returns, matching
+    the order a release has to apply them in (an emitter must exist before
+    its required fields can be named, the fields must be present before the
+    artefact names can be derived from them, and the names must be right
+    before ``emit()`` is worth calling).
+    """
+    emitter = _EMITTERS.get(row.runtime)
+    if emitter is None:
+        return [ProfileRefusal(
+            runtime_profile_id=row.runtime_profile_id,
+            code="UNSUPPORTED_RUNTIME",
+            detail=(
+                f"no emitter registered for runtime '{row.runtime}'; "
+                f"registered: {sorted(_EMITTERS)}"
+            ),
+        )], []
+
+    missing = _missing_required(row, emitter.required_fields)
+    if missing:
+        return [ProfileRefusal(
+            runtime_profile_id=row.runtime_profile_id,
+            code="REQUIRED_FIELD_NULL",
+            missing_fields=missing,
+        )], []
+
+    mismatched = _script_name_refusals(emitter, row)
+    if mismatched:
+        return mismatched, []
+
+    try:
+        emitted = emitter.emit(row)
+    except GenerationError as error:
+        return [ProfileRefusal(
+            runtime_profile_id=row.runtime_profile_id,
+            code="EMITTER_REFUSED",
+            detail=str(error),
+        )], []
+
+    return [], emitted
+
+
+def check_generatable(row: Any) -> list[ProfileRefusal]:
+    """Would ``row`` generate? Returns the refusals, empty when it would.
+
+    THE callable authority on the question. Before this existed the answer
+    lived inside ``generate_client_release`` as three inline checks, so
+    asking it meant generating a release — which is why every caller that
+    only wanted to know (an intake validating a candidate, an operator
+    checking a row before committing to it) either wrote a private copy of
+    the rules or wrote a file it did not want. A private copy is the worse
+    of the two: it agrees on the day it is written and drifts silently
+    afterwards, and its disagreement shows up as a release that refuses a
+    row something else just promised was fine.
+
+    PURE. No filesystem, no network, no device, no Registry. The row is the
+    only input and it is not mutated. This holds because ``emit()`` is pure
+    in memory — it builds strings and returns them, and ``_write`` is the
+    only thing in this module that touches disk. The purity is therefore
+    inherited, not enforced, and the tests assert it on both halves so that
+    an emitter that later reaches for a file fails here rather than turning
+    every caller of this function into an I/O path.
+
+    Scope is ONE ROW. The derived-name collision guard is a property of a
+    SET of rows — two rows whose containers derive the same script name —
+    so it cannot be answered here and is not attempted; it stays in
+    ``generate_client_release``, where the set exists, and raises rather
+    than refusing because a collision invalidates the whole release rather
+    than excusing one profile from it.
+
+    The return is a list, though a row refuses for at most one reason
+    today: the checks are ordered and terminal (an absent emitter has no
+    required fields to name). A list keeps the shape honest if that ever
+    stops being true, and keeps the caller writing the same code either
+    way.
+    """
+    refusals, _files = _evaluate(row)
+    return refusals
 
 
 def generate_client_release(
@@ -194,10 +366,11 @@ def generate_client_release(
 ) -> ReleaseResult:
     """Generate Specs and lifecycle scripts for ``rows`` into ``out_dir``.
 
-    ``rows`` are canonical ``RuntimeInstance`` rows. Each is dispatched to
-    the emitter registered for its ``runtime``; a family with no emitter
-    refuses rather than being skipped. A profile missing any of its
-    emitter's ``required_fields`` refuses by name and field.
+    ``rows`` are canonical ``RuntimeInstance`` rows. Whether each may be
+    generated is decided by ``check_generatable`` — literally the same
+    ``_evaluate`` call, not a parallel copy of it — so a row this function
+    refuses is exactly a row that function refuses, by construction rather
+    than by two implementations being kept in step.
 
     Two derived names colliding fails the WHOLE set, not just the pair: a
     release in which one profile's script silently overwrites another's is
@@ -213,41 +386,15 @@ def generate_client_release(
     families: set[str] = set()
 
     for row in sorted(rows, key=lambda r: r.runtime_profile_id):
-        emitter = _EMITTERS.get(row.runtime)
-        if emitter is None:
-            result.refusals.append(ProfileRefusal(
-                runtime_profile_id=row.runtime_profile_id,
-                code="UNSUPPORTED_RUNTIME",
-                detail=(
-                    f"no emitter registered for runtime '{row.runtime}'; "
-                    f"registered: {sorted(_EMITTERS)}"
-                ),
-            ))
-            continue
-
-        missing = _missing_required(row, emitter.required_fields)
-        if missing:
-            result.refusals.append(ProfileRefusal(
-                runtime_profile_id=row.runtime_profile_id,
-                code="REQUIRED_FIELD_NULL",
-                missing_fields=missing,
-            ))
-            continue
-
-        try:
-            emitted = emitter.emit(row)
-        except GenerationError as error:
-            result.refusals.append(ProfileRefusal(
-                runtime_profile_id=row.runtime_profile_id,
-                code="EMITTER_REFUSED",
-                detail=str(error),
-            ))
+        refusals, emitted = _evaluate(row)
+        if refusals:
+            result.refusals.extend(refusals)
             continue
 
         files.extend(emitted)
         generated.append(row.runtime_profile_id)
         families.add(row.runtime)
-        emit_notes = getattr(emitter, "notes", None)
+        emit_notes = getattr(_EMITTERS[row.runtime], "notes", None)
         if emit_notes is not None:
             result.notes.extend(emit_notes(row))
 

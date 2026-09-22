@@ -36,8 +36,6 @@ def _seed(store: RegistryStore) -> str:
         kv_cache_budget_max_technical=0.95,
         kv_cache_budget_ui_max=0.85,
         kv_cache_dtype_allowed=json.dumps(["fp8_e5m2", "auto"]),
-        max_context_ui_value=16384,
-        kv_cache_budget_ui_value=0.75,
         worker_context_ui_value=8000,
         runtime_status="OFF",
     ))
@@ -66,17 +64,26 @@ def test_bounds_writer_updates_only_admitted_bounds(store):
     assert got.kv_cache_dtype_allowed == '["auto"]'
 
 
-def test_bounds_writer_does_not_touch_legacy_ui_columns_or_lifecycle(store):
+def test_bounds_writer_does_not_touch_the_ui_value_column_or_lifecycle(store):
+    """The bounds writer moves bounds and nothing adjacent.
+
+    Two of the four columns this used to compare were dropped by migration
+    012; the surviving `_ui_value` column and the lifecycle column still
+    state the property, which is that a bounds write is not a general write.
+    """
     profile_id = _seed(store)
     before = store.get_instance(profile_id)
     store.update_runtime_bounds(profile_id, context_ui_max=24576)
     after = store.get_instance(profile_id)
-    assert after.max_context_ui_value == before.max_context_ui_value
-    assert after.kv_cache_budget_ui_value == before.kv_cache_budget_ui_value
     assert after.worker_context_ui_value == before.worker_context_ui_value
     assert after.runtime_status == before.runtime_status
 
 
+# The first three are no longer columns (migration 012). They stay in this
+# table deliberately: the writer refuses a field because it is not a bound,
+# not because it is not a column, and `bogus` below proves that is the rule
+# being exercised. A name that once had a write path is the one most likely
+# to be handed back to this writer by mistake.
 @pytest.mark.parametrize("field,value", [
     ("kv_cache_budget_ui_value", 0.5),
     ("max_context_ui_value", 8192),

@@ -80,11 +80,26 @@ def bundle(tmp_path_factory):
     return out
 
 
+
+@pytest.fixture
+def locks(tmp_path):
+    """Device deploy-lock directory under `tmp_path`.
+
+    Passed EXPLICITLY to every `ops` entry these tests call. The production
+    default is `<active state root>/deploy-locks`, so a call that omits it
+    writes a lock file into the operator's live state directory -- which is
+    exactly what happened once during BL-152 AP-3B before this fixture
+    existed. `TestLocksAreAlwaysRedirected` makes omitting it a test failure.
+    """
+    return tmp_path / "deploy-locks"
+
+
 # === deploy ===
 
-def test_deploy_command_construction(bundle):
+def test_deploy_command_construction(bundle, locks):
     runner = _Runner(results=[_cp(0), _cp(0, "ok")])  # scp, activate
-    ops.deploy(_binding(), MANIFEST, bundle, timeout=123, runner=runner)
+    ops.deploy(_binding(), MANIFEST, bundle, timeout=123, runner=runner,
+               locks_dir=locks)
 
     scp_argv, _ = runner.calls[0]
     assert scp_argv[0] == "scp" and "BatchMode=yes" in scp_argv
@@ -116,30 +131,33 @@ def test_deploy_command_construction(bundle):
     (12, "DEPLOYMENT_BUSY"), (13, "FIRST_ACTIVATION_FAILED"),
     (14, "ACTIVATION_FAILED_ROLLED_BACK"), (15, "ROLLBACK_FAILED"),
 ])
-def test_deploy_exit_code_mapping(bundle, capsys, rc, status):
+def test_deploy_exit_code_mapping(bundle, capsys, locks, rc, status):
     runner = _Runner(results=[_cp(0), _cp(rc, "done")])
-    got = ops.deploy(_binding(), MANIFEST, bundle, runner=runner)
+    got = ops.deploy(_binding(), MANIFEST, bundle, runner=runner, locks_dir=locks)
     assert got == rc
     assert f"status: {status}" in capsys.readouterr().out
 
 
-def test_deploy_unchanged_token(bundle, capsys):
+def test_deploy_unchanged_token(bundle, capsys, locks):
     runner = _Runner(results=[_cp(0), _cp(0, "UNCHANGED\n")])
-    assert ops.deploy(_binding(), MANIFEST, bundle, runner=runner) == 0
+    assert ops.deploy(
+        _binding(), MANIFEST, bundle, runner=runner, locks_dir=locks) == 0
     assert "status: UNCHANGED" in capsys.readouterr().out
 
 
-def test_deploy_scp_failure_short_circuits(bundle, capsys):
+def test_deploy_scp_failure_short_circuits(bundle, capsys, locks):
     runner = _Runner(results=[_cp(255)])  # scp fails (stdout None), activate never runs
-    assert ops.deploy(_binding(), MANIFEST, bundle, runner=runner) == 255
+    assert ops.deploy(
+        _binding(), MANIFEST, bundle, runner=runner, locks_dir=locks) == 255
     assert len(runner.calls) == 1
 
 
 # === bootstrap ===
 
-def test_bootstrap_sequence_and_interactivity(bundle, capsys):
+def test_bootstrap_sequence_and_interactivity(bundle, capsys, locks):
     runner = _Runner()
-    rc = ops.bootstrap(_binding(), MANIFEST, bundle, runner=runner)
+    rc = ops.bootstrap(_binding(), MANIFEST, bundle, runner=runner,
+                       locks_dir=locks)
     assert rc == 0
 
     argvs = runner.argvs()
@@ -183,10 +201,10 @@ def test_bootstrap_sequence_and_interactivity(bundle, capsys):
     assert out.count("+ ") >= len(runner.calls)
 
 
-def test_bootstrap_identity_only_four_fields(bundle, capsys):
+def test_bootstrap_identity_only_four_fields(bundle, capsys, locks):
     # Identity provisioning writes exactly the four D-8 fields; no permission inputs.
     runner = _Runner()
-    ops.bootstrap(_binding(), MANIFEST, bundle, runner=runner)
+    ops.bootstrap(_binding(), MANIFEST, bundle, runner=runner, locks_dir=locks)
     # the identity file is scp'd from a local temp; assert the sudo-cp targets config
     ssh_calls = [c[0] for c in runner.calls if c[0][0] == "ssh"]
     assert any("cp ~/.gepetto-identity.json /opt/gepetto/device-agent/config/identity.json"

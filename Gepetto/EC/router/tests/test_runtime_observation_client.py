@@ -415,7 +415,7 @@ async def test_alive_guard_still_returns_none_on_error(exc):
 
 
 # ===========================================================================
-# BL-143 AP-X — the mirrored contract, compared rather than described
+# The mirrored contract, compared rather than described
 # ===========================================================================
 
 def _type_name(annotation) -> str:
@@ -489,7 +489,7 @@ def test_the_two_sides_speak_the_same_vocabulary(enum_name):
 
 
 # ===========================================================================
-# BL-143 AP-X — the legacy boolean observer stays confined
+# The legacy boolean observer stays confined
 # ===========================================================================
 
 _ROUTER_ROOT = Path(_observation.__file__).resolve().parents[1]
@@ -605,3 +605,113 @@ class TestLegacyBooleanObserverIsConfined:
         """
         assert callable(is_container_running)
         assert _addresses_legacy_endpoint(_CORE / "_health.py")
+
+
+# ===========================================================================
+# F134-05 / AC13 — omission-vs-blank survives at every construction site
+# ===========================================================================
+
+def _observation_construction_sites():
+    """Every production site that BUILDS a `RuntimeObservation`, by function.
+
+    Two shapes count, and the difference between them is the whole point:
+    `RuntimeObservation(...)` states each field, so pydantic records every
+    field named as "set"; `RuntimeObservation.model_validate(payload)` records
+    only the keys the payload actually carried. Only the second can tell an
+    agent that never mentioned `artifact_id` from one that mentioned it as
+    nothing.
+    """
+    sites = {}
+    for path in _product_modules():
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            for call in ast.walk(node):
+                if not isinstance(call, ast.Call):
+                    continue
+                func = call.func
+                if isinstance(func, ast.Name) and func.id == "RuntimeObservation":
+                    sites[node.name] = (
+                        "kwargs",
+                        sorted(kw.arg for kw in call.keywords if kw.arg),
+                    )
+                elif (
+                    isinstance(func, ast.Attribute)
+                    and func.attr == "model_validate"
+                    and getattr(func.value, "id", None) == "RuntimeObservation"
+                ):
+                    sites[node.name] = ("model_validate", [])
+    return sites
+
+
+def test_the_two_construction_sites_keep_omission_distinguishable():
+    """F134-05 / AC13: the structural guard for omission-vs-blank.
+
+    `_enforce_identity_invariant` demotes an ALIVE observation whose
+    `artifact_id` was SENT but blank, and leaves one that never mentioned the
+    field alone. `model_fields_set` is the only thing that separates those two
+    cases, and it survives exactly one way into the model: validation of the
+    raw payload. Rebuild the same observation field by field — from
+    `model_dump()`, from a helper that copies each attribute across, from a
+    hand-written constructor call — and `artifact_id` becomes "set" whether or
+    not the agent ever sent it. Every healthy runtime behind an agent older
+    than 1.0.9 then demotes to INDETERMINATE, which is precisely the
+    wrong-"absent" tear-down this contract exists to prevent.
+
+    The Router has two production construction sites and this pins both:
+
+    - `observe_runtime` is the one that meets the wire, and it must validate
+      the payload rather than restate it.
+    - `indeterminate` is the Router's own verdict, built from nothing the
+      agent said; it must not name `artifact_id` at all, because naming it —
+      even as None — would mark it set on an observation the Router itself
+      authored.
+
+    A third site, or either of these changing shape, fails here.
+    """
+    assert _observation_construction_sites() == {
+        "observe_runtime": ("model_validate", []),
+        "indeterminate": (
+            "kwargs",
+            [
+                "observed_at",
+                "physical_evidence",
+                "presence",
+                "readiness",
+                "workload_name",
+            ],
+        ),
+    }, (
+        "a RuntimeObservation construction site changed shape. The payload "
+        "site must stay `model_validate` and the Router's own verdict must "
+        "keep its exact field list: anything else marks `artifact_id` as set "
+        "and collapses omitted into blank."
+    )
+
+
+def test_field_by_field_reconstruction_really_does_lose_the_distinction():
+    """The non-vacuity half: proof that the guard above forbids something
+    real, not a style preference.
+
+    Same observation, twice — once as validation records it, once rebuilt from
+    its own fields. The rebuild is ALIVE turning INDETERMINATE for no reason
+    but the shape of the construction call.
+    """
+    validated = RuntimeObservation.model_validate(_payload("ALIVE", ID_A))
+    assert validated.presence is PresenceState.ALIVE
+    assert "artifact_id" not in validated.model_fields_set
+
+    blank = RuntimeObservation.model_validate(
+        _payload("ALIVE", ID_A, artifact_id="")
+    )
+    assert blank.presence is PresenceState.INDETERMINATE
+    assert "artifact_id" in blank.model_fields_set
+
+    rebuilt = RuntimeObservation(**validated.model_dump())
+    assert "artifact_id" in rebuilt.model_fields_set
+    assert rebuilt.presence is PresenceState.INDETERMINATE, (
+        "field-by-field reconstruction was expected to demote a healthy "
+        "1.0.8 observation; if it no longer does, the invariant changed and "
+        "the structural guard above is protecting the wrong thing"
+    )

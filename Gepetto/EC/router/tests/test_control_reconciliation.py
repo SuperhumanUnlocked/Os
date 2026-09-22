@@ -12,7 +12,7 @@ Owner: "Mirko Kubin"
 Maturity: "2 - Draft"
 Status: "Active"
 Summary: >
-  BL-143 AP-2B WO-6a: the reconcile_control verdict matrix, commit-before-publish
+  The reconcile_control verdict matrix, commit-before-publish
   ordering on attach, attach from every persisted status against a real migrated
   Registry, the _set_error/_active_task fix with unchanged 409 semantics, and the
   manager-side control attributes (M6 moved to AP-3: the published UI DTO
@@ -42,6 +42,8 @@ from Gepetto.EC.router.core._observation import PresenceState, ReadinessState
 from Gepetto.EC.router.core._reconciler import ReconcileAction, RowReconcileResult
 from Gepetto.EC.router.core.runtime_manager import RuntimeManager
 
+from ._inventory_seam import unreachable_reader
+
 _CAPABILITIES = json.dumps({
     "openai_chat": True, "openai_models": True, "tools": True, "json_mode": True,
 })
@@ -61,6 +63,8 @@ def _result(profile_id, action, *, persisted="RUNNING", presence=None,
         presence = {
             ReconcileAction.NO_WRITE_ALIVE: PresenceState.ALIVE,
             ReconcileAction.NO_WRITE_INDETERMINATE: PresenceState.INDETERMINATE,
+            # Nothing was asked, so nothing was established.
+            ReconcileAction.NO_WORKLOAD: PresenceState.INDETERMINATE,
         }.get(action, PresenceState.ABSENT)
     return RowReconcileResult(
         runtime_profile_id=profile_id,
@@ -90,12 +94,21 @@ class _RecordingLifecycle:
         return self._returns
 
 
-def _manager(lifecycle=None, registry_store=None, config=None):
+def _manager(lifecycle=None, registry_store=None, config=None,
+             read_inventory=None):
     return RuntimeManager(
         config=config if config is not None else MagicMock(),
         agent_url="http://agent:8000",
         registry_store=registry_store,
         lifecycle_store=lifecycle,
+        # This suite's one `load_profile` call names an unknown profile and is
+        # refused before the deploy gate, so the reader is never consulted.
+        # Injected anyway: "it does not reach the gate today" is a fact about
+        # today, and the cost of being wrong is a unit test dialling a device.
+        read_inventory=(
+            read_inventory if read_inventory is not None
+            else unreachable_reader()
+        ),
     )
 
 
@@ -212,6 +225,77 @@ class TestVerdictMatrix:
     def test_none_results_is_controlled(self):
         m = _manager(_RecordingLifecycle())
         assert m.reconcile_control(None) is ControlState.CONTROLLED
+
+    # --- the row that does not vote ---------------------------------------
+
+    def test_a_no_workload_row_does_not_unresolve_the_scope(self):
+        """ONE staged `add-instance` row used to refuse the Start of every
+        other profile. It names nothing observable and is persisted OFF, so it
+        is not evidence about the slot in either direction."""
+        m = _manager(_RecordingLifecycle())
+        state = m.reconcile_control([
+            _result("p1", ReconcileAction.NOOP_OFF),
+            _result("p2", ReconcileAction.NOOP_OFF),
+            _result("staged", ReconcileAction.NO_WORKLOAD, persisted="OFF"),
+        ])
+        assert state is ControlState.CONTROLLED
+        assert m._state is HeavyState.STOPPED
+        assert m.can_start() is True
+
+    def test_a_no_workload_row_stays_out_of_the_diagnostic(self):
+        """It did not prevent resolution, so naming it as a blocker would send
+        the operator after a row that is not the problem. There is no
+        diagnostic at all here: the scope resolved."""
+        m = _manager(_RecordingLifecycle())
+        m.reconcile_control([
+            _result("p1", ReconcileAction.NOOP_OFF),
+            _result("staged", ReconcileAction.NO_WORKLOAD, persisted="OFF"),
+        ])
+        assert m._control_diagnostic is None
+
+    def test_a_scope_of_only_no_workload_rows_is_controlled(self):
+        """For the reason an empty scope is: every row that could have been
+        running was accounted for, and none of them could."""
+        m = _manager(_RecordingLifecycle())
+        state = m.reconcile_control([
+            _result("s1", ReconcileAction.NO_WORKLOAD, persisted="OFF"),
+            _result("s2", ReconcileAction.NO_WORKLOAD, persisted="OFF"),
+        ])
+        assert state is ControlState.CONTROLLED
+        assert m._state is HeavyState.STOPPED
+
+    def test_a_no_workload_row_does_not_mask_a_real_blocker(self):
+        """Non-voting means it adds nothing, not that it cancels anything: a
+        genuinely inconclusive row beside it still unresolves the scope, and
+        the diagnostic names that row alone."""
+        m = _manager(_RecordingLifecycle())
+        state = m.reconcile_control([
+            _result("staged", ReconcileAction.NO_WORKLOAD, persisted="OFF"),
+            _result("p1", ReconcileAction.NO_WRITE_INDETERMINATE,
+                    diagnostic="agent unreachable"),
+        ])
+        assert state is ControlState.UNRESOLVED
+        assert "p1" in m._control_diagnostic
+        assert "staged" not in m._control_diagnostic
+
+    def test_a_no_workload_row_does_not_block_an_attach(self, tmp_path):
+        """The single-live-row attach still happens beside two of them."""
+        store = _real_store(tmp_path, status="RUNNING")
+        lifecycle = _RecordingLifecycle()
+        m = _manager(lifecycle, registry_store=store, config=_real_config())
+        try:
+            state = m.reconcile_control([
+                _result("s1", ReconcileAction.NO_WORKLOAD, persisted="OFF"),
+                _result("vllm-real", ReconcileAction.NO_WRITE_ALIVE,
+                        instance_id=ID_A),
+                _result("s2", ReconcileAction.NO_WORKLOAD, persisted="OFF"),
+            ])
+            assert state is ControlState.CONTROLLED
+            assert m._state is HeavyState.RUNNING
+            assert m._active_profile.id == "vllm-real"
+            assert lifecycle.calls == ["vllm-real"]
+        finally:
+            store.close()
 
     # --- resolved, exactly one alive ---
 
@@ -598,7 +682,7 @@ class TestControlFactsArePublishedOnGetStatus:
     to AP-3 and the published UI DTO was to stay untouched in that WO. Those
     negative pins are reversed here deliberately: get_status() is now the single
     producer of both axes, and the UI renders the control facts instead of
-    deriving them (concept AC7/D8). The manager-side accessors below are
+    deriving them. The manager-side accessors below are
     unchanged — this class now asserts that the projection carries them too.
     """
 
@@ -609,7 +693,7 @@ class TestControlFactsArePublishedOnGetStatus:
     CONTROL_KEYS = {
         "control_state", "readiness", "instance_id",
         "can_start", "can_stop", "can_refresh",
-        # BL-143 AP-X: the reason behind an UNRESOLVED scope. Held on the
+        # The reason behind an UNRESOLVED scope. Held on the
         # manager since AP-2B and published only on the refresh response, so
         # an operator who had not just pressed Refresh saw the state and never
         # the cause.

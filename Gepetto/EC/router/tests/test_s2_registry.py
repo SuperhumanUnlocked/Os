@@ -30,7 +30,9 @@ retired GEPETTO_SPARK_HOST cannot move them), capabilities and warmup parsing,
 empty-registry no-crash, and fire-and-forget status write-back (never raises).
 """
 
+import ast
 import json
+import logging
 from dataclasses import replace
 from pathlib import Path
 
@@ -50,8 +52,11 @@ from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.EC.registry.store import RegistryStore
 from Gepetto.EC.registry.test_support import apply_registry_migrations
 from Gepetto.EC.router.config.runtimes_loader import (
+    ProfileProjectionErrorCode,
     RegistryProfileProjectionError,
+    _instance_to_profile,
     load_from_registry,
+    project_heavy_profiles,
 )
 from Gepetto.EC.router.config.runtimes_schema import (
     ProfileConfig,
@@ -204,6 +209,23 @@ def _find_profile(config: RuntimesConfig, profile_id: str) -> ProfileConfig | No
     return None
 
 
+def _projection_failure(store, profile_id: str) -> RegistryProfileProjectionError:
+    """The named failure ONE row raises, as the containment step sees it.
+
+    The per-row contract is asserted here rather than through
+    `load_from_registry`, because since BL-152 AP-2 a refused row no longer
+    reaches the boot caller as an exception — it is contained and recorded.
+    What a row refuses, and how that refusal is named and sanitized, is
+    unchanged and is what these tests are about; what the Router then DOES
+    with a refused row is TestUnprojectableRowContainment below.
+    """
+    instance = store.get_instance(profile_id)
+    assert instance is not None, f"test seeded no row for {profile_id!r}"
+    with pytest.raises(RegistryProfileProjectionError) as raised:
+        _instance_to_profile(instance, RUNTIME_JSON.runtime_target)
+    return raised.value
+
+
 # =====================================================================
 # load_from_registry: Basic Construction
 # =====================================================================
@@ -314,7 +336,7 @@ class TestHeavyProfileFields:
 
         The disagreement this test used to stage -- context_ui_max 131072
         against a retired max_seq_len 32768 -- is no longer constructible:
-        migration 011 dropped the second column (AP-X). What survives is the
+        migration 011 dropped the second column. What survives is the
         half that still has content: the projection reads context_ui_max and
         carries a value that is NOT the fixture default, so a hard-coded
         ceiling anywhere in the projection would still fail here."""
@@ -339,22 +361,23 @@ class TestHeavyProfileFields:
             container_name="c", start_script="s.sh", stop_script="stop.sh",
             context_ui_max=None,
         )
-        with pytest.raises(
-            RegistryProfileProjectionError,
-            match=r"REGISTRY_PROFILE_PROJECTION_ERROR\[vllm-legacy-only\.context_ui_max\]",
-        ):
-            load_from_registry(store, RUNTIME_JSON)
+        failure = _projection_failure(store, "vllm-legacy-only")
+        assert (
+            "REGISTRY_PROFILE_PROJECTION_ERROR[vllm-legacy-only.context_ui_max]"
+            in str(failure)
+        )
+        assert failure.field == "context_ui_max"
 
     def test_missing_context_ceiling_is_explicit(self, store):
         """Router must not invent a sequence length for an incomplete row."""
         _add_instance(store, "vllm-test", "test/model",
                       runtime="vllm", container_name="c", start_script="s.sh",
                       stop_script="stop.sh", context_ui_max=None)
-        with pytest.raises(
-            RegistryProfileProjectionError,
-            match=r"REGISTRY_PROFILE_PROJECTION_ERROR\[vllm-test\.context_ui_max\]",
-        ):
-            load_from_registry(store, RUNTIME_JSON)
+        failure = _projection_failure(store, "vllm-test")
+        assert (
+            "REGISTRY_PROFILE_PROJECTION_ERROR[vllm-test.context_ui_max]"
+            in str(failure)
+        )
 
     @pytest.mark.parametrize("invalid", [0, -1])
     def test_invalid_context_ceiling_is_explicit(self, store, invalid):
@@ -362,11 +385,11 @@ class TestHeavyProfileFields:
             store, "vllm-test", "test/model", runtime="vllm",
             context_ui_max=invalid,
         )
-        with pytest.raises(
-            RegistryProfileProjectionError,
-            match=r"REGISTRY_PROFILE_PROJECTION_ERROR\[vllm-test\.context_ui_max\]",
-        ):
-            load_from_registry(store, RUNTIME_JSON)
+        failure = _projection_failure(store, "vllm-test")
+        assert (
+            "REGISTRY_PROFILE_PROJECTION_ERROR[vllm-test.context_ui_max]"
+            in str(failure)
+        )
 
 
 # =====================================================================
@@ -388,11 +411,11 @@ class TestCapabilitiesParsing:
             store, "vllm-test", "test/model",
             runtime="vllm", capabilities="{}",
         )
-        with pytest.raises(
-            RegistryProfileProjectionError,
-            match=r"REGISTRY_PROFILE_PROJECTION_ERROR\[vllm-test\.capabilities\]",
-        ):
-            load_from_registry(store, RUNTIME_JSON)
+        failure = _projection_failure(store, "vllm-test")
+        assert (
+            "REGISTRY_PROFILE_PROJECTION_ERROR[vllm-test.capabilities]"
+            in str(failure)
+        )
 
     def test_invalid_capabilities_json(self, store):
         """Malformed JSON raises a named sanitized projection failure."""
@@ -400,12 +423,11 @@ class TestCapabilitiesParsing:
         _add_instance(store, "vllm-test", "test/model",
                       runtime="vllm", container_name="c", start_script="s.sh",
                       stop_script="stop.sh", capabilities=secret)
-        with pytest.raises(RegistryProfileProjectionError) as raised:
-            load_from_registry(store, RUNTIME_JSON)
+        failure = _projection_failure(store, "vllm-test")
         assert "REGISTRY_PROFILE_PROJECTION_ERROR[vllm-test.capabilities]" in str(
-            raised.value
+            failure
         )
-        assert secret not in str(raised.value)
+        assert secret not in str(failure)
 
     def test_invalid_known_capability_type_is_explicit(self, store):
         _add_instance(
@@ -417,22 +439,22 @@ class TestCapabilitiesParsing:
                 "json_mode": False,
             }),
         )
-        with pytest.raises(
-            RegistryProfileProjectionError,
-            match=r"REGISTRY_PROFILE_PROJECTION_ERROR\[vllm-test\.capabilities\]",
-        ):
-            load_from_registry(store, RUNTIME_JSON)
+        failure = _projection_failure(store, "vllm-test")
+        assert (
+            "REGISTRY_PROFILE_PROJECTION_ERROR[vllm-test.capabilities]"
+            in str(failure)
+        )
 
     def test_non_object_capabilities_are_explicit(self, store):
         _add_instance(
             store, "vllm-test", "test/model",
             runtime="vllm", capabilities="[]",
         )
-        with pytest.raises(
-            RegistryProfileProjectionError,
-            match=r"REGISTRY_PROFILE_PROJECTION_ERROR\[vllm-test\.capabilities\]",
-        ):
-            load_from_registry(store, RUNTIME_JSON)
+        failure = _projection_failure(store, "vllm-test")
+        assert (
+            "REGISTRY_PROFILE_PROJECTION_ERROR[vllm-test.capabilities]"
+            in str(failure)
+        )
 
 
 # =====================================================================
@@ -871,3 +893,350 @@ class TestInjectedStoreDiscipline:
         mgr.resolve_stop_target()
 
         assert opened == [], f"these reads bypassed the injected store: {opened}"
+
+
+# =====================================================================
+# One unprojectable row is contained, not fatal
+# =====================================================================
+
+GOOD = "vllm-projectable"
+BAD = "vllm-unprojectable"
+
+
+def _seed_one_valid(store, pid=GOOD):
+    _add_instance(
+        store, pid, "test/model", runtime="vllm",
+        container_name="c", start_script="s.sh", stop_script="stop.sh",
+        context_ui_max=32768,
+    )
+
+
+def _seed_one_malformed(store, pid=BAD):
+    """A row whose context ceiling the Router refuses to invent."""
+    _add_instance(
+        store, pid, "test/model", runtime="vllm",
+        container_name="c", start_script="s.sh", stop_script="stop.sh",
+        context_ui_max=None,
+    )
+
+
+def _manager(store):
+    """A manager reading exactly this store, built the way `service.py` builds
+    it: boot config first, then live reads through the injected store."""
+    from Gepetto.EC.registry.runtime_lifecycle_store import RuntimeLifecycleStore
+    from Gepetto.EC.router.core.runtime_manager import RuntimeManager
+
+    return RuntimeManager(
+        load_from_registry(store, RUNTIME_JSON),
+        "http://127.0.0.1:8000",
+        registry_store=store,
+        lifecycle_store=RuntimeLifecycleStore(store),
+    )
+
+
+def _only_issue(issues, profile_id, field):
+    assert len(issues) == 1, f"expected exactly one issue, got {issues}"
+    issue = issues[0]
+    assert issue.runtime_profile_id == profile_id
+    assert issue.field == field
+    assert issue.error_code is ProfileProjectionErrorCode.PROJECTION_INVALID
+    return issue
+
+
+def _raise_value_error(inst, runtime_target):
+    raise ValueError("not a row fact")
+
+
+class TestUnprojectableRowContainment:
+    """One row the Router refuses must cost exactly that row.
+
+    Before AP-2 the per-row projection ran in an unguarded comprehension at
+    boot and in an unguarded loop on every live read, so a single bad
+    `context_ui_max` took down Router startup and, afterwards, answered every
+    profile lookup with an exception. The blast radius of one bad cell was the
+    whole service.
+    """
+
+    # --- boot path -----------------------------------------------------
+
+    def test_boot_survives_a_malformed_row_beside_a_valid_one(self, store, caplog):
+        _seed_one_valid(store)
+        _seed_one_malformed(store)
+
+        with caplog.at_level(logging.WARNING):
+            cfg = load_from_registry(store, RUNTIME_JSON)
+
+        assert [p.id for p in cfg.runtimes.heavy.profiles] == [GOOD]
+        assert _find_profile(cfg, GOOD) is not None
+        assert _find_profile(cfg, BAD) is None
+
+        refusals = [
+            record for record in caplog.records
+            if "not projectable" in record.getMessage()
+        ]
+        assert len(refusals) == 1, f"expected one refusal, got {refusals}"
+        assert BAD in refusals[0].getMessage()
+        assert "context_ui_max" in refusals[0].getMessage()
+
+    def test_the_boot_pass_records_exactly_one_issue_for_the_malformed_id(
+        self, store
+    ):
+        """The boot pass and the config it produced are two halves of one
+        result: the profiles that survived, and the row that did not."""
+        _seed_one_valid(store)
+        _seed_one_malformed(store)
+
+        cfg = load_from_registry(store, RUNTIME_JSON)
+        projection = project_heavy_profiles(
+            store.list_instances(), RUNTIME_JSON.runtime_target
+        )
+
+        assert [p.id for p in projection.profiles] == [
+            p.id for p in cfg.runtimes.heavy.profiles
+        ]
+        _only_issue(projection.issues, BAD, "context_ui_max")
+
+    def test_boot_survives_when_every_heavy_row_is_malformed(self, store):
+        """Zero Heavy profiles is a legal state — the Router has always been
+        allowed to boot against an empty Registry — so it stays legal when the
+        rows exist but none of them project. The issue is what distinguishes
+        the two, and it is retained."""
+        _seed_one_malformed(store)
+
+        cfg = load_from_registry(store, RUNTIME_JSON)
+        assert cfg.runtimes.heavy.profiles == []
+
+        projection = project_heavy_profiles(
+            store.list_instances(), RUNTIME_JSON.runtime_target
+        )
+        assert projection.profiles == ()
+        _only_issue(projection.issues, BAD, "context_ui_max")
+
+    def test_an_empty_registry_is_not_the_same_answer_as_a_refused_one(self, store):
+        """Both boot to zero profiles; only one of them has something to say."""
+        empty = project_heavy_profiles(
+            store.list_instances(), RUNTIME_JSON.runtime_target
+        )
+        assert empty.profiles == () and empty.issues == ()
+
+        _seed_one_malformed(store)
+        refused = project_heavy_profiles(
+            store.list_instances(), RUNTIME_JSON.runtime_target
+        )
+        assert refused.profiles == () and len(refused.issues) == 1
+
+    def test_an_unreadable_registry_at_boot_is_still_fatal(self, store, monkeypatch):
+        """Containment is per ROW. A Registry that cannot be read is not a row
+        fact, and `service.py` must still refuse to come up for it."""
+        _seed_one_valid(store)
+
+        def _broken():
+            raise RuntimeError("DB unavailable")
+
+        monkeypatch.setattr(store, "list_instances", _broken)
+        with pytest.raises(RuntimeError, match="DB unavailable"):
+            load_from_registry(store, RUNTIME_JSON)
+
+    def test_a_non_projection_error_in_the_per_row_step_still_propagates(
+        self, store, monkeypatch
+    ):
+        """Only `RegistryProfileProjectionError` is a statement about one row.
+        Anything else is a bug or an unknown, and swallowing it here would
+        turn it into a silently missing profile."""
+        _seed_one_valid(store)
+        monkeypatch.setattr(
+            "Gepetto.EC.router.config.runtimes_loader._instance_to_profile",
+            _raise_value_error,
+        )
+        with pytest.raises(ValueError, match="not a row fact"):
+            load_from_registry(store, RUNTIME_JSON)
+
+    # --- live read path ------------------------------------------------
+
+    def test_the_live_read_survives_a_malformed_row_beside_a_valid_one(self, store):
+        _seed_one_valid(store)
+        _seed_one_malformed(store)
+        mgr = _manager(store)
+
+        assert [p.id for p in mgr.get_profiles()] == [GOOD]
+        assert mgr._find_profile(GOOD) is not None
+        assert mgr._find_profile(BAD) is None
+        _only_issue(mgr.get_profile_projection_issues(), BAD, "context_ui_max")
+
+    def test_the_live_read_survives_when_every_heavy_row_is_malformed(self, store):
+        _seed_one_malformed(store)
+        mgr = _manager(store)
+
+        assert mgr.get_profiles() == []
+        _only_issue(mgr.get_profile_projection_issues(), BAD, "context_ui_max")
+
+    def test_a_row_added_after_boot_is_contained_too(self, store):
+        """The live read is live: a row the boot pass never saw still cannot
+        break a lookup."""
+        _seed_one_valid(store)
+        mgr = _manager(store)
+        assert mgr.get_profile_projection_issues() == ()
+
+        _seed_one_malformed(store)
+        assert [p.id for p in mgr.get_profiles()] == [GOOD]
+        _only_issue(mgr.get_profile_projection_issues(), BAD, "context_ui_max")
+
+    def test_a_repaired_row_loses_its_issue_on_the_next_pass(self, store):
+        """The issue set is the result of the CURRENT pass, not a history of
+        every row that was ever wrong. An operator who fixes the cell gets a
+        clean answer from the next read, with nothing to acknowledge."""
+        _seed_one_valid(store)
+        _seed_one_malformed(store)
+        mgr = _manager(store)
+        _only_issue(mgr.get_profile_projection_issues(), BAD, "context_ui_max")
+
+        assert store.update_instance(BAD, context_ui_max=16384)
+
+        assert sorted(p.id for p in mgr.get_profiles()) == sorted([GOOD, BAD])
+        assert mgr.get_profile_projection_issues() == ()
+
+    def test_the_snapshot_does_not_accumulate_across_passes(self, store):
+        """Reading twice against an unchanged Registry must not report the
+        same row twice."""
+        _seed_one_malformed(store)
+        mgr = _manager(store)
+
+        for _ in range(3):
+            _only_issue(mgr.get_profile_projection_issues(), BAD, "context_ui_max")
+
+    def test_an_unreadable_registry_leaves_no_stale_issue_behind(
+        self, store, monkeypatch
+    ):
+        """Fail-closed answers zero profiles; it must also answer zero ISSUES,
+        because no row was looked at. Keeping the last pass's issue would
+        report a row nothing has checked since."""
+        _seed_one_malformed(store)
+        mgr = _manager(store)
+        assert len(mgr.get_profile_projection_issues()) == 1
+
+        def _broken():
+            raise RuntimeError("DB unavailable")
+
+        monkeypatch.setattr(store, "list_instances", _broken)
+        assert mgr.get_profiles() == []
+        assert mgr.get_profile_projection_issues() == ()
+
+    def test_a_non_projection_error_still_propagates_through_the_live_read(
+        self, store, monkeypatch
+    ):
+        _seed_one_valid(store)
+        mgr = _manager(store)
+        monkeypatch.setattr(
+            "Gepetto.EC.router.config.runtimes_loader._instance_to_profile",
+            _raise_value_error,
+        )
+        with pytest.raises(ValueError, match="not a row fact"):
+            mgr.get_profiles()
+
+    def test_attaching_one_named_row_is_still_all_or_nothing_for_that_row(
+        self, store
+    ):
+        """`_project_row` is NOT contained and must not become so. Asking to
+        load one specific profile is a request about that row; answering it
+        with a silent nothing would start a runtime the operator did not ask
+        for, or none at all with no reason given."""
+        _seed_one_malformed(store)
+        mgr = _manager(store)
+
+        with pytest.raises(RegistryProfileProjectionError):
+            mgr._project_row(BAD)
+
+
+class TestContainmentIsNotBroad:
+    """Where the catch lives is the whole design, so it is pinned structurally.
+
+    A later edit that moves the `except` outward — into `load_from_registry`,
+    into `_get_live_profiles`, into `service.py` — would still pass every
+    behavioural test above while quietly restoring the failure mode this work
+    exists to remove: a Router that comes up serving nothing and reports
+    success.
+    """
+
+    _ROUTER_ROOT = Path(__file__).resolve().parents[1]
+
+    def _product_modules(self):
+        return [
+            path for path in self._ROUTER_ROOT.rglob("*.py")
+            if "tests" not in path.parts and "__pycache__" not in path.parts
+        ]
+
+    def _handlers(self, path: Path):
+        """Every `except` clause naming RegistryProfileProjectionError, paired
+        with the function it sits in and everything else it catches."""
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        found = []
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            for handler in ast.walk(node):
+                if not isinstance(handler, ast.ExceptHandler):
+                    continue
+                if handler.type is None:
+                    continue
+                names = sorted(
+                    child.id for child in ast.walk(handler.type)
+                    if isinstance(child, ast.Name)
+                )
+                if "RegistryProfileProjectionError" in names:
+                    found.append((node.name, names))
+        return found
+
+    def test_exactly_one_production_site_contains_the_projection_failure(self):
+        sites = {
+            str(path.relative_to(self._ROUTER_ROOT)): self._handlers(path)
+            for path in self._product_modules()
+        }
+        sites = {path: found for path, found in sites.items() if found}
+
+        assert sites == {
+            str(Path("config") / "runtimes_loader.py"): [
+                ("project_heavy_profiles", ["RegistryProfileProjectionError"])
+            ]
+        }, (
+            "the per-row projection failure is caught somewhere new: "
+            f"{sites}. It is contained in exactly one place, the shared "
+            "per-row step, and it is caught alone — never beside a broader "
+            "type, and never at a level where one bad row can stand for the "
+            "whole Registry."
+        )
+
+    def test_boot_does_not_soften_a_registry_load_failure(self):
+        """`service.py` turns ANY failure of the Registry load into a fatal
+        RuntimeError, and that stays true: containment happens below it, so
+        nothing reaching `service.py` is a single-row fact any more."""
+        source = (self._ROUTER_ROOT / "service.py").read_text(encoding="utf-8")
+        assert "RegistryProfileProjectionError" not in source
+        assert 'raise RuntimeError(f"Registry load failed: {e}") from e' in source
+
+    def test_both_projection_sites_run_the_same_step(self):
+        """MUST 2: boot and the live read cannot diverge, because neither owns
+        a loop of its own. `_instance_to_profile` is the per-row projector and
+        `project_heavy_profiles` is the only thing allowed to sweep rows with
+        it — apart from `_project_row`, which deliberately projects exactly one
+        named row and is not a sweep."""
+        callers = {}
+        for path in self._product_modules():
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    continue
+                if any(
+                    isinstance(call, ast.Call)
+                    and getattr(call.func, "id", None) == "_instance_to_profile"
+                    for call in ast.walk(node)
+                ):
+                    callers[node.name] = str(path.relative_to(self._ROUTER_ROOT))
+
+        assert callers == {
+            "project_heavy_profiles": str(Path("config") / "runtimes_loader.py"),
+            "_project_row": str(Path("core") / "runtime_manager.py"),
+        }, (
+            f"the per-row projector gained a caller: {callers}. Every sweep "
+            "over Registry rows goes through project_heavy_profiles, so boot "
+            "and the live read cannot answer differently."
+        )

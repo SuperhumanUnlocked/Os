@@ -22,8 +22,10 @@
 
 A module rather than a `conftest.py` export: these are values a test
 constructs, not fixtures pytest injects, and importing them by name says where
-they come from. The one real fixture -- an open `RegistryStore` on `tmp_path`
--- lives in `conftest.py`, which is the only thing that has to be magic.
+they come from. The one real fixture -- an open `RegistryStore` on `tmp_path`,
+bound as the authoritative Registry -- lives in `_fixtures.py`, loaded as a
+pytest plugin module. There is no `conftest.py` in this package and there must
+not be: the planner classifies any file with that name as global test infra.
 """
 from __future__ import annotations
 
