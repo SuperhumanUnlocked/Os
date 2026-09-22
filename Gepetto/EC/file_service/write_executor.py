@@ -63,6 +63,7 @@ from Gepetto.EC.contracts.domains import fileops as _fileops
 from Gepetto.EC.file_service.file_ops import (
     MOVE_CASE_ONLY,
     MOVE_SAME_OBJECT,
+    EditReasonError,
     FileOperations,
     MoveFingerprint,
     MovePlan,
@@ -596,7 +597,22 @@ class WriteExecutor:
             if action == "write":
                 self.file_ops.write_file(resolved, content)
             elif action == "append":
-                self.file_ops.append_file(resolved, content)
+                try:
+                    self.file_ops.append_file(resolved, content)
+                except EditReasonError as exc:
+                    # The generic handler below would flatten this into
+                    # operation_failed/domain. mixed_newlines stays the
+                    # token the edit paths already answer with.
+                    if exc.reason != _fileops.MIXED_NEWLINES.name:
+                        raise
+                    refusal = str(exc)
+                    return {
+                        "status": "error",
+                        "failure_class": exc.reason,
+                        "reason_code": exc.reason,
+                        "reason": refusal,
+                        "error": refusal,
+                    }
             elif action in ("edit", "edit_range"):
                 # Hub/router materialize content_after; both edit shapes are
                 # mechanically an overwrite with the post-edit text. Single

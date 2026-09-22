@@ -295,6 +295,48 @@ def test_approve_request_target_hash_mismatch_rejects_and_cleans(
     assert not payload_file.exists()
 
 
+def test_approve_mixed_newlines_stores_domain_and_token(
+    confirmation_hub, temp_dir, mock_write_executor
+):
+    """A FileOps token is not a FailureClass. The row keeps domain, the
+    token, and the human message; a later read returns the first two."""
+    request_id = confirmation_hub.create_request(
+        client_id="test_client",
+        action="append",
+        path="mixed.txt",
+        content="tail\n",
+        client_root_at_request=CLIENT_ROOT,
+    )
+    message = "Cannot append to file with mixed line endings: mixed.txt"
+    mock_write_executor.execute_from_event.return_value = {
+        "status": "error",
+        "failure_class": "mixed_newlines",
+        "reason_code": "mixed_newlines",
+        "reason": message,
+        "error": message,
+    }
+
+    result = confirmation_hub.approve_request(
+        request_id, current_client_root=CLIENT_ROOT
+    )
+
+    assert result.outcome == "failed"
+    assert result.failure_class == "domain"
+    assert result.reason == "mixed_newlines"
+    assert result.details["executor_reason"] == message
+
+    record = confirmation_hub.store.get(request_id)
+    stored = json.loads(record.result_json)
+    assert stored["failure_class"] == "domain"
+    assert stored["reason_code"] == "mixed_newlines"
+    assert stored["error"] == message
+
+    fresh = confirmation_hub.get_request(request_id)
+    assert fresh.failure_class == "domain"
+    assert fresh.reason == "mixed_newlines"
+    assert fresh.current_status == "failed"
+
+
 # Test 5: reject_request → updates state, cleans payload
 
 def test_reject_request_updates_state_and_cleans(confirmation_hub, temp_dir):

@@ -370,6 +370,28 @@ def test_route_write_core_error_mapping(
         assert result.failure_class == "operation_failed"
 
 
+def test_route_write_append_mixed_newlines_stays_typed() -> None:
+    """Auto append keeps mixed_newlines; it is not operation_failed."""
+    router, _, _, _ = _make_router(decision=_make_decision("allow"))
+    router._write_executor.execute_from_content.return_value = {
+        "status": "error",
+        "failure_class": "mixed_newlines",
+        "reason_code": "mixed_newlines",
+        "reason": "Cannot append to file with mixed line endings: x",
+        "error": "Cannot append to file with mixed line endings: x",
+    }
+    result = router.route_write(
+        client_id="c1",
+        action="append",
+        params=opr.WriteContentParams(path="/x", content="y\n"),
+    )
+    assert result.outcome == "error"
+    assert result.failure_class == "mixed_newlines"
+    assert result.failure_class != "operation_failed"
+    assert result.reason == "Cannot append to file with mixed line endings: x"
+    assert result.diagnostics.get("race_after_access_check") is not True
+
+
 # ----------------------------------------------------------------------
 # Pending workflow
 # ----------------------------------------------------------------------

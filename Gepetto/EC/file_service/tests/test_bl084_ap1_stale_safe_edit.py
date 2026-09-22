@@ -673,3 +673,121 @@ def test_edit_range_on_a_missing_target_raises_file_not_found(workspace, ops):
     resolved = _rp(workspace, "nope.txt")
     with pytest.raises(FileNotFoundError):
         ops.edit_range(resolved, 1, 1, "x", base_sha256=_sha(b""))
+
+
+# --------------------------------------------------------------------------
+# BL-159: append adopts the target convention
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "target,caller,expected",
+    [
+        (b"a\n", "b\n", b"a\nb\n"),
+        (b"a\n", "b\r\n", b"a\nb\n"),
+        (b"a\n", "b\r\nc\n", b"a\nb\nc\n"),
+        (b"a\r\n", "b\n", b"a\r\nb\r\n"),
+        (b"a\r\n", "b\r\n", b"a\r\nb\r\n"),
+        (b"a\r\n", "b\nc\r\n", b"a\r\nb\r\nc\r\n"),
+        (b"a\r\n", "x\r\r\n", b"a\r\nx\r\n\r\n"),
+        (b"a\n", "b", b"a\nb"),
+        (b"a\r\n", "b", b"a\r\nb"),
+        (b"\n", "a\r\n", b"\na\n"),
+        (b"\r\n", "a\n", b"\r\na\r\n"),
+        (b"", "b\r\n", b"b\r\n"),
+        (b"hello", "b\r\n", b"hellob\r\n"),
+        (b"hello", "b\n", b"hellob\n"),
+    ],
+)
+def test_append_adopts_the_target_convention(workspace, ops, target, caller, expected):
+    resolved = _seed(workspace, "t.txt", target)
+    result = ops.append_file(resolved, caller)
+    assert (workspace / "t.txt").read_bytes() == expected
+    assert result["bytes_written"] == len(caller.encode("utf-8"))
+    assert b"\r\r\n" not in (workspace / "t.txt").read_bytes()
+
+
+def test_lf_append_of_crlf_caller_stays_a_single_convention(workspace, ops):
+    resolved = _seed(workspace, "a.txt", b"first\n")
+    ops.append_file(resolved, "second\r\n")
+    raw = (workspace / "a.txt").read_bytes()
+    assert raw == b"first\nsecond\n"
+    assert load_snapshot(resolved.absolute).newline == "LF"
+
+
+def test_mixed_append_target_is_refused_before_mutation(workspace, ops):
+    raw = b"alpha\r\nbeta\ngamma\n"
+    resolved = _seed(workspace, "m.txt", raw)
+    with pytest.raises(EditReasonError) as exc:
+        ops.append_file(resolved, "tail\n")
+    assert exc.value.reason == domain.MIXED_NEWLINES.name
+    assert (workspace / "m.txt").read_bytes() == raw
+
+
+def test_bare_cr_append_target_is_mixed_and_refused(workspace, ops):
+    raw = b"a\rb\r"
+    resolved = _seed(workspace, "mac.txt", raw)
+    with pytest.raises(EditReasonError) as exc:
+        ops.append_file(resolved, "c\n")
+    assert exc.value.reason == domain.MIXED_NEWLINES.name
+    assert (workspace / "mac.txt").read_bytes() == raw
+
+
+def test_empty_append_on_mixed_target_still_refuses(workspace, ops):
+    raw = b"a\r\nb\n"
+    resolved = _seed(workspace, "m.txt", raw)
+    with pytest.raises(EditReasonError) as exc:
+        ops.append_file(resolved, "")
+    assert exc.value.reason == domain.MIXED_NEWLINES.name
+    assert (workspace / "m.txt").read_bytes() == raw
+
+
+def test_non_utf8_append_target_keeps_the_caller_bytes(workspace, ops):
+    raw = b"\xff\xfe"
+    resolved = _seed(workspace, "bin.dat", raw)
+    result = ops.append_file(resolved, "z\r\n")
+    assert (workspace / "bin.dat").read_bytes() == raw + b"z\r\n"
+    assert result["bytes_written"] == len("z\r\n".encode("utf-8"))
+
+
+def test_executor_reports_caller_bytes_after_crlf_append(workspace, ops):
+    _seed(workspace, "t.txt", b"a\r\n")
+    caller = "b\n"
+    result = WriteExecutor(file_ops=ops).execute_from_content(
+        action="append",
+        path="t.txt",
+        current_client_root=str(workspace),
+        content=caller,
+    )
+    assert result["status"] == "success", result
+    assert result["bytes_written"] == len(caller.encode("utf-8"))
+    assert (workspace / "t.txt").read_bytes() == b"a\r\nb\r\n"
+
+
+def test_executor_mixed_append_refusal_on_both_adapters(workspace, ops):
+    raw = b"a\r\nb\n"
+    _seed(workspace, "m.txt", raw)
+    executor = WriteExecutor(file_ops=ops)
+    auto = executor.execute_from_content(
+        action="append",
+        path="m.txt",
+        current_client_root=str(workspace),
+        content="z\n",
+    )
+    assert auto["failure_class"] == domain.MIXED_NEWLINES.name
+    assert auto["reason_code"] == domain.MIXED_NEWLINES.name
+    assert auto["failure_class"] != "domain"
+    assert auto["reason_code"] != "operation_failed"
+
+    payload = workspace / "payload.txt"
+    payload.write_bytes(b"z\n")
+    pending = executor.execute_from_event({
+        "action": "append",
+        "path": "m.txt",
+        "current_client_root": str(workspace),
+        "payload_file": str(payload),
+        "target_pre_hash": load_snapshot(workspace / "m.txt").sha256,
+    })
+    assert pending["failure_class"] == domain.MIXED_NEWLINES.name
+    assert pending["reason_code"] == domain.MIXED_NEWLINES.name
+    assert (workspace / "m.txt").read_bytes() == raw

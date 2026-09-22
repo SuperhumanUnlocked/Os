@@ -41,6 +41,7 @@ import hashlib
 import shutil
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -62,6 +63,7 @@ from Gepetto.EC.file_service.test_support import (
 from Gepetto.EC.file_service.write_executor import STALE_BASE_REASON
 from Gepetto.EC.workerbee.tool_schema import CANONICAL_TOOLS
 from Gepetto.MK.governance.testing import SlotActivation, provision_test_governance_db
+from Gepetto.MK.governance.tooling import GovernanceTooling
 
 from .conftest import create_session
 
@@ -625,3 +627,225 @@ def test_read_results_carry_file_sha256_on_mcp(mcp_adapter, temp_workspace):
 
     assert whole["file_sha256"] == _sha(raw)
     assert ranged["file_sha256"] == _sha(raw)
+
+
+# ===========================================================================
+# BL-159 -- append newline convention on the live HTTP and MCP paths
+# ===========================================================================
+
+
+class _HttpAppend:
+    """internal_0 auto-approves writes; internal_2 confirms them."""
+
+    def setup_method(self):
+        self.temp_dir = tempfile.mkdtemp()
+        self.workspace = Path(self.temp_dir)
+        (self.workspace / "data").mkdir()
+        apply_access_migrations(self.workspace / "data" / "access.db")
+        self.config_dir = self.workspace / "config"
+        self.config_dir.mkdir()
+        self.governance_db = provision_test_governance_db(
+            self.workspace,
+            default_workspace_root=self.workspace,
+            activate=[
+                SlotActivation(
+                    slot="internal_0",
+                    read_auto_approve=True,
+                    write_auto_approve=True,
+                ),
+                SlotActivation(
+                    slot="internal_2",
+                    display_name="Spark",
+                    read_auto_approve=True,
+                    write_auto_approve=False,
+                    governance_authorized=True,
+                ),
+            ],
+            filename="governance.db",
+        )
+        seed_ip_bindings(
+            self.governance_db,
+            {"internal_0": ["127.0.0.1"], "internal_2": ["127.0.0.1"]},
+        )
+        self.app = create_app(self.config_dir, mk_db_path=self.governance_db)
+        self.client = TestClient(self.app, client=TESTCLIENT_ADDR)
+
+    def teardown_method(self):
+        shutil.rmtree(self.temp_dir, ignore_errors=True)
+
+    def _seed(self, rel: str, raw: bytes) -> Path:
+        target = self.workspace / rel
+        target.write_bytes(raw)
+        return target
+
+
+class TestHttpAppendNewlines(_HttpAppend):
+    def test_auto_lf_target_normalizes_crlf_caller(self):
+        target = self._seed("a.txt", b"first\n")
+        resp = self.client.post(
+            "/access_append",
+            json={"path": "a.txt", "content": "second\r\n"},
+            headers={"X-Access-Client-Id": "internal_0"},
+        )
+        body = resp.json()
+        assert resp.status_code == 200, body
+        assert target.read_bytes() == b"first\nsecond\n"
+        assert body["bytes_written"] == len("second\r\n".encode("utf-8"))
+
+    def test_auto_crlf_target_normalizes_lf_caller_without_doubling(self):
+        target = self._seed("a.txt", b"first\r\n")
+        resp = self.client.post(
+            "/access_append",
+            json={"path": "a.txt", "content": "second\r\n"},
+            headers={"X-Access-Client-Id": "internal_0"},
+        )
+        assert resp.status_code == 200, resp.json()
+        assert target.read_bytes() == b"first\r\nsecond\r\n"
+        assert b"\r\r\n" not in target.read_bytes()
+
+    def test_auto_empty_and_newline_free_keep_caller_bytes(self):
+        empty = self._seed("empty.txt", b"")
+        plain = self._seed("plain.txt", b"hello")
+        caller = "x\r\n"
+        for rel in ("empty.txt", "plain.txt"):
+            resp = self.client.post(
+                "/access_append",
+                json={"path": rel, "content": caller},
+                headers={"X-Access-Client-Id": "internal_0"},
+            )
+            assert resp.status_code == 200, resp.json()
+        assert empty.read_bytes() == b"x\r\n"
+        assert plain.read_bytes() == b"hellox\r\n"
+
+    def test_auto_mixed_target_is_typed_and_unchanged(self):
+        raw = b"alpha\r\nbeta\ngamma\n"
+        target = self._seed("m.txt", raw)
+        resp = self.client.post(
+            "/access_append",
+            json={"path": "m.txt", "content": "tail\n"},
+            headers={"X-Access-Client-Id": "internal_0"},
+        )
+        body = resp.json()
+        assert body["status"] == "error"
+        assert body["failure_class"] == domain.MIXED_NEWLINES.name
+        assert body["failure_class"] not in ("operation_failed", "domain")
+        assert target.read_bytes() == raw
+
+    def test_pending_create_does_not_mutate_a_mixed_target(self):
+        raw = b"alpha\r\nbeta\ngamma\n"
+        target = self._seed("m.txt", raw)
+        created = self.client.post(
+            "/access_append",
+            json={"path": "m.txt", "content": "tail\n"},
+            headers={"X-Access-Client-Id": "internal_2"},
+        )
+        assert created.status_code == 202, created.json()
+        assert "request_id" in created.json()
+        assert target.read_bytes() == raw
+
+    def test_pending_approve_returns_domain_and_mixed_newlines(self):
+        raw = b"alpha\r\nbeta\ngamma\n"
+        target = self._seed("m.txt", raw)
+        created = self.client.post(
+            "/access_append",
+            json={"path": "m.txt", "content": "tail\n"},
+            headers={"X-Access-Client-Id": "internal_2"},
+        )
+        assert created.status_code == 202, created.json()
+        request_id = created.json()["request_id"]
+
+        approved = self.client.post(
+            f"/ops/pending/{request_id}/approve",
+            headers={"X-Access-Client-Id": "internal_0"},
+        )
+        body = approved.json()
+        assert approved.status_code == 200, body
+        assert body["failure_class"] == "domain"
+        assert body["reason"] == domain.MIXED_NEWLINES.name
+        assert body["outcome"] == "failed"
+        assert "mixed line endings" in body["details"]["executor_reason"]
+        assert target.read_bytes() == raw
+
+        detail = self.client.get(
+            f"/ops/pending/{request_id}",
+            headers={"X-Access-Client-Id": "internal_0"},
+        )
+        polled = detail.json()
+        assert detail.status_code == 200, polled
+        request = polled["request"]
+        assert request["current_status"] == "failed"
+        assert request["failure_class"] == "domain"
+        assert request["reason"] == domain.MIXED_NEWLINES.name
+        assert target.read_bytes() == raw
+
+
+class TestMcpAppendNewlines:
+    @patch("time.sleep")
+    def test_auto_mixed_target_is_typed(self, _sleep, mcp_adapter, temp_workspace):
+        create_session(mcp_adapter)
+        GovernanceTooling(temp_workspace["governance_db"]).set_approval(
+            "external_1", write=True, actor="test"
+        )
+        target = temp_workspace["workspace"] / "m.txt"
+        raw = b"alpha\r\nbeta\ngamma\n"
+        target.write_bytes(raw)
+
+        result = mcp_adapter.handle_append("m.txt", "tail\n")
+
+        assert result["status"] == "error"
+        assert result["failure_class"] == domain.MIXED_NEWLINES.name
+        assert result["failure_class"] not in ("operation_failed", "domain")
+        assert target.read_bytes() == raw
+
+    @patch("time.sleep")
+    def test_auto_crlf_target_adopts_lf_caller(self, _sleep, mcp_adapter, temp_workspace):
+        create_session(mcp_adapter)
+        GovernanceTooling(temp_workspace["governance_db"]).set_approval(
+            "external_1", write=True, actor="test"
+        )
+        target = temp_workspace["workspace"] / "a.txt"
+        target.write_bytes(b"first\r\n")
+
+        result = mcp_adapter.handle_append("a.txt", "second\n")
+
+        assert result["status"] == "success", result
+        assert target.read_bytes() == b"first\r\nsecond\r\n"
+        assert result["bytes_written"] == len("second\n".encode("utf-8"))
+
+    @patch("time.sleep")
+    def test_pending_approve_and_poll_keep_mixed_newlines(
+        self, _sleep, mcp_adapter, temp_workspace
+    ):
+        create_session(mcp_adapter)
+        target = temp_workspace["workspace"] / "m.txt"
+        raw = b"alpha\r\nbeta\ngamma\n"
+        target.write_bytes(raw)
+
+        created = mcp_adapter.handle_append("m.txt", "tail\n")
+        assert created["status"] == "pending_confirmation", created
+        request_id = created["meta"]["request_id"]
+        assert target.read_bytes() == raw
+
+        record = mcp_adapter.confirmation_hub.store.get(request_id)
+        approved = mcp_adapter.confirmation_hub.approve_request(
+            request_id,
+            approved_by="test_operator",
+            current_client_root=record.client_root_at_request,
+        )
+        assert approved.outcome == "failed"
+        assert approved.failure_class == "domain"
+        assert approved.reason == domain.MIXED_NEWLINES.name
+        assert "mixed line endings" in approved.details["executor_reason"]
+        assert target.read_bytes() == raw
+
+        fresh = mcp_adapter.confirmation_hub.get_request(request_id)
+        assert fresh.failure_class == "domain"
+        assert fresh.reason == domain.MIXED_NEWLINES.name
+
+        polled = mcp_adapter.handle_poll(request_id)
+        assert polled["status"] == "error"
+        assert polled["failure_class"] == domain.MIXED_NEWLINES.name
+        assert polled["failure_class"] not in ("domain", "operation_failed")
+        assert polled["issue_code"] == "file.mixed_newlines"
+        assert "Normalize" in polled["remediation"]
+        assert target.read_bytes() == raw

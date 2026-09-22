@@ -554,13 +554,16 @@ class SQLitePendingStore:
         *,
         failure_class: str,
         effect_unknown: bool = False,
+        reason_code: Optional[str] = None,
     ) -> ApprovalResult:
         """Transition approved -> failed.
 
         Wraps `error` + `failure_class` into
         ``{"error": <str>, "failed_at": <iso>, "failure_class": <str>}``
         and serialises via the field-truncation pipeline. Stored
-        result_json is always valid JSON.
+        result_json is always valid JSON. A specific ``reason_code`` is
+        stored beside those fields when the caller has one; it does not
+        replace ``failure_class`` or the human-readable ``error``.
 
         effect_unknown (default False): when True, an ``"effect_unknown": true``
         marker rides in result_json. Set by the post-approval executor-exception
@@ -575,6 +578,8 @@ class SQLitePendingStore:
             "failed_at": _iso(_utc_now()),
             "failure_class": failure_class,
         }
+        if reason_code:
+            details["reason_code"] = reason_code
         if effect_unknown:
             details["effect_unknown"] = True
         result_json = _serialise_details(details, audit_keys=("failed_at",))

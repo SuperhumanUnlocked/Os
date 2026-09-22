@@ -74,6 +74,11 @@ OPERATOR_REJECT_REASON = "operator_rejected"
 # always carries effect_unknown.
 EXECUTOR_EXCEPTION_AFTER_APPROVAL = "EXECUTOR_EXCEPTION_AFTER_APPROVAL"
 
+# Closed OperationResult.FailureClass. An executor token outside this pair
+# is a specific refusal, not a class: persisted as reason_code, reported
+# as domain. FileOps reasons stay out of the literal.
+_CLOSED_FAILURE_CLASS = frozenset({"domain", "integrity"})
+
 # Reason for the read-path projection of a stale 'approved' row: get_request
 # presents it terminal WITHOUT a DB write (physical terminalization is the EC
 # reaper's single-owner job). Reason is hub-local because the Hub must not
@@ -589,24 +594,35 @@ class ConfirmationHub:
                 details=executed_details,
             )
 
-        # Executor reported failure. failure_class is the executor's:
-        # 'integrity' for a target pre-hash mismatch, 'domain' for
-        # path-resolution or any other refusal. The executor's details
-        # (expected/actual/path for an integrity mismatch) are surfaced verbatim.
-        executor_reason = str(
+        # Executor reported failure. failure_class is 'integrity' for a
+        # target pre-hash mismatch and 'domain' for a path or other closed
+        # refusal. A token outside that pair (mixed_newlines) is not a
+        # FailureClass: the row stores domain plus that token, and the
+        # human message stays in error / executor_reason.
+        executor_message = str(
             result.get("reason") or result.get("error") or "execution_failed"
         )
-        executor_failure_class = result.get("failure_class") or "domain"
+        raw_class = result.get("failure_class") or "domain"
+        specific_reason = None
+        if raw_class not in _CLOSED_FAILURE_CLASS:
+            token = result.get("reason_code")
+            specific_reason = token if isinstance(token, str) and token else str(raw_class)
+            stored_class = "domain"
+            reported_reason = specific_reason
+        else:
+            stored_class = raw_class
+            reported_reason = executor_message
         self.store.mark_failed(
             request_id,
-            error=executor_reason,
-            failure_class=executor_failure_class,
+            error=executor_message,
+            failure_class=stored_class,
+            reason_code=specific_reason,
         )
         self._cleanup_payload(request_id)
         fresh = self.store.get(request_id)
         failed_details = {
             "executor_status": result.get("status"),
-            "executor_reason": executor_reason,
+            "executor_reason": executor_message,
         }
         if result.get("details"):
             failed_details.update(result["details"])
@@ -616,16 +632,16 @@ class ConfirmationHub:
                 outcome="failed",
                 request_id=request_id,
                 current_status="failed",
-                failure_class=executor_failure_class,
-                reason=executor_reason,
+                failure_class=stored_class,
+                reason=reported_reason,
                 details=failed_details,
             )
         return self._record_to_operation_result(
             fresh,
             operation="approve",
             outcome="failed",
-            failure_class=executor_failure_class,
-            reason=executor_reason,
+            failure_class=stored_class,
+            reason=reported_reason,
             details=failed_details,
         )
 
@@ -775,10 +791,13 @@ class ConfirmationHub:
         """Reconstruct terminal (reason, failure_class) from record.result_json.
 
         Rejected records carry ``{"reason": <str>}``; failed records carry
-        ``{"error": <str>, "failed_at": <iso>, "failure_class": <str>}``. Any
-        other status yields (None, None). Tolerant: missing/malformed
-        result_json yields (None, None) rather than raising. Legacy failed
-        records without failure_class read as None; new records always carry it.
+        ``{"error": <str>, "failed_at": <iso>, "failure_class": <str>}``.
+        A failed record may also carry ``reason_code``: the specific
+        refusal token. That token becomes the reconstructed reason; the
+        human text stays in ``error``. Any other status yields (None, None).
+        Tolerant: missing/malformed result_json yields (None, None) rather
+        than raising. Legacy failed records without failure_class read as
+        None; new records always carry it.
         """
         if record.status not in ("rejected", "failed"):
             return None, None
@@ -796,9 +815,12 @@ class ConfirmationHub:
 
         reason = payload.get("error")
         failure_class = payload.get("failure_class")
+        reason_code = payload.get("reason_code")
+        if isinstance(reason_code, str) and reason_code:
+            reason = reason_code
         return (
             reason if isinstance(reason, str) else None,
-            failure_class if failure_class in ("domain", "integrity") else None,
+            failure_class if failure_class in _CLOSED_FAILURE_CLASS else None,
         )
 
     def _record_to_operation_result(

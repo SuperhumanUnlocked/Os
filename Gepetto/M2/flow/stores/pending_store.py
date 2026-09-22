@@ -311,12 +311,15 @@ class PendingStore(Protocol):
         error: str,
         *,
         failure_class: str,
+        reason_code: Optional[str] = None,
     ) -> ApprovalResult:
         """Transition approved -> failed.
 
         The store wraps error + failure_class into a dict shaped
         ``{"error": <error>, "failed_at": <iso>, "failure_class":
         <failure_class>}`` and serialises to result_json internally.
+        When ``reason_code`` is set, that token is stored beside them
+        under the same key. It is not a second failure class.
 
         Args:
             request_id: Target record.
@@ -327,6 +330,8 @@ class PendingStore(Protocol):
                 across persistence so terminal-record reads can reconstruct
                 ``OperationResult.failure_class``. No default — every Hub
                 call-site knows the class semantically.
+            reason_code: Optional specific refusal token. Omitted from
+                result_json when absent, so older rows stay unchanged.
 
         Returns:
             SUCCESS, NOT_APPROVED, or NOT_FOUND.
