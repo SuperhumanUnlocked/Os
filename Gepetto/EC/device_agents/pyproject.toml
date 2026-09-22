@@ -17,5 +17,7 @@ dev = [
 ]
 
 [tool.uv]
-required-version = ">=0.12.2"
+# BL-161 AP-2: raised with the root world; the device world gains nothing else
+# from this wave (no sources, no groups, no packages -- P2).
+required-version = ">=0.12.17"
 package = false

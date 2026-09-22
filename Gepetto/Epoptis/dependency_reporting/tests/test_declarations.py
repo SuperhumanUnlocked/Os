@@ -218,14 +218,19 @@ def test_the_real_worlds_declare_the_counts_the_work_order_states(tmp_path):
     `pyproject.toml` (PL ruling 2026-09-11). The root total went 23 -> 24 and the
     `dev` group 11 -> 12; nothing left the manifest. The same AP refreshed versions
     only (`basedpyright` 1.40.0 -> 1.40.1 among them), which moves no count.
+
+    BL-161 AP-2: the DT2 provisioning superset adds `hypothesis`, `z3-solver` and
+    `ifbench` to `assessment`, so the root total goes 24 -> 27 and that group 4 -> 7.
+    `ifevalcode` moves no count -- it is an extra on the `inspect-evals` declaration
+    that was already there. The device world is untouched by the wave (P2).
     """
     root = dec.enumerate_declarations(REPO_ROOT)
     device = dec.enumerate_declarations(REPO_ROOT / "Gepetto" / "EC" / "device_agents")
-    assert len(root) == 24
+    assert len(root) == 27
     assert len(device) == 7
     assert len([d for d in root if d.group is None]) == 8
     assert len([d for d in root if d.group == "dev"]) == 12
-    assert len([d for d in root if d.group == "assessment"]) == 4
+    assert len([d for d in root if d.group == "assessment"]) == 7
 
 
 def test_a_group_include_table_is_not_mistaken_for_a_declaration(tmp_path):
@@ -257,8 +262,16 @@ def test_a_world_without_a_pyproject_yields_nothing_rather_than_raising(tmp_path
 # index: `instruction-following-eval` is absent from PyPI, so BL-146 redirects it
 # with a `[tool.uv.sources]` Git address (PL ruling 2026-09-08). Keyed by world,
 # so device-agents keeps the unqualified guard.
+# BL-161 AP-2 adds the second: `ifbench` is built and versioned upstream but has
+# never been published to PyPI (404 under every normalization), and the repo
+# carries no tags, so DT2's INSTALL disposition can only be met by a Git address
+# pinned to a commit SHA. Announced here deliberately -- that is what this table
+# is for.
 _NON_DEFAULT_INDEX = {
-    REPO_ROOT: {"instruction-following-eval": dec.INDEX_UV_SOURCE},
+    REPO_ROOT: {
+        "instruction-following-eval": dec.INDEX_UV_SOURCE,
+        "ifbench": dec.INDEX_UV_SOURCE,
+    },
 }
 
 
@@ -638,14 +651,15 @@ def test_an_offline_run_reports_every_declaration_as_unknown_with_a_reason(tmp_p
     assert report["run"]["status"] == "SUCCESS"
 
     declarations = [d for o in report["observations"] for d in (o["direct_declarations"] or [])]
-    assert len(declarations) == 31
+    # BL-161 AP-2: 31 -> 34 = root 27 + device 7 (DT2 superset, root only).
+    assert len(declarations) == 34
     for d in declarations:
         assert d["comparison_upstream"] == "unknown"
         assert d["observation_status"] != "ok", d["name"]
         assert d["upstream_error"], d["name"]
 
     counts = report["run"]["direct_declaration_counts"]
-    assert counts["uv-world-root"]["unknown"] == 24
+    assert counts["uv-world-root"]["unknown"] == 27
     assert counts["uv-world-device-agents"]["unknown"] == 7
 
 
