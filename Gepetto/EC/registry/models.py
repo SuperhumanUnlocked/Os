@@ -19,7 +19,7 @@
 # ---
 """
 S0 Registry Data Models — the unified RuntimeInstance dataclass for the
-runtime_instances table (61 columns).
+runtime_instances table (55 columns).
 
 Lifecycle states (canonical): OFF, LOADING, RUNNING, ERROR.
 Lowercase values are forbidden.
@@ -46,7 +46,8 @@ class RuntimeInstance:
     happen at the SQL layer (see RegistryStore.update_status), the dataclass
     is a read-only snapshot of DB state.
 
-    Field count matches runtime_instances live schema (61 columns).
+    Field count matches runtime_instances live schema (55 columns);
+    asserted against store._INSTANCE_COLUMNS by the intake writability test.
     """
 
     # --- Identity -----------------------------------------------------
@@ -77,14 +78,14 @@ class RuntimeInstance:
     # --- Capabilities -------------------------------------------------
     # The context ceiling is context_ui_max, below. `max_seq_len` was
     # retained here through AP-2 for backup round-trip and was dropped in
-    # migration 011 once it had no reader left (BL-050 AP-X). Downstream
+    # migration 011 once it had no reader left. Downstream
     # DTOs that still carry the NAME -- Router ProfileConfig.max_seq_len,
     # M2 UnifiedProfileDTO.max_seq_len -- are fed from context_ui_max and
     # are UI contracts, not this table's.
     capabilities: str = "{}"                # JSON string
     worker_capable: bool = False
 
-    # --- Canonical launch schema (BL-050 AP-2, migration 010) ---------
+    # --- Canonical launch schema (migration 010) ----------------------
     # NULL means UNRECORDED: BL-052 persisted no authoritative evidence
     # for this field on this row, and it must not be inferred from legacy
     # defaults. The parser columns additionally accept the token 'none',
@@ -104,25 +105,16 @@ class RuntimeInstance:
     # --- KV-cache + Profile-Start -------------------------------------
     # *_max_technical / *_ui_max are bounds (Assessment-Center-written);
     # kv_cache_budget_ui_max is the read-only RuntimeLaunch operator ceiling.
-    # *_ui_value / *_ui_min are RETAINED LEGACY columns only: their S2/operator
-    # writer is retired, RuntimeLaunch neither reads nor writes them, and they
-    # survive so a full Registry backup still round-trips. Historic cap relation:
-    # *_ui_min ≤ *_ui_value ≤ *_ui_max ≤ *_max_technical.
     context_max_technical: Optional[int] = None
     context_ui_max: Optional[int] = None
-    max_context_ui_value: Optional[int] = None
-    max_context_ui_min: Optional[int] = None
     kv_cache_budget_max_technical: Optional[float] = None
     kv_cache_budget_ui_max: Optional[float] = None
     # The operator DEFAULT — the value a launch uses when nothing is
     # overridden (Agent Spec `defaults.kv_cache_budget`). Distinct from
     # both ceilings above: a tested ceiling is not a default ruling.
     kv_cache_budget_default: Optional[float] = None
-    kv_cache_budget_ui_value: Optional[float] = None
-    kv_cache_budget_ui_min: Optional[float] = None
     kv_cache_dtype: Optional[str] = None
     kv_cache_dtype_allowed: str = "[]"      # JSON array string
-    kv_cache_dtype_ui_value: Optional[str] = None  # ∈ kv_cache_dtype_allowed
 
     # --- Worker Governance --------------------------------------------
     worker_status: Optional[str] = None     # recommended|supported|experimental|paused

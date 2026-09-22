@@ -12,7 +12,7 @@ Owner: "Mirko Kubin"
 Maturity: "2 - Draft"
 Status: "Active"
 Summary: >
-  BL-143 AP-2B WO-7c: START refusals before any Agent call (unresolved scope,
+  START refusals before any Agent call (unresolved scope,
   reconciling, busy), the pre-start observation gate across all three presences
   with a recording fake Agent, the unverified-cleanup abort, incarnation capture
   after READY and its use by a subsequent stop's identity check, the full happy
@@ -51,6 +51,8 @@ from Gepetto.EC.router.core._observation import (
     RuntimeObservation,
 )
 from Gepetto.EC.router.core.runtime_manager import RuntimeManager
+
+from ._inventory_seam import deployed_reader, generatable
 
 _MANAGER = "Gepetto.EC.router.core.runtime_manager"
 _CAPABILITIES = json.dumps({
@@ -114,10 +116,18 @@ def _store(tmp_path, rows=((PROFILE, "OFF", {}),)):
             registered_at="2026-09-01T00:00:00Z", client_id="internal_2",
             endpoint="http://127.0.0.1:8001",
             health_url="http://127.0.0.1:8001/health",
-            container_name=CONTAINER, start_script="vllm_start.sh",
-            stop_script="vllm_stop.sh", context_ui_max=32768,
+            context_ui_max=32768,
             capabilities=_CAPABILITIES, model_display_name="Test",
             warmup_timeout_sec=1, runtime_status="OFF",
+            # Complete enough for the vLLM emitter. The row
+            # used to carry only what the START path reads, which meant
+            # `check_generatable` refused it — and once a start is gated on
+            # deploy state, a row that cannot generate is refused before it
+            # reaches the gate these tests are about. A fixture that cannot be
+            # generated is not a fixture for a profile anybody could start.
+            **generatable(
+                served_model_name=profile_id, container_name=CONTAINER,
+            ),
         )
         fields.update(extra)
         store.add_instance(RuntimeInstance(**fields))
@@ -141,11 +151,19 @@ def _config():
     return config
 
 
-def _manager(store, *, observe=None, control=ControlState.CONTROLLED):
+def _manager(store, *, observe=None, control=ControlState.CONTROLLED,
+             read_inventory=None):
     m = RuntimeManager(
         config=_config(), agent_url="http://agent:8000", registry_store=store,
         lifecycle_store=RuntimeLifecycleStore(store),
         observe=observe if observe is not None else _observer(PresenceState.ABSENT),
+        # ALWAYS injected. Since BL-152 AP-3B-2b the start path reads the
+        # device inventory, so a manager built without this would open a
+        # socket to `agent_url` from a unit test.
+        read_inventory=(
+            read_inventory if read_inventory is not None
+            else deployed_reader(store)
+        ),
     )
     m._control_state = control
     return m
@@ -167,7 +185,10 @@ def _wire_launch(monkeypatch, agent, *, health="READY", warm=True):
                     "max_context": 32768,
                 },
             },
-            "exec": {"script_name": "vllm_start.sh", "argv": ["0.85"]},
+            # The Agent resolves the name the generator derives from the
+            # container, and `_resolve_phase` compares it against the row's
+            # `start_script` — which since F152-14 is that same name.
+            "exec": {"script_name": f"{CONTAINER}_start.sh", "argv": ["0.85"]},
         },
     }
     monkeypatch.setattr(
@@ -320,6 +341,8 @@ class TestStartRefusedBeforeAnyAgentCall:
     async def test_api_409_when_busy(self):
         manager = MagicMock()
         manager.start_refusal.return_value = None
+        # Permits: this case is about the busy refusal, which comes after it.
+        manager.deploy_refusal = AsyncMock(return_value=None)
         manager.try_begin_load.return_value = False
         heavy_module.set_runtime_manager(manager)
         try:
@@ -349,7 +372,9 @@ class TestStartObservationGate:
             result = await m.load_profile(PROFILE)
 
             assert result["ok"] is True
-            assert agent.scripts == [{"script": "vllm_start.sh", "argv": ["0.85"]}]
+            assert agent.scripts == [
+                {"script": f"{CONTAINER}_start.sh", "argv": ["0.85"]}
+            ]
         finally:
             store.close()
 
@@ -647,7 +672,9 @@ class TestHappyPath:
             assert m.get_readiness() is ReadinessState.READY
             assert m.get_attached_profile_id() == PROFILE
             assert m.get_instance_id() == ID_A
-            assert agent.scripts == [{"script": "vllm_start.sh", "argv": ["0.85"]}]
+            assert agent.scripts == [
+                {"script": f"{CONTAINER}_start.sh", "argv": ["0.85"]}
+            ]
         finally:
             store.close()
 
@@ -708,13 +735,13 @@ class TestHappyPath:
 # ---------------------------------------------------------------------------
 # Structural invariants of the start path
 #
-# The two HEAD-relative pins that used to live here (a `git show` AST compare
-# of five functions, and a `git diff --stat` over six paths) were retired at
-# BL-143 AP-X. They asserted "this WO did not touch that", which is evidence
-# ABOUT a work order rather than a property of the system: they passed or
-# failed depending on what HEAD happened to be, went green the moment their own
-# change was committed, and broke WO-9c for a reason that had nothing to do
-# with the code. What remains below is true of the source alone.
+# The two HEAD-relative pins that used to live here -- a `git show` AST compare
+# of five functions, and a `git diff --stat` over six paths -- are gone. They
+# asserted "this change did not touch that", which is evidence ABOUT a work
+# order rather than a property of the system: they passed or failed depending on
+# what HEAD happened to be, went green the moment their own change was
+# committed, and once broke an unrelated change for a reason that had nothing to
+# do with the code. What remains below is true of the source alone.
 # ---------------------------------------------------------------------------
 
 def _attribute_calls_in_source_order(node: ast.AST) -> list[str]:
@@ -804,7 +831,7 @@ class TestNoStartPathBypassesTheGate:
 
 
 # ---------------------------------------------------------------------------
-# WO-7d M1 — the load endpoint enforces the control truth it publishes
+# The load endpoint enforces the control truth it publishes
 # ---------------------------------------------------------------------------
 
 def _blocked_manager(*, control="CONTROLLED", attached=None, in_flight=False):
@@ -823,6 +850,10 @@ def _blocked_manager(*, control="CONTROLLED", attached=None, in_flight=False):
     manager.get_control_state.return_value = control
     manager.get_attached_profile_id.return_value = attached
     manager.is_operation_in_progress.return_value = in_flight
+    # Permits: these cases are about the control-state
+    # refusals that come BEFORE the deploy check, and a MagicMock would
+    # otherwise hand the endpoint a non-awaitable.
+    manager.deploy_refusal = AsyncMock(return_value=None)
     return manager
 
 
@@ -896,6 +927,7 @@ class TestLoadRefusesWhatStatusAlreadyRefuses:
         manager = MagicMock()
         manager.start_refusal.return_value = None
         manager.can_start.return_value = True
+        manager.deploy_refusal = AsyncMock(return_value=None)
         manager.try_begin_load.return_value = True
         manager.load_profile = AsyncMock(return_value={"ok": True, "reason": None})
 
@@ -931,7 +963,7 @@ class TestLoadRefusesWhatStatusAlreadyRefuses:
 
 
 # ---------------------------------------------------------------------------
-# WO-7d M2 — a task-level refusal reaches the status projection
+# A task-level refusal reaches the status projection
 # ---------------------------------------------------------------------------
 
 class TestTaskRefusalIsVisibleOnStatus:
@@ -1059,7 +1091,7 @@ class TestTaskRefusalIsVisibleOnStatus:
 
 
 # ---------------------------------------------------------------------------
-# WO-7d — the load handler consults the control truth it publishes
+# The load handler consults the control truth it publishes
 # ---------------------------------------------------------------------------
 
 class TestLoadHandlerOrdering:

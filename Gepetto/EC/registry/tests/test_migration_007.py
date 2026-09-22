@@ -25,6 +25,12 @@ Verifies:
     (idle/NULL → OFF, loading → LOADING).
   - No lowercase status values remain.
   - Re-applying the migration is idempotent (handled by MigrationRunner).
+
+Scope note: every fixture here stops AT 007. Five of the seven
+columns 007 added were dropped again by migration 012, so a fixture that ran
+the whole chain would assert that 012 never happened. What 007 did is a fact
+about 007 and does not change; what the CURRENT schema looks like is
+test_migration_012's subject, not this file's.
 """
 from __future__ import annotations
 
@@ -32,13 +38,19 @@ import sqlite3
 
 import pytest
 
-from Gepetto.EC.registry.test_support import apply_registry_migrations
+from Gepetto.EC.registry.test_support import _MIGRATIONS_DIR
+from Gepetto.persistence.runner import MigrationRunner
+
+
+def _migrate_to_007(db_path) -> None:
+    """Apply the chain up to and including 007, and no further."""
+    MigrationRunner(db_path, _MIGRATIONS_DIR).migrate_up(target=7)
 
 
 @pytest.fixture
 def migrated_db(tmp_path):
     db = tmp_path / "registry_007.db"
-    apply_registry_migrations(db)
+    _migrate_to_007(db)
     return db
 
 
@@ -105,8 +117,9 @@ class TestMigration007Columns:
 
 class TestMigration007StatusMapping:
     """Legacy lowercase runtime_status maps to canonical uppercase
-    (idle/NULL -> OFF, loading -> LOADING). apply_registry_migrations runs
-    all migrations at once, so tests re-apply the UPDATE logic manually.
+    (idle/NULL -> OFF, loading -> LOADING). The fixture applies the chain in
+    one go rather than stopping before 007's UPDATE, so tests re-apply the
+    UPDATE logic manually.
     """
 
     def test_no_lowercase_status_after_migration_on_fresh_db(self, migrated_db):
@@ -180,14 +193,14 @@ class TestMigration007StatusMapping:
 
 
 class TestMigration007Idempotency:
-    """Re-applying all migrations on an already-migrated DB does not error.
+    """Re-applying the chain on an already-migrated DB does not error.
 
     The MigrationRunner tracks applied migrations in _migrations; running
-    apply_registry_migrations a second time should be a no-op.
+    _migrate_to_007 a second time should be a no-op.
     """
 
     def test_double_apply_is_noop(self, migrated_db):
-        apply_registry_migrations(migrated_db)
+        _migrate_to_007(migrated_db)
         cols = _columns(migrated_db)
         assert "runtime_status_since" in cols
         assert "kv_cache_budget_ui_value" in cols

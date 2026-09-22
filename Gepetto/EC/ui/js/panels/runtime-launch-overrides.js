@@ -172,6 +172,13 @@ const RuntimeLaunchOverrides = {
       this.overrideState[slot][runtimeId].lastResolved = null;
       this.executeResolvePreview(slot, runtimeId);
     }
+
+    // The deploy axis and the Start gate are both facts about the
+    // SELECTED profile, so a selection is a repaint. Without this they would
+    // keep describing the previous profile until the next 2 s snapshot — two
+    // seconds in which Start can be offered for a profile the device does not
+    // have, which is the whole thing this AP exists to stop.
+    this.updateUI();
   },
 
   persistOverrides(slot, runtimeId) {

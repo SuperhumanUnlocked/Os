@@ -3,9 +3,9 @@
 # Component: "Gepetto.EC.DeviceAgents"
 # FilePath: "Gepetto/EC/device_agents/FACT_SHEET.md"
 # Title: "Device Agent — Fact Sheet & Deploy Guide"
-# Version: "1.0.9"
+# Version: "1.0.11"
 # Status: "Production (live on spark-509a)"
-# VerifiedAgainst: "c5764141"
+# VerifiedAgainst: "27e87165"
 # Summary: >
 #   Authoritative component doc for the device agent: structure, API, deploy
 #   channel (build/deploy/bootstrap), versioning, lock procedure, invariants.
@@ -26,7 +26,7 @@
 `deploy/` = CLI (build/deploy/bootstrap, ops, binding, unit template, `remote/activate.sh` + `remote/bundle_verify.py`). `tests/` in suite. Device scripts are tested by **running them on Linux under WSL** (`tests/device_sim/`): Git Bash has no `flock` and turns `ln -s` into a copy, so `[[ -L ]]` is false there and the whole current/previous mechanism would pass vacuously. The module skips when WSL is absent rather than pretending. Exactly one win32 skip remains — `test_exec_script_executes_a_real_script_posix`, which runs an actual `#!` script; every other exec-script case is platform-neutral through the runner seam (WO-15).
 
 ## API
-`/health` (liveness: status, version = `app.__version__`, specs_path, specs_count) · `/info` (inventory, **10** nullable fields from three sources: release-manifest code-adjacent, profile-manifest at parent of `GEPETTO_SCRIPTS_DIR`, identity at `GEPETTO_IDENTITY_FILE`). `profile_bundle_id` (1.0.8) is the profile release's content identity and is what a profiles-only activation is verified against; `null` means the release predates the field, which the probe reads as *cannot verify*, never as a mismatch · `/resolve` (qualified launch contract below) · `/report-failure` (classification + Capability Store) · `/runtime/*` (script execution, container status, workload observation, Ollama lifecycle).
+`/health` (liveness: status, version = `app.__version__`, specs_path, specs_count) · `/info` (inventory, **10** nullable fields from three sources: release-manifest code-adjacent, profile-manifest at parent of `GEPETTO_SCRIPTS_DIR`, identity at `GEPETTO_IDENTITY_FILE`). `profile_bundle_id` (1.0.8) is the profile release's content identity and is what a profiles-only activation is verified against; `null` means the release predates the field, which the probe reads as *cannot verify*, never as a mismatch · `/resolve` (qualified launch contract below) · `/profiles` (installed-profile inventory below, 1.0.10) · `/report-failure` (classification + Capability Store) · `/runtime/*` (script execution, container status, workload observation, Ollama lifecycle).
 
 ## Physical runtime observation contract (BL-143)
 `GET /runtime/workload/{name}/observation` → `RuntimeObservation`: the device-neutral, typed observation a reconciler is allowed to act on. Always HTTP 200 — an inability to observe is reported *inside* the contract, never as a transport error.
@@ -91,6 +91,35 @@ Tracked target count: six Registry Heavy profiles ↔ six Specs ↔ six start
 adapters; tracked model/image/context facts conform. Script-local secret and
 environment handling remains owned by the execution adapters.
 
+## Installed-profile inventory (`GET /profiles`, 1.0.10)
+
+Answers one question: **which profiles could this agent launch from what it holds right now, and at which revision.** Read-only, no side effects, **always HTTP 200** — an agent that holds nothing, or cannot tell what it holds, is answering the question rather than failing to, and those answers belong in the body where a caller can read them.
+
+```json
+{"profile_bundle_id": "sha256…|null", "inventory_complete": true,
+ "profiles": [{"profile_id": "…", "profile_revision": "…|null"}],
+ "issues":   [{"code": "…", "spec_file": "…", "profile_id": "…|null"}]}
+```
+
+**Enumeration.** Every `*.yaml` under `GEPETTO_SPECS_DIR` is listed directly and in sorted order, and each file is classified exactly once — one entry, or one issue. It uses the resolver's own reading (`spec_loader.read_spec_file`) and the resolver's own launch-contract check (`_validate_spec`): no second parser, no weaker validation, so a profile is reported as launchable only if `/resolve` would agree. It is emphatically **not** built on `load_spec`'s alias scan, which exists to find one named profile and walks past whatever it cannot parse — an enumerator that skipped would report a short list as a complete one.
+
+**Identity.** `profile_id` is the canonical `profile.id` from inside the Spec, never the file stem and never an alias. Profiles are ordered by it, so renaming files cannot move the answer. For generated Specs `profile.id` **is** the Registry `runtime_profile_id` verbatim (`generator/vllm.py:135`, `generator/tensorrt.py:174`), so the two systems share one vocabulary with nothing to map.
+
+**Issue codes — closed set.** A caller branches on these values, never on log prose.
+
+| Code | Means |
+|---|---|
+| `SPEC_UNREADABLE` | I/O or YAML error; the file could not be read or parsed |
+| `SPEC_INVALID` | Fails `_validate_spec`, or carries no canonical `profile.id` |
+| `DUPLICATE_PROFILE_ID` | Two or more files yield the same `profile.id`. **None** of them is reported as a profile and **all** of them are named — there is no arbitrary winner, because picking one would claim "installed" about content the agent cannot determine, by an order the filesystem happens to give |
+| `INVENTORY_UNAVAILABLE` | The specs directory is missing or unlistable; `profiles` is `[]` |
+
+**Fail-closed rule.** Any issue at all sets `inventory_complete: false`, and while it is false **a missing `profile_id` is NOT proof of absence** — only that this pass could not account for everything the device holds. A caller may read absence as absence only while `inventory_complete` is `true`. An empty directory with no issues is therefore a different answer from an unreadable one: the first says *none installed*, the second says *cannot tell*. No Spec is ever dropped without appearing in `issues`.
+
+**Revision.** `profile_revision` is `metadata.profile_revision` reported verbatim. `null` means the agent cannot name the version it holds — the Spec states none, or states one that is not a string — and is **not** an issue: the profile is installed either way. Inventory integrity and revision verifiability are separate facts.
+
+**Fence.** Observation only. Nothing in this response is an input to any permission, trust or admission decision, here or in any caller — the same D-8 fence `identity.json` carries. The response carries no runtime-technology vocabulary; it names profiles and revisions, not engines or containers.
+
 ## Env contract (bound by the systemd unit)
 `GEPETTO_SPECS_DIR` → `<profiles_root>/current/specs` · `GEPETTO_SCRIPTS_DIR` → `<profiles_root>/current/scripts` · `GEPETTO_IDENTITY_FILE` → `<agent_root>/config/identity.json`. Loop: `GEPETTO_LOOP` (unit default `auto`; `EnvironmentFile=-<agent_root>/config/agent.env` override; ExecStart `--loop $GEPETTO_LOOP`); `UnsetEnvironment=PYTHONASYNCIODEBUG`. Dev default (env unset): `Gepetto/var/dev-release` (gitignored; fill it with `registry.cli generate --out`) — there are no checked-in Specs since AP-4.
 
@@ -123,7 +152,13 @@ curl http://192.168.50.151:8000/info
 - **Bundle kinds:** `--kind full` = `agent/` + `profiles/` + activation tooling. `--kind profiles` = `profiles/` + activation tooling only — no agent payload, no agent version, `release_id` is `None`. Both carry the same `profile_bundle_id` for the same release. `--profiles-dir` and `--client-id` are required for both; `--target-type` only for `full`. An unrecognised file in the release dir refuses the build rather than being dropped. Flat release → `profiles/specs/` (`*.yaml` except `*.llmargs.yaml`) + `profiles/scripts/` (`*.sh` + `*.llmargs.yaml`); a TensorRT entry names its config in `ProfileEntry.config`.
 - **Bundle output:** `--output` defaults to `Gepetto/var/dist/bundle-<release_id>.tar.gz`, or `profiles-<client_id>-<profile_bundle_id[:12]>.tar.gz` for a profiles bundle. `Gepetto/var/` is gitignored, so a build never dirties the worktree; `*.tar.gz` is ignored too for explicit outputs elsewhere.
 - **Source provenance (AP-6):** every bundle records `source` in `release-manifest.json` — `branch`, full `commit`, `dirty`, `built_at` (UTC ISO). **Final deploys originate from verified `master`.** A build from a feature branch is a TEST deploy and is self-identifying through that block; a dirty worktree is allowed but sets `dirty=true` and prints a WARN. The field is additive-optional — bundles built before AP-6 carry no `source` and stay valid.
-- **`~/.gepetto-deploy` is a machine-wide singleton** on the device: one deploy at a time, `SERIAL_GLOBAL`. Two lanes must not deploy concurrently — the staging directory is shared and would be overwritten mid-flight (registry entry lands in AP-9c).
+- **`~/.gepetto-deploy` is a machine-wide singleton** on the device: one deploy at a time, `SERIAL_GLOBAL`. The staging directory is shared and is wiped and re-unpacked by every deploy, so two overlapping deploys would delete each other's staged bundle mid-flight.
+- **MainHost single-flight per target device (BL-152 AP-3B).** `deploy/single_flight.py` serialises the whole dangerous sequence. Key = `<ssh_user>@<host>` — the account whose home holds the staging directory, because that account and nothing else determines which directory is contended; `device_id` would let two bindings for one host take two locks and still race. Lock file: `<active state root>/deploy-locks/<key>.<sha256[:12]>.lock`, on the state root so two worktrees of one repository contend on ONE file.
+  - **Scope**: acquired **before the bundle build**, held through transfer, remote unpack and activation, released on success and on every failure path — and by the kernel if the holder dies. Not merely around activation: `ops._activate_remote_cmd` / `_profiles_remote_cmd` wipe `~/.gepetto-deploy/bundle` **before** `activate.sh` takes the device's own `flock`, so the destructive step sits outside the device lock and has to be covered here.
+  - **All three staging entries take it**: `deploy_profiles` (profiles), `deploy` (full bundle) and `bootstrap` (provisioning + first deploy). They share one key, so a full deploy and a profiles reconcile on one device exclude each other.
+  - **Non-blocking.** A second caller is refused and performs **no leg**: `ProfileDeployResult(status=DEPLOY_IN_PROGRESS, phase="lock")`, or process exit **17** for the two int-returning entries. 17 is outside `activate.sh`'s declared 10–16 range on purpose — those are the DEVICE's answers, and this one says the device was never asked. Distinct from `DEPLOYMENT_BUSY` (exit 12), which is the device declining after being asked.
+  - **OS-released**: a byte-range lock on an open handle (`msvcrt.locking` on Windows, `fcntl.flock` elsewhere). No PID record, no timestamp, no stale-file heuristic — a crashed holder's lock is freed by the kernel. Measured: after a `TerminateProcess` the release lands in milliseconds rather than at the instant `wait()` returns, because Windows closes a terminated process's handles asynchronously. `bootstrap/lock.py` was NOT reused: it is a holder record classified LIVE/STALE/UNKNOWN by psutil, and it carries one fixed meaning (the MainHost lifecycle mutation scope).
+  - **Bounded claim.** This closes the staging race **for one MainHost**. Two different MainHosts, or a lock directory that is not shared, still race — nothing on the device enforces it, and **no device script was changed**. Two spellings of one host (a name and its IP, a short name and an FQDN) are two keys and do not exclude each other.
 - **Binding loader search path:** `deploy/binding.py` resolves `deployment_targets.yaml` on the **configured state root** via `state_root.deployment_binding_path()` (BL-050 AP-3) — it is operator state, not a source artifact. `_DEFAULT_BINDING_PATH` survives as a test override slot (`None` = ask the resolver). The template stays in `deploy/` as `deployment_targets.yaml.template`, named for what it becomes rather than for where it sits. `deploy/` runs on the MainHost only — the device bundle carries `app/` alone — so the state-root import never has to resolve on a device.
 - **Enumeration:** `list_bindings(path=None)` returns every binding keyed by `client_id` (BL-050 AP-3, for the WO-3-B2 reconciler/CLI). A duplicate `client_id` raises `BindingError` naming both targets rather than last-wins; entries are validated through the same path as `load_binding`.
 - **Strict YAML on every deploy-side read.** `deployment_targets.yaml` and the target-type `manifest.yaml` (both in `binding.py`, plus the build's own manifest read in `build.py`) are parsed with duplicate mapping keys as an error. The binding file is keyed by TARGET NAME, and the `client_id` collision check above runs over the already-parsed mapping, so it cannot see a collision the parser resolved first: a target name written twice would take one whole deployment's host, user and identity with it. Two targets claiming one `client_id` is the `BindingError`; one target name written twice is a parse failure.
@@ -188,13 +223,75 @@ curl http://192.168.50.151:8000/info
 `pyproject.toml` (direct deps + `requires-python=">=3.14,<3.15"` + `[tool.uv] required-version=">=0.12.2"` — a minimum, never an exact pin, because winget keeps uv current on the machine and reproducibility comes from `uv.lock`, not from the uv binary version (D28), `package=false`) + `uv.lock` (universal — plain `uv lock`, carries linux-aarch64 cp314 wheels) + `.python-version=3.14.7` (exact pin). On-device install = `uv sync --locked --no-build` (BL-111). Regeneration: edit `pyproject.toml` → `uv lock` → validate via the agent tests → commit. Lesson retained: the lock is authoritative precisely because a live `pip freeze` once carried 51 phantom packages / ~4.7G torch-CUDA contamination. Refresh cadence: BL-039 andock.
 
 ## Observed version & device state
-**In-tree (live code):** `app/__init__.py` `__version__ = "1.0.9"` — bumped with `/info.profile_bundle_id` (BL-050 AP-4), which is why `DEFAULT_MIN_AGENT_VERSION` is `1.0.8`: a generated profile bundle needs an agent that can report the id its activation is verified by. **1.0.9 adds `artifact_id` to the runtime observation and does NOT move that floor** — profiles neither produce nor consume the field, so a profiles-only bundle still runs on a 1.0.8 agent. A full bundle's floor is the agent it ships (`deploy/build.py:311`). `release_id = agent-<version>-<agent_payload_id[:12]>` (`deploy/build.py`).
+**In-tree (live code):** `app/__init__.py` `__version__ = "1.0.11"`. The floor `DEFAULT_MIN_AGENT_VERSION` is still `1.0.8`, set when `/info.profile_bundle_id` arrived (BL-050 AP-4): a generated profile bundle needs an agent that can report the id its activation is verified by. No version since has moved it — **1.0.9 added `artifact_id` to the runtime observation**, **1.0.10 added `GET /profiles`**, which reports on profiles the device already holds and changes nothing a profile bundle must contain, and **1.0.11 made an unusable `docker` a result rather than an exception**, which changes no endpoint's contract and nothing a bundle must carry. A profiles-only bundle therefore still runs on a 1.0.8 agent. A full bundle's floor is the agent it ships (`deploy/build.py:311`). `release_id = agent-<version>-<agent_payload_id[:12]>` (`deploy/build.py`).
 
-**On spark-509a:** agent **1.0.9** (`agent-1.0.9-dbe59d39f9dd`), deployed 2026-09-11 during BL-134 AP-3 with **TEST provenance** — the bundle's `release-manifest.json` `source` block names the BL-134 feature branch, not `master`. This is expected and self-identifying; the **final deploy originates from verified `master` after release** — do not rebuild from `master` before that, it would ship an agent without `artifact_id`. Attested live by the AP-3 operator smoke: `GET /runtime/workload/vllm_qwen32b/observation` returned `ALIVE` with `instance_id e4f34ba5…` and `artifact_id sha256:112beae3…`, and a stopped-container probe returned `ABSENT` with `artifact_id: null`, so both branches of the invariant are proved on the device.
+**1.0.11 is in-tree only and is not on any device.** An agent version reaches a device exclusively through the operator-invoked `deploy build --kind full` + `deploy deploy` path above: `app.__version__` is read only by `deploy/build.py:38` → `build_bundle`, whose single production caller is the CLI (`deploy/__main__.py:51`). The automatic boot-campaign path (`bootstrap/campaign.py:425` → `python -m Gepetto.EC.profiles reconcile` → `ops.deploy_profiles` → `build_profiles_bundle`) ships **profiles only** and never reads the agent version. Bumping `__version__` therefore cannot deploy anything by itself.
+
+**On spark-509a:** agent **1.0.9** (`agent-1.0.9-dbe59d39f9dd`) — unchanged by this work, deployed 2026-09-11 during BL-134 AP-3 with **TEST provenance** — the bundle's `release-manifest.json` `source` block names the BL-134 feature branch, not `master`. This is expected and self-identifying; the **final deploy originates from verified `master` after release** — do not rebuild from `master` before that, it would ship an agent without `artifact_id`. Attested live by the AP-3 operator smoke: `GET /runtime/workload/vllm_qwen32b/observation` returned `ALIVE` with `instance_id e4f34ba5…` and `artifact_id sha256:112beae3…`, and a stopped-container probe returned `ABSENT` with `artifact_id: null`, so both branches of the invariant are proved on the device.
 
 **Platform (BL-132 AP-4, 2026-08-21, not re-observed):** unit `gepetto-device-agent.service` enabled/active; **Python 3.14.7 under uv** (moved from 3.14.6 through the bundled `.python-version`, device uv `0.12.1 → 0.12.5`); the 3.14.6 release remains on the device as the rollback target. Loop = uvloop 0.22.1 interim, `GEPETTO_LOOP=auto` via `config/agent.env`; `PYTHONASYNCIODEBUG` unset by the unit (uvloop#715). Layout: `/opt/gepetto/device-agent/{releases,current,previous,config,cache}`, `/opt/gepetto/profiles/{releases,current}`. Run manifests: `/tmp/gepetto_run_<container>.json` (ephemeral).
 
 Refreshing the platform lines needs a live device observation, not an edit here.
+
+## An unusable `docker` is a result, not an exception
+
+`DockerInspector._run` catches `subprocess.TimeoutExpired` **and**
+`(OSError, subprocess.SubprocessError)`, and answers all of them the same way:
+the non-zero `CompletedProcess` (`returncode=-1`) that every method built on
+`_run` already reads. `stderr` carries `not-executable: <ExceptionType>: <msg>`
+so a log still names which fault occurred.
+
+**Why it was widened.** `subprocess.run` raises `FileNotFoundError` when
+`docker_bin` is not on `PATH` and `PermissionError` when the account may not
+exec it. Catching only the timeout let those escape `_run`, escape every method
+on it, and surface wherever the caller happened to wrap them:
+
+* `image_identity` **raised** instead of answering its documented `None`;
+* the resolver's Step 8.5 dropdown filter reported a missing `docker` as its
+  own failure (`Step 8.5 dropdown filter failed (non-fatal)`), observed on the
+  MainHost, which has no docker.
+
+Both mean the same thing — the probe produced no observation — so they get the
+timeout's answer rather than a second vocabulary.
+
+**What this does NOT change, and the distinction is the point.**
+`inspect()` returning `exists=False` is the **absence of an observation**, never
+a claim that the container is absent. The presence verdict the Router turns into
+ALIVE / ABSENT comes from `observe_container`, a module-level function with its
+own runner that has **always** been total and has always answered
+`INDETERMINATE` for a binary it cannot execute. Nothing in this change touches
+it, and a test asserts that it stayed put.
+
+Traced before the change was made, per caller:
+
+| Caller | Before (docker unusable) | After |
+|---|---|---|
+| `api/failure.py` → `inspect()` | `FileNotFoundError` escaped the endpoint → HTTP 500 | `exists=False` → the existing "container not found" early return, HTTP 200 `ok=False` |
+| `core/resolver.py:371` → `image_identity()` | raised into Step 8.5's broad handler | returns `None` |
+
+Neither changes a decision: the failure endpoint reaches no classification and
+writes no Capability Store entry in **either** case (it returns before
+`classify_failure`), the Router consumes `/report-failure` fire-and-forget and
+never reads its body, and the resolver's Step 9 launch preflight is guarded by
+`if _digest and _store:` — `None` in both cases, so `KNOWN_FAILURE_RUNTIME`
+could not fire before and cannot fire now.
+
+**Still true of Step 8.5:** it remains a broad `except Exception` and the filter
+is still skipped when no digest can be resolved, so a dropdown may still offer a
+value the Capability Store knows is bad on a host without docker. That is the
+honest state: the filter needs an image digest, and there is none. It now logs
+`type(e).__name__` alongside the message, so anything still reaching that
+handler is a fault nobody has classified yet and the reader gets its name.
+
+**`container_running` is deliberately different.** It backs
+`GET /runtime/container/{name}/running`, the health-poll alive-guard (see the
+observation section). It keeps its own runner and catches only
+`subprocess.TimeoutExpired`, so an unusable docker raises and the route
+answers HTTP 500. That 500 is the contract, not a defect: the Router's
+alive-guard reads an HTTP error as "the probe failed", a different fact from
+"the container is gone" (`EC/router/tests/test_restart_matrix.py`, case M4b).
+Do not give it `_run`'s answer — `running=False` would tell the alive-guard
+the container is gone when only the probe failed.
 
 ## Invariants
 IDs formed at assignment, never derived after (device_id ≠ hostname mechanism; conventions owned by BL-106). identity.json = EC-owned advisory, never authorization. Uniform unit name across all devices (C-12); host selects the device, not the service name. New tool for worker clients ≠ this component (see worker_policy). σ-Pivot honored: every artifact here has a live consumer.

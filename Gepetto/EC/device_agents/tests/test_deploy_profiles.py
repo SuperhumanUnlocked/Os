@@ -99,9 +99,23 @@ def release(tmp_path):
     return write_release(tmp_path / "release")
 
 
-def _deploy(release, runner, budget=None):
+@pytest.fixture
+def locks(tmp_path):
+    """Device deploy-lock directory under `tmp_path`.
+
+    Passed EXPLICITLY to every `ops` entry these tests call. The production
+    default is `<active state root>/deploy-locks`, so a call that omits it
+    writes a lock file into the operator's live state directory -- which is
+    exactly what happened once during BL-152 AP-3B before this fixture
+    existed. `TestLocksAreAlwaysRedirected` makes omitting it a test failure.
+    """
+    return tmp_path / "deploy-locks"
+
+
+def _deploy(release, runner, locks, budget=None):
     return ops.deploy_profiles(
         _binding(), release, manifest=MANIFEST, budget=budget, runner=runner,
+        locks_dir=locks,
     )
 
 
@@ -110,31 +124,31 @@ def _deploy(release, runner, budget=None):
 # =====================================================================
 
 
-def test_activated(release):
+def test_activated(release, locks):
     runner = _Runner(ssh=_CP(0, "ACTIVATED bundle=abc"))
-    result = _deploy(release, runner)
+    result = _deploy(release, runner, locks)
     assert result.status == ops.ACTIVATED
     assert result.phase == ops.PHASE_ACTIVATE
     assert result.ok
     assert len(result.profile_bundle_id) == 64
 
 
-def test_unchanged_is_read_from_the_stdout_token(release):
-    result = _deploy(release, _Runner(ssh=_CP(0, "UNCHANGED")))
+def test_unchanged_is_read_from_the_stdout_token(release, locks):
+    result = _deploy(release, _Runner(ssh=_CP(0, "UNCHANGED")), locks)
     assert result.status == ops.UNCHANGED
     assert result.ok
 
 
-def test_the_bundle_id_deployed_is_the_one_reported(release):
+def test_the_bundle_id_deployed_is_the_one_reported(release, locks):
     from Gepetto.EC.device_agents.deploy.manifests import compute_profile_bundle_id
 
-    result = _deploy(release, _Runner())
+    result = _deploy(release, _Runner(), locks)
     assert result.profile_bundle_id == compute_profile_bundle_id(release)
 
 
-def test_activate_argv_is_profiles_mode_without_a_release_id(release):
+def test_activate_argv_is_profiles_mode_without_a_release_id(release, locks):
     runner = _Runner()
-    _deploy(release, runner)
+    _deploy(release, runner, locks)
     remote = next(argv[-1] for argv, _ in runner.calls if argv[0] == "ssh")
     assert "--mode profiles" in remote
     assert "--release-id" not in remote
@@ -146,9 +160,9 @@ def test_activate_argv_is_profiles_mode_without_a_release_id(release):
 # =====================================================================
 
 
-def test_both_legs_carry_a_finite_timeout(release):
+def test_both_legs_carry_a_finite_timeout(release, locks):
     runner = _Runner()
-    _deploy(release, runner, budget=ops.RemoteBudget(transfer_s=7, activate_s=11))
+    _deploy(release, runner, locks, budget=ops.RemoteBudget(transfer_s=7, activate_s=11))
     assert runner.timeout_for("scp") == 7
     assert runner.timeout_for("ssh") == 11
 
@@ -167,10 +181,10 @@ def test_default_budget_is_finite():
 # =====================================================================
 
 
-def test_transfer_timeout_is_unreachable(release):
+def test_transfer_timeout_is_unreachable(release, locks):
     """activate.sh provably never started: the device is untouched."""
     runner = _Runner(scp=subprocess.TimeoutExpired(cmd="scp", timeout=60))
-    result = _deploy(release, runner)
+    result = _deploy(release, runner, locks)
     assert result.status == ops.UNREACHABLE
     assert result.phase == ops.PHASE_TRANSFER
     assert not result.ok
@@ -178,23 +192,23 @@ def test_transfer_timeout_is_unreachable(release):
     assert not any(argv[0] == "ssh" for argv, _ in runner.calls)
 
 
-def test_transfer_nonzero_exit_is_unreachable(release):
-    result = _deploy(release, _Runner(scp=_CP(1, stderr="ssh: connect: timed out")))
+def test_transfer_nonzero_exit_is_unreachable(release, locks):
+    result = _deploy(release, _Runner(scp=_CP(1, stderr="ssh: connect: timed out")), locks)
     assert result.status == ops.UNREACHABLE
     assert result.phase == ops.PHASE_TRANSFER
     assert "connect" in result.stdout_tail
 
 
-def test_missing_scp_binary_is_unreachable(release):
-    result = _deploy(release, _Runner(scp=FileNotFoundError("scp")))
+def test_missing_scp_binary_is_unreachable(release, locks):
+    result = _deploy(release, _Runner(scp=FileNotFoundError("scp")), locks)
     assert result.status == ops.UNREACHABLE
     assert result.phase == ops.PHASE_TRANSFER
 
 
-def test_activate_timeout_is_unverified_not_unreachable(release):
+def test_activate_timeout_is_unverified_not_unreachable(release, locks):
     """The script had started, so silence is not evidence of failure."""
     runner = _Runner(ssh=subprocess.TimeoutExpired(cmd="ssh", timeout=180))
-    result = _deploy(release, runner)
+    result = _deploy(release, runner, locks)
     assert result.status == ops.ACTIVATION_UNVERIFIED
     assert result.phase == ops.PHASE_ACTIVATE
     assert "budget" in result.detail
@@ -209,17 +223,17 @@ def test_activate_timeout_is_unverified_not_unreachable(release):
     (15, ops.ROLLBACK_FAILED),
     (16, ops.ACTIVATION_UNVERIFIED),
 ])
-def test_every_declared_activate_exit_code_maps_to_a_class(release, rc, expected):
-    result = _deploy(release, _Runner(ssh=_CP(rc, "TOKEN")))
+def test_every_declared_activate_exit_code_maps_to_a_class(release, rc, expected, locks):
+    result = _deploy(release, _Runner(ssh=_CP(rc, "TOKEN")), locks)
     assert result.status == expected
     assert result.phase == ops.PHASE_ACTIVATE
     assert result.returncode == rc
 
 
-def test_undeclared_exit_code_is_unverified_and_says_so(release):
+def test_undeclared_exit_code_is_unverified_and_says_so(release, locks):
     """A code activate.sh's header does not declare. Guessing a class here would
     either hide a live rollback failure or invent one."""
-    result = _deploy(release, _Runner(ssh=_CP(99, "")))
+    result = _deploy(release, _Runner(ssh=_CP(99, "")), locks)
     assert result.status == ops.ACTIVATION_UNVERIFIED
     assert "undeclared exit 99" in result.detail
 
@@ -234,34 +248,34 @@ def test_every_activate_exit_code_in_status_map_has_a_class():
     assert unmapped == []
 
 
-def test_a_release_the_builder_refuses_is_a_result_not_a_crash(release):
+def test_a_release_the_builder_refuses_is_a_result_not_a_crash(release, locks):
     (release / "stray.txt").write_text("x", encoding="utf-8")
-    result = _deploy(release, _Runner())
+    result = _deploy(release, _Runner(), locks)
     assert result.status == ops.INVALID_RELEASE_ROLLED_BACK
     assert result.phase == ops.PHASE_BUILD
     assert "refused" in result.detail
 
 
-def test_nothing_escapes_as_an_exception(release):
+def test_nothing_escapes_as_an_exception(release, locks):
     """Whatever the runner throws, the caller gets a result."""
     for boom in (
         subprocess.TimeoutExpired(cmd="ssh", timeout=1),
         OSError("device is full"),
         FileNotFoundError("ssh"),
     ):
-        result = _deploy(release, _Runner(ssh=boom))
+        result = _deploy(release, _Runner(ssh=boom), locks)
         assert isinstance(result, ops.ProfileDeployResult)
         assert not result.ok
 
 
 # =====================================================================
-# Bootstrap fails closed (M2)
+# Bootstrap fails closed
 # =====================================================================
 
 
 class TestBootstrapFailsClosed:
 
-    def test_a_failed_leg_stops_the_run(self, tmp_path):
+    def test_a_failed_leg_stops_the_run(self, tmp_path, locks):
         """Each later step assumes the state an earlier one was to establish, so
         continuing over a failure is how a device ends up half-provisioned."""
         calls = []
@@ -271,17 +285,20 @@ class TestBootstrapFailsClosed:
             # Fail the very first leg (the preflight ssh).
             return _CP(1 if len(calls) == 1 else 0)
 
-        rc = ops.bootstrap(_binding(), MANIFEST, tmp_path / "b.tar.gz", runner=runner)
+        rc = ops.bootstrap(_binding(), MANIFEST, tmp_path / "b.tar.gz",
+                           runner=runner, locks_dir=locks)
         assert rc == 4
         assert len(calls) == 1   # nothing ran after the failure
 
-    def test_a_timed_out_leg_stops_the_run(self, tmp_path):
+    def test_a_timed_out_leg_stops_the_run(self, tmp_path, locks):
         def runner(argv, **kwargs):
             raise subprocess.TimeoutExpired(cmd="ssh", timeout=60)
 
-        assert ops.bootstrap(_binding(), MANIFEST, tmp_path / "b.tar.gz", runner=runner) == 4
+        assert ops.bootstrap(
+            _binding(), MANIFEST, tmp_path / "b.tar.gz", runner=runner,
+            locks_dir=locks) == 4
 
-    def test_provisioning_scp_is_bounded(self, tmp_path):
+    def test_provisioning_scp_is_bounded(self, tmp_path, locks):
         seen = []
 
         def runner(argv, **kwargs):
@@ -291,7 +308,8 @@ class TestBootstrapFailsClosed:
         # Runs until read_bundle_ids needs a real bundle; the scp legs before
         # that are what this asserts.
         try:
-            ops.bootstrap(_binding(), MANIFEST, tmp_path / "missing.tar.gz", runner=runner)
+            ops.bootstrap(_binding(), MANIFEST, tmp_path / "missing.tar.gz",
+                          runner=runner, locks_dir=locks)
         except Exception:  # noqa: BLE001 - the bundle read is out of scope here
             pass
         scp_timeouts = [t for tool, t in seen if tool == "scp"]

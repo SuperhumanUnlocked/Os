@@ -12,7 +12,7 @@
 # Status: "Active"
 # Summary: >
 #   EC-owned classification of registry.db (runtime_instances). Drives the
-#   manifest-validated baseline export (BL-054 AP-1c). Class vocabulary is
+#   manifest-validated baseline export. Class vocabulary is
 #   owned by the MK resilience policy; this file only assigns columns to it.
 # DocID: "b1c2d3e4f5a6789012345678901bce10"
 # Visibility: "Visible"
@@ -31,8 +31,15 @@
 # Class vocabulary is the MK resilience policy's classification_vocabulary;
 # this file assigns columns to those names, it does not define them.
 #
-# Partition (64 columns): 50 seedable-public, 6 seedable-local,
+# Partition (58 columns): 44 seedable-public, 6 seedable-local,
 # 8 runtime-never-seed, 0 secret-never-seed. registry.db holds no secrets.
+#
+# The count is the sum over BOTH tables below (55 runtime_instances +
+# 3 runtime_desired_state). It read "64 / 50" until BL-152 AP-6: the
+# header was not decremented when migration 011 dropped max_seq_len, and
+# 012 then dropped five more. The rows have always been right -- the
+# engine reads them, not this comment -- but a stale count in the one
+# file that hard-aborts on an unclassified column is worth keeping true.
 #
 # Two tables: runtime_instances (durable-curated, seeded) and
 # runtime_desired_state (transient-runtime, BL-102 AP-1). The latter is
@@ -59,7 +66,7 @@ classification_manifest:
         - { column: client_id,                     column_class: seedable-public }
         - { column: capabilities,                  column_class: seedable-public }
         - { column: worker_capable,                column_class: seedable-public }
-        # Canonical launch schema (BL-050 AP-2, migration 010). Portable
+        # Canonical launch schema (migration 010). Portable
         # evidence-backed launch facts; chat_template is a path *inside*
         # the container image, so it is machine-independent like the rest.
         # fc_parser was dropped by 010 and is superseded by tool_parser.
@@ -71,16 +78,11 @@ classification_manifest:
         - { column: served_model_name,             column_class: seedable-public }
         - { column: context_max_technical,         column_class: seedable-public }
         - { column: context_ui_max,                column_class: seedable-public }
-        - { column: max_context_ui_value,          column_class: seedable-public }
-        - { column: max_context_ui_min,            column_class: seedable-public }
         - { column: kv_cache_budget_max_technical, column_class: seedable-public }
         - { column: kv_cache_budget_ui_max,        column_class: seedable-public }
         - { column: kv_cache_budget_default,       column_class: seedable-public }
-        - { column: kv_cache_budget_ui_value,      column_class: seedable-public }
-        - { column: kv_cache_budget_ui_min,        column_class: seedable-public }
         - { column: kv_cache_dtype,                column_class: seedable-public }
         - { column: kv_cache_dtype_allowed,        column_class: seedable-public }
-        - { column: kv_cache_dtype_ui_value,       column_class: seedable-public }
         - { column: worker_status,                 column_class: seedable-public }
         - { column: default_max_tokens,            column_class: seedable-public }
         - { column: default_temperature,           column_class: seedable-public }
@@ -117,7 +119,7 @@ classification_manifest:
         - { column: registered_at,                 column_class: runtime-never-seed }
         - { column: created_at,                    column_class: runtime-never-seed }
 
-    # BL-102 AP-1: operator's desired Ollama lifecycle intent. S2 sole writer.
+    # Operator's desired Ollama lifecycle intent. S2 sole writer.
     # transient-runtime -> never seeded; absent row => accessor default 'running'.
     - table: runtime_desired_state
       table_class: transient-runtime

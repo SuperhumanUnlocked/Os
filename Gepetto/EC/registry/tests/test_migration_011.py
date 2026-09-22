@@ -79,6 +79,21 @@ def db_at_010(tmp_path):
 
 
 @pytest.fixture
+def db_at_011(tmp_path):
+    """The schema immediately after this migration and nothing later.
+
+    Pinned so this file's claim about 011 stays a claim about 011. The full
+    chain moved on — 012 dropped five more columns — and a test that read the
+    head of the chain would have had to be rewritten every time a later
+    migration touched this table, which is how a count assertion stops
+    meaning anything.
+    """
+    db = tmp_path / "registry_011_only.db"
+    MigrationRunner(db, _MIGRATIONS_DIR).migrate_up(target=11)
+    return db
+
+
+@pytest.fixture
 def migrated_db(tmp_path):
     """Every migration applied — the current schema."""
     db = tmp_path / "registry_011.db"
@@ -104,8 +119,10 @@ class TestTheColumnIsGone:
     def test_it_is_gone_after_011(self, migrated_db):
         assert _RETIRED not in _columns(migrated_db)
 
-    def test_column_count_is_sixty(self, migrated_db):
-        assert len(_columns(migrated_db)) == 60
+    def test_column_count_is_sixty(self, db_at_011):
+        """60 is what 011 leaves behind, measured at 011. The current schema
+        is narrower — see test_migration_012."""
+        assert len(_columns(db_at_011)) == 60
 
     def test_no_index_or_view_referenced_it(self, migrated_db):
         """The precondition the native DROP COLUMN needed. Asserted after the
@@ -186,7 +203,7 @@ class TestDataSurvivesTheDrop:
 
 
 class TestEverySurfaceAgrees:
-    """The five descriptions of a row must not diverge (F1)."""
+    """The five descriptions of a row must not diverge."""
 
     def test_dataclass_matches_the_column_list(self):
         assert {f.name for f in fields(RuntimeInstance)} == set(_INSTANCE_COLUMNS)

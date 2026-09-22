@@ -1,6 +1,6 @@
 """Qualified Device-Spec launch contract for the six tracked profiles.
 
-The Specs and start scripts under test are **generated** (BL-050 AP-4): there
+The Specs and start scripts under test are **generated**: there
 are no hand-written copies in the tree any more, so this module builds a release
 from the git-tracked Registry baseline and asserts the contract against that.
 
@@ -26,13 +26,14 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
-import Gepetto.EC.registry.generator.tensorrt  # noqa: F401 - registers the emitter
-import Gepetto.EC.registry.generator.vllm  # noqa: F401 - registers the emitter
 from Gepetto.EC.device_agents.app.core import spec_loader
 from Gepetto.EC.device_agents.app.core.models import ExecBlock, ResolveRequest
 from Gepetto.EC.device_agents.app.core.resolver import resolve
 from Gepetto.EC.device_agents.app.core.spec_loader import SpecParseError, _validate_spec
 from Gepetto.EC.device_agents.deploy.build import _stage_release
+
+# One import of the PACKAGE: it registers every emitter it ships, so a consumer
+# never names a concrete family (residue F152-12).
 from Gepetto.EC.registry.generator import generate_client_release
 from Gepetto.EC.registry.models import RuntimeInstance
 
@@ -75,6 +76,8 @@ def _apply_local_convention(row: dict) -> dict:
         "endpoint": endpoint,
         "health_url": f"{endpoint}/v1/models",
         "container_name": CONTAINER_NAME[row["runtime_profile_id"]],
+        "start_script": f'{CONTAINER_NAME[row["runtime_profile_id"]]}_start.sh',
+        "stop_script": "vllm_stop.sh" if row["runtime"] == "vllm" else "trt_stop.sh",
     }
 
 

@@ -186,6 +186,42 @@ class TestListShow:
         assert "-- Warmup --" in out
         assert "-- Provenance --" in out
 
+    def test_show_renders_every_provisionable_column(self, store):
+        """A column a release can refuse over must be readable in `show`.
+
+        The five `PROVISIONABLE_FIELDS` are the per-host decisions nobody can
+        know before a host exists. When one is NULL the generator refuses the
+        row and names the column, and the reconciler reports
+        PROVISIONING_REQUIRED / PROFILE_COMPLETION_REQUIRED against it. An
+        operator sent to fix a named column therefore has to be able to SEE it
+        here -- `kv_cache_budget_default` was rendered nowhere, so the one
+        command for inspecting a row could not answer the one question the
+        refusal had just asked.
+
+        Asserted by VALUE rather than by label: the labels are prose and may be
+        reworded, while "the operator can read this column" is the property.
+        Imported from the owning module so a sixth provisionable field fails
+        here instead of being quietly unreadable.
+        """
+        from Gepetto.EC.profiles.contracts import PROVISIONABLE_FIELDS
+
+        marker = {
+            "port": 8123,
+            "kv_cache_budget_default": 0.77,
+            "container_name": "gepetto-show-probe",
+            "start_script": "gepetto-show-probe_start.sh",
+            "stop_script": "vllm_stop.sh",
+        }
+        assert set(marker) == set(PROVISIONABLE_FIELDS), (
+            "PROVISIONABLE_FIELDS moved; this test must move with it"
+        )
+        store.add_instance(_make_instance(
+            runtime_profile_id="vllm-show-probe", **marker,
+        ))
+        out = _format_show(store, "vllm-show-probe")
+        for field, value in sorted(marker.items()):
+            assert str(value) in out, f"`show` does not render {field}"
+
     def test_show_cli(self, store, capsys):
         _seed_two_instances(store)
         rc = main(["--db", str(store.db_path), "show", "vllm-qwen32b-fp4"])

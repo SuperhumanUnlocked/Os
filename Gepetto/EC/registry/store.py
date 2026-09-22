@@ -30,6 +30,7 @@ Key invariants:
 """
 from __future__ import annotations
 
+import os
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
@@ -50,6 +51,72 @@ from Gepetto.persistence.state_root import registry_db_path
 # do it as a net); those all keep working unchanged, and each is now the only
 # thing that can point the default anywhere but the configured root.
 _DEFAULT_DB_PATH: Optional[Path] = None
+
+
+# ======================================================================
+# Authoritative-Registry identity
+# ======================================================================
+
+# The reason a write on a non-authoritative Registry reports instead of
+# converging. Named once, here, because it is a value two packages read:
+# the write composition that skips, and the direct
+# `EC.profiles --db` entry that will bind to the same rule.
+NOT_STATE_ROOT_REGISTRY = "NOT_STATE_ROOT_REGISTRY"
+
+
+def _comparable_db_path(path: str | Path) -> str:
+    """One spelling for one file.
+
+    `.resolve()` is the canonicalisation the state-root code already uses
+    (`state_root.is_external_state_root`), and it absolutises, follows
+    links and collapses `.`/`..` — so a `.\\registry.db` spelling, a relative path and
+    an absolute one reduce to the same string. `os.path.normcase` adds the
+    platform's case rule on top (lowercase on Windows, identity on POSIX),
+    matching how the repo already compares paths for identity
+    (`EC/file_service/file_ops.py:507-514`).
+
+    A plain `==` on two `Path` objects is not enough: on Windows it is
+    case-insensitive but NOT normalising, so `D:/x/../registry/registry.db`
+    compares unequal to the real file it names.
+    """
+    return os.path.normcase(str(Path(path).expanduser().resolve()))
+
+
+def is_state_root_registry(db_path: str | Path) -> bool:
+    """True iff ``db_path`` IS the Registry database of the ACTIVE state root.
+
+    The authority question behind every device-mutating action: a
+    reconciliation deploys what a Registry says, so the Registry it read has
+    to be the one this host is actually run from. Before BL-152 nothing
+    asked it — `ROOT_NOT_EXTERNAL` (`profiles/reconcile.py:279`) asks where
+    the STATE ROOT is, never where the ROWS came from, so on a host whose
+    state root is external (every productive host, and every dev host with
+    a real `D:\\Gepetto_State`) a write to a temp or copied database
+    converged the real device from rows that were never the Registry's.
+    That is not hypothetical: it published a one-profile bundle onto
+    `spark-509a` during BL-152 AP-1.
+
+    Deliberately compared against ``registry_db_path()`` and NOT against
+    ``_DEFAULT_DB_PATH``. That slot is a TEST seam — no production code
+    sets it, and every setter in the tree is a test or a fixture. Honouring
+    it here would let a redirected default make a tmp database
+    authoritative, which is precisely the state a test suite is in, and the
+    guard would then be disarmed exactly where it is needed most.
+
+    FAIL-CLOSED. An unresolvable state root answers False: if this cannot
+    be PROVEN to be the authoritative Registry it is treated as not being
+    one, because the cost of a wrong False is a skipped convergence an
+    operator can re-run, and the cost of a wrong True is an unrelated
+    database published to a device.
+    """
+    try:
+        authoritative = registry_db_path()
+    except Exception:  # noqa: BLE001 - unresolvable root is a refusal, not a crash
+        return False
+    try:
+        return _comparable_db_path(db_path) == _comparable_db_path(authoritative)
+    except (OSError, ValueError):
+        return False
 
 # Valid status values and transitions (canonical uppercase, lowercase forbidden).
 VALID_STATUSES = {"OFF", "LOADING", "RUNNING", "ERROR"}
@@ -77,7 +144,7 @@ DEAD_RUNTIME_RECONCILE_PATH: dict[str, tuple[str, ...]] = {
     "ERROR":   ("OFF",),
 }
 
-# The mirror contract (BL-143 AP-2B, concept D5b): which existing edges a
+# The mirror contract: which existing edges a
 # runtime CONFIRMED alive walks forward to RUNNING. Adds no edge either — every
 # step below is already in VALID_TRANSITIONS, and the guard test walks both
 # tables against it so neither can drift.
@@ -114,16 +181,14 @@ _INSTANCE_COLUMNS = [
     "start_script", "stop_script",
     # Capabilities
     "capabilities", "worker_capable",
-    # Canonical launch schema (BL-050 AP-2, migration 010)
+    # Canonical launch schema (migration 010)
     "model_revision", "dtype", "tool_parser", "reasoning_parser",
     "chat_template", "served_model_name",
-    # KV-cache + Profile-Start (bounds + default + UI-values)
+    # KV-cache + Profile-Start (bounds + default)
     "context_max_technical", "context_ui_max",
-    "max_context_ui_value", "max_context_ui_min",
     "kv_cache_budget_max_technical", "kv_cache_budget_ui_max",
     "kv_cache_budget_default",
-    "kv_cache_budget_ui_value", "kv_cache_budget_ui_min",
-    "kv_cache_dtype", "kv_cache_dtype_allowed", "kv_cache_dtype_ui_value",
+    "kv_cache_dtype", "kv_cache_dtype_allowed",
     # Worker Governance
     "worker_status", "default_max_tokens", "default_temperature",
     "worker_context_limit", "worker_context_ui_value",
@@ -157,16 +222,16 @@ _UPDATABLE_INSTANCE_FIELDS = {
     "start_script", "stop_script",
     # Capabilities
     "capabilities", "worker_capable",
-    # Canonical launch schema (BL-050 AP-2, migration 010)
+    # Canonical launch schema (migration 010)
     "model_revision", "dtype", "tool_parser", "reasoning_parser",
     "chat_template", "served_model_name",
     # KV-cache + Profile-Start (bounds + default).
-    # The five retained legacy UI columns — max_context_ui_value,
-    # max_context_ui_min, kv_cache_budget_ui_value, kv_cache_budget_ui_min,
-    # kv_cache_dtype_ui_value — are deliberately ABSENT from this set
-    # (BL-050 AP-2 R5). Their writer is retired, so update_instance() must
-    # not offer a way to write them; the columns, the dataclass fields and
-    # the backup DTO all stay so a full Registry backup round-trips.
+    # BL-050 AP-2 R5 closed this set against the five retained legacy UI
+    # columns, and BL-152 AP-6 (migration 012) removed the columns
+    # themselves. There is nothing left to exclude: a writer that never
+    # existed and a column that no longer does cannot disagree.
+    # `worker_context_ui_value` below shares the suffix and nothing else —
+    # it is worker-governance truth with live readers.
     "context_max_technical", "context_ui_max",
     "kv_cache_budget_max_technical", "kv_cache_budget_ui_max",
     "kv_cache_budget_default",
@@ -250,26 +315,21 @@ def _row_to_instance(row: sqlite3.Row) -> RuntimeInstance:
         # Capabilities
         capabilities=row["capabilities"] or "{}",
         worker_capable=bool(row["worker_capable"]),
-        # Canonical launch schema (BL-050 AP-2, migration 010)
+        # Canonical launch schema (migration 010)
         model_revision=row["model_revision"],
         dtype=row["dtype"],
         tool_parser=row["tool_parser"],
         reasoning_parser=row["reasoning_parser"],
         chat_template=row["chat_template"],
         served_model_name=row["served_model_name"],
-        # KV-cache + Profile-Start (bounds + default + UI-values)
+        # KV-cache + Profile-Start (bounds + default)
         context_max_technical=row["context_max_technical"],
         context_ui_max=row["context_ui_max"],
-        max_context_ui_value=row["max_context_ui_value"],
-        max_context_ui_min=row["max_context_ui_min"],
         kv_cache_budget_max_technical=row["kv_cache_budget_max_technical"],
         kv_cache_budget_ui_max=row["kv_cache_budget_ui_max"],
         kv_cache_budget_default=row["kv_cache_budget_default"],
-        kv_cache_budget_ui_value=row["kv_cache_budget_ui_value"],
-        kv_cache_budget_ui_min=row["kv_cache_budget_ui_min"],
         kv_cache_dtype=row["kv_cache_dtype"],
         kv_cache_dtype_allowed=row["kv_cache_dtype_allowed"] or "[]",
-        kv_cache_dtype_ui_value=row["kv_cache_dtype_ui_value"],
         # Worker Governance
         worker_status=row["worker_status"],
         default_max_tokens=row["default_max_tokens"],
@@ -617,7 +677,7 @@ class RegistryStore:
         The whole walk is ONE transaction: the row ends at OFF or, if any step
         fails, rolls back to exactly the status it had. It never comes to rest in
         the intermediate ERROR — which matters, because ERROR has no edge back to
-        LOADING or RUNNING and no probe would revisit it (F139-06 / BL-143).
+        LOADING or RUNNING and no probe would revisit it.
 
         Returns True if the instance existed, False if it did not.
         Raises ValueError if the current status has no defined dead-runtime path.
@@ -632,7 +692,7 @@ class RegistryStore:
     def reconcile_alive_runtime_to_running(self, runtime_profile_id: str) -> bool:
         """Converge a runtime whose physical presence is confirmed to RUNNING.
 
-        The mirror of reconcile_dead_runtime_to_off (concept D5b). The caller
+        The mirror of reconcile_dead_runtime_to_off. The caller
         states the physical fact — this runtime is verifiably alive and is the
         row's own incarnation — and the lifecycle layer decides which existing
         edges that requires. Establishing the fact is emphatically NOT this

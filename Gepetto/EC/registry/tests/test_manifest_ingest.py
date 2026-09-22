@@ -62,8 +62,10 @@ def _row(**kw) -> RuntimeInstance:
         context_max_technical=32768,
         context_ui_max=32768,
         kv_cache_dtype_allowed='["auto"]',
-        # A legacy UI value the ingest must never touch.
-        max_context_ui_value=4096,
+        # A _ui_value column the ingest must never touch. This used to be
+        # max_context_ui_value; migration 012 dropped it, and the surviving
+        # member of that suffix family carries the same guard.
+        worker_context_ui_value=4096,
     )
     base.update(kw)
     return RuntimeInstance(**base)
@@ -152,7 +154,7 @@ class TestMapping:
         assert row.chat_template is None
         assert row.served_model_name is None
         # `port` used to be asserted here. It is no longer an ingest column
-        # at all (M7), so its NULLing would prove nothing about UNRECORDED.
+        # at all, so its NULLing would prove nothing about UNRECORDED.
 
     def test_yaml_null_is_evidenced_absence_not_unknown(self, tooling, tmp_path):
         """The distinction the design exists for: `reasoning_parser: null`
@@ -357,7 +359,7 @@ class TestUntouchedColumns:
     def test_cli_flags_is_not_written_when_nothing_is_evidenced(
         self, tooling, tmp_path
     ):
-        """Ruling F4 (BL-050 AP-X): NO WRITE, not `{}`.
+        """Ruling F4: NO WRITE, not `{}`.
 
         An empty result means no evidenced `launch.*` key contributed -- the
         absence of evidence. Writing `{}` for it makes the ingest delete an
@@ -405,9 +407,19 @@ class TestUntouchedColumns:
         assert "--enforce-eager" not in after.get("runtime", {})
         assert after["runtime"]["enable_auto_tool_choice"] is True
 
-    def test_legacy_ui_columns_are_never_written(self, tooling, tmp_path):
+    def test_a_ui_value_column_is_never_written(self, tooling, tmp_path):
+        """The ingest is authority for launch facts it evidences and for
+        nothing else. `worker_context_ui_value` is worker-governance truth
+        with its own writer; a manifest run must leave the operator's value
+        exactly where it found it.
+
+        Until migration 012 this was asserted on max_context_ui_value, one of
+        the five retired RuntimeLaunch columns. Those are gone, so the claim
+        moved to the one `_ui_value` column that survived — the ingest names
+        none of them, and that is the property under test.
+        """
         ingest_launch_manifest(tooling, _write(tmp_path, [_profile()]))
-        assert tooling.get_instance("vllm-x").max_context_ui_value == 4096
+        assert tooling.get_instance("vllm-x").worker_context_ui_value == 4096
 
     def test_kv_cache_budget_default_stays_null(self, tooling, tmp_path):
         """A tested ceiling is not a default ruling (manifest L16/L63); the
@@ -560,7 +572,7 @@ class TestReport:
         assert "chat_template" not in worklist
         # `port` is generator-relevant, so a NULL one is still worklisted --
         # but the fixture row carries the operator's 8001 and the ingest no
-        # longer clears it (M7), so it is not outstanding here.
+        # longer clears it, so it is not outstanding here.
         assert "port" not in worklist
 
     def test_a_null_port_is_still_worklisted(self, tmp_path):
@@ -591,7 +603,7 @@ class TestReport:
     def test_model_native_max_position_embeddings_is_not_persisted(
         self, tooling, tmp_path
     ):
-        """BL-050 AP-3 WO-3-B1b (D3, ruling F4). It is a property of the
+        """BL-050 AP-3 WO-3-B1b. It is a property of the
         MODEL — the checkpoint's own positional-embedding ceiling — not a
         launch argument: no runtime takes it on a command line, and both
         emitters already refuse to project it. WO-2-B4 filed it under
@@ -684,7 +696,7 @@ class TestReport:
 
 
 # =====================================================================
-# Evidence overlay (BL-050 AP-2 WO-2-B2b)
+# Evidence overlay
 # =====================================================================
 
 def _addendum(tmp_path, profiles, name="addendum.yaml", common_frame=None):
@@ -902,7 +914,7 @@ class TestCliFlagsNamespaces:
 
 
 # =====================================================================
-# Target common frame + historical mounts (BL-050 AP-5 WO-5-B0 M1)
+# Target common frame + historical mounts
 # =====================================================================
 
 def _mounts(tooling, key="vllm-x") -> dict:
@@ -1126,7 +1138,7 @@ class TestCliFlagsValidator:
     def test_empty_object_is_accepted(self, tooling):
         assert tooling.update_instance("vllm-x", cli_flags="{}")
 
-    # --- container.env (BL-050 AP-5 WO-5-B0 M2) ---------------------------
+    # --- container.env ----------------------------------------------------
 
     def test_container_env_is_accepted(self, tooling):
         payload = json.dumps(

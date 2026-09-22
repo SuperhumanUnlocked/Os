@@ -47,7 +47,54 @@ from __future__ import annotations
 
 import hashlib
 import json
-from typing import Any, Iterable
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any, Iterable, Optional
+
+# ======================================================================
+# Reading a launch fact off a candidate row
+# ======================================================================
+
+
+def resolve_field(row: Any, name: str) -> Any:
+    """Read a launch fact from ``row`` by its declared name.
+
+    ``port`` is a column; ``cli_flags.runtime.max_batch_size`` is a fact
+    living inside one. Both are things a launch is parameterised by, so both
+    have to be expressible as a name — otherwise a nested fact could only be
+    reached by the code that happens to know the JSON layout, and every such
+    reader would spell the traversal for itself.
+
+    This is the single definition. It lives here rather than in the generator
+    because the name it resolves is this module's vocabulary: the generator
+    reads a launch fact, the unit table validates one, and an intake path
+    writes one, and all three have to agree on what the name points at.
+
+    ``row`` may be an object with attributes (a ``RuntimeInstance``) or a
+    mapping (a candidate row that is not a Registry row yet). An absent name,
+    an unparseable JSON column and a path that runs off the end of the
+    document all read as ``None`` — UNRECORDED — because at this level they
+    are the same fact: the row does not state it. Deciding whether that is
+    acceptable belongs to the caller, which is the whole point of keeping the
+    reader free of policy.
+    """
+    head, _, rest = name.partition(".")
+    value = row.get(head) if isinstance(row, Mapping) else getattr(row, head, None)
+    if not rest:
+        return value
+    if isinstance(value, str):
+        try:
+            value = json.loads(value or "{}")
+        except ValueError:
+            return None
+    for key in rest.split("."):
+        if not isinstance(value, dict):
+            return None
+        value = value.get(key)
+        if value is None:
+            return None
+    return value
+
 
 # ======================================================================
 # Parser tokens (one allowlist, both parser columns)
@@ -63,7 +110,7 @@ from typing import Any, Iterable
 #   * 'none' is the explicit-absence token: evidenced to use no parser.
 #   * 'runtime_native_harmony' is retained: GPT-OSS reasoning/tool
 #     handling is runtime-native and the manifest is explicit that no
-#     external parser flag may be invented for it (L231). It is a real
+#     external parser flag may be invented for it. It is a real
 #     evidenced value, not a placeholder.
 #   * Any other non-NULL token is rejected.
 #
@@ -227,7 +274,7 @@ def canonical_runtime_family(value: str | None) -> str | None:
 #     work_quality, response_time_avg -- sedcard: how a model is
 #     DESCRIBED, not how it is launched.
 #
-# quantization is INCLUDED (BL-050 AP-2 WO-2-B1b). It is stored in the
+# quantization is INCLUDED. It is stored in the
 # sedcard block for historical reasons, but it is not a description: it
 # is `qualified.quantization` in the Agent Spec and reaches the command
 # line as the vLLM --quantization flag, so two rows differing only in
@@ -237,10 +284,13 @@ def canonical_runtime_family(value: str | None) -> str | None:
 # exists to catch. Membership follows the field's role, not its column
 # block.
 #   * max_context_ui_value, max_context_ui_min, kv_cache_budget_ui_value,
-#     kv_cache_budget_ui_min, kv_cache_dtype_ui_value -- retained legacy
-#     UI columns whose writer is retired (models.py).
+#     kv_cache_budget_ui_min, kv_cache_dtype_ui_value -- retired legacy UI
+#     columns, DROPPED in migration 012. Listed here as
+#     history, for the same reason max_seq_len is: their absence from this
+#     set is why they could be dropped without moving a single
+#     profile_revision, and the AP-6 tests assert exactly that.
 #   * max_seq_len -- superseded as the context source by context_ui_max
-#     (BL-050 AP-2 M5) and DROPPED in migration 011 (AP-X). Listed here
+#      and DROPPED in migration 011. Listed here
 #     as history: this set is why it could be dropped at all -- nothing
 #     read it, so nothing digested it, so removing it moves no revision.
 #   * chat_template -- REMOVED at BL-050 AP-5 WO-5-B0 M4. It is a real
@@ -302,7 +352,7 @@ GENERATOR_RELEVANT_PROFILE_FIELDS: frozenset[str] = frozenset({
 # digest for a now-different contract. Narrowing it invalidates them too,
 # and must: v2 and v3 read the same row differently, so they are not
 # allowed to agree on a digest.
-#   v2 -> v3 (AP-5 WO-5-B0): chat_template removed.
+#   v2 -> v3: chat_template removed.
 REVISION_SCHEMA_TAG = "bl050.ap2.v3"
 
 
@@ -340,7 +390,7 @@ def profile_revision(instance: Any) -> str:
 
 
 # ======================================================================
-# cli_flags shape (BL-050 AP-2 WO-2-B2b)
+# cli_flags shape
 # ======================================================================
 
 # cli_flags carries two structurally different kinds of launch fact, and
@@ -356,7 +406,7 @@ def profile_revision(instance: Any) -> str:
 #                Mechanical launch configuration, never CLI flags.
 #
 # The container namespace carries environment facts in two shapes, and the
-# split is about SECRECY, not convenience (BL-050 AP-5 WO-5-B0 M2):
+# split is about SECRECY, not convenience:
 #
 #   env_names -- a NAME whose value the Registry must never hold. Projected
 #                as a bare `--env NAME`, so docker forwards whatever the
@@ -379,7 +429,7 @@ CLI_FLAGS_CONTAINER_KEYS: frozenset[str] = frozenset({"env", "env_names", "mount
 # ever recorded, but a name alone is enough to point at a credential, and
 # recording one invites the next change to record its value beside it.
 #
-# Matching is SEGMENT-wise, not substring (BL-050 AP-2 WO-2-B3 M1): the name
+# Matching is SEGMENT-wise, not substring: the name
 # is split on underscores and a segment must EQUAL a marker. A substring test
 # rejected `TIKTOKEN_RS_CACHE_DIR` — a real, non-secret launch fact — because
 # "TIKTOKEN" contains "TOKEN". Segments keep `HF_TOKEN`, `MY_API_KEY` and
@@ -507,3 +557,403 @@ def validate_cli_flags(value: str | None) -> str | None:
                     "container.mounts must map name -> 'host:container[:ro]'"
                 )
     return value
+
+
+# ======================================================================
+# Launch field units, ranges and ordering
+# ======================================================================
+
+# What a launch column's value MEANS, declared beside the column rather
+# than inferred at each point of use.
+#
+# The case this exists for is a unit confusion that reads as a plausible
+# number in both directions: `kv_cache_budget_*` are GPU-memory FRACTIONS
+# (0.85 -> `--gpu-memory-utilization 0.85`, vllm.py) and `context_*` are
+# TOKEN COUNTS (40960 -> `--max-model-len 40960`). Both are "the size of
+# the cache" in operator speech and neither column name says which scale
+# it is on, so 0.85 written into a context column and 40960 written into
+# a budget column are both accepted by SQLite, both survive to the command
+# line, and both fail on the device. A declared unit is what lets an
+# intake path reject them at the boundary.
+#
+# Scope: a column is a LAUNCH column exactly when it is generator-relevant
+# -- when changing it changes the generated artefacts. That is already
+# decided, once, by GENERATOR_RELEVANT_PROFILE_FIELDS, so this table is
+# keyed by that set rather than by a second hand-maintained list that
+# could disagree with it. Nested launch facts living inside a JSON column
+# (`cli_flags.runtime.max_batch_size`) are keyed by the same dotted name
+# an emitter's `required_fields` uses, so a required field and its unit
+# are always spelled identically.
+
+FIELD_UNIT_NAMES: frozenset[str] = frozenset({
+    # numeric
+    "fraction",          # dimensionless share of a device resource, 0 < x <= 1
+    "tokens",            # a context length, counted in model tokens
+    "sequences",         # concurrent sequences (batch width)
+    "tcp_port",          # TCP port number
+    # textual
+    "identifier",        # free-form name/path/tag; no canonical token set
+    "vocabulary_token",  # member of a canonical token set declared above
+    "json_object",       # a JSON object, stored as a string
+    "json_array",        # a JSON array, stored as a string
+})
+
+
+@dataclass(frozen=True)
+class FieldUnit:
+    """The declared type, unit and admissible range of one launch field."""
+
+    python_type: tuple[type, ...]
+    unit: str
+    minimum: Optional[float] = None
+    maximum: Optional[float] = None
+    # True for the fractions: 0 is not a share, it is "no memory at all",
+    # which no launch means. `>` rather than `>=` is the difference between
+    # a budget column that can hold a launchable value and one that can
+    # hold a value the runtime rejects.
+    exclusive_minimum: bool = False
+    tokens: Optional[frozenset[str]] = None
+    note: str = ""
+
+    def __post_init__(self) -> None:
+        if self.unit not in FIELD_UNIT_NAMES:
+            raise LaunchVocabularyError("unit", self.unit, FIELD_UNIT_NAMES)
+
+
+_FRACTION = FieldUnit(
+    python_type=(int, float), unit="fraction",
+    minimum=0.0, maximum=1.0, exclusive_minimum=True,
+    note="share of device memory; 0 < x <= 1",
+)
+_TOKENS = FieldUnit(
+    python_type=(int,), unit="tokens", minimum=1,
+    note="context length in model tokens; int >= 1",
+)
+_IDENTIFIER = FieldUnit(python_type=(str,), unit="identifier")
+_JSON_OBJECT = FieldUnit(python_type=(str,), unit="json_object")
+
+
+FIELD_UNITS: dict[str, FieldUnit] = {
+    # --- identity of the thing being launched -------------------------
+    "runtime_profile_id": _IDENTIFIER,
+    "model_id": _IDENTIFIER,
+    "model_revision": _IDENTIFIER,
+    "runtime": FieldUnit(
+        python_type=(str,), unit="vocabulary_token", tokens=RUNTIME_FAMILIES,
+    ),
+    "device": _IDENTIFIER,
+    # --- container + version ------------------------------------------
+    "container_image": _IDENTIFIER,
+    "container_name": _IDENTIFIER,
+    "runtime_version": _IDENTIFIER,
+    "port": FieldUnit(
+        python_type=(int,), unit="tcp_port", minimum=1, maximum=65535,
+    ),
+    # --- lifecycle scripts --------------------------------------------
+    "start_script": _IDENTIFIER,
+    "stop_script": _IDENTIFIER,
+    # --- canonical launch facts ---------------------------------------
+    "dtype": _IDENTIFIER,
+    "quantization": FieldUnit(
+        python_type=(str,), unit="vocabulary_token",
+        tokens=CANONICAL_QUANTIZATIONS,
+        note="canonical spelling only; ingest maps via canonical_quantization",
+    ),
+    "tool_parser": FieldUnit(
+        python_type=(str,), unit="vocabulary_token", tokens=PARSER_TOKENS,
+    ),
+    "reasoning_parser": FieldUnit(
+        python_type=(str,), unit="vocabulary_token", tokens=PARSER_TOKENS,
+    ),
+    "served_model_name": _IDENTIFIER,
+    # --- context ceilings (TOKENS) ------------------------------------
+    "context_max_technical": _TOKENS,
+    "context_ui_max": _TOKENS,
+    # --- kv-cache budget (FRACTIONS) ----------------------------------
+    "kv_cache_budget_max_technical": _FRACTION,
+    "kv_cache_budget_ui_max": _FRACTION,
+    "kv_cache_budget_default": _FRACTION,
+    # kv_cache_dtype has no global allowlist: the admissible set is
+    # per-row, in kv_cache_dtype_allowed. Declared as an identifier rather
+    # than given an invented global token set.
+    "kv_cache_dtype": _IDENTIFIER,
+    "kv_cache_dtype_allowed": FieldUnit(
+        python_type=(str,), unit="json_array",
+    ),
+    # --- runtime extras that reach the command line -------------------
+    "cli_flags": _JSON_OBJECT,
+    "quirks": _JSON_OBJECT,
+    # --- nested launch facts (dotted, as an emitter spells them) ------
+    "cli_flags.runtime.max_batch_size": FieldUnit(
+        python_type=(int,), unit="sequences", minimum=1,
+        note="TensorRT batch width; the Spec's qualified.batch_size",
+    ),
+}
+
+
+# (lower, upper): lower <= upper. Applied only when BOTH sides are
+# present, because a missing side is UNRECORDED, not zero -- treating an
+# absent ceiling as 0 would refuse every row that has not been fully
+# assessed yet, which is most of them.
+#
+# The chain is written as adjacent pairs rather than one three-way rule so
+# a violation names the two columns that actually disagree; a single
+# "default <= ui_max <= max_technical" check reports the whole chain and
+# leaves the operator to work out which end is wrong.
+FIELD_ORDERING_RULES: tuple[tuple[str, str], ...] = (
+    ("kv_cache_budget_default", "kv_cache_budget_ui_max"),
+    ("kv_cache_budget_ui_max", "kv_cache_budget_max_technical"),
+    ("context_ui_max", "context_max_technical"),
+)
+
+
+@dataclass(frozen=True)
+class FieldViolation:
+    """One launch field whose PRESENT value is not admissible."""
+
+    field: str
+    code: str
+    detail: str
+
+    def __str__(self) -> str:
+        return f"{self.field}: {self.code} - {self.detail}"
+
+
+def _is_number(value: Any) -> bool:
+    """A bool is not a number here.
+
+    ``isinstance(True, int)`` is True, so without this a ``True`` written
+    into ``port`` would validate as the port 1. A boolean in a numeric
+    launch column is a wrong-type defect and has to read as one.
+    """
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _type_names(spec: FieldUnit) -> str:
+    return "|".join(item.__name__ for item in spec.python_type)
+
+
+def _check_range(name: str, value: Any, spec: FieldUnit) -> list[FieldViolation]:
+    if spec.minimum is not None:
+        too_low = (
+            value <= spec.minimum if spec.exclusive_minimum
+            else value < spec.minimum
+        )
+        if too_low:
+            bound = ">" if spec.exclusive_minimum else ">="
+            return [FieldViolation(
+                name, "OUT_OF_RANGE",
+                f"{value!r} is not {bound} {spec.minimum} ({spec.unit})",
+            )]
+    if spec.maximum is not None and value > spec.maximum:
+        return [FieldViolation(
+            name, "OUT_OF_RANGE",
+            f"{value!r} is not <= {spec.maximum} ({spec.unit})",
+        )]
+    return []
+
+
+def _check_json(name: str, value: str, spec: FieldUnit) -> list[FieldViolation]:
+    """Outer shape only -- except cli_flags, which is delegated whole to
+    ``validate_cli_flags``: that function is the authority on the two
+    namespaces, and restating any part of it here would be a second
+    spelling of the same rule."""
+    if name == "cli_flags":
+        try:
+            validate_cli_flags(value)
+        except CliFlagsShapeError as error:
+            return [FieldViolation(name, "CLI_FLAGS_SHAPE", str(error))]
+        return []
+    try:
+        parsed = json.loads(value)
+    except ValueError:
+        return [FieldViolation(name, "MALFORMED_JSON", "must be parseable JSON")]
+    wanted = dict if spec.unit == "json_object" else list
+    if not isinstance(parsed, wanted):
+        return [FieldViolation(
+            name, "MALFORMED_JSON",
+            f"must be a JSON {wanted.__name__}, got {type(parsed).__name__}",
+        )]
+    return []
+
+
+def _check_value(name: str, value: Any, spec: FieldUnit) -> list[FieldViolation]:
+    if isinstance(value, bool) and bool not in spec.python_type:
+        return [FieldViolation(
+            name, "WRONG_TYPE",
+            f"expected {spec.unit} ({_type_names(spec)}), got bool {value!r}",
+        )]
+    if not isinstance(value, spec.python_type):
+        return [FieldViolation(
+            name, "WRONG_TYPE",
+            f"expected {spec.unit} ({_type_names(spec)}), got "
+            f"{type(value).__name__} {value!r}",
+        )]
+    if spec.tokens is not None and value not in spec.tokens:
+        return [FieldViolation(
+            name, "NOT_CANONICAL",
+            f"{value!r} is not a canonical {name}; allowed: {sorted(spec.tokens)}",
+        )]
+    if spec.unit in ("json_object", "json_array"):
+        return _check_json(name, value, spec)
+    if _is_number(value):
+        return _check_range(name, value, spec)
+    return []
+
+
+def validate_launch_fields(row: Any) -> list[FieldViolation]:
+    """Check every PRESENT launch field of ``row`` against FIELD_UNITS.
+
+    ``row`` is a CANDIDATE: a ``RuntimeInstance``, or a mapping that is not
+    a Registry row yet. Returns every violation found, in a stable order --
+    not the first one. An intake path shows an operator what is wrong with
+    the row they submitted, and a function that stops at the first problem
+    turns one fix into one round trip each.
+
+    ABSENCE IS NOT A VIOLATION. A NULL launch field is UNRECORDED
+    (manifest rule L18), and whether a given absence blocks anything is a
+    question about a specific emitter, not about the schema -- it is
+    answered by ``generator.check_generatable``, which names the emitter
+    that cannot proceed without it. This function answers the other half:
+    of the values the row DOES state, which are not admissible. Keeping
+    them apart is what lets a row be told "this number is on the wrong
+    scale" without also being told which runtime it fails to launch.
+
+    An empty list means every stated value is well-typed, in range,
+    canonical where a token set exists, and consistent with the ordering
+    rules.
+    """
+    violations: list[FieldViolation] = []
+    for name in sorted(FIELD_UNITS):
+        value = resolve_field(row, name)
+        if value is None:
+            continue
+        violations.extend(_check_value(name, value, FIELD_UNITS[name]))
+
+    already_bad = {violation.field for violation in violations}
+    for lower, upper in FIELD_ORDERING_RULES:
+        if lower in already_bad or upper in already_bad:
+            # One side is already reported as wrong-typed or out of range.
+            # Comparing it would either raise or produce a second, derived
+            # complaint about a value the operator is already fixing.
+            continue
+        low_value = resolve_field(row, lower)
+        high_value = resolve_field(row, upper)
+        if low_value is None or high_value is None:
+            continue
+        if not (_is_number(low_value) and _is_number(high_value)):
+            continue
+        if low_value > high_value:
+            violations.append(FieldViolation(
+                lower, "ORDER_VIOLATION",
+                f"{lower}={low_value!r} exceeds {upper}={high_value!r}",
+            ))
+    return violations
+
+
+# ======================================================================
+# Intake writability
+# ======================================================================
+
+# Which runtime_instances columns an intake path may set, as a POSITIVE
+# allowlist. A denylist would silently admit every column added after it
+# was written -- and the columns that must stay closed are exactly the
+# ones whose whole value is that nobody outside their owner writes them,
+# so "a new column defaults to writable" is the wrong default in precisely
+# the cases that matter.
+#
+# The union of this set and INTAKE_NOT_WRITABLE must be the complete
+# column list. That is asserted by a test against store._INSTANCE_COLUMNS
+# rather than by importing it: launch_schema is a leaf module (DependsOn
+# []) and taking a dependency on the store to hold a classification would
+# invert the direction the rest of the package imports in. The test is the
+# coupling, and it fails on an unclassified column.
+
+INTAKE_WRITABLE_COLUMNS: frozenset[str] = frozenset({
+    # Identity
+    "runtime_profile_id", "model_id", "runtime", "device",
+    # Provider binding
+    "client_id",
+    # Container
+    "container_image", "container_name", "runtime_version",
+    # Network
+    "endpoint", "health_url", "port",
+    # Lifecycle scripts
+    "start_script", "stop_script",
+    # Capabilities
+    "capabilities", "worker_capable",
+    # Canonical launch schema
+    "model_revision", "dtype", "tool_parser", "reasoning_parser",
+    "served_model_name",
+    # Context + kv-cache: the bounds and the operator default. Their
+    # *_ui_value / *_ui_min siblings are retired and are NOT here.
+    "context_max_technical", "context_ui_max",
+    "kv_cache_budget_max_technical", "kv_cache_budget_ui_max",
+    "kv_cache_budget_default",
+    "kv_cache_dtype", "kv_cache_dtype_allowed",
+    # Worker governance
+    "worker_status", "default_max_tokens", "default_temperature",
+    "worker_context_limit", "worker_context_ui_value",
+    # Runtime extras
+    "cli_flags", "quirks",
+    # Sedcard
+    "model_display_name", "model_family", "parameter_count", "quantization",
+    "training_language", "strengths", "reasoning_depth", "notes",
+    "work_quality", "response_time_avg",
+    # Warmup
+    "warmup_prompt", "warmup_max_tokens", "warmup_timeout_sec",
+})
+
+# Closed to intake, each with the owner that does write it. A reason is
+# carried rather than a bare set so a refusal can say WHY, which is the
+# difference between "not allowed" and "the value you want is written over
+# there".
+INTAKE_NOT_WRITABLE: dict[str, str] = {
+    # Lifecycle -- owned by update_status(), which moves the state and its
+    # timestamp together. An intake able to set either could claim a
+    # runtime is RUNNING without anything having started.
+    "runtime_status": "lifecycle; written by RegistryStore.update_status",
+    "runtime_status_since": "lifecycle; written by RegistryStore.update_status",
+    # Row bookkeeping -- the store stamps these. A caller-supplied
+    # last_updated is a row that can lie about its own freshness.
+    "registered_at": "row bookkeeping; immutable, stamped at insert",
+    "last_updated": "row bookkeeping; stamped by the store on every write",
+    # Provenance -- the record of who created the row. Intake is one of
+    # the things being recorded, so it does not write the record.
+    "created_via": "provenance; stamped by the writing path",
+    "created_by": "provenance; stamped by the writing path",
+    "created_at": "provenance; stamped at insert",
+    # The five retired legacy UI columns stood here until BL-152 AP-6. They
+    # are not classified any more because they are not columns any more:
+    # migration 012 dropped them, and `intake_writable` raises on a name
+    # this module has not classified — which is the right answer for a
+    # column that no longer exists.
+    #
+    # DORMANT, and not the same thing as retired. `chat_template` is a real
+    # launch fact with a live writer (`manifest_ingest.py`); what it lacks is
+    # a READER. No emitter projects it and it is
+    # outside the revision digest, so a value written here would change
+    # nothing that launches while looking like it had. It survived AP-6's
+    # drop for exactly that reason (PL disposition 2026-09-20, F152-11):
+    # a column waiting for its reader is not a column nobody wants. Open it
+    # in the same change that teaches an emitter to read it, never before.
+    "chat_template": "dormant: no emitter reads it and no revision digests it",
+}
+
+
+def intake_writable(column: str) -> bool:
+    """True when an intake path may set ``column``.
+
+    Raises on a column this module has not classified, rather than
+    returning False: an unknown column is a schema change nobody has made a
+    ruling on, and defaulting it to read-only would let that change land
+    looking deliberate.
+    """
+    if column in INTAKE_WRITABLE_COLUMNS:
+        return True
+    if column in INTAKE_NOT_WRITABLE:
+        return False
+    raise LaunchVocabularyError(
+        "intake_writable", column,
+        set(INTAKE_WRITABLE_COLUMNS) | set(INTAKE_NOT_WRITABLE),
+    )

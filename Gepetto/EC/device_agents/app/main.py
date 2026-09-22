@@ -37,6 +37,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from . import __version__
 from .api.failure import router as failure_router
+from .api.profiles import router as profiles_router
 from .api.resolve import router as resolve_router
 from .api.runtime import router as runtime_router
 from .core.agent_info import gather_info
@@ -89,6 +90,7 @@ app.add_middleware(
 app.include_router(resolve_router)
 app.include_router(failure_router)
 app.include_router(runtime_router)
+app.include_router(profiles_router)
 
 
 @app.get("/health", response_model=HealthResponse)

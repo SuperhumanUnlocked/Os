@@ -34,20 +34,31 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 from .binding import load_target_manifest
 from .build import build_profiles_bundle
+from .single_flight import (
+    DEPLOY_IN_PROGRESS,
+    DeployInProgressError,
+    single_flight,
+)
 from .unit import SERVICE_NAME, render_unit
 
-# === deployment result classes (concept D8) ===============================
+# === deployment result classes ===============================
 #
 # Every deploy_profiles() outcome is exactly one of these. They are the whole
 # vocabulary the caller reasons over; nothing else escapes the function.
 ACTIVATED = "ACTIVATED"
 UNCHANGED = "UNCHANGED"
 UNREACHABLE = "UNREACHABLE"
+# The DEVICE refused because its own activate.sh lock was held. Distinct from
+# DEPLOY_IN_PROGRESS, which is this MainHost refusing before it touched the
+# device at all -- one says "the far end is busy", the other says "we did not
+# go". `DEPLOY_IN_PROGRESS` is imported above from `single_flight`, which owns
+# the mechanism that produces it, and re-exported here so a caller reads the
+# whole D8 vocabulary off one module.
 DEPLOYMENT_BUSY = "DEPLOYMENT_BUSY"
 INVALID_RELEASE_ROLLED_BACK = "INVALID_RELEASE_ROLLED_BACK"
 ROLLBACK_FAILED = "ROLLBACK_FAILED"
@@ -64,6 +75,14 @@ ACTIVATION_UNVERIFIED = "ACTIVATION_UNVERIFIED"
 PHASE_BUILD = "build"
 PHASE_TRANSFER = "transfer"
 PHASE_ACTIVATE = "activate"
+# Before any leg. A result carrying this phase is the proof that nothing was
+# built, nothing was copied and the device was never addressed.
+PHASE_LOCK = "lock"
+
+# Process exit for a MainHost-side refusal. Outside activate.sh's declared
+# 10-16 range on purpose: those codes are the DEVICE's answers, and this one
+# says the device was never asked.
+EXIT_DEPLOY_IN_PROGRESS = 17
 
 # activate.sh exit codes -> result class. Every code the script's header
 # declares appears here; an unlisted code is a contract gap and is surfaced as
@@ -285,7 +304,7 @@ def _classify_activation(result) -> tuple[str, str]:
 
 
 def deploy_profiles(binding, release_dir, *, manifest=None, budget=None,
-                    runner=subprocess.run) -> ProfileDeployResult:
+                    runner=subprocess.run, locks_dir=None) -> ProfileDeployResult:
     """Build a profiles-only bundle from `release_dir` and activate it.
 
     Three bounded legs -- build (local), transfer, activate -- each classified
@@ -296,7 +315,29 @@ def deploy_profiles(binding, release_dir, *, manifest=None, budget=None,
     activate.sh provably never started, so the device is untouched and the
     honest class is UNREACHABLE. The same timeout one leg later means it
     provably did start, and the outcome is genuinely unknown: ACTIVATION_UNVERIFIED.
+
+    SINGLE-FLIGHT. All three legs run under one cross-process
+    lock on this target device, taken before the build and released however the
+    body ends. A second caller gets DEPLOY_IN_PROGRESS and runs no leg at all:
+    the remote unpack wipes `~/.gepetto-deploy/bundle` before `activate.sh`
+    takes the device's own flock, so two overlapping deploys could otherwise
+    delete each other's staged bundle mid-flight.
     """
+    try:
+        with single_flight(binding, locks_dir_override=locks_dir):
+            return _deploy_profiles_locked(
+                binding, release_dir, manifest=manifest, budget=budget,
+                runner=runner,
+            )
+    except DeployInProgressError as refusal:
+        return ProfileDeployResult(
+            status=DEPLOY_IN_PROGRESS, phase=PHASE_LOCK, detail=str(refusal),
+        )
+
+
+def _deploy_profiles_locked(binding, release_dir, *, manifest, budget,
+                            runner) -> ProfileDeployResult:
+    """The body of `deploy_profiles`, run with the device lock held."""
     budget = budget or RemoteBudget()
     if manifest is None:
         manifest = load_target_manifest(binding.target_type)
@@ -396,7 +437,27 @@ def _report_activation(result) -> int:
 # === deploy (non-interactive) ===
 
 def deploy(binding, manifest, bundle_path, *, timeout=DEFAULT_TIMEOUT,
-           transfer_timeout=None, runner=subprocess.run) -> int:
+           transfer_timeout=None, runner=subprocess.run, locks_dir=None) -> int:
+    """Push a FULL bundle and activate it, under the same device lock.
+
+    The full deploy stages into the same `~/.gepetto-deploy` the profiles
+    deploy does (`_activate_remote_cmd`), so the two must exclude each other —
+    a full deploy and a profiles reconcile overlapping on one device is exactly
+    the collision the lock exists for, not a pair of unrelated operations.
+    """
+    try:
+        with single_flight(binding, locks_dir_override=locks_dir):
+            return _deploy_locked(
+                binding, manifest, bundle_path, timeout=timeout,
+                transfer_timeout=transfer_timeout, runner=runner,
+            )
+    except DeployInProgressError as refusal:
+        print(str(refusal), file=sys.stderr)
+        return EXIT_DEPLOY_IN_PROGRESS
+
+
+def _deploy_locked(binding, manifest, bundle_path, *, timeout,
+                   transfer_timeout, runner) -> int:
     host = f"{binding.ssh_user}@{binding.host}"
     release_id, bundle_id = read_bundle_ids(bundle_path)
     layout, agent = manifest["layout"], manifest["agent"]
@@ -483,15 +544,25 @@ def _provision_file(runner, host, content, home_name, dest, owner, *, extra_afte
         os.unlink(tmp)
 
 
-def bootstrap(binding, manifest, bundle_path, *, runner=subprocess.run) -> int:
+def bootstrap(binding, manifest, bundle_path, *, runner=subprocess.run,
+              locks_dir=None) -> int:
     """One-time interactive provisioning + first deploy.
 
     Every step fails closed: the first one that does not succeed stops the run
     and names itself, because each later step assumes the device reached the
     state the earlier ones were supposed to establish.
+
+    Holds the device lock for the whole run, not only step 5. The provisioning
+    steps write the layout, identity and unit that step 5's activation then
+    depends on, so a concurrent deploy landing between them would be acting on
+    a half-provisioned device.
     """
     try:
-        return _bootstrap(binding, manifest, bundle_path, runner=runner)
+        with single_flight(binding, locks_dir_override=locks_dir):
+            return _bootstrap(binding, manifest, bundle_path, runner=runner)
+    except DeployInProgressError as refusal:
+        print(str(refusal), file=sys.stderr)
+        return EXIT_DEPLOY_IN_PROGRESS
     except BootstrapStepFailed as e:
         print(f"bootstrap stopped: {e}", file=sys.stderr)
         return 4
@@ -534,7 +605,7 @@ def _bootstrap(binding, manifest, bundle_path, *, runner=subprocess.run) -> int:
     _provision_file(runner, host, identity, "~/.gepetto-identity.json",
                     f"{agent_root}/config/identity.json", owner)
 
-    # Step 3b - loop fallback seed: agent.env=auto, only if absent (D5). A re-bootstrap
+    # Step 3b - loop fallback seed: agent.env=auto, only if absent. A re-bootstrap
     # must never overwrite an operator's active GEPETTO_LOOP=asyncio fallback.
     _provision_file(runner, host, "GEPETTO_LOOP=auto\n", "~/.gepetto-agent.env",
                     f"{agent_root}/config/agent.env", owner, only_if_absent=True)

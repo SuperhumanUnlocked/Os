@@ -273,6 +273,16 @@ def capability_families() -> tuple[EvidenceFamily, ...]:
                 "Gepetto/persistence/tests/test_recovery.py::TestRegistrySeedWiring",
                 "Gepetto/persistence/tests/test_semantic_export_gate.py::TestBindingCompleteness",
                 "Gepetto/persistence/tests/test_boot_semantic_emission.py::TestPreflightBoot",
+                # BL-152 AP-4 (F152-09). Three reviewed relations into the
+                # Registry, each pinned at the class that asserts the relation
+                # itself rather than at a suite that merely touches the
+                # consumer: the reconciler reads THIS store's authority check,
+                # the Router's deploy state is a comparison against THIS
+                # launch_schema's `profile_revision`, and the start gate
+                # refuses on the generator's own verdict and named field.
+                "Gepetto/EC/profiles/tests/test_reconcile_authority.py::TestReconcileAllIsBoundToTheAuthorityRule",
+                "Gepetto/EC/router/tests/test_deploy_state.py::TestTheStateReasonMatrix",
+                "Gepetto/EC/router/tests/test_deploy_gate.py::TestTheInTaskGate",
                 "Gepetto/EC/router/tests/test_api_clients.py",
                 "Gepetto/EC/router/tests/test_api_profiles.py",
                 "Gepetto/EC/router/tests/test_bootstrap.py",
@@ -358,6 +368,14 @@ def capability_families() -> tuple[EvidenceFamily, ...]:
                 "Gepetto/EC/bootstrap/tests/test_campaign_reconcile.py::TestIsolation",
                 "Gepetto/EC/registry/tests/test_tooling_client_fk.py",
                 "Gepetto/EC/registry/tests/test_tooling_reconcile_hook.py",
+                # BL-152 AP-4 (F152-09). The two consumers of this package's
+                # vocabulary and of its one bundle entry. The Registry write
+                # hook must report in `ClientSyncStatus` / `ProfileSyncStatus`
+                # rather than in prose, and the Router's D6 route must carry
+                # the reconciler's verdict verbatim — it has no second deploy
+                # implementation to fall back on.
+                "Gepetto/EC/registry/tests/test_reconcile_authority.py::TestHookSelection",
+                "Gepetto/EC/router/tests/test_client_deploy.py::TestTypedOutcomes",
             ),
         ),
         _capability_family(

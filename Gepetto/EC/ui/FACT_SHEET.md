@@ -1,9 +1,9 @@
 # Gepetto Workbench UI — Fact Sheet
 
 **Component:** Gepetto.EC.UI  
-**Fact Sheet Version:** v3.2.1
-**Describes Code Version:** BL-139 AP-6 WO-2
-**Last Updated:** 2026-08-31
+**Fact Sheet Version:** v3.4.0
+**Describes Code Version:** `27e87165` + the uncommitted BL-152 AP-X closure set
+**Last Updated:** 2026-09-21
 **Maintainer:** Mirko Kubin
 **Status:** Active
 
@@ -17,7 +17,7 @@
 |-------|----|--------------|------------|
 | ChatPanel | `chat` | ChatView (+ Renderer mixin, Worker mixin) | M2Client, HeavyClient |
 | GovernancePanel | `governance` | self-contained | AccessClient |
-| RuntimeLaunchPanel | `runtime-launch` | Renderer mixin, Overrides mixin | RouterClient, HeavyClient |
+| RuntimeLaunchPanel | `runtime-launch` | Renderer mixin, Overrides mixin | RouterClient, HeavyClient, AccessClient, RuntimeClient |
 
 ### ChatView — Unified
 
@@ -62,6 +62,399 @@ RuntimeLaunchPanel (orchestrator, owns state)
 - Effective-launch data may traverse the internal resolve response, but no
   RuntimeLaunch tab, accordion, rendering or operator state exposes it.
 
+#### Deploy axis (BL-152 AP-4)
+
+Two axes per card, separately sourced and neither derivable from the other.
+The **control axis** (`renderControlAxis`) is scope-global — what this Router
+knows it controls. The **deploy axis** (`renderDeployAxis`, under the profile
+dropdown because it describes THAT profile) is per profile: is the device
+holding the Spec the Registry describes.
+
+| Element | Content |
+|---|---|
+| `.deploy-state` | `NOT_GENERATABLE` · `UNVERIFIED` · `NOT_DEPLOYED` · `STALE` · `DEPLOYED` |
+| `.deploy-reason` | the `DeployReason` code, verbatim; its sentence is the `title` |
+| `.deploy-field` | the Registry column a `NOT_GENERATABLE` refusal names |
+| `.deploy-action` | THE next operator action |
+
+**The action is keyed on the REASON CODE, never on the state.** The state says
+how much is known; the reason says what to do, and two reasons under one state
+can need opposite actions — `UNVERIFIED / AGENT_UNREACHABLE` is a device that
+may be back in a minute, `UNVERIFIED / AGENT_TOO_OLD` is an agent that will
+never answer until somebody deploys a new one. `DEPLOY_REASON_ACTIONS` in
+`runtime-launch-renderer.js` is a **closed** map of exactly the ten
+`DeployReason` members in `router/core/deploy_state.py`; a contract test fails
+if the two differ. An unrecognised code renders the **raw code** — never
+nothing, because the state nobody has seen before is the one that must not be
+hidden.
+
+**Start = `can_start` AND `deploy_state === 'DEPLOYED'`.** `can_start` keeps
+its meaning exactly (concept P1): it is the scope-global heavy-slot predicate
+and it stays one. The deploy refusal is passed INTO
+`RuntimeControlGating.decide` as `opts.deployRefused`, the same way `stale` and
+`busy` are, so both paint paths apply it and neither can turn a `false` backend
+flag into an enabled button. It refuses **Start only** — an unverified profile
+is exactly the one an operator most needs to be able to Stop and Refresh.
+
+**Backward tolerant, and it matters today.** A DTO with **no `deploy_state`
+key** is a Router older than AP-4a: no badge is rendered and `can_start` alone
+decides, exactly as before this AP. That is not hypothetical — the live
+workbench is served from this worktree while the running Router still predates
+AP-4a (`GEPETTO_UI_ROOT`, §Gotchas). A present `null` is different: the backend
+saying this row carries no deploy axis, which renders nothing and refuses
+nothing either.
+
+**A refused start says the codes.** `heavy-client.js::_errorFromResponse` keeps
+an object `detail` on `error.refusal` (`.detail` stays the string, taking the
+dict's own `message`), so `_commandFailureText` prints
+`Start refused [NOT_DEPLOYED/PROFILE_ABSENT_ON_DEVICE]: …` — the closed values
+the operator matches against the badge. It used to test
+`typeof raw === 'string'` and drop everything else, so the one refusal carrying
+machine-readable reasons was the one reduced to "Load failed".
+
+**Refresh reloads the profile lane** (`store.reloadProfiles()`) in addition to
+`POST /api/heavy/refresh` and the preview renewal, so "Refresh is never stale"
+(concept D3) covers the deploy axis too. It adds **no timer** — see §Polling.
+
+#### Redeploy client bundle (BL-152 AP-4 WO-4c, D6)
+
+**One control per client**, `btn-redeploy-${slot}`, in the accordion's existing
+button row. Its id is **client-scoped** unlike its three neighbours, and that
+is the contract rather than an inconsistency: the reconciler generates the
+client's complete desired release and ships it as one immutable bundle — which
+is how a profile deleted from the Registry actually leaves the device — so a
+per-profile deploy does not exist and an id promising one would be a lie. It
+is never rendered beside or inside a single profile entry.
+
+**⚠ F152-05 — safe only on a loopback-bound control surface.** Pressing this
+makes the Router ship a bundle to a real device over ssh **with its own ambient
+identity and no authentication**. It is safe only because
+`services.router.host` and `services.caddy.host` are both `127.0.0.1`
+(`Gepetto/config/runtime.json`). If either ever leaves loopback without
+authentication in front of the control routes, this button becomes reachable by
+anything that can open a socket to the host. The finding is open; this control
+does not change it, it inherits it.
+
+**Explicit confirmation**, following the UI's one precedent for a consequential
+operator action — the bare `confirm(...)` in `governance-panel.js`
+`handleRevokeSession`. It names the client and says the WHOLE bundle is shipped,
+replacing what the device holds. Declining sends nothing at all.
+
+**Enablement** is decided in `RuntimeControlGating.decide(...).redeploy`, so
+there is still one place that answers "is this control offerable" — but on
+different inputs, deliberately:
+
+- there is **no `can_redeploy`** flag and this borrows none. The `can_*` trio
+  describes the Heavy SLOT; a bundle redeploy is client-scoped work against a
+  device, and reading `can_start` for it would refuse a redeploy exactly when a
+  runtime is attached, which is when an operator most likely needs one. `can_*`
+  keep their meaning;
+- **any** control in flight refuses it, not just a redeploy — all four share
+  the Router's single operation slot, so a request sent during any of them is a
+  409 waiting to happen;
+- a **stale** snapshot refuses it, like everything else;
+- the authority on concurrency is still the route, which answers 409. The
+  refusal only stops the operator being offered a button whose answer is known.
+
+**Outcome rendering is from CLOSED values, never by parsing `message`.**
+`DEPLOY_OUTCOMES` in `runtime-launch-renderer.js` maps exactly the fourteen
+`ClientSyncStatus` members from `Gepetto/EC/profiles/contracts.py`; a contract
+test fails if the two differ. The operator reads the **leg**, not the
+aggregate: the aggregate says whether the run converged, the leg says what this
+device did. Both closed values are quoted verbatim so they can be carried to
+whoever owns the device, and `message` / `detail` / `refusals` are appended as
+the reconciler's own words. An unrecognised status renders its **raw value**.
+
+`ACTIVATION_UNVERIFIED` is deliberately not counted as converged: it says a
+mutation may have happened and could not be confirmed, which is the one state
+that must never be reported as either success or failure.
+
+Transport failures are told apart by status: **409** busy, **503** binding
+error (naming `deployment_targets.yaml`), and **404/405** → *"This Router does
+not offer redeploy yet"*, rendered at `info` rather than `error` because that
+is the ordinary state of affairs until the Router is restarted (see §Gotchas).
+
+**Every completed outcome reloads the listing exactly once**, refusals
+included — the operator is about to read the deploy badges and they must be
+current. No timer.
+
+The transport is `RuntimeClient.deployClientBundle`, not `HeavyClient`, for one
+concrete reason: `heavy-client.js::_errorFromResponse` is pinned to exactly
+three call sites by a backend contract test, and a fourth would have meant
+editing it. The error shape is identical (`.status`, `.detail`, `.refusal`,
+plus `.unsupported`), so the panel reads both the same way.
+
+##### When the control signals (WO-4d)
+
+`classifyBundleSignal(slot)` reads **every profile of that client** — the
+bundle is all of them — and answers one of **four** states. The per-code input
+is derived entirely from `DEPLOY_REASON_ACTIONS[...].bundle`: the
+classification is a property of the reason code, so it lives **in the same
+map** as the next action. A separate list of "codes that mean redeploy" would
+be a second answer to a question that map already answers, and the two would
+drift the first time a reason moved. A test fails on any code without a
+classification, and on a `needed`/`blocked` code whose next action disagrees
+with it.
+
+| `bundle` (per code) | Codes | Contributes |
+|---|---|---|
+| `needed` | `PROFILE_ABSENT_ON_DEVICE` · `REVISION_MISMATCH` · `REVISION_NOT_REPORTED` | the bundle wants shipping |
+| `blocked` | `REGISTRY_ROW_NOT_GENERATABLE` · `PROFILE_NOT_PROJECTABLE` | the reconciler will refuse the whole bundle |
+| `unhelped` | `AGENT_UNREACHABLE` · `AGENT_TOO_OLD` · `CLIENT_UNBOUND` · `AGENT_INVENTORY_INCOMPLETE` | **nothing is known** about this row |
+| `settled` | `REVISION_MATCHES` | positive evidence the device is current |
+
+The client-level answer, worst-first:
+
+| state | When | The control (BL-152 AP-7 MUST 1) |
+|---|---|---|
+| `blocked` | any `blocked` row | **disabled**; the hint names the row, its `field`, and that a redeploy will be REFUSED until it is completed |
+| `needed` | any `needed` row, no blockers | **enabled**, `.btn-redeploy-needed`, hint naming the count and the profiles |
+| `unknown` | any `unhelped` row, any unrecognised reason code, or **no row publishes a deploy axis at all** | **enabled**, no attention style; the hint names the rows that could not be checked, or says this Router does not report deploy state |
+| `neutral` | **every** row is `settled` | **disabled**; the hint says the device already holds every profile and a redeploy would ship nothing |
+
+**`neutral` is a positive finding, not the absence of one.** This is the AP-7
+correction and it is the reason `unknown` had to exist. Before AP-7 the state
+was computed as "no row asked for a redeploy", which filed
+`AGENT_UNREACHABLE` under *up to date* — the device never answered, so whether
+it holds the bundle is precisely what nobody knows. That was harmless while
+`neutral` only chose a CSS class, and became a false statement the moment it
+began to **disable** the control with a tooltip claiming the opposite.
+`unhelped` means a redeploy cannot *fix* the problem; it never meant there was
+nothing to fix. One unreadable row therefore demotes the whole client to
+`unknown`, and a client reads as `neutral` only when every single row is
+positively settled.
+
+**`blocked` takes precedence over `needed`, always.** The reconciler ships
+all-or-nothing: if any row of the client is refused by the generator there is
+no remote call and the device keeps exactly what it has
+(`EC/profiles/reconcile.py`). So a redeploy is guaranteed to refuse, and
+dressing the control in attention colours would be advice that cannot work.
+The hint says so — including that **what the device already runs is
+unaffected**, so the operator does not read a blocked bundle as an outage.
+Existing deployed profiles stay startable; only changes are held up.
+
+**The signal is carried by the CONTROL, never by status text.** The button row
+is a sibling of `<details>`, so it stays visible with the accordion collapsed —
+which is what lets the need be seen at a glance without the readout the layout
+fences forbid. The attention style is the amber the control already carries,
+filled rather than outlined: the same idle/active relationship `.btn-start`
+already uses in that row, and no new colour system.
+
+**Refusal is asymmetric with `can_*`, deliberately.** `can_start` /
+`can_stop` / `can_refresh` fail **closed** — an absent flag is an absent
+*permission*. The bundle signal is not a permission question; it asks "do we
+already know the answer", and an absent or unrecognised signal means we do
+**not** know it. So `RuntimeControlGating.decide` refuses the redeploy on
+exactly the two states that positively say a press is pointless (`neutral`,
+`blocked`) and offers it on everything else, an absent `opts.bundle`
+included. Refusing on ignorance would take the remedy away exactly when the
+workbench cannot see the problem.
+
+**Older Router:** no `deploy_state` key anywhere → `unknown`, **offered**,
+hint "this Router does not report deploy state". This is the case that decided
+the shape of the refusal: every Router before AP-4a — including the one
+serving the live workbench until the maintenance window — publishes no axis,
+and folding that into `neutral` would have disabled the operator's only bundle
+remedy on the very Router that cannot tell them whether they need it.
+
+The signal recomputes in `updateButtonStates`, so it follows the profile lane
+through every path that replaces it — Refresh, a completed redeploy outcome, a
+profile change. **No timer.**
+
+#### The change signal, the listing reload, and the stale tab (BL-152 AP-7)
+
+##### `GET /api/profiles/token` — the only thing on the 2 s loop that watches the Registry
+
+`RuntimeClient.getProfilesToken()`. **One Registry read, no device call** — the
+absence of a device read is the route's contract, not an optimisation
+(`router/api/profiles.py::get_profiles_token`), and it is the whole reason the
+signal is allowed on a timer at all while `/api/profiles` still is not.
+
+It rides the **existing** 2 s status cycle, inside the same `Promise.all` as
+`heavy/status` and `ollama/status`, so it inherits that loop's visibility gate
+rather than keeping one of its own. **No new timer exists anywhere**; a
+contract test asserts the store still contains exactly one `setInterval`.
+
+**The token is opaque.** Compare for equality; never parse it, never order two
+of them. It digests row ids and `last_updated` stamps, and that composition is
+the backend's to change.
+
+| Answer | What the store does |
+|---|---|
+| first token ever seen | **baseline** — recorded, nothing announced. Otherwise every page load would report the whole Registry as newly adopted |
+| same token | nothing |
+| different token | `reloadProfiles()` **once**, diff the old lane against the new one, publish the change |
+| any failure (404 from a pre-AP-7 Router, timeout, empty or non-string token) | **silent**, and *not* read as "nothing changed". Behaviour is exactly what it was before the signal existed |
+
+##### What a change says
+
+`rssDiffProfileLanes(before, after)` is pure and module-level, keyed on
+`profile_id` (never on position — the listing is id-sorted and an insert would
+shift everything after it). It answers three lists: **adopted**, **removed**,
+**deployChanged**. A row whose `deploy_state` *key* is absent on either side is
+never reported as changed: absent is a Router that does not publish the axis,
+and "the backend stopped telling us" is not a fact about a device.
+
+`store.getProfileChange()` carries a monotone `seq`. The panel dedupes on it
+and never on content — the same snapshot arrives on every poll, and two
+genuinely different changes can carry identical arrays.
+
+`profileChangeMessages(change, slots)` is pure and decides placement: grouped
+**by client**, because that is the card the operator is looking at; an entry
+naming a client with no rendered card is still reported, appended to the first
+card with its client id spelled out. Names, never ids — the id is not what the
+dropdown calls the profile.
+
+##### A failed listing reload is never silent (F152-22)
+
+`reloadProfiles()` answers `false` when the fetch did not replace the lane.
+Every caller now says so **in the same message** as whatever the operator was
+told about the action itself — `showFeedback` keeps one line per card, so a
+second call would throw away the outcome they pressed for.
+
+| Call site | Behaviour |
+|---|---|
+| `handleRefresh` | the refresh outcome and the warning are one sentence; level escalates `info` → `warning` |
+| `handleRedeploy` | the outcome is decided in `try`/`catch` and **said once** in `finally`, after the reload has answered |
+| the token path | announced through the change record (`reloadFailed: true`), **latched** so a persistently failing listing says it once per episode and not every 2 s |
+
+`_withListingReload` **escalates a level and never lowers one**: an `error`
+stays an error, because a stale list is not the worse of the two facts.
+
+On the token path the token is **not advanced** over a failed reload — the lane
+on screen is known-old and the next cycle must retry rather than wait for the
+next change.
+
+Still outside this rule: `_maybeRetryUnknownProfiles` and
+`_maybeErrorEdgeRefresh` call `getProfiles()` directly rather than
+`reloadProfiles()`. They are store-internal one-shots whose failure leaves the
+previous lane standing and costs the operator nothing they were waiting on.
+
+##### Control state × readiness, in prose (MUST 2)
+
+`CONTROL_READINESS_TEXT` is a closed map over the **pair** — exactly the nine
+combinations of `ControlState` (`router/config/runtimes_schema.py`) and
+`ReadinessState` (`router/core/_observation.py`). A map over the pair and not
+two maps, because the same readiness means opposite things under two control
+states: `INDETERMINATE` under `CONTROLLED` is a **settled idle slot with
+nothing to be ready**, the ordinary state of a stopped runtime, while under
+`UNRESOLVED` it is the Router unable to say anything at all. Rendered as two
+raw enums, `Refreshed: CONTROLLED / readiness INDETERMINATE` was being read as
+a fault by the one person who has to act on it.
+
+`fault` is a property of the pair too, and **exactly the three `UNRESOLVED`
+pairs are faults**. The old level test (`control === 'CONTROLLED'`) also made
+every `RECONCILING` pair a warning — an ordinary startup reported as a problem.
+
+An unrecognised pair (including the store's pre-first-poll `UNKNOWN`) renders
+the raw values and says it does not recognise them: fail loud, the same rule
+the deploy axis follows. It is not marked a fault — not recognising a pair is a
+fact about this UI, not about the scope.
+
+##### Machine values leave the sentence and live in `title`
+
+`showFeedback(slot, runtime, level, message, title)`. The sentence is for the
+operator deciding what to do; the `title` is for the same operator quoting the
+state to whoever owns the Router. `Redeploy converged [ACTIVATED / SYNCED]`
+served neither.
+
+| Message | Sentence | `title` |
+|---|---|---|
+| Refresh | the prose for the pair | `CONTROLLED / readiness INDETERMINATE` |
+| Redeploy | the `DEPLOY_OUTCOMES` sentence, refusals and detail | `ACTIVATED / SYNCED` (leg / aggregate) |
+
+**Exception, deliberate:** an *unrecognised* leg status keeps its raw value in
+the sentence. There is no prose to replace it with, and fail-loud outranks
+readability when the alternative is saying nothing. Refusal lines
+(`vllm-a: REQUIRED_FIELD_NULL dtype`) also stay in the sentence — they name the
+row and the column an operator has to go and fix.
+
+The deploy axis separates `.deploy-state`, `.deploy-reason` and `.deploy-field`
+with a **`·` text node**, not with CSS spacing: a selection copied out of the
+page takes the characters and leaves the stylesheet behind, and
+`NOT_DEPLOYED PROFILE_ABSENT_ON_DEVICE` pasted into a chat window is one value
+where there are two.
+
+**The stylesheet must not take it back.** `.deploy-sep` carried
+`user-select: none`, which put the dot on screen and left it out of the
+clipboard — visually identical to working, and the exact failure the text node
+exists to prevent. The markup was under test and the stylesheet was not, so the
+page passed its suite while the property it claimed was already gone. Two node
+tests now read `runtime-launch.css` directly: one asserts `.deploy-sep` never
+carries `user-select: none`, the other asserts that across all of `EC/ui` the
+property is confined to click-to-toggle `summary` elements, where suppressing
+selection is right because dragging to select would toggle the `<details>`.
+
+**Invariant:** anything that carries information stays selectable. Only a
+control affordance may refuse selection.
+
+##### `DEPLOY_OUTCOMES` is fifteen members now
+
+`PROFILE_COMPLETION_REQUIRED` joined `ClientSyncStatus`
+(`EC/profiles/contracts.py`) in AP-7: the slice of `REFUSED` where every
+refusal is "this column is NULL" but at least one column is **not** a per-host
+fact, so "finish the row" is the advice and "provision the host" is not. It is
+**degrading** (exit 2), so it renders as a **warning** and never an error — the
+guard held, nothing was generated, nothing shipped, and the device keeps what
+it had. Without the map entry the redeploy line rendered "Unrecognised
+outcome".
+
+##### The Active profile line (MUST 4, F152-21)
+
+`activeProfileLabel(profileId, dto)` — **display name · runtime · build** —
+and it is now the *one* spelling. The first paint used the display name while
+the live repaint in `updateLamps` wrote the raw `profile_id`, so the same slot
+said two different things depending on whether a snapshot had landed yet.
+
+The build is `runtime_version`, falling back to the **tag** of
+`container_image` (`imageTag`, which refuses a registry port: a colon with a
+slash after it is not a tag separator). Both DTO fields arrived in WO-7-A and
+both are nullable, so every segment is admitted only as a non-empty trimmed
+string — **a never-completed row drops the segment and never prints the word
+`null`.** An id with no DTO behind it renders as the id; only a genuinely
+absent profile renders `n/a`.
+
+##### The stale tab (MUST 7, F152-17)
+
+`EC/ui` is static files served straight out of the worktree, so an edit is live
+at the next reload — and a tab left open across one keeps running the **old**
+scripts against the **new** backend, with nothing on screen saying so. Every
+symptom of that reads as a backend fault.
+
+**Mechanism.** `config.js` carries `uiBuild`. `checkBuildMarker()` re-fetches
+`config.js` **uncached** (`cache: 'no-store'` plus a unique query, because the
+front end's caching is not this check's to assume) and reads the marker out of
+the **text** with a regex. It is never re-executed: `config.js` assigns
+`window.GEPETTO_CONFIG`, and running a newer one would swap the live
+configuration underneath a page already using it.
+
+**Triggers:** Refresh · a profile-change token · the tab becoming visible
+(`visibilitychange`, added in `activate` and removed in `deactivate`).
+
+**Result:** a **latched, non-dismissable** notice (`#rtl-build-notice`) above
+the cards — true of the whole page and of no particular client. Re-asserted
+from `updateUI`, because `renderContent` rewrites the container's innerHTML.
+
+**Silent on every failure** — a blocked fetch, a 404, a `config.js` older than
+the marker, a body that does not match. Each means "this check has nothing to
+say"; a check that read its own failure as a stale UI would cry wolf on every
+offline blip.
+
+**RELEASE DISCIPLINE — the marker is only as good as this.** It is written out
+in full beside the value in `config.js`, and a contract test fails if that
+prose disappears:
+
+* **one marker for the whole `EC/ui` tree.** It says "this UI was rebuilt",
+  never which file moved, so there is no per-file bookkeeping to forget;
+* **bump it in the same commit as the change.** A commit that edits a panel and
+  leaves the marker alone is a change no open tab can detect — precisely the
+  failure this replaces. This is the one manual step, and the only way the
+  mechanism fails silently;
+* **the value is opaque and compared for equality only.** Date plus a serial is
+  a convenience for humans reading a diff, not a format anything parses;
+* **it must change, not merely grow.** A rollback to an older `EC/ui` is also a
+  stale tab, and an equality test catches it while a comparison would not.
+
 ### ServiceHub — DOM Caching
 
 Hides/shows panel wrappers instead of destroying DOM. ChatView skips `renderMessages()` on re-activation. State survives tab switches.
@@ -72,7 +465,7 @@ Hides/shows panel wrappers instead of destroying DOM. ChatView skips `renderMess
 |--------|----------|---------|
 | M2Client | `/m2` | Sole execution path (AD-3.2), unified profiles |
 | HeavyClient | `/router` | Heavy status polling, legacy |
-| RuntimeClient | `/router` | Read-only profile/status DTOs |
+| RuntimeClient | `/router` | Profile/status DTOs (read-only), the opaque change token `GET /api/profiles/token`, and the one client-scoped control action, `POST /api/profiles/deploy` |
 | RouterClient | `/router` | Health, legacy models |
 | AccessClient | `/access` | Pending, sessions, workspace, client settings |
 
@@ -99,10 +492,31 @@ Hides/shows panel wrappers instead of destroying DOM. ChatView skips `renderMess
 |----------|--------|-----------|------|
 | 30s | Router + Access health | Always | `main.js` |
 | 10s | Pending badge count | Always | `main.js` |
-| 2s | RuntimeLaunch state | Panel active + tab visible | `runtime-launch-panel.js` |
+| 2s | Heavy + Ollama status **+ `GET /api/profiles/token`** | Document visible (NOT panel-scoped) | `runtime-status-store.js` `startPolling`, begun in `main.js` |
 | 2s | Chat status (Heavy) | View active | `chat-view.js` |
 | 2s | Governance pending | Panel active + tab visible | `governance-panel.js` |
 | 30s | Governance sessions | Panel active | `governance-panel.js` |
+
+**`/api/profiles` is on NO timer, deliberately.** The row above used to read
+"RuntimeLaunch state / panel active / `runtime-launch-panel.js`", which was
+wrong on all three counts: the loop is store-owned, starts at bootstrap and
+runs whenever `document.visibilityState === 'visible'`, regardless of the
+active panel. It carries heavy + ollama status and nothing else.
+
+The profile lane is fetched on **bootstrap** (`hydrate`), **lazily** when a
+consumer finds it empty (`ensureProfiles`), on two **one-shot error edges**, on
+**Refresh** and on a completed **redeploy** (`reloadProfiles`), and — since
+BL-152 AP-7 — **once per observed change of `GET /api/profiles/token`**. Since
+BL-152 AP-4 each entry carries a deploy state derived from a bounded agent read
+per device per request (F152-08), so putting that listing on a clock would turn
+it into device polling nobody asked for. Adding a timer for it is a decision,
+not a tweak.
+
+**The token is the exception that proves the rule.** It is on the 2 s loop
+because it costs **one Registry read and no device call**; it never returns a
+listing, and the reload it can trigger is event-driven, not scheduled. Exactly
+one `setInterval` exists in `runtime-status-store.js`, and a contract test
+fails if a second appears or if `reloadProfiles` is ever reached from a timer.
 
 ---
 
@@ -110,7 +524,7 @@ Hides/shows panel wrappers instead of destroying DOM. ChatView skips `renderMess
 
 | Variable | Purpose | Set By |
 |----------|---------|--------|
-| `window.GEPETTO_CONFIG` | Service URLs, client ID | `config.js` |
+| `window.GEPETTO_CONFIG` | Service URLs, client ID, **`uiBuild` build marker** | `config.js` |
 | `window.serviceHub` | Panel management | `main.js` |
 | `window.lastAccessStatus` | `"online"` / `"offline"` | `main.js` |
 | `window.updatePendingBadge` | Badge refresh callback | `main.js` |
@@ -121,7 +535,14 @@ Hides/shows panel wrappers instead of destroying DOM. ChatView skips `renderMess
 
 - Script load order MUST follow `index.html` sequence
 - Panel MUST implement: `id`, `title`, `init()`, `activate()`, `deactivate()`, `render()`
-- Polling MUST stop in `deactivate()` (`clearInterval` + null)
+- Polling MUST stop in `deactivate()` (`clearInterval` + null), and every
+  listener added in `activate()` MUST be removed there (the
+  `visibilitychange` build-marker check is paired this way)
+- `GET /api/profiles` MUST NOT be reached from any timer. The 2 s loop may
+  carry `GET /api/profiles/token` — one Registry read, no device call — and a
+  listing reload may be triggered by an observed change of it, never scheduled
+- A `reloadProfiles()` that answers `false` MUST reach the operator, in the
+  same message as whatever action prompted it (F152-22)
 - All execution MUST go through M2Client.execute() (AD-3.2)
 - Chat storage: only `{role, content}` — no telemetry (History-Sanitization)
 - Heavy chat input MUST be gated by `state === 'READY'`
@@ -144,7 +565,28 @@ Hides/shows panel wrappers instead of destroying DOM. ChatView skips `renderMess
 - **DOM Caching:** ServiceHub hides panels, doesn't destroy — memory trade-off for state preservation
 - **M2Client is sole execution path:** UI never calls S2 or S5 directly for chat
 - **HeavyClient still used** for status polling (not via M2)
-- **RuntimeClient** is the typed DTO surface (`/router/api/profiles`, `/api/heavy/status`, per-client status)
+- **RuntimeClient** is the typed DTO surface (`/router/api/profiles`,
+  `/api/profiles/token`, `/api/heavy/status`, per-client status) plus
+  `POST /api/profiles/deploy` — read-only except for that one client-scoped control
+  action. There is still no per-profile write transport, and a contract test keeps it
+  that way
+- **⚠ THIS DIRECTORY IS THE LIVE UI.** Caddy serves `root * "{$GEPETTO_UI_ROOT}"`
+  (`EC/caddy/Caddyfile`), and the running stack sets
+  `GEPETTO_UI_ROOT = D:\Gepetto_Os\Gepetto\EC\ui` — this worktree
+  (`Gepetto/var/log/bootstrap/panes/pane-caddy.ps1`, derived by
+  `EC/bootstrap/facts.py::_CADDY_ENV`). With `Cache-Control: no-cache` on the
+  handler, **a saved JS file is live at the operator's next browser reload** —
+  no build, no deploy, no restart. The Router beside it is a long-running
+  process and does **not** pick up backend edits the same way, so a UI saved
+  here always has to tolerate the backend that is actually running, not the one
+  in the tree. That asymmetry is why every DTO field this panel reads is
+  treated as optional until the Router that serves it has been restarted.
+
+  It is also why `config.js` carries a **build marker** (BL-152 AP-7, F152-17):
+  the same property that makes a saved file live makes a tab left open across
+  the save run stale scripts against a moved backend with nothing on screen
+  saying so. See *The stale tab* above — and **bump `uiBuild` in the same
+  commit** as any change under this directory, or no open tab can detect it.
 
 ---
 

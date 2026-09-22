@@ -101,6 +101,16 @@ def _identity_fields() -> dict:
     return {k: data.get(k) for k in keys}
 
 
+def profile_bundle_id():
+    """The linked profile release's content identity, or None.
+
+    One reading, shared with `/info`: the inventory names the release it
+    enumerated, and two endpoints answering differently about the same device
+    at the same instant would make both unusable as evidence.
+    """
+    return _profile_fields()["profile_bundle_id"]
+
+
 def gather_info() -> InfoResponse:
     """Assemble the three-source inventory. Nullable everywhere by construction."""
     return InfoResponse(**_agent_fields(), **_profile_fields(), **_identity_fields())

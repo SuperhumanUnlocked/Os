@@ -394,7 +394,16 @@ def resolve(request: ResolveRequest) -> ResolveResponse:
                                 param,
                             )
         except Exception as e:
-            logger.warning("Step 8.5 dropdown filter failed (non-fatal): %s", e)
+            # The TYPE, not just the message: this handler is broad by design,
+            # and an exception whose class is not recorded costs a source hunt
+            # to identify. The one that actually occurred here -- a missing
+            # `docker` raising FileNotFoundError out of the inspector -- is
+            # handled at its source now, so anything reaching this line is a
+            # fault nobody has classified yet and the reader needs its name.
+            logger.warning(
+                "Step 8.5 dropdown filter failed (non-fatal): %s: %s",
+                type(e).__name__, e,
+            )
 
     # === Step 9: Capability Store preflight (C3-3b Step 6b) ===
     # Check store for known failures before launching.

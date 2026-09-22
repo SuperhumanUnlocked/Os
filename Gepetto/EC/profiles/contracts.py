@@ -20,14 +20,14 @@
 # Calls: []
 # DependsOn: []
 # ---
-"""Contracts for the BL-050 trigger seam (concept D5/D10, ruling R14).
+"""Contracts for the BL-050 trigger seam.
 
 Deliberately dependency-free: no Registry import, no `persistence` import,
 no I/O. `EC/registry/tooling.py` imports this module on every write, and a
 contracts module that dragged a store or a config loader in with it would
 put that weight on the Registry's import path for nothing.
 
-Two vocabularies, kept apart on purpose (D10):
+Two vocabularies, kept apart on purpose:
 
     RegistryResult    = COMMITTED            <- EC decided and persisted
     ProfileSyncResult = SYNCED | UNCHANGED | ACTIVATION_UNVERIFIED
@@ -74,7 +74,7 @@ class ProfileSyncStatus(str, Enum):
     The first five are D10's vocabulary. `ACTIVATION_UNVERIFIED` is not a
     failure claim: it says a mutation may have happened and could not be
     confirmed, which is the one state that must never be reported as
-    either success or a bad release (R25).
+    either success or a bad release.
 
     `REGISTRY_COMMITTED_PROFILE_SYNC_FAILED` is the combined operator-facing
     answer required by AC11, and is only ever an aggregate `status` —
@@ -102,7 +102,7 @@ class ProfileChange:
     first one's transaction.
 
     `old_clients` / `new_clients` are separate because the reconciler owes
-    work to both sides of a client move (D5): the client that lost the
+    work to both sides of a client move: the client that lost the
     profile needs a release without it just as much as the one that gained
     it. ADD has an empty `old_clients`, DELETE an empty `new_clients`, and
     a plain field edit has both equal.
@@ -132,7 +132,7 @@ class ProfileChange:
 
         `client_id` is deliberately absent from
         `GENERATOR_RELEVANT_PROFILE_FIELDS` — it is a target dimension, not
-        content, and it must not move `profile_revision` (R21). But a move
+        content, and it must not move `profile_revision`. But a move
         still changes two clients' desired releases: one loses a spec, the
         other gains one, with byte-identical content on both sides. A
         content-only trigger would miss exactly the case D5's `old u new`
@@ -160,7 +160,7 @@ class ProfileChange:
 
         WO-3-B1b's MUST named only the content half —
         `written_fields ∩ GENERATOR_RELEVANT_PROFILE_FIELDS`. That is not
-        enough on its own: `client_id` is deliberately outside that set (R21),
+        enough on its own: `client_id` is deliberately outside that set,
         so a pure client move would announce nothing and leave one client
         shipping a spec it no longer owns while the other never receives it.
         It would also make `old_clients` and `new_clients` two fields that can
@@ -180,17 +180,17 @@ class ClientSyncStatus(str, Enum):
     fact about the run. WO-3-B1b typed `per_client` as `ProfileSyncStatus`
     and so allowed exactly that; this is the correction.
 
-    Seven of these are `deploy.ops`' D8 primitive classes, carried through
+    Eight of these are `deploy.ops`' D8 primitive classes, carried through
     verbatim rather than re-spelled: the reconciler adds no judgement to
     what the deploy port observed, and a translation table here would be a
     second vocabulary to keep in step with the first.
 
-    Three are the reconciler's own, and all three mean *no remote call was
+    Six are the reconciler's own, and all six mean *no remote call was
     made*:
 
       UNBOUND            an EC client with no deployment binding. Not a
                          failure: the profiles are real, the device is not
-                         configured here (D5).
+                         configured here.
       REFUSED            the release did not generate. A local, semantic
                          refusal — the Registry does not hold enough
                          evidence to launch a profile, and shipping a
@@ -202,9 +202,34 @@ class ClientSyncStatus(str, Enum):
                          and calling it REFUSED would fail a first boot on
                          the one condition a first boot is guaranteed to
                          have.
+      PROFILE_COMPLETION the other expected slice of REFUSED: every refusal
+      _REQUIRED          is still only "this column is NULL", but at least
+                         one of the columns is NOT a per-host fact — so
+                         provisioning is the wrong advice and completing the
+                         row is the right one. A row staged by `add-instance`
+                         and not yet finished is in this state by
+                         construction, and as REFUSED it made the next
+                         `gepetto start` of the whole MainHost exit 3 and
+                         spawn nothing. Nothing has been
+                         generated and nothing was ever deployed, so no
+                         device can diverge while it stands. It degrades for
+                         ROOT_NOT_EXTERNAL's reason and not
+                         PROVISIONING_REQUIRED's: the boot is not the place
+                         to refuse work nobody has started yet.
       ROOT_NOT_EXTERNAL  the fail-closed root guard. The state root sits
                          inside a checkout, so this is a dev lane and must
                          not mutate a device.
+      NOT_STATE_ROOT_    the fail-closed AUTHORITY guard (BL-152 AP-3B,
+      REGISTRY           F152-01B). The rows came from a database that is
+                         not the Registry of the active state root, so they
+                         are not this host's desired state and may not be
+                         published to a device. A different question from
+                         ROOT_NOT_EXTERNAL, which asks where the state root
+                         IS, never where the rows came FROM — and the one
+                         that was missing when a temp database converged
+                         `spark-509a` during AP-1. Nothing is generated and
+                         nothing is deployed; a Registry write that
+                         triggered it still COMMITS.
 
     FAILED is the catch-all for a reconciliation that raised before it
     could classify itself.
@@ -214,13 +239,20 @@ class ClientSyncStatus(str, Enum):
     UNCHANGED = "UNCHANGED"
     UNREACHABLE = "UNREACHABLE"
     DEPLOYMENT_BUSY = "DEPLOYMENT_BUSY"
+    # This MainHost declined to start because another process holds the target
+    # device's deploy lock. Not the same fact as DEPLOYMENT_BUSY, which is the
+    # DEVICE declining: there, the far end was asked and said no; here, it was
+    # never addressed at all.
+    DEPLOY_IN_PROGRESS = "DEPLOY_IN_PROGRESS"
     INVALID_RELEASE_ROLLED_BACK = "INVALID_RELEASE_ROLLED_BACK"
     ROLLBACK_FAILED = "ROLLBACK_FAILED"
     ACTIVATION_UNVERIFIED = "ACTIVATION_UNVERIFIED"
     UNBOUND = "UNBOUND"
     REFUSED = "REFUSED"
     PROVISIONING_REQUIRED = "PROVISIONING_REQUIRED"
+    PROFILE_COMPLETION_REQUIRED = "PROFILE_COMPLETION_REQUIRED"
     ROOT_NOT_EXTERNAL = "ROOT_NOT_EXTERNAL"
+    NOT_STATE_ROOT_REGISTRY = "NOT_STATE_ROOT_REGISTRY"
     FAILED = "FAILED"
 
     @property
@@ -235,9 +267,9 @@ class ClientSyncStatus(str, Enum):
 
 
 #: The fields a profile can be missing and still be merely *unprovisioned*
-#: rather than *unevidenced* (BL-050 AP-3 WO-3-B2b).
+#: rather than *unevidenced*.
 #:
-#: All three are per-HOST operator decisions, not facts about a model:
+#: All five are per-HOST operator decisions, not facts about a model:
 #:
 #:   port                       deployment convention — one LLM per device,
 #:                              one port per runtime family. WO-3-B1b M7
@@ -253,7 +285,7 @@ class ClientSyncStatus(str, Enum):
 #:                              convention per host is the whole content of
 #:                              the decision.
 #:
-#: `container_name` joined the set in BL-050 AP-5 (WO-5-B2, PM ruling A) after
+#: `container_name` joined the set in BL-050 AP-5 (PM ruling A) after
 #: WO-5-B1 replayed a real fresh host and found the degrade did not fire: with
 #: only the first two members, a baseline-restored client answered `REFUSED`
 #: (exit 3) rather than `PROVISIONING_REQUIRED` (exit 2), because the
@@ -264,14 +296,39 @@ class ClientSyncStatus(str, Enum):
 #: after a restore: `kv_cache_budget_default` IS seedable-public and comes back
 #: populated.
 #:
-#: Anything else missing is a real evidence gap: the Registry does not know
-#: what to launch, and no amount of provisioning fixes it. That is the line
-#: this set draws, and why it is a closed enumeration rather than a rule --
-#: a new required field is a deliberate decision about which side it falls on.
+#:   start_script / stop_script
+#:                              the names of the files the generator writes
+#:                              for this host's container. They joined the set
+#:                              in BL-152 F152-14, for the reason
+#:                              `container_name` joined it: both are
+#:                              `seedable-local`, both come back NULL from a
+#:                              baseline restore, and once the generator
+#:                              started refusing a row that does not name its
+#:                              own artefacts, a restored-and-half-provisioned
+#:                              client answered REFUSED (exit 3) on the one
+#:                              state first boot is guaranteed to be in. They
+#:                              follow `container_name` and are the same class
+#:                              of decision -- and, unlike it, the operator
+#:                              does not even choose the value: the refusal
+#:                              states the exact string to write.
+#:
+#: Anything else missing is a column of the ROW rather than of the host, so
+#: the advice is to finish the row and the status is
+#: `PROFILE_COMPLETION_REQUIRED`. Both degrade; this set decides
+#: only WHICH of the two, which is why it stays a closed enumeration rather
+#: than a rule -- a new required field is a deliberate decision about which
+#: machine its absence sends the operator to.
+#:
+#: NULL is the whole qualification, and it decides neither status on its own.
+#: A script column holding the WRONG name is a defect, not an absence, and
+#: leaves this set's remit entirely: `classify_refusals` sees a different
+#: refusal code for it and answers REFUSED.
 PROVISIONABLE_FIELDS: frozenset[str] = frozenset({
     "port",
     "kv_cache_budget_default",
     "container_name",
+    "start_script",
+    "stop_script",
 })
 
 
@@ -347,12 +404,58 @@ class ProfileSyncResult:
         )
 
 
+class BundleRefusal(str, Enum):
+    """Why a client-bundle reconcile was not ATTEMPTED at all.
+
+    Closed, and deliberately not a `ClientSyncStatus`: those describe how
+    converging a client ENDED, and every one of them presupposes that the run
+    got far enough to have a client universe. A binding file that will not
+    parse is a fault in the question, not an answer to it, and folding it into
+    the leg vocabulary would put a machine fault where a caller reads device
+    outcomes.
+
+    One member today. It is an enum rather than a bool so the second reason —
+    whatever it turns out to be — arrives as a value here rather than as a
+    string somebody parses (CI-5).
+    """
+
+    BINDING_FILE_UNREADABLE = "BINDING_FILE_UNREADABLE"
+
+
+@dataclass(frozen=True)
+class ClientBundleOutcome:
+    """The answer to "reconcile this client's whole profile bundle".
+
+    Exactly one of `sync` and `refusal` is set. `sync` is the reconciler's own
+    verdict, carried verbatim — this type adds no judgement to it. `refusal`
+    means nothing was generated, nothing was shipped and no device was
+    contacted, so there is no sync result to report and inventing an empty one
+    would read as a run that found nothing to do.
+    """
+
+    client_id: str
+    sync: Optional[ProfileSyncResult] = None
+    refusal: Optional[BundleRefusal] = None
+    detail: str = ""
+
+    def __post_init__(self) -> None:
+        if (self.sync is None) == (self.refusal is None):
+            raise ValueError(
+                "ClientBundleOutcome carries exactly one of sync / refusal"
+            )
+
+    @property
+    def attempted(self) -> bool:
+        """Whether the reconciler ran. False means the request never started."""
+        return self.refusal is None
+
+
 @runtime_checkable
 class ReconcileHook(Protocol):
     """The post-commit seam: one committed change in, one answer out.
 
     Unlike the snapshot hook beside it, this one **surfaces** its result to
-    the writer instead of swallowing it (R14) — the writer returns it, and
+    the writer instead of swallowing it — the writer returns it, and
     the operator sees both halves of D10. It must never raise to signal a
     sync failure (`ProfileSyncResult.FAILED` says that far better), but the
     writers treat a raise as a failed sync rather than trusting the

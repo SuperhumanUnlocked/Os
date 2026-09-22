@@ -12,7 +12,7 @@
 # Maturity: "2 - Draft"
 # Status: "Active"
 # Summary: >
-#   Reconciler contract (BL-050 AP-3, D5/D6/R15/R19): universe math over
+#   Reconciler contract: universe math over
 #   bindings u EC, refusal blocks the remote call, the fail-closed root guard,
 #   DEGRADED aggregation, idempotency, and the trigger hook's client union.
 # DocID: "8a6b7c8d9e0f123456789012345ab8a6"
@@ -84,7 +84,7 @@ class TestUniverse:
         assert leg.profile_ids == ()
 
     def test_the_empty_release_has_a_stable_identity_and_no_files(self, store):
-        """The empty release is content-addressed like any other (AP-5 M6).
+        """The empty release is content-addressed like any other.
 
         Two properties the case above does not reach. **The id is stable**:
         zero rows always digest to the same value, so a client that is empty
@@ -186,12 +186,18 @@ class TestUniverse:
 
 
 class TestRefusalBlocksTheRemoteCall:
-    """A partial release is not a release."""
+    """A partial release is not a release.
+
+    The claim is about the REMOTE CALL, and it holds for every class of
+    refused release — defect or absence, exit 3 or exit 2. The severity is a
+    separate question, decided in `test_provisioning.py`.
+    """
 
     def test_a_refusing_profile_stops_the_client_before_any_remote_call(self, store):
-        # `dtype` NULL is REQUIRED_FIELD_NULL and is NOT provisionable: it
-        # is a fact about the model, so no amount of host setup supplies it.
-        store.add_instance(_row("vllm-a", client_id="internal_2", dtype=None))
+        # A script column filled with a name the generator will not write is
+        # SCRIPT_NAME_MISMATCH: a defect, not an absence, so it refuses.
+        store.add_instance(_row("vllm-a", client_id="internal_2",
+                                start_script="vllm_former_name_start.sh"))
         deploy = _FakeDeploy()
         result = reconcile_client(
             "internal_2", store=store,
@@ -204,10 +210,43 @@ class TestRefusalBlocksTheRemoteCall:
         # No release generated, so no identity to report.
         assert result.profile_bundle_id == ""
 
+    def test_an_unfinished_row_stops_the_client_just_as_hard(self, store):
+        """Degrading is about the BOOT, never about the device. `dtype` NULL
+        is an absence, so the run continues — but the release still did not
+        generate, so nothing is shipped and the device keeps what it has
+        (PL ruling A: "redeploy stays blocked")."""
+        store.add_instance(_row("vllm-a", client_id="internal_2", dtype=None))
+        deploy = _FakeDeploy()
+        result = reconcile_client(
+            "internal_2", store=store,
+            bindings={"internal_2": _Binding("internal_2")},
+            deploy=deploy, is_external_root=_external,
+        )
+        assert result.status is ClientSyncStatus.PROFILE_COMPLETION_REQUIRED
+        assert deploy.calls == []
+        assert result.refusals == ("vllm-a: dtype",)
+        assert result.profile_bundle_id == ""
+
     def test_one_refusal_takes_the_whole_client_not_just_that_profile(self, store):
         """Shipping the profiles that did generate would leave the device
         serving a set the Registry never described, and the missing one would
         be indistinguishable from a deletion."""
+        store.add_instance(_row("vllm-good", client_id="internal_2"))
+        store.add_instance(_row("vllm-bad", client_id="internal_2",
+                                start_script="vllm_former_name_start.sh"))
+        deploy = _FakeDeploy()
+        result = reconcile_client(
+            "internal_2", store=store,
+            bindings={"internal_2": _Binding("internal_2")},
+            deploy=deploy, is_external_root=_external,
+        )
+        assert result.status is ClientSyncStatus.REFUSED
+        assert deploy.calls == []
+
+    def test_one_unfinished_row_takes_the_whole_client_too(self, store):
+        """All-or-nothing does not soften for the degrading class: one
+        unfinished row and the client's five good profiles stay where they
+        are. That is what keeps redeploy blocked while the row is open."""
         store.add_instance(_row("vllm-good", client_id="internal_2"))
         store.add_instance(_row("vllm-bad", client_id="internal_2", dtype=None))
         deploy = _FakeDeploy()
@@ -216,7 +255,7 @@ class TestRefusalBlocksTheRemoteCall:
             bindings={"internal_2": _Binding("internal_2")},
             deploy=deploy, is_external_root=_external,
         )
-        assert result.status is ClientSyncStatus.REFUSED
+        assert result.status is ClientSyncStatus.PROFILE_COMPLETION_REQUIRED
         assert deploy.calls == []
 
 
@@ -265,7 +304,8 @@ class TestRootGuard:
         """The two are no longer the same class, so a run carrying both must
         report the one that needs an operator now."""
         store.add_instance(_row("vllm-a", client_id="internal_2"))
-        store.add_instance(_row("vllm-b", client_id="internal_0", dtype=None))
+        store.add_instance(_row("vllm-b", client_id="internal_0",
+                                start_script="vllm_former_name_start.sh"))
         result = reconcile_all(
             store=store,
             bindings={
@@ -352,7 +392,8 @@ class TestAggregation:
         """Reporting the milder of the two would send an operator away to wait
         for a device when a refusal needs them now."""
         store.add_instance(_row("vllm-a", client_id="internal_2"))
-        store.add_instance(_row("vllm-b", client_id="internal_0", dtype=None))
+        store.add_instance(_row("vllm-b", client_id="internal_0",
+                                start_script="vllm_former_name_start.sh"))
         result = reconcile_all(
             store=store,
             bindings={
@@ -464,7 +505,7 @@ class TestReconcileHook:
 
     def test_the_hook_reconciles_the_union_of_both_client_sides(self, store):
         """A client move owes work to the losing client as much as the gaining
-        one (D5). A hook that took only `new_clients` would leave the old
+        one. A hook that took only `new_clients` would leave the old
         device still serving a profile the Registry moved away."""
         store.add_instance(_row("vllm-a", client_id="internal_2"))
         deploy = _FakeDeploy()

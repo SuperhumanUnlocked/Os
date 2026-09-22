@@ -11,7 +11,7 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "Operator CLI for S0 Registry: list, show, add-instance, update-instance, delete-instance, export, import, import-baseline."
+# Summary: "Operator CLI for S0 Registry: list, show, add-instance, intake, update-instance, delete-instance, export, import, import-baseline."
 # DocID: "e4f5a6b7c8d9012345678901234ef012"
 # Visibility: "Visible"
 # Calls: ["Gepetto.EC.Registry"]
@@ -27,6 +27,7 @@ Subcommands:
     list               — Tabular overview of all runtime_instances
     show <profile_id>  — Detailed view of a single instance
     add-instance       — Register a new runtime instance (with sedcard fields)
+    intake             — Register a validated runtime instance from a file
     update-instance    — Update fields on an existing instance
     delete-instance    — Remove an instance (auto pre-backup)
     export             — Snapshot to JSON
@@ -50,8 +51,19 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
+from Gepetto.EC.registry.intake import (
+    IntakeFileError,
+    IntakeRefusal,
+    INTAKE_CREATED_VIA,
+    load_intake_file,
+    plan_intake,
+)
 from Gepetto.EC.registry.models import RuntimeInstance
-from Gepetto.EC.registry.store import RegistryStore
+from Gepetto.EC.registry.store import (
+    NOT_STATE_ROOT_REGISTRY,
+    RegistryStore,
+    is_state_root_registry,
+)
 from Gepetto.EC.registry.tooling import (
     ClientFKError,
     RegistryTooling,
@@ -64,7 +76,13 @@ from Gepetto.EC.registry.manifest_ingest import (
     ManifestIngestError,
     ingest_launch_manifest,
 )
+from Gepetto.EC.profiles.contracts import (
+    ClientSyncResult,
+    ClientSyncStatus,
+    ProfileSyncResult,
+)
 from Gepetto.EC.profiles.reconcile import (
+    aggregate as aggregate_sync,
     load_bindings_or_empty,
     make_reconcile_hook,
 )
@@ -78,11 +96,83 @@ from Gepetto.persistence.identity import verify_identity
 logger = logging.getLogger(__name__)
 
 
+def _skipping_reconcile_hook(db_path: Path):
+    """The hook a non-authoritative Registry gets: reports, converges nothing.
+
+    A hook rather than `reconcile_hook=None`, because None already means
+    `--no-reconcile` — the operator asked to defer. This is a different
+    fact: nobody asked to defer, and the convergence is being withheld
+    because these rows have no authority over any device. Collapsing the
+    two would print "not run" for both and leave the operator to guess
+    which.
+
+    The reason is TYPED: every client the write touched is
+    reported as `ClientSyncStatus.NOT_STATE_ROOT_REGISTRY`, so a caller
+    branches on a member of the status set instead of parsing a token off
+    the front of a message. The message-prefix convention this used to rely
+    on is gone — it existed only because the member did not.
+
+    The aggregate follows the per-client statuses through `aggregate`, which
+    puts this run in DEGRADED for the same reason `ROOT_NOT_EXTERNAL` is
+    there: the guard held, nothing was generated and nothing on any device
+    moved. **The Registry write itself is committed and stays committed** —
+    this hook runs after the commit and never reports on it.
+    """
+    def hook(change):
+        logger.warning(
+            "registry: %s — '%s' is not the Registry of the active state "
+            "root; the write is committed, no device was contacted",
+            NOT_STATE_ROOT_REGISTRY, db_path,
+        )
+        targets = tuple(change.clients)
+        per_client = {
+            client: ClientSyncStatus.NOT_STATE_ROOT_REGISTRY
+            for client in targets
+        }
+        return ProfileSyncResult(
+            status=(
+                aggregate_sync(tuple(
+                    ClientSyncResult(
+                        client_id=client,
+                        status=ClientSyncStatus.NOT_STATE_ROOT_REGISTRY,
+                    )
+                    for client in targets
+                ))
+            ),
+            per_client=per_client,
+            message=(
+                f"{NOT_STATE_ROOT_REGISTRY}: '{db_path}' is not the Registry "
+                "database of the active state root; the write is committed "
+                "and no device was contacted. Converge the authoritative "
+                "Registry with `python -m Gepetto.EC.profiles reconcile --all`"
+            ),
+        )
+    return hook
+
+
+def _reconcile_hook_for(store: RegistryStore, *, allow_dev_root: bool):
+    """Wire the real hook only for the authoritative Registry.
+
+    The decision is made here, at the composition, rather than inside
+    `make_reconcile_hook`: that function belongs to `EC.profiles` and this
+    WO does not touch it. `store.is_state_root_registry` is the shared
+    rule, so the direct `EC.profiles --db` entry can bind to the same
+    function rather than a second copy of it.
+    """
+    if is_state_root_registry(store.db_path):
+        return make_reconcile_hook(
+            store=store,
+            bindings_loader=load_bindings_or_empty,
+            allow_dev_root=allow_dev_root,
+        )
+    return _skipping_reconcile_hook(store.db_path)
+
+
 def _write_tooling(
     store: RegistryStore, *, reconcile: bool = True,
     allow_dev_root: bool = False,
 ) -> RegistryTooling:
-    """The productive Registry write composition (BL-050 AP-3, ruling R20).
+    """The productive Registry write composition.
 
     Every operator write goes through this one function, so "a productive
     write validates client_id against MK and snapshots afterwards" is a
@@ -100,7 +190,7 @@ def _write_tooling(
     composition that cannot check its foreign key is broken, not degraded;
     the exception names the bootstrap command that fixes it.
 
-    The reconcile hook is wired here too (BL-050 AP-3 WO-3-B2), beside the
+    The reconcile hook is wired here too, beside the
     snapshot hook and with the opposite failure contract: a snapshot failure
     is swallowed, a sync failure is returned to the operator. `reconcile` is
     False for `--no-reconcile`, which exists because an operator editing six
@@ -111,17 +201,19 @@ def _write_tooling(
     The binding loader is passed as a CALLABLE, not a loaded mapping: the hook
     outlives this call, and a mapping read here would pin the process to
     whatever bindings existed when the command started.
+
+    Which hook is wired is decided by `_reconcile_hook_for`: only the
+    Registry of the active state root converges a device (BL-152 AP-1,
+    F152-01A). Any other database — a temp DB under test, a copy, an
+    alternate root — commits its write and reports
+    NOT_STATE_ROOT_REGISTRY instead of deploying.
     """
     return RegistryTooling(
         store,
         snapshot_hook=make_auto_snapshot_hook("registry", store.db_path),
         mk_store=MKStore(DEFAULT_DB_REGISTRY["governance"].db_path),
         reconcile_hook=(
-            make_reconcile_hook(
-                store=store,
-                bindings_loader=load_bindings_or_empty,
-                allow_dev_root=allow_dev_root,
-            )
+            _reconcile_hook_for(store, allow_dev_root=allow_dev_root)
             if reconcile else None
         ),
     )
@@ -241,6 +333,11 @@ def _format_show(store: RegistryStore, profile_id: str) -> str:
     lines.append(line("Context UI max:", inst.context_ui_max))
     lines.append(line("KV-cache max tech:", inst.kv_cache_budget_max_technical))
     lines.append(line("KV-cache UI max:", inst.kv_cache_budget_ui_max))
+    # The operator's chosen operating point on the qualified ceiling, and the
+    # only per-host decision in this block. It is a provisionable column: a
+    # release refuses to generate while it is NULL, and the refusal names it by
+    # name -- so an operator sent here to fix it has to be able to read it.
+    lines.append(line("KV-cache default:", inst.kv_cache_budget_default))
     lines.append(line("KV-cache dtype:", inst.kv_cache_dtype))
     lines.append(line("KV dtypes allowed:", inst.kv_cache_dtype_allowed))
     lines.append("")
@@ -296,7 +393,7 @@ def cmd_show(args: argparse.Namespace) -> int:
 def cmd_add_instance(args: argparse.Namespace) -> int:
     """Add a new runtime instance with optional sedcard + capability fields.
 
-    client_id is validated against MK governance (BL-050 AP-3, R20): the
+    client_id is validated against MK governance: the
     slot must exist and be active. An unknown or retired client is exit 2,
     distinct from exit 1 for every other refusal, because it is the one
     failure an operator fixes in MK rather than in the command line.
@@ -356,6 +453,49 @@ def cmd_add_instance(args: argparse.Namespace) -> int:
     return 0
 
 
+# argparse dest -> runtime_instances column, for `update-instance`.
+# Most are the same word; the ones that are not (`--image`, `--params`,
+# `--display-name`, `--family`) are short operator spellings of longer
+# column names. Declared once, as data, because two things read it: the
+# command that builds the patch, and the test that asserts every
+# emitter-required field has a sanctioned writer. A flag added to the
+# parser but forgotten here would be a flag that silently does nothing.
+_UPDATE_FIELD_BY_ARG: dict[str, str] = {
+    "device": "device",
+    "client_id": "client_id",
+    "image": "container_image",
+    "container_name": "container_name",
+    "runtime_version": "runtime_version",
+    "endpoint": "endpoint",
+    "health_url": "health_url",
+    "port": "port",
+    "start_script": "start_script",
+    "stop_script": "stop_script",
+    "worker_capable": "worker_capable",
+    "dtype": "dtype",
+    "model_revision": "model_revision",
+    "tool_parser": "tool_parser",
+    "reasoning_parser": "reasoning_parser",
+    "context_max_technical": "context_max_technical",
+    "context_ui_max": "context_ui_max",
+    "kv_cache_budget_max_technical": "kv_cache_budget_max_technical",
+    "kv_cache_budget_ui_max": "kv_cache_budget_ui_max",
+    "kv_cache_budget_default": "kv_cache_budget_default",
+    "kv_cache_dtype": "kv_cache_dtype",
+    "kv_cache_dtype_allowed": "kv_cache_dtype_allowed",
+    "worker_status": "worker_status",
+    "default_max_tokens": "default_max_tokens",
+    "default_temperature": "default_temperature",
+    "worker_context_limit": "worker_context_limit",
+    "cli_flags": "cli_flags",
+    "quirks": "quirks",
+    "display_name": "model_display_name",
+    "family": "model_family",
+    "params": "parameter_count",
+    "quantization": "quantization",
+}
+
+
 def cmd_update_instance(args: argparse.Namespace) -> int:
     """Update one or more fields on an existing instance.
 
@@ -363,39 +503,11 @@ def cmd_update_instance(args: argparse.Namespace) -> int:
     omitted flags are not sent in the patch — only explicitly set
     fields are updated.
     """
-    candidate_fields = {
-        "device": args.device,
-        "client_id": args.client_id,
-        "container_image": args.image,
-        "container_name": args.container_name,
-        "runtime_version": args.runtime_version,
-        "endpoint": args.endpoint,
-        "health_url": args.health_url,
-        "port": args.port,
-        "start_script": args.start_script,
-        "stop_script": args.stop_script,
-        "worker_capable": args.worker_capable,
-        "tool_parser": args.tool_parser,
-        "reasoning_parser": args.reasoning_parser,
-        "context_max_technical": args.context_max_technical,
-        "context_ui_max": args.context_ui_max,
-        "kv_cache_budget_max_technical": args.kv_cache_budget_max_technical,
-        "kv_cache_budget_ui_max": args.kv_cache_budget_ui_max,
-        "kv_cache_budget_default": args.kv_cache_budget_default,
-        "kv_cache_dtype": args.kv_cache_dtype,
-        "kv_cache_dtype_allowed": args.kv_cache_dtype_allowed,
-        "worker_status": args.worker_status,
-        "default_max_tokens": args.default_max_tokens,
-        "default_temperature": args.default_temperature,
-        "worker_context_limit": args.worker_context_limit,
-        "cli_flags": args.cli_flags,
-        "quirks": args.quirks,
-        "model_display_name": args.display_name,
-        "model_family": args.family,
-        "parameter_count": args.params,
-        "quantization": args.quantization,
+    fields = {
+        column: getattr(args, arg)
+        for arg, column in _UPDATE_FIELD_BY_ARG.items()
+        if getattr(args, arg) is not None
     }
-    fields = {k: v for k, v in candidate_fields.items() if v is not None}
     if not fields:
         print("No fields specified for update.", file=sys.stderr)
         return 1
@@ -419,6 +531,92 @@ def cmd_update_instance(args: argparse.Namespace) -> int:
         except Exception as e:
             print(f"Error: {e}", file=sys.stderr)
             return 1
+    return 0
+
+
+def _print_refusals(source: Any, refusals: list[IntakeRefusal]) -> None:
+    """Print every refusal, then say plainly that nothing happened.
+
+    The closing line is not decoration. A command that printed six errors
+    and exited non-zero still leaves the operator asking whether some of
+    the row went in, and the answer to that question is the whole contract
+    this command is built on.
+    """
+    print(
+        f"Refusing intake: {len(refusals)} problem(s) in {source}",
+        file=sys.stderr,
+    )
+    for refusal in refusals:
+        print(f"  {refusal}", file=sys.stderr)
+    print("Nothing was written.", file=sys.stderr)
+
+
+def cmd_intake(args: argparse.Namespace) -> int:
+    """Turn a launch-parameter file into a Registry row, or write nothing.
+
+    Every check runs before the transaction opens: admissible keys,
+    declared units and ordering, a candidate built in memory, and the
+    generator's own verdict on that candidate. `check_generatable` is
+    asked about the UNPERSISTED row — the alternative, insert-then-check,
+    would need a compensating delete to undo, and a compensating delete is
+    how a half-written row survives a crash.
+
+    Exit 1 for any refusal, 2 for an unknown or retired client slot — the
+    same split `add-instance` uses, because it is the same distinction:
+    exit 2 is the one failure fixed in MK rather than in the file.
+
+    `LaunchVocabularyError` from the writability check is deliberately not
+    caught. It means a column exists that `launch_schema` has not ruled
+    on, which is a defect in the code rather than in the operator's file,
+    and a traceback is the correct signal for that.
+    """
+    try:
+        payload = load_intake_file(args.file)
+    except IntakeFileError as error:
+        print(f"Refusing intake: {error}", file=sys.stderr)
+        print("Nothing was written.", file=sys.stderr)
+        return 1
+
+    now = datetime.now(timezone.utc).isoformat()
+    plan = plan_intake(payload, created_via=args.created_via, now=now)
+    refusals = list(plan.refusals)
+
+    with RegistryStore(args.db) as store:
+        # Create-only. Checked here rather than left to the PK constraint
+        # so it joins the same one-pass report as everything else, and so
+        # an operator who meant to edit is told to use update-instance
+        # instead of reading an IntegrityError.
+        profile_id = payload.get("runtime_profile_id")
+        if isinstance(profile_id, str) and store.get_instance(profile_id):
+            refusals.append(IntakeRefusal(
+                "runtime_profile_id", "DUPLICATE_PROFILE_ID",
+                f"'{profile_id}' is already registered; intake creates, it "
+                "never overwrites — use update-instance",
+            ))
+
+        if refusals or plan.candidate is None:
+            _print_refusals(args.file, refusals)
+            return 1
+
+        try:
+            tooling = _write_tooling(
+                store,
+                reconcile=not getattr(args, "no_reconcile", False),
+                allow_dev_root=getattr(args, "allow_dev_root", False),
+            )
+            result = tooling.add_instance(plan.candidate)
+        except ClientFKError as error:
+            print(f"Error: {error}", file=sys.stderr)
+            return 2
+        except Exception as error:  # noqa: BLE001 - reported, never swallowed
+            print(f"Error: {error}", file=sys.stderr)
+            return 1
+
+        print(
+            f"Intake: {plan.candidate.runtime_profile_id} "
+            f"({plan.candidate.runtime}, created_via={args.created_via})"
+        )
+        _print_sync(result)
     return 0
 
 
@@ -462,6 +660,64 @@ def cmd_export(args: argparse.Namespace) -> int:
     return 0
 
 
+#: Columns a migration REMOVED, and the migration that did it.
+#:
+#: A JSON export taken before one of those migrations still carries them, and
+#: such a file is deliberately not importable -- old JSON backups need not
+#: stay importable, and nothing pretends otherwise. What this table
+#: buys is the difference between an operator reading "unexpected keyword
+#: argument 'kv_cache_budget_ui_value'" — or, worse, nothing at all — and
+#: reading that their file predates a named migration and which artefact to
+#: restore from instead.
+#:
+#: Note the asymmetry this is correcting: an unknown key was SILENTLY DROPPED
+#: here, so a pre-012 backup would have imported "successfully" while five
+#: columns quietly went missing. Silence is the wrong answer for a key that
+#: used to mean something.
+_RETIRED_COLUMNS: dict[str, int] = {
+    "max_seq_len": 11,
+    "max_context_ui_value": 12,
+    "max_context_ui_min": 12,
+    "kv_cache_budget_ui_value": 12,
+    "kv_cache_budget_ui_min": 12,
+    "kv_cache_dtype_ui_value": 12,
+}
+
+
+def _retired_keys_refusal(
+    payloads: "list[dict[str, Any]]", source: object
+) -> Optional[str]:
+    """The operator-facing refusal for a payload carrying dropped columns.
+
+    ``None`` when nothing retired is present. Reports every retired key found
+    across the whole batch, not just the first row's, so one run names
+    everything that has to be dealt with.
+    """
+    found: dict[str, int] = {}
+    for payload in payloads:
+        for key in payload:
+            if key in _RETIRED_COLUMNS:
+                found[key] = _RETIRED_COLUMNS[key]
+    if not found:
+        return None
+
+    migrations = sorted({version for version in found.values()})
+    named = ", ".join(sorted(found))
+    plural = "s" if len(found) != 1 else ""
+    which = ", ".join(f"{version:03d}" for version in migrations)
+    return (
+        f"Refusing {source}: it carries {len(found)} column{plural} this "
+        f"Registry has dropped — {named} "
+        f"(migration{'s' if len(migrations) != 1 else ''} {which}).\n"
+        "This export predates that migration. Exports taken before a column "
+        "drop are not importable and are not meant to be.\n"
+        "To restore a pre-migration state, use the whole-file .db snapshot "
+        "written beside the database (registry/snapshots/, tag "
+        "'pre_migration'); to import current data, re-export from a Registry "
+        "at this schema version."
+    )
+
+
 def cmd_import(args: argparse.Namespace) -> int:
     source = Path(args.source)
     if not source.exists():
@@ -470,6 +726,14 @@ def cmd_import(args: argparse.Namespace) -> int:
 
     data = json.loads(source.read_text(encoding="utf-8"))
     instances_data = data.get("instances", [])
+
+    # A key a migration RETIRED is refused by name. Checked
+    # before the filter below, because that filter would otherwise drop it in
+    # silence and report a clean import of an incomplete row.
+    refusal = _retired_keys_refusal(instances_data, source)
+    if refusal is not None:
+        print(refusal, file=sys.stderr)
+        return 1
 
     # Reconstruct RuntimeInstance objects from the dict payloads.
     # Unknown fields in the JSON are silently dropped; missing fields
@@ -668,6 +932,15 @@ def restore_baseline_into(
         # timestamps with one UTC value for the whole run.
         now_utc = datetime.now(timezone.utc).isoformat()
         rows = data["tables"]["runtime_instances"]["rows"]
+
+        # A retired column reaches this loop only if someone edited the
+        # baseline's schema_version past the guard above, so the mismatch
+        # message would be actively misleading. Name the real cause instead
+        # of letting RuntimeInstance raise TypeError on the first row.
+        refusal = _retired_keys_refusal(rows, source)
+        if refusal is not None:
+            return BaselineRestoreResult(False, refusal)
+
         instances: list[RuntimeInstance] = []
         for row in rows:
             kwargs = dict(row)
@@ -795,16 +1068,14 @@ def cmd_generate(args: argparse.Namespace) -> int:
     Exit 0 only when every selected profile generated. `--dry-run` runs
     every check and renders every byte without writing.
     """
+    # One import, from the PACKAGE. Registration is the generator's own
+    # business since BL-152 AP-4, so naming the emitter modules here would be
+    # a second place that has to remember a third family exists.
     from Gepetto.EC.registry.generator import (
         GenerationError,
         generate_client_release,
         verify_specs,
     )
-    # Importing an emitter module registers it. Explicit, not discovered:
-    # a family whose module is not imported must refuse loudly rather than
-    # be silently absent from the release.
-    import Gepetto.EC.registry.generator.tensorrt  # noqa: F401
-    import Gepetto.EC.registry.generator.vllm  # noqa: F401
 
     with RegistryStore(args.db) as store:
         rows = [
@@ -976,6 +1247,14 @@ def build_parser() -> argparse.ArgumentParser:
     up_p.add_argument("--worker-capable", dest="worker_capable",
                       type=lambda s: s.lower() in ("1", "true", "yes", "on"),
                       help="Boolean as 1|true|yes|on or 0|false|no|off")
+    # Both are canonical launch columns the generator reads and
+    # both were updatable in the store all along; only the operator-facing
+    # flag was missing, so the single way to correct either was a hand-written
+    # UPDATE against the live database.
+    up_p.add_argument("--dtype", dest="dtype",
+                      help="Compute dtype, e.g. bfloat16 (vLLM: required)")
+    up_p.add_argument("--model-revision", dest="model_revision",
+                      help="Artefact revision pinned on the command line")
     up_p.add_argument("--tool-parser", dest="tool_parser")
     up_p.add_argument("--reasoning-parser", dest="reasoning_parser")
     up_p.add_argument("--context-max-technical", dest="context_max_technical", type=int)
@@ -1002,6 +1281,27 @@ def build_parser() -> argparse.ArgumentParser:
     up_p.add_argument("--family")
     up_p.add_argument("--params")
     up_p.add_argument("--quantization")
+
+    # --- intake ---
+    itk_p = subparsers.add_parser(
+        "intake",
+        help="Register a runtime instance from a validated launch-parameter file",
+    )
+    itk_p.add_argument(
+        "file", type=Path,
+        help=(
+            "JSON or YAML file holding ONE object whose keys are "
+            "runtime_instances column names; cli_flags as an object"
+        ),
+    )
+    itk_p.add_argument(
+        "--created-via", dest="created_via", required=True,
+        choices=list(INTAKE_CREATED_VIA),
+        help=(
+            "Provenance marker. Never read from the file: naming it in the "
+            "file is a non-writable-key refusal"
+        ),
+    )
 
     # --- delete-instance ---
     del_p = subparsers.add_parser("delete-instance",
@@ -1046,11 +1346,11 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
 
-    # BL-050 AP-3 WO-3-B2. Registered on every subcommand that performs a
+    # Registered on every subcommand that performs a
     # sanctioned generator-relevant write, rather than globally, because the
     # read-only commands would then advertise an opt-out from something they
     # never do.
-    for writer in (ai_p, up_p, del_p, imp_p, imb_p, ing_p):
+    for writer in (ai_p, itk_p, up_p, del_p, imp_p, imb_p, ing_p):
         writer.add_argument(
             "--no-reconcile", action="store_true",
             help=(
@@ -1104,6 +1404,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         "list": cmd_list,
         "show": cmd_show,
         "add-instance": cmd_add_instance,
+        "intake": cmd_intake,
         "update-instance": cmd_update_instance,
         "delete-instance": cmd_delete_instance,
         "export": cmd_export,

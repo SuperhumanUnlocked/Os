@@ -21,7 +21,7 @@
 vLLM emitter — one canonical row -> one Agent Spec + one start script.
 
 The argv form is the one BL-052 actually froze, recovered from the surviving
-freeze container (WO-2-C, `bl052_freeze_containers.docker_inspect.json`):
+freeze container (`bl052_freeze_containers.docker_inspect.json`):
 
     vllm serve <model> --host 0.0.0.0 --port <p> --served-model-name <s>
       --dtype <d> --gpu-memory-utilization <f> --max-model-len <n>
@@ -83,8 +83,26 @@ KV_BUDGET_STEP = 0.05
 # The Spec schema the Device Agent's loader and resolver expect.
 SPEC_SCHEMA_VERSION = "1.1"
 
+# The family's one stop artefact. Named here and read everywhere, so the
+# Spec, the release and the generatability check cannot disagree about what
+# the file is called.
+STOP_SCRIPT_NAME = "vllm_stop.sh"
+
 # The explicit-absence parser token: evidenced to use no parser, so no flag.
 _NO_PARSER = "none"
+
+
+def start_script_name(row: Any) -> str:
+    """The start artefact this emitter produces for ``row``.
+
+    ONE derivation, read by the Spec's `exec_template.script_name`, by the
+    emitted file's own path, by its header, and by the generatability check
+    that compares the Registry's `start_script` column against it. The Device
+    Agent resolves a start by this name and the Router refuses a start when
+    the column disagrees with it, so a second spelling anywhere would be a
+    profile that deploys and then cannot be launched.
+    """
+    return f"{row.container_name}_start.sh"
 
 
 def _runtime_flags(row: Any) -> list[str]:
@@ -162,7 +180,7 @@ def build_spec(row: Any) -> dict[str, Any]:
             },
         },
         "exec_template": {
-            "script_name": f"{row.container_name}_start.sh",
+            "script_name": start_script_name(row),
             "argv": ["{kv_cache_budget}", "{max_context}", "{kv_cache_dtype}"],
         },
         "metadata": {"profile_revision": profile_revision(row)},
@@ -200,12 +218,12 @@ def build_start_script(row: Any) -> str:
 
     lines: list[str] = []
     lines.append(script_header(
-        title=f"{row.container_name}_start.sh",
+        title=start_script_name(row),
         summary=f"vLLM bring-up for {row.runtime_profile_id}",
         profile_id=row.runtime_profile_id,
         revision=revision,
         usage=(
-            f"./{row.container_name}_start.sh "
+            f"./{start_script_name(row)} "
             "<kv_cache_budget> <max_context> <kv_cache_dtype>"
         ),
     ))
@@ -294,7 +312,7 @@ class VllmEmitter:
                 content=_spec_to_yaml(spec, row.runtime_profile_id),
             ),
             GeneratedFile(
-                path=f"{row.container_name}_start.sh",
+                path=start_script_name(row),
                 content=build_start_script(row),
                 executable=True,
             ),
@@ -302,10 +320,18 @@ class VllmEmitter:
 
     def family_files(self) -> list[GeneratedFile]:
         return [GeneratedFile(
-            path="vllm_stop.sh",
+            path=STOP_SCRIPT_NAME,
             content=stop_script("vllm"),
             executable=True,
         )]
+
+    def lifecycle_scripts(self, row: Any) -> dict[str, str]:
+        """The two columns that must name what `emit` and `family_files`
+        write. Same expressions, not copies of them."""
+        return {
+            "start_script": start_script_name(row),
+            "stop_script": STOP_SCRIPT_NAME,
+        }
 
 
 register_emitter(VllmEmitter())

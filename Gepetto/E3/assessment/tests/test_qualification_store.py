@@ -828,7 +828,7 @@ def test_the_ledger_shows_the_worst_verdict_of_a_dimension(store_path):
         store_path,
     )
     row = ledger_row(store_path)
-    # WO-15: both modes are separately visible, so the structured failure is
+    # Both modes are separately visible, so the structured failure is
     # named rather than collapsed into one word. `_dimension_cell` still
     # collapses, and the test below pins that it still collapses the same way.
     assert "F:pass" in row and "S:fail" in row
@@ -910,7 +910,7 @@ def test_a_complete_row_is_unchanged_by_the_missing_metric_rule(store_path):
         ),
         store_path,
     )
-    # WO-17: the middle cell is the SEQUENTIAL TTCR, which this record does not
+    # The middle cell is the SEQUENTIAL TTCR, which this record does not
     # carry, so it is MISSING even though the row is otherwise complete. The
     # 2.25 in the dimension metrics is an 8-stream number and no longer renders.
     assert metric_cells(store_path) == ["41.5", store.MISSING_METRIC, "0.02"]
@@ -1054,10 +1054,10 @@ def test_the_cli_collects_scratch(tmp_path, store_path, capsys):
     assert "collected 5 entries" in capsys.readouterr().out
 
 
-# --- the ledger and OBSERVED_UPSTREAM (WO-7-B1) --------------------------------
+# --- the ledger and OBSERVED_UPSTREAM ------------------------------------------
 
 
-# BL-134 AP-10-P WO-17, MUST 6. Everything about an upstream block below is READ
+# Everything about an upstream block below is READ
 # from a real measured run, never typed. WO-15's fixture said
 # `{"inspect_evals/gpqa_diamond": {"accuracy": 0.6}}`; the real shape is
 # `[task][scorer]["values"][metric]["value"]`, three levels deeper. Because the
@@ -1106,7 +1106,7 @@ def test_the_ap10_fixture_is_the_measured_shape_and_not_an_assumption():
         "seconds_per_answer": 237.0,
         "samples": 3,
         "max_connections": 1,
-        # WO-19: thinking length. 9334 over 3 answers is 3111 per answer,
+        # Thinking length. 9334 over 3 answers is 3111 per answer,
         # against BottleCap's published 10777 for the base model.
         "output_tokens": 9334,
     }
@@ -1228,7 +1228,7 @@ def test_the_ledger_legend_explains_the_wo15_columns():
     assert "is NOT a measurement" in rendered
 
 
-# --- the adoption order, persisted (WO-7-C2 item 7) ----------------------------
+# --- the adoption order, persisted ---------------------------------------------
 
 
 def test_the_adoption_ruling_survives_the_store_round_trip(store_path):
@@ -1275,7 +1275,7 @@ def test_the_purge_precondition_is_met_only_after_the_ruling_is_persisted(store_
     assert record["qualification"]["purge_status"] == PURGE_PURGED
 
 
-# --- BL-134 AP-10-P WO-15: notes, the model label, and the readable ledger ------
+# --- notes, the model label, and the readable ledger ----------------------------
 #
 # Notes are commentary. Everything below exists to pin the one property that
 # makes them safe to carry: they travel with the record and touch no measurement.
@@ -1377,21 +1377,24 @@ def test_a_record_without_notes_is_qualified_on_the_same_evidence_as_before():
     assert "model_artifact" not in CONSTITUTIVE_FIELDS
 
 
-def test_notes_reach_no_write_sheet_and_no_verdict():
-    """The EC bridge is the one consumer that could leak commentary outward."""
-    from Gepetto.E3.assessment.ec_bridge import emit_ec_write_sheet
+def test_a_note_changes_neither_the_tier_nor_the_measurement_identity():
+    """A note is commentary about a measurement, not part of one.
 
+    This test used to open by rendering the EC write sheet and
+    asserting no note reached it. That half went with the bridge — a deleted
+    module leaks nothing. What is kept is what it proved about the STORE, and
+    on a complete qualified record rather than a bare one: writing a note down
+    must not be able to move the tier or mint a different
+    `qualification_identity`, because anything holding the old identity would
+    then be pointing at evidence that no longer exists.
+    """
     noted = qualification(
         tier=Tier.STACK,
         adoption_ruling=ruling(),
         context_max_technical=262144,
         qualification_notes=NOTES,
     )
-    sheet = emit_ec_write_sheet(noted, runtime_profile_id="vllm-qwen36-27b-nvfp4")
-    rendered = json.dumps(sheet.to_dict(), sort_keys=True)
-    assert "qualification_notes" not in rendered
-    for sentence in NOTES.values():
-        assert sentence not in rendered
+    assert noted.qualification_notes == NOTES, "the record must still carry it"
     # The verdict side is untouched: a note neither earns nor costs a tier.
     assert noted.tier is Tier.STACK
     assert noted.qualification_identity == qualification(
@@ -1541,7 +1544,7 @@ def test_a_note_containing_a_pipe_cannot_break_the_table(store_path):
     assert len(boundary.findall(row)) == len(boundary.findall(header))
 
 
-# --- BL-134 AP-10-P WO-17: two columns stop carrying something else -------------
+# --- two columns stop carrying something else -----------------------------------
 #
 # Every input below comes off `fixtures/ap10_ocicek_upstream.json`, which is
 # copied from the measured AP-10 run. Nothing here is typed from an assumption
@@ -1837,24 +1840,24 @@ def test_both_new_fields_round_trip_through_the_store(store_path):
     assert restored.upstream_primary_metrics[GPQA]["metric"] == "accuracy"
 
 
-def test_notes_reach_no_write_sheet_and_neither_does_the_latency():
-    """MUST 3: no verdict, tier or write sheet reads the new fields."""
-    from Gepetto.E3.assessment.ec_bridge import emit_ec_write_sheet
-
-    record = qualification(
-        tier=Tier.STACK,
-        adoption_ruling=ruling(),
-        context_max_technical=262144,
-        sequential_ttcr=AP10_SEQUENTIAL_TTCR,
-        upstream_primary_metrics=AP10_POINTERS,
-    )
-    rendered = json.dumps(
-        emit_ec_write_sheet(record, runtime_profile_id="vllm-qwen36-27b").to_dict(),
-        sort_keys=True,
-    )
-    assert "sequential_ttcr" not in rendered
-    assert "upstream_primary_metrics" not in rendered
-    assert "237" not in rendered
+# `test_notes_reach_no_write_sheet_and_neither_does_the_latency`
+# stood here and is RETIRED with the EC bridge. Its body asserted one thing
+# only — that the two AP-10 fields did not appear in a rendered write sheet —
+# which is the bridge coupling and nothing else.
+#
+# Its NAME promised more than it asserted ("no verdict, tier or write sheet
+# reads the new fields"), and the store half of that promise is held whole by
+# the two tests immediately below, on records these fields actually vary:
+#
+#   * `..._are_not_constitutive_...` — `is_qualified` and
+#     `unrecorded_constitutive_fields` are unchanged by them, and neither field
+#     is in `CONSTITUTIVE_FIELDS`. That is "no verdict reads them".
+#   * `test_both_new_fields_are_hashed_because_they_are_measurements` — both
+#     DO move `qualification_identity`, and `qualification_notes` does not.
+#
+# Worth writing down because it is the opposite of what the retired name
+# suggests: these two are measurements and are hashed. A replacement test
+# asserting they left the identity alone would have been false.
 
 
 def test_the_ledger_legend_explains_which_ttcr_this_is():
@@ -1863,7 +1866,7 @@ def test_the_ledger_legend_explains_which_ttcr_this_is():
     assert "contains queueing" in rendered
 
 
-# --- BL-134 AP-10-P WO-19: thinking length on the sequential measurement --------
+# --- thinking length on the sequential measurement ------------------------------
 
 
 def test_the_token_count_and_its_per_answer_figure_round_trip(store_path):
@@ -1968,7 +1971,7 @@ def test_no_ledger_column_was_added_for_thinking_length():
         "model",
         "subject",
         "tier",
-        # WO-24. A column WAS added -- for the runtime, which the record already
+        # A column WAS added -- for the runtime, which the record already
         # held as a required field. This list is the mechanism of the assertion
         # above and not the assertion itself: what it refuses is a column for a
         # number that is recorded and deliberately not rendered.
@@ -1983,7 +1986,7 @@ def test_no_ledger_column_was_added_for_thinking_length():
     ]
 
 
-# BL-134 AP-11b WO-24: the `runtime` column. Two rows can carry one model
+# The `runtime` column. Two rows can carry one model
 # artifact and differ only in the serving stack they were measured on, and the
 # ledger used to render them as two near-identical lines. The record has always
 # held `container_image_ref` as a required field; this only surfaces it.

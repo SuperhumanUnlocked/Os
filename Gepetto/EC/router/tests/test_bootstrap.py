@@ -100,15 +100,10 @@ def _make_instance(**overrides) -> RuntimeInstance:
         worker_capable=True,
         context_max_technical=32768,
         context_ui_max=32768,
-        max_context_ui_value=16384,
-        max_context_ui_min=4096,
         kv_cache_budget_max_technical=0.95,
         kv_cache_budget_ui_max=0.95,
-        kv_cache_budget_ui_value=0.85,
-        kv_cache_budget_ui_min=0.10,
         kv_cache_dtype="fp8_e4m3",
         kv_cache_dtype_allowed=json.dumps(["auto", "fp8_e4m3", "fp8_e5m2"]),
-        kv_cache_dtype_ui_value="fp8_e4m3",
         worker_context_limit=16384,
         worker_context_ui_value=8192,
         runtime_status="RUNNING",
@@ -468,7 +463,7 @@ class TestRealLifecycleWriter:
     async def test_traversal_never_comes_to_rest_in_error(self, tmp_path, monkeypatch):
         """The LOADING walk passes through ERROR but must not be observable
         there: ERROR has no edge back to LOADING or RUNNING, and no probe
-        revisits it, so a row resting there would be stuck (F139-06)."""
+        revisits it, so a row resting there would be stuck."""
         store = _real_store(tmp_path, status="LOADING")
         lifecycle = RuntimeLifecycleStore(store)
         seen: list[str] = []

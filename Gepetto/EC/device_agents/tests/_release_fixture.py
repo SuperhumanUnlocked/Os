@@ -103,11 +103,17 @@ def write_release(root: Path, *, profiles=None) -> Path:
 # =====================================================================
 #
 # The baseline carries only ``seedable-public`` columns, so `port`, `endpoint`,
-# `health_url` and `container_name` are ABSENT from it -- they are
-# ``seedable-local`` deployment facts. They are stated here as an explicit local
-# convention rather than derived: a container name inferred from a profile id
-# would be wrong for half the rows, because the quantization suffix is dropped
-# inconsistently.
+# `health_url`, `container_name` and the two lifecycle-script columns are
+# ABSENT from it -- they are ``seedable-local`` deployment facts. They are
+# stated here as an explicit local convention rather than derived: a container
+# name inferred from a profile id would be wrong for half the rows, because the
+# quantization suffix is dropped inconsistently.
+#
+# The scripts DO follow the container name, because the emitter derives them
+# from it and refuses a row that says otherwise. They are
+# spelled out here rather than imported from the emitter on purpose: this
+# fixture states what a machine-local operator would have written, and the
+# release it generates is then checked against the emitter's own answer.
 
 _REGISTRY = Path(__file__).resolve().parents[2] / "registry"
 BASELINE = _REGISTRY / "seeds" / "registry_baseline.json"
@@ -147,6 +153,8 @@ def apply_local_convention(row: dict) -> dict:
         "endpoint": endpoint,
         "health_url": f"{endpoint}/v1/models",
         "container_name": CONTAINER_NAME[row["runtime_profile_id"]],
+        "start_script": f'{CONTAINER_NAME[row["runtime_profile_id"]]}_start.sh',
+        "stop_script": "vllm_stop.sh" if row["runtime"] == "vllm" else "trt_stop.sh",
     }
 
 
@@ -167,8 +175,9 @@ def baseline_instances():
 
 def generate_baseline_release(dest: Path, staged: Path):
     """Generate the six tracked profiles and stage them as specs/ + scripts/."""
-    import Gepetto.EC.registry.generator.tensorrt  # noqa: F401 - registers emitter
-    import Gepetto.EC.registry.generator.vllm  # noqa: F401 - registers emitter
+    # One import of the PACKAGE, which owns emitter registration itself.
+    # Naming the concrete emitters here would be a second place that had to
+    # remember a third family exists.
     from Gepetto.EC.device_agents.deploy.build import _stage_release
     from Gepetto.EC.registry.generator import generate_client_release
 

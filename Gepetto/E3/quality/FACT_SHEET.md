@@ -41,14 +41,14 @@ every receipt, so a catalog edit invalidates a plan built before it
 (`planner.py:207-208`, `execution.py:470`).
 
 **Live shape on this branch** (`catalog.py::representative_catalog`, standard context):
-95 Families, 381 declared members (summed across Families), 14 owner boundaries,
+95 Families, 400 declared members (summed across Families), 14 owner boundaries,
 5 provider contexts (`pytest`, `pytest_elevated`, `full_pytest`, `powershell_smoke`,
 `node_test`). The one irrelevant surface is `Gepetto/EC/ui/Gepetto.ico`, a decorative
 favicon. The two machine-consumed documents are `tools/dev-lanes.FACT_SHEET.md` and
 `Gepetto/E3/quality/CATALOG_MAP.md`. The full per-Family map is §10, generated.
 
 Edge quality across those 95: `DERIVABLE_COMPLETE` 47, `INCOMPLETE` 31, `EXPLICIT` 17.
-Member roles: `oracle` 213, `wiring` 141, `non_vacuity` 26, `diagnostic` 1
+Member roles: `oracle` 226, `wiring` 147, `non_vacuity` 26, `diagnostic` 1
 (`catalog.py::representative_catalog`; counts include optional diagnostic members,
 not just the members bound by a particular plan).
 
@@ -465,6 +465,19 @@ that keeps it closed and the test that holds it.
   `test_every_reviewed_relation_selects_its_foreign_assertion`,
   `test_foreign_members_never_widen_consumer_root_triggers`,
   `test_losing_foreign_assertions_is_red`.
+- **The ledger questions a boundary; it does not certify one** (BL-152 AP-4, F152-09).
+  BL-152 shipped eight unreviewed edges across four APs and none surfaced, because every
+  one of those APs planned bounded T1 and T1 never selects the devinfra Families that
+  hold the ledgers — `master.md` §6.1's named failure mode, observed. At PL review two of
+  the eight were the WRONG boundary and were **narrowed rather than reviewed**: the
+  Router had imported `generator/{vllm,tensorrt}.py` by name (the generator package owns
+  registration now, so the Router asks the package and names no emitter, CI-4/CI-9), and
+  the D6 route had imported `device_agents/deploy/binding.py` to classify a binding
+  failure (one `EC.profiles` bundle entry owns that composition now). Six rows in
+  `BL152_RELATIONS`, three stale rows out, two `CONSUMERS` rows `NOT_MATERIAL`. The
+  standing rule the finding leaves: a WO that adds an import across a capability root
+  runs these two tests in its T0 loop and justifies the edge as the right boundary, not
+  merely as the one its concept produced.
 - **A Family claim on another owner's test file is a real cost, and must be a real
   consumer** (BL-138 AP-X-3-FIX, F138-10). `m2.config_dynamic_endpoint` named
   `EC/bootstrap/tests/test_ports.py` as trigger and WIRING member; that module imports

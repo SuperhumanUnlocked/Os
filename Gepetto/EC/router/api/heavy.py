@@ -39,6 +39,10 @@ from ..config.runtimes_schema import (
     HeavyChatResponse,
     HeavyLoadRequest,
 )
+from ..core.deploy_state import (
+    deploy_refusal_payload,
+    deploy_refusal_text,
+)
 from ..core.runtime_manager import RuntimeManager
 from ..dtos.ui import (
     HeavyLoadResponse,
@@ -261,6 +265,27 @@ def _start_block_detail(manager) -> str:
     return "Start is not available right now"
 
 
+def _deploy_refusal_detail(profile_id: str, verdict) -> dict:
+    """The 409 body for a deploy refusal.
+
+    A dict rather than a string, so the reason is READABLE WITHOUT PARSING
+    TEXT — the shape `/api/heavy/chat` already uses for its 503. The three
+    older refusals on this endpoint keep their plain-string details verbatim:
+    a caller written against them must not have to change because a new
+    refusal was added beside them.
+
+    `message` is the same sentence the task result carries, and the typed
+    fields are the same `deploy_refusal_payload` the task result carries, so
+    the two paths are indistinguishable to a client that reads either.
+    """
+    return {
+        "error": "deploy_state_refused",
+        "profile_id": profile_id,
+        "message": deploy_refusal_text(profile_id, verdict),
+        **deploy_refusal_payload(verdict),
+    }
+
+
 @router.post("/load", status_code=202, response_model=HeavyLoadResponse)
 async def load_profile(request: HeavyLoadRequest):
     """
@@ -288,7 +313,7 @@ async def load_profile(request: HeavyLoadRequest):
         logger.info("Load refused: %s", refusal)
         raise HTTPException(status_code=409, detail=refusal)
 
-    # WO-7d M1: enforce the truth this same API publishes. `/status` says
+    # Enforce the truth this same API publishes. `/status` says
     # can_start:false, and until now `/load` still answered 202 and let the
     # task refuse in a log line nobody reads (AP-4a S7: an attached READY
     # runtime, 202 Accepted, container untouched, caller none the wiser).
@@ -298,6 +323,28 @@ async def load_profile(request: HeavyLoadRequest):
     if not manager.can_start():
         detail = _start_block_detail(manager)
         logger.info("Load refused (can_start is false): %s", detail)
+        raise HTTPException(status_code=409, detail=detail)
+
+    # Deploy pre-flight. Placed with the other refusals and
+    # BEFORE try_begin_load, so a refusal schedules nothing and changes no
+    # state — the same discipline the can_start check above follows.
+    #
+    # This does NOT replace the gate inside the task, and the task's gate does
+    # not make this redundant. Without this one, `/load` would answer 202 and
+    # the task would decline "in a log line nobody reads" (WO-7d M1, the
+    # failure this endpoint already carries a comment about). Without the
+    # one in the task, the state could change in the moment between them —
+    # the device is shared and a deploy can land mid-request.
+    try:
+        verdict = await manager.deploy_refusal(request.profile_id)
+    except LookupError as e:
+        # The row vanished between start_refusal and here: still the 400 an
+        # unknown profile has always produced.
+        raise HTTPException(status_code=400, detail=str(e)) from e
+
+    if verdict is not None:
+        detail = _deploy_refusal_detail(request.profile_id, verdict)
+        logger.info("Load refused (deploy state): %s", detail["message"])
         raise HTTPException(status_code=409, detail=detail)
 
     if not manager.try_begin_load(request.profile_id):
@@ -366,7 +413,7 @@ async def stop_profile():
 # POST /api/heavy/refresh
 # =============================================================================
 
-# `HeavyRefreshResponse` now lives in `dtos/ui/runtime.py` (BL-143 AP-3): the
+# `HeavyRefreshResponse` now lives in `dtos/ui/runtime.py`: the
 # control facts it carries became UI contract when `/status` began publishing
 # the same axis, and the published UI contract has one home.
 
@@ -517,8 +564,8 @@ async def chat(request: HeavyChatRequest):
         # `or ""`, not a `.get` default: the key is PRESENT and null whenever a
         # reasoning-parser profile hits max_tokens inside its reasoning block,
         # so the default never fires and `HeavyChatResponse.content: str` used
-        # to reject its own payload -- a 502 for an upstream that answered 200
-        # (BL-050 AP-5 WO-5-B1, ruling F5). Observed live on both qwen3 profiles.
+        # to reject its own payload -- a 502 for an upstream that answered 200.
+        # Observed live on both qwen3 profiles.
         content = choice.get("message", {}).get("content") or ""
         
         return HeavyChatResponse(

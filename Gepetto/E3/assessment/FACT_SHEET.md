@@ -2,6 +2,8 @@
 
 Current operating truth for `Gepetto.E3.assessment`. Code wins on implementation detail; `E3_Assessment_Center_Concept.md` owns stable semantics.
 
+**Verified against:** `27e87165` + the uncommitted BL-152 AP-X closure set (2026-09-21)
+
 ---
 
 ## 1. Boundary / authority
@@ -15,9 +17,24 @@ Current operating truth for `Gepetto.E3.assessment`. Code wins on implementation
 | Private task/oracle semantics | `inventory.py` + `scoring.py` |
 | Standardized scorer authority | upstream Inspect/Inspect-Evals |
 | Productive profile / Registry | EC; Assessment validates shared semantics only |
-| Adoption/persistence chain | BL-152 successor scope |
+| Adoption/persistence chain | **Not implemented.** Owned by BL-157, against the Registry `intake` contract |
 
 Assessment recommends and measures; it never activates productive configuration.
+
+**There is no Assessment -> EC transfer today, and that is a decision rather
+than an omission** (BL-152 AP-5). `ec_bridge.py` claimed to be one and could
+not have been: its single output rendered `--container-image` and
+`--model-revision`, flags the Registry CLI never had, so argparse rejected the
+command before any write; it had zero production callers, read the BL-134
+`QualificationRecord` rather than the canonical run output, and its tests
+asserted a rendered string without ever round-tripping the parser that would
+have caught it. It is deleted rather than repaired, because repairing it would
+have meant keeping a second opinion about what a profile is.
+
+The durable transfer is **BL-157**, and it targets the Registry `intake`
+command: a CLI contract with one refusal path and one authority for the
+required field set, not an import. The boundary below is what it will have to
+keep.
 
 ---
 
@@ -181,7 +198,7 @@ Summary includes:
 - workload suitability + role qualification;
 - evidence references.
 
-`deployable_config()` validates established shared semantics with EC's typed Registry model. Unknown/descriptive launch semantics remain `assessment_only`; BL-152 decides persistence/adoption mapping.
+`deployable_config()` validates established shared semantics with EC's typed Registry model. Unknown/descriptive launch semantics remain `assessment_only`. BL-152 decided the persistence/adoption mapping by NOT building one here: see §1.
 
 ---
 
@@ -219,7 +236,11 @@ Store invariants retained:
 - revisions monotone with no gaps/backsteps;
 - writes atomic; reads fail closed;
 - `MODEL_LEDGER.md` is a rendered view, never truth;
-- Assessment never mutates Registry directly.
+- Assessment never mutates Registry directly — held package-wide by
+  `tests/test_registry_write_boundary.py`, which scans every production module
+  of this package for an import of a Registry write surface or a call to one of
+  the Registry's own declared `RAW_WRITE_METHODS`. A source scan, because the
+  property is "no such code exists" and no behavioural test can establish that.
 
 ---
 

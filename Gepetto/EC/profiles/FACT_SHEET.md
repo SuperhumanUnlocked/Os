@@ -21,7 +21,7 @@
 
 **Component:** `Gepetto.EC.Profiles`
 **Path:** `Gepetto/EC/profiles/`
-**Last refreshed:** 2026-09-07 (BL-050 AP-5 WO-5-B2) · **Verified against:** `bf06adba` + working tree
+**Last refreshed:** 2026-09-21 · **Verified against:** `27e87165` + the uncommitted BL-152 AP-X closure set
 
 ---
 
@@ -54,30 +54,85 @@ Registry disappears from the next release because it was never generated into
 it, not because anything computed a deletion.
 
 ```
+reconcile_all(*, store, bindings, clients=None, ...)
+
+    authority? → NOT_STATE_ROOT_REGISTRY   nothing generated, no remote call
+               → per client:
+
 reconcile_client(client_id, *, store, bindings, budget, allow_dev_root=False)
 
-    generate → refusals?  → REFUSED                no remote call
-                          | PROVISIONING_REQUIRED  no remote call
+    generate → refusals?  → REFUSED                     no remote call
+                          | PROVISIONING_REQUIRED       no remote call
+                          | PROFILE_COMPLETION_REQUIRED no remote call
              → binding?   → UNBOUND                no remote call
              → root?      → ROOT_NOT_EXTERNAL      no remote call
              → deploy_profiles(...)                the port's class, verbatim
+                                                   incl. DEPLOY_IN_PROGRESS
 ```
 
-### `PROVISIONING_REQUIRED` — the expected slice of `REFUSED` (WO-3-B2b)
+### The authority gate — asked once, ahead of everything (BL-152 AP-3B)
 
-A refused release is classified `PROVISIONING_REQUIRED` iff **every** refusal is
-`REQUIRED_FIELD_NULL` **and** every missing field is in
-`PROVISIONABLE_FIELDS` = `{port, kv_cache_budget_default, container_name}`.
-Anything else stays `REFUSED`.
+`reconcile_all` asks `registry.store.is_state_root_registry(store.db_path)`
+**before the loop and before any release is generated**: are these rows the
+Registry of the ACTIVE state root? A reconciliation publishes what a database
+says onto a real device, so the database it read has to be the one this host is
+run from. A `False` answer yields `NOT_STATE_ROOT_REGISTRY` for every client in
+the universe — nothing generated, nothing transferred, no device addressed.
 
-All three are per-**host** operator decisions, not facts about a model: the port
+The question belongs to the RUN, not to a client leg: it has the same answer
+for every client, and `reconcile_client` cannot be reached with a different
+one. Asking it in `reconcile_all` binds **every** entry to one rule — the
+Registry write hook (through `make_reconcile_hook`), the boot campaign's
+out-of-process `reconcile --all`, and the operator's `--db`.
+
+**F152-01B, closed here.** Until BL-152 AP-3B, `python -m Gepetto.EC.profiles
+--db <anything> reconcile` consulted no such rule. That is how a temp database
+published a one-profile bundle onto `spark-509a` during AP-1: `registry/cli.py`
+guarded the write hook's composition and this door was open beside it. The
+reason is now a typed `ClientSyncStatus` member rather than a token prefixed
+onto a message.
+
+`is_authoritative` is injectable on `reconcile_all` and `make_reconcile_hook`
+for the same reason `is_external_root` is — so a test can drive both branches —
+and defaults to the shared rule, never to a second copy of it.
+
+### The two expected slices of `REFUSED` (WO-3-B2b, extended BL-152 AP-7)
+
+`classify_refusals` asks **two independent questions, in this order**:
+
+1. **The CODES decide degrade-or-refuse.** If every refusal carries an
+   *absence* code — `REQUIRED_FIELD_NULL` or `SCRIPT_NAME_NULL`, each naming
+   at least one field — then nothing is WRONG, only missing, and the release
+   degrades (exit 2). Any other code is a *defect* — an unsupported runtime, a
+   name collision, a script column filled with a name that will not exist —
+   and the client is `REFUSED` (exit 3), **also when mixed** with absences:
+   one defect is enough, because that release will not improve on its own.
+2. **The FIELDS decide only which advice.** Every missing field in
+   `PROVISIONABLE_FIELDS` = `{port, kv_cache_budget_default, container_name,
+   start_script, stop_script}` → `PROVISIONING_REQUIRED` ("go provision the
+   host"). Otherwise → `PROFILE_COMPLETION_REQUIRED` ("go finish the row").
+   Same exit code, same absence of a remote call; different machine.
+
+`PROFILE_COMPLETION_REQUIRED` was added in BL-152 AP-7 on F152-22's evidence.
+A row staged by `add-instance` and not yet completed is the normal intermediate
+state of the two-step write path, and as a precondition failure ONE such row
+made the next `gepetto start` of the whole MainHost exit 3 and spawn nothing —
+a boot refusing over work nobody had started yet. It degrades for
+`ROOT_NOT_EXTERNAL`'s reason rather than `PROVISIONING_REQUIRED`'s: the guard
+HELD. Nothing was generated, nothing was deployed, and no device can diverge
+while it stands — which is also why **redeploy stays blocked** until the row is
+finished (PL ruling A).
+
+All five are per-**host** operator decisions, not facts about a model: the port
 is deployment convention (WO-3-B1b M7 removed it from the ingest precisely
 because no manifest owns it), the KV budget default is a ruling on a qualified
-ceiling, and `container_name` is the docker name this host runs the profile
-under. A fresh MainHost restored from the seed baseline has NULLs in `port` and
-`container_name` by construction — neither is `seedable-public`, so no restore
-supplies them — which made **every first boot** exit 3 and fail startup on the
-one condition a first boot is guaranteed to have.
+ceiling, `container_name` is the docker name this host runs the profile under,
+and the two script columns name the files the generator writes for that
+container. A fresh MainHost restored from the seed baseline has NULLs in all of
+them except `kv_cache_budget_default` by construction — none of the others is
+`seedable-public`, so no restore supplies them — which made **every first boot**
+exit 3 and fail startup on the one condition a first boot is guaranteed to
+have.
 
 **`container_name` joined the set in AP-5 (WO-5-B2, PM ruling A), and the reason
 is that the degrade had never once fired on a real fresh host.** WO-5-B1
@@ -89,18 +144,36 @@ members the set described a state no restore actually produces. Of those two,
 `port` was the only member that was ever genuinely NULL after a restore, and it
 never appeared alone.
 
+**The two script columns joined the set in BL-152 F152-14 (WO-F14-A), for the
+same reason and after the same kind of evidence.** Once `check_generatable`
+started refusing a row whose `start_script` / `stop_script` does not name the
+artefact the emitter writes — which is what makes `DEPLOYED` mean startable —
+a restored host that had just been given its `port` and `container_name`
+answered `REFUSED` again, on the next step of the very sequence the degrade
+exists to keep alive. The refusals are split by code so the line stays where it
+was: **`SCRIPT_NAME_NULL`** (column empty — a host fact nobody has written yet)
+is provisioning, **`SCRIPT_NAME_MISMATCH`** (column filled, names a file that
+will not exist) is a defect and stays `REFUSED`.
+
 Degrading instead means the boot continues and the report says what is
-outstanding, per profile and per field:
+outstanding, per profile and per field — and, for a script column, the exact
+string to write, taken from the refusal's own `expected` (the emitter's
+`lifecycle_scripts` is the one authority on what a generated file is called;
+this module never re-derives it):
 
 ```
   internal_2  PROVISIONING_REQUIRED   6 profile(s)  -
                 refused: vllm-gptoss120b: container_name, port
                 refused: trt-qwen30b-moe-fp4: container_name, kv_cache_budget_default, port
+                refused: vllm-qwen32b-fp4: start_script (expected 'vllm_qwen32b_start.sh')
 ```
 
 The classification is all-or-nothing **per client**, matching the release it
-describes: one non-provisionable field means the Registry does not know what to
-launch, and a client two thirds provisioned still deploys nothing. Neither class
+describes: a release is complete or it is not, and a client two thirds
+provisioned still deploys nothing. One field outside `PROVISIONABLE_FIELDS` no
+longer refuses the client — it moves the whole client to
+`PROFILE_COMPLETION_REQUIRED`, because the advice follows the column that is
+not the host's. Neither class
 makes a remote call, and both are decided before the binding and the root guard,
 so a dev lane and a production host report the same actionable thing.
 
@@ -156,7 +229,7 @@ a fact about that device when it is really a fact about the run.
 
 | | Type | Members |
 |---|---|---|
-| leg | `ClientSyncStatus` | the seven `deploy.ops` D8 classes **verbatim**, plus `UNBOUND`, `REFUSED`, `PROVISIONING_REQUIRED`, `ROOT_NOT_EXTERNAL` (all four mean *no remote call was made*) and `FAILED` |
+| leg | `ClientSyncStatus` | the **eight** `deploy.ops` D8 classes **verbatim** (incl. `DEPLOY_IN_PROGRESS`), plus `UNBOUND`, `REFUSED`, `PROVISIONING_REQUIRED`, `PROFILE_COMPLETION_REQUIRED`, `ROOT_NOT_EXTERNAL`, `NOT_STATE_ROOT_REGISTRY` (all six mean *no remote call was made*) and `FAILED` |
 | aggregate | `ProfileSyncStatus` | `SYNCED`, `UNCHANGED`, `ACTIVATION_UNVERIFIED`, `DEGRADED`, `FAILED`, `REGISTRY_COMMITTED_PROFILE_SYNC_FAILED` |
 
 The deploy classes are carried through rather than re-spelled: the reconciler
@@ -171,7 +244,7 @@ reconciliation, against a real device, in the state hardest to reproduce.
 | Any leg in | Aggregate | CLI exit | What the operator does |
 |---|---|---|---|
 | `REFUSED`, `INVALID_RELEASE_ROLLED_BACK`, `ROLLBACK_FAILED`, `FAILED` | `FAILED` | **3** | act now — retrying changes nothing |
-| `UNREACHABLE`, `ACTIVATION_UNVERIFIED`, `DEPLOYMENT_BUSY`, `PROVISIONING_REQUIRED`, `ROOT_NOT_EXTERNAL` | `DEGRADED` | **2** | retry when the device is back, once the host is provisioned, or from a productive root |
+| `UNREACHABLE`, `ACTIVATION_UNVERIFIED`, `DEPLOYMENT_BUSY`, `DEPLOY_IN_PROGRESS`, `PROVISIONING_REQUIRED`, `PROFILE_COMPLETION_REQUIRED`, `ROOT_NOT_EXTERNAL`, `NOT_STATE_ROOT_REGISTRY` | `DEGRADED` | **2** | retry when the device is back or free, once the host is provisioned **or the row is finished**, from a productive root, or against the authoritative Registry |
 | any `ACTIVATED` | `SYNCED` | 0 | nothing |
 | only `UNCHANGED` / `UNBOUND` / empty | `UNCHANGED` | 0 | nothing |
 
@@ -187,8 +260,44 @@ implies, so neither belongs there.
 
 ## Entry points
 
+**Service entry — `reconcile_client_bundle` (BL-152 AP-4, F152-09 #8).** The
+one thing a caller outside this package needs, re-exported from
+`Gepetto.EC.profiles` so a consumer imports the PACKAGE and never a module
+inside it.
+
+```python
+from Gepetto.EC.profiles import reconcile_client_bundle, BundleRefusal
+
+outcome = reconcile_client_bundle(
+    db_path=<path>, client_id="internal_2", deploy=<port or None>,
+)
+```
+
+It loads the bindings, **opens its own store from the db path**, enters
+through `reconcile_all(clients={client_id}, …)` — so the F152-01B authority
+gate and the per-device single-flight both apply — and answers a frozen
+`ClientBundleOutcome` carrying exactly one of `sync` (the reconciler's verdict,
+verbatim) or `refusal`.
+
+| Property | Why |
+|---|---|
+| **db PATH, not a store** | It is written to be run off an event loop by a caller that has one. A `sqlite3` connection belongs to the thread that made it; a connection handed in from the loop raises "SQLite objects created in a thread can only be used in that same thread". It opens its own and closes it with the `with`. |
+| **BLOCKING** | The caller owns the thread. `run_exclusive`/`to_thread` is the Router's business, not this package's. |
+| **`BindingError` → typed refusal** | `BundleRefusal.BINDING_FILE_UNREADABLE` + `detail`. A malformed `deployment_targets.yaml` is a real fault, but the caller asked a question and is owed a classified answer, not a traceback. A file that merely does not exist is already "this host deploys to nothing": an ordinary run in which every client is `UNBOUND`. |
+| **`deploy=` injected** | `None` means the real `device_agents.deploy.ops.deploy_profiles`, which opens ssh to a device. Every test replaces it. |
+| **Scope is the CLIENT** | The reconciler generates the client's COMPLETE desired release and ships it as one immutable bundle — which is how a profile deleted from the Registry actually leaves the device. There is no single-profile reconcile. |
+
+**Why it exists.** The Router's D6 route composed these four steps itself: it
+loaded the bindings, imported `BindingError` from
+`device_agents.deploy.binding` to classify what the loader raised, opened its
+own store and called `reconcile_all`. That put binding resolution and a deploy
+transport's failure vocabulary inside an HTTP layer — PL declined to certify
+the edge — and a second caller would have had to repeat all four correctly.
+The route now makes one call and does what an API layer is for: turn a typed
+outcome into a status code and a body.
+
 **Post-commit trigger.** `make_reconcile_hook(*, store, bindings_loader, budget,
-allow_dev_root)` returns the `ReconcileHook` that `registry/cli.py` wires into
+allow_dev_root, is_authoritative)` returns the `ReconcileHook` that `registry/cli.py` wires into
 `RegistryTooling` beside the snapshot hook. It reconciles
 `old_clients ∪ new_clients` (D5) and converts **every** exception into
 `REGISTRY_COMMITTED_PROFILE_SYNC_FAILED`: the Registry write is committed by the
