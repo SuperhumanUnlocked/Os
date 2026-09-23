@@ -1757,9 +1757,14 @@ class CatalogExecutionEngine:
 def _observed_task_version(task: Task) -> str:
     """The version the constructed task actually carries.
 
-    Upstream records two versions: a full one (`2-B`: comparability plus
-    interface) in task metadata, and the comparability half on `Task.version`.
-    The full one is the stricter pin, so it wins where the task publishes it.
+    Upstream records two versions: a full one in task metadata -- upstream's
+    `TaskVersion`, shaped `<comparability>-<interface>` -- and the comparability
+    half alone on `Task.version`. The full one is the stricter pin, so it wins
+    where the task publishes it.
+
+    The shape stands in for a sample value deliberately: task versions move
+    upstream, and the example that stood here had already stopped existing by
+    the time anyone read it (BL-161 F161-u).
     """
     metadata = task.metadata or {}
     full = metadata.get("full_task_version") if isinstance(metadata, Mapping) else None

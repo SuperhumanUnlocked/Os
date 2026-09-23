@@ -33,6 +33,7 @@ from Gepetto.E3.devtools.tests.dev_lanes_harness import (
     EXIT_OK,
     _git,
     _posix_sh,
+    _posix_sh_env,
     _result_block,
 )
 
@@ -1001,13 +1002,13 @@ class TestMasterPushGuard:
         local = lanes.sha("HEAD")
         zero = "0" * 40
         blocked = subprocess.run(
-            [shell, str(hook)], cwd=lanes.repo, capture_output=True,
+            [shell, str(hook)], cwd=lanes.repo, capture_output=True, env=_posix_sh_env(),
             input=f"refs/heads/master {local} refs/heads/master {zero}\n".encode(),
         )
         assert blocked.returncode != EXIT_OK
         assert b"creation/replacement" in blocked.stderr
         allowed = subprocess.run(
-            [shell, str(hook)], cwd=lanes.repo, capture_output=True,
+            [shell, str(hook)], cwd=lanes.repo, capture_output=True, env=_posix_sh_env(),
             input=f"refs/heads/topic {local} refs/heads/topic {zero}\n".encode(),
         )
         assert allowed.returncode == EXIT_OK, (allowed.stdout + allowed.stderr).decode()

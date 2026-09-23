@@ -896,11 +896,60 @@ watchlist:
   - id: httpx-transitive-retirement
     subject: null
     kind: transitive-retirement
-    condition: "nothing in the root resolution pulls httpx any more — today inspect-ai, mcp, fastmcp-slim, huggingface-hub and datasets each still do"
+    condition: "nothing in the root resolution pulls httpx any more — today datasets, huggingface-hub, ifbench and inspect-ai each still do"
     rationale: >
       Own code moved to httpx2 and declares no httpx. What remains is
       entirely third-party pull-through, so the row cannot be retired by a
       decision of ours — only by the last puller dropping it. Watched because
       the end state is reachable without anyone here acting, and would otherwise
       be noticed years late.
+
+      BL-161 AP-3, measured against the refreshed lock: the puller set moved in
+      both directions and is now four, not five. The MCP SDK at 2.2.0 declares
+      httpx2 and no longer pulls httpx; fastmcp-slim 4.0.5 pulls neither. ifbench
+      is the new one, and it is the first puller this repository chose rather than
+      inherited — a DT2 INSTALL decision, so the retirement it postpones is
+      partly ours after all. The enumeration is measured on each observation, not
+      maintained by hand; it is in the condition because the count alone would
+      hide a swap like this one.
     recorded: "2026-08-23"
+
+  - id: nltk-pathsec-fix-release
+    subject: null
+    kind: release-threshold
+    condition: "an nltk release later than 3.10.3 exists"
+    rationale: >
+      GHSA-8mgp-746c-j5xp (CVE-2026-81726) is ACCEPTED under BL-161 D4, and this
+      row is what the acceptance rests on rather than a memory of it. The
+      advisory names NO patched version — 3.10.3 is simultaneously the newest
+      release on PyPI and the `last_affected` of an open range — so unlike
+      `caddy-2-11-5` there is no version to name and the threshold is "the next
+      release, whatever it is". That asymmetry is the reason this row exists:
+      the upstream comparison axis reads `equal` and is right to, and nothing in
+      it can say "equal to a release that is still affected".
+      Fixed upstream but unreleased: nltk#3759, #3757 and #3813 merged
+      2026-08-18 / 08-20 / 08-28, all after 3.10.3 shipped on 08-12.
+      Acceptance held on reachability, re-checkable rather than asserted: the six
+      affected model-artifact APIs (TransitionParser.train/parse,
+      AveragedPerceptron.save/load, PerceptronTagger.save_to_json,
+      save_maxent_params) have zero hits across the tree, and the only surface
+      that reaches nltk at all is IFEval tokenization through
+      instruction-following-eval — never a production service.
+    recorded: "2026-09-22"
+
+  - id: ifbench-pypi-release
+    subject: null
+    kind: release-threshold
+    condition: "an ifbench release at or above 0.2.0 is published to PyPI"
+    rationale: >
+      DT2's INSTALL disposition for IFBench can currently only be met by a Git
+      source pinned to a commit SHA: `allenai/IFBench` builds and versions the
+      package (hatchling, 0.2.0) and carries a PUBLISHING.md describing PyPI
+      trusted publishing, but no release has ever appeared and the repo has no
+      tags. A commit SHA is weaker provenance than a version pin and is the only
+      identity available, so this watches for the moment the weaker pin can be
+      replaced by a stronger one. Named version 0.2.0 because that is what the
+      repository already declares; a first publication at that version or above
+      is the trigger. Watched rather than decided: whether to switch the source
+      is not this instrument's call.
+    recorded: "2026-09-22"

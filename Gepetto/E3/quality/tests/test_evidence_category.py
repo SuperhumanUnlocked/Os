@@ -386,6 +386,11 @@ class TestEvidenceCategoryIsDerivedNotLabelled:
         for a change that moves many Families at once, which is what a broken
         entry-root harvest looks like.
 
+        BL-161 AP-1b: devinfra 19 -> 20 for `dev.dev_binary_channel`. The
+        derivation classed it `DEVINFRA` independently -- its trigger surface is
+        `tools/fetch_dev_binaries.py`, `tools/bin/manifest.toml` and its own
+        oracle, none of which any product entry root reaches.
+
         BL-050 AP-3 WO-3-B2: 61 -> 62 product for
         `ec_profiles.desired_release_convergence`. Combined with
         `ec_mainhost_lifecycle.process_lifecycle_authority`, the live product
@@ -400,7 +405,7 @@ class TestEvidenceCategoryIsDerivedNotLabelled:
         )
         assert counts == {
             EvidenceCategory.PRODUCT: 63,
-            EvidenceCategory.DEVINFRA: 19,
+            EvidenceCategory.DEVINFRA: 20,
             EvidenceCategory.CROSS: 13,
         }
 

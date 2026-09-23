@@ -218,14 +218,19 @@ def test_the_real_worlds_declare_the_counts_the_work_order_states(tmp_path):
     `pyproject.toml` (PL ruling 2026-09-11). The root total went 23 -> 24 and the
     `dev` group 11 -> 12; nothing left the manifest. The same AP refreshed versions
     only (`basedpyright` 1.40.0 -> 1.40.1 among them), which moves no count.
+
+    BL-161 AP-2: the DT2 provisioning superset adds `hypothesis`, `z3-solver` and
+    `ifbench` to `assessment`, so the root total goes 24 -> 27 and that group 4 -> 7.
+    `ifevalcode` moves no count -- it is an extra on the `inspect-evals` declaration
+    that was already there. The device world is untouched by the wave (P2).
     """
     root = dec.enumerate_declarations(REPO_ROOT)
     device = dec.enumerate_declarations(REPO_ROOT / "Gepetto" / "EC" / "device_agents")
-    assert len(root) == 24
+    assert len(root) == 27
     assert len(device) == 7
     assert len([d for d in root if d.group is None]) == 8
     assert len([d for d in root if d.group == "dev"]) == 12
-    assert len([d for d in root if d.group == "assessment"]) == 4
+    assert len([d for d in root if d.group == "assessment"]) == 7
 
 
 def test_a_group_include_table_is_not_mistaken_for_a_declaration(tmp_path):
@@ -257,8 +262,16 @@ def test_a_world_without_a_pyproject_yields_nothing_rather_than_raising(tmp_path
 # index: `instruction-following-eval` is absent from PyPI, so BL-146 redirects it
 # with a `[tool.uv.sources]` Git address (PL ruling 2026-09-08). Keyed by world,
 # so device-agents keeps the unqualified guard.
+# BL-161 AP-2 adds the second: `ifbench` is built and versioned upstream but has
+# never been published to PyPI (404 under every normalization), and the repo
+# carries no tags, so DT2's INSTALL disposition can only be met by a Git address
+# pinned to a commit SHA. Announced here deliberately -- that is what this table
+# is for.
 _NON_DEFAULT_INDEX = {
-    REPO_ROOT: {"instruction-following-eval": dec.INDEX_UV_SOURCE},
+    REPO_ROOT: {
+        "instruction-following-eval": dec.INDEX_UV_SOURCE,
+        "ifbench": dec.INDEX_UV_SOURCE,
+    },
 }
 
 
@@ -638,14 +651,15 @@ def test_an_offline_run_reports_every_declaration_as_unknown_with_a_reason(tmp_p
     assert report["run"]["status"] == "SUCCESS"
 
     declarations = [d for o in report["observations"] for d in (o["direct_declarations"] or [])]
-    assert len(declarations) == 31
+    # BL-161 AP-2: 31 -> 34 = root 27 + device 7 (DT2 superset, root only).
+    assert len(declarations) == 34
     for d in declarations:
         assert d["comparison_upstream"] == "unknown"
         assert d["observation_status"] != "ok", d["name"]
         assert d["upstream_error"], d["name"]
 
     counts = report["run"]["direct_declaration_counts"]
-    assert counts["uv-world-root"]["unknown"] == 24
+    assert counts["uv-world-root"]["unknown"] == 27
     assert counts["uv-world-device-agents"]["unknown"] == 7
 
 
@@ -662,6 +676,15 @@ def test_the_declaration_axis_carries_no_forbidden_decision_terms(tmp_path):
     blob = json.dumps(report) + render_markdown(report)
     for term in ("update_required", "recommended_version", "should_upgrade"):
         assert term not in blob
+
+
+def _declarations_section(md: str) -> str:
+    """The declarations section alone -- heading to the next `## `, not to EOF.
+
+    The bound is the point: four sections follow this one, and a transitive named
+    in any of them is none of this guard's business.
+    """
+    return md.split("## Direct declarations — upstream axis", 1)[1].split("\n## ", 1)[0]
 
 
 def test_the_markdown_prints_every_declaration_and_says_transitives_are_excluded(tmp_path):
@@ -688,6 +711,44 @@ def test_the_markdown_prints_every_declaration_and_says_transitives_are_excluded
     for name in ("fastapi", "pytest-xdist", "inspect-ai", "fastmcp"):
         assert f"`{name}`" in md
     assert "`uvicorn[standard]`" in md
-    declarations_section = md.split("## Direct declarations — upstream axis", 1)[1]
-    assert "`mcp`" not in declarations_section
-    assert "`mcp-types`" not in declarations_section
+    assert "`mcp`" not in _declarations_section(md)
+    assert "`mcp-types`" not in _declarations_section(md)
+
+
+def test_the_transitive_guard_reads_the_table_and_not_the_prose_below_it(tmp_path):
+    """A transitive named in a later section must not trip the guard above.
+
+    The window used to run from the declarations heading to the end of the
+    document, which put the dependency tree, the unmanaged rows, the watchlist
+    and the coverage section inside it. Any of those may legitimately name a
+    transitive -- the watchlist exists to talk about packages no declaration
+    covers -- so the guard answered a question about the whole report while
+    claiming to answer one about the table.
+    """
+    from Gepetto.Epoptis.dependency_reporting.worlds import NullWorldObserver
+
+    manifest = tmp_path / "dependency_manifest.yaml"
+    source = REAL_MANIFEST.read_text(encoding="utf-8")
+    marked = source.replace(
+        "today datasets, huggingface-hub, ifbench and inspect-ai each still do",
+        "today `datasets`, `huggingface-hub`, `ifbench` and `inspect-ai` each still do,"
+        " and `mcp` and `mcp-types` no longer do",
+    )
+    assert marked != source, "the watchlist condition this case marks up has moved"
+    manifest.write_text(marked, encoding="utf-8")
+
+    md = render_markdown(
+        generate_report(
+            manifest_path=manifest,
+            repo_root=REPO_ROOT,
+            adapters=_answering(tmp_path),
+            cache_dir=tmp_path / "cache",
+            world_observer=NullWorldObserver(),
+        )
+    )
+
+    # Rendered, and outside the window: both halves matter. Without the first the
+    # case would pass on a report that simply never printed the names.
+    assert "`mcp-types` no longer do" in md
+    assert "`mcp`" not in _declarations_section(md)
+    assert "`mcp-types`" not in _declarations_section(md)

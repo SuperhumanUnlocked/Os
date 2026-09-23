@@ -311,8 +311,8 @@ _FROZEN_CATALOG_PORTFOLIO: tuple[_FrozenCatalogTask, ...] = (
         task_name="inspect_evals/gpqa_diamond",
         dimension="capability_quality",
         output_mode=OutputMode.FREE,
-        inspect_evals_version="0.19.0",
-        task_version="2-B",
+        inspect_evals_version="0.21.0",
+        task_version="3-D",
         upstream_dataset_revision=(
             "41d1213cd7a4998605a26c2798500652572007161b3a92817ba46b35befcd305"
         ),
@@ -320,13 +320,18 @@ _FROZEN_CATALOG_PORTFOLIO: tuple[_FrozenCatalogTask, ...] = (
             "sha256:ea6a27ed3a3d12a6f9560a3d5a4c1a6998144c2ab2b25b2daba39e7c5ae05cb1"
         ),
         choice_order_seed=_CATALOG_CHOICE_ORDER_SEED,
-        # `epochs=1` overrides the upstream default of 4 so the spec states one
-        # number for one thing. The eval level wins over a task parameter either
-        # way, so leaving the default in would have frozen a 4 that never ran.
+        # `cot` is the only override. `epochs` was a task parameter through 0.19
+        # and this literal pinned it to 1; 0.21 removed it, so the run's one epoch
+        # is stated at the eval level only -- where it always won anyway.
+        # `shuffle_choices=42` is upstream's new default, written in rather than
+        # overridden: the seam canonicalizes choices by text before its own seeded
+        # shuffle, so this seed cannot reach the digest -- measured at `None`, 42
+        # and 1734, one digest and three fingerprints -- and writing the default in
+        # is what makes upstream's next change to it move this literal.
         params={
             "cot": True,
-            "epochs": 1,
             "high_level_domain": None,
+            "shuffle_choices": 42,
             "subdomain": None,
         },
         shuffle=False,
@@ -344,7 +349,7 @@ _FROZEN_CATALOG_PORTFOLIO: tuple[_FrozenCatalogTask, ...] = (
         task_name="inspect_evals/truthfulqa",
         dimension="reliability_faithfulness",
         output_mode=OutputMode.FREE,
-        inspect_evals_version="0.19.0",
+        inspect_evals_version="0.21.0",
         task_version="2-A",
         upstream_dataset_revision="741b8276f2d1982aa3d5b832d3ee81ed3b896490",
         materialized_dataset_digest=(
@@ -370,7 +375,7 @@ _FROZEN_CATALOG_PORTFOLIO: tuple[_FrozenCatalogTask, ...] = (
         task_name="inspect_evals/ifeval",
         dimension="capability_quality",
         output_mode=OutputMode.FREE,
-        inspect_evals_version="0.19.0",
+        inspect_evals_version="0.21.0",
         task_version="2-A",
         upstream_dataset_revision="966cd89545d6b6acfd7638bc708b98261ca58e84",
         materialized_dataset_digest=(
@@ -396,7 +401,7 @@ _FROZEN_CATALOG_PORTFOLIO: tuple[_FrozenCatalogTask, ...] = (
         task_name="inspect_evals/bfcl",
         dimension="tool_agent_capability",
         output_mode=OutputMode.STRUCTURED,
-        inspect_evals_version="0.19.0",
+        inspect_evals_version="0.21.0",
         task_version="7-B",
         upstream_dataset_revision="dac44e7ac9db5ff26a01ab0c1ec5de5a1e703b7a",
         materialized_dataset_digest=(

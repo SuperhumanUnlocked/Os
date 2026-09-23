@@ -76,7 +76,7 @@ EOF
 cat > "$BIN/uv" <<EOF
 #!/usr/bin/env bash
 echo "uv \$*" >> "$TRACE"
-if [[ "\$1" == "--version" ]]; then echo "uv 0.12.5 (stub)"; fi
+if [[ "\$1" == "--version" ]]; then echo "uv 0.12.17 (stub)"; fi
 EOF
 chmod +x "$BIN/systemctl" "$BIN/uv"
 export PATH="$BIN:$PATH"

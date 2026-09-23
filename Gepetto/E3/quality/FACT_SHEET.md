@@ -41,14 +41,16 @@ every receipt, so a catalog edit invalidates a plan built before it
 (`planner.py:207-208`, `execution.py:470`).
 
 **Live shape on this branch** (`catalog.py::representative_catalog`, standard context):
-95 Families, 400 declared members (summed across Families), 14 owner boundaries,
-5 provider contexts (`pytest`, `pytest_elevated`, `full_pytest`, `powershell_smoke`,
-`node_test`). The one irrelevant surface is `Gepetto/EC/ui/Gepetto.ico`, a decorative
+96 Families, 405 declared members (summed across Families), 14 owner boundaries,
+5 declared provider contexts (`pytest`, `pytest_elevated`, `full_pytest`,
+`powershell_smoke`, `node_test`); four of them bind members here — `full_pytest`
+(`catalog.py::FULL_PYTEST_PROVIDER`) is bound only at T3, so a development plan never
+carries it. The one irrelevant surface is `Gepetto/EC/ui/Gepetto.ico`, a decorative
 favicon. The two machine-consumed documents are `tools/dev-lanes.FACT_SHEET.md` and
 `Gepetto/E3/quality/CATALOG_MAP.md`. The full per-Family map is §10, generated.
 
-Edge quality across those 95: `DERIVABLE_COMPLETE` 47, `INCOMPLETE` 31, `EXPLICIT` 17.
-Member roles: `oracle` 226, `wiring` 147, `non_vacuity` 26, `diagnostic` 1
+Edge quality across those 96: `DERIVABLE_COMPLETE` 47, `INCOMPLETE` 31, `EXPLICIT` 18.
+Member roles: `oracle` 230, `wiring` 147, `non_vacuity` 27, `diagnostic` 1
 (`catalog.py::representative_catalog`; counts include optional diagnostic members,
 not just the members bound by a particular plan).
 
@@ -56,7 +58,7 @@ not just the members bound by a particular plan).
 `evidence_category` is `product` | `devinfra` | `cross`, re-derived structurally and
 refused if it differs (`tests/test_evidence_category.py`); `observation_scope` is
 `bounded` | `repo_wide` | `not_assessed`, declared and only ever *refutable*. Live:
-product 63 · devinfra 19 · cross 13, and of the devinfra set 14 `bounded` / 5 `repo_wide`.
+product 63 · devinfra 20 · cross 13, and of the devinfra set 15 `bounded` / 5 `repo_wide`.
 Only `devinfra` + `bounded` with independent closure proof may be omitted at T3,
 when candidate reach is proven product-only and the invocation actually narrows
 (`planner.py::omissible_family_ids`, `eligible_for_omission`, `_narrowable`).
@@ -261,6 +263,29 @@ edit to it broadens to GLOBAL: `Gepetto/E3/tests/conftest.py:39`,
 `Gepetto/Epoptis/dependency_reporting/tests/conftest.py:46`. Registration only removes the
 unknown-marker warning; `-m "not process"` selects against the marker either way
 (`Gepetto/E3/devtools/tests/conftest.py:41-50`).
+
+**Pinned dev binaries, and the POSIX `sh` the hook tests need.** `tools/bin/manifest.toml`
+pins every dev binary by digest; `tools/fetch_dev_binaries.py` fetches and verifies them
+and is collected by Family `dev.dev_binary_channel`. Two entry shapes: a SINGLE-FILE entry
+names one `exe` + `exe_sha256`; a BUNDLE entry names `bundle_dir` + `archive_members`, each
+member carrying its own `sha256` and **no** `exe_sha256` — every digest lives exactly once.
+A bundle's `exe` is a path relative to `tools/bin/` and **must itself be one of the
+digest-verified members**; a manifest naming anything else is refused as a manifest defect
+(`MISMATCH exe … is not a verified member`, exit 2), not reported as a missing file, because
+no re-fetch can repair it. Members keep their archive-relative paths and are never
+flattened: msys derives its virtual root two levels above `msys-2.0.dll`, so only
+`<bundle_dir>/usr/bin/` puts the shell where it can find its own `date`/`tr`/`cat`/`uname`.
+
+`dev_lanes_harness._posix_sh()` prefers that pinned bundle over the ambient PATH, then
+`which("sh")`, then a git-adjacent `bin/sh.exe`, and returns `None` if none resolves.
+**`_posix_sh_env()` is part of the same contract, not an optional extra:** MinGit ships no
+launcher to set up its own environment, so when the pinned shell is the one chosen the
+caller must run it under the env this returns (it prepends `<bundle_dir>/usr/bin` to PATH).
+It returns `None` for the two ambient fallbacks, which prepare themselves. Take the shell
+without the env and the hooks' utilities are simply not found — `pre-push` then writes a
+break-glass audit line with an empty timestamp and an empty reason **while still exiting
+0**. If the bundle has not been fetched, the hook tests still run, against a different
+shell: green here does not prove the pinned bundle works.
 
 **`PYTEST_ADDOPTS` is wrapper-owned.** The wrapper writes `--basetemp="<path>"` — quoted,
 because pytest reads the variable through POSIX `shlex.split`, where an unquoted

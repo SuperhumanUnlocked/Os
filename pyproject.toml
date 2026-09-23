@@ -26,17 +26,31 @@ dev = [
     "pytest-timeout==2.4.0",
     "pytest-xdist>=3.8.0",
     "ruff>=0.16.1",
-    "ty==0.0.80",
+    # BL-161 AP-2, PL instruction 2026-09-22 ("alles auf die neueste Version"):
+    # 0.0.80 -> 0.0.83, the only == pin that was behind. Pre-1.0, so master.md
+    # requires the diagnostic baseline to be re-read on every bump -- measured and
+    # reported by this WO, not assumed to have held.
+    "ty==0.0.83",
 ]
 assessment = [
     "inspect-ai>=0.3.258",
-    "inspect-evals[bfcl,ifeval,math]>=0.18.0",
+    # BL-161 AP-2. `ifevalcode` is an extra on a declaration that already exists,
+    # not a new declaration: it was present in the pinned 0.19.0 too, carrying
+    # unpinned `tree-sitter` + `tree-sitter-cpp`, so the RESERVE costs no floor move.
+    "inspect-evals[bfcl,ifeval,ifevalcode,math]>=0.18.0",
     "instruction-following-eval",
     "openai>=2.45.0",
+    # DT2 provisioning superset (PL ruling 2026-09-22: RESERVE is installed now).
+    # Deliberately unpinned: DT2 froze the direction, not the versions, and the
+    # floors these resolve to are the fresh Epoptis baseline's to record.
+    "hypothesis",
+    "z3-solver",
+    "ifbench",
 ]
 
 [tool.uv]
-required-version = ">=0.12.2"
+# BL-161 AP-2: raised to the version this wave was resolved and synced with.
+required-version = ">=0.12.17"
 package = false
 default-groups = ["dev", "assessment"]
 
@@ -46,6 +60,11 @@ default-groups = ["dev", "assessment"]
 # in the published wheel metadata, so a consumer has to repeat it verbatim:
 # UKGovernmentBEIS/inspect_evals pyproject.toml:433. BL-146 AP-1 WO-1b, PL 2026-09-08.
 "instruction-following-eval" = { git = "https://github.com/josejg/instruction_following_eval", rev = "0c495b2" }
+# BL-161 AP-2. Same class, same reason: `ifbench` is built and versioned upstream
+# (hatchling, 0.2.0) but has never been published -- pypi.org/simple/ifbench/ is 404
+# under every normalization tried in AP-A1. The repo carries no tags either, so a
+# commit SHA is the only identity available to pin to. DT2 INSTALL disposition.
+"ifbench" = { git = "https://github.com/allenai/IFBench", rev = "1c40f0c10d9b5c5c2f10a175a28007ebb64f7f4d" }
 
 [tool.coverage.run]
 # BL-120 AP-6 WO-b. Production scope only: the four omit patterns are the WO-a
@@ -146,8 +165,21 @@ non_dev_dependency_groups = ["assessment"]
 # The three `assessment` members deptry then reports as unused are runtime pulls no
 # module imports by name: `inspect-evals` and `instruction-following-eval` supply eval
 # tasks resolved from a task string, `openai` the provider backend resolved from a
-# model string. Ignored per rule, never blanket -- a fourth unused dependency still
+# model string. Ignored per rule, never blanket -- a further unused dependency still
 # surfaces. Keys must match deptry's CLI parameter names or it raises
 # InvalidPyprojectTOMLOptionsError.
+#
+# `hypothesis`, `z3-solver` and `ifbench` are a different kind of unused and are
+# listed for a different reason: RESERVE per DT2 / BL-161 D1: installed for BL-158,
+# no consumer yet; remove ignore when BL-158 imports. They are the one case where an
+# unused dependency is the intended state rather than a finding, so the entry is
+# expected to be temporary -- unlike the three above, which are permanent by design.
 [tool.deptry.per_rule_ignores]
-DEP002 = ["inspect-evals", "instruction-following-eval", "openai"]
+DEP002 = [
+    "inspect-evals",
+    "instruction-following-eval",
+    "openai",
+    "hypothesis",
+    "z3-solver",
+    "ifbench",
+]

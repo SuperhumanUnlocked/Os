@@ -114,7 +114,10 @@ def test_live_run_observes_the_declared_packages_upstream(tmp_path):
     report = generate_report(repo_root=REPO_ROOT)
     worlds = {o["id"]: o for o in report["observations"] if o["direct_declarations"] is not None}
     assert set(worlds) == {"uv-world-root", "uv-world-device-agents"}
-    assert len(worlds["uv-world-root"]["direct_declarations"]) == 24
+    # 24 -> 27 at BL-161 AP-2: the DT2 provisioning superset adds `hypothesis`,
+    # `z3-solver` and `ifbench` to the `assessment` group. `ifevalcode` adds none --
+    # it is an extra on the `inspect-evals` declaration that was already there.
+    assert len(worlds["uv-world-root"]["direct_declarations"]) == 27
     assert len(worlds["uv-world-device-agents"]["direct_declarations"]) == 7
 
     for observation in worlds.values():

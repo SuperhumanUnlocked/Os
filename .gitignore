@@ -186,6 +186,11 @@ Gepetto/EC/Tools/OpenAITunnelclient/
 # tools/bin/manifest.toml IS tracked; the binaries and their archives are not.
 tools/bin/*.exe
 tools/bin/*.zip
+# BL-161 AP-2. The POSIX-sh bundle is a directory, and the two patterns above
+# match neither a directory nor its .dll and etc/fstab members -- so every one of
+# its nine files was collected as an unclaimed UNTRACKED surface and swept the
+# plan to GLOBAL (measured, AP-1b MUST 5). Fetched like the others, never committed.
+tools/bin/posix_sh/
 
 # ============================================
 # BL-134 AP-7/2: the model ledger is a RENDERED VIEW, never truth.
