@@ -202,8 +202,34 @@ class TestBundleEntry:
         assert not list(target.glob("*.zip"))
         assert not (target / "kit" / "sh.exe").exists()
 
-    def test_the_exe_must_resolve_to_one_of_the_verified_members(self, bin_dir, bundle_zip):
-        """A manifest whose entry point is not in the bundle is a manifest defect."""
+    def test_an_exe_that_exists_but_is_unpinned_is_refused(self, bin_dir, bundle_zip):
+        """The case an existence test cannot see, and the reason this check exists.
+
+        Until BL-161 AP-X-3 the entry point was proved with `is_file()`, which this
+        file satisfies: it is a real file, sitting inside the bundle directory, next
+        to the members -- and no digest in the manifest covers a byte of it. Delete
+        the membership check in `_verify()` and this case returns (True, "OK"); that
+        is what makes it the non-vacuous half of the property. The absent-path case
+        below cannot show it, because `is_file()` already refused that one.
+        """
+        module, target = bin_dir
+        entry = _bundle_entry(bundle_zip, exe="kit/usr/bin/intruder.exe")
+        module._fetch(entry)
+        intruder = target / "kit" / "usr" / "bin" / "intruder.exe"
+        intruder.write_bytes(b"MZ unpinned payload")
+        assert intruder.is_file()
+
+        ok, message = module._verify(entry)
+
+        assert ok is False
+        assert message == "MISMATCH exe kit/usr/bin/intruder.exe is not a verified member"
+
+    def test_an_absent_exe_is_refused_as_a_manifest_defect_not_as_missing(self, bin_dir, bundle_zip):
+        """An entry point outside the bundle reads the same whether or not it exists.
+
+        A re-fetch writes members; it never writes an `exe` the manifest did not pin,
+        so "missing" would send the operator to the one remedy that cannot work.
+        """
         module, _ = bin_dir
         entry = _bundle_entry(bundle_zip, exe="kit/usr/bin/absent.exe")
         module._fetch(entry)
@@ -211,7 +237,7 @@ class TestBundleEntry:
         ok, message = module._verify(entry)
 
         assert ok is False
-        assert message == "MISSING kit/usr/bin/absent.exe"
+        assert message == "MISMATCH exe kit/usr/bin/absent.exe is not a verified member"
 
 
 class TestVerifyExitCodes:
@@ -234,7 +260,7 @@ class TestVerifyExitCodes:
         (target / "kit" / "etc" / "fstab").unlink()
         monkeypatch.setattr(module.sys, "argv", ["fetch", "--check"])
 
-        assert module._verify(entry) == (False, "MISSING fstab")
+        assert module._verify(entry) == (False, "MISSING kit/etc/fstab")
         assert module.main() == 1
 
     def test_a_corrupted_member_exits_two_and_names_it(self, bin_dir, bundle_zip, monkeypatch):
@@ -250,6 +276,17 @@ class TestVerifyExitCodes:
 
         assert ok is False
         assert message.startswith("MISMATCH msys-2.0.dll sha256=")
+        assert module.main() == 2
+
+    def test_an_entry_point_outside_the_bundle_exits_two(self, bin_dir, bundle_zip, monkeypatch):
+        """2, not 1: fetching cannot repair a manifest, so this is not "missing"."""
+        module, target = bin_dir
+        entry = _bundle_entry(bundle_zip, exe="kit/usr/bin/intruder.exe")
+        _write_manifest(target, entry)
+        module._fetch(entry)
+        (target / "kit" / "usr" / "bin" / "intruder.exe").write_bytes(b"MZ unpinned payload")
+        monkeypatch.setattr(module.sys, "argv", ["fetch", "--check"])
+
         assert module.main() == 2
 
     def test_check_never_repairs_what_it_found_wrong(self, bin_dir, bundle_zip, monkeypatch):

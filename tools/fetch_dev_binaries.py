@@ -67,14 +67,23 @@ def _verify(entry):
     if members:
         for _, destination, expected in members:
             if not destination.is_file():
-                return False, "MISSING %s" % destination.name
+                return False, "MISSING %s" % destination.relative_to(BIN).as_posix()
             got = _sha256(destination)
             if got != expected:
                 return False, "MISMATCH %s sha256=%s..." % (destination.name, got[:16])
         # The entry point is what every consumer actually invokes, so a manifest whose `exe`
         # does not name one of the members it just verified is a defect, not a fetch problem.
-        if not (BIN / entry["exe"]).is_file():
-            return False, "MISSING %s" % entry["exe"]
+        # `is_file()` proved only that some file sits at that path -- including one no digest
+        # in this manifest covers -- while the property this channel promises is membership.
+        # Every member reaching this line has been is_file- and digest-checked above, so
+        # membership subsumes the existence test rather than sitting beside it. Compared as
+        # paths, not strings: pathlib normalizes separators, and case on the platforms that
+        # fold it; a `.`/`..` segment is left uncollapsed and so refused, which is the safe
+        # direction for the value that decides what gets executed. Reported under MISMATCH
+        # because no re-fetch repairs a manifest, and main() must not read it as merely
+        # missing and then try.
+        if (BIN / entry["exe"]) not in {destination for _, destination, _ in members}:
+            return False, "MISMATCH exe %s is not a verified member" % entry["exe"]
         return True, "OK"
     exe = BIN / entry["exe"]
     if not exe.is_file():
