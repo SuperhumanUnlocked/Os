@@ -2,7 +2,7 @@
 
 Current operating truth for `Gepetto.E3.assessment`. Code wins on implementation detail; `E3_Assessment_Center_Concept.md` owns stable semantics.
 
-**Verified against:** `27e87165` + the uncommitted BL-152 AP-X closure set (2026-09-21)
+**Verified against:** `e2bff685` (2026-09-23)
 
 ---
 
@@ -141,6 +141,36 @@ Properties:
 | `v2-repository-maintenance` | QUALIFICATION | bounded repository repair, scope/contract preservation, stopping |
 
 Governance task identity: `sha256:a73ee260af58e52e74246bb3318fd99604a05a8f8b498a930ca2cbd146603d79`.
+
+### Registered catalog instruments and inventory identity
+
+V2 is not private-only: alongside the private set it admits four registered
+`inspect_evals` catalog tasks, all frozen at **`inspect_evals` 0.21.0**
+(`inventory.py`, `INVENTORY_VERSION = "2.0.0"`, `requires_inspect_evals = True`).
+
+| Task | Task version | Dimension |
+|---|---|---|
+| `inspect_evals/gpqa_diamond` | `3-D` | `capability_quality` |
+| `inspect_evals/truthfulqa` | `2-A` | `reliability_faithfulness` |
+| `inspect_evals/ifeval` | `2-A` | `capability_quality` |
+| `inspect_evals/bfcl` | `7-B` | `tool_agent_capability` |
+
+Live identities: V2 inventory `sha256:33c19302…`, private set `sha256:3b6aa5ed…`.
+The version literals are **identity-bearing**, so re-freezing the portfolio onto a newer
+`inspect_evals` rehashes the V2 inventory identity; the private set does not move unless
+a private task changes.
+
+**The qualification store deliberately keeps the old identity.** Seven records across five
+subjects in `baseline/qualification_store_v1.jsonl` still name the pre-0.21 V2 inventory
+`sha256:b0823548…` in `qualification.spec_fingerprints.inventory`, and they are left that
+way on purpose: the field records the inventory a measurement was taken **under**, so
+re-stamping it to match a later instrument would destroy the only thing it says. Nothing
+refuses them — `spec_fingerprints` is shape-validated and never compared against the live
+inventory — so they read as what they are, evidence from the 0.19 instrument. The
+resulting non-comparability is accepted (BL-161 D8). The V1 baseline store behaves the
+same way: all 36 records in `baseline/assessment_baseline_v1.jsonl` pin their own
+`inventory_identity` (`sha256:5f635ac3…`). This is the general rule in §9 and §12 — identity
+moves, old evidence stays old — applied to the instrument catalog.
 
 Repository-maintenance final executable verification is assessor-owned in an isolated Assessment sandbox. Productive Gepetto currently has no governed coding test-execution tool; successor BL-156 owns that capability gap.
 
