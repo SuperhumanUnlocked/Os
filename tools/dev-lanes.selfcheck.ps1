@@ -129,7 +129,10 @@ function Get-OracleDepSurface([string]$branch, [string]$base) {
         '.python-version',
         'Gepetto/EC/device_agents/pyproject.toml',
         'Gepetto/EC/device_agents/uv.lock',
-        'Gepetto/EC/device_agents/.python-version'
+        'Gepetto/EC/device_agents/.python-version',
+        'Gepetto/E3/assessment/pyproject.toml',
+        'Gepetto/E3/assessment/uv.lock',
+        'Gepetto/E3/assessment/.python-version'
     )
     $hit = $false
     foreach ($line in ($raw -split "`n")) {

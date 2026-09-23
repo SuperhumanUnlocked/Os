@@ -595,7 +595,7 @@ def read_capability(interpreter: str, capability: EmbeddedCapability) -> Capabil
 
     If the interpreter cannot answer, the reading is unknown and says why. It is
     never filled in from the reporter's own runtime: the reporter runs in the root
-    world, and answering for a second world with the first world's numbers is
+    world, and answering for another world with the root world's numbers is
     exactly the substitution this observation exists to remove.
     """
     ran, text, rc = run_argv([interpreter, "-c", probe_source(capability)], timeout=CAPABILITY_TIMEOUT_SEC)

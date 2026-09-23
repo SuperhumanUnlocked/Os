@@ -70,10 +70,17 @@ from Gepetto.E3.quality import execution as execution_module
 from Gepetto.E3.quality.catalog import FULL_PYTEST_PROVIDER, PYTEST_PROVIDER
 from Gepetto.E3.quality.catalog_devinfra import ELEVATED_PYTEST_PROVIDER
 from Gepetto.E3.quality.catalog_shared import POWERSHELL_SMOKE_PROVIDER
+from Gepetto.E3.quality.execution import require_world_coverage
 from Gepetto.E3.quality.identity import canonical_json
 from Gepetto.E3.quality.member_coverage import (
     PLUGIN_MODULE,
     write_covering_trace_from_argv,
+)
+from Gepetto.E3.quality.worlds import (
+    ASSESSMENT_PYTEST_PROVIDER,
+    WORLD_PROVIDERS,
+    WORLD_ROOTS,
+    world_interpreter_identity,
 )
 
 
@@ -136,15 +143,29 @@ def catalog():
                 "powershell:Gepetto/smoke_test.ps1",
                 POWERSHELL_SMOKE_PROVIDER,
             ),
+            # BL-147 AP-1b. Every real catalog carries the Assessment world's
+            # evidence, and PL R2 refuses a Full-pytest plan without it, so the
+            # synthetic catalog carries it too.
+            family(
+                "test.assessment", "assessment.py",
+                f"pytest-assessment:{WORLD_ROOTS['assessment']}",
+                ASSESSMENT_PYTEST_PROVIDER,
+            ),
         ),
         (
             ProviderContext(PYTEST_PROVIDER, standard),
             ProviderContext(FULL_PYTEST_PROVIDER, standard),
             ProviderContext(ELEVATED_PYTEST_PROVIDER, context(privilege=PrivilegeLevel.ELEVATED)),
             ProviderContext(POWERSHELL_SMOKE_PROVIDER, standard),
+            ProviderContext(ASSESSMENT_PYTEST_PROVIDER, replace(
+                standard,
+                interpreter_identity=world_interpreter_identity(
+                    standard.interpreter_identity, "assessment",
+                ),
+            )),
         ),
         (OwnerBoundary("E3", ("owned/",), (
-            "test.elevated", "test.powershell", "test.pytest",
+            "test.assessment", "test.elevated", "test.powershell", "test.pytest",
         ), (), False),),
     )
 
@@ -246,10 +267,19 @@ class TestAuthorizationAndProviders:
         by_provider = {batch.provider: batch for batch in plan.batches}
         assert set(by_provider) == {
             FULL_PYTEST_PROVIDER, ELEVATED_PYTEST_PROVIDER, POWERSHELL_SMOKE_PROVIDER,
+            ASSESSMENT_PYTEST_PROVIDER,
         }
         assert (
             by_provider[ELEVATED_PYTEST_PROVIDER].required_context.privilege
             is PrivilegeLevel.ELEVATED
+        )
+        # BL-147 AP-1b: the world batch differs from the root ones in exactly one
+        # field -- the interpreter -- and that interpreter is the derived one.
+        world = by_provider[ASSESSMENT_PYTEST_PROVIDER].required_context
+        root = by_provider[FULL_PYTEST_PROVIDER].required_context
+        assert replace(world, interpreter_identity=root.interpreter_identity) == root
+        assert world.interpreter_identity == (
+            r"D:\Gepetto_Os\Gepetto\E3\assessment\.venv\Scripts\python.exe|3.14"
         )
         assert by_provider[POWERSHELL_SMOKE_PROVIDER].members[0].member_id.startswith(
             "powershell:"
@@ -294,10 +324,33 @@ class TestAuthorizationAndProviders:
         assert expression == " and ".join(
             f"not {marker}" for marker in DESELECTABLE_MARKERS
         )
-        # The deselection is a marker expression, never a path exclusion: no
-        # test file or directory may be named in it.
-        assert not any(item.startswith("--ignore") or item.startswith("--deselect")
-                       for item in argv), argv
+        # The deselection is a marker expression, never an omission by path: no
+        # test file or node may be deselected by name. BL-147 AP-1b, PL R2: the
+        # ONE path exclusion is a declared dependency-world root, and only as a
+        # derived invariant -- the root interpreter cannot collect that tree, and
+        # the same plan runs it in its own world batch (asserted below).
+        assert not any(item.startswith("--deselect") for item in argv), argv
+        ignored = [item.removeprefix("--ignore=") for item in argv if item.startswith("--ignore")]
+        assert ignored == sorted(WORLD_ROOTS.values()), argv
+        for root in ignored:
+            world = next(w for w, r in WORLD_ROOTS.items() if r == root)
+            assert any(
+                WORLD_PROVIDERS.get(other.provider) == world
+                and any(ref.member_id.partition(":")[2] == root for ref in other.members)
+                for other in plan.batches
+            ), (root, [other.provider for other in plan.batches])
+
+    def test_an_ignored_world_root_without_its_world_batch_is_refused(self, catalog):
+        """PL R2, the red half: drop the world batch and the plan is invalid."""
+        plan = plan_for(catalog, "unmapped.py")
+        require_world_coverage(plan)  # the planner's own GLOBAL plan passes
+        # An EvidencePlan re-derives its digest, so a forged batch set is modelled
+        # on the one attribute the invariant reads.
+        stripped = SimpleNamespace(batches=tuple(
+            batch for batch in plan.batches if batch.provider not in WORLD_PROVIDERS
+        ))
+        with pytest.raises(ContractError, match="ignores world root"):
+            require_world_coverage(stripped)
 
     def test_integration_full_pytest_keeps_the_process_matrix(self, catalog):
         """T3 buys candidate acceptance once and binds the complete catalog to

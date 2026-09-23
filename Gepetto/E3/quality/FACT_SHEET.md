@@ -42,8 +42,8 @@ every receipt, so a catalog edit invalidates a plan built before it
 
 **Live shape on this branch** (`catalog.py::representative_catalog`, standard context):
 96 Families, 405 declared members (summed across Families), 14 owner boundaries,
-5 declared provider contexts (`pytest`, `pytest_elevated`, `full_pytest`,
-`powershell_smoke`, `node_test`); four of them bind members here — `full_pytest`
+6 declared provider contexts (`pytest`, `pytest_elevated`, `full_pytest`,
+`powershell_smoke`, `node_test`, `pytest_assessment`); five of them bind members here — `full_pytest`
 (`catalog.py::FULL_PYTEST_PROVIDER`) is bound only at T3, so a development plan never
 carries it. The one irrelevant surface is `Gepetto/EC/ui/Gepetto.ico`, a decorative
 favicon. The two machine-consumed documents are `tools/dev-lanes.FACT_SHEET.md` and
@@ -106,7 +106,10 @@ exact prepared candidate (`integration.py::_require_prepared_candidate`). Under
 replaced by `_full_batch`: it binds ordinary pytest evidence except Families omitted
 under §6.7 for this candidate, recording selectors for actual `--deselect` narrowing.
 Other selected provider batches, including `node_test` and required elevated evidence,
-remain separate. Omission does not replace or waive candidate-bound product Full pytest
+remain separate. Each dependency world's evidence is likewise replaced by one world
+policy batch binding that world's complete catalog (`integration.py::_world_policy_batch`),
+so the Full-pytest `--ignore` below never costs a T3 its world tree. Omission does not
+replace or waive candidate-bound product Full pytest
 (`integration.py::_full_batch`, `plan_integration`, `validate_integration_plan`).
 
 The execution boundary for T0/T1/T2 is `tools\lane-exec.ps1`; T3 runs through the
@@ -225,6 +228,26 @@ both execution and claimed members. Required process evidence remains unless tha
 omission is authorized and executable; candidate-bound product Full pytest remains
 binding. Non-pytest evidence such as `node_test` is not attested by this policy batch
 (`integration.py::_full_batch`, `plan_integration`).
+
+**Dependency worlds** (BL-147 AP-1b, `worlds.py`). A tree whose imports the root venv
+does not carry runs in its own uv world; today one: `Gepetto/E3/assessment` (own
+`pyproject.toml`/`uv.lock`/`.python-version`/`.venv`). A world is a **provider**
+(`pytest_assessment`, member prefix `pytest-assessment:`) whose catalog context is the
+root context with `interpreter_identity` derived from the root interpreter's location
+(`<X>\.venv\Scripts\python.exe` → `<X>\Gepetto\E3\assessment\.venv\Scripts\python.exe`;
+lane 2 therefore binds the primary's world venv, D23). No contract schema changed. The
+executor always runs in the root world; a world batch's interpreter is **measured**
+(`execution.py::measure_world_identity`, via `world_batch_context`) and must equal the
+batch context exactly, so a missing or foreign world venv is BLOCKED. Placement is a
+catalog invariant (`catalog.py::_require_world_placement`): no `pytest`/`pytest_elevated`
+selector under a world root, no world selector outside it. Full pytest `--ignore`s every
+world root — the root interpreter cannot collect it — and `require_world_coverage` refuses
+any plan holding a Full-pytest batch without a world batch selecting that whole root
+(PL R2). `Gepetto` is installed in no world; it comes from `PYTHONPATH`. The root lock and
+the Assessment lock must agree on every shared package, and the root runtime
+dependencies appear verbatim in the Assessment world
+(`Gepetto/E3/devtools/tests/test_dep_surface.py::TestWorldLockParity`); a root `uv.lock`
+change re-runs `assessment.evaluation_pipeline` through an exact trigger (PL R3).
 
 **Execution authority belongs to the batch, not the gate number.** The context is checked
 three times — batch vs. live provider context at plan validation (`execution.py:498`),
@@ -389,7 +412,9 @@ things: `unowned ⊆ inventory` (new undeclared debt) and `inventory ⊆ unowned
 the half that makes the ratchet monotone). Ownership is resolved with the gate's own
 matcher, `member_coverage.selector_matches_nodeid` (`member_coverage.py:130`), and
 collection is a real `--collect-only` over `execution._FULL_PYTEST_SCOPE`, not a parse
-(`test_ownership_ratchet.py:45-47`). Live state (`ownership_inventory.json`, recorded
+(`test_ownership_ratchet.py:45-47`) — since BL-147 AP-1b two collections that partition
+the tree: the root interpreter with every world root ignored, and each world's own
+interpreter over its root; a missing world venv fails the ratchet rather than skipping. Live state (`ownership_inventory.json`, recorded
 2026-09-03, 6508 collected): **exempt 0, unregistered 11**, all under `Gepetto/Epoptis/`.
 
 **Write boundary** — `Gepetto/E3/tests/test_write_boundary.py::TestWriteBoundary`, plus

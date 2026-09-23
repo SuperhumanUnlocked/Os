@@ -352,9 +352,10 @@ def check_lock_currency(world_root: Path, python: Path | None) -> WorldCheck:
 
     ONE LIMIT, STATED RATHER THAN HIDDEN. ``--locked`` makes uv re-derive the
     lock in memory to compare it, and this call is ``--offline``. A lock that IS
-    current needs no registry and exits 0 offline — verified on both worlds and
-    on the fixture. A lock that is NOT current may fail while *explaining itself*
-    in terms of the unavailable registry rather than the requirement that moved.
+    current needs no registry and exits 0 offline — verified on the root and
+    device-agent worlds and on the fixture. A lock that is NOT current may fail
+    while *explaining itself* in terms of the unavailable registry rather than
+    the requirement that moved.
     So the exit code is trustworthy as a verdict and uv's prose is not
     necessarily the reason; both are reported, and the detail says so instead of
     presenting uv's message as the cause.

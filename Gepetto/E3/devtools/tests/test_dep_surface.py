@@ -16,11 +16,18 @@
 # Visibility: "Visible"
 # ---
 
-"""Dependency-surface verdicts against a fake git runner."""
+"""Dependency-surface verdicts against a fake git runner, and the lock-parity
+tripwire between the root and Assessment dependency worlds (BL-147 AP-1b)."""
+
+import tomllib
+from pathlib import Path
 
 import pytest
+from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name
 
 from Gepetto.E3.devtools.dep_surface import (
+    ASSESSMENT_WORLD,
     CLEAN,
     DEPENDENCY_CONTRACT_FILES,
     UNDECLARED,
@@ -62,7 +69,7 @@ class TestClassify:
 
     @pytest.mark.parametrize("path", sorted(DEPENDENCY_CONTRACT_FILES))
     def test_every_contract_file_trips_the_verdict(self, path):
-        """All six files are verdicts on their own — both worlds, all three kinds."""
+        """All nine files are verdicts on their own — three worlds, three kinds each."""
         verdict, hits = classify(["Gepetto/M2/service.py", path])
         assert verdict == UNDECLARED
         assert hits == (path,)
@@ -76,6 +83,11 @@ class TestClassify:
 
     def test_device_agent_world_counts_too(self):
         assert classify(["Gepetto/EC/device_agents/uv.lock"])[0] == UNDECLARED
+
+    def test_assessment_world_counts_too(self):
+        """BL-147 AP-1b: under the same Maintenance guard from the day it exists."""
+        for path in ASSESSMENT_WORLD:
+            assert classify([path]) == (UNDECLARED, (path,))
 
     def test_similarly_named_files_do_not_trip(self):
         assert classify([
@@ -149,3 +161,95 @@ class TestRender:
         assert UNDECLARED in out
         assert "- uv.lock" in out
         assert "- pyproject.toml" in out
+
+
+# --- BL-147 AP-1b, PL R3: lock parity between the root and Assessment worlds ---
+#
+# The Assessment world declares the root runtime dependencies itself (Gepetto is
+# on PYTHONPATH, never installed), so the EC/M2/MK code it imports runs on the
+# Assessment world's copies of those packages. That is only the same code under
+# the same libraries while the two locks agree. A root lock move of a shared
+# package therefore turns this red until the Assessment lock follows it.
+
+REPO_ROOT = Path(__file__).resolve().parents[4]
+ROOT_PROJECT = REPO_ROOT / "pyproject.toml"
+ROOT_LOCK = REPO_ROOT / "uv.lock"
+ASSESSMENT_PROJECT = REPO_ROOT / "Gepetto" / "E3" / "assessment" / "pyproject.toml"
+ASSESSMENT_LOCK = REPO_ROOT / "Gepetto" / "E3" / "assessment" / "uv.lock"
+
+
+def locked_versions(lock: dict) -> dict[str, str]:
+    """name -> version for every registry/git package; the project itself excluded."""
+    return {
+        canonicalize_name(package["name"]): package["version"]
+        for package in lock["package"]
+        if not {"virtual", "editable"} & set(package.get("source", {}))
+    }
+
+
+def parity_divergence(root_lock: dict, world_lock: dict) -> dict[str, tuple[str, str]]:
+    root, world = locked_versions(root_lock), locked_versions(world_lock)
+    return {
+        name: (root[name], world[name])
+        for name in sorted(set(root) & set(world))
+        if root[name] != world[name]
+    }
+
+
+def declared(project: dict) -> dict[str, tuple[frozenset[str], str, str | None]]:
+    return {
+        canonicalize_name(req.name): (
+            frozenset(req.extras), str(req.specifier), str(req.marker) if req.marker else None,
+        )
+        for req in (Requirement(text) for text in project["project"]["dependencies"])
+    }
+
+
+def _load(path: Path) -> dict:
+    return tomllib.loads(path.read_text(encoding="utf-8"))
+
+
+class TestWorldLockParity:
+    def test_shared_packages_resolve_to_one_version(self):
+        divergent = parity_divergence(_load(ROOT_LOCK), _load(ASSESSMENT_LOCK))
+        assert divergent == {}, (
+            "root and Assessment locks resolve shared packages differently "
+            "(root, assessment); re-lock the Assessment world against the root one: "
+            f"{divergent}"
+        )
+
+    def test_the_parity_is_not_vacuous(self):
+        shared = set(locked_versions(_load(ROOT_LOCK))) & set(
+            locked_versions(_load(ASSESSMENT_LOCK))
+        )
+        # Measured 83 at BL-147 AP-1b; this guards the proof, not the count.
+        assert len(shared) >= 40
+        assert {"fastapi", "pydantic", "uvicorn", "pyyaml"} <= shared
+
+    def test_root_runtime_dependencies_are_declared_verbatim_in_the_assessment_world(self):
+        root, world = declared(_load(ROOT_PROJECT)), declared(_load(ASSESSMENT_PROJECT))
+        mismatched = {
+            name: (spec, world.get(name)) for name, spec in root.items()
+            if world.get(name) != spec
+        }
+        assert mismatched == {}, (
+            "every root runtime dependency must appear in the Assessment world with "
+            f"identical extras, specifier and marker: {mismatched}"
+        )
+
+    def test_a_divergent_version_is_caught(self):
+        """The red half: one moved version is a named divergence."""
+        root, world = _load(ROOT_LOCK), _load(ASSESSMENT_LOCK)
+        target = next(
+            p for p in world["package"] if canonicalize_name(p["name"]) == "pydantic"
+        )
+        target["version"] = "0.0.0"
+        assert "pydantic" in parity_divergence(root, world)
+
+    def test_the_root_world_no_longer_declares_assessment_packages(self):
+        project = _load(ROOT_PROJECT)
+        assert "assessment" not in project.get("dependency-groups", {})
+        assert project["tool"]["uv"]["default-groups"] == ["dev"]
+        assert "sources" not in project["tool"]["uv"]
+        names = set(locked_versions(_load(ROOT_LOCK)))
+        assert not {"inspect-ai", "inspect-evals", "openai"} & names

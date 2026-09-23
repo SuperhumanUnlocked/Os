@@ -34,7 +34,7 @@ import threading
 import time
 import traceback
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, Mapping, Self, Sequence
 
@@ -90,8 +90,21 @@ from .member_coverage import (
 )
 from .source import collect_development_changeset
 from .node_test import NODE_TEST_PROVIDER, node_result, node_selectors, resolve_node_runtime, run_node
+from .worlds import (
+    WORLD_MEMBER_PREFIXES,
+    WORLD_PROVIDERS,
+    WORLD_ROOTS,
+    split_interpreter_identity,
+    world_interpreter,
+)
 
-_PYTEST_PROVIDERS = frozenset({PYTEST_PROVIDER, ELEVATED_PYTEST_PROVIDER})
+_PYTEST_PROVIDERS = frozenset({PYTEST_PROVIDER, ELEVATED_PYTEST_PROVIDER, *WORLD_PROVIDERS})
+# Member-id prefix per pytest provider (BL-147 AP-1b: a world carries its own).
+_PYTEST_MEMBER_PREFIX: dict[str, str] = {
+    PYTEST_PROVIDER: "pytest",
+    ELEVATED_PYTEST_PROVIDER: "pytest-elevated",
+    **WORLD_MEMBER_PREFIXES,
+}
 # D21 (2026-08-19) inverted the polarity: default-INCLUDE the package, and name
 # what leaves instead of naming what enters. An enumerated scope silently omits
 # every tree added after it was written -- the omission is invisible precisely
@@ -346,6 +359,7 @@ EXIT_ERROR = 3
 # argument turns a dead end into a fix.
 DEVELOPMENT_CONTEXT_ARGUMENTS: Mapping[str, str] = {
     "execution_owner": "--execution-owner",
+    # A world batch derives its interpreter from this argument (`worlds.py`).
     "interpreter_identity": "--canonical-python",
     "lane_id": "--lane",
     "privilege": "--privilege",
@@ -553,6 +567,81 @@ def validate_development_plan(plan: EvidencePlan, catalog: EvidenceCatalog) -> N
             "plan batches do not exactly cover required evidence: "
             f"missing={sorted(expected - actual)}, extra={sorted(actual - expected)}"
         )
+    require_world_coverage(plan)
+
+
+def require_world_coverage(plan: EvidencePlan) -> None:
+    """BL-147 AP-1b, PL R2: an ignored world root is run by the same plan.
+
+    Full pytest runs in the root world and `--ignore`s every declared world root,
+    because the root interpreter cannot even collect a tree whose imports it does
+    not carry. That ignore is only honest as a derived consequence: a plan holding
+    a Full-pytest batch must also hold, for each world, a batch of that world's
+    provider selecting the whole root. Otherwise the ignore would drop evidence
+    without any claim noticing, and this refuses the plan instead.
+    """
+    if not any(batch.provider == FULL_PYTEST_PROVIDER for batch in plan.batches):
+        return
+    for world, root in sorted(WORLD_ROOTS.items()):
+        covered = any(
+            WORLD_PROVIDERS.get(batch.provider) == world
+            and any(
+                _selector(item.member_id, _PYTEST_MEMBER_PREFIX[batch.provider]) == root
+                for item in batch.members
+            )
+            for batch in plan.batches
+        )
+        if not covered:
+            raise ContractError(
+                f"Full pytest ignores world root {root!r} but no {world!r} world batch "
+                "of this plan selects it; its evidence would silently not run"
+            )
+
+
+def measure_world_identity(root_python: Path, provider: str) -> str:
+    """The interpreter identity a world batch actually runs under, measured.
+
+    The path is derived exactly as the catalog derives it (`worlds.py`); the
+    version is asked of the interpreter itself, never assumed. A world venv that
+    is missing, broken or at another minor version therefore fails closed -- here,
+    or at the context equality `execute_plan_batch` enforces.
+    """
+    world = WORLD_PROVIDERS.get(provider)
+    if world is None:
+        raise ContractError(f"provider {provider!r} is not a dependency-world provider")
+    python = world_interpreter(root_python, world)
+    if not python.is_file():
+        raise ContractError(
+            f"the {world!r} world interpreter is not provisioned: {python} "
+            f"(operator: `uv sync --locked` in {WORLD_ROOTS[world]})"
+        )
+    try:
+        completed = subprocess.run(
+            [str(python), "-c", "import sys; print(sys.version_info[0], sys.version_info[1])"],
+            capture_output=True, text=True, timeout=120, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise ContractError(f"the {world!r} world interpreter did not answer: {error}") from error
+    words = completed.stdout.split()
+    if completed.returncode != 0 or len(words) != 2 or not all(w.isdigit() for w in words):
+        raise ContractError(
+            f"the {world!r} world interpreter did not report a version: "
+            f"rc={completed.returncode} out={completed.stdout.strip()!r}"
+        )
+    return f"{python}|{words[0]}.{words[1]}"
+
+
+def world_batch_context(
+    plan: EvidencePlan, batch_id: str, actual_context: ExecutionContext, root_python: Path
+) -> ExecutionContext:
+    """The measured context for one batch: a world batch runs its world's interpreter."""
+    batch = next((item for item in plan.batches if item.id == batch_id), None)
+    if batch is None or batch.provider not in WORLD_PROVIDERS:
+        return actual_context
+    return replace(
+        actual_context,
+        interpreter_identity=measure_world_identity(root_python, batch.provider),
+    )
 
 
 def _selector(member_id: str, prefix: str) -> str:
@@ -593,10 +682,16 @@ def build_provider_invocation(
         runtime_identity = resolve_node_runtime()
         argv = (runtime_identity[0], "--test", "--test-reporter=junit", "--", *selectors)
     elif batch.provider in _PYTEST_PROVIDERS:
-        prefix = "pytest" if batch.provider == PYTEST_PROVIDER else "pytest-elevated"
+        prefix = _PYTEST_MEMBER_PREFIX[batch.provider]
         selectors = tuple(sorted({_selector(item.member_id, prefix) for item in batch.members}))
+        # BL-147 AP-1b. A world batch runs the interpreter its (already verified)
+        # context names; every other batch runs the canonical root interpreter.
+        python = (
+            split_interpreter_identity(actual_context.interpreter_identity)[0]
+            if batch.provider in WORLD_PROVIDERS else canonical_python
+        )
         argv = (
-            str(canonical_python), "-m", "pytest", *trace_plugin_argv(plan, batch),
+            str(python), "-m", "pytest", *trace_plugin_argv(plan, batch),
             *selectors, *pytest_policy,
         )
     elif batch.provider == FULL_PYTEST_PROVIDER:
@@ -639,6 +734,9 @@ def build_provider_invocation(
         argv = (
             str(canonical_python), "-m", "pytest", *trace_plugin_argv(plan, batch),
             *_FULL_PYTEST_SCOPE, *_full_pytest_deselect_argv(plan.lifecycle),
+            # BL-147 AP-1b, PL R2. Not an omission: each declared world root runs
+            # in its own world batch of this same plan (`require_world_coverage`).
+            *(f"--ignore={root}" for _world, root in sorted(WORLD_ROOTS.items())),
             *narrowing, *pytest_policy,
         )
     elif batch.provider == POWERSHELL_SMOKE_PROVIDER:
@@ -1416,6 +1514,11 @@ def _cli(argv: Sequence[str] | None = None) -> int:
         )
         catalog = representative_catalog(catalog_context)
         plan = EvidencePlan.from_dict(_strict_json_file(arguments.plan))
+        # BL-147 AP-1b. The executor always runs in the root world (checked
+        # above); a world batch's provider runs its world's measured interpreter.
+        actual_context = world_batch_context(
+            plan, arguments.batch, actual_context, canonical_python
+        )
         output = _external_output(arguments.output, lane_root)
         receipt = execute_plan_batch(
             plan=plan,

@@ -313,7 +313,7 @@ def test_broken_manager_gives_children_unknown_plus_manager_failed(tmp_path):
         assert by_id[child]["manager_ref"] == "winget", child
 
     # Transitive: the uv worlds hang off uv, which hangs off winget.
-    for grandchild in ("uv-world-root", "uv-world-device-agents"):
+    for grandchild in ("uv-world-root", "uv-world-device-agents", "uv-world-assessment"):
         assert by_id[grandchild]["observation_status"] == ad.STATUS_MANAGER_FAILED, grandchild
         assert by_id[grandchild]["manager_ref"] == "uv", grandchild
 
@@ -322,7 +322,16 @@ def test_broken_manager_gives_children_unknown_plus_manager_failed(tmp_path):
     # belongs in the failed set below. `windows-terminal` has no manager at all.
     assert by_id["windows-terminal"]["observation_status"] != ad.STATUS_MANAGER_FAILED
     assert report["run"]["manager_failed_rows"] == sorted(
-        ["uv", "python", "git", "powershell-7", "caddy", "uv-world-root", "uv-world-device-agents"]
+        [
+            "uv",
+            "python",
+            "git",
+            "powershell-7",
+            "caddy",
+            "uv-world-root",
+            "uv-world-device-agents",
+            "uv-world-assessment",
+        ]
     )
     assert any("winget could not enumerate" in e for e in report["coverage"]["discovery_errors"])
 

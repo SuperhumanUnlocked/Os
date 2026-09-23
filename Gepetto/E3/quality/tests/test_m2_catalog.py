@@ -732,7 +732,7 @@ class TestM2Planning:
             (ReasonCode.INCOMPLETE_EDGE, path),
         )
         assert {batch.provider for batch in plan.batches} == {
-            "full_pytest", "pytest_elevated", "node_test"
+            "full_pytest", "pytest_elevated", "node_test", "pytest_assessment"
         }
         assert_global_substitution_shape(catalog, plan)
 
@@ -749,7 +749,7 @@ class TestM2Planning:
         assert incomplete.requested_gate is GateLevel.T2
         assert set(incomplete.family_ids) == {family.id for family in pre.families}
         assert {batch.provider for batch in incomplete.batches} == {
-            "full_pytest", "pytest_elevated", "node_test"
+            "full_pytest", "pytest_elevated", "node_test", "pytest_assessment"
         }
         assert_global_substitution_shape(pre, incomplete)
 
@@ -770,7 +770,7 @@ class TestM2Planning:
         unmapped = plan_development(changeset(pre, entry(unmapped_path)), pre)
         assert unmapped.requested_gate is GateLevel.T2
         assert {batch.provider for batch in unmapped.batches} == {
-            "full_pytest", "pytest_elevated", "node_test"
+            "full_pytest", "pytest_elevated", "node_test", "pytest_assessment"
         }
         assert_global_substitution_shape(pre, unmapped)
         assert tuple(reason.code for reason in unmapped.reasons) == (ReasonCode.INCOMPLETE_EDGE,)
@@ -791,7 +791,7 @@ class TestM2Planning:
             ReasonCode.STRUCTURAL_EXPANSION,
         )
         assert {batch.provider for batch in structural.batches} == {
-            "full_pytest", "pytest_elevated", "node_test"
+            "full_pytest", "pytest_elevated", "node_test", "pytest_assessment"
         }
         assert_global_substitution_shape(catalog, structural)
 

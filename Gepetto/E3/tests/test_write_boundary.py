@@ -65,6 +65,8 @@ from pathlib import Path
 
 import pytest
 
+from Gepetto.E3.quality.worlds import WORLD_ROOTS
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 # The scope a development GLOBAL plan's Full-pytest batch executes, with the
@@ -72,6 +74,10 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 # statement about the real gate rather than about an arbitrary subset.
 GATE_SCOPE = ("Gepetto",)
 GATE_DESELECT = ("-m", "not live and not process")
+# BL-147 AP-1b, PL R2. The root-world Full-pytest batch ignores every dependency-
+# world root (the root interpreter cannot import those trees), so the replay does
+# too. The world batches' own writes are not observed by this guard.
+GATE_IGNORE = tuple(f"--ignore={root}" for _world, root in sorted(WORLD_ROOTS.items()))
 
 # Non-vacuity: the data directories that must exist for this proof to mean
 # anything. Discovery finds these plus any that appear later.
@@ -267,7 +273,7 @@ def run_gate_scope(basetemp: Path, extra: tuple[str, ...] = ()) -> subprocess.Co
             environment.pop(key, None)
     environment["PYTHONPATH"] = str(REPO_ROOT)
     return subprocess.run(
-        [sys.executable, "-m", "pytest", *GATE_SCOPE, *GATE_DESELECT,
+        [sys.executable, "-m", "pytest", *GATE_SCOPE, *GATE_DESELECT, *GATE_IGNORE,
          "-q", "--no-header", "-p", "no:cacheprovider",
          f"--basetemp={basetemp}", "-n", "auto", *extra],
         cwd=str(REPO_ROOT), capture_output=True, text=True, check=False,

@@ -56,7 +56,7 @@
 #   `manager_ref` is a graph edge: it names the `id` of the row that acquires
 #   and updates this one, or null when nothing does. Two rows are manager hubs:
 #     winget -> uv, python, powershell-7, git   (4 edges)
-#     uv     -> the two uv-world rows           (2 edges)
+#     uv     -> the three uv-world rows         (3 edges)
 #   A null `manager_ref` is a positive statement, not a gap. It says this
 #   dependency has no managing row — and because a null row says it for more
 #   than one reason, every null row MUST also carry `unmanaged_reason`, and
@@ -79,7 +79,7 @@
 #   compared for equality and nothing else. Do not order them, and do not infer
 #   newer/older from them.
 #
-#   `none` (the two uv worlds) says the row has NO scalar version of its own,
+#   `none` (the three uv worlds) says the row has NO scalar version of its own,
 #   so there is nothing here to order; its single verdict is
 #   `manager-delegated` and resolution runs through the existing `manager_ref`
 #   edge. It replaced an earlier `delegated` scheme by PM ruling on 2026-08-16,
@@ -292,6 +292,9 @@ dependencies:
       - source: "Gepetto/EC/device_agents/pyproject.toml"
         anchor: {key: "tool.uv.required-version"}
         field: "[tool.uv] required-version"
+      - source: "Gepetto/E3/assessment/pyproject.toml"
+        anchor: {key: "tool.uv.required-version"}
+        field: "[tool.uv] required-version"
     version_check:
       strategy: cli_regex
       bin: uv
@@ -300,12 +303,12 @@ dependencies:
     latest_source: "winget:astral-sh.uv"
     version_scheme: semver
     prerequisite_notes:
-      - "Manages both uv worlds; it is the only row that appears as a manager_ref."
+      - "Manages all three uv worlds; it is the only row that appears as a manager_ref."
       - "uvx ships in the same package directory and is not inventoried separately."
       - "INTERFACE RISK (BL-121 AP-4d): the per-world package projection depends on `uv tree --preview-features json-output --format json`, which uv itself declares experimental and whose schema may change without warning. It is the only uv interface this reporter parses structurally rather than reading an exit code from. The report carries the document's own schema.version on every run and a parse failure degrades to an unknown environment check, so a shape change surfaces as a stated fact rather than as a wrong package set — but a uv upgrade is the event that would trigger it, and this row is the one that tracks uv's version."
     aliases: ["astral-sh.uv", "uvx"]
     source_annotation: >
-      Declared as a floor in both worlds, never an exact pin. Rationale is
+      Declared as a floor in every world, never an exact pin. Rationale is
       recorded at Gepetto/EC/device_agents/FACT_SHEET.md (D28): winget keeps
       uv current and reproducibility comes from uv.lock, not from the uv binary
       version. Observation only — this manifest takes no position on it.
@@ -322,10 +325,16 @@ dependencies:
       - source: "Gepetto/EC/device_agents/.python-version"
         anchor: {whole_file: true}
         field: "interpreter pin, device-agent world"
+      - source: "Gepetto/E3/assessment/.python-version"
+        anchor: {whole_file: true}
+        field: "interpreter pin, assessment world"
       - source: "pyproject.toml"
         anchor: {key: "project.requires-python"}
         field: "[project] requires-python"
       - source: "Gepetto/EC/device_agents/pyproject.toml"
+        anchor: {key: "project.requires-python"}
+        field: "[project] requires-python"
+      - source: "Gepetto/E3/assessment/pyproject.toml"
         anchor: {key: "project.requires-python"}
         field: "[project] requires-python"
     # BL-133 AP-2, F1 repair. This was a bare `python`, resolved through PATH:
@@ -345,7 +354,7 @@ dependencies:
     latest_source: "winget:Python.Python.3.14"
     version_scheme: semver
     prerequisite_notes:
-      - "Base interpreter for both uv worlds; each world's .venv resolves against it."
+      - "Base interpreter for every uv world; each world's .venv resolves against it."
       - "The py launcher (Python.Launcher) is installed but is never consulted by repo code — since BL-132 AP-4 (D13) Gepetto/setup.ps1 has no system-Python step at all, and states so: uv provisions the interpreter each world pins. Not inventoried as its own row."
     aliases: ["Python.Python.3.14", "python3", "CPython"]
     source_annotation: >
@@ -678,7 +687,7 @@ dependencies:
     version_scheme: "none"
     prerequisite_notes:
       - "Synchronised by `uv sync --locked` (Gepetto/setup.ps1). The lock is authoritative; this row deliberately carries no package inventory."
-      - "One of the six dependency-contract files enumerated at Gepetto/E3/devtools/dep_surface.py, which is the repo's own authoritative definition of a dependency world."
+      - "One of the nine dependency-contract files enumerated at Gepetto/E3/devtools/dep_surface.py, which is the repo's own authoritative definition of a dependency world."
     aliases: ["gepetto-os", "world-1", "root world"]
     source_annotation: >
       Package-level truth belongs to uv.lock alone. Adding any package row to
@@ -719,12 +728,55 @@ dependencies:
     prerequisite_notes:
       - "Synchronised on the host by `uv sync --locked` (Gepetto/setup.ps1), and on the deployment target by Gepetto/EC/device_agents/deploy/remote/activate.sh."
       - "The device-side uv binary path is a deploy-time input, not a host property: <state_root>/deployment_targets.yaml, key `uv_bin`."
-      - "The other three of the six dependency-contract files at Gepetto/E3/devtools/dep_surface.py."
+      - "Three of the nine dependency-contract files at Gepetto/E3/devtools/dep_surface.py."
     aliases: ["gepetto-device-agent", "world-2", "device-agent world"]
     source_annotation: >
       Same no-package-rows rule as uv-world-root. This world is locked
       universally and carries linux-aarch64 wheels for the deployment target;
       that is a property of its lock, not of this manifest.
+
+  - id: uv-world-assessment
+    class: uv-world
+    manager_ref: uv
+    acquisition_kind: uv
+    world_id: assessment
+    install_location: "%GEPETTO_OS_ROOT%/Gepetto/E3/assessment"
+    declared_constraints:
+      # No anchor: the fact is the whole declaration block, not one value.
+      - source: "Gepetto/E3/assessment/pyproject.toml"
+        field: "[project] dependencies and [dependency-groups]"
+      - source: "Gepetto/E3/assessment/pyproject.toml"
+        anchor: {key: "project.requires-python"}
+        field: "[project] requires-python"
+      - source: "Gepetto/E3/assessment/pyproject.toml"
+        anchor: {key: "tool.uv.required-version"}
+        field: "[tool.uv] required-version"
+      - source: "Gepetto/E3/assessment/uv.lock"
+        anchor: {key: "requires-python"}
+        field: "resolved requires-python"
+      - source: "Gepetto/E3/assessment/.python-version"
+        anchor: {whole_file: true}
+        field: "interpreter pin"
+    # See uv-world-root: same AP-4c change, same reason.
+    version_check:
+      strategy: cli_regex
+      bin: "%GEPETTO_OS_ROOT%/Gepetto/E3/assessment/.venv/Scripts/python.exe"
+      args: ["--version"]
+      regex: '^Python (\d+\.\d+\.\d+)'
+    latest_source: null
+    # See uv-world-root: same reasoning, same scheme.
+    version_scheme: "none"
+    prerequisite_notes:
+      - "The Assessment Center's own dependency world (BL-147 AP-1b). Synchronised on the host by `uv sync --locked` run in Gepetto/E3/assessment (Gepetto/setup.ps1 step 11). It runs no service."
+      - "Gepetto itself is never installed into this world: it comes from PYTHONPATH, exactly as in the root world."
+      - "Declares all eight root `[project].dependencies` with identical specifiers, so the lock-parity tripwire at Gepetto/E3/devtools/tests/test_dep_surface.py can compare the two worlds mechanically."
+      - "The remaining three of the nine dependency-contract files at Gepetto/E3/devtools/dep_surface.py."
+    aliases: ["gepetto-assessment", "world-3", "assessment world"]
+    source_annotation: >
+      Same no-package-rows rule as uv-world-root. This world carries the
+      evaluation stack that left the root `assessment` group at BL-147 AP-1b,
+      including the two `[tool.uv.sources]` git entries; that is a property of
+      its pyproject and lock, not of this manifest.
 
   # --------------------------------------------------------------------
   # pm-tooling
@@ -896,7 +948,7 @@ watchlist:
   - id: httpx-transitive-retirement
     subject: null
     kind: transitive-retirement
-    condition: "nothing in the root resolution pulls httpx any more — today datasets, huggingface-hub, ifbench and inspect-ai each still do"
+    condition: "nothing in the Assessment world's resolution pulls httpx any more — the root resolution stopped at BL-147 AP-1b, which moved every puller there; today datasets, huggingface-hub, ifbench and inspect-ai each still do"
     rationale: >
       Own code moved to httpx2 and declares no httpx. What remains is
       entirely third-party pull-through, so the row cannot be retired by a

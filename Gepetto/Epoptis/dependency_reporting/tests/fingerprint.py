@@ -10,24 +10,25 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "The 14-field fingerprint of everything a dependency reporter could damage, in one place so every test that claims non-interference measures the same fourteen things."
+# Summary: "The 19-field fingerprint of everything a dependency reporter could damage, in one place so every test that claims non-interference measures the same nineteen things."
 # DocID: "5c1e83b7ad2f40c6be91d47f0a3e6b28"
 # Visibility: "Visible"
 # Calls: []
 # DependsOn: []
 # ---
-"""The 14-field machine-state fingerprint.
+"""The 19-field machine-state fingerprint.
 
 Extracted from ``test_live_smoke`` so the live smoke and the drift-fixture run
-measure the same fourteen things. A non-interference claim is only as good as
+measure the same nineteen things. A non-interference claim is only as good as
 the fields it watches, and the whole point of the incident that produced this
 list is that a fingerprint which watches the wrong fields reports NO DRIFT while
 a third of an environment disappears.
 
-Fields 9 and 10 are the ones that were missing then. uv removes ``Lib`` before
-it touches ``Scripts`` or ``pyvenv.cfg``, so a fingerprint built from the
-metadata files alone came back clean. Both worlds' ``site-packages`` listings
-are in the fingerprint now, and they stay in it.
+The ``site-packages`` fields are the ones that were missing then. uv removes
+``Lib`` before it touches ``Scripts`` or ``pyvenv.cfg``, so a fingerprint built
+from the metadata files alone came back clean. All three worlds' ``site-packages``
+listings are in the fingerprint now, and they stay in it. BL-147 AP-1b added the
+Assessment world's three files, venv config and listing: 14 -> 19.
 """
 
 from __future__ import annotations
@@ -49,16 +50,21 @@ GUARDED_FILES = (
     "Gepetto/EC/device_agents/pyproject.toml",
     "Gepetto/EC/device_agents/uv.lock",
     "Gepetto/EC/device_agents/.python-version",
+    "Gepetto/E3/assessment/pyproject.toml",
+    "Gepetto/E3/assessment/uv.lock",
+    "Gepetto/E3/assessment/.python-version",
 )
 
 GUARDED_VENVS = (
     ".venv/pyvenv.cfg",
     "Gepetto/EC/device_agents/.venv/pyvenv.cfg",
+    "Gepetto/E3/assessment/.venv/pyvenv.cfg",
 )
 
 GUARDED_SITE_PACKAGES = (
     ".venv/Lib/site-packages",
     "Gepetto/EC/device_agents/.venv/Lib/site-packages",
+    "Gepetto/E3/assessment/.venv/Lib/site-packages",
 )
 
 def _sha(path: Path) -> str | None:

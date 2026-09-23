@@ -76,6 +76,7 @@ import pytest
 from Gepetto.E3.quality import ExecutionContext, PrivilegeLevel, representative_catalog
 from Gepetto.E3.quality.execution import _FULL_PYTEST_SCOPE
 from Gepetto.E3.quality.member_coverage import member_selector, selector_matches_nodeid
+from Gepetto.E3.quality.worlds import WORLD_ROOTS, world_interpreter
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 INVENTORY_PATH = REPO_ROOT / "Gepetto" / "E3" / "devtools" / "ownership_inventory.json"
@@ -128,12 +129,10 @@ def declared(inventory) -> dict[str, str]:
     return flat
 
 
-@pytest.fixture(scope="module")
-def unowned() -> set[str]:
-    """Every collected node that no required Family member claims."""
+def _collect(python: str, *targets: str) -> tuple[set[str], subprocess.CompletedProcess]:
     completed = subprocess.run(
-        [sys.executable, "-m", "pytest", "--collect-only", "-q", "--no-header",
-         "-p", "no:cacheprovider", *_FULL_PYTEST_SCOPE],
+        [python, "-m", "pytest", "--collect-only", "-q", "--no-header",
+         "-p", "no:cacheprovider", *targets],
         cwd=str(REPO_ROOT), capture_output=True, text=True, check=False,
         env={**os.environ, "PYTHONPATH": str(REPO_ROOT)},
     )
@@ -142,10 +141,40 @@ def unowned() -> set[str]:
         for line in completed.stdout.splitlines()
         if _NODE.match(line.strip().replace("\\", "/"))
     }
+    return nodes, completed
+
+
+@pytest.fixture(scope="module")
+def unowned() -> set[str]:
+    """Every collected node that no required Family member claims.
+
+    BL-147 AP-1b. Two collections that partition the tree, exactly as Full pytest
+    and the world batches do: the root interpreter over `_FULL_PYTEST_SCOPE` with
+    every dependency-world root ignored (it cannot import them), and each world's
+    own interpreter over its root. A missing world venv FAILS the ratchet -- a
+    skip would let that world's nodes leave the ratchet without anyone noticing.
+    """
+    nodes, completed = _collect(
+        sys.executable, *_FULL_PYTEST_SCOPE,
+        *(f"--ignore={root}" for _world, root in sorted(WORLD_ROOTS.items())),
+    )
     assert len(nodes) > 1000, (
         "collection returned too few nodes; the ratchet would be vacuous.\n"
         f"stdout:\n{completed.stdout[-2000:]}\nstderr:\n{completed.stderr[-2000:]}"
     )
+    for world, root in sorted(WORLD_ROOTS.items()):
+        python = world_interpreter(Path(sys.executable).resolve(), world)
+        assert python.is_file(), (
+            f"the {world!r} world interpreter is not provisioned ({python}); its "
+            f"nodes under {root} cannot be ratcheted. Operator: `uv sync --locked` in {root}."
+        )
+        world_nodes, world_run = _collect(str(python), root)
+        assert world_nodes and all(n.startswith(root + "/") for n in world_nodes), (
+            f"{world!r} world collection is empty or strays outside {root}.\n"
+            f"stdout:\n{world_run.stdout[-2000:]}\nstderr:\n{world_run.stderr[-2000:]}"
+        )
+        assert not nodes & world_nodes
+        nodes |= world_nodes
     catalog = representative_catalog(context())
     selectors = [
         member_selector(member.id)

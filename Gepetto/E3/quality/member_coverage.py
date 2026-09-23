@@ -48,13 +48,22 @@ from .gepetto_node_trace import (
     progress_path,
 )
 from .identity import ContractError
+from .worlds import WORLD_MEMBER_PREFIXES, WORLD_PROVIDERS
 
 PLUGIN_DIR = Path(__file__).resolve().parent
 PYTEST_FAMILY_PROVIDERS = frozenset({
     PYTEST_PROVIDER, ELEVATED_PYTEST_PROVIDER, FULL_PYTEST_PROVIDER,
+    # BL-147 AP-1b: a dependency world runs pytest too, under its own interpreter.
+    *WORLD_PROVIDERS,
 })
 _ELEVATED_PREFIX = "pytest-elevated:"
 _PYTEST_PREFIX = "pytest:"
+#: Every member-id prefix that names a pytest selector. Each carries its colon,
+#: so no prefix is a prefix of another and the order is immaterial.
+_PYTEST_FAMILY_PREFIXES: tuple[str, ...] = (
+    _PYTEST_PREFIX, _ELEVATED_PREFIX,
+    *(f"{prefix}:" for prefix in WORLD_MEMBER_PREFIXES.values()),
+)
 
 
 def node_trace_path(plan: EvidencePlan, batch: ProviderBatch) -> Path:
@@ -144,15 +153,13 @@ def trace_path_from_argv(argv: Sequence[str]) -> Path | None:
 
 
 def member_selector(member_id: str) -> str:
-    """Strip the provider prefix. Elevated must be tested before ``pytest:``."""
-    if member_id.startswith(_ELEVATED_PREFIX):
-        selector = member_id[len(_ELEVATED_PREFIX):]
-    elif member_id.startswith(_PYTEST_PREFIX):
-        selector = member_id[len(_PYTEST_PREFIX):]
-    else:
+    """Strip the provider prefix (plain, elevated, or a dependency world's)."""
+    prefix = next((p for p in _PYTEST_FAMILY_PREFIXES if member_id.startswith(p)), None)
+    if prefix is None:
         raise ContractError(
             f"member {member_id!r} is not a pytest-family selector"
         )
+    selector = member_id[len(prefix):]
     if not selector:
         raise ContractError(f"member {member_id!r} has an empty selector")
     return selector.replace("\\", "/")
@@ -181,8 +188,7 @@ def member_selectors(batch: ProviderBatch) -> tuple[str, ...]:
     return tuple(
         member_selector(item.member_id)
         for item in batch.members
-        if item.member_id.startswith(_ELEVATED_PREFIX)
-        or item.member_id.startswith(_PYTEST_PREFIX)
+        if item.member_id.startswith(_PYTEST_FAMILY_PREFIXES)
     )
 
 
@@ -461,10 +467,7 @@ def plant_member_stubs(lane_root: Path) -> None:
                         encoding="utf-8",
                     )
                 continue
-            if not (
-                member_id.startswith(_ELEVATED_PREFIX)
-                or member_id.startswith(_PYTEST_PREFIX)
-            ):
+            if not member_id.startswith(_PYTEST_FAMILY_PREFIXES):
                 continue
             selector = member_selector(member_id)
             path_part, _, rest = selector.partition("::")

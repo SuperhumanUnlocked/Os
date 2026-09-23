@@ -34,8 +34,8 @@ from .contracts import (
     ObservationScope,
 )
 
-# The six dependency-contract artifacts, imported rather than restated. A second
-# copy of this list is how the catalog and the preflight guard would come to
+# The nine dependency-contract artifacts (three per uv world since BL-147
+# AP-1b), imported rather than restated. A second copy of this list is how the catalog and the preflight guard would come to
 # disagree about what a dependency contract is, so `dep_surface` stays the one
 # definition and the catalog reads it. Sorted here only because
 # `EvidenceFamily.triggers` is order-normalised anyway.

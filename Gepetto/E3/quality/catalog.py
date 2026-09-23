@@ -62,6 +62,13 @@ from .contracts import (
 )
 from .identity import ContractError, require_schema, require_text, strict_object
 from .node_test import NODE_TEST_PROVIDER
+from .worlds import (
+    ASSESSMENT_PYTEST_PROVIDER,
+    WORLD_MEMBER_PREFIXES,
+    WORLD_PROVIDERS,
+    world_interpreter_identity,
+    world_of_selector,
+)
 
 PYTEST_PROVIDER = "pytest"
 FULL_PYTEST_PROVIDER = "full_pytest"
@@ -196,6 +203,7 @@ class EvidenceCatalog:
             raise ContractError(f"catalog has no context for providers {missing_providers}")
 
         require_reachable_marker_exempt_evidence(self.families)
+        _require_world_placement(self.families)
 
         if not isinstance(self.owner_boundaries, tuple) or not all(
             isinstance(item, OwnerBoundary) for item in self.owner_boundaries
@@ -327,6 +335,45 @@ class EvidenceCatalog:
 
 
 
+def _require_world_placement(families: tuple[EvidenceFamily, ...]) -> None:
+    """BL-147 AP-1b, PL R2. A world root is run by its world's provider and nothing else.
+
+    Two halves, both needed. A root-world pytest selector under a world root would
+    be collected by the root interpreter, which lacks that world's packages -- and
+    Full pytest `--ignore`s the root, so it would also silently stop running. A
+    world selector outside its root would run foreign tests in the wrong venv.
+    """
+    root_world = (PYTEST_PROVIDER, ELEVATED_PYTEST_PROVIDER)
+    for family in families:
+        for member in family.members:
+            if member.provider not in root_world and member.provider not in WORLD_PROVIDERS:
+                continue
+            prefix = WORLD_MEMBER_PREFIXES.get(member.provider)
+            if prefix is not None and not member.id.startswith(prefix + ":"):
+                raise ContractError(
+                    f"member {member.id!r} of {family.id!r} does not carry the "
+                    f"{prefix!r} prefix its provider requires"
+                )
+            world = world_of_selector(member.id.partition(":")[2])
+            if WORLD_PROVIDERS.get(member.provider) != world:
+                raise ContractError(
+                    f"member {member.id!r} of {family.id!r}: provider "
+                    f"{member.provider!r} may not select a path in world {world or 'root'!r}"
+                )
+
+
+def _assessment_member(
+    selector: str,
+    role: MemberRole = MemberRole.ORACLE,
+    derivation: MemberDerivation = MemberDerivation.INDEPENDENT,
+) -> EvidenceMember:
+    """A member run by the Assessment world's interpreter (BL-147 AP-1b)."""
+    return EvidenceMember(
+        f"{WORLD_MEMBER_PREFIXES[ASSESSMENT_PYTEST_PROVIDER]}:{selector}",
+        ASSESSMENT_PYTEST_PROVIDER, role, derivation,
+    )
+
+
 def _pytest_member(
     selector: str,
     role: MemberRole = MemberRole.ORACLE,
@@ -382,7 +429,8 @@ def _assessment_families() -> tuple[EvidenceFamily, ...]:
                 contract_tests,
             ),
             EdgeQuality.EXPLICIT,
-            (_pytest_member(contract_tests),),
+            # BL-147 AP-1b: runs in the Assessment dependency world.
+            (_assessment_member(contract_tests),),
             fallback="OWNER:E3",
             # BL-138 AP-10 WO-A. `CROSS` by fail-closed default, not by choice:
             # nothing under `Gepetto/E3/assessment/` is reached by either the
@@ -524,6 +572,18 @@ def representative_catalog(required_context: ExecutionContext) -> EvidenceCatalo
             ),
             ProviderContext(POWERSHELL_SMOKE_PROVIDER, required_context),
             ProviderContext(NODE_TEST_PROVIDER, required_context),
+            # BL-147 AP-1b. The same context with the world's interpreter, derived
+            # from the root one, so the digest stays a function of one context.
+            ProviderContext(
+                ASSESSMENT_PYTEST_PROVIDER,
+                replace(
+                    required_context,
+                    interpreter_identity=world_interpreter_identity(
+                        required_context.interpreter_identity,
+                        WORLD_PROVIDERS[ASSESSMENT_PYTEST_PROVIDER],
+                    ),
+                ),
+            ),
         ),
         owner_boundaries=(
             OwnerBoundary(

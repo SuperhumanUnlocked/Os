@@ -90,6 +90,7 @@ from Gepetto.E3.quality.tests import (
     assert_global_substitution_shape,
     marker_exempt_members,
 )
+from Gepetto.E3.quality.worlds import pytest_provider_for
 
 EXPECTED_IDS = (
     "dev.lane_provenance",
@@ -330,7 +331,7 @@ class TestDevInfraPlanning:
         )
         for plan in (unknown, structural):
             assert {batch.provider for batch in plan.batches} == {
-                "full_pytest", "pytest_elevated", "node_test"
+                "full_pytest", "pytest_elevated", "node_test", "pytest_assessment"
             }
             assert_global_substitution_shape(catalog, plan)
 
@@ -344,8 +345,10 @@ class TestDevInfraPlanning:
         contained = plan_development(changeset(complete, entry(path)), complete)
         assert contained.requested_gate is GateLevel.T2
         assert set(contained.family_ids) == set(complete.boundary("E3").blocking_family_ids)
+        # BL-147 AP-1b: the E3 boundary blocks on the assessment Families, which
+        # run in their own dependency world.
         assert {batch.provider for batch in contained.batches} == {
-            "pytest", "pytest_elevated"
+            "pytest", "pytest_elevated", "pytest_assessment"
         }
         assert not any(batch.provider == "full_pytest" for batch in contained.batches)
 
@@ -356,13 +359,16 @@ class TestDependencyContractMapping:
 
     What these assertions protect is a *bounded* plan, not a *small* one. The two
     Families named here prove that the dependency-maintenance control surface and
-    both uv worlds still read consistently. They prove nothing about whether the
+    all three uv worlds still read consistently. They prove nothing about whether the
     versions a lock moved are safe for their consumers: that breadth comes from
     the dependency-change process and the Test Scope Envelope it gets approved,
     never from the changed path.
     """
 
-    LOCKFILES = ("uv.lock", "Gepetto/EC/device_agents/uv.lock")
+    # BL-147 AP-1b: the Assessment Center's world is the third.
+    LOCKFILES = (
+        "uv.lock", "Gepetto/EC/device_agents/uv.lock", "Gepetto/E3/assessment/uv.lock",
+    )
 
     def test_the_catalog_reads_the_one_dependency_contract_set(self, catalog):
         # Imported from `dep_surface`, never restated: a second copy is how the
@@ -386,14 +392,27 @@ class TestDependencyContractMapping:
             ".python-version",
             "Gepetto/EC/device_agents/pyproject.toml",
             "Gepetto/EC/device_agents/.python-version",
+            "Gepetto/E3/assessment/pyproject.toml",
+            "Gepetto/E3/assessment/.python-version",
         } & set(reporting.triggers)
 
     # The device-agent lockfile also sits inside the `EC.DeviceAgents` capability
     # registered in BL-138 AP-3b, so it selects that Family too. What this class
     # protects is a BOUNDED plan, not a small one (see the class docstring): the
     # gate stays T1, no reason is recorded, nothing falls back to full pytest.
+    #
+    # BL-147 AP-1b, PL R3. The Assessment world declares the root runtime
+    # dependencies itself, so the ROOT lock re-runs the assessment evidence too
+    # (an exact `uv.lock` trigger), and its own lock lies inside the
+    # `Gepetto/E3/assessment/**` prefix.
     EXPECTED_LOCKFILE_FAMILIES = {
         "uv.lock": (
+            "assessment.evaluation_pipeline",
+            "dev.dependency_surface_preflight",
+            "epoptis.dependency_reporting",
+        ),
+        "Gepetto/E3/assessment/uv.lock": (
+            "assessment.evaluation_pipeline",
             "dev.dependency_surface_preflight",
             "epoptis.dependency_reporting",
         ),
@@ -409,7 +428,7 @@ class TestDependencyContractMapping:
     def test_a_lockfile_change_is_bounded_to_its_declared_families(
         self, catalog, path, kind
     ):
-        """MUST A. Both lockfiles, both change kinds, no UNMAPPED_CHANGED_PATH."""
+        """MUST A. Every lockfile, both change kinds, no UNMAPPED_CHANGED_PATH."""
         plan = plan_development(changeset(catalog, entry(path, kind=kind)), catalog)
         assert plan.requested_gate is GateLevel.T1
         assert plan.family_ids == self.EXPECTED_LOCKFILE_FAMILIES[path]
@@ -417,12 +436,13 @@ class TestDependencyContractMapping:
         assert plan.triggered_family_ids == plan.family_ids
         assert not any(batch.provider == "full_pytest" for batch in plan.batches)
 
-    def test_both_lockfiles_together_stay_bounded(self, catalog):
+    def test_all_lockfiles_together_stay_bounded(self, catalog):
         plan = plan_development(
             changeset(catalog, *(entry(path) for path in self.LOCKFILES)), catalog
         )
         assert plan.requested_gate is GateLevel.T1
         assert plan.family_ids == (
+            "assessment.evaluation_pipeline",
             "dev.dependency_surface_preflight",
             "ec_device_agents.target_launch_contract",
             "epoptis.dependency_reporting",
@@ -435,6 +455,8 @@ class TestDependencyContractMapping:
             "Gepetto/EC/device_agents/pyproject.toml",
             ".python-version",
             "Gepetto/EC/device_agents/.python-version",
+            "Gepetto/E3/assessment/pyproject.toml",
+            "Gepetto/E3/assessment/.python-version",
         ],
     )
     def test_the_other_dependency_contract_artifacts_are_bounded_to_the_preflight(
@@ -453,6 +475,8 @@ class TestDependencyContractMapping:
         expected = ("dev.dependency_surface_preflight",)
         if path.startswith("Gepetto/EC/device_agents/"):
             expected = expected + ("ec_device_agents.target_launch_contract",)
+        if path.startswith("Gepetto/E3/assessment/"):
+            expected = expected + ("assessment.evaluation_pipeline",)
         assert plan.family_ids == tuple(sorted(expected))
         assert plan.reasons == ()
 
@@ -504,9 +528,11 @@ class TestAssessmentContractMapping:
             "Gepetto/E3/assessment/contracts.py",
             "Gepetto/E3/assessment/tests/test_contracts.py",
         )
+        # BL-147 AP-1b: executed by the Assessment dependency world.
         assert tuple(member.id for member in family.members) == (
-            "pytest:Gepetto/E3/assessment/tests/test_contracts.py",
+            "pytest-assessment:Gepetto/E3/assessment/tests/test_contracts.py",
         )
+        assert {member.provider for member in family.members} == {"pytest_assessment"}
 
     def test_known_assessment_contract_surface_is_bounded_t1(self, catalog):
         plan = plan_development(changeset(
@@ -530,8 +556,11 @@ class TestAssessmentContractMapping:
             "dev.ownership_ratchet",
         )
         assert plan.reasons == ()
-        assert len(plan.batches) == 1
-        assert plan.batches[0].provider == "pytest"
+        # BL-147 AP-1b: the assessment evidence runs in its own world; only the
+        # ratchet (a devinfra oracle over the root collection) stays plain pytest.
+        assert sorted(batch.provider for batch in plan.batches) == [
+            "pytest", "pytest_assessment",
+        ]
 
     def test_a_future_assessment_file_is_bounded_not_global(self, catalog):
         """The registration, stated as the behaviour change it is.
@@ -551,7 +580,7 @@ class TestAssessmentContractMapping:
         ), catalog)
         assert plan.requested_gate is GateLevel.T1
         assert plan.family_ids == ("assessment.evaluation_pipeline",)
-        assert [batch.provider for batch in plan.batches] == ["pytest"]
+        assert [batch.provider for batch in plan.batches] == ["pytest_assessment"]
 
     def test_a_structurally_named_assessment_addition_still_escalates(self, catalog):
         """The fail-closed half the registration keeps.
@@ -573,7 +602,7 @@ class TestAssessmentContractMapping:
             reason.code for reason in plan.reasons
         }
         assert {batch.provider for batch in plan.batches} == {
-            "full_pytest", "pytest_elevated", "node_test"
+            "full_pytest", "pytest_elevated", "node_test", "pytest_assessment"
         }
         assert_global_substitution_shape(catalog, plan)
 
@@ -1109,9 +1138,14 @@ class TestDirectoryScopedFamilies:
             required = tuple(member for member in family.members if member.required)
             assert required
             for member in required:
-                assert member.provider == "pytest"
+                # BL-147 AP-1b: plain pytest, or the Assessment world's provider
+                # for the one scoped tree that runs there.
+                selector = member.id.partition(":")[2]
+                assert (member.provider, member.id.partition(":")[0]) == (
+                    pytest_provider_for(selector)
+                )
                 # Selectors are file, directory, or `<file>::<test>` node ids.
-                assert Path(member.id.removeprefix("pytest:").partition("::")[0]).exists()
+                assert Path(selector.partition("::")[0]).exists()
 
     def test_drill_family_enumerates_the_drill_modules_and_not_the_session_guard(
         self, catalog
@@ -2031,7 +2065,7 @@ class TestSelectionProvenance:
         assert process_families(catalog) <= set(plan.family_ids)
         assert process_families(catalog) & set(plan.triggered_family_ids) == set()
         assert {batch.provider for batch in plan.batches} == {
-            "pytest_elevated", "full_pytest", "node_test"
+            "pytest_elevated", "full_pytest", "node_test", "pytest_assessment"
         }
         assert not any(batch.provider == "pytest" for batch in plan.batches)
         assert_global_substitution_shape(catalog, plan)

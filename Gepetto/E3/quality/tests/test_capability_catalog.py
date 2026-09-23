@@ -73,6 +73,8 @@ from Gepetto.E3.quality import (
     representative_catalog,
     trigger_matches,
 )
+from Gepetto.E3.quality.member_coverage import member_selector
+from Gepetto.E3.quality.worlds import pytest_provider_for
 from Gepetto.E3.quality.catalog_capabilities import (
     CAPABILITY_FAMILY_IDS,
     CAPABILITY_PREFIXES,
@@ -384,11 +386,13 @@ class TestCompletenessPartition:
         """
         prefix, root, _ = CAPABILITIES[owner]
         for member in consumers(catalog, owner):
-            path = member.id.removeprefix("pytest:").replace("\\", "/")
+            path = member_selector(member.id)
             assert not path.startswith(prefix) and path != root, (owner, path)
             assert member.derivation is MemberDerivation.INDEPENDENT
             assert member.required
-            assert member.provider == "pytest"
+            # BL-147 AP-1b: a caller suite under a dependency-world root runs in
+            # that world; every other caller is plain pytest.
+            assert (member.provider, member.id.partition(":")[0]) == pytest_provider_for(path)
             assert Path(REPO_ROOT / path.split("::", 1)[0]).exists(), path
 
     @pytest.mark.parametrize("owner", OWNERS)
@@ -485,7 +489,13 @@ class TestContainment:
     def test_a_bounded_plan_selects_one_ordinary_pytest_batch(self, catalog, owner):
         prefix = CAPABILITIES[owner][0]
         plan = plan_for(catalog, [f"{prefix}service.py"])
-        assert [batch.provider for batch in plan.batches] == ["pytest"]
+        # One ordinary batch, plus the Assessment world's when the capability
+        # binds a caller suite that lives there (BL-147 AP-1b).
+        world = sorted({
+            member.provider for member in consumers(catalog, owner)
+            if member.provider != "pytest"
+        })
+        assert sorted(batch.provider for batch in plan.batches) == sorted(["pytest", *world])
 
     @pytest.mark.parametrize("owner", OWNERS)
     def test_a_structurally_named_new_file_still_broadens(self, catalog, owner):

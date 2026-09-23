@@ -10,7 +10,7 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "One live run against the real host proving the report succeeds, that both worlds are observed with three checks each, and that all fourteen fingerprinted surfaces are byte-identical before and after."
+# Summary: "One live run against the real host proving the report succeeds, that all three worlds are observed with three checks each, and that all nineteen fingerprinted surfaces are byte-identical before and after."
 # DocID: "38fd44ad0a429d41771558ecd18ed8d6"
 # Visibility: "Visible"
 # Calls: []
@@ -80,7 +80,7 @@ def test_live_run_observes_both_worlds_with_three_checks_each(tmp_path):
     """The AP-4c shape: a world is three observations, not one echoed pin."""
     report = generate_report(repo_root=REPO_ROOT, cache_dir=tmp_path / "cache")
     worlds = [o for o in report["observations"] if o["world_state"]]
-    assert {o["id"] for o in worlds} == {"uv-world-root", "uv-world-device-agents"}
+    assert {o["id"] for o in worlds} == {"uv-world-root", "uv-world-device-agents", "uv-world-assessment"}
 
     for obs in worlds:
         state = obs["world_state"]
@@ -113,12 +113,15 @@ def test_live_run_observes_the_declared_packages_upstream(tmp_path):
     """
     report = generate_report(repo_root=REPO_ROOT)
     worlds = {o["id"]: o for o in report["observations"] if o["direct_declarations"] is not None}
-    assert set(worlds) == {"uv-world-root", "uv-world-device-agents"}
+    assert set(worlds) == {"uv-world-root", "uv-world-device-agents", "uv-world-assessment"}
     # 24 -> 27 at BL-161 AP-2: the DT2 provisioning superset adds `hypothesis`,
     # `z3-solver` and `ifbench` to the `assessment` group. `ifevalcode` adds none --
     # it is an extra on the `inspect-evals` declaration that was already there.
-    assert len(worlds["uv-world-root"]["direct_declarations"]) == 27
+    # 27 -> 20 at BL-147 AP-1b: that group left the root and became the Assessment
+    # world, which declares 18 (its seven, the eight root runtime names, three dev).
+    assert len(worlds["uv-world-root"]["direct_declarations"]) == 20
     assert len(worlds["uv-world-device-agents"]["direct_declarations"]) == 7
+    assert len(worlds["uv-world-assessment"]["direct_declarations"]) == 18
 
     for observation in worlds.values():
         for declaration in observation["direct_declarations"]:
@@ -236,7 +239,7 @@ def test_live_report_carries_the_runtime_context_block(tmp_path):
     context = report["runtime_context"]
 
     worlds = {r["world_id"] for r in context["governed_runtimes"]}
-    assert worlds == {"root", "device-agents"}
+    assert worlds == {"root", "device-agents", "assessment"}
     for runtime in context["governed_runtimes"]:
         assert runtime["observation_status"] == STATUS_OK
         assert runtime["interpreter_version"]

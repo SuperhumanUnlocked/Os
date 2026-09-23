@@ -41,6 +41,7 @@ from Gepetto.E3.quality import (
     representative_catalog,
 )
 from Gepetto.E3.quality.node_test import run_node
+from Gepetto.E3.quality.worlds import WORLD_PROVIDERS
 from Gepetto.E3.quality.member_coverage import (
     plant_member_stubs,
     write_covering_trace_from_argv,
@@ -142,6 +143,7 @@ _MIRRORED = (
     "Gepetto/E3/quality/gepetto_node_trace.py",
     "Gepetto/E3/quality/member_coverage.py",
     "Gepetto/E3/quality/node_test.py",
+    "Gepetto/E3/quality/worlds.py",
     "Gepetto/E3/quality/source.py",
     "Gepetto/E3/quality/integration.py",
 )
@@ -554,9 +556,13 @@ class Lanes:
 
     def write_passing_bundle(self, plan_path, *, omit_provider=None):
         plan = EvidencePlan.from_dict(json.loads(plan_path.read_text(encoding="utf-8")))
+        # The catalog is a function of the ROOT context. A dependency-world batch
+        # carries the derived world interpreter instead (BL-147 AP-1b), so it must
+        # never be the one the catalog is rebuilt from.
         standard = next(
             batch.required_context for batch in plan.batches
             if batch.required_context.privilege is PrivilegeLevel.STANDARD
+            and batch.provider not in WORLD_PROVIDERS
         )
         catalog = representative_catalog(standard)
         policy = IntegrationPolicy(self.payload()["policy"])

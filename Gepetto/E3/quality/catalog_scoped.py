@@ -38,6 +38,7 @@ from .contracts import (
     MemberRole,
     ObservationScope,
 )
+from .worlds import ASSESSMENT_PYTEST_PROVIDER, WORLD_MEMBER_PREFIXES
 
 PYTEST_PROVIDER = "pytest"
 
@@ -168,6 +169,9 @@ def _family(
     non_vacuity_required: bool = False,
     extra_triggers: tuple[str, ...] = (),
     wiring: tuple[str, ...] = (),
+    # BL-147 AP-1b. Selectors the Assessment dependency world executes -- same
+    # ORACLE role, a different interpreter (`worlds.py`).
+    assessment_selectors: tuple[str, ...] = (),
     # BL-138 AP-10 WO-A. This module is the one with no majority: five of its
     # eight Families are CROSS, two DEVINFRA and one PRODUCT, so the category is
     # required per call rather than defaulted. `tests/test_evidence_category.py`
@@ -208,6 +212,15 @@ def _family(
         non_vacuity_required=non_vacuity_required,
         members=(
             *(_member(selector) for selector in selectors),
+            *(
+                EvidenceMember(
+                    f"{WORLD_MEMBER_PREFIXES[ASSESSMENT_PYTEST_PROVIDER]}:{selector}",
+                    ASSESSMENT_PYTEST_PROVIDER,
+                    MemberRole.ORACLE,
+                    MemberDerivation.INDEPENDENT,
+                )
+                for selector in assessment_selectors
+            ),
             *(_member(selector, MemberRole.WIRING) for selector in wiring),
             *(
                 _member(selector, deselected_markers=("process",))
@@ -282,7 +295,15 @@ def scoped_families() -> tuple[EvidenceFamily, ...]:
             # measured 0 of 191 nodes `live` or `process` -- so this member
             # attests exactly what it executes, which is what forced
             # `epoptis.dependency_reporting` to enumerate instead.
-            ("Gepetto/E3/assessment",),
+            (),
+            # BL-147 AP-1b. The whole tree runs in the Assessment dependency world:
+            # its modules import packages the root venv no longer carries.
+            assessment_selectors=("Gepetto/E3/assessment",),
+            # PL R3. The Assessment world declares the root runtime dependencies
+            # itself, so a root lock move is a statement about packages this tree
+            # also runs on: it re-runs this evidence, and the lock-parity tripwire
+            # in `dev.dependency_surface_preflight` refuses a divergence.
+            extra_triggers=("uv.lock",),
                     # BL-138 AP-10 WO-A. Neither region reaches `Gepetto/E3/assessment/`, and this Family's own
             # tests import product modules. Unclassifiable is CROSS (6.7).
             evidence_category=EvidenceCategory.CROSS,
@@ -397,7 +418,7 @@ def scoped_families() -> tuple[EvidenceFamily, ...]:
         ),
         _family(
             "epoptis.dependency_reporting",
-            "Dependency observation, declaration loading, world state, and rendering stay contract-bound and free of observation interference; a lockfile change re-proves declaration truth, lock currency, environment population and interpreter conformity in both worlds, and proves nothing about the consumer impact of the versions it moved.",
+            "Dependency observation, declaration loading, world state, and rendering stay contract-bound and free of observation interference; a lockfile change re-proves declaration truth, lock currency, environment population and interpreter conformity in every uv world, and proves nothing about the consumer impact of the versions it moved.",
             "dependency_reporting",
             "Gepetto/Epoptis/dependency_reporting",
             # One directory, holding every offline test in the package and no
@@ -405,8 +426,8 @@ def scoped_families() -> tuple[EvidenceFamily, ...]:
             # trigger is the whole package root) and claimed by no member, which
             # is the honest statement: its nodes never run in a gate.
             (_REPORTING_TESTS,),
-            # The two lockfiles, exactly — not the whole dependency-contract set.
-            # This Family answers "do both worlds still read consistently", and a
+            # The lockfiles, exactly — one per uv world, not the whole dependency-
+            # contract set. This Family answers "do the worlds still read consistently", and a
             # lock is the file that decides that: `test_world_state.py` checks lock
             # currency, environment population and interpreter conformity, and
             # `test_declarations.py` checks declaration truth against the real

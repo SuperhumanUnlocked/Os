@@ -11,7 +11,7 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "Reports whether a git ref range touches a tracked dependency contract of either dependency world. Read-only; git access goes through an injectable runner."
+# Summary: "Reports whether a git ref range touches a tracked dependency contract of any of the three dependency worlds. Read-only; git access goes through an injectable runner."
 # DocID: "devtools-dep-surface-001"
 # Visibility: "Visible"
 # Calls: []
@@ -22,7 +22,7 @@
 A NORMAL BL may not modify a dependency contract; doing so silently is what
 this detects. Touching ``uv.lock`` is NOT the criterion — a ``pyproject.toml``
 or ``.python-version`` change regenerates the lock indirectly, so each of the
-six tracked files is a verdict on its own.
+nine tracked files is a verdict on its own.
 """
 from __future__ import annotations
 
@@ -35,7 +35,7 @@ CLEAN = "CLEAN"
 UNDECLARED = "UNDECLARED_DEPENDENCY_MAINTENANCE"
 
 # Repo-relative, forward-slash (git's own output form). One triple per
-# dependency world; both worlds are equally load-bearing.
+# dependency world; all three worlds are equally load-bearing.
 ROOT_WORLD: tuple[str, ...] = (
     "pyproject.toml",
     "uv.lock",
@@ -46,7 +46,16 @@ DEVICE_AGENT_WORLD: tuple[str, ...] = (
     "Gepetto/EC/device_agents/uv.lock",
     "Gepetto/EC/device_agents/.python-version",
 )
-DEPENDENCY_CONTRACT_FILES: frozenset[str] = frozenset(ROOT_WORLD + DEVICE_AGENT_WORLD)
+# BL-147 AP-1b. The Assessment Center's own world. Under the same `Maintenance`
+# guard as the other two from the day it exists (PL ruling, WO-1b-B).
+ASSESSMENT_WORLD: tuple[str, ...] = (
+    "Gepetto/E3/assessment/pyproject.toml",
+    "Gepetto/E3/assessment/uv.lock",
+    "Gepetto/E3/assessment/.python-version",
+)
+DEPENDENCY_CONTRACT_FILES: frozenset[str] = frozenset(
+    ROOT_WORLD + DEVICE_AGENT_WORLD + ASSESSMENT_WORLD
+)
 
 DEFAULT_BASE_REF = "master"
 

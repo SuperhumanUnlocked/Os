@@ -38,7 +38,7 @@ names is a table nobody reads, and a report nobody reads reports nothing.
 it.
 
 **The direct-declaration table is not lossy, and the contrast is the design.**
-Every direct declaration in both uv worlds — each one a line somebody wrote and
+Every direct declaration in every uv world — each one a line somebody wrote and
 can change — is printed, because those are the only rows on the page anyone can
 act on, and the ones that could not be observed get a second list saying why
 rather than an unexplained dash. The counts are not restated here: they move

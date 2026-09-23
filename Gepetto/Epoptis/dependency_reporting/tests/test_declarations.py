@@ -76,12 +76,13 @@ def test_pep440_is_the_only_scheme_added():
     assert declared == {"semver", "calver", "opaque", "digest", "os-build", "none", "pep440"}
 
 
-def test_no_manifest_row_uses_pep440_and_both_worlds_stay_none():
+def test_no_manifest_row_uses_pep440_and_all_three_worlds_stay_none():
     """A world has no scalar version to order, and pep440 does not change that."""
     manifest = load_manifest(REAL_MANIFEST)
     assert not [r for r in manifest.rows if r["version_scheme"] == "pep440"]
     worlds = [r for r in manifest.rows if r["class"] == "uv-world"]
-    assert len(worlds) == 2
+    # BL-147 AP-1b: 2 -> 3, the Assessment Center's own world.
+    assert len(worlds) == 3
     for row in worlds:
         assert row["version_scheme"] == "none"
         assert manifest.comparison_caps(row["version_scheme"]) == frozenset({"manager-delegated"})
@@ -189,7 +190,7 @@ assessment = ["openai>=2.45.0"]
 
 
 def test_the_real_worlds_declare_the_counts_the_work_order_states(tmp_path):
-    """24 and 7. A drift in either is a change nobody announced.
+    """20, 7 and 18. A drift in any of them is a change nobody announced.
 
     The root split moved once, and it was announced: BL-138 AP-7a promoted
     `psutil` from `[dependency-groups] dev` to `[project] dependencies` so the
@@ -223,14 +224,25 @@ def test_the_real_worlds_declare_the_counts_the_work_order_states(tmp_path):
     `ifbench` to `assessment`, so the root total goes 24 -> 27 and that group 4 -> 7.
     `ifevalcode` moves no count -- it is an extra on the `inspect-evals` declaration
     that was already there. The device world is untouched by the wave (P2).
+
+    BL-147 AP-1b split the world: the root `assessment` group left the root
+    pyproject entirely and became the Assessment Center's own world at
+    Gepetto/E3/assessment, so the root total goes 27 -> 20 and the group is gone.
+    That world declares 18: the seven former `assessment` names, all eight root
+    `[project].dependencies` with identical specifiers (the lock-parity tripwire
+    compares them), and a three-name `dev` group. The device world is untouched.
     """
     root = dec.enumerate_declarations(REPO_ROOT)
     device = dec.enumerate_declarations(REPO_ROOT / "Gepetto" / "EC" / "device_agents")
-    assert len(root) == 27
+    assessment = dec.enumerate_declarations(REPO_ROOT / "Gepetto" / "E3" / "assessment")
+    assert len(root) == 20
     assert len(device) == 7
     assert len([d for d in root if d.group is None]) == 8
     assert len([d for d in root if d.group == "dev"]) == 12
-    assert len([d for d in root if d.group == "assessment"]) == 7
+    assert not [d for d in root if d.group == "assessment"]
+    assert len(assessment) == 18
+    assert len([d for d in assessment if d.group is None]) == 15
+    assert len([d for d in assessment if d.group == "dev"]) == 3
 
 
 def test_a_group_include_table_is_not_mistaken_for_a_declaration(tmp_path):
@@ -267,16 +279,23 @@ def test_a_world_without_a_pyproject_yields_nothing_rather_than_raising(tmp_path
 # carries no tags, so DT2's INSTALL disposition can only be met by a Git address
 # pinned to a commit SHA. Announced here deliberately -- that is what this table
 # is for.
+# BL-147 AP-1b moved both sources, with the declarations they address, from the
+# root pyproject into the Assessment world's, so the key moved with them and the
+# root world now keeps the unqualified guard too.
 _NON_DEFAULT_INDEX = {
-    REPO_ROOT: {
+    REPO_ROOT / "Gepetto" / "E3" / "assessment": {
         "instruction-following-eval": dec.INDEX_UV_SOURCE,
         "ifbench": dec.INDEX_UV_SOURCE,
     },
 }
 
 
-def test_both_real_worlds_resolve_to_the_default_index():
-    for world in (REPO_ROOT, REPO_ROOT / "Gepetto" / "EC" / "device_agents"):
+def test_every_real_world_resolves_to_the_default_index():
+    for world in (
+        REPO_ROOT,
+        REPO_ROOT / "Gepetto" / "EC" / "device_agents",
+        REPO_ROOT / "Gepetto" / "E3" / "assessment",
+    ):
         expected_exceptions = _NON_DEFAULT_INDEX.get(world, {})
         matched: set[str] = set()
         for declaration in dec.enumerate_declarations(world):
@@ -587,9 +606,11 @@ def test_no_transitive_package_is_ever_asked_or_given_a_verdict(tmp_path):
         world_observer=NullWorldObserver(),
     )
 
-    declared = {d.name for d in dec.enumerate_declarations(REPO_ROOT)} | {
-        d.name for d in dec.enumerate_declarations(REPO_ROOT / "Gepetto" / "EC" / "device_agents")
-    }
+    declared = (
+        {d.name for d in dec.enumerate_declarations(REPO_ROOT)}
+        | {d.name for d in dec.enumerate_declarations(REPO_ROOT / "Gepetto" / "EC" / "device_agents")}
+        | {d.name for d in dec.enumerate_declarations(REPO_ROOT / "Gepetto" / "E3" / "assessment")}
+    )
     assert set(stub.asked) <= declared
     for transitive in ("anyio", "starlette", "certifi", "botocore"):
         assert transitive not in stub.asked, transitive
@@ -652,15 +673,19 @@ def test_an_offline_run_reports_every_declaration_as_unknown_with_a_reason(tmp_p
 
     declarations = [d for o in report["observations"] for d in (o["direct_declarations"] or [])]
     # BL-161 AP-2: 31 -> 34 = root 27 + device 7 (DT2 superset, root only).
-    assert len(declarations) == 34
+    # BL-147 AP-1b: 34 -> 45 = root 20 + device 7 + assessment 18. The seven
+    # former root `assessment` names moved; the eight root runtime names and a
+    # three-name `dev` group are declared again in the Assessment world.
+    assert len(declarations) == 45
     for d in declarations:
         assert d["comparison_upstream"] == "unknown"
         assert d["observation_status"] != "ok", d["name"]
         assert d["upstream_error"], d["name"]
 
     counts = report["run"]["direct_declaration_counts"]
-    assert counts["uv-world-root"]["unknown"] == 27
+    assert counts["uv-world-root"]["unknown"] == 20
     assert counts["uv-world-device-agents"]["unknown"] == 7
+    assert counts["uv-world-assessment"]["unknown"] == 18
 
 
 def test_the_declaration_axis_carries_no_forbidden_decision_terms(tmp_path):

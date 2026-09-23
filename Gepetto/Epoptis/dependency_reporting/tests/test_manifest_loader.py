@@ -338,11 +338,12 @@ def test_scheme_none_is_declared_and_delegates():
     assert "delegated" not in {e["value"] for e in manifest.meta["version_schemes"]}
 
 
-def test_both_uv_worlds_carry_scheme_none_and_a_manager():
+def test_every_uv_world_carries_scheme_none_and_a_manager():
     """The two halves of the ruling: no own scheme, resolution via manager_ref."""
     manifest = load_manifest(REAL_MANIFEST)
     worlds = [r for r in manifest.rows if r["class"] == "uv-world"]
-    assert len(worlds) == 2
+    # BL-147 AP-1b: 2 -> 3, the Assessment Center's own world.
+    assert len(worlds) == 3
     for row in worlds:
         assert row["version_scheme"] == "none", row["id"]
         assert isinstance(row["version_scheme"], str), row["id"]  # not YAML null

@@ -112,6 +112,7 @@ MIRRORED_MODULES: tuple[str, ...] = (
     "Gepetto/E3/quality/gepetto_node_trace.py",
     "Gepetto/E3/quality/member_coverage.py",
     "Gepetto/E3/quality/node_test.py",
+    "Gepetto/E3/quality/worlds.py",
     "Gepetto/E3/quality/planner.py",
     "Gepetto/E3/quality/source.py",
 )

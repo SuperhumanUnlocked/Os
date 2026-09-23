@@ -107,6 +107,7 @@ from .contracts import (
     MemberRole,
     ObservationScope,
 )
+from .worlds import pytest_provider_for
 
 PYTEST_PROVIDER = "pytest"
 
@@ -227,10 +228,12 @@ def _capability_family(
                 MemberRole.ORACLE,
                 MemberDerivation.INDEPENDENT,
             ),
+            # BL-147 AP-1b: a caller suite under a world root runs in that world
+            # (`worlds.pytest_provider_for`); every other caller stays plain pytest.
             *(
                 EvidenceMember(
-                    f"pytest:{selector}",
-                    PYTEST_PROVIDER,
+                    f"{pytest_provider_for(selector)[1]}:{selector}",
+                    pytest_provider_for(selector)[0],
                     MemberRole.WIRING,
                     MemberDerivation.INDEPENDENT,
                 )

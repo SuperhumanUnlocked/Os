@@ -44,7 +44,9 @@ _SEAM_SYMBOLS = frozenset({
     "_expected_version",
     "make_auto_snapshot_hook",
 })
-_EXCLUDED_PARTS = frozenset({"venv", "Z_Archiv", "Spark", "__pycache__"})
+# ".venv": the uv worlds nested in the tree (EC/device_agents, and since BL-147
+# AP-1b E3/assessment) hold third-party sources, which are not Gepetto code.
+_EXCLUDED_PARTS = frozenset({"venv", ".venv", "Z_Archiv", "Spark", "__pycache__"})
 
 # The one production module allowed to import the CLI (it IS the CLI entry).
 _ALLOWED_CLI_IMPORTER = _GEPETTO / "persistence" / "__main__.py"

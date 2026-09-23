@@ -148,7 +148,8 @@ def test_observing_a_drifting_world_changes_nothing_on_the_canonical_one(
     after = fingerprint()
     moved = drift(before, after)
     assert not moved, f"observing a drifting world mutated the canonical machine: {moved}"
-    assert len(before) == 14, f"the fingerprint must watch 14 fields, not {len(before)}"
+    # BL-147 AP-1b: 14 -> 19, the Assessment world's three files, venv config and listing.
+    assert len(before) == 19, f"the fingerprint must watch 19 fields, not {len(before)}"
 
     # ... and the observed world is not repaired either.
     assert (world / ".python-version").read_text(encoding="utf-8").strip() == DRIFT_PIN
@@ -166,8 +167,10 @@ def test_observing_a_drifting_world_changes_nothing_on_the_canonical_one(
     environment = state["environment"]
     assert environment["verdict"] == "violates"
     assert environment["observation_status"] == "ok"
-    assert environment["evidence"]["expected_count"] > 100
-    assert len(environment["evidence"]["missing"]) > 100
+    # Floors, not counts: the root projection is `dev` only since BL-147 AP-1b
+    # moved the assessment group into its own world (measured 92, was > 100).
+    assert environment["evidence"]["expected_count"] > 50
+    assert len(environment["evidence"]["missing"]) > 50
     assert {"name": GHOST[0], "installed": GHOST[1]} in environment["evidence"]["extraneous"]
     assert state["projection_groups"], "the projection must name the groups it ran against"
 

@@ -246,12 +246,12 @@ function Show-AvailableUpdates {
 # Section B — Pre-Flight Checks
 # ============================================================================
 
-$TotalSteps = 12
+$TotalSteps = 13
 
 if ($ConfigOnly) {
-    Write-Host "  [MODE] -ConfigOnly: steps 1-11 skipped (no prerequisite checks, no uv sync)." -ForegroundColor Yellow
+    Write-Host "  [MODE] -ConfigOnly: steps 1-12 skipped (no prerequisite checks, no uv sync)." -ForegroundColor Yellow
     Write-Host "         Use this in a linked worktree - it owns no .venv (D23)." -ForegroundColor Gray
-    Write-Log "MODE: -ConfigOnly (steps 1-11 skipped)"
+    Write-Log "MODE: -ConfigOnly (steps 1-12 skipped)"
     $script:EnvReport["Mode"] = "ConfigOnly"
 }
 
@@ -276,7 +276,7 @@ if ($WingetAvailable) {
     $script:Infos += "winget not found — running in Diagnostic Mode (no auto-install)"
 }
 
-# --- [1/12] Execution Policy ----------------------------------------------
+# --- [1/13] Execution Policy ----------------------------------------------
 
 Write-Host "[1/$TotalSteps] Checking Execution Policy..." -ForegroundColor White
 
@@ -301,7 +301,7 @@ if ($ExecPolicy -eq "Restricted") {
 # in this script, and no productive Windows consumer, runs an interpreter other
 # than the canonical per-project .venv.
 
-# --- [2/12] Node.js -------------------------------------------------------
+# --- [2/13] Node.js -------------------------------------------------------
 
 Write-Host "[2/$TotalSteps] Checking Node.js..." -ForegroundColor White
 
@@ -354,7 +354,7 @@ if ($NodeVersion -match '^\d+\.\d+\.\d+$' -and ([version]$NodeVersion -ge [versi
     }
 }
 
-# --- [3/12] Git -----------------------------------------------------------
+# --- [3/13] Git -----------------------------------------------------------
 
 Write-Host "[3/$TotalSteps] Checking Git..." -ForegroundColor White
 
@@ -407,7 +407,7 @@ if ($GitVersion) {
     }
 }
 
-# --- [4/12] SSH Client ----------------------------------------------------
+# --- [4/13] SSH Client ----------------------------------------------------
 
 Write-Host "[4/$TotalSteps] Checking SSH Client..." -ForegroundColor White
 
@@ -462,7 +462,7 @@ if ($SshAvailable) {
     }
 }
 
-# --- [5/12] Windows Terminal -----------------------------------------------
+# --- [5/13] Windows Terminal -----------------------------------------------
 
 Write-Host "[5/$TotalSteps] Checking Windows Terminal..." -ForegroundColor White
 
@@ -496,7 +496,7 @@ if ($WtAvailable) {
     }
 }
 
-# --- [6/12] Long Paths Registry -------------------------------------------
+# --- [6/13] Long Paths Registry -------------------------------------------
 
 Write-Host "[6/$TotalSteps] Checking Long Paths..." -ForegroundColor White
 
@@ -553,7 +553,7 @@ if ($CheckUpdates -and $WingetAvailable) {
 # Section C — Workbench Setup
 # ============================================================================
 
-# --- [7/12] uv toolchain --------------------------------------------------
+# --- [7/13] uv toolchain --------------------------------------------------
 
 Write-Host "[7/$TotalSteps] Checking uv toolchain..." -ForegroundColor White
 
@@ -598,20 +598,26 @@ Write-Host "  [OK] uv $UvVersion" -ForegroundColor Green
 Write-Log "uv: $UvVersion"
 $script:EnvReport["uv"] = $UvVersion
 
-# --- [8/12] Project Files -------------------------------------------------
+# --- [8/13] Project Files -------------------------------------------------
 
 Write-Host "[8/$TotalSteps] Checking project files..." -ForegroundColor White
 
-# Both dependency worlds must be complete BEFORE any sync: a missing lock or
+# All three dependency worlds must be complete BEFORE any sync: a missing lock or
 # interpreter pin makes `uv sync --locked` fail with a message that reads like
 # a network problem rather than a missing file.
 $DaRoot = Join-Path (Join-Path (Join-Path $BundleRoot "EC") "device_agents") ""
+# BL-147 AP-1b: the Assessment Center's own world.
+$AsRoot = Join-Path (Join-Path (Join-Path $BundleRoot "E3") "assessment") ""
 $RequiredProjectFiles = @(
     (Join-Path $RepoRoot "pyproject.toml"),
     (Join-Path $RepoRoot ".python-version"),
+    (Join-Path $RepoRoot "uv.lock"),
     (Join-Path $DaRoot "pyproject.toml"),
     (Join-Path $DaRoot ".python-version"),
-    (Join-Path $DaRoot "uv.lock")
+    (Join-Path $DaRoot "uv.lock"),
+    (Join-Path $AsRoot "pyproject.toml"),
+    (Join-Path $AsRoot ".python-version"),
+    (Join-Path $AsRoot "uv.lock")
 )
 
 $missingProject = @()
@@ -638,7 +644,7 @@ if ($missingProject.Count -gt 0) {
 }
 
 $PinnedPython = (Get-Content -Path (Join-Path $RepoRoot ".python-version") -TotalCount 1).Trim()
-Write-Host "  [OK] Both dependency worlds present (pinned Python $PinnedPython)." -ForegroundColor Green
+Write-Host "  [OK] All three dependency worlds present (pinned Python $PinnedPython)." -ForegroundColor Green
 Write-Log "Project files OK; .python-version = $PinnedPython"
 $script:EnvReport["PyPin"] = $PinnedPython
 
@@ -681,7 +687,7 @@ function Assert-VenvPython {
     return $actual
 }
 
-# --- [9/12] Dependencies (root uv sync) -----------------------------------
+# --- [9/13] Dependencies (root uv sync) -----------------------------------
 
 Write-Host "[9/$TotalSteps] Syncing dependencies (uv sync)..." -ForegroundColor White
 
@@ -709,7 +715,7 @@ Write-Log "uv sync completed successfully"
 $VenvPyVersion = Assert-VenvPython -VenvDir (Join-Path $RepoRoot ".venv") -Pin $PinnedPython -Label "root"
 $script:EnvReport["Venv"] = $VenvPyVersion
 
-# --- [10/12] Device-Agent Dependencies -------------------------------------
+# --- [10/13] Device-Agent Dependencies -------------------------------------
 
 Write-Host "[10/$TotalSteps] Syncing Device-Agent dependencies (uv sync)..." -ForegroundColor White
 
@@ -738,11 +744,39 @@ $DaPinnedPython = (Get-Content -Path (Join-Path $DaRoot ".python-version") -Tota
 $DaVenvPyVersion = Assert-VenvPython -VenvDir (Join-Path $DaRoot ".venv") -Pin $DaPinnedPython -Label "Device-Agent"
 $script:EnvReport["DaVenv"] = $DaVenvPyVersion
 
+# --- [11/13] Assessment Dependencies ---------------------------------------
+
+Write-Host "[11/$TotalSteps] Syncing Assessment dependencies (uv sync)..." -ForegroundColor White
+
+# BL-147 AP-1b. Third canonical environment: the Assessment Center runs from its
+# own uv project (own pyproject + lock), never a workspace member and never
+# installed into the root venv. It runs no service. `Gepetto` itself is not
+# installed here either -- the Test Center puts the lane root on PYTHONPATH.
+$asSyncLog = Join-Path $LogDir "uv_sync_assessment.log"
+Push-Location $AsRoot
+& uv sync --locked --managed-python 2>&1 | Out-File -FilePath $asSyncLog -Encoding UTF8
+$asSyncExit = $LASTEXITCODE
+Pop-Location
+
+if ($asSyncExit -ne 0) {
+    Write-Host "  [FATAL] Assessment uv sync failed. See: $asSyncLog" -ForegroundColor Red
+    Write-Host "         Or run manually from ${AsRoot}: uv sync --locked --managed-python" -ForegroundColor Yellow
+    Write-Log "FATAL: assessment uv sync failed (exit $asSyncExit) — details in $asSyncLog"
+    exit 1
+}
+
+Write-Host "  [OK] Assessment dependencies synced." -ForegroundColor Green
+Write-Log "assessment uv sync completed successfully"
+
+$AsPinnedPython = (Get-Content -Path (Join-Path $AsRoot ".python-version") -TotalCount 1).Trim()
+$AsVenvPyVersion = Assert-VenvPython -VenvDir (Join-Path $AsRoot ".venv") -Pin $AsPinnedPython -Label "Assessment"
+$script:EnvReport["AsVenv"] = $AsVenvPyVersion
+
 }  # end if (-not $ConfigOnly)
 
-# --- [11/12] Config Template ----------------------------------------------
+# --- [12/13] Config Template ----------------------------------------------
 
-Write-Host "[11/$TotalSteps] Config files..." -ForegroundColor White
+Write-Host "[12/$TotalSteps] Config files..." -ForegroundColor White
 
 $LocalConfig = Join-Path (Join-Path $BundleRoot "config") "runtime.local.json"
 $TemplateConfig = Join-Path (Join-Path $BundleRoot "config") "runtime.local.template.json"
@@ -783,9 +817,9 @@ if (Test-Path $LocalTopology) {
     $script:Warns += "client_topology.local.template.json not found"
 }
 
-# --- [12/12] Runtime Directories + Caddy + Ports --------------------------
+# --- [13/13] Runtime Directories + Caddy + Ports --------------------------
 
-Write-Host "[12/$TotalSteps] Runtime directories & prerequisites..." -ForegroundColor White
+Write-Host "[13/$TotalSteps] Runtime directories & prerequisites..." -ForegroundColor White
 
 # Runtime dirs
 $DirsToCreate = @(

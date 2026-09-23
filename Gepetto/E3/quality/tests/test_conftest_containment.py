@@ -60,7 +60,8 @@ REGISTRY_CONFTEST = "Gepetto/EC/registry/tests/conftest.py"
 # BL-152 shape: a new package ships its own conftest.
 NEW_M2_CONFTEST = "Gepetto/M2/newpkg/tests/conftest.py"
 
-GLOBAL_PROVIDERS = {"full_pytest", "pytest_elevated", "node_test"}
+# BL-147 AP-1b: a GLOBAL plan runs the Assessment world in its own batch.
+GLOBAL_PROVIDERS = {"full_pytest", "pytest_elevated", "node_test", "pytest_assessment"}
 
 
 def context() -> ExecutionContext:
@@ -140,7 +141,16 @@ class TestCompleteOwnerContains:
         assert set(result.family_ids) == set(boundary.blocking_family_ids) | set(
             boundary.peer_family_ids
         )
-        assert providers(result) == {"pytest"}
+        # Contained, never substituted: plain pytest, plus the Assessment world's
+        # batch when the owner binds a caller suite that lives there (BL-147 AP-1b;
+        # EC.Registry does, for `test_method_v2_runner.py`).
+        world = {
+            member.provider
+            for family_id in boundary.blocking_family_ids
+            for member in catalog.family(family_id).members
+            if member.required and member.provider == "pytest_assessment"
+        }
+        assert providers(result) == {"pytest"} | world
         assert reasons(result) == ((ReasonCode.INCOMPLETE_EDGE, path),)
 
     @pytest.mark.parametrize("path", (M2_CONFTEST, REGISTRY_CONFTEST))

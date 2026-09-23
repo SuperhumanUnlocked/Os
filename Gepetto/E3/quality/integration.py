@@ -76,8 +76,11 @@ from .execution import (
     emit_result_block,
     full_pytest_deselected,
     mint_run_id,
+    require_world_coverage,
+    world_batch_context,
 )
 from .gate_timing import record_batch, render
+from .worlds import WORLD_PROVIDERS
 from .identity import (
     ContractError,
     canonical_json,
@@ -250,6 +253,32 @@ def _full_batch(
     return replace(pending, id=_batch_identity(pending))
 
 
+def _world_policy_batch(catalog: EvidenceCatalog, provider: str) -> ProviderBatch:
+    """BL-147 AP-1b. The Full-pytest policy's counterpart in a dependency world.
+
+    The policy batch binds the complete ordinary-pytest catalog and runs in the
+    root world, which `--ignore`s every world root (PL R2). This batch binds the
+    complete catalog of one world's provider, so a T3 under the policy still
+    executes the world's tree whether or not the candidate touched it.
+    """
+    references = tuple(sorted(
+        {
+            MemberRef(family.id, member.id)
+            for family in catalog.families
+            for member in family.members
+            if member.required and member.provider == provider
+        },
+        key=lambda item: (item.family_id, item.member_id),
+    ))
+    if not references:
+        raise ContractError(f"Full-pytest policy has no {provider!r} world evidence to bind")
+    pending = ProviderBatch(
+        SCHEMA_VERSION, "batch:pending", provider, references,
+        catalog.provider_context(provider),
+    )
+    return replace(pending, id=_batch_identity(pending))
+
+
 def plan_integration(
     changeset: ChangeSet,
     catalog: EvidenceCatalog,
@@ -279,9 +308,10 @@ def plan_integration(
         omitted = omissible_family_ids(catalog, reached)
         batches = [
             batch for batch in batches
-            if batch.provider not in (PYTEST_PROVIDER, FULL_PYTEST_PROVIDER)
+            if batch.provider not in (PYTEST_PROVIDER, FULL_PYTEST_PROVIDER, *WORLD_PROVIDERS)
         ]
         batches.append(_full_batch(catalog, omitted))
+        batches.extend(_world_policy_batch(catalog, provider) for provider in sorted(WORLD_PROVIDERS))
         if omitted:
             # Recorded, not inferred: a plan that simply bound fewer members
             # would look like a plan built against a smaller catalog.
@@ -370,6 +400,13 @@ def validate_integration_plan(
         (item.family_id, item.member_id) for item in _all_pytest_references(catalog)
         if item.family_id not in omitted
     }
+    all_world = {
+        (family.id, member.id): member.provider
+        for family in catalog.families
+        for member in family.members
+        if member.required and member.provider in WORLD_PROVIDERS
+        and family.id not in omitted
+    }
     # D24. T3's Full-pytest run deselects less than a development one -- it must,
     # because the policy batch binds the complete catalog -- but "less" is not
     # "nothing", and a member carrying a marker this lifecycle still drops would
@@ -398,6 +435,14 @@ def validate_integration_plan(
                         f"Full pytest cannot attest member {key!r}: the integration run "
                         f"deselects {sorted(integration_dropped)}"
                     )
+            elif (
+                batch.provider in WORLD_PROVIDERS
+                and policy is IntegrationPolicy.REQUIRE_FULL_PYTEST
+            ):
+                if all_world.get(key) != batch.provider:
+                    raise ContractError(
+                        f"world policy batch may bind only catalogued {batch.provider!r} evidence"
+                    )
             else:
                 if key not in expected or expected[key] != batch.provider:
                     raise ContractError(f"integration batch has unauthorized member {key!r}")
@@ -411,6 +456,7 @@ def validate_integration_plan(
     }
     if missing:
         raise ContractError(f"integration plan is missing required evidence {sorted(missing)}")
+    require_world_coverage(plan)
     if policy is IntegrationPolicy.REQUIRE_FULL_PYTEST:
         if not full_batches:
             raise ContractError("integration acceptance policy requires Full pytest")
@@ -1022,8 +1068,11 @@ def _cli(argv: Sequence[str] | None = None) -> int:
                 candidate_fingerprint=live_candidate,
                 policy=policy,
                 batch_id=arguments.batch,
-                actual_context=_actual_context(
-                    root, arguments.execution_owner,
+                # BL-147 AP-1b: a world batch runs its world's measured interpreter.
+                actual_context=world_batch_context(
+                    plan, arguments.batch,
+                    _actual_context(root, arguments.execution_owner),
+                    Path(sys.executable).resolve(),
                 ),
                 lane_root=root,
                 canonical_python=Path(sys.executable).resolve(),

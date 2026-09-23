@@ -36,10 +36,12 @@ comparable against PyPI if PyPI is where it comes from. A ``pkg @ https://…``
 direct reference, a ``[tool.uv.sources]`` entry, a configured alternative index —
 each means the version history on PyPI is a different project's history, or none
 at all. Any of them yields ``unknown`` with an ``observation_status`` naming the
-reason, never a silent comparison against the wrong publisher. Both worlds use
-the default index today and none of these branches fires; the rule is
-contractual rather than reactive, because the day one of them fires is the day a
-wrong ``behind`` would be most convincing.
+reason, never a silent comparison against the wrong publisher. The root and
+device-agent worlds use the default index; the assessment world's two
+``[tool.uv.sources]`` Git entries (``instruction-following-eval``, ``ifbench``)
+take the source branch. The rule is contractual rather than reactive, because
+the day a branch fires unannounced is the day a wrong ``behind`` would be most
+convincing.
 
 **No resolution happens here.** The declared specifier is recorded verbatim as
 observed text. This module does not decide whether the installed version

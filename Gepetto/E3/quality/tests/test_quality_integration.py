@@ -62,10 +62,16 @@ from Gepetto.E3.quality import (
     validate_integration_bundle,
     validate_integration_plan,
 )
+from Gepetto.E3.quality import execution as execution_module
 from Gepetto.E3.quality.catalog import FULL_PYTEST_PROVIDER, PYTEST_PROVIDER
 from Gepetto.E3.quality.catalog_shared import POWERSHELL_SMOKE_PROVIDER
 from Gepetto.E3.quality.execution import ExecutionReceipt, execute_plan_batch
 from Gepetto.E3.quality.member_coverage import write_covering_trace_from_argv
+from Gepetto.E3.quality.worlds import (
+    ASSESSMENT_PYTEST_PROVIDER,
+    WORLD_ROOTS,
+    world_interpreter_identity,
+)
 
 CANDIDATE = "a" * 64
 FOREIGN_CANDIDATE = "b" * 64
@@ -137,6 +143,7 @@ def catalog():
             role=MemberRole.DIAGNOSTIC,
             required=False,
         ),
+        world_family(),
     )
     return EvidenceCatalog(
         1,
@@ -145,15 +152,36 @@ def catalog():
             ProviderContext(PYTEST_PROVIDER, standard),
             ProviderContext(FULL_PYTEST_PROVIDER, standard),
             ProviderContext(POWERSHELL_SMOKE_PROVIDER, standard),
+            world_context(standard),
         ),
         (OwnerBoundary(
             "E3",
             ("owned/",),
-            ("bounded.powershell", "bounded.pytest"),
+            ("bounded.powershell", "bounded.pytest", "world.assessment"),
             (),
             False,
         ),),
     )
+
+
+def world_family():
+    """BL-147 AP-1b. Every real catalog carries the Assessment world's evidence;
+    a Full-pytest plan without it is refused (PL R2), so these catalogs carry it."""
+    return family(
+        "world.assessment",
+        "assessment.py",
+        f"pytest-assessment:{WORLD_ROOTS['assessment']}",
+        provider=ASSESSMENT_PYTEST_PROVIDER,
+    )
+
+
+def world_context(standard):
+    return ProviderContext(ASSESSMENT_PYTEST_PROVIDER, replace(
+        standard,
+        interpreter_identity=world_interpreter_identity(
+            standard.interpreter_identity, "assessment",
+        ),
+    ))
 
 
 def changeset(catalog, path="bounded.py"):
@@ -222,14 +250,16 @@ def production_catalog(
         "bounded.py",
         "pytest:Gepetto/E3/tests/test_cli_evidence.py",
     )
+    world = world_family()
     return EvidenceCatalog(
         1,
-        (evidence,),
+        (evidence, world),
         (
             ProviderContext(PYTEST_PROVIDER, standard),
             ProviderContext(FULL_PYTEST_PROVIDER, standard),
+            world_context(standard),
         ),
-        (OwnerBoundary("E3", ("owned/",), (evidence.id,), (), False),),
+        (OwnerBoundary("E3", ("owned/",), (evidence.id, world.id), (), False),),
     )
 
 
@@ -402,39 +432,64 @@ class TestProductionBundleCLI:
     def test_policy_full_pytest_uses_same_execute_and_assemble_path(
         self, tmp_path, monkeypatch
     ):
-        root, _, plan, plan_path = self.prepare(
+        root, catalog, plan, plan_path = self.prepare(
             tmp_path, monkeypatch, IntegrationPolicy.REQUIRE_FULL_PYTEST
         )
-        calls = []
+        # BL-147 AP-1b. The policy plan is the root Full-pytest batch plus the
+        # Assessment world's policy batch (PL R2). The world interpreter is
+        # measured by `execution.measure_world_identity`; that measurement is
+        # its own test, so here it answers with the catalog-derived identity.
+        world = catalog.provider_context(ASSESSMENT_PYTEST_PROVIDER)
+        monkeypatch.setattr(
+            execution_module, "measure_world_identity",
+            lambda root_python, provider: world.interpreter_identity,
+        )
+        assert sorted(batch.provider for batch in plan.batches) == [
+            FULL_PYTEST_PROVIDER, ASSESSMENT_PYTEST_PROVIDER,
+        ]
+        calls = {}
+        current = {}
         monkeypatch.setattr(
             integration_module, "_default_runner",
             lambda argv, cwd: (
-                calls.append(argv)
-                or write_covering_trace_from_argv(argv, plan.batches[0])
+                calls.__setitem__(current["batch"].provider, argv)
+                or write_covering_trace_from_argv(argv, current["batch"])
                 or SimpleNamespace(returncode=0, stdout="ok", stderr="")
             ),
         )
-        receipt_path = tmp_path / "full-receipt.json"
         bundle_path = tmp_path / "full-bundle.json"
         policy_args = cli_base(root, IntegrationPolicy.REQUIRE_FULL_PYTEST)
-        assert integration_module._cli([
-            "execute", *policy_args, "--plan", str(plan_path),
-            "--batch", plan.batches[0].id, "--powershell", sys.executable,
-            "--output", str(receipt_path),
-        ]) == 0
+        receipts = []
+        for batch in plan.batches:
+            current["batch"] = batch
+            receipt_path = tmp_path / f"receipt-{batch.provider}.json"
+            assert integration_module._cli([
+                "execute", *policy_args, "--plan", str(plan_path),
+                "--batch", batch.id, "--powershell", sys.executable,
+                "--output", str(receipt_path),
+            ]) == 0
+            receipts += ["--receipt", str(receipt_path)]
+        full = calls[FULL_PYTEST_PROVIDER]
         # D21: package-wide scope, with the live marker deselected. The T3 path
         # builds its argv through the same helper, so the exclusion is not
         # something a policy can opt out of.
-        assert "Gepetto" in calls[0]
-        assert ("-m", "not live") == tuple(calls[0][calls[0].index("Gepetto") + 1:][:2])
-        assert calls[0][-3:] == ("-q", "-n", "auto")
+        assert "Gepetto" in full
+        assert ("-m", "not live") == tuple(full[full.index("Gepetto") + 1:][:2])
+        assert f"--ignore={WORLD_ROOTS['assessment']}" in full
+        assert full[-3:] == ("-q", "-n", "auto")
+        # ...and the ignored tree runs under the world's own interpreter.
+        assessment = calls[ASSESSMENT_PYTEST_PROVIDER]
+        assert assessment[0] == world.interpreter_identity.rsplit("|", 1)[0]
+        assert WORLD_ROOTS["assessment"] in assessment
         assert integration_module._cli([
             "assemble", *policy_args, "--plan", str(plan_path),
-            "--receipt", str(receipt_path), "--output", str(bundle_path),
+            *receipts, "--output", str(bundle_path),
         ]) == 0
-        assert IntegrationBundle.from_dict(
-            json.loads(bundle_path.read_text(encoding="utf-8"))
-        ).receipts[0].provider == FULL_PYTEST_PROVIDER
+        assert {
+            item.provider for item in IntegrationBundle.from_dict(
+                json.loads(bundle_path.read_text(encoding="utf-8"))
+            ).receipts
+        } == {FULL_PYTEST_PROVIDER, ASSESSMENT_PYTEST_PROVIDER}
 
     def test_candidate_mutation_during_execution_blocks_bundle(
         self, tmp_path, monkeypatch
@@ -808,8 +863,9 @@ class TestIntegrationPlanning:
         policy_plan = t3(
             catalog, policy=IntegrationPolicy.REQUIRE_FULL_PYTEST
         )
+        # BL-147 AP-1b: the policy's root run plus its world counterpart.
         assert {batch.provider for batch in policy_plan.batches} == {
-            FULL_PYTEST_PROVIDER
+            FULL_PYTEST_PROVIDER, ASSESSMENT_PYTEST_PROVIDER,
         }
         validate_integration_plan(
             policy_plan, catalog, CANDIDATE,
@@ -872,6 +928,7 @@ class TestIntegrationPlanning:
         import io
         import json
         import time
+
         from Gepetto.E3.quality.member_coverage import node_trace_path, progress_path
 
         plan = t3(catalog, path)
@@ -1022,7 +1079,7 @@ class TestBundleValidation:
             policy=IntegrationPolicy.REQUIRE_FULL_PYTEST,
         )
         assert {batch.provider for batch in plan.batches} == {
-            FULL_PYTEST_PROVIDER, POWERSHELL_SMOKE_PROVIDER,
+            FULL_PYTEST_PROVIDER, POWERSHELL_SMOKE_PROVIDER, ASSESSMENT_PYTEST_PROVIDER,
         }
 
     def test_unsupported_bundle_schema_fails_closed(self, catalog):
