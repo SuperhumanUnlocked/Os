@@ -456,7 +456,7 @@ class TestCatalogPlanAndAttestationIdentity:
         assert {code.value for code in ReasonCode} == {
             "UNMAPPED_CHANGED_PATH", "INCOMPLETE_EDGE", "UNKNOWN_SEMANTIC_OWNER",
             "SHARED_GLOBAL_SURFACE", "STRUCTURAL_EXPANSION", "CATALOG_CHANGE",
-            "GLOBAL_TEST_INFRA_CHANGE", "POLICY_REQUIRED_GLOBAL_FALLBACK",
+            "GLOBAL_TEST_INFRA_CHANGE",
             # BL-138 AP-10 WO-B. The first code that records a NARROWING rather
             # than a broadening: 6.7 proportionality dropping devinfra-only
             # evidence from a T3 whose candidate reaches product only.

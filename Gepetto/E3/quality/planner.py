@@ -51,7 +51,7 @@ from .contracts import (
 from .identity import ContractError, digest_payload
 
 _GLOBAL_TEST_INFRA = frozenset({
-    ".coveragerc", "pyproject.toml", "pytest.ini", "conftest.py", ".gitignore", ".gitattributes",
+    "pyproject.toml", "pytest.ini", "conftest.py", ".gitignore", ".gitattributes",
 })
 _STRUCTURAL_COMPONENTS = frozenset({
     "adapter", "adapters", "contract", "contracts", "provider", "providers",
@@ -188,6 +188,45 @@ def _scoped_conftest(catalog: EvidenceCatalog, path: str) -> set[str] | None:
     ):
         return None
     return affected or None
+
+
+def _contained_conftest_owner(catalog: EvidenceCatalog, path: str) -> str | None:
+    """The complete owner a nested conftest the scoped derivation left is contained by.
+
+    BL-147 AP-1. A conftest acts on the tests under its own directory, so a
+    complete owner whose boundary holds that whole directory already executes
+    every node the file can reach: completeness is exactly the promise that
+    nothing collected under the prefix is unowned. Before this rule such a
+    conftest went GLOBAL by filename alone -- measured, `Gepetto/M2/tests/
+    conftest.py` swept 96 Families under a boundary proven complete.
+
+    Fail-closed on everything else: the root conftest (no directory), a
+    directory under no owner or an incomplete one, another owner's prefix
+    nested inside the directory, and a Family outside the owner's blocking set
+    that names the file -- each leaves the surface to `_special_global_reason`.
+    """
+    if not path.endswith("/conftest.py"):
+        return None
+    if _special_global_reason(path) is not ReasonCode.GLOBAL_TEST_INFRA_CHANGE:
+        return None
+    owner = catalog.owner_for_path(path)
+    boundary = catalog.boundary(owner) if owner is not None else None
+    if boundary is None or not boundary.complete:
+        return None
+    directory = path.rsplit("/", 1)[0] + "/"
+    if any(
+        other.owner != owner and prefix.startswith(directory)
+        for other in catalog.owner_boundaries
+        for prefix in other.path_prefixes
+    ):
+        return None
+    if any(
+        family.id not in boundary.blocking_family_ids
+        and any(trigger_matches(trigger, path) for trigger in family.triggers)
+        for family in catalog.families
+    ):
+        return None
+    return owner
 
 
 def _bounds_surface(family: "EvidenceFamily", path: str) -> bool:
@@ -543,6 +582,11 @@ def plan_development(changeset: ChangeSet, catalog: EvidenceCatalog) -> Evidence
             if scoped is not None:
                 selected.update(scoped)
                 triggered.update(scoped)
+                continue
+            contained = _contained_conftest_owner(catalog, surface.path)
+            if contained is not None:
+                affected_owners.add(contained)
+                reasons.add(PlanReason(ReasonCode.INCOMPLETE_EDGE, surface.path))
                 continue
 
         special = _special_global_reason(surface.path)

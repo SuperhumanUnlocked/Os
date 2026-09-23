@@ -594,10 +594,8 @@ class TestScopedConftest:
             m.id for f in catalog.families if f.id in expected for m in f.members
         }
 
-    @pytest.mark.parametrize("ambiguity", (
-        "incomplete", "unknown-owner", "ancestor", "opaque", "foreign", "empty",
-    ))
-    def test_ambiguity_remains_global(self, catalog, ambiguity):
+    @staticmethod
+    def _ambiguous(catalog, ambiguity):
         catalog = scoped_catalog(catalog)
         path = "fixture/a/conftest.py"
         if ambiguity == "incomplete":
@@ -616,10 +614,32 @@ class TestScopedConftest:
                 catalog = replace(catalog, owner_boundaries=(replace(
                     catalog.owner_boundaries[0], blocking_family_ids=("fixture.b",)),))
             catalog = replace(catalog, families=(family, catalog.families[1]))
+        return catalog, path
+
+    @pytest.mark.parametrize("ambiguity", ("incomplete", "unknown-owner", "foreign"))
+    def test_ambiguity_without_complete_ownership_remains_global(self, catalog, ambiguity):
+        """No complete owner holds the directory, or a Family outside the owner's
+        blocking set names the file: nothing can contain it, so it sweeps."""
+        catalog, path = self._ambiguous(catalog, ambiguity)
         plan = plan_development(changeset(catalog, snapshot_entry(path)), catalog)
         assert plan.requested_gate is GateLevel.T2
         assert set(plan.family_ids) == {f.id for f in catalog.families}
-        assert plan.batches
+        assert "full_pytest" in {b.provider for b in plan.batches}
+        assert {r.code for r in plan.reasons} == {ReasonCode.GLOBAL_TEST_INFRA_CHANGE}
+
+    @pytest.mark.parametrize("ambiguity", ("ancestor", "opaque", "empty"))
+    def test_underivable_set_under_a_complete_owner_is_owner_contained(self, catalog, ambiguity):
+        """BL-147 AP-1. The scoped set cannot be derived, but the owner's
+        complete boundary holds the directory, so the owner contains it -- the
+        whole blocking set, never a narrowed one and never GLOBAL."""
+        catalog, path = self._ambiguous(catalog, ambiguity)
+        plan = plan_development(changeset(catalog, snapshot_entry(path)), catalog)
+        assert plan.requested_gate is GateLevel.T2
+        assert plan.family_ids == catalog.boundary("Fixture").blocking_family_ids
+        assert {b.provider for b in plan.batches} == {"pytest"}
+        assert tuple((r.code, r.affected_surface) for r in plan.reasons) == (
+            (ReasonCode.INCOMPLETE_EDGE, path),
+        )
 
     def test_root_conftest_remains_global(self, catalog):
         plan = plan_development(changeset(catalog, snapshot_entry("conftest.py")), catalog)
@@ -644,12 +664,17 @@ class TestScopedConftest:
         assert {b.provider for b in plan.batches} == {"pytest", "pytest_elevated"}
 
     def test_exact_consumer_outside_subtree_prevents_narrowing(self, catalog):
+        # The consumer is one of the owner's own blocking Families, so the
+        # narrowing is refused and the owner's containment -- which includes the
+        # consumer -- takes over. A consumer outside the blocking set is the
+        # `foreign` case above, and that one still sweeps.
         catalog = scoped_catalog(catalog)
         sibling = replace(catalog.families[1], triggers=("fixture/a/conftest.py",))
         catalog = replace(catalog, families=(catalog.families[0], sibling))
         plan = plan_development(changeset(catalog, snapshot_entry("fixture/a/conftest.py")), catalog)
         assert plan.requested_gate is GateLevel.T2
         assert set(plan.family_ids) == {f.id for f in catalog.families}
+        assert {b.provider for b in plan.batches} == {"pytest"}
 
     def test_path_rename_preserves_both_affected_sets(self, catalog):
         catalog = scoped_catalog(catalog)

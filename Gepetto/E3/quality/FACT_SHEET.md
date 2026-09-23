@@ -32,7 +32,7 @@ exactly `T1`/`T2`/`T3` (`contracts.py:190`), `plan_development` sets only the fi
 
 | Source | Where | What it is authoritative for |
 |---|---|---|
-| **Catalog** | `catalog.py:396` `representative_catalog(ctx)` | Families, triggers, members, provider contexts, owner boundaries, irrelevant surfaces. Assembled in-process from eight modules (`catalog.py:398-410`); there is no catalog file to read. |
+| **Catalog** | `catalog.py:480` `representative_catalog(ctx)` | Families, triggers, members, provider contexts, owner boundaries, irrelevant surfaces. Assembled in-process from eight modules (`catalog.py:482-494`); there is no catalog file to read. |
 | **Ownership inventory** | `Gepetto/E3/devtools/ownership_inventory.json` | The declared debt of nodes no Family claims. Shrink-only. |
 | **Timing store** | `%TEMP%\gepetto-gate-timing\gate-timing.sqlite3` (`gate_timing.py:64-70`) | Rolling gate cost. **Diagnostic only** — never gate-relevant. |
 
@@ -116,18 +116,18 @@ The execution boundary for T0/T1/T2 is `tools\lane-exec.ps1`; T3 runs through th
 
 ## 4. How a plan is decided
 
-`plan_development` (`planner.py:201`) walks the surfaces of the ChangeSet. Deleted
-counterparts of renames are surfaced separately (`planner.py:86-88`); ADDED, RENAMED and
-UNTRACKED are marked `introduced` (`planner.py:83`).
+`plan_development` (`planner.py:538`) walks the surfaces of the ChangeSet. Deleted
+counterparts of renames are surfaced separately (`planner.py:103-105`); ADDED, RENAMED and
+UNTRACKED are marked `introduced` (`planner.py:100`).
 
 **Trigger matching is one function**, shared by planning and by the catalog's own guards:
 `trigger_matches` — prefix when the trigger ends `/**`, exact equality otherwise
-(`contracts.py:78-88`).
+(`contracts.py:79`).
 
-**Provenance is measured first, outside the loop** (`planner.py:222-228`): every Family
+**Provenance is measured first, outside the loop** (`planner.py:559-566`): every Family
 any changed path triggers, computed before the loop can short-circuit on a broadening
 surface. Without that, `Gepetto/E3/quality/execution.py` — both a `SHARED_GLOBAL_SURFACE`
-and a real trigger — would never be seen as triggered (`planner.py:216-221`).
+and a real trigger — would never be seen as triggered (`planner.py:553-558`).
 
 **Order of decision per surface** (`planner.py::plan_development`):
 
@@ -153,43 +153,49 @@ and a real trigger — would never be seen as triggered (`planner.py:216-221`).
    or opaque selector, an explicit consumer outside the derived set, inconsistent
    ownership or an empty affected set prevents this narrowing. Families remain
    indivisible; an unsuccessful derivation continues to the global rules.
+   **Otherwise, contained by a complete owner** (BL-147 AP-1,
+   `_contained_conftest_owner`, `planner.py:193`, applied at `planner.py:586-590`): a nested
+   conftest whose directory lies under an owner with `complete=True` records that owner for
+   containment with `INCOMPLETE_EDGE` — unless another owner's prefix is nested inside the
+   directory or a Family outside the owner's blocking set names the file; the root conftest,
+   no owner or an incomplete owner fall through to rule 5 unchanged.
 5. **Special global reason** (`planner.py::_special_global_reason`):
    - path is `catalog.py`, `catalog/…` or `catalog_*` under the quality package
      → `CATALOG_CHANGE`
    - any other path under `Gepetto/E3/quality/` → `SHARED_GLOBAL_SURFACE`
-   - `.coveragerc`, `pyproject.toml`, `pytest.ini`, root `conftest.py`, `.gitignore`,
+   - `pyproject.toml`, `pytest.ini`, root `conftest.py`, `.gitignore`,
      `.gitattributes` or a nested `conftest.py` not bounded above
      → `GLOBAL_TEST_INFRA_CHANGE`
 
    Each sets the GLOBAL fallback and stops looking at this surface.
-6. **Matching Families** (`planner.py:240-273`):
+6. **Matching Families** (`planner.py:598-661`):
    - an *introduced* **structural** path with no `EXPLICIT`/`DERIVABLE_COMPLETE` family
      naming it by an **exact** trigger → `STRUCTURAL_EXPANSION` → GLOBAL
-     (`planner.py:245-253`; `_exact_trigger` at `planner.py:92`)
+     (`planner.py:648-657`; `_exact_trigger` at `planner.py:109`)
    - `EXPLICIT` or `DERIVABLE_COMPLETE` → the Family is selected, bounded
    - owner `Shared`, or `fallback == "GLOBAL"` → `SHARED_GLOBAL_SURFACE` → GLOBAL
    - no boundary for the owner → `UNKNOWN_SEMANTIC_OWNER` → GLOBAL
    - boundary `complete` → `INCOMPLETE_EDGE`, owner recorded for containment
    - boundary not `complete` → `INCOMPLETE_EDGE` → GLOBAL
-7. **No matching Family** (`planner.py:275-284`): introduced + structural →
+7. **No matching Family** (`planner.py:663-672`): introduced + structural →
    `STRUCTURAL_EXPANSION` → GLOBAL; else an owner from `owner_for_path` →
    `INCOMPLETE_EDGE` + containment; else `UNMAPPED_CHANGED_PATH` → GLOBAL.
 
 **Structural** means any path under `Gepetto/E3/quality/`, or a path whose components
 include `adapter(s)`/`contract(s)`/`provider(s)`/`route(s)`, or whose stem ends
 `_adapter`/`_contract`/`_provider`/`_route` or starts with those prefixes
-(`planner.py:96-105`, `planner.py:47-50`).
+(`planner.py:246-255`, `planner.py:56-59`).
 
-**Outcome** (`planner.py:305-317`): GLOBAL fallback → every Family selected, `T2`;
+**Outcome** (`planner.py:693-711`): GLOBAL fallback → every Family selected, `T2`;
 otherwise affected owners → the union of their boundaries' `blocking_family_ids`, `T2`;
 otherwise `T1`. A recorded owner whose boundary is not `complete` raises rather than
-silently narrowing (`planner.py:312`).
+silently narrowing (`planner.py:700`).
 
-**The D26 conservative sweep** (`planner.py:293-303`): if any reason is `CATALOG_CHANGE`,
+**The D26 conservative sweep** (`planner.py:685-691`): if any reason is `CATALOG_CHANGE`,
 or any changed path is `contracts.py` / `execution.py` / `integration.py` / `planner.py`
-(`planner.py:59-64`), then every Family carrying a required member with a deselected
+(`planner.py:68-73`), then every Family carrying a required member with a deselected
 marker is forced `TRIGGERED`. On this branch that is 6 Families. Finally
-`triggered &= selected` (`planner.py:319`).
+`triggered &= selected` (`planner.py:713`).
 
 ---
 
@@ -332,7 +338,7 @@ child never inherits an outer worker id; `PYTHONPATH` is set quality-dir-first s
 `-p gepetto_node_trace` resolves (`member_coverage.py:470-477`).
 
 **Temp roots**, all under `tempfile.gettempdir()`: node traces (`member_coverage.py:59`),
-T3 basetemps `gepetto-t3/<plan>-<batch>` (`integration.py:487-490`), timing store
+T3 basetemps `gepetto-t3/<plan>-<batch>` (`integration.py:581-586`), timing store
 `gepetto-gate-timing` (`gate_timing.py:64-66`).
 
 **Dependencies** (`pyproject.toml:5-24`): runtime `psutil>=6`; dev group `pytest>=9.0`,
@@ -438,9 +444,6 @@ that keeps it closed and the test that holds it.
   selection, and every `OwnerBoundary` the live catalog constructs passes `()`
   (`catalog.py:444`, `:469`, `:496`, `:515`, and `catalog.py:422` for the seven capability
   boundaries). It is dead weight today, not a second containment mechanism.
-- **`ReasonCode.POLICY_REQUIRED_GLOBAL_FALLBACK` is declared and never emitted.** It
-  exists in the closed enum (`contracts.py:209`) and appears only in that enum's own
-  round-trip test; no planner path produces it.
 - **A prefix trigger can never satisfy the introduced-completeness check**, which demands
   an *exact* trigger (`planner.py:245-249`). A new **structural** file under a capability
   prefix still broadens to GLOBAL — and under `Gepetto/EC/contracts/` that is total, since
