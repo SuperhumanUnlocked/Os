@@ -7,9 +7,6 @@ resolution-markers = [
     "sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 
-[manifest]
-constraints = [{ name = "inspect-evals", specifier = "<0.20" }]
-
 [[package]]
 name = "absl-py"
 version = "2.5.0"
@@ -1322,7 +1319,7 @@ wheels = [
 
 [[package]]
 name = "inspect-evals"
-version = "0.19.0"
+version = "0.21.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "backoff" },
@@ -1339,9 +1336,9 @@ dependencies = [
     { name = "tiktoken" },
     { name = "toml" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/7b/16/a8415752fe84eb2ddf3c1725a545892f50d2b6262486aa3b577a7e3fb89c/inspect_evals-0.19.0.tar.gz", hash = "sha256:d96b165575e8e80f90dfe7c16ff21513c9ce6d59e331ae9834965226fa1ec4e5", size = 37672865, upload-time = "2026-08-31T03:56:26.939Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/8a/f0/8565569c46b42836541cec69e7cdd48bc39463132cd509b74d4f45174fa4/inspect_evals-0.21.0.tar.gz", hash = "sha256:f48a3b6c3be6e7f597b5e23d5a4540086f84f5e3d81cd4eea8e3291d42d459b1", size = 37744840, upload-time = "2026-09-17T20:58:52.014Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/e1/3d/e1805295af4daf1d0f633d8a6b87e6220ac61de585dfda20f0412feb8260/inspect_evals-0.19.0-py3-none-any.whl", hash = "sha256:c004fc09b3c6f7fd65e96289fa37f4923fa950de7ca79a9dec7bd2868e3eb9d5", size = 21114064, upload-time = "2026-08-31T03:56:21.605Z" },
+    { url = "https://files.pythonhosted.org/packages/52/28/4028834d124fd72c56fa1fd51a57a6ffb1530c6e37ea296c30f99af89bf6/inspect_evals-0.21.0-py3-none-any.whl", hash = "sha256:fec31d96818a72c8914d94ecfe77433078421ddab5d559ca475f15c93f9f2018", size = 21098516, upload-time = "2026-09-17T20:58:47.874Z" },
 ]
 
 [package.optional-dependencies]

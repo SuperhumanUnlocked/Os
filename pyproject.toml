@@ -51,8 +51,6 @@ assessment = [
 [tool.uv]
 # BL-161 AP-2: raised to the version this wave was resolved and synced with.
 required-version = ">=0.12.17"
-# BL-161 AP-2b: inventory.py freezes 0.19.0; lifted in AP-4.
-constraint-dependencies = ["inspect-evals<0.20"]
 package = false
 default-groups = ["dev", "assessment"]
 

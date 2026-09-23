@@ -78,7 +78,7 @@ Readiness
 | Required context | 40,960 tokens = 32,768 + 8,192 margin |
 | BFCL depth | N=20 |
 | IFEval | CONDITIONAL within Anchor stage |
-| Method plan | `sha256:0c3142585239b024b72d89a45405f2993bfc1a5778355c2be0443ca0dd69ee2d` |
+| Method plan | `sha256:c2f0aa46aeaf4702015357a8db53ad255877edc2884d7bf49564c621ca02845a` |
 
 Cost Probe is an execution-envelope input, **not** a universal predictor of heterogeneous task runtime. It scales time allowance only; raw TTCR/tokens/throughput/wall remain unadjusted.
 

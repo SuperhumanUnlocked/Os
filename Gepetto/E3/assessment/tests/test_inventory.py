@@ -454,9 +454,22 @@ def test_the_inventory_identities_are_the_wo12_values():
     No migration followed: V1 records were already refused by V2, and no
     `QualificationRecord` had ever been persisted, so nothing bound to the old
     pair.
+
+    Then V2 moved a second time, and that one did have records on it. BL-161 AP-4
+    re-froze the catalog portfolio onto `inspect_evals` 0.21 -- four version
+    literals plus `gpqa_diamond`'s `task_version` and parameter set -- so V2
+    rehashes from `sha256:b0823548…` to the value below. The private set does not
+    move: no private task changed. `qualification_store_v1.jsonl` holds seven
+    records across five subjects whose `qualification.spec_fingerprints.inventory`
+    still names `sha256:b0823548…`, and they were deliberately left that way: the
+    field records the inventory a measurement was taken under, so re-stamping it
+    to match a later instrument would destroy the only thing it says. Nothing
+    refuses them -- `spec_fingerprints` is shape-validated and never compared
+    against the live inventory -- so they read as what they are, evidence from the
+    0.19 instrument. PL accepted that non-comparability as BL-161 D8.
     """
     assert v2_task_inventory().inventory_identity == (
-        "sha256:b082354860b54bd79ff2479278f19212329fe8fb9cf33dd06aa0bf7e089b9f44"
+        "sha256:33c19302c9929bccfa39d243a4b2b3174e4c41082ef5c54d4c621ccbfc7bffe5"
     )
     assert private_inventory().inventory_identity == (
         "sha256:3b6aa5ed9c1324cfdf471ca18319f2d0ee354239444ecfd7eea3d80d40e11f66"

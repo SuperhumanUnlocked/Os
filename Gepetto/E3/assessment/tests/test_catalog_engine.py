@@ -122,16 +122,16 @@ SOME_DIGEST = f"sha256:{'ab' * 32}"
 def spec(**overrides) -> CatalogTaskSpec:
     """A complete spec that needs neither the network nor the installed catalog."""
     values = {
-        "inspect_evals_version": "0.19.0",
+        "inspect_evals_version": "0.21.0",
         "task_name": GPQA,
-        "task_version": "2-B",
+        "task_version": "3-D",
         "upstream_dataset_revision": GPQA_PIN,
         "choice_order_seed": 1734,
         "materialized_dataset_digest": SOME_DIGEST,
         "params": {
             "cot": True,
-            "epochs": 4,
             "high_level_domain": None,
+            "shuffle_choices": 42,
             "subdomain": None,
         },
         "limit": 5,
@@ -263,17 +263,19 @@ def installed_spec(**overrides) -> CatalogTaskSpec:
 def test_upstream_defaults_are_written_into_the_spec():
     """The caller overrode `cot`; the other three defaults are frozen in beside it.
 
-    That is the whole point of a complete parameter set: an upstream release that
-    changes `epochs` from 4 moves the fingerprint instead of the run.
+    That is the whole point of a complete parameter set, and 0.21 is what proved
+    it: upstream dropped `epochs` and added `shuffle_choices`, and because both
+    are read off the installation the change landed on the fingerprint instead of
+    on the run.
     """
     value = installed_spec()
     assert dict(value.params) == {
         "cot": True,
-        "epochs": 4,
         "high_level_domain": None,
+        "shuffle_choices": 42,
         "subdomain": None,
     }
-    assert value.task_version == "2-B"
+    assert value.task_version == "3-D"
     assert value.inspect_evals_version
 
 
@@ -702,7 +704,7 @@ def task_shaped_like_gpqa(**kwargs) -> Task:
     """What `registry_create` would return: choices, and the version pin on it."""
     return memory_task(
         choice_samples(("delta", "alpha", "charlie", "bravo"), "B"),
-        metadata={"full_task_version": "2-B"},
+        metadata={"full_task_version": "3-D"},
         **kwargs,
     )
 
@@ -719,7 +721,7 @@ def test_construct_canonicalizes_seeds_and_stamps_the_materialized_digest(monkey
     assert sorted(sample.choices) == ["alpha", "bravo", "charlie", "delta"]
     assert sample.choices[ord(sample.target) - ord("A")] == "alpha"
     # The version pin `construct` read is still on the task beside the digest.
-    assert built.metadata["full_task_version"] == "2-B"
+    assert built.metadata["full_task_version"] == "3-D"
     assert value.choice_order_seed == SEED
 
 
@@ -739,7 +741,7 @@ def test_construct_is_digest_stable_across_two_constructions(monkeypatch):
         monkeypatch,
         memory_task(
             choice_samples(("alpha", "bravo", "charlie", "delta"), "A"),
-            metadata={"full_task_version": "2-B"},
+            metadata={"full_task_version": "3-D"},
         ),
         materialized_dataset_digest=digest,
     )[1]
