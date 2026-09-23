@@ -48,7 +48,7 @@ favicon. The two machine-consumed documents are `tools/dev-lanes.FACT_SHEET.md` 
 `Gepetto/E3/quality/CATALOG_MAP.md`. The full per-Family map is §10, generated.
 
 Edge quality across those 96: `DERIVABLE_COMPLETE` 47, `INCOMPLETE` 31, `EXPLICIT` 18.
-Member roles: `oracle` 226, `wiring` 147, `non_vacuity` 26, `diagnostic` 1
+Member roles: `oracle` 230, `wiring` 147, `non_vacuity` 27, `diagnostic` 1
 (`catalog.py::representative_catalog`; counts include optional diagnostic members,
 not just the members bound by a particular plan).
 

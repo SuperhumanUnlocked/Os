@@ -912,10 +912,6 @@ watchlist:
       partly ours after all. The enumeration is measured on each observation, not
       maintained by hand; it is in the condition because the count alone would
       hide a swap like this one.
-      Package names are deliberately unquoted here: the declarations-table guard
-      in test_declarations.py slices the rendered document to its end, so the
-      watchlist falls inside its window and a backticked transitive name would
-      trip a check that is about the table, not about this prose.
     recorded: "2026-08-23"
 
   - id: nltk-pathsec-fix-release

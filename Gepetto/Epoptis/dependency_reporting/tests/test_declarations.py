@@ -678,6 +678,15 @@ def test_the_declaration_axis_carries_no_forbidden_decision_terms(tmp_path):
         assert term not in blob
 
 
+def _declarations_section(md: str) -> str:
+    """The declarations section alone -- heading to the next `## `, not to EOF.
+
+    The bound is the point: four sections follow this one, and a transitive named
+    in any of them is none of this guard's business.
+    """
+    return md.split("## Direct declarations — upstream axis", 1)[1].split("\n## ", 1)[0]
+
+
 def test_the_markdown_prints_every_declaration_and_says_transitives_are_excluded(tmp_path):
     from Gepetto.Epoptis.dependency_reporting.worlds import NullWorldObserver
 
@@ -702,6 +711,44 @@ def test_the_markdown_prints_every_declaration_and_says_transitives_are_excluded
     for name in ("fastapi", "pytest-xdist", "inspect-ai", "fastmcp"):
         assert f"`{name}`" in md
     assert "`uvicorn[standard]`" in md
-    declarations_section = md.split("## Direct declarations — upstream axis", 1)[1]
-    assert "`mcp`" not in declarations_section
-    assert "`mcp-types`" not in declarations_section
+    assert "`mcp`" not in _declarations_section(md)
+    assert "`mcp-types`" not in _declarations_section(md)
+
+
+def test_the_transitive_guard_reads_the_table_and_not_the_prose_below_it(tmp_path):
+    """A transitive named in a later section must not trip the guard above.
+
+    The window used to run from the declarations heading to the end of the
+    document, which put the dependency tree, the unmanaged rows, the watchlist
+    and the coverage section inside it. Any of those may legitimately name a
+    transitive -- the watchlist exists to talk about packages no declaration
+    covers -- so the guard answered a question about the whole report while
+    claiming to answer one about the table.
+    """
+    from Gepetto.Epoptis.dependency_reporting.worlds import NullWorldObserver
+
+    manifest = tmp_path / "dependency_manifest.yaml"
+    source = REAL_MANIFEST.read_text(encoding="utf-8")
+    marked = source.replace(
+        "today datasets, huggingface-hub, ifbench and inspect-ai each still do",
+        "today `datasets`, `huggingface-hub`, `ifbench` and `inspect-ai` each still do,"
+        " and `mcp` and `mcp-types` no longer do",
+    )
+    assert marked != source, "the watchlist condition this case marks up has moved"
+    manifest.write_text(marked, encoding="utf-8")
+
+    md = render_markdown(
+        generate_report(
+            manifest_path=manifest,
+            repo_root=REPO_ROOT,
+            adapters=_answering(tmp_path),
+            cache_dir=tmp_path / "cache",
+            world_observer=NullWorldObserver(),
+        )
+    )
+
+    # Rendered, and outside the window: both halves matter. Without the first the
+    # case would pass on a report that simply never printed the names.
+    assert "`mcp-types` no longer do" in md
+    assert "`mcp`" not in _declarations_section(md)
+    assert "`mcp-types`" not in _declarations_section(md)

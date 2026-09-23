@@ -96,12 +96,12 @@ def _url(path: Path) -> str:
     return path.resolve().as_uri()
 
 
-def _solo_entry(archive: Path, *, exe_sha: str | None = None) -> dict:
+def _solo_entry(archive: Path) -> dict:
     return {
         "name": "solo",
         "version": "1.0.0",
         "exe": "tool.exe",
-        "exe_sha256": exe_sha or _sha(SOLO),
+        "exe_sha256": _sha(SOLO),
         "url": _url(archive),
         "sha256": _sha(archive.read_bytes()),
         "archive_member": "nested/tool.exe",
