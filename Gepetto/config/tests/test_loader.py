@@ -32,7 +32,7 @@ from pathlib import Path
 
 import pytest
 
-from Gepetto.config.errors import ConfigSourceError
+from Gepetto.config.errors import ConfigSourceError, ConfigValidationError
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent.parent))
 
@@ -303,3 +303,68 @@ class TestServiceEnvOverrides:
         os.environ["GEPETTO_M2_PORT"] = "9222"
         config = load_config(bundle_root=bundle_root)
         assert config.services.m2.port == 9222
+
+
+class TestControlSurfaceLoopback:
+    """BL-160: effective Router/Caddy hosts must be the exact literal 127.0.0.1."""
+
+    @staticmethod
+    def _issue(raised, path):
+        (issue,) = [i for i in raised.value.issues if i.path == path]
+        return issue
+
+    @pytest.mark.parametrize(
+        ("service", "env_var"),
+        [("router", "GEPETTO_ROUTER_HOST"), ("caddy", "GEPETTO_CADDY_HOST")],
+    )
+    def test_rejection_names_path_value_reason_and_hint(
+        self, bundle_root, clean_env, service, env_var
+    ):
+        os.environ[env_var] = "0.0.0.0"
+        with pytest.raises(ConfigValidationError) as raised:
+            load_config(bundle_root=bundle_root)
+        assert raised.value.domain == "mainhost"
+        issue = self._issue(raised, f"services.{service}.host")
+        assert issue.kind == "value_error"
+        assert "'0.0.0.0'" in issue.message
+        assert "unauthenticated" in issue.message
+        assert "must stay local" in issue.message
+        assert "runtime.local.json" in issue.message
+        assert env_var in issue.message
+
+    @pytest.mark.parametrize("service", ["router", "caddy"])
+    @pytest.mark.parametrize("source", ["base", "local", "env"])
+    @pytest.mark.parametrize("host", ["0.0.0.0", "localhost", "::1", "127.0.0.2"])
+    def test_every_source_is_rejected(self, bundle_root, clean_env, service, source, host):
+        runtime_path = bundle_root / "config" / "runtime.json"
+        if source == "base":
+            runtime = json.loads(runtime_path.read_text(encoding="utf-8"))
+            runtime["services"][service]["host"] = host
+            runtime_path.write_text(json.dumps(runtime), encoding="utf-8")
+        elif source == "local":
+            (bundle_root / "config" / "runtime.local.json").write_text(
+                json.dumps({"services": {service: {"host": host}}}), encoding="utf-8"
+            )
+        else:
+            os.environ[f"GEPETTO_{service.upper()}_HOST"] = host
+        with pytest.raises(ConfigValidationError) as raised:
+            load_config(bundle_root=bundle_root)
+        issue = self._issue(raised, f"services.{service}.host")
+        assert issue.kind == "value_error"
+        assert repr(host) in issue.message
+
+    def test_env_restoring_loopback_wins_over_bad_local(self, bundle_root, clean_env):
+        (bundle_root / "config" / "runtime.local.json").write_text(
+            json.dumps({"services": {"router": {"host": "0.0.0.0"}}}), encoding="utf-8"
+        )
+        os.environ["GEPETTO_ROUTER_HOST"] = "127.0.0.1"
+        assert load_config(bundle_root=bundle_root).services.router.host == "127.0.0.1"
+
+    def test_loopback_control_surface_with_non_loopback_neighbour_hydrates(
+        self, bundle_root, clean_env
+    ):
+        os.environ["GEPETTO_ACCESS_HOST"] = "10.3.3.3"
+        config = load_config(bundle_root=bundle_root)
+        assert config.services.router.host == "127.0.0.1"
+        assert config.services.caddy.host == "127.0.0.1"
+        assert config.services.access.host == "10.3.3.3"

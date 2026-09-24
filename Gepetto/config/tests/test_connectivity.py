@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
 
 from Gepetto.config.errors import RuntimeEndpointProjectionError
 from Gepetto.config.models import (
+    MainHostConfig,
+    MainHostServices,
     NetworkContext,
     RuntimeCapability,
     RuntimeTarget,
@@ -121,3 +124,41 @@ def test_every_admitted_guard_module_still_exists() -> None:
     root = Path(__file__).resolve().parents[3]
     assert [name for name in sorted(RETIRED_FACT_GUARD_MODULES)
             if not (root / name).is_file()] == []
+
+
+def _services(host: str) -> dict[str, dict[str, object]]:
+    return {
+        name: {"host": host, "port": port}
+        for name, port in {
+            "access": 8100, "router": 8000, "m2": 8200,
+            "workerbee": 8300, "caddy": 8080,
+        }.items()
+    }
+
+
+def test_direct_model_validation_keeps_the_control_surface_local() -> None:
+    """BL-160: the rule is the model's own, not a loader predicate."""
+    services = _services("10.4.4.4")
+    with pytest.raises(ValueError) as raised:
+        MainHostServices.model_validate(services)
+    failures = {
+        ".".join(str(part) for part in error["loc"]): error["type"]
+        for error in raised.value.errors()
+    }
+    assert failures == {"router.host": "value_error", "caddy.host": "value_error"}
+
+    services["router"]["host"] = services["caddy"]["host"] = "127.0.0.1"
+    hydrated = MainHostServices.model_validate(services)
+    assert (hydrated.access.host, hydrated.m2.host, hydrated.workerbee.host) == (
+        "10.4.4.4", "10.4.4.4", "10.4.4.4",
+    )
+
+
+def test_committed_runtime_default_hydrates_the_mainhost_model() -> None:
+    committed = Path(__file__).resolve().parents[1] / "runtime.json"
+    runtime = json.loads(committed.read_text(encoding="utf-8"))
+    mainhost = MainHostConfig.model_validate(
+        {"paths": runtime["paths"], "services": runtime["services"]}
+    )
+    assert mainhost.services.router.host == "127.0.0.1"
+    assert mainhost.services.caddy.host == "127.0.0.1"
