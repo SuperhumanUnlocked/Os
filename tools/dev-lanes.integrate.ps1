@@ -136,6 +136,13 @@ function Invoke-T3Validation($state, [string]$candidate, [string]$owner) {
     return $true
 }
 
+function Test-ReturnPositionHeld([string]$returnBranch, [string]$parkedSha) {
+    if ($parkedSha) {
+        return ((-not (Get-CheckedOutBranch)) -and (Get-RefSha 'HEAD') -ceq $parkedSha)
+    }
+    return ([bool]$returnBranch -and (Get-CheckedOutBranch) -ceq $returnBranch)
+}
+
 function Cmd-Prepare {
     <# -Orchestrated is `integrate start` standing here: the ladder is identical
        (D4 gives the integration commands no dry-run layer and no second dialect),
@@ -165,21 +172,31 @@ function Cmd-Prepare {
     }
     if (-not (Test-ExternalOutput $script:PlanPath 'T3 EvidencePlan')) { return $EXIT_ILLEGAL }
 
-    $returnBranch = Get-CheckedOutBranch
+    <# BL-147 AP-5d (PL R3): the return position is the branch this worktree is
+       on, or - for a parked worktree - the SHA it is parked at. Either one is
+       recorded, re-proven after the preflight and after the fetch, and is where
+       abort and release put the worktree back. #>
+    $position = Get-ReturnPosition
+    $returnBranch = ''
+    $parkedSha = ''
+    if ($position.Kind -ceq $RETURN_KIND_BRANCH) { $returnBranch = $position.Branch }
+    elseif ($position.Kind -ceq $RETURN_KIND_PARKED) { $parkedSha = $position.ParkedSha }
     if (-not (Invoke-Preflight -branch $branch)) { return $EXIT_BLOCKED }
-    if (-not $returnBranch -or (Get-CheckedOutBranch) -cne $returnBranch) {
-        Write-Host ("  [BLOCK] " + ('integration return branch changed during preflight')) -ForegroundColor Red
+    if (-not (Test-ReturnPositionHeld $returnBranch $parkedSha)) {
+        Write-Host ("  [BLOCK] " + ('integration return position changed during preflight')) -ForegroundColor Red
         return $EXIT_BLOCKED
     }
 
-    Write-Step "fetch $Remote while on return branch '$returnBranch'"
+    $where = "return branch '$returnBranch'"
+    if ($parkedSha) { $where = "the parked position $parkedSha" }
+    Write-Step "fetch $Remote while at $where"
     Invoke-Git @('fetch', $Remote) -AllowFail | Out-Null
     if ($script:LastGitExit -ne 0) {
-        Write-Host ("  [BLOCK] " + ("fetch $Remote failed; still on return branch '$returnBranch'")) -ForegroundColor Red
+        Write-Host ("  [BLOCK] " + ("fetch $Remote failed; still at $where")) -ForegroundColor Red
         return $EXIT_BLOCKED
     }
-    if ((Get-CheckedOutBranch) -cne $returnBranch) {
-        Write-Host ("  [BLOCK] " + ('integration return branch changed during fetch')) -ForegroundColor Red
+    if (-not (Test-ReturnPositionHeld $returnBranch $parkedSha)) {
+        Write-Host ("  [BLOCK] " + ('integration return position changed during fetch')) -ForegroundColor Red
         return $EXIT_BLOCKED
     }
     <# D14 + concept 2.3: the last point at which nothing has been mutated yet and
@@ -195,7 +212,9 @@ function Cmd-Prepare {
        fast-forward the return branch, and a run must not record a pre-run SHA it
        is about to move itself. On a ff it blocks and demands a retry, so the
        acquiring run always sees a settled return branch. #>
-    if (-not (Test-ReturnBranchFreshness $returnBranch)) {
+    if ($parkedSha) {
+        Write-Ok "return position is parked at $parkedSha - no return branch to freshen"
+    } elseif (-not (Test-ReturnBranchFreshness $returnBranch)) {
         return $EXIT_BLOCKED
     }
 
@@ -203,10 +222,19 @@ function Cmd-Prepare {
        lane, and D16 has a recorded return branch and pre-run SHA to restore to.
        The legacy lock was created only AFTER a successful merge, which left
        every failure between switch and fingerprint with no record at all. #>
+    <# A parked run still names a return BRANCH in its payload - the branch the
+       park returns to, else the target - because the T3 CLI proves the prepared
+       state's return tip against refs/heads/<return_branch>. Where the worktree
+       goes back to is `return_position`/`return_sha`; that branch is only bound. #>
+    $stateReturnBranch = $returnBranch
+    if ($parkedSha) {
+        $stateReturnBranch = $position.ReturnBranch
+        if (-not $stateReturnBranch) { $stateReturnBranch = $branch }
+    }
     Write-Step 'acquire control state'
     $state = New-ControlState -Kind $KIND_INTEGRATE -Phase $PHASE_INTEGRATING `
-        -Lane $script:Root -Branch $branch -ReturnBranch $returnBranch `
-        -Hashes (New-StateHashes $branch $returnBranch) -Extra (New-IntegratePayload)
+        -Lane $script:Root -Branch $branch -ReturnBranch $stateReturnBranch `
+        -Hashes (New-StateHashes $branch $stateReturnBranch) -Extra (New-IntegratePayload)
     $state.run_id = $script:InvocationRunId
     if (-not (New-ControlStateAcquisition $state)) {
         Write-Host ("  [BLOCK] " + ("another run acquired the control state first: $script:StatePath")) -ForegroundColor Red
@@ -219,9 +247,20 @@ function Cmd-Prepare {
        and a run that died between here and the pause must still be readable. #>
     if ($Orchestrated) { Set-PayloadField $payload 'entry' $ENTRY_INTEGRATE }
     else { Set-PayloadField $payload 'entry' $ENTRY_PREPARE }
+    if ($parkedSha) {
+        Set-PayloadField $payload 'return_position' $RETURN_KIND_PARKED
+        Set-PayloadField $payload 'return_sha' $parkedSha
+    } else {
+        Set-PayloadField $payload 'return_position' $RETURN_KIND_BRANCH
+        Set-PayloadField $payload 'return_sha' ''
+    }
     Set-PayloadField $payload 'execution_owner' $ExecutionOwner
     Set-PayloadField $payload 'payload_root' (Split-Path -Parent $script:PlanPath)
-    Write-Host ("  [OK] " + ("run $($state.run_id) acquired (return branch $returnBranch at $($state.state_hashes.return_tip))")) -ForegroundColor Green
+    if ($parkedSha) {
+        Write-Host ("  [OK] " + ("run $($state.run_id) acquired (return position parked at $parkedSha)")) -ForegroundColor Green
+    } else {
+        Write-Host ("  [OK] " + ("run $($state.run_id) acquired (return branch $returnBranch at $($state.state_hashes.return_tip))")) -ForegroundColor Green
+    }
 
     Write-Step "switch to $MasterRef"
     $switched = Invoke-Git @('switch', $MasterRef) -AllowFail
@@ -250,7 +289,7 @@ function Cmd-Prepare {
            can still fail for reasons that are not conflicts - a held index lock,
            an untracked file in the way. Both land here and both are restored by
            the same D16 contract, which is why it tolerates "no merge to abort". #>
-        Write-Host ("  [BLOCK] " + ("merge $branch failed - restoring return branch '$returnBranch'")) -ForegroundColor Red
+        Write-Host ("  [BLOCK] " + ("merge $branch failed - restoring $where")) -ForegroundColor Red
         Write-GitDetail $merged
         if (-not (Invoke-AbortContract $state)) { return $EXIT_BLOCKED }
         Write-Host "phase: $PHASE_ABORTED (run closed)" -ForegroundColor Cyan
@@ -266,7 +305,7 @@ function Cmd-Prepare {
     $payload.candidate = $candidate
     # Admission reads the existing policy field before Python may mint a plan.
     $payload.policy = $PRODUCTION_T3_POLICY
-    $state.state_hashes = New-StateHashes $branch $returnBranch
+    $state.state_hashes = New-StateHashes $branch $stateReturnBranch
     Write-ControlState $state
     Write-Host ("  [OK] " + ("candidate fingerprint $($candidate.Substring(0,12))")) -ForegroundColor Green
 
@@ -279,7 +318,7 @@ function Cmd-Prepare {
 
     <# The pause point: what the next command binds to is re-read here, after the
        last mutation, not inherited from the acquisition snapshot (D5). #>
-    $state.state_hashes = New-StateHashes $branch $returnBranch
+    $state.state_hashes = New-StateHashes $branch $stateReturnBranch
     Write-ControlState $state
     $script:RunState = $state
     if ($Orchestrated) { return $EXIT_OK }
@@ -303,8 +342,8 @@ function Cmd-Verify {
     Set-BoundRunId $state
     $payload = Get-StatePayload $state
     $problems = @()
-    if (-not (Get-ValidatedReturnBranch $state)) {
-        Write-Host ("  [BLOCK] " + ('control state has no valid non-master return branch')) -ForegroundColor Red
+    if ($null -eq (Get-RunReturnTarget $state)) {
+        Write-Host ("  [BLOCK] " + ('control state has no valid return position (non-master return branch or parked SHA)')) -ForegroundColor Red
         return $EXIT_ILLEGAL
     }
     if ($null -eq $payload.plan -or -not $payload.plan.plan_digest -or -not $payload.plan.catalog_digest) {
@@ -460,9 +499,9 @@ function Cmd-Release {
     Assert-Phase $state @($PHASE_VERIFIED) | Out-Null
     Set-BoundRunId $state
     $payload = Get-StatePayload $state
-    $returnBranch = Get-ValidatedReturnBranch $state
-    if (-not $returnBranch) {
-        Write-Host ("  [BLOCK] " + ('control state has no valid non-master return branch')) -ForegroundColor Red
+    $target = Get-RunReturnTarget $state
+    if ($null -eq $target) {
+        Write-Host ("  [BLOCK] " + ('control state has no valid return position (non-master return branch or parked SHA)')) -ForegroundColor Red
         return $EXIT_ILLEGAL
     }
 
@@ -496,11 +535,73 @@ function Cmd-Release {
     }
     Write-Host ("  [OK] " + ('candidate fingerprint matches')) -ForegroundColor Green
 
+    <# BL-147 AP-5d (PL R4). Release ends OFF master, in the lane's canonical
+       post-release position, instead of printing a switch for someone to run:
+       a master left checked out blocked the next preflight until they did.
+
+         parked run, or the return branch IS the integrated target
+             -> detached at the merge commit (the new master), re-parked: the
+                target is now retirement-pending, not a place to return to
+         any other return branch (integrating a foreign lane from here)
+             -> back on that branch, with its staleness against the new master
+                reported, never repaired (composition F)
+
+       The switch happens BEFORE the run closes, so a refused switch leaves the
+       run VERIFIED and release can simply be run again. #>
+    $targetBranch = [string]$payload.branch
+    $reparks = ($target.Kind -ceq $RETURN_KIND_PARKED) -or ($target.Branch -ceq $targetBranch)
+    if ($reparks) {
+        Write-Step "switch --detach $head (leave $MasterRef; the lane is re-parked at the new master)"
+        $moved = Invoke-Git @('switch', '--detach', $head) -AllowFail
+        if ($script:LastGitExit -ne 0 -or -not (Test-DetachedAt $head)) {
+            Write-Host ("  [BLOCK] " + ("could not leave $MasterRef - run stays $PHASE_VERIFIED; re-run release")) -ForegroundColor Red
+            Write-GitDetail $moved
+            return $EXIT_BLOCKED
+        }
+    } else {
+        Write-Step "switch $($target.Branch) (the recorded return branch)"
+        $moved = Invoke-Git @('switch', $target.Branch) -AllowFail
+        if ($script:LastGitExit -ne 0 -or (Get-CheckedOutBranch) -cne $target.Branch) {
+            Write-Host ("  [BLOCK] " + ("could not return to '$($target.Branch)' - run stays $PHASE_VERIFIED; re-run release")) -ForegroundColor Red
+            Write-GitDetail $moved
+            return $EXIT_BLOCKED
+        }
+    }
+
     Close-ControlState $state $PHASE_RELEASED | Out-Null
     Write-Host "phase: $PHASE_RELEASED (run closed and archived)" -ForegroundColor Cyan
-    Write-Host ""
-    Write-Host "Leave master:" -ForegroundColor Gray
-    Write-Host "  git -C $script:Root switch $returnBranch" -ForegroundColor White
+
+    $published = Get-RefSha ($Remote + '/' + $MasterRef)
+    if ($published -cne $head) {
+        Write-Warn "$Remote/$MasterRef is $published, not the merge commit $head - the merge is not published yet"
+    }
+    if ($reparks) {
+        <# The re-park keeps the previous park's return branch unless that branch is
+           the one just integrated: a retirement-pending lane is not somewhere to
+           return to. #>
+        $returnTo = ''
+        if ($target.Kind -ceq $RETURN_KIND_PARKED) {
+            $prior = Read-ParkRecord
+            if ($null -ne $prior) { $returnTo = ([string]$prior.return_branch).Trim() }
+        }
+        if ($returnTo -ceq $targetBranch) { $returnTo = '' }
+        Write-ParkRecord $head $returnTo ([string]$state.run_id)
+        Write-Field 'RETURN_POSITION' "parked at $head (the new $MasterRef)"
+        Write-Host ""
+        Write-Host "Next (both run from this parked worktree):" -ForegroundColor Gray
+        Write-Host "  .\tools\dev-lanes.ps1 retire -Branch $targetBranch -RepoRoot $script:Root -Apply" -ForegroundColor White
+        Write-Host "  .\tools\dev-lanes.ps1 assign -NewBranch <next lane branch> -RepoRoot $script:Root -Apply" -ForegroundColor White
+        return $EXIT_OK
+    }
+    Write-Field 'RETURN_POSITION' "on '$($target.Branch)'"
+    if (Test-Ancestor $head ('refs/heads/' + $target.Branch)) {
+        Write-Field 'RETURN_SYNC' 'NOT_REQUIRED'
+    } else {
+        Write-Field 'RETURN_SYNC' 'REQUIRED'
+        Write-Warn ("RETURN_STALE - '$($target.Branch)' does not contain the new $MasterRef $head; " +
+                    'it is reported, never repaired here')
+        Write-Host "        Sync it: .\tools\dev-lanes.ps1 sync prepare -Branch $($target.Branch) -RepoRoot $script:Root -Apply" -ForegroundColor White
+    }
     return $EXIT_OK
 }
 
@@ -691,7 +792,7 @@ function Invoke-IntegrateBatch($state, $batch) {
         '--batch', $id,
         '--powershell', $shell,
         '--output', $receipt
-    )
+    ) -Site 'python-t3-batch'
     if ($run.Code -ne 0) {
         Set-BatchField $batch 'status' $BATCH_FAIL
         Set-BatchField $batch 'receipt' ''

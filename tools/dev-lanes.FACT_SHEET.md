@@ -36,7 +36,7 @@ out in `-RepoRoot` — except for `retire`, which never guesses what it deletes.
 | `prepare` | Create the merge candidate and its candidate-bound T3 plan, hand-driven. |
 | `verify` | Validate the exact bundle against the exact candidate; promote to `VERIFIED`. |
 | `abort` | Undo a run that has published nothing, and prove the undo. |
-| `release` | Confirm the operator's merge commit is the tested candidate; close the run. |
+| `release` | Confirm the operator's merge commit is the tested candidate; leave `master` (re-park at the new master, or switch to the recorded return branch); close the run. |
 
 `prepare` / `verify` / `abort` / `release` are the hand-driven T3 path of `master.md`
 §6.4. `integrate start|continue|elevated` drives the same ladder end to end. A run
@@ -139,6 +139,32 @@ verified continuation, or escalation.
 `abort` is refused from the pending states and says so. `SYNC_CONFLICT` is *not*
 pending — nothing is published — so it can also be aborted.
 
+### Transitions between lanes (BL-147 AP-5d)
+
+Every terminal state of one command is a valid start state for the next supported one,
+without hand-run git. The link is the **return position** of a worktree: the branch it is
+on, or — after `park` — the SHA it is parked at plus the branch it returns to, recorded in
+`gepetto-park-record.json` in *that* worktree's git dir (outside the worktree; written by
+`park` and by a re-parking `release`, removed when `assign` or `sync prepare` leaves the
+parked position). A detached HEAD without a record, or not at the recorded SHA, is never
+adopted. What moved since the park — the return branch locally, or its upstream on the
+remote — is reported as `RETURN_STALE` with its recovery command and never repaired.
+`-Branch` defaults to the checked-out branch, else the parked return branch, never the
+literal `HEAD`.
+
+| | From (terminal state) | Command | Ends in | Drill |
+|---|---|---|---|---|
+| A | `park` — parked primary | `integrate start` / `prepare` | the run records `return_position=parked`; `abort` goes back to the parked SHA, `release` re-parks at the merge commit | `test_t3_orchestration_drills::test_a_parked_primary_integrates_releases_and_retires_without_hand_run_git`, `::test_abort_from_a_parked_run_returns_to_the_parked_position`, `test_park_drills::test_a_parked_primary_is_integration_eligible` |
+| B | `park` | `assign` | new lane branch; park record consumed, the run records the parked-from branch | `test_assign_sync_drills::test_assign_from_a_parked_worktree_consumes_the_park_record` |
+| C | `park`, or any detached HEAD | `sync prepare` | parked + record's branch: restored (`switch`) and synced; otherwise refused with one reason: `SYNC_REASON=DETACHED`, `DIRTY`, `BEHIND_UPSTREAM`, `NOT_CHECKED_OUT`, `RETURN_STALE`, … | `test_assign_sync_drills::test_a_parked_worktree_is_restored_and_synced_without_hand_run_git`, `::test_a_refused_sync_names_one_distinct_reason`, `::test_a_return_branch_that_moved_on_the_remote_is_reported_not_repaired` |
+| D | `park`, then `origin/master` advances | `retire` | retired: containment **and** `branch -d` measure one basis, `origin/master` (`branch --set-upstream-to=origin/master` before `-d`); not contained → refused, never `-D` | `test_park_drills::test_park_then_master_advances_then_retire_needs_no_hand_run_git`, `test_retire_recover_drills::test_a_stale_head_no_longer_refuses_a_proven_retirement` |
+| E | `release` | `integrate` / `retire` | `master` is never left checked out, so the next preflight is free and the integrated lane retires from the re-parked worktree | `test_t3_orchestration_drills::test_a_parked_primary_integrates_releases_and_retires_without_hand_run_git` |
+| F | `release` onto a return branch that is not the target | — | back on that branch; `RETURN_SYNC=REQUIRED` and the `sync prepare` command when it lacks the new master — reported, not repaired | `test_t3_orchestration_drills::test_release_returns_to_a_foreign_return_branch_and_reports_it_stale` |
+| G | `park` from a detached HEAD | `abort` (from `PARKING`) | closed where it stood; no branch reoccupied, no record written | `test_park_drills::test_park_from_detached_then_abort_closes_where_it_stood`, `::test_abort_from_parking_closes_without_moving_head` |
+
+No phase was added: every row above ends in a phase of the diagram, and every pending
+state keeps its only way out.
+
 ---
 
 ## 5. Freshness
@@ -193,7 +219,8 @@ migrates it by name.
 `abort` is not journal deletion. For integrate/sync it runs `git merge --abort` (tolerated
 when no merge is open), switches to the **recorded** return branch, then **proves** the
 tip equals the recorded pre-run SHA and the worktree is clean. Only then is the run
-closed and archived.
+closed and archived. An integrate run opened from a parked worktree returns to the
+**parked SHA**, detached, and proves that instead.
 
 Park abort is the exception: it is valid only from `PARKING`, before the detach, and it
 closes the run **without** switching back onto the vacated branch. After detach,
@@ -212,10 +239,10 @@ Real limits, so nobody discovers them at 2 a.m.
 - **`park` detaches; it does not delete.** `-RepoRoot` must be a registered non-bare
   worktree. The target ref is fixed `origin/master`. There is no worktree/target-ref
   parameter and no `-ForceActive`. Re-parking a worktree already detached at the
-  freshly fetched `origin/master` is idempotent `PASS`. Parking the primary worktree
-  leaves it detached and integration-ineligible until a valid successor/non-master
-  branch is assigned or checked out. `retire` stays occupancy-detection-only and never
-  auto-parks.
+  freshly fetched `origin/master` is idempotent `PASS` and keeps the recorded return
+  branch. A parked primary is integration-eligible (§4, A); a detached HEAD the tool did
+  not park is not, and `park -Apply` is the fix. `retire` stays occupancy-detection-only
+  and never auto-parks.
 - **A WO that changes T3 planning runs `-m process` in its inner loop** (BL-138 AP-10
   WO-D). The drills that exercise the orchestration this controller drives —
   `Gepetto/E3/tests/test_t3_orchestration_drills.py`, the `integrate start | elevated |
@@ -280,8 +307,15 @@ Real limits, so nobody discovers them at 2 a.m.
   `PYTEST_XDIST_` prefix sweep in `member_coverage.provider_environment`, whose stated
   purpose is a different one (never inheriting an outer worker id). A T0 `-Command`
   child is not protected at all. Clear it if a run's worker count ever looks wrong.
-- **`release` prints its return switch, it does not run it.** After `RELEASED` the tool
-  prints `git switch <return branch>`; leaving master is the operator's step.
+- **`release` leaves master itself.** A parked run, or one whose return branch is the
+  integrated target, is re-parked detached at the merge commit; any other run returns
+  to its recorded return branch. The switch precedes the close, so a refused switch
+  leaves the run `VERIFIED` and `release` can simply run again.
+- **Every external call is bounded** (`$DRIVER_TIMEOUTS`, `dev-lanes.core.ps1`): local
+  git 120 s, network git (`fetch`, `push`, `ls-remote`) 300 s, python children 600 s,
+  one T3 batch 5400 s (its provider bound of 3600 s fires inside the child first).
+  Expiry kills the whole process tree, never writes the control state, and names the
+  phase the run is still in with `status` / `recover resume` as the way on.
 - **`selfcheck` is a cross-check, not an authority.** It compares the production status
   derivation with an independent plain-Git derivation and stops at technical Git/controller
   facts. It does not fetch, does not mutate, and does not infer or assert PM assignment,

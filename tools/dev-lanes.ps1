@@ -41,6 +41,7 @@
                       switch -c <new-branch> --no-track <remote>/<master>
                       push -u <remote> <new-branch>
       sync prepare    fetch <remote>
+                      switch <recorded return branch>   - a parked worktree only
                       merge --no-ff --no-commit <remote>/<master>
       sync finalize   commit --no-edit
                       push <remote> <branch>            - the bound sync only
@@ -57,10 +58,13 @@
                       fetch <remote>          - the state-hash re-read, as verify
       verify          fetch <remote>
       abort           merge --abort; switch <recorded return branch>
-      release         (none)
+                      | switch --detach <recorded park sha>   - a run opened parked
+      release         switch --detach <merge commit>          - lane re-parked
+                      | switch <recorded return branch>       - any other return
       retire          fetch --prune <remote>
                       push --force-with-lease=refs/heads/<branch>:<proved sha>
                            <remote> --delete <branch>
+                      branch --set-upstream-to=<remote>/<master> <branch>
                       branch -d <branch>          - never -D, under any proof
       park            fetch --prune <remote>
                       switch --detach <origin/master sha>
@@ -68,6 +72,12 @@
       recover resume  control-state ownership only; the continuation is PRINTED,
                       never run here, so it keeps its own guard pass (D6)
       recover abort   merge --abort; switch <recorded return branch>
+                      | switch --detach <recorded park sha>
+
+    Besides git, `park`, `release` and `assign`/`sync prepare` write or remove
+    the worktree's park record (gepetto-park-record.json in THAT worktree's git
+    dir): where a parked worktree returns to (BL-147 AP-5d). Every external call
+    runs under a declared floor ($DRIVER_TIMEOUTS, dev-lanes.core.ps1).
 
     The retirement delete is leased in git's compare-and-swap form: the SHA the
     run PROVED is sent as the expected old value and the receiving side refuses
@@ -126,8 +136,10 @@
     Worktree to act on. Default: current directory.
 
 .PARAMETER Branch
-    Lane branch. Default: the branch currently checked out in -RepoRoot. `retire`
-    takes no default: the branch it deletes is named explicitly or not at all.
+    Lane branch. Default: the branch currently checked out in -RepoRoot; on a
+    parked worktree, the branch its park record returns to; on any other
+    detached HEAD, none (never the literal 'HEAD'). `retire` takes no default:
+    the branch it deletes is named explicitly or not at all.
 
 .PARAMETER NewBranch
     assign only: the branch to create, `Lane<n>_<Type>_BL<number>_<BL_name>`.
@@ -308,7 +320,15 @@ try {
    be standing in", and after the line below the two are indistinguishable. #>
 $script:BranchWasGiven = -not [string]::IsNullOrWhiteSpace($Branch)
 if (-not $Branch) {
-    $Branch = Invoke-Git @('rev-parse', '--abbrev-ref', 'HEAD')
+    <# BL-147 AP-5d. `rev-parse --abbrev-ref HEAD` answers the literal 'HEAD' on a
+       detached worktree, which every command then treated as a branch name. A
+       parked worktree defaults to where it returns; any other detached HEAD has
+       no default, and the command that needs one says so. #>
+    $Branch = Get-CheckedOutBranch
+    if (-not $Branch) {
+        $parkedAt = Get-ReturnPosition
+        if ($parkedAt.Kind -ceq $RETURN_KIND_PARKED) { $Branch = $parkedAt.ReturnBranch }
+    }
 }
 
 if (($Command -notin @('prepare', 'verify', 'integrate')) -and

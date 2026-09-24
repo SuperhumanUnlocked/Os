@@ -27,6 +27,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -892,12 +893,32 @@ def test_git_is_only_reachable_through_the_single_wrapper() -> None:
     Every git call in this tool goes through Invoke-Git, so a static check over
     its call sites covers the whole mutation surface. If a second call path ever
     appeared, the forbidden-verb drill would still pass while being blind to it.
+
+    BL-147 AP-5d (PL R6): Invoke-Git starts git through the bounded runner, so
+    the executable is resolved in exactly one place and read in exactly one, and
+    nothing calls git with the unbounded `&` operator any more.
     """
-    callers = {
-        name for name, line in _executable_lines()
-        if re.search(r"&\s*git\b", line)
+    assert not [line for _, line in _executable_lines() if re.search(r"&\s*git\b", line)]
+    readers = {
+        name for name, line in _executable_lines() if "Get-GitExecutable" in line
     }
-    assert callers == {"Invoke-Git"}, callers
+    assert readers == {"Get-GitExecutable", "Invoke-Git"}, readers
+
+
+def test_every_external_call_runs_under_a_declared_floor() -> None:
+    """PL R6: git, the canonical python and dep_surface - the three ways this
+    controller starts a process - all go through Invoke-BoundedProcess, and no
+    function starts a native command with the call operator."""
+    starters = {
+        name for name, line in _executable_lines()
+        if "Invoke-BoundedProcess" in line and not line.lstrip().startswith("function")
+    }
+    assert starters == {"Invoke-Git", "Invoke-CanonicalPython", "Invoke-DepSurface"}, starters
+    native = [
+        (name, line) for name, line in _executable_lines()
+        if re.search(r"&\s*\$(py|python|Pwsh|exe)\b", line)
+    ]
+    assert native == [], native
 
 
 @pytest.mark.parametrize(
@@ -961,3 +982,143 @@ def test_the_control_state_archive_holds_one_entry_per_terminal_run(
         ("assign", "ASSIGNED"), ("sync", "SYNCED"),
     ]
     assert fresh.read_control_state() is None
+
+
+# --- BL-147 AP-5d: parked worktrees, and why a sync refuses (R3, R5) -------
+
+PARK_RECORD = "gepetto-park-record.json"
+
+
+def _park(repo: DrillRepo, *extra: str):
+    return repo.run_dev_lanes("park", *extra)
+
+
+def _park_record(repo: DrillRepo) -> dict | None:
+    path = Path(repo.out(repo.root, "rev-parse", "--absolute-git-dir")) / PARK_RECORD
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
+
+
+def test_assign_from_a_parked_worktree_consumes_the_park_record(lane: DrillRepo) -> None:
+    """Composition B. Assign cuts a fresh branch whatever the worktree was parked
+    from; the park is reported, recorded as the run's return branch, and the
+    record is gone once the worktree is on its new branch."""
+    assert _park(lane, "-Apply").returncode == EXIT_OK
+    assert _park_record(lane)["return_branch"] == LANE
+
+    result = _assign(lane, NEW_LANE, "-Apply")
+    text = _output(result)
+
+    assert result.returncode == EXIT_OK, text
+    assert "RETURN_POSITION: parked at" in text
+    assert lane.checked_out == NEW_LANE
+    assert lane.upstream_of(NEW_LANE) == f"origin/{NEW_LANE}"
+    assert _park_record(lane) is None
+    closed = [entry for entry in lane.archived_states().values()
+              if entry["operation_kind"] == "assign"]
+    assert [entry["assign"]["return_branch"] for entry in closed] == [LANE]
+
+
+def test_a_parked_worktree_is_restored_and_synced_without_hand_run_git(
+    behind: DrillRepo,
+) -> None:
+    """Composition C, the recorded case. `sync prepare` on a parked worktree
+    syncs the branch its park returns to: the switch back is the tool's own
+    restore, the merge follows, and finalize publishes it."""
+    assert _park(behind, "-Apply").returncode == EXIT_OK
+    assert behind.is_detached()
+
+    preview = _sync_prepare(behind)
+    assert preview.returncode == EXIT_OK, _output(preview)
+    assert f"switch {LANE}   (restore the parked worktree)" in _output(preview)
+    assert behind.is_detached(), "a preview restores nothing"
+
+    result = _sync_prepare(behind, "-Apply")
+    text = _output(result)
+
+    assert result.returncode == EXIT_OK, text
+    assert f"restored to '{LANE}'" in text
+    assert "phase: SYNC_PREPARED" in text
+    assert behind.checked_out == LANE
+    assert _park_record(behind) is None
+
+    finalized = _sync_finalize(behind, "-Apply")
+    assert finalized.returncode == EXIT_OK, _output(finalized)
+    assert behind.is_ancestor(f"refs/remotes/{ORIGIN_MASTER}", LANE)
+
+
+@pytest.mark.parametrize(
+    ("scenario", "reason"),
+    [
+        ("detached", "DETACHED"),
+        ("dirty", "DIRTY"),
+        ("behind-upstream", "BEHIND_UPSTREAM"),
+        ("not-checked-out", "NOT_CHECKED_OUT"),
+    ],
+)
+def test_a_refused_sync_names_one_distinct_reason(
+    tmp_path: Path, scenario: str, reason: str,
+) -> None:
+    """R5: a detached worktree, a dirty one and a branch behind its own upstream
+    are three different refusals, each with its own reason code - not one
+    "not the branch checked out (that is '')"."""
+    repo = build_drill_repo(tmp_path, commits=2)
+    repo.mirror_lane_root()
+    repo.lane_branch(LANE)
+    repo.advance_origin(DEFAULT_BRANCH, commits=1)
+    if scenario == "detached":
+        repo.git(repo.root, "switch", "--detach", f"refs/remotes/{ORIGIN_MASTER}")
+    elif scenario == "dirty":
+        repo.write("scratch.txt", "uncommitted\n")
+    elif scenario == "behind-upstream":
+        repo.advance_origin(LANE, commits=1)
+    else:
+        repo.git(repo.root, "switch", DEFAULT_BRANCH)
+
+    result = _sync_prepare(repo, "-Branch", LANE, "-Apply")
+    text = _output(result)
+
+    assert result.returncode == EXIT_BLOCKED, text
+    assert f"SYNC_REASON: {reason}" in text
+    assert repo.read_control_state() is None
+    assert not (repo.common_dir / "MERGE_HEAD").exists()
+    if scenario == "detached":
+        assert "that is '')" not in text
+        assert "with no valid park record - assign a lane branch here" in text
+
+
+def test_a_parked_worktree_does_not_sync_a_branch_it_was_not_parked_from(
+    behind: DrillRepo,
+) -> None:
+    assert _park(behind, "-Apply").returncode == EXIT_OK
+    head = behind.sha("HEAD")
+
+    result = _sync_prepare(behind, "-Branch", NEW_LANE, "-Apply")
+    text = _output(result)
+
+    assert result.returncode == EXIT_BLOCKED, text
+    assert "SYNC_REASON: DETACHED" in text
+    assert f"parked from '{LANE}' - sync -Branch {LANE} restores it" in text
+    assert behind.is_detached() and behind.sha("HEAD") == head
+
+
+def test_a_return_branch_that_moved_on_the_remote_is_reported_not_repaired(
+    behind: DrillRepo,
+) -> None:
+    """R3 staleness: the remote moved the branch the park returns to. The sync
+    names it, prints the recovery command, and restores nothing."""
+    assert _park(behind, "-Apply").returncode == EXIT_OK
+    local_tip = behind.sha(f"refs/heads/{LANE}")
+    behind.advance_origin(LANE, commits=1)
+    head = behind.sha("HEAD")
+
+    result = _sync_prepare(behind, "-Apply")
+    text = _output(result)
+
+    assert result.returncode == EXIT_BLOCKED, text
+    assert "SYNC_REASON: RETURN_STALE" in text
+    assert f"origin/{LANE} moved since the park" in text
+    assert f"fetch origin {LANE}:{LANE}" in text
+    assert behind.is_detached() and behind.sha("HEAD") == head
+    assert behind.sha(f"refs/heads/{LANE}") == local_tip, "never silently repaired"
+    assert _park_record(behind) is not None
+    assert behind.read_control_state() is None

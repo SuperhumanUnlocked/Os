@@ -186,6 +186,23 @@ function Get-ValidatedReturnBranch($state) {
     return $candidate
 }
 
+function Get-RunReturnTarget($state) {
+    <# Where an integrate run goes back to, as the run RECORDED it (BL-147 AP-5d).
+       A run opened from a branch returns to that branch; a run opened from a
+       parked worktree returns to the parked SHA, detached. $null means the state
+       names neither - a refusal, never a guess. #>
+    $payload = Get-StatePayload $state
+    if ($null -eq $payload) { return $null }
+    if ((Get-PayloadField $payload 'return_position') -ceq $RETURN_KIND_PARKED) {
+        $sha = Get-PayloadField $payload 'return_sha'
+        if ($sha -cnotmatch '^[0-9a-f]{40}$') { return $null }
+        return [pscustomobject]@{ Kind = $RETURN_KIND_PARKED; Branch = ''; Sha = $sha }
+    }
+    $branch = Get-ValidatedReturnBranch $state
+    if (-not $branch) { return $null }
+    return [pscustomobject]@{ Kind = $RETURN_KIND_BRANCH; Branch = $branch; Sha = '' }
+}
+
 function Invoke-AbortContract($state) {
     <#
         D16 in one place, so the explicit `abort` command and every failure path
@@ -205,12 +222,13 @@ function Invoke-AbortContract($state) {
         worktree that could not be proven restored is exactly the state a
         recovery needs to still be able to read. No reset --hard (D17).
     #>
-    $returnBranch = Get-ValidatedReturnBranch $state
-    if (-not $returnBranch) {
-        Write-Bad 'control state has no valid non-master return branch'
+    $target = Get-RunReturnTarget $state
+    if ($null -eq $target) {
+        Write-Bad 'control state has no valid return position (non-master return branch or parked SHA)'
         Write-Host "        Control state retained: $script:StatePath" -ForegroundColor Yellow
         return $false
     }
+    $returnBranch = $target.Branch
 
     if (Test-Path -LiteralPath (Join-Path (Get-WorktreeGitDir) 'MERGE_HEAD')) {
         $aborted = Invoke-Git @('merge', '--abort') -AllowFail
@@ -225,6 +243,27 @@ function Invoke-AbortContract($state) {
         Write-Ok 'merge aborted'
     } else {
         Write-Ok 'no merge in progress (merge --abort not required)'
+    }
+
+    if ($target.Kind -ceq $RETURN_KIND_PARKED) {
+        <# BL-147 AP-5d: a run opened from a parked worktree goes back to being
+           parked - detached at the SHA it was parked at - and never onto a branch
+           it did not start on. The same proof shape: position, then clean. #>
+        Invoke-Git @('switch', '--detach', $target.Sha) -AllowFail | Out-Null
+        $problems = @()
+        if ($script:LastGitExit -ne 0 -or -not (Test-DetachedAt $target.Sha)) {
+            $problems += "HEAD is not detached at the recorded park SHA $($target.Sha)"
+        }
+        if (-not (Test-CleanWorktree)) { $problems += 'worktree is not clean after restore' }
+        if ($problems.Count -gt 0) {
+            Write-Bad 'abort could not PROVE the parked position was restored'
+            foreach ($problem in $problems) { Write-Host "        $problem" -ForegroundColor Red }
+            Write-Host "        Control state retained for recovery: $script:StatePath" -ForegroundColor Yellow
+            return $false
+        }
+        Write-Ok "back at the parked position $($target.Sha), worktree clean"
+        Close-ControlState $state $PHASE_ABORTED | Out-Null
+        return $true
     }
 
     Invoke-Git @('switch', $returnBranch) -AllowFail | Out-Null
@@ -286,10 +325,12 @@ function Invoke-DepSurface {
        worktree usually holds a different branch while integrating a foreign lane.
        The base is supplied by the caller and is never local master: a stale local
        master attributes master's own dependency commits to the lane (concept 2.3). #>
-    $out = & $py -m Gepetto.E3.devtools.dep_surface --repo-root $script:Root --ref-range "$base..$branch" 2>&1
-    $code = $LASTEXITCODE
+    $run = Invoke-BoundedProcess -FilePath $py -Site 'python' -Label 'python -m Gepetto.E3.devtools.dep_surface' `
+        -Arguments @('-m', 'Gepetto.E3.devtools.dep_surface', '--repo-root', $script:Root,
+                     '--ref-range', "$base..$branch")
+    $code = $run.Code
     if (-not $Quiet) {
-        foreach ($l in $out) { Write-Host "      $l" -ForegroundColor Gray }
+        foreach ($l in $run.Lines) { Write-Host "      $l" -ForegroundColor Gray }
     }
     if ($code -eq 0) { return 'CLEAN' }
     if ($code -eq 1) { return 'UNDECLARED' }
@@ -362,10 +403,27 @@ function Invoke-Preflight {
 
     Write-Step "preflight ($branch)"
 
-    $returnBranch = Get-CheckedOutBranch
-    if (-not $returnBranch) {
-        $problems += 'integration worktree is detached; no return branch'
-        Write-Bad 'integration worktree is detached; no return branch'
+    if (-not $branch) {
+        $problems += 'no target branch: HEAD is detached and no -Branch was given'
+        Write-Bad 'no target branch: HEAD is detached and no -Branch was given - name it: -Branch <lane branch>'
+    }
+
+    <# BL-147 AP-5d (PL R3). A parked worktree IS a valid return position: the
+       park record says where it stands, and the run returns there - detached -
+       on abort and on release. A detached HEAD the tool did not park is not:
+       nothing says where it belongs, and the fix is a tool command, not git. #>
+    $position = Get-ReturnPosition
+    $returnBranch = $position.Branch
+    if ($position.Kind -ceq $RETURN_KIND_PARKED) {
+        $to = $position.ReturnBranch
+        if (-not $to) { $to = '(no return branch recorded)' }
+        Write-Ok "return position: parked at $($position.ParkedSha) (parked from $to)"
+        foreach ($stale in @($position.Stale)) { Write-Warn "RETURN_STALE - $stale" }
+    } elseif ($position.Kind -ceq $RETURN_KIND_DETACHED) {
+        $problems += 'integration worktree is detached with no valid park record; no return position'
+        Write-Bad 'integration worktree is detached with no valid park record; no return position'
+        foreach ($problem in @($position.Problems)) { Write-Host "        $problem" -ForegroundColor Yellow }
+        Write-Host "        Record it first: .\tools\dev-lanes.ps1 park -RepoRoot $script:Root -Apply" -ForegroundColor White
     } elseif ($returnBranch -ceq $MasterRef) {
         $problems += "$MasterRef is already checked out in the integration worktree"
         Write-Bad "$MasterRef is already checked out in the integration worktree"
