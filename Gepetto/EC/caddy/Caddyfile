@@ -4,9 +4,12 @@
 # Phase:     2.10.4
 # Purpose:   Reverse proxy + static file server for Gepetto Workbench
 # Contract:  All values from ENV variables (no hardcoded paths/ports/IPs)
-# Supplier:  start.ps1 (WP 2.10.5) exports ENV from runtime.json
+# Supplier:  Bootstrap campaign (Gepetto.EC.bootstrap, via Gepetto\bin\gepetto.cmd)
+#            exports ENV from the typed runtime config (facts._CADDY_ENV).
 # Notes:     GEPETTO_UI_ROOT must be an absolute path.
-#            For manual testing, export all GEPETTO_* vars before starting.
+#            Router/Caddy hosts are fixed to loopback by the typed config.
+#            Running caddy.exe by hand with self-exported ENV is an unmanaged
+#            debug path, outside the managed lifecycle guarantee (README.md).
 # ------------------------------------------------------------------
 #
 # URL Schema:

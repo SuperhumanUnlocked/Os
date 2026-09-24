@@ -28,6 +28,7 @@ from typing import Any, Self
 from .catalog_bootstrap import (
     BOOTSTRAP_OWNER,
     BOOTSTRAP_PREFIX,
+    CADDYFILE,
     bootstrap_families,
 )
 from .catalog_capabilities import (
@@ -490,6 +491,12 @@ UI_PATHS = {
     "js/services/service-registry.js": ("product source", ("pending", "runtime", "behavior"), "Service URL and health facade used by composed UI."),
     **{path: ("test", (key,), "Maintained executable Node property oracle.") for key, path in UI_SUITES.items()},
 }
+# BL-160 AP-3 (F160-02). Product paths outside `UI_PREFIX` a UI oracle reads:
+# the runtime Node suite asserts the Caddyfile's UI handler revalidates
+# (`Cache-Control "no-cache"` before `file_server`). Exact triggers only; the
+# boundary stays the prefix. The bootstrap Family maps the same file for its
+# ENV placeholders.
+UI_EXTERNAL_TRIGGERS = {"runtime": (CADDYFILE,)}
 UI_DISPOSITIONS = {
     UI_PREFIX + path: reason for path, (_kind, properties, reason) in UI_PATHS.items()
     if not properties
@@ -506,7 +513,8 @@ def _ui_families() -> tuple[EvidenceFamily, ...]:
     return tuple(
         _family(
             "ec_ui." + key, prop, UI_OWNER,
-            tuple(UI_PREFIX + path for path, (_kind, affected, _reason) in UI_PATHS.items() if key in affected),
+            tuple(UI_PREFIX + path for path, (_kind, affected, _reason) in UI_PATHS.items() if key in affected)
+            + UI_EXTERNAL_TRIGGERS.get(key, ()),
             EdgeQuality.EXPLICIT,
             (
                 EvidenceMember("node_test:" + UI_PREFIX + UI_SUITES[key], NODE_TEST_PROVIDER,

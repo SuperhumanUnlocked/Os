@@ -459,6 +459,8 @@ EXTRA_RELATIONS = (('dev.dependency_surface_preflight',
   'WIRING',
   'The profile reconciler must refuse remote mutation when the state-root guard reports a checkout.'))
 RELATIONS += EXTRA_RELATIONS
+# BL-160 AP-3 (F160-02): the one exact external trigger a producer root carries.
+EXTERNAL_TRIGGERS = {"ec_bootstrap.start_decision_core": ("Gepetto/EC/caddy/Caddyfile",)}
 TRIGGER_PINS = {'dev.dependency_surface_preflight': ('.python-version',
                                       'Gepetto/E3/assessment/.python-version',
                                       'Gepetto/E3/assessment/pyproject.toml',
@@ -720,7 +722,10 @@ def test_no_new_external_production_relation_can_hide_behind_complete_true():
 def test_foreign_members_never_widen_consumer_root_triggers(catalog, family_id, selectors):
     family = catalog.family(family_id)
     root = next((r for r, fid in PRODUCER_ROOTS.items() if fid == family_id), None)
-    assert family.triggers == ((root + "**",) if root else TRIGGER_PINS[family_id])
+    assert family.triggers == (
+        ((root + "**",) if root else TRIGGER_PINS[family_id])
+        + EXTERNAL_TRIGGERS.get(family_id, ())
+    )
     for selector in selectors:
         assert root is None or not selector.startswith(root)
         # BL-147 AP-1b: a caller suite under a world root carries that world's prefix.

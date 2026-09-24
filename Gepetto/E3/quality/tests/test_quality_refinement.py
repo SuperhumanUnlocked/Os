@@ -74,6 +74,7 @@ DECLARED = {
     "Gepetto/E3/quality/__init__.py": QUALITY_UNKNOWN,
     "Gepetto/E3/quality/catalog.py": QUALITY_CATALOG,
     # BL-147 AP-4 WO-4-C: the generated consumer map is catalog data (PL R3).
+    # The class stands; BL-160 F160-01 only exempts a measured tests-only diff.
     "Gepetto/E3/quality/catalog_consumers.json": QUALITY_CATALOG,
     "Gepetto/E3/quality/catalog_bootstrap.py": QUALITY_CATALOG,
     "Gepetto/E3/quality/catalog_capabilities.py": QUALITY_CATALOG,

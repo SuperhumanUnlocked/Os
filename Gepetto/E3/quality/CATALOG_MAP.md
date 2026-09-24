@@ -38,7 +38,7 @@ and NARROW owed by AP-3. It is not a planner input.
 
 107 Families over 401 members and 14 owner boundaries.
 
-Catalog digest (map context): `sha256:15e4bf8fd04df11632b3cba718444fb89d6a364b667e12278ee75382e3419cf8`
+Catalog digest (map context): `sha256:21802b32e27a6ab75afacf8bbc66004a9305350fcd97040b5634cf47cbc0db00`
 
 
 ### E3 — boundary incomplete
@@ -91,7 +91,7 @@ Catalog digest (map context): `sha256:15e4bf8fd04df11632b3cba718444fb89d6a364b66
 | family | evidence category | observation scope | disposition | edge quality | fallback | trigger surface | protected property |
 |---|---|---|---|---|---|---|---|
 | `ec_bootstrap.real_observation_contract` | product | — | KEEP | EXPLICIT | OWNER:EC.Bootstrap | 3 exact | Every reading of the live OS this package makes -- TCP state, the process table and its parent chain, PATH and App Execution Alias resolution, pid liveness, environment presence and the argv of the persistence dry-run -- is proved against the real host rather than an injected transcript of it: the parse matches what the tool actually emits, and a value the observation calls present is one the system can actually use. |
-| `ec_bootstrap.start_decision_core` | product | — | KEEP | DERIVABLE_COMPLETE | OWNER:EC.Bootstrap | `Gepetto/EC/bootstrap/**` | The MainHost bootstrap turns service facts, preflight results and injected observations into a deterministic, classified start plan: port classes, per-service actions and the campaign verdict are pure functions of their inputs, and no outcome is unexplained. |
+| `ec_bootstrap.start_decision_core` | product | — | KEEP | DERIVABLE_COMPLETE | OWNER:EC.Bootstrap | `Gepetto/EC/bootstrap/**` · `Gepetto/EC/caddy/Caddyfile` | The MainHost bootstrap turns service facts, preflight results and injected observations into a deterministic, classified start plan: port classes, per-service actions and the campaign verdict are pure functions of their inputs, and no outcome is unexplained. |
 
 ### EC.Contracts — boundary complete
 
@@ -136,7 +136,7 @@ Catalog digest (map context): `sha256:15e4bf8fd04df11632b3cba718444fb89d6a364b66
 | `ec_ui.behavior` | product | — | **RECLASSIFY** | EXPLICIT | OWNER:EC.UI | 28 exact | Pending chat/runtime work remains visible; health progress, Stop permission and governance/control-state projection remain truthful. |
 | `ec_ui.completion` | product | — | **RECLASSIFY** | EXPLICIT | OWNER:EC.UI | 13 exact | Completion outcomes preserve partial output, budget-cut meaning and escaped presentation. |
 | `ec_ui.pending` | product | — | **RECLASSIFY** | EXPLICIT | OWNER:EC.UI | 11 exact | Pending reconciliation respects authoritative absence, terminal state and failed-source retention. |
-| `ec_ui.runtime` | product | — | **RECLASSIFY** | EXPLICIT | OWNER:EC.UI | 17 exact | Runtime preferences and status preserve canonical overrides, profiles and recovery identity. |
+| `ec_ui.runtime` | product | — | **RECLASSIFY** | EXPLICIT | OWNER:EC.UI | 18 exact | Runtime preferences and status preserve canonical overrides, profiles and recovery identity. |
 
 ### EC.WorkerBee — boundary complete
 

@@ -31,7 +31,7 @@ from types import SimpleNamespace
 import pytest
 
 from Gepetto.E3.quality import ContractError, MemberRole, ProviderOutcome, GateLevel, representative_catalog, plan_development
-from Gepetto.E3.quality.catalog import UI_OWNER, UI_PREFIX, UI_PATHS, UI_SUITES, UI_PROOF, UI_CONSUMER
+from Gepetto.E3.quality.catalog import UI_OWNER, UI_PREFIX, UI_PATHS, UI_SUITES, UI_PROOF, UI_CONSUMER, UI_EXTERNAL_TRIGGERS
 from Gepetto.E3.quality.node_test import node_selectors, node_result, run_node, resolve_node_runtime, parse_node_results
 from .test_quality_planner import execution_context, changeset, snapshot_entry
 from .test_node_test import xml
@@ -55,7 +55,7 @@ CONSUMERS = {
     "Gepetto/E3/quality/tests/test_quality_planner.py": ("NOT_MATERIAL", "Synthetic unknown UI document path exercises fail-closed planning, not UI bytes."),
     "Gepetto/E3/quality/tests/test_ui_catalog.py": ("ORACLE", "This exact boundary/member proof accompanies every UI Family; actual Node execution also verifies the four members."),
     "Gepetto/EC/router/tests/test_runtime_launch_contract.py": ("WIRING", "Reads current UI transport/status/markup sources; exact file retained beside runtime and behavior Node oracles."),
-    "Gepetto/EC/caddy/Caddyfile": ("KEEP", "Opaque static file server, no UI semantic transformation; existing runtime Node suite retains cache-revalidation guard."),
+    "Gepetto/EC/caddy/Caddyfile": ("KEEP", "Opaque static file server, no UI semantic transformation; exact trigger of ec_ui.runtime (BL-160 F160-02) because the runtime Node suite reads its cache-revalidation header."),
     "Gepetto/EC/bootstrap/facts.py": ("KEEP", "Passes configured absolute UI root through Caddy environment; UI byte changes do not change bootstrap facts."),
     "Gepetto/config/env_registry.py": ("KEEP", "Declares absolute-only UI-root override; does not read UI files."),
     "Gepetto/config/models.py": ("KEEP", "Path field only, no UI content consumer."),
@@ -111,7 +111,16 @@ def prove_partition(cat, paths):
             assert relative in {"FACT_SHEET.md", "Gepetto.ico"}, path
     for key, filename in REQUIRED.items():
         family = families["ec_ui." + key]
-        assert all(t in paths and UI_PATHS[t[len(UI_PREFIX):]][1] for t in family.triggers)
+        external = UI_EXTERNAL_TRIGGERS.get(key, ())
+        assert all((t in paths and UI_PATHS[t[len(UI_PREFIX):]][1]) or t in external
+                   for t in family.triggers)
+        # BL-160 F160-02: an external trigger is exact, exists, and is read by
+        # this Family's own Node oracle -- never a foreign root.
+        oracle = (ROOT / UI_PREFIX / "js/panels" / filename).read_text(encoding="utf-8")
+        for trigger in external:
+            assert trigger in family.triggers and (ROOT / trigger).is_file(), trigger
+            assert not trigger.startswith(UI_PREFIX) and not trigger.endswith("**"), trigger
+            assert Path(trigger).name in oracle, trigger
         nodes = [m for m in family.members if m.provider == "node_test"]
         assert len(nodes) == 1 and nodes[0].required and nodes[0].role is MemberRole.ORACLE
         assert nodes[0].id == "node_test:" + UI_PREFIX + "js/panels/" + filename
@@ -144,7 +153,9 @@ class TestBoundaryProof:
             family = cat.family("ec_ui." + key)
             assert any(m.id == "pytest:" + UI_CONSUMER and m.required and m.role is MemberRole.WIRING for m in family.members)
         # Consumer evidence stays file/class scoped; no foreign root trigger.
-        assert all(t.startswith(UI_PREFIX) for f in cat.families if f.owner == UI_OWNER for t in f.triggers)
+        external = {t for triggers in UI_EXTERNAL_TRIGGERS.values() for t in triggers}
+        assert all(t.startswith(UI_PREFIX) or t in external
+                   for f in cat.families if f.owner == UI_OWNER for t in f.triggers)
         assert all(m.id in {"pytest:" + UI_PROOF, "pytest:" + UI_CONSUMER}
                    for f in cat.families if f.owner == UI_OWNER for m in f.members if m.provider != "node_test")
 
