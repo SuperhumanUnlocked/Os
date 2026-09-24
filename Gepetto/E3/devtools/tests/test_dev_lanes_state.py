@@ -812,11 +812,13 @@ class TestLinkedWorktreeReturnBranch:
         _git(linked_lanes.repo, "commit", "--no-edit")
         released = linked_lanes.run("release")
         assert released.returncode == EXIT_OK, released.stdout + released.stderr
-        expected = f"git -C {linked_lanes.repo} switch {linked_lanes.return_branch}"
-        forbidden = f"git -C {linked_lanes.repo} switch {linked_lanes.branch}"
-        assert expected in released.stdout
-        assert forbidden not in released.stdout
-        assert linked_lanes.current_branch() == "master"
+        # BL-147 AP-5d (PL R4): release RETURNS to the recorded return branch
+        # itself - never to the foreign target, and never leaving master checked
+        # out for an operator step to undo.
+        assert f"switch {linked_lanes.return_branch} (the recorded return branch)" in released.stdout
+        assert f"RETURN_POSITION: on '{linked_lanes.return_branch}'" in released.stdout
+        assert f"switch {linked_lanes.branch}" not in released.stdout
+        assert linked_lanes.current_branch() == linked_lanes.return_branch
         assert linked_lanes.phase() == "IDLE"
 
     def test_prepare_from_master_fails_closed(self, linked_lanes):

@@ -214,7 +214,7 @@ def test_simulated_integration_dispatch_real_node(tmp_path, failed):
         validate_integration_bundle(plan=plan, catalog=catalog, candidate_fingerprint=candidate, policy=policy, bundle=bundle)
 
 
-def test_development_wrapper_dispatch_real_node(tmp_path):
+def test_development_wrapper_dispatch_real_node(tmp_path, tmp_path_factory):
     from Gepetto.E3.devtools.tests import test_lane_exec as shell
     from Gepetto.E3.quality import collect_development_changeset, plan_development
     root = shell.lane.__wrapped__(tmp_path)
@@ -229,6 +229,10 @@ def test_development_wrapper_dispatch_real_node(tmp_path):
         stream.write(f'    family = EvidenceFamily.from_dict({node_family.to_dict()!r})\n')
         stream.write("    return EvidenceCatalog(1, (family,), (ProviderContext('node_test', required_context),), ())\n")
     with shell._exclusive_basetemps():
+        # BL-147 AP-X: like every basetemp-owning case in test_lane_exec, never
+        # when T1 lane 1 is the live session's own basetemp - the wrapper would
+        # have to remove the directory this suite is running in.
+        shell._basetemp_guard(tmp_path_factory)(shell.expected_basetemp('T1', 1))
         shell.make_plan(root, tmp_path)
         ctx = replace(context(), lane_id='1', worktree_identity=str(root.resolve()),
                       interpreter_identity=f'{Path(sys.executable).resolve()}|{sys.version_info.major}.{sys.version_info.minor}',

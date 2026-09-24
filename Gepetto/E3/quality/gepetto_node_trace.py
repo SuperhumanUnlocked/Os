@@ -30,6 +30,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import threading
 import time
 from pathlib import Path
 
@@ -246,6 +247,34 @@ class _NodeTracePlugin:
         self.completed: set[str] = set()
         self.in_flight: dict[str, float] = {}
         self.first_report_epoch: float | None = None
+        # BL-147 AP-5a F1: hooks and the progress ticker share this state.
+        self._lock = threading.RLock()
+        self._ticker_stop = threading.Event()
+        self._ticker: threading.Thread | None = None
+
+    # --- session ---------------------------------------------------------
+
+    def pytest_sessionstart(self, session: object) -> None:
+        """BL-147 AP-5a F1: the progress file is refreshed on a clock too.
+
+        Writes used to happen only on a report, so a node sitting in a long
+        setup was invisible: nothing reported while it ran. The controller (or
+        a serial run) keeps the file current every interval; workers never
+        write progress.
+        """
+        if self.worker_id is not None:
+            return
+        self._ticker = threading.Thread(target=self._tick, name="gepetto-node-progress", daemon=True)
+        self._ticker.start()
+
+    def _tick(self) -> None:
+        # Polled at a quarter of the interval, so the file is never more than
+        # 1.25 intervals stale; the interval itself still bounds the writes.
+        while not self._ticker_stop.wait(_PROGRESS_INTERVAL_SECONDS / 4):
+            try:
+                self._maybe_write_progress()
+            except Exception:
+                return  # Progress may never influence the run producing evidence.
 
     # --- collection ------------------------------------------------------
 
@@ -260,7 +289,21 @@ class _NodeTracePlugin:
 
     # --- reporting -------------------------------------------------------
 
+    def pytest_runtest_logstart(self, nodeid: str, location: object) -> None:
+        """BL-147 AP-5a F1: a node is in flight from its start, not from its
+        setup REPORT, which arrives only once a long setup has finished. xdist
+        replays each worker's logstart on the controller."""
+        if not nodeid:
+            return
+        with self._lock:
+            if str(nodeid) not in self.completed:
+                self.in_flight.setdefault(str(nodeid), time.time())
+
     def pytest_runtest_logreport(self, report: object) -> None:
+        with self._lock:
+            self._logreport(report)
+
+    def _logreport(self, report: object) -> None:
         nodeid = getattr(report, "nodeid", "")
         if not nodeid:
             return
@@ -316,6 +359,10 @@ class _NodeTracePlugin:
         return best
 
     def _write_progress(self) -> None:
+        with self._lock:
+            self._write_progress_locked()
+
+    def _write_progress_locked(self) -> None:
         now = time.monotonic()
         oldest = sorted(self.in_flight.items(), key=lambda item: (item[1], item[0]))
         _write_json(progress_path(self.path), {
@@ -332,6 +379,10 @@ class _NodeTracePlugin:
         self._progress_reports = self._reports
 
     def _maybe_write_progress(self) -> None:
+        with self._lock:
+            self._maybe_write_progress_locked()
+
+    def _maybe_write_progress_locked(self) -> None:
         now = time.monotonic()
         due = (
             self._reports - self._progress_reports >= _PROGRESS_INTERVAL_REPORTS
@@ -351,6 +402,9 @@ class _NodeTracePlugin:
     # --- close -----------------------------------------------------------
 
     def pytest_sessionfinish(self, session: object, exitstatus: object) -> None:
+        self._ticker_stop.set()
+        if self._ticker is not None:
+            self._ticker.join(timeout=10 * _PROGRESS_INTERVAL_SECONDS)
         wall = time.monotonic() - self.started
         if self.worker_id is not None:
             _write_trace(

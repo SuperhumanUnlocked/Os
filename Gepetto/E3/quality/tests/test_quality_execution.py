@@ -1258,10 +1258,31 @@ class TestBatchProgress:
         reporter.phase = "bracket_close"
         assert reporter.line().endswith("| bracket_close")
 
+    def test_a_first_node_in_a_long_setup_is_shown_not_read_as_collect(self, tmp_path):
+        """BL-147 AP-5a F1: in flight before any node has reported."""
+        from Gepetto.E3.quality.member_coverage import progress_path
+
+        trace = tmp_path / "trace.nodeids"
+        reporter = live_progress(trace, io.StringIO())
+        reporter.phase = "launch"
+        progress_path(trace).write_text(json.dumps(progress_v2(
+            reported=0, completed=0, collected=3, first=None,
+        )), encoding="utf-8")
+        assert reporter.line().endswith("| collect")
+        progress_path(trace).write_text(json.dumps(progress_v2(
+            reported=0, completed=0, collected=3, first=None,
+            in_flight=[["a.py::test_slow_setup", time.time() - 12]],
+        )), encoding="utf-8")
+        assert "1 in flight; oldest a.py::test_slow_setup" in reporter.line()
+
     def test_a_plan_value_is_shown_only_when_one_was_given(self, tmp_path):
         stream = io.StringIO()
         assert "plan" not in live_progress(None, stream).line()
         assert live_progress(None, stream, plan_seconds=349.6).line().endswith("| plan 350 s")
+        # BL-147 AP-5a F3: a fast batch's plan is never rounded down to zero.
+        assert live_progress(None, stream, plan_seconds=0.4).line().endswith("| plan 0.4 s")
+        assert live_progress(None, stream, plan_seconds=9.94).line().endswith("| plan 9.9 s")
+        assert live_progress(None, stream, plan_seconds=10.0).line().endswith("| plan 10 s")
 
     def test_a_provider_without_nodes_shows_members_and_invents_nothing(self):
         reporter = execution_module._BatchProgress(

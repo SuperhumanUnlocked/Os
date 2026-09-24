@@ -541,6 +541,40 @@ def test_override_selects_the_given_executable(lane):
 
 # === the wrapper's existing contract is untouched ===
 
+# BL-147 AP-X X-1. The grandchild records its OWN pid: under a venv,
+# sys.executable is a launcher, and the interpreter it starts is the process
+# AP-5d saw survive Kill($true). Recording the launcher's pid instead lets
+# Kill($true) pass the drill below.
+_HUNG_CHILD = """
+import subprocess, sys, time
+subprocess.Popen([sys.executable, "-c",
+                  "import os, pathlib, sys, time; "
+                  "pathlib.Path(sys.argv[1]).write_text(str(os.getpid())); time.sleep(120)",
+                  sys.argv[1]])
+time.sleep(120)
+"""
+
+
+def _gone(pid, seconds=10.0):
+    """Whether ``pid`` stops running within ``seconds``, asked of Windows."""
+    kernel32 = ctypes.windll.kernel32
+    kernel32.OpenProcess.restype = ctypes.c_void_p
+    still_active = 259
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        handle = kernel32.OpenProcess(0x1000, False, pid)  # QUERY_LIMITED_INFORMATION
+        if not handle:
+            return True
+        try:
+            code = ctypes.c_ulong()
+            if kernel32.GetExitCodeProcess(ctypes.c_void_p(handle), ctypes.byref(code)) and code.value != still_active:
+                return True
+        finally:
+            kernel32.CloseHandle(ctypes.c_void_p(handle))
+        time.sleep(0.2)
+    return False
+
+
 class TestWrapperContract:
     def test_canonical_python_still_precedes_path_for_the_child(self, lane):
         r = run_tool(_PWSH, lane, "(Get-Command python).Source")
@@ -570,6 +604,39 @@ class TestWrapperContract:
 
 
 # === the gate is declared, never defaulted ===
+
+    def test_a_timed_out_child_is_killed_with_its_whole_tree(self, tmp_path):
+        """BL-147 AP-X X-1. AP-5d F1 measured Process.Kill($true) leaving a venv
+        launcher's interpreter alive. The wrapper's REAL bounded runner - its
+        definitions lifted out of lane-exec.ps1 by the PowerShell parser - runs
+        a venv-launched child that starts a venv-launched grandchild and hangs;
+        the bound fires after two seconds and the grandchild interpreter is dead."""
+        script = tmp_path / "hung.py"
+        script.write_text(_HUNG_CHILD, encoding="utf-8")
+        marker = tmp_path / "grandchild.pid"
+        command = "; ".join([
+            "$ErrorActionPreference = 'Stop'",
+            f"$ast = [System.Management.Automation.Language.Parser]::ParseFile('{_TOOL.as_posix()}', [ref]$null, [ref]$null)",
+            "$defs = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] "
+            "-and $n.Name -in @('Stop-ChildTree', 'Invoke-BoundedChild') }, $true)",
+            "if (@($defs).Count -ne 2) { throw 'lane-exec.ps1 lost its bounded runner' }",
+            "foreach ($d in $defs) { . ([scriptblock]::Create($d.Extent.Text)) }",
+            (f"$run = Invoke-BoundedChild -FilePath '{Path(sys.executable).as_posix()}' "
+             f"-Arguments @('{script.as_posix()}', '{marker.as_posix()}') -TimeoutSeconds 2 -Capture"),
+            "Write-Output \"TIMEDOUT=$($run.TimedOut) CODE=$($run.ExitCode)\"",
+        ])
+        result = subprocess.run(
+            [_PWSH, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", command],
+            capture_output=True, text=True, timeout=120,
+        )
+        text = result.stdout + result.stderr
+        assert "TIMEDOUT=True CODE=-1" in text, text
+        deadline = time.monotonic() + 10
+        while not marker.is_file() and time.monotonic() < deadline:
+            time.sleep(0.2)
+        pid = int(marker.read_text(encoding="utf-8"))
+        assert _gone(pid), f"grandchild {pid} survived the tree kill"
+
 
 class TestGateDeclaration:
     def test_missing_gate_blocks(self, lane, tmp_path):
@@ -1288,3 +1355,4 @@ class TestBoundedTestOutput:
                     assert "-ForegroundColor Green" in line, line
                 elif "[WARN]" in line:
                     assert "-ForegroundColor Yellow" in line, line
+

@@ -802,3 +802,51 @@ class TestCompletionIsNotSetup:
             "c.py::test_1", "c.py::test_2", "c.py::test_3",
         ]
         assert live.first_report_epoch is not None
+
+
+# BL-147 AP-5a F1: the probe reads the progress file from INSIDE a long setup.
+# Nothing reports while that setup runs, so only the clock-driven write and the
+# logstart hook can put the node in flight.
+_LONG_SETUP = """\
+import json, time
+import pytest
+
+@pytest.fixture
+def long_setup(request):
+    time.sleep(4.0)
+    trace = request.config.getoption("gepetto_node_trace")
+    with open(trace + ".progress", encoding="utf-8") as handle:
+        seen = json.load(handle)
+    with open(trace + ".probe", "w", encoding="utf-8") as handle:
+        json.dump(seen, handle)
+    yield
+
+def test_aa_quick() -> None:
+    assert True
+
+def test_zz_slow(long_setup) -> None:
+    assert True
+"""
+
+
+class TestLongSetupIsInFlight:
+    def test_a_node_in_a_long_setup_is_in_flight_before_it_reports(self, tmp_path):
+        code, trace, output = _run_plugin(tmp_path, _LONG_SETUP)
+        assert code == 0, output
+        mid = json.loads(trace.with_name(trace.name + ".probe").read_text(encoding="utf-8"))
+        assert [nodeid for nodeid, _started in mid["in_flight"]] == ["suite.py::test_zz_slow"], mid
+        assert mid["completed"] == 1, mid
+        final = json.loads(trace.with_name(trace.name + ".progress").read_text(encoding="utf-8"))
+        assert (final["completed"], final["in_flight_count"]) == (2, 0), final
+
+    def test_logstart_puts_a_node_in_flight_without_any_report(self, tmp_path):
+        from Gepetto.E3.quality.gepetto_node_trace import _NodeTracePlugin
+        from Gepetto.E3.quality.member_coverage import load_live_progress
+
+        trace = tmp_path / "t.nodeids"
+        plugin = _NodeTracePlugin(trace, None, 0)
+        plugin.pytest_runtest_logstart("a.py::test_a", ("a.py", 1, "test_a"))
+        plugin._write_progress()
+        live = load_live_progress(trace)
+        assert [nodeid for nodeid, _started in live.in_flight] == ["a.py::test_a"]
+        assert live.first_report_epoch is None, "the collect/run split is unchanged"

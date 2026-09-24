@@ -187,12 +187,50 @@ function ConvertTo-NativeArgument([string]$Value) {
     return '"' + $escaped + '"'
 }
 
+function Stop-ChildTree {
+    <#
+        Kill a child and EVERY process below it; returns how many pids the tree
+        held. The descendants are enumerated from ONE Win32_Process snapshot
+        BEFORE anything is killed -- the technique tools\dev-lanes.core.ps1
+        Stop-ProcessTree uses. .NET Process.Kill($true) walks the tree while
+        killing it and was measured (BL-147 AP-5d F1) leaving a venv python
+        launcher's interpreter alive: once the launcher is dead its child is no
+        longer found through it. Only when no snapshot can be taken does this
+        fall back to the host's own tree kill.
+    #>
+    param([Parameter(Mandatory = $true)][System.Diagnostics.Process]$Process)
+    $rootId = $Process.Id
+    $table = @(Get-CimInstance -ClassName Win32_Process -Property ProcessId, ParentProcessId `
+        -ErrorAction SilentlyContinue)
+    if ($table.Count -eq 0) {
+        if ($PSVersionTable.PSVersion.Major -ge 6) {
+            try { $Process.Kill($true) } catch { }
+        } else {
+            try { & taskkill.exe /T /F /PID $rootId 2>&1 | Out-Null } catch { }
+        }
+        return 1
+    }
+    $tree = New-Object System.Collections.Generic.List[int]
+    $tree.Add($rootId)
+    for ($index = 0; $index -lt $tree.Count; $index++) {
+        foreach ($row in $table) {
+            $id = [int]$row.ProcessId
+            if ([int]$row.ParentProcessId -eq $tree[$index] -and $id -ne $tree[$index] -and -not $tree.Contains($id)) {
+                $tree.Add($id)
+            }
+        }
+    }
+    foreach ($id in $tree) {
+        try { Stop-Process -Id $id -Force -ErrorAction Stop } catch { }
+    }
+    return $tree.Count
+}
+
 function Invoke-BoundedChild {
     <#
         Start one child with a hard bound. On expiry the WHOLE process tree is
-        killed -- Process.Kill($true) on PowerShell 7, `taskkill /T /F` on the
-        Windows PowerShell 5.1 host -- never just the direct child, and TimedOut
-        says so. -Capture reads stdout and stderr privately and returns their
+        killed through Stop-ChildTree -- never just the direct child -- and
+        TimedOut says so. -Capture reads stdout and stderr privately and returns their
         lines; without it the child writes straight to this script's own
         handles, which is how the live line reaches the operator.
     #>
@@ -224,11 +262,7 @@ function Invoke-BoundedChild {
     }
     $finished = $process.WaitForExit([int]([math]::Min([double]$TimeoutSeconds * 1000, [int]::MaxValue)))
     if (-not $finished) {
-        if ($modernHost) {
-            try { $process.Kill($true) } catch { }
-        } else {
-            try { & taskkill.exe /T /F /PID $process.Id 2>&1 | Out-Null } catch { }
-        }
+        $null = Stop-ChildTree -Process $process
         $null = $process.WaitForExit(30000)
     } else {
         # The parameterless wait also drains the asynchronous readers.

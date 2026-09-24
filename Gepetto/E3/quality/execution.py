@@ -1741,6 +1741,11 @@ def _clock(seconds: float) -> str:
     return f"{minutes:02d}:{rest:02d}"
 
 
+def _plan_text(seconds: float) -> str:
+    """BL-147 AP-5a F3: a sub-10 s plan keeps a tenth, never ``plan 0 s``."""
+    return f"{seconds:.1f}" if seconds < 10 else f"{seconds:.0f}"
+
+
 def _short_node(nodeid: str, width: int = 90) -> str:
     node = ascii(nodeid)[1:-1]
     return node if len(node) <= width else "..." + node[-(width - 3):]
@@ -1800,7 +1805,9 @@ class _BatchProgress:
             return self.phase
         if self.trace is None:
             return "run"
-        if live is None or live.first_report_epoch is None:
+        # BL-147 AP-5a F1: a node in its first, long setup is in flight before
+        # any report exists; it is shown rather than read as collection.
+        if live is None or (live.first_report_epoch is None and not live.in_flight):
             return "collect"
         if live.collected and live.completed >= live.collected:
             return "finishing"
@@ -1828,7 +1835,7 @@ class _BatchProgress:
             self._phase_text(live),
         ]
         if self.plan_seconds is not None:
-            fields.append(f"plan {self.plan_seconds:.0f} s")
+            fields.append(f"plan {_plan_text(self.plan_seconds)} s")
         return "[*] " + " | ".join(fields)
 
     def _draw(self, *, final: bool = False) -> None:
