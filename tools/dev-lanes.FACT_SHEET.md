@@ -321,6 +321,17 @@ Real limits, so nobody discovers them at 2 a.m.
   facts. It does not fetch, does not mutate, and does not infer or assert PM assignment,
   BL ownership, Maintenance authorization, or operating-mode policy. A named disagreement
   is `BLOCKED` / 2, never `FAIL`.
+- **The dependency guard follows each world's declared `maintenance_required`** (BL-147
+  AP-X). `preflight`/`prepare` refuse `UNDECLARED_DEPENDENCY_MAINTENANCE` when a
+  non-`Maintenance` branch touches a contract file of a world that requires it: root
+  `pyproject.toml`, `uv.lock` and `.python-version`, and the same three under
+  `Gepetto/EC/device_agents/`. The Assessment world (`Gepetto/E3/assessment/`) declares
+  `maintenance_required=False` (`dep_surface.DEPENDENCY_WORLDS`, restated independently
+  in the `selfcheck` oracle). Its contract files still show as touched (`~`) but never
+  refuse, so an Assessment-only dependency change is an ordinary BL. What keeps a
+  shared-package move MX is the lock-parity tripwire
+  (`test_dep_surface.py::TestWorldLockParity`): a shared package moved in either lock
+  alone is red until both worlds agree.
 - **The controller never commits or pushes on the integration path.** The merge commit,
   the master push and `release` stay human — that is the accountability point.
 

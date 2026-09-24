@@ -10,8 +10,9 @@
 # Owner: "Mirko Kubin"
 # Status: "Active"
 # Summary: >
-#   Verdict coverage for the dependency-contract scan against a fake git runner.
-#   No real git process, no repository mutation.
+#   Verdict coverage for the dependency-contract scan against a fake git runner,
+#   including the per-world Maintenance attribute (BL-147 AP-X), and the root /
+#   Assessment lock-parity tripwire. No real git process, no repository mutation.
 # DocID: "devtools-tests-dep-surface-001"
 # Visibility: "Visible"
 # ---
@@ -30,11 +31,14 @@ from Gepetto.E3.devtools.dep_surface import (
     ASSESSMENT_WORLD,
     CLEAN,
     DEPENDENCY_CONTRACT_FILES,
+    DEPENDENCY_WORLDS,
+    MAINTENANCE_CONTRACT_FILES,
     UNDECLARED,
     GitError,
     changed_files,
     classify,
     default_ref_range,
+    exempt_contract_files,
     scan,
 )
 
@@ -67,9 +71,9 @@ class TestClassify:
         verdict, hits = classify(["Gepetto/M2/service.py", "Gepetto/EC/router/config/router.yaml"])
         assert (verdict, hits) == (CLEAN, ())
 
-    @pytest.mark.parametrize("path", sorted(DEPENDENCY_CONTRACT_FILES))
-    def test_every_contract_file_trips_the_verdict(self, path):
-        """All nine files are verdicts on their own — three worlds, three kinds each."""
+    @pytest.mark.parametrize("path", sorted(MAINTENANCE_CONTRACT_FILES))
+    def test_every_guarded_contract_file_trips_the_verdict(self, path):
+        """All six files of the guarded worlds are verdicts on their own."""
         verdict, hits = classify(["Gepetto/M2/service.py", path])
         assert verdict == UNDECLARED
         assert hits == (path,)
@@ -84,10 +88,31 @@ class TestClassify:
     def test_device_agent_world_counts_too(self):
         assert classify(["Gepetto/EC/device_agents/uv.lock"])[0] == UNDECLARED
 
-    def test_assessment_world_counts_too(self):
-        """BL-147 AP-1b: under the same Maintenance guard from the day it exists."""
+    def test_assessment_world_is_tracked_but_not_a_verdict(self):
+        """BL-147 AP-X WO-X-B (PL R1): the Assessment world is exempt from the
+        Maintenance requirement; its files are still reported as touched."""
         for path in ASSESSMENT_WORLD:
-            assert classify([path]) == (UNDECLARED, (path,))
+            assert path in DEPENDENCY_CONTRACT_FILES
+            assert classify([path]) == (CLEAN, ())
+            assert exempt_contract_files(["Gepetto/M2/service.py", path]) == (path,)
+
+    def test_an_exempt_file_does_not_hide_a_guarded_one(self):
+        paths = ["Gepetto/E3/assessment/uv.lock", "uv.lock"]
+        assert classify(paths) == (UNDECLARED, ("uv.lock",))
+        assert exempt_contract_files(paths) == ("Gepetto/E3/assessment/uv.lock",)
+
+    def test_the_exemption_is_a_declared_world_attribute(self):
+        """PL R2: not a path special case. The worlds partition the tracked set,
+        and the guarded set is exactly the worlds that declare the requirement."""
+        files = [path for world in DEPENDENCY_WORLDS for path in world.files]
+        assert len(files) == len(set(files))
+        assert set(files) == DEPENDENCY_CONTRACT_FILES
+        required = {world.name: world.maintenance_required for world in DEPENDENCY_WORLDS}
+        assert required == {"root": True, "device_agents": True, "assessment": False}
+        assert MAINTENANCE_CONTRACT_FILES == frozenset(
+            path for world in DEPENDENCY_WORLDS if world.maintenance_required
+            for path in world.files
+        )
 
     def test_similarly_named_files_do_not_trip(self):
         assert classify([
@@ -155,6 +180,13 @@ class TestChangedFiles:
 class TestRender:
     def test_clean_render_states_nothing_touched(self):
         assert "no dependency-contract file touched" in scan(fake_git([])).render()
+
+    def test_exempt_files_are_named_under_a_clean_verdict(self):
+        result = scan(fake_git(["Gepetto/E3/assessment/uv.lock"]))
+        assert result.verdict == CLEAN and result.is_clean
+        out = result.render()
+        assert "no Maintenance-requiring dependency-contract file touched" in out
+        assert "~ Gepetto/E3/assessment/uv.lock" in out
 
     def test_undeclared_render_lists_files(self):
         out = scan(fake_git(["uv.lock", "pyproject.toml"])).render()
@@ -245,6 +277,32 @@ class TestWorldLockParity:
         )
         target["version"] = "0.0.0"
         assert "pydantic" in parity_divergence(root, world)
+
+    def test_the_mx_edge_survives_the_guard_exemption(self, tmp_path):
+        """BL-147 AP-X WO-X-B (MUST d). An Assessment-lock edit that moves a package
+        the root also depends on no longer needs the Maintenance token, and this
+        tripwire is what still turns it red. Moved in the lock's TEXT, on a copy,
+        exactly as a re-lock would write it - not in the parsed dict."""
+        import re
+
+        root_deps = set(declared(_load(ROOT_PROJECT)))
+        shared = sorted(root_deps & set(locked_versions(_load(ASSESSMENT_LOCK))))
+        assert shared, "no root runtime dependency is locked in the Assessment world"
+        name = shared[0]
+        text = ASSESSMENT_LOCK.read_text(encoding="utf-8")
+        pattern = re.compile(
+            r'(\[\[package\]\]\nname = "' + re.escape(name) + r'"\nversion = ")([^"]+)(")',
+            re.IGNORECASE,
+        )
+        moved, count = pattern.subn(r"\g<1>0.0.0.post999\g<3>", text)
+        assert count == 1, f"{name} not found once in the Assessment lock"
+        copy = tmp_path / "uv.lock"
+        copy.write_text(moved, encoding="utf-8")
+
+        assert classify(["Gepetto/E3/assessment/uv.lock"]) == (CLEAN, ())
+        assert parity_divergence(_load(ROOT_LOCK), _load(copy)) == {
+            name: (locked_versions(_load(ROOT_LOCK))[name], "0.0.0.post999")
+        }
 
     def test_the_root_world_no_longer_declares_assessment_packages(self):
         project = _load(ROOT_PROJECT)

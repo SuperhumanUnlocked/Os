@@ -123,23 +123,30 @@ function Get-OracleBranchType([string]$branch) {
 function Get-OracleDepSurface([string]$branch, [string]$base) {
     $raw = Invoke-Git @('diff', '--name-only', ($base + '..' + $branch)) -AllowFail
     if ($script:LastGitExit -ne 0) { return 'UNKNOWN' }
-    $contracts = @(
-        'pyproject.toml',
-        'uv.lock',
-        '.python-version',
-        'Gepetto/EC/device_agents/pyproject.toml',
-        'Gepetto/EC/device_agents/uv.lock',
-        'Gepetto/EC/device_agents/.python-version',
-        'Gepetto/E3/assessment/pyproject.toml',
-        'Gepetto/E3/assessment/uv.lock',
-        'Gepetto/E3/assessment/.python-version'
+    # Restated, never read from dep_surface: an oracle that imported the rule it
+    # checks would agree with it by construction. BL-147 AP-X WO-X-B (PL R1/R2):
+    # whether a world requires Maintenance is a declared world attribute.
+    $worlds = @(
+        [pscustomobject]@{ Name = 'root'; MaintenanceRequired = $true; Files = @(
+            'pyproject.toml', 'uv.lock', '.python-version') },
+        [pscustomobject]@{ Name = 'device_agents'; MaintenanceRequired = $true; Files = @(
+            'Gepetto/EC/device_agents/pyproject.toml',
+            'Gepetto/EC/device_agents/uv.lock',
+            'Gepetto/EC/device_agents/.python-version') },
+        [pscustomobject]@{ Name = 'assessment'; MaintenanceRequired = $false; Files = @(
+            'Gepetto/E3/assessment/pyproject.toml',
+            'Gepetto/E3/assessment/uv.lock',
+            'Gepetto/E3/assessment/.python-version') }
     )
     $hit = $false
     foreach ($line in ($raw -split "`n")) {
         $path = $line.Trim()
         if (-not $path) { continue }
-        foreach ($contract in $contracts) {
-            if ($path -ceq $contract) { $hit = $true }
+        foreach ($world in $worlds) {
+            if (-not $world.MaintenanceRequired) { continue }
+            foreach ($contract in $world.Files) {
+                if ($path -ceq $contract) { $hit = $true }
+            }
         }
     }
     if (-not $hit) { return 'CLEAN' }
