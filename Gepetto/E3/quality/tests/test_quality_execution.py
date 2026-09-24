@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import sys
 import tempfile
 import time
@@ -188,6 +189,18 @@ def plan_for(catalog, path="bounded.py"):
 
 def passing(returncode=0, stdout="ok", stderr=""):
     return SimpleNamespace(returncode=returncode, stdout=stdout, stderr=stderr)
+
+
+def without_phases(receipt):
+    """A receipt's canonical bytes minus its measured phases (BL-147 AP-5).
+
+    Phases are measurements, so two runs of one batch differ there and nowhere
+    else; every byte-identity proof compares the rest.
+    """
+    payload = receipt.to_dict()
+    payload.pop("phases", None)
+    payload.pop("receipt_digest")
+    return canonical_json(payload)
 
 
 def covering_pass(batch, returncode=0, stdout="ok", stderr=""):
@@ -935,8 +948,7 @@ class TestGateTimingWiring:
         loud = execute(plan, catalog, timing=True, timing_db=tmp_path / "t.sqlite3")
         loud_captured = capsys.readouterr()
 
-        assert canonical_json(quiet.to_dict()) == canonical_json(loud.to_dict())
-        assert quiet.receipt_digest == loud.receipt_digest
+        assert without_phases(quiet) == without_phases(loud)
         assert quiet_captured.out == loud_captured.out == ""
         # ...and the report really did happen, or the equality above would be
         # proving that nothing ran.
@@ -1027,7 +1039,7 @@ class TestGateTimingWiring:
         captured = capsys.readouterr()
 
         assert receipt.provider_result.outcome is ProviderOutcome.PASS
-        assert canonical_json(receipt.to_dict()) == canonical_json(reference.to_dict())
+        assert without_phases(receipt) == without_phases(reference)
         assert captured.out == "", "a capture defect may not reach stdout either"
         assert "gate timing not recorded" in captured.err
         assert "store is on fire" in captured.err
@@ -1047,7 +1059,7 @@ class TestGateTimingWiring:
         assert sidecar.is_file(), sorted(p.name for p in tmp_path.iterdir())
 
         payload = json.loads(sidecar.read_text(encoding="utf-8"))
-        assert payload["schema"] == "gepetto-gate-timing-sidecar-v1"
+        assert payload["schema"] == "gepetto-gate-timing-sidecar-v2"
         assert payload["receipt_digest"] == receipt.receipt_digest
         assert payload["batch_id"] == receipt.batch_id
         assert payload["run_id"] == "run:sidecar"
@@ -1058,7 +1070,14 @@ class TestGateTimingWiring:
         # R18: the worker count is recorded and nothing is said about it.
         assert payload["workers"] == 0
         assert [item["family_id"] for item in payload["families"]] == ["test.pytest"]
+        # BL-147 AP-5: the disjoint allocation and the Family's domain ride along.
+        assert payload["families"][0]["domain"] == "devinfra"
+        assert payload["families"][0]["allocated_us"] == payload["node_seconds_us"]
         assert payload["members"][0]["member_id"].startswith("pytest:")
+        assert [item["phase"] for item in payload["phases"]][:3] == [
+            "validate", "probe_before", "bracket_open",
+        ]
+        assert payload["plan_us"] is None, "no comparable history, so no plan value"
 
     def test_the_sidecar_is_deterministic_apart_from_the_measurement(
         self, catalog, tmp_path,
@@ -1079,7 +1098,8 @@ class TestGateTimingWiring:
         right = json.loads(
             second.with_name("receipt.timing.json").read_text(encoding="utf-8")
         )
-        varying = {"wall_us", "status", "previous_us", "trend_us"}
+        varying = {"wall_us", "status", "previous_us", "trend_us", "phases",
+                   "started_utc", "batch_started_utc", "plan_us", "receipt_digest"}
         assert {k: v for k, v in left.items() if k not in varying} == {
             k: v for k, v in right.items() if k not in varying
         }
@@ -1141,78 +1161,115 @@ class TestGateTimingWiring:
         stream = io.StringIO()
         def runner(argv, cwd):
             trace = node_trace_path(plan, batch)
-            progress_path(trace).write_text(json.dumps({
-                "schema": "gepetto-node-progress-v1", "reported": 3,
-                "collected": 4, "elapsed": 0.1,
-            }), encoding="utf-8")
+            progress_path(trace).write_text(json.dumps(progress_v2(
+                reported=4, completed=3, collected=4,
+                in_flight=[["tests/test_x.py::test_slow", time.time() - 7]],
+            )), encoding="utf-8")
             deadline = time.monotonic() + 8
-            while "75%" not in stream.getvalue() and time.monotonic() < deadline:
+            while " 3/4 " not in stream.getvalue() and time.monotonic() < deadline:
                 time.sleep(.02)
-            assert "3/4 nodes reported" in stream.getvalue()
+            assert f"[*] {gate.value} | devinfra | {provider} | 3/4 |" in stream.getvalue()
+            assert "run (1 in flight; oldest tests/test_x.py::test_slow" in stream.getvalue()
             write_covering_trace_from_argv(argv, batch)
             return passing()
         result = execute(plan, catalog, batch, runner=runner, timing_stream=stream,
                          timing_db=tmp_path / "timing.sqlite3")
         assert result.provider_result.outcome is ProviderOutcome.PASS
-        assert "elapsed" in stream.getvalue() and "[*] node " in stream.getvalue()
+        assert "[*] node " in stream.getvalue()
+        assert "plan " not in stream.getvalue(), "no comparable history, so no plan value"
         assert "\r" not in stream.getvalue() and "\x1b" not in stream.getvalue()
 
 
-class TestBatchProgress:
-    def test_progress_writes_percent_and_elapsed_to_stderr_and_stops(self, tmp_path):
-        """Reported-node percent and elapsed, on newline-safe stderr.
+def progress_v2(*, reported, completed, collected, in_flight=(), first=1.0):
+    """A hand-written v2 progress file (BL-147 AP-5): the plugin's own writes
+    are proved in test_member_coverage; these cases prove the reader."""
+    return {
+        "schema": "gepetto-node-progress-v2", "reported": reported,
+        "completed": completed, "collected": collected, "elapsed": 1.0,
+        "first_report_epoch": first, "in_flight": list(in_flight),
+        "in_flight_count": len(in_flight),
+    }
 
-        Driven against a counter file written by hand: the plugin's own writes
-        are proved in test_member_coverage, and what needs proving here is the
-        reader, its format, and that it terminates.
-        """
+
+def live_progress(trace, stream, **kwargs):
+    return execution_module._BatchProgress(
+        trace, "batch:x pytest", 7, stream,
+        gate="T2", domains=("devinfra", "product"), provider="pytest", **kwargs,
+    )
+
+
+class TestBatchProgress:
+    """BL-147 AP-5 (PL R2): `gate | domain | provider | completed/total |
+    elapsed | phase [| plan N s]`."""
+
+    def test_the_line_names_every_field_and_stops_with_its_batch(self, tmp_path):
         from Gepetto.E3.quality.member_coverage import progress_path
 
         trace = tmp_path / "trace.nodeids"
-        progress_path(trace).write_text(
-            json.dumps({
-                "schema": "gepetto-node-progress-v1",
-                "reported": 21, "collected": 50, "elapsed": 1.0,
-            }),
-            encoding="utf-8",
-        )
+        progress_path(trace).write_text(json.dumps(progress_v2(
+            reported=25, completed=21, collected=50,
+            in_flight=[["a.py::test_long", time.time() - 41], ["b.py::test_b", time.time()]],
+        )), encoding="utf-8")
         stream = io.StringIO()
-        reporter = execution_module._BatchProgress(trace, "batch:x pytest", 7, stream)
+        reporter = live_progress(trace, stream)
         with reporter:
+            reporter.phase = "launch"
             deadline = time.monotonic() + 10.0
-            while "%" not in stream.getvalue() and time.monotonic() < deadline:
+            while "21/50" not in stream.getvalue() and time.monotonic() < deadline:
                 time.sleep(0.05)
         text = stream.getvalue()
 
         assert "7 members" in text, text
-        assert "42%" in text, text
-        assert "\r" not in text
-        assert "21/50 nodes reported" in text
-        assert text.endswith("\n")
-        assert "\x1b" not in text
-        assert reporter._thread is not None
+        line = next(item for item in text.splitlines() if "21/50" in item)
+        fields = line.removeprefix("[*] ").split(" | ")
+        assert fields[:4] == ["T2", "devinfra,product", "pytest", "21/50"], line
+        assert re.fullmatch(r"\d\d:\d\d", fields[4]), line
+        assert fields[5].startswith("run (2 in flight; oldest a.py::test_long 4"), line
+        assert len(fields) == 6, "no plan value without a comparable history row"
+        assert "\r" not in text and "\x1b" not in text and text.endswith("\n")
         assert not reporter._thread.is_alive(), "the thread outlived its batch"
 
-    def test_progress_says_so_while_the_denominator_is_unknown(self, tmp_path):
-        # The collected count arrives with the workers' markers. Until then the
-        # reader must not divide by zero, and must not invent a percentage.
+    def test_completed_never_counts_setup_reports(self, tmp_path):
+        # reported=10 includes nodes whose setup reported and nothing more; the
+        # line shows completed, which is why a tail no longer reads 100 %.
         from Gepetto.E3.quality.member_coverage import progress_path
 
         trace = tmp_path / "trace.nodeids"
-        progress_path(trace).write_text(
-            json.dumps({
-                "schema": "gepetto-node-progress-v1",
-                "reported": 0, "collected": 0, "elapsed": 0.0,
-            }),
-            encoding="utf-8",
-        )
+        progress_path(trace).write_text(json.dumps(progress_v2(
+            reported=10, completed=7, collected=10,
+            in_flight=[[f"t.py::test_{i}", time.time()] for i in range(3)],
+        )), encoding="utf-8")
+        reporter = live_progress(trace, io.StringIO())
+        reporter.phase = "launch"
+        assert " | 7/10 | " in reporter.line()
+        assert "100" not in reporter.line()
+
+    def test_collect_and_finishing_are_read_from_the_progress_file(self, tmp_path):
+        from Gepetto.E3.quality.member_coverage import progress_path
+
+        trace = tmp_path / "trace.nodeids"
+        reporter = live_progress(trace, io.StringIO())
+        reporter.phase = "launch"
+        assert reporter.line().endswith(" | 0/? | 00:00 | collect")
+        progress_path(trace).write_text(json.dumps(progress_v2(
+            reported=4, completed=4, collected=4,
+        )), encoding="utf-8")
+        assert reporter.line().endswith("| finishing")
+        reporter.phase = "bracket_close"
+        assert reporter.line().endswith("| bracket_close")
+
+    def test_a_plan_value_is_shown_only_when_one_was_given(self, tmp_path):
         stream = io.StringIO()
-        with execution_module._BatchProgress(trace, "batch:x pytest", 7, stream):
-            deadline = time.monotonic() + 10.0
-            while "..." not in stream.getvalue() and time.monotonic() < deadline:
-                time.sleep(0.05)
-        assert "..." in stream.getvalue()
-        assert "%" not in stream.getvalue()
+        assert "plan" not in live_progress(None, stream).line()
+        assert live_progress(None, stream, plan_seconds=349.6).line().endswith("| plan 350 s")
+
+    def test_a_provider_without_nodes_shows_members_and_invents_nothing(self):
+        reporter = execution_module._BatchProgress(
+            None, "batch:x node_test", 4, io.StringIO(),
+            gate="T2", domains=("product",), provider="node_test", live=True,
+        )
+        reporter.phase = "launch"
+        assert reporter.line().split(" | ")[3:6:2] == ["-/4 members", "run"]
 
     def test_progress_is_silent_for_a_provider_that_reports_no_nodes(self, tmp_path):
         stream = io.StringIO()
@@ -1223,10 +1280,9 @@ class TestBatchProgress:
     def test_redirected_updates_are_throttled_and_final_trace_is_bounded(self, tmp_path, monkeypatch):
         from Gepetto.E3.quality.gepetto_node_trace import _write_trace, progress_path
         trace = tmp_path / "trace"
-        progress_path(trace).write_text(json.dumps({
-            "schema": "gepetto-node-progress-v1", "reported": 2,
-            "collected": 4, "elapsed": 20.0,
-        }), encoding="utf-8")
+        progress_path(trace).write_text(json.dumps(progress_v2(
+            reported=3, completed=2, collected=4,
+        )), encoding="utf-8")
         stream = io.StringIO()
         reporter = execution_module._BatchProgress(trace, "pytest", 1, stream)
         clock = [10.0]
@@ -1240,8 +1296,7 @@ class TestBatchProgress:
         clock[0] = 15.0
         reporter._draw()
         assert len(stream.getvalue().splitlines()) == 2
-        assert "50%" in stream.getvalue() and "00:15 elapsed" in stream.getvalue()
-        assert "2/4 nodes reported" in stream.getvalue()
+        assert " | 2/4 | 00:15 | " in stream.getvalue()
         assert "\r" not in stream.getvalue()
         # A final trace uses the producer's measured durations, not wall/count estimates.
         nodes = {f"test.py::test_{i}": "passed" for i in range(5)}
@@ -1371,7 +1426,7 @@ class TestBoundedProofAndRetirement:
         "FAILED tests/test_guard.py::test_contract - AssertionError: missing member",
         "RuntimeError: provider could not load its fixture",
     ])
-    def test_failure_content_precedes_long_progress_and_source_preamble(self, catalog, failure):
+    def test_failure_content_survives_long_progress_and_source_preamble(self, catalog, failure):
         plan = plan_for(catalog)
         raw = "bringing up nodes...\n" + ("." * 80 + " [ 50%]\n") * 400
         raw += "================ FAILURES ================\n" + "    source context\n" * 40
@@ -1379,7 +1434,8 @@ class TestBoundedProofAndRetirement:
         completed = passing(1, raw)
         detail = execution_module._project_result(
             plan, plan.batches[0], ProviderOutcome.FAIL, execution_module._result_detail(completed))
-        assert failure in detail.splitlines()[2]
+        # PL R4: the TAIL is kept, and pytest prints its verdict lines last.
+        assert failure in detail
         assert "provider exit=1" in detail
         assert "failing_nodes=" in detail and "omitted_nodes=" in detail
         assert len(detail.encode()) <= 4096 and len(detail.splitlines()) <= 20
@@ -1393,7 +1449,7 @@ class TestBoundedProofAndRetirement:
             plan, plan.batches[0], ProviderOutcome.EXECUTION_ERROR,
             "preamble\nRuntimeError: fixture unavailable")
         assert "failing_nodes=unavailable; omitted_nodes=0" in detail
-        assert "RuntimeError: fixture unavailable" in detail.splitlines()[1]
+        assert "RuntimeError: fixture unavailable" in detail.splitlines()[-2]
         with pytest.raises(ContractError):
             execution_module._project_result(plan, plan.batches[0], ProviderOutcome.PASS, "ok")
 
@@ -1406,3 +1462,272 @@ class TestBoundedProofAndRetirement:
             plan, plan.batches[0], ProviderOutcome.FAIL, "noise\nE AssertionError: useful failure")
         assert "omitted_nodes=3" in detail and "::test_4" in detail and "::test_5" not in detail
         assert "E AssertionError: useful failure" in detail
+
+
+# === BL-147 AP-5: bounded runs, full output, BLOCKED, one timeout table ======
+
+
+_TREE_SCRIPT = """
+import pathlib, subprocess, sys, time
+grandchild = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+pathlib.Path(sys.argv[1]).write_text(str(grandchild.pid))
+print("partial-line", flush=True)
+time.sleep(120)
+"""
+
+_LEAK_SCRIPT = """
+import pathlib, subprocess, sys
+grandchild = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+pathlib.Path(sys.argv[1]).write_text(str(grandchild.pid))
+print("done", flush=True)
+"""
+
+
+def _wait_gone(pid, seconds=15.0):
+    import psutil
+
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        try:
+            if psutil.Process(pid).status() == psutil.STATUS_ZOMBIE:
+                return True
+        except psutil.NoSuchProcess:
+            return True
+        time.sleep(0.1)
+    return False
+
+
+class TestBoundedProviderRun:
+    """PL R5: expiry kills the WHOLE tree and keeps what was already written."""
+
+    def test_a_timeout_kills_the_grandchild_and_keeps_the_partial_output(self, tmp_path):
+        script = tmp_path / "tree.py"
+        script.write_text(_TREE_SCRIPT, encoding="utf-8")
+        marker = tmp_path / "grandchild.pid"
+        started = time.monotonic()
+        run = execution_module.run_bounded(
+            [sys.executable, str(script), str(marker)], tmp_path, env=None,
+            timeout=execution_module.TimeoutDecision(4.0, "test floor"),
+        )
+        assert time.monotonic() - started < 60, "the bound held"
+        assert run.timed_out and run.returncode is None
+        assert "partial-line" in run.stdout, run
+        assert run.killed_by in ("job object", "taskkill /T /F"), run.killed_by
+        pid = int(marker.read_text(encoding="utf-8"))
+        assert _wait_gone(pid), f"grandchild {pid} survived the tree kill ({run.killed_by})"
+
+    def test_a_leaked_grandchild_cannot_hold_the_reader(self, tmp_path):
+        """Files, not pipes: the provider exits and is read, although a process
+        it started still holds the inherited output handle (the silent tail)."""
+        import psutil
+
+        script = tmp_path / "leak.py"
+        script.write_text(_LEAK_SCRIPT, encoding="utf-8")
+        marker = tmp_path / "leaked.pid"
+        started = time.monotonic()
+        try:
+            run = execution_module.run_bounded(
+                [sys.executable, str(script), str(marker)], tmp_path, env=None,
+                timeout=execution_module.TimeoutDecision(50.0, "test floor"),
+            )
+            assert time.monotonic() - started < 30, "the reader waited for the grandchild"
+            assert (run.returncode, run.timed_out) == (0, False)
+            assert "done" in run.stdout
+        finally:
+            if marker.is_file():
+                try:
+                    psutil.Process(int(marker.read_text(encoding="utf-8"))).kill()
+                except psutil.Error:
+                    pass
+
+
+def slow_runner(tmp_path, seconds=2.0):
+    script = tmp_path / "slow.py"
+    script.write_text("print('partial-line', flush=True)\nimport time\ntime.sleep(60)\n",
+                      encoding="utf-8")
+
+    def runner(argv, cwd):
+        return execution_module.run_bounded(
+            [sys.executable, str(script)], tmp_path, env=None,
+            timeout=execution_module.TimeoutDecision(seconds, "test floor"),
+        )
+    return runner
+
+
+class TestTimeoutBlocks:
+    def test_a_timeout_is_execution_error_with_reason_and_partial_output(self, catalog, tmp_path):
+        import hashlib
+
+        plan = plan_for(catalog)
+        output = tmp_path / "receipt.json"
+        receipt = execute(plan, catalog, runner=slow_runner(tmp_path), timing=False,
+                          receipt_output=output)
+        assert receipt.provider_result.outcome is ProviderOutcome.EXECUTION_ERROR
+        assert execution_module.receipt_blocks(receipt)
+        detail = receipt.provider_result.detail
+        assert "reason: provider timeout after 2 s (limit: test floor); process tree killed" in detail
+        full = execution_module.output_text_path(output)
+        text = full.read_text(encoding="utf-8")
+        assert "provider exit=killed" in text and "partial-line" in text
+        assert f"sha256={hashlib.sha256(full.read_bytes()).hexdigest()}" in detail
+
+    def test_the_cli_reports_an_execution_error_as_blocked_exit_two(
+        self, catalog, tmp_path, monkeypatch, capsys,
+    ):
+        plan = plan_for(catalog)
+        plan_path = tmp_path / "plan.json"
+        plan_path.write_text(json.dumps(plan.to_dict()), encoding="utf-8")
+        output = tmp_path / "receipt.json"
+        errored = SimpleNamespace(
+            provider_result=SimpleNamespace(
+                passed=False, outcome=ProviderOutcome.EXECUTION_ERROR,
+                detail="EXECUTION_ERROR; reason: provider timeout after 2 s",
+            ),
+            state_drift=(),
+            to_dict=lambda: {"stub": "receipt"},
+        )
+        monkeypatch.setattr(execution_module, "execute_plan_batch", lambda **kwargs: errored)
+        code = execution_module._cli(TestResultBlock().cli_arguments(tmp_path, plan_path, output))
+        captured = capsys.readouterr()
+        fields = TestResultBlock().block(captured)
+        assert code == 2
+        assert fields["RESULT"] == "BLOCKED"
+        assert fields["RECEIPT_PATH"] == str(output), "a BLOCKED batch still names its receipt"
+
+
+class TestFullOutputAndTail:
+    """PL R4: the complete output on disk; the short receipt keeps the TAIL."""
+
+    def test_the_short_text_is_the_tail_and_the_file_is_everything(self, catalog, tmp_path):
+        import hashlib
+
+        plan = plan_for(catalog)
+        stdout = "HEADER line\n" + "".join(f"progress {i}\n" for i in range(200))
+        stdout += "FAILED tests/test_x.py::test_bad - AssertionError: boom\n1 failed in 3s\n"
+        output = tmp_path / "receipt.json"
+        receipt = execute(plan, catalog, runner=lambda argv, cwd: passing(1, stdout),
+                          timing=False, receipt_output=output)
+        detail = receipt.provider_result.detail
+        lines = detail.splitlines()
+        assert receipt.provider_result.outcome is ProviderOutcome.FAIL
+        assert len(lines) <= execution_module.DIAGNOSTIC_LINES + 1
+        assert len(detail) <= execution_module.DIAGNOSTIC_CHARS + 200
+        assert "1 failed in 3s" in lines[-2] and "AssertionError: boom" in detail
+        assert "HEADER" not in detail, "the head is the file's, not the receipt's"
+        assert int(lines[-1].removeprefix("| omitted_lines=")) > 100
+        full = execution_module.output_text_path(output)
+        assert full.read_text(encoding="utf-8").startswith("provider exit=1\nHEADER line")
+        assert f"sha256={hashlib.sha256(full.read_bytes()).hexdigest()}" in detail
+        assert f"bytes={full.stat().st_size}" in detail
+
+    def test_a_pass_also_keeps_its_output_on_disk(self, catalog, tmp_path):
+        plan = plan_for(catalog)
+        output = tmp_path / "receipt.json"
+        receipt = execute(plan, catalog, timing=False, receipt_output=output,
+                          runner=covering_pass(plan.batches[0], stdout="RAW_SECRET" * 10))
+        assert "RAW_SECRET" not in json.dumps(receipt.to_dict())
+        assert "full_output=" in receipt.provider_result.detail
+        assert "RAW_SECRET" in execution_module.output_text_path(output).read_text(encoding="utf-8")
+
+
+class TestReceiptPhases:
+    def test_the_receipt_carries_the_measured_phases_in_order(self, catalog):
+        plan = plan_for(catalog)
+        receipt = execute(plan, catalog, timing=False)
+        names = [name for name, _start, _us in receipt.phases]
+        assert names == [
+            "validate", "probe_before", "bracket_open", "run", "bracket_close",
+            "probe_after", "receipt",
+        ]
+        starts = [start for _name, start, _us in receipt.phases]
+        assert starts == sorted(starts)
+        again = ExecutionReceipt.from_dict(json.loads(canonical_json(receipt.to_dict())))
+        assert again == receipt
+
+    def test_a_receipt_without_phases_keeps_its_old_shape_and_digest(self, catalog):
+        plan = plan_for(catalog)
+        receipt = execute(plan, catalog, timing=False)
+        payload = receipt.to_dict()
+        payload.pop("receipt_digest")
+        payload.pop("phases")
+        # The pre-AP-5 shape: no key, and the digest over exactly that payload.
+        rebuilt = ExecutionReceipt.from_dict(
+            payload | {"receipt_digest": execution_module.digest_payload("execution-receipt-v1", payload)}
+        )
+        assert rebuilt.phases == ()
+        assert "phases" not in rebuilt.to_dict()
+
+
+class TestTimeoutTable:
+    """PL R5: the values live in ONE table; the wrapper restates its rows."""
+
+    def test_the_wrapper_restates_exactly_the_wrapper_rows(self):
+        text = (Path(__file__).resolve().parents[4] / "tools" / "lane-exec.ps1").read_text(
+            encoding="utf-8"
+        )
+        block = re.search(r"\$WrapperTimeouts = @\{(.*?)\}", text, re.S)
+        assert block, "lane-exec.ps1 declares no wrapper timeout table"
+        restated = {key: float(value) for key, value in re.findall(
+            r"'(wrapper:[a-z_]+)'\s*=\s*(\d+)", block.group(1)
+        )}
+        declared = {
+            rule.site: rule.floor_seconds
+            for rule in execution_module.TIMEOUT_TABLE if rule.site.startswith("wrapper:")
+        }
+        assert restated == declared
+
+    def test_every_git_bound_is_the_git_row(self):
+        from Gepetto.E3.quality import worlds
+
+        assert worlds.GIT_TIMEOUT_SECONDS == execution_module.fixed_timeout("git")
+
+    def test_a_provider_bound_is_the_floor_without_history(self, catalog, tmp_path):
+        plan = plan_for(catalog)
+        decision = execution_module.provider_timeout(
+            plan, plan.batches[0], plan.requested_gate, path=tmp_path / "t.sqlite3",
+        )
+        assert decision.seconds == execution_module.timeout_rule("provider:pytest-family").floor_seconds
+        assert "no comparable history" in decision.source
+
+    def test_a_provider_bound_is_three_times_its_slowest_comparable_pass(self, catalog, tmp_path):
+        from Gepetto.E3.quality.gate_timing import BatchTiming, record_batch_unguarded
+
+        plan = plan_for(catalog)
+        batch = plan.batches[0]
+        database = tmp_path / "t.sqlite3"
+        for wall in (1500.0, 2000.0):
+            record_batch_unguarded(BatchTiming(
+                run_id=f"run:{wall}", gate=plan.requested_gate.value, lane_id="2",
+                privilege="standard", serialized=False, batch_id=batch.id,
+                provider=batch.provider, basis=execution_module._batch_basis(plan, batch),
+                plan_digest=plan.plan_digest, catalog_digest=plan.catalog_digest,
+                invocation_identity="x", receipt_digest="x", outcome="PASS",
+                wall_seconds=wall,
+            ), path=database)
+        decision = execution_module.provider_timeout(
+            plan, batch, plan.requested_gate, path=database,
+        )
+        assert decision.seconds == 6000.0
+        assert decision.source.startswith("history 3 x 2000.0 s")
+
+    def test_the_wrapper_child_bound_is_the_provider_bound_plus_the_margin(
+        self, catalog, tmp_path, capsys,
+    ):
+        from Gepetto.E3.quality import gate_timing
+
+        plan = plan_for(catalog)
+        plan_path = tmp_path / "plan.json"
+        plan_path.write_text(json.dumps(plan.to_dict()), encoding="utf-8")
+        database = tmp_path / "t.sqlite3"
+        expected = (
+            execution_module.timeout_rule("provider:pytest-family").floor_seconds
+            + execution_module.timeout_rule("wrapper:execution_child").floor_seconds
+        )
+        assert execution_module.wrapper_child_timeout(
+            plan_path, plan.batches[0].id, plan.requested_gate.value, path=database,
+        ) == expected
+        assert gate_timing._cli([
+            "--timeout-for", "--plan", str(plan_path), "--batch", plan.batches[0].id,
+            "--gate", plan.requested_gate.value, "--db", str(database),
+        ]) == 0
+        assert capsys.readouterr().out.strip() == f"{expected:.0f}"

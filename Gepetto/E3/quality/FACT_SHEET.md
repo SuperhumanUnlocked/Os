@@ -34,7 +34,7 @@ exactly `T1`/`T2`/`T3` (`contracts.py:289`), `plan_development` sets only the fi
 |---|---|---|
 | **Catalog** | `catalog.py:584` `representative_catalog(ctx)` | Families, triggers, members, provider contexts, owner boundaries, irrelevant surfaces. Assembled in-process from eight modules (`catalog.py:586-598`); there is no catalog file to read. |
 | **Ownership inventory** | `Gepetto/E3/devtools/ownership_inventory.json` | The declared debt of nodes no Family claims. Shrink-only. |
-| **Timing store** | `%TEMP%\gepetto-gate-timing\gate-timing.sqlite3` (`gate_timing.py:64-70`) | Rolling gate cost. **Diagnostic only** — never gate-relevant. |
+| **Timing store** | `%TEMP%\gepetto-gate-timing\gate-timing.sqlite3` (`gate_timing.py::store_path`) | Rolling gate cost. **Diagnostic** — its only gate-relevant use is the provider **timeout** bound (BL-147 AP-5 R5, §5). |
 
 The catalog is content-addressed: `catalog.digest` feeds the ChangeSet, the plan and
 every receipt, so a catalog edit invalidates a plan built before it
@@ -472,8 +472,52 @@ no off switch.
 rejected, not upgraded (`member_coverage.py:276-290`).
 
 **Timing** is written after the receipt exists and outside everything that decides it
-(`execution.py:1545-1557`), wrapped so a timing failure can never change a verdict
-(`execution.py:1560-1561`).
+(`execution.py::record_timing`, shared by both executors), wrapped so a timing failure can
+never change a verdict.
+
+**Bounded runs, full output, phases, live line, closure** (BL-147 AP-5, PL R1-R6). One
+implementation serves `execute_plan_batch` and `integration.execute_integration_batch`:
+`provider_launch` (bounded run), `assemble_receipt` (coverage, full output, short text,
+attestations, phases) and `record_timing`. The source checks stay per executor.
+
+- **Timeouts.** `execution.TIMEOUT_TABLE` is the one table: provider rows (`pytest`
+  family and `full_pytest` 3600 s, `node_test` and PowerShell smoke 600 s floors) are
+  bounded by max(floor, 3 x the slowest comparable PASS wall); `git` 120 s; the
+  `wrapper:*` rows are restated in `tools/lane-exec.ps1` (`$WrapperTimeouts`, parity
+  asserted by a test), and the wrapper's execution child gets the batch's provider bound
+  plus a 900 s margin (`gate_timing --timeout-for`). Comparable = same gate, provider,
+  catalog digest **and basis** (member set), PASS only (`gate_timing.comparable_walls`).
+  Expiry kills the whole process tree (`execution._ProcessTree`: a Job Object on Windows,
+  `taskkill /T /F` as fallback; `Process.Kill($true)` in the wrapper) and keeps the
+  partial output. Providers write to **files**, not pipes, so a leaked grandchild cannot
+  hold the reader open.
+- **BLOCKED.** A timeout, a provider error or a source change is `EXECUTION_ERROR` with a
+  `reason:` line in the receipt text, and both CLIs report it **BLOCKED (exit 2)** with
+  the receipt path (`execution.receipt_blocks`). No new outcome exists.
+- **Full output.** The complete provider output is written beside the receipt as
+  `<receipt>.output.txt` (`output_text_path`); the receipt text carries
+  `full_output=<path> sha256=<hex> bytes=<n>` and, for a non-PASS, the head facts plus
+  the **last** 19 lines / 4000 characters (`_tail_diagnostic`). Retention = the receipt's.
+- **Phases.** `ExecutionReceipt.phases` = (phase, start us, us) in order: `validate`,
+  `probe_before`, `bracket_open`, `collect` (launch to first node report; pytest family
+  only), `run`, `bracket_close`, `probe_after`, `receipt`. In the digest only when present,
+  so a receipt without phases keeps its digest. Plan building runs outside the gate and
+  is not a receipt phase.
+- **Live line** (`_BatchProgress`, stderr): `gate | domain | provider | completed/total |
+  elapsed | phase [| plan N s]`. Plugin progress v2 counts a node **completed** at its
+  call report (at teardown when there was no call), never at setup, and names the oldest
+  nodes still in flight; the plan value appears only when a comparable history row
+  exists. No remainder is estimated.
+- **Store** (`gate_timing.py`, schema id unchanged, additive columns applied in place):
+  `family_seconds.allocated_seconds` = each node's seconds split 1/k over its k Families
+  (sums to node work; the fan-out `attributed_seconds` stays), `family_seconds.domain`,
+  `batch_phase`, `run.started_utc` = executor start, `run.finished_utc`; T3 accumulates
+  `gate_seconds` per run id.
+- **Closure** (PL R3): `gate_timing --close --sidecar` writes `<receipt>.closure.json`
+  and prints it at gate close; `gate_timing --closure --sidecar …` builds one over a
+  plan's batches. Per batch plan/actual/gate wall, measured phases and the unmeasured
+  rest; Family and domain shares of allocated node work in basis points summing to
+  exactly 10 000.
 
 **Canonical bytes.** Every digest and every written payload goes through `canonical_json`
 — sorted keys, no NaN, no whitespace — and **floats are refused outright**
@@ -604,11 +648,14 @@ never inside it (`tools/lane-exec.ps1:340`).
 | `Basetemp removal failed` | Something still holds the leaf open. Names are privilege- and lane-separated, so this is **not** a foreign owner (`tools/lane-exec.ps1:518-526`). | Close the holder. The command is not executed. |
 | `PYTEST_ADDOPTS is not parseable` | Inherited garbage in the variable (`execution.py:815-842`). | Clear it and re-run through the wrapper. |
 
-**Corrupt timing store.** `quarantine` (`gate_timing.py:283`) *renames* the store aside —
-a corrupt store is the only evidence of what corrupted it — drops the `-wal`/`-shm`
-companions, and the next run rebuilds an empty one (`gate_timing.py:283-308`). This never
-raises into a verdict: `record_batch` and `read_report` are total, answering `no baseline`
-rather than failing (`gate_timing.py:31-34`, `gate_timing.py:59-61`).
+**Locked or corrupt timing store** (BL-147 AP-5 R1). A lock is not corruption:
+`database is locked` is retried for at most `BUSY_BUDGET_SECONDS` (30 s) and then
+answered `store blocked` with its reason — nothing is renamed. `quarantine` *renames* the
+store aside only when `verified_unusable` proves it bad (not a regular file, not a SQLite
+database, `quick_check` damage, or a foreign schema id), and its `-wal`/`-shm` move with
+the copy. An up-to-date store is opened without taking the write lock, and the history
+reads (`connect_readonly`) cannot write at all. None of this raises into a verdict:
+`record_batch` and `read_report` are total.
 
 ---
 
@@ -785,9 +832,11 @@ that keeps it closed and the test that holds it.
   `-n auto`. Provider children are protected only incidentally, by the `PYTEST_XDIST_`
   prefix sweep in `provider_environment` (`member_coverage.py:533-535`), whose stated
   purpose is a different one. A T0 `-Command` child is not protected at all.
-- **Timing is never evidence.** The store is diagnostic by design (`gate_timing.py:31-34`);
-  a `no baseline` or `basis changed` report (`gate_timing.py:59-61`) is an answer, not a
-  failure, and the window is exactly 3 runs per basis (`gate_timing.py:55`).
+- **Timing is never evidence.** The store is diagnostic by design (`gate_timing.py` module
+  docstring); a `no baseline`, `basis changed` or `store blocked` report is an answer, not a
+  failure, and the window is exactly 3 runs per basis (`gate_timing.WINDOW`). The one
+  gate-relevant use is the provider timeout bound (BL-147 AP-5 R5), and it only ever
+  raises a bound above its floor.
 
 ---
 

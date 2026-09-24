@@ -439,6 +439,47 @@ def load_trace_progress(path: Path) -> tuple[int, int, float]:
     return (max(0, reported), max(0, collected), elapsed or 0.0)
 
 
+class LiveProgress(NamedTuple):
+    """What the live line may say about a running invocation (BL-147 AP-5, R2).
+
+    `completed` counts call/teardown reports, never setup; `in_flight` names the
+    oldest nodes still running with their wall-clock start (epoch seconds);
+    `first_report_epoch` is None until the first node reported, which is how a
+    reader tells collection from execution.
+    """
+
+    reported: int
+    completed: int
+    collected: int
+    in_flight: tuple[tuple[str, float], ...]
+    in_flight_count: int
+    first_report_epoch: float | None
+
+
+def load_live_progress(path: Path) -> LiveProgress | None:
+    """The v2 progress file, or None. Best-effort and never raising, like
+    `load_trace_progress`: it is read while the child is writing it."""
+    try:
+        raw = json.loads(progress_path(path).read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(raw, dict) or raw.get("schema") != PROGRESS_SCHEMA:
+        return None
+    counts = [raw.get(key) for key in ("reported", "completed", "collected", "in_flight_count")]
+    if not all(isinstance(item, int) and not isinstance(item, bool) for item in counts):
+        return None
+    flight: list[tuple[str, float]] = []
+    for item in raw.get("in_flight") or []:
+        if (isinstance(item, list) and len(item) == 2 and isinstance(item[0], str)
+                and _finite(item[1]) is not None):
+            flight.append((item[0], float(item[1])))
+    first = raw.get("first_report_epoch")
+    return LiveProgress(
+        max(0, counts[0]), max(0, counts[1]), max(0, counts[2]), tuple(flight),
+        max(0, counts[3]), float(first) if _finite(first) is not None else None,
+    )
+
+
 def require_bound_member_coverage(plan: EvidencePlan, batch: ProviderBatch) -> None:
     """Refuse PASS when a bound member reported no node, or only skipped ones.
 

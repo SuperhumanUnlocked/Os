@@ -35,7 +35,15 @@ from pathlib import Path
 
 TRACE_OPTION = "--gepetto-node-trace"
 TRACE_SCHEMA = "gepetto-node-trace-v3"
-PROGRESS_SCHEMA = "gepetto-node-progress-v1"
+# v2 (BL-147 AP-5, PL R2): `completed` beside `reported`. A node is REPORTED at
+# its setup report and COMPLETED at its call report -- or at its teardown report
+# when there was no call (a setup failure or skip). v1 had only `reported`, so a
+# run showed 100 % while its longest nodes were still executing; the progress
+# file also names the oldest nodes still in flight, by wall-clock start, so a
+# reader can say what the run is waiting for without inventing a remainder.
+PROGRESS_SCHEMA = "gepetto-node-progress-v2"
+#: How many in-flight nodes the progress file names (the oldest ones).
+_IN_FLIGHT_SHOWN = 3
 PLUGIN_MODULE = "gepetto_node_trace"
 
 # BL-138. v1 recorded node ids and nothing else, so a member whose every node
@@ -235,6 +243,9 @@ class _NodeTracePlugin:
         self._progress_at = 0.0
         self._progress_reports = 0
         self._resolved_collected = 0
+        self.completed: set[str] = set()
+        self.in_flight: dict[str, float] = {}
+        self.first_report_epoch: float | None = None
 
     # --- collection ------------------------------------------------------
 
@@ -263,9 +274,27 @@ class _NodeTracePlugin:
         self.seconds[nodeid] = self.seconds.get(nodeid, 0.0) + _seconds(
             getattr(report, "duration", 0.0)
         )
+        self._track_completion(nodeid, getattr(report, "when", None))
         self._reports += 1
         if self.worker_id is None:
             self._maybe_write_progress()
+
+    def _track_completion(self, nodeid: str, when: object) -> None:
+        """PL R2: completed at call, or at teardown when no call happened.
+
+        A report without a phase (a plugin that synthesises one) is counted as
+        completed rather than left in flight forever.
+        """
+        now = time.time()
+        if self.first_report_epoch is None:
+            self.first_report_epoch = now
+        if nodeid in self.completed:
+            return
+        if when == "setup":
+            self.in_flight.setdefault(nodeid, now)
+            return
+        self.completed.add(nodeid)
+        self.in_flight.pop(nodeid, None)
 
     # --- progress --------------------------------------------------------
 
@@ -288,9 +317,14 @@ class _NodeTracePlugin:
 
     def _write_progress(self) -> None:
         now = time.monotonic()
+        oldest = sorted(self.in_flight.items(), key=lambda item: (item[1], item[0]))
         _write_json(progress_path(self.path), {
             "collected": self._known_collected(),
+            "completed": len(self.completed),
             "elapsed": _seconds(now - self.started),
+            "first_report_epoch": self.first_report_epoch,
+            "in_flight": [[nodeid, started] for nodeid, started in oldest[:_IN_FLIGHT_SHOWN]],
+            "in_flight_count": len(self.in_flight),
             "reported": len(self.nodes),
             "schema": PROGRESS_SCHEMA,
         })

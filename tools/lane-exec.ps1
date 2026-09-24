@@ -164,6 +164,89 @@ $RunStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
 # block and the child's block name one run rather than two.
 $RunId = 'run:' + [guid]::NewGuid().ToString('N')
 
+# BL-147 AP-5 (PL R5). Every child this wrapper starts is bounded. These are the
+# `wrapper:*` rows of Gepetto.E3.quality.execution.TIMEOUT_TABLE, restated here
+# because this script runs before any interpreter is proven; a test asserts the
+# two tables agree. The execution child's bound is the batch's own provider
+# bound (asked of the store) plus the 'wrapper:execution_child' margin.
+$WrapperTimeouts = @{
+    'wrapper:provenance'      = 300
+    'wrapper:shell_probe'     = 60
+    'wrapper:timeout_query'   = 120
+    'wrapper:execution_child' = 900
+    'wrapper:close'           = 120
+    'wrapper:command'         = 3600
+}
+
+function ConvertTo-NativeArgument([string]$Value) {
+    <# One argv element as the MSVC runtime reads it back (CommandLineToArgvW):
+       the Windows PowerShell 5.1 host has no ProcessStartInfo.ArgumentList. #>
+    if ($Value -ne '' -and $Value -notmatch '[\s"]') { return $Value }
+    $escaped = [regex]::Replace($Value, '(\\*)"', '$1$1\"')
+    $escaped = [regex]::Replace($escaped, '(\\+)$', '$1$1')
+    return '"' + $escaped + '"'
+}
+
+function Invoke-BoundedChild {
+    <#
+        Start one child with a hard bound. On expiry the WHOLE process tree is
+        killed -- Process.Kill($true) on PowerShell 7, `taskkill /T /F` on the
+        Windows PowerShell 5.1 host -- never just the direct child, and TimedOut
+        says so. -Capture reads stdout and stderr privately and returns their
+        lines; without it the child writes straight to this script's own
+        handles, which is how the live line reaches the operator.
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]$FilePath,
+        [string[]]$Arguments = @(),
+        [Parameter(Mandatory = $true)][int]$TimeoutSeconds,
+        [switch]$Capture
+    )
+    $info = New-Object System.Diagnostics.ProcessStartInfo $FilePath
+    $modernHost = $PSVersionTable.PSVersion.Major -ge 6
+    if ($modernHost) {
+        foreach ($argument in $Arguments) { $info.ArgumentList.Add([string]$argument) }
+    } else {
+        $info.Arguments = (@($Arguments | ForEach-Object { ConvertTo-NativeArgument ([string]$_) }) -join ' ')
+    }
+    $info.UseShellExecute = $false
+    $info.WorkingDirectory = (Get-Location).Path
+    if ($Capture) {
+        $info.RedirectStandardOutput = $true
+        $info.RedirectStandardError = $true
+    }
+    $process = [System.Diagnostics.Process]::Start($info)
+    $stdout = $null
+    $stderr = $null
+    if ($Capture) {
+        $stdout = $process.StandardOutput.ReadToEndAsync()
+        $stderr = $process.StandardError.ReadToEndAsync()
+    }
+    $finished = $process.WaitForExit([int]([math]::Min([double]$TimeoutSeconds * 1000, [int]::MaxValue)))
+    if (-not $finished) {
+        if ($modernHost) {
+            try { $process.Kill($true) } catch { }
+        } else {
+            try { & taskkill.exe /T /F /PID $process.Id 2>&1 | Out-Null } catch { }
+        }
+        $null = $process.WaitForExit(30000)
+    } else {
+        # The parameterless wait also drains the asynchronous readers.
+        $process.WaitForExit()
+    }
+    $lines = @()
+    if ($Capture) {
+        foreach ($task in @($stdout, $stderr)) {
+            if ($task.Wait(30000)) {
+                $lines += @(([string]$task.Result) -split "\r?\n" | Where-Object { $_ -ne '' })
+            }
+        }
+    }
+    $code = -1
+    if ($finished) { $code = $process.ExitCode }
+    return [pscustomobject]@{ TimedOut = (-not $finished); ExitCode = $code; Lines = $lines }
+}
+
 function Get-T0ParallelDecision {
     <#
         D12. Whether a T0 -Command deserves the wrapper's `-n auto`.
@@ -352,8 +435,18 @@ function Complete-Run {
         Write-Host "[*] Gate total: $GateSeconds s"
         if ($PlanBoundExecution -and $CanonicalPython -and
             (Test-Path -LiteralPath $CanonicalPython -PathType Leaf)) {
-            & $CanonicalPython -m Gepetto.E3.quality.gate_timing `
-                --close --run-id $RunId --seconds $GateSeconds 2>$null | Out-Null
+            # BL-147 AP-5 (PL R3): the batch's closure is written beside its
+            # receipt and printed here, at gate close, above the block.
+            $closeArgs = @('-m', 'Gepetto.E3.quality.gate_timing', '--close',
+                           '--run-id', $RunId, '--seconds', [string]$GateSeconds)
+            if ($AttestationOutput) {
+                $sidecar = [System.IO.Path]::ChangeExtension($AttestationOutput, '.timing.json')
+                if (Test-Path -LiteralPath $sidecar -PathType Leaf) { $closeArgs += @('--sidecar', $sidecar) }
+            }
+            $closed = Invoke-BoundedChild -FilePath $CanonicalPython -Arguments $closeArgs `
+                -TimeoutSeconds $WrapperTimeouts['wrapper:close'] -Capture
+            foreach ($line in $closed.Lines) { Write-Host $line }
+            if ($closed.TimedOut) { Write-Host "[WARN] gate close exceeded $($WrapperTimeouts['wrapper:close']) s; not recorded" -ForegroundColor Yellow }
         }
     } catch {
         # Recorded or not, the verdict below is unaffected.
@@ -572,8 +665,14 @@ Write-Host "[*] Provenance: $LaneRoot" -ForegroundColor Cyan
 # failing run ended - and it has twice been read as that run's verdict.
 # It is a NON-TERMINAL check, so its output is captured and restated under this
 # script's own prefix; only Complete-Run may print a verdict.
-$provenanceOutput = @(& $CanonicalPython @provenanceArgs)
-$provenanceExit = $LASTEXITCODE
+$provenanceRun = Invoke-BoundedChild -FilePath $CanonicalPython -Arguments $provenanceArgs `
+    -TimeoutSeconds $WrapperTimeouts['wrapper:provenance'] -Capture
+$provenanceOutput = @($provenanceRun.Lines)
+$provenanceExit = $provenanceRun.ExitCode
+if ($provenanceRun.TimedOut) {
+    $provenanceOutput += "provenance exceeded $($WrapperTimeouts['wrapper:provenance']) s; process tree killed"
+    $provenanceExit = 2
+}
 
 if ($provenanceExit -ne 0) {
     Write-Host "[BLOCKED] Provenance failed (exit $provenanceExit) - command NOT executed." -ForegroundColor Red
@@ -621,7 +720,10 @@ if ($PowerShellPath) {
 # assumed. An override aimed at powershell.exe fails here, as it should.
 $PwshVersion = ''
 try {
-    $PwshVersion = (& $Pwsh -NoProfile -NonInteractive -Command '$PSVersionTable.PSVersion.ToString()' | Select-Object -Last 1)
+    $probe = Invoke-BoundedChild -FilePath $Pwsh `
+        -Arguments @('-NoProfile', '-NonInteractive', '-Command', '$PSVersionTable.PSVersion.ToString()') `
+        -TimeoutSeconds $WrapperTimeouts['wrapper:shell_probe'] -Capture
+    if (-not $probe.TimedOut) { $PwshVersion = (@($probe.Lines) | Select-Object -Last 1) }
 } catch {
     $PwshVersion = ''
 }
@@ -667,36 +769,83 @@ if ($PlanBoundExecution) {
         '--run-id', $RunId
     )
     if ($TargetIdentity) { $executionArgs += @('--target-identity', $TargetIdentity) }
-    Write-Host "[*] Running authorized ProviderBatch: $BatchId" -ForegroundColor Cyan
-    & $CanonicalPython @executionArgs
-    $ChildExit = $LASTEXITCODE
+    # BL-147 AP-5 (PL R5). The child's bound: this batch's provider bound as the
+    # store derives it, plus the declared margin, so the executor's own timeout
+    # fires first and writes its BLOCKED receipt. A query that cannot answer
+    # falls back to the largest provider floor plus the margin.
+    $childTimeout = 3600 + $WrapperTimeouts['wrapper:execution_child']
+    $query = Invoke-BoundedChild -FilePath $CanonicalPython -Arguments @(
+        '-m', 'Gepetto.E3.quality.gate_timing', '--timeout-for',
+        '--plan', $planPath, '--batch', $BatchId, '--gate', $GateName
+    ) -TimeoutSeconds $WrapperTimeouts['wrapper:timeout_query'] -Capture
+    $answered = 0
+    if ((-not $query.TimedOut) -and $query.ExitCode -eq 0 -and
+        [int]::TryParse([string](@($query.Lines) | Select-Object -Last 1), [ref]$answered) -and
+        $answered -gt 0) {
+        $childTimeout = $answered
+    }
+    Write-Host "[*] Running authorized ProviderBatch: $BatchId (bound $childTimeout s)" -ForegroundColor Cyan
+    $child = Invoke-BoundedChild -FilePath $CanonicalPython -Arguments $executionArgs `
+        -TimeoutSeconds $childTimeout
+    $ChildExit = $child.ExitCode
+    if ($child.TimedOut) {
+        Write-Host "[BLOCKED] execution child exceeded $childTimeout s; process tree killed" -ForegroundColor Red
+        $ChildExit = 2
+    }
 } else {
     Write-Host "[*] Running: $Command" -ForegroundColor Cyan
+    $commandTimeout = $WrapperTimeouts['wrapper:command']
     if ($GateName -eq 'T0') {
         # Capture test output privately; the command and its exit code stay intact.
-        $testOutput = @(& $Pwsh -NoProfile -ExecutionPolicy Bypass -Command $Command 2>&1)
-        $ChildExit = $LASTEXITCODE
+        $testRun = Invoke-BoundedChild -FilePath $Pwsh `
+            -Arguments @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', $Command) `
+            -TimeoutSeconds $commandTimeout -Capture
+        $testOutput = @($testRun.Lines)
+        $ChildExit = $testRun.ExitCode
+        if ($testRun.TimedOut) {
+            Write-Host "[BLOCKED] T0 command exceeded $commandTimeout s; process tree killed" -ForegroundColor Red
+            $ChildExit = 2
+        }
         if ($ChildExit -eq 0) {
             Write-Host '[OK] T0 command completed; no completeness claim' -ForegroundColor Green
         } else {
             Write-Host '[FAIL] T0 command failed; failing node unavailable' -ForegroundColor Red
+            # BL-147 AP-5 (PL R4). The complete output goes to disk in the leaf,
+            # which is RETAINED_ON_FAIL; the excerpt is the TAIL, where pytest
+            # prints its summary, not the header.
+            try {
+                if (-not (Test-Path -LiteralPath $Basetemp)) { New-Item -ItemType Directory -Path $Basetemp -Force | Out-Null }
+                $outputLog = Join-Path $Basetemp 't0-output.log'
+                [System.IO.File]::WriteAllLines($outputLog, [string[]]$testOutput, [System.Text.UTF8Encoding]::new($false))
+                Write-Host "[*] T0 full output: $outputLog" -ForegroundColor Gray
+            } catch { }
             $budget = 4000
-            $shown = 0
-            foreach ($line in @($testOutput | Select-Object -First 19)) {
+            $tail = @()
+            foreach ($line in @($testOutput | Select-Object -Last 19)) {
                 $escaped = '| ' + (ConvertTo-Json -InputObject ([string]$line) -Compress)
                 $escaped = [regex]::Replace($escaped, '[^\x20-\x7e]', { param($m) '\u{0:x4}' -f [int][char]$m.Value })
-                if ($escaped.Length -gt $budget) { $escaped = $escaped.Substring(0, $budget) }
-                Write-Host $escaped -ForegroundColor Gray
-                $shown++
-                $budget -= $escaped.Length + 1
-                if ($budget -le 0) { break }
+                $tail += $escaped
             }
-            Write-Host ('| omitted_lines=' + [math]::Max(0, $testOutput.Count - $shown)) -ForegroundColor Gray
+            $kept = @()
+            for ($i = $tail.Count - 1; $i -ge 0 -and $budget -gt 0; $i--) {
+                $line = $tail[$i]
+                if ($line.Length -gt $budget) { $line = $line.Substring(0, $budget) }
+                $kept = @($line) + $kept
+                $budget -= $line.Length + 1
+            }
+            Write-Host ('| omitted_lines=' + [math]::Max(0, $testOutput.Count - $kept.Count)) -ForegroundColor Gray
+            foreach ($line in $kept) { Write-Host $line -ForegroundColor Gray }
         }
         $testOutput = $null
     } else {
-        & $Pwsh -NoProfile -ExecutionPolicy Bypass -Command $Command
-        $ChildExit = $LASTEXITCODE
+        $noTest = Invoke-BoundedChild -FilePath $Pwsh `
+            -Arguments @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', $Command) `
+            -TimeoutSeconds $commandTimeout
+        $ChildExit = $noTest.ExitCode
+        if ($noTest.TimedOut) {
+            Write-Host "[BLOCKED] command exceeded $commandTimeout s; process tree killed" -ForegroundColor Red
+            $ChildExit = 2
+        }
     }
 }
 

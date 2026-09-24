@@ -619,13 +619,17 @@ class TestReportedIdentity:
         total = _PROGRESS_NODES + 1
 
         mid = json.loads(trace.with_name(trace.name + ".probe").read_text(encoding="utf-8"))
-        assert mid["schema"] == "gepetto-node-progress-v1"
+        assert mid["schema"] == "gepetto-node-progress-v2"
         assert mid["collected"] == total
         assert 0 < mid["reported"] < total, mid
+        # BL-147 AP-5 (PL R2): completed never runs ahead of reported.
+        assert 0 < mid["completed"] <= mid["reported"], mid
         assert mid["elapsed"] >= 0.0
+        assert mid["first_report_epoch"] is not None
 
         final = json.loads(trace.with_name(trace.name + ".progress").read_text(encoding="utf-8"))
         assert (final["reported"], final["collected"]) == (total, total), final
+        assert (final["completed"], final["in_flight_count"]) == (total, 0), final
         assert final["reported"] > mid["reported"]
         # The collected markers are merge inputs, like the shards, and do not
         # outlive the session that wrote them.
@@ -750,3 +754,51 @@ class TestD26Preservation:
         argv = list(invocation.argv)
         assert argv[1:5] == ["-m", "pytest", "-p", PLUGIN_MODULE]
         assert any(item.startswith(TRACE_OPTION + "=") for item in argv)
+
+
+
+class TestCompletionIsNotSetup:
+    """BL-147 AP-5 (PL R2): completed at call/teardown, never at setup."""
+
+    def report(self, nodeid, when, outcome="passed"):
+        from types import SimpleNamespace
+
+        return SimpleNamespace(nodeid=nodeid, when=when, outcome=outcome, duration=0.01)
+
+    def test_setup_puts_a_node_in_flight_and_call_completes_it(self, tmp_path):
+        from Gepetto.E3.quality.gepetto_node_trace import _NodeTracePlugin
+
+        plugin = _NodeTracePlugin(tmp_path / "t.nodeids", None, 0)
+        plugin.pytest_runtest_logreport(self.report("a.py::test_a", "setup"))
+        assert (len(plugin.nodes), len(plugin.completed)) == (1, 0), "reported, not completed"
+        assert set(plugin.in_flight) == {"a.py::test_a"}
+        plugin.pytest_runtest_logreport(self.report("a.py::test_a", "call"))
+        assert plugin.completed == {"a.py::test_a"} and not plugin.in_flight
+        plugin.pytest_runtest_logreport(self.report("a.py::test_a", "teardown"))
+        assert len(plugin.completed) == 1, "teardown after call does not count twice"
+
+    def test_a_node_without_a_call_completes_at_teardown(self, tmp_path):
+        from Gepetto.E3.quality.gepetto_node_trace import _NodeTracePlugin
+
+        plugin = _NodeTracePlugin(tmp_path / "t.nodeids", None, 0)
+        plugin.pytest_runtest_logreport(self.report("b.py::test_b", "setup", "skipped"))
+        assert not plugin.completed
+        plugin.pytest_runtest_logreport(self.report("b.py::test_b", "teardown"))
+        assert plugin.completed == {"b.py::test_b"}
+
+    def test_the_progress_file_carries_completed_and_the_oldest_in_flight(self, tmp_path):
+        from Gepetto.E3.quality.gepetto_node_trace import _NodeTracePlugin
+        from Gepetto.E3.quality.member_coverage import load_live_progress
+
+        trace = tmp_path / "t.nodeids"
+        plugin = _NodeTracePlugin(trace, None, 0)
+        for index in range(5):
+            plugin.pytest_runtest_logreport(self.report(f"c.py::test_{index}", "setup"))
+        plugin.pytest_runtest_logreport(self.report("c.py::test_0", "call"))
+        plugin._write_progress()
+        live = load_live_progress(trace)
+        assert (live.reported, live.completed, live.in_flight_count) == (5, 1, 4)
+        assert [nodeid for nodeid, _started in live.in_flight] == [
+            "c.py::test_1", "c.py::test_2", "c.py::test_3",
+        ]
+        assert live.first_report_epoch is not None

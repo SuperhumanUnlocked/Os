@@ -25,10 +25,12 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import locale
 import sqlite3
 import re
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -36,8 +38,9 @@ import threading
 import time
 import traceback
 import uuid
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import dataclass, replace
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping, Self, Sequence
 
@@ -65,8 +68,11 @@ from .contracts import (
 )
 from .gate_timing import (
     BatchTiming,
+    allocate_durations,
     basis_fingerprint,
+    comparable_walls,
     fold_durations,
+    plan_seconds,
     record_batch,
     render,
 )
@@ -81,9 +87,10 @@ from .identity import (
 )
 from .member_coverage import (
     PYTEST_FAMILY_PROVIDERS,
+    LiveProgress,
     enforce_bound_member_coverage,
+    load_live_progress,
     load_node_trace,
-    load_trace_progress,
     lane_key,
     node_trace_path,
     prepare_node_trace,
@@ -93,7 +100,13 @@ from .member_coverage import (
     retire_node_trace,
 )
 from .source import collect_development_changeset
-from .node_test import NODE_TEST_PROVIDER, node_result, node_selectors, resolve_node_runtime, run_node
+from .node_test import (
+    NODE_TEST_PROVIDER,
+    node_environment,
+    node_result,
+    node_selectors,
+    resolve_node_runtime,
+)
 from .worlds import (
     WORLD_MEMBER_PREFIXES,
     WORLD_PROVIDERS,
@@ -202,6 +215,10 @@ class ExecutionReceipt:
     # basetemp (`execute_plan_batch`). Empty on a clean batch; non-empty entries
     # make the batch BLOCKED and can never sit beside a PASS.
     state_drift: tuple[str, ...] = ()
+    # BL-147 AP-5 (PL R2). The measured phases of this batch, in order, as
+    # (phase, start offset us, duration us). Carried in the digest only when
+    # present, so a receipt without phases keeps the digest it always had.
+    phases: tuple[tuple[str, int, int], ...] = ()
 
     def __post_init__(self) -> None:
         require_schema(self.schema_version, contract="ExecutionReceipt")
@@ -245,12 +262,21 @@ class ExecutionReceipt:
             raise ContractError("execution_receipt.state_drift must be a tuple of non-empty strings")
         if self.state_drift and result.outcome is ProviderOutcome.PASS:
             raise ContractError("a receipt carrying state drift cannot record PASS")
+        if not isinstance(self.phases, tuple) or not all(
+            isinstance(item, tuple) and len(item) == 3
+            and isinstance(item[0], str) and item[0]
+            and all(type(value) is int and value >= 0 for value in item[1:])
+            for item in self.phases
+        ):
+            raise ContractError(
+                "execution_receipt.phases must be (phase, start_us, us) with non-negative integers"
+            )
         validate_digest(self.receipt_digest, field="execution_receipt.receipt_digest")
         if self.receipt_digest != digest_payload("execution-receipt-v1", self._payload()):
             raise ContractError("receipt_digest does not match execution receipt content")
 
     def _payload(self) -> dict[str, Any]:
-        return {
+        payload = {
             "attestations": [item.to_dict() for item in sorted(
                 self.attestations, key=lambda value: (value.family_id, value.member_id)
             )],
@@ -265,6 +291,9 @@ class ExecutionReceipt:
             "source_identity": self.source_identity,
             "state_drift": list(self.state_drift),
         }
+        if self.phases:
+            payload["phases"] = _phases_to_list(self.phases)
+        return payload
 
     @classmethod
     def create(
@@ -277,6 +306,7 @@ class ExecutionReceipt:
         provider_result: ProviderResult,
         attestations: tuple[Attestation, ...],
         state_drift: tuple[str, ...] = (),
+        phases: tuple[tuple[str, int, int], ...] = (),
     ) -> Self:
         ordered = tuple(sorted(
             attestations, key=lambda value: (value.family_id, value.member_id)
@@ -294,11 +324,13 @@ class ExecutionReceipt:
             "source_identity": plan.source_identity,
             "state_drift": list(state_drift),
         }
+        if phases:
+            payload["phases"] = _phases_to_list(tuple(phases))
         return cls(
             SCHEMA_VERSION, plan.plan_digest, plan.catalog_digest, plan.source_identity,
             batch.id, batch.provider, invocation.identity, execution_context,
             provider_result, ordered, digest_payload("execution-receipt-v1", payload),
-            tuple(state_drift),
+            tuple(state_drift), tuple(phases),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -306,15 +338,14 @@ class ExecutionReceipt:
 
     @classmethod
     def from_dict(cls, value: Any) -> Self:
-        item = strict_object(
-            value,
-            required=(
-                "schema_version", "plan_digest", "catalog_digest", "source_identity",
-                "batch_id", "provider", "invocation_identity", "execution_context",
-                "provider_result", "attestations", "receipt_digest", "state_drift",
-            ),
-            contract="ExecutionReceipt",
+        required = (
+            "schema_version", "plan_digest", "catalog_digest", "source_identity",
+            "batch_id", "provider", "invocation_identity", "execution_context",
+            "provider_result", "attestations", "receipt_digest", "state_drift",
         )
+        if isinstance(value, Mapping) and "phases" in value:
+            required += ("phases",)
+        item = strict_object(value, required=required, contract="ExecutionReceipt")
         if not isinstance(item["attestations"], list):
             raise ContractError("execution_receipt.attestations must be an array")
         if not isinstance(item["state_drift"], list):
@@ -332,7 +363,23 @@ class ExecutionReceipt:
             tuple(Attestation.from_dict(value) for value in item["attestations"]),
             validate_digest(item["receipt_digest"], field="execution_receipt.receipt_digest"),
             tuple(item["state_drift"]),
+            _phases_from_list(item.get("phases", [])),
         )
+
+
+def _phases_to_list(phases: tuple[tuple[str, int, int], ...]) -> list[dict[str, Any]]:
+    return [{"phase": name, "start_us": start, "us": seconds} for name, start, seconds in phases]
+
+
+def _phases_from_list(value: Any) -> tuple[tuple[str, int, int], ...]:
+    if not isinstance(value, list):
+        raise ContractError("execution_receipt.phases must be an array")
+    out = []
+    for item in value:
+        entry = strict_object(item, required=("phase", "start_us", "us"),
+                              contract="ExecutionReceipt.phase")
+        out.append((entry["phase"], entry["start_us"], entry["us"]))
+    return tuple(out)
 
 
 def _batch_identity(batch: ProviderBatch) -> str:
@@ -1099,14 +1146,79 @@ class StateBracket:
         return tuple(drift)
 
 
+class PhaseClock:
+    """Measured phases of one batch invocation (BL-147 AP-5, PL R2/R3).
+
+    Monotonic, relative to the clock's own origin. `receipt_phases` is what the
+    receipt carries (integer micro-seconds, because the receipt is canonical
+    JSON); `timing_phases` is what the store and the sidecar carry. A phase is
+    only ever something that was measured around real work -- nothing here is
+    derived or estimated.
+    """
+
+    def __init__(self) -> None:
+        self.origin = time.monotonic()
+        self._items: list[tuple[str, float, float]] = []
+
+    @contextmanager
+    def phase(self, name: str, progress: Any = None):
+        if progress is not None:
+            progress.phase = name
+        start = time.monotonic()
+        try:
+            yield
+        finally:
+            self._items.append((name, start - self.origin, time.monotonic() - start))
+
+    def add(self, name: str, start: float, seconds: float) -> None:
+        """A phase measured elsewhere: `start` is a monotonic instant."""
+        self._items.append((name, max(0.0, start - self.origin), max(0.0, seconds)))
+
+    def receipt_phases(self) -> tuple[tuple[str, int, int], ...]:
+        return tuple(
+            (name, _microseconds(start) or 0, _microseconds(seconds) or 0)
+            for name, start, seconds in self._items
+        )
+
+    def timing_phases(self) -> tuple[tuple[str, float, float], ...]:
+        return tuple(self._items)
+
+
 @dataclass(frozen=True, slots=True)
 class BracketedRun:
-    """What one provider launch inside a `StateBracket` produced."""
+    """What one provider launch inside a `StateBracket` produced.
+
+    `detail` is the provider's own output (or the launch error); `reason` is
+    set only when the launch itself was refused -- a timeout -- and is what the
+    receipt states first (BL-147 AP-5, PL R5).
+    """
 
     outcome: ProviderOutcome
     detail: str
     wall_seconds: float
     state_drift: tuple[str, ...]
+    reason: str = ""
+
+
+def _launch_phases(
+    clock: PhaseClock, progress: Any, started: float, started_epoch: float, wall: float,
+) -> None:
+    """Split the launch into `collect` and `run` where the node trace can say so.
+
+    `collect` ends at the first node report the controller saw (interpreter
+    start, plugin load, collection and xdist worker start all precede it); a
+    provider without a trace has one `run` phase. Both are measured, the split
+    point is the plugin's own wall-clock stamp.
+    """
+    trace = getattr(progress, "trace", None)
+    live = load_live_progress(trace) if trace is not None else None
+    first = live.first_report_epoch if live is not None else None
+    if first is None:
+        clock.add("run", started, wall)
+        return
+    collect = min(max(0.0, first - started_epoch), wall)
+    clock.add("collect", started, collect)
+    clock.add("run", started + collect, wall - collect)
 
 
 def run_bracketed_batch(
@@ -1120,6 +1232,7 @@ def run_bracketed_batch(
     own: tuple[str, ...],
     own_entries: tuple[str, ...] = (),
     lane: str | None = None,
+    phases: PhaseClock | None = None,
 ) -> BracketedRun:
     """The one bracketed provider launch both executors share (BL-147 AP-4 R1).
 
@@ -1129,18 +1242,33 @@ def run_bracketed_batch(
     verdict, applied last, so a drifted batch reads BLOCKED whatever the probe
     said. The wall is measured around the launch and outside the `try`, so a
     batch ending in EXECUTION_ERROR still records what the failure cost.
+
+    BL-147 AP-5: the bracket snapshots and the launch are timed as phases, and
+    the caller -- not this function -- owns the live line, because the line
+    runs from the first snapshot to the finished receipt.
     """
-    bracket = StateBracket(state_lane_root, state_temp_base, own, own_entries, lane)
-    bracket.open()
+    clock = phases if phases is not None else PhaseClock()
+    with clock.phase("bracket_open", progress):
+        bracket = StateBracket(state_lane_root, state_temp_base, own, own_entries, lane)
+        bracket.open()
     outcome = ProviderOutcome.EXECUTION_ERROR
     detail = "provider did not execute"
+    reason = ""
+    if progress is not None:
+        progress.phase = "launch"
     started = time.monotonic()
+    started_epoch = time.time()
     try:
-        with progress:
-            completed = launch()
+        completed = launch()
         returncode = getattr(completed, "returncode", None)
-        if batch.provider == NODE_TEST_PROVIDER:
-            outcome, detail = node_result(completed, batch, lane_root)
+        if getattr(completed, "timed_out", False):
+            detail = _result_detail(completed)
+            reason = timeout_reason(completed)
+        elif batch.provider == NODE_TEST_PROVIDER:
+            outcome, summary = node_result(completed, batch, lane_root)
+            # The verdict line first, then the complete JUnit/stdout, so the full
+            # output file keeps what the summary was derived from.
+            detail = summary + "\n" + _result_detail(completed)
         elif type(returncode) is not int:
             detail = "provider returned a malformed result without an integer return code"
         else:
@@ -1149,7 +1277,10 @@ def run_bracketed_batch(
     except Exception as error:
         detail = f"provider execution error: {type(error).__name__}: {error}"
     wall_seconds = time.monotonic() - started
-    return BracketedRun(outcome, detail, wall_seconds, bracket.close())
+    _launch_phases(clock, progress, started, started_epoch, wall_seconds)
+    with clock.phase("bracket_close", progress):
+        drift = bracket.close()
+    return BracketedRun(outcome, detail, wall_seconds, drift, reason)
 
 
 def block_on_state_drift(
@@ -1165,15 +1296,309 @@ def block_on_state_drift(
     )
 
 
-def _default_runner(argv: tuple[str, ...], cwd: Path) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        argv,
-        cwd=cwd,
-        capture_output=True,
-        text=True,
-        check=False,
-        env=provider_environment(cwd, inherit_addopts=True),
+# --- BL-147 AP-5 (PL R5): bounded provider runs -----------------------------
+#
+# Every provider run, git call and wrapper child has a timeout. The values live
+# in ONE table; `tools/lane-exec.ps1` restates the wrapper rows and
+# `test_quality_execution.py` asserts the two agree. A provider bound is
+# max(floor, multiplier x the slowest comparable PASS wall in the store), so a
+# batch that got slower is not killed for it, and a batch with no history gets
+# the floor. Expiry kills the WHOLE process tree -- on Windows a Job Object,
+# because `subprocess.run(timeout=)` kills only the direct child and then blocks
+# again on pipes still held by xdist workers -- keeps the partial output, and
+# ends the batch BLOCKED (exit 2) with the reason in the receipt.
+
+
+@dataclass(frozen=True, slots=True)
+class TimeoutRule:
+    site: str
+    floor_seconds: float
+    #: 0 = fixed; otherwise the bound is max(floor, multiplier x history).
+    history_multiplier: float
+    note: str
+
+
+TIMEOUT_TABLE: tuple[TimeoutRule, ...] = (
+    TimeoutRule("provider:pytest-family", 3600.0, 3.0,
+                "pytest, pytest_elevated, dependency worlds"),
+    TimeoutRule("provider:full_pytest", 3600.0, 3.0, "Full pytest (T2/T3)"),
+    TimeoutRule("provider:node_test", 600.0, 3.0, "node --test"),
+    TimeoutRule("provider:powershell_smoke", 600.0, 3.0, "PowerShell smoke member"),
+    TimeoutRule("git", 120.0, 0.0, "every git call in execution/integration/worlds"),
+    TimeoutRule("world_interpreter", 120.0, 0.0, "world interpreter version probe"),
+    TimeoutRule("wrapper:provenance", 300.0, 0.0, "lane-exec provenance child"),
+    TimeoutRule("wrapper:shell_probe", 60.0, 0.0, "lane-exec pwsh version probe"),
+    TimeoutRule("wrapper:timeout_query", 120.0, 0.0, "lane-exec asks for the child bound"),
+    TimeoutRule("wrapper:execution_child", 900.0, 1.0,
+                "provider bound + this floor as margin (probes, bracket, receipt)"),
+    TimeoutRule("wrapper:close", 120.0, 0.0, "lane-exec gate close (store + closure)"),
+    TimeoutRule("wrapper:command", 3600.0, 0.0, "lane-exec T0 / NoTest caller command"),
+)
+_TIMEOUTS: dict[str, TimeoutRule] = {rule.site: rule for rule in TIMEOUT_TABLE}
+
+
+def timeout_rule(site: str) -> TimeoutRule:
+    try:
+        return _TIMEOUTS[site]
+    except KeyError as error:
+        raise ContractError(f"no declared timeout for site {site!r}") from error
+
+
+def fixed_timeout(site: str) -> float:
+    return timeout_rule(site).floor_seconds
+
+
+def provider_site(provider: str) -> str:
+    if provider == FULL_PYTEST_PROVIDER:
+        return "provider:full_pytest"
+    if provider == NODE_TEST_PROVIDER:
+        return "provider:node_test"
+    if provider == POWERSHELL_SMOKE_PROVIDER:
+        return "provider:powershell_smoke"
+    return "provider:pytest-family"
+
+
+@dataclass(frozen=True, slots=True)
+class TimeoutDecision:
+    seconds: float
+    source: str
+
+
+def provider_timeout(
+    plan: EvidencePlan, batch: ProviderBatch, gate: GateLevel | str, *,
+    path: Path | None = None,
+) -> TimeoutDecision:
+    """max(floor, multiplier x slowest comparable PASS wall) for one batch."""
+    rule = timeout_rule(provider_site(batch.provider))
+    walls = comparable_walls(
+        gate=gate.value if isinstance(gate, GateLevel) else str(gate),
+        provider=batch.provider,
+        catalog_digest=plan.catalog_digest,
+        basis=_batch_basis(plan, batch),
+        path=path,
     )
+    history = rule.history_multiplier * max(walls) if walls else 0.0
+    if history > rule.floor_seconds:
+        return TimeoutDecision(
+            history, f"history {rule.history_multiplier:g} x {max(walls):.1f} s ({len(walls)} runs)"
+        )
+    return TimeoutDecision(
+        rule.floor_seconds,
+        f"floor {rule.floor_seconds:g} s" + ("" if walls else " (no comparable history)"),
+    )
+
+
+def wrapper_child_timeout(
+    plan_path: Path, batch_id: str, gate: str, *, path: Path | None = None,
+) -> float:
+    """The wrapper's bound for its execution child: the provider bound plus the
+    declared margin, so the executor's own timeout always fires first."""
+    plan = EvidencePlan.from_dict(_strict_json_file(Path(plan_path)))
+    batch = next((item for item in plan.batches if item.id == batch_id), None)
+    margin = timeout_rule("wrapper:execution_child").floor_seconds
+    if batch is None:
+        return timeout_rule("provider:full_pytest").floor_seconds + margin
+    return provider_timeout(plan, batch, gate, path=path).seconds + margin
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderRun:
+    """A bounded provider launch. `returncode` is None when it was killed."""
+
+    returncode: int | None
+    stdout: str
+    stderr: str
+    timed_out: bool = False
+    timeout_seconds: float | None = None
+    timeout_source: str = ""
+    killed_by: str = ""
+
+
+class _ProcessTree:
+    """Kill a child AND everything it started.
+
+    Windows: the child is assigned to a fresh Job Object right after it is
+    created, so every process it starts afterwards belongs to the job too and
+    `TerminateJobObject` takes the whole tree -- including children whose
+    parent already exited, which `taskkill /T` cannot find. `taskkill /T /F` is
+    the fallback when the job cannot be created; POSIX uses the process group.
+    """
+
+    def __init__(self, process: subprocess.Popen[bytes]) -> None:
+        self.process = process
+        self._job: int | None = None
+        if sys.platform == "win32":
+            try:
+                import ctypes
+
+                kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+                kernel32.CreateJobObjectW.restype = ctypes.c_void_p
+                kernel32.CreateJobObjectW.argtypes = (ctypes.c_void_p, ctypes.c_wchar_p)
+                kernel32.AssignProcessToJobObject.argtypes = (ctypes.c_void_p, ctypes.c_void_p)
+                kernel32.TerminateJobObject.argtypes = (ctypes.c_void_p, ctypes.c_uint)
+                kernel32.CloseHandle.argtypes = (ctypes.c_void_p,)
+                self._kernel32 = kernel32
+                job = kernel32.CreateJobObjectW(None, None)
+                if job and kernel32.AssignProcessToJobObject(job, int(process._handle)):
+                    self._job = job
+                elif job:
+                    kernel32.CloseHandle(job)
+            except Exception:
+                self._job = None
+
+    def kill(self) -> str:
+        if self._job is not None and self._kernel32.TerminateJobObject(self._job, 1):
+            return "job object"
+        if sys.platform == "win32":
+            try:
+                subprocess.run(
+                    ("taskkill", "/T", "/F", "/PID", str(self.process.pid)),
+                    capture_output=True, timeout=60, check=False,
+                )
+                return "taskkill /T /F"
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        else:
+            try:
+                os.killpg(self.process.pid, 9)
+                return "process group"
+            except OSError:
+                pass
+        self.process.kill()
+        return "direct child only"
+
+    def close(self) -> None:
+        if self._job is not None:
+            self._kernel32.CloseHandle(self._job)
+            self._job = None
+
+
+def run_bounded(
+    argv: Sequence[str],
+    cwd: Path,
+    *,
+    env: Mapping[str, str] | None,
+    timeout: TimeoutDecision | None,
+    encoding: str | None = None,
+) -> ProviderRun:
+    """Run a provider with its output spooled to FILES, bounded by `timeout`.
+
+    Files, not pipes: a pipe stays open while any grandchild holds it, so a
+    leaked process could keep the reader waiting after the provider had long
+    exited. The spool lives in a private `mkdtemp` directory at the top of the
+    temp root -- no declared state root -- and is removed after reading.
+    """
+    spool = Path(tempfile.mkdtemp(prefix="gepetto-provider-"))
+    out_path, err_path = spool / "stdout", spool / "stderr"
+    try:
+        with open(out_path, "wb") as out, open(err_path, "wb") as err:
+            process = subprocess.Popen(
+                list(argv), cwd=cwd, env=None if env is None else dict(env),
+                stdin=subprocess.DEVNULL, stdout=out, stderr=err,
+                start_new_session=sys.platform != "win32",
+            )
+        tree = _ProcessTree(process)
+        timed_out = False
+        killed_by = ""
+        try:
+            returncode: int | None = process.wait(
+                timeout=None if timeout is None else timeout.seconds
+            )
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            killed_by = tree.kill()
+            try:
+                process.wait(timeout=60)
+            except subprocess.TimeoutExpired:
+                pass
+            returncode = None
+        finally:
+            tree.close()
+        text = encoding or locale.getpreferredencoding(False)
+        return ProviderRun(
+            returncode,
+            out_path.read_bytes().decode(text, errors="replace"),
+            err_path.read_bytes().decode(text, errors="replace"),
+            timed_out,
+            None if timeout is None else timeout.seconds,
+            "" if timeout is None else timeout.source,
+            killed_by,
+        )
+    finally:
+        shutil.rmtree(spool, ignore_errors=True)
+
+
+def timeout_reason(run: Any) -> str:
+    seconds = getattr(run, "timeout_seconds", None)
+    source = getattr(run, "timeout_source", "")
+    killed = getattr(run, "killed_by", "") or "unknown"
+    limit = "unknown" if seconds is None else f"{seconds:.0f} s"
+    return (
+        f"provider timeout after {limit} (limit: {source or 'unstated'}); "
+        f"process tree killed ({killed}); partial output kept"
+    )
+
+
+def bounded_git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    """A git call bounded by the table's `git` row; expiry is a refusal."""
+    limit = fixed_timeout("git")
+    try:
+        return subprocess.run(
+            ("git", "-C", str(root), *args),
+            capture_output=True, text=True, check=False, timeout=limit,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise ContractError(f"git {' '.join(args)} timed out after {limit:.0f} s") from error
+
+
+def _default_runner(argv: tuple[str, ...], cwd: Path) -> ProviderRun:
+    """The unbounded form, kept for direct callers; the executors replace it by
+    `provider_launch`, which carries the batch's timeout."""
+    return run_bounded(argv, cwd, env=provider_environment(cwd, inherit_addopts=True),
+                       timeout=None)
+
+
+def provider_launch(
+    invocation: ProviderInvocation,
+    batch: ProviderBatch,
+    lane_root: Path,
+    runner: Runner | None,
+    *,
+    inherit_addopts: bool,
+    timeout: TimeoutDecision,
+) -> Callable[[], Any]:
+    """The launch both executors hand to `run_bracketed_batch` (PL R6).
+
+    An injected runner is called as it always was. The default is the bounded
+    runner with this batch's timeout, in the environment of its provider: the
+    Node environment for `node_test`, and the pytest-family environment --
+    with or without the wrapper's addopts -- for everything else.
+    """
+    if runner is not None and runner is not _default_runner:
+        return lambda: runner(invocation.argv, lane_root)
+    if batch.provider == NODE_TEST_PROVIDER:
+        return lambda: run_bounded(
+            invocation.argv, lane_root, env=node_environment(), timeout=timeout,
+            encoding="utf-8",
+        )
+    return lambda: run_bounded(
+        invocation.argv, lane_root,
+        env=provider_environment(lane_root, inherit_addopts=inherit_addopts),
+        timeout=timeout,
+    )
+
+
+# --- the short receipt text and the full output file (PL R4) ---------------
+
+#: The short receipt keeps at most this many lines of provider text and this
+#: many characters, taken from the END of the output: pytest, node and a
+#: traceback all put the verdict-bearing lines last.
+DIAGNOSTIC_LINES = 19
+DIAGNOSTIC_CHARS = 4000
+
+
+def _escape_line(line: str) -> str:
+    return "| " + ascii(line)[1:-1]
 
 
 def _bounded_diagnostic(detail: str) -> str:
@@ -1191,10 +1616,10 @@ def _bounded_diagnostic(detail: str) -> str:
     start = sections[0] if sections and not useful else 0
     order = list(dict.fromkeys([*metadata, *useful, *range(start, len(lines))]))
     shown = []
-    budget = 4000
-    for i in order[:19]:
+    budget = DIAGNOSTIC_CHARS
+    for i in order[:DIAGNOSTIC_LINES]:
         line = lines[i]
-        escaped = "| " + ascii(line)[1:-1]
+        escaped = _escape_line(line)
         shown.append(escaped[:budget])
         budget -= len(shown[-1]) + 1
         if budget <= 0:
@@ -1203,16 +1628,51 @@ def _bounded_diagnostic(detail: str) -> str:
     return "\n".join(shown)
 
 
+def _tail_diagnostic(head: Sequence[str], detail: str) -> str:
+    """PL R4: the head facts, then the LAST lines of the provider text.
+
+    `head` is machine-derived (outcome, failing nodes, reason, the full-output
+    reference) and is always kept. The provider text is escaped, and the tail
+    is taken until DIAGNOSTIC_LINES lines or DIAGNOSTIC_CHARS characters are
+    used; `omitted_lines` says how much is only in the full-output file.
+    """
+    lines = str(detail).splitlines()
+    meta: list[str] = []
+    while len(meta) < 2 and len(lines) > len(meta) and re.match(
+        r"^(?:provider exit=|Node )", lines[len(meta)]
+    ):
+        meta.append(lines[len(meta)])
+    body = lines[len(meta):]
+    while body and not body[-1].strip():
+        body.pop()
+    shown = [_escape_line(line) for line in (*head, *meta)]
+    budget = DIAGNOSTIC_CHARS - sum(len(line) + 1 for line in shown)
+    tail: list[str] = []
+    for line in reversed(body):
+        if len(shown) + len(tail) >= DIAGNOSTIC_LINES or budget <= 0:
+            break
+        escaped = _escape_line(line)[:budget]
+        tail.append(escaped)
+        budget -= len(escaped) + 1
+    shown.extend(reversed(tail))
+    shown.append(f"| omitted_lines={len(body) - len(tail)}")
+    return "\n".join(shown)
+
 
 def _result_detail(completed: Any) -> str:
     stdout = str(getattr(completed, "stdout", "") or "")
     stderr = str(getattr(completed, "stderr", "") or "")
     raw = stdout + ("\n" if stdout and stderr else "") + stderr
-    return f"provider exit={getattr(completed, 'returncode', 'unavailable')}\n" + raw
+    code = getattr(completed, "returncode", "unavailable")
+    if getattr(completed, "timed_out", False):
+        code = "killed"
+    return f"provider exit={code}\n" + raw
 
 
 def _project_result(plan: EvidencePlan, batch: ProviderBatch,
-                    outcome: ProviderOutcome, detail: str) -> str:
+                    outcome: ProviderOutcome, detail: str, *,
+                    reason: str = "", output_ref: str = "") -> str:
+    suffix = f"; {output_ref}" if output_ref else ""
     if outcome is ProviderOutcome.PASS:
         counts = ""
         if batch.provider in PYTEST_FAMILY_PROVIDERS:
@@ -1222,7 +1682,7 @@ def _project_result(plan: EvidencePlan, batch: ProviderBatch,
             # node_result supplies a validated aggregate before any diagnostic suffix.
             match = re.search(r"Node tests: PASS=\d+ FAIL=\d+ SKIP=\d+; rc=0", detail)
             counts = f"; {match.group(0)}" if match else ""
-        return f"PASS; validated_members={len(batch.members)}{counts}"
+        return f"PASS; validated_members={len(batch.members)}{counts}{suffix}"
     failing = []
     if batch.provider in PYTEST_FAMILY_PROVIDERS:
         try:
@@ -1232,10 +1692,12 @@ def _project_result(plan: EvidencePlan, batch: ProviderBatch,
         except (ContractError, OSError):
             pass
     names = ", ".join(ascii(node)[:240] for node in failing[:5]) or "unavailable"
-    return _bounded_diagnostic(
-        f"{outcome.value}; failing_nodes={names}; omitted_nodes={max(0, len(failing) - 5)}\n"
-        + detail
-    )
+    head = [f"{outcome.value}; failing_nodes={names}; omitted_nodes={max(0, len(failing) - 5)}"]
+    if reason:
+        head.append(f"reason: {reason}")
+    if output_ref:
+        head.append(output_ref)
+    return _tail_diagnostic(head, detail)
 
 
 
@@ -1251,11 +1713,17 @@ def _project_result(plan: EvidencePlan, batch: ProviderBatch,
 #     bytes are asserted (`test_lane_exec.py::assert_block_bytes`), and the
 #     receipt is a file. Progress and the report go to stderr, which is what
 #     makes the byte-identity proof in the tests possible at all.
+#
+# BL-147 AP-5 carves out exactly one exception, by PL ruling R5: the provider
+# TIMEOUT is derived from the same history (`provider_timeout`). The live line,
+# the plan value, the store and the closure remain diagnostic.
 
 #: How often the progress thread re-reads the counter the plugin publishes.
 #: One second: fast enough that a 445 s batch looks alive, slow enough that the
 #: read costs nothing next to the batch it is watching.
 _PROGRESS_POLL_SECONDS = 1.0
+#: At most one live line per this many seconds.
+_PROGRESS_LINE_SECONDS = 5.0
 
 
 def _note_timing_failure(stream: Any, what: str, error: BaseException) -> None:
@@ -1268,26 +1736,55 @@ def _note_timing_failure(stream: Any, what: str, error: BaseException) -> None:
     print(f"[!] {what} not recorded: {type(error).__name__}: {error}", file=stream)
 
 
-class _BatchProgress:
-    """Render the existing pytest counter and final measured node durations.
+def _clock(seconds: float) -> str:
+    minutes, rest = divmod(int(max(0.0, seconds)), 60)
+    return f"{minutes:02d}:{rest:02d}"
 
-    Reported nodes are not completed tests: setup already reports a node.
-    The label makes that distinction explicit; this display is never a verdict.
-    Newline rendering is safe both on a console and through the canonical pipes.
+
+def _short_node(nodeid: str, width: int = 90) -> str:
+    node = ascii(nodeid)[1:-1]
+    return node if len(node) <= width else "..." + node[-(width - 3):]
+
+
+class _BatchProgress:
+    """The live line (BL-147 AP-5, PL R2).
+
+    ``gate | domain | provider | completed/total | elapsed | phase [| plan N s]``
+
+    `completed` counts call/teardown reports, never setup (plugin progress v2);
+    a provider that reports no nodes shows ``-/<members> members``. The phase is
+    the executor's own step (``bracket_open``, ``launch``, ``bracket_close``,
+    ``probe_after``, ``receipt``) and, inside the launch, what the progress file
+    says: ``collect`` before the first node report, ``run`` with the oldest node
+    still in flight, ``finishing`` once every collected node completed. The plan
+    value appears only when a comparable history row exists; nothing estimates
+    a remainder. Newline-rendered, ANSI-free, stderr only; never a verdict.
     """
 
-    def __init__(self, trace: Path | None, label: str, members: int, stream: Any) -> None:
+    def __init__(
+        self, trace: Path | None, label: str, members: int, stream: Any, *,
+        gate: str = "", domains: Sequence[str] = (), provider: str = "",
+        plan_seconds: float | None = None, live: bool | None = None,
+    ) -> None:
         self.trace = trace
         self.label = label
         self.members = members
         self.stream = stream
+        self.gate = gate
+        self.domains = tuple(domains)
+        self.provider = provider or label.rpartition(" ")[2]
+        self.plan_seconds = plan_seconds
+        # A live line for every provider when the caller says so; the legacy
+        # construction (trace or nothing) keeps its old silence for non-pytest.
+        self.live = (trace is not None) if live is None else live
+        self.phase = "start"
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
-        self._started = 0.0
+        self._started = time.monotonic()
         self._printed_at = float("-inf")
 
     def __enter__(self) -> Self:
-        if self.trace is None:
+        if not self.live:
             return self
         self._started = time.monotonic()
         try:
@@ -1298,20 +1795,49 @@ class _BatchProgress:
             self._thread = None
         return self
 
+    def _phase_text(self, live: LiveProgress | None) -> str:
+        if self.phase != "launch":
+            return self.phase
+        if self.trace is None:
+            return "run"
+        if live is None or live.first_report_epoch is None:
+            return "collect"
+        if live.collected and live.completed >= live.collected:
+            return "finishing"
+        if live.in_flight:
+            nodeid, started = live.in_flight[0]
+            return (f"run ({live.in_flight_count} in flight; oldest "
+                    f"{_short_node(nodeid)} {int(max(0.0, time.time() - started))}s)")
+        return "run"
+
+    def line(self) -> str:
+        now = time.monotonic()
+        live = load_live_progress(self.trace) if self.trace is not None else None
+        if self.trace is None:
+            count = f"-/{self.members} members"
+        elif live is None:
+            count = "0/?"
+        else:
+            count = f"{live.completed}/{live.collected or '?'}"
+        fields = [
+            self.gate or "-",
+            ",".join(self.domains) or "-",
+            self.provider,
+            count,
+            _clock(now - self._started),
+            self._phase_text(live),
+        ]
+        if self.plan_seconds is not None:
+            fields.append(f"plan {self.plan_seconds:.0f} s")
+        return "[*] " + " | ".join(fields)
+
     def _draw(self, *, final: bool = False) -> None:
         now = time.monotonic()
         # At most one live line per five seconds, even for a fast report stream.
-        # Always flush the final counter, including batches shorter than a poll.
-        if not final and now - self._printed_at < 5.0:
+        # Always flush the final line, including batches shorter than a poll.
+        if not final and now - self._printed_at < _PROGRESS_LINE_SECONDS:
             return
-        reported, collected, _elapsed = load_trace_progress(self.trace)
-        text = f"{min(100, int(100 * reported / collected)):3d}%" if collected else "..."
-        minutes, seconds = divmod(int(now - self._started), 60)
-        print(
-            f"[*] {text}  {minutes:02d}:{seconds:02d} elapsed  "
-            f"{reported}/{collected or '?'} nodes reported",
-            file=self.stream, flush=True,
-        )
+        print(self.line(), file=self.stream, flush=True)
         self._printed_at = now
 
     def _run(self) -> None:
@@ -1325,9 +1851,11 @@ class _BatchProgress:
         if self._thread is None:
             return
         self._stop.set()
-        self._thread.join()
+        self._thread.join(timeout=10 * _PROGRESS_POLL_SECONDS)
         try:
             self._draw(final=True)
+            if self.trace is None:
+                return
             trace = load_node_trace(self.trace)
             # Reuse the final trace's phase-summed, xdist-deduplicated durations.
             # Bound both the number and width of lines; escape control characters.
@@ -1352,6 +1880,17 @@ def _batch_basis(plan: EvidencePlan, batch: ProviderBatch) -> str:
     )
 
 
+def family_domains(catalog: EvidenceCatalog, batch: ProviderBatch) -> dict[str, str]:
+    """Family -> evidence domain (`EvidenceCategory`) for one batch's Families."""
+    out: dict[str, str] = {}
+    for reference in batch.members:
+        try:
+            out[reference.family_id] = catalog.family(reference.family_id).evidence_category.value
+        except (ContractError, AttributeError):
+            out[reference.family_id] = "unknown"
+    return out
+
+
 def _collect_batch_timing(
     *,
     plan: EvidencePlan,
@@ -1362,6 +1901,10 @@ def _collect_batch_timing(
     gate: GateLevel | str,
     run_id: str,
     wall_seconds: float,
+    domains: Mapping[str, str] | None = None,
+    started_utc: str = "",
+    batch_started_utc: str = "",
+    phases: tuple[tuple[str, float, float], ...] = (),
 ) -> BatchTiming:
     """L1 for every provider; L2/L3 folded in for the pytest family.
 
@@ -1370,9 +1913,13 @@ def _collect_batch_timing(
     accumulation is a complete echo of every shard, and the loader's merge (max
     across sources, sum across phases) is the only place that is handled
     correctly. AP-5 section 2.3 said "sum" and was wrong by a factor of two.
+
+    BL-147 AP-5: plus the disjoint allocation (PL R1), the Family domains, the
+    executor start and the measured phases.
     """
     families: Mapping[str, tuple[float, int]] = {}
     members: Mapping[tuple[str, str], tuple[float, int]] = {}
+    allocated: Mapping[str, float] = {}
     node_seconds: float | None = None
     node_count: int | None = None
     workers = 0
@@ -1387,10 +1934,10 @@ def _collect_batch_timing(
             trace = None
         if trace is not None:
             workers = trace.session.workers
-            families, members, node_seconds, node_count = fold_durations(
-                [(item.family_id, item.member_id) for item in batch.members],
-                {nodeid: record.seconds for nodeid, record in trace.nodes.items()},
-            )
+            pairs = [(item.family_id, item.member_id) for item in batch.members]
+            durations = {nodeid: record.seconds for nodeid, record in trace.nodes.items()}
+            families, members, node_seconds, node_count = fold_durations(pairs, durations)
+            allocated = allocate_durations(pairs, durations)
     return BatchTiming(
         run_id=run_id,
         gate=gate.value if isinstance(gate, GateLevel) else str(gate),
@@ -1412,6 +1959,11 @@ def _collect_batch_timing(
         node_count=node_count,
         families=families,
         members=members,
+        allocated=allocated,
+        domains=dict(domains or {}),
+        started_utc=started_utc,
+        batch_started_utc=batch_started_utc,
+        phases=tuple(phases),
     )
 
 
@@ -1423,6 +1975,11 @@ def timing_sidecar_path(output: Path) -> Path:
     location AP-1 found missing.
     """
     return output.with_suffix(".timing.json")
+
+
+def output_text_path(output: Path) -> Path:
+    """`receipt.json` -> `receipt.output.txt`, beside it (PL R4)."""
+    return output.with_suffix(".output.txt")
 
 
 def _microseconds(value: float | None) -> int | None:
@@ -1437,14 +1994,22 @@ def _microseconds(value: float | None) -> int | None:
     return None if value is None else int(round(float(value) * 1_000_000))
 
 
-def timing_payload(timing: BatchTiming, report: Any) -> dict[str, Any]:
+def timing_payload(timing: BatchTiming, report: Any, *, plan: float | None = None) -> dict[str, Any]:
     """The sidecar's content: the stored row plus the report computed from it."""
     return {
         "basis": timing.basis,
         "batch_id": timing.batch_id,
+        "batch_started_utc": timing.batch_started_utc,
+        "catalog_digest": timing.catalog_digest,
         "families": [
-            {"family_id": key, "node_count": count, "seconds_us": _microseconds(seconds)}
-            for key, (seconds, count) in sorted(timing.families.items())
+            {
+                "allocated_us": _microseconds(timing.allocated.get(key)),
+                "domain": timing.domains.get(key),
+                "family_id": key, "node_count": count, "seconds_us": _microseconds(seconds),
+            }
+            for key, (seconds, count) in sorted(
+                {**{key: (0.0, 0) for key in timing.allocated}, **timing.families}.items()
+            )
         ],
         "gate": timing.gate,
         "invocation_identity": timing.invocation_identity,
@@ -1459,18 +2024,150 @@ def timing_payload(timing: BatchTiming, report: Any) -> dict[str, Any]:
         "node_count": timing.node_count,
         "node_seconds_us": _microseconds(timing.node_seconds),
         "outcome": timing.outcome,
+        "phases": [
+            {"phase": name, "start_us": _microseconds(start), "us": _microseconds(seconds)}
+            for name, start, seconds in timing.phases
+        ],
+        "plan_digest": timing.plan_digest,
+        "plan_us": _microseconds(plan),
         "previous_us": _microseconds(report.previous_seconds),
         "provider": timing.provider,
         "receipt_digest": timing.receipt_digest,
         "run_id": timing.run_id,
-        "schema": "gepetto-gate-timing-sidecar-v1",
+        "schema": "gepetto-gate-timing-sidecar-v2",
         "serialized": timing.serialized,
+        "started_utc": timing.started_utc,
         "status": report.status,
         "trend_us": [_microseconds(item) for item in report.trend],
         "wall_us": _microseconds(timing.wall_seconds),
         # R18: recorded, never judged. No warning line accompanies this number.
         "workers": timing.workers,
     }
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+
+
+#: When this interpreter started, as the executor's `started_utc` (PL R1).
+PROCESS_STARTED_UTC = _utc_now()
+
+
+# --- the shared batch helpers (BL-147 AP-5, PL R6) --------------------------
+#
+# One implementation of each, used by `execute_plan_batch` and by
+# `integration.execute_integration_batch`: the bounded launch (`provider_launch`
+# above), the receipt assembly with its full-output file and phase stamps, and
+# the timing block with allocation and the executor start. The source checks
+# stay per executor (PL R6: a finding, not this WO).
+
+
+def write_full_output(path: Path, text: str, lane_root: Path) -> str:
+    """Write the provider's complete output beside the receipt; return the
+    reference the short receipt carries (path + sha256 + size)."""
+    payload = text.encode("utf-8", errors="replace")
+    _write_atomic(path, payload, lane_root)
+    return (
+        f"full_output={_external_output(path, lane_root)} "
+        f"sha256={hashlib.sha256(payload).hexdigest()} bytes={len(payload)}"
+    )
+
+
+def assemble_receipt(
+    *,
+    plan: EvidencePlan,
+    batch: ProviderBatch,
+    invocation: ProviderInvocation,
+    execution_context: ExecutionContext,
+    outcome: ProviderOutcome,
+    raw: str,
+    reason: str,
+    state_drift: tuple[str, ...],
+    phases: PhaseClock,
+    output: Path | None,
+    lane_root: Path,
+    progress: Any = None,
+) -> ExecutionReceipt:
+    """Coverage, full output, short text, attestations, receipt -- one place."""
+    with phases.phase("receipt", progress):
+        enforce_bound_member_coverage(plan, batch, outcome)
+        output_ref = ""
+        if output is not None:
+            output_ref = write_full_output(output_text_path(output), raw, lane_root)
+        detail = _project_result(plan, batch, outcome, raw, reason=reason, output_ref=output_ref)
+        if invocation.runtime_identity:
+            detail = f"Node runtime={invocation.runtime_identity!r}; reporter=junit; {detail}"
+        result = ProviderResult(
+            SCHEMA_VERSION, batch.id, batch.provider, invocation.identity, outcome, detail
+        )
+        attestations = tuple(
+            Attestation.create(
+                plan_digest=plan.plan_digest,
+                catalog_digest=plan.catalog_digest,
+                source_identity=plan.source_identity,
+                family_id=reference.family_id,
+                member_id=reference.member_id,
+                batch_id=batch.id,
+                provider=batch.provider,
+                invocation_identity=invocation.identity,
+                execution_context=execution_context,
+                outcome=outcome,
+            )
+            for reference in batch.members
+        )
+    return ExecutionReceipt.create(
+        plan=plan,
+        batch=batch,
+        invocation=invocation,
+        execution_context=execution_context,
+        provider_result=result,
+        attestations=attestations,
+        state_drift=state_drift,
+        phases=phases.receipt_phases(),
+    )
+
+
+def record_timing(
+    *,
+    plan: EvidencePlan,
+    batch: ProviderBatch,
+    catalog: EvidenceCatalog,
+    actual_context: ExecutionContext,
+    invocation: ProviderInvocation,
+    receipt: ExecutionReceipt,
+    gate: GateLevel | str,
+    run_id: str,
+    wall_seconds: float,
+    phases: PhaseClock,
+    batch_started_utc: str,
+    plan_value: float | None,
+    stream: Any,
+    timing_db: Path | None,
+    timing_output: Path | None,
+    lane_root: Path,
+    started_utc: str = "",
+) -> None:
+    """The timing block both executors run after the receipt exists. Total."""
+    try:
+        observation = _collect_batch_timing(
+            plan=plan, batch=batch, actual_context=actual_context,
+            invocation=invocation, receipt=receipt, gate=gate,
+            run_id=run_id or mint_run_id(), wall_seconds=wall_seconds,
+            domains=family_domains(catalog, batch),
+            started_utc=started_utc or PROCESS_STARTED_UTC,
+            batch_started_utc=batch_started_utc,
+            phases=phases.timing_phases(),
+        )
+        report = record_batch(observation, path=timing_db)
+        print(render(report, label=f"{batch.id} {batch.provider}"), file=stream)
+        if timing_output is not None:
+            _write_atomic(
+                timing_sidecar_path(timing_output),
+                canonical_json(timing_payload(observation, report, plan=plan_value)) + b"\n",
+                lane_root,
+            )
+    except Exception as error:
+        _note_timing_failure(stream, "gate timing", error)
 
 
 def execute_plan_batch(
@@ -1493,6 +2190,9 @@ def execute_plan_batch(
     timing_stream: Any = None,
     state_lane_root: Path | None = None,
     state_temp_base: Path | None = None,
+    receipt_output: Path | None = None,
+    provider_timeout_override: TimeoutDecision | None = None,
+    started_utc: str = "",
 ) -> ExecutionReceipt:
     """Execute one authorized batch and invalidate it on any source mutation.
 
@@ -1511,31 +2211,39 @@ def execute_plan_batch(
     drift, or a snapshot that could not be taken, turns the outcome into
     EXECUTION_ERROR and is recorded in `receipt.state_drift`; the CLI reports the
     batch BLOCKED. Not switchable: the bracket has no off position.
+
+    BL-147 AP-5: the provider run is bounded (`provider_timeout`, or the
+    override) and a timeout is EXECUTION_ERROR with its reason; the complete
+    provider output is written to `receipt_output` (default: `timing_output`)
+    as `<receipt>.output.txt`; the measured phases are carried by the receipt.
     """
-    validate_development_plan(plan, catalog)
-    gate = invocation_gate if isinstance(invocation_gate, GateLevel) else GateLevel.parse(
-        invocation_gate, field="invocation gate"
-    )
-    if gate is not plan.requested_gate:
-        raise ContractError("invocation gate does not match EvidencePlan gate")
-    batch = next((item for item in plan.batches if item.id == batch_id), None)
-    if batch is None:
-        raise ContractError(f"batch {batch_id!r} is not authorized by the EvidencePlan")
-    if actual_context != batch.required_context:
-        raise ContractError("\n".join((
-            "actual execution context does not match required batch context",
-            *context_field_diff(
-                batch.required_context,
-                actual_context,
-                expected_label="required",
-                actual_label="actual",
-                arguments=DEVELOPMENT_CONTEXT_ARGUMENTS,
-            ),
-        )))
-    before = source_probe()
-    validate_digest(before, field="fresh development identity")
-    if before != plan.source_identity:
-        raise ContractError("EvidencePlan source identity is stale before execution")
+    phases = PhaseClock()
+    with phases.phase("validate"):
+        validate_development_plan(plan, catalog)
+        gate = invocation_gate if isinstance(invocation_gate, GateLevel) else GateLevel.parse(
+            invocation_gate, field="invocation gate"
+        )
+        if gate is not plan.requested_gate:
+            raise ContractError("invocation gate does not match EvidencePlan gate")
+        batch = next((item for item in plan.batches if item.id == batch_id), None)
+        if batch is None:
+            raise ContractError(f"batch {batch_id!r} is not authorized by the EvidencePlan")
+        if actual_context != batch.required_context:
+            raise ContractError("\n".join((
+                "actual execution context does not match required batch context",
+                *context_field_diff(
+                    batch.required_context,
+                    actual_context,
+                    expected_label="required",
+                    actual_label="actual",
+                    arguments=DEVELOPMENT_CONTEXT_ARGUMENTS,
+                ),
+            )))
+    with phases.phase("probe_before"):
+        before = source_probe()
+        validate_digest(before, field="fresh development identity")
+        if before != plan.source_identity:
+            raise ContractError("EvidencePlan source identity is stale before execution")
 
     # Resolved BEFORE the run, not left to the child's environment: the argv
     # this receipt attests must itself carry the isolation it claims.
@@ -1545,7 +2253,7 @@ def execute_plan_batch(
         # (`_pytest.tmpdir`: `basetemp.mkdir(mode=0o700)`), so a resolved path
         # whose parent does not exist yet fails inside the child, after argv, as
         # an unreadable provider error. `integration.py` has always created it
-        # (`integration.py:579`) and this path did not -- the same isolation
+        # (`integration.py:700`) and this path did not -- the same isolation
         # policy holding on T3 and not on the development gate.
         basetemp.parent.mkdir(parents=True, exist_ok=True)
     invocation = build_provider_invocation(
@@ -1559,96 +2267,79 @@ def execute_plan_batch(
         pytest_basetemp=basetemp,
     )
     prepare_node_trace(plan, batch)
+    walls = comparable_walls(
+        gate=gate.value, provider=batch.provider, catalog_digest=plan.catalog_digest,
+        basis=_batch_basis(plan, batch), path=timing_db,
+    ) if timing else ()
+    bound = provider_timeout_override or provider_timeout(plan, batch, gate, path=timing_db)
     stream = sys.stderr if timing_stream is None else timing_stream
     progress = _BatchProgress(
-        node_trace_path(plan, batch)
-        if timing and batch.provider in PYTEST_FAMILY_PROVIDERS else None,
+        node_trace_path(plan, batch) if batch.provider in PYTEST_FAMILY_PROVIDERS else None,
         f"{batch.id} {batch.provider}",
         len(batch.members),
         stream,
+        gate=gate.value,
+        domains=sorted(set(family_domains(catalog, batch).values())),
+        provider=batch.provider,
+        plan_seconds=plan_seconds(walls),
+        live=timing,
     )
-    run = run_bracketed_batch(
-        batch=batch,
-        lane_root=lane_root,
-        launch=lambda: (
-            run_node(invocation.argv, lane_root)
-            if batch.provider == NODE_TEST_PROVIDER and runner is _default_runner
-            else runner(invocation.argv, lane_root)
-        ),
-        progress=progress,
-        state_lane_root=state_lane_root or lane_root,
-        state_temp_base=state_temp_base or Path(tempfile.gettempdir()),
-        own=(node_trace_path(plan, batch).name,),
-        lane=lane_key(batch.required_context),
-    )
-    outcome, detail = run.outcome, run.detail
-    wall_seconds, state_drift = run.wall_seconds, run.state_drift
-
-    try:
-        after = source_probe()
-        validate_digest(after, field="post-execution development identity")
-    except Exception as error:
-        after = ""
-        outcome = ProviderOutcome.EXECUTION_ERROR
-        detail = f"post-execution source validation error: {type(error).__name__}: {error}"
-    if after != plan.source_identity:
-        outcome = ProviderOutcome.EXECUTION_ERROR
-        detail = "development identity changed during provider execution"
-    outcome, detail = block_on_state_drift(outcome, detail, state_drift)
-    enforce_bound_member_coverage(plan, batch, outcome)
-    detail = _project_result(plan, batch, outcome, detail)
-    if invocation.runtime_identity:
-        detail = f"Node runtime={invocation.runtime_identity!r}; reporter=junit; {detail}"
-
-    result = ProviderResult(
-        SCHEMA_VERSION, batch.id, batch.provider, invocation.identity, outcome, detail
-    )
-    attestations = tuple(
-        Attestation.create(
-            plan_digest=plan.plan_digest,
-            catalog_digest=plan.catalog_digest,
-            source_identity=plan.source_identity,
-            family_id=reference.family_id,
-            member_id=reference.member_id,
-            batch_id=batch.id,
-            provider=batch.provider,
-            invocation_identity=invocation.identity,
-            execution_context=actual_context,
-            outcome=outcome,
+    output = receipt_output or timing_output
+    batch_started_utc = _utc_now()
+    with progress:
+        run = run_bracketed_batch(
+            batch=batch,
+            lane_root=lane_root,
+            launch=provider_launch(
+                invocation, batch, lane_root, runner, inherit_addopts=True, timeout=bound,
+            ),
+            progress=progress,
+            state_lane_root=state_lane_root or lane_root,
+            state_temp_base=state_temp_base or Path(tempfile.gettempdir()),
+            own=(node_trace_path(plan, batch).name,),
+            lane=lane_key(batch.required_context),
+            phases=phases,
         )
-        for reference in batch.members
-    )
-    receipt = ExecutionReceipt.create(
-        plan=plan,
-        batch=batch,
-        invocation=invocation,
-        execution_context=actual_context,
-        provider_result=result,
-        attestations=attestations,
-        state_drift=state_drift,
-    )
+        outcome, reason = run.outcome, run.reason
+        wall_seconds, state_drift = run.wall_seconds, run.state_drift
+
+        with phases.phase("probe_after", progress):
+            probe_error = ""
+            try:
+                after = source_probe()
+                validate_digest(after, field="post-execution development identity")
+            except Exception as error:
+                after = ""
+                probe_error = (
+                    f"post-execution source validation error: {type(error).__name__}: {error}"
+                )
+            if after != plan.source_identity:
+                outcome = ProviderOutcome.EXECUTION_ERROR
+                reason = "; ".join(item for item in (
+                    reason,
+                    probe_error or "development identity changed during provider execution",
+                ) if item)
+        outcome, reason = block_on_state_drift(outcome, reason, state_drift)
+        receipt = assemble_receipt(
+            plan=plan, batch=batch, invocation=invocation,
+            execution_context=actual_context, outcome=outcome, raw=run.detail,
+            reason=reason, state_drift=state_drift, phases=phases,
+            output=output, lane_root=lane_root, progress=progress,
+        )
 
     # AFTER the receipt exists, and outside everything that decides it. The
     # contract says "written per completed batch on the attestation path"; this
     # is that point, and it is also past the post-execution source probe, so
     # nothing written here can be mistaken for a source mutation.
     if timing:
-        try:
-            observation = _collect_batch_timing(
-                plan=plan, batch=batch, actual_context=actual_context,
-                invocation=invocation, receipt=receipt, gate=gate,
-                run_id=run_id or mint_run_id(), wall_seconds=wall_seconds,
-            )
-            report = record_batch(observation, path=timing_db)
-            print(render(report, label=f"{batch.id} {batch.provider}"), file=stream)
-            if timing_output is not None:
-                _write_atomic(
-                    timing_sidecar_path(timing_output),
-                    canonical_json(timing_payload(observation, report)) + b"\n",
-                    lane_root,
-                )
-        except Exception as error:
-            _note_timing_failure(stream, "gate timing", error)
+        record_timing(
+            plan=plan, batch=batch, catalog=catalog, actual_context=actual_context,
+            invocation=invocation, receipt=receipt, gate=gate, run_id=run_id,
+            wall_seconds=wall_seconds, phases=phases,
+            batch_started_utc=batch_started_utc, plan_value=plan_seconds(walls),
+            stream=stream, timing_db=timing_db, timing_output=timing_output,
+            lane_root=lane_root, started_utc=started_utc,
+        )
     return receipt
 
 
@@ -1753,6 +2444,11 @@ def _publish_receipt(output: Path, receipt: ExecutionReceipt,
     print(f"[{label}] Batch proof: " + receipt.provider_result.detail, file=sys.stderr)
 
 
+def receipt_blocks(receipt: Any) -> bool:
+    """PL R5: EXECUTION_ERROR (timeout, provider error, source change) is BLOCKED."""
+    return getattr(receipt.provider_result, "outcome", None) is ProviderOutcome.EXECUTION_ERROR
+
+
 def _cli(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--plan", required=True, type=Path)
@@ -1782,6 +2478,7 @@ def _cli(argv: Sequence[str] | None = None) -> int:
     # last; see emit_result_block. Standalone, this module owns the block.
     run_id = arguments.run_id or mint_run_id()
     owned_by_wrapper = bool(arguments.run_id)
+    started_utc = _utc_now()
     try:
         lane_root = arguments.lane_root.resolve()
         canonical_python = arguments.canonical_python.resolve()
@@ -1828,6 +2525,7 @@ def _cli(argv: Sequence[str] | None = None) -> int:
             ).development_identity,
             run_id=run_id,
             timing_output=output,
+            started_utc=started_utc,
         )
         _publish_receipt(output, receipt, plan, lane_root)
         if receipt.state_drift:
@@ -1836,6 +2534,14 @@ def _cli(argv: Sequence[str] | None = None) -> int:
             print("[BLOCKED] state bracket drift:", file=sys.stderr)
             for entry in receipt.state_drift[:50]:
                 print("  " + _bounded_diagnostic(entry), file=sys.stderr)
+            return emit_result_block(
+                _RESULT_BLOCKED, 2, run_id, str(output), suppressed=owned_by_wrapper
+            )
+        if receipt_blocks(receipt):
+            # BL-147 AP-5 (PL R5). A provider that could not complete -- killed at
+            # its timeout, crashed, or invalidated by a source change -- is a
+            # refusal with a receipt naming why, never a red test.
+            print("[BLOCKED] provider did not complete; see the receipt", file=sys.stderr)
             return emit_result_block(
                 _RESULT_BLOCKED, 2, run_id, str(output), suppressed=owned_by_wrapper
             )

@@ -772,7 +772,12 @@ def test_a_recovery_preview_proves_everything_and_re_owns_nothing(
     text = _output(result)
 
     assert result.returncode == EXIT_OK, text
-    assert "is not running" in text
+    # Windows may hand the pid to another process between the fixture proving it
+    # dead and the controller looking: under a parallel gate this tree spawns
+    # hundreds of short-lived processes. D6 then proves the same thing through
+    # the start time instead (`test_control_state_drills.py`, the same widening).
+    # Either proof satisfies this drill's claim -- the recorded owner is gone.
+    assert ("is not running" in text) or ("its pid was reused" in text), text
     assert "PREVIEW ONLY - nothing was mutated." in text
     assert "re-own the control state as pid" in text
     assert _state(lane)["owner"] == facts.owner.to_dict()

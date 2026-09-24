@@ -511,7 +511,7 @@ class TestProductionBundleCLI:
             "execute", *cli_base(root), "--plan", str(plan_path),
             "--batch", plan.batches[0].id, "--powershell", sys.executable,
             "--output", str(receipt_path),
-        ]) == 1
+        ]) == 2
         receipt_value = ExecutionReceipt.from_dict(
             json.loads(receipt_path.read_text(encoding="utf-8"))
         )
@@ -942,14 +942,16 @@ class TestIntegrationPlanning:
                 if path == "bounded.py":
                     trace = node_trace_path(plan, batch)
                     progress_path(trace).write_text(json.dumps({
-                        "schema": "gepetto-node-progress-v1", "reported": 1,
-                        "collected": 2, "elapsed": 0.1,
+                        "schema": "gepetto-node-progress-v2", "reported": 2,
+                        "completed": 1, "collected": 2, "elapsed": 0.1,
+                        "first_report_epoch": time.time(), "in_flight": [],
+                        "in_flight_count": 0,
                     }), encoding="utf-8")
                     if timing:
                         deadline = time.monotonic() + 8
-                        while "50%" not in stream.getvalue() and time.monotonic() < deadline:
+                        while " 1/2 " not in stream.getvalue() and time.monotonic() < deadline:
                             time.sleep(.02)
-                        assert "1/2 nodes reported" in stream.getvalue()
+                        assert "[*] T3 | " in stream.getvalue() and " | 1/2 | " in stream.getvalue()
                     write_covering_trace_from_argv(argv, batch)
                 return SimpleNamespace(returncode=0, stdout="ok", stderr="")
             return execute_integration_batch(
@@ -963,10 +965,13 @@ class TestIntegrationPlanning:
         quiet = run(False)
         assert stream.getvalue() == ""
         loud = run(True)
-        assert quiet.to_dict() == loud.to_dict()
+        # Phases are measurements (BL-147 AP-5); everything else is identical.
+        assert {k: v for k, v in quiet.to_dict().items() if k not in ("phases", "receipt_digest")} == {
+            k: v for k, v in loud.to_dict().items() if k not in ("phases", "receipt_digest")
+        }
         assert "\r" not in stream.getvalue() and "\x1b" not in stream.getvalue()
         if path == "bounded.py":
-            assert "elapsed" in stream.getvalue() and "[*] node " in stream.getvalue()
+            assert "[*] node " in stream.getvalue()
         else:
             assert "%" not in stream.getvalue() and "nodes reported" not in stream.getvalue()
 
@@ -1189,3 +1194,81 @@ class TestIntegrationMarkerDeselection:
         validate_integration_plan(
             plan, extended, CANDIDATE, policy=IntegrationPolicy.REQUIRE_FULL_PYTEST,
         )
+
+
+
+class TestT3UsesTheSharedHelpers:
+    """BL-147 AP-5 (PL R6): one runner, one receipt assembly, one timing block."""
+
+    def test_the_t3_batch_runs_through_the_execution_helpers(self, catalog, tmp_path, monkeypatch):
+        from Gepetto.E3.quality import execution as execution_module
+
+        plan = t3(catalog)
+        batch = plan.batches[0]
+        called: dict[str, int] = {}
+
+        def spy(name):
+            original = getattr(integration_module, name)
+
+            def wrapper(*args, **kwargs):
+                called[name] = called.get(name, 0) + 1
+                return original(*args, **kwargs)
+            monkeypatch.setattr(integration_module, name, wrapper)
+            assert original is getattr(execution_module, name), f"{name} is not the shared one"
+
+        for name in ("provider_launch", "assemble_receipt", "record_timing", "provider_timeout"):
+            spy(name)
+        output = tmp_path / "t3-receipt.json"
+
+        def runner(argv, cwd):
+            write_covering_trace_from_argv(argv, batch)
+            return SimpleNamespace(returncode=0, stdout="t3 ok", stderr="")
+
+        value = execute_integration_batch(
+            plan=plan, catalog=catalog, candidate_fingerprint=CANDIDATE,
+            policy=IntegrationPolicy.OFF, batch_id=batch.id,
+            actual_context=batch.required_context, lane_root=tmp_path / "lane",
+            canonical_python=Path(sys.executable), powershell_path=Path("pwsh.exe"),
+            candidate_probe=lambda: CANDIDATE, runner=runner,
+            timing_db=tmp_path / "timing.sqlite3", receipt_output=output,
+        )
+        assert called == {
+            "provider_launch": 1, "assemble_receipt": 1, "record_timing": 1,
+            "provider_timeout": 1,
+        }
+        assert value.provider_result.outcome is ProviderOutcome.PASS
+        assert "full_output=" in value.provider_result.detail
+        assert "t3 ok" in output.with_suffix(".output.txt").read_text(encoding="utf-8")
+        assert output.with_suffix(".timing.json").is_file(), "T3 now writes its sidecar too"
+        assert [name for name, _s, _us in value.phases][0] == "validate"
+
+    def test_the_default_t3_runner_is_the_bounded_one(self):
+        import inspect
+
+        source = inspect.getsource(integration_module._default_runner)
+        assert "run_bounded(" in source and "subprocess.run(" not in source
+
+    def test_a_t3_timeout_is_blocked_exit_two(self, tmp_path, monkeypatch):
+        from Gepetto.E3.quality import execution as execution_module
+
+        root, _catalog, plan, plan_path = TestProductionBundleCLI.prepare(tmp_path, monkeypatch)
+        script = tmp_path / "slow.py"
+        script.write_text("print('partial', flush=True)\nimport time\ntime.sleep(60)\n",
+                          encoding="utf-8")
+        monkeypatch.setattr(
+            integration_module, "_default_runner",
+            lambda argv, cwd: execution_module.run_bounded(
+                [sys.executable, str(script)], tmp_path, env=None,
+                timeout=execution_module.TimeoutDecision(2.0, "test floor"),
+            ),
+        )
+        output = tmp_path / "timeout-receipt.json"
+        assert integration_module._cli([
+            "execute", *cli_base(root), "--plan", str(plan_path),
+            "--batch", plan.batches[0].id, "--powershell", sys.executable,
+            "--output", str(output),
+        ]) == 2
+        receipt_value = ExecutionReceipt.from_dict(json.loads(output.read_text(encoding="utf-8")))
+        assert receipt_value.provider_result.outcome is ProviderOutcome.EXECUTION_ERROR
+        assert "provider timeout after 2 s" in receipt_value.provider_result.detail
+        assert "partial" in output.with_suffix(".output.txt").read_text(encoding="utf-8")

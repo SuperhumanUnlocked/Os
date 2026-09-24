@@ -27,9 +27,10 @@ import hashlib
 import json
 import re
 import shutil
-import subprocess
+import subprocess  # noqa: F401 - the tests' git seam (`integration.subprocess.run`)
 import sys
 import tempfile
+import time
 import traceback
 from dataclasses import dataclass, replace
 from enum import Enum
@@ -55,33 +56,42 @@ from .contracts import (
     PrivilegeLevel,
     ProviderBatch,
     ProviderOutcome,
-    ProviderResult,
     ReasonCode,
     member_is_bound,
 )
 from .execution import (
     EXIT_ERROR,
     ExecutionReceipt,
+    PhaseClock,
+    ProviderRun,
+    TimeoutDecision,
     _BatchProgress,
+    _batch_basis,
     _batch_identity,
-    _collect_batch_timing,
-    _note_timing_failure,
-    _project_result,
     _publish_receipt,
     _bounded_diagnostic,
+    _utc_now,
     _write_atomic,
+    assemble_receipt,
     block_on_state_drift,
+    bounded_git,
     build_provider_invocation,
     catalog_digest_causes,
     context_field_diff,
     emit_result_block,
+    family_domains,
     full_pytest_deselected,
     mint_run_id,
+    provider_launch,
+    provider_timeout,
+    receipt_blocks,
+    record_timing,
     require_world_coverage,
+    run_bounded,
     run_bracketed_batch,
     world_batch_context,
 )
-from .gate_timing import record_batch, render
+from .gate_timing import close_run, comparable_walls, plan_seconds
 from .identity import (
     ContractError,
     canonical_json,
@@ -94,7 +104,6 @@ from .member_coverage import (
     PYTEST_FAMILY_PROVIDERS,
     lane_key,
     node_trace_path,
-    enforce_bound_member_coverage,
     prepare_node_trace,
     provider_environment,
 )
@@ -106,7 +115,6 @@ from .planner import (
 )
 from .source import collect_development_changeset
 from .worlds import WORLD_PROVIDERS, DependencyDeltas, production_dependency_deltas
-from .node_test import NODE_TEST_PROVIDER, run_node
 
 #: The per-batch basetemp root, one of `execution.STATE_TEMP_ROOTS`.
 T3_TEMP_ROOT = "gepetto-t3"
@@ -169,19 +177,21 @@ def retire_t3_basetemp(plan: EvidencePlan, receipt: ExecutionReceipt) -> None:
 CONTROL_STATE_FILENAME = "gepetto-run-state.json"
 
 
-def _default_runner(
-    argv: tuple[str, ...], cwd: Path
-) -> subprocess.CompletedProcess[str]:
-    """Run T3 evidence without inheriting a foreign development-gate policy."""
-    environment = provider_environment(cwd, inherit_addopts=False)
-    return subprocess.run(
-        argv,
-        cwd=cwd,
-        env=environment,
-        capture_output=True,
-        text=True,
-        check=False,
+def _default_runner(argv: tuple[str, ...], cwd: Path) -> ProviderRun:
+    """Run T3 evidence without inheriting a foreign development-gate policy.
+
+    Unbounded, for direct callers only: `execute_integration_batch` launches
+    through the shared bounded `provider_launch` (BL-147 AP-5, PL R6).
+    """
+    return run_bounded(
+        argv, cwd, env=provider_environment(cwd, inherit_addopts=False), timeout=None,
     )
+
+
+#: The untouched default. `_default_runner` stays this module's replaceable seam:
+#: when a caller has replaced it, the replacement runs; otherwise the bounded
+#: launch with the batch's timeout does.
+_BOUNDED_DEFAULT = _default_runner
 
 
 class IntegrationPolicy(str, Enum):
@@ -243,12 +253,7 @@ def integration_identity(candidate_fingerprint: str, catalog_digest: str) -> str
 
 def candidate_fingerprint(root: Path) -> str:
     """Recompute the staged candidate with the same canonical form as dev-lanes."""
-    completed = subprocess.run(
-        ("git", "-C", str(root.resolve()), "ls-files", "--stage"),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    completed = bounded_git(root.resolve(), "ls-files", "--stage")
     if completed.returncode != 0:
         raise ContractError(f"cannot read prepared candidate index: {completed.stderr.strip()}")
     lines = []
@@ -661,6 +666,9 @@ def execute_integration_batch(
     timing_stream=None,
     state_lane_root: Path | None = None,
     state_temp_base: Path | None = None,
+    receipt_output: Path | None = None,
+    provider_timeout_override: TimeoutDecision | None = None,
+    started_utc: str = "",
 ) -> ExecutionReceipt:
     """Execute one T3 batch and invalidate it on any candidate mutation.
 
@@ -675,27 +683,30 @@ def execute_integration_batch(
     or a failed snapshot is EXECUTION_ERROR, recorded in `receipt.state_drift`,
     and the CLI reports the batch BLOCKED. Not switchable.
     """
-    validate_integration_plan(
-        plan, catalog, candidate_fingerprint, policy=policy
-    )
-    batch = next((item for item in plan.batches if item.id == batch_id), None)
-    if batch is None:
-        raise ContractError(f"batch {batch_id!r} is not authorized by the T3 plan")
-    if actual_context != batch.required_context:
-        raise ContractError("\n".join((
-            "actual execution context does not match T3 batch context",
-            *context_field_diff(
-                batch.required_context,
-                actual_context,
-                expected_label="required",
-                actual_label="actual",
-                arguments=INTEGRATION_CONTEXT_ARGUMENTS,
-            ),
-        )))
+    phases = PhaseClock()
+    with phases.phase("validate"):
+        validate_integration_plan(
+            plan, catalog, candidate_fingerprint, policy=policy
+        )
+        batch = next((item for item in plan.batches if item.id == batch_id), None)
+        if batch is None:
+            raise ContractError(f"batch {batch_id!r} is not authorized by the T3 plan")
+        if actual_context != batch.required_context:
+            raise ContractError("\n".join((
+                "actual execution context does not match T3 batch context",
+                *context_field_diff(
+                    batch.required_context,
+                    actual_context,
+                    expected_label="required",
+                    actual_label="actual",
+                    arguments=INTEGRATION_CONTEXT_ARGUMENTS,
+                ),
+            )))
     probe = candidate_probe or (lambda: globals()["candidate_fingerprint"](lane_root))
-    before = _candidate(probe())
-    if integration_identity(before, catalog.digest) != plan.source_identity:
-        raise ContractError("T3 plan is stale before provider execution")
+    with phases.phase("probe_before"):
+        before = _candidate(probe())
+        if integration_identity(before, catalog.digest) != plan.source_identity:
+            raise ContractError("T3 plan is stale before provider execution")
     pytest_basetemp = t3_basetemp(plan, batch)
     pytest_basetemp.parent.mkdir(parents=True, exist_ok=True)
     # RETAINED_ON_FAIL (WO-4-D): the next T3 batch of this lane key bounds what
@@ -712,89 +723,82 @@ def execute_integration_batch(
         pytest_basetemp=pytest_basetemp,
     )
     prepare_node_trace(plan, batch)
+    walls = comparable_walls(
+        gate=GateLevel.T3.value, provider=batch.provider, catalog_digest=plan.catalog_digest,
+        basis=_batch_basis(plan, batch), path=timing_db,
+    ) if timing else ()
+    bound = provider_timeout_override or provider_timeout(
+        plan, batch, GateLevel.T3, path=timing_db,
+    )
     stream = sys.stderr if timing_stream is None else timing_stream
     progress = _BatchProgress(
-        node_trace_path(plan, batch)
-        if timing and batch.provider in PYTEST_FAMILY_PROVIDERS else None,
+        node_trace_path(plan, batch) if batch.provider in PYTEST_FAMILY_PROVIDERS else None,
         f"{batch.id} {batch.provider}", len(batch.members), stream,
+        gate=GateLevel.T3.value,
+        domains=sorted(set(family_domains(catalog, batch).values())),
+        provider=batch.provider,
+        plan_seconds=plan_seconds(walls),
+        live=timing,
     )
-    # BL-147 AP-4 R1: the development executor's bracket, the same callable,
-    # around every T3 batch whatever its provider. This batch's basetemp lives
-    # under the declared `gepetto-t3` root, so it is named as its own entry --
-    # exactly, as its node trace is; a sibling batch's basetemp stays drift.
-    run = run_bracketed_batch(
-        batch=batch,
-        lane_root=lane_root,
-        launch=lambda: (
-            run_node(invocation.argv, lane_root)
-            if batch.provider == NODE_TEST_PROVIDER and runner is None
-            else (runner or _default_runner)(invocation.argv, lane_root)
-        ),
-        progress=progress,
-        state_lane_root=state_lane_root or lane_root,
-        state_temp_base=state_temp_base or Path(tempfile.gettempdir()),
-        own=(node_trace_path(plan, batch).name,),
-        own_entries=(f"{T3_TEMP_ROOT}/{pytest_basetemp.parent.name}/{pytest_basetemp.name}",),
-        lane=lane_key(batch.required_context),
-    )
-    outcome, detail = run.outcome, run.detail
-    wall_seconds, state_drift = run.wall_seconds, run.state_drift
-    try:
-        after = _candidate(probe())
-    except Exception as error:
-        after = ""
-        outcome = ProviderOutcome.EXECUTION_ERROR
-        detail = f"post-execution candidate validation error: {type(error).__name__}: {error}"
-    if not after or integration_identity(after, catalog.digest) != plan.source_identity:
-        outcome = ProviderOutcome.EXECUTION_ERROR
-        detail = "prepared candidate changed during provider execution"
-    outcome, detail = block_on_state_drift(outcome, detail, state_drift)
-    enforce_bound_member_coverage(plan, batch, outcome)
-    detail = _project_result(plan, batch, outcome, detail)
-    if invocation.runtime_identity:
-        detail = f"Node runtime={invocation.runtime_identity!r}; reporter=junit; {detail}"
-    result = ProviderResult(
-        SCHEMA_VERSION, batch.id, batch.provider, invocation.identity, outcome, detail
-    )
-    attestations = tuple(
-        Attestation.create(
-            plan_digest=plan.plan_digest,
-            catalog_digest=plan.catalog_digest,
-            source_identity=plan.source_identity,
-            family_id=reference.family_id,
-            member_id=reference.member_id,
-            batch_id=batch.id,
-            provider=batch.provider,
-            invocation_identity=invocation.identity,
-            execution_context=actual_context,
-            outcome=outcome,
+    batch_started_utc = _utc_now()
+    with progress:
+        # BL-147 AP-4 R1: the development executor's bracket, the same callable,
+        # around every T3 batch whatever its provider. This batch's basetemp lives
+        # under the declared `gepetto-t3` root, so it is named as its own entry --
+        # exactly, as its node trace is; a sibling batch's basetemp stays drift.
+        # BL-147 AP-5 (PL R6): the same bounded launch as well.
+        run = run_bracketed_batch(
+            batch=batch,
+            lane_root=lane_root,
+            launch=provider_launch(
+                invocation, batch, lane_root,
+                runner if runner is not None else (
+                    None if globals()["_default_runner"] is _BOUNDED_DEFAULT
+                    else globals()["_default_runner"]
+                ),
+                inherit_addopts=False, timeout=bound,
+            ),
+            progress=progress,
+            state_lane_root=state_lane_root or lane_root,
+            state_temp_base=state_temp_base or Path(tempfile.gettempdir()),
+            own=(node_trace_path(plan, batch).name,),
+            own_entries=(f"{T3_TEMP_ROOT}/{pytest_basetemp.parent.name}/{pytest_basetemp.name}",),
+            lane=lane_key(batch.required_context),
+            phases=phases,
         )
-        for reference in batch.members
-    )
-    receipt = ExecutionReceipt.create(
-        plan=plan,
-        batch=batch,
-        invocation=invocation,
-        execution_context=actual_context,
-        provider_result=result,
-        attestations=attestations,
-        state_drift=state_drift,
-    )
+        outcome, reason = run.outcome, run.reason
+        wall_seconds, state_drift = run.wall_seconds, run.state_drift
+        # The source check stays this executor's own (PL R6: a finding, not AP-5).
+        with phases.phase("probe_after", progress):
+            probe_error = ""
+            try:
+                after = _candidate(probe())
+            except Exception as error:
+                after = ""
+                probe_error = (
+                    f"post-execution candidate validation error: {type(error).__name__}: {error}"
+                )
+            if not after or integration_identity(after, catalog.digest) != plan.source_identity:
+                outcome = ProviderOutcome.EXECUTION_ERROR
+                reason = "; ".join(item for item in (
+                    reason, probe_error or "prepared candidate changed during provider execution",
+                ) if item)
+        outcome, reason = block_on_state_drift(outcome, reason, state_drift)
+        receipt = assemble_receipt(
+            plan=plan, batch=batch, invocation=invocation,
+            execution_context=actual_context, outcome=outcome, raw=run.detail,
+            reason=reason, state_drift=state_drift, phases=phases,
+            output=receipt_output, lane_root=lane_root, progress=progress,
+        )
     if timing:
-        stream = sys.stderr if timing_stream is None else timing_stream
-        try:
-            observation = _collect_batch_timing(
-                plan=plan, batch=batch, actual_context=actual_context,
-                invocation=invocation, receipt=receipt, gate=GateLevel.T3,
-                run_id=run_id or mint_run_id(), wall_seconds=wall_seconds,
-            )
-            print(
-                render(record_batch(observation, path=timing_db),
-                       label=f"{batch.id} {batch.provider}"),
-                file=stream,
-            )
-        except Exception as error:
-            _note_timing_failure(stream, "gate timing", error)
+        record_timing(
+            plan=plan, batch=batch, catalog=catalog, actual_context=actual_context,
+            invocation=invocation, receipt=receipt, gate=GateLevel.T3, run_id=run_id,
+            wall_seconds=wall_seconds, phases=phases,
+            batch_started_utc=batch_started_utc, plan_value=plan_seconds(walls),
+            stream=stream, timing_db=timing_db, timing_output=receipt_output,
+            lane_root=lane_root, started_utc=started_utc,
+        )
     return receipt
 
 
@@ -919,10 +923,7 @@ def _require_integration_state(
     root: Path, candidate: str, policy: IntegrationPolicy,
 ) -> Mapping[str, Any]:
     """Read the controller's active slot; never accept a caller projection."""
-    completed = subprocess.run(
-        ("git", "-C", str(root), "rev-parse", "--git-common-dir"),
-        capture_output=True, text=True, check=False,
-    )
+    completed = bounded_git(root, "rev-parse", "--git-common-dir")
     if completed.returncode != 0:
         raise ContractError(
             f"cannot resolve run control state directory: {completed.stderr.strip()}"
@@ -984,10 +985,7 @@ def _require_prepared_candidate(
         raise ContractError("T3 preparation has no recorded state_hashes")
 
     def ref_sha(ref: str) -> str:
-        completed = subprocess.run(
-            ("git", "-C", str(root), "rev-parse", "--verify", "--end-of-options", ref),
-            capture_output=True, text=True, check=False,
-        )
+        completed = bounded_git(root, "rev-parse", "--verify", "--end-of-options", ref)
         if completed.returncode != 0 or not completed.stdout.strip():
             raise ContractError(f"T3 prepared state cannot resolve {ref!r}")
         return completed.stdout.strip()
@@ -1003,10 +1001,7 @@ def _require_prepared_candidate(
         raise ContractError("T3 planning base differs from the prepared master")
     if hashes.get("index_state") != "MERGING" or ref_sha("MERGE_HEAD") != hashes["target_tip"]:
         raise ContractError("T3 planning requires the recorded prepared merge")
-    unmerged = subprocess.run(
-        ("git", "-C", str(root), "ls-files", "--unmerged"),
-        capture_output=True, text=True, check=False,
-    )
+    unmerged = bounded_git(root, "ls-files", "--unmerged")
     if unmerged.returncode != 0 or unmerged.stdout.strip():
         raise ContractError("T3 planning requires an unconflicted prepared index")
     _fresh_candidate(root, candidate)
@@ -1073,6 +1068,8 @@ def _cli(argv: Sequence[str] | None = None) -> int:
     # it owns the block; two blocks back to back read as two runs. Same handshake
     # as execution.py's own _cli -- dev-lanes.ps1 is the wrapper on the T3 paths.
     owned_by_wrapper = bool(arguments.run_id)
+    started = time.monotonic()
+    started_utc = _utc_now()
     receipt_path = ""
     try:
         root = arguments.repo_root.resolve()
@@ -1149,10 +1146,17 @@ def _cli(argv: Sequence[str] | None = None) -> int:
                 lane_root=root,
                 canonical_python=Path(sys.executable).resolve(),
                 powershell_path=arguments.powershell.resolve(),
+                run_id=run_id,
+                receipt_output=arguments.output,
+                started_utc=started_utc,
             )
             _publish_receipt(arguments.output, receipt, plan, root)
             retire_t3_basetemp(plan, receipt)
             receipt_path = str(arguments.output)
+            # BL-147 AP-5 (PL R1): T3 records its gate total too. There is no
+            # wrapper stopwatch on this path, so it is this invocation's own
+            # wall, accumulated per run id over the run's `execute` calls.
+            close_run(run_id, time.monotonic() - started, accumulate=True)
             # RECEIPT_DIGEST/OUTCOME stay exactly as they were -- T3 consumers
             # already parse them; the D8 block is added alongside, not instead.
             print(f"RECEIPT_DIGEST={receipt.receipt_digest}")
@@ -1163,6 +1167,12 @@ def _cli(argv: Sequence[str] | None = None) -> int:
                 print("[BLOCKED] state bracket drift:", file=sys.stderr)
                 for entry in receipt.state_drift[:50]:
                     print("  " + _bounded_diagnostic(entry), file=sys.stderr)
+                return emit_result_block(
+                    "BLOCKED", 2, run_id, receipt_path, suppressed=owned_by_wrapper
+                )
+            if receipt_blocks(receipt):
+                # BL-147 AP-5 (PL R5): timeout, provider error or candidate change.
+                print("[BLOCKED] provider did not complete; see the receipt", file=sys.stderr)
                 return emit_result_block(
                     "BLOCKED", 2, run_id, receipt_path, suppressed=owned_by_wrapper
                 )

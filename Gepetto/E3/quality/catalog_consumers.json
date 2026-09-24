@@ -1062,6 +1062,7 @@
   "Gepetto/E3/quality/execution.py": {
    "production": [
     "Gepetto/E3/quality/__init__.py",
+    "Gepetto/E3/quality/gate_timing.py",
     "Gepetto/E3/quality/integration.py"
    ],
    "providers": [
@@ -1104,6 +1105,7 @@
    "providers": [],
    "tests": [
     "Gepetto/E3/quality/tests/test_catalog_map.py",
+    "Gepetto/E3/quality/tests/test_member_coverage.py",
     "Gepetto/E3/quality/tests/test_quality_execution.py"
    ]
   },
@@ -1180,8 +1182,7 @@
   "Gepetto/E3/quality/node_test.py": {
    "production": [
     "Gepetto/E3/quality/catalog.py",
-    "Gepetto/E3/quality/execution.py",
-    "Gepetto/E3/quality/integration.py"
+    "Gepetto/E3/quality/execution.py"
    ],
    "providers": [
     "Gepetto/E3/devtools/tests/dev_lanes_harness.py"
@@ -9326,6 +9327,7 @@
      "Gepetto/Epoptis/dependency_reporting/worlds.py"
     ],
     "psutil": [
+     "Gepetto/E3/quality/tests/test_quality_execution.py",
      "Gepetto/E3/tests/drill_harness.py",
      "Gepetto/EC/bootstrap/tests/test_lock.py",
      "Gepetto/EC/mainhost_lifecycle/guard.py",

@@ -363,6 +363,11 @@ def production_dependency_deltas(root: Path, *, base: str = "HEAD") -> Dependenc
         return None
 
 
+#: BL-147 AP-5 (PL R5): the `git` row of `execution.TIMEOUT_TABLE`, restated
+#: here because `execution` imports this module; a test pins the two equal.
+GIT_TIMEOUT_SECONDS = 120.0
+
+
 def dependency_deltas(root: Path, *, base: str = "HEAD") -> DependencyDeltas:
     """The deltas of every world dependency file between `base` and the worktree.
 
@@ -373,10 +378,15 @@ def dependency_deltas(root: Path, *, base: str = "HEAD") -> DependencyDeltas:
     files: dict[str, tuple[bytes | None, bytes | None]] = {}
     for pyproject, lock in WORLD_DEPENDENCY_FILES.values():
         for path in (pyproject, lock):
-            shown = subprocess.run(
-                ("git", "-C", str(root), "show", f"{base}:{path}"),
-                capture_output=True, check=False,
-            )
+            try:
+                shown = subprocess.run(
+                    ("git", "-C", str(root), "show", f"{base}:{path}"),
+                    capture_output=True, check=False, timeout=GIT_TIMEOUT_SECONDS,
+                )
+            except subprocess.TimeoutExpired as error:
+                raise ContractError(
+                    f"git show {base}:{path} timed out after {GIT_TIMEOUT_SECONDS:.0f} s"
+                ) from error
             old = shown.stdout if shown.returncode == 0 else None
             target = root / Path(path)
             new = target.read_bytes() if target.is_file() else None
