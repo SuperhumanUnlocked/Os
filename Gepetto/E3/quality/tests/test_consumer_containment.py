@@ -30,6 +30,7 @@ import subprocess
 import pytest
 
 from Gepetto.E3.quality import MemberRole, plan_development, representative_catalog
+from Gepetto.E3.quality.worlds import pytest_provider_for
 from Gepetto.E3.quality.tests.test_quality_planner import changeset, snapshot_entry, execution_context
 from Gepetto.E3.quality.tests.test_evidence_category import _Graph, _is_test
 
@@ -459,6 +460,9 @@ EXTRA_RELATIONS = (('dev.dependency_surface_preflight',
   'The profile reconciler must refuse remote mutation when the state-root guard reports a checkout.'))
 RELATIONS += EXTRA_RELATIONS
 TRIGGER_PINS = {'dev.dependency_surface_preflight': ('.python-version',
+                                      'Gepetto/E3/assessment/.python-version',
+                                      'Gepetto/E3/assessment/pyproject.toml',
+                                      'Gepetto/E3/assessment/uv.lock',
                                       'Gepetto/E3/devtools/dep_surface.py',
                                       'Gepetto/E3/devtools/tests/dev_lanes_harness.py',
                                       'Gepetto/E3/devtools/tests/test_dep_surface.py',
@@ -633,13 +637,21 @@ TRIGGER_PINS.update({'m2.action_vocabulary': ('Gepetto/M2/flow/action_registry.p
                               'Gepetto/M2/flow/wire_result.py'),
  'm2.validation_outcome': ('Gepetto/M2/flow/tests/test_validation_outcome.py',
                            'Gepetto/M2/flow/validation_outcome.py'),
+ # BL-147 AP-2 S1 partition (PL ruling 2026-09-23): the pin's owner moved
+ # these two -- the BL-084 and governance suites were members, now triggers.
  's1.pending_write_integrity': ('Gepetto/EC/file_service/access_service.py',
                                 'Gepetto/EC/file_service/adapters/http_endpoints_ops_pending.py',
                                 'Gepetto/EC/file_service/pending_maintenance.py',
+                                'Gepetto/EC/file_service/tests/test_bl084_ap1_dispatch_and_wire.py',
+                                'Gepetto/EC/file_service/tests/test_bl084_ap1_stale_safe_edit.py',
+                                'Gepetto/EC/file_service/tests/test_bl084_ap3_move.py',
+                                'Gepetto/EC/file_service/tests/test_bl084_ap3_move_surface.py',
                                 'Gepetto/EC/file_service/tests/test_mcp_edit.py',
+                                'Gepetto/EC/file_service/tests/test_mcp_governance.py',
                                 'Gepetto/EC/file_service/tests/test_write_executor.py',
                                 'Gepetto/EC/file_service/write_executor.py'),
  's1.workspace_path_containment': ('Gepetto/EC/file_service/path_resolver.py',
+                                   'Gepetto/EC/file_service/tests/test_bl084_ap3_move.py',
                                    'Gepetto/EC/file_service/tests/test_path_resolver.py'),
  's1.workspace_root_isolation': ('Gepetto/EC/file_service/access_service.py',
                                  'Gepetto/EC/file_service/adapters/http_deps.py',
@@ -672,8 +684,8 @@ def assert_relation(catalog, family_id, producer, selector):
     family = catalog.family(family_id)
     assert family_id in plan.family_ids
     assert any(m.role is MemberRole.WIRING and m.required and
-        covers(m.id.removeprefix("pytest:"), selector) for m in family.members), (family_id, selector)
-    assert any(r.family_id == family_id and covers(r.member_id.removeprefix("pytest:"), selector)
+        covers(m.id.partition(":")[2], selector) for m in family.members), (family_id, selector)
+    assert any(r.family_id == family_id and covers(r.member_id.partition(":")[2], selector)
         for b in plan.batches for r in b.members), (producer, selector)
 
 
@@ -711,14 +723,16 @@ def test_foreign_members_never_widen_consumer_root_triggers(catalog, family_id, 
     assert family.triggers == ((root + "**",) if root else TRIGGER_PINS[family_id])
     for selector in selectors:
         assert root is None or not selector.startswith(root)
-        assert any(m.id == "pytest:" + selector and m.role is MemberRole.WIRING for m in family.members)
+        # BL-147 AP-1b: a caller suite under a world root carries that world's prefix.
+        assert any(m.id == f"{pytest_provider_for(selector)[1]}:{selector}"
+                   and m.role is MemberRole.WIRING for m in family.members)
 
 
 @pytest.mark.parametrize("family,producer,consumer,selector,disposition,reason", RELATIONS)
 def test_losing_foreign_assertions_is_red(catalog, family, producer, consumer, selector, disposition, reason):
     original = catalog.family(family)
     broken = replace(original, members=tuple(m for m in original.members
-        if not covers(m.id.removeprefix("pytest:"), selector)))
+        if not covers(m.id.partition(":")[2], selector)))
     damaged = replace(catalog, families=tuple(broken if f.id == family else f for f in catalog.families))
     with pytest.raises(AssertionError):
         assert_relation(damaged, family, producer, selector)

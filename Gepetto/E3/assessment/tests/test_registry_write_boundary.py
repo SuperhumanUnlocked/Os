@@ -84,6 +84,9 @@ def _production_modules() -> list[pathlib.Path]:
     return [
         path for path in sorted(ASSESSMENT_PACKAGE.rglob("*.py"))
         if "tests" not in path.parts
+        # BL-147 AP-1b: the package now holds its own dependency world's venv;
+        # third-party sources there are not Assessment modules.
+        and ".venv" not in path.parts
     ]
 
 

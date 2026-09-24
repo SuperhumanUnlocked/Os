@@ -47,6 +47,10 @@ from Gepetto.E3.quality import (
     plan_development,
     representative_catalog,
 )
+from Gepetto.E3.quality.planner import ConsumerMap
+
+#: BL-147 AP-4 WO-4-C: the Family every `.py` change selects (see `make_plan`).
+CONSUMER_MAP_PARITY = "dev.consumer_map_parity"
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 _TOOL = _REPO_ROOT / "tools" / "lane-exec.ps1"
@@ -147,6 +151,7 @@ _MIRRORED = (
     "Gepetto/E3/quality/gepetto_node_trace.py",
     "Gepetto/E3/quality/member_coverage.py",
     "Gepetto/E3/quality/node_test.py",
+    "Gepetto/E3/quality/worlds.py",
     "Gepetto/E3/quality/source.py",
     "Gepetto/E3/quality/integration.py",
 )
@@ -175,6 +180,20 @@ def _git(root, *args):
 
 def make_plan(lane, tmp_path, *, serialized=False):
     """Create a real bounded T1 plan for a disposable dirty repository."""
+    # BL-147 AP-4 WO-4-C (PL R3). Every `.py` change also selects the
+    # consumer-map parity Family, whose oracles the mirror does not carry; a
+    # passing stub stands at each of its selectors, as `drill_harness` plants one
+    # for Full pytest. The mirror carries no consumer map either, so the plan is
+    # made the way the mirrored planner itself would make it: with the map
+    # unavailable.
+    parity = representative_catalog(ExecutionContext(
+        lane_id="1", worktree_identity="wt", privilege=PrivilegeLevel.STANDARD,
+        interpreter_identity="py", execution_owner="EX1", serialized=False,
+    )).family(CONSUMER_MAP_PARITY)
+    for member in parity.members:
+        stub = lane / member.id.partition(":")[2]
+        stub.parent.mkdir(parents=True, exist_ok=True)
+        stub.write_text("def test_parity_stub():\n    pass\n", encoding="utf-8")
     (lane / ".gitignore").write_text(
         "__pycache__/\n*.pyc\n.pytest_cache/\n", encoding="utf-8"
     )
@@ -213,7 +232,7 @@ def make_plan(lane, tmp_path, *, serialized=False):
     )
     catalog = representative_catalog(catalog_context)
     change_set = collect_development_changeset(lane, catalog.digest)
-    plan = plan_development(change_set, catalog)
+    plan = plan_development(change_set, catalog, consumers=ConsumerMap.unavailable())
     assert plan.requested_gate.value == "T1"
     plan_path = tmp_path / "plan.json"
     plan_path.write_text(
@@ -522,6 +541,40 @@ def test_override_selects_the_given_executable(lane):
 
 # === the wrapper's existing contract is untouched ===
 
+# BL-147 AP-X X-1. The grandchild records its OWN pid: under a venv,
+# sys.executable is a launcher, and the interpreter it starts is the process
+# AP-5d saw survive Kill($true). Recording the launcher's pid instead lets
+# Kill($true) pass the drill below.
+_HUNG_CHILD = """
+import subprocess, sys, time
+subprocess.Popen([sys.executable, "-c",
+                  "import os, pathlib, sys, time; "
+                  "pathlib.Path(sys.argv[1]).write_text(str(os.getpid())); time.sleep(120)",
+                  sys.argv[1]])
+time.sleep(120)
+"""
+
+
+def _gone(pid, seconds=10.0):
+    """Whether ``pid`` stops running within ``seconds``, asked of Windows."""
+    kernel32 = ctypes.windll.kernel32
+    kernel32.OpenProcess.restype = ctypes.c_void_p
+    still_active = 259
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        handle = kernel32.OpenProcess(0x1000, False, pid)  # QUERY_LIMITED_INFORMATION
+        if not handle:
+            return True
+        try:
+            code = ctypes.c_ulong()
+            if kernel32.GetExitCodeProcess(ctypes.c_void_p(handle), ctypes.byref(code)) and code.value != still_active:
+                return True
+        finally:
+            kernel32.CloseHandle(ctypes.c_void_p(handle))
+        time.sleep(0.2)
+    return False
+
+
 class TestWrapperContract:
     def test_canonical_python_still_precedes_path_for_the_child(self, lane):
         r = run_tool(_PWSH, lane, "(Get-Command python).Source")
@@ -551,6 +604,39 @@ class TestWrapperContract:
 
 
 # === the gate is declared, never defaulted ===
+
+    def test_a_timed_out_child_is_killed_with_its_whole_tree(self, tmp_path):
+        """BL-147 AP-X X-1. AP-5d F1 measured Process.Kill($true) leaving a venv
+        launcher's interpreter alive. The wrapper's REAL bounded runner - its
+        definitions lifted out of lane-exec.ps1 by the PowerShell parser - runs
+        a venv-launched child that starts a venv-launched grandchild and hangs;
+        the bound fires after two seconds and the grandchild interpreter is dead."""
+        script = tmp_path / "hung.py"
+        script.write_text(_HUNG_CHILD, encoding="utf-8")
+        marker = tmp_path / "grandchild.pid"
+        command = "; ".join([
+            "$ErrorActionPreference = 'Stop'",
+            f"$ast = [System.Management.Automation.Language.Parser]::ParseFile('{_TOOL.as_posix()}', [ref]$null, [ref]$null)",
+            "$defs = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] "
+            "-and $n.Name -in @('Stop-ChildTree', 'Invoke-BoundedChild') }, $true)",
+            "if (@($defs).Count -ne 2) { throw 'lane-exec.ps1 lost its bounded runner' }",
+            "foreach ($d in $defs) { . ([scriptblock]::Create($d.Extent.Text)) }",
+            (f"$run = Invoke-BoundedChild -FilePath '{Path(sys.executable).as_posix()}' "
+             f"-Arguments @('{script.as_posix()}', '{marker.as_posix()}') -TimeoutSeconds 2 -Capture"),
+            "Write-Output \"TIMEDOUT=$($run.TimedOut) CODE=$($run.ExitCode)\"",
+        ])
+        result = subprocess.run(
+            [_PWSH, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", command],
+            capture_output=True, text=True, timeout=120,
+        )
+        text = result.stdout + result.stderr
+        assert "TIMEDOUT=True CODE=-1" in text, text
+        deadline = time.monotonic() + 10
+        while not marker.is_file() and time.monotonic() < deadline:
+            time.sleep(0.2)
+        pid = int(marker.read_text(encoding="utf-8"))
+        assert _gone(pid), f"grandchild {pid} survived the tree kill"
+
 
 class TestGateDeclaration:
     def test_missing_gate_blocks(self, lane, tmp_path):
@@ -939,6 +1025,24 @@ class TestBasetempOwnership:
         assert "SECOND=0" in r.stdout, r.stdout + r.stderr
         assert "Inherited PYTEST_ADDOPTS" not in r.stdout
 
+    def test_a_passing_run_removes_its_leaf_and_a_failing_run_keeps_it(
+        self, lane, owned_basetemps_class
+    ):
+        """BL-147 AP-4 WO-4-D (PL R3). The leaf is TRANSIENT on PASS -- removed
+        at gate close by its producer -- and RETAINED_ON_FAIL with N=1: the
+        failing run's own leaf stays for diagnosis until the next same-leaf run
+        removes it before starting."""
+        target = owned_basetemps_class(expected_basetemp("T0", 2))
+        probe = "New-Item -ItemType Directory -Force -Path '%s' | Out-Null; exit %d"
+        failed = run_tool(_PWSH, lane, probe % (target / "kept", 1),
+                          "-NonPrimary", gate="T0", lane_no=2)
+        assert failed.returncode != EXIT_OK, failed.stdout + failed.stderr
+        assert (target / "kept").is_dir(), "a failing run's leaf is retained"
+        passed = run_tool(_PWSH, lane, probe % (target / "gone", 0),
+                          "-NonPrimary", gate="T0", lane_no=2)
+        assert passed.returncode == EXIT_OK, passed.stdout + passed.stderr
+        assert not target.exists(), "a passing run's leaf is removed at gate close"
+
     def test_a_basetemp_that_cannot_be_removed_stops_the_run(self, lane, tmp_path,
                                                              owned_basetemps_class):
         """Removal is a precondition, not a courtesy: if the directory survives,
@@ -1222,6 +1326,24 @@ class TestBoundedTestOutput:
         excerpt = [line for line in r.stdout.splitlines() if line.startswith('| ')]
         assert len(excerpt) <= 20 and len('\n'.join(excerpt).encode()) <= 4096
 
+    def test_failure_excerpt_is_the_tail_and_the_full_output_is_kept(self, lane, owned_basetemps):
+        """BL-147 AP-5 (PL R4): pytest prints its verdict LAST, so the excerpt is
+        the tail -- never the header -- and the whole output stays on disk in the
+        leaf, which a failing run retains."""
+        target = owned_basetemps(expected_basetemp("T0", 2))
+        r = run_tool(_PWSH, lane,
+                     "Write-Output 'HEADER-LINE'; 1..60 | % { \"line $_\" }; "
+                     "Write-Output 'LAST-LINE'; exit 1",
+                     *("-NonPrimary",), gate="T0", lane_no=2)
+        assert r.returncode == 1, r.stdout + r.stderr
+        excerpt = [line for line in r.stdout.splitlines() if line.startswith('| ')]
+        assert any("LAST-LINE" in line for line in excerpt), r.stdout
+        assert not any("HEADER-LINE" in line for line in excerpt), r.stdout
+        log = target / "t0-output.log"
+        assert log.is_file(), r.stdout
+        text = log.read_text(encoding="utf-8")
+        assert "HEADER-LINE" in text and "LAST-LINE" in text
+
     def test_semantic_status_colors(self):
         for name in ("lane-exec.ps1", "dev-lanes.core.ps1", "dev-lanes.integrate.ps1"):
             for line in (_REPO_ROOT / "tools" / name).read_text(encoding="utf-8").splitlines():
@@ -1233,3 +1355,4 @@ class TestBoundedTestOutput:
                     assert "-ForegroundColor Green" in line, line
                 elif "[WARN]" in line:
                     assert "-ForegroundColor Yellow" in line, line
+

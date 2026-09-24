@@ -363,6 +363,12 @@ def test_both_views_show_a_capped_row(tmp_path, monkeypatch):
     `_stub_report` had to rise with it. Had it stayed at 4.0.0 this row would
     have quietly satisfied `<5`, left the capped list, and the assertion below
     would have reported a shape change that was really a stale fixture.
+
+    BL-147 AP-1b: still nine names, but ten rows. The list is per declaration,
+    and the Assessment world re-declares all eight root runtime dependencies with
+    identical specifiers, so `fastmcp>=4.0.3,<5` is now a ceiling in two worlds.
+    None of the eight `==` pins is re-declared there (its `dev` group carries only
+    floors), so each still appears once.
     """
     _inject_installed_distributions(monkeypatch)
     report = _stub_report(tmp_path, capped=True)
@@ -372,6 +378,7 @@ def test_both_views_show_a_capped_row(tmp_path, monkeypatch):
         "basedpyright",
         "complexipy",
         "deptry",
+        "fastmcp",
         "fastmcp",
         "grimp",
         "import-linter",
@@ -640,7 +647,9 @@ def test_an_offline_run_still_succeeds_with_liveness_null(tmp_path):
     assert report["run"]["status"] == "SUCCESS"
     declarations = [d for o in report["observations"] for d in (o["direct_declarations"] or [])]
     # BL-161 AP-2: 31 -> 34 = root 27 + device 7 (DT2 superset, root only).
-    assert len(declarations) == 34
+    # BL-147 AP-1b: 34 -> 45 = root 20 + device 7 + assessment 18 (the root
+    # `assessment` group became its own world, re-declaring the root runtime set).
+    assert len(declarations) == 45
     for d in declarations:
         assert d["upstream_liveness"] is None, d["name"]
     md = render_markdown(report)

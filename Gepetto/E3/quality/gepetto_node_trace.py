@@ -30,12 +30,21 @@ from __future__ import annotations
 import json
 import math
 import os
+import threading
 import time
 from pathlib import Path
 
 TRACE_OPTION = "--gepetto-node-trace"
 TRACE_SCHEMA = "gepetto-node-trace-v3"
-PROGRESS_SCHEMA = "gepetto-node-progress-v1"
+# v2 (BL-147 AP-5, PL R2): `completed` beside `reported`. A node is REPORTED at
+# its setup report and COMPLETED at its call report -- or at its teardown report
+# when there was no call (a setup failure or skip). v1 had only `reported`, so a
+# run showed 100 % while its longest nodes were still executing; the progress
+# file also names the oldest nodes still in flight, by wall-clock start, so a
+# reader can say what the run is waiting for without inventing a remainder.
+PROGRESS_SCHEMA = "gepetto-node-progress-v2"
+#: How many in-flight nodes the progress file names (the oldest ones).
+_IN_FLIGHT_SHOWN = 3
 PLUGIN_MODULE = "gepetto_node_trace"
 
 # BL-138. v1 recorded node ids and nothing else, so a member whose every node
@@ -235,6 +244,37 @@ class _NodeTracePlugin:
         self._progress_at = 0.0
         self._progress_reports = 0
         self._resolved_collected = 0
+        self.completed: set[str] = set()
+        self.in_flight: dict[str, float] = {}
+        self.first_report_epoch: float | None = None
+        # BL-147 AP-5a F1: hooks and the progress ticker share this state.
+        self._lock = threading.RLock()
+        self._ticker_stop = threading.Event()
+        self._ticker: threading.Thread | None = None
+
+    # --- session ---------------------------------------------------------
+
+    def pytest_sessionstart(self, session: object) -> None:
+        """BL-147 AP-5a F1: the progress file is refreshed on a clock too.
+
+        Writes used to happen only on a report, so a node sitting in a long
+        setup was invisible: nothing reported while it ran. The controller (or
+        a serial run) keeps the file current every interval; workers never
+        write progress.
+        """
+        if self.worker_id is not None:
+            return
+        self._ticker = threading.Thread(target=self._tick, name="gepetto-node-progress", daemon=True)
+        self._ticker.start()
+
+    def _tick(self) -> None:
+        # Polled at a quarter of the interval, so the file is never more than
+        # 1.25 intervals stale; the interval itself still bounds the writes.
+        while not self._ticker_stop.wait(_PROGRESS_INTERVAL_SECONDS / 4):
+            try:
+                self._maybe_write_progress()
+            except Exception:
+                return  # Progress may never influence the run producing evidence.
 
     # --- collection ------------------------------------------------------
 
@@ -249,7 +289,21 @@ class _NodeTracePlugin:
 
     # --- reporting -------------------------------------------------------
 
+    def pytest_runtest_logstart(self, nodeid: str, location: object) -> None:
+        """BL-147 AP-5a F1: a node is in flight from its start, not from its
+        setup REPORT, which arrives only once a long setup has finished. xdist
+        replays each worker's logstart on the controller."""
+        if not nodeid:
+            return
+        with self._lock:
+            if str(nodeid) not in self.completed:
+                self.in_flight.setdefault(str(nodeid), time.time())
+
     def pytest_runtest_logreport(self, report: object) -> None:
+        with self._lock:
+            self._logreport(report)
+
+    def _logreport(self, report: object) -> None:
         nodeid = getattr(report, "nodeid", "")
         if not nodeid:
             return
@@ -263,9 +317,27 @@ class _NodeTracePlugin:
         self.seconds[nodeid] = self.seconds.get(nodeid, 0.0) + _seconds(
             getattr(report, "duration", 0.0)
         )
+        self._track_completion(nodeid, getattr(report, "when", None))
         self._reports += 1
         if self.worker_id is None:
             self._maybe_write_progress()
+
+    def _track_completion(self, nodeid: str, when: object) -> None:
+        """PL R2: completed at call, or at teardown when no call happened.
+
+        A report without a phase (a plugin that synthesises one) is counted as
+        completed rather than left in flight forever.
+        """
+        now = time.time()
+        if self.first_report_epoch is None:
+            self.first_report_epoch = now
+        if nodeid in self.completed:
+            return
+        if when == "setup":
+            self.in_flight.setdefault(nodeid, now)
+            return
+        self.completed.add(nodeid)
+        self.in_flight.pop(nodeid, None)
 
     # --- progress --------------------------------------------------------
 
@@ -287,10 +359,19 @@ class _NodeTracePlugin:
         return best
 
     def _write_progress(self) -> None:
+        with self._lock:
+            self._write_progress_locked()
+
+    def _write_progress_locked(self) -> None:
         now = time.monotonic()
+        oldest = sorted(self.in_flight.items(), key=lambda item: (item[1], item[0]))
         _write_json(progress_path(self.path), {
             "collected": self._known_collected(),
+            "completed": len(self.completed),
             "elapsed": _seconds(now - self.started),
+            "first_report_epoch": self.first_report_epoch,
+            "in_flight": [[nodeid, started] for nodeid, started in oldest[:_IN_FLIGHT_SHOWN]],
+            "in_flight_count": len(self.in_flight),
             "reported": len(self.nodes),
             "schema": PROGRESS_SCHEMA,
         })
@@ -298,6 +379,10 @@ class _NodeTracePlugin:
         self._progress_reports = self._reports
 
     def _maybe_write_progress(self) -> None:
+        with self._lock:
+            self._maybe_write_progress_locked()
+
+    def _maybe_write_progress_locked(self) -> None:
         now = time.monotonic()
         due = (
             self._reports - self._progress_reports >= _PROGRESS_INTERVAL_REPORTS
@@ -317,6 +402,9 @@ class _NodeTracePlugin:
     # --- close -----------------------------------------------------------
 
     def pytest_sessionfinish(self, session: object, exitstatus: object) -> None:
+        self._ticker_stop.set()
+        if self._ticker is not None:
+            self._ticker.join(timeout=10 * _PROGRESS_INTERVAL_SECONDS)
         wall = time.monotonic() - self.started
         if self.worker_id is not None:
             _write_trace(

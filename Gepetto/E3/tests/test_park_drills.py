@@ -64,6 +64,7 @@ LANE = "Lane1_Feature_BL999_Drill_Lane"
 OTHER_LANE = "Lane2_Feature_BL998_Drill_Other"
 RETURN_BRANCH = "Lane1_Feature_BL997_Drill_Return"
 ORIGIN_MASTER = f"origin/{DEFAULT_BRANCH}"
+PARK_RECORD = "gepetto-park-record.json"
 PHASE_PARKING = "PARKING"
 PHASE_PARK_PENDING = "PARK_DETACHED_PENDING_CLOSE"
 
@@ -331,13 +332,128 @@ def test_park_then_retire_releases_occupancy(retirable_occupied: DrillRepo) -> N
     assert retirable_occupied.maybe_sha(f"refs/heads/{LANE}") is None
 
 
-def test_primary_park_leaves_integration_ineligible(occupied: DrillRepo) -> None:
+# --- BL-147 AP-5d: the park record and the compositions it closes ----------
+
+def _park_record(repo: DrillRepo, *, worktree: Path | None = None) -> dict | None:
+    root = repo.root if worktree is None else worktree
+    git_dir = Path(repo.out(root, "rev-parse", "--absolute-git-dir"))
+    path = git_dir / PARK_RECORD
+    if not path.is_file():
+        return None
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_park_records_where_the_worktree_returns(occupied: DrillRepo) -> None:
+    """R3: the vacated branch is recorded where the worktree can read it back."""
+    lane_tip = occupied.sha(f"refs/heads/{LANE}")
     assert _park(occupied, "-Apply").returncode == EXIT_OK
+
+    record = _park_record(occupied)
+    assert record is not None
+    assert record["parked_sha"] == occupied.sha("HEAD")
+    assert record["return_branch"] == LANE
+    assert record["return_tip"] == lane_tip
+    assert record["return_upstream_tip"] == occupied.tracking_tip(LANE)
+    # Outside the worktree: nothing a fingerprint or porcelain could ever see.
+    assert occupied.out(occupied.root, "status", "--porcelain") == ""
+
+
+def test_reparking_keeps_the_return_branch_of_the_first_park(occupied: DrillRepo) -> None:
+    assert _park(occupied, "-Apply").returncode == EXIT_OK
+    occupied.advance_origin(DEFAULT_BRANCH)
+
+    result = _park(occupied, "-Apply")
+    assert result.returncode == EXIT_OK, _output(result)
+    record = _park_record(occupied)
+    assert record["parked_sha"] == occupied.tracking_tip(DEFAULT_BRANCH)
+    assert record["return_branch"] == LANE, "a detached HEAD must not erase where it returns"
+
+
+def test_a_parked_primary_is_integration_eligible(occupied: DrillRepo) -> None:
+    """Composition A, the preflight half: the parked position IS a return
+    position. The full ladder from a parked primary is drilled in
+    test_t3_orchestration_drills; this pins the gate that used to refuse it."""
+    assert _park(occupied, "-Apply").returncode == EXIT_OK
+    result = occupied.run_dev_lanes("preflight")
+    text = _output(result)
+
+    assert result.returncode == EXIT_OK, text
+    assert "PREFLIGHT OK" in text
+    assert f"preflight ({LANE})" in text, "-Branch defaults to where the park returns"
+    assert "return position: parked at" in text
+    assert "no return branch" not in text
+
+
+def test_an_unrecorded_detached_primary_names_the_tool_command_that_fixes_it(
+    occupied: DrillRepo,
+) -> None:
+    """A detached HEAD the tool did not park has no return position. The answer
+    is a tool command, never a git one, and -Branch is never the literal HEAD."""
+    occupied.git(occupied.root, "switch", "--detach", occupied.tracking_tip(DEFAULT_BRANCH) or "")
+    result = occupied.run_dev_lanes("preflight")
+    text = _output(result)
+
+    assert result.returncode == EXIT_BLOCKED, text
+    assert "integration worktree is detached with no valid park record" in text
+    assert f"park -RepoRoot {occupied.root} -Apply" in text
+    assert "no target branch: HEAD is detached and no -Branch was given" in text
+    assert "preflight (HEAD)" not in text
+
+    assert _park(occupied, "-Apply").returncode == EXIT_OK
+    again = occupied.run_dev_lanes("preflight", "-Branch", LANE)
+    assert "return position: parked at" in _output(again)
+
+
+def test_a_moved_parked_head_is_never_adopted(occupied: DrillRepo) -> None:
+    assert _park(occupied, "-Apply").returncode == EXIT_OK
+    parked = occupied.sha("HEAD")
+    occupied.git(occupied.root, "switch", "--detach", f"{parked}~1")
+
     result = occupied.run_dev_lanes("preflight", "-Branch", LANE)
     text = _output(result)
 
     assert result.returncode == EXIT_BLOCKED, text
-    assert "integration worktree is detached; no return branch" in text
+    assert f"not at {parked} where the park left it" in text
+
+
+def test_park_then_master_advances_then_retire_needs_no_hand_run_git(
+    retirable_occupied: DrillRepo,
+) -> None:
+    """Composition D. The parked HEAD is a stale origin/master once master moves
+    on; retire proves containment against the fresh origin/master and, since
+    PL R2, `-d` measures the same basis - so the stale HEAD decides nothing."""
+    assert _park(retirable_occupied, "-Apply").returncode == EXIT_OK
+    parked = retirable_occupied.sha("HEAD")
+    advance = retirable_occupied.advance_origin(DEFAULT_BRANCH, commits=2)
+    assert not retirable_occupied.is_ancestor(advance.new_tip, "HEAD")
+
+    result = _retire(retirable_occupied, LANE, "-Apply")
+    text = _output(result)
+
+    assert result.returncode == EXIT_OK, text
+    assert "phase: RETIRED" in text
+    assert retirable_occupied.maybe_sha(f"refs/heads/{LANE}") is None
+    assert retirable_occupied.sha("HEAD") == parked, "retire never moves HEAD"
+    assert retirable_occupied.read_control_state() is None
+
+
+def test_park_from_detached_then_abort_closes_where_it_stood(occupied: DrillRepo) -> None:
+    """Composition G: a PARKING run opened on an already detached HEAD aborts
+    without switching anywhere - no branch is reoccupied, the SHA is kept."""
+    detached = occupied.tracking_tip(DEFAULT_BRANCH) or ""
+    occupied.git(occupied.root, "switch", "--detach", f"{detached}~1")
+    held = occupied.sha("HEAD")
+    _write_park_state(occupied, phase=PHASE_PARKING, return_branch="")
+
+    result = occupied.run_dev_lanes("abort")
+    text = _output(result)
+
+    assert result.returncode == EXIT_OK, text
+    assert "park aborted before detach" in text
+    assert occupied.read_control_state() is None
+    assert occupied.is_detached()
+    assert occupied.sha("HEAD") == held
+    assert _park_record(occupied) is None, "an aborted park records nothing"
 
 
 # --- recovery / pending close ----------------------------------------------

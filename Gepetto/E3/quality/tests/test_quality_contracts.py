@@ -81,7 +81,6 @@ def family(
         id="family",
         property="protected property",
         owner="S1",
-        category="functional",
         evidence_category=EvidenceCategory.DEVINFRA,
         observation_scope=ObservationScope.BOUNDED,
         triggers=("Gepetto/EC/file_service/**", "Gepetto/EC/contracts/**"),
@@ -175,11 +174,14 @@ class TestFamilyValidity:
             ("id", "other-family"),
             ("property", "other protected property"),
             ("owner", "M2"),
-            ("category", "execution_process_integrity"),
+            # BL-147 AP-2. The ruled disposition is catalog identity too: a
+            # Family re-dispositioned is a different catalog.
+            ("disposition", "SPLIT"),
             # BL-138 AP-10 WO-A. Both new fields are catalog identity: a
             # re-categorisation or a re-declared observation scope changes what
             # a plan may omit, so it must invalidate a plan built before it.
             ("evidence_category", "cross"),
+            ("evidence_category", "assessment"),
             ("observation_scope", "repo_wide"),
             ("triggers", ["Gepetto/M2/**"]),
             ("edge_quality", "DERIVABLE_COMPLETE"),
@@ -225,7 +227,6 @@ class TestFamilyValidity:
             "id": "family",
             "property": "protected property",
             "owner": "S1",
-            "category": "functional",
             "evidence_category": "devinfra",
             "observation_scope": "bounded",
             "triggers": ["Gepetto/EC/file_service/**"],
@@ -234,6 +235,7 @@ class TestFamilyValidity:
             "semantic_proof_required": True,
             "non_vacuity_required": False,
             "members": [member("oracle", MemberRole.ORACLE).to_dict()],
+            "disposition": "KEEP",
         }
         with pytest.raises(ContractError, match="unsupported EvidenceFamily schema_version"):
             EvidenceFamily.from_dict(raw)
@@ -456,7 +458,7 @@ class TestCatalogPlanAndAttestationIdentity:
         assert {code.value for code in ReasonCode} == {
             "UNMAPPED_CHANGED_PATH", "INCOMPLETE_EDGE", "UNKNOWN_SEMANTIC_OWNER",
             "SHARED_GLOBAL_SURFACE", "STRUCTURAL_EXPANSION", "CATALOG_CHANGE",
-            "GLOBAL_TEST_INFRA_CHANGE", "POLICY_REQUIRED_GLOBAL_FALLBACK",
+            "GLOBAL_TEST_INFRA_CHANGE",
             # BL-138 AP-10 WO-B. The first code that records a NARROWING rather
             # than a broadening: 6.7 proportionality dropping devinfra-only
             # evidence from a T3 whose candidate reaches product only.

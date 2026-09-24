@@ -73,9 +73,12 @@ HEADER = f"""{BEGIN}
 Family says about itself. BL-138 AP-10 WO-1 measured all 88 as substantive
 statements, and found 32 that attest evidence their own text never names; the map
 reports the text, it does not assert that the text is complete. `evidence
-category` and `observation scope` are different in kind: the category is
-re-derived structurally and the scope is refutable, both by
-`tests/test_evidence_category.py`.
+category` (the domain: product, devinfra, assessment or cross) and `observation
+scope` are different in kind: the domain is re-derived from each Family's oracle
+and the scope is refutable, both by `tests/test_evidence_category.py`.
+`disposition` is BL-147 AP-2's ruled record (`catalog.FAMILY_DISPOSITIONS`):
+KEEP, or the reshaping ruled for the Family -- RECLASSIFY already applied, SPLIT
+and NARROW owed by AP-3. It is not a planner input.
 """
 
 
@@ -99,6 +102,11 @@ def _scope(family) -> str:
     return "—" if value == "not_assessed" else f"**{value}**"
 
 
+def _disposition(family) -> str:
+    value = family.disposition.value
+    return value if value == "KEEP" else f"**{value}**"
+
+
 def render(catalog: EvidenceCatalog) -> str:
     """The map section, deterministic for a given catalog."""
     lines = [HEADER]
@@ -107,6 +115,12 @@ def render(catalog: EvidenceCatalog) -> str:
         f"{sum(len(f.members) for f in catalog.families)} members and "
         f"{len(catalog.owner_boundaries)} owner boundaries.\n"
     )
+    # BL-147 AP-4 R3: the digest pin. Any change that moves the catalog digest
+    # now moves this file, so a digest-feeding module (`worlds.py`) edited
+    # WITHOUT this file changing has provably left the digest where it was --
+    # and the planner may bound it. Edited WITH it, the planner reads
+    # CATALOG_CHANGE.
+    lines.append(f"Catalog digest (map context): `{catalog.digest}`\n")
     by_owner: dict[str, list] = {}
     for family in catalog.families:
         by_owner.setdefault(family.owner, []).append(family)
@@ -118,14 +132,15 @@ def render(catalog: EvidenceCatalog) -> str:
         )
         lines.append(f"\n### {owner} — boundary {completeness}\n")
         lines.append(
-            "| family | evidence category | observation scope | edge quality | "
-            "fallback | trigger surface | protected property |"
+            "| family | evidence category | observation scope | disposition | "
+            "edge quality | fallback | trigger surface | protected property |"
         )
-        lines.append("|---|---|---|---|---|---|---|")
+        lines.append("|---|---|---|---|---|---|---|---|")
         for family in sorted(by_owner[owner], key=lambda item: item.id):
             lines.append(
                 f"| `{family.id}` | {family.evidence_category.value} | "
-                f"{_scope(family)} | {family.edge_quality.value} | "
+                f"{_scope(family)} | {_disposition(family)} | "
+                f"{family.edge_quality.value} | "
                 f"{family.fallback or '—'} | {_triggers(family)} | "
                 f"{family.property} |"
             )

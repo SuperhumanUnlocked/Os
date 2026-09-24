@@ -70,6 +70,12 @@ function Test-AssignPreconditions {
         Write-Verdict -Key 'BASE' -Ok $true -Detail "$originMaster at $baseSha$qualifier"
     }
 
+    <# BL-147 AP-5d (PL R3, composition B). Assign may start from a parked
+       worktree - it cuts a fresh branch from origin/master, so where the park
+       would have returned is validated and reported, not required. The record is
+       consumed once the new branch is published. #>
+    Write-ReturnPosition (Get-ReturnPosition)
+
     return $problems
 }
 
@@ -159,6 +165,9 @@ function Invoke-AssignPush($state, [string]$newBranch) {
     }
 
     Close-ControlState $state $PHASE_ASSIGNED | Out-Null
+    <# The worktree has left the parked position through this tool, so the park
+       record no longer describes it. #>
+    Remove-ParkRecord
     Write-Host "phase: $PHASE_ASSIGNED (run closed and archived)" -ForegroundColor Green
     return $EXIT_OK
 }
@@ -243,7 +252,9 @@ function Cmd-Assign {
 
     $originMaster = $Remote + '/' + $MasterRef
     $baseSha = Get-RefSha ('refs/remotes/' + $originMaster)
-    $returnBranch = Get-CheckedOutBranch
+    $position = Get-ReturnPosition
+    $returnBranch = $position.Branch
+    if ($position.Kind -ceq $RETURN_KIND_PARKED) { $returnBranch = $position.ReturnBranch }
 
     <# Acquisition at the mutation boundary, as prepare does: from here the run
        owns the lane, and every failure after this point is a RECORDED one. #>
@@ -323,35 +334,87 @@ function Test-SyncPreconditions {
     $expectedUpstream = $Remote + '/' + $Branch
 
     Write-FetchEvidenceField -Fresh:$Fresh
+    <# R5: every refusal names ONE reason code, the first that applies, so a
+       detached worktree, a dirty one and a branch behind its upstream are three
+       different answers rather than one "not the checked-out branch". #>
+    $reasons = New-Object System.Collections.Generic.List[string]
+    $restore = ''
 
-    if ($Branch -ceq $MasterRef) {
-        $problems += "'$MasterRef' is not a lane branch and is never synced"
-        Write-Verdict -Key 'TARGET' -Ok $false -Detail "'$MasterRef' is integration state, not a lane branch"
-        return [pscustomobject]@{ Problems = @($problems); Classification = $classification; Base = '' }
+    if (-not $Branch -or $Branch -ceq $MasterRef) {
+        if (-not $Branch) {
+            $problems += 'SYNC_DETACHED: HEAD is detached, no -Branch was given and no park record names a return branch'
+            Write-Verdict -Key 'TARGET' -Ok $false -Detail 'no branch to sync'
+            $reasons.Add('DETACHED')
+        } else {
+            $problems += "'$MasterRef' is not a lane branch and is never synced"
+            Write-Verdict -Key 'TARGET' -Ok $false -Detail "'$MasterRef' is integration state, not a lane branch"
+            $reasons.Add('MASTER')
+        }
+        Write-SyncReason $reasons $classification
+        return [pscustomobject]@{ Problems = @($problems); Classification = $classification; Base = ''; Restore = ''; Reason = $reasons[0] }
     }
 
     <# The merge lands in THIS worktree, so the branch it lands on is the one
        checked out here. Accepting a -Branch that is not checked out would name
-       one branch and mutate a different one. #>
-    $checkedOut = Get-CheckedOutBranch
-    if ($checkedOut -cne $Branch) {
-        $problems += "'$Branch' is not the branch checked out in $script:Root (that is '$checkedOut')"
-        Write-Verdict -Key 'CHECKED_OUT' -Ok $false -Detail "worktree is on '$checkedOut', not '$Branch'"
+       one branch and mutate a different one.
+
+       BL-147 AP-5d (PL R3/R5). A PARKED worktree is the one exception, and only
+       for the branch its park record says it returns to: sync restores that
+       branch (`switch`) and then syncs it. Any other detached HEAD is named as
+       exactly that, with the command that gets it out. #>
+    $position = Get-ReturnPosition
+    if ($position.Kind -ceq $RETURN_KIND_BRANCH) {
+        if ($position.Branch -cne $Branch) {
+            $problems += "SYNC_NOT_CHECKED_OUT: '$Branch' is not the branch checked out in $script:Root (that is '$($position.Branch)')"
+            Write-Verdict -Key 'CHECKED_OUT' -Ok $false -Detail "worktree is on '$($position.Branch)', not '$Branch'"
+            $reasons.Add('NOT_CHECKED_OUT')
+        } else {
+            Write-Verdict -Key 'CHECKED_OUT' -Ok $true -Detail $position.Branch
+        }
+    } elseif ($position.Kind -ceq $RETURN_KIND_PARKED -and $position.ReturnBranch -ceq $Branch) {
+        if (@($position.Stale).Count -gt 0) {
+            foreach ($stale in @($position.Stale)) {
+                $problems += "SYNC_RETURN_STALE: $stale"
+                Write-Verdict -Key 'RESTORE' -Ok $false -Detail $stale
+            }
+            $reasons.Add('RETURN_STALE')
+        } else {
+            $restore = $Branch
+            Write-Verdict -Key 'RESTORE' -Ok $true -Detail (
+                "parked at $($position.ParkedSha); -Apply switches back to '$Branch' before the merge")
+        }
     } else {
-        Write-Verdict -Key 'CHECKED_OUT' -Ok $true -Detail $checkedOut
+        $detail = "HEAD is detached at $($position.Head)"
+        if ($position.Kind -ceq $RETURN_KIND_PARKED) {
+            if ($position.ReturnBranch) {
+                $detail += "; this worktree was parked from '$($position.ReturnBranch)' - sync -Branch $($position.ReturnBranch) restores it"
+            } else {
+                $detail += '; it was parked with no return branch - assign a lane branch here, or sync in the worktree that holds it'
+            }
+        } else {
+            $detail += ' with no valid park record - assign a lane branch here, or sync in the worktree that holds it'
+        }
+        $problems += "SYNC_DETACHED: $detail"
+        Write-Verdict -Key 'CHECKED_OUT' -Ok $false -Detail $detail
+        $reasons.Add('DETACHED')
+        Write-SyncReason $reasons $classification
+        return [pscustomobject]@{ Problems = @($problems); Classification = $classification; Base = ''; Restore = ''; Reason = $reasons[0] }
     }
 
     if (Test-CleanWorktree) {
         Write-Verdict -Key 'WORKTREE' -Ok $true -Detail 'clean'
     } else {
-        $problems += 'worktree has uncommitted changes'
+        $problems += 'SYNC_DIRTY: worktree has uncommitted changes'
         Write-Verdict -Key 'WORKTREE' -Ok $false -Detail 'has uncommitted changes'
+        $reasons.Add('DIRTY')
     }
 
     if (-not (Get-RefSha ('refs/heads/' + $Branch))) {
         $problems += "target branch '$Branch' does not resolve to a local branch"
         Write-Verdict -Key 'TARGET' -Ok $false -Detail "refs/heads/$Branch does not resolve"
-        return [pscustomobject]@{ Problems = @($problems); Classification = $classification; Base = '' }
+        $reasons.Add('NO_BRANCH')
+        Write-SyncReason $reasons $classification
+        return [pscustomobject]@{ Problems = @($problems); Classification = $classification; Base = ''; Restore = ''; Reason = $reasons[0] }
     }
 
     $upstream = Invoke-Git @('rev-parse', '--abbrev-ref', '--symbolic-full-name',
@@ -361,30 +424,36 @@ function Test-SyncPreconditions {
     if (-not $upstream) {
         $problems += "SYNC_ANOMALY_NO_UPSTREAM: '$Branch' has no upstream; expected '$expectedUpstream'"
         Write-Verdict -Key 'UPSTREAM' -Ok $false -Detail "none; expected '$expectedUpstream'"
+        $reasons.Add('NO_UPSTREAM')
     } elseif ($upstream -cne $expectedUpstream) {
         <# Fatal rather than cosmetic: finalize pushes to the upstream, and a lane
            branch tracking origin/master would push a lane merge onto master. #>
         $problems += "SYNC_ANOMALY_FOREIGN_UPSTREAM: '$Branch' tracks '$upstream'; expected '$expectedUpstream'"
         Write-Verdict -Key 'UPSTREAM' -Ok $false -Detail "'$upstream'; expected '$expectedUpstream'"
+        $reasons.Add('FOREIGN_UPSTREAM')
     } else {
         Write-Verdict -Key 'UPSTREAM' -Ok $true -Detail $upstream
         $tracking = Get-AheadBehind $Branch $upstream
         if ($null -eq $tracking) {
             $problems += "cannot measure '$Branch' against '$upstream'"
             Write-Verdict -Key 'UPSTREAM_STATE' -Ok $false -Detail 'unmeasurable'
+            $reasons.Add('UNMEASURABLE')
         } elseif ($tracking.Ahead -gt 0 -and $tracking.Behind -gt 0) {
             $problems += ("SYNC_ANOMALY_DIVERGED_FROM_UPSTREAM: '$Branch' is ahead $($tracking.Ahead) " +
                           "and behind $($tracking.Behind) of '$upstream'")
             Write-Verdict -Key 'UPSTREAM_STATE' -Ok $false -Detail (
                 "DIVERGED (ahead $($tracking.Ahead), behind $($tracking.Behind))$qualifier")
+            $reasons.Add('DIVERGED_FROM_UPSTREAM')
         } elseif ($tracking.Ahead -gt 0) {
             $problems += ("SYNC_ANOMALY_UNPUSHED: '$Branch' carries $($tracking.Ahead) commit(s) " +
                           "not on '$upstream'")
             Write-Verdict -Key 'UPSTREAM_STATE' -Ok $false -Detail "AHEAD $($tracking.Ahead)$qualifier"
+            $reasons.Add('UNPUSHED')
         } elseif ($tracking.Behind -gt 0) {
             $problems += ("SYNC_ANOMALY_BEHIND_UPSTREAM: '$Branch' is behind '$upstream' by " +
                           "$($tracking.Behind) commit(s)")
             Write-Verdict -Key 'UPSTREAM_STATE' -Ok $false -Detail "BEHIND $($tracking.Behind)$qualifier"
+            $reasons.Add('BEHIND_UPSTREAM')
         } else {
             Write-Verdict -Key 'UPSTREAM_STATE' -Ok $true -Detail "LEVEL$qualifier"
         }
@@ -394,7 +463,9 @@ function Test-SyncPreconditions {
     if (-not $baseSha) {
         $problems += "cannot resolve $originMaster"
         Write-Verdict -Key 'BASE' -Ok $false -Detail "$originMaster does not resolve"
-        return [pscustomobject]@{ Problems = @($problems); Classification = $classification; Base = '' }
+        $reasons.Add('NO_BASE')
+        Write-SyncReason $reasons $classification
+        return [pscustomobject]@{ Problems = @($problems); Classification = $classification; Base = ''; Restore = ''; Reason = $reasons[0] }
     }
     Write-Verdict -Key 'BASE' -Ok $true -Detail "$originMaster at $baseSha$qualifier"
 
@@ -417,7 +488,16 @@ function Test-SyncPreconditions {
                         'exempts a retirement-pending lane from the sync')
         }
     }
-    return [pscustomobject]@{ Problems = @($problems); Classification = $classification; Base = $baseSha }
+    Write-SyncReason $reasons $classification
+    $reason = $classification
+    if ($reasons.Count -gt 0) { $reason = $reasons[0] }
+    return [pscustomobject]@{ Problems = @($problems); Classification = $classification; Base = $baseSha; Restore = $restore; Reason = $reason }
+}
+
+function Write-SyncReason($reasons, [string]$classification) {
+    <# The one line an orchestrator reads to tell the refusals apart (R5). #>
+    if ($reasons.Count -gt 0) { Write-Field 'SYNC_REASON' $reasons[0] }
+    else { Write-Field 'SYNC_REASON' $classification }
 }
 
 function Complete-SyncPrepare($state, [string]$branch) {
@@ -545,6 +625,9 @@ function Cmd-SyncPrepare {
         $verdict = Test-SyncPreconditions -Branch $branch
         if ($verdict.Classification -ceq 'SYNC_NOT_REQUIRED') {
             Write-PlannedCommands @("(none - '$branch' already contains $originMaster)")
+        } elseif ($verdict.Restore) {
+            Write-PlannedCommands (@("git -C $script:Root switch $($verdict.Restore)   (restore the parked worktree)") +
+                                   (Get-SyncPreparePlan))
         } else {
             Write-PlannedCommands (Get-SyncPreparePlan)
         }
@@ -572,6 +655,22 @@ function Cmd-SyncPrepare {
            and nothing for anyone to verify. #>
         Write-Ok "SYNC_NOT_REQUIRED - '$branch' already contains $originMaster; no run was started"
         return $EXIT_OK
+    }
+
+    if ($verdict.Restore) {
+        <# Before acquisition, like prepare's fast-forward of a stale return
+           branch: the restore is what makes the preconditions true, and the run
+           that follows binds to the restored worktree, so its abort returns to
+           the branch - the worktree has left the parked position on purpose. #>
+        Write-Step "switch $($verdict.Restore) (restore the parked worktree)"
+        $restored = Invoke-Git @('switch', $verdict.Restore) -AllowFail
+        if ($script:LastGitExit -ne 0 -or (Get-CheckedOutBranch) -cne $verdict.Restore) {
+            Write-Bad "could not restore '$($verdict.Restore)' - the worktree stays parked, nothing was merged"
+            Write-GitDetail $restored
+            return $EXIT_BLOCKED
+        }
+        Remove-ParkRecord
+        Write-Ok "restored to '$($verdict.Restore)' at $(Get-RefSha ('refs/heads/' + $verdict.Restore))"
     }
 
     $returnBranch = $branch
@@ -996,6 +1095,7 @@ function Get-RetirePlan([string]$branch, [string]$remoteTip) {
         "git -C $script:Root rev-list --count $originMaster..refs/heads/$branch (must be 0)",
         "git -C $script:Root rev-list --count $originMaster..refs/remotes/$Remote/$branch (must be 0)",
         "git -C $script:Root push --force-with-lease=$lease $Remote --delete $branch",
+        "git -C $script:Root branch --set-upstream-to=$originMaster $branch",
         "git -C $script:Root branch -d $branch"
     )
 }
@@ -1125,6 +1225,22 @@ function Invoke-RetireLocalDelete($state, [string]$branch) {
         would settle a disagreement between two safety checks by deleting.
     #>
     $payload = Get-StatePayload $state
+    <# BL-147 AP-5d (PL R2, F084): ONE basis. git's `-d` checks against the
+       branch's upstream when it has one and falls back to this worktree's HEAD
+       otherwise - and by now the remote ref is gone, so the fallback was a stale
+       master, an unsynced lane or a parked SHA, and a proven-merged branch was
+       refused after its remote half was published. Pointing the upstream at
+       origin/master makes git's own check measure the proof basis. It is still
+       git's check, and a refusal is still never answered with -D. #>
+    $proofBasis = $Remote + '/' + $MasterRef
+    Write-Step "branch --set-upstream-to=$proofBasis $branch (git's -d check on the proof basis)"
+    $based = Invoke-Git @('branch', ('--set-upstream-to=' + $proofBasis), $branch) -AllowFail
+    if ($script:LastGitExit -ne 0) {
+        Write-Bad "could not set the -d basis to $proofBasis - run stays at $PHASE_RETIRE_PENDING_LOCAL"
+        Write-GitDetail $based
+        Write-Host "          .\tools\dev-lanes.ps1 retire -Branch $branch -RepoRoot $script:Root -Apply" -ForegroundColor White
+        return $EXIT_BLOCKED
+    }
     Write-Step "branch -d $branch"
     $deleted = Invoke-Git @('branch', '-d', $branch) -AllowFail
     if ($script:LastGitExit -ne 0) {
@@ -1658,6 +1774,8 @@ function Invoke-ParkClose($state, [string]$sha) {
     Write-Field 'PARKED_WORKTREE' $script:Root
     Write-Field 'PARKED_SHA' $sha
     Write-Field 'PARKED_FROM' ([string]$payload.return_branch)
+    <# R3: written before the run closes, so a PARKED run always has its record. #>
+    Write-ParkRecord $sha ([string]$payload.return_branch) ([string]$state.run_id)
     Close-ControlState $state $PHASE_PARKED | Out-Null
     Write-Host "phase: $PHASE_PARKED (run closed and archived)" -ForegroundColor Green
     return $EXIT_OK
@@ -1836,7 +1954,14 @@ function Cmd-Park {
         return $EXIT_BLOCKED
     }
 
+    <# Re-parking a parked worktree keeps where it returns to: its HEAD is
+       detached, so the checked-out branch is empty, and the previous record is
+       the only memory of the branch it came from. #>
     $returnBranch = Get-CheckedOutBranch
+    if (-not $returnBranch) {
+        $prior = Get-ReturnPosition
+        if ($prior.Kind -ceq $RETURN_KIND_PARKED) { $returnBranch = $prior.ReturnBranch }
+    }
     $branchForState = $returnBranch
     if (-not $branchForState) { $branchForState = $MasterRef }
 
@@ -1885,6 +2010,7 @@ function Cmd-Park {
 
     if (Test-DetachedAt $baseSha) {
         Write-Ok "already detached at $originMaster ($baseSha) - park is idempotent"
+        Write-ParkRecord $baseSha $returnBranch ([string]$state.run_id)
         Close-ControlState $state $PHASE_PARKED | Out-Null
         Write-Field 'PARKED_WORKTREE' $script:Root
         Write-Field 'PARKED_SHA' $baseSha

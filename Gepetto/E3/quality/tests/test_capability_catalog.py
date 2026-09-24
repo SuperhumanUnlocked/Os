@@ -55,6 +55,8 @@ import pytest
 
 from Gepetto.E3.quality.planner import documentation_only
 
+from Gepetto.E3.quality.tests import consumer_additions, planned_with_additions
+from Gepetto.E3.quality.planner import world_family_ids
 from Gepetto.E3.quality import (
     ChangeKind,
     ChangeSet,
@@ -73,6 +75,8 @@ from Gepetto.E3.quality import (
     representative_catalog,
     trigger_matches,
 )
+from Gepetto.E3.quality.member_coverage import member_selector
+from Gepetto.E3.quality.worlds import pytest_provider_for
 from Gepetto.E3.quality.catalog_capabilities import (
     CAPABILITY_FAMILY_IDS,
     CAPABILITY_PREFIXES,
@@ -384,11 +388,13 @@ class TestCompletenessPartition:
         """
         prefix, root, _ = CAPABILITIES[owner]
         for member in consumers(catalog, owner):
-            path = member.id.removeprefix("pytest:").replace("\\", "/")
+            path = member_selector(member.id)
             assert not path.startswith(prefix) and path != root, (owner, path)
             assert member.derivation is MemberDerivation.INDEPENDENT
             assert member.required
-            assert member.provider == "pytest"
+            # BL-147 AP-1b: a caller suite under a dependency-world root runs in
+            # that world; every other caller is plain pytest.
+            assert (member.provider, member.id.partition(":")[0]) == pytest_provider_for(path)
             assert Path(REPO_ROOT / path.split("::", 1)[0]).exists(), path
 
     @pytest.mark.parametrize("owner", OWNERS)
@@ -478,24 +484,47 @@ class TestContainment:
         prefix = CAPABILITIES[owner][0]
         plan = plan_for(catalog, [f"{prefix}service.py"])
         assert plan.requested_gate is GateLevel.T1
-        assert set(plan.family_ids) <= set(CAPABILITY_FAMILY_IDS)
+        # BL-147 AP-4 WO-4-C: beyond the consumer closure (PL R1), capability only.
+        assert set(plan.family_ids) - consumer_additions(
+            catalog, f"{prefix}service.py"
+        ) <= set(CAPABILITY_FAMILY_IDS)
         assert ReasonCode.UNMAPPED_CHANGED_PATH not in {r.code for r in plan.reasons}
 
     @pytest.mark.parametrize("owner", OWNERS)
     def test_a_bounded_plan_selects_one_ordinary_pytest_batch(self, catalog, owner):
         prefix = CAPABILITIES[owner][0]
         plan = plan_for(catalog, [f"{prefix}service.py"])
-        assert [batch.provider for batch in plan.batches] == ["pytest"]
+        # One ordinary batch, plus the Assessment world's when the capability
+        # binds a caller suite that lives there (BL-147 AP-1b).
+        world = sorted({
+            member.provider for member in consumers(catalog, owner)
+            if member.provider != "pytest"
+        })
+        # BL-147 AP-4 WO-4-C (F-B): and the Assessment world's when the module is
+        # one that world executes.
+        reached = ["pytest_assessment"] if world_family_ids(catalog, "assessment") & set(
+            plan.family_ids
+        ) else []
+        assert sorted(batch.provider for batch in plan.batches) == sorted(
+            {"pytest", *world, *reached}
+        )
 
     @pytest.mark.parametrize("owner", OWNERS)
-    def test_a_structurally_named_new_file_still_broadens(self, catalog, owner):
-        # The documented, deliberate limit, inherited from the prefix-trigger
-        # shape: a prefix cannot satisfy the planner's introduced-completeness
-        # check. Fail-closed, and asserted so the limit is known not discovered.
+    def test_a_structurally_named_new_file_is_contained_by_its_owner(self, catalog, owner):
+        # Was the documented limit of the prefix-trigger shape: a prefix cannot
+        # satisfy the introduced-completeness check, so a new structural file
+        # swept. BL-147 AP-4 WO-4-C (design §1 #9): under a complete boundary it
+        # is owner-contained -- except under a prefix that is itself structural
+        # (`EC/contracts`, below), which still sweeps.
         prefix = CAPABILITIES[owner][0]
         plan = plan_for(catalog, [f"{prefix}adapters/thing_adapter.py"], ChangeKind.ADDED)
         assert plan.requested_gate is GateLevel.T2
-        assert ReasonCode.STRUCTURAL_EXPANSION in {r.code for r in plan.reasons}
+        codes = {r.code for r in plan.reasons}
+        if owner == CONTRACTS_OWNER:
+            assert ReasonCode.STRUCTURAL_EXPANSION in codes
+        else:
+            assert codes == {ReasonCode.INCOMPLETE_EDGE}
+            assert not any(batch.provider == "full_pytest" for batch in plan.batches)
 
     def test_under_contracts_every_addition_broadens_not_only_a_named_one(self, catalog):
         # `contracts` is itself one of the planner's structural path components,
@@ -520,7 +549,16 @@ class TestContainment:
         # Containing a Registry change by running the Router suite is the cost
         # this registration exists to remove.
         registry = plan_for(catalog, [f"{CAPABILITY_PREFIXES[REGISTRY_OWNER]}store.py"])
-        assert set(registry.family_ids) == {"ec_registry.instance_lifecycle_authority"}
+        # BL-147 AP-2 (F-2): `store.py` is one of the root modules the Assessment
+        # tree imports, so it also reaches the Assessment Family by an exact
+        # trigger. That is a declared cross-domain reach edge, not a second EC
+        # boundary; no other capability is selected.
+        # BL-147 AP-4 WO-4-C: the Assessment reach is now the consumer map's world
+        # reach, and the other additions are the module's consumer closure.
+        assert set(registry.family_ids) == set(planned_with_additions(
+            catalog, {"ec_registry.instance_lifecycle_authority", "assessment.evaluation_pipeline"},
+            f"{CAPABILITY_PREFIXES[REGISTRY_OWNER]}store.py",
+        ))
 
 
 class TestCrossDomainOracleSurvives:
@@ -903,7 +941,17 @@ class TestConsumedApiRestoresItsConsumers:
                              source, re.MULTILINE), importer
         plan = plan_for(catalog, [module])
         assert plan.requested_gate is GateLevel.T2
-        assert any(batch.provider == "full_pytest" for batch in plan.batches)
+        # BL-147 AP-4 WO-4-C: still never bounded by its own Family -- now
+        # resolved by its consumer closure instead of GLOBAL, and every one of
+        # the six production importers is run by a Family the plan selects.
+        assert not any(batch.provider == "full_pytest" for batch in plan.batches)
+        assert {r.code for r in plan.reasons} == {ReasonCode.INCOMPLETE_EDGE}
+        for importer in PERSISTENCE_PACKAGE_IMPORTERS:
+            assert any(
+                trigger_matches(trigger, importer) and not trigger.startswith("**/")
+                for family_id in plan.family_ids
+                for trigger in catalog.family(family_id).triggers
+            ), importer
 
     def test_an_internal_persistence_module_stays_bounded(self, catalog):
         """The other half of the trade for the persistence library surface.
@@ -915,9 +963,11 @@ class TestConsumedApiRestoresItsConsumers:
         """
         plan = plan_for(catalog, [PERSISTENCE_INTERNAL])
         assert plan.requested_gate is GateLevel.T1
-        assert plan.family_ids == ("persistence.managed_database_lifecycle",)
+        assert plan.family_ids == planned_with_additions(
+            catalog, {"persistence.managed_database_lifecycle"}, PERSISTENCE_INTERNAL,
+        )
         assert PERSISTENCE_LIBRARY_SURFACE not in plan.family_ids
-        assert [batch.provider for batch in plan.batches] == ["pytest"]
+        assert {batch.provider for batch in plan.batches} <= {"pytest", "pytest_assessment"}
 
     def test_an_internal_contracts_module_stays_bounded(self, catalog):
         """The other half of the trade, spelled out for this capability.
@@ -932,12 +982,16 @@ class TestConsumedApiRestoresItsConsumers:
         plan = plan_for(catalog, [CONTRACT_INTERNAL])
         assert plan.requested_gate is GateLevel.T1
         assert "ec_contracts.declaration_authority" in plan.family_ids
-        assert CONTRACT_DECLARATION_SURFACE not in plan.family_ids
+        assert not any(batch.provider == "full_pytest" for batch in plan.batches)
+        # BL-147 AP-4 WO-4-C: a surface Family may join only as the closure of
+        # an importer (PL R1), never by the module's own declaration.
+        declared = set(plan.family_ids) - consumer_additions(catalog, CONTRACT_INTERNAL)
+        assert CONTRACT_DECLARATION_SURFACE not in declared
         # AP-3c WO-2: and not the failure surface either, which triggers on one
         # further module of this package.
-        assert TOOL_FAILURE_SURFACE not in plan.family_ids
-        assert [batch.provider for batch in plan.batches] == ["pytest"]
-        for family_id in plan.family_ids:
+        assert TOOL_FAILURE_SURFACE not in declared
+        assert {batch.provider for batch in plan.batches} <= {"pytest", "pytest_assessment"}
+        for family_id in declared:
             assert catalog.family(family_id).edge_quality in (
                 EdgeQuality.EXPLICIT, EdgeQuality.DERIVABLE_COMPLETE,
             )
@@ -948,4 +1002,6 @@ class TestConsumedApiRestoresItsConsumers:
         the GLOBAL cost for modules nothing outside the root consumes."""
         plan = plan_for(catalog, [module])
         assert plan.requested_gate is GateLevel.T1
-        assert set(plan.family_ids) <= set(CAPABILITY_FAMILY_IDS)
+        assert set(plan.family_ids) - consumer_additions(catalog, module) <= set(
+            CAPABILITY_FAMILY_IDS
+        )

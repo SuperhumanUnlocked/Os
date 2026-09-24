@@ -113,3 +113,27 @@ def isolated_temp_root(request, tmp_path_factory, monkeypatch):
     for variable in _TEMPDIR_VARIABLES:
         monkeypatch.setenv(variable, str(root))
     return root
+
+
+@pytest.fixture
+def real_state_roots() -> None:
+    """Requesting it lets the session state bracket discover real data dirs."""
+    return None
+
+
+@pytest.fixture(autouse=True)
+def isolated_state_roots(request, monkeypatch):
+    """Keep the executor's state bracket (BL-147 AP-3) off real lanes' live data.
+
+    The synthetic plans here run `execute_plan_batch` with a `lane_root` that is
+    a real lane path on the development host (`D:/Gepetto_Os_Worktrees/lane-2`
+    in `test_quality_execution.py`), so the bracket would snapshot another lane's
+    live `Gepetto/**/data` and a concurrent gate there could flip a unit test.
+    Discovery answers "none" instead; the temp-root half already follows the
+    `isolated_temp_root` redirect above. Opt out with `real_state_roots`.
+    """
+    if "real_state_roots" in request.fixturenames:
+        return
+    from Gepetto.E3.quality import execution
+
+    monkeypatch.setattr(execution, "state_data_directories", lambda lane_root: ())

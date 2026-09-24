@@ -644,3 +644,124 @@ def test_every_orchestration_path_emits_exactly_one_result_block(
     assert _result_block(second)["RESULT"] == "BLOCKED", _output(second)
     # Named as the operator typed it: there is no bare `integrate` to refuse.
     assert "illegal phase: 'integrate start' requires IDLE" in _output(second)
+
+
+# --- BL-147 AP-5d: release ends off master; a parked primary integrates -----
+#
+# Compositions A (park -> integrate), E (release -> integrate/retire) and F
+# (release -> a return branch behind the new master), driven end to end through
+# the real ladder: `integrate start` reaches VERIFIED, the operator's own commit
+# and push follow, and `release` is the tool's. No step after `start` is git the
+# drill runs on the tool's behalf.
+
+PARK_RECORD = "gepetto-park-record.json"
+
+
+def _operator_tail(repo: DrillRepo) -> str:
+    """The human step between VERIFIED and release: the merge commit and the
+    master push. The mirrored master guards are active and allow exactly this."""
+    repo.git(repo.root, "commit", "--no-edit")
+    repo.git(repo.root, "push", "origin", DEFAULT_BRANCH)
+    return repo.sha("HEAD")
+
+
+def _park_record(repo: DrillRepo) -> dict | None:
+    path = Path(repo.out(repo.root, "rev-parse", "--absolute-git-dir")) / PARK_RECORD
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
+
+
+def _master_occupant(repo: DrillRepo) -> str | None:
+    current = None
+    for line in repo.out(repo.root, "worktree", "list", "--porcelain").splitlines():
+        if line.startswith("worktree "):
+            current = line[len("worktree "):]
+        if line.strip() == f"branch refs/heads/{DEFAULT_BRANCH}":
+            return current
+    return None
+
+
+def test_a_parked_primary_integrates_releases_and_retires_without_hand_run_git(
+    standard_lane: DrillRepo,
+) -> None:
+    """Compositions A and E. The primary is parked from the lane it will
+    integrate; the run records the parked position, release puts the worktree
+    back there - detached at the new master - and the integrated lane retires
+    from it. master is never left checked out, so the next preflight is free."""
+    repo = standard_lane
+    repo.switch(TARGET)
+    parked = repo.run_dev_lanes("park", "-Apply")
+    assert parked.returncode == EXIT_OK, _output(parked)
+    assert _park_record(repo)["return_branch"] == TARGET
+
+    started = _start(repo)
+    assert started.returncode == EXIT_OK, _output(started)
+    state = _state(repo)
+    assert state["phase"] == "VERIFIED"
+    assert state["integrate"]["return_position"] == "parked"
+    assert state["integrate"]["return_sha"] == repo.sha(f"refs/remotes/{ORIGIN_MASTER}")
+
+    merge = _operator_tail(repo)
+    released = repo.run_dev_lanes("release")
+    text = _output(released)
+
+    assert released.returncode == EXIT_OK, text
+    assert repo.is_detached() and repo.sha("HEAD") == merge
+    assert _master_occupant(repo) is None, "release never leaves master checked out"
+    record = _park_record(repo)
+    assert record["parked_sha"] == merge
+    assert record["return_branch"] == "", "the integrated lane is not a place to return to"
+    assert f"retire -Branch {TARGET} -RepoRoot {repo.root} -Apply" in text
+
+    retired = repo.run_dev_lanes("retire", "-Branch", TARGET, "-Apply")
+    assert retired.returncode == EXIT_OK, _output(retired)
+    assert not repo.exists_local(TARGET) and not repo.exists_origin(TARGET)
+
+    preflight = repo.run_dev_lanes("preflight", "-Branch", RETURN_BRANCH)
+    assert f"[OK] {DEFAULT_BRANCH} unoccupied" in _output(preflight)
+    assert "return position: parked at" in _output(preflight)
+
+
+def test_abort_from_a_parked_run_returns_to_the_parked_position(
+    standard_lane: DrillRepo,
+) -> None:
+    """Composition A's other exit: abort puts a parked worktree back where the
+    park left it - detached at the parked SHA - never onto a branch."""
+    repo = standard_lane
+    repo.switch(TARGET)
+    assert repo.run_dev_lanes("park", "-Apply").returncode == EXIT_OK
+    parked_at = repo.sha("HEAD")
+    assert _start(repo).returncode == EXIT_OK
+    assert repo.checked_out == DEFAULT_BRANCH
+
+    aborted = repo.run_dev_lanes("abort")
+    text = _output(aborted)
+
+    assert aborted.returncode == EXIT_OK, text
+    assert f"back at the parked position {parked_at}" in text
+    assert repo.is_detached() and repo.sha("HEAD") == parked_at
+    assert _master_occupant(repo) is None
+    assert _state(repo) is None
+
+
+def test_release_returns_to_a_foreign_return_branch_and_reports_it_stale(
+    standard_lane: DrillRepo,
+) -> None:
+    """Composition F. Integrating TARGET from a worktree on another branch: the
+    worktree goes back to that branch, which does not contain the new master -
+    reported with the sync command, never repaired."""
+    repo = standard_lane
+    return_tip = repo.sha(f"refs/heads/{RETURN_BRANCH}")
+    assert repo.checked_out == RETURN_BRANCH
+    assert _start(repo).returncode == EXIT_OK
+    merge = _operator_tail(repo)
+
+    released = repo.run_dev_lanes("release")
+    text = _output(released)
+
+    assert released.returncode == EXIT_OK, text
+    assert repo.checked_out == RETURN_BRANCH
+    assert _master_occupant(repo) is None
+    assert "RETURN_SYNC: REQUIRED" in text
+    assert f"'{RETURN_BRANCH}' does not contain the new {DEFAULT_BRANCH} {merge}" in text
+    assert f"sync prepare -Branch {RETURN_BRANCH} -RepoRoot {repo.root} -Apply" in text
+    assert repo.sha(f"refs/heads/{RETURN_BRANCH}") == return_tip, "reported, never repaired"

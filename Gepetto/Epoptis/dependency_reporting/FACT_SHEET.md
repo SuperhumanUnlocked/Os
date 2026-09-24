@@ -103,7 +103,7 @@ A capability with no consumer import edge is **not probed at all** and carries `
 ### Upstream Scope
 | Population | Upstream observed |
 |---|---|
-| Every direct declaration of both uv worlds (34 today: 27 root + 7 device-agent, 27 distinct package names — every device name is also declared at root) | yes, via PyPI PEP 691 JSON simple API |
+| Every direct declaration of every uv world (45 today: 20 root + 7 device-agent + 18 assessment, 27 distinct package names — every device name is also declared at root, and the assessment world re-declares the 8 root runtime names plus 3 of the root `dev` names beside its own 7) | yes, via PyPI PEP 691 JSON simple API |
 | Transitive packages | no — resolved, not independently upgradable |
 | Toolchain rows | yes, per row adapter |
 

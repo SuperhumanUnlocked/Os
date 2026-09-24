@@ -53,7 +53,8 @@ decorators, parametrisation and marker inheritance are not readable from source.
     the planner treats the prefix as `SHARED_GLOBAL_SURFACE`, so a Family there
     changes no selection — but it does change attestation, and 595 nodes running
     under every sweep while no plan claimed them was the reason to register one
-    anyway. `dev.quality_engine_surface` now owns them and the group is empty.
+    anyway. `dev.quality_engine_surface` owned them from then; BL-147 AP-3 split
+    it into the five `dev.quality_*` Families, and the group is empty.
     The disposition stays in `EXEMPT_REASONS`: it is still the only reason an
     exemption may be claimed, and the empty group is the evidence that none is.
   * `unregistered` — the node is unowned because its capability has no Family
@@ -76,6 +77,7 @@ import pytest
 from Gepetto.E3.quality import ExecutionContext, PrivilegeLevel, representative_catalog
 from Gepetto.E3.quality.execution import _FULL_PYTEST_SCOPE
 from Gepetto.E3.quality.member_coverage import member_selector, selector_matches_nodeid
+from Gepetto.E3.quality.worlds import WORLD_ROOTS, world_interpreter
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 INVENTORY_PATH = REPO_ROOT / "Gepetto" / "E3" / "devtools" / "ownership_inventory.json"
@@ -86,9 +88,15 @@ INVENTORY_SCHEMA = "gepetto-ownership-inventory-v1"
 # data alone.
 EXEMPT_REASONS = {
     "Gepetto/E3/quality/": (
-        "SHARED_GLOBAL_SURFACE: the planner broadens every edit under this "
-        "prefix to GLOBAL, so a Family here would add attestation and change no "
-        "selection."
+        # Historical rationale, corrected at BL-147 AP-4 WO-4-D (F-F): since
+        # AP-4 R3 only the machinery, the catalog and unclassified modules under
+        # this prefix are GLOBAL; tests, the two documents, `worlds.py` and
+        # `gate_timing.py` plan bounded to the `dev.quality_*` Families that own
+        # every node here. The prefix therefore holds no exemption (the group
+        # is empty); the entry is kept only as the one admissible reason.
+        "SHARED_GLOBAL_SURFACE for the quality machinery, catalog and "
+        "unclassified modules; every node under this prefix is owned by a "
+        "dev.quality_* Family, so no node here is exempt."
     ),
 }
 
@@ -128,12 +136,10 @@ def declared(inventory) -> dict[str, str]:
     return flat
 
 
-@pytest.fixture(scope="module")
-def unowned() -> set[str]:
-    """Every collected node that no required Family member claims."""
+def _collect(python: str, *targets: str) -> tuple[set[str], subprocess.CompletedProcess]:
     completed = subprocess.run(
-        [sys.executable, "-m", "pytest", "--collect-only", "-q", "--no-header",
-         "-p", "no:cacheprovider", *_FULL_PYTEST_SCOPE],
+        [python, "-m", "pytest", "--collect-only", "-q", "--no-header",
+         "-p", "no:cacheprovider", *targets],
         cwd=str(REPO_ROOT), capture_output=True, text=True, check=False,
         env={**os.environ, "PYTHONPATH": str(REPO_ROOT)},
     )
@@ -142,10 +148,40 @@ def unowned() -> set[str]:
         for line in completed.stdout.splitlines()
         if _NODE.match(line.strip().replace("\\", "/"))
     }
+    return nodes, completed
+
+
+@pytest.fixture(scope="module")
+def unowned() -> set[str]:
+    """Every collected node that no required Family member claims.
+
+    BL-147 AP-1b. Two collections that partition the tree, exactly as Full pytest
+    and the world batches do: the root interpreter over `_FULL_PYTEST_SCOPE` with
+    every dependency-world root ignored (it cannot import them), and each world's
+    own interpreter over its root. A missing world venv FAILS the ratchet -- a
+    skip would let that world's nodes leave the ratchet without anyone noticing.
+    """
+    nodes, completed = _collect(
+        sys.executable, *_FULL_PYTEST_SCOPE,
+        *(f"--ignore={root}" for _world, root in sorted(WORLD_ROOTS.items())),
+    )
     assert len(nodes) > 1000, (
         "collection returned too few nodes; the ratchet would be vacuous.\n"
         f"stdout:\n{completed.stdout[-2000:]}\nstderr:\n{completed.stderr[-2000:]}"
     )
+    for world, root in sorted(WORLD_ROOTS.items()):
+        python = world_interpreter(Path(sys.executable).resolve(), world)
+        assert python.is_file(), (
+            f"the {world!r} world interpreter is not provisioned ({python}); its "
+            f"nodes under {root} cannot be ratcheted. Operator: `uv sync --locked` in {root}."
+        )
+        world_nodes, world_run = _collect(str(python), root)
+        assert world_nodes and all(n.startswith(root + "/") for n in world_nodes), (
+            f"{world!r} world collection is empty or strays outside {root}.\n"
+            f"stdout:\n{world_run.stdout[-2000:]}\nstderr:\n{world_run.stderr[-2000:]}"
+        )
+        assert not nodes & world_nodes
+        nodes |= world_nodes
     catalog = representative_catalog(context())
     selectors = [
         member_selector(member.id)

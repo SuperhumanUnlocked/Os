@@ -205,12 +205,18 @@ class EdgeQuality(_ClosedEnum):
 
 
 class EvidenceCategory(_ClosedEnum):
-    """`master.md` 6.7's evidence category. Structurally derived, never a label.
+    """The evidence domain of a Family. Structurally derived, never a label.
 
-    Distinct from `EvidenceFamily.category`, which is an older free-form topical
-    slug (84 distinct values over 88 Families, equal to the id suffix in 76 of
-    them) and keeps its meaning untouched. The two are unrelated; the name
-    collision is historical and was measured at BL-138 AP-10 WO-1 (F138-12).
+    BL-147 AP-2 (PL ruling 2026-09-23): three domains -- `product` (Gepetto
+    runtime), `devinfra` (Test Center, lane tooling, dev tooling) and
+    `assessment` (the Assessment Center and its dependency world) -- plus
+    `cross`, the exception bridge for one oracle that necessarily protects more
+    than one domain (P6). The domain follows the Family's ORACLE (P5); a path of
+    another domain that must re-run the Family is a trigger, not a domain.
+    `tests/test_evidence_category.py` re-derives every declaration.
+
+    The legacy free-form `EvidenceFamily.category` slug that shared this name was
+    retired by the same AP (ruling R-E).
 
     `mixed` and `unknown` are deliberately absent: 6.7 says they behave as
     `CROSS`, so the catalog offers no way to spell them and a Family that cannot
@@ -219,7 +225,31 @@ class EvidenceCategory(_ClosedEnum):
 
     PRODUCT = "product"
     DEVINFRA = "devinfra"
+    ASSESSMENT = "assessment"
     CROSS = "cross"
+
+
+class Disposition(_ClosedEnum):
+    """BL-147 AP-2's architecture disposition of a Family (census vocabulary).
+
+    A ruled record of what AP-2 decided for the Family -- `KEEP` when its
+    property, oracle, domain and ownership are internally consistent. It is not
+    read by the planner. `RECLASSIFY` records a domain change already applied;
+    `SPLIT` and `NARROW` name reshaping that AP-3 still owes. `MERGE` and
+    `RETIRE` are spelled for completeness: a merged or retired Family leaves the
+    catalog, so no live Family carries either.
+    """
+
+    KEEP = "KEEP"
+    RECLASSIFY = "RECLASSIFY"
+    SPLIT = "SPLIT"
+    NARROW = "NARROW"
+    MERGE = "MERGE"
+    RETIRE = "RETIRE"
+
+
+#: The domains whose observation scope is assessed (BL-147 AP-2, D-3).
+SCOPED_CATEGORIES = frozenset({EvidenceCategory.DEVINFRA, EvidenceCategory.ASSESSMENT})
 
 
 class ObservationScope(_ClosedEnum):
@@ -238,11 +268,12 @@ class ObservationScope(_ClosedEnum):
 
     `NOT_ASSESSED` is the honest answer for every Family 6.7 includes
     fail-closed anyway. A `PRODUCT` or `CROSS` Family is never omitted whatever
-    it observes, so assessing its scope would decide nothing -- and 61 unchecked
+    it observes, so assessing its scope would decide nothing -- and unchecked
     declarations nobody maintains are worse than one that says so. It is not a
-    default: `__post_init__` refuses `NOT_ASSESSED` on a `DEVINFRA` Family and
-    refuses anything else on the others, so a Family whose category later becomes
-    `DEVINFRA` cannot keep an unassessed scope.
+    default: `__post_init__` refuses `NOT_ASSESSED` on a `DEVINFRA` or
+    `ASSESSMENT` Family (BL-147 AP-2, D-3) and refuses anything else on the
+    others, so a Family whose category later joins either domain cannot keep an
+    unassessed scope.
 
     Declared, not inferred. Detection may **refute** a `BOUNDED` declaration and
     may never grant one: over-declaring `REPO_WIDE` costs an omission and is
@@ -279,7 +310,6 @@ class ReasonCode(_ClosedEnum):
     STRUCTURAL_EXPANSION = "STRUCTURAL_EXPANSION"
     CATALOG_CHANGE = "CATALOG_CHANGE"
     GLOBAL_TEST_INFRA_CHANGE = "GLOBAL_TEST_INFRA_CHANGE"
-    POLICY_REQUIRED_GLOBAL_FALLBACK = "POLICY_REQUIRED_GLOBAL_FALLBACK"
 
 
 class ProviderOutcome(_ClosedEnum):
@@ -405,7 +435,6 @@ class EvidenceFamily:
     id: str
     property: str
     owner: str
-    category: str
     evidence_category: EvidenceCategory
     observation_scope: ObservationScope
     triggers: tuple[str, ...]
@@ -414,38 +443,43 @@ class EvidenceFamily:
     semantic_proof_required: bool
     non_vacuity_required: bool
     members: tuple[EvidenceMember, ...]
+    # BL-147 AP-2. The ruled architecture disposition of this Family; KEEP unless
+    # `catalog.FAMILY_DISPOSITIONS` names it. Record, not planner input.
+    disposition: Disposition = Disposition.KEEP
 
     def __post_init__(self) -> None:
         require_schema(self.schema_version, contract="EvidenceFamily")
         require_text(self.id, field="family.id")
         require_text(self.property, field="family.property")
         require_text(self.owner, field="family.owner")
-        require_text(self.category, field="family.category")
         if not isinstance(self.evidence_category, EvidenceCategory):
             raise ContractError("family.evidence_category must be an EvidenceCategory")
         if not isinstance(self.observation_scope, ObservationScope):
             raise ContractError("family.observation_scope must be an ObservationScope")
-        # 6.7 lets an omission rest only on a DEVINFRA Family whose oracle stays
-        # inside devinfra. Every other category is fail-closed included whatever
-        # it observes, so assessing its scope decides nothing -- and a
-        # declaration that decides nothing is one nobody maintains. The scope is
-        # therefore assessed exactly where it is load-bearing, and the pairing is
-        # enforced both ways so that a Family which later becomes DEVINFRA cannot
-        # carry an unassessed scope into an omission.
+        if not isinstance(self.disposition, Disposition):
+            raise ContractError("family.disposition must be a Disposition")
+        # 6.7 lets an omission rest only on a Family whose oracle stays inside its
+        # own domain. PRODUCT and CROSS are fail-closed included whatever they
+        # observe, so assessing their scope decides nothing -- and a declaration
+        # that decides nothing is one nobody maintains. The scope is therefore
+        # assessed exactly where it can be load-bearing -- DEVINFRA and, since
+        # BL-147 AP-2 (D-3), ASSESSMENT -- and the pairing is enforced both ways
+        # so that a Family which later joins either domain cannot carry an
+        # unassessed scope into an omission.
         assessed = self.observation_scope is not ObservationScope.NOT_ASSESSED
-        devinfra = self.evidence_category is EvidenceCategory.DEVINFRA
-        if devinfra and not assessed:
+        scoped = self.evidence_category in SCOPED_CATEGORIES
+        if scoped and not assessed:
             raise ContractError(
-                f"family {self.id!r} is devinfra and must declare an observation "
-                f"scope of {ObservationScope.BOUNDED.value!r} or "
-                f"{ObservationScope.REPO_WIDE.value!r}; its scope is what an "
+                f"family {self.id!r} is {self.evidence_category.value} and must "
+                f"declare an observation scope of {ObservationScope.BOUNDED.value!r} "
+                f"or {ObservationScope.REPO_WIDE.value!r}; its scope is what an "
                 f"omission would rest on"
             )
-        if assessed and not devinfra:
+        if assessed and not scoped:
             raise ContractError(
                 f"family {self.id!r} is {self.evidence_category.value} and must "
                 f"declare {ObservationScope.NOT_ASSESSED.value!r}; only a devinfra "
-                f"Family's observation scope can carry an omission"
+                f"or assessment Family's observation scope can carry an omission"
             )
         if not self.triggers or not isinstance(self.triggers, tuple) or not all(
             isinstance(trigger, str) and trigger for trigger in self.triggers
@@ -494,7 +528,7 @@ class EvidenceFamily:
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "category": self.category,
+            "disposition": self.disposition.value,
             "edge_quality": self.edge_quality.value,
             "evidence_category": self.evidence_category.value,
             "fallback": self.fallback,
@@ -514,10 +548,10 @@ class EvidenceFamily:
         item = strict_object(
             value,
             required=(
-                "schema_version", "id", "property", "owner", "category",
+                "schema_version", "id", "property", "owner",
                 "evidence_category", "observation_scope", "triggers",
                 "edge_quality", "fallback", "semantic_proof_required",
-                "non_vacuity_required", "members",
+                "non_vacuity_required", "members", "disposition",
             ),
             contract="EvidenceFamily",
         )
@@ -526,7 +560,6 @@ class EvidenceFamily:
             id=require_text(item["id"], field="family.id"),
             property=require_text(item["property"], field="family.property"),
             owner=require_text(item["owner"], field="family.owner"),
-            category=require_text(item["category"], field="family.category"),
             evidence_category=EvidenceCategory.parse(
                 item["evidence_category"], field="evidence category"
             ),
@@ -549,6 +582,7 @@ class EvidenceFamily:
                 EvidenceMember.from_dict(member)
                 for member in _sequence(item["members"], field="family.members")
             ),
+            disposition=Disposition.parse(item["disposition"], field="disposition"),
         )
 
 
@@ -1003,6 +1037,19 @@ class EvidencePlan:
     reasons: tuple[PlanReason, ...]
     batches: tuple[ProviderBatch, ...]
     plan_digest: str
+    # BL-147 AP-4 R2. The reasons that ALSO matched a surface but lost to its
+    # primary under the planner's declared precedence (`planner.
+    # REASON_PRECEDENCE`). Diagnostic only: no plan-shape effect, never read by
+    # a validator or executor. Digest-bearing when present -- a plan's reasons are
+    # part of what it claims -- and absent from the payload when empty, so a plan
+    # with no contested surface keeps the identity it had before the field.
+    secondary_reasons: tuple[PlanReason, ...] = ()
+    # BL-147 AP-4 WO-4-C (PL R6: the one diagnostic field). The dependency deltas
+    # the planner consumed for the world dependency files in the change set, in
+    # `worlds.DependencyDeltas.describe` spelling. Same contract as
+    # `secondary_reasons`: diagnostic, never read by a validator or executor,
+    # digest-bearing when present and absent from the payload when empty.
+    lock_deltas: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         require_plan_schema(self.schema_version)
@@ -1039,11 +1086,36 @@ class EvidencePlan:
         reason_keys = tuple(reason.sort_key() for reason in self.reasons)
         if len(reason_keys) != len(set(reason_keys)):
             raise ContractError("plan.reasons must not contain duplicates")
+        # AC5: exactly one primary reason per surface (per omitted Family, for
+        # DEVINFRA_ONLY_OMITTED, whose surface is the Family id).
+        primary = {reason.affected_surface: reason.code for reason in self.reasons}
+        if len(primary) != len(self.reasons):
+            raise ContractError("plan.reasons must name each affected surface once")
+        if not isinstance(self.secondary_reasons, tuple) or not all(
+            isinstance(reason, PlanReason) for reason in self.secondary_reasons
+        ):
+            raise ContractError("plan.secondary_reasons must be a tuple of PlanReason")
+        secondary_keys = tuple(reason.sort_key() for reason in self.secondary_reasons)
+        if len(secondary_keys) != len(set(secondary_keys)):
+            raise ContractError("plan.secondary_reasons must not contain duplicates")
+        for reason in self.secondary_reasons:
+            if primary.get(reason.affected_surface) in (None, reason.code):
+                raise ContractError(
+                    f"plan.secondary_reasons entry {reason.to_dict()} has no distinct "
+                    "primary reason on its surface"
+                )
         if not isinstance(self.batches, tuple) or not all(
             isinstance(batch, ProviderBatch) for batch in self.batches
         ):
             raise ContractError("plan.batches must be a tuple of ProviderBatch")
         _unique(tuple(batch.id for batch in self.batches), field="plan batch ids")
+        if not isinstance(self.lock_deltas, tuple) or not all(
+            isinstance(item, str) and item for item in self.lock_deltas
+        ):
+            raise ContractError("plan.lock_deltas must be a tuple of non-empty strings")
+        _unique(self.lock_deltas, field="plan.lock_deltas")
+        if list(self.lock_deltas) != sorted(self.lock_deltas):
+            raise ContractError("plan.lock_deltas must be sorted")
         validate_digest(self.plan_digest, field="plan.plan_digest")
         if self.plan_digest != digest_payload("evidence-plan-v2", self._payload()):
             raise ContractError("plan_digest does not match plan content")
@@ -1061,7 +1133,7 @@ class EvidencePlan:
             "schema_version": self.schema_version,
             "source_identity": self.source_identity,
             "triggered_family_ids": sorted(self.triggered_family_ids),
-        }
+        } | _secondary_payload(self.secondary_reasons) | _lock_delta_payload(self.lock_deltas)
 
     def triggered(self, family_id: str) -> bool:
         """Whether a changed path pointed at this Family, or the sweep forced it."""
@@ -1079,6 +1151,8 @@ class EvidencePlan:
         triggered_family_ids: tuple[str, ...],
         reasons: tuple[PlanReason, ...],
         batches: tuple[ProviderBatch, ...],
+        secondary_reasons: tuple[PlanReason, ...] = (),
+        lock_deltas: tuple[str, ...] = (),
     ) -> Self:
         gate = requested_gate if isinstance(requested_gate, GateLevel) else GateLevel.parse(
             requested_gate, field="gate level"
@@ -1088,6 +1162,12 @@ class EvidencePlan:
         )
         if not all(isinstance(reason, PlanReason) for reason in reasons):
             raise ContractError("plan.reasons must be a tuple of PlanReason")
+        if not all(isinstance(reason, PlanReason) for reason in secondary_reasons):
+            raise ContractError("plan.secondary_reasons must be a tuple of PlanReason")
+        secondary = tuple(sorted(secondary_reasons, key=lambda item: item.sort_key()))
+        if not isinstance(lock_deltas, tuple):
+            raise ContractError("plan.lock_deltas must be a tuple of non-empty strings")
+        deltas = tuple(sorted(lock_deltas))
         fields = (
             PLAN_SCHEMA_VERSION, gate, plan_lifecycle, source_identity, catalog_digest,
             tuple(sorted(family_ids)),
@@ -1105,8 +1185,8 @@ class EvidencePlan:
             "schema_version": PLAN_SCHEMA_VERSION,
             "source_identity": source_identity,
             "triggered_family_ids": list(fields[6]),
-        }
-        return cls(*fields, digest_payload("evidence-plan-v2", payload))
+        } | _secondary_payload(secondary) | _lock_delta_payload(deltas)
+        return cls(*fields, digest_payload("evidence-plan-v2", payload), secondary, deltas)
 
     def to_dict(self) -> dict[str, Any]:
         return self._payload() | {"plan_digest": self.plan_digest}
@@ -1118,15 +1198,29 @@ class EvidencePlan:
         # the reinterpretation D26 forbids. The version says what the file is.
         if isinstance(value, Mapping) and "schema_version" in value:
             require_plan_schema(value["schema_version"])
+        # `secondary_reasons` is present exactly when non-empty (`_payload`);
+        # an explicit empty list is a second spelling of absence and refused.
+        optional = tuple(
+            name for name in ("secondary_reasons", "lock_deltas")
+            if isinstance(value, Mapping) and name in value
+        )
         item = strict_object(
             value,
             required=(
                 "schema_version", "requested_gate", "lifecycle", "source_identity",
                 "catalog_digest", "family_ids", "triggered_family_ids", "reasons",
-                "batches", "plan_digest",
+                "batches", "plan_digest", *optional,
             ),
             contract="EvidencePlan",
         )
+        secondary = tuple(PlanReason.from_dict(reason) for reason in _sequence(
+            item.get("secondary_reasons", []), field="plan.secondary_reasons"
+        ))
+        if "secondary_reasons" in optional and not secondary:
+            raise ContractError("plan.secondary_reasons is present only when non-empty")
+        deltas = tuple(_sequence(item.get("lock_deltas", []), field="plan.lock_deltas"))
+        if "lock_deltas" in optional and not deltas:
+            raise ContractError("plan.lock_deltas is present only when non-empty")
         return cls(
             require_plan_schema(item["schema_version"]),
             GateLevel.parse(item["requested_gate"], field="gate level"),
@@ -1142,7 +1236,19 @@ class EvidencePlan:
                 item["batches"], field="plan.batches"
             )),
             validate_digest(item["plan_digest"], field="plan.plan_digest"),
+            secondary,
+            deltas,
         )
+
+
+def _lock_delta_payload(deltas: tuple[str, ...]) -> dict[str, Any]:
+    return {"lock_deltas": sorted(deltas)} if deltas else {}
+
+
+def _secondary_payload(secondary: tuple[PlanReason, ...]) -> dict[str, Any]:
+    return {"secondary_reasons": [reason.to_dict() for reason in sorted(
+        secondary, key=lambda item: item.sort_key()
+    )]} if secondary else {}
 
 
 @dataclass(frozen=True, slots=True)

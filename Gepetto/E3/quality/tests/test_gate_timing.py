@@ -25,27 +25,40 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+from dataclasses import replace
 
 import pytest
 
+from Gepetto.E3.quality import gate_timing as gate_timing_module
 from Gepetto.E3.quality.gate_timing import (
     BASIS_CHANGED,
     MEASURED,
     NO_BASELINE,
     SCHEMA_ID,
+    STORE_BLOCKED,
     WINDOW,
     BatchTiming,
+    StoreBusy,
     _cli,
+    allocate_durations,
     basis_fingerprint,
+    build_closure,
     close_run,
+    close_sidecar,
+    closure_path,
+    comparable_walls,
     connect,
     fold_durations,
+    plan_seconds,
+    quarantine,
     read_report,
     record_batch,
     record_batch_unguarded,
     render,
+    render_closure,
     store_path,
     store_root,
+    verified_unusable,
 )
 
 DIGEST = "d" * 64
@@ -614,3 +627,278 @@ class TestReportCli:
         with pytest.raises(ValueError):
             _cli(["--report", "--db", str(db)])
         assert stub.closed is True, "the connection is closed on the refusal too"
+
+
+
+# === BL-147 AP-5 (PL R1/R3): allocation, lock != corruption, history, closure ==
+
+
+class TestAllocation:
+    """AC6: Family shares are shares of node work and sum to 100 % of it."""
+
+    MEMBERS = [
+        ("fam.a", "pytest:x.py"),
+        ("fam.b", "pytest:x.py::test_1"),
+        ("fam.c", "pytest:y.py"),
+    ]
+    DURATIONS = {"x.py::test_1": 3.0, "x.py::test_2": 1.0, "y.py::test_3": 2.0, "z.py::t": 9.0}
+
+    def test_a_shared_node_is_split_and_the_allocation_sums_to_node_work(self):
+        allocated = allocate_durations(self.MEMBERS, self.DURATIONS)
+        # x.py::test_1 matches fam.a AND fam.b: 1.5 s each, never 3 s each.
+        assert allocated == {"fam.a": 2.5, "fam.b": 1.5, "fam.c": 2.0}
+        _families, _members, node_seconds, _count = fold_durations(self.MEMBERS, self.DURATIONS)
+        assert sum(allocated.values()) == pytest.approx(node_seconds, abs=1e-6)
+        assert node_seconds == 6.0, "a node no member matched is not node work of this batch"
+
+    def test_the_fan_out_view_is_kept_beside_it(self):
+        families, _members, node_seconds, _count = fold_durations(self.MEMBERS, self.DURATIONS)
+        assert sum(seconds for seconds, _n in families.values()) == 9.0 > node_seconds
+
+    def test_the_store_keeps_both_columns_and_the_domain(self, db):
+        record_batch_unguarded(replace(
+            timing(6.0),
+            families={"fam.a": (4.0, 2), "fam.b": (3.0, 1), "fam.c": (2.0, 1)},
+            allocated={"fam.a": 2.5, "fam.b": 1.5, "fam.c": 2.0},
+            domains={"fam.a": "devinfra", "fam.b": "devinfra", "fam.c": "product"},
+            phases=(("validate", 0.0, 0.5), ("run", 0.5, 5.0)),
+        ), path=db)
+        connection = connect(db)
+        try:
+            rows = connection.execute(
+                "SELECT family_id, attributed_seconds, allocated_seconds, domain"
+                " FROM family_seconds ORDER BY family_id"
+            ).fetchall()
+            phases = connection.execute(
+                "SELECT phase, start_seconds, seconds FROM batch_phase ORDER BY start_seconds"
+            ).fetchall()
+        finally:
+            connection.close()
+        assert rows == [
+            ("fam.a", 4.0, 2.5, "devinfra"),
+            ("fam.b", 3.0, 1.5, "devinfra"),
+            ("fam.c", 2.0, 2.0, "product"),
+        ]
+        assert phases == [("validate", 0.0, 0.5), ("run", 0.5, 5.0)]
+
+
+class TestLockIsNotCorruption:
+    """PL R1: `database is locked` is waited out, then refused -- never renamed."""
+
+    @pytest.fixture
+    def fast(self, monkeypatch):
+        monkeypatch.setattr(gate_timing_module, "BUSY_BUDGET_SECONDS", 0.6)
+        monkeypatch.setattr(gate_timing_module, "_BUSY_TIMEOUT_SECONDS", 0.1)
+        monkeypatch.setattr(gate_timing_module, "_BUSY_RETRY_SECONDS", 0.05)
+
+    def test_a_held_write_lock_blocks_the_store_and_renames_nothing(self, db, fast):
+        record_batch_unguarded(timing(10.0), path=db)
+        holder = sqlite3.connect(db, isolation_level=None)
+        try:
+            holder.execute("BEGIN IMMEDIATE")
+            report = record_batch(timing(20.0), path=db)
+        finally:
+            holder.execute("ROLLBACK")
+            holder.close()
+        assert report.status == STORE_BLOCKED
+        assert report.reason == "database is locked"
+        assert "after 0.6 s" in report.detail
+        assert "store blocked: database is locked" in render(report)
+        assert not list(db.parent.glob(db.name + ".corrupt-*")), "a lock is not corruption"
+        assert walls(db) == [10.0], "the store is exactly where it was"
+
+    def test_a_lock_at_open_is_waited_out_then_refused(self, db, fast, monkeypatch):
+        record_batch_unguarded(timing(10.0), path=db)
+        calls = []
+
+        def locked(*_args, **_kwargs):
+            calls.append(1)
+            raise sqlite3.OperationalError("database is locked")
+
+        monkeypatch.setattr(gate_timing_module, "connect", locked)
+        with pytest.raises(StoreBusy):
+            gate_timing_module._open_or_rebuild(db)
+        assert len(calls) > 1, "the budget is spent retrying, not on the first refusal"
+        assert not list(db.parent.glob(db.name + ".corrupt-*"))
+
+    def test_an_unverified_open_failure_is_raised_and_the_store_kept(self, db, monkeypatch):
+        record_batch_unguarded(timing(10.0), path=db)
+        original = gate_timing_module.connect
+        failures = iter([sqlite3.OperationalError("disk I/O error")])
+
+        def flaky(*args, **kwargs):
+            error = next(failures, None)
+            if error is not None:
+                raise error
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(gate_timing_module, "connect", flaky)
+        assert verified_unusable(db) is None, "the file itself is healthy"
+        with pytest.raises(sqlite3.OperationalError, match="disk I/O"):
+            gate_timing_module._open_or_rebuild(db)
+        assert not list(db.parent.glob(db.name + ".corrupt-*"))
+        assert walls(db) == [10.0]
+
+    def test_a_verified_bad_file_is_renamed_with_its_wal(self, db):
+        db.write_bytes(b"this is not a database, it is a sentence")
+        wal = db.with_name(db.name + "-wal")
+        wal.write_bytes(b"log")
+        assert verified_unusable(db) is not None
+        target = quarantine(db)
+        assert target is not None and target.is_file()
+        assert target.with_name(target.name + "-wal").read_bytes() == b"log"
+        assert not wal.exists()
+
+
+class TestAdditiveMigration:
+    def test_a_v1_store_gains_the_columns_in_place_and_keeps_its_rows(self, db):
+        record_batch_unguarded(timing(10.0), path=db)
+        raw = sqlite3.connect(db)
+        raw.execute("DROP TABLE batch_phase")
+        for table, column in (("run", "finished_utc"), ("batch_run", "started_utc"),
+                              ("family_seconds", "allocated_seconds"),
+                              ("family_seconds", "domain")):
+            raw.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
+        raw.commit()
+        raw.close()
+
+        record_batch_unguarded(replace(timing(11.0), allocated={"dev.gate_evidence_verified": 11.0}),
+                               path=db)
+        connection = connect(db)
+        try:
+            assert connection.execute(
+                "SELECT value FROM schema_meta WHERE key='schema'"
+            ).fetchone()[0] == SCHEMA_ID, "additive: the schema id does not move"
+            rows = connection.execute(
+                "SELECT allocated_seconds FROM family_seconds ORDER BY batch_run_id"
+            ).fetchall()
+        finally:
+            connection.close()
+        assert rows == [(None,), (11.0,)], "old rows stay, with NULL for what they never had"
+
+    def test_an_up_to_date_store_is_opened_without_a_write(self, db):
+        record_batch_unguarded(timing(10.0), path=db)
+        holder = sqlite3.connect(db, isolation_level=None)
+        try:
+            holder.execute("BEGIN IMMEDIATE")
+            # A write lock is held; a READ must still open.
+            assert read_report(timing(10.0), path=db).status == MEASURED
+        finally:
+            holder.execute("ROLLBACK")
+            holder.close()
+
+
+class TestComparableHistory:
+    """PL R2: a plan value only with a comparable history row, else nothing."""
+
+    def test_no_store_and_no_row_mean_no_plan_value(self, db):
+        assert comparable_walls(gate="T2", provider="pytest", catalog_digest=DIGEST,
+                                basis="basis-a", path=db) == ()
+        assert plan_seconds(()) is None
+        record_batch_unguarded(timing(10.0), path=db)
+        assert comparable_walls(gate="T1", provider="pytest", catalog_digest=DIGEST,
+                                basis="basis-a", path=db) == (), "another gate is not comparable"
+
+    def test_only_pass_rows_of_the_same_gate_provider_catalog_and_basis_count(self, db):
+        record_batch_unguarded(replace(timing(99.0), outcome="FAIL"), path=db)
+        record_batch_unguarded(replace(timing(50.0), catalog_digest="e" * 64), path=db)
+        for wall in (12.0, 14.0):
+            record_batch_unguarded(timing(wall), path=db)
+        record_batch_unguarded(timing(70.0, basis="basis-b"), path=db)
+        walls_seen = comparable_walls(gate="T2", provider="pytest", catalog_digest=DIGEST,
+                                      basis="basis-a", path=db)
+        # The window holds 50 (other catalog), 12 and 14; the FAIL row was evicted.
+        assert sorted(walls_seen) == [12.0, 14.0]
+        assert plan_seconds(walls_seen) == 13.0
+
+    def test_the_history_read_never_writes(self, db):
+        record_batch_unguarded(timing(10.0), path=db)
+        before = db.read_bytes()
+        comparable_walls(gate="T2", provider="pytest", catalog_digest=DIGEST,
+                         basis="basis-a", path=db)
+        assert db.read_bytes() == before
+
+
+class TestClosure:
+    """PL R3: per batch Plan/Actual, Family and domain shares of 100 %, phases."""
+
+    def sidecar(self, batch, allocated, *, gate_us=None, plan_us=None):
+        return {
+            "schema": "gepetto-gate-timing-sidecar-v2", "batch_id": batch,
+            "provider": "pytest", "plan_digest": "sha256:" + "a" * 64,
+            "wall_us": 2_000_000, "plan_us": plan_us, "gate_us": gate_us,
+            "node_seconds_us": sum(allocated.values()), "outcome": "PASS",
+            "phases": [
+                {"phase": "validate", "start_us": 0, "us": 100_000},
+                {"phase": "run", "start_us": 100_000, "us": 2_000_000},
+            ],
+            "families": [
+                {"family_id": key, "allocated_us": value,
+                 "domain": "product" if key.startswith("p") else "devinfra"}
+                for key, value in allocated.items()
+            ],
+            "started_utc": "2026-09-24T10:00:00.000+00:00",
+            "batch_started_utc": f"2026-09-24T10:00:0{batch[-1]}.000+00:00",
+            "finished_utc": "2026-09-24T10:05:00.000+00:00",
+        }
+
+    def test_shares_sum_to_exactly_one_hundred_percent(self):
+        closure = build_closure([
+            self.sidecar("batch:1", {"d.one": 1, "d.two": 1, "p.three": 1}, gate_us=3_000_000),
+            self.sidecar("batch:2", {"d.one": 5, "p.four": 7}, gate_us=2_500_000, plan_us=1_900_000),
+        ])
+        assert sum(item["share_bp"] for item in closure["families"]) == 10_000
+        assert sum(item["share_bp"] for item in closure["domains"]) == 10_000
+        assert closure["totals"]["allocated_us"] == 15
+        assert {item["domain"] for item in closure["domains"]} == {"devinfra", "product"}
+        second = closure["batches"][1]
+        assert (second["plan_us"], second["actual_us"], second["gate_us"]) == (
+            1_900_000, 2_000_000, 2_500_000,
+        )
+        # measured phases 2.1 s of a 2.5 s invocation: 0.4 s is stated, not guessed.
+        assert second["unmeasured_us"] == 400_000
+
+    def test_the_rendered_block_is_plain_and_names_no_verdict(self):
+        closure = build_closure([self.sidecar("batch:1", {"d.one": 3}, gate_us=3_000_000)])
+        text = render_closure(closure)
+        assert "\x1b" not in text and "\r" not in text
+        assert "domains devinfra 100.00 %" in text
+        for line in text.splitlines():
+            assert line.strip() not in {"PASS", "FAIL", "BLOCKED", "ERROR"}
+
+    def test_the_close_writes_the_closure_beside_the_receipt(self, tmp_path):
+        receipt = tmp_path / "receipt-x.json"
+        sidecar = tmp_path / "receipt-x.timing.json"
+        sidecar.write_text(json.dumps(self.sidecar("batch:1", {"d.one": 3})), encoding="utf-8")
+        closure = close_sidecar(sidecar, 4.25)
+        assert closure["batches"][0]["gate_us"] == 4_250_000
+        assert closure_path(receipt).is_file()
+        assert json.loads(sidecar.read_text(encoding="utf-8"))["gate_us"] == 4_250_000
+
+
+class TestT3GateTotal:
+    def test_t3_accumulates_its_invocations_and_records_the_finish(self, db):
+        record_batch_unguarded(timing(5.0, run_id="run:t3", gate="T3"), path=db)
+        assert close_run("run:t3", 10.0, path=db, accumulate=True)
+        assert close_run("run:t3", 2.5, path=db, accumulate=True)
+        connection = connect(db)
+        try:
+            seconds, finished = connection.execute(
+                "SELECT gate_seconds, finished_utc FROM run WHERE run_id='run:t3'"
+            ).fetchone()
+        finally:
+            connection.close()
+        assert seconds == 12.5
+        assert finished
+
+    def test_the_start_is_the_executor_start_when_one_was_measured(self, db):
+        record_batch_unguarded(replace(
+            timing(5.0, run_id="run:s"), started_utc="2026-09-24T01:02:03.000+00:00",
+        ), path=db)
+        connection = connect(db)
+        try:
+            assert connection.execute(
+                "SELECT started_utc FROM run WHERE run_id='run:s'"
+            ).fetchone()[0] == "2026-09-24T01:02:03.000+00:00"
+        finally:
+            connection.close()

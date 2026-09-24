@@ -11,7 +11,7 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "Re-derives every Family's master.md 6.7 evidence category from the repository's own entry-point declarations and refuses any declared category that differs; refutes a BOUNDED observation-scope claim whose evidence collects, enumerates or walks the repository."
+# Summary: "Re-derives every Family's evidence domain from the paths its ORACLE runs, classified against the repository's own entry-point declarations and declared dependency worlds, and refuses any declared domain that differs; refutes a BOUNDED observation-scope claim whose evidence collects, enumerates or walks the repository."
 # DocID: "bl138-ap10-evidence-category-v1"
 # Visibility: "Visible"
 # Calls: ["Gepetto.E3.QualityCatalog", "Gepetto.E3.QualityContracts"]
@@ -23,8 +23,15 @@
 `master.md` 6.1 requires the evidence category to be **structurally derived and
 catalog-validated, never a free-form label**. The catalog declares it, because a
 plan must be able to read it without an import graph; this module is what makes
-the declaration a measurement. It re-derives all 88 from the repository and
-refuses any difference.
+the declaration a measurement. It re-derives every Family from the repository
+and refuses any difference.
+
+BL-147 AP-2 (D-1) moved the derivation from a Family's whole surface -- every
+trigger and member path -- to the paths its ORACLE runs. P5: the domain follows
+the protected property's oracle. A path of another domain that must re-run the
+Family is a trigger, a reach edge, and no longer paints the Family `cross`; that
+is how thirteen fail-closed `cross` labels became their oracles' domains without
+losing a single trigger.
 
 6.7 treats observation scope differently, and deliberately: it is **declared**,
 and automated detection may only **refute** a claim, never grant one.
@@ -45,11 +52,14 @@ import pytest
 from Gepetto.E3.quality import (
     EvidenceCategory,
     ExecutionContext,
+    MemberRole,
     ObservationScope,
     PrivilegeLevel,
     representative_catalog,
 )
-from Gepetto.E3.quality.contracts import selector_path
+from Gepetto.E3.quality.catalog_devinfra import P6_CROSS_FAMILIES
+from Gepetto.E3.quality.contracts import SCOPED_CATEGORIES, selector_path
+from Gepetto.E3.quality.worlds import WORLD_ROOTS
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 
@@ -63,7 +73,9 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 # --------------------------------------------------------------------------- #
 PRODUCT_DECLARERS = ("Gepetto/bin/*", "Gepetto/EC/bootstrap/facts.py",
                      "Gepetto/EC/bootstrap/spawn.py")
-DEVINFRA_DECLARERS = ("tools/*.ps1",)
+# BL-147 AP-2 (D-2): the Epoptis launcher `Invoke-DependencyReport.ps1` drives the
+# reporter exactly as `tools/*.ps1` drive the gate, so it declares a devinfra root.
+DEVINFRA_DECLARERS = ("tools/*.ps1", "Gepetto/Epoptis/**/*.ps1")
 _MODULE_REF = re.compile(r"""(?:-m["']?[,\s]+["']?|from\s+)(Gepetto\.[A-Za-z0-9_.]+)""")
 _APP_REF = re.compile(r"""(Gepetto\.[A-Za-z0-9_.]+):app""")
 
@@ -88,7 +100,10 @@ def _read(path: str) -> str:
 
 @pytest.fixture(scope="module")
 def tracked() -> tuple[str, ...]:
-    return tuple(_git("ls-files"))
+    # Tracked plus non-ignored untracked: the development snapshot's view
+    # (`source.collect_development_changeset`), so a Family whose evidence is a
+    # new, not yet committed module is judged on that module (BL-147 AP-4 WO-4-C).
+    return tuple(sorted(set(_git("ls-files")) | set(_git("ls-files", "--others", "--exclude-standard"))))
 
 
 @pytest.fixture(scope="module")
@@ -283,27 +298,96 @@ def role_of(tracked, graph: _Graph, regions):
     return resolve
 
 
-def _surfaces(family, tracked: tuple[str, ...]) -> set[str]:
-    """Trigger paths and member evidence paths, directories expanded.
+#: Ancestors that contain both regions. A path whose only classified container is
+#: one of these has no tree of its own to belong to.
+MIXED_ROOTS = frozenset({"", "Gepetto"})
+_REFERENCE = re.compile(r"Gepetto(?:[./][A-Za-z0-9_]+)+")
 
-    `**/<glob>` triggers are excluded, and must be: they are supplemental (see
-    `planner._bounds_surface`), so they say what re-runs a Family rather than
-    what it maps. Counting them would make `dev.ownership_ratchet` -- whose
-    trigger matches every `test_*.py` in the repository -- derive as `cross`
-    purely because test modules exist on both sides of the boundary, when what
-    it actually proves is a Test Center property about its own oracle.
+
+@pytest.fixture(scope="module")
+def oracle_role(tracked, graph: _Graph, regions, role_of):
+    """`path -> 'P' | 'D' | 'A' | 'X' | 'U'` for a path an ORACLE runs (BL-147 AP-2, D-1).
+
+    Three rules, in order:
+
+    1. **A declared dependency world is its own domain.** A path under a
+       `worlds.WORLD_ROOTS` root is `A` -- the Assessment world is launched by
+       the Test Center but never imported by it (P15), so no import closure can
+       reach it and no containment rule may claim it.
+    2. **A non-test module, or an entry-root declarer, keeps `role_of`.**
+    3. **A test file, or any other non-module path, is the domain of the tree it
+       sits in** -- the nearest ancestor holding a classified non-test file.
+       Tests prove the tree they live in; which foreign modules they import to do
+       it is reach, not domain (the comms harness imports M2 to measure it and
+       stays tooling). Where the only such ancestor is a mixed root -- the file
+       has no tree of its own, like `Gepetto/tests/test_dto_discipline.py` or
+       `Gepetto/smoke_test.ps1` -- it is classified by the repository modules
+       and paths it REFERENCES (imports, dotted module names, `Gepetto/...`
+       path literals). That is D-1's "classify `Gepetto/tests/*.py` by imports",
+       widened to references because the DTO guard reads its subjects with `ast`
+       rather than importing them.
     """
-    found: set[str] = set()
-    for trigger in family.triggers:
-        if trigger.startswith("**/"):
+    _product, _devinfra, product_declarers, devinfra_declarers = regions
+    declarers = product_declarers | devinfra_declarers
+    containers: dict[str, set[str]] = defaultdict(set)
+    for path in tracked:
+        if _is_test(path):
             continue
-        if trigger.endswith("/**"):
-            prefix = trigger[:-2]
-            hits = [path for path in tracked if path.startswith(prefix)]
-            found.update(hits or [trigger[:-3]])
-        else:
-            found.add(trigger)
-    for member in family.members:
+        role = role_of(path)
+        if role in ("P", "D", "X"):
+            parts = path.split("/")
+            for depth in range(len(parts)):
+                containers["/".join(parts[:depth])].add(role)
+
+    def referenced(path: str) -> set[str]:
+        roles: set[str] = set()
+        for reference in _REFERENCE.findall(_read(path)):
+            if "/" in reference:
+                target = reference if reference in tracked else None
+            else:
+                target = graph._path_of(reference)
+            # A file naming itself (its own header `FilePath:`) says nothing
+            # about what it belongs to.
+            if target and target != path and not _is_test(target):
+                roles.add(role_of(target))
+        return roles
+
+    def resolve(path: str) -> str:
+        for root in WORLD_ROOTS.values():
+            if path == root or path.startswith(root + "/"):
+                return "A"
+        if not _is_test(path) and (path.endswith(".py") or path in declarers):
+            return role_of(path)
+        parts = path.split("/")
+        for depth in range(len(parts) - 1, -1, -1):
+            anchor = "/".join(parts[:depth])
+            found = containers.get(anchor)
+            if not found:
+                continue
+            if anchor in MIXED_ROOTS:
+                roles = referenced(path)
+                return roles.pop() if len(roles) == 1 else "X"
+            return next(iter(found)) if len(found) == 1 else "X"
+        return "U"
+
+    return resolve
+
+
+def _oracle_paths(family, tracked: tuple[str, ...]) -> set[str]:
+    """The evidence a Family's ORACLE members run, directories expanded.
+
+    WIRING proves the Family is wired to its callers and NON_VACUITY that it
+    cannot pass empty; neither is the protected property, so neither moves the
+    domain. A Family with no ORACLE at all -- only an optional diagnostic -- is
+    judged by its required members, and failing those by every member.
+    """
+    oracles = (
+        [member for member in family.members if member.role is MemberRole.ORACLE]
+        or [member for member in family.members if member.required]
+        or list(family.members)
+    )
+    found: set[str] = set()
+    for member in oracles:
         target = selector_path(member.id)
         if target in tracked or (REPO_ROOT / target).is_file():
             # Required new evidence participates before the PL commits it.
@@ -313,11 +397,22 @@ def _surfaces(family, tracked: tuple[str, ...]) -> set[str]:
     return found
 
 
-DERIVED = {"P": EvidenceCategory.PRODUCT, "D": EvidenceCategory.DEVINFRA}
+DERIVED = {
+    "P": EvidenceCategory.PRODUCT,
+    "D": EvidenceCategory.DEVINFRA,
+    "A": EvidenceCategory.ASSESSMENT,
+}
 
 
-def _derive(family, tracked, role_of) -> EvidenceCategory:
-    roles = {role_of(path) for path in _surfaces(family, tracked)}
+def _derive(family, tracked, oracle_role) -> EvidenceCategory:
+    # BL-147 AP-3. `cross` cannot come out of the oracle rule -- a P6 oracle is
+    # ONE oracle, so its paths have one role -- and it can no longer come out of
+    # a mixed surface either. It is declared, per Family and with its reason, in
+    # `P6_CROSS_FAMILIES`, and `TestP6CrossIsDeclaredAndRefutable` refutes an
+    # entry whose triggers do not reach two domains.
+    if family.id in P6_CROSS_FAMILIES:
+        return EvidenceCategory.CROSS
+    roles = {oracle_role(path) for path in _oracle_paths(family, tracked)}
     if len(roles) == 1:
         return DERIVED.get(roles.pop(), EvidenceCategory.CROSS)
     return EvidenceCategory.CROSS
@@ -332,37 +427,37 @@ class TestEvidenceCategoryIsDerivedNotLabelled:
     """
 
     def test_every_declared_category_matches_the_structural_derivation(
-        self, catalog, tracked, role_of
+        self, catalog, tracked, oracle_role
     ):
         mismatches = [
             (family.id, family.evidence_category.value, derived.value)
             for family in catalog.families
-            if (derived := _derive(family, tracked, role_of)) is not family.evidence_category
+            if (derived := _derive(family, tracked, oracle_role)) is not family.evidence_category
         ]
         assert mismatches == [], (
             "declared evidence_category differs from the structural derivation "
             f"for {len(mismatches)} Families: {mismatches}"
         )
 
-    def test_the_derivation_classifies_every_family(self, catalog, tracked, role_of):
+    def test_the_derivation_classifies_every_family(self, catalog, tracked, oracle_role):
         """No Family may be left unclassified: 6.7 has no `unknown`."""
         for family in catalog.families:
-            assert isinstance(_derive(family, tracked, role_of), EvidenceCategory)
+            assert isinstance(_derive(family, tracked, oracle_role), EvidenceCategory)
 
     def test_the_comparison_would_catch_a_relabelled_family(
-        self, catalog, tracked, role_of
+        self, catalog, tracked, oracle_role
     ):
         """The red proof for the derivation, kept rather than performed once.
 
         A comparison that never differs is indistinguishable from one that
-        cannot. Every Family is re-declared as each of the two categories it was
-        not derived as, and the check must reject both -- so the guard is proven
-        against all 88, not against one sample.
+        cannot. Every Family is re-declared as each category it was not derived
+        as, and the check must reject every one -- so the guard is proven against
+        the whole catalog, not against one sample.
         """
         from dataclasses import replace
 
         for family in catalog.families:
-            derived = _derive(family, tracked, role_of)
+            derived = _derive(family, tracked, oracle_role)
             for wrong in set(EvidenceCategory) - {derived}:
                 relabelled = replace(
                     family,
@@ -371,43 +466,59 @@ class TestEvidenceCategoryIsDerivedNotLabelled:
                     # has to move with the category for the Family to exist at all
                     observation_scope=(
                         ObservationScope.REPO_WIDE
-                        if wrong is EvidenceCategory.DEVINFRA
+                        if wrong in SCOPED_CATEGORIES
                         else ObservationScope.NOT_ASSESSED
                     ),
                 )
-                assert _derive(relabelled, tracked, role_of) is not (
+                assert _derive(relabelled, tracked, oracle_role) is not (
                     relabelled.evidence_category
                 ), f"{family.id} relabelled {wrong.value} was not caught"
 
-    def test_the_distribution_is_the_measured_one(self, catalog):
-        """AP-10 WO-1, re-measured on this tree after WO-C added one Family.
+    def test_the_declared_distribution_is_the_derived_one(
+        self, catalog, tracked, oracle_role
+    ):
+        """BL-147 AP-2 (D-1): no fixed counts.
 
-        Not a second source of truth -- the derivation above is -- but a tripwire
-        for a change that moves many Families at once, which is what a broken
-        entry-root harvest looks like.
-
-        BL-161 AP-1b: devinfra 19 -> 20 for `dev.dev_binary_channel`. The
-        derivation classed it `DEVINFRA` independently -- its trigger surface is
-        `tools/fetch_dev_binaries.py`, `tools/bin/manifest.toml` and its own
-        oracle, none of which any product entry root reaches.
-
-        BL-050 AP-3 WO-3-B2: 61 -> 62 product for
-        `ec_profiles.desired_release_convergence`. Combined with
-        `ec_mainhost_lifecycle.process_lifecycle_authority`, the live product
-        count is 63. The derivation independently classes both PRODUCT. One
-        Family moved at a time is what this tripwire is meant to let through;
-        the derivation is what proved the category.
+        This used to pin 63/20/13 as a tripwire for a broken entry-root harvest.
+        A pin is a second source of truth that every legitimate move has to edit;
+        the per-Family comparison above already refuses any drift, so what stays
+        here is the distribution itself, declared against derived.
         """
         from collections import Counter
 
-        counts = Counter(
-            family.evidence_category for family in catalog.families
-        )
-        assert counts == {
-            EvidenceCategory.PRODUCT: 63,
-            EvidenceCategory.DEVINFRA: 20,
-            EvidenceCategory.CROSS: 13,
-        }
+        declared = Counter(family.evidence_category for family in catalog.families)
+        derived = Counter(_derive(family, tracked, oracle_role) for family in catalog.families)
+        assert declared == derived
+
+    def test_wiring_does_not_move_a_domain(self, catalog, tracked, oracle_role):
+        """The red proof for D-1's oracle rule. `ec_ui.behavior` binds the E3
+        `TestBoundaryProof` as WIRING; counted as an ORACLE it would paint the
+        product Family `cross`, which is exactly what the surface rule did."""
+        from dataclasses import replace
+
+        family = catalog.family("ec_ui.behavior")
+        assert _derive(family, tracked, oracle_role) is EvidenceCategory.PRODUCT
+        promoted = replace(family, members=tuple(
+            replace(member, role=MemberRole.ORACLE)
+            if member.role is MemberRole.WIRING else member
+            for member in family.members
+        ))
+        assert _derive(promoted, tracked, oracle_role) is EvidenceCategory.CROSS
+
+    def test_the_assessment_region_is_the_declared_world(self, catalog, tracked, oracle_role):
+        """D-1's `A` region comes from `worlds.WORLD_ROOTS`, not from a list here:
+        every Family whose oracle runs under a world root derives ASSESSMENT, and
+        no other Family does."""
+        roots = tuple(WORLD_ROOTS.values())
+        assert roots
+        for family in catalog.families:
+            paths = _oracle_paths(family, tracked)
+            in_world = bool(paths) and all(
+                any(p == r or p.startswith(r + "/") for r in roots) for p in paths
+            )
+            assert in_world == (
+                _derive(family, tracked, oracle_role) is EvidenceCategory.ASSESSMENT
+            ), family.id
 
     def test_the_entry_roots_are_read_from_the_repository_not_listed_here(self):
         """The one input to the derivation, and it is measured too.
@@ -422,57 +533,103 @@ class TestEvidenceCategoryIsDerivedNotLabelled:
         assert "Gepetto.M2.service" in product, product
         assert "Gepetto.E3.quality.execution" in devinfra, devinfra
         assert "Gepetto.E3.devtools.provenance" in devinfra, devinfra
+        # BL-147 AP-2 (D-2): the Epoptis launcher declares its reporter.
+        assert "Gepetto.Epoptis.dependency_reporting.report" in devinfra, devinfra
         assert not set(product) & set(devinfra), "a root cannot declare both sides"
 
-    def test_the_legacy_category_field_is_untouched_and_unrelated(self, catalog):
-        """`EvidenceFamily.category` is an older topical slug and stays one.
+    def test_the_legacy_category_slug_is_retired(self, catalog):
+        """BL-147 AP-2 ruling R-E. `EvidenceFamily.category` was a free-form
+        topical slug that shared a name with the domain and was read by nothing
+        but its own asserts; it is gone from the schema and the wire form."""
+        from dataclasses import fields
 
-        Measured at AP-10 WO-1 (F138-12): 84 distinct values over 88 Families,
-        equal to the id suffix in 76 of them. The name collision with 6.7's
-        `category` is historical; this proves the two never merged.
-        """
-        legacy = {family.category for family in catalog.families}
-        assert len(legacy) > 50, f"only {len(legacy)} distinct legacy categories"
-        assert not legacy & {item.value for item in EvidenceCategory}
+        from Gepetto.E3.quality import EvidenceFamily
+
+        assert "category" not in {field.name for field in fields(EvidenceFamily)}
+        assert all("category" not in family.to_dict() for family in catalog.families)
+
+
+def _trigger_domains(family, tracked, oracle_role) -> set[str]:
+    """The domains a Family's exact and prefix triggers reach; `X` is both P and D."""
+    paths: set[str] = set()
+    for trigger in family.triggers:
+        if trigger.startswith("**/"):
+            continue
+        if trigger.endswith("/**"):
+            paths.update(p for p in tracked if p.startswith(trigger[:-2]))
+        else:
+            paths.add(trigger)
+    domains: set[str] = set()
+    for path in paths:
+        role = oracle_role(path)
+        domains.update(("P", "D") if role == "X" else (role,))
+    return domains & {"P", "D", "A"}
+
+
+class TestP6CrossIsDeclaredAndRefutable:
+    """P6: `cross` only where one oracle necessarily protects more than one domain."""
+
+    def test_the_declared_set_is_exactly_the_cross_set(self, catalog):
+        assert {f.id for f in catalog.families if f.evidence_category is EvidenceCategory.CROSS} == (
+            set(P6_CROSS_FAMILIES)
+        )
+        assert all(reason.strip() for reason in P6_CROSS_FAMILIES.values())
+
+    def test_every_p6_family_has_one_oracle_reached_from_two_domains(
+        self, catalog, tracked, oracle_role
+    ):
+        for family_id in P6_CROSS_FAMILIES:
+            family = catalog.family(family_id)
+            oracles = [m for m in family.members if m.role is MemberRole.ORACLE]
+            assert len(oracles) == 1, (family_id, "P6 names ONE oracle")
+            assert len(_trigger_domains(family, tracked, oracle_role)) >= 2, family_id
+
+    def test_a_single_domain_p6_claim_is_refuted(self, catalog, tracked, oracle_role):
+        """The red proof: the same Family with only devinfra triggers would fail."""
+        from dataclasses import replace
+
+        family = catalog.family("cross.world_lock_parity")
+        narrowed = replace(family, triggers=("Gepetto/E3/devtools/tests/test_dep_surface.py",))
+        assert len(_trigger_domains(narrowed, tracked, oracle_role)) < 2
 
 
 class TestObservationScopeIsDeclaredAndPaired:
-    """6.7: the scope is declared, and only a devinfra Family's scope decides."""
+    """6.7: the scope is declared, and only a devinfra or (since BL-147 AP-2,
+    D-3) an assessment Family's scope can decide an omission."""
 
     def test_every_family_declares_a_scope_paired_with_its_category(self, catalog):
         for family in catalog.families:
-            devinfra = family.evidence_category is EvidenceCategory.DEVINFRA
+            scoped = family.evidence_category in SCOPED_CATEGORIES
             assessed = family.observation_scope is not ObservationScope.NOT_ASSESSED
-            assert devinfra == assessed, (
+            assert scoped == assessed, (
                 f"{family.id}: {family.evidence_category.value} paired with "
                 f"{family.observation_scope.value}"
             )
 
-    def test_the_assessed_set_is_exactly_the_devinfra_set(self, catalog):
+    def test_the_assessed_set_is_exactly_the_devinfra_and_assessment_set(self, catalog):
         assessed = {
             family.id for family in catalog.families
             if family.observation_scope is not ObservationScope.NOT_ASSESSED
         }
-        devinfra = {
+        scoped = {
             family.id for family in catalog.families
-            if family.evidence_category is EvidenceCategory.DEVINFRA
+            if family.evidence_category in SCOPED_CATEGORIES
         }
-        assert assessed == devinfra
+        assert assessed == scoped
 
-    def test_the_repo_wide_devinfra_families_are_the_measured_five(self, catalog):
-        """AP-10 WO-1 2.2 and WO-C. Named, because each one is a finding.
+    def test_the_repo_wide_families_are_the_measured_ones(self, catalog):
+        """AP-10 WO-1 2.2, WO-C and BL-147 AP-2. Named, because each one is a
+        finding.
 
-        Every one of these is `DEVINFRA` by import reach and only refutable by
-        what it observes -- which is why 6.7 asks for observation scope and not
-        for a dependency graph.
+        Every one of these is scoped by its domain and only refutable by what it
+        observes -- which is why 6.7 asks for observation scope and not for a
+        dependency graph.
         """
         assert {
             family.id for family in catalog.families
             if family.observation_scope is ObservationScope.REPO_WIDE
         } == {
-            # collects `Gepetto` and `git ls-files` the M2, bootstrap and
-            # capability prefixes at the live repo root
-            "dev.quality_engine_surface",
+
             # a real `--collect-only` over `execution._FULL_PYTEST_SCOPE`
             "dev.ownership_ratchet",
             # enumerates every tracked file's mode in the live repository
@@ -481,7 +638,20 @@ class TestObservationScopeIsDeclaredAndPaired:
             "dev.session_write_boundary",
             # AP-2 validated document oracle reads the live catalog and tracked docs.
             "dev.catalog_map_consistency",
-        }
+            # BL-147 AP-2: left `cross`; its wiring member collects
+            # `_FULL_PYTEST_SCOPE` (`test_devinfra_catalog.py`).
+            "dev.dependency_surface_preflight",
+            # BL-147 AP-2: left `cross`; its evidence walks trees with `rglob`
+            # (`inspect_adapter.py`, `inventory.py`).
+            "assessment.evaluation_pipeline",
+            # BL-147 AP-3: the five engine Families replacing
+            # `dev.quality_engine_surface`; all but gate timing see collect-only
+            # or `git ls-files` in their evidence.
+            "dev.quality_engine_core", "dev.quality_catalog", "dev.quality_node_trace",
+            "dev.quality_engine_tests",
+            # BL-147 AP-4 WO-4-C: regenerates the consumer map from `git ls-files`.
+            "dev.consumer_map_parity",
+        } - {"dev.session_write_boundary"}
 
     def test_a_bounded_claim_outside_devinfra_is_refused_at_construction(self, catalog):
         from dataclasses import replace
@@ -506,6 +676,20 @@ class TestObservationScopeIsDeclaredAndPaired:
         )
         with pytest.raises(ContractError, match="must declare an observation scope"):
             replace(devinfra, observation_scope=ObservationScope.NOT_ASSESSED)
+
+    def test_an_assessment_family_may_not_leave_its_scope_unassessed(self, catalog):
+        """D-3: validated like devinfra, so an assessment omission (AP-4) can
+        only ever rest on a declared scope."""
+        from dataclasses import replace
+
+        from Gepetto.E3.quality import ContractError
+
+        assessment = next(
+            family for family in catalog.families
+            if family.evidence_category is EvidenceCategory.ASSESSMENT
+        )
+        with pytest.raises(ContractError, match="must declare an observation scope"):
+            replace(assessment, observation_scope=ObservationScope.NOT_ASSESSED)
 
 
 # --------------------------------------------------------------------------- #

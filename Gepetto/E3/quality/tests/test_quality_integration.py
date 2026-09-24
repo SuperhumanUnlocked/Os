@@ -62,10 +62,16 @@ from Gepetto.E3.quality import (
     validate_integration_bundle,
     validate_integration_plan,
 )
+from Gepetto.E3.quality import execution as execution_module
 from Gepetto.E3.quality.catalog import FULL_PYTEST_PROVIDER, PYTEST_PROVIDER
 from Gepetto.E3.quality.catalog_shared import POWERSHELL_SMOKE_PROVIDER
 from Gepetto.E3.quality.execution import ExecutionReceipt, execute_plan_batch
 from Gepetto.E3.quality.member_coverage import write_covering_trace_from_argv
+from Gepetto.E3.quality.worlds import (
+    ASSESSMENT_PYTEST_PROVIDER,
+    WORLD_ROOTS,
+    world_interpreter_identity,
+)
 
 CANDIDATE = "a" * 64
 FOREIGN_CANDIDATE = "b" * 64
@@ -97,7 +103,6 @@ def family(
         family_id,
         f"property:{family_id}",
         "E3",
-        "integration_test",
         EvidenceCategory.DEVINFRA,
         ObservationScope.BOUNDED,
         (trigger,),
@@ -116,6 +121,10 @@ def family(
 
 @pytest.fixture
 def catalog():
+    return synthetic_catalog()
+
+
+def synthetic_catalog():
     standard = context()
     families = (
         family(
@@ -137,6 +146,7 @@ def catalog():
             role=MemberRole.DIAGNOSTIC,
             required=False,
         ),
+        world_family(),
     )
     return EvidenceCatalog(
         1,
@@ -145,15 +155,36 @@ def catalog():
             ProviderContext(PYTEST_PROVIDER, standard),
             ProviderContext(FULL_PYTEST_PROVIDER, standard),
             ProviderContext(POWERSHELL_SMOKE_PROVIDER, standard),
+            world_context(standard),
         ),
         (OwnerBoundary(
             "E3",
             ("owned/",),
-            ("bounded.powershell", "bounded.pytest"),
+            ("bounded.powershell", "bounded.pytest", "world.assessment"),
             (),
             False,
         ),),
     )
+
+
+def world_family():
+    """BL-147 AP-1b. Every real catalog carries the Assessment world's evidence;
+    a Full-pytest plan without it is refused (PL R2), so these catalogs carry it."""
+    return family(
+        "world.assessment",
+        "assessment.py",
+        f"pytest-assessment:{WORLD_ROOTS['assessment']}",
+        provider=ASSESSMENT_PYTEST_PROVIDER,
+    )
+
+
+def world_context(standard):
+    return ProviderContext(ASSESSMENT_PYTEST_PROVIDER, replace(
+        standard,
+        interpreter_identity=world_interpreter_identity(
+            standard.interpreter_identity, "assessment",
+        ),
+    ))
 
 
 def changeset(catalog, path="bounded.py"):
@@ -222,14 +253,16 @@ def production_catalog(
         "bounded.py",
         "pytest:Gepetto/E3/tests/test_cli_evidence.py",
     )
+    world = world_family()
     return EvidenceCatalog(
         1,
-        (evidence,),
+        (evidence, world),
         (
             ProviderContext(PYTEST_PROVIDER, standard),
             ProviderContext(FULL_PYTEST_PROVIDER, standard),
+            world_context(standard),
         ),
-        (OwnerBoundary("E3", ("owned/",), (evidence.id,), (), False),),
+        (OwnerBoundary("E3", ("owned/",), (evidence.id, world.id), (), False),),
     )
 
 
@@ -402,39 +435,64 @@ class TestProductionBundleCLI:
     def test_policy_full_pytest_uses_same_execute_and_assemble_path(
         self, tmp_path, monkeypatch
     ):
-        root, _, plan, plan_path = self.prepare(
+        root, catalog, plan, plan_path = self.prepare(
             tmp_path, monkeypatch, IntegrationPolicy.REQUIRE_FULL_PYTEST
         )
-        calls = []
+        # BL-147 AP-1b. The policy plan is the root Full-pytest batch plus the
+        # Assessment world's policy batch (PL R2). The world interpreter is
+        # measured by `execution.measure_world_identity`; that measurement is
+        # its own test, so here it answers with the catalog-derived identity.
+        world = catalog.provider_context(ASSESSMENT_PYTEST_PROVIDER)
+        monkeypatch.setattr(
+            execution_module, "measure_world_identity",
+            lambda root_python, provider: world.interpreter_identity,
+        )
+        assert sorted(batch.provider for batch in plan.batches) == [
+            FULL_PYTEST_PROVIDER, ASSESSMENT_PYTEST_PROVIDER,
+        ]
+        calls = {}
+        current = {}
         monkeypatch.setattr(
             integration_module, "_default_runner",
             lambda argv, cwd: (
-                calls.append(argv)
-                or write_covering_trace_from_argv(argv, plan.batches[0])
+                calls.__setitem__(current["batch"].provider, argv)
+                or write_covering_trace_from_argv(argv, current["batch"])
                 or SimpleNamespace(returncode=0, stdout="ok", stderr="")
             ),
         )
-        receipt_path = tmp_path / "full-receipt.json"
         bundle_path = tmp_path / "full-bundle.json"
         policy_args = cli_base(root, IntegrationPolicy.REQUIRE_FULL_PYTEST)
-        assert integration_module._cli([
-            "execute", *policy_args, "--plan", str(plan_path),
-            "--batch", plan.batches[0].id, "--powershell", sys.executable,
-            "--output", str(receipt_path),
-        ]) == 0
+        receipts = []
+        for batch in plan.batches:
+            current["batch"] = batch
+            receipt_path = tmp_path / f"receipt-{batch.provider}.json"
+            assert integration_module._cli([
+                "execute", *policy_args, "--plan", str(plan_path),
+                "--batch", batch.id, "--powershell", sys.executable,
+                "--output", str(receipt_path),
+            ]) == 0
+            receipts += ["--receipt", str(receipt_path)]
+        full = calls[FULL_PYTEST_PROVIDER]
         # D21: package-wide scope, with the live marker deselected. The T3 path
         # builds its argv through the same helper, so the exclusion is not
         # something a policy can opt out of.
-        assert "Gepetto" in calls[0]
-        assert ("-m", "not live") == tuple(calls[0][calls[0].index("Gepetto") + 1:][:2])
-        assert calls[0][-3:] == ("-q", "-n", "auto")
+        assert "Gepetto" in full
+        assert ("-m", "not live") == tuple(full[full.index("Gepetto") + 1:][:2])
+        assert f"--ignore={WORLD_ROOTS['assessment']}" in full
+        assert full[-3:] == ("-q", "-n", "auto")
+        # ...and the ignored tree runs under the world's own interpreter.
+        assessment = calls[ASSESSMENT_PYTEST_PROVIDER]
+        assert assessment[0] == world.interpreter_identity.rsplit("|", 1)[0]
+        assert WORLD_ROOTS["assessment"] in assessment
         assert integration_module._cli([
             "assemble", *policy_args, "--plan", str(plan_path),
-            "--receipt", str(receipt_path), "--output", str(bundle_path),
+            *receipts, "--output", str(bundle_path),
         ]) == 0
-        assert IntegrationBundle.from_dict(
-            json.loads(bundle_path.read_text(encoding="utf-8"))
-        ).receipts[0].provider == FULL_PYTEST_PROVIDER
+        assert {
+            item.provider for item in IntegrationBundle.from_dict(
+                json.loads(bundle_path.read_text(encoding="utf-8"))
+            ).receipts
+        } == {FULL_PYTEST_PROVIDER, ASSESSMENT_PYTEST_PROVIDER}
 
     def test_candidate_mutation_during_execution_blocks_bundle(
         self, tmp_path, monkeypatch
@@ -453,7 +511,7 @@ class TestProductionBundleCLI:
             "execute", *cli_base(root), "--plan", str(plan_path),
             "--batch", plan.batches[0].id, "--powershell", sys.executable,
             "--output", str(receipt_path),
-        ]) == 1
+        ]) == 2
         receipt_value = ExecutionReceipt.from_dict(
             json.loads(receipt_path.read_text(encoding="utf-8"))
         )
@@ -808,8 +866,9 @@ class TestIntegrationPlanning:
         policy_plan = t3(
             catalog, policy=IntegrationPolicy.REQUIRE_FULL_PYTEST
         )
+        # BL-147 AP-1b: the policy's root run plus its world counterpart.
         assert {batch.provider for batch in policy_plan.batches} == {
-            FULL_PYTEST_PROVIDER
+            FULL_PYTEST_PROVIDER, ASSESSMENT_PYTEST_PROVIDER,
         }
         validate_integration_plan(
             policy_plan, catalog, CANDIDATE,
@@ -872,6 +931,7 @@ class TestIntegrationPlanning:
         import io
         import json
         import time
+
         from Gepetto.E3.quality.member_coverage import node_trace_path, progress_path
 
         plan = t3(catalog, path)
@@ -882,14 +942,16 @@ class TestIntegrationPlanning:
                 if path == "bounded.py":
                     trace = node_trace_path(plan, batch)
                     progress_path(trace).write_text(json.dumps({
-                        "schema": "gepetto-node-progress-v1", "reported": 1,
-                        "collected": 2, "elapsed": 0.1,
+                        "schema": "gepetto-node-progress-v2", "reported": 2,
+                        "completed": 1, "collected": 2, "elapsed": 0.1,
+                        "first_report_epoch": time.time(), "in_flight": [],
+                        "in_flight_count": 0,
                     }), encoding="utf-8")
                     if timing:
                         deadline = time.monotonic() + 8
-                        while "50%" not in stream.getvalue() and time.monotonic() < deadline:
+                        while " 1/2 " not in stream.getvalue() and time.monotonic() < deadline:
                             time.sleep(.02)
-                        assert "1/2 nodes reported" in stream.getvalue()
+                        assert "[*] T3 | " in stream.getvalue() and " | 1/2 | " in stream.getvalue()
                     write_covering_trace_from_argv(argv, batch)
                 return SimpleNamespace(returncode=0, stdout="ok", stderr="")
             return execute_integration_batch(
@@ -903,10 +965,13 @@ class TestIntegrationPlanning:
         quiet = run(False)
         assert stream.getvalue() == ""
         loud = run(True)
-        assert quiet.to_dict() == loud.to_dict()
+        # Phases are measurements (BL-147 AP-5); everything else is identical.
+        assert {k: v for k, v in quiet.to_dict().items() if k not in ("phases", "receipt_digest")} == {
+            k: v for k, v in loud.to_dict().items() if k not in ("phases", "receipt_digest")
+        }
         assert "\r" not in stream.getvalue() and "\x1b" not in stream.getvalue()
         if path == "bounded.py":
-            assert "elapsed" in stream.getvalue() and "[*] node " in stream.getvalue()
+            assert "[*] node " in stream.getvalue()
         else:
             assert "%" not in stream.getvalue() and "nodes reported" not in stream.getvalue()
 
@@ -1022,7 +1087,7 @@ class TestBundleValidation:
             policy=IntegrationPolicy.REQUIRE_FULL_PYTEST,
         )
         assert {batch.provider for batch in plan.batches} == {
-            FULL_PYTEST_PROVIDER, POWERSHELL_SMOKE_PROVIDER,
+            FULL_PYTEST_PROVIDER, POWERSHELL_SMOKE_PROVIDER, ASSESSMENT_PYTEST_PROVIDER,
         }
 
     def test_unsupported_bundle_schema_fails_closed(self, catalog):
@@ -1129,3 +1194,81 @@ class TestIntegrationMarkerDeselection:
         validate_integration_plan(
             plan, extended, CANDIDATE, policy=IntegrationPolicy.REQUIRE_FULL_PYTEST,
         )
+
+
+
+class TestT3UsesTheSharedHelpers:
+    """BL-147 AP-5 (PL R6): one runner, one receipt assembly, one timing block."""
+
+    def test_the_t3_batch_runs_through_the_execution_helpers(self, catalog, tmp_path, monkeypatch):
+        from Gepetto.E3.quality import execution as execution_module
+
+        plan = t3(catalog)
+        batch = plan.batches[0]
+        called: dict[str, int] = {}
+
+        def spy(name):
+            original = getattr(integration_module, name)
+
+            def wrapper(*args, **kwargs):
+                called[name] = called.get(name, 0) + 1
+                return original(*args, **kwargs)
+            monkeypatch.setattr(integration_module, name, wrapper)
+            assert original is getattr(execution_module, name), f"{name} is not the shared one"
+
+        for name in ("provider_launch", "assemble_receipt", "record_timing", "provider_timeout"):
+            spy(name)
+        output = tmp_path / "t3-receipt.json"
+
+        def runner(argv, cwd):
+            write_covering_trace_from_argv(argv, batch)
+            return SimpleNamespace(returncode=0, stdout="t3 ok", stderr="")
+
+        value = execute_integration_batch(
+            plan=plan, catalog=catalog, candidate_fingerprint=CANDIDATE,
+            policy=IntegrationPolicy.OFF, batch_id=batch.id,
+            actual_context=batch.required_context, lane_root=tmp_path / "lane",
+            canonical_python=Path(sys.executable), powershell_path=Path("pwsh.exe"),
+            candidate_probe=lambda: CANDIDATE, runner=runner,
+            timing_db=tmp_path / "timing.sqlite3", receipt_output=output,
+        )
+        assert called == {
+            "provider_launch": 1, "assemble_receipt": 1, "record_timing": 1,
+            "provider_timeout": 1,
+        }
+        assert value.provider_result.outcome is ProviderOutcome.PASS
+        assert "full_output=" in value.provider_result.detail
+        assert "t3 ok" in output.with_suffix(".output.txt").read_text(encoding="utf-8")
+        assert output.with_suffix(".timing.json").is_file(), "T3 now writes its sidecar too"
+        assert [name for name, _s, _us in value.phases][0] == "validate"
+
+    def test_the_default_t3_runner_is_the_bounded_one(self):
+        import inspect
+
+        source = inspect.getsource(integration_module._default_runner)
+        assert "run_bounded(" in source and "subprocess.run(" not in source
+
+    def test_a_t3_timeout_is_blocked_exit_two(self, tmp_path, monkeypatch):
+        from Gepetto.E3.quality import execution as execution_module
+
+        root, _catalog, plan, plan_path = TestProductionBundleCLI.prepare(tmp_path, monkeypatch)
+        script = tmp_path / "slow.py"
+        script.write_text("print('partial', flush=True)\nimport time\ntime.sleep(60)\n",
+                          encoding="utf-8")
+        monkeypatch.setattr(
+            integration_module, "_default_runner",
+            lambda argv, cwd: execution_module.run_bounded(
+                [sys.executable, str(script)], tmp_path, env=None,
+                timeout=execution_module.TimeoutDecision(2.0, "test floor"),
+            ),
+        )
+        output = tmp_path / "timeout-receipt.json"
+        assert integration_module._cli([
+            "execute", *cli_base(root), "--plan", str(plan_path),
+            "--batch", plan.batches[0].id, "--powershell", sys.executable,
+            "--output", str(output),
+        ]) == 2
+        receipt_value = ExecutionReceipt.from_dict(json.loads(output.read_text(encoding="utf-8")))
+        assert receipt_value.provider_result.outcome is ProviderOutcome.EXECUTION_ERROR
+        assert "provider timeout after 2 s" in receipt_value.provider_result.detail
+        assert "partial" in output.with_suffix(".output.txt").read_text(encoding="utf-8")

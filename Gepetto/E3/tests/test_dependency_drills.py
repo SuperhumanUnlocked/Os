@@ -14,8 +14,10 @@
 # Summary: >
 #   Drives the dependency-surface preflight against disposable repositories: a
 #   contract commit authored by master is never charged to the lane, one authored
-#   by the lane is undeclared, a maintenance lane declares the same diff, and the
-#   verdict is measured against origin/master rather than a stale local master.
+#   by the lane is undeclared, a maintenance lane declares the same diff, the
+#   verdict is measured against origin/master rather than a stale local master,
+#   and an Assessment-world contract edit passes while root and device-world
+#   edits are still refused (BL-147 AP-X).
 # DocID: "bl138-ap10-dependency-drills-v1"
 # Visibility: "Visible"
 # Calls: ["Gepetto.E3.DrillHarness"]
@@ -269,3 +271,59 @@ def test_master_authored_dependency_change_is_not_charged_to_the_lane(
         lane.root, "diff", "--name-only", f"{ORIGIN_MASTER}..refs/heads/{branch}"
     ).splitlines()
     assert _verdict(fields, "DEP_SURFACE") == "CLEAN"
+
+
+# --- BL-147 AP-X WO-X-B: the Assessment world does not require Maintenance ---
+#
+# One lane-authored contract edit per world, on a NON-Maintenance branch, read by
+# every consumer of the verdict: `preflight` (the binding guard and its exact
+# refusal), `status` (the projection) and `selfcheck` (production vs the
+# independent plain-Git oracle - AGREE proves both guards carry the exemption).
+
+_WORLD_EDITS = [
+    # (a) the Assessment world declares maintenance_required=False
+    pytest.param("Gepetto/E3/assessment/uv.lock", "CLEAN", id="a-assessment-lock-passes"),
+    # (b) the root world is unchanged
+    pytest.param("uv.lock", "UNDECLARED", id="b-root-lock-refused"),
+    # (c) the device world is unchanged
+    pytest.param("Gepetto/EC/device_agents/uv.lock", "UNDECLARED", id="c-device-lock-refused"),
+]
+
+
+@pytest.mark.parametrize(("contract", "expected"), _WORLD_EDITS)
+def test_world_contract_edit_on_a_feature_lane(
+    lane: DrillRepo, contract: str, expected: str
+) -> None:
+    branch = "Lane9_Feature_BL910_World_Edit"
+    lane.lane_branch(branch)
+    lane.write(contract, "# drill: lane-authored lock edit\nversion = 1\n")
+    lane.commit(f"lane edits {contract}")
+    lane.git(lane.root, "push", "origin", branch)
+    lane.git(lane.root, "switch", RETURN_BRANCH)
+    before = _snapshot(lane)
+
+    preflight = lane.run_dev_lanes("preflight", "-Branch", branch)
+    text = _output(preflight)
+    if expected == "CLEAN":
+        assert preflight.returncode == EXIT_OK, text
+        assert f"[OK] dependency surface CLEAN ({ORIGIN_MASTER}..{branch})" in text
+        assert f"~ {contract}" in text, "the exempt file is still reported as touched"
+        assert "UNDECLARED_DEPENDENCY_MAINTENANCE" not in text
+    else:
+        assert preflight.returncode == EXIT_BLOCKED, text
+        # The refusal reason, verbatim as before this WO.
+        assert (
+            f"[BLOCK] UNDECLARED_DEPENDENCY_MAINTENANCE on {ORIGIN_MASTER}..{branch} "
+            "(use a Lane<n>_Maintenance_... branch)"
+        ) in text
+        assert f"- {contract}" in text
+    _assert_no_mutation(lane, before)
+
+    # `status` and `selfcheck` project checked-out worktrees only.
+    lane.git(lane.root, "switch", branch)
+    assert _verdict(_lane_block(_status(lane), branch), "DEP_SURFACE") == expected
+
+    selfcheck = lane.run_dev_lanes("selfcheck")
+    fields = _fields(selfcheck)
+    assert fields.get("VERDICT") == "AGREE", _output(selfcheck)
+    assert selfcheck.returncode == EXIT_OK, _output(selfcheck)

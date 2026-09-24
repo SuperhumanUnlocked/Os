@@ -201,30 +201,203 @@ function Set-BoundRunId($state) {
     }
 }
 
+# --- bounded external calls (BL-147 AP-5d, PL R6) ----------------------------
+<# Every process this controller starts - git, the canonical python and the T3
+   CLI through it - runs under a declared floor. Expiry kills the child's WHOLE
+   process tree and is a failure of that one call: the control state is never
+   written by the timeout path, so the run stays in the last phase it recorded
+   and its "only way out" (FACT_SHEET section 4) is exactly what it was. The
+   message names that phase and the recovery command.
+
+   Floors, not history: the controller has no timing store of its own, and every
+   one of these calls is either a local git operation, a network git operation, a
+   short python child, or one T3 batch - whose own provider bound (3600 s floor,
+   Gepetto.E3.quality.execution.TIMEOUT_TABLE) is enforced inside the child and
+   sits under this one. #>
+$DRIVER_TIMEOUTS = [ordered]@{
+    'git'             = 120    # local git: rev-parse, switch, merge, commit, branch, write-tree, hook run
+    'git-network'     = 300    # fetch, push, ls-remote - a remote that stops answering
+    'python'          = 600    # provenance, dep_surface, fingerprint, T3 plan / assemble / validate
+    'python-t3-batch' = 5400   # one T3 batch: provider bound (3600 s floor) + 900 s margin + slack
+}
+$GIT_NETWORK_VERBS = @('fetch', 'push', 'ls-remote', 'pull')
+$EXIT_CHILD_TIMEOUT = 124
+<# After the child exits, a grandchild that inherited its pipes can keep them open
+   indefinitely. The child's own exit is the verdict; this is how long its last
+   buffered lines are still waited for. #>
+$CHILD_DRAIN_SECONDS = 2
+$script:GitExecutable = ''
+
+function Get-GitExecutable {
+    if (-not $script:GitExecutable) {
+        $found = @(Get-Command -Name 'git' -CommandType Application -ErrorAction SilentlyContinue)
+        if ($found.Count -eq 0) { throw 'git is not on PATH' }
+        $script:GitExecutable = $found[0].Source
+    }
+    return $script:GitExecutable
+}
+
+function Stop-ProcessTree([int]$RootId) {
+    <# Kill a child and EVERY process below it. The descendants are enumerated
+       from one Win32_Process snapshot BEFORE anything is killed: .NET's
+       Process.Kill($true) walks the tree while killing it and was measured
+       leaving a grandchild alive (a venv python launcher and the interpreter it
+       started), because a killed parent's children are no longer found through
+       it. Returns how many processes the tree held. #>
+    $table = @(Get-CimInstance -ClassName Win32_Process -Property ProcessId, ParentProcessId `
+        -ErrorAction SilentlyContinue)
+    $tree = New-Object System.Collections.Generic.List[int]
+    $tree.Add($RootId)
+    for ($index = 0; $index -lt $tree.Count; $index++) {
+        foreach ($row in $table) {
+            $id = [int]$row.ProcessId
+            if ([int]$row.ParentProcessId -eq $tree[$index] -and $id -ne $tree[$index] -and -not $tree.Contains($id)) {
+                $tree.Add($id)
+            }
+        }
+    }
+    foreach ($id in $tree) {
+        try { Stop-Process -Id $id -Force -ErrorAction Stop } catch { }
+    }
+    return $tree.Count
+}
+
+function Write-TimeoutRecovery([string]$Site, [string]$What, [int]$Limit) {
+    <# Phase-safe by construction: nothing here writes the control state. The
+       phase is read raw, never through Read-ControlState, because this runs from
+       inside other commands and must not be able to end the process itself. #>
+    Write-Bad "TIMEOUT: $What exceeded $Limit s (declared floor '$Site'); its process tree was killed"
+    $phase = $PHASE_IDLE
+    try {
+        if ($script:StatePath -and (Test-Path -LiteralPath $script:StatePath)) {
+            $raw = Get-Content -LiteralPath $script:StatePath -Raw | ConvertFrom-Json
+            if ($null -ne $raw.PSObject.Properties['phase']) { $phase = [string]$raw.phase }
+        }
+    } catch {
+        $phase = 'unreadable'
+    }
+    Write-Host "        The run was not advanced by this call; it is still at phase '$phase'." -ForegroundColor Yellow
+    Write-Host "        Recovery: .\tools\dev-lanes.ps1 status -RepoRoot $script:Root" -ForegroundColor White
+    Write-Host '        then the continuation that phase names (FACT_SHEET section 4), or' -ForegroundColor Yellow
+    Write-Host "        .\tools\dev-lanes.ps1 recover resume -RepoRoot $script:Root -Apply   once this process has exited." -ForegroundColor White
+}
+
+function Invoke-BoundedProcess {
+    <#
+        Start one child with its output captured line by line in arrival order,
+        under the declared floor for -Site. -OnLine sees each line as it arrives
+        (the T3 relay); the lines are also returned. On expiry the child's whole
+        tree is killed and Code is $EXIT_CHILD_TIMEOUT.
+
+        stdin is closed: a child that waits for input (a credential prompt, a
+        pager) gets EOF instead of the operator's console - a question nobody
+        can see is a hang, not an interaction.
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]$FilePath,
+        [string[]]$Arguments = @(),
+        [Parameter(Mandatory = $true)][string]$Site,
+        [scriptblock]$OnLine = $null,
+        [string]$Label = ''
+    )
+    $limit = [int]$DRIVER_TIMEOUTS[$Site]
+    if ($limit -le 0) { throw "no declared timeout for driver site '$Site'" }
+    $info = New-Object System.Diagnostics.ProcessStartInfo
+    $info.FileName = $FilePath
+    foreach ($argument in $Arguments) { [void]$info.ArgumentList.Add([string]$argument) }
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardInput = $true
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    $info.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+    $info.StandardErrorEncoding = [System.Text.Encoding]::UTF8
+    if ($Site.StartsWith('python')) { $info.Environment['PYTHONIOENCODING'] = 'utf-8' }
+    $location = Get-Location
+    if ($location.Provider.Name -eq 'FileSystem') { $info.WorkingDirectory = $location.ProviderPath }
+
+    $process = [System.Diagnostics.Process]::Start($info)
+    try { $process.StandardInput.Close() } catch { }
+    $lines = New-Object System.Collections.Generic.List[string]
+    $streams = @(
+        [pscustomobject]@{ Reader = $process.StandardOutput; Task = $null; Done = $false },
+        [pscustomobject]@{ Reader = $process.StandardError; Task = $null; Done = $false }
+    )
+    foreach ($stream in $streams) { $stream.Task = $stream.Reader.ReadLineAsync() }
+    $clock = [System.Diagnostics.Stopwatch]::StartNew()
+    $exitSeen = -1.0
+    $timedOut = $false
+    while ($true) {
+        $open = @($streams | Where-Object { -not $_.Done })
+        if ($open.Count -eq 0) { break }
+        $tasks = [System.Threading.Tasks.Task[]]@($open | ForEach-Object { $_.Task })
+        [void][System.Threading.Tasks.Task]::WaitAny($tasks, 100)
+        $progress = $false
+        foreach ($stream in $open) {
+            if (-not $stream.Task.IsCompleted) { continue }
+            $progress = $true
+            $line = $null
+            try { $line = $stream.Task.Result } catch { $line = $null }
+            if ($null -eq $line) {
+                $stream.Done = $true
+                continue
+            }
+            $lines.Add($line)
+            if ($null -ne $OnLine) { & $OnLine $line }
+            $stream.Task = $stream.Reader.ReadLineAsync()
+        }
+        if ($progress) { continue }
+        $elapsed = $clock.Elapsed.TotalSeconds
+        if ($process.HasExited) {
+            if ($exitSeen -lt 0) { $exitSeen = $elapsed }
+            elseif ($elapsed - $exitSeen -gt $CHILD_DRAIN_SECONDS) { break }
+        } elseif ($elapsed -gt $limit) {
+            $timedOut = $true
+            break
+        }
+    }
+    if (-not $timedOut) {
+        $remainingMs = [int][math]::Max(1, ($limit - $clock.Elapsed.TotalSeconds) * 1000)
+        if (-not $process.WaitForExit($remainingMs)) { $timedOut = $true }
+    }
+    $code = $EXIT_CHILD_TIMEOUT
+    if ($timedOut) {
+        $null = Stop-ProcessTree $process.Id
+        $null = $process.WaitForExit(30000)
+        $what = $Label
+        if (-not $what) { $what = (@([System.IO.Path]::GetFileName($FilePath)) + $Arguments) -join ' ' }
+        Write-TimeoutRecovery $Site $what $limit
+        $lines.Add("TIMEOUT: $what exceeded $limit s; process tree killed")
+    } else {
+        $code = $process.ExitCode
+    }
+    $process.Dispose()
+    return [pscustomobject]@{ Code = $code; Lines = @($lines); TimedOut = $timedOut }
+}
+
 function Invoke-Git {
     <# Read or write git in $script:Root, or in -At for a linked worktree.
-       Returns stdout; throws on failure unless -AllowFail. Never called with a
+       Returns the output; throws on failure unless -AllowFail. Never called with a
        forbidden verb.
 
        -At exists because worktree-local facts (HEAD, the index, porcelain
        status) are NOT shared between worktrees: asking the primary lane about
        lane 2's dirtiness answers the wrong question. Refs are shared, so ref
-       reads stay on $script:Root. #>
+       reads stay on $script:Root.
+
+       Bounded (PL R6): network verbs under 'git-network', everything else under
+       'git'. git reports progress on stderr ("Switched to branch ..."), so only
+       the exit code decides success; both streams are returned, in arrival
+       order, as they always were. #>
     param([string[]]$GitArgs, [switch]$AllowFail, [string]$At = '')
-    # git reports progress on stderr ("Switched to branch ..."); with
-    # ErrorActionPreference=Stop PowerShell would promote that to a terminating
-    # error. Only the exit code decides success here.
-    $previous = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
-    try {
-        $cwd = $script:Root
-        if ($At) { $cwd = $At }
-        $out = & git -C $cwd @GitArgs 2>&1
-        $code = $LASTEXITCODE
-    } finally {
-        $ErrorActionPreference = $previous
-    }
-    $text = ($out | Out-String)
+    $cwd = $script:Root
+    if ($At) { $cwd = $At }
+    $site = 'git'
+    if ($GitArgs.Count -gt 0 -and $GIT_NETWORK_VERBS -ccontains $GitArgs[0]) { $site = 'git-network' }
+    $run = Invoke-BoundedProcess -FilePath (Get-GitExecutable) -Arguments (@('-C', $cwd) + $GitArgs) `
+        -Site $site -Label ('git ' + ($GitArgs -join ' '))
+    $code = $run.Code
+    $text = (@($run.Lines) -join "`n")
     if ($code -ne 0 -and -not $AllowFail) {
         throw ("git " + ($GitArgs -join ' ') + " failed (exit $code): " + $text.Trim())
     }
@@ -718,7 +891,7 @@ function Invoke-CanonicalPython {
         Returns the child's exit code and its output; every caller decides what a
         non-zero code means for the step it was running.
     #>
-    param([string[]]$Arguments, [switch]$Quiet)
+    param([string[]]$Arguments, [switch]$Quiet, [string]$Site = 'python')
     $py = Resolve-CanonicalPython
     if (-not (Test-Path -LiteralPath $py -PathType Leaf)) {
         Write-Bad "canonical python not found ($py)"
@@ -732,31 +905,29 @@ function Invoke-CanonicalPython {
     } else {
         $env:PYTHONPATH = $script:Root
     }
-    $previous = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
+    # Relay each line as it arrives while retaining the same captured output
+    # for callers. Write-Host uses the information stream, never the return.
+    $relay = $null
+    if (-not $Quiet) {
+        $relay = {
+            param([string]$text)
+            $color = if ($text -match '^\[(BLOCKED|BLOCK|FAIL)\]') { 'Red' }
+                elseif ($text -match '^\[(WARN|ERROR|!)\]') { 'Yellow' }
+                elseif ($text -match '^(PASS:|OUTCOME=PASS$|\[OK\])') { 'Green' }
+                elseif ($text -match '^OUTCOME=(FAIL|BLOCKED)$') { 'Red' }
+                elseif ($text -match '^OUTCOME=EXECUTION_ERROR$') { 'Yellow' }
+                else { 'Gray' }
+            Write-Host "      $text" -ForegroundColor $color
+        }
+    }
     try {
-        # Relay each line while retaining the same captured output for callers.
-        # Write-Host uses the information stream, so it does not enter $out.
-        $out = @(& $py @Arguments 2>&1 | ForEach-Object {
-            if (-not $Quiet) {
-                $text = [string]$_
-                $color = if ($text -match '^\[(BLOCKED|BLOCK|FAIL)\]') { 'Red' }
-                    elseif ($text -match '^\[(WARN|ERROR|!)\]') { 'Yellow' }
-                    elseif ($text -match '^(PASS:|OUTCOME=PASS$|\[OK\])') { 'Green' }
-                    elseif ($text -match '^OUTCOME=(FAIL|BLOCKED)$') { 'Red' }
-                    elseif ($text -match '^OUTCOME=EXECUTION_ERROR$') { 'Yellow' }
-                    else { 'Gray' }
-                Write-Host "      $text" -ForegroundColor $color
-            }
-            $_
-        })
-        $code = $LASTEXITCODE
+        $run = Invoke-BoundedProcess -FilePath $py -Arguments $Arguments -Site $Site -OnLine $relay `
+            -Label ('python ' + ((@($Arguments) | Select-Object -First 4) -join ' '))
     } finally {
-        $ErrorActionPreference = $previous
         if ($hadPath) { $env:PYTHONPATH = $previousPath }
         else { Remove-Item Env:\PYTHONPATH -ErrorAction SilentlyContinue }
     }
-    return [pscustomobject]@{ Code = $code; Lines = @($out) }
+    return [pscustomobject]@{ Code = $run.Code; Lines = @($run.Lines) }
 }
 
 function Get-CandidateFingerprint {
@@ -1056,4 +1227,167 @@ function Write-FetchEvidenceField([switch]$Fresh) {
     } else {
         Write-Field 'FETCH_EVIDENCE' 'none - remote-relative verdicts are UNVERIFIED_FRESHNESS'
     }
+}
+
+# ============================================================================
+# return position - where a parked worktree goes back to (BL-147 AP-5d, PL R3)
+# ============================================================================
+<# `park` used to record its vacated branch in the run archive and never read it
+   again, so a parked primary had no way back that did not go through hand-run
+   git. The record below is what closes that: written when a park closes, read by
+   every command that may start from a parked worktree, and never trusted past
+   what it can prove about itself.
+
+   It lives in THIS worktree's own git dir (not the common dir): the position is a
+   fact of one worktree, a linked lane's park must not be read by the primary, and
+   the file is outside every worktree so no porcelain, fingerprint or source
+   identity ever sees it. No registry: one small file per parked worktree, gone
+   when the worktree leaves the parked position through this tool. #>
+$PARK_RECORD_NAME = 'gepetto-park-record.json'
+$PARK_RECORD_SCHEMA = 1
+$RETURN_KIND_BRANCH = 'branch'
+$RETURN_KIND_PARKED = 'parked'
+$RETURN_KIND_DETACHED = 'detached'
+
+function Get-ParkRecordPath {
+    return (Join-Path (Get-WorktreeGitDir) $PARK_RECORD_NAME)
+}
+
+function Write-ParkRecord([string]$ParkedSha, [string]$ReturnBranch, [string]$RunId) {
+    <# The return branch's own tip and its upstream's tip are recorded beside it,
+       so a later command can tell "still where it was left" from "moved since",
+       locally or on the remote - staleness is detected, never repaired here. #>
+    $returnTip = ''
+    $upstreamTip = ''
+    if ($ReturnBranch) {
+        $returnTip = Get-RefSha ('refs/heads/' + $ReturnBranch)
+        $upstreamTip = Get-RefSha ('refs/remotes/' + $Remote + '/' + $ReturnBranch)
+    }
+    $record = [ordered]@{
+        schema_version      = $PARK_RECORD_SCHEMA
+        run_id              = $RunId
+        parked_sha          = $ParkedSha
+        return_branch       = $ReturnBranch
+        return_tip          = $returnTip
+        return_upstream_tip = $upstreamTip
+        recorded            = (Get-UtcStamp)
+    }
+    Write-DurableFile (Get-ParkRecordPath) ((ConvertTo-Json -InputObject $record -Depth 3) + [Environment]::NewLine)
+    Write-Field 'PARK_RECORD' ("parked $ParkedSha, returns to '" + $ReturnBranch + "'")
+}
+
+function Read-ParkRecord {
+    <# $null for no record. A record this build cannot read is reported and
+       treated as absent - it is a hint about where to return, never a lock, so an
+       unreadable one must not strand the worktree. #>
+    $path = Get-ParkRecordPath
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $null }
+    try {
+        $record = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+    } catch {
+        Write-Warn "park record unreadable, ignored: $path"
+        return $null
+    }
+    foreach ($key in @('schema_version', 'parked_sha', 'return_branch', 'return_tip', 'return_upstream_tip')) {
+        if ($null -eq $record.PSObject.Properties[$key]) {
+            Write-Warn "park record lacks '$key', ignored: $path"
+            return $null
+        }
+    }
+    if ([int]$record.schema_version -ne $PARK_RECORD_SCHEMA) {
+        Write-Warn "park record schema $($record.schema_version) is not understood, ignored: $path"
+        return $null
+    }
+    return $record
+}
+
+function Remove-ParkRecord {
+    $path = Get-ParkRecordPath
+    if (Test-Path -LiteralPath $path) {
+        Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Get-ReturnPosition {
+    <#
+        Where THIS worktree stands and where it returns, proven from live git:
+
+          branch    HEAD is on a branch - the ordinary case, nothing recorded.
+          parked    HEAD is detached exactly where a park record put it; the
+                    record's return branch is where the worktree goes back.
+          detached  HEAD is detached with no record, or not where the record put
+                    it. Nothing is guessed: Problems says why.
+
+        Stale lists what moved since the park - the return branch locally, or its
+        upstream on the remote - each with its recovery command. It is reported,
+        never repaired: a moved return branch is somebody's work.
+    #>
+    $position = [pscustomobject]@{
+        Kind         = $RETURN_KIND_DETACHED
+        Branch       = ''
+        Head         = (Get-RefSha 'HEAD')
+        ParkedSha    = ''
+        ReturnBranch = ''
+        Problems     = @()
+        Stale        = @()
+    }
+    $branch = Get-CheckedOutBranch
+    if ($branch) {
+        $position.Kind = $RETURN_KIND_BRANCH
+        $position.Branch = $branch
+        return $position
+    }
+    $record = Read-ParkRecord
+    if ($null -eq $record) {
+        $position.Problems += ("HEAD is detached at $($position.Head) and no park record says where " +
+                               'this worktree returns')
+        return $position
+    }
+    if ([string]$record.parked_sha -cne $position.Head) {
+        $position.Problems += ("HEAD is detached at $($position.Head), not at $($record.parked_sha) where " +
+                               'the park left it - out-of-band movement is never adopted')
+        return $position
+    }
+    $position.Kind = $RETURN_KIND_PARKED
+    $position.ParkedSha = $position.Head
+    $returnBranch = ([string]$record.return_branch).Trim()
+    if (-not $returnBranch) { return $position }
+    $live = Get-RefSha ('refs/heads/' + $returnBranch)
+    if (-not $live) {
+        $position.Stale += ("return branch '$returnBranch' no longer exists (retired?) - " +
+                            'the worktree has no branch to return to; assign a new one')
+        return $position
+    }
+    $position.ReturnBranch = $returnBranch
+    if ($live -cne [string]$record.return_tip) {
+        $position.Stale += ("'$returnBranch' moved locally since the park ($($record.return_tip) -> $live); " +
+                            "inspect it: git -C $script:Root log --oneline $($record.return_tip)..$returnBranch")
+    }
+    $upstream = Get-RefSha ('refs/remotes/' + $Remote + '/' + $returnBranch)
+    $recordedUpstream = [string]$record.return_upstream_tip
+    if ($recordedUpstream -and $upstream -cne $recordedUpstream) {
+        if (-not $upstream) {
+            $position.Stale += "$Remote/$returnBranch is gone since the park (it was $recordedUpstream)"
+        } else {
+            $position.Stale += ("$Remote/$returnBranch moved since the park ($recordedUpstream -> $upstream); " +
+                                "bring the local branch level first: git -C $script:Root fetch $Remote ${returnBranch}:${returnBranch}")
+        }
+    }
+    return $position
+}
+
+function Write-ReturnPosition($position) {
+    <# One rendering for every consumer, so a parked worktree reads the same
+       whichever command is standing in it. #>
+    switch ($position.Kind) {
+        $RETURN_KIND_BRANCH { Write-Field 'RETURN_POSITION' "on '$($position.Branch)'" }
+        $RETURN_KIND_PARKED {
+            $to = $position.ReturnBranch
+            if (-not $to) { $to = '(no return branch recorded)' }
+            Write-Field 'RETURN_POSITION' "parked at $($position.ParkedSha), returns to $to"
+        }
+        default { Write-Field 'RETURN_POSITION' "detached at $($position.Head), no valid park record" }
+    }
+    foreach ($problem in @($position.Problems)) { Write-Bad "RETURN_POSITION - $problem" }
+    foreach ($stale in @($position.Stale)) { Write-Warn "RETURN_STALE - $stale" }
 }

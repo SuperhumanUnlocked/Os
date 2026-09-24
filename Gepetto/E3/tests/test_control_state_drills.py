@@ -173,10 +173,14 @@ def test_the_common_block_is_exactly_the_declared_shape(lane: DrillRepo) -> None
     # a sibling instead of reshaping anything above it. The four orchestration
     # fields are written by `prepare` too (as null/'prepare'), so the shape does
     # not depend on which entry point opened the run.
+    # BL-147 AP-5d: `return_position` / `return_sha` say where abort and release
+    # put the worktree back - its branch, or the SHA a park left it at.
     assert set(state["integrate"]) == {
         "lane", "branch", "return_branch", "candidate", "plan", "policy", "batches",
         "entry", "execution_owner", "payload_root", "bundle",
+        "return_position", "return_sha",
     }
+    assert state["integrate"]["return_position"] == "branch"
     assert state["integrate"]["entry"] == "prepare"
     assert state["integrate"]["bundle"] is None
     assert state["owner"]["host"] == current_owner().host
@@ -622,3 +626,95 @@ def test_a_dead_owner_with_unexpected_git_residue_is_still_refused(
     assert result.returncode == EXIT_BLOCKED, text
     assert "live merge/index state 'CLEAN' is not the 'MERGING'" in text
     assert "never adopted" in text
+
+
+# --- BL-147 AP-5d (PL R6): every driver call has a floor ---------------------
+
+_HUNG_CHILD = """
+import pathlib, subprocess, sys, time
+grandchild = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+pathlib.Path(sys.argv[1]).write_text(str(grandchild.pid))
+print("partial-line", flush=True)
+time.sleep(120)
+"""
+
+
+def _driver_timeouts() -> dict[str, int]:
+    """The declared table, read off the source the controller dot-sources."""
+    import re
+
+    from Gepetto.E3.tests.drill_harness import LANE_ROOT
+
+    text = (LANE_ROOT / "tools" / "dev-lanes.core.ps1").read_text(encoding="utf-8")
+    block = re.search(r"\$DRIVER_TIMEOUTS = \[ordered\]@\{(.*?)\n\}", text, re.S)
+    assert block, "dev-lanes.core.ps1 declares no driver timeout table"
+    return {key: int(value) for key, value in re.findall(r"'([a-z0-9-]+)'\s*=\s*(\d+)", block.group(1))}
+
+
+def test_the_driver_timeout_table_declares_a_floor_for_every_site() -> None:
+    table = _driver_timeouts()
+    assert set(table) == {"git", "git-network", "python", "python-t3-batch"}
+    assert all(value > 0 for value in table.values())
+    # One T3 batch runs its own provider bound (3600 s floor) inside the child;
+    # the driver's bound sits above it, so the inner one always fires first.
+    assert table["python-t3-batch"] > 3600
+    assert table["git-network"] >= table["git"]
+
+
+def test_a_hung_child_is_killed_with_its_tree_and_the_run_keeps_its_phase(
+    lane: DrillRepo,
+) -> None:
+    """The bounded runner the controller starts every process through, driven
+    with ONE floor shrunk to two seconds - by the drill, in its own PowerShell
+    child, after dot-sourcing the real core. The child spawns a grandchild and
+    hangs: both die, the output that was written is kept, the recovery command
+    names the phase the run was left in, and the control state is untouched."""
+    import subprocess
+    import sys
+
+    from Gepetto.E3.tests.drill_harness import LANE_ROOT, PWSH, process_gone
+
+    lane.write_integrate_state(branch=TARGET, return_branch=RETURN_BRANCH, phase="VERIFIED")
+    state_before = lane.control_state_path().read_bytes()
+    script = lane.base / "hung.py"
+    script.write_text(_HUNG_CHILD, encoding="utf-8")
+    marker = lane.base / "grandchild.pid"
+    tools = (LANE_ROOT / "tools").as_posix()
+    command = "; ".join([
+        "Set-StrictMode -Version 2.0",
+        "$ErrorActionPreference = 'Stop'",
+        "$Remote = 'origin'; $MasterRef = 'master'",
+        f". '{tools}/dev-lanes.core.ps1'",
+        f". '{tools}/dev-lanes.status.ps1'",
+        f"$script:Root = '{lane.root.as_posix()}'",
+        f"$script:StatePath = '{lane.control_state_path().as_posix()}'",
+        "$DRIVER_TIMEOUTS['python'] = 2",
+        (f"$run = Invoke-BoundedProcess -FilePath '{Path(sys.executable).as_posix()}' "
+         f"-Arguments @('{script.as_posix()}', '{marker.as_posix()}') -Site 'python' -Label 'drill child'"),
+        "Write-Host \"CODE=$($run.Code) TIMEDOUT=$($run.TimedOut)\"",
+        "Write-Host (\"LINES=\" + ($run.Lines -join '|'))",
+    ])
+    result = subprocess.run(
+        [str(PWSH), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+         "-Command", command],
+        capture_output=True, text=True, cwd=str(lane.root), env=lane.env, timeout=120,
+    )
+    text = result.stdout + result.stderr
+
+    assert "CODE=124 TIMEDOUT=True" in text, text
+    assert "partial-line" in text, "what the child wrote before the kill is kept"
+    assert "TIMEOUT: drill child exceeded 2 s (declared floor 'python')" in text
+    assert "it is still at phase 'VERIFIED'" in text
+    assert f"recover resume -RepoRoot {lane.root.as_posix()}" in text.replace("\\", "/")
+    assert lane.control_state_path().read_bytes() == state_before, "the timeout path never writes the run"
+
+    pid = int(marker.read_text(encoding="utf-8"))
+    assert process_gone(pid), f"grandchild {pid} survived the tree kill"
+
+
+def test_a_fast_child_is_unaffected_by_the_bound(lane: DrillRepo) -> None:
+    """The ordinary case the bound must not change: output and exit code, both
+    streams, in arrival order."""
+    result = lane.run_dev_lanes("status")
+    assert result.returncode == EXIT_OK, _output(result)
+    assert "TIMEOUT:" not in _output(result)

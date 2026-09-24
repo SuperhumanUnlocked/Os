@@ -29,6 +29,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import tempfile
 from collections.abc import Sequence
 from pathlib import Path
@@ -36,7 +37,9 @@ from typing import NamedTuple
 
 from .catalog import FULL_PYTEST_PROVIDER, PYTEST_PROVIDER
 from .catalog_devinfra import ELEVATED_PYTEST_PROVIDER
-from .contracts import EvidencePlan, ProviderBatch, ProviderOutcome
+from .contracts import (
+    EvidencePlan, ExecutionContext, PrivilegeLevel, ProviderBatch, ProviderOutcome,
+)
 from .gepetto_node_trace import (
     OUTCOMES,
     PASSED,
@@ -48,17 +51,48 @@ from .gepetto_node_trace import (
     progress_path,
 )
 from .identity import ContractError
+from .worlds import WORLD_MEMBER_PREFIXES, WORLD_PROVIDERS
 
 PLUGIN_DIR = Path(__file__).resolve().parent
 PYTEST_FAMILY_PROVIDERS = frozenset({
     PYTEST_PROVIDER, ELEVATED_PYTEST_PROVIDER, FULL_PYTEST_PROVIDER,
+    # BL-147 AP-1b: a dependency world runs pytest too, under its own interpreter.
+    *WORLD_PROVIDERS,
 })
 _ELEVATED_PREFIX = "pytest-elevated:"
 _PYTEST_PREFIX = "pytest:"
+#: Every member-id prefix that names a pytest selector. Each carries its colon,
+#: so no prefix is a prefix of another and the order is immaterial.
+_PYTEST_FAMILY_PREFIXES: tuple[str, ...] = (
+    _PYTEST_PREFIX, _ELEVATED_PREFIX,
+    *(f"{prefix}:" for prefix in WORLD_MEMBER_PREFIXES.values()),
+)
+
+
+#: BL-147 AP-4 WO-4-D (PL R3). A batch's FAIL/ERROR traces are RETAINED_ON_FAIL:
+#: the newest this many per lane key survive for diagnosis, and the next run of
+#: that lane key prunes the rest (`prepare_node_trace`). Three, the gate-timing
+#: window: enough to compare a failure with the two runs before it.
+RETAINED_FAIL_TRACES = 3
+NODE_TRACE_ROOT = "gepetto-node-trace"
+_LANE_ID = re.compile(r"[A-Za-z0-9_.-]+")
+
+
+def lane_key(context: ExecutionContext) -> str:
+    """`lane-<id>[-elevated]`: the per-lane, per-privilege subtree of a shared
+    temp root (BL-147 AP-4 WO-4-D, PL R4). Lane- and privilege-separated for the
+    reason `lane-exec` separates its basetemps: a concurrent gate on another lane
+    writes into its own subtree, which this lane's bracket excludes by rule, and
+    an elevated run never leaves a file a standard run must prune.
+    """
+    if not _LANE_ID.fullmatch(context.lane_id) or context.lane_id in (".", ".."):
+        raise ContractError(f"lane id {context.lane_id!r} cannot key a temp subtree")
+    elevated = context.privilege is PrivilegeLevel.ELEVATED
+    return f"lane-{context.lane_id}" + ("-elevated" if elevated else "")
 
 
 def node_trace_path(plan: EvidencePlan, batch: ProviderBatch) -> Path:
-    """External trace path derived from plan digest and batch identity.
+    """External trace path derived from plan digest, batch identity and lane.
 
     The same identities already travel with an elevated T3 run (plan file +
     batch id in control state). Nothing extra is transcribed across shells.
@@ -68,9 +102,50 @@ def node_trace_path(plan: EvidencePlan, batch: ProviderBatch) -> Path:
         raise ContractError(f"provider batch {batch.id!r} has no deterministic identity token")
     return (
         Path(tempfile.gettempdir())
-        / "gepetto-node-trace"
+        / NODE_TRACE_ROOT
+        / lane_key(batch.required_context)
         / f"{plan.plan_digest[-16:]}-{token}.nodeids"
     )
+
+
+def _trace_group(path: Path) -> str | None:
+    """The `<x>.nodeids` a trace file or companion belongs to."""
+    name = path.name
+    if name.endswith(".nodeids"):
+        return name
+    head, marker, _tail = name.partition(".nodeids.")
+    return head + ".nodeids" if marker else None
+
+
+def prune_retained_traces(directory: Path, keep: int = RETAINED_FAIL_TRACES,
+                          current: str | None = None) -> tuple[Path, ...]:
+    """Keep the newest `keep` trace groups in one lane subtree; remove the rest.
+
+    Producer-owned and exact: only files that belong to a `<x>.nodeids` group are
+    touched, anything else in the subtree is left for its owner. A file this
+    privilege cannot remove is left, never an error -- retention is bounded by
+    the next run that can, not enforced by failing a gate.
+    """
+    if not directory.is_dir():
+        return ()
+    groups: dict[str, list[Path]] = {}
+    for path in directory.iterdir():
+        group = _trace_group(path)
+        if group is not None and group != current and path.is_file():
+            groups.setdefault(group, []).append(path)
+
+    def newest(group: str) -> float:
+        return max(item.stat().st_mtime for item in groups[group])
+
+    removed = []
+    for group in sorted(groups, key=newest, reverse=True)[max(keep, 0):]:
+        for path in groups[group]:
+            try:
+                path.unlink()
+                removed.append(path)
+            except OSError:
+                pass
+    return tuple(removed)
 
 
 def trace_plugin_argv(plan: EvidencePlan, batch: ProviderBatch) -> tuple[str, ...]:
@@ -93,6 +168,9 @@ def prepare_node_trace(plan: EvidencePlan, batch: ProviderBatch) -> Path | None:
         return None
     path = node_trace_path(plan, batch)
     path.parent.mkdir(parents=True, exist_ok=True)
+    # RETAINED_ON_FAIL (WO-4-D): this run is the next same-lane run, so it bounds
+    # what earlier FAIL/ERROR runs left before adding its own.
+    prune_retained_traces(path.parent, current=path.name)
     if path.is_file():
         path.unlink()
     for shard in path.parent.glob(path.name + ".shard.*"):
@@ -144,15 +222,13 @@ def trace_path_from_argv(argv: Sequence[str]) -> Path | None:
 
 
 def member_selector(member_id: str) -> str:
-    """Strip the provider prefix. Elevated must be tested before ``pytest:``."""
-    if member_id.startswith(_ELEVATED_PREFIX):
-        selector = member_id[len(_ELEVATED_PREFIX):]
-    elif member_id.startswith(_PYTEST_PREFIX):
-        selector = member_id[len(_PYTEST_PREFIX):]
-    else:
+    """Strip the provider prefix (plain, elevated, or a dependency world's)."""
+    prefix = next((p for p in _PYTEST_FAMILY_PREFIXES if member_id.startswith(p)), None)
+    if prefix is None:
         raise ContractError(
             f"member {member_id!r} is not a pytest-family selector"
         )
+    selector = member_id[len(prefix):]
     if not selector:
         raise ContractError(f"member {member_id!r} has an empty selector")
     return selector.replace("\\", "/")
@@ -181,8 +257,7 @@ def member_selectors(batch: ProviderBatch) -> tuple[str, ...]:
     return tuple(
         member_selector(item.member_id)
         for item in batch.members
-        if item.member_id.startswith(_ELEVATED_PREFIX)
-        or item.member_id.startswith(_PYTEST_PREFIX)
+        if item.member_id.startswith(_PYTEST_FAMILY_PREFIXES)
     )
 
 
@@ -364,6 +439,47 @@ def load_trace_progress(path: Path) -> tuple[int, int, float]:
     return (max(0, reported), max(0, collected), elapsed or 0.0)
 
 
+class LiveProgress(NamedTuple):
+    """What the live line may say about a running invocation (BL-147 AP-5, R2).
+
+    `completed` counts call/teardown reports, never setup; `in_flight` names the
+    oldest nodes still running with their wall-clock start (epoch seconds);
+    `first_report_epoch` is None until the first node reported, which is how a
+    reader tells collection from execution.
+    """
+
+    reported: int
+    completed: int
+    collected: int
+    in_flight: tuple[tuple[str, float], ...]
+    in_flight_count: int
+    first_report_epoch: float | None
+
+
+def load_live_progress(path: Path) -> LiveProgress | None:
+    """The v2 progress file, or None. Best-effort and never raising, like
+    `load_trace_progress`: it is read while the child is writing it."""
+    try:
+        raw = json.loads(progress_path(path).read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(raw, dict) or raw.get("schema") != PROGRESS_SCHEMA:
+        return None
+    counts = [raw.get(key) for key in ("reported", "completed", "collected", "in_flight_count")]
+    if not all(isinstance(item, int) and not isinstance(item, bool) for item in counts):
+        return None
+    flight: list[tuple[str, float]] = []
+    for item in raw.get("in_flight") or []:
+        if (isinstance(item, list) and len(item) == 2 and isinstance(item[0], str)
+                and _finite(item[1]) is not None):
+            flight.append((item[0], float(item[1])))
+    first = raw.get("first_report_epoch")
+    return LiveProgress(
+        max(0, counts[0]), max(0, counts[1]), max(0, counts[2]), tuple(flight),
+        max(0, counts[3]), float(first) if _finite(first) is not None else None,
+    )
+
+
 def require_bound_member_coverage(plan: EvidencePlan, batch: ProviderBatch) -> None:
     """Refuse PASS when a bound member reported no node, or only skipped ones.
 
@@ -461,10 +577,7 @@ def plant_member_stubs(lane_root: Path) -> None:
                         encoding="utf-8",
                     )
                 continue
-            if not (
-                member_id.startswith(_ELEVATED_PREFIX)
-                or member_id.startswith(_PYTEST_PREFIX)
-            ):
+            if not member_id.startswith(_PYTEST_FAMILY_PREFIXES):
                 continue
             selector = member_selector(member_id)
             path_part, _, rest = selector.partition("::")

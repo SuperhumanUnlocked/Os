@@ -32,14 +32,14 @@ LIVE_PROPERTIES = ({'node': 'Gepetto/Epoptis/dependency_reporting/live_tests/tes
   'disposition': 'UNIQUE_MATERIAL',
   'reason': 'Normal argv guards and offline success do not fingerprint the complete real reporter run.'},
  {'node': 'Gepetto/Epoptis/dependency_reporting/live_tests/test_live_smoke.py::test_live_run_observes_both_worlds_with_three_checks_each',
-  'property': 'The assembled report contains both declared worlds, three distinct checks and interpreter '
+  'property': 'The assembled report contains every declared world, three distinct checks and interpreter '
               'observations separate from pins.',
   'owner': 'E3',
   'family': 'epoptis.dependency_reporting',
   'normal_evidence': ('Gepetto/Epoptis/dependency_reporting/tests/test_world_state.py::test_a_conforming_environment_names_the_groups_it_was_projected_against',
                       'Gepetto/Epoptis/dependency_reporting/tests/test_world_state.py::test_the_world_row_no_longer_reads_its_own_declaration_source'),
   'disposition': 'UNIQUE_MATERIAL',
-  'reason': 'Component checks do not assert the complete two-world report/check wiring; current lock '
+  'reason': 'Component checks do not assert the complete three-world report/check wiring; current lock '
             'conformity is an additional host diagnostic.'},
  {'node': 'Gepetto/Epoptis/dependency_reporting/live_tests/test_live_smoke.py::test_live_run_observes_the_declared_packages_upstream',
   'property': 'Declared package counts, stable upstream versions, explained unknowns and factual liveness '

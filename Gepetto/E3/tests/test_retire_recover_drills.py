@@ -235,16 +235,59 @@ def retirable(tmp_path: Path) -> DrillRepo:
 def unmergeable(tmp_path: Path) -> DrillRepo:
     """The same retirement, with local master left behind origin/master.
 
-    Both containment proofs still hold -- they are measured against
-    ``origin/master``, which does contain the lane -- while git's `-d` sees a HEAD
-    that does not. That gap is the `-d` refusal path, and it is a real one: the
-    lane is retired from a worktree whose master was never fast-forwarded.
+    Both containment proofs hold -- they are measured against ``origin/master``,
+    which does contain the lane -- while this worktree's HEAD does not. Until
+    BL-147 AP-5d git's `-d` fell back to that HEAD once the remote ref was gone
+    and refused a proven-merged branch (F084); `retire` now points git's own
+    check at the proof basis (PL R2), so this shape retires cleanly.
     """
     repo = build_drill_repo(tmp_path, commits=2)
     repo.mirror_lane_root()
     repo.lane_branch(LANE)
     repo.merge_into_origin_master(LANE)
     repo.git(repo.root, "switch", DEFAULT_BRANCH)
+    return repo
+
+
+def _hold_local_delete(repo: DrillRepo, branch: str = LANE) -> Path:
+    """Make git ITSELF refuse the local delete of ``branch``, while a marker exists.
+
+    A `reference-transaction` hook aborts any transaction that deletes
+    ``refs/heads/<branch>`` (new value all zeros) in the `prepared` state, so
+    `branch -d` fails the way a real refusal does -- after the remote half is
+    published -- and nothing else is touched: ordinary ref updates, the fetch
+    and the remote delete all pass. Removing the marker is the repair.
+    """
+    hooks = repo.base / "hold-hooks"
+    hooks.mkdir(exist_ok=True)
+    marker = repo.base / "hold-local-delete"
+    marker.write_text("held\n", encoding="utf-8")
+    _write_hook(hooks / "reference-transaction", [
+        'if [ "$1" != prepared ]; then cat >/dev/null; exit 0; fi',
+        f'if [ -f "{marker.as_posix()}" ] && grep -q " 0\\{{40\\}} refs/heads/{branch}$"; then',
+        "    echo 'drill: local delete held' >&2",
+        "    exit 1",
+        "fi",
+        "cat >/dev/null",
+        "exit 0",
+    ])
+    repo.git(repo.root, "config", "--local", "core.hooksPath", hooks.as_posix())
+    return marker
+
+
+@pytest.fixture
+def held(tmp_path: Path) -> DrillRepo:
+    """A proven retirement whose local `-d` git refuses: the D18 pending path.
+
+    The shape is `unmergeable` -- stale HEAD, so the drill also proves the stale
+    HEAD is no longer what decides -- plus the hold above.
+    """
+    repo = build_drill_repo(tmp_path, commits=2)
+    repo.mirror_lane_root()
+    repo.lane_branch(LANE)
+    repo.merge_into_origin_master(LANE)
+    repo.git(repo.root, "switch", DEFAULT_BRANCH)
+    _hold_local_delete(repo)
     return repo
 
 
@@ -441,7 +484,7 @@ def test_the_happy_path_deletes_the_remote_under_lease_then_the_local_ref(
 
 
 def test_status_renders_the_retire_run_the_control_state_holds(
-    unmergeable: DrillRepo,
+    held: DrillRepo,
 ) -> None:
     """`status` is a projection of the run, never a second source of it.
 
@@ -450,10 +493,10 @@ def test_status_renders_the_retire_run_the_control_state_holds(
     could not render
     would be a phase the operator can only read as raw JSON.
     """
-    lane_tip = unmergeable.sha(f"refs/heads/{LANE}")
-    assert _retire(unmergeable, LANE, "-Apply").returncode == EXIT_BLOCKED
+    lane_tip = held.sha(f"refs/heads/{LANE}")
+    assert _retire(held, LANE, "-Apply").returncode == EXIT_BLOCKED
 
-    result = unmergeable.run_dev_lanes("status")
+    result = held.run_dev_lanes("status")
     text = _output(result)
 
     assert result.returncode == EXIT_OK, text
@@ -582,32 +625,55 @@ def test_apply_re_proves_after_the_preview_and_blocks_on_what_moved(
 
 # --- (e) retire: the D18 pending state and its continuation ---------------
 
-def test_a_refused_local_delete_holds_the_run_pending_and_never_forces(
+def test_a_stale_head_no_longer_refuses_a_proven_retirement(
     unmergeable: DrillRepo,
 ) -> None:
-    """D13's `-d` refusal path.
+    """F084 closed (PL R2): one basis for the proof and for `-d`.
 
-    Both containments were proven 0/0 and git still refuses, because HEAD does not
-    contain the tip. Two safety checks disagreeing is exactly the case `-D` would
-    settle by deleting, so the run stops and says so instead.
+    HEAD is a stale local master that does not contain the lane; both containment
+    proofs hold against origin/master. `-d` now measures origin/master too, so the
+    retirement completes -- no hand-run git, no HEAD repair, and still no -D.
     """
-    lane_tip = unmergeable.sha(f"refs/heads/{LANE}")
+    stale_head = unmergeable.sha("HEAD")
+    assert not unmergeable.is_ancestor(f"refs/heads/{LANE}", "HEAD")
 
     result = _retire(unmergeable, LANE, "-Apply")
     text = _output(result)
 
+    assert result.returncode == EXIT_OK, text
+    assert f"branch --set-upstream-to={ORIGIN_MASTER} {LANE}" in text
+    assert not unmergeable.exists_local(LANE)
+    assert not _remote_has(unmergeable, LANE)
+    assert unmergeable.sha("HEAD") == stale_head, "HEAD is never what retire moves"
+    assert _state(unmergeable) is None
+
+
+def test_a_refused_local_delete_holds_the_run_pending_and_never_forces(
+    held: DrillRepo,
+) -> None:
+    """D13's `-d` refusal path, now reached only by a genuine refusal.
+
+    Both containments were proven 0/0 against the one basis and git still refuses
+    the delete. Two safety checks disagreeing is exactly the case `-D` would
+    settle by deleting, so the run stops and says so instead.
+    """
+    lane_tip = held.sha(f"refs/heads/{LANE}")
+
+    result = _retire(held, LANE, "-Apply")
+    text = _output(result)
+
     assert result.returncode == EXIT_BLOCKED, text
     assert f"branch -d {LANE} refused - run stays at {PHASE_RETIRE_PENDING}" in text
-    assert "not fully merged" in text
+    assert "drill: local delete held" in text
     assert "-D is forbidden for every command (D17); it was" in text
     assert "NOT attempted here and no fallback exists." in text
     assert "Verified continuation" in text
 
-    assert unmergeable.exists_local(LANE), "the local ref survives a refused -d"
-    assert unmergeable.sha(f"refs/heads/{LANE}") == lane_tip
-    assert not _remote_has(unmergeable, LANE), "the remote half IS published"
+    assert held.exists_local(LANE), "the local ref survives a refused -d"
+    assert held.sha(f"refs/heads/{LANE}") == lane_tip
+    assert not _remote_has(held, LANE), "the remote half IS published"
 
-    state = _state(unmergeable)
+    state = _state(held)
     assert state is not None
     assert state["operation_kind"] == "retire"
     assert state["phase"] == PHASE_RETIRE_PENDING
@@ -615,32 +681,33 @@ def test_a_refused_local_delete_holds_the_run_pending_and_never_forces(
     assert state["state_hashes"]["target_tip"] == lane_tip
 
 
-def test_abort_is_refused_from_the_retire_pending_state(unmergeable: DrillRepo) -> None:
-    assert _retire(unmergeable, LANE, "-Apply").returncode == EXIT_BLOCKED
-    before = _state(unmergeable)
+def test_abort_is_refused_from_the_retire_pending_state(held: DrillRepo) -> None:
+    assert _retire(held, LANE, "-Apply").returncode == EXIT_BLOCKED
+    before = _state(held)
 
-    result = unmergeable.run_dev_lanes("abort")
+    result = held.run_dev_lanes("abort")
     text = _output(result)
 
     assert result.returncode == EXIT_ILLEGAL, text
     assert f"abort is not valid from '{PHASE_RETIRE_PENDING}' (D18)" in text
-    assert _state(unmergeable) == before
+    assert _state(held) == before
 
 
-def test_the_pending_run_completes_once_head_contains_the_tip(
-    unmergeable: DrillRepo,
+def test_the_pending_run_completes_once_the_refusal_is_lifted(
+    held: DrillRepo,
 ) -> None:
-    """D18's forward exit, and the reason it does not bind HEAD.
+    """D18's forward exit, without moving HEAD.
 
-    The repair for a refused `-d` is to make HEAD contain the tip, so a
-    continuation that required HEAD to be unchanged would refuse exactly the
-    repair that unblocks it -- a pending state with no way out.
+    The continuation binds only the tip it deletes; HEAD stays the stale master it
+    was, because since PL R2 HEAD is not what `-d` measures. Lifting the refusal
+    is the whole repair.
     """
-    assert _retire(unmergeable, LANE, "-Apply").returncode == EXIT_BLOCKED
-    run_id = _state(unmergeable)["run_id"]
-    unmergeable.git(unmergeable.root, "merge", "--ff-only", f"refs/remotes/{ORIGIN_MASTER}")
+    assert _retire(held, LANE, "-Apply").returncode == EXIT_BLOCKED
+    run_id = _state(held)["run_id"]
+    stale_head = held.sha("HEAD")
+    (held.base / "hold-local-delete").unlink()
 
-    result = _retire(unmergeable, LANE, "-Apply")
+    result = _retire(held, LANE, "-Apply")
     text = _output(result)
 
     assert result.returncode == EXIT_OK, text
@@ -649,41 +716,42 @@ def test_the_pending_run_completes_once_head_contains_the_tip(
     assert f"[OK] CONTAINMENT_LOCAL - 0 commits in {ORIGIN_MASTER}..refs/heads/{LANE}" in text
     assert f"[OK] REMOTE_DELETED - origin has no refs/heads/{LANE}" in text
 
-    assert not unmergeable.exists_local(LANE)
-    assert _state(unmergeable) is None
-    closed = list(unmergeable.archived_states().values())
+    assert not held.exists_local(LANE)
+    assert held.sha("HEAD") == stale_head
+    assert _state(held) is None
+    closed = list(held.archived_states().values())
     assert [(entry["run_id"], entry["phase"]) for entry in closed] == [(run_id, "RETIRED")]
 
 
-def test_the_pending_continuation_refuses_a_moved_tip(unmergeable: DrillRepo) -> None:
+def test_the_pending_continuation_refuses_a_moved_tip(held: DrillRepo) -> None:
     """The one SHA the continuation does bind: the tip it is about to delete."""
-    assert _retire(unmergeable, LANE, "-Apply").returncode == EXIT_BLOCKED
-    unmergeable.git(unmergeable.root, "branch", "-f", LANE,
+    assert _retire(held, LANE, "-Apply").returncode == EXIT_BLOCKED
+    held.git(held.root, "branch", "-f", LANE,
                     f"refs/remotes/{ORIGIN_MASTER}")
-    before = _state(unmergeable)
+    before = _state(held)
 
-    result = _retire(unmergeable, LANE, "-Apply")
+    result = _retire(held, LANE, "-Apply")
     text = _output(result)
 
     assert result.returncode == EXIT_BLOCKED, text
     assert "state-hash binding broken" in text
     assert "never adopted" in text
-    assert unmergeable.exists_local(LANE)
-    assert _state(unmergeable) == before
+    assert held.exists_local(LANE)
+    assert _state(held) == before
 
 
 def test_a_continuation_never_adopts_another_branch_name(
-    unmergeable: DrillRepo,
+    held: DrillRepo,
 ) -> None:
-    assert _retire(unmergeable, LANE, "-Apply").returncode == EXIT_BLOCKED
-    before = _state(unmergeable)
+    assert _retire(held, LANE, "-Apply").returncode == EXIT_BLOCKED
+    before = _state(held)
 
-    result = _retire(unmergeable, OTHER_LANE, "-Apply")
+    result = _retire(held, OTHER_LANE, "-Apply")
     text = _output(result)
 
     assert result.returncode == EXIT_ILLEGAL, text
     assert f"the pending run is retiring '{LANE}'" in text
-    assert _state(unmergeable) == before
+    assert _state(held) == before
 
 
 def test_an_interrupted_run_asks_the_remote_instead_of_guessing(
@@ -772,7 +840,12 @@ def test_a_recovery_preview_proves_everything_and_re_owns_nothing(
     text = _output(result)
 
     assert result.returncode == EXIT_OK, text
-    assert "is not running" in text
+    # Windows may hand the pid to another process between the fixture proving it
+    # dead and the controller looking: under a parallel gate this tree spawns
+    # hundreds of short-lived processes. D6 then proves the same thing through
+    # the start time instead (`test_control_state_drills.py`, the same widening).
+    # Either proof satisfies this drill's claim -- the recorded owner is gone.
+    assert ("is not running" in text) or ("its pid was reused" in text), text
     assert "PREVIEW ONLY - nothing was mutated." in text
     assert "re-own the control state as pid" in text
     assert _state(lane)["owner"] == facts.owner.to_dict()
@@ -842,12 +915,12 @@ def test_resume_routes_a_published_assign_run_to_its_own_re_push(
 
 
 def test_resume_routes_a_pending_retirement_to_its_own_local_delete(
-    unmergeable: DrillRepo,
+    held: DrillRepo,
 ) -> None:
-    assert _retire(unmergeable, LANE, "-Apply").returncode == EXIT_BLOCKED
-    _orphan(unmergeable)
+    assert _retire(held, LANE, "-Apply").returncode == EXIT_BLOCKED
+    _orphan(held)
 
-    result = _recover(unmergeable, "resume", "-Apply")
+    result = _recover(held, "resume", "-Apply")
     text = _output(result)
 
     assert result.returncode == EXIT_OK, text

@@ -112,6 +112,7 @@ MIRRORED_MODULES: tuple[str, ...] = (
     "Gepetto/E3/quality/gepetto_node_trace.py",
     "Gepetto/E3/quality/member_coverage.py",
     "Gepetto/E3/quality/node_test.py",
+    "Gepetto/E3/quality/worlds.py",
     "Gepetto/E3/quality/planner.py",
     "Gepetto/E3/quality/source.py",
 )
@@ -1269,6 +1270,28 @@ def dead_pid() -> int:
         return finished.pid
     assert not psutil.pid_exists(finished.pid), "pid was recycled immediately"
     return finished.pid
+
+
+def process_gone(pid: int, *, seconds: float = 10.0) -> bool:
+    """Whether ``pid`` stops running within ``seconds`` (a zombie counts as gone).
+
+    Used by the driver-timeout drill (BL-147 AP-5d) to prove a killed tree left
+    no grandchild behind. psutil is a harness dependency; without it the drill
+    has no way to ask, so the answer is False rather than a guess.
+    """
+    import time
+
+    if psutil is None:  # pragma: no cover - psutil is a harness dependency
+        return False
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        try:
+            if psutil.Process(pid).status() == psutil.STATUS_ZOMBIE:
+                return True
+        except psutil.NoSuchProcess:
+            return True
+        time.sleep(0.1)
+    return False
 
 
 def break_push(repo: DrillRepo) -> None:

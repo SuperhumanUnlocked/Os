@@ -154,7 +154,7 @@ DEFERRED = (
 COVERED = (
     "All manifest rows: resolved location, installed version via typed version_check, declared constraints joined live.",
     "Upstream: winget (one enumeration), GitHub Releases (stable only), npm dist-tags.",
-    "Upstream for DIRECT declarations of both uv worlds ({per_world}): the PEP 691 simple API of the "
+    "Upstream for DIRECT declarations of every uv world ({per_world}): the PEP 691 simple API of the "
     "default index, stable releases only, fully yanked releases and prereleases recorded and never compared. "
     "Compared under version_scheme pep440, whose caps are declared in the manifest like every other scheme.",
     "upstream_liveness per direct declaration: the upload date of the newest stable release, the dates of the five "
@@ -186,6 +186,7 @@ COVERED = (
 _WORLD_PROSE_LABEL = {
     "uv-world-root": "root",
     "uv-world-device-agents": "device-agent",
+    "uv-world-assessment": "assessment",
 }
 
 

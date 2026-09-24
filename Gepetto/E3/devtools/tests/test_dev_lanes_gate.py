@@ -126,6 +126,9 @@ class TestCandidateValidationAndProductionWorkflow:
             batch = next(
                 item for item in plan.batches
                 if item.required_context.privilege is PrivilegeLevel.STANDARD
+                # a root-world batch: the refusal under test is privilege, not a
+                # world interpreter (BL-147 AP-1b)
+                and item.provider != "pytest_assessment"
             )
             receipt = production_lanes.repo.parent / "refused-receipt.json"
             refused = subprocess.run(
