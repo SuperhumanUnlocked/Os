@@ -32,7 +32,7 @@ import os
 import pytest
 import yaml
 
-from Gepetto.config.errors import ConfigSourceError
+from Gepetto.config.errors import ConfigSourceError, ConfigValidationError
 from Gepetto.EC.router.config.loader import RouterConfigError, load_config
 from Gepetto.EC.router.config.schema import RouterConfig, RuntimeConfig
 
@@ -301,13 +301,26 @@ def test_local_override_moves_router_port(tmp_path, clean_env, monkeypatch):
 
 
 def test_router_bind_host_comes_from_gepetto_config(tmp_path, clean_env, monkeypatch):
+    monkeypatch.setenv("GEPETTO_ROOT", str(_gepetto_bundle(tmp_path)))
+    yaml_file = tmp_path / "router.yaml"
+    yaml_file.write_text(_MINIMAL_YAML.format(extra=""))
+    assert load_config(str(yaml_file)).runtime.host == "127.0.0.1"
+
+
+def test_router_direct_entry_rejects_non_loopback_host(tmp_path, clean_env, monkeypatch):
+    """BL-160 AC5: the Router entry reaches the typed MainHost validation."""
     monkeypatch.setenv(
         "GEPETTO_ROOT",
         str(_gepetto_bundle(tmp_path, router_host="0.0.0.0")),
     )
     yaml_file = tmp_path / "router.yaml"
     yaml_file.write_text(_MINIMAL_YAML.format(extra=""))
-    assert load_config(str(yaml_file)).runtime.host == "0.0.0.0"
+    with pytest.raises(ConfigValidationError) as raised:
+        load_config(str(yaml_file))
+    assert [
+        (issue.path, issue.kind) for issue in raised.value.issues
+    ] == [("services.router.host", "value_error")]
+    assert "GEPETTO_ROUTER_HOST" in raised.value.issues[0].message
 
 
 def test_gepetto_env_override_moves_router_port(tmp_path, clean_env, monkeypatch):

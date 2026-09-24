@@ -24,14 +24,15 @@ from __future__ import annotations
 
 import functools
 import json
+import subprocess
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from .catalog import FULL_PYTEST_PROVIDER, PYTEST_PROVIDER, EvidenceCatalog
 from .catalog_devinfra import (
-    DECLARED_DOCUMENTATION, DOCUMENTATION_CONSUMERS, DOCUMENTATION_ORACLE_FAMILIES,
-    ELEVATED_PYTEST_PROVIDER,
+    CONSUMER_MAP_DATA, DECLARED_DOCUMENTATION, DOCUMENTATION_CONSUMERS,
+    DOCUMENTATION_ORACLE_FAMILIES, ELEVATED_PYTEST_PROVIDER,
 )
 from .contracts import (
     ChangeKind,
@@ -57,6 +58,7 @@ from .worlds import (
     DEPENDENCY_CLI_TOOLS,
     PYPROJECT_DEPENDENCY_SECTIONS,
     PYPROJECT_TOOL_CHECK_SECTIONS,
+    GIT_TIMEOUT_SECONDS,
     ROOT_WORLD,
     WORLD_PROVIDERS,
     DependencyDeltas,
@@ -518,7 +520,9 @@ def _quality_bounded(
 # `catalog_consumers.json` is the generated answer to "who runs this file",
 # derived from source by `tests/consumer_map.py` and pinned by
 # `tests/test_consumer_map.py`, which every `.py` change selects. A `catalog_`
-# file: regenerating it is a CATALOG_CHANGE, exactly like editing a trigger.
+# file: regenerating it is a CATALOG_CHANGE, exactly like editing a trigger --
+# unless the measured diff is confined to test modules' own edges (BL-160 AP-3,
+# F160-01, `ConsumerMapDelta` below).
 #
 # The closure of a surface s is one hop (P1):
 #   (a) every Family that runs a test module importing s;
@@ -585,6 +589,133 @@ class ConsumerMap:
         if not isinstance(unowned, list) or not all(isinstance(item, str) for item in unowned):
             raise ContractError("consumer map unowned_tests is malformed")
         return cls(modules, executed, distributions, plugins, frozenset(unowned), True)
+
+
+# --- BL-160 AP-3 (F160-01): a map diff confined to the `tests` class -----------
+#
+# PL R3 stands for `production` and `providers` edges: they move the closure of
+# some other surface, which is what a catalog edit does. A `tests` edge only
+# says which test module imports what -- evidence for a surface, never its
+# reach -- and the test module that moved it is itself in the change set and
+# planned by its owner. So a diff made of nothing else plans what that test
+# file already plans; `dev.consumer_map_parity` still proves the regenerated
+# map equals the tree. The planner cannot see the base map, so the caller
+# measures the diff (`production_consumer_map_delta`, as `worlds.dependency_
+# deltas` for locks); without a measured delta the map stays CATALOG_CHANGE.
+
+
+@dataclass(frozen=True, slots=True)
+class ConsumerMapDelta:
+    """What moved in `catalog_consumers.json` between base and worktree.
+
+    `tests_only`: every difference is a test module's own edge -- an entry in a
+    row's `tests` list, the test module's own (importer-less) row, or its entry
+    in a world's `executed`/`distributions`/`unresolved`/`opaque` data.
+    `test_modules`: those test modules; each must be in the change set.
+    """
+
+    tests_only: bool
+    test_modules: frozenset[str] = frozenset()
+
+
+def _is_test_module(path: str, providers: frozenset[str]) -> bool:
+    """The generator's `importer_class` rule, read from the map's own data;
+    `test_consumer_map.py` pins the two spellings equal."""
+    return path.rsplit("/", 1)[-1].startswith("test_") and path not in providers
+
+
+def _split_test_edges(value: Mapping) -> tuple[object, frozenset[tuple]]:
+    """(the map with every test-module edge removed, those edges as tuples)."""
+    providers = frozenset(value.get("fixture_providers", ()))
+    test = functools.partial(_is_test_module, providers=providers)
+    edges: set[tuple] = set()
+    modules = {}
+    for path, row in value.get("modules", {}).items():
+        edges.update(("tests", path, importer) for importer in row.get("tests", ()))
+        rest = {key: items for key, items in row.items() if key != "tests"}
+        if test(path) and not any(rest.values()):
+            edges.add(("row", path, path))
+            continue
+        modules[path] = rest
+    opaque = {}
+    for path, reached in value.get("opaque", {}).items():
+        if test(path):
+            edges.add(("opaque", json.dumps(reached, sort_keys=True), path))
+        else:
+            opaque[path] = reached
+    worlds = {}
+    for world, row in value.get("worlds", {}).items():
+        kept = dict(row)
+        if "executed" in row:
+            edges.update(("executed", world, path) for path in row["executed"] if test(path))
+            kept["executed"] = [path for path in row["executed"] if not test(path)]
+        for key in ("distributions", "unresolved"):
+            filtered = {}
+            for name, files in row.get(key, {}).items():
+                edges.update((key, f"{world}:{name}", path) for path in files if test(path))
+                remaining = [path for path in files if not test(path)]
+                if remaining:
+                    filtered[name] = remaining
+            kept[key] = filtered
+        worlds[world] = kept
+    rest = {key: item for key, item in value.items() if key not in ("modules", "opaque", "worlds")}
+    return rest | {"modules": modules, "opaque": opaque, "worlds": worlds}, frozenset(edges)
+
+
+def consumer_map_delta_between(old: bytes | None, new: bytes | None) -> ConsumerMapDelta:
+    """Pure: base and worktree bytes of the map -> the delta. No I/O."""
+    if old is None or new is None:
+        return ConsumerMapDelta(False)
+    try:
+        before, after = json.loads(old), json.loads(new)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return ConsumerMapDelta(False)
+    if not isinstance(before, dict) or not isinstance(after, dict):
+        return ConsumerMapDelta(False)
+    left, left_edges = _split_test_edges(before)
+    right, right_edges = _split_test_edges(after)
+    if left != right:
+        return ConsumerMapDelta(False)
+    return ConsumerMapDelta(
+        True, frozenset(edge[2] for edge in left_edges ^ right_edges),
+    )
+
+
+def production_consumer_map_delta(root: Path, *, base: str = "HEAD") -> ConsumerMapDelta | None:
+    """What `plan_worktree` passes; None (map stays CATALOG_CHANGE) on any failure.
+
+    `base` is HEAD for the reason `worlds.dependency_deltas` gives: the change
+    set is the index and worktree against HEAD.
+    """
+    path = CONSUMER_MAP_DATA
+    try:
+        shown = subprocess.run(
+            ("git", "-C", str(root), "show", f"{base}:{path}"),
+            capture_output=True, check=False, timeout=GIT_TIMEOUT_SECONDS,
+        )
+        target = root / Path(path)
+        new = target.read_bytes() if target.is_file() else None
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return consumer_map_delta_between(shown.stdout if shown.returncode == 0 else None, new)
+
+
+def _test_only_map_families(
+    catalog: EvidenceCatalog, path: str, delta: ConsumerMapDelta | None,
+    changed_paths: frozenset[str],
+) -> list[EvidenceFamily] | None:
+    """The complete exact-trigger Families of a tests-only map diff, else None."""
+    if (
+        path != CONSUMER_MAP_DATA or delta is None or not delta.tests_only
+        or not delta.test_modules <= changed_paths
+    ):
+        return None
+    families = [
+        family for family in catalog.families
+        if family.edge_quality in (EdgeQuality.EXPLICIT, EdgeQuality.DERIVABLE_COMPLETE)
+        and any(_exact_trigger(trigger, path) for trigger in family.triggers)
+    ]
+    return families or None
 
 
 @functools.lru_cache(maxsize=1)
@@ -982,6 +1113,7 @@ def plan_worktree(
     changeset = collect_development_changeset(root, catalog.digest, base_ref=base_ref)
     return plan_development(
         changeset, catalog, lock_deltas=production_dependency_deltas(root),
+        consumer_delta=production_consumer_map_delta(root),
     )
 
 
@@ -1003,6 +1135,7 @@ def plan_development(
     *,
     lock_deltas: DependencyDeltas | None = None,
     consumers: ConsumerMap | None = None,
+    consumer_delta: ConsumerMapDelta | None = None,
 ) -> EvidencePlan:
     """Plan bounded T1 or fail-closed T2 evidence; never emit development T3.
 
@@ -1010,7 +1143,9 @@ def plan_development(
     (`worlds.dependency_deltas`). A world lock in the change set without it plans
     GLOBAL; with it, every moved package resolves to the Families of its
     importers in that world (design §5.3, PL R4). `consumers`: the consumer map;
-    None reads the committed `catalog_consumers.json`.
+    None reads the committed `catalog_consumers.json`. `consumer_delta`
+    (BL-160 AP-3, F160-01): what moved in that map; a tests-only diff plans its
+    parity Family instead of CATALOG_CHANGE, and None keeps CATALOG_CHANGE.
     """
     if not isinstance(changeset, ChangeSet):
         raise ContractError("planner requires a ChangeSet")
@@ -1023,6 +1158,8 @@ def plan_development(
     consumers = committed_consumer_map() if consumers is None else consumers
     if not isinstance(consumers, ConsumerMap):
         raise ContractError("planner consumers must be a ConsumerMap")
+    if consumer_delta is not None and not isinstance(consumer_delta, ConsumerMapDelta):
+        raise ContractError("planner consumer_delta must be a ConsumerMapDelta")
 
     selected: set[str] = set()
     affected_owners: set[str] = set()
@@ -1061,6 +1198,11 @@ def plan_development(
         `resolve_primary` has seen them all.
         """
         path = surface.path
+        test_only_map = _test_only_map_families(catalog, path, consumer_delta, changed_paths)
+        if test_only_map is not None:
+            # F160-01: only test modules' own edges moved, and every one of those
+            # test modules is in this change set -- no closure moved.
+            return [], test_only_map, frozenset()
         special = list(_special_global_reasons(path))
         dependency = world_of_dependency_file(path)
         if dependency is not None and dependency[1] == "lock" and lock_deltas is None:

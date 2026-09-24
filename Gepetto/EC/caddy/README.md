@@ -2,7 +2,7 @@
 
 **Component:** Gepetto.Caddy
 **Phase:** 2.10.4
-**Last Updated:** 2026-03-03
+**Last Updated:** 2026-09-24
 
 ---
 
@@ -16,13 +16,15 @@ All variables **must** be set before starting Caddy. The Bootstrap campaign (`Ge
 
 | Variable | Example | Description |
 |----------|---------|-------------|
-| `GEPETTO_CADDY_HOST` | `127.0.0.1` | Interface Caddy binds to (`bind` directive) |
+| `GEPETTO_CADDY_HOST` | `127.0.0.1` | Interface Caddy binds to (`bind` directive); fixed to `127.0.0.1` by the typed config |
 | `GEPETTO_CADDY_PORT` | `8080` | Port Caddy listens on |
-| `GEPETTO_UI_ROOT` | `C:\projects\Gepetto\System\ui` | **Absolute path** to UI static files |
+| `GEPETTO_UI_ROOT` | `<BundleRoot>\EC\ui` | **Absolute path** to UI static files (`paths.ui_root`) |
 | `GEPETTO_ACCESS_HOST` | `127.0.0.1` | Access Service host |
 | `GEPETTO_ACCESS_PORT` | `8100` | Access Service port |
-| `GEPETTO_ROUTER_HOST` | `127.0.0.1` | Router vNext host |
+| `GEPETTO_ROUTER_HOST` | `127.0.0.1` | Router vNext host; fixed to `127.0.0.1` by the typed config |
 | `GEPETTO_ROUTER_PORT` | `8000` | Router vNext port |
+| `GEPETTO_M2_HOST` | `127.0.0.1` | M2 Service host |
+| `GEPETTO_M2_PORT` | `8200` | M2 Service port |
 
 **Rule:** `GEPETTO_UI_ROOT` must be an absolute path. Caddy does not resolve relative paths.
 
@@ -89,9 +91,10 @@ certutil -hashfile runtime\caddy.exe SHA256
 
 | Browser URL | Backend Target | Description |
 |-------------|----------------|-------------|
-| `http://localhost:<CADDY_PORT>/` | Static Files | Gepetto Workbench UI |
-| `http://localhost:<CADDY_PORT>/access/*` | `<ACCESS_HOST>:<ACCESS_PORT>` | Filesystem Governance (Access Service) |
-| `http://localhost:<CADDY_PORT>/router/*` | `<ROUTER_HOST>:<ROUTER_PORT>` | LLM Routing (Router vNext) |
+| `http://127.0.0.1:<CADDY_PORT>/` | Static Files | Gepetto Workbench UI |
+| `http://127.0.0.1:<CADDY_PORT>/access/*` | `<ACCESS_HOST>:<ACCESS_PORT>` | Filesystem Governance (Access Service) |
+| `http://127.0.0.1:<CADDY_PORT>/router/*` | `<ROUTER_HOST>:<ROUTER_PORT>` | LLM Routing (Router vNext) |
+| `http://127.0.0.1:<CADDY_PORT>/m2/*` | `<M2_HOST>:<M2_PORT>` | Execution Routing + Governance (M2) |
 
 ### Examples (default ports)
 
@@ -106,34 +109,43 @@ certutil -hashfile runtime\caddy.exe SHA256
 
 ---
 
-## Manual Start
+## Starting Caddy
 
-### 1. Set Environment Variables
+### Canonical: the managed Gepetto lifecycle
+
+Caddy is started, stopped and supervised as part of the MainHost lifecycle — never on its own:
+
+```powershell
+<repo>\Gepetto\bin\gepetto.cmd start      # also: status | stop | restart
+```
+
+`gepetto.cmd` forwards to `python -m Gepetto.EC.bootstrap`. The Bootstrap campaign loads the typed runtime configuration (`runtime.json` → `runtime.local.json` → registered `GEPETTO_*` ENV), exports exactly the `facts._CADDY_ENV` set from it, and spawns `paths.caddy_bin` with `paths.caddyfile`. Only this path carries the lifecycle guarantees (single owner, port checks, health probes, clean stop).
+
+### Loopback only — why
+
+`services.router.host` and `services.caddy.host` must be exactly `127.0.0.1`; the typed config rejects any other value (including `localhost`, `::1` or `0.0.0.0`) before anything starts. The Router control surface is **unauthenticated**, so neither the Router nor the proxy in front of it may listen beyond loopback. A different host in `runtime.local.json` or via `GEPETTO_ROUTER_HOST` / `GEPETTO_CADDY_HOST` is refused, not honoured. Authenticated remote exposure is a separate, future design (BL-107) — not a configuration switch.
+
+### Unmanaged debug run (not a start path)
+
+For debugging the Caddyfile only. A hand-started Caddy is **outside the managed lifecycle guarantee**: Bootstrap does not own, observe or stop it, and it collides with a managed start on the same port. The ENV below is set by hand and is therefore **not** validated by the typed config — keep every host at `127.0.0.1`.
 
 ```powershell
 $env:GEPETTO_CADDY_HOST="127.0.0.1"
 $env:GEPETTO_CADDY_PORT="8080"
-$env:GEPETTO_UI_ROOT="<BundleRoot>\System\ui"
+$env:GEPETTO_UI_ROOT="<BundleRoot>\EC\ui"
 $env:GEPETTO_ACCESS_HOST="127.0.0.1"
 $env:GEPETTO_ACCESS_PORT="8100"
 $env:GEPETTO_ROUTER_HOST="127.0.0.1"
 $env:GEPETTO_ROUTER_PORT="8000"
-```
+$env:GEPETTO_M2_HOST="127.0.0.1"
+$env:GEPETTO_M2_PORT="8200"
 
-### 2. Validate Configuration
-
-```powershell
 cd <BundleRoot>\EC\caddy
 .\runtime\caddy.exe validate --config .\Caddyfile
+.\runtime\caddy.exe run --config .\Caddyfile     # Ctrl+C to stop
 ```
 
-### 3. Run
-
-```powershell
-.\runtime\caddy.exe run --config .\Caddyfile
-```
-
-Press `Ctrl+C` to stop.
+Values mirror the committed `runtime.json` defaults; apply your `runtime.local.json` port overrides if you have any. `<BundleRoot>` is the `Gepetto` directory of the repository.
 
 ---
 
@@ -176,9 +188,9 @@ curl http://127.0.0.1:8000/api/health   # Router vNext
 
 ## Security Notes
 
-- **Local development only** — HTTP, no TLS
-- **No authentication** at proxy level (handled by backends)
-- For production: add TLS, auth, rate limiting, IP allowlisting
+- **Loopback only** — HTTP, no TLS; Caddy and the Router bind `127.0.0.1`, enforced by the typed config
+- **No authentication** at proxy level, and the Router control surface behind `/router/*` is itself unauthenticated — this is why nothing may listen beyond loopback
+- Remote or authenticated exposure is not a configuration option; it is future design work (BL-107)
 
 ---
 

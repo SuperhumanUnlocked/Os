@@ -75,6 +75,7 @@ from Gepetto.E3.quality.catalog_bootstrap import (
     BOOTSTRAP_OWNER,
     BOOTSTRAP_PREFIX,
     BOOTSTRAP_ROOT,
+    CADDYFILE,
 )
 from Gepetto.E3.quality.catalog_capabilities import CAPABILITY_PREFIXES
 
@@ -312,9 +313,16 @@ class TestStructuralCompleteness:
         strict subset of what the prefix already covers, never an extension of
         it. A trigger there that fell outside this tree would be a boundary
         violation wearing a Family's clothes.
+
+        BL-160 AP-3 (F160-02): the prefix Family carries exactly one exact
+        trigger outside the tree, the Caddyfile whose `{$GEPETTO_*}` keys
+        `tests/test_facts.py` proves against `_CADDY_ENV`. Exact, so it maps
+        one file and widens neither the prefix claim nor the boundary.
         """
         start = catalog.family("ec_bootstrap.start_decision_core")
-        assert start.triggers == (f"{BOOTSTRAP_ROOT}/**",)
+        assert start.triggers == (f"{BOOTSTRAP_ROOT}/**", CADDYFILE)
+        assert not CADDYFILE.startswith(BOOTSTRAP_PREFIX) and not CADDYFILE.endswith("**")
+        assert catalog.boundary(BOOTSTRAP_OWNER).path_prefixes == (BOOTSTRAP_PREFIX,)
 
         real = catalog.family("ec_bootstrap.real_observation_contract")
         assert real.triggers and all(

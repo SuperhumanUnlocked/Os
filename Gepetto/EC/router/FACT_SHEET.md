@@ -563,16 +563,22 @@ Class-A UI endpoint. AP-4 WO-4a left that as it is: moving the models under
 `cross.ui_dto_discipline` trigger, and the UI WO has not yet decided whether a
 panel calls this route at all.
 
-**⚠ PRECONDITION F152-05 — loopback-only control surface.** This is an
+**⚠ PRECONDITION F152-05 — loopback-only control surface (enforced, BL-160).** This is an
 **unauthenticated** control action that reaches a device over ssh, using the
 Router process's own ambient ssh identity. It is safe only because the
 Router's control surface is loopback-bound: `services.router.host` and
-`services.caddy.host` are both `127.0.0.1` (`Gepetto/config/runtime.json`), no
-tunnel or external ingress reaches `/api/*`, and M2 forwards only two fixed
-chat paths (BL-152 AP-3B-0 Q2). **Binding the Router or Caddy to any other
-interface makes this route reachable by anything that can open a socket to the
-host**, and nothing in the Router stands in front of it — there is no authn or
-authz anywhere in it.
+`services.caddy.host` must be exactly `127.0.0.1` — since BL-160 the typed
+MainHost model (`Gepetto/config/models.py`, `RouterEndpoint`/`CaddyEndpoint`)
+rejects any other effective value (also `localhost`, `::1`) after
+`runtime.json → runtime.local.json → GEPETTO_ROUTER_HOST/GEPETTO_CADDY_HOST`
+precedence with a `ConfigIssue` on `services.router.host` /
+`services.caddy.host`, so neither the managed lifecycle nor the direct
+`python -m Gepetto.EC.router.service` entry can bind wider. No tunnel or
+external ingress reaches `/api/*`, and M2 forwards only two fixed chat paths
+(BL-152 AP-3B-0 Q2). This is the current exposure-safety contract, not a
+permanent network rule: authenticated non-local control is BL-107. Nothing in
+the Router stands in front of this route — there is no authn or authz anywhere
+in it.
 
 | ENV Variable | Overrides | Purpose |
 |---|---|---|

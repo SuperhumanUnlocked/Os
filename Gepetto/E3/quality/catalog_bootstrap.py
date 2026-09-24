@@ -85,6 +85,14 @@ BOOTSTRAP_ROOT = "Gepetto/EC/bootstrap"
 
 BOOTSTRAP_TESTS = "Gepetto/EC/bootstrap/tests"
 
+# BL-160 AP-3 (F160-02). The one path outside the prefix this Family maps: the
+# campaign spawns Caddy on it and exports exactly the keys it dereferences
+# (`facts._CADDY_ENV`), which `tests/test_facts.py` proves against the file's
+# `{$GEPETTO_*}` placeholders. An exact trigger, so it never widens the prefix
+# claim; the boundary stays the prefix. `ec_ui.runtime` maps it too, for the
+# UI cache-revalidation header its Node oracle reads from the same file.
+CADDYFILE = "Gepetto/EC/caddy/Caddyfile"
+
 # The modules that read the live OS: TCP state and the process table (`probes`),
 # PATH and App Execution Alias resolution (`spawn`), pid liveness and the
 # process-instance marker (`lock`). Named one by one rather than as the package
@@ -224,7 +232,7 @@ def bootstrap_families() -> tuple[EvidenceFamily, ...]:
             # checked by `tests/test_evidence_category.py`, never trusted here.
             evidence_category=EvidenceCategory.PRODUCT,
             observation_scope=ObservationScope.NOT_ASSESSED,
-            triggers=(f"{BOOTSTRAP_ROOT}/**",),
+            triggers=(f"{BOOTSTRAP_ROOT}/**", CADDYFILE),
             edge_quality=EdgeQuality.DERIVABLE_COMPLETE,
             fallback=f"OWNER:{BOOTSTRAP_OWNER}",
             semantic_proof_required=True,

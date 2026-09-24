@@ -106,6 +106,8 @@ def with_family(catalog, **fields) -> EvidenceCatalog:
 # §1 table; each must still plan GLOBAL with Full-pytest substitution.
 RETAINED = (
     ("Gepetto/E3/quality/catalog_shared.py", ChangeKind.MODIFIED, ReasonCode.CATALOG_CHANGE),
+    # Unmeasured map diff (no `consumer_delta`): fail-closed. A measured
+    # tests-only diff plans bounded -- BL-160 F160-01, `test_consumer_map.py`.
     ("Gepetto/E3/quality/catalog_consumers.json", ChangeKind.MODIFIED, ReasonCode.CATALOG_CHANGE),
     ("Gepetto/E3/quality/planner.py", ChangeKind.MODIFIED, ReasonCode.SHARED_GLOBAL_SURFACE),
     ("Gepetto/E3/quality/identity.py", ChangeKind.MODIFIED, ReasonCode.SHARED_GLOBAL_SURFACE),
@@ -120,7 +122,6 @@ RETAINED = (
     ("Gepetto/E3/devtools/tests/conftest.py", ChangeKind.MODIFIED, ReasonCode.GLOBAL_TEST_INFRA_CHANGE),
     # 8: no owner, no Family, no consumer -- unknown domain.
     ("Gepetto/nowhere/unmapped_probe.txt", ChangeKind.MODIFIED, ReasonCode.UNMAPPED_CHANGED_PATH),
-    ("Gepetto/EC/caddy/Caddyfile", ChangeKind.MODIFIED, ReasonCode.UNMAPPED_CHANGED_PATH),
     # 7: under the incomplete E3 owner, and nothing consumes it.
     ("tools/scc_production.ignore", ChangeKind.MODIFIED, ReasonCode.INCOMPLETE_EDGE),
     # 9: structural file introduced under no owner.
@@ -186,6 +187,17 @@ class TestRetainedGlobals:
 
 
 class TestBoundedRules:
+    def test_caddyfile_is_owned_by_its_two_readers(self, catalog):
+        """BL-160 AP-3 (F160-02): retired from RETAINED. The Caddyfile plans its
+        exact-trigger Families -- the bootstrap ENV placeholder contract and the
+        UI revalidation header -- not GLOBAL."""
+        path = "Gepetto/EC/caddy/Caddyfile"
+        result = plan(catalog, path)
+        assert not is_global(result)
+        assert path not in primary(result)
+        assert {"ec_bootstrap.start_decision_core", "ec_ui.runtime"} <= set(result.family_ids)
+        assert "node_test" in {batch.provider for batch in result.batches}
+
     def test_gate_timing_is_bounded(self, catalog):
         """Design §1 #3: diagnostic by construction, bounded like a test module."""
         path = "Gepetto/E3/quality/gate_timing.py"

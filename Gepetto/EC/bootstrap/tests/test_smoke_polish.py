@@ -265,9 +265,9 @@ class TestBrowserParity:
         from Gepetto.EC.bootstrap.tests.support import make_config
 
         url = cli.workbench_url(
-            make_config(services={"caddy": {"host": "10.0.0.9", "port": 9999}})
+            make_config(services={"caddy": {"host": "127.0.0.1", "port": 9999}})
         )
-        assert url == "http://10.0.0.9:9999/"
+        assert url == "http://127.0.0.1:9999/"
 
     def test_no_url_is_hardcoded_in_the_entry(self):
         source = open(cli.__file__, encoding="utf-8").read()

@@ -141,6 +141,15 @@ them does not load.
 (`catalog.py:565`, `S1_BOUNDARY_PEERS`): the S1-located evidence of M2 governance
 enforcement stays M2's by property, so the S1 partition holds only with it.
 
+**Exact triggers outside a boundary** (BL-160 AP-3, F160-02). `Gepetto/EC/caddy/Caddyfile`
+lies under no boundary prefix and is mapped by exact trigger in two Families, one per
+thing its bytes are proved for: `ec_bootstrap.start_decision_core` (its `{$GEPETTO_*}`
+placeholders == `facts._CADDY_ENV`, `EC/bootstrap/tests/test_facts.py`) and
+`ec_ui.runtime` (`UI_EXTERNAL_TRIGGERS`; the runtime Node oracle reads the UI handler's
+revalidation header). A Caddyfile edit plans those Families bounded, not
+`UNMAPPED_CHANGED_PATH`. Neither boundary's prefixes change; the bootstrap and UI
+catalog proofs admit exactly these external triggers.
+
 **The capability contract** (`catalog_capabilities.py:176-204`): one Family per
 capability; its ORACLE member is exactly the module root and exactly one; WIRING members
 are permitted, must be `INDEPENDENT`, and must lie **outside** the prefix. Completeness is
@@ -281,7 +290,16 @@ and a real trigger — would never be seen as triggered.
 `tests/consumer_map.py --write` from the tracked and non-ignored untracked Python files,
 the ownership inventory and both world venvs, and pinned by `tests/test_consumer_map.py`
 (`dev.consumer_map_parity`, selected by every `.py` change). It is a `catalog_*` file:
-regenerating it is a `CATALOG_CHANGE`. Edges: static imports (the `_Graph` rule), every
+regenerating it is a `CATALOG_CHANGE` — **except** a measured diff confined to test
+modules' own edges (BL-160 AP-3, F160-01; `planner.py::ConsumerMapDelta`): a test
+module's entry in a `tests` list, its own importer-less row, or its entry in a world's
+`executed`/`distributions`/`unresolved`/`opaque` data, with every such test module in the
+change set. That diff plans only the map's complete exact-trigger Family
+(`dev.consumer_map_parity`), so the change plans what the test module plans. The diff is
+measured by the caller against HEAD (`production_consumer_map_delta`, passed by
+`plan_worktree`); unmeasured, unreadable, or touching `production`/`providers`/any
+other key, it stays `CATALOG_CHANGE` (PL R3). `integration.plan_integration` passes no
+delta, so T3 is unchanged. Edges: static imports (the `_Graph` rule), every
 package `__init__.py` executed on the way, bare `sys.path` imports resolved from the
 importing file upward, string literals naming `Gepetto.X` (`-m` launches,
 `import_module`), and for an *opaque* file (a non-literal dynamic import) every module
@@ -338,7 +356,7 @@ change; the rest is bounded.
 | class | paths | plans |
 |---|---|---|
 | `MACHINERY` | `planner.py`, `execution.py`, `integration.py`, `contracts.py` | `SHARED_GLOBAL_SURFACE` + D26 sweep |
-| `CATALOG` | `catalog.py`, `catalog/…`, `catalog_*` | `CATALOG_CHANGE` + D26 sweep |
+| `CATALOG` | `catalog.py`, `catalog/…`, `catalog_*` | `CATALOG_CHANGE` + D26 sweep (`catalog_consumers.json`: bounded for a measured tests-only diff, F160-01) |
 | `BOUNDED` | `tests/**` except `conftest.py`; `FACT_SHEET.md`; `CATALOG_MAP.md`; `gate_timing.py` (BL-147 AP-4 WO-4-C: diagnostic, cannot alter a receipt) | the Families whose bounding trigger matches or whose required member runs the path, plus any `**/<glob>` Family matching it (the two documents keep rules 1/3) |
 | `DIGEST_BOUND` | `worlds.py` | bounded as above while the catalog digest is unchanged, else `CATALOG_CHANGE` |
 | `UNKNOWN` | anything else: `__init__`, `identity`, `source`, `node_test`, `member_coverage`, `gepetto_node_trace`, `tests/**/conftest.py`, any new module | `SHARED_GLOBAL_SURFACE` (fail-closed) |

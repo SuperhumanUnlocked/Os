@@ -23,7 +23,9 @@
 `dev.consumer_map_parity` triggers on `**/*.py`, so this module runs in every
 plan that touches Python: an import edge the committed map does not know turns
 the gate red in the plan that introduced it, and the only way back to green is
-regenerating the map -- a CATALOG_CHANGE, planned GLOBAL once.
+regenerating the map -- a CATALOG_CHANGE, planned GLOBAL once. Unless the diff
+is confined to test modules' own edges (BL-160 AP-3, F160-01): then the map
+plans its parity Family and the test module plans what it always planned.
 """
 
 from __future__ import annotations
@@ -37,6 +39,7 @@ import pytest
 from Gepetto.E3.quality import (
     ChangeKind,
     EvidenceCatalog,
+    ReasonCode,
     plan_development,
     representative_catalog,
 )
@@ -44,14 +47,19 @@ from Gepetto.E3.quality.catalog_scoped import ASSESSMENT_PRODUCT_IMPORTS
 from Gepetto.E3.quality.planner import (
     CONSUMER_MAP_PATH,
     ConsumerMap,
+    ConsumerMapDelta,
+    _is_test_module,
     committed_consumer_map,
     consumer_closure,
+    consumer_map_delta_between,
     world_family_ids,
 )
 from Gepetto.E3.quality.tests.consumer_map import (
     CONSUMER_MAP,
+    DECLARED_FIXTURE_PROVIDERS,
     REPO_ROOT,
     build,
+    is_test_module,
     render,
 )
 from Gepetto.E3.quality.tests.test_evidence_category import _Graph
@@ -230,3 +238,94 @@ class TestWorldReach:
         })
         closure = consumer_closure(catalog, injected, path)
         assert closure.hole and world_family_ids(catalog, "assessment") <= closure.reach
+
+
+# --- BL-160 AP-3 (F160-01): a tests-only map diff is not a catalog edit --------
+
+MAP = "Gepetto/E3/quality/catalog_consumers.json"
+TEST_MODULE = "Gepetto/config/tests/test_loader.py"
+TARGET = "Gepetto/config/models.py"
+
+
+def _edited(text: str, edit) -> bytes:
+    value = json.loads(text)
+    edit(value)
+    return json.dumps(value).encode("utf-8")
+
+
+def _add(items: list, path: str) -> None:
+    items[:] = sorted({*items, path})
+
+
+def plan_with(catalog, *paths, delta):
+    return plan_development(
+        changeset(catalog, *(snapshot_entry(path) for path in paths)),
+        catalog, consumer_delta=delta,
+    )
+
+
+def primary(plan) -> dict:
+    return {reason.affected_surface: reason.code for reason in plan.reasons}
+
+
+class TestTestsOnlyDiff:
+    def test_planner_and_generator_agree_on_what_a_test_module_is(self, generated):
+        providers = frozenset(generated["fixture_providers"])
+        assert providers == frozenset(DECLARED_FIXTURE_PROVIDERS)
+        paths = {*generated["modules"], *DECLARED_FIXTURE_PROVIDERS, "Gepetto/E3/quality/node_test.py"}
+        assert {p for p in paths if _is_test_module(p, providers)} == {
+            p for p in paths if is_test_module(p)
+        }
+
+    def test_a_test_modules_edges_are_tests_only(self, committed_text):
+        """The BL-160 AP-1 diff, replayed: a tests edge plus the same test
+        module's third-party distribution entry, and a brand-new test file."""
+        def edit(value):
+            _add(value["modules"][TARGET]["tests"], TEST_MODULE)
+            _add(value["worlds"]["root"]["distributions"]["pydantic"], TEST_MODULE)
+            value["modules"]["Gepetto/config/tests/test_new_probe.py"] = {
+                "production": [], "providers": [], "tests": [],
+            }
+        delta = consumer_map_delta_between(committed_text.encode(), _edited(committed_text, edit))
+        assert delta == ConsumerMapDelta(
+            True, frozenset({TEST_MODULE, "Gepetto/config/tests/test_new_probe.py"}),
+        )
+
+    @pytest.mark.parametrize("edit", [
+        lambda value: _add(value["modules"][TARGET]["production"], "Gepetto/nowhere/ghost.py"),
+        lambda value: _add(value["modules"][TARGET]["providers"], "Gepetto/nowhere/tests/ghost_support.py"),
+        lambda value: _add(value["worlds"]["root"]["distributions"]["pydantic"], "Gepetto/nowhere/ghost.py"),
+        lambda value: value["modules"].pop(TARGET),
+        lambda value: value["unowned_tests"].append("Gepetto/nowhere/test_ghost.py"),
+    ], ids=["production", "providers", "production-distribution", "removed-row", "unowned"])
+    def test_anything_else_is_not(self, committed_text, edit):
+        delta = consumer_map_delta_between(committed_text.encode(), _edited(committed_text, edit))
+        assert delta == ConsumerMapDelta(False)
+
+    @pytest.mark.parametrize("old,new", [(None, b"{}"), (b"{}", None), (b"{", b"{}"), (b"[]", b"[]")])
+    def test_an_unreadable_side_is_not_tests_only(self, old, new):
+        assert consumer_map_delta_between(old, new) == ConsumerMapDelta(False)
+
+    def test_tests_only_plans_exactly_what_the_test_module_plans(self, catalog):
+        """Red if the map diff broadens: same Families, no reason on the map."""
+        alone = plan_with(catalog, TEST_MODULE, delta=None)
+        both = plan_with(
+            catalog, TEST_MODULE, MAP, delta=ConsumerMapDelta(True, frozenset({TEST_MODULE})),
+        )
+        assert not is_global(both)
+        assert MAP not in primary(both)
+        assert set(both.family_ids) == set(alone.family_ids)
+        assert "dev.consumer_map_parity" in both.family_ids
+
+    @pytest.mark.parametrize("delta", [
+        None,
+        ConsumerMapDelta(False),
+        # tests-only, but the test module whose edge moved is not in the change set
+        ConsumerMapDelta(True, frozenset({"Gepetto/M2/tests/test_profiles.py"})),
+    ], ids=["unmeasured", "production-or-providers", "test-module-absent"])
+    def test_otherwise_the_map_stays_a_catalog_change(self, catalog, delta):
+        """Red if a production/providers diff, or one not explained by the change
+        set, ever stops sweeping (PL R3 unchanged)."""
+        result = plan_with(catalog, TEST_MODULE, MAP, delta=delta)
+        assert is_global(result)
+        assert primary(result)[MAP] is ReasonCode.CATALOG_CHANGE

@@ -46,12 +46,41 @@ class ServiceEndpoint(_DomainModel):
         return f"http://{self.host}:{self.port}"
 
 
+CONTROL_SURFACE_HOST = "127.0.0.1"
+
+
+def _require_control_surface_host(value: str, service: str, env_var: str) -> str:
+    """BL-160: the Router control surface is unauthenticated; exact literal only."""
+    if value == CONTROL_SURFACE_HOST:
+        return value
+    raise ValueError(
+        f"services.{service}.host={value!r} rejected: the Router control surface "
+        f"is unauthenticated and must stay local; {service} must bind "
+        f"{CONTROL_SURFACE_HOST!r}. Fix runtime.local.json "
+        f"(services.{service}.host) or {env_var}."
+    )
+
+
+class RouterEndpoint(ServiceEndpoint):
+    @field_validator("host")
+    @classmethod
+    def _loopback_only(cls, value: str) -> str:
+        return _require_control_surface_host(value, "router", "GEPETTO_ROUTER_HOST")
+
+
+class CaddyEndpoint(ServiceEndpoint):
+    @field_validator("host")
+    @classmethod
+    def _loopback_only(cls, value: str) -> str:
+        return _require_control_surface_host(value, "caddy", "GEPETTO_CADDY_HOST")
+
+
 class MainHostServices(_DomainModel):
     access: ServiceEndpoint
-    router: ServiceEndpoint
+    router: RouterEndpoint
     m2: ServiceEndpoint
     workerbee: ServiceEndpoint
-    caddy: ServiceEndpoint
+    caddy: CaddyEndpoint
 
 
 class MainHostConfig(_DomainModel):

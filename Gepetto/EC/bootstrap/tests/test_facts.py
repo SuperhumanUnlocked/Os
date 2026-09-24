@@ -25,9 +25,13 @@
 
 from __future__ import annotations
 
+import re
+from pathlib import Path
+
 import pytest
 
 from Gepetto.EC.bootstrap.facts import (
+    _CADDY_ENV,
     SERVICE_FACTS,
     WORKBENCH_UI,
     CwdAnchor,
@@ -45,6 +49,7 @@ from Gepetto.EC.bootstrap.facts import (
 from Gepetto.EC.bootstrap.tests.support import make_context
 
 MANAGED = {"access", "router", "workerbee", "m2", "caddy"}
+CADDYFILE = Path(__file__).resolve().parents[2] / "caddy" / "Caddyfile"
 
 
 class TestManagedSet:
@@ -137,6 +142,17 @@ class TestDeclaredContract:
             "GEPETTO_ROUTER_PORT",
             "GEPETTO_UI_ROOT",
         }
+
+    def test_caddyfile_placeholders_are_exactly_the_exported_caddy_env(self):
+        """BL-160 AP-3 (F160-03): the Caddyfile dereferences exactly the keys
+        the campaign exports -- a placeholder nobody exports reaches Caddy as an
+        empty string, an exported key nobody reads is a stale contract."""
+        text = CADDYFILE.read_text(encoding="utf-8")
+        # Comments are prose (the header names keys); only directives dereference.
+        directives = "\n".join(line.split("#", 1)[0] for line in text.splitlines())
+        placeholders = set(re.findall(r"\{\$(GEPETTO_[A-Z0-9_]+)\}", directives))
+        assert placeholders == set(_CADDY_ENV)
+        assert len(_CADDY_ENV) == len(set(_CADDY_ENV))
 
     def test_caddy_runs_from_its_binary_directory_others_from_repo_root(self):
         assert fact_for("caddy").cwd is CwdAnchor.LAUNCH_TARGET_DIR
