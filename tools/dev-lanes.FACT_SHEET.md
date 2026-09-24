@@ -15,7 +15,8 @@ the run control state; `status` is a projection of those, never their source.
     .\tools\dev-lanes.ps1 <command> [<action>] [-RepoRoot <path>] [...]
 
 `-RepoRoot` defaults to the current directory. `-Branch` defaults to the branch checked
-out in `-RepoRoot` — except for `retire`, which never guesses what it deletes.
+out in `-RepoRoot`; a parked worktree defaults to the branch it returns to, and any other
+detached HEAD has no default — except for `retire`, which never guesses what it deletes.
 
 | Command | Purpose |
 |---|---|
@@ -156,10 +157,10 @@ literal `HEAD`.
 |---|---|---|---|---|
 | A | `park` — parked primary | `integrate start` / `prepare` | the run records `return_position=parked`; `abort` goes back to the parked SHA, `release` re-parks at the merge commit | `test_t3_orchestration_drills::test_a_parked_primary_integrates_releases_and_retires_without_hand_run_git`, `::test_abort_from_a_parked_run_returns_to_the_parked_position`, `test_park_drills::test_a_parked_primary_is_integration_eligible` |
 | B | `park` | `assign` | new lane branch; park record consumed, the run records the parked-from branch | `test_assign_sync_drills::test_assign_from_a_parked_worktree_consumes_the_park_record` |
-| C | `park`, or any detached HEAD | `sync prepare` | parked + record's branch: restored (`switch`) and synced; otherwise refused with one reason: `SYNC_REASON=DETACHED`, `DIRTY`, `BEHIND_UPSTREAM`, `NOT_CHECKED_OUT`, `RETURN_STALE`, … | `test_assign_sync_drills::test_a_parked_worktree_is_restored_and_synced_without_hand_run_git`, `::test_a_refused_sync_names_one_distinct_reason`, `::test_a_return_branch_that_moved_on_the_remote_is_reported_not_repaired` |
+| C | `park`, or any detached HEAD | `sync prepare` | parked + record's branch: restored (`switch`) and synced; otherwise refused with one reason: `SYNC_REASON: DETACHED`, `DIRTY`, `BEHIND_UPSTREAM`, `NOT_CHECKED_OUT`, `RETURN_STALE`, … | `test_assign_sync_drills::test_a_parked_worktree_is_restored_and_synced_without_hand_run_git`, `::test_a_refused_sync_names_one_distinct_reason`, `::test_a_return_branch_that_moved_on_the_remote_is_reported_not_repaired` |
 | D | `park`, then `origin/master` advances | `retire` | retired: containment **and** `branch -d` measure one basis, `origin/master` (`branch --set-upstream-to=origin/master` before `-d`); not contained → refused, never `-D` | `test_park_drills::test_park_then_master_advances_then_retire_needs_no_hand_run_git`, `test_retire_recover_drills::test_a_stale_head_no_longer_refuses_a_proven_retirement` |
 | E | `release` | `integrate` / `retire` | `master` is never left checked out, so the next preflight is free and the integrated lane retires from the re-parked worktree | `test_t3_orchestration_drills::test_a_parked_primary_integrates_releases_and_retires_without_hand_run_git` |
-| F | `release` onto a return branch that is not the target | — | back on that branch; `RETURN_SYNC=REQUIRED` and the `sync prepare` command when it lacks the new master — reported, not repaired | `test_t3_orchestration_drills::test_release_returns_to_a_foreign_return_branch_and_reports_it_stale` |
+| F | `release` onto a return branch that is not the target | — | back on that branch; `RETURN_SYNC: REQUIRED` and the `sync prepare` command when it lacks the new master — reported, not repaired | `test_t3_orchestration_drills::test_release_returns_to_a_foreign_return_branch_and_reports_it_stale` |
 | G | `park` from a detached HEAD | `abort` (from `PARKING`) | closed where it stood; no branch reoccupied, no record written | `test_park_drills::test_park_from_detached_then_abort_closes_where_it_stood`, `::test_abort_from_parking_closes_without_moving_head` |
 
 No phase was added: every row above ends in a phase of the diagram, and every pending
@@ -312,7 +313,7 @@ Real limits, so nobody discovers them at 2 a.m.
   to its recorded return branch. The switch precedes the close, so a refused switch
   leaves the run `VERIFIED` and `release` can simply run again.
 - **Every external call is bounded** (`$DRIVER_TIMEOUTS`, `dev-lanes.core.ps1`): local
-  git 120 s, network git (`fetch`, `push`, `ls-remote`) 300 s, python children 600 s,
+  git 120 s, network git (`fetch`, `push`, `ls-remote`, `pull`) 300 s, python children 600 s,
   one T3 batch 5400 s (its provider bound of 3600 s fires inside the child first).
   Expiry kills the whole process tree, never writes the control state, and names the
   phase the run is still in with `status` / `recover resume` as the way on.
@@ -401,15 +402,33 @@ cd D:\Gepetto_Os
 cd D:\Gepetto_Os
 git commit --no-edit
 git push origin master
-.\tools\dev-lanes.ps1 release -Branch <lane branch>
 git tag -a <tag> -m "<message>"
 git push origin <tag>
-git switch <return branch>
+.\tools\dev-lanes.ps1 release -RepoRoot D:\Gepetto_Os
 ```
+
+Tag **before** `release`: until then `HEAD` is the merge commit. `release` moves `HEAD`
+itself and prints `RETURN_POSITION:` — re-parked detached at the merge commit (a parked
+run, or one whose return branch is the integrated target), otherwise on the recorded
+return branch (`dev-lanes.integrate.ps1:552-563`, §8). There is no `git switch` step
+after it; one would undo a re-park. `release` reads the branch from the run, not from
+`-Branch`.
 
 `release` refuses unless `HEAD` is a merge commit whose parents are the master this run
 tested and the target tip it merged, and unless the tree still matches the verified
 candidate fingerprint.
+
+**Batch order and evidence files.** The controller runs every STANDARD batch first, one
+after another; only then does it collect the elevated batches still without a receipt and
+pause with `ELEVATED_COMMAND=` (`dev-lanes.integrate.ps1:891-933`). `integrate elevated`
+runs those serially. Elevated and standard batches are **not** run in parallel, and the
+driver does not support starting the elevated shell early. Each T3 batch writes its receipt,
+`<receipt>.output.txt` and the `<receipt>.timing.json` sidecar
+(`Gepetto/E3/quality/integration.py:793-800`); the run's total is accumulated into the
+timing store (`integration.py:1159`, `close_run`). **T3 writes no closure report**: the
+`<receipt>.closure.json` and the printed closure table come from `tools\lane-exec.ps1` at
+the close of a development gate (`lane-exec.ps1:472-482` → `gate_timing --close
+--sidecar`) only.
 
 **If anything goes wrong before the merge commit:** `abort` (§7). After it: the run is
 `RELEASED` or the pending-state rules apply (§4) — never roll a published mutation back

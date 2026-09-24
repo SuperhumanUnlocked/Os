@@ -22,8 +22,8 @@ There is no development-plan command; the owning PM/EX calls the API
 
 The planner emits `T1` or `T2` and **cannot emit a development T3** — `GateLevel` has
 exactly `T1`/`T2`/`T3` (`contracts.py:289`), `plan_development` sets only the first two
-(`planner.py:695-711`), and `validate_development_plan` refuses anything else
-(`execution.py:515-516`). T0 is not a planner concept at all: it appears nowhere in
+(`planner.py:1374-1394`), and `validate_development_plan` refuses anything else
+(`execution.py:563-564`). T0 is not a planner concept at all: it appears nowhere in
 `GateLevel`, and is a wrapper-only label (`tools/lane-exec.ps1:144-145`).
 
 ---
@@ -38,27 +38,27 @@ exactly `T1`/`T2`/`T3` (`contracts.py:289`), `plan_development` sets only the fi
 
 The catalog is content-addressed: `catalog.digest` feeds the ChangeSet, the plan and
 every receipt, so a catalog edit invalidates a plan built before it
-(`planner.py:544-545`, `execution.py:517`).
+(`planner.py:1019-1020`, `execution.py:565`).
 
 **Live shape on this branch** (`catalog.py::representative_catalog`, standard context):
-106 Families, 399 declared members (summed across Families), 14 owner boundaries,
+107 Families, 401 declared members (summed across Families), 14 owner boundaries,
 6 declared provider contexts (`pytest`, `pytest_elevated`, `full_pytest`,
 `powershell_smoke`, `node_test`, `pytest_assessment`); four of them bind members here —
 `full_pytest` (`catalog.py::FULL_PYTEST_PROVIDER`) is bound only at T3, so a development
 plan never carries it, and `powershell_smoke` binds nothing since BL-147 AP-3 retired its
 only Family (`cross.target_smoke`, never batched in 163 runs); the executor still
-understands the provider. The one irrelevant surface is `Gepetto/EC/ui/Gepetto.ico`, a decorative
-favicon. The two machine-consumed documents are `tools/dev-lanes.FACT_SHEET.md` and
+understands the provider. The two irrelevant surfaces are `Gepetto/EC/ui/Gepetto.ico` and
+`Gepetto/Gepetto.ico`, decorative icons. The two machine-consumed documents are `tools/dev-lanes.FACT_SHEET.md` and
 `Gepetto/E3/quality/CATALOG_MAP.md`. The full per-Family map is §10, generated.
 
-Edge quality across those 106: `DERIVABLE_COMPLETE` 55, `INCOMPLETE` 31, `EXPLICIT` 20.
-Member roles: `oracle` 228, `wiring` 145, `non_vacuity` 26, `diagnostic` 0
+Edge quality across those 107: `DERIVABLE_COMPLETE` 56, `INCOMPLETE` 31, `EXPLICIT` 20.
+Member roles: `oracle` 230, `wiring` 145, `non_vacuity` 26, `diagnostic` 0
 (`catalog.py::representative_catalog`; counts include optional diagnostic members,
 not just the members bound by a particular plan).
 
 ### Evidence domains, observation scope and disposition (BL-147 AP-2)
 
-**Domain.** `EvidenceFamily.evidence_category` (`contracts.py:207-222`) is the Family's
+**Domain.** `EvidenceFamily.evidence_category` (`contracts.py:207-229`) is the Family's
 evidence domain: `product` (the Gepetto runtime), `devinfra` (Test Center, lane tooling,
 dev tooling), `assessment` (the Assessment Center and its dependency world) or `cross`
 — the exception bridge for one oracle that necessarily protects more than one domain
@@ -75,7 +75,7 @@ product; `tools/*.ps1` and `Gepetto/Epoptis/**/*.ps1` for devinfra); a test file
 non-module path → the tree it sits in, and where that is only the mixed `Gepetto/` root,
 the repository modules and paths it references. The legacy free-form `category` slug is
 retired (ruling R-E).
-Live: product 68 · devinfra 35 · assessment 2 · cross 1.
+Live: product 68 · devinfra 36 · assessment 2 · cross 1.
 
 **`cross` is declared, never derived by default** (BL-147 AP-3). A P6 oracle is ONE
 oracle, so its paths have one role and the oracle rule cannot produce `cross`; the only
@@ -93,7 +93,7 @@ version and the root runtime dependencies are declared verbatim in the Assessmen
 `not_assessed`, declared and only ever *refutable* by the detector in
 `tests/test_evidence_category.py`. It is assessed — required, and required to be one of
 the first two — exactly on `devinfra` and `assessment` Families (`SCOPED_CATEGORIES`,
-D-3), and refused anywhere else. Live: devinfra 27 `bounded` / 8 `repo_wide`,
+D-3), and refused anywhere else. Live: devinfra 27 `bounded` / 9 `repo_wide`,
 assessment 1 / 1.
 
 **Omission** is unchanged by AP-2: only `devinfra` + `bounded` with independent closure
@@ -110,7 +110,7 @@ BL-147 AP-3: a surviving parent keeps its record, a dissolved parent leaves the 
 with it and its successors are `KEEP`); `MERGE` / `RETIRE` leave the catalog, so no live
 Family carries them. One declaration, `catalog.py::FAMILY_DISPOSITIONS`
 (`catalog.py:533`); an id there naming no live Family refuses the catalog. It is catalog
-identity (it moves the digest) and **not a planner input**. Live: KEEP 92 ·
+identity (it moves the digest) and **not a planner input**. Live: KEEP 93 ·
 RECLASSIFY 11 · NARROW 2 · SPLIT 1.
 
 **AP-3 reshaping, live.** `dev.lifecycle_drill_surface` is eight `dev.drill_*` Families,
@@ -128,8 +128,8 @@ is gate evidence as a member of `dev.ownership_ratchet`
 **Wiring and diagnostic evidence cannot stand in for a proof.** `semantic_proof_required`
 demands a required member that is both `ORACLE` and `INDEPENDENT`; `non_vacuity_required`
 demands a required `NON_VACUITY` member; a `DIAGNOSTIC` member may never be required, and
-a `SELF_DERIVED` member may never be an oracle (`contracts.py:510-514`,
-`contracts.py:385-387`). All four are construction-time refusals: a catalog that breaks
+a `SELF_DERIVED` member may never be an oracle (`contracts.py:505-514`,
+`contracts.py:384-387`). All four are construction-time refusals: a catalog that breaks
 them does not load.
 
 **Boundaries with `complete=True`:** `M2`, `S1`, `EC.Bootstrap`, `EC.Contracts`,
@@ -141,12 +141,12 @@ them does not load.
 (`catalog.py:565`, `S1_BOUNDARY_PEERS`): the S1-located evidence of M2 governance
 enforcement stays M2's by property, so the S1 partition holds only with it.
 
-**The capability contract** (`catalog_capabilities.py:175-204`): one Family per
+**The capability contract** (`catalog_capabilities.py:176-204`): one Family per
 capability; its ORACLE member is exactly the module root and exactly one; WIRING members
 are permitted, must be `INDEPENDENT`, and must lie **outside** the prefix. Completeness is
 structural — prefix trigger plus directory member — so a file added under the prefix is
 triggered and executed the day it lands, with no catalog edit
-(`catalog_capabilities.py:38-43`). A capability that is also a library needs a second,
+(`catalog_capabilities.py:37-42`). A capability that is also a library needs a second,
 cross-domain Family for its outside consumers — `cross.worker_tool_surface`,
 `cross.governance_library_surface` (`catalog_capabilities.py:68-75`).
 
@@ -156,10 +156,10 @@ cross-domain Family for its outside consumers — `cross.worker_tool_surface`,
 
     representative_catalog(required_context)      catalog.py:584
     collect_development_changeset(...)            source.py  (via __init__.py:73)
-    plan_development(changeset, catalog)          planner.py:731
-    validate_development_plan(plan, catalog)      execution.py:507
-    execute_plan_batch(...)                       execution.py:1439
-    validate_plan_satisfaction(...)               execution.py:1617
+    plan_development(changeset, catalog)          planner.py:1000
+    validate_development_plan(plan, catalog)      execution.py:555
+    execute_plan_batch(...)                       execution.py:2180
+    validate_plan_satisfaction(...)               execution.py:2353
 
 T3 is a separate lifecycle in the same package: `integration.py::plan_integration`
 wraps `plan_development` and creates `GateLevel.T3` / `PlanLifecycle.INTEGRATION`
@@ -189,14 +189,14 @@ passes the same deltas to T3 planning (BL-147 AP-4 WO-4-D, PL R1). A caller that
 compute them passes None, and a world lock in the change set then plans GLOBAL. A
 transitive-only lock move resolves through a DIRECT dependent that moved in the same lock
 diff and is imported (`DependencyDeltas.parents`, PL R2); without one it is GLOBAL. Deleted
-counterparts of renames are surfaced separately (`planner.py:103-105`); ADDED, RENAMED and
-UNTRACKED are marked `introduced` (`planner.py:100`).
+counterparts of renames are surfaced separately (`planner.py:116-118`); ADDED, RENAMED and
+UNTRACKED are marked `introduced` (`planner.py:113`).
 
 **Trigger matching is one function**, shared by planning and by the catalog's own guards:
 `trigger_matches` — prefix when the trigger ends `/**`, exact equality otherwise
 (`contracts.py:79`).
 
-**Provenance is measured first, outside the loop** (`planner.py:752`): every Family
+**Provenance is measured first, outside the loop** (`planner.py:1042`): every Family
 any changed path triggers, computed before the loop can short-circuit on a broadening
 surface. Without that, `Gepetto/E3/quality/execution.py` — both a `SHARED_GLOBAL_SURFACE`
 and a real trigger — would never be seen as triggered.
@@ -226,7 +226,7 @@ and a real trigger — would never be seen as triggered.
    ownership or an empty affected set prevents this narrowing. Families remain
    indivisible; an unsuccessful derivation continues to the global rules.
    **Otherwise, contained by a complete owner** (BL-147 AP-1,
-   `_contained_conftest_owner`, `planner.py:194`): a nested
+   `_contained_conftest_owner`, `planner.py:207`): a nested
    conftest whose directory lies under an owner with `complete=True` records that owner for
    containment with `INCOMPLETE_EDGE` — unless another owner's prefix is nested inside the
    directory or a Family outside the owner's blocking set names the file by a bounding
@@ -235,7 +235,7 @@ and a real trigger — would never be seen as triggered.
    (`dev.consumer_map_parity` on every `.py`, PL R3).
    Rules 1-4 are proofs about the surface, not reasons, and end its evaluation. From rule
    5 on, every rule adds the reasons it finds as *candidates*; none decides alone.
-5. **Special global reasons** (`planner.py::_special_global_reasons`, `:388`), each GLOBAL:
+5. **Special global reasons** (`planner.py::_special_global_reasons`, `:418`), each GLOBAL:
    - a catalog module (`catalog.py`, `catalog/…`, `catalog_*`) → `CATALOG_CHANGE`
    - a quality machinery path or an unclassified quality path (R3 below)
      → `SHARED_GLOBAL_SURFACE`
@@ -255,7 +255,7 @@ and a real trigger — would never be seen as triggered.
 6. **Matching Families** (a bounded quality surface takes R3's branch instead):
    - an *introduced* **structural** path with no `EXPLICIT`/`DERIVABLE_COMPLETE` family
      naming it by an **exact** trigger → `STRUCTURAL_EXPANSION` → GLOBAL
-     (`_exact_trigger`, `planner.py:110`)
+     (`_exact_trigger`, `planner.py:123`)
      — **except** under a complete owner whose prefix is not itself structural: then
      `INCOMPLETE_EDGE` + owner containment (design §1 #9; `Gepetto/EC/contracts/` keeps
      the sweep, its prefix is structural)
@@ -308,8 +308,8 @@ transitive-only, unimported, unresolvable → `UNMAPPED_CHANGED_PATH` → GLOBAL
 consumed deltas are recorded in the diagnostic, digest-bearing plan field
 `EvidencePlan.lock_deltas` (present only when non-empty).
 
-**Reason precedence** (BL-147 AP-4 R2; `planner.py:280` `REASON_PRECEDENCE`, data applied
-by `resolve_primary`, `:312`). Of a surface's candidates the highest in this table is its
+**Reason precedence** (BL-147 AP-4 R2; `planner.py:295` `REASON_PRECEDENCE`, data applied
+by `resolve_primary`, `:327`). Of a surface's candidates the highest in this table is its
 one **primary** reason (`EvidencePlan.reasons`: exactly one per surface, refused
 otherwise by `EvidencePlan`); the rest are `EvidencePlan.secondary_reasons`, diagnostic
 and without plan-shape effect. Only the primary's effect is applied.
@@ -331,8 +331,8 @@ that, so a losing reason is always under a GLOBAL winner and cannot move the sha
 when empty (uncontested plans keep their identity). Held by
 `tests/test_reason_precedence.py`.
 
-**R3: the `Gepetto/E3/quality/**` refinement** (BL-147 AP-4; `planner.py:371`
-`quality_surface_class`, `:426` `_quality_bounded`). GLOBAL is kept where gate semantics
+**R3: the `Gepetto/E3/quality/**` refinement** (BL-147 AP-4; `planner.py:401`
+`quality_surface_class`, `:456` `_quality_bounded`). GLOBAL is kept where gate semantics
 change; the rest is bounded.
 
 | class | paths | plans |
@@ -358,7 +358,7 @@ AP-2/AP-3 commit (`tests/fixtures/bl147_ap2_ap3_dirty_set.txt`).
 **Structural** means any path under `Gepetto/E3/quality/`, or a path whose components
 include `adapter(s)`/`contract(s)`/`provider(s)`/`route(s)`, or whose stem ends
 `_adapter`/`_contract`/`_provider`/`_route` or starts with those prefixes
-(`planner.py:247`, `planner.py:57`).
+(`planner.py:262`, `planner.py:70`).
 
 **Outcome** (`planner.py::plan_development`): GLOBAL fallback → every Family selected, `T2`;
 otherwise affected owners → the union of their boundaries' `blocking_family_ids`, `T2`;
@@ -366,20 +366,20 @@ otherwise an `INCOMPLETE_EDGE` resolved by closure, package rule or domain → `
 otherwise `T1`. A recorded owner whose boundary is not `complete` raises rather than
 silently narrowing.
 
-**The D26 conservative sweep** (`planner.py:913`): if any primary reason is
+**The D26 conservative sweep** (`planner.py:1366`): if any primary reason is
 `CATALOG_CHANGE`, or any changed path is `contracts.py` / `execution.py` /
-`integration.py` / `planner.py` (`planner.py:69`), then every Family carrying a required member with a deselected
-marker is forced `TRIGGERED`. On this branch that is 6 Families. Finally
-`triggered &= selected` (`planner.py:941`).
+`integration.py` / `planner.py` (`planner.py:82`), then every Family carrying a required member with a deselected
+marker is forced `TRIGGERED`. On this branch that is 13 Families. Finally
+`triggered &= selected` (`planner.py:1396`).
 
 ---
 
 ## 5. From plan to attestation
 
-**Batching** (`planner.py:479-536`). Members are grouped by
+**Batching** (`planner.py:906-962`). Members are grouped by
 `(provider, digest(execution context))` and one `ProviderBatch` is emitted per group,
 id = `batch:` + 20 hex of a domain-separated digest over provider, members and context
-(`planner.py:456-476`).
+(`planner.py:883-903`).
 
 Two rules decide what enters a batch:
 
@@ -387,8 +387,8 @@ Two rules decide what enters a batch:
   deselected marker is claimed **only** when its Family is triggered. Untriggered means
   neither executed nor attested, so the claim and the execution are the same set.
 - **Substitution.** A `pytest` member with **no** deselected markers may be replaced by
-  the `full_pytest` provider when the plan is a GLOBAL fallback (`planner.py:507-513`,
-  `full_pytest_substitution=global_fallback` at `planner.py:714`). A member the full run
+  the `full_pytest` provider when the plan is a GLOBAL fallback (`planner.py:934-941`,
+  `full_pytest_substitution=global_fallback` at `planner.py:1397`). A member the full run
   deselects is exempted and stays on an ordinary pytest batch that really runs it.
 
 **Full-pytest scope and deselection** (`execution.py::full_pytest_deselected`,
@@ -410,7 +410,8 @@ root context with `interpreter_identity` derived from the root interpreter's loc
 lane 2 therefore binds the primary's world venv, D23). No contract schema changed. The
 executor always runs in the root world; a world batch's interpreter is **measured**
 (`execution.py::measure_world_identity`, via `world_batch_context`) and must equal the
-batch context exactly, so a missing or foreign world venv is BLOCKED. Placement is a
+batch context exactly, so a missing or foreign world venv is BLOCKED. The identity is
+`<interpreter>|<major>.<minor>`: another minor is refused, another patch is not. Placement is a
 catalog invariant (`catalog.py::_require_world_placement`): no `pytest`/`pytest_elevated`
 selector under a world root, no world selector outside it. Full pytest `--ignore`s every
 world root — the root interpreter cannot collect it — and `require_world_coverage` refuses
@@ -421,27 +422,33 @@ dependencies appear verbatim in the Assessment world
 (`Gepetto/E3/devtools/tests/test_dep_surface.py::TestWorldLockParity`). A root `uv.lock`
 change reaches the Assessment world only through the package rule (§4) -- a moved package
 that world's executed modules import -- no longer through a blanket trigger (BL-147 AP-4
-WO-4-C, design §5.4); without `lock_deltas` any world lock plans GLOBAL.
+WO-4-C, design §5.4); without `lock_deltas` any world lock plans GLOBAL. A package moved
+in a non-root world selects every Family of that world (`planner.py::world_family_ids`),
+not a per-importer subset. The lane dependency guard does not require `Maintenance` for
+the Assessment world's contract files (`devtools/dep_surface.py` `DEPENDENCY_WORLDS`,
+`maintenance_required=False`, BL-147 AP-X); the parity tripwire is what keeps a
+shared-package move MX. The Assessment side of this contract:
+`Gepetto/E3/assessment/FACT_SHEET.md` §12.
 
 **Execution authority belongs to the batch, not the gate number.** The context is checked
-three times — batch vs. live provider context at plan validation (`execution.py:545`),
-actual vs. required before running (`execution.py:1413`, diagnosed field-by-field by
-`context_field_diff`, `execution.py:425`), and the receipt's recorded context vs. required
-at satisfaction (`execution.py:1594`). Each is an exact equality on the **whole**
+three times — batch vs. live provider context at plan validation (`execution.py:593`),
+actual vs. required before running (`execution.py:2238`, diagnosed field-by-field by
+`context_field_diff`, `execution.py:473`), and the receipt's recorded context vs. required
+at satisfaction (`execution.py:2382`). Each is an exact equality on the **whole**
 `ExecutionContext` — privilege, lane, worktree, interpreter, execution owner,
 serialization and target identity together, never privilege alone. An execution in the
 wrong context therefore cannot become evidence. `validate_plan_satisfaction` also refuses
-any batch whose outcome is not `PASS` (`execution.py:1597-1598`).
+any batch whose outcome is not `PASS` (`execution.py:2385-2386`).
 
-**Execution.** `execute_plan_batch` (`execution.py:1439`) resolves the basetemp, builds the
+**Execution.** `execute_plan_batch` (`execution.py:2180`) resolves the basetemp, builds the
 invocation, runs it, probes the source before and after, attests one `Attestation` per
-member (`execution.py:1516-1530`), and returns an `ExecutionReceipt`.
+member (`execution.py:2110-2124`), and returns an `ExecutionReceipt`.
 
-**Session state bracket** (BL-147 AP-3, `execution.py:1012` `StateBracket`; T3 since
-AP-4 R1). Every batch either executor runs (`execute_plan_batch`, and
-`integration.py::execute_integration_batch` at `:585`), whatever the provider (`pytest`,
+**Session state bracket** (BL-147 AP-3, `execution.py:1092` `StateBracket`; T3 since
+AP-4 R1). Every batch either executor runs, at T1, T2 and T3 alike (`execute_plan_batch`, and
+`integration.py::execute_integration_batch` at `:650`), whatever the provider (`pytest`,
 `full_pytest`, world, elevated, `node_test`, process), is bracketed through one callable,
-`execution.run_bracketed_batch` (`:1076`); the verdict `block_on_state_drift` (`:1118`)
+`execution.run_bracketed_batch` (`:1224`); the verdict `block_on_state_drift` (`:1286`)
 is applied last, after each executor's own identity probe. The snapshot of the declared
 state roots is taken just before the provider starts and just after it ends: every `Gepetto/**/data` directory of the lane
 (discovered, `.venv`/`.git`/`__pycache__`/`node_modules` pruned; `*.db` by logical
@@ -457,7 +464,7 @@ its `.progress`/`.collected.*`/`.shard.*` companions, and, on T3 only, this batc
 basetemp `gepetto-t3/<lane>/<plan16>-<batch>`; a sibling batch's basetemp is drift.
 Any difference — or a snapshot that could not be taken — makes the outcome
 `EXECUTION_ERROR`, is recorded in `ExecutionReceipt.state_drift`
-(`execution.py:203`; part of the receipt digest; never beside `PASS`), and the CLI reports
+(`execution.py:217`; part of the receipt digest; never beside `PASS`), and the CLI reports
 the batch **BLOCKED** (exit 2) with the receipt path; the T3 `execute` CLI does the same
 after its `RECEIPT_DIGEST`/`OUTCOME` lines. A drifted T3 receipt is non-`PASS` and never
 enters a bundle. Per batch, never per batch group: each batch is its own process with its
@@ -467,9 +474,9 @@ no off switch.
 
 **Member coverage.** Every pytest-family batch runs with the `gepetto_node_trace` plugin
 (`TRACE_OPTION = --gepetto-node-trace`, `TRACE_SCHEMA = gepetto-node-trace-v3`,
-`gepetto_node_trace.py:36-37`). The v3 trace carries outcome **and** duration per node;
+`gepetto_node_trace.py:37-38`). The v3 trace carries outcome **and** duration per node;
 `load_node_trace` fails closed on any shape that is not exactly v3 — a v1 or v2 file is
-rejected, not upgraded (`member_coverage.py:276-290`).
+rejected, not upgraded (`member_coverage.py:345-389`).
 
 **Timing** is written after the receipt exists and outside everything that decides it
 (`execution.py::record_timing`, shared by both executors), wrapped so a timing failure can
@@ -488,8 +495,11 @@ attestations, phases) and `record_timing`. The source checks stay per executor.
   plus a 900 s margin (`gate_timing --timeout-for`). Comparable = same gate, provider,
   catalog digest **and basis** (member set), PASS only (`gate_timing.comparable_walls`).
   Expiry kills the whole process tree (`execution._ProcessTree`: a Job Object on Windows,
-  `taskkill /T /F` as fallback; `Process.Kill($true)` in the wrapper) and keeps the
-  partial output. Providers write to **files**, not pipes, so a leaked grandchild cannot
+  `taskkill /T /F` as fallback) and keeps the partial output. The wrapper's own bound
+  (`tools/lane-exec.ps1` `Stop-ChildTree`, BL-147 AP-X) enumerates the descendants from one
+  `Win32_Process` snapshot **before** killing any, then kills each: `Process.Kill($true)`
+  walks the tree while killing it and was measured leaving a venv launcher's interpreter
+  alive (drill: `test_lane_exec.py::TestWrapperContract::test_a_timed_out_child_is_killed_with_its_whole_tree`). Providers write to **files**, not pipes, so a leaked grandchild cannot
   hold the reader open.
 - **BLOCKED.** A timeout, a provider error or a source change is `EXECUTION_ERROR` with a
   `reason:` line in the receipt text, and both CLIs report it **BLOCKED (exit 2)** with
@@ -506,8 +516,11 @@ attestations, phases) and `record_timing`. The source checks stay per executor.
 - **Live line** (`_BatchProgress`, stderr): `gate | domain | provider | completed/total |
   elapsed | phase [| plan N s]`. Plugin progress v2 counts a node **completed** at its
   call report (at teardown when there was no call), never at setup, and names the oldest
-  nodes still in flight; the plan value appears only when a comparable history row
-  exists. No remainder is estimated.
+  nodes still in flight. A node is in flight from its **start** (`pytest_runtest_logstart`,
+  replayed on the xdist controller), and a controller-side ticker refreshes the progress
+  file while nothing reports, so a node in a long setup is visible (BL-147 AP-X, AP-5a F1).
+  The plan value appears only when a comparable history row exists, with 0.1 s precision
+  below 10 s (`plan 0.4 s`, never `plan 0 s`). No remainder is estimated.
 - **Store** (`gate_timing.py`, schema id unchanged, additive columns applied in place):
   `family_seconds.allocated_seconds` = each node's seconds split 1/k over its k Families
   (sums to node work; the fan-out `attributed_seconds` stays), `family_seconds.domain`,
@@ -515,9 +528,16 @@ attestations, phases) and `record_timing`. The source checks stay per executor.
   `gate_seconds` per run id.
 - **Closure** (PL R3): `gate_timing --close --sidecar` writes `<receipt>.closure.json`
   and prints it at gate close; `gate_timing --closure --sidecar …` builds one over a
-  plan's batches. Per batch plan/actual/gate wall, measured phases and the unmeasured
-  rest; Family and domain shares of allocated node work in basis points summing to
-  exactly 10 000.
+  plan's batches. Schema `gepetto-gate-closure-v1`, built from each batch's
+  `<receipt>.timing.json` sidecar (`gepetto-gate-timing-sidecar-v2`). Per batch
+  `plan_us`/`actual_us`/`gate_us`, the measured `phases` and `unmeasured_us`; Family and
+  domain rows carry `allocated_us` and `share_bp`, basis points of allocated node work
+  summing to exactly 10 000 (largest remainder; all 0 when there is no node work). Only
+  owned nodes are allocated, so 100 % is of attributed work. (`allocated_seconds` is the
+  store column, not a closure field.) The closure is written at the close of a
+  **development** gate by `tools\lane-exec.ps1`. A T3 batch writes its receipt,
+  `<receipt>.output.txt` and the timing sidecar, but no closure report
+  (`integration.py` calls `record_timing` and `close_run` only).
 
 **Canonical bytes.** Every digest and every written payload goes through `canonical_json`
 — sorted keys, no NaN, no whitespace — and **floats are refused outright**
@@ -563,14 +583,14 @@ shell: green here does not prove the pinned bundle works.
 
 **`PYTEST_ADDOPTS` is wrapper-owned.** The wrapper writes `--basetemp="<path>"` — quoted,
 because pytest reads the variable through POSIX `shlex.split`, where an unquoted
-`D:\Temp\…` arrives as `D:Temp…` (`tools/lane-exec.ps1:531-534`).
-`resolve_provider_basetemp` (`execution.py:874`) takes an explicit caller basetemp,
+`D:\Temp\…` arrives as `D:Temp…` (`tools/lane-exec.ps1:670-673`).
+`resolve_provider_basetemp` (`execution.py:922`) takes an explicit caller basetemp,
 otherwise the wrapper's, otherwise **refuses** rather than falling back to pytest's shared
-root (`execution.py:891-896`). Two directories and only two are rejected: the system temp
+root (`execution.py:938-943`). Two directories and only two are rejected: the system temp
 root itself and `<tmp>/pytest-of-<user>` — the trees pytest rotates
-(`execution.py:844-872`).
+(`execution.py:892-919`).
 
-**Basetemp map** (`tools/lane-exec.ps1:495-504`), one leaf per gate, lane and privilege:
+**Basetemp map** (`tools/lane-exec.ps1:634-643`), one leaf per gate, lane and privilege:
 
 | gate | leaf under `D:\Temp` |
 |---|---|
@@ -580,30 +600,30 @@ root itself and `<tmp>/pytest-of-<user>` — the trees pytest rotates
 | `NoTest` | none; `PYTEST_ADDOPTS` untouched |
 
 An elevated caller gets the same name with `-elevated` appended
-(`tools/lane-exec.ps1:503`). The wrapper **deletes the leaf before the run**
-(`tools/lane-exec.ps1:502-517`), which is why T1 and T2 must not share one.
+(`tools/lane-exec.ps1:642`). The wrapper **deletes the leaf before the run**
+(`tools/lane-exec.ps1:653-668`), which is why T1 and T2 must not share one.
 
-**xdist.** T1/T2 always get `-n auto` from the wrapper (`tools/lane-exec.ps1:535`). T0 is
+**xdist.** T1/T2 always get `-n auto` from the wrapper (`tools/lane-exec.ps1:674`). T0 is
 caller-selected, so its policy is the D12 heuristic `Get-T0ParallelDecision`
-(`tools/lane-exec.ps1:167`) and the wrapper **says which way it went** on a line of its
-own (`tools/lane-exec.ps1:542-545`):
+(`tools/lane-exec.ps1:284`) and the wrapper **says which way it went** on a line of its
+own (`tools/lane-exec.ps1:680-685`):
 
 | `-Command` targets | `-n auto`? |
 |---|---|
-| no path at all — pytest collects the whole rootdir | yes (`:229`) |
-| more than one path | yes (`:232`) |
+| no path at all — pytest collects the whole rootdir | yes (`:346`) |
+| more than one path | yes (`:349`) |
 | a directory | yes |
 | a single file or node id | no |
-| an explicit `-n` / `--numprocesses` / `--dist` / `-p no:xdist` | no (`:205-209`) |
-| not a pytest command | no (`:194-197`) |
+| an explicit `-n` / `--numprocesses` / `--dist` / `-p no:xdist` | no (`:322-326`) |
+| not a pytest command | no (`:311-314`) |
 
 `-Command` is never rewritten; the wrapper only appends to a variable it already owns
-(`tools/lane-exec.ps1:177-181`).
+(`tools/lane-exec.ps1:294-297`).
 
-**Child environment.** `provider_environment` (`member_coverage.py:528`) drops
+**Child environment.** `provider_environment` (`member_coverage.py:638`) drops
 `PYTEST_ADDOPTS` unless inherited deliberately and sweeps every `PYTEST_XDIST_*` key, so a
 child never inherits an outer worker id; `PYTHONPATH` is set quality-dir-first so
-`-p gepetto_node_trace` resolves (`member_coverage.py:519-526`).
+`-p gepetto_node_trace` resolves (`member_coverage.py:629-635`).
 
 **Temp roots** (BL-147 AP-4 WO-4-D, PL R3), each with one producer and one class:
 
@@ -633,20 +653,20 @@ drops it (`Gepetto/E3/tests/drill_harness.py:57-60`).
 ## 7. Failure and recovery
 
 **The result block.** Every terminal path emits four lines —
-`RESULT=` / `EXIT_CODE=` / `RUN_ID=` / `RECEIPT_PATH=` (`execution.py:367-421`,
-`tools/lane-exec.ps1:298`, `:351`). `EXIT_ERROR = 3` exists so a crash is never mistaken
-for a red batch (`execution.py:374`). The gate total is printed **above** the block,
-never inside it (`tools/lane-exec.ps1:340`).
+`RESULT=` / `EXIT_CODE=` / `RUN_ID=` / `RECEIPT_PATH=` (`execution.py:405-470`,
+`tools/lane-exec.ps1:415`, `:489`). `EXIT_ERROR = 3` exists so a crash is never mistaken
+for a red batch (`execution.py:422`). The gate total is printed **above** the block,
+never inside it (`tools/lane-exec.ps1:469`).
 
 | Symptom | What it means | What to do |
 |---|---|---|
-| `bound pytest-family members reported no pytest node` | A bound member's selector matched nothing in the trace (`member_coverage.py:409-413`). | The selector is wrong, or the node was deselected. Fix the member, not the gate. |
-| `bound pytest-family members reported only SKIPPED pytest nodes` | Every node of a member skipped; pytest still exits 0 (`member_coverage.py:414-418`). | The rule is deliberately coarse — **one** non-skipped node settles a member (`member_coverage.py:399-403`). Narrowing needs plan-time applicability, not a stricter count. |
-| catalog digest mismatch | Either an argument differs or the catalog content moved. `catalog_digest_causes` (`execution.py:458`) separates the two; `DEVELOPMENT_CONTEXT_ARGUMENTS` (`execution.py:380`) names the CLI flag behind each context field. | Read the named cause before re-planning. |
-| `T3 plan is stale before provider execution` | The candidate fingerprint moved between planning and execution (`integration.py:626`). | Re-prepare; never re-point an old plan. |
-| `provider … has no owned basetemp` | Run outside the wrapper (`execution.py:891-896`). | Run through `tools\lane-exec.ps1`, or pass `pytest_basetemp` explicitly. |
-| `Basetemp removal failed` | Something still holds the leaf open. Names are privilege- and lane-separated, so this is **not** a foreign owner (`tools/lane-exec.ps1:518-526`). | Close the holder. The command is not executed. |
-| `PYTEST_ADDOPTS is not parseable` | Inherited garbage in the variable (`execution.py:815-842`). | Clear it and re-run through the wrapper. |
+| `bound pytest-family members reported no pytest node` | A bound member's selector matched nothing in the trace (`member_coverage.py:519-523`). | The selector is wrong, or the node was deselected. Fix the member, not the gate. |
+| `bound pytest-family members reported only SKIPPED pytest nodes` | Every node of a member skipped; pytest still exits 0 (`member_coverage.py:524-528`). | The rule is deliberately coarse — **one** non-skipped node settles a member (`member_coverage.py:509-514`). Narrowing needs plan-time applicability, not a stricter count. |
+| catalog digest mismatch | Either an argument differs or the catalog content moved. `catalog_digest_causes` (`execution.py:506`) separates the two; `DEVELOPMENT_CONTEXT_ARGUMENTS` (`execution.py:428`) names the CLI flag behind each context field. | Read the named cause before re-planning. |
+| `T3 plan is stale before provider execution` | The candidate fingerprint moved between planning and execution (`integration.py:709`). | Re-prepare; never re-point an old plan. |
+| `provider … has no owned basetemp` | Run outside the wrapper (`execution.py:938-943`). | Run through `tools\lane-exec.ps1`, or pass `pytest_basetemp` explicitly. |
+| `Basetemp removal failed` | Something still holds the leaf open. Names are privilege- and lane-separated, so this is **not** a foreign owner (`tools/lane-exec.ps1:660-667`). | Close the holder. The command is not executed. |
+| `PYTEST_ADDOPTS is not parseable` | Inherited garbage in the variable (`execution.py:863-889`). | Clear it and re-run through the wrapper. |
 
 **Locked or corrupt timing store** (BL-147 AP-5 R1). A lock is not corruption:
 `database is locked` is retried for at most `BUSY_BUDGET_SECONDS` (30 s) and then
@@ -676,12 +696,12 @@ moment either half stops holding:
 Two set inclusions asserted separately, because their failure messages mean opposite
 things: `unowned ⊆ inventory` (new undeclared debt) and `inventory ⊆ unowned` (stale debt,
 the half that makes the ratchet monotone). Ownership is resolved with the gate's own
-matcher, `member_coverage.selector_matches_nodeid` (`member_coverage.py:168`), and
+matcher, `member_coverage.selector_matches_nodeid` (`member_coverage.py:237`), and
 collection is a real `--collect-only` over `execution._FULL_PYTEST_SCOPE`, not a parse
 (`test_ownership_ratchet.py:45-47`) — since BL-147 AP-1b two collections that partition
 the tree: the root interpreter with every world root ignored, and each world's own
 interpreter over its root; a missing world venv fails the ratchet rather than skipping. Live state (`ownership_inventory.json`, recorded
-2026-09-03, 6508 collected): **exempt 0, unregistered 11**, all under `Gepetto/Epoptis/`.
+2026-09-04, 6620 collected): **exempt 0, unregistered 11**, all under `Gepetto/Epoptis/`.
 
 **Write boundary** — since BL-147 AP-3 the executor's per-batch state bracket (§5), not
 a test. `dev.session_write_boundary` binds the evidence that the bracket decides a batch:
@@ -694,17 +714,17 @@ snapshot mechanics — logical DB projection (BL-050 AP-3 WO-3-B2b: a checkpoint
 drift, a row in the WAL is), sidecars, temp entries, the exact own-trace exclusion,
 fail-closed snapshots, the receipt contract — are proved in
 `Gepetto/E3/quality/tests/test_state_bracket.py`. In the library, `_external_output`
-(`execution.py:1624`) refuses to write any output *inside* the lane root, and
-`_write_atomic` routes every write through it (`execution.py:1635-1636`).
+(`execution.py:2412`) refuses to write any output *inside* the lane root, and
+`_write_atomic` routes every write through it (`execution.py:2423-2424`).
 
 **Mirror parity** — `Gepetto/E3/devtools/tests/test_mirror_parity.py::TestMirrorParity`
 asserts the three hand-maintained mirror lists agree with the collected
 `Gepetto/E3/quality` module set: `drill_harness.MIRRORED_MODULES`
 (`Gepetto/E3/tests/drill_harness.py:91`), `dev_lanes_harness._MIRRORED`
 (`Gepetto/E3/devtools/tests/dev_lanes_harness.py:121`), `test_lane_exec._MIRRORED`
-(`Gepetto/E3/devtools/tests/test_lane_exec.py:125`). Both halves are checked — parity, and
+(`Gepetto/E3/devtools/tests/test_lane_exec.py:129`). Both halves are checked — parity, and
 **closure**: every intra-`Gepetto` import of a mirrored module must itself be mirrored,
-measured by AST (`test_mirror_parity.py:76-90`). Closure is the half that matters; parity
+measured by AST (`test_mirror_parity.py:118-144`). Closure is the half that matters; parity
 alone passes a list that mirrors a module whose import is missing.
 
 **A WO that changes T3 planning runs `-m process` in its inner loop** (BL-138 AP-10
@@ -712,7 +732,7 @@ WO-D). The drills that exercise T3 orchestration end to end —
 `Gepetto/E3/tests/test_t3_orchestration_drills.py` — are `process`-marked and live
 *outside* `Gepetto/E3/quality/`, so a T0 loop scoped to the module being changed never
 reaches them. Worse, a development Full-pytest batch runs
-`-m "not live and not process"` (`execution.py:128-130`), so the substituting run does
+`-m "not live and not process"` (`execution.py:142-144`), so the substituting run does
 not reach them either; the planner keeps them on their own `pytest` batch, which means
 the first thing that executes them is the acceptance gate. `-m process` is 325 nodes and
 about 8 minutes — cheap against discovering a T3 planning defect at integration.
@@ -734,15 +754,15 @@ that keeps it closed and the test that holds it.
 
 - **T0 makes no completeness claim and no plan.** It is a wrapper label with a basetemp
   and a heuristic, nothing more. It cannot satisfy T1/T2.
-- **`peer_family_ids` is populated for `S1` only.** `planner.py:708` unions a contained
+- **`peer_family_ids` is populated for `S1` only.** `planner.py:1389` unions a contained
   owner's peers into the selection. Since BL-147 AP-2 the S1 boundary names four M2
   Families whose evidence lives under its prefix (`catalog.py:565`,
   `S1_BOUNDARY_PEERS`); every other `OwnerBoundary` passes `()` (`catalog.py:609` for the
-  seven capability boundaries, `:673`, `:700`, `:719`, `:724`). A peer is evidence
+  nine capability boundaries, `:673`, `:700`, `:719`, `:724`). A peer is evidence
   located in the owner, never borrowed coverage — `TestS1CompletenessPartition` asserts
   it.
 - **A prefix trigger can never satisfy the introduced-completeness check**, which demands
-  an *exact* trigger (`planner.py:649-654`). A new **structural** file under a capability
+  an *exact* trigger (`planner.py:1159-1163`). A new **structural** file under a capability
   prefix still broadens to GLOBAL — and under `Gepetto/EC/contracts/` that is total, since
   `contracts` is itself a structural component (`catalog_capabilities.py:76-84`).
 - **The Test Center bounds a change to itself only outside its machinery and catalog**
@@ -751,7 +771,7 @@ that keeps it closed and the test that holds it.
   the two documents and a digest-neutral `worlds.py` plan bounded. Budget a sweep for any
   AP that touches the machinery or the catalog.
 - **`live` is deselected from every development and integration gate**
-  (`execution.py:111-131`). Evidence that only runs under `live` is asserted by no gate —
+  (`execution.py:131-145`). Evidence that only runs under `live` is asserted by no gate —
   the Epoptis OS-observation seam is currently in exactly that position (F138-09).
 - **The state bracket watches the three `%TEMP%` roots too, in both directions**
   (BL-138 AP-X-3-FIX F138-06, BL-147 AP-3). `gepetto-node-trace`, `gepetto-t3` and
@@ -830,7 +850,7 @@ that keeps it closed and the test that holds it.
   and `::TestLiveDeselectionInteraction::test_no_module_mixes_live_and_offline_tests_any_more`.
 - **`PYTEST_XDIST_AUTO_NUM_WORKERS` is not guarded by the wrapper**, and it overrides
   `-n auto`. Provider children are protected only incidentally, by the `PYTEST_XDIST_`
-  prefix sweep in `provider_environment` (`member_coverage.py:533-535`), whose stated
+  prefix sweep in `provider_environment` (`member_coverage.py:643-645`), whose stated
   purpose is a different one. A T0 `-Command` child is not protected at all.
 - **Timing is never evidence.** The store is diagnostic by design (`gate_timing.py` module
   docstring); a `no baseline`, `basis changed` or `store blocked` report is an answer, not a

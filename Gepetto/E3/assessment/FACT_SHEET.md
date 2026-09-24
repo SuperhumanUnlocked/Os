@@ -169,7 +169,7 @@ refuses them — `spec_fingerprints` is shape-validated and never compared again
 inventory — so they read as what they are, evidence from the 0.19 instrument. The
 resulting non-comparability is accepted (BL-161 D8). The V1 baseline store behaves the
 same way: all 36 records in `baseline/assessment_baseline_v1.jsonl` pin their own
-`inventory_identity` (`sha256:5f635ac3…`). This is the general rule in §9 and §12 — identity
+`inventory_identity` (`sha256:5f635ac3…`). This is the general rule in §9 and §13 — identity
 moves, old evidence stays old — applied to the instrument catalog.
 
 Repository-maintenance final executable verification is assessor-owned in an isolated Assessment sandbox. Productive Gepetto currently has no governed coding test-execution tool; successor BL-156 owns that capability gap.
@@ -291,7 +291,76 @@ Final BL-151 cleanup acceptance: T1 PASS, 1,057/1,057 nodes; frozen Method/Gover
 
 ---
 
-## 12. High-value traps
+## 12. Dependency world & execution
+
+The Assessment Center runs in its **own uv world** (BL-147 AP-1b), one of three: root
+(`.venv`, the services), device (`Gepetto/EC/device_agents`) and this one. The Test
+Center's side of the contract is `Gepetto/E3/quality/FACT_SHEET.md` §5 *Dependency
+worlds*; this section is the Assessment side.
+
+| Fact | Where |
+|---|---|
+| The world is `pyproject.toml`, `uv.lock`, `.python-version` (3.14.7) and `.venv` under `Gepetto/E3/assessment/` | `quality/worlds.py` `WORLD_ROOTS`; `devtools/dep_surface.py` `ASSESSMENT_WORLD` |
+| `Gepetto` is **not installed** here (`[tool.uv] package = false`); it comes from `PYTHONPATH` = lane root | `pyproject.toml`; `quality/member_coverage.py` `provider_pythonpath` |
+| Every root runtime dependency is declared here verbatim (extras, specifier, marker), and shared packages resolve to one version in both locks | `devtools/tests/test_dep_surface.py::TestWorldLockParity` (Family `cross.world_lock_parity`) |
+| One venv, in the **primary** worktree. Its interpreter is derived from the root one: `<X>\.venv\Scripts\python.exe` → `<X>\Gepetto\E3\assessment\.venv\Scripts\python.exe`. Lane 2 has no venv and binds the primary's by passing `-CanonicalPython` (the primary's root interpreter) | `quality/worlds.py` `world_interpreter`; `tools/lane-exec.ps1` help |
+| No service runs from this world; every service launcher binds the root `.venv` | `Gepetto/setup.ps1` step 11; `Gepetto/bin/gepetto.cmd` |
+
+**How its tests run.** As evidence: through the provider `pytest_assessment` (member
+prefix `pytest-assessment:`), in a plan-bound batch via `tools\lane-exec.ps1`, never by
+hand-chosen command. The executor always runs under the root interpreter and launches
+this world's interpreter for the batch: `<world python> -m pytest <member selectors> -q
+[-n auto]`, with cwd = lane root and `PYTHONPATH` = lane root
+(`quality/execution.py` `build_provider_invocation`). For a T0 inner loop the same form
+works by hand from the lane root:
+`.\Gepetto\E3\assessment\.venv\Scripts\python.exe -m pytest Gepetto/E3/assessment/tests -q`
+with `PYTHONPATH` set to the lane root. That is the equivalent of the invocation, not a
+declared command.
+
+**What refuses a batch.** The batch's interpreter identity is measured, never assumed
+(`quality/execution.py` `measure_world_identity`, `world_batch_context`). The batch is
+**BLOCKED** (exit 2) in three cases: the world venv is missing (`the 'assessment' world
+interpreter is not provisioned … (operator: uv sync --locked …)`), it answers with a
+different Python **major.minor**, or the batch carries a forged or foreign context. A
+different *patch* version is not refused: the identity carries major.minor only. The
+root `full_pytest` always `--ignore`s this tree. A plan holding `full_pytest` without a
+world batch that selects the whole tree is refused at validation
+(`require_world_coverage`), so the tree is never silently lost.
+
+**What a change here plans.**
+- A test or module under `Gepetto/E3/assessment/` selects the assessment Families
+  (`assessment.contracts`, `assessment.evaluation_pipeline`). Any `test_*.py` edit adds
+  `dev.ownership_ratchet`, and any `.py` edit adds `dev.consumer_map_parity`.
+- A root module this world *executes* (136 outside this tree, e.g. `EC/file_service/**`)
+  also reaches the assessment Families. A product edit there plans a pytest_assessment
+  batch beside its own evidence (BL-147 AP-X product smoke: 37 Families + this batch).
+- A change to this world's `uv.lock`/`pyproject.toml` resolves per moved package from
+  the plan's `lock_deltas`:
+  - a package the world imports selects **every** assessment-world Family, not a
+    per-importer subset (that finer mapping exists for the root world only);
+  - `pytest` or a pytest plugin → `GLOBAL_TEST_INFRA_CHANGE`;
+  - an unresolvable package → GLOBAL;
+  - a lock change planned without `lock_deltas` → GLOBAL (`quality/planner.py`
+    `resolve_package`).
+
+  Either file also triggers `cross.world_lock_parity`.
+
+**Sync.** `uv sync --locked --managed-python` from `Gepetto/E3/assessment` (what
+`setup.ps1` step 11 runs). No service window: nothing running holds this venv. The
+`master.md` §6.6 rule to stop services before a sync concerns the root `.venv`.
+
+**What is ordinary BL work and what is still MX.** The dependency guard does not require
+`Maintenance` for this world's three contract files: `maintenance_required=False` in
+`devtools/dep_surface.py` `DEPENDENCY_WORLDS`, restated in the `selfcheck` oracle
+(`tools/dev-lanes.FACT_SHEET.md` §8). Still MX:
+- any change to the root or device world;
+- a package shared with the root moved on either side. The parity tripwire stays red
+  until both locks agree, and aligning the root lock is a root-world change;
+- Test Center authority and cross-domain contracts.
+
+---
+
+## 13. High-value traps
 
 | Trap | Rule |
 |---|---|
