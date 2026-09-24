@@ -36,9 +36,9 @@ KEEP, or the reshaping ruled for the Family -- RECLASSIFY already applied, SPLIT
 and NARROW owed by AP-3. It is not a planner input.
 
 
-106 Families over 399 members and 14 owner boundaries.
+107 Families over 401 members and 14 owner boundaries.
 
-Catalog digest (map context): `sha256:27f9a27682187ffa09ca32d3faca2fb66db22117d351c8dfad83c17278eaa40f`
+Catalog digest (map context): `sha256:15e4bf8fd04df11632b3cba718444fb89d6a364b667e12278ee75382e3419cf8`
 
 
 ### E3 — boundary incomplete
@@ -46,10 +46,11 @@ Catalog digest (map context): `sha256:27f9a27682187ffa09ca32d3faca2fb66db22117d3
 | family | evidence category | observation scope | disposition | edge quality | fallback | trigger surface | protected property |
 |---|---|---|---|---|---|---|---|
 | `assessment.contracts` | assessment | **bounded** | **RECLASSIFY** | EXPLICIT | OWNER:E3 | 3 exact | Assessment V1 subjects, tasks, and results remain closed, deterministic, and exactly identity-bound. |
-| `assessment.evaluation_pipeline` | assessment | **repo_wide** | **RECLASSIFY** | DERIVABLE_COMPLETE | OWNER:E3 | `Gepetto/E3/assessment/**` · 10 exact | The assessment pipeline turns declared evals into recorded, scored, comparable baselines: discovery, adapter projection, scoring and inventory are one contract. |
+| `assessment.evaluation_pipeline` | assessment | **repo_wide** | **RECLASSIFY** | DERIVABLE_COMPLETE | OWNER:E3 | `Gepetto/E3/assessment/**` | The assessment pipeline turns declared evals into recorded, scored, comparable baselines: discovery, adapter projection, scoring and inventory are one contract. |
 | `cross.world_lock_parity` | cross | — | KEEP | EXPLICIT | OWNER:E3 | 5 exact | The root and Assessment dependency worlds agree: every shared package resolves to one version, the root runtime dependencies are declared verbatim in the Assessment world, and the root declares no Assessment package. |
 | `dev.basetemp_privilege_isolation` | devinfra | **bounded** | KEEP | DERIVABLE_COMPLETE | OWNER:E3 | 2 exact | Gate basetemps are isolated by lane and privilege and cannot be caller-selected or reused dirty. |
-| `dev.catalog_map_consistency` | devinfra | **repo_wide** | KEEP | EXPLICIT | GLOBAL | 2 exact | The generated catalog map matches the live catalog and preserves its validated-document declarations. |
+| `dev.catalog_map_consistency` | devinfra | **repo_wide** | KEEP | EXPLICIT | GLOBAL | 3 exact | The generated catalog map matches the live catalog and preserves its validated-document declarations. |
+| `dev.consumer_map_parity` | devinfra | **repo_wide** | KEEP | DERIVABLE_COMPLETE | GLOBAL | `**/*.py` · 5 exact | The committed consumer map is exactly what the tracked tree, the ownership inventory and the two dependency-world venvs produce: every module's test, fixture-provider and production importers, each world's executed set and imported distributions; and every generated or edited file has the line ending .gitattributes declares for it. |
 | `dev.dependency_surface_preflight` | devinfra | **repo_wide** | **SPLIT** | DERIVABLE_COMPLETE | OWNER:E3 | `Gepetto/E3/tests/**` · 21 exact | Dependency-contract changes are detected from the intended branch and require declared maintenance authority; a dependency-contract artifact re-proves that control surface, never the consumer impact of the change it carries. |
 | `dev.dev_binary_channel` | devinfra | **bounded** | KEEP | EXPLICIT | OWNER:E3 | 3 exact | Every pinned development binary is the artifact its manifest digest names: a single-file entry extracts and verifies its one member, a bundle entry verifies every member's own digest before writing any of them and writes nothing at all if one fails, the entry point must resolve to a member that verified, and --check reports 0/1/2 naming the member at fault without ever repairing it. |
 | `dev.drill_assign_sync` | devinfra | **bounded** | KEEP | DERIVABLE_COMPLETE | OWNER:E3 | 9 exact | Assign and sync (prepare and finalize) move a lane only from a guarded branch state to its declared successor, and refuse every other, in disposable repositories built under tmp_path from a partial mirror of the lane root, observing nothing outside that mirror and never touching live lane state. |

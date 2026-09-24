@@ -84,6 +84,7 @@ from .member_coverage import (
     enforce_bound_member_coverage,
     load_node_trace,
     load_trace_progress,
+    lane_key,
     node_trace_path,
     prepare_node_trace,
     provider_environment,
@@ -988,13 +989,45 @@ def state_snapshot(lane_root: Path, directories: tuple[Path, ...] | None = None)
     return out
 
 
-def state_temp_entries(temp_base: Path) -> frozenset[str]:
-    """`<root>/<entry>` for every entry directly under the declared temp roots."""
+#: BL-147 AP-4 WO-4-D (PL R4). A temp root's `lane-*` subtrees belong to their
+#: lanes: this lane's is observed by entry, every other lane's is excluded by
+#: RULE, never by a list of names. Top-level entries that are not a lane subtree
+#: -- legacy residue, anything a test leaks -- stay observed.
+LANE_SUBTREE_PREFIX = "lane-"
+#: The declared persistent store in `gepetto-gate-timing` (DECLARED_PERSISTENT,
+#: shared across lanes on purpose -- its trend spans them): the store, its SQLite
+#: sidecars and its quarantined copies. Written after `bracket.close()` by this
+#: batch, and at any time by another lane's, so they are not drift.
+_TIMING_STORE_ROOT = "gepetto-gate-timing"
+_TIMING_STORE_NAME = "gate-timing.sqlite3"
+
+
+def _declared_persistent(root: str, name: str) -> bool:
+    return root == _TIMING_STORE_ROOT and (
+        name == _TIMING_STORE_NAME or name.startswith(_TIMING_STORE_NAME + "-")
+        or name.startswith(_TIMING_STORE_NAME + ".corrupt-")
+    )
+
+
+def state_temp_entries(temp_base: Path, lane: str | None = None) -> frozenset[str]:
+    """Every observed entry under the declared temp roots.
+
+    `<root>/<entry>` for each top-level entry that is not a lane subtree, and
+    `<root>/<lane>/<entry>` for each entry of THIS lane's subtree. Other lanes'
+    subtrees and the declared persistent timing store are not observed.
+    """
     out: set[str] = set()
     for name in STATE_TEMP_ROOTS:
         directory = temp_base / name
-        if directory.is_dir():
-            out.update(f"{name}/{path.name}" for path in directory.iterdir())
+        if not directory.is_dir():
+            continue
+        for path in directory.iterdir():
+            if path.name.startswith(LANE_SUBTREE_PREFIX) and path.is_dir():
+                if path.name == lane:
+                    out.update(f"{name}/{lane}/{child.name}" for child in path.iterdir())
+                continue
+            if not _declared_persistent(name, path.name):
+                out.add(f"{name}/{path.name}")
     return frozenset(out)
 
 
@@ -1023,22 +1056,25 @@ class StateBracket:
 
     def __init__(
         self, lane_root: Path, temp_base: Path, own: tuple[str, ...],
-        own_entries: tuple[str, ...] = (),
+        own_entries: tuple[str, ...] = (), lane: str | None = None,
     ) -> None:
         self._lane_root = lane_root
         self._temp_base = temp_base
+        self._lane = lane
         self._own = own
         self._own_entries = frozenset(own_entries)
         self._before: tuple[dict[str, str], frozenset[str]] | None = None
         self._failure: str | None = None
 
     def _take(self) -> tuple[dict[str, str], frozenset[str]]:
-        return state_snapshot(self._lane_root), state_temp_entries(self._temp_base)
+        return state_snapshot(self._lane_root), state_temp_entries(self._temp_base, self._lane)
 
     def _mine(self, entry: str) -> bool:
         if entry in self._own_entries:
             return True
         root, _, name = entry.partition("/")
+        if self._lane is not None and name.startswith(self._lane + "/"):
+            name = name[len(self._lane) + 1:]
         return root == "gepetto-node-trace" and any(
             name == own or name.startswith(own + ".") for own in self._own
         )
@@ -1083,6 +1119,7 @@ def run_bracketed_batch(
     state_temp_base: Path,
     own: tuple[str, ...],
     own_entries: tuple[str, ...] = (),
+    lane: str | None = None,
 ) -> BracketedRun:
     """The one bracketed provider launch both executors share (BL-147 AP-4 R1).
 
@@ -1093,7 +1130,7 @@ def run_bracketed_batch(
     said. The wall is measured around the launch and outside the `try`, so a
     batch ending in EXECUTION_ERROR still records what the failure cost.
     """
-    bracket = StateBracket(state_lane_root, state_temp_base, own, own_entries)
+    bracket = StateBracket(state_lane_root, state_temp_base, own, own_entries, lane)
     bracket.open()
     outcome = ProviderOutcome.EXECUTION_ERROR
     detail = "provider did not execute"
@@ -1542,6 +1579,7 @@ def execute_plan_batch(
         state_lane_root=state_lane_root or lane_root,
         state_temp_base=state_temp_base or Path(tempfile.gettempdir()),
         own=(node_trace_path(plan, batch).name,),
+        lane=lane_key(batch.required_context),
     )
     outcome, detail = run.outcome, run.detail
     wall_seconds, state_drift = run.wall_seconds, run.state_drift

@@ -1044,6 +1044,12 @@ class EvidencePlan:
     # part of what it claims -- and absent from the payload when empty, so a plan
     # with no contested surface keeps the identity it had before the field.
     secondary_reasons: tuple[PlanReason, ...] = ()
+    # BL-147 AP-4 WO-4-C (PL R6: the one diagnostic field). The dependency deltas
+    # the planner consumed for the world dependency files in the change set, in
+    # `worlds.DependencyDeltas.describe` spelling. Same contract as
+    # `secondary_reasons`: diagnostic, never read by a validator or executor,
+    # digest-bearing when present and absent from the payload when empty.
+    lock_deltas: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         require_plan_schema(self.schema_version)
@@ -1103,6 +1109,13 @@ class EvidencePlan:
         ):
             raise ContractError("plan.batches must be a tuple of ProviderBatch")
         _unique(tuple(batch.id for batch in self.batches), field="plan batch ids")
+        if not isinstance(self.lock_deltas, tuple) or not all(
+            isinstance(item, str) and item for item in self.lock_deltas
+        ):
+            raise ContractError("plan.lock_deltas must be a tuple of non-empty strings")
+        _unique(self.lock_deltas, field="plan.lock_deltas")
+        if list(self.lock_deltas) != sorted(self.lock_deltas):
+            raise ContractError("plan.lock_deltas must be sorted")
         validate_digest(self.plan_digest, field="plan.plan_digest")
         if self.plan_digest != digest_payload("evidence-plan-v2", self._payload()):
             raise ContractError("plan_digest does not match plan content")
@@ -1120,7 +1133,7 @@ class EvidencePlan:
             "schema_version": self.schema_version,
             "source_identity": self.source_identity,
             "triggered_family_ids": sorted(self.triggered_family_ids),
-        } | _secondary_payload(self.secondary_reasons)
+        } | _secondary_payload(self.secondary_reasons) | _lock_delta_payload(self.lock_deltas)
 
     def triggered(self, family_id: str) -> bool:
         """Whether a changed path pointed at this Family, or the sweep forced it."""
@@ -1139,6 +1152,7 @@ class EvidencePlan:
         reasons: tuple[PlanReason, ...],
         batches: tuple[ProviderBatch, ...],
         secondary_reasons: tuple[PlanReason, ...] = (),
+        lock_deltas: tuple[str, ...] = (),
     ) -> Self:
         gate = requested_gate if isinstance(requested_gate, GateLevel) else GateLevel.parse(
             requested_gate, field="gate level"
@@ -1151,6 +1165,9 @@ class EvidencePlan:
         if not all(isinstance(reason, PlanReason) for reason in secondary_reasons):
             raise ContractError("plan.secondary_reasons must be a tuple of PlanReason")
         secondary = tuple(sorted(secondary_reasons, key=lambda item: item.sort_key()))
+        if not isinstance(lock_deltas, tuple):
+            raise ContractError("plan.lock_deltas must be a tuple of non-empty strings")
+        deltas = tuple(sorted(lock_deltas))
         fields = (
             PLAN_SCHEMA_VERSION, gate, plan_lifecycle, source_identity, catalog_digest,
             tuple(sorted(family_ids)),
@@ -1168,8 +1185,8 @@ class EvidencePlan:
             "schema_version": PLAN_SCHEMA_VERSION,
             "source_identity": source_identity,
             "triggered_family_ids": list(fields[6]),
-        } | _secondary_payload(secondary)
-        return cls(*fields, digest_payload("evidence-plan-v2", payload), secondary)
+        } | _secondary_payload(secondary) | _lock_delta_payload(deltas)
+        return cls(*fields, digest_payload("evidence-plan-v2", payload), secondary, deltas)
 
     def to_dict(self) -> dict[str, Any]:
         return self._payload() | {"plan_digest": self.plan_digest}
@@ -1183,9 +1200,9 @@ class EvidencePlan:
             require_plan_schema(value["schema_version"])
         # `secondary_reasons` is present exactly when non-empty (`_payload`);
         # an explicit empty list is a second spelling of absence and refused.
-        optional = (
-            ("secondary_reasons",)
-            if isinstance(value, Mapping) and "secondary_reasons" in value else ()
+        optional = tuple(
+            name for name in ("secondary_reasons", "lock_deltas")
+            if isinstance(value, Mapping) and name in value
         )
         item = strict_object(
             value,
@@ -1199,8 +1216,11 @@ class EvidencePlan:
         secondary = tuple(PlanReason.from_dict(reason) for reason in _sequence(
             item.get("secondary_reasons", []), field="plan.secondary_reasons"
         ))
-        if optional and not secondary:
+        if "secondary_reasons" in optional and not secondary:
             raise ContractError("plan.secondary_reasons is present only when non-empty")
+        deltas = tuple(_sequence(item.get("lock_deltas", []), field="plan.lock_deltas"))
+        if "lock_deltas" in optional and not deltas:
+            raise ContractError("plan.lock_deltas is present only when non-empty")
         return cls(
             require_plan_schema(item["schema_version"]),
             GateLevel.parse(item["requested_gate"], field="gate level"),
@@ -1217,7 +1237,12 @@ class EvidencePlan:
             )),
             validate_digest(item["plan_digest"], field="plan.plan_digest"),
             secondary,
+            deltas,
         )
+
+
+def _lock_delta_payload(deltas: tuple[str, ...]) -> dict[str, Any]:
+    return {"lock_deltas": sorted(deltas)} if deltas else {}
 
 
 def _secondary_payload(secondary: tuple[PlanReason, ...]) -> dict[str, Any]:

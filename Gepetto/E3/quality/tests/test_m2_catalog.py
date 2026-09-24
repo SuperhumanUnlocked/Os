@@ -33,6 +33,7 @@ import pytest
 from Gepetto.E3.quality.planner import documentation_only
 
 from Gepetto.E3.quality import (
+    EvidenceCategory,
     M2_FAMILY_IDS,
     ChangeKind,
     ChangeSet,
@@ -53,12 +54,18 @@ from Gepetto.E3.quality import (
     trigger_matches,
 )
 from Gepetto.E3.quality.member_coverage import member_selector, selector_matches_nodeid
+from Gepetto.E3.quality.planner import domain_family_ids
 from Gepetto.E3.quality.tests import (
     assert_boundary_shape,
     assert_catalog_owners,
     assert_global_substitution_shape,
     owner_family_ids,
+    planned_with_additions,
 )
+
+#: BL-147 AP-4 WO-4-C (F-B): a module the Assessment world executes adds that
+#: world's batch; nothing else may join a bounded plan.
+BOUNDED_PROVIDERS = {"pytest", "pytest_assessment"}
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 M2_PREFIX = "Gepetto/M2/"
@@ -588,7 +595,8 @@ class TestM2ConsumerMembers:
         enumerate."""
         plan = plan_development(changeset(catalog, entry(module)), catalog)
         assert plan.requested_gate is GateLevel.T1
-        assert [batch.provider for batch in plan.batches] == ["pytest"]
+        assert "pytest" in {batch.provider for batch in plan.batches}
+        assert {batch.provider for batch in plan.batches} <= BOUNDED_PROVIDERS
         assert plan.reasons == ()
 
     @pytest.mark.parametrize("module", sorted(TRANSITIVELY_CONSUMED))
@@ -599,7 +607,7 @@ class TestM2ConsumerMembers:
         family_id = TRANSITIVELY_CONSUMED[module]
         plan = plan_development(changeset(catalog, entry(module)), catalog)
         assert plan.requested_gate is GateLevel.T1
-        assert plan.family_ids == (family_id,)
+        assert plan.family_ids == planned_with_additions(catalog, {family_id}, module)
         assert any(
             member.role is MemberRole.WIRING
             for member in catalog.family(family_id).members
@@ -627,10 +635,11 @@ class TestM2ConsumerMembers:
         # BL-147 AP-2: plus the comms harness, which imports `service.py` and
         # names it as an exact reach trigger since it left `cross` for devinfra.
         # A trigger of another domain, never a widening of the M2 boundary.
-        assert set(plan.family_ids) == set(boundary.blocking_family_ids) | {
-            "e3.comms_harness_capture"
-        }
-        assert [batch.provider for batch in plan.batches] == ["pytest"]
+        assert set(plan.family_ids) == set(planned_with_additions(
+            catalog, set(boundary.blocking_family_ids) | {"e3.comms_harness_capture"},
+            "Gepetto/M2/service.py",
+        ))
+        assert {batch.provider for batch in plan.batches} <= BOUNDED_PROVIDERS
 
 
 class TestPortsIsNoLongerAnM2Surface:
@@ -706,7 +715,9 @@ class TestM2Planning:
             catalog, entry("Gepetto/M2/flow/action_registry.py")
         ), catalog)
         assert plan.requested_gate is GateLevel.T1
-        assert plan.family_ids == ("m2.action_vocabulary",)
+        assert plan.family_ids == planned_with_additions(
+            catalog, {"m2.action_vocabulary"}, "Gepetto/M2/flow/action_registry.py",
+        )
         assert plan.reasons == ()
 
     def test_two_bounded_families_select_exact_union(self, catalog):
@@ -716,30 +727,33 @@ class TestM2Planning:
             entry("Gepetto/M2/caller_gate.py"),
         ), catalog)
         assert plan.requested_gate is GateLevel.T1
-        assert plan.family_ids == ("m2.action_vocabulary", "m2.caller_gate")
+        assert plan.family_ids == planned_with_additions(
+            catalog, {"m2.action_vocabulary", "m2.caller_gate"},
+            "Gepetto/M2/flow/action_registry.py", "Gepetto/M2/caller_gate.py",
+        )
         refs = {
             (reference.family_id, reference.member_id)
             for batch in plan.batches for reference in batch.members
         }
         assert {family_id for family_id, _ in refs} == set(plan.family_ids)
 
-    def test_incomplete_relation_broadens_to_global_full_pytest(self, catalog):
+    def test_incomplete_relation_broadens_to_its_domain(self, catalog):
         # AP-3d: an INCOMPLETE Family under an INCOMPLETE boundary is what falls
-        # closed to GLOBAL. The promotion changed the boundary, so the subject of
-        # this proof is the pre-promotion catalog; what it proves -- that
-        # INCOMPLETE means GLOBAL and never "contained anyway" -- is unchanged.
+        # closed. The promotion changed the boundary, so the subject of this
+        # proof is the pre-promotion catalog. BL-147 AP-4 WO-4-C (PL R4): it
+        # falls closed to its DOMAIN -- every product Family, plus its reach --
+        # never to "contained anyway", and no longer to every domain.
         catalog = incomplete_m2_boundary(catalog)
         path = "Gepetto/M2/flow/operation_router.py"
         plan = plan_development(changeset(catalog, entry(path)), catalog)
         assert plan.requested_gate is GateLevel.T2
-        assert set(plan.family_ids) == {family.id for family in catalog.families}
+        assert set(plan.family_ids) == set(planned_with_additions(
+            catalog, domain_family_ids(catalog, EvidenceCategory.PRODUCT), path,
+        ))
         assert tuple((reason.code, reason.affected_surface) for reason in plan.reasons) == (
             (ReasonCode.INCOMPLETE_EDGE, path),
         )
-        assert {batch.provider for batch in plan.batches} == {
-            "full_pytest", "pytest_elevated", "node_test", "pytest_assessment"
-        }
-        assert_global_substitution_shape(catalog, plan)
+        assert "full_pytest" not in {batch.provider for batch in plan.batches}
 
     def test_owner_containment_requires_complete_m2_boundary(self, catalog):
         """The promotion, stated as the difference it makes.
@@ -760,8 +774,10 @@ class TestM2Planning:
 
         contained = plan_development(changeset(catalog, entry(path)), catalog)
         assert contained.requested_gate is GateLevel.T2
-        assert set(contained.family_ids) == set(catalog.boundary("M2").blocking_family_ids)
-        assert {batch.provider for batch in contained.batches} == {"pytest"}
+        assert set(contained.family_ids) == set(planned_with_additions(
+            catalog, catalog.boundary("M2").blocking_family_ids, path,
+        ))
+        assert {batch.provider for batch in contained.batches} <= BOUNDED_PROVIDERS
 
     def test_unmapped_and_structural_m2_additions_fail_closed(self, catalog):
         # AP-3d. A path the boundary owns but no trigger names is CONTAINED once
@@ -782,23 +798,29 @@ class TestM2Planning:
 
         contained = plan_development(changeset(catalog, entry(unmapped_path)), catalog)
         assert contained.requested_gate is GateLevel.T2
-        assert [batch.provider for batch in contained.batches] == ["pytest"]
+        assert {batch.provider for batch in contained.batches} <= BOUNDED_PROVIDERS
 
-        # STRUCTURAL_EXPANSION is decided before the boundary is consulted, so an
-        # introduced structural path still falls closed to GLOBAL under the
-        # complete boundary: the fail-closed route the promotion must not weaken.
+        # BL-147 AP-4 WO-4-C (design §1 #9). An introduced structural path under
+        # the COMPLETE boundary is contained by it; under the pre-promotion
+        # boundary it still falls closed to GLOBAL -- the route the promotion
+        # must not weaken.
         structural_path = "Gepetto/M2/flow/new_provider.py"
         structural = plan_development(changeset(
             catalog, entry(structural_path, kind=ChangeKind.ADDED)
         ), catalog)
         assert structural.requested_gate is GateLevel.T2
         assert tuple(reason.code for reason in structural.reasons) == (
-            ReasonCode.STRUCTURAL_EXPANSION,
+            ReasonCode.INCOMPLETE_EDGE,
         )
-        assert {batch.provider for batch in structural.batches} == {
+        assert "full_pytest" not in {batch.provider for batch in structural.batches}
+        swept = plan_development(changeset(
+            pre, entry(structural_path, kind=ChangeKind.ADDED)
+        ), pre)
+        assert ReasonCode.STRUCTURAL_EXPANSION in {reason.code for reason in swept.reasons}
+        assert {batch.provider for batch in swept.batches} == {
             "full_pytest", "pytest_elevated", "node_test", "pytest_assessment"
         }
-        assert_global_substitution_shape(catalog, structural)
+        assert_global_substitution_shape(pre, swept)
 
     def test_delete_and_rename_of_mapped_surfaces_remain_covered(self, catalog):
         deleted = plan_development(changeset(
@@ -806,7 +828,9 @@ class TestM2Planning:
             entry("Gepetto/M2/flow/action_registry.py", kind=ChangeKind.DELETED),
         ), catalog)
         assert deleted.requested_gate is GateLevel.T1
-        assert deleted.family_ids == ("m2.action_vocabulary",)
+        assert deleted.family_ids == planned_with_additions(
+            catalog, {"m2.action_vocabulary"}, "Gepetto/M2/flow/action_registry.py",
+        )
 
         renamed = plan_development(changeset(
             catalog,
@@ -819,8 +843,9 @@ class TestM2Planning:
         assert renamed.requested_gate is GateLevel.T1
         # BL-138 AP-10 WO-B: the rename names a `test_*.py`, so the ownership
         # ratchet joins it; the delete above names production only and does not.
-        assert renamed.family_ids == (
-            "dev.ownership_ratchet", "m2.action_vocabulary",
+        assert renamed.family_ids == planned_with_additions(
+            catalog, {"dev.ownership_ratchet", "m2.action_vocabulary"},
+            "Gepetto/M2/flow/action_registry.py", "Gepetto/M2/flow/tests/test_action_registry.py",
         )
 
 

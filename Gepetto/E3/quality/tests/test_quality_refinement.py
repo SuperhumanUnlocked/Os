@@ -73,6 +73,8 @@ DECLARED = {
     "Gepetto/E3/quality/FACT_SHEET.md": QUALITY_BOUNDED,
     "Gepetto/E3/quality/__init__.py": QUALITY_UNKNOWN,
     "Gepetto/E3/quality/catalog.py": QUALITY_CATALOG,
+    # BL-147 AP-4 WO-4-C: the generated consumer map is catalog data (PL R3).
+    "Gepetto/E3/quality/catalog_consumers.json": QUALITY_CATALOG,
     "Gepetto/E3/quality/catalog_bootstrap.py": QUALITY_CATALOG,
     "Gepetto/E3/quality/catalog_capabilities.py": QUALITY_CATALOG,
     "Gepetto/E3/quality/catalog_devinfra.py": QUALITY_CATALOG,
@@ -82,7 +84,8 @@ DECLARED = {
     "Gepetto/E3/quality/catalog_shared.py": QUALITY_CATALOG,
     "Gepetto/E3/quality/contracts.py": QUALITY_MACHINERY,
     "Gepetto/E3/quality/execution.py": QUALITY_MACHINERY,
-    "Gepetto/E3/quality/gate_timing.py": QUALITY_UNKNOWN,
+    # BL-147 AP-4 WO-4-C (design §1 #3): diagnostic by construction.
+    "Gepetto/E3/quality/gate_timing.py": QUALITY_BOUNDED,
     "Gepetto/E3/quality/gepetto_node_trace.py": QUALITY_UNKNOWN,
     "Gepetto/E3/quality/identity.py": QUALITY_UNKNOWN,
     "Gepetto/E3/quality/integration.py": QUALITY_MACHINERY,
@@ -166,9 +169,13 @@ def runs(catalog, plan, path) -> bool:
 
 class TestTheClassification:
     def test_every_non_test_file_has_its_declared_class(self):
-        tracked = subprocess.check_output(
+        # Tracked plus non-ignored untracked: the development snapshot's view.
+        tracked = sorted(set(subprocess.check_output(
             ["git", "ls-files", "Gepetto/E3/quality"], cwd=ROOT, text=True,
-        ).splitlines()
+        ).splitlines()) | set(subprocess.check_output(
+            ["git", "ls-files", "--others", "--exclude-standard", "Gepetto/E3/quality"],
+            cwd=ROOT, text=True,
+        ).splitlines()))
         actual = {
             path: quality_surface_class(path) for path in tracked
             if not path.startswith("Gepetto/E3/quality/tests/")

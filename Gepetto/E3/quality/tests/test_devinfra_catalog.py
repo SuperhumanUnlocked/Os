@@ -85,7 +85,9 @@ from Gepetto.E3.quality.catalog_scoped import (
     WRITE_BOUNDARY_SENTINEL,
 )
 from Gepetto.E3.quality.contracts import trigger_matches
+from Gepetto.E3.quality.worlds import DependencyDeltas
 from Gepetto.E3.quality.tests import (
+    planned_with_additions,
     assert_boundary_shape,
     assert_catalog_owners,
     assert_global_substitution_shape,
@@ -129,6 +131,7 @@ EXPECTED_IDS = (
     "dev.quality_engine_tests",
     "dev.worktree_mode_observation",
     "dev.dev_binary_channel",
+    "dev.consumer_map_parity",
 )
 
 
@@ -228,8 +231,9 @@ class TestDevInfraFamilies:
         # `dev.shell_python_identity` (same triggers, its oracle node inside
         # `TestWrapperContract`, carried over by name).
         # Twenty-two since BL-147 AP-3: `dev.quality_engine_surface` split into
-        # five module-aligned Families.
-        assert len(DEV_INFRA_FAMILY_IDS) == len(set(DEV_INFRA_FAMILY_IDS)) == 22
+        # five module-aligned Families. Twenty-three since BL-147 AP-4 WO-4-C:
+        # `dev.consumer_map_parity` pins the generated consumer map (PL R3).
+        assert len(DEV_INFRA_FAMILY_IDS) == len(set(DEV_INFRA_FAMILY_IDS)) == 23
         assert all(catalog.family(family_id).owner == "E3" for family_id in EXPECTED_IDS)
         assert_catalog_owners(catalog)
 
@@ -306,7 +310,7 @@ class TestDevInfraPlanning:
         path = "Gepetto/E3/devtools/provenance.py"
         plan = plan_development(changeset(catalog, entry(path)), catalog)
         assert plan.requested_gate is GateLevel.T1
-        assert plan.family_ids == ("dev.lane_provenance",)
+        assert plan.family_ids == planned_with_additions(catalog, {"dev.lane_provenance"}, path)
         assert plan.reasons == ()
 
     def test_lane_wrapper_change_selects_exact_complete_union_and_contexts(self, catalog):
@@ -332,7 +336,12 @@ class TestDevInfraPlanning:
         incomplete_path = "Gepetto/E3/devtools/dep_surface.py"
         incomplete = plan_development(changeset(catalog, entry(incomplete_path)), catalog)
         assert incomplete.requested_gate is GateLevel.T1
-        assert incomplete.family_ids == ("dev.dependency_surface_preflight",)
+        # BL-147 AP-4 WO-4-D (PL R7): `dep_surface.py` feeds the catalog digest,
+        # so it also runs the digest pin (`dev.catalog_map_consistency`).
+        assert incomplete.family_ids == planned_with_additions(
+            catalog, {"dev.dependency_surface_preflight", "dev.catalog_map_consistency"},
+            incomplete_path,
+        )
         assert incomplete.reasons == ()
 
         unknown_path = "Gepetto/E3/devtools/new_guard.py"
@@ -427,8 +436,10 @@ class TestDependencyContractMapping:
     # BL-147 AP-3: both world locks also select `cross.world_lock_parity`, the
     # P6 oracle that one of them moving on its own would break.
     EXPECTED_LOCKFILE_FAMILIES = {
+        # BL-147 AP-4 WO-4-C (design §5.4): no blanket Assessment trigger on the
+        # root lock any more -- a moved package reaches that world through the
+        # package rule, and only if the world imports it.
         "uv.lock": (
-            "assessment.evaluation_pipeline",
             "cross.world_lock_parity",
             "dev.dependency_surface_preflight",
             "epoptis.dependency_reporting",
@@ -451,17 +462,32 @@ class TestDependencyContractMapping:
     def test_a_lockfile_change_is_bounded_to_its_declared_families(
         self, catalog, path, kind
     ):
-        """MUST A. Every lockfile, both change kinds, no UNMAPPED_CHANGED_PATH."""
-        plan = plan_development(changeset(catalog, entry(path, kind=kind)), catalog)
+        """MUST A. Every lockfile, both change kinds, no UNMAPPED_CHANGED_PATH --
+        once its package deltas are known (BL-147 AP-4 WO-4-C, F-A); here none
+        moved, so the lock-file Families are the whole plan."""
+        plan = plan_development(
+            changeset(catalog, entry(path, kind=kind)), catalog, lock_deltas=DependencyDeltas(),
+        )
         assert plan.requested_gate is GateLevel.T1
         assert plan.family_ids == self.EXPECTED_LOCKFILE_FAMILIES[path]
         assert plan.reasons == ()
         assert plan.triggered_family_ids == plan.family_ids
         assert not any(batch.provider == "full_pytest" for batch in plan.batches)
 
+    @pytest.mark.parametrize("path", ("uv.lock", "Gepetto/E3/assessment/uv.lock"))
+    def test_a_world_lock_without_its_deltas_is_global(self, catalog, path):
+        """F-A (PL R4): an unresolved package set may never plan fewer Families
+        than its resolution would, so without the deltas it is GLOBAL."""
+        plan = plan_development(changeset(catalog, entry(path)), catalog)
+        assert {(r.code, r.affected_surface) for r in plan.reasons} == {
+            (ReasonCode.UNMAPPED_CHANGED_PATH, path)
+        }
+        assert_global_substitution_shape(catalog, plan)
+
     def test_all_lockfiles_together_stay_bounded(self, catalog):
         plan = plan_development(
-            changeset(catalog, *(entry(path) for path in self.LOCKFILES)), catalog
+            changeset(catalog, *(entry(path) for path in self.LOCKFILES)), catalog,
+            lock_deltas=DependencyDeltas(),
         )
         assert plan.requested_gate is GateLevel.T1
         assert plan.family_ids == (
@@ -577,9 +603,11 @@ class TestAssessmentContractMapping:
         # the directory member rather than replaced by it.
         # BL-138 AP-10 WO-B adds the ownership ratchet: one of the three paths
         # is a `test_*.py`.
-        assert plan.family_ids == (
-            "assessment.contracts", "assessment.evaluation_pipeline",
-            "dev.ownership_ratchet",
+        assert plan.family_ids == planned_with_additions(
+            catalog,
+            {"assessment.contracts", "assessment.evaluation_pipeline", "dev.ownership_ratchet"},
+            "Gepetto/E3/assessment/__init__.py", "Gepetto/E3/assessment/contracts.py",
+            "Gepetto/E3/assessment/tests/test_contracts.py",
         )
         assert plan.reasons == ()
         # BL-147 AP-1b: the assessment evidence runs in its own world; only the
@@ -605,8 +633,11 @@ class TestAssessmentContractMapping:
             entry("Gepetto/E3/assessment/runner.py", kind=ChangeKind.ADDED),
         ), catalog)
         assert plan.requested_gate is GateLevel.T1
-        assert plan.family_ids == ("assessment.evaluation_pipeline",)
-        assert [batch.provider for batch in plan.batches] == ["pytest_assessment"]
+        assert plan.family_ids == planned_with_additions(
+            catalog, {"assessment.evaluation_pipeline"}, "Gepetto/E3/assessment/runner.py",
+        )
+        # The parity Family every `.py` change selects is the one root batch.
+        assert sorted(batch.provider for batch in plan.batches) == ["pytest", "pytest_assessment"]
 
     def test_a_structurally_named_assessment_addition_still_escalates(self, catalog):
         """The fail-closed half the registration keeps.
@@ -1451,8 +1482,9 @@ class TestDirectoryScopedFamilies:
         # BL-138 AP-10 WO-B: the third path is a `test_*.py`, so the ownership
         # ratchet joins. Supplemental -- it adds a Family without answering the
         # mapping question, which is what this test is about and what still holds.
-        assert plan.family_ids == (
-            "dev.ownership_ratchet", "persistence.managed_database_lifecycle",
+        assert plan.family_ids == planned_with_additions(
+            catalog, {"dev.ownership_ratchet", "persistence.managed_database_lifecycle"},
+            *wo2_internal,
         )
         assert plan.reasons == ()
         assert not any(
@@ -1509,7 +1541,9 @@ class TestDirectoryScopedFamilies:
             plan = plan_development(changeset(catalog, entry(module)), catalog)
             # Bounded, still: the internals must not join the library surface.
             assert plan.requested_gate is GateLevel.T1, module
-            assert plan.family_ids == ("persistence.managed_database_lifecycle",)
+            assert plan.family_ids == planned_with_additions(
+                catalog, {"persistence.managed_database_lifecycle"}, module,
+            )
             selectors = {
                 reference.member_id.removeprefix("pytest:")
                 for batch in plan.batches for reference in batch.members
@@ -1534,9 +1568,11 @@ class TestDirectoryScopedFamilies:
             changeset(catalog, *(entry(path) for path in consumed)), catalog
         )
         assert plan.requested_gate is GateLevel.T2
-        assert {reason.code for reason in plan.reasons} == {
-            ReasonCode.SHARED_GLOBAL_SURFACE
-        }
+        # BL-147 AP-4 WO-4-C: the declared library surface now resolves through
+        # the consumer map (design §3.4 closed its hole with the `test_support`
+        # declaration) -- INCOMPLETE_EDGE, still never UNMAPPED_CHANGED_PATH.
+        assert {reason.code for reason in plan.reasons} == {ReasonCode.INCOMPLETE_EDGE}
+        assert not any(batch.provider == "full_pytest" for batch in plan.batches)
         assert "cross.persistence_library_surface" in plan.triggered_family_ids
         assert "persistence.managed_database_lifecycle" in plan.triggered_family_ids
 
@@ -1548,7 +1584,10 @@ class TestDirectoryScopedFamilies:
             changeset(catalog, entry("Gepetto/persistence/future/brand_new.py")), catalog
         )
         assert plan.requested_gate is GateLevel.T1
-        assert plan.family_ids == ("persistence.managed_database_lifecycle",)
+        assert plan.family_ids == planned_with_additions(
+            catalog, {"persistence.managed_database_lifecycle"},
+            "Gepetto/persistence/future/brand_new.py",
+        )
 
     def test_glob_triggers_reach_paths_that_do_not_exist_yet(self, catalog):
         # BL-138 AP-10 WO-C: the drill prefix is the one glob two Families share.
@@ -1658,7 +1697,7 @@ class TestDirectoryScopedFamilies:
     def test_scoped_change_derives_bounded_t1(self, catalog, path, family_ids, kind):
         plan = plan_development(changeset(catalog, entry(path, kind=kind)), catalog)
         assert plan.requested_gate is GateLevel.T1
-        assert plan.family_ids == family_ids
+        assert plan.family_ids == planned_with_additions(catalog, family_ids, path)
         assert plan.reasons == ()
         assert len(plan.batches) == 1
         batch = plan.batches[0]
@@ -2126,8 +2165,11 @@ class TestSelectionProvenance:
         # contained now, not GLOBAL. What this proves is about a GLOBAL plan, so
         # it moved to a path that still is one -- `access_service.py`, under the
         # S1 boundary, which remains incomplete.
+        # BL-147 AP-4 WO-4-C: `access_service.py` left GLOBAL too -- its peer
+        # Families' fallback resolves through the consumer map now -- so the
+        # subject is an unmapped path, which nothing will ever bound.
         plan = plan_development(
-            changeset(catalog, entry("Gepetto/EC/file_service/access_service.py")),
+            changeset(catalog, entry("Gepetto/new_unknown.py")),
             catalog,
         )
         assert plan.requested_gate is GateLevel.T2
@@ -2199,11 +2241,11 @@ class TestSelectionProvenance:
         # three prefix Families (the session guard, the hook and dependency
         # Families that keep the prefix for a shared-harness change) and the
         # supplemental ownership ratchet -- and no other drill Family.
-        both = (
+        both = planned_with_additions(catalog, (
             "dev.dependency_surface_preflight", "dev.drill_lifecycle_status",
             "dev.master_guard_hooks", "dev.ownership_ratchet",
             "dev.session_write_boundary",
-        )
+        ), LIFECYCLE_DRILL_MODULE)
         assert plan.family_ids == both
         assert plan.triggered_family_ids == both
         assert [batch.provider for batch in plan.batches] == ["pytest"]
@@ -2283,7 +2325,7 @@ class TestSelectionProvenance:
         # smuggling has to be attempted against a GLOBAL plan, and M2 is
         # contained now.
         swept = plan_development(
-            changeset(catalog, entry("Gepetto/EC/file_service/access_service.py")),
+            changeset(catalog, entry("Gepetto/new_unknown.py")),
             catalog,
         )
         validate_development_plan(swept, catalog)

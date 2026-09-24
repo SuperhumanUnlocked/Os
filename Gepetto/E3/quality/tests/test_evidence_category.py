@@ -100,7 +100,10 @@ def _read(path: str) -> str:
 
 @pytest.fixture(scope="module")
 def tracked() -> tuple[str, ...]:
-    return tuple(_git("ls-files"))
+    # Tracked plus non-ignored untracked: the development snapshot's view
+    # (`source.collect_development_changeset`), so a Family whose evidence is a
+    # new, not yet committed module is judged on that module (BL-147 AP-4 WO-4-C).
+    return tuple(sorted(set(_git("ls-files")) | set(_git("ls-files", "--others", "--exclude-standard"))))
 
 
 @pytest.fixture(scope="module")
@@ -646,6 +649,8 @@ class TestObservationScopeIsDeclaredAndPaired:
             # or `git ls-files` in their evidence.
             "dev.quality_engine_core", "dev.quality_catalog", "dev.quality_node_trace",
             "dev.quality_engine_tests",
+            # BL-147 AP-4 WO-4-C: regenerates the consumer map from `git ls-files`.
+            "dev.consumer_map_parity",
         } - {"dev.session_write_boundary"}
 
     def test_a_bounded_claim_outside_devinfra_is_refused_at_construction(self, catalog):

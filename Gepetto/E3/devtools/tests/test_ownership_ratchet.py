@@ -53,7 +53,8 @@ decorators, parametrisation and marker inheritance are not readable from source.
     the planner treats the prefix as `SHARED_GLOBAL_SURFACE`, so a Family there
     changes no selection — but it does change attestation, and 595 nodes running
     under every sweep while no plan claimed them was the reason to register one
-    anyway. `dev.quality_engine_surface` now owns them and the group is empty.
+    anyway. `dev.quality_engine_surface` owned them from then; BL-147 AP-3 split
+    it into the five `dev.quality_*` Families, and the group is empty.
     The disposition stays in `EXEMPT_REASONS`: it is still the only reason an
     exemption may be claimed, and the empty group is the evidence that none is.
   * `unregistered` — the node is unowned because its capability has no Family
@@ -87,9 +88,15 @@ INVENTORY_SCHEMA = "gepetto-ownership-inventory-v1"
 # data alone.
 EXEMPT_REASONS = {
     "Gepetto/E3/quality/": (
-        "SHARED_GLOBAL_SURFACE: the planner broadens every edit under this "
-        "prefix to GLOBAL, so a Family here would add attestation and change no "
-        "selection."
+        # Historical rationale, corrected at BL-147 AP-4 WO-4-D (F-F): since
+        # AP-4 R3 only the machinery, the catalog and unclassified modules under
+        # this prefix are GLOBAL; tests, the two documents, `worlds.py` and
+        # `gate_timing.py` plan bounded to the `dev.quality_*` Families that own
+        # every node here. The prefix therefore holds no exemption (the group
+        # is empty); the entry is kept only as the one admissible reason.
+        "SHARED_GLOBAL_SURFACE for the quality machinery, catalog and "
+        "unclassified modules; every node under this prefix is owned by a "
+        "dev.quality_* Family, so no node here is exempt."
     ),
 }
 

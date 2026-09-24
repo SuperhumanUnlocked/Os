@@ -51,6 +51,8 @@ from pathlib import Path
 
 import pytest
 
+from Gepetto.E3.quality.tests import planned_with_additions
+
 from Gepetto.E3.quality.planner import documentation_only
 
 from Gepetto.E3.quality import (
@@ -410,7 +412,10 @@ class TestContainment:
         # point of enumerating the second one rather than triggering it on `**`.
         plan = self._plan(catalog, [f"{BOOTSTRAP_PREFIX}plan.py"])
         assert plan.requested_gate is GateLevel.T1
-        assert tuple(plan.family_ids) == ("ec_bootstrap.start_decision_core",)
+        # BL-147 AP-4 WO-4-C: plus the consumer closure and map parity (PL R1/R3).
+        assert tuple(plan.family_ids) == planned_with_additions(
+            catalog, {"ec_bootstrap.start_decision_core"}, f"{BOOTSTRAP_PREFIX}plan.py",
+        )
         assert plan.reasons == ()
 
     def test_modifying_an_os_reading_module_binds_the_observation_family_too(
@@ -418,7 +423,9 @@ class TestContainment:
     ):
         plan = self._plan(catalog, [f"{BOOTSTRAP_PREFIX}probes.py"])
         assert plan.requested_gate is GateLevel.T1
-        assert tuple(plan.family_ids) == BOOTSTRAP_FAMILY_IDS
+        assert tuple(plan.family_ids) == planned_with_additions(
+            catalog, BOOTSTRAP_FAMILY_IDS, f"{BOOTSTRAP_PREFIX}probes.py",
+        )
         assert plan.reasons == ()
         bound = {
             member.member_id for batch in plan.batches for member in batch.members
@@ -431,7 +438,9 @@ class TestContainment:
         # The AP-1 case: this exact shape planned GLOBAL 58/58 before.
         plan = self._plan(catalog, [f"{BOOTSTRAP_PREFIX}lock.py"], ChangeKind.ADDED)
         assert plan.requested_gate is GateLevel.T1
-        assert tuple(plan.family_ids) == BOOTSTRAP_FAMILY_IDS
+        assert tuple(plan.family_ids) == planned_with_additions(
+            catalog, BOOTSTRAP_FAMILY_IDS, f"{BOOTSTRAP_PREFIX}lock.py",
+        )
 
     def test_adding_a_nested_subpackage_plans_bounded(self, catalog):
         # Nested paths, so the enumerated triggers do not match -- the prefix
@@ -446,8 +455,9 @@ class TestContainment:
         # BL-138 AP-10 WO-B: the ownership ratchet is selected by every
         # `test_*.py` in the changeset -- supplemental, so it adds a Family
         # without answering the mapping question the rest of this asserts.
-        assert tuple(plan.family_ids) == (
-            "dev.ownership_ratchet", "ec_bootstrap.start_decision_core",
+        assert tuple(plan.family_ids) == planned_with_additions(
+            catalog, {"dev.ownership_ratchet", "ec_bootstrap.start_decision_core"},
+            f"{BOOTSTRAP_PREFIX}apply/spawn.py", f"{BOOTSTRAP_PREFIX}apply/tests/test_spawn.py",
         )
 
     def test_a_bounded_plan_selects_one_ordinary_pytest_batch(self, catalog):
@@ -460,15 +470,17 @@ class TestContainment:
             codes = {reason.code for reason in plan.reasons}
             assert ReasonCode.UNMAPPED_CHANGED_PATH not in codes
 
-    def test_a_structurally_named_new_file_still_broadens(self, catalog):
-        # The documented, deliberate limit: a prefix trigger cannot satisfy the
-        # planner's introduced-completeness check. Fail-closed, and asserted so
-        # the limit is known rather than discovered.
+    def test_a_structurally_named_new_file_is_contained_by_the_boundary(self, catalog):
+        # Was the documented limit: a prefix trigger cannot satisfy the
+        # introduced-completeness check, so a new structural file swept. BL-147
+        # AP-4 WO-4-C (design §1 #9): under this complete boundary, whose prefix
+        # is not itself structural, it is owner-contained instead.
         plan = self._plan(
             catalog, [f"{BOOTSTRAP_PREFIX}adapters/wt_adapter.py"], ChangeKind.ADDED
         )
         assert plan.requested_gate is GateLevel.T2
-        assert ReasonCode.STRUCTURAL_EXPANSION in {r.code for r in plan.reasons}
+        assert {r.code for r in plan.reasons} == {ReasonCode.INCOMPLETE_EDGE}
+        assert not any(batch.provider == "full_pytest" for batch in plan.batches)
 
 
 class TestNeighbourBoundaryFence:

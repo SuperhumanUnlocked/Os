@@ -52,7 +52,7 @@ OWNER_BOUNDARY_SHAPE: dict[str, tuple[int, bool]] = {
     # merged into `dev.shell_python_identity`. 27 -> 39 at BL-147 AP-3: the drill
     # surface split into eight Families and the engine surface into five
     # (+11), `cross.world_lock_parity` joined (+1); `complete` untouched.
-    "E3": (39, False),
+    "E3": (40, False),
 }
 
 
@@ -136,3 +136,32 @@ def assert_global_substitution_shape(catalog: Any, plan: Any) -> None:
     )
     assert by_provider.get("pytest", set()) == bound_exempt
     assert by_provider["full_pytest"] & exempt == set()
+
+
+#: BL-147 AP-4 WO-4-C (PL R3). Selected, supplementally, by every `.py` change.
+CONSUMER_MAP_PARITY = "dev.consumer_map_parity"
+
+
+def consumer_additions(catalog: Any, *paths: str) -> set[str]:
+    """What PL R1/R3 add to a plan on top of the Families a surface declares.
+
+    The consumer closure of each path (its world reach alone when the closure
+    has a hole) and, for any Python path, the consumer-map parity Family. Pins
+    that were exact before WO-4-C stay exact by naming this set, rather than
+    loosening to a subset.
+    """
+    from Gepetto.E3.quality.planner import committed_consumer_map, consumer_closure
+
+    consumers = committed_consumer_map()
+    added: set[str] = set()
+    for path in paths:
+        closure = consumer_closure(catalog, consumers, path)
+        added |= closure.families if closure.hole is None else closure.reach
+        if path.endswith(".py"):
+            added.add(CONSUMER_MAP_PARITY)
+    return added
+
+
+def planned_with_additions(catalog: Any, expected: Any, *paths: str) -> tuple[str, ...]:
+    """`expected` Families plus `consumer_additions`, in plan order."""
+    return tuple(sorted(set(expected) | consumer_additions(catalog, *paths)))

@@ -727,7 +727,9 @@ def representative_catalog(required_context: ExecutionContext) -> EvidenceCatalo
             *capability_boundaries,
         ),
         # The favicon is decorative; prose exemptions use documentation_only.
-        irrelevant_surfaces=(UI_PREFIX + "Gepetto.ico",),
+        # BL-147 AP-4 WO-4-C (design §1 #8): the package-root icon is the same
+        # bytes' kind -- a shortcut icon no code reads -- on the UI precedent.
+        irrelevant_surfaces=(UI_PREFIX + "Gepetto.ico", "Gepetto/Gepetto.ico"),
         machine_consumed_documents=tuple(
             document for document, _consumer in DOCUMENTATION_CONSUMERS
         ),

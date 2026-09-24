@@ -25,6 +25,8 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -80,7 +82,6 @@ from .execution import (
     world_batch_context,
 )
 from .gate_timing import record_batch, render
-from .worlds import WORLD_PROVIDERS
 from .identity import (
     ContractError,
     canonical_json,
@@ -91,6 +92,7 @@ from .identity import (
 )
 from .member_coverage import (
     PYTEST_FAMILY_PROVIDERS,
+    lane_key,
     node_trace_path,
     enforce_bound_member_coverage,
     prepare_node_trace,
@@ -103,10 +105,62 @@ from .planner import (
     supplemental_only_family_ids,
 )
 from .source import collect_development_changeset
+from .worlds import WORLD_PROVIDERS, DependencyDeltas, production_dependency_deltas
 from .node_test import NODE_TEST_PROVIDER, run_node
 
 #: The per-batch basetemp root, one of `execution.STATE_TEMP_ROOTS`.
 T3_TEMP_ROOT = "gepetto-t3"
+#: BL-147 AP-4 WO-4-D (PL R3). A T3 basetemp is TRANSIENT on PASS (removed once
+#: the receipt is published) and RETAINED_ON_FAIL otherwise: the newest this many
+#: per lane key survive, and the next T3 batch of that lane key prunes the rest.
+#: Three: a failed run, its repair and the rerun stay inspectable.
+RETAINED_FAIL_BASETEMPS = 3
+
+
+def t3_basetemp(plan: EvidencePlan, batch: ProviderBatch) -> Path:
+    """`%TEMP%/gepetto-t3/lane-<id>[-elevated]/<plan16>-<batch token>` (PL R4)."""
+    return (
+        Path(tempfile.gettempdir())
+        / T3_TEMP_ROOT
+        / lane_key(batch.required_context)
+        / f"{plan.plan_digest[-16:]}-{batch.id.partition(':')[2]}"
+    )
+
+
+def prune_retained_basetemps(directory: Path, keep: int = RETAINED_FAIL_BASETEMPS,
+                             current: str | None = None) -> tuple[Path, ...]:
+    """Keep the newest `keep` T3 basetemps of one lane key; remove the rest.
+
+    Only `<hex16>-<hex20>` batch directories are the producer's; anything else in
+    the subtree is left alone. A directory this privilege cannot remove is left,
+    never an error.
+    """
+    if not directory.is_dir():
+        return ()
+    owned = [
+        path for path in directory.iterdir()
+        if path.is_dir() and path.name != current
+        and re.fullmatch(r"[0-9a-f]{16}-[0-9a-f]{20}", path.name)
+    ]
+    removed = []
+    for path in sorted(owned, key=lambda item: item.stat().st_mtime, reverse=True)[max(keep, 0):]:
+        shutil.rmtree(path, ignore_errors=True)
+        if not path.exists():
+            removed.append(path)
+    return tuple(removed)
+
+
+def retire_t3_basetemp(plan: EvidencePlan, receipt: ExecutionReceipt) -> None:
+    """TRANSIENT on PASS: the batch's basetemp goes once its receipt is published."""
+    if not receipt.provider_result.passed:
+        return
+    batch = next((item for item in plan.batches if item.id == receipt.batch_id), None)
+    if batch is None:
+        return
+    target = t3_basetemp(plan, batch)
+    shutil.rmtree(target, ignore_errors=True)
+    if target.exists():
+        print(f"[WARN] T3 basetemp retained (not removable): {target}", file=sys.stderr)
 
 #: The dev-lanes run control state, in the git common dir. Named here as well
 #: as in the controller because the two arrive independently and must agree -
@@ -288,11 +342,16 @@ def plan_integration(
     candidate_fingerprint: str,
     *,
     policy: IntegrationPolicy = IntegrationPolicy.OFF,
+    lock_deltas: DependencyDeltas | None = None,
 ) -> EvidencePlan:
-    """Translate existing impact semantics into a fresh candidate-bound T3 plan."""
+    """Translate existing impact semantics into a fresh candidate-bound T3 plan.
+
+    `lock_deltas` (BL-147 AP-4 WO-4-D, PL R1): the candidate's world dependency
+    deltas, passed to the architecture plan; None plans any world lock GLOBAL.
+    """
     if not isinstance(policy, IntegrationPolicy):
         raise ContractError("policy must be an IntegrationPolicy")
-    architecture = plan_development(changeset, catalog)
+    architecture = plan_development(changeset, catalog, lock_deltas=lock_deltas)
     triggered_family_ids = architecture.triggered_family_ids
     batches = list(architecture.batches)
     reasons = list(architecture.reasons)
@@ -332,6 +391,7 @@ def plan_integration(
         reasons=tuple(sorted(reasons, key=lambda item: item.sort_key())),
         batches=tuple(batches),
         secondary_reasons=architecture.secondary_reasons,
+        lock_deltas=architecture.lock_deltas,
     )
 
 
@@ -636,12 +696,11 @@ def execute_integration_batch(
     before = _candidate(probe())
     if integration_identity(before, catalog.digest) != plan.source_identity:
         raise ContractError("T3 plan is stale before provider execution")
-    pytest_basetemp = (
-        Path(tempfile.gettempdir())
-        / T3_TEMP_ROOT
-        / f"{plan.plan_digest[-16:]}-{batch.id.partition(':')[2]}"
-    )
+    pytest_basetemp = t3_basetemp(plan, batch)
     pytest_basetemp.parent.mkdir(parents=True, exist_ok=True)
+    # RETAINED_ON_FAIL (WO-4-D): the next T3 batch of this lane key bounds what
+    # earlier failed batches left, before this one adds its own.
+    prune_retained_basetemps(pytest_basetemp.parent, current=pytest_basetemp.name)
     invocation = build_provider_invocation(
         plan=plan,
         batch=batch,
@@ -675,7 +734,8 @@ def execute_integration_batch(
         state_lane_root=state_lane_root or lane_root,
         state_temp_base=state_temp_base or Path(tempfile.gettempdir()),
         own=(node_trace_path(plan, batch).name,),
-        own_entries=(f"{T3_TEMP_ROOT}/{pytest_basetemp.name}",),
+        own_entries=(f"{T3_TEMP_ROOT}/{pytest_basetemp.parent.name}/{pytest_basetemp.name}",),
+        lane=lane_key(batch.required_context),
     )
     outcome, detail = run.outcome, run.detail
     wall_seconds, state_drift = run.wall_seconds, run.state_drift
@@ -1048,7 +1108,8 @@ def _cli(argv: Sequence[str] | None = None) -> int:
                 root, catalog.digest, base_ref=arguments.master_ref
             )
             plan = plan_integration(
-                changeset, catalog, live_candidate, policy=policy
+                changeset, catalog, live_candidate, policy=policy,
+                lock_deltas=production_dependency_deltas(root),
             )
             current_authority = _require_prepared_candidate(
                 root, live_candidate, policy, run_id=arguments.run_id,
@@ -1090,6 +1151,7 @@ def _cli(argv: Sequence[str] | None = None) -> int:
                 powershell_path=arguments.powershell.resolve(),
             )
             _publish_receipt(arguments.output, receipt, plan, root)
+            retire_t3_basetemp(plan, receipt)
             receipt_path = str(arguments.output)
             # RECEIPT_DIGEST/OUTCOME stay exactly as they were -- T3 consumers
             # already parse them; the D8 block is added alongside, not instead.

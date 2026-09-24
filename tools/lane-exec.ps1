@@ -324,6 +324,18 @@ function Complete-Run {
     )
     if ($Basetemp) { Remove-Item -LiteralPath 'env:PYTEST_ADDOPTS' -ErrorAction SilentlyContinue }
 
+    # BL-147 AP-4 WO-4-D (PL R3). The leaf is TRANSIENT on PASS: its producer
+    # removes it at gate close. After FAIL, BLOCKED or ERROR it is RETAINED_ON_FAIL
+    # with N=1 -- the failing run's own leaf, for diagnosis -- until the next
+    # same-leaf run removes it in section 5, as it always has. A leaf this caller
+    # cannot remove is reported and left; the verdict below is unaffected.
+    if ($Basetemp -and $Result -eq 'PASS' -and (Test-Path -LiteralPath $Basetemp)) {
+        try { Remove-Item -LiteralPath $Basetemp -Recurse -Force -ErrorAction Stop } catch { }
+        if (Test-Path -LiteralPath $Basetemp) {
+            Write-Host "[WARN] Basetemp retained after PASS (not removable): $Basetemp"
+        }
+    }
+
     # L4, BL-138 AP-6. ABOVE the block and never inside it: the four lines below
     # are asserted byte for byte, ANSI-free and CRLF-terminated, and nothing may
     # join them. Uncoloured for the same reason - a single escape byte anywhere

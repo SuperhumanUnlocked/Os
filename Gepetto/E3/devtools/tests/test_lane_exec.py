@@ -47,6 +47,10 @@ from Gepetto.E3.quality import (
     plan_development,
     representative_catalog,
 )
+from Gepetto.E3.quality.planner import ConsumerMap
+
+#: BL-147 AP-4 WO-4-C: the Family every `.py` change selects (see `make_plan`).
+CONSUMER_MAP_PARITY = "dev.consumer_map_parity"
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 _TOOL = _REPO_ROOT / "tools" / "lane-exec.ps1"
@@ -176,6 +180,20 @@ def _git(root, *args):
 
 def make_plan(lane, tmp_path, *, serialized=False):
     """Create a real bounded T1 plan for a disposable dirty repository."""
+    # BL-147 AP-4 WO-4-C (PL R3). Every `.py` change also selects the
+    # consumer-map parity Family, whose oracles the mirror does not carry; a
+    # passing stub stands at each of its selectors, as `drill_harness` plants one
+    # for Full pytest. The mirror carries no consumer map either, so the plan is
+    # made the way the mirrored planner itself would make it: with the map
+    # unavailable.
+    parity = representative_catalog(ExecutionContext(
+        lane_id="1", worktree_identity="wt", privilege=PrivilegeLevel.STANDARD,
+        interpreter_identity="py", execution_owner="EX1", serialized=False,
+    )).family(CONSUMER_MAP_PARITY)
+    for member in parity.members:
+        stub = lane / member.id.partition(":")[2]
+        stub.parent.mkdir(parents=True, exist_ok=True)
+        stub.write_text("def test_parity_stub():\n    pass\n", encoding="utf-8")
     (lane / ".gitignore").write_text(
         "__pycache__/\n*.pyc\n.pytest_cache/\n", encoding="utf-8"
     )
@@ -214,7 +232,7 @@ def make_plan(lane, tmp_path, *, serialized=False):
     )
     catalog = representative_catalog(catalog_context)
     change_set = collect_development_changeset(lane, catalog.digest)
-    plan = plan_development(change_set, catalog)
+    plan = plan_development(change_set, catalog, consumers=ConsumerMap.unavailable())
     assert plan.requested_gate.value == "T1"
     plan_path = tmp_path / "plan.json"
     plan_path.write_text(
@@ -939,6 +957,24 @@ class TestBasetempOwnership:
         assert "LEFTOVER=[]" in r.stdout, r.stdout + r.stderr
         assert "SECOND=0" in r.stdout, r.stdout + r.stderr
         assert "Inherited PYTEST_ADDOPTS" not in r.stdout
+
+    def test_a_passing_run_removes_its_leaf_and_a_failing_run_keeps_it(
+        self, lane, owned_basetemps_class
+    ):
+        """BL-147 AP-4 WO-4-D (PL R3). The leaf is TRANSIENT on PASS -- removed
+        at gate close by its producer -- and RETAINED_ON_FAIL with N=1: the
+        failing run's own leaf stays for diagnosis until the next same-leaf run
+        removes it before starting."""
+        target = owned_basetemps_class(expected_basetemp("T0", 2))
+        probe = "New-Item -ItemType Directory -Force -Path '%s' | Out-Null; exit %d"
+        failed = run_tool(_PWSH, lane, probe % (target / "kept", 1),
+                          "-NonPrimary", gate="T0", lane_no=2)
+        assert failed.returncode != EXIT_OK, failed.stdout + failed.stderr
+        assert (target / "kept").is_dir(), "a failing run's leaf is retained"
+        passed = run_tool(_PWSH, lane, probe % (target / "gone", 0),
+                          "-NonPrimary", gate="T0", lane_no=2)
+        assert passed.returncode == EXIT_OK, passed.stdout + passed.stderr
+        assert not target.exists(), "a passing run's leaf is removed at gate close"
 
     def test_a_basetemp_that_cannot_be_removed_stops_the_run(self, lane, tmp_path,
                                                              owned_basetemps_class):

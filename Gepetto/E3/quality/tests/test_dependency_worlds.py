@@ -55,6 +55,7 @@ from Gepetto.E3.quality import (
     representative_catalog,
 )
 from Gepetto.E3.quality import execution as execution_module
+from Gepetto.E3.quality.worlds import DependencyDeltas
 from Gepetto.E3.quality.worlds import (
     ASSESSMENT_PYTEST_PROVIDER,
     WORLD_ROOTS,
@@ -84,7 +85,7 @@ def catalog() -> EvidenceCatalog:
     return representative_catalog(context())
 
 
-def plan(catalog: EvidenceCatalog, *paths: str):
+def plan(catalog: EvidenceCatalog, *paths: str, lock_deltas=None):
     return plan_development(ChangeSet.create(
         base_identity="base:worlds",
         head_identity="head:worlds",
@@ -96,7 +97,7 @@ def plan(catalog: EvidenceCatalog, *paths: str):
             for path in paths
         ),
         catalog_digest=catalog.digest,
-    ), catalog)
+    ), catalog, lock_deltas=lock_deltas)
 
 
 class TestDerivation:
@@ -212,7 +213,9 @@ class TestMeasuredBinding:
 
     def test_a_world_batch_refuses_the_root_interpreter(self, catalog):
         result = plan(catalog, "Gepetto/E3/assessment/runner.py")
-        batch = result.batches[0]
+        # BL-147 AP-4 WO-4-C: a `.py` change also selects the root-world
+        # consumer-map parity batch, so the world batch is found by provider.
+        batch = next(b for b in result.batches if b.provider == ASSESSMENT_PYTEST_PROVIDER)
         assert batch.provider == ASSESSMENT_PYTEST_PROVIDER
         with pytest.raises(ContractError, match="interpreter_identity"):
             execute_plan_batch(
@@ -224,7 +227,9 @@ class TestMeasuredBinding:
 
     def test_the_world_batch_argv_runs_the_world_interpreter(self, catalog):
         result = plan(catalog, "Gepetto/E3/assessment/runner.py")
-        batch = result.batches[0]
+        # BL-147 AP-4 WO-4-C: a `.py` change also selects the root-world
+        # consumer-map parity batch, so the world batch is found by provider.
+        batch = next(b for b in result.batches if b.provider == ASSESSMENT_PYTEST_PROVIDER)
         invocation = execution_module.build_provider_invocation(
             plan=result, batch=batch, actual_context=batch.required_context,
             lane_root=Path(r"D:\Gepetto_Os"), canonical_python=Path(ROOT_PYTHON),
@@ -238,7 +243,9 @@ class TestPlanningAcrossWorlds:
     """Design §5.2 and §5.3."""
 
     def test_an_assessment_lock_change_plans_only_its_declared_evidence(self, catalog):
-        result = plan(catalog, "Gepetto/E3/assessment/uv.lock")
+        # BL-147 AP-4 WO-4-C (F-A): planned against its package deltas; with no
+        # package moved, the lock-file Families are the whole plan.
+        result = plan(catalog, "Gepetto/E3/assessment/uv.lock", lock_deltas=DependencyDeltas())
         assert result.requested_gate is GateLevel.T1
         # BL-147 AP-3: plus the P6 lock-parity oracle, which an Assessment lock
         # moving on its own is exactly what breaks.
@@ -255,11 +262,16 @@ class TestPlanningAcrossWorlds:
                     assert batch.required_context.interpreter_identity == f"{WORLD_PYTHON}|3.14"
 
     def test_a_root_lock_change_still_reaches_the_assessment_world(self, catalog):
-        """PL R3: through the declared edge -- an exact `uv.lock` trigger."""
-        result = plan(catalog, "uv.lock")
-        assert result.requested_gate is GateLevel.T1
+        """PL R3, as resolved by BL-147 AP-4 WO-4-C (design §5.4): no longer a
+        blanket `uv.lock` trigger -- a moved package the Assessment world runs on
+        reaches it through the package rule, and an unresolved lock is GLOBAL."""
+        moved = DependencyDeltas((("uv.lock", "pydantic", "2.1", "2.2"),))
+        result = plan(catalog, "uv.lock", lock_deltas=moved)
+        assert not any(batch.provider == "full_pytest" for batch in result.batches)
         assert "assessment.evaluation_pipeline" in result.triggered_family_ids
         assert ASSESSMENT_PYTEST_PROVIDER in {batch.provider for batch in result.batches}
+        unresolved = plan(catalog, "uv.lock")
+        assert any(batch.provider == "full_pytest" for batch in unresolved.batches)
 
     def test_the_root_manifest_stays_global_and_carries_the_world_batch(self, catalog):
         result = plan(catalog, "pyproject.toml")

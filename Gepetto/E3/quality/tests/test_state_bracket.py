@@ -291,9 +291,8 @@ def _t3_receipt(plan, catalog, batch, lane: Path, write, *, policy=IntegrationPo
     import tempfile
 
     temp = Path(tempfile.gettempdir())
-    basetemp = temp / integration.T3_TEMP_ROOT / (
-        f"{plan.plan_digest[-16:]}-{batch.id.partition(':')[2]}"
-    )
+    # BL-147 AP-4 WO-4-D: under this lane's subtree of the T3 root.
+    basetemp = integration.t3_basetemp(plan, batch)
 
     def runner(argv, cwd):
         write_covering_trace_from_argv(argv, batch)
@@ -307,6 +306,12 @@ def _t3_receipt(plan, catalog, batch, lane: Path, write, *, policy=IntegrationPo
         powershell_path=Path("pwsh.exe"), candidate_probe=lambda: CANDIDATE,
         runner=runner, timing=False, state_lane_root=lane,
     )
+
+
+def basetemp_lane(batch) -> str:
+    from Gepetto.E3.quality.member_coverage import lane_key
+
+    return lane_key(batch.required_context)
 
 
 def _lane(tmp_path: Path) -> Path:
@@ -379,7 +384,10 @@ class TestTheT3PathIsBracketed:
             (basetemp.parent / "0000000000000000-foreign").mkdir(parents=True)
 
         drift = _t3_receipt(plan, catalog, batch, _lane(tmp_path / "2"), sibling).state_drift
-        assert drift == ("created:   %TEMP%/gepetto-t3/0000000000000000-foreign",)
+        # A sibling inside THIS lane's subtree is still somebody else's write.
+        assert drift == (
+            f"created:   %TEMP%/gepetto-t3/{basetemp_lane(batch)}/0000000000000000-foreign",
+        )
 
     def test_a_snapshot_that_cannot_be_taken_blocks_the_t3_batch(
         self, catalog, tmp_path, monkeypatch

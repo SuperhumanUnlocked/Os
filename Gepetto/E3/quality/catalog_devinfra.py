@@ -80,6 +80,10 @@ DEV_INFRA_FAMILY_IDS: tuple[str, ...] = (
     # manifest produced `INCOMPLETE_EDGE` and swept 88 of 95 Families into a
     # GLOBAL T2 that still executed nothing testing the change.
     "dev.dev_binary_channel",
+    # BL-147 AP-4 WO-4-C (PL R3). The consumer map's parity guard, selected by
+    # every `.py` change so an import edge the committed map lacks is red in the
+    # plan that introduced it.
+    "dev.consumer_map_parity",
 )
 
 # BL-138 AP-7b. `source.py` maps live inode state onto Git's mode vocabulary,
@@ -321,6 +325,15 @@ QUALITY_CATALOG_TESTS: tuple[str, ...] = tuple(
     )
 )
 QUALITY_GATE_TIMING = f"{QUALITY_PACKAGE}/gate_timing.py"
+# BL-147 AP-4 WO-4-C (PL R3). The consumer map: generated data, its generator and
+# its parity guard. `**/*.py` because any Python edit can add an import edge --
+# the pattern of `ANY_TEST_MODULE` for the ownership ratchet: a statement about a
+# kind of file, supplemental by construction, never a mapping of the path.
+CONSUMER_MAP_DATA = f"{QUALITY_PACKAGE}/catalog_consumers.json"
+CONSUMER_MAP_GENERATOR = f"{QUALITY_TESTS}/consumer_map.py"
+CONSUMER_MAP_TESTS = f"{QUALITY_TESTS}/test_consumer_map.py"
+ANY_PYTHON_MODULE = "**/*.py"
+EOL_POLICY_TESTS = "Gepetto/E3/devtools/tests/test_eol_policy.py"
 QUALITY_GATE_TIMING_TESTS = f"{QUALITY_TESTS}/test_gate_timing.py"
 QUALITY_NODE_TRACE_MODULES: tuple[str, ...] = tuple(
     f"{QUALITY_PACKAGE}/{name}" for name in (
@@ -776,9 +789,32 @@ def devinfra_families() -> tuple[EvidenceFamily, ...]:
             ),
         ),
         _family(
+            "dev.consumer_map_parity",
+            "The committed consumer map is exactly what the tracked tree, the ownership inventory and the two dependency-world venvs produce: every module's test, fixture-provider and production importers, each world's executed set and imported distributions; and every generated or edited file has the line ending .gitattributes declares for it.",
+            (
+                CONSUMER_MAP_DATA, CONSUMER_MAP_GENERATOR, CONSUMER_MAP_TESTS,
+                OWNERSHIP_INVENTORY, ANY_PYTHON_MODULE, EOL_POLICY_TESTS,
+            ),
+            EdgeQuality.DERIVABLE_COMPLETE,
+            # BL-147 AP-4 WO-4-D (PL R6, F161-w): the EOL-drift guard joins the
+            # generated-artifact guard -- both answer "is what a generator wrote
+            # what it should have written", and both run on every `.py` change,
+            # which is every change that can touch a generator.
+            (_member(CONSUMER_MAP_TESTS), _member(EOL_POLICY_TESTS)),
+            fallback="GLOBAL",
+            # It regenerates from `git ls-files` over the whole tree and reads
+            # both venvs' metadata: a repo-wide observation by construction.
+            observation_scope=ObservationScope.REPO_WIDE,
+        ),
+        _family(
             "dev.catalog_map_consistency",
             "The generated catalog map matches the live catalog and preserves its validated-document declarations.",
-            ("Gepetto/E3/quality/CATALOG_MAP.md", "Gepetto/E3/quality/tests/test_catalog_map.py"),
+            # BL-147 AP-4 WO-4-D (PL R7): `dep_surface.py` feeds the catalog
+            # digest, so editing it runs the digest pin this Family carries.
+            (
+                "Gepetto/E3/quality/CATALOG_MAP.md", "Gepetto/E3/quality/tests/test_catalog_map.py",
+                "Gepetto/E3/devtools/dep_surface.py",
+            ),
             EdgeQuality.EXPLICIT,
             (_member("Gepetto/E3/quality/tests/test_catalog_map.py"),),
             fallback="GLOBAL",

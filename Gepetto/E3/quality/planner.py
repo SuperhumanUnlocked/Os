@@ -22,8 +22,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
-from dataclasses import dataclass
+import functools
+import json
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
 
 from .catalog import FULL_PYTEST_PROVIDER, PYTEST_PROVIDER, EvidenceCatalog
 from .catalog_devinfra import (
@@ -50,6 +53,16 @@ from .contracts import (
     selector_path,
 )
 from .identity import ContractError, digest_payload
+from .worlds import (
+    DEPENDENCY_CLI_TOOLS,
+    PYPROJECT_DEPENDENCY_SECTIONS,
+    PYPROJECT_TOOL_CHECK_SECTIONS,
+    ROOT_WORLD,
+    WORLD_PROVIDERS,
+    DependencyDeltas,
+    world_of_dependency_file,
+    world_of_selector,
+)
 
 _GLOBAL_TEST_INFRA = frozenset({
     "pyproject.toml", "pytest.ini", "conftest.py", ".gitignore", ".gitattributes",
@@ -221,9 +234,11 @@ def _contained_conftest_owner(catalog: EvidenceCatalog, path: str) -> str | None
         for prefix in other.path_prefixes
     ):
         return None
+    # A `**/<glob>` trigger names a kind of file, not this one (see
+    # `_bounds_surface`): `dev.consumer_map_parity` matches every `.py`,
+    # conftests included, and claims none of them (BL-147 AP-4 WO-4-C).
     if any(
-        family.id not in boundary.blocking_family_ids
-        and any(trigger_matches(trigger, path) for trigger in family.triggers)
+        family.id not in boundary.blocking_family_ids and _bounds_surface(family, path)
         for family in catalog.families
     ):
         return None
@@ -323,10 +338,15 @@ class _Candidate:
 
     `owner` None is the GLOBAL fallback; a name is containment by that owner
     (which still broadens to GLOBAL after the loop if its boundary is incomplete).
+    `bounded` (BL-147 AP-4 WO-4-C) is neither: the surface's Families and its
+    consumer closure ARE its evidence -- INCOMPLETE_EDGE resolved by closure.
     """
 
     code: ReasonCode
     owner: str | None = None
+    bounded: bool = False
+    #: PL R4: domain-GLOBAL -- every Family of this evidence domain.
+    domain: EvidenceCategory | None = None
 
 
 # --- BL-147 AP-4 R3: the classes of `Gepetto/E3/quality/**` -----------------
@@ -355,9 +375,19 @@ QUALITY_UNKNOWN = "UNKNOWN"
 _QUALITY_BOUNDED_DOCUMENTS = frozenset({
     "Gepetto/E3/quality/FACT_SHEET.md", CATALOG_MAP_PATH,
 })
+#: BL-147 AP-4 WO-4-C (design §1 #3). Modules that cannot alter a receipt or a
+#: selection: `gate_timing.py` records durations into a diagnostic store after
+#: the verdict is fixed (FACT_SHEET §5). Bounded like a test module.
+_QUALITY_BOUNDED_MODULES = frozenset({"Gepetto/E3/quality/gate_timing.py"})
 #: Modules that feed the catalog digest without being the catalog: bounded while
 #: the digest is unchanged, CATALOG_CHANGE when it moved.
 _QUALITY_DIGEST_FEEDING = frozenset({"Gepetto/E3/quality/worlds.py"})
+#: BL-147 AP-4 WO-4-D (PL R7). Digest-feeding modules OUTSIDE the quality package:
+#: `dep_surface.py` supplies `DEPENDENCY_CONTRACT_TRIGGERS`, which the catalog
+#: reads. Same rule as `worlds.py` -- bounded while the digest provably held
+#: (no `CATALOG_MAP.md` beside it, and a selected member runs the pin), else
+#: CATALOG_CHANGE.
+_DIGEST_FEEDING_ELSEWHERE = frozenset({"Gepetto/E3/devtools/dep_surface.py"})
 
 
 def _catalog_module(path: str) -> bool:
@@ -378,7 +408,7 @@ def quality_surface_class(path: str) -> str | None:
         return QUALITY_MACHINERY
     if path.startswith(QUALITY_TESTS_ROOT) and not path.endswith("/conftest.py"):
         return QUALITY_BOUNDED
-    if path in _QUALITY_BOUNDED_DOCUMENTS:
+    if path in _QUALITY_BOUNDED_DOCUMENTS or path in _QUALITY_BOUNDED_MODULES:
         return QUALITY_BOUNDED
     if path in _QUALITY_DIGEST_FEEDING:
         return QUALITY_DIGEST_BOUND
@@ -442,9 +472,13 @@ def _quality_bounded(
     the STRUCTURAL_EXPANSION rule every other surface has.
     """
     path = surface.path
+    # Named = a bounding (non-`**/`) trigger or an executing member. A `**/<glob>`
+    # Family proves something about a kind of file and names none of them: on its
+    # own it would bound every quality `.py` (BL-147 AP-4 WO-4-C). It joins the
+    # selection as a supplement once something real names the path.
     families = [
         family for family in catalog.families
-        if any(trigger_matches(trigger, path) for trigger in family.triggers)
+        if _bounds_surface(family, path)
         or (
             _member_covers(family, path)
             and any(
@@ -455,6 +489,11 @@ def _quality_bounded(
     ]
     if not families:
         return [_Candidate(ReasonCode.SHARED_GLOBAL_SURFACE)], []
+    families += [
+        family for family in catalog.families
+        if family not in families
+        and any(trigger_matches(trigger, path) for trigger in family.triggers)
+    ]
     if quality_surface_class(path) == QUALITY_DIGEST_BOUND and (
         CATALOG_MAP_PATH in changed_paths
         or not any(_member_covers(family, DIGEST_PIN_ORACLE) for family in families)
@@ -468,6 +507,201 @@ def _quality_bounded(
     if surface.introduced and _structural(path) and not introduced_complete:
         return [_Candidate(ReasonCode.STRUCTURAL_EXPANSION)], []
     return [], families
+
+
+# --- BL-147 AP-4 WO-4-C: the consumer map (design §3, PL R1/R3) --------------
+#
+# A Family bounds the surface it names. It says nothing about the modules that
+# IMPORT that surface, and until this map the planner's only stand-in for those
+# consumers was GLOBAL: every cross/INCOMPLETE fallback planned the whole
+# catalog, and a complete edge silently ran none of its importers' tests (F-C).
+# `catalog_consumers.json` is the generated answer to "who runs this file",
+# derived from source by `tests/consumer_map.py` and pinned by
+# `tests/test_consumer_map.py`, which every `.py` change selects. A `catalog_`
+# file: regenerating it is a CATALOG_CHANGE, exactly like editing a trigger.
+#
+# The closure of a surface s is one hop (P1):
+#   (a) every Family that runs a test module importing s;
+#   (b) every Family with a selector under the directory of a `conftest.py`
+#       importing s, and, through any other fixture provider, (a)-(c) of that
+#       provider's own importers;
+#   (c) the bounding Families of each production importer outside s's owner;
+#   (w) every Family of a dependency world whose executed module set holds s
+#       (F-B: the Assessment world runs 136 modules outside its tree).
+# A consumer nothing runs is a HOLE. Holes and absence are never guessed
+# around: the surface keeps whatever broadening it had without the map.
+
+CONSUMER_MAP_PATH = Path(__file__).with_name("catalog_consumers.json")
+CONSUMER_MAP_SCHEMA = 1
+_CONSUMER_CLASSES = ("production", "providers", "tests")
+_PYTEST_LIKE_PROVIDERS = frozenset({PYTEST_PROVIDER, ELEVATED_PYTEST_PROVIDER, *WORLD_PROVIDERS})
+
+
+@dataclass(frozen=True, slots=True)
+class ConsumerMap:
+    """The committed consumer map, read-only. `available=False` knows nothing."""
+
+    modules: Mapping[str, Mapping[str, tuple[str, ...]]] = field(default_factory=dict)
+    executed: Mapping[str, frozenset[str]] = field(default_factory=dict)
+    distributions: Mapping[str, Mapping[str, tuple[str, ...]]] = field(default_factory=dict)
+    plugins: Mapping[str, frozenset[str]] = field(default_factory=dict)
+    #: Test modules the ownership inventory declares unregistered: consumers no
+    #: gate runs by declaration (the live smokes), never a hole.
+    unowned: frozenset[str] = frozenset()
+    available: bool = True
+
+    @classmethod
+    def unavailable(cls) -> "ConsumerMap":
+        return cls(available=False)
+
+    @classmethod
+    def from_dict(cls, value: object) -> "ConsumerMap":
+        if not isinstance(value, dict) or value.get("schema_version") != CONSUMER_MAP_SCHEMA:
+            raise ContractError("consumer map has an unsupported schema")
+        raw_modules, raw_worlds = value.get("modules"), value.get("worlds")
+        if not isinstance(raw_modules, dict) or not isinstance(raw_worlds, dict):
+            raise ContractError("consumer map lacks modules or worlds")
+        modules = {}
+        for path, row in raw_modules.items():
+            if not isinstance(row, dict) or sorted(row) != sorted(_CONSUMER_CLASSES) or not all(
+                isinstance(items, list) and all(isinstance(item, str) for item in items)
+                for items in row.values()
+            ):
+                raise ContractError(f"consumer map row {path!r} is malformed")
+            modules[path] = {key: tuple(items) for key, items in row.items()}
+        executed, distributions, plugins = {}, {}, {}
+        for world, row in raw_worlds.items():
+            if world != ROOT_WORLD and world not in WORLD_PROVIDERS.values():
+                raise ContractError(f"consumer map names unknown world {world!r}")
+            if not isinstance(row, dict):
+                raise ContractError(f"consumer map world {world!r} is malformed")
+            if world != ROOT_WORLD:
+                executed[world] = frozenset(row.get("executed", ()))
+            distributions[world] = {
+                name: tuple(files) for name, files in row.get("distributions", {}).items()
+            }
+            plugins[world] = frozenset(row.get("plugins", ()))
+        unowned = value.get("unowned_tests", [])
+        if not isinstance(unowned, list) or not all(isinstance(item, str) for item in unowned):
+            raise ContractError("consumer map unowned_tests is malformed")
+        return cls(modules, executed, distributions, plugins, frozenset(unowned), True)
+
+
+@functools.lru_cache(maxsize=1)
+def committed_consumer_map() -> ConsumerMap:
+    """The map beside this module; unavailable (never guessed) when it is absent.
+
+    Absent in a disposable drill universe, which mirrors the quality modules but
+    not their data: there the planner behaves exactly as it did before the map.
+    """
+    try:
+        text = CONSUMER_MAP_PATH.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return ConsumerMap.unavailable()
+    return ConsumerMap.from_dict(json.loads(text))
+
+
+@dataclass(frozen=True, slots=True)
+class _Closure:
+    families: frozenset[str]
+    #: None, or the first reason the closure cannot be trusted.
+    hole: str | None = None
+    #: Whether any consumer was found at all.
+    consumed: bool = False
+    #: (w) The dependency worlds' Families: a reach edge, selected whatever the
+    #: rest of the closure says (PL R2) -- a hole elsewhere never drops it.
+    reach: frozenset[str] = frozenset()
+
+
+def _runs(family: EvidenceFamily, path: str) -> bool:
+    """Whether a required pytest-family member of `family` executes `path`."""
+    return any(
+        member.required and member.provider in _PYTEST_LIKE_PROVIDERS
+        and (selector_path(member.id) == path or path.startswith(selector_path(member.id) + "/"))
+        for member in family.members
+    )
+
+
+def _runs_under(family: EvidenceFamily, directory: str) -> bool:
+    return any(
+        member.required and member.provider in _PYTEST_LIKE_PROVIDERS
+        and (
+            selector_path(member.id) == directory
+            or selector_path(member.id).startswith(directory + "/")
+            or directory.startswith(selector_path(member.id) + "/")
+        )
+        for member in family.members
+    )
+
+
+def world_family_ids(catalog: EvidenceCatalog, world: str) -> frozenset[str]:
+    """The Families a dependency world runs: those with a member of its provider."""
+    return frozenset(
+        family.id for family in catalog.families
+        if any(member.required and WORLD_PROVIDERS.get(member.provider) == world
+               for member in family.members)
+    )
+
+
+def consumer_closure(
+    catalog: EvidenceCatalog, consumers: ConsumerMap, path: str,
+) -> _Closure:
+    """The Families that run the consumers of `path` (section comment above)."""
+    if not consumers.available:
+        return _Closure(frozenset(), "the consumer map is unavailable")
+    reach = frozenset(
+        family_id
+        for world, executed in consumers.executed.items()
+        if path in executed and world_of_selector(path) != world
+        for family_id in world_family_ids(catalog, world)
+    )
+    row = consumers.modules.get(path)
+    if row is None:
+        return _Closure(frozenset(), "absent from the consumer map", reach=reach)
+    owner = catalog.owner_for_path(path)
+    found: set[str] = set()
+    consumed = False
+    visited: set[str] = set()
+    pending = [(path, row)]
+    while pending:
+        _source, current = pending.pop()
+        for test in current["tests"]:
+            consumed = True
+            running = {family.id for family in catalog.families if _runs(family, test)}
+            if not running and test not in consumers.unowned:
+                return _Closure(frozenset(), f"no Family runs consumer {test!r}", reach=reach)
+            found |= running
+        for provider in current["providers"]:
+            consumed = True
+            if provider in visited:
+                continue
+            visited.add(provider)
+            if provider.rsplit("/", 1)[-1] == "conftest.py":
+                directory = provider.rsplit("/", 1)[0]
+                running = {f.id for f in catalog.families if _runs_under(f, directory)}
+                if not running and not all(
+                    module in consumers.unowned for module in consumers.modules
+                    if module.startswith(directory + "/")
+                    and module.rsplit("/", 1)[-1].startswith("test_")
+                ):
+                    return _Closure(frozenset(), f"no Family runs under provider {provider!r}", reach=reach)
+                found |= running
+                continue
+            nested = consumers.modules.get(provider)
+            if nested is None:
+                return _Closure(frozenset(), f"provider {provider!r} is absent from the map", reach=reach)
+            pending.append((provider, nested))
+        for importer in current["production"]:
+            if owner is not None and catalog.owner_for_path(importer) == owner:
+                continue
+            consumed = True
+            bounding = {
+                family.id for family in catalog.families if _bounds_surface(family, importer)
+            }
+            if not bounding:
+                return _Closure(frozenset(), f"no Family bounds importer {importer!r}", reach=reach)
+            found |= bounding
+    return _Closure(frozenset(found | reach), None, consumed or bool(reach), reach)
 
 
 def supplemental_only_family_ids(
@@ -728,19 +962,75 @@ def _batches(
     return tuple(sorted(batches, key=lambda item: item.id))
 
 
-def plan_development(changeset: ChangeSet, catalog: EvidenceCatalog) -> EvidencePlan:
-    """Plan bounded T1 or fail-closed T2 evidence; never emit development T3."""
+#: The Families that answer a moved dependency-check CLI tool or a pyproject
+#: edit confined to periodic-check tool configuration (design §5.3 rule 4).
+PERIODIC_CHECK_FAMILIES: tuple[str, ...] = ("dev.dependency_surface_preflight",)
+
+
+def plan_worktree(
+    root: Path, catalog: EvidenceCatalog, *, base_ref: str = "master",
+) -> EvidencePlan:
+    """The development planning entry point for a live worktree (PL R1, WO-4-D).
+
+    Snapshot, world dependency deltas, plan -- so no development caller can
+    forget the deltas and silently plan a lock move GLOBAL, or narrower than its
+    packages resolve. Deltas that cannot be computed are passed as None (F-A).
+    """
+    from .source import collect_development_changeset
+    from .worlds import production_dependency_deltas
+
+    changeset = collect_development_changeset(root, catalog.digest, base_ref=base_ref)
+    return plan_development(
+        changeset, catalog, lock_deltas=production_dependency_deltas(root),
+    )
+
+
+def package_surface(dependency_file: str, package: str) -> str:
+    """The surface a moved package is reported on: `uv.lock#pydantic`."""
+    return f"{dependency_file}#{package}"
+
+
+def domain_family_ids(catalog: EvidenceCatalog, category: EvidenceCategory) -> frozenset[str]:
+    """domain-GLOBAL(D): every Family whose evidence domain is D (PL R4)."""
+    return frozenset(
+        family.id for family in catalog.families if family.evidence_category is category
+    )
+
+
+def plan_development(
+    changeset: ChangeSet,
+    catalog: EvidenceCatalog,
+    *,
+    lock_deltas: DependencyDeltas | None = None,
+    consumers: ConsumerMap | None = None,
+) -> EvidencePlan:
+    """Plan bounded T1 or fail-closed T2 evidence; never emit development T3.
+
+    `lock_deltas` (BL-147 AP-4 WO-4-C): what moved in the world dependency files
+    (`worlds.dependency_deltas`). A world lock in the change set without it plans
+    GLOBAL; with it, every moved package resolves to the Families of its
+    importers in that world (design §5.3, PL R4). `consumers`: the consumer map;
+    None reads the committed `catalog_consumers.json`.
+    """
     if not isinstance(changeset, ChangeSet):
         raise ContractError("planner requires a ChangeSet")
     if not isinstance(catalog, EvidenceCatalog):
         raise ContractError("planner requires a validated EvidenceCatalog")
     if changeset.catalog_digest != catalog.digest:
         raise ContractError("ChangeSet catalog_digest does not match planning catalog content")
+    if lock_deltas is not None and not isinstance(lock_deltas, DependencyDeltas):
+        raise ContractError("planner lock_deltas must be DependencyDeltas")
+    consumers = committed_consumer_map() if consumers is None else consumers
+    if not isinstance(consumers, ConsumerMap):
+        raise ContractError("planner consumers must be a ConsumerMap")
 
     selected: set[str] = set()
     affected_owners: set[str] = set()
     reasons: set[PlanReason] = set()
     global_fallback = False
+    # A surface whose primary INCOMPLETE_EDGE was resolved by its own Families
+    # plus its consumer closure (bounded), or by a whole evidence domain.
+    incomplete_resolved = False
 
     surfaces = _surfaces(changeset)
     # Provenance is measured against the raw changed paths, deliberately outside
@@ -760,6 +1050,261 @@ def plan_development(changeset: ChangeSet, catalog: EvidenceCatalog) -> Evidence
 
     changed_paths = frozenset(surface.path for surface in surfaces)
     secondary: set[PlanReason] = set()
+
+    def evaluate(
+        surface: _Surface,
+    ) -> tuple[list[_Candidate], list[EvidenceFamily], frozenset[str]]:
+        """Every reason `surface` earns, the Families it maps, and its consumer closure.
+
+        R2: every rule adds the reasons it finds to `candidates` and the
+        Families it would select to `selections`; nothing decides until
+        `resolve_primary` has seen them all.
+        """
+        path = surface.path
+        special = list(_special_global_reasons(path))
+        dependency = world_of_dependency_file(path)
+        if dependency is not None and dependency[1] == "lock" and lock_deltas is None:
+            # F-A (PL R4). A lock move with no package resolution is a move of
+            # an unknown package set: it may never plan fewer Families than the
+            # resolution would, so until the resolution is in the plan it is GLOBAL.
+            special.append(ReasonCode.UNMAPPED_CHANGED_PATH)
+        if (
+            dependency is not None and dependency[1] == "pyproject" and lock_deltas is not None
+            and not lock_deltas.changed_sections(path)
+            - PYPROJECT_DEPENDENCY_SECTIONS - PYPROJECT_TOOL_CHECK_SECTIONS
+        ):
+            # Design §1 #4b, section-aware: only package requirements and
+            # periodic-check tool configuration moved. Packages resolve below;
+            # tool configuration is its triggers' (`dev.dependency_surface_
+            # preflight`). `[tool.pytest*]`, `[build-system]`, any other or
+            # unknown section keeps GLOBAL_TEST_INFRA_CHANGE.
+            special = [code for code in special if code is not ReasonCode.GLOBAL_TEST_INFRA_CHANGE]
+        special = sorted(set(special), key=_REASON_RANK.__getitem__)
+        candidates = [_Candidate(code) for code in special]
+        selections: list[EvidenceFamily] = []
+        closure = None if special else consumer_closure(catalog, consumers, path)
+        usable = closure is not None and closure.hole is None
+
+        if not special and quality_surface_class(path) in (
+            QUALITY_BOUNDED, QUALITY_DIGEST_BOUND,
+        ):
+            found, selections = _quality_bounded(catalog, surface, changed_paths, triggered)
+            candidates.extend(found)
+        else:
+            matching = tuple(
+                family for family in catalog.families
+                if any(trigger_matches(trigger, path) for trigger in family.triggers)
+            )
+            # BL-138 AP-10 WO-B. A `**/<glob>` trigger says "this Family has
+            # something to prove about any file named like that", NOT "this Family
+            # maps this path". The distinction is load-bearing: without it the
+            # ownership ratchet, whose trigger matches every `test_*.py` in the
+            # repository, would answer the mapping question for all of them and
+            # DISPLACE the owner's evidence. Measured before the split existed:
+            # `Gepetto/M2/tests/test_profiles.py` planned `['dev.ownership_ratchet']`
+            # alone, having silently dropped the M2 containment it used to get.
+            #
+            # Supplemental Families are therefore selected on their own merits and
+            # then stood down: the surface carries on to its real owner exactly as if
+            # they had not matched.
+            supplemental = tuple(
+                family for family in matching if not _bounds_surface(family, path)
+            )
+            bounding = tuple(family for family in matching if family not in supplemental)
+
+            def _account(family: EvidenceFamily) -> _Candidate | None:
+                """None when the Family's edge bounds the surface; else why not."""
+                if family.edge_quality in (EdgeQuality.EXPLICIT, EdgeQuality.DERIVABLE_COMPLETE):
+                    return None
+                if family.owner == "Shared" or family.fallback == "GLOBAL":
+                    # WO-4-C (design §3.2, PL R1). The fallback stood in for the
+                    # surface's consumers; the map now names them. A hole, an
+                    # absent row or an unavailable map keeps the old answer.
+                    if usable and family.owner != "Shared":
+                        return _Candidate(ReasonCode.INCOMPLETE_EDGE, bounded=True)
+                    return _Candidate(ReasonCode.SHARED_GLOBAL_SURFACE)
+                boundary = catalog.boundary(family.owner)
+                if boundary is None:
+                    return _Candidate(ReasonCode.UNKNOWN_SEMANTIC_OWNER)
+                if boundary.complete:
+                    return _Candidate(ReasonCode.INCOMPLETE_EDGE, family.owner)
+                # PL R4: an incomplete path whose domain a Family declares widens
+                # to that domain, not to every domain.
+                return _Candidate(
+                    ReasonCode.INCOMPLETE_EDGE, domain=family.evidence_category,
+                )
+
+            for family in supplemental:
+                found = _account(family)
+                if found is None:
+                    selections.append(family)
+                else:
+                    candidates.append(found)
+                    if found.bounded:
+                        selections.append(family)
+
+            owner = catalog.owner_for_path(path)
+            owner_boundary = catalog.boundary(owner) if owner is not None else None
+            owner_complete = owner_boundary is not None and owner_boundary.complete
+            # Design §1 #9: a structural file introduced under a complete owner
+            # is contained by it -- unless the structural component is the
+            # owner's own prefix (`Gepetto/EC/contracts/`): a new contract there
+            # is consumed outside the owner, which is what completeness does not
+            # promise, so it keeps STRUCTURAL_EXPANSION.
+            contains_structural = owner_complete and not any(
+                path.startswith(prefix) and _structural(prefix.rstrip("/"))
+                for prefix in owner_boundary.path_prefixes
+            )
+            if bounding:
+                introduced_complete = any(
+                    family.edge_quality in (EdgeQuality.EXPLICIT, EdgeQuality.DERIVABLE_COMPLETE)
+                    and any(_exact_trigger(trigger, path) for trigger in family.triggers)
+                    for family in bounding
+                )
+                structural = (
+                    surface.introduced and _structural(path) and not introduced_complete
+                )
+                if structural and contains_structural:
+                    # Design §1 #9. A structural file introduced under a complete
+                    # owner is contained by that owner: completeness is the
+                    # promise that nothing under its prefix is unowned, and a new
+                    # file has no committed importers to miss.
+                    candidates.append(_Candidate(ReasonCode.INCOMPLETE_EDGE, owner))
+                    structural = False
+                elif structural:
+                    candidates.append(_Candidate(ReasonCode.STRUCTURAL_EXPANSION))
+                for family in bounding:
+                    found = _account(family)
+                    if found is not None:
+                        candidates.append(found)
+                        if found.bounded:
+                            selections.append(family)
+                    elif not structural:
+                        # A structural expansion sweeps; its bounding Families
+                        # still report why they could not bound, never select.
+                        selections.append(family)
+            else:
+                if surface.introduced and _structural(path):
+                    candidates.append(
+                        _Candidate(ReasonCode.INCOMPLETE_EDGE, owner) if contains_structural
+                        else _Candidate(ReasonCode.STRUCTURAL_EXPANSION)
+                    )
+                if owner_complete:
+                    candidates.append(_Candidate(ReasonCode.INCOMPLETE_EDGE, owner))
+                elif usable and closure.consumed:
+                    # Design §2 rule 2: no Family names the file, but every
+                    # consumer of it is run by one -- the closure IS its evidence.
+                    candidates.append(_Candidate(ReasonCode.INCOMPLETE_EDGE, bounded=True))
+                elif owner is not None:
+                    candidates.append(_Candidate(ReasonCode.INCOMPLETE_EDGE, owner))
+                else:
+                    candidates.append(_Candidate(ReasonCode.UNMAPPED_CHANGED_PATH))
+
+        if not special and path in _DIGEST_FEEDING_ELSEWHERE and (
+            CATALOG_MAP_PATH in changed_paths
+            or not any(
+                _member_covers(family, DIGEST_PIN_ORACLE)
+                for family in [*selections, *(catalog.family(f) for f in (
+                    closure.families if usable else ()
+                ))]
+            )
+        ):
+            candidates.append(_Candidate(ReasonCode.CATALOG_CHANGE))
+        if special:
+            # A path-declared GLOBAL surface selects nothing on its own account;
+            # its trigger matches above only report, as secondaries.
+            selections = []
+        if closure is None:
+            return candidates, selections, frozenset()
+        return candidates, selections, closure.families if usable else closure.reach
+
+    def account(
+        label: str,
+        candidates: list[_Candidate],
+        selections: list[EvidenceFamily],
+        closure: frozenset[str],
+    ) -> None:
+        nonlocal global_fallback, incomplete_resolved
+        for family in selections:
+            if not _optional_diagnostic_only(family) and not any(
+                member_is_bound(member, family_triggered=True) for member in family.members
+            ):
+                raise ContractError(f"mapping {label!r} selects zero executable members in {family.id!r}")
+            selected.add(family.id)
+        # PL R1: the consumer closure applies to EVERY surface. Its Families were
+        # pointed at by this change -- a consumer of a changed file -- so they
+        # count as triggered and their marker-exempt evidence is claimed.
+        selected.update(closure)
+        triggered.update(closure)
+        if not candidates:
+            return
+        primary, others = resolve_primary(candidate.code for candidate in candidates)
+        reasons.add(PlanReason(primary, label))
+        secondary.update(PlanReason(code, label) for code in others)
+        # Only the primary acts. The table guarantees a losing code never
+        # outranks GLOBAL, so this is the shape the union of effects had.
+        for candidate in candidates:
+            if candidate.code is not primary:
+                continue
+            if candidate.bounded:
+                incomplete_resolved = True
+            elif candidate.domain is not None:
+                incomplete_resolved = True
+                domain = domain_family_ids(catalog, candidate.domain)
+                selected.update(domain)
+            elif candidate.owner is None:
+                global_fallback = True
+            else:
+                affected_owners.add(candidate.owner)
+
+    def resolve_package(dependency_file: str, world: str, package: str) -> None:
+        """Design §5.3 as ruled (PL R4); first match wins, fail-closed."""
+        label = package_surface(dependency_file, package)
+        # Rule 1. The runner itself, or anything that plugs into it, changes what
+        # every test means.
+        if package == "pytest" or package in consumers.plugins.get(world, frozenset()):
+            account(label, [_Candidate(ReasonCode.GLOBAL_TEST_INFRA_CHANGE)], [], frozenset())
+            return
+        imported = consumers.distributions.get(world, {}) if consumers.available else {}
+        importers = imported.get(package)
+        if not importers and world_of_dependency_file(dependency_file)[1] == "lock":
+            # PL R2 (WO-4-D). A package nothing imports resolves through its DIRECT
+            # dependents that moved in the same lock diff -- `pydantic-core` with
+            # `pydantic` -- and only when every such parent is itself imported.
+            # No moved parent, or one nothing imports: rule 5, GLOBAL.
+            parents = lock_deltas.moved_parents(dependency_file, package)
+            if parents and all(imported.get(parent) for parent in parents):
+                importers = tuple(sorted({f for parent in parents for f in imported[parent]}))
+        if importers:
+            # Rule 2. The files that import it, planned as if modified.
+            candidates = [_Candidate(ReasonCode.INCOMPLETE_EDGE, bounded=True)]
+            if world == ROOT_WORLD:
+                selections: list[EvidenceFamily] = []
+                closure: set[str] = set()
+                for importer in importers:
+                    triggered.update(
+                        family.id for family in catalog.families
+                        if any(trigger_matches(trigger, importer) for trigger in family.triggers)
+                    )
+                    found, chosen, extra = evaluate(_Surface(importer, ChangeKind.MODIFIED, False))
+                    candidates.extend(found)
+                    selections.extend(chosen)
+                    closure |= extra
+                account(label, candidates, selections, frozenset(closure))
+            else:
+                # Another world's venv moved: only that world's Families run in it.
+                account(label, candidates, [], world_family_ids(catalog, world))
+            return
+        if package in DEPENDENCY_CLI_TOOLS:
+            # Rule 4. A declared tool nothing imports: its periodic checks.
+            account(
+                label, [_Candidate(ReasonCode.INCOMPLETE_EDGE, bounded=True)], [],
+                frozenset(PERIODIC_CHECK_FAMILIES),
+            )
+            return
+        # Rule 5, and PL R4: transitive-only, unimported or unresolvable.
+        account(label, [_Candidate(ReasonCode.UNMAPPED_CHANGED_PATH)], [], frozenset())
+
     for surface in surfaces:
         # Pre-emptive classifications. Each is a proof about the surface, not a
         # reason to broaden, so none of them enters the precedence competition:
@@ -780,124 +1325,32 @@ def plan_development(changeset: ChangeSet, catalog: EvidenceCatalog) -> Evidence
             continue
 
         if surface.path.endswith("/conftest.py"):
+            # A kind-of-file Family (`**/<glob>`) still has something to prove
+            # about a conftest the rules below contain: PL R3's consumer-map
+            # parity runs on every `.py` change, these included.
+            kind_of_file = {
+                family.id for family in catalog.families
+                if not _bounds_surface(family, surface.path)
+                and any(trigger_matches(t, surface.path) for t in family.triggers)
+            }
             scoped = _scoped_conftest(catalog, surface.path)
             if scoped is not None:
-                selected.update(scoped)
-                triggered.update(scoped)
+                selected.update(scoped | kind_of_file)
+                triggered.update(scoped | kind_of_file)
                 continue
             contained = _contained_conftest_owner(catalog, surface.path)
             if contained is not None:
                 affected_owners.add(contained)
+                selected.update(kind_of_file)
                 reasons.add(PlanReason(ReasonCode.INCOMPLETE_EDGE, surface.path))
                 continue
 
-        # R2. From here every rule adds the reasons it finds to `candidates`
-        # and the Families it would select to `selections`; nothing decides
-        # until `resolve_primary` has seen them all.
-        special = _special_global_reasons(surface.path)
-        candidates = [_Candidate(code) for code in special]
-        selections: list[EvidenceFamily] = []
+        account(surface.path, *evaluate(surface))
 
-        if not special and quality_surface_class(surface.path) in (
-            QUALITY_BOUNDED, QUALITY_DIGEST_BOUND,
-        ):
-            found, selections = _quality_bounded(catalog, surface, changed_paths, triggered)
-            candidates.extend(found)
-        else:
-            matching = tuple(
-                family for family in catalog.families
-                if any(trigger_matches(trigger, surface.path) for trigger in family.triggers)
-            )
-            # BL-138 AP-10 WO-B. A `**/<glob>` trigger says "this Family has
-            # something to prove about any file named like that", NOT "this Family
-            # maps this path". The distinction is load-bearing: without it the
-            # ownership ratchet, whose trigger matches every `test_*.py` in the
-            # repository, would answer the mapping question for all of them and
-            # DISPLACE the owner's evidence. Measured before the split existed:
-            # `Gepetto/M2/tests/test_profiles.py` planned `['dev.ownership_ratchet']`
-            # alone, having silently dropped the M2 containment it used to get.
-            #
-            # Supplemental Families are therefore selected on their own merits and
-            # then stood down: the surface carries on to its real owner exactly as if
-            # they had not matched.
-            supplemental = tuple(
-                family for family in matching
-                if not _bounds_surface(family, surface.path)
-            )
-            bounding = tuple(family for family in matching if family not in supplemental)
-
-            def _account(family: EvidenceFamily) -> _Candidate | None:
-                """None when the Family's edge bounds the surface; else why not."""
-                if family.edge_quality in (EdgeQuality.EXPLICIT, EdgeQuality.DERIVABLE_COMPLETE):
-                    return None
-                if family.owner == "Shared" or family.fallback == "GLOBAL":
-                    return _Candidate(ReasonCode.SHARED_GLOBAL_SURFACE)
-                boundary = catalog.boundary(family.owner)
-                if boundary is None:
-                    return _Candidate(ReasonCode.UNKNOWN_SEMANTIC_OWNER)
-                if boundary.complete:
-                    return _Candidate(ReasonCode.INCOMPLETE_EDGE, family.owner)
-                return _Candidate(ReasonCode.INCOMPLETE_EDGE)
-
-            for family in supplemental:
-                found = _account(family)
-                if found is None:
-                    selections.append(family)
-                else:
-                    candidates.append(found)
-
-            if bounding:
-                introduced_complete = any(
-                    family.edge_quality in (EdgeQuality.EXPLICIT, EdgeQuality.DERIVABLE_COMPLETE)
-                    and any(_exact_trigger(trigger, surface.path) for trigger in family.triggers)
-                    for family in bounding
-                )
-                structural = (
-                    surface.introduced and _structural(surface.path) and not introduced_complete
-                )
-                if structural:
-                    candidates.append(_Candidate(ReasonCode.STRUCTURAL_EXPANSION))
-                for family in bounding:
-                    found = _account(family)
-                    if found is not None:
-                        candidates.append(found)
-                    elif not structural:
-                        # A structural expansion sweeps; its bounding Families
-                        # still report why they could not bound, never select.
-                        selections.append(family)
-            else:
-                owner = catalog.owner_for_path(surface.path)
-                if surface.introduced and _structural(surface.path):
-                    candidates.append(_Candidate(ReasonCode.STRUCTURAL_EXPANSION))
-                if owner is not None:
-                    candidates.append(_Candidate(ReasonCode.INCOMPLETE_EDGE, owner))
-                else:
-                    candidates.append(_Candidate(ReasonCode.UNMAPPED_CHANGED_PATH))
-
-        if special:
-            # A path-declared GLOBAL surface selects nothing on its own account;
-            # its trigger matches above only report, as secondaries.
-            selections = []
-        for family in selections:
-            if not _optional_diagnostic_only(family) and not any(
-                member_is_bound(member, family_triggered=True) for member in family.members
-            ):
-                raise ContractError(f"mapping {surface.path!r} selects zero executable members in {family.id!r}")
-            selected.add(family.id)
-
-        if candidates:
-            primary, others = resolve_primary(candidate.code for candidate in candidates)
-            reasons.add(PlanReason(primary, surface.path))
-            secondary.update(PlanReason(code, surface.path) for code in others)
-            # Only the primary acts. The table guarantees a losing code never
-            # outranks GLOBAL, so this is the shape the union of effects had.
-            for candidate in candidates:
-                if candidate.code is not primary:
-                    continue
-                if candidate.owner is None:
-                    global_fallback = True
-                else:
-                    affected_owners.add(candidate.owner)
+        dependency = world_of_dependency_file(surface.path)
+        if dependency is not None and lock_deltas is not None:
+            for package in sorted(lock_deltas.moved(surface.path)):
+                resolve_package(surface.path, dependency[0], package)
 
     if not global_fallback and affected_owners:
         for owner in sorted(affected_owners):
@@ -935,6 +1388,8 @@ def plan_development(changeset: ChangeSet, catalog: EvidenceCatalog) -> Evidence
             selected.update(boundary.blocking_family_ids)
             selected.update(boundary.peer_family_ids)
         level = GateLevel.T2
+    elif incomplete_resolved:
+        level = GateLevel.T2
     else:
         level = GateLevel.T1
 
@@ -959,4 +1414,5 @@ def plan_development(changeset: ChangeSet, catalog: EvidenceCatalog) -> Evidence
         reasons=tuple(sorted(reasons, key=lambda item: item.sort_key())),
         batches=batches,
         secondary_reasons=tuple(sorted(secondary, key=lambda item: item.sort_key())),
+        lock_deltas=() if lock_deltas is None else lock_deltas.describe(changed_paths),
     )

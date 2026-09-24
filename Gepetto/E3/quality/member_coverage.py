@@ -29,6 +29,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import tempfile
 from collections.abc import Sequence
 from pathlib import Path
@@ -36,7 +37,9 @@ from typing import NamedTuple
 
 from .catalog import FULL_PYTEST_PROVIDER, PYTEST_PROVIDER
 from .catalog_devinfra import ELEVATED_PYTEST_PROVIDER
-from .contracts import EvidencePlan, ProviderBatch, ProviderOutcome
+from .contracts import (
+    EvidencePlan, ExecutionContext, PrivilegeLevel, ProviderBatch, ProviderOutcome,
+)
 from .gepetto_node_trace import (
     OUTCOMES,
     PASSED,
@@ -66,8 +69,30 @@ _PYTEST_FAMILY_PREFIXES: tuple[str, ...] = (
 )
 
 
+#: BL-147 AP-4 WO-4-D (PL R3). A batch's FAIL/ERROR traces are RETAINED_ON_FAIL:
+#: the newest this many per lane key survive for diagnosis, and the next run of
+#: that lane key prunes the rest (`prepare_node_trace`). Three, the gate-timing
+#: window: enough to compare a failure with the two runs before it.
+RETAINED_FAIL_TRACES = 3
+NODE_TRACE_ROOT = "gepetto-node-trace"
+_LANE_ID = re.compile(r"[A-Za-z0-9_.-]+")
+
+
+def lane_key(context: ExecutionContext) -> str:
+    """`lane-<id>[-elevated]`: the per-lane, per-privilege subtree of a shared
+    temp root (BL-147 AP-4 WO-4-D, PL R4). Lane- and privilege-separated for the
+    reason `lane-exec` separates its basetemps: a concurrent gate on another lane
+    writes into its own subtree, which this lane's bracket excludes by rule, and
+    an elevated run never leaves a file a standard run must prune.
+    """
+    if not _LANE_ID.fullmatch(context.lane_id) or context.lane_id in (".", ".."):
+        raise ContractError(f"lane id {context.lane_id!r} cannot key a temp subtree")
+    elevated = context.privilege is PrivilegeLevel.ELEVATED
+    return f"lane-{context.lane_id}" + ("-elevated" if elevated else "")
+
+
 def node_trace_path(plan: EvidencePlan, batch: ProviderBatch) -> Path:
-    """External trace path derived from plan digest and batch identity.
+    """External trace path derived from plan digest, batch identity and lane.
 
     The same identities already travel with an elevated T3 run (plan file +
     batch id in control state). Nothing extra is transcribed across shells.
@@ -77,9 +102,50 @@ def node_trace_path(plan: EvidencePlan, batch: ProviderBatch) -> Path:
         raise ContractError(f"provider batch {batch.id!r} has no deterministic identity token")
     return (
         Path(tempfile.gettempdir())
-        / "gepetto-node-trace"
+        / NODE_TRACE_ROOT
+        / lane_key(batch.required_context)
         / f"{plan.plan_digest[-16:]}-{token}.nodeids"
     )
+
+
+def _trace_group(path: Path) -> str | None:
+    """The `<x>.nodeids` a trace file or companion belongs to."""
+    name = path.name
+    if name.endswith(".nodeids"):
+        return name
+    head, marker, _tail = name.partition(".nodeids.")
+    return head + ".nodeids" if marker else None
+
+
+def prune_retained_traces(directory: Path, keep: int = RETAINED_FAIL_TRACES,
+                          current: str | None = None) -> tuple[Path, ...]:
+    """Keep the newest `keep` trace groups in one lane subtree; remove the rest.
+
+    Producer-owned and exact: only files that belong to a `<x>.nodeids` group are
+    touched, anything else in the subtree is left for its owner. A file this
+    privilege cannot remove is left, never an error -- retention is bounded by
+    the next run that can, not enforced by failing a gate.
+    """
+    if not directory.is_dir():
+        return ()
+    groups: dict[str, list[Path]] = {}
+    for path in directory.iterdir():
+        group = _trace_group(path)
+        if group is not None and group != current and path.is_file():
+            groups.setdefault(group, []).append(path)
+
+    def newest(group: str) -> float:
+        return max(item.stat().st_mtime for item in groups[group])
+
+    removed = []
+    for group in sorted(groups, key=newest, reverse=True)[max(keep, 0):]:
+        for path in groups[group]:
+            try:
+                path.unlink()
+                removed.append(path)
+            except OSError:
+                pass
+    return tuple(removed)
 
 
 def trace_plugin_argv(plan: EvidencePlan, batch: ProviderBatch) -> tuple[str, ...]:
@@ -102,6 +168,9 @@ def prepare_node_trace(plan: EvidencePlan, batch: ProviderBatch) -> Path | None:
         return None
     path = node_trace_path(plan, batch)
     path.parent.mkdir(parents=True, exist_ok=True)
+    # RETAINED_ON_FAIL (WO-4-D): this run is the next same-lane run, so it bounds
+    # what earlier FAIL/ERROR runs left before adding its own.
+    prune_retained_traces(path.parent, current=path.name)
     if path.is_file():
         path.unlink()
     for shard in path.parent.glob(path.name + ".shard.*"):

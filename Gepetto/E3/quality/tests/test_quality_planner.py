@@ -50,9 +50,11 @@ from Gepetto.E3.quality import (
     serialize,
 )
 from Gepetto.E3.quality.catalog_devinfra import DECLARED_DOCUMENTATION
+from Gepetto.E3.quality.planner import ConsumerMap
 from Gepetto.E3.quality.tests import (
     assert_global_substitution_shape,
     marker_exempt_members,
+    planned_with_additions,
 )
 
 
@@ -128,7 +130,11 @@ class TestBoundedSelection:
         plan = plan_development(change, catalog)
         assert plan.requested_gate is GateLevel.T1
         assert plan.lifecycle is PlanLifecycle.DEVELOPMENT
-        assert plan.family_ids == ("s1.workspace_path_containment",)
+        # BL-147 AP-4 WO-4-C (PL R1, F-C): plus the Families running the module's
+        # other direct test consumers -- nine, of which the Family ran one.
+        assert plan.family_ids == planned_with_additions(
+            catalog, {"s1.workspace_path_containment"}, "Gepetto/EC/file_service/path_resolver.py",
+        )
         assert plan.reasons == ()
         # BL-138 AP-3c WO-4: the Family gained three WIRING consumers, because a
         # bounded plan over 19 nodes ran 1 of `path_resolver.py`'s 4 direct
@@ -136,6 +142,7 @@ class TestBoundedSelection:
         # Family's own members -- no more, and now no fewer.
         assert tuple(
             (ref.family_id, ref.member_id) for batch in plan.batches for ref in batch.members
+            if ref.family_id == "s1.workspace_path_containment"
         ) == tuple(
             ("s1.workspace_path_containment", member.id)
             for member in sorted(
@@ -147,7 +154,10 @@ class TestBoundedSelection:
         # `path_resolver.py` having gained the link-leaf rule it asserts. The
         # count is a consequence of the membership assertion above, kept
         # explicit so a member arriving or leaving has to be noticed here.
-        assert len(plan.batches[0].members) == 6
+        assert sum(
+            ref.family_id == "s1.workspace_path_containment"
+            for batch in plan.batches for ref in batch.members
+        ) == 6
 
     def test_multiple_bounded_families_form_complete_union_without_duplicates(self, catalog):
         change = changeset(
@@ -161,12 +171,15 @@ class TestBoundedSelection:
         # BL-138 AP-10 WO-B: the third path is a `test_*.py`, so the ownership
         # ratchet joins the union. Still bounded, still no duplicates, which is
         # what this test is for.
-        assert plan.family_ids == (
-            "dev.lane_provenance", "dev.ownership_ratchet",
-            "s1.workspace_path_containment",
+        declared = ("dev.lane_provenance", "dev.ownership_ratchet", "s1.workspace_path_containment")
+        assert plan.family_ids == planned_with_additions(
+            catalog, declared,
+            "Gepetto/EC/file_service/path_resolver.py", "Gepetto/E3/devtools/provenance.py",
+            "Gepetto/EC/file_service/tests/test_path_resolver.py",
         )
         references = [
             (ref.family_id, ref.member_id) for batch in plan.batches for ref in batch.members
+            if ref.family_id in declared
         ]
         assert references == [
             ("dev.lane_provenance",
@@ -187,8 +200,9 @@ class TestBoundedSelection:
                 key=lambda item: item.id,
             )
         ]
-        assert len(references) == len(set(references))
-        assert len(plan.batches) == 1
+        everything = [(r.family_id, r.member_id) for batch in plan.batches for r in batch.members]
+        assert len(everything) == len(set(everything))
+        assert len(batches_for(plan, "pytest")) == 1
 
     def test_known_irrelevant_neighbor_selects_no_extra_family(self, catalog):
         plan = plan_development(changeset(
@@ -197,7 +211,10 @@ class TestBoundedSelection:
             snapshot_entry("Gepetto/EC/file_service/access-service-factsheet.md"),
         ), catalog)
         assert plan.requested_gate is GateLevel.T1
-        assert plan.family_ids == ("s1.workspace_path_containment",)
+        # The prose neighbour adds nothing; the resolver adds its consumers.
+        assert plan.family_ids == planned_with_additions(
+            catalog, {"s1.workspace_path_containment"}, "Gepetto/EC/file_service/path_resolver.py",
+        )
 
 
 class TestContainment:
@@ -222,9 +239,9 @@ class TestContainment:
         plan = plan_development(changeset(complete, snapshot_entry(path)), complete)
         assert plan.requested_gate is GateLevel.T2
         boundary = complete.boundary("S1")
-        assert plan.family_ids == tuple(sorted(
-            boundary.blocking_family_ids + boundary.peer_family_ids
-        ))
+        assert plan.family_ids == planned_with_additions(
+            complete, boundary.blocking_family_ids + boundary.peer_family_ids, path,
+        )
         assert reason_pairs(plan) == ((ReasonCode.INCOMPLETE_EDGE, path),)
         assert not batches_for(plan, "full_pytest")
         ordinary = batches_for(plan, "pytest")
@@ -264,9 +281,20 @@ class TestContainment:
         assert full_references == expected_references
         assert_global_substitution_shape(catalog, plan)
 
-    def test_incomplete_shared_surface_uses_global_fallback(self, catalog):
+    def test_incomplete_shared_surface_is_bounded_by_its_consumers(self, catalog):
+        """BL-147 AP-4 WO-4-C (design §3): the fallback's GLOBAL stood in for the
+        consumers; the consumer map names them."""
         path = "Gepetto/EC/contracts/tool_catalog.py"
         plan = plan_development(changeset(catalog, snapshot_entry(path)), catalog)
+        assert plan.requested_gate is GateLevel.T2
+        assert reason_pairs(plan) == ((ReasonCode.INCOMPLETE_EDGE, path),)
+        assert not batches_for(plan, "full_pytest")
+
+    def test_incomplete_shared_surface_without_a_map_uses_global_fallback(self, catalog):
+        path = "Gepetto/EC/contracts/tool_catalog.py"
+        plan = plan_development(
+            changeset(catalog, snapshot_entry(path)), catalog, consumers=ConsumerMap.unavailable(),
+        )
         assert plan.requested_gate is GateLevel.T2
         assert reason_pairs(plan) == ((ReasonCode.SHARED_GLOBAL_SURFACE, path),)
         assert len(batches_for(plan, "full_pytest")) == 1
@@ -365,8 +393,21 @@ class TestChangeKindsAndExpansion:
                 reason.affected_surface for reason in plan.reasons
             }
 
-    def test_structural_expansion_cannot_inherit_parent_completeness(self, catalog):
+    def test_structural_expansion_under_a_complete_owner_is_contained(self, catalog):
+        """BL-147 AP-4 WO-4-C (design §1 #9): S1 is complete, so a new structural
+        file under it is contained by S1 rather than swept."""
         path = "Gepetto/EC/file_service/adapters/new_adapter.py"
+        plan = plan_development(changeset(catalog, snapshot_entry(
+            path, kind=ChangeKind.ADDED, area=SnapshotArea.INDEX,
+        )), catalog)
+        assert plan.requested_gate is GateLevel.T2
+        assert reason_pairs(plan) == ((ReasonCode.INCOMPLETE_EDGE, path),)
+        assert set(catalog.boundary("S1").blocking_family_ids) <= set(plan.family_ids)
+        assert not batches_for(plan, "full_pytest")
+
+    def test_structural_expansion_cannot_inherit_parent_completeness(self, catalog):
+        """The fail-closed edge: under the incomplete E3 owner it still sweeps."""
+        path = "Gepetto/E3/devtools/adapters/new_adapter.py"
         plan = plan_development(changeset(catalog, snapshot_entry(
             path, kind=ChangeKind.ADDED, area=SnapshotArea.INDEX,
         )), catalog)

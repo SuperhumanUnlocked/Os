@@ -183,10 +183,12 @@ _DRILL_PROPERTY_TAIL = (
 _PERSISTENCE_TESTS = "Gepetto/persistence/tests"
 
 # BL-147 AP-2 (F-2). The root-world product modules the Assessment tree imports
-# (`check_import_boundaries` E3->EC/MK edges plus test imports), as exact reach
-# triggers: a product edit that can break assessment evidence selects it by a
-# proven edge instead of by a `cross` label. Imported, never protected -- the
-# Family's domain stays ASSESSMENT (P5).
+# (`check_import_boundaries` E3->EC/MK edges plus test imports). They were exact
+# reach triggers of `assessment.evaluation_pipeline` until BL-147 AP-4 WO-4-C:
+# the consumer map now derives the Assessment world's whole executed set (136
+# modules outside the tree, not 9 -- F-B), and the planner selects the world's
+# Families for every one of them. Kept as the record the derivation is pinned
+# against (`tests/test_consumer_map.py`): every one of the nine stays reached.
 ASSESSMENT_PRODUCT_IMPORTS: tuple[str, ...] = (
     "Gepetto/EC/file_service/adapters/http_adapter.py",
     "Gepetto/EC/file_service/test_support.py",
@@ -442,11 +444,12 @@ def scoped_families() -> tuple[EvidenceFamily, ...]:
             # BL-147 AP-1b. The whole tree runs in the Assessment dependency world:
             # its modules import packages the root venv no longer carries.
             assessment_selectors=("Gepetto/E3/assessment",),
-            # PL R3. The Assessment world declares the root runtime dependencies
-            # itself, so a root lock move is a statement about packages this tree
-            # also runs on: it re-runs this evidence, and the lock-parity tripwire
-            # in `dev.dependency_surface_preflight` refuses a divergence.
-            extra_triggers=("uv.lock", *ASSESSMENT_PRODUCT_IMPORTS),
+            # BL-147 AP-4 WO-4-C (design §5.4). The blanket root `uv.lock` trigger
+            # and the nine hand-kept product reach triggers are gone. A lock move
+            # reaches this Family through the package rule -- only when a moved
+            # package is imported by what the Assessment world executes -- and a
+            # product edit through the consumer map's world reach.
+            extra_triggers=(),
             # BL-147 AP-2 (R-A). Was CROSS by the two-region fail-closed default
             # (BL-138 AP-10 WO-A). The oracle runs in the Assessment world and
             # asserts Assessment behaviour; the product modules it consumes are

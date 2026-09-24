@@ -148,16 +148,15 @@ class TestEffectiveOrderIsTheTable:
          ReasonCode.CATALOG_CHANGE, [ReasonCode.SHARED_GLOBAL_SURFACE]),
         ("Gepetto/E3/quality/tests/conftest.py", ChangeKind.MODIFIED,
          ReasonCode.SHARED_GLOBAL_SURFACE, [ReasonCode.GLOBAL_TEST_INFRA_CHANGE]),
+        # BL-147 AP-4 WO-4-C: the cross fallback resolves by consumer closure
+        # (INCOMPLETE_EDGE), so SHARED_GLOBAL_SURFACE no longer contests these;
+        # the structural prefix `EC/contracts/` still sweeps an added file.
         ("Gepetto/EC/contracts/capability_manifest.py", ChangeKind.ADDED,
-         ReasonCode.SHARED_GLOBAL_SURFACE, [ReasonCode.STRUCTURAL_EXPANSION]),
-        ("Gepetto/EC/file_service/identity_resolver.py", ChangeKind.MODIFIED,
-         ReasonCode.SHARED_GLOBAL_SURFACE, [ReasonCode.INCOMPLETE_EDGE]),
+         ReasonCode.STRUCTURAL_EXPANSION, [ReasonCode.INCOMPLETE_EDGE]),
         (".gitignore", ChangeKind.MODIFIED,
          ReasonCode.GLOBAL_TEST_INFRA_CHANGE, [ReasonCode.UNMAPPED_CHANGED_PATH]),
         ("Gepetto/E3/devtools/tests/conftest.py", ChangeKind.MODIFIED,
          ReasonCode.GLOBAL_TEST_INFRA_CHANGE, [ReasonCode.INCOMPLETE_EDGE]),
-        ("Gepetto/EC/file_service/adapters/__init__.py", ChangeKind.ADDED,
-         ReasonCode.STRUCTURAL_EXPANSION, [ReasonCode.INCOMPLETE_EDGE]),
     ))
     def test_contested_surfaces_of_the_live_catalog(self, catalog, path, kind, primary, secondary):
         """Measured, not constructed: every combination the live catalog produces
@@ -230,9 +229,12 @@ class TestEveryCodeKeepsItsShape:
         ("Gepetto/E3/quality/planner.py", ChangeKind.MODIFIED, ReasonCode.SHARED_GLOBAL_SURFACE),
         ("pytest.ini", ChangeKind.MODIFIED, ReasonCode.GLOBAL_TEST_INFRA_CHANGE),
         ("Gepetto/E3/quality/tests/test_new.py", ChangeKind.ADDED, ReasonCode.STRUCTURAL_EXPANSION),
-        ("Gepetto/E3/__init__.py", ChangeKind.MODIFIED, ReasonCode.UNMAPPED_CHANGED_PATH),
-        ("Gepetto/E3/devtools/__init__.py", ChangeKind.MODIFIED,
-         ReasonCode.INCOMPLETE_EDGE),
+        # BL-147 AP-4 WO-4-C: the two package markers that stood here are
+        # closure-bounded now (every consumer is run); a path nothing owns and
+        # nothing consumes keeps each code's GLOBAL.
+        ("Gepetto/nowhere/unmapped_probe.txt", ChangeKind.MODIFIED,
+         ReasonCode.UNMAPPED_CHANGED_PATH),
+        ("tools/scc_production.ignore", ChangeKind.MODIFIED, ReasonCode.INCOMPLETE_EDGE),
     ))
     def test_global_codes_sweep(self, catalog, path, kind, code):
         plan = plan_of(catalog, path, kind)

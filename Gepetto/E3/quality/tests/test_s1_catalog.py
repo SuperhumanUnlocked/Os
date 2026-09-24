@@ -57,11 +57,17 @@ from Gepetto.E3.quality import (
 from Gepetto.E3.quality.member_coverage import member_selector, selector_matches_nodeid
 from Gepetto.E3.quality.planner import documentation_only
 from Gepetto.E3.quality.tests import (
+    CONSUMER_MAP_PARITY,
     assert_boundary_shape,
     assert_catalog_owners,
     assert_global_substitution_shape,
     owner_family_ids,
+    planned_with_additions,
 )
+
+#: BL-147 AP-4 WO-4-C (F-B): a module the Assessment world executes adds that
+#: world's batch; nothing else may join a bounded plan.
+BOUNDED_PROVIDERS = {"pytest", "pytest_assessment"}
 
 EXPECTED_OWNERS = {
     "s1.workspace_path_containment": "S1",
@@ -249,7 +255,8 @@ class TestS1ConsumerMembers:
         back the GLOBAL cost these Families exist to avoid."""
         plan = plan_development(changeset(catalog, entry(module)), catalog)
         assert plan.requested_gate is GateLevel.T1
-        assert [batch.provider for batch in plan.batches] == ["pytest"]
+        assert "pytest" in {batch.provider for batch in plan.batches}
+        assert {batch.provider for batch in plan.batches} <= BOUNDED_PROVIDERS
         assert plan.reasons == ()
 
 
@@ -321,6 +328,8 @@ class TestRelocation:
         # does not exist yet (`catalog/new.py`) is named by nothing -- the
         # planner's CATALOG_CHANGE still sweeps for it.
         expected = {"dev.quality_catalog"} if path.endswith(".py") and "/catalog/" not in path else set()
+        # BL-147 AP-4 WO-4-C (PL R3): any Python path triggers the map's parity.
+        expected |= {CONSUMER_MAP_PARITY} if path.endswith(".py") else set()
         assert set(plan.triggered_family_ids) - sweep == expected
 
     def test_a_neighbouring_quality_module_is_not_a_catalog_change(self, catalog):
@@ -392,7 +401,9 @@ class TestS1Planning:
             catalog, entry("Gepetto/E3/devtools/provenance.py")
         ), catalog)
         assert plan.requested_gate is GateLevel.T1
-        assert plan.family_ids == ("dev.lane_provenance",)
+        assert plan.family_ids == planned_with_additions(
+            catalog, {"dev.lane_provenance"}, "Gepetto/E3/devtools/provenance.py",
+        )
         assert plan.reasons == ()
 
     def test_unknown_devtools_surface_fails_closed_to_global_t2(self, catalog):
@@ -413,7 +424,9 @@ class TestS1Planning:
             catalog, entry("Gepetto/EC/file_service/path_resolver.py")
         ), catalog)
         assert plan.requested_gate is GateLevel.T1
-        assert plan.family_ids == ("s1.workspace_path_containment",)
+        assert plan.family_ids == planned_with_additions(
+            catalog, {"s1.workspace_path_containment"}, "Gepetto/EC/file_service/path_resolver.py",
+        )
 
     def test_two_bounded_s1_families_form_exact_union(self, catalog):
         # The second surface was `adapters/http_common.py` until BL-138 R8 gave
@@ -427,8 +440,9 @@ class TestS1Planning:
             entry("Gepetto/EC/file_service/write_executor.py"),
         ), catalog)
         assert plan.requested_gate is GateLevel.T1
-        assert plan.family_ids == (
-            "s1.pending_write_integrity", "s1.workspace_path_containment",
+        assert plan.family_ids == planned_with_additions(
+            catalog, {"s1.pending_write_integrity", "s1.workspace_path_containment"},
+            "Gepetto/EC/file_service/path_resolver.py", "Gepetto/EC/file_service/write_executor.py",
         )
 
     def test_incomplete_s1_relation_is_owner_contained(self, catalog):
@@ -439,13 +453,13 @@ class TestS1Planning:
         plan = plan_development(changeset(catalog, entry(path)), catalog)
         boundary = catalog.boundary("S1")
         assert plan.requested_gate is GateLevel.T2
-        assert plan.family_ids == tuple(sorted(
-            boundary.blocking_family_ids + boundary.peer_family_ids
-        ))
+        assert plan.family_ids == planned_with_additions(
+            catalog, boundary.blocking_family_ids + boundary.peer_family_ids, path,
+        )
         assert tuple((reason.code, reason.affected_surface) for reason in plan.reasons) == (
             (ReasonCode.INCOMPLETE_EDGE, path),
         )
-        assert {batch.provider for batch in plan.batches} == {"pytest"}
+        assert {batch.provider for batch in plan.batches} <= BOUNDED_PROVIDERS
 
     def test_owner_containment_requires_complete_s1_boundary(self, catalog):
         """The red half, kept: the same catalog with `complete=False` falls back
@@ -453,10 +467,10 @@ class TestS1Planning:
         path = "Gepetto/EC/file_service/known_owner_neighbor.py"
         contained = plan_development(changeset(catalog, entry(path)), catalog)
         boundary = catalog.boundary("S1")
-        assert contained.family_ids == tuple(sorted(
-            boundary.blocking_family_ids + boundary.peer_family_ids
-        ))
-        assert {batch.provider for batch in contained.batches} == {"pytest"}
+        assert contained.family_ids == planned_with_additions(
+            catalog, boundary.blocking_family_ids + boundary.peer_family_ids, path,
+        )
+        assert {batch.provider for batch in contained.batches} <= BOUNDED_PROVIDERS
         incomplete_catalog = EvidenceCatalog(
             1,
             catalog.families,
@@ -492,11 +506,16 @@ class TestS1Planning:
                 old_path="Gepetto/EC/file_service/path_resolver.py",
             ),
         ), catalog)
+        # BL-147 AP-4 WO-4-C: deleting or renaming away a module breaks its
+        # importers, so the consumer closure applies to the old path too.
         assert deleted.requested_gate is GateLevel.T1
-        assert deleted.family_ids == ("s1.workspace_path_containment",)
+        assert deleted.family_ids == planned_with_additions(
+            catalog, {"s1.workspace_path_containment"}, "Gepetto/EC/file_service/path_resolver.py",
+        )
         assert renamed.requested_gate is GateLevel.T1
-        assert renamed.family_ids == (
-            "s1.pending_write_integrity", "s1.workspace_path_containment",
+        assert renamed.family_ids == planned_with_additions(
+            catalog, {"s1.pending_write_integrity", "s1.workspace_path_containment"},
+            "Gepetto/EC/file_service/path_resolver.py", "Gepetto/EC/file_service/write_executor.py",
         )
 
 

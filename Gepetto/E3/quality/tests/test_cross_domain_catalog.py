@@ -49,6 +49,7 @@ from Gepetto.E3.quality import (
     serialize,
 )
 from Gepetto.E3.quality.tests import (
+    planned_with_additions,
     assert_boundary_shape,
     assert_catalog_owners,
     assert_global_substitution_shape,
@@ -288,15 +289,20 @@ class TestCrossDomainFamilies:
 
 
 class TestCrossDomainPlanning:
-    def test_incomplete_relation_broadens_globally(self, catalog):
+    def test_incomplete_relation_is_bounded_by_its_consumers(self, catalog):
+        # BL-147 AP-4 WO-4-C (design §3, PL R1): the INCOMPLETE/GLOBAL fallback
+        # stood in for the consumers; the consumer map names them. T2, never
+        # substituted, and the relation's own Family plus the closure.
         path = "Gepetto/EC/contracts/tool_catalog.py"
         plan = plan_development(changeset(catalog, entry(path)), catalog)
         assert plan.requested_gate is GateLevel.T2
-        assert set(plan.family_ids) == {family.id for family in catalog.families}
-        assert {batch.provider for batch in plan.batches} == {
-            "full_pytest", "pytest_elevated", "node_test", "pytest_assessment"
-        }
-        assert_global_substitution_shape(catalog, plan)
+        assert tuple(reason.code for reason in plan.reasons) == (ReasonCode.INCOMPLETE_EDGE,)
+        assert "full_pytest" not in {batch.provider for batch in plan.batches}
+        assert set(plan.family_ids) == set(planned_with_additions(
+            catalog,
+            {f.id for f in catalog.families if any(t == path for t in f.triggers)},
+            path,
+        ))
 
     def test_bounded_complete_relation_selects_exact_evidence(self, catalog):
         # BL-138 AP-3b wave 2: the path is also inside the `EC.Contracts`
@@ -313,17 +319,19 @@ class TestCrossDomainPlanning:
         path = "Gepetto/EC/contracts/facet_model.py"
         plan = plan_development(changeset(catalog, entry(path)), catalog)
         assert plan.requested_gate is GateLevel.T1
-        assert plan.family_ids == (
-            "cross.action_parameter_parity", "ec_contracts.declaration_authority",
+        assert plan.family_ids == planned_with_additions(
+            catalog, {"cross.action_parameter_parity", "ec_contracts.declaration_authority"}, path,
         )
         assert {reference.member_id for batch in plan.batches for reference in batch.members} == {
             member.id
             for family_id in plan.family_ids
             for member in catalog.family(family_id).members
-            if member.required
+            if member.required and (
+                not member.deselected_markers or family_id in plan.triggered_family_ids
+            )
         }
 
-    def test_a_consumed_declaration_module_is_no_longer_bounded(self, catalog):
+    def test_a_consumed_declaration_module_is_no_longer_bounded_by_its_own_family(self, catalog):
         """The other half of the move above, asserted rather than implied.
 
         Until AP-3c an edit to `tool_failure_contract.py` planned T1 over the 566
@@ -335,12 +343,12 @@ class TestCrossDomainPlanning:
         path = "Gepetto/EC/contracts/tool_failure_contract.py"
         plan = plan_development(changeset(catalog, entry(path)), catalog)
         assert plan.requested_gate is GateLevel.T2
-        assert set(plan.family_ids) == {family.id for family in catalog.families}
-        assert {batch.provider for batch in plan.batches} == {
-            "full_pytest", "pytest_elevated", "node_test", "pytest_assessment"
-        }
         assert "cross.tool_failure_surface" in plan.triggered_family_ids
-        assert_global_substitution_shape(catalog, plan)
+        # BL-147 AP-4 WO-4-C: back from the full run to its consumers -- the
+        # WorkerBee suite among them -- through the consumer map.
+        assert tuple(reason.code for reason in plan.reasons) == (ReasonCode.INCOMPLETE_EDGE,)
+        assert "ec_workerbee.tool_execution_contract" in plan.family_ids
+        assert "full_pytest" not in {batch.provider for batch in plan.batches}
 
     def test_delete_and_rename_of_complete_relation_remain_covered(self, catalog):
         production = "Gepetto/EC/contracts/facet_model.py"
@@ -350,7 +358,7 @@ class TestCrossDomainPlanning:
             catalog, entry(production, kind=ChangeKind.DELETED)
         ), catalog)
         assert deleted.requested_gate is GateLevel.T1
-        assert deleted.family_ids == covered
+        assert deleted.family_ids == planned_with_additions(catalog, covered, production)
 
         renamed = plan_development(changeset(
             catalog,
@@ -361,10 +369,8 @@ class TestCrossDomainPlanning:
         # picks up the ownership ratchet. The delete above is unchanged, which
         # is the sharpest available statement that the trigger is a basename
         # rule and not a broadening one.
-        assert renamed.family_ids == (
-            "cross.action_parameter_parity",
-            "dev.ownership_ratchet",
-            "ec_contracts.declaration_authority",
+        assert renamed.family_ids == planned_with_additions(
+            catalog, {*covered, "dev.ownership_ratchet"}, production, evidence,
         )
 
     def test_structural_cross_domain_addition_fails_closed(self, catalog):
