@@ -56,7 +56,8 @@ from Gepetto.E3.quality.tests import (
 
 EXPECTED_IDS = (
     "cross.tool_catalog",
-    "cross.capability_manifest",
+    # BL-147 AP-2: `cross.capability_manifest` merged into
+    # `shared.tool_catalog_contract` (`catalog_s1.py`).
     "cross.action_parameter_parity",
     "cross.adapter_parity",
     "cross.failure_vocabulary",
@@ -69,12 +70,11 @@ EXPECTED_IDS = (
     "cross.tool_failure_surface",
     "cross.runtime_config_surface",
     "cross.persistence_library_surface",
-    "cross.target_smoke",
+    # BL-147 AP-3 RETIRE: `cross.target_smoke` (never batched in 163 runs).
 )
 
 EXPECTED_OWNERS = {
     "cross.tool_catalog": "S1",
-    "cross.capability_manifest": "S1",
     "cross.action_parameter_parity": "M2",
     "cross.adapter_parity": "S1",
     "cross.failure_vocabulary": "M2",
@@ -87,12 +87,10 @@ EXPECTED_OWNERS = {
     "cross.tool_failure_surface": "S1",
     "cross.runtime_config_surface": "S1",
     "cross.persistence_library_surface": "S1",
-    "cross.target_smoke": "E3",
 }
 
 EXPECTED_PROPERTIES = {
     "cross.tool_catalog": "S1 tool names and channel membership agree across canonical declarations and worker/MCP consumers.",
-    "cross.capability_manifest": "S1 capability declarations retain tool, action, parameter, facet, and dispatch meaning across projections.",
     "cross.action_parameter_parity": "M2 action vocabulary and parameter contracts agree with canonical declarations and runtime request seams.",
     "cross.adapter_parity": "S1 MCP, HTTP, and worker adapter inventories preserve declared exposure and route topology.",
     "cross.failure_vocabulary": "M2 failure classes, issue codes, remediation, and projection policy remain total and fail closed across S1 and worker seams.",
@@ -105,16 +103,11 @@ EXPECTED_PROPERTIES = {
     "cross.tool_failure_surface": "The failure-contract module consumed outside the contracts package keeps the issue code, failure class, remediation and projection vocabulary its WorkerBee, M2 and S1 consumers read.",
     "cross.runtime_config_surface": "The runtime-configuration modules consumed outside Gepetto/config keep the precedence, schema and environment-key resolution their bootstrap, Router, WorkerBee, M2 and S1 consumers depend on.",
     "cross.persistence_library_surface": "The persistence modules consumed outside Gepetto/persistence keep the database registry, identity, classification, seed and baseline contracts their S1, Registry, M2 and MK consumers depend on.",
-    "cross.target_smoke": "Configured Workbench targets expose the declared health endpoints; reachability is diagnostic only.",
 }
 
 EXPECTED_INDEPENDENT_ORACLES = {
     "cross.tool_catalog": {
         "pytest:Gepetto/EC/contracts/tests/test_tool_catalog.py::TestChannelMembership",
-    },
-    "cross.capability_manifest": {
-        "pytest:Gepetto/EC/file_service/tests/test_mcp_manifest_pilot.py::TestWriteApproveThroughSeam",
-        "pytest:Gepetto/EC/file_service/tests/test_mcp_manifest_pilot.py::test_access_read_behavioral_parity_success_and_error",
     },
     "cross.action_parameter_parity": {
         "pytest:Gepetto/EC/workerbee/tests/test_tool_schema.py::TestToolSchemaEndpointContract",
@@ -205,12 +198,14 @@ def changeset(catalog: EvidenceCatalog, *entries: SnapshotEntry) -> ChangeSet:
 class TestCrossDomainFamilies:
     def test_exact_frozen_family_set_and_architectural_owners(self, catalog):
         assert CROSS_DOMAIN_FAMILY_IDS == EXPECTED_IDS
-        assert len(CROSS_DOMAIN_FAMILY_IDS) == len(set(CROSS_DOMAIN_FAMILY_IDS)) == 15
+        # 14 -> 13 at BL-147 AP-3: `cross.target_smoke` retired.
+        assert len(CROSS_DOMAIN_FAMILY_IDS) == len(set(CROSS_DOMAIN_FAMILY_IDS)) == 13
         assert {
             family_id: catalog.family(family_id).owner
             for family_id in CROSS_DOMAIN_FAMILY_IDS
         } == EXPECTED_OWNERS
-        assert set(EXPECTED_OWNERS.values()) == {"S1", "M2", "E3"}
+        # E3 left the set with `cross.target_smoke` (BL-147 AP-3 RETIRE).
+        assert set(EXPECTED_OWNERS.values()) == {"S1", "M2"}
         assert {
             family_id: catalog.family(family_id).property
             for family_id in CROSS_DOMAIN_FAMILY_IDS
@@ -225,9 +220,6 @@ class TestCrossDomainFamilies:
         for family_id in CROSS_DOMAIN_FAMILY_IDS:
             family = catalog.family(family_id)
             required = tuple(member for member in family.members if member.required)
-            if family_id == "cross.target_smoke":
-                assert required == ()
-                continue
             assert required
             for member in required:
                 selector = member.id.split(":", 1)[1]
@@ -261,7 +253,8 @@ class TestCrossDomainFamilies:
         assert not any(member.role is MemberRole.ORACLE for member in self_derived)
 
     def test_each_semantic_family_has_a_genuinely_independent_oracle(self, catalog):
-        assert set(EXPECTED_INDEPENDENT_ORACLES) == set(CROSS_DOMAIN_FAMILY_IDS[:-1])
+        # Every one of them since the diagnostic-only `cross.target_smoke` retired.
+        assert set(EXPECTED_INDEPENDENT_ORACLES) == set(CROSS_DOMAIN_FAMILY_IDS)
         for family_id, expected_ids in EXPECTED_INDEPENDENT_ORACLES.items():
             oracles = {
                 member.id: member
@@ -282,14 +275,16 @@ class TestCrossDomainFamilies:
         assert member.role is MemberRole.WIRING
         assert member.derivation is MemberDerivation.SELF_DERIVED
 
-    def test_target_smoke_remains_diagnostic_only(self, catalog):
-        family = catalog.family("cross.target_smoke")
-        assert family.owner == "E3"
-        assert family.edge_quality is EdgeQuality.INCOMPLETE
-        assert family.semantic_proof_required is False
-        assert tuple(member.role for member in family.members) == (MemberRole.DIAGNOSTIC,)
-        assert family.members[0].required is False
-        assert family.members[0].provider == "powershell_smoke"
+    def test_target_smoke_is_retired(self, catalog):
+        """BL-147 AP-3 RETIRE. Its one optional diagnostic member never reached a
+        batch in 163 recorded runs; `Gepetto/smoke_test.ps1` is unmapped now and
+        an edit to it plans GLOBAL, which is the fail-closed answer for it."""
+        ids = {family.id for family in catalog.families}
+        assert "cross.target_smoke" not in ids
+        assert not any(
+            member.provider == "powershell_smoke"
+            for family in catalog.families for member in family.members
+        )
 
 
 class TestCrossDomainPlanning:
@@ -302,7 +297,6 @@ class TestCrossDomainPlanning:
             "full_pytest", "pytest_elevated", "node_test", "pytest_assessment"
         }
         assert_global_substitution_shape(catalog, plan)
-        assert "cross.target_smoke" in plan.family_ids
 
     def test_bounded_complete_relation_selects_exact_evidence(self, catalog):
         # BL-138 AP-3b wave 2: the path is also inside the `EC.Contracts`
@@ -409,19 +403,47 @@ class TestCrossDomainCatalogInvariants:
         assert {
             family_id for family_id, owner in EXPECTED_OWNERS.items() if owner == "M2"
         }.issubset(m2.blocking_family_ids)
-        assert "cross.target_smoke" not in e3.blocking_family_ids
-        assert "cross.target_smoke" in {family.id for family in catalog.families}
+        assert all(
+            catalog.family(family_id).evidence_category is not None
+            for family_id in e3.blocking_family_ids
+        )
 
     def test_owner_boundary_rejects_optional_diagnostic_family_as_blocker(self, catalog):
+        # A synthetic optional diagnostic since `cross.target_smoke`, the last
+        # live one, was retired in BL-147 AP-3.
+        from Gepetto.E3.quality import (
+            EvidenceCategory,
+            EvidenceFamily,
+            EvidenceMember,
+            ObservationScope,
+        )
+
+        diagnostic = EvidenceFamily(
+            schema_version=1,
+            id="test.optional_diagnostic",
+            property="An optional diagnostic that decides nothing.",
+            owner="E3",
+            evidence_category=EvidenceCategory.PRODUCT,
+            observation_scope=ObservationScope.NOT_ASSESSED,
+            triggers=("Gepetto/smoke_test.ps1",),
+            edge_quality=EdgeQuality.INCOMPLETE,
+            fallback="GLOBAL",
+            semantic_proof_required=False,
+            non_vacuity_required=False,
+            members=(EvidenceMember(
+                "powershell:Gepetto/smoke_test.ps1", "powershell_smoke",
+                MemberRole.DIAGNOSTIC, MemberDerivation.INDEPENDENT, required=False,
+            ),),
+        )
         e3 = catalog.boundary("E3")
         invalid = replace(
             e3,
-            blocking_family_ids=e3.blocking_family_ids + ("cross.target_smoke",),
+            blocking_family_ids=e3.blocking_family_ids + ("test.optional_diagnostic",),
         )
         with pytest.raises(ContractError, match="without required evidence"):
             EvidenceCatalog(
                 catalog.schema_version,
-                catalog.families,
+                catalog.families + (diagnostic,),
                 catalog.provider_contexts,
                 tuple(invalid if item.owner == "E3" else item for item in catalog.owner_boundaries),
                 catalog.irrelevant_surfaces,

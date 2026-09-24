@@ -624,7 +624,12 @@ class TestM2ConsumerMembers:
             changeset(catalog, entry("Gepetto/M2/service.py")), catalog
         )
         assert plan.requested_gate is GateLevel.T2
-        assert set(plan.family_ids) == set(boundary.blocking_family_ids)
+        # BL-147 AP-2: plus the comms harness, which imports `service.py` and
+        # names it as an exact reach trigger since it left `cross` for devinfra.
+        # A trigger of another domain, never a widening of the M2 boundary.
+        assert set(plan.family_ids) == set(boundary.blocking_family_ids) | {
+            "e3.comms_harness_capture"
+        }
         assert [batch.provider for batch in plan.batches] == ["pytest"]
 
 

@@ -219,7 +219,6 @@ def bootstrap_families() -> tuple[EvidenceFamily, ...]:
                 "functions of their inputs, and no outcome is unexplained."
             ),
             owner=BOOTSTRAP_OWNER,
-            category="start_decision_core",
             # BL-138 AP-10 WO-A: shipped-runtime evidence -- `EC/bootstrap` is
             # the entry the `Gepetto/bin/` launchers execute. Re-derived and
             # checked by `tests/test_evidence_category.py`, never trusted here.
@@ -255,7 +254,6 @@ def bootstrap_families() -> tuple[EvidenceFamily, ...]:
             id="ec_bootstrap.real_observation_contract",
             property=REAL_OBSERVATION_PROPERTY,
             owner=BOOTSTRAP_OWNER,
-            category="real_observation",
             # BL-138 AP-10 WO-A: shipped-runtime evidence -- `EC/bootstrap` is
             # the entry the `Gepetto/bin/` launchers execute. Re-derived and
             # checked by `tests/test_evidence_category.py`, never trusted here.

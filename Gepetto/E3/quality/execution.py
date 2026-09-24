@@ -23,7 +23,9 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import sqlite3
 import re
 import os
 import shlex
@@ -34,6 +36,7 @@ import threading
 import time
 import traceback
 import uuid
+from contextlib import closing
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, Mapping, Self, Sequence
@@ -194,6 +197,10 @@ class ExecutionReceipt:
     provider_result: ProviderResult
     attestations: tuple[Attestation, ...]
     receipt_digest: str
+    # BL-147 AP-3. What the session state bracket saw change outside the batch's
+    # basetemp (`execute_plan_batch`). Empty on a clean batch; non-empty entries
+    # make the batch BLOCKED and can never sit beside a PASS.
+    state_drift: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         require_schema(self.schema_version, contract="ExecutionReceipt")
@@ -231,6 +238,12 @@ class ExecutionReceipt:
                 or attestation.outcome is not result.outcome
             ):
                 raise ContractError("attestation is not exactly bound to its execution receipt")
+        if not isinstance(self.state_drift, tuple) or not all(
+            isinstance(entry, str) and entry for entry in self.state_drift
+        ):
+            raise ContractError("execution_receipt.state_drift must be a tuple of non-empty strings")
+        if self.state_drift and result.outcome is ProviderOutcome.PASS:
+            raise ContractError("a receipt carrying state drift cannot record PASS")
         validate_digest(self.receipt_digest, field="execution_receipt.receipt_digest")
         if self.receipt_digest != digest_payload("execution-receipt-v1", self._payload()):
             raise ContractError("receipt_digest does not match execution receipt content")
@@ -249,6 +262,7 @@ class ExecutionReceipt:
             "provider_result": self.provider_result.to_dict(),
             "schema_version": self.schema_version,
             "source_identity": self.source_identity,
+            "state_drift": list(self.state_drift),
         }
 
     @classmethod
@@ -261,6 +275,7 @@ class ExecutionReceipt:
         execution_context: ExecutionContext,
         provider_result: ProviderResult,
         attestations: tuple[Attestation, ...],
+        state_drift: tuple[str, ...] = (),
     ) -> Self:
         ordered = tuple(sorted(
             attestations, key=lambda value: (value.family_id, value.member_id)
@@ -276,11 +291,13 @@ class ExecutionReceipt:
             "provider_result": provider_result.to_dict(),
             "schema_version": SCHEMA_VERSION,
             "source_identity": plan.source_identity,
+            "state_drift": list(state_drift),
         }
         return cls(
             SCHEMA_VERSION, plan.plan_digest, plan.catalog_digest, plan.source_identity,
             batch.id, batch.provider, invocation.identity, execution_context,
             provider_result, ordered, digest_payload("execution-receipt-v1", payload),
+            tuple(state_drift),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -293,12 +310,14 @@ class ExecutionReceipt:
             required=(
                 "schema_version", "plan_digest", "catalog_digest", "source_identity",
                 "batch_id", "provider", "invocation_identity", "execution_context",
-                "provider_result", "attestations", "receipt_digest",
+                "provider_result", "attestations", "receipt_digest", "state_drift",
             ),
             contract="ExecutionReceipt",
         )
         if not isinstance(item["attestations"], list):
             raise ContractError("execution_receipt.attestations must be an array")
+        if not isinstance(item["state_drift"], list):
+            raise ContractError("execution_receipt.state_drift must be an array")
         return cls(
             require_schema(item["schema_version"], contract="ExecutionReceipt"),
             validate_digest(item["plan_digest"], field="execution_receipt.plan_digest"),
@@ -311,6 +330,7 @@ class ExecutionReceipt:
             ProviderResult.from_dict(item["provider_result"]),
             tuple(Attestation.from_dict(value) for value in item["attestations"]),
             validate_digest(item["receipt_digest"], field="execution_receipt.receipt_digest"),
+            tuple(item["state_drift"]),
         )
 
 
@@ -875,6 +895,165 @@ def resolve_provider_basetemp(
     )
 
 
+# --- BL-147 AP-3: the session state bracket ----------------------------------
+#
+# "No test session writes outside its basetemp" used to be proved by one test
+# that re-ran the whole non-process `Gepetto` scope in a child and hashed the
+# live state around it -- a replica of the Full-pytest batch, ~280 s, that never
+# saw the `process`, elevated or Assessment-world sessions at all. The property
+# is about sessions, so it is now observed around the real ones: every batch this
+# module executes, whatever its provider, is bracketed by a snapshot of the
+# declared state roots, and any difference BLOCKS that batch.
+#
+# Per batch, never per batch group: each batch is its own process launch with its
+# own before/after, so a write is attributed to exactly the batch that made it,
+# and batches sharing a basetemp share nothing here -- the basetemp is not a
+# declared root. Fail-closed: a snapshot that cannot be taken is itself drift.
+
+#: The declared state roots, part one: every `Gepetto/**/data` directory in the
+#: lane (discovered, so a database added under a new capability is covered the
+#: day it lands), minus dependency environments.
+STATE_DATA_DIR_NAME = "data"
+_STATE_PRUNE = frozenset({".venv", ".git", "__pycache__", "node_modules"})
+#: Part two: the machine-global roots the quality machinery derives from
+#: `tempfile.gettempdir()` (BL-138 AP-X-3-FIX, F138-06). Observed by entry name.
+STATE_TEMP_ROOTS: tuple[str, ...] = ("gepetto-node-trace", "gepetto-t3", "gepetto-gate-timing")
+_SQLITE_SUFFIX = ".db"
+_WAL_SUFFIXES = ("-wal", ".wal")
+_SHM_SUFFIXES = ("-shm", ".shm")
+
+
+def state_data_directories(lane_root: Path) -> tuple[Path, ...]:
+    """Every live-state directory under `<lane>/Gepetto`, discovered."""
+    base = lane_root / "Gepetto"
+    found: list[Path] = []
+    for directory, subdirectories, _files in os.walk(base):
+        subdirectories[:] = sorted(d for d in subdirectories if d not in _STATE_PRUNE)
+        current = Path(directory)
+        if current.name == STATE_DATA_DIR_NAME and current != base:
+            found.append(current)
+    return tuple(sorted(found))
+
+
+def logical_db_state(path: Path) -> str:
+    """A digest of a database's committed CONTENT, read-only and WAL-inclusive.
+
+    `iterdump()` projects schema and rows, not pages, so a checkpoint -- every
+    byte of the file moving and no row changing -- is not drift. An unreadable
+    database is reported as such, never skipped.
+    """
+    uri = f"file:{path.as_posix()}?mode=ro"
+    try:
+        with closing(sqlite3.connect(uri, uri=True, timeout=5.0)) as conn:
+            digest = hashlib.sha256()
+            for line in conn.iterdump():
+                digest.update(line.encode("utf-8", "surrogatepass"))
+                digest.update(b"\n")
+            return f"logical:{digest.hexdigest()}"
+    except (sqlite3.Error, OSError) as error:
+        return f"logical-unreadable:{type(error).__name__}: {error}"
+
+
+def _sidecar_owner(path: Path, suffixes: tuple[str, ...]) -> Path | None:
+    for suffix in suffixes:
+        if path.name.endswith(suffix):
+            return path.with_name(path.name[: -len(suffix)])
+    return None
+
+
+def state_snapshot(lane_root: Path, directories: tuple[Path, ...] | None = None) -> dict[str, str]:
+    """Lane-relative path -> content key, for every file under every data dir.
+
+    `*.db` by logical content; `*-shm` never; `*-wal` only when its database is
+    absent (a stray log is nobody's transient file); everything else by bytes.
+    """
+    out: dict[str, str] = {}
+    for directory in state_data_directories(lane_root) if directories is None else directories:
+        present = {path for path in directory.rglob("*") if path.is_file()}
+        for path in sorted(present):
+            relative = path.relative_to(lane_root).as_posix()
+            owner = _sidecar_owner(path, _SHM_SUFFIXES)
+            if owner is not None and owner in present:
+                continue
+            owner = _sidecar_owner(path, _WAL_SUFFIXES)
+            if owner is not None and owner in present:
+                continue
+            if path.suffix == _SQLITE_SUFFIX:
+                out[relative] = logical_db_state(path)
+                continue
+            try:
+                out[relative] = hashlib.sha256(path.read_bytes()).hexdigest()
+            except OSError as error:
+                out[relative] = f"unreadable:{error.errno}"
+    return out
+
+
+def state_temp_entries(temp_base: Path) -> frozenset[str]:
+    """`<root>/<entry>` for every entry directly under the declared temp roots."""
+    out: set[str] = set()
+    for name in STATE_TEMP_ROOTS:
+        directory = temp_base / name
+        if directory.is_dir():
+            out.update(f"{name}/{path.name}" for path in directory.iterdir())
+    return frozenset(out)
+
+
+def state_difference(before: Mapping[str, str], after: Mapping[str, str]) -> list[str]:
+    created = sorted(set(after) - set(before))
+    removed = sorted(set(before) - set(after))
+    rewritten = sorted(k for k in set(before) & set(after) if before[k] != after[k])
+    return (
+        [f"created:   {p}" for p in created]
+        + [f"removed:   {p}" for p in removed]
+        + [f"rewritten: {p}" for p in rewritten]
+    )
+
+
+class StateBracket:
+    """Before/after observation of the declared state roots around one batch.
+
+    `own` names the entries this batch's executor itself writes into a temp root
+    -- its node trace and the trace's `.progress`/`.collected.*`/`.shard.*`
+    companions, all derived from the plan digest and batch id. They are the only
+    exclusion, and they are exact: another batch's trace is somebody else's.
+    """
+
+    def __init__(self, lane_root: Path, temp_base: Path, own: tuple[str, ...]) -> None:
+        self._lane_root = lane_root
+        self._temp_base = temp_base
+        self._own = own
+        self._before: tuple[dict[str, str], frozenset[str]] | None = None
+        self._failure: str | None = None
+
+    def _take(self) -> tuple[dict[str, str], frozenset[str]]:
+        return state_snapshot(self._lane_root), state_temp_entries(self._temp_base)
+
+    def _mine(self, entry: str) -> bool:
+        root, _, name = entry.partition("/")
+        return root == "gepetto-node-trace" and any(
+            name == own or name.startswith(own + ".") for own in self._own
+        )
+
+    def open(self) -> None:
+        try:
+            self._before = self._take()
+        except Exception as error:
+            self._failure = f"snapshot failed before the batch: {type(error).__name__}: {error}"
+
+    def close(self) -> tuple[str, ...]:
+        if self._failure is not None or self._before is None:
+            return (f"state bracket: {self._failure or 'never opened'}",)
+        try:
+            data_after, temp_after = self._take()
+        except Exception as error:
+            return (f"state bracket: snapshot failed after the batch: {type(error).__name__}: {error}",)
+        data_before, temp_before = self._before
+        drift = state_difference(data_before, data_after)
+        drift += [f"created:   %TEMP%/{e}" for e in sorted(temp_after - temp_before) if not self._mine(e)]
+        drift += [f"removed:   %TEMP%/{e}" for e in sorted(temp_before - temp_after) if not self._mine(e)]
+        return tuple(drift)
+
+
 def _default_runner(argv: tuple[str, ...], cwd: Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         argv,
@@ -1201,6 +1380,8 @@ def execute_plan_batch(
     timing_output: Path | None = None,
     run_id: str = "",
     timing_stream: Any = None,
+    state_lane_root: Path | None = None,
+    state_temp_base: Path | None = None,
 ) -> ExecutionReceipt:
     """Execute one authorized batch and invalidate it on any source mutation.
 
@@ -1212,6 +1393,13 @@ def execute_plan_batch(
     It changes no byte of the receipt and nothing on stdout, which the tests
     assert directly; turning it off exists for those tests and for any caller
     that wants the gate and nothing else.
+
+    Every batch runs inside a `StateBracket` over the declared state roots --
+    `state_lane_root` (default: `lane_root`) for `Gepetto/**/data`,
+    `state_temp_base` (default: `tempfile.gettempdir()`) for the temp roots. Any
+    drift, or a snapshot that could not be taken, turns the outcome into
+    EXECUTION_ERROR and is recorded in `receipt.state_drift`; the CLI reports the
+    batch BLOCKED. Not switchable: the bracket has no off position.
     """
     validate_development_plan(plan, catalog)
     gate = invocation_gate if isinstance(invocation_gate, GateLevel) else GateLevel.parse(
@@ -1270,6 +1458,13 @@ def execute_plan_batch(
         len(batch.members),
         stream,
     )
+    trace = node_trace_path(plan, batch)
+    bracket = StateBracket(
+        state_lane_root or lane_root,
+        state_temp_base or Path(tempfile.gettempdir()),
+        (trace.name,),
+    )
+    bracket.open()
     # L1, and it is measured around the runner rather than inside the `try`, so
     # a batch that ends in EXECUTION_ERROR still records what the failure cost.
     started = time.monotonic()
@@ -1291,6 +1486,7 @@ def execute_plan_batch(
     except Exception as error:
         detail = f"provider execution error: {type(error).__name__}: {error}"
     wall_seconds = time.monotonic() - started
+    state_drift = bracket.close()
 
     try:
         after = source_probe()
@@ -1302,6 +1498,13 @@ def execute_plan_batch(
     if after != plan.source_identity:
         outcome = ProviderOutcome.EXECUTION_ERROR
         detail = "development identity changed during provider execution"
+    if state_drift:
+        outcome = ProviderOutcome.EXECUTION_ERROR
+        detail = (
+            f"state bracket: {len(state_drift)} entr{'y' if len(state_drift) == 1 else 'ies'} "
+            "changed outside the batch basetemp: " + "; ".join(state_drift[:5])
+            + ("; ..." if len(state_drift) > 5 else "")
+        )
     enforce_bound_member_coverage(plan, batch, outcome)
     detail = _project_result(plan, batch, outcome, detail)
     if invocation.runtime_identity:
@@ -1332,6 +1535,7 @@ def execute_plan_batch(
         execution_context=actual_context,
         provider_result=result,
         attestations=attestations,
+        state_drift=state_drift,
     )
 
     # AFTER the receipt exists, and outside everything that decides it. The
@@ -1536,6 +1740,15 @@ def _cli(argv: Sequence[str] | None = None) -> int:
             timing_output=output,
         )
         _publish_receipt(output, receipt, plan, lane_root)
+        if receipt.state_drift:
+            # BL-147 AP-3. The batch wrote live state: a refusal, not a red test,
+            # and unlike every other refusal it has a receipt that names why.
+            print("[BLOCKED] state bracket drift:", file=sys.stderr)
+            for entry in receipt.state_drift[:50]:
+                print("  " + _bounded_diagnostic(entry), file=sys.stderr)
+            return emit_result_block(
+                _RESULT_BLOCKED, 2, run_id, str(output), suppressed=owned_by_wrapper
+            )
         passed = receipt.provider_result.passed
         return emit_result_block(
             _RESULT_PASS if passed else _RESULT_FAIL,

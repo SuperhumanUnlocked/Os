@@ -38,7 +38,6 @@ POWERSHELL_SMOKE_PROVIDER = "powershell_smoke"
 
 CROSS_DOMAIN_FAMILY_IDS: tuple[str, ...] = (
     "cross.tool_catalog",
-    "cross.capability_manifest",
     "cross.action_parameter_parity",
     "cross.adapter_parity",
     "cross.failure_vocabulary",
@@ -51,7 +50,6 @@ CROSS_DOMAIN_FAMILY_IDS: tuple[str, ...] = (
     "cross.tool_failure_surface",
     "cross.runtime_config_surface",
     "cross.persistence_library_surface",
-    "cross.target_smoke",
 )
 
 
@@ -69,7 +67,6 @@ def _family(
     family_id: str,
     property: str,
     owner: str,
-    category: str,
     triggers: tuple[str, ...],
     edge_quality: EdgeQuality,
     members: tuple[EvidenceMember, ...],
@@ -89,7 +86,6 @@ def _family(
         id=family_id,
         property=property,
         owner=owner,
-        category=category,
         evidence_category=evidence_category,
         observation_scope=ObservationScope.NOT_ASSESSED,
         triggers=triggers,
@@ -108,7 +104,6 @@ def cross_domain_families() -> tuple[EvidenceFamily, ...]:
             "cross.tool_catalog",
             "S1 tool names and channel membership agree across canonical declarations and worker/MCP consumers.",
             "S1",
-            "tool_catalog",
             (
                 "Gepetto/EC/contracts/tool_catalog.py",
                 "Gepetto/EC/contracts/tests/test_tool_catalog.py",
@@ -139,48 +134,9 @@ def cross_domain_families() -> tuple[EvidenceFamily, ...]:
             non_vacuity_required=True,
         ),
         _family(
-            "cross.capability_manifest",
-            "S1 capability declarations retain tool, action, parameter, facet, and dispatch meaning across projections.",
-            "S1",
-            "capability_manifest",
-            (
-                "Gepetto/EC/contracts/capability_manifest.py",
-                "Gepetto/EC/contracts/tests/test_capability_manifest.py",
-                "Gepetto/EC/file_service/tests/test_schema_fingerprint.py",
-                "Gepetto/EC/file_service/tests/test_mcp_manifest_pilot.py",
-            ),
-            EdgeQuality.INCOMPLETE,
-            (
-                _member(
-                    "Gepetto/EC/file_service/tests/test_mcp_manifest_pilot.py::test_access_read_behavioral_parity_success_and_error",
-                    MemberRole.ORACLE,
-                ),
-                _member(
-                    "Gepetto/EC/file_service/tests/test_mcp_manifest_pilot.py::TestWriteApproveThroughSeam",
-                    MemberRole.ORACLE,
-                ),
-                _member(
-                    "Gepetto/EC/contracts/tests/test_capability_manifest.py",
-                    MemberRole.WIRING,
-                    MemberDerivation.SELF_DERIVED,
-                ),
-                _member(
-                    "Gepetto/EC/file_service/tests/test_schema_fingerprint.py",
-                    MemberRole.WIRING,
-                    MemberDerivation.SELF_DERIVED,
-                ),
-                _member(
-                    "Gepetto/EC/file_service/tests/test_mcp_manifest_pilot.py::test_dispatch_map_covers_every_manifest_tool",
-                    MemberRole.NON_VACUITY,
-                ),
-            ),
-            non_vacuity_required=True,
-        ),
-        _family(
             "cross.action_parameter_parity",
             "M2 action vocabulary and parameter contracts agree with canonical declarations and runtime request seams.",
             "M2",
-            "action_parameter_parity",
             (
                 "Gepetto/EC/contracts/facet_model.py",
                 "Gepetto/EC/contracts/tests/test_conformance_matrix.py",
@@ -214,7 +170,6 @@ def cross_domain_families() -> tuple[EvidenceFamily, ...]:
             "cross.adapter_parity",
             "S1 MCP, HTTP, and worker adapter inventories preserve declared exposure and route topology.",
             "S1",
-            "adapter_parity",
             (
                 "Gepetto/EC/contracts/tests/test_adapter_parity.py",
                 "Gepetto/EC/file_service/adapters/mcp_adapter.py",
@@ -271,7 +226,6 @@ def cross_domain_families() -> tuple[EvidenceFamily, ...]:
             "cross.failure_vocabulary",
             "M2 failure classes, issue codes, remediation, and projection policy remain total and fail closed across S1 and worker seams.",
             "M2",
-            "failure_vocabulary",
             (
                 "Gepetto/EC/contracts/tool_failure_contract.py",
                 "Gepetto/EC/contracts/tests/test_tool_failure_contract.py",
@@ -309,7 +263,6 @@ def cross_domain_families() -> tuple[EvidenceFamily, ...]:
             "cross.governance_diagnostics",
             "M2 governance diagnostics are retained for audit/debug seams and excluded from default model-facing payloads.",
             "M2",
-            "governance_diagnostics",
             (
                 "Gepetto/EC/contracts/governance_diagnostics.py",
                 "Gepetto/EC/contracts/tests/test_governance_diagnostics.py",
@@ -342,7 +295,6 @@ def cross_domain_families() -> tuple[EvidenceFamily, ...]:
             "cross.ui_dto_discipline",
             "M2 orchestration-facing UI DTOs preserve required fields, types, examples, and domain separation across producer peers.",
             "M2",
-            "ui_dto_discipline",
             (
                 "Gepetto/M2/dtos/ui/profiles.py",
                 "Gepetto/M2/tests/test_dtos_ui_profiles.py",
@@ -386,7 +338,6 @@ def cross_domain_families() -> tuple[EvidenceFamily, ...]:
             "cross.ui_endpoint_dto_discipline",
             "Every UI-stable endpoint across S1, the Router and M2 declares a response_model resolving to an allowed dtos.ui DTO.",
             "M2",
-            "ui_endpoint_dto_discipline",
             # BL-138. The oracle is one AST hook that reads NINE producer
             # modules across three domains and was, until this AP, a member of
             # nothing and a trigger of nothing: a GLOBAL run executed it and no
@@ -446,17 +397,16 @@ def cross_domain_families() -> tuple[EvidenceFamily, ...]:
                 ),
             ),
             non_vacuity_required=True,
-            # BL-138 AP-10 WO-A. Nine of its ten triggers are product modules,
-            # but the tenth -- `Gepetto/tests/test_dto_discipline.py`, which is
-            # also its oracle -- sits directly under `Gepetto/`, a subtree
-            # holding both regions. Fail-closed CROSS.
-            evidence_category=EvidenceCategory.CROSS,
+            # BL-147 AP-2 (R-A). Was fail-closed CROSS only because the oracle
+            # file sits directly under the mixed `Gepetto/` (BL-138 AP-10 WO-A).
+            # Every endpoint it guards is product (S1, Router, M2), so the
+            # oracle's domain -- read from the modules it references -- is
+            # PRODUCT, the module default.
         ),
         _family(
             "cross.worker_tool_surface",
             "The WorkerBee modules consumed outside its boundary keep the tool-catalogue and result-projection contract their consumers read.",
             "S1",
-            "worker_tool_surface",
             # BL-138 AP-3b. `EC.WorkerBee` became a bounded capability in WO-2,
             # and these four modules are the part of it the rest of the system
             # imports: `tool_schema` by two production modules and four suites
@@ -492,7 +442,6 @@ def cross_domain_families() -> tuple[EvidenceFamily, ...]:
             "cross.governance_library_surface",
             "The MK governance modules consumed across S1, M2, the Router, persistence and E3 keep the identity, binding and reconstruction contract those consumers read.",
             "M2",
-            "governance_library_surface",
             # BL-138 AP-3b, and the reason MK could not simply be registered as a
             # leaf: seven of its modules are imported from outside its root, five
             # of them by PRODUCTION code -- `governance/store.py` alone by seven
@@ -538,13 +487,13 @@ def cross_domain_families() -> tuple[EvidenceFamily, ...]:
             "cross.contract_declaration_surface",
             "The declaration modules consumed outside the contracts package keep the vocabulary, domain and package surface their S1, M2, WorkerBee and comms-harness consumers import.",
             "S1",
-            "contract_declaration_surface",
             # BL-138 AP-3b wave 2, and the third instance of the same lesson.
             # `EC.Contracts` became a bounded capability in WO-6, and eight of
             # its nine source modules are imported from outside the root -- by
             # far the most consumed capability in the system. Five of the eight
             # are already triggers of Families above (`cross.tool_catalog`,
-            # `cross.capability_manifest`, `cross.governance_diagnostics`,
+            # `shared.tool_catalog_contract` (which absorbed
+            # `cross.capability_manifest` in BL-147 AP-2), `cross.governance_diagnostics`,
             # `cross.failure_vocabulary`, and `domains/fileops.py` on
             # `shared.input_bound_parity`), so the boundary never cut those off.
             # These three carry no Family of their own. Measured with WO-6 alone
@@ -589,7 +538,6 @@ def cross_domain_families() -> tuple[EvidenceFamily, ...]:
             "cross.tool_failure_surface",
             "The failure-contract module consumed outside the contracts package keeps the issue code, failure class, remediation and projection vocabulary its WorkerBee, M2 and S1 consumers read.",
             "S1",
-            "tool_failure_surface",
             # BL-138 AP-3c, and the fourth instance of the lesson
             # `cross.contract_declaration_surface` above spells out. WO-6 left
             # `tool_failure_contract.py` as the one consumed declaration module
@@ -642,7 +590,6 @@ def cross_domain_families() -> tuple[EvidenceFamily, ...]:
             "cross.runtime_config_surface",
             "The runtime-configuration modules consumed outside Gepetto/config keep the precedence, schema and environment-key resolution their bootstrap, Router, WorkerBee, M2 and S1 consumers depend on.",
             "S1",
-            "runtime_config_surface",
             # BL-138 AP-3c. `Gepetto.Config` was registered as a bounded
             # capability with one Family over `Gepetto/config/**` and one member,
             # `pytest:Gepetto/config` -- the wave-1 leaf shape. It is not a leaf.
@@ -697,7 +644,6 @@ def cross_domain_families() -> tuple[EvidenceFamily, ...]:
             "cross.persistence_library_surface",
             "The persistence modules consumed outside Gepetto/persistence keep the database registry, identity, classification, seed and baseline contracts their S1, Registry, M2 and MK consumers depend on.",
             "S1",
-            "persistence_library_surface",
             # BL-138 AP-3c, the same shape as `cross.governance_library_surface`
             # and for the same reason, one package over.
             # `persistence.managed_database_lifecycle` triggers on
@@ -759,24 +705,9 @@ def cross_domain_families() -> tuple[EvidenceFamily, ...]:
             ),
             non_vacuity_required=True,
         ),
-        _family(
-            "cross.target_smoke",
-            "Configured Workbench targets expose the declared health endpoints; reachability is diagnostic only.",
-            "E3",
-            "target_smoke",
-            ("Gepetto/smoke_test.ps1",),
-            EdgeQuality.INCOMPLETE,
-            (EvidenceMember(
-                "powershell:Gepetto/smoke_test.ps1",
-                POWERSHELL_SMOKE_PROVIDER,
-                MemberRole.DIAGNOSTIC,
-                MemberDerivation.INDEPENDENT,
-                required=False,
-            ),),
-            semantic_proof_required=False,
-            # BL-138 AP-10 WO-A. `Gepetto/smoke_test.ps1` sits directly under
-            # `Gepetto/`, whose subtree holds both regions, so it resolves to
-            # neither -- fail-closed CROSS.
-            evidence_category=EvidenceCategory.CROSS,
-        ),
+        # BL-147 AP-3 RETIRE: `cross.target_smoke` (the optional diagnostic
+        # `powershell:Gepetto/smoke_test.ps1`) was never batched in 163 recorded
+        # runs -- an optional diagnostic is not an evidence-bearing mapping, so no
+        # plan ever executed it. Removed with its one member; the provider
+        # context stays, since the executor still understands the provider.
     )

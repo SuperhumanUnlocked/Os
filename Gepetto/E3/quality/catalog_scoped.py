@@ -26,7 +26,10 @@ from .catalog_devinfra import (
     DEPENDENCY_CONTRACT_TRIGGERS,
     DEV_LANES_HARNESS,
     DEV_LANES_HOOKS,
+    DRILL_HARNESS,
     DRILL_TREE,
+    QUALITY_EXECUTION,
+    QUALITY_INTEGRATION,
 )
 from .contracts import (
     SCHEMA_VERSION,
@@ -51,7 +54,14 @@ LOCKFILES: tuple[str, ...] = tuple(
 
 SCOPED_FAMILY_IDS: tuple[str, ...] = (
     "assessment.evaluation_pipeline",
-    "dev.lifecycle_drill_surface",
+    "dev.drill_assign_sync",
+    "dev.drill_control_state",
+    "dev.drill_harness",
+    "dev.drill_lifecycle_status",
+    "dev.drill_park",
+    "dev.drill_retire_recover",
+    "dev.drill_selfcheck",
+    "dev.drill_t3_orchestration",
     "dev.master_guard_hooks",
     "dev.session_write_boundary",
     "e3.comms_harness_capture",
@@ -87,13 +97,121 @@ DRILL_MODULES: tuple[str, ...] = (
     "Gepetto/E3/tests/test_t3_orchestration_drills.py",
 )
 WRITE_BOUNDARY_MODULE = "Gepetto/E3/tests/test_write_boundary.py"
-# The two halves the guard is made of, named separately because they are
-# different evidence: the oracle runs the gate scope and refuses any difference;
-# the sentinel half proves the snapshot would notice one.
-WRITE_BOUNDARY_ORACLE = f"{WRITE_BOUNDARY_MODULE}::TestWriteBoundary"
-WRITE_BOUNDARY_SENTINEL = f"{WRITE_BOUNDARY_MODULE}::TestSentinelCoverage"
+# BL-147 AP-3. The guard is the executor's per-batch state bracket now
+# (`execution.StateBracket`); what this Family binds is the evidence that the
+# bracket decides a batch -- a planted write BLOCKS it (the oracle), and a clean
+# batch still PASSES (non-vacuity: a bracket refusing everything would satisfy
+# the oracle alone).
+WRITE_BOUNDARY_ORACLE = f"{WRITE_BOUNDARY_MODULE}::TestTheBracketBlocksAWrite"
+WRITE_BOUNDARY_SENTINEL = f"{WRITE_BOUNDARY_MODULE}::TestACleanBatchPasses"
+
+# BL-147 AP-3 SPLIT of `dev.lifecycle_drill_surface` (census 5.3). One Family per
+# drill module, each triggered by the controller scripts whose verbs it drives
+# (`Cmd-*` definitions: prepare/verify/abort/release/integrate in
+# `dev-lanes.integrate.ps1`, assign/sync/retire/park in `dev-lanes.lifecycle.ps1`,
+# recover, selfcheck and status in their own scripts, target gates in
+# `dev-lanes.preflight.ps1`), plus what every drill shares: the entry script, the
+# core module, the drill harness and its own module. The five modules that
+# `dev.integration_candidate_state_machine` used to bind additionally keep that
+# Family's reach -- `dev_lanes_harness.py` and `quality/integration.py` -- so the
+# NARROW of that Family loses no trigger path any of them had.
+_DRILL_COMMON: tuple[str, ...] = (
+    "tools/dev-lanes.ps1", "tools/dev-lanes.core.ps1", DRILL_HARNESS,
+)
+_STATE_MACHINE_REACH: tuple[str, ...] = (DEV_LANES_HARNESS, QUALITY_INTEGRATION)
+_SCRIPT = "tools/dev-lanes.{}.ps1".format
+DRILL_FAMILIES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
+    (
+        "dev.drill_t3_orchestration",
+        "Gepetto/E3/tests/test_t3_orchestration_drills.py",
+        "An integrate run moves through start, the elevated hand-off and continue, and is recovered or aborted, exactly as the controller declares",
+        (_SCRIPT("integrate"), _SCRIPT("preflight"), _SCRIPT("status"), _SCRIPT("recover"),
+         *_STATE_MACHINE_REACH, QUALITY_EXECUTION),
+    ),
+    (
+        "dev.drill_assign_sync",
+        "Gepetto/E3/tests/test_assign_sync_drills.py",
+        "Assign and sync (prepare and finalize) move a lane only from a guarded branch state to its declared successor, and refuse every other",
+        (_SCRIPT("lifecycle"), _SCRIPT("integrate"), _SCRIPT("preflight"), _SCRIPT("status"),
+         _SCRIPT("recover")),
+    ),
+    (
+        "dev.drill_retire_recover",
+        "Gepetto/E3/tests/test_retire_recover_drills.py",
+        "Retire removes only a merged, published lane, and recover returns an interrupted lane to a valid predecessor state",
+        (_SCRIPT("lifecycle"), _SCRIPT("recover"), _SCRIPT("integrate"), _SCRIPT("status")),
+    ),
+    (
+        "dev.drill_control_state",
+        "Gepetto/E3/tests/test_control_state_drills.py",
+        "The lane control state is acquired, bound, aborted, recovered and reported only through its declared discriminated states",
+        (_SCRIPT("integrate"), _SCRIPT("preflight"), _SCRIPT("recover"), _SCRIPT("status"),
+         *_STATE_MACHINE_REACH),
+    ),
+    (
+        "dev.drill_lifecycle_status",
+        "Gepetto/E3/tests/test_lifecycle_drills.py",
+        "Status and the target gates report every lane's freshness, upstream and retirement eligibility truthfully, block on a stale or foreign target, and mutate nothing",
+        (_SCRIPT("status"), _SCRIPT("preflight"), _SCRIPT("integrate"), _SCRIPT("lifecycle"),
+         *_STATE_MACHINE_REACH),
+    ),
+    (
+        "dev.drill_park",
+        "Gepetto/E3/tests/test_park_drills.py",
+        "Park applies its policy before fetching, detaches at origin/master, continues a pending close and hands a parked lane to retire",
+        (_SCRIPT("lifecycle"), _SCRIPT("integrate"), _SCRIPT("recover"), *_STATE_MACHINE_REACH),
+    ),
+    (
+        "dev.drill_selfcheck",
+        "Gepetto/E3/tests/test_selfcheck_drills.py",
+        "Selfcheck agrees with an independent plain-Git model of every lane, reports an injected disagreement, and mutates nothing",
+        (_SCRIPT("selfcheck"), _SCRIPT("status"), _SCRIPT("lifecycle"), _SCRIPT("recover"),
+         *_STATE_MACHINE_REACH),
+    ),
+    (
+        "dev.drill_harness",
+        "Gepetto/E3/tests/test_drill_harness.py",
+        "The drill harness builds disposable lanes that mirror only the declared modules of the live lane and writes nothing back to it",
+        (),
+    ),
+)
+_DRILL_PROPERTY_TAIL = (
+    ", in disposable repositories built under tmp_path from a partial mirror of the "
+    "lane root, observing nothing outside that mirror and never touching live lane state."
+)
 
 _PERSISTENCE_TESTS = "Gepetto/persistence/tests"
+
+# BL-147 AP-2 (F-2). The root-world product modules the Assessment tree imports
+# (`check_import_boundaries` E3->EC/MK edges plus test imports), as exact reach
+# triggers: a product edit that can break assessment evidence selects it by a
+# proven edge instead of by a `cross` label. Imported, never protected -- the
+# Family's domain stays ASSESSMENT (P5).
+ASSESSMENT_PRODUCT_IMPORTS: tuple[str, ...] = (
+    "Gepetto/EC/file_service/adapters/http_adapter.py",
+    "Gepetto/EC/file_service/test_support.py",
+    "Gepetto/EC/registry/launch_schema.py",
+    "Gepetto/EC/registry/store.py",
+    "Gepetto/EC/registry/tooling.py",
+    "Gepetto/EC/workerbee/result_envelope.py",
+    "Gepetto/EC/workerbee/tool_result_projection.py",
+    "Gepetto/EC/workerbee/tool_schema.py",
+    "Gepetto/MK/governance/testing.py",
+)
+
+# BL-147 AP-2 (R-A). The product modules the comms harness imports
+# (`check_import_boundaries` E3->EC/M2/MK edges), as exact reach triggers for the
+# same reason: the harness measures product traffic and a product edit can break
+# it, but it protects the harness's own capture fidelity -- DEVINFRA.
+COMMS_HARNESS_PRODUCT_IMPORTS: tuple[str, ...] = (
+    "Gepetto/EC/contracts/tool_catalog.py",
+    "Gepetto/EC/contracts/tool_failure_contract.py",
+    "Gepetto/EC/file_service/adapters/mcp_adapter.py",
+    "Gepetto/EC/workerbee/tool_schema.py",
+    "Gepetto/M2/policy/worker_policy.py",
+    "Gepetto/M2/service.py",
+    "Gepetto/MK/governance/store.py",
+)
 
 _REPORTING_ROOT = "Gepetto/Epoptis/dependency_reporting"
 _REPORTING_TESTS = f"{_REPORTING_ROOT}/tests"
@@ -108,8 +226,8 @@ OBSERVATION_MODULES: tuple[str, ...] = (
     f"{_REPORTING_ROOT}/worlds.py",
 )
 
-# BL-138 AP-10 WO-E: the master-guard drills, in their own module so that this
-# `cross` Family and the omissible drill surface are separately deselectable.
+# BL-138 AP-10 WO-E: the master-guard drills, in their own module so that the
+# hook Family and the omissible drill surface are separately deselectable.
 HOOK_DRILLS = "Gepetto/E3/tests/test_hook_drills.py"
 # The hook Family triggers on the whole .githooks directory, and
 # .gitattributes lives in it: the bytes contract for the hooks is part of what a
@@ -160,22 +278,23 @@ def _member(
 def _family(
     family_id: str,
     property: str,
-    category: str,
     trigger_prefix: str,
     selectors: tuple[str, ...],
     *,
     process_selectors: tuple[str, ...] = (),
     process_non_vacuity: tuple[str, ...] = (),
+    non_vacuity: tuple[str, ...] = (),
     non_vacuity_required: bool = False,
     extra_triggers: tuple[str, ...] = (),
     wiring: tuple[str, ...] = (),
     # BL-147 AP-1b. Selectors the Assessment dependency world executes -- same
     # ORACLE role, a different interpreter (`worlds.py`).
     assessment_selectors: tuple[str, ...] = (),
-    # BL-138 AP-10 WO-A. This module is the one with no majority: five of its
-    # eight Families are CROSS, two DEVINFRA and one PRODUCT, so the category is
+    # BL-138 AP-10 WO-A. This module spans domains -- since BL-147 AP-2 one
+    # ASSESSMENT, five DEVINFRA and one PRODUCT builder call (plus the literal
+    # DEVINFRA `epoptis.real_observation_contract`) -- so the category is
     # required per call rather than defaulted. `tests/test_evidence_category.py`
-    # re-derives all 88 structurally and fails on any difference.
+    # re-derives every Family from its oracle and fails on any difference.
     evidence_category: EvidenceCategory,
     observation_scope: ObservationScope = ObservationScope.NOT_ASSESSED,
 ) -> EvidenceFamily:
@@ -202,7 +321,6 @@ def _family(
         id=family_id,
         property=property,
         owner="E3",
-        category=category,
         triggers=(f"{trigger_prefix}/**", *extra_triggers),
         evidence_category=evidence_category,
         observation_scope=observation_scope,
@@ -222,6 +340,7 @@ def _family(
                 for selector in assessment_selectors
             ),
             *(_member(selector, MemberRole.WIRING) for selector in wiring),
+            *(_member(selector, MemberRole.NON_VACUITY) for selector in non_vacuity),
             *(
                 _member(selector, deselected_markers=("process",))
                 for selector in process_selectors
@@ -233,6 +352,31 @@ def _family(
                 for selector in process_non_vacuity
             ),
         ),
+    )
+
+
+def _drill_family(
+    family_id: str, module: str, prop: str, scripts: tuple[str, ...]
+) -> EvidenceFamily:
+    """One drill module as one Family (BL-147 AP-3), `process`-marked evidence."""
+    return EvidenceFamily(
+        schema_version=SCHEMA_VERSION,
+        id=family_id,
+        property=prop + _DRILL_PROPERTY_TAIL,
+        owner="E3",
+        evidence_category=EvidenceCategory.DEVINFRA,
+        # The drills observe only a `tmp_path` mirror of
+        # `drill_harness.MIRRORED_MODULES`; `test_mirror_parity` proves the list
+        # stays closed inside `Gepetto/E3/`.
+        observation_scope=ObservationScope.BOUNDED,
+        triggers=tuple(dict.fromkeys((module, *_DRILL_COMMON, *scripts))),
+        # D26: marker-exempt evidence needs a complete edge, and the triggers are
+        # exactly what the module drives.
+        edge_quality=EdgeQuality.DERIVABLE_COMPLETE,
+        fallback="OWNER:E3",
+        semantic_proof_required=True,
+        non_vacuity_required=False,
+        members=(_member(module, deselected_markers=("process",)),),
     )
 
 
@@ -282,7 +426,6 @@ def scoped_families() -> tuple[EvidenceFamily, ...]:
         _family(
             "assessment.evaluation_pipeline",
             "The assessment pipeline turns declared evals into recorded, scored, comparable baselines: discovery, adapter projection, scoring and inventory are one contract.",
-            "evaluation_pipeline",
             "Gepetto/E3/assessment",
             # BL-138 AP-3b wave 2. `assessment.contracts` in `catalog.py` names
             # three files of this tree explicitly and covers 37 of its 191 nodes;
@@ -303,15 +446,19 @@ def scoped_families() -> tuple[EvidenceFamily, ...]:
             # itself, so a root lock move is a statement about packages this tree
             # also runs on: it re-runs this evidence, and the lock-parity tripwire
             # in `dev.dependency_surface_preflight` refuses a divergence.
-            extra_triggers=("uv.lock",),
-                    # BL-138 AP-10 WO-A. Neither region reaches `Gepetto/E3/assessment/`, and this Family's own
-            # tests import product modules. Unclassifiable is CROSS (6.7).
-            evidence_category=EvidenceCategory.CROSS,
+            extra_triggers=("uv.lock", *ASSESSMENT_PRODUCT_IMPORTS),
+            # BL-147 AP-2 (R-A). Was CROSS by the two-region fail-closed default
+            # (BL-138 AP-10 WO-A). The oracle runs in the Assessment world and
+            # asserts Assessment behaviour; the product modules it consumes are
+            # reach triggers above, not a second protected domain (P6).
+            # REPO_WIDE: the refutation detector sees tree walks (`rglob`) in its
+            # evidence (`inspect_adapter.py`, `inventory.py`).
+            evidence_category=EvidenceCategory.ASSESSMENT,
+            observation_scope=ObservationScope.REPO_WIDE,
         ),
         _family(
             "e3.comms_harness_capture",
             "The comms harness captures, tokenizes and diffs a real S1/M2/worker exchange without changing what it observes.",
-            "comms_harness_capture",
             "Gepetto/E3/comms_harness",
             # BL-138 AP-3b wave 2. All 106 nodes were unowned and all 11 tracked
             # files unmapped. Registered here rather than by widening the fenced
@@ -322,73 +469,40 @@ def scoped_families() -> tuple[EvidenceFamily, ...]:
             # producer -- so it needs no library-surface Family either. No marker
             # on any of its 106 nodes.
             ("Gepetto/E3/comms_harness",),
-                    # BL-138 AP-10 WO-A. Same shape as the assessment tree: reached by neither the shipped
-            # launchers nor the gate drivers.
-            evidence_category=EvidenceCategory.CROSS,
+            extra_triggers=COMMS_HARNESS_PRODUCT_IMPORTS,
+            # BL-147 AP-2 (R-A). Was CROSS by the two-region fail-closed default.
+            # Offline measurement tooling (BL-123 phase A): its property is
+            # capture fidelity, a dev-tooling property. Where
+            # `tests/test_comms_harness.py` protects product it already does so
+            # as a member of `m2.component_journey` and `m2.worker_policy_actions`.
+            # BOUNDED: the refutation detector finds no repository read.
+            evidence_category=EvidenceCategory.DEVINFRA,
+            observation_scope=ObservationScope.BOUNDED,
         ),
+        *(_drill_family(*spec) for spec in DRILL_FAMILIES),
         _family(
-            "dev.lifecycle_drill_surface",
-            "Lane-lifecycle drills reproduce every guarded git state in disposable repositories built under tmp_path from a partial mirror of the lane root, observing nothing outside that mirror and never touching live lane state.",
-            "lifecycle_drill_surface",
+            "dev.session_write_boundary",
+            "No test session writes outside its basetemp: the executor brackets every batch of every provider with a snapshot of the declared state roots -- every Gepetto/**/data directory by logical content and the three %TEMP% quality roots by entry -- and BLOCKS a batch that changed one, or whose snapshot could not be taken.",
+            # The same prefix the drill Families' modules live under: every edit
+            # there could introduce a stray write, so it re-runs the proof that
+            # the bracket still decides. `execution.py` is where the bracket is.
             "Gepetto/E3/tests",
-            (),
-            # D26/E2. Every module here is `process`-marked at module level, so a
-            # file member declares the marker and attests exactly what it executes
-            # -- the D22-b condition. The glob trigger still covers the whole
-            # directory, which is the completeness the marker requires: any edit
-            # under this prefix triggers this Family and the drills really run.
-            #
-            # BL-138 AP-10 WO-C replaced the single `Gepetto/E3/tests` directory
-            # member with this enumeration. The directory member was the honest
-            # shape while one property covered the tree; it stopped being honest
-            # once `test_write_boundary.py` was recognised as a repo-wide
-            # observer, because a directory member cannot exclude a file. The
-            # enumeration does not drift silently: `TestDrillTreePartition` below
-            # refuses any node under the prefix that neither Family claims, so a
-            # drill added later fails the catalog suite until it is named here.
-            process_selectors=DRILL_MODULES,
-                    # BL-138 AP-10 WO-A. BOUNDED since WO-C removed the repo-wide observer from its members.
-            # The drills observe only a `tmp_path` mirror of
-            # `drill_harness.MIRRORED_MODULES`, and `test_mirror_parity` proves that
-            # list stays closed inside `Gepetto/E3/`.
+            (WRITE_BOUNDARY_ORACLE,),
+            non_vacuity=(WRITE_BOUNDARY_SENTINEL,),
+            non_vacuity_required=True,
+            extra_triggers=(QUALITY_EXECUTION,),
+            # BL-147 AP-3 NARROW. The child replica that ran the whole `Gepetto`
+            # scope (~280 s, `process`) is retired; both members are unmarked unit
+            # proofs over declared roots under their own tmp_path. BOUNDED: they
+            # observe only that tmp_path -- the repo-wide observation is the
+            # bracket itself, which runs in every batch and is not evidence
+            # anyone can omit.
             evidence_category=EvidenceCategory.DEVINFRA,
             observation_scope=ObservationScope.BOUNDED,
         ),
         _family(
-            "dev.session_write_boundary",
-            "No test session writes outside its basetemp: every file under the live data directories is hashed, the whole development-gate scope is run in a subprocess, and any difference is refused -- an observation of every session repo-wide, not of the drill tree that hosts it.",
-            "session_write_boundary",
-            # The same prefix the drill Family triggers on, deliberately. This
-            # guard observes every session, so every edit that could introduce a
-            # stray write is a reason to re-run it -- and before the split, a
-            # change to any drill module did re-run it, because the drill Family's
-            # directory member swept this file in. Narrowing the trigger to the
-            # guard's own file would have made a drill edit stop running the
-            # guard: a real loss of coverage, which WO-C forbids. Two Families
-            # sharing one prefix is the price of not losing it, and it costs
-            # nothing -- the same 241 nodes execute either way.
-            "Gepetto/E3/tests",
-            (),
-            # `process`-marked and deliberately so: it spawns a full pytest matrix
-            # and costs about as long as the run it observes
-            # (`test_write_boundary.py:47-53`).
-            process_selectors=(WRITE_BOUNDARY_ORACLE,),
-            # The sentinel half is what keeps the oracle from passing vacuously:
-            # it proves the snapshot notices a rewrite and that the data
-            # directories it hashes were discovered at all. Required NON_VACUITY
-            # evidence, enforced at construction (`contracts.py:376-379`).
-            process_non_vacuity=(WRITE_BOUNDARY_SENTINEL,),
-            non_vacuity_required=True,
-                    # BL-138 AP-10 WO-A. The observer WO-C named: it spawns `GATE_SCOPE = ("Gepetto",)` and
-            # `rglob`s every `Gepetto/**/data/` directory
-            # (`test_write_boundary.py:70,100,133`). Never omittable.
-            evidence_category=EvidenceCategory.DEVINFRA,
-            observation_scope=ObservationScope.REPO_WIDE,
-        ),
-        _family(
             "dev.master_guard_hooks",
             "Repository hooks enforce the master guard for real, report activation in self-test mode, and write audit evidence only when they are not self-testing.",
-            "master_guard_hooks",
             ".githooks",
             (),
             # Every member of this Family drives a real hook through a real shell,
@@ -412,14 +526,16 @@ def scoped_families() -> tuple[EvidenceFamily, ...]:
             # Family's file member, and `drill_harness.py` is shared, so losing
             # that would be a real reduction in what a harness change re-proves.
             extra_triggers=(DEV_LANES_HOOKS, DEV_LANES_HARNESS, DRILL_TREE),
-                    # BL-138 AP-10 WO-A. Its `.githooks/**` trigger sits at the repository root, a subtree
-            # holding both regions. Fail-closed.
-            evidence_category=EvidenceCategory.CROSS,
+            # BL-147 AP-2 (R-A). Was CROSS only because `.githooks/**` sits at the
+            # repository root (BL-138 AP-10 WO-A). The hooks guard lane/master
+            # discipline -- a Test Center property. BOUNDED: the drills build
+            # disposable repositories; the refutation detector finds no read.
+            evidence_category=EvidenceCategory.DEVINFRA,
+            observation_scope=ObservationScope.BOUNDED,
         ),
         _family(
             "epoptis.dependency_reporting",
             "Dependency observation, declaration loading, world state, and rendering stay contract-bound and free of observation interference; a lockfile change re-proves declaration truth, lock currency, environment population and interpreter conformity in every uv world, and proves nothing about the consumer impact of the versions it moved.",
-            "dependency_reporting",
             "Gepetto/Epoptis/dependency_reporting",
             # One directory, holding every offline test in the package and no
             # live one. `live_tests/` beside it is triggered by this Family (the
@@ -435,9 +551,15 @@ def scoped_families() -> tuple[EvidenceFamily, ...]:
             # `dev.dependency_surface_preflight`; naming them here too would claim
             # evidence this Family does not hold.
             extra_triggers=LOCKFILES,
-                    # BL-138 AP-10 WO-A. `Gepetto/Epoptis/` is reached by neither closure and its ancestor
-            # `Gepetto/` is mixed.
-            evidence_category=EvidenceCategory.CROSS,
+            # BL-147 AP-2 (R-A). Was CROSS because `Gepetto/Epoptis/` was reached
+            # by neither closure (BL-138 AP-10 WO-A); its launcher
+            # `Invoke-DependencyReport.ps1` is now a devinfra entry root (D-2).
+            # An observation-only reporter protects its own truth; the three
+            # lockfiles are reach triggers. BOUNDED: the refutation detector finds
+            # no repository read -- it reads the lockfiles it triggers on and the
+            # worlds' environments.
+            evidence_category=EvidenceCategory.DEVINFRA,
+            observation_scope=ObservationScope.BOUNDED,
         ),
         # BL-133 AP-4.5 WO-3. The shared persistence framework — the one engine
         # over all three managed DBs (registry, governance, access) — owned no
@@ -460,7 +582,6 @@ def scoped_families() -> tuple[EvidenceFamily, ...]:
         _family(
             "persistence.managed_database_lifecycle",
             "The managed-database lifecycle stays contract-bound end to end: migrations apply linearly, one transaction per file, and never below the SQLite version floor; bootstrap, identity and classification read a DB without mutating it; seed and baseline round-trip only through the export gate; snapshot and recovery restore a verified DB under the MK resilience policy; and every framework connection carries the floor, the FK pragma and the WAL journal mode that the single-file copy paths depend on.",
-            "managed_database_lifecycle",
             "Gepetto/persistence",
             (_PERSISTENCE_TESTS,),
             # BL-138 AP-3c WO-4. `cross.persistence_library_surface` (WO-2) put
@@ -479,7 +600,7 @@ def scoped_families() -> tuple[EvidenceFamily, ...]:
                 "Gepetto/MK/governance/tests/test_baseline_export.py",
                 "Gepetto/MK/governance/tests/test_persistence_integration.py",
             ),
-                    # BL-138 AP-10 WO-A. `Gepetto/persistence/` lies wholly inside the shipped-runtime import
+            # BL-138 AP-10 WO-A. `Gepetto/persistence/` lies wholly inside the shipped-runtime import
             # closure -- the bootstrap spawns `-m Gepetto.persistence`.
             evidence_category=EvidenceCategory.PRODUCT,
         ),
@@ -510,12 +631,11 @@ def scoped_families() -> tuple[EvidenceFamily, ...]:
                 "cache of a real observation and not a fake."
             ),
             owner="E3",
-            category="real_observation",
-            # BL-138 AP-10 WO-A. `Gepetto/Epoptis/` is reached by neither the
-            # shipped-runtime nor the gate-driver import closure, so it resolves
-            # to neither region: fail-closed CROSS, never omitted.
-            evidence_category=EvidenceCategory.CROSS,
-            observation_scope=ObservationScope.NOT_ASSESSED,
+            # BL-147 AP-2 (R-A). Was fail-closed CROSS (neither closure reached
+            # `Gepetto/Epoptis/`). Same reporter, real-host readings: DEVINFRA.
+            # BOUNDED: the refutation detector finds no repository read.
+            evidence_category=EvidenceCategory.DEVINFRA,
+            observation_scope=ObservationScope.BOUNDED,
             triggers=OBSERVATION_MODULES,
             edge_quality=EdgeQuality.DERIVABLE_COMPLETE,
             fallback="OWNER:E3",

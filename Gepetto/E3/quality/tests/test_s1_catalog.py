@@ -23,7 +23,11 @@
 from __future__ import annotations
 
 import importlib.util
+import os
+import subprocess
+import sys
 from dataclasses import replace
+from functools import lru_cache
 from pathlib import Path
 
 import pytest
@@ -48,7 +52,10 @@ from Gepetto.E3.quality import (
     plan_development,
     representative_catalog,
     serialize,
+    trigger_matches,
 )
+from Gepetto.E3.quality.member_coverage import member_selector, selector_matches_nodeid
+from Gepetto.E3.quality.planner import documentation_only
 from Gepetto.E3.quality.tests import (
     assert_boundary_shape,
     assert_catalog_owners,
@@ -70,7 +77,12 @@ EXPECTED_OWNERS = {
     "s1.persistence_bootstrap": "S1",
     "s1.ui_dto_response_shape": "S1",
     "shared.tool_catalog_contract": "S1",
+    "s1.package_surface": "S1",
 }
+
+REPO_ROOT = Path(__file__).resolve().parents[4]
+S1_PREFIX = "Gepetto/EC/file_service/"
+S1_ROOT = "Gepetto/EC/file_service"
 
 
 def context() -> ExecutionContext:
@@ -301,12 +313,15 @@ class TestRelocation:
         }
         assert sweep <= set(plan.triggered_family_ids)
         # BL-138 AP-3c WO-5: the sweep is no longer the whole triggered set. A
-        # catalog module IS a change to the evidence engine, and
-        # `dev.quality_engine_surface` triggers on the engine's own prefix, so it
-        # is claimed here on its own merit rather than by the sweep. Asserted as
-        # an exact difference, not tolerated: anything else appearing would mean
-        # a Family started matching the catalog modules by accident.
-        assert set(plan.triggered_family_ids) - sweep == {"dev.quality_engine_surface"}
+        # catalog module IS a change to the evidence engine, and since BL-147
+        # AP-3 `dev.quality_catalog` names each catalog module exactly, so it is
+        # claimed here on its own merit rather than by the sweep. Asserted as an
+        # exact difference, not tolerated: anything else appearing would mean a
+        # Family started matching the catalog modules by accident. A module that
+        # does not exist yet (`catalog/new.py`) is named by nothing -- the
+        # planner's CATALOG_CHANGE still sweeps for it.
+        expected = {"dev.quality_catalog"} if path.endswith(".py") and "/catalog/" not in path else set()
+        assert set(plan.triggered_family_ids) - sweep == expected
 
     def test_a_neighbouring_quality_module_is_not_a_catalog_change(self, catalog):
         """The prefix rule stops at the catalog: `catalog_devinfra.py` is one,
@@ -322,8 +337,9 @@ class TestRelocation:
 
 class TestFrozenFamilies:
     def test_exact_family_set_uses_only_architecture_owners(self, catalog):
-        assert len(S1_FAMILY_IDS) == 13
-        assert len(set(S1_FAMILY_IDS)) == 13
+        # 13 -> 14 at BL-147 AP-2: `s1.package_surface`.
+        assert len(S1_FAMILY_IDS) == 14
+        assert len(set(S1_FAMILY_IDS)) == 14
         assert {family_id: catalog.family(family_id).owner for family_id in S1_FAMILY_IDS} == (
             EXPECTED_OWNERS
         )
@@ -337,7 +353,6 @@ class TestFrozenFamilies:
     def test_lane_provenance_is_e3_owned_without_provisional_boundary(self, catalog):
         family = catalog.family("dev.lane_provenance")
         assert family.owner == "E3"
-        assert family.category == "execution_process_integrity"
         assert catalog.boundary("E3").complete is False
         assert catalog.boundary("DevelopmentInfrastructure") is None
         assert all(boundary.owner != "DevelopmentInfrastructure" for boundary in catalog.owner_boundaries)
@@ -355,10 +370,12 @@ class TestFrozenFamilies:
                 evidence_path = selector.split("::", 1)[0]
                 assert Path(evidence_path).is_file(), (family.id, member.id)
 
-    def test_s1_boundary_is_incomplete_and_names_every_s1_owned_family(self, catalog):
+    def test_s1_boundary_is_complete_and_names_every_s1_owned_family(self, catalog):
+        """Complete since BL-147 AP-2 -- earned by `TestS1CompletenessPartition`."""
         boundary = catalog.boundary("S1")
         assert boundary.blocking_family_ids == owner_family_ids(catalog, "S1")
         assert_boundary_shape(catalog, "S1")
+        assert boundary.complete is True
         assert not {
             family_id for family_id in S1_FAMILY_IDS
             if catalog.family(family_id).owner == "M2"
@@ -414,42 +431,48 @@ class TestS1Planning:
             "s1.pending_write_integrity", "s1.workspace_path_containment",
         )
 
-    def test_incomplete_s1_relation_broadens_globally(self, catalog):
+    def test_incomplete_s1_relation_is_owner_contained(self, catalog):
+        """Was GLOBAL over every Family until BL-147 AP-2 made the boundary
+        complete; an INCOMPLETE S1 edge with an `OWNER:S1` fallback now plans
+        S1 owner containment -- blocking plus peer Families, pytest only."""
         path = "Gepetto/EC/file_service/file_ops.py"
         plan = plan_development(changeset(catalog, entry(path)), catalog)
+        boundary = catalog.boundary("S1")
         assert plan.requested_gate is GateLevel.T2
-        assert set(plan.family_ids) == {family.id for family in catalog.families}
+        assert plan.family_ids == tuple(sorted(
+            boundary.blocking_family_ids + boundary.peer_family_ids
+        ))
         assert tuple((reason.code, reason.affected_surface) for reason in plan.reasons) == (
             (ReasonCode.INCOMPLETE_EDGE, path),
         )
-        assert {batch.provider for batch in plan.batches} == {
-            "full_pytest", "pytest_elevated", "node_test", "pytest_assessment"
-        }
-        assert_global_substitution_shape(catalog, plan)
+        assert {batch.provider for batch in plan.batches} == {"pytest"}
 
     def test_owner_containment_requires_complete_s1_boundary(self, catalog):
+        """The red half, kept: the same catalog with `complete=False` falls back
+        to GLOBAL, so the containment above is bought by the flag alone."""
         path = "Gepetto/EC/file_service/known_owner_neighbor.py"
-        incomplete = plan_development(changeset(catalog, entry(path)), catalog)
-        assert set(incomplete.family_ids) == {family.id for family in catalog.families}
-        complete_catalog = EvidenceCatalog(
-            1,
-            catalog.families,
-            catalog.provider_contexts,
-            tuple(
-                replace(boundary, complete=True) if boundary.owner == "S1" else boundary
-                for boundary in catalog.owner_boundaries
-            ),
-            catalog.irrelevant_surfaces,
-            catalog.machine_consumed_documents,
-        )
-        contained = plan_development(
-            changeset(complete_catalog, entry(path)), complete_catalog
-        )
-        boundary = complete_catalog.boundary("S1")
+        contained = plan_development(changeset(catalog, entry(path)), catalog)
+        boundary = catalog.boundary("S1")
         assert contained.family_ids == tuple(sorted(
             boundary.blocking_family_ids + boundary.peer_family_ids
         ))
         assert {batch.provider for batch in contained.batches} == {"pytest"}
+        incomplete_catalog = EvidenceCatalog(
+            1,
+            catalog.families,
+            catalog.provider_contexts,
+            tuple(
+                replace(item, complete=False) if item.owner == "S1" else item
+                for item in catalog.owner_boundaries
+            ),
+            catalog.irrelevant_surfaces,
+            catalog.machine_consumed_documents,
+        )
+        incomplete = plan_development(
+            changeset(incomplete_catalog, entry(path)), incomplete_catalog
+        )
+        assert set(incomplete.family_ids) == {family.id for family in catalog.families}
+        assert_global_substitution_shape(incomplete_catalog, incomplete)
 
     def test_delete_and_rename_of_mapped_surfaces_remain_covered(self, catalog):
         deleted = plan_development(changeset(
@@ -475,6 +498,150 @@ class TestS1Planning:
         assert renamed.family_ids == (
             "s1.pending_write_integrity", "s1.workspace_path_containment",
         )
+
+
+@lru_cache(maxsize=1)
+def _s1_collected() -> frozenset[str]:
+    """Every node id pytest collects under the prefix, measured not parsed."""
+    completed = subprocess.run(
+        [sys.executable, "-m", "pytest", "--collect-only", "-q",
+         "-p", "no:cacheprovider", S1_ROOT],
+        cwd=str(REPO_ROOT), capture_output=True, text=True, check=False,
+        env={**os.environ, "PYTHONPATH": str(REPO_ROOT)},
+    )
+    nodes = frozenset(
+        line.strip().replace("\\", "/")
+        for line in completed.stdout.splitlines()
+        if "::" in line and not line.startswith(" ")
+    )
+    assert nodes, "collected no nodes under " + S1_ROOT + "\nstdout:\n" + completed.stdout[-2000:]
+    return nodes
+
+
+def _s1_tracked() -> tuple[str, ...]:
+    completed = subprocess.run(
+        ["git", "ls-files", "--", S1_PREFIX],
+        cwd=str(REPO_ROOT), capture_output=True, text=True, check=True,
+    )
+    return tuple(
+        line.strip().replace("\\", "/")
+        for line in completed.stdout.splitlines() if line.strip()
+    )
+
+
+class TestS1CompletenessPartition:
+    """Why the S1 boundary may carry `complete=True` (BL-147 AP-2, census 6.3).
+
+    The same two-directional partition `test_m2_catalog.py::TestM2Completeness
+    Partition` proves for M2, measured rather than declared:
+
+      * nothing owned is unmapped -- every git-tracked path under the prefix
+        matches a trigger of a Family the boundary blocks on or names as a peer;
+      * nothing collected is unowned -- every pytest node under the prefix is
+        picked up by a required member of one of those Families.
+
+    The difference from M2 is the peers. S1 hosts the transport for M2's
+    governance enforcement, and the evidence of that enforcement -- 102 nodes in
+    five files -- is M2's by property (P5), so the partition holds only over
+    blocking AND peer Families. The peer set is proved minimal below: each peer is
+    load-bearing, so the boundary cannot quietly accumulate borrowed coverage.
+    """
+
+    @staticmethod
+    def _families(catalog):
+        boundary = catalog.boundary("S1")
+        return tuple(
+            catalog.family(fid)
+            for fid in boundary.blocking_family_ids + boundary.peer_family_ids
+        )
+
+    @staticmethod
+    def _unmapped(catalog, families) -> list[str]:
+        triggers = [t for f in families for t in f.triggers]
+        return [
+            path for path in _s1_tracked()
+            if not documentation_only(catalog, path)
+            and not any(trigger_matches(trigger, path) for trigger in triggers)
+            # The planner handles conftest by name (GLOBAL_TEST_INFRA_CHANGE),
+            # exactly as the M2 proof excludes it.
+            and not path.endswith("/conftest.py")
+        ]
+
+    @staticmethod
+    def _unowned(families) -> list[str]:
+        selectors = [
+            member_selector(member.id)
+            for family in families
+            for member in family.members
+            if member.required and member.provider == "pytest"
+        ]
+        return sorted(
+            node for node in _s1_collected()
+            if not any(selector_matches_nodeid(s, node) for s in selectors)
+        )
+
+    def test_the_boundary_claims_completeness(self, catalog):
+        assert catalog.boundary("S1").complete is True
+
+    def test_nothing_owned_is_unmapped(self, catalog):
+        assert _s1_tracked(), "no tracked files under the prefix; the proof would be vacuous"
+        unmapped = self._unmapped(catalog, self._families(catalog))
+        assert unmapped == [], (
+            f"{len(unmapped)} path(s) S1 owns match no Family trigger. Map each one "
+            "in the Family whose property it belongs to, or in `s1.package_surface` "
+            "if it is a package surface:\n" + "\n".join("  " + p for p in unmapped)
+        )
+
+    def test_nothing_collected_is_unowned(self, catalog):
+        unowned = self._unowned(self._families(catalog))
+        assert unowned == [], (
+            f"{len(unowned)} collected node(s) under S1 are owned by no required "
+            f"member: {unowned[:10]}"
+        )
+
+    @pytest.mark.parametrize("peer", sorted(
+        representative_catalog(context()).boundary("S1").peer_family_ids
+    ))
+    def test_every_peer_is_m2_evidence_located_in_s1(self, catalog, peer):
+        """A peer is M2-owned evidence that LIVES under the S1 prefix, never
+        coverage borrowed from elsewhere."""
+        family = catalog.family(peer)
+        assert family.owner == "M2", peer
+        assert all(
+            member_selector(member.id).startswith(S1_PREFIX)
+            for member in family.members if member.required
+        ), peer
+        assert any(trigger.startswith(S1_PREFIX) for trigger in family.triggers), peer
+
+    def test_the_peers_are_load_bearing_together(self, catalog):
+        """Without the peers the partition breaks in both halves. (Individually
+        `m2.displaced_s1_evidence` is redundant with the other three -- WO-2-B
+        measured it -- and stays a peer by the PL ruling: it is the Family whose
+        property states that S1-located evidence protects M2 enforcement.)"""
+        blocking = tuple(
+            catalog.family(fid) for fid in catalog.boundary("S1").blocking_family_ids
+        )
+        assert self._unmapped(catalog, blocking)
+        assert self._unowned(blocking)
+
+    def test_the_peers_are_the_census_set_and_the_m2_only_nodes_stay_m2(self, catalog):
+        boundary = catalog.boundary("S1")
+        assert boundary.peer_family_ids == (
+            "governance.ops_authorization",
+            "governance.session_approval_poll",
+            "m2.displaced_s1_evidence",
+            "m2.identity_binding",
+        )
+        s1_only = self._unowned(tuple(catalog.family(f) for f in boundary.blocking_family_ids))
+        # Census 6.2: exactly these five files, 102 nodes, owned by M2 alone.
+        assert {node.split("::", 1)[0] for node in s1_only} == {
+            S1_PREFIX + "tests/test_client_settings.py",
+            S1_PREFIX + "tests/test_denied_failure_class.py",
+            S1_PREFIX + "tests/test_identity_resolver.py",
+            S1_PREFIX + "tests/test_ops_authz.py",
+            S1_PREFIX + "tests/test_ops_sessions_wire.py",
+        }
+        assert len(s1_only) == 102
 
 
 class TestCatalogValidation:

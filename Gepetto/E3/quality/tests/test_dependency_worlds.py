@@ -240,9 +240,11 @@ class TestPlanningAcrossWorlds:
     def test_an_assessment_lock_change_plans_only_its_declared_evidence(self, catalog):
         result = plan(catalog, "Gepetto/E3/assessment/uv.lock")
         assert result.requested_gate is GateLevel.T1
+        # BL-147 AP-3: plus the P6 lock-parity oracle, which an Assessment lock
+        # moving on its own is exactly what breaks.
         assert result.family_ids == (
-            "assessment.evaluation_pipeline", "dev.dependency_surface_preflight",
-            "epoptis.dependency_reporting",
+            "assessment.evaluation_pipeline", "cross.world_lock_parity",
+            "dev.dependency_surface_preflight", "epoptis.dependency_reporting",
         )
         assert result.reasons == ()
         assert not any(batch.provider == "full_pytest" for batch in result.batches)

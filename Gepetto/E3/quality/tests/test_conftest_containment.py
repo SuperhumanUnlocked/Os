@@ -57,6 +57,8 @@ from Gepetto.E3.quality.member_coverage import member_selector
 
 M2_CONFTEST = "Gepetto/M2/tests/conftest.py"
 REGISTRY_CONFTEST = "Gepetto/EC/registry/tests/conftest.py"
+# BL-147 AP-2: S1 earned `complete=True`, so its conftest is contained too.
+S1_CONFTEST = "Gepetto/EC/file_service/tests/conftest.py"
 # BL-152 shape: a new package ships its own conftest.
 NEW_M2_CONFTEST = "Gepetto/M2/newpkg/tests/conftest.py"
 
@@ -132,6 +134,7 @@ class TestCompleteOwnerContains:
         (NEW_M2_CONFTEST, "M2", ChangeKind.ADDED),
         (M2_CONFTEST, "M2", ChangeKind.DELETED),
         (REGISTRY_CONFTEST, "EC.Registry", ChangeKind.MODIFIED),
+        (S1_CONFTEST, "S1", ChangeKind.MODIFIED),
     ))
     def test_the_owner_contains_it(self, catalog, path, owner, kind):
         boundary = catalog.boundary(owner)
@@ -153,7 +156,7 @@ class TestCompleteOwnerContains:
         assert providers(result) == {"pytest"} | world
         assert reasons(result) == ((ReasonCode.INCOMPLETE_EDGE, path),)
 
-    @pytest.mark.parametrize("path", (M2_CONFTEST, REGISTRY_CONFTEST))
+    @pytest.mark.parametrize("path", (M2_CONFTEST, REGISTRY_CONFTEST, S1_CONFTEST))
     def test_every_selector_under_the_directory_is_executed(self, catalog, path):
         """The soundness half. Any required pytest selector of ANY Family that
         lies under the conftest's directory is bound by the contained plan,
@@ -207,7 +210,6 @@ class TestEverythingElseStaysGlobal:
         assert_global(catalog, plan(catalog, path), path, ReasonCode.GLOBAL_TEST_INFRA_CHANGE)
 
     @pytest.mark.parametrize("path", (
-        "Gepetto/EC/file_service/tests/conftest.py",
         "Gepetto/E3/devtools/tests/conftest.py",
         "Gepetto/Epoptis/dependency_reporting/tests/conftest.py",
     ))

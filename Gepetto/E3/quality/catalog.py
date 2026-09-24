@@ -48,6 +48,7 @@ from .catalog_shared import (
 )
 from .contracts import (
     SCHEMA_VERSION,
+    Disposition,
     EdgeQuality,
     EvidenceCategory,
     EvidenceFamily,
@@ -386,7 +387,6 @@ def _family(
     family_id: str,
     property: str,
     owner: str,
-    category: str,
     triggers: tuple[str, ...],
     edge_quality: EdgeQuality,
     members: tuple[EvidenceMember, ...],
@@ -401,7 +401,6 @@ def _family(
         id=family_id,
         property=property,
         owner=owner,
-        category=category,
         evidence_category=evidence_category,
         observation_scope=observation_scope,
         triggers=triggers,
@@ -422,7 +421,6 @@ def _assessment_families() -> tuple[EvidenceFamily, ...]:
             "assessment.contracts",
             "Assessment V1 subjects, tasks, and results remain closed, deterministic, and exactly identity-bound.",
             "E3",
-            "assessment_contracts",
             (
                 "Gepetto/E3/assessment/__init__.py",
                 "Gepetto/E3/assessment/contracts.py",
@@ -432,12 +430,13 @@ def _assessment_families() -> tuple[EvidenceFamily, ...]:
             # BL-147 AP-1b: runs in the Assessment dependency world.
             (_assessment_member(contract_tests),),
             fallback="OWNER:E3",
-            # BL-138 AP-10 WO-A. `CROSS` by fail-closed default, not by choice:
-            # nothing under `Gepetto/E3/assessment/` is reached by either the
-            # shipped launchers or the gate drivers, so the tree resolves to
-            # neither region -- while this Family's own test imports product
-            # modules. Unclassifiable is `CROSS` (6.7), so it is never omitted.
-            evidence_category=EvidenceCategory.CROSS,
+            # BL-147 AP-2 (R-A). Was `CROSS` by the two-region fail-closed default
+            # (BL-138 AP-10 WO-A): the tree resolved to neither region. Its
+            # oracle runs in the Assessment world and protects Assessment
+            # contracts only, so the domain is ASSESSMENT (P5/P6). BOUNDED: the
+            # refutation detector finds no repository read in its evidence.
+            evidence_category=EvidenceCategory.ASSESSMENT,
+            observation_scope=ObservationScope.BOUNDED,
         ),
     )
 
@@ -506,7 +505,7 @@ def _ui_families() -> tuple[EvidenceFamily, ...]:
     }
     return tuple(
         _family(
-            "ec_ui." + key, prop, UI_OWNER, "ui_" + key,
+            "ec_ui." + key, prop, UI_OWNER,
             tuple(UI_PREFIX + path for path, (_kind, affected, _reason) in UI_PATHS.items() if key in affected),
             EdgeQuality.EXPLICIT,
             (
@@ -517,11 +516,68 @@ def _ui_families() -> tuple[EvidenceFamily, ...]:
                   if key in ("runtime", "behavior") else ()),
             ),
             fallback="OWNER:" + UI_OWNER,
-            # Product behavior plus the required E3 boundary oracle: structurally
-            # CROSS, never eligible for a Stage-5 devinfra omission.
-            evidence_category=EvidenceCategory.CROSS,
+            # BL-147 AP-2 (R-A). The ORACLE is the node_test suite -- product
+            # behaviour. The E3 `TestBoundaryProof` member is WIRING (a UI path
+            # change re-proves the partition); two oracles bundled were never one
+            # oracle spanning two domains, so the domain is PRODUCT (P5/P6).
+            evidence_category=EvidenceCategory.PRODUCT,
         )
         for key, prop in properties.items()
+    )
+
+
+# BL-147 AP-2 (WO-2-A census, PL rulings 2026-09-23). The one declaration of every
+# Family's architecture disposition that is not KEEP. A record, not planner input:
+# RECLASSIFY is already applied to `evidence_category`; SPLIT and NARROW are the
+# reshaping AP-3 owes. An id here that names no live Family refuses the catalog.
+FAMILY_DISPOSITIONS: dict[str, Disposition] = {
+    **dict.fromkeys(
+        (
+            "assessment.contracts",
+            "assessment.evaluation_pipeline",
+            "cross.ui_endpoint_dto_discipline",
+            "dev.master_guard_hooks",
+            "e3.comms_harness_capture",
+            "ec_ui.behavior",
+            "ec_ui.completion",
+            "ec_ui.pending",
+            "ec_ui.runtime",
+            "epoptis.dependency_reporting",
+            "epoptis.real_observation_contract",
+        ),
+        Disposition.RECLASSIFY,
+    ),
+    # Applied in BL-147 AP-3. A SPLIT whose parent survives keeps the record
+    # (`cross.world_lock_parity` left this one); a parent that was dissolved --
+    # `dev.lifecycle_drill_surface` into the eight `dev.drill_*` Families,
+    # `dev.quality_engine_surface` into the five `dev.quality_*` ones -- leaves
+    # the catalog with its record, and its successors are KEEP. RETIRE likewise:
+    # `cross.target_smoke` is gone.
+    "dev.dependency_surface_preflight": Disposition.SPLIT,
+    "dev.integration_candidate_state_machine": Disposition.NARROW,
+    "dev.session_write_boundary": Disposition.NARROW,
+}
+
+# BL-147 AP-2 S1 partition (census 6.2). The S1-located evidence of M2 governance
+# enforcement stays M2-owned (P5: the oracle protects M2 policy that S1 only
+# hosts); these four M2 Families are the minimal set claiming its seven paths and
+# all 102 of its nodes, so the S1 boundary names them as peers.
+S1_BOUNDARY_PEERS: tuple[str, ...] = (
+    "governance.ops_authorization",
+    "governance.session_approval_poll",
+    "m2.displaced_s1_evidence",
+    "m2.identity_binding",
+)
+
+
+def _with_dispositions(families: tuple[EvidenceFamily, ...]) -> tuple[EvidenceFamily, ...]:
+    unknown = sorted(set(FAMILY_DISPOSITIONS) - {family.id for family in families})
+    if unknown:
+        raise ContractError(f"FAMILY_DISPOSITIONS names no live Family: {unknown}")
+    return tuple(
+        replace(family, disposition=FAMILY_DISPOSITIONS[family.id])
+        if family.id in FAMILY_DISPOSITIONS else family
+        for family in families
     )
 
 
@@ -535,7 +591,7 @@ def representative_catalog(required_context: ExecutionContext) -> EvidenceCatalo
     shared_families = cross_domain_families()
     ec_bootstrap_families = bootstrap_families()
     ec_capability_families = capability_families()
-    all_families = (
+    all_families = _with_dispositions(
         families + m2_families + dev_families + assessment_families
         + directory_scoped + shared_families + ec_bootstrap_families
         + ec_capability_families + _ui_families()
@@ -586,9 +642,12 @@ def representative_catalog(required_context: ExecutionContext) -> EvidenceCatalo
             ),
         ),
         owner_boundaries=(
+            # BL-147 AP-2 (census 6.3). Complete on the same footing as M2: a
+            # two-directional partition, measured, over blocking AND peer
+            # Families -- tests/test_s1_catalog.py::TestS1CompletenessPartition.
             OwnerBoundary(
                 "S1", ("Gepetto/EC/file_service/",),
-                s1_blocking, (), False,
+                s1_blocking, S1_BOUNDARY_PEERS, True,
             ),
             # BL-138 AP-3d, PL ruling E4: the first non-bootstrap, non-capability
             # boundary to earn `complete=True`. It is earned on the same footing

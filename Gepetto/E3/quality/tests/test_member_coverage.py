@@ -202,7 +202,6 @@ def two_member_catalog():
         "bounded.pair",
         "pair coverage",
         "E3",
-        "member_coverage",
         EvidenceCategory.DEVINFRA,
         ObservationScope.BOUNDED,
         ("pair.py",),

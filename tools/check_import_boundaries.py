@@ -22,7 +22,15 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import grimp  # noqa: E402
 
-BASELINE = {"total": 99, "forbidden": 10, "cycles": 10,
+# total 99 -> 106 at BL-147 AP-2 WO-2-B (PL ruling F-3): the seven Assessment -> EC/MK consumer
+# edges -- inspect_adapter -> EC.file_service.adapters.http_adapter, EC.workerbee.tool_result_projection,
+# MK.governance.testing; inventory -> EC.workerbee.{result_envelope,tool_schema}; method_v2_summary ->
+# EC.registry.{launch_schema,tooling} (84702abc, 3a51c290).
+# 106 -> 110 at BL-147 AP-3 WO-3-A (PL ruling F-3): EC.registry.manifest_ingest, EC.router.config.loader,
+# M2.service -> config.yaml_strict (BL-152, 9189169b) and M2.flow.operation_router ->
+# EC.contracts.domains.fileops (BL-159, 63d9b30f). The pinned cells are untouched. Since the same WO
+# this check is gate evidence (Gepetto/E3/devtools/tests/test_import_boundaries.py, dev.ownership_ratchet).
+BASELINE = {"total": 110, "forbidden": 10, "cycles": 10,
             "cells": {("EC", "MK"): 9, ("MK", "EC"): 1, ("E3", "M2"): 2,
                       ("EC", "M2"): 16, ("M2", "MK"): 1}}
 FORBIDDEN, DEV_AGENTS = (("MK", "EC"), ("EC", "MK")), "Gepetto.EC.device_agents"

@@ -85,7 +85,8 @@ The known limits, all deliberate and all fail-closed:
   * **The contracts package is a capability that is also a library**, and by far
     the most consumed one: 8 of its 9 source modules are imported from outside
     the root. Five of the eight are already triggers of existing cross-domain
-    Families (`cross.tool_catalog`, `cross.capability_manifest`,
+    Families (`cross.tool_catalog`, `cross.capability_manifest` -- merged into
+    `shared.tool_catalog_contract` by BL-147 AP-2 --
     `cross.governance_diagnostics`, `cross.failure_vocabulary`,
     `shared.input_bound_parity`), so the boundary does not cut their consumers
     off. The remaining three — `__init__.py`, `domains/__init__.py` and
@@ -173,7 +174,7 @@ CAPABILITY_PREFIXES: dict[str, str] = {
 
 
 def _capability_family(
-    family_id: str, owner: str, category: str, root: str, prop: str,
+    family_id: str, owner: str, root: str, prop: str,
     *,
     wiring: tuple[str, ...] = (),
 ) -> EvidenceFamily:
@@ -206,7 +207,6 @@ def _capability_family(
         id=family_id,
         property=prop,
         owner=owner,
-        category=category,
         evidence_category=EvidenceCategory.PRODUCT,
         # BL-138 AP-10 WO-A. Every Family this module builds is shipped-runtime
         # evidence: each one's triggers and member evidence lie wholly inside the
@@ -249,7 +249,6 @@ def capability_families() -> tuple[EvidenceFamily, ...]:
         _capability_family(
             "ec_registry.instance_lifecycle_authority",
             REGISTRY_OWNER,
-            "instance_lifecycle_authority",
             REGISTRY_ROOT,
             "The Registry is the single enforcing writer of runtime instance "
             "identity and lifecycle status: membership, transitions, idempotency "
@@ -308,7 +307,6 @@ def capability_families() -> tuple[EvidenceFamily, ...]:
         _capability_family(
             "ec_router.runtime_orchestration",
             ROUTER_OWNER,
-            "runtime_orchestration",
             ROUTER_ROOT,
             "The Router turns runtime configuration and API requests into "
             "deterministic orchestration decisions: profile resolution, launch "
@@ -318,7 +316,6 @@ def capability_families() -> tuple[EvidenceFamily, ...]:
         _capability_family(
             "config.runtime_configuration_contract",
             CONFIG_OWNER,
-            "runtime_configuration_contract",
             CONFIG_ROOT,
             "Runtime configuration loading obeys declared precedence, validates "
             "against its schema, and resolves every declared environment key to "
@@ -327,7 +324,6 @@ def capability_families() -> tuple[EvidenceFamily, ...]:
         _capability_family(
             "ec_workerbee.tool_execution_contract",
             WORKERBEE_OWNER,
-            "tool_execution_contract",
             WORKERBEE_ROOT,
             "WorkerBee projects the canonical tool catalogue into worker calls "
             "and projects worker results back: the schema it exposes, the subset "
@@ -337,7 +333,6 @@ def capability_families() -> tuple[EvidenceFamily, ...]:
         _capability_family(
             "ec_device_agents.target_launch_contract",
             DEVICE_AGENTS_OWNER,
-            "target_launch_contract",
             DEVICE_AGENTS_ROOT,
             "The device agent turns a qualified launch request into a target "
             "operation: spec resolution, override validation and failure "
@@ -358,7 +353,6 @@ def capability_families() -> tuple[EvidenceFamily, ...]:
         _capability_family(
             "ec_profiles.desired_release_convergence",
             PROFILES_OWNER,
-            "desired_release_convergence",
             PROFILES_ROOT,
             "The profile reconciler is the single converger of Registry truth "
             "onto devices: the client universe is exactly bindings u EC, a "
@@ -384,7 +378,6 @@ def capability_families() -> tuple[EvidenceFamily, ...]:
         _capability_family(
             "mk.governance_authority",
             MK_OWNER,
-            "governance_authority",
             MK_ROOT,
             "MK governance is the single authority for client identity, "
             "bindings, approvals and their reconstruction: every stored decision "
@@ -394,7 +387,6 @@ def capability_families() -> tuple[EvidenceFamily, ...]:
         _capability_family(
             "ec_contracts.declaration_authority",
             CONTRACTS_OWNER,
-            "declaration_authority",
             CONTRACTS_ROOT,
             "The contracts package is the single declaration authority for tool, "
             "domain, capability, governance and failure vocabulary: what it "
@@ -403,7 +395,6 @@ def capability_families() -> tuple[EvidenceFamily, ...]:
         _capability_family(
             "ec_mainhost_lifecycle.process_lifecycle_authority",
             MAINHOST_LIFECYCLE_OWNER,
-            "process_lifecycle_authority",
             MAINHOST_LIFECYCLE_ROOT,
             "MainHost lifecycle authority observes physical presence and ownership "
             "as separate axes, serializes mutating operations through one "

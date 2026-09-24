@@ -103,7 +103,6 @@ def family(
         family_id,
         f"property:{family_id}",
         "E3",
-        "integration_test",
         EvidenceCategory.DEVINFRA,
         ObservationScope.BOUNDED,
         (trigger,),

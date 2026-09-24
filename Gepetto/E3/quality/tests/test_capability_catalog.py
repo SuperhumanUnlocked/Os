@@ -530,7 +530,13 @@ class TestContainment:
         # Containing a Registry change by running the Router suite is the cost
         # this registration exists to remove.
         registry = plan_for(catalog, [f"{CAPABILITY_PREFIXES[REGISTRY_OWNER]}store.py"])
-        assert set(registry.family_ids) == {"ec_registry.instance_lifecycle_authority"}
+        # BL-147 AP-2 (F-2): `store.py` is one of the root modules the Assessment
+        # tree imports, so it also reaches the Assessment Family by an exact
+        # trigger. That is a declared cross-domain reach edge, not a second EC
+        # boundary; no other capability is selected.
+        assert set(registry.family_ids) == {
+            "ec_registry.instance_lifecycle_authority", "assessment.evaluation_pipeline",
+        }
 
 
 class TestCrossDomainOracleSurvives:

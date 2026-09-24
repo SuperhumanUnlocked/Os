@@ -291,8 +291,12 @@ class TestNarrowingNeverDeletesRetainedEvidence:
         omissible = set(omissible_family_ids(
             catalog, {"ec_bootstrap.start_decision_core"}
         ))
+        # BL-147 AP-3: the drill surface is eight Families, each omissible.
+        from Gepetto.E3.quality.catalog_scoped import DRILL_FAMILIES
+
         for family_id in (
-            "dev.lifecycle_drill_surface", "dev.integration_candidate_state_machine",
+            *(spec[0] for spec in DRILL_FAMILIES),
+            "dev.integration_candidate_state_machine",
         ):
             family = catalog.family(family_id)
             assert family.evidence_category is EvidenceCategory.DEVINFRA
@@ -434,8 +438,13 @@ class TestTheValidatorAcceptsAndRechecksAnOmission:
         plan = t3(catalog, PRODUCT_CANDIDATE)
         forged = self._rebuild(plan, reasons=tuple(sorted(
             plan.reasons + (
-                # a `cross` Family, which 6.7 never permits omitting
-                PlanReason(ReasonCode.DEVINFRA_ONLY_OMITTED, "dev.master_guard_hooks"),
+                # a REPO_WIDE devinfra Family, which 6.7 never permits omitting.
+                # (Was `dev.master_guard_hooks` while it was `cross`; BL-147 AP-2
+                # made it bounded devinfra, so a product-only candidate now omits
+                # it legitimately.)
+                # (`dev.session_write_boundary` too since AP-3 made it bounded;
+                # the preflight is REPO_WIDE and so never eligible.)
+                PlanReason(ReasonCode.DEVINFRA_ONLY_OMITTED, "dev.dependency_surface_preflight"),
             ),
             key=lambda item: item.sort_key(),
         )))

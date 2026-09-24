@@ -205,12 +205,18 @@ class EdgeQuality(_ClosedEnum):
 
 
 class EvidenceCategory(_ClosedEnum):
-    """`master.md` 6.7's evidence category. Structurally derived, never a label.
+    """The evidence domain of a Family. Structurally derived, never a label.
 
-    Distinct from `EvidenceFamily.category`, which is an older free-form topical
-    slug (84 distinct values over 88 Families, equal to the id suffix in 76 of
-    them) and keeps its meaning untouched. The two are unrelated; the name
-    collision is historical and was measured at BL-138 AP-10 WO-1 (F138-12).
+    BL-147 AP-2 (PL ruling 2026-09-23): three domains -- `product` (Gepetto
+    runtime), `devinfra` (Test Center, lane tooling, dev tooling) and
+    `assessment` (the Assessment Center and its dependency world) -- plus
+    `cross`, the exception bridge for one oracle that necessarily protects more
+    than one domain (P6). The domain follows the Family's ORACLE (P5); a path of
+    another domain that must re-run the Family is a trigger, not a domain.
+    `tests/test_evidence_category.py` re-derives every declaration.
+
+    The legacy free-form `EvidenceFamily.category` slug that shared this name was
+    retired by the same AP (ruling R-E).
 
     `mixed` and `unknown` are deliberately absent: 6.7 says they behave as
     `CROSS`, so the catalog offers no way to spell them and a Family that cannot
@@ -219,7 +225,31 @@ class EvidenceCategory(_ClosedEnum):
 
     PRODUCT = "product"
     DEVINFRA = "devinfra"
+    ASSESSMENT = "assessment"
     CROSS = "cross"
+
+
+class Disposition(_ClosedEnum):
+    """BL-147 AP-2's architecture disposition of a Family (census vocabulary).
+
+    A ruled record of what AP-2 decided for the Family -- `KEEP` when its
+    property, oracle, domain and ownership are internally consistent. It is not
+    read by the planner. `RECLASSIFY` records a domain change already applied;
+    `SPLIT` and `NARROW` name reshaping that AP-3 still owes. `MERGE` and
+    `RETIRE` are spelled for completeness: a merged or retired Family leaves the
+    catalog, so no live Family carries either.
+    """
+
+    KEEP = "KEEP"
+    RECLASSIFY = "RECLASSIFY"
+    SPLIT = "SPLIT"
+    NARROW = "NARROW"
+    MERGE = "MERGE"
+    RETIRE = "RETIRE"
+
+
+#: The domains whose observation scope is assessed (BL-147 AP-2, D-3).
+SCOPED_CATEGORIES = frozenset({EvidenceCategory.DEVINFRA, EvidenceCategory.ASSESSMENT})
 
 
 class ObservationScope(_ClosedEnum):
@@ -238,11 +268,12 @@ class ObservationScope(_ClosedEnum):
 
     `NOT_ASSESSED` is the honest answer for every Family 6.7 includes
     fail-closed anyway. A `PRODUCT` or `CROSS` Family is never omitted whatever
-    it observes, so assessing its scope would decide nothing -- and 61 unchecked
+    it observes, so assessing its scope would decide nothing -- and unchecked
     declarations nobody maintains are worse than one that says so. It is not a
-    default: `__post_init__` refuses `NOT_ASSESSED` on a `DEVINFRA` Family and
-    refuses anything else on the others, so a Family whose category later becomes
-    `DEVINFRA` cannot keep an unassessed scope.
+    default: `__post_init__` refuses `NOT_ASSESSED` on a `DEVINFRA` or
+    `ASSESSMENT` Family (BL-147 AP-2, D-3) and refuses anything else on the
+    others, so a Family whose category later joins either domain cannot keep an
+    unassessed scope.
 
     Declared, not inferred. Detection may **refute** a `BOUNDED` declaration and
     may never grant one: over-declaring `REPO_WIDE` costs an omission and is
@@ -404,7 +435,6 @@ class EvidenceFamily:
     id: str
     property: str
     owner: str
-    category: str
     evidence_category: EvidenceCategory
     observation_scope: ObservationScope
     triggers: tuple[str, ...]
@@ -413,38 +443,43 @@ class EvidenceFamily:
     semantic_proof_required: bool
     non_vacuity_required: bool
     members: tuple[EvidenceMember, ...]
+    # BL-147 AP-2. The ruled architecture disposition of this Family; KEEP unless
+    # `catalog.FAMILY_DISPOSITIONS` names it. Record, not planner input.
+    disposition: Disposition = Disposition.KEEP
 
     def __post_init__(self) -> None:
         require_schema(self.schema_version, contract="EvidenceFamily")
         require_text(self.id, field="family.id")
         require_text(self.property, field="family.property")
         require_text(self.owner, field="family.owner")
-        require_text(self.category, field="family.category")
         if not isinstance(self.evidence_category, EvidenceCategory):
             raise ContractError("family.evidence_category must be an EvidenceCategory")
         if not isinstance(self.observation_scope, ObservationScope):
             raise ContractError("family.observation_scope must be an ObservationScope")
-        # 6.7 lets an omission rest only on a DEVINFRA Family whose oracle stays
-        # inside devinfra. Every other category is fail-closed included whatever
-        # it observes, so assessing its scope decides nothing -- and a
-        # declaration that decides nothing is one nobody maintains. The scope is
-        # therefore assessed exactly where it is load-bearing, and the pairing is
-        # enforced both ways so that a Family which later becomes DEVINFRA cannot
-        # carry an unassessed scope into an omission.
+        if not isinstance(self.disposition, Disposition):
+            raise ContractError("family.disposition must be a Disposition")
+        # 6.7 lets an omission rest only on a Family whose oracle stays inside its
+        # own domain. PRODUCT and CROSS are fail-closed included whatever they
+        # observe, so assessing their scope decides nothing -- and a declaration
+        # that decides nothing is one nobody maintains. The scope is therefore
+        # assessed exactly where it can be load-bearing -- DEVINFRA and, since
+        # BL-147 AP-2 (D-3), ASSESSMENT -- and the pairing is enforced both ways
+        # so that a Family which later joins either domain cannot carry an
+        # unassessed scope into an omission.
         assessed = self.observation_scope is not ObservationScope.NOT_ASSESSED
-        devinfra = self.evidence_category is EvidenceCategory.DEVINFRA
-        if devinfra and not assessed:
+        scoped = self.evidence_category in SCOPED_CATEGORIES
+        if scoped and not assessed:
             raise ContractError(
-                f"family {self.id!r} is devinfra and must declare an observation "
-                f"scope of {ObservationScope.BOUNDED.value!r} or "
-                f"{ObservationScope.REPO_WIDE.value!r}; its scope is what an "
+                f"family {self.id!r} is {self.evidence_category.value} and must "
+                f"declare an observation scope of {ObservationScope.BOUNDED.value!r} "
+                f"or {ObservationScope.REPO_WIDE.value!r}; its scope is what an "
                 f"omission would rest on"
             )
-        if assessed and not devinfra:
+        if assessed and not scoped:
             raise ContractError(
                 f"family {self.id!r} is {self.evidence_category.value} and must "
                 f"declare {ObservationScope.NOT_ASSESSED.value!r}; only a devinfra "
-                f"Family's observation scope can carry an omission"
+                f"or assessment Family's observation scope can carry an omission"
             )
         if not self.triggers or not isinstance(self.triggers, tuple) or not all(
             isinstance(trigger, str) and trigger for trigger in self.triggers
@@ -493,7 +528,7 @@ class EvidenceFamily:
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "category": self.category,
+            "disposition": self.disposition.value,
             "edge_quality": self.edge_quality.value,
             "evidence_category": self.evidence_category.value,
             "fallback": self.fallback,
@@ -513,10 +548,10 @@ class EvidenceFamily:
         item = strict_object(
             value,
             required=(
-                "schema_version", "id", "property", "owner", "category",
+                "schema_version", "id", "property", "owner",
                 "evidence_category", "observation_scope", "triggers",
                 "edge_quality", "fallback", "semantic_proof_required",
-                "non_vacuity_required", "members",
+                "non_vacuity_required", "members", "disposition",
             ),
             contract="EvidenceFamily",
         )
@@ -525,7 +560,6 @@ class EvidenceFamily:
             id=require_text(item["id"], field="family.id"),
             property=require_text(item["property"], field="family.property"),
             owner=require_text(item["owner"], field="family.owner"),
-            category=require_text(item["category"], field="family.category"),
             evidence_category=EvidenceCategory.parse(
                 item["evidence_category"], field="evidence category"
             ),
@@ -548,6 +582,7 @@ class EvidenceFamily:
                 EvidenceMember.from_dict(member)
                 for member in _sequence(item["members"], field="family.members")
             ),
+            disposition=Disposition.parse(item["disposition"], field="disposition"),
         )
 
 

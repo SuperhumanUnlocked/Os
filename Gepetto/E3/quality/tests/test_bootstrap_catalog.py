@@ -94,7 +94,6 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 #: distinction this table exists to hold: a boundary may learn which trees it
 #: owns without claiming to have proven them.
 FENCED_BOUNDARIES = {
-    "S1": (("Gepetto/EC/file_service/",), False),
     "E3": (
         (
             "Gepetto/E3/assessment/",
@@ -111,6 +110,10 @@ FENCED_BOUNDARIES = {
 #: Repaired and promoted, so it is neither fenced nor a capability registration.
 PROMOTED_BOUNDARIES = {
     "M2": (("Gepetto/M2/",), True),
+    # BL-147 AP-2 (PL ruling 2026-09-23): left the fence by being repaired --
+    # same prefix, partition proved over blocking and peer Families in
+    # `test_s1_catalog.py::TestS1CompletenessPartition`.
+    "S1": (("Gepetto/EC/file_service/",), True),
 }
 
 
@@ -506,8 +509,9 @@ class TestNeighbourBoundaryFence:
         # `complete=True` is a promise the planner acts on, so the set of
         # boundaries making it is pinned here and each one owes the
         # two-directional partition proof: EC.Bootstrap in TestCompletenessPartition
-        # below, the seven capabilities in test_capability_catalog.py, and M2 --
-        # promoted in BL-138 AP-3d -- in test_m2_catalog.py.
+        # below, the seven capabilities in test_capability_catalog.py, M2 --
+        # promoted in BL-138 AP-3d -- in test_m2_catalog.py, and S1 -- promoted in
+        # BL-147 AP-2 -- in test_s1_catalog.py.
         complete = {b.owner for b in catalog.owner_boundaries if b.complete}
         assert complete == {
             BOOTSTRAP_OWNER, *CAPABILITY_PREFIXES, *PROMOTED_BOUNDARIES, "EC.UI"

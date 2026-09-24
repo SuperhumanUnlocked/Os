@@ -39,12 +39,20 @@ CATALOG_OWNERS: frozenset[str] = frozenset({
 #: closing its mapped half. This pin is what would have caught it being taken
 #: any other way.
 OWNER_BOUNDARY_SHAPE: dict[str, tuple[int, bool]] = {
-    "S1": (18, False),
+    # BL-147 AP-2: `(18, False)` -> `(18, True)`, taken the same open way M2's
+    # was -- PL ruling 2026-09-23 on a measured two-directional partition over
+    # blocking AND peer Families (`test_s1_catalog.py::TestS1Completeness
+    # Partition`). The count stays 18: `cross.capability_manifest` merged into
+    # `shared.tool_catalog_contract`, `s1.package_surface` joined.
+    "S1": (18, True),
     "M2": (34, True),
     # 27 -> 28 at BL-161 AP-1b for `dev.dev_binary_channel`. Growth of the
     # blocking set is the expected direction; `complete` is the half that may
-    # not move, and it has not.
-    "E3": (28, False),
+    # not move, and it has not. 28 -> 27 at BL-147 AP-2: `dev.child_sequencing`
+    # merged into `dev.shell_python_identity`. 27 -> 39 at BL-147 AP-3: the drill
+    # surface split into eight Families and the engine surface into five
+    # (+11), `cross.world_lock_parity` joined (+1); `complete` untouched.
+    "E3": (39, False),
 }
 
 

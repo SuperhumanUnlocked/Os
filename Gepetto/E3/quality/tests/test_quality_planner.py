@@ -174,6 +174,10 @@ class TestBoundedSelection:
             # BL-138 AP-10 WO-B. One member, and it is the ratchet's own oracle:
             # the Family it belongs to proves ownership of collected nodes, so a
             # changeset naming a `test_*.py` binds it too.
+            # BL-147 AP-3 (F-3): the import-boundary checker is the ratchet's
+            # second member, so a test-module edit runs it too.
+            ("dev.ownership_ratchet",
+             "pytest:Gepetto/E3/devtools/tests/test_import_boundaries.py"),
             ("dev.ownership_ratchet",
              "pytest:Gepetto/E3/devtools/tests/test_ownership_ratchet.py"),
         ] + [
@@ -198,12 +202,14 @@ class TestBoundedSelection:
 
 class TestContainment:
     def test_representative_incomplete_owner_boundary_uses_global_full_pytest(self, catalog):
-        path = "Gepetto/EC/file_service/legacy_internal.py"
+        # E3, not S1: S1 earned `complete=True` in BL-147 AP-2, so E3 is the
+        # representative incomplete owner now.
+        path = "Gepetto/E3/devtools/legacy_internal.py"
         plan = plan_development(changeset(catalog, snapshot_entry(path)), catalog)
         assert plan.requested_gate is GateLevel.T2
         assert set(plan.family_ids) == {family.id for family in catalog.families}
         assert reason_pairs(plan) == ((ReasonCode.INCOMPLETE_EDGE, path),)
-        assert catalog.boundary("S1").complete is False
+        assert catalog.boundary("E3").complete is False
         full = batches_for(plan, "full_pytest")
         assert len(full) == 1
         assert_global_substitution_shape(catalog, plan)
@@ -373,10 +379,11 @@ class TestChangeKindsAndExpansion:
 
 class TestDeterminismAndValidation:
     def test_boundary_completeness_round_trips_and_changes_catalog_digest(self, catalog):
-        complete = with_complete_boundary(catalog, "S1")
+        # E3 since BL-147 AP-2 made S1 complete; any still-incomplete owner shows it.
+        complete = with_complete_boundary(catalog, "E3")
         restored = EvidenceCatalog.from_dict(complete.to_dict())
-        assert catalog.boundary("S1").complete is False
-        assert restored.boundary("S1").complete is True
+        assert catalog.boundary("E3").complete is False
+        assert restored.boundary("E3").complete is True
         assert catalog.digest != complete.digest
         assert serialize(restored) == serialize(complete)
 

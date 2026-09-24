@@ -102,7 +102,6 @@ def family(family_id, trigger, member_id, provider=PYTEST_PROVIDER, *, semantic=
         id=family_id,
         property=f"property:{family_id}",
         owner="E3",
-        category="execution_test",
         evidence_category=EvidenceCategory.DEVINFRA,
         observation_scope=ObservationScope.BOUNDED,
         triggers=(trigger,),
@@ -672,6 +671,7 @@ class TestResultBlock:
         output = tmp_path / "receipt.json"
         failed = SimpleNamespace(
             provider_result=SimpleNamespace(passed=False, detail="FAIL; diagnostic"),
+            state_drift=(),
             to_dict=lambda: {"stub": "receipt"},
         )
         monkeypatch.setattr(
