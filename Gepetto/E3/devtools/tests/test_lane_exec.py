@@ -1259,6 +1259,24 @@ class TestBoundedTestOutput:
         excerpt = [line for line in r.stdout.splitlines() if line.startswith('| ')]
         assert len(excerpt) <= 20 and len('\n'.join(excerpt).encode()) <= 4096
 
+    def test_failure_excerpt_is_the_tail_and_the_full_output_is_kept(self, lane, owned_basetemps):
+        """BL-147 AP-5 (PL R4): pytest prints its verdict LAST, so the excerpt is
+        the tail -- never the header -- and the whole output stays on disk in the
+        leaf, which a failing run retains."""
+        target = owned_basetemps(expected_basetemp("T0", 2))
+        r = run_tool(_PWSH, lane,
+                     "Write-Output 'HEADER-LINE'; 1..60 | % { \"line $_\" }; "
+                     "Write-Output 'LAST-LINE'; exit 1",
+                     *("-NonPrimary",), gate="T0", lane_no=2)
+        assert r.returncode == 1, r.stdout + r.stderr
+        excerpt = [line for line in r.stdout.splitlines() if line.startswith('| ')]
+        assert any("LAST-LINE" in line for line in excerpt), r.stdout
+        assert not any("HEADER-LINE" in line for line in excerpt), r.stdout
+        log = target / "t0-output.log"
+        assert log.is_file(), r.stdout
+        text = log.read_text(encoding="utf-8")
+        assert "HEADER-LINE" in text and "LAST-LINE" in text
+
     def test_semantic_status_colors(self):
         for name in ("lane-exec.ps1", "dev-lanes.core.ps1", "dev-lanes.integrate.ps1"):
             for line in (_REPO_ROOT / "tools" / name).read_text(encoding="utf-8").splitlines():
