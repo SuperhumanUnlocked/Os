@@ -119,8 +119,9 @@ one per drill module, each triggered by the controller scripts whose verbs it dr
 names any drill (22 members out). `dev.quality_engine_surface` is five:
 `dev.quality_engine_core` (core modules → whole suite), `dev.quality_catalog`,
 `dev.quality_gate_timing`, `dev.quality_node_trace`, `dev.quality_engine_tests`
-(`tests/**` → whole suite) — every `E3/quality/**` path is still GLOBAL by the planner, so
-the split changes attribution, not selection, until AP-4. `tools/check_import_boundaries.py`
+(`tests/**` → whole suite). Since AP-4 the split selects as well as attributes: a test,
+fixture or `worlds.py` edit plans bounded to the Families naming it (§4, R3).
+`tools/check_import_boundaries.py`
 is gate evidence as a member of `dev.ownership_ratchet`
 (`Gepetto/E3/devtools/tests/test_import_boundaries.py`).
 
@@ -155,10 +156,10 @@ cross-domain Family for its outside consumers — `cross.worker_tool_surface`,
 
     representative_catalog(required_context)      catalog.py:584
     collect_development_changeset(...)            source.py  (via __init__.py:73)
-    plan_development(changeset, catalog)          planner.py:538
+    plan_development(changeset, catalog)          planner.py:731
     validate_development_plan(plan, catalog)      execution.py:507
-    execute_plan_batch(...)                       execution.py:1365
-    validate_plan_satisfaction(...)               execution.py:1565
+    execute_plan_batch(...)                       execution.py:1439
+    validate_plan_satisfaction(...)               execution.py:1617
 
 T3 is a separate lifecycle in the same package: `integration.py::plan_integration`
 wraps `plan_development` and creates `GateLevel.T3` / `PlanLifecycle.INTEGRATION`
@@ -181,7 +182,7 @@ The execution boundary for T0/T1/T2 is `tools\lane-exec.ps1`; T3 runs through th
 
 ## 4. How a plan is decided
 
-`plan_development` (`planner.py:538`) walks the surfaces of the ChangeSet. Deleted
+`plan_development` (`planner.py:731`) walks the surfaces of the ChangeSet. Deleted
 counterparts of renames are surfaced separately (`planner.py:103-105`); ADDED, RENAMED and
 UNTRACKED are marked `introduced` (`planner.py:100`).
 
@@ -189,10 +190,10 @@ UNTRACKED are marked `introduced` (`planner.py:100`).
 `trigger_matches` — prefix when the trigger ends `/**`, exact equality otherwise
 (`contracts.py:79`).
 
-**Provenance is measured first, outside the loop** (`planner.py:559-566`): every Family
+**Provenance is measured first, outside the loop** (`planner.py:752`): every Family
 any changed path triggers, computed before the loop can short-circuit on a broadening
 surface. Without that, `Gepetto/E3/quality/execution.py` — both a `SHARED_GLOBAL_SURFACE`
-and a real trigger — would never be seen as triggered (`planner.py:553-558`).
+and a real trigger — would never be seen as triggered.
 
 **Order of decision per surface** (`planner.py::plan_development`):
 
@@ -219,48 +220,98 @@ and a real trigger — would never be seen as triggered (`planner.py:553-558`).
    ownership or an empty affected set prevents this narrowing. Families remain
    indivisible; an unsuccessful derivation continues to the global rules.
    **Otherwise, contained by a complete owner** (BL-147 AP-1,
-   `_contained_conftest_owner`, `planner.py:193`, applied at `planner.py:586-590`): a nested
+   `_contained_conftest_owner`, `planner.py:194`): a nested
    conftest whose directory lies under an owner with `complete=True` records that owner for
    containment with `INCOMPLETE_EDGE` — unless another owner's prefix is nested inside the
    directory or a Family outside the owner's blocking set names the file; the root conftest,
    no owner or an incomplete owner fall through to rule 5 unchanged.
-5. **Special global reason** (`planner.py::_special_global_reason`):
-   - path is `catalog.py`, `catalog/…` or `catalog_*` under the quality package
-     → `CATALOG_CHANGE`
-   - any other path under `Gepetto/E3/quality/` → `SHARED_GLOBAL_SURFACE`
+   Rules 1-4 are proofs about the surface, not reasons, and end its evaluation. From rule
+   5 on, every rule adds the reasons it finds as *candidates*; none decides alone.
+5. **Special global reasons** (`planner.py::_special_global_reasons`, `:388`), each GLOBAL:
+   - a catalog module (`catalog.py`, `catalog/…`, `catalog_*`) → `CATALOG_CHANGE`
+   - a quality machinery path or an unclassified quality path (R3 below)
+     → `SHARED_GLOBAL_SURFACE`
    - `pyproject.toml`, `pytest.ini`, root `conftest.py`, `.gitignore`,
      `.gitattributes` or a nested `conftest.py` not bounded above
      → `GLOBAL_TEST_INFRA_CHANGE`
 
-   Each sets the GLOBAL fallback and stops looking at this surface.
-6. **Matching Families** (`planner.py:598-661`):
+   A surface with a special reason selects nothing on its own account; rules 6-7 still
+   run on it, for the record only.
+6. **Matching Families** (a bounded quality surface takes R3's branch instead):
    - an *introduced* **structural** path with no `EXPLICIT`/`DERIVABLE_COMPLETE` family
      naming it by an **exact** trigger → `STRUCTURAL_EXPANSION` → GLOBAL
-     (`planner.py:648-657`; `_exact_trigger` at `planner.py:109`)
+     (`_exact_trigger`, `planner.py:110`)
    - `EXPLICIT` or `DERIVABLE_COMPLETE` → the Family is selected, bounded
    - owner `Shared`, or `fallback == "GLOBAL"` → `SHARED_GLOBAL_SURFACE` → GLOBAL
    - no boundary for the owner → `UNKNOWN_SEMANTIC_OWNER` → GLOBAL
    - boundary `complete` → `INCOMPLETE_EDGE`, owner recorded for containment
    - boundary not `complete` → `INCOMPLETE_EDGE` → GLOBAL
-7. **No matching Family** (`planner.py:663-672`): introduced + structural →
-   `STRUCTURAL_EXPANSION` → GLOBAL; else an owner from `owner_for_path` →
-   `INCOMPLETE_EDGE` + containment; else `UNMAPPED_CHANGED_PATH` → GLOBAL.
+7. **No bounding Family**: introduced + structural → `STRUCTURAL_EXPANSION`; an owner
+   from `owner_for_path` → `INCOMPLETE_EDGE` + containment; no owner →
+   `UNMAPPED_CHANGED_PATH` → GLOBAL.
+
+**Reason precedence** (BL-147 AP-4 R2; `planner.py:280` `REASON_PRECEDENCE`, data applied
+by `resolve_primary`, `:312`). Of a surface's candidates the highest in this table is its
+one **primary** reason (`EvidencePlan.reasons`: exactly one per surface, refused
+otherwise by `EvidencePlan`); the rest are `EvidencePlan.secondary_reasons`, diagnostic
+and without plan-shape effect. Only the primary's effect is applied.
+
+| rank | code | shape |
+|---|---|---|
+| 1 | `CATALOG_CHANGE` | GLOBAL |
+| 2 | `SHARED_GLOBAL_SURFACE` | GLOBAL |
+| 3 | `GLOBAL_TEST_INFRA_CHANGE` | GLOBAL |
+| 4 | `STRUCTURAL_EXPANSION` | GLOBAL |
+| 5 | `UNKNOWN_SEMANTIC_OWNER` | GLOBAL |
+| 6 | `UNMAPPED_CHANGED_PATH` | GLOBAL |
+| 7 | `INCOMPLETE_EDGE` | containment, or GLOBAL under an incomplete boundary |
+| 8 | `DEVINFRA_ONLY_OMITTED` | omission (T3 only; surface = the omitted Family id) |
+
+Every GLOBAL code outranks every other, and `_rank_table` refuses a table that breaks
+that, so a losing reason is always under a GLOBAL winner and cannot move the shape.
+`secondary_reasons` enters the plan digest when present and is absent from the payload
+when empty (uncontested plans keep their identity). Held by
+`tests/test_reason_precedence.py`.
+
+**R3: the `Gepetto/E3/quality/**` refinement** (BL-147 AP-4; `planner.py:371`
+`quality_surface_class`, `:426` `_quality_bounded`). GLOBAL is kept where gate semantics
+change; the rest is bounded.
+
+| class | paths | plans |
+|---|---|---|
+| `MACHINERY` | `planner.py`, `execution.py`, `integration.py`, `contracts.py` | `SHARED_GLOBAL_SURFACE` + D26 sweep |
+| `CATALOG` | `catalog.py`, `catalog/…`, `catalog_*` | `CATALOG_CHANGE` + D26 sweep |
+| `BOUNDED` | `tests/**` except `conftest.py`; `FACT_SHEET.md`; `CATALOG_MAP.md` | the Families whose trigger matches or whose required member runs the path (the two documents keep rules 1/3) |
+| `DIGEST_BOUND` | `worlds.py` | bounded as above while the catalog digest is unchanged, else `CATALOG_CHANGE` |
+| `UNKNOWN` | anything else: `__init__`, `identity`, `source`, `gate_timing`, `node_test`, `member_coverage`, `gepetto_node_trace`, `tests/**/conftest.py`, any new module | `SHARED_GLOBAL_SURFACE` (fail-closed) |
+
+The bounded branch selects the naming Families **regardless of their declared edge**:
+`dev.quality_engine_core` and `dev.quality_catalog` declare INCOMPLETE/GLOBAL because the
+machinery and the catalog can change what every trigger means, and those paths keep
+their GLOBAL through rule 5. "Digest unchanged" is decided from the changeset: the map
+pins the map-context catalog digest (`Catalog digest (map context)` in `CATALOG_MAP.md`,
+rendered by `tests/catalog_map.py`, refused stale by `tests/test_catalog_map.py`), so a
+digest move cannot land without `CATALOG_MAP.md` in the same change. `worlds.py` beside a
+changed `CATALOG_MAP.md`, or with no selected member running `test_catalog_map.py`, is
+`CATALOG_CHANGE`. An introduced file keeps rule 6's `STRUCTURAL_EXPANSION` (a new test
+module still sweeps). Held by `tests/test_quality_refinement.py`, which also replays the
+AP-2/AP-3 commit (`tests/fixtures/bl147_ap2_ap3_dirty_set.txt`).
 
 **Structural** means any path under `Gepetto/E3/quality/`, or a path whose components
 include `adapter(s)`/`contract(s)`/`provider(s)`/`route(s)`, or whose stem ends
 `_adapter`/`_contract`/`_provider`/`_route` or starts with those prefixes
-(`planner.py:246-255`, `planner.py:56-59`).
+(`planner.py:247`, `planner.py:57`).
 
-**Outcome** (`planner.py:693-711`): GLOBAL fallback → every Family selected, `T2`;
+**Outcome** (`planner.py:921`): GLOBAL fallback → every Family selected, `T2`;
 otherwise affected owners → the union of their boundaries' `blocking_family_ids`, `T2`;
 otherwise `T1`. A recorded owner whose boundary is not `complete` raises rather than
-silently narrowing (`planner.py:700`).
+silently narrowing.
 
-**The D26 conservative sweep** (`planner.py:685-691`): if any reason is `CATALOG_CHANGE`,
-or any changed path is `contracts.py` / `execution.py` / `integration.py` / `planner.py`
-(`planner.py:68-73`), then every Family carrying a required member with a deselected
+**The D26 conservative sweep** (`planner.py:913`): if any primary reason is
+`CATALOG_CHANGE`, or any changed path is `contracts.py` / `execution.py` /
+`integration.py` / `planner.py` (`planner.py:69`), then every Family carrying a required member with a deselected
 marker is forced `TRIGGERED`. On this branch that is 6 Families. Finally
-`triggered &= selected` (`planner.py:713`).
+`triggered &= selected` (`planner.py:941`).
 
 ---
 
@@ -321,27 +372,32 @@ serialization and target identity together, never privilege alone. An execution 
 wrong context therefore cannot become evidence. `validate_plan_satisfaction` also refuses
 any batch whose outcome is not `PASS` (`execution.py:1597-1598`).
 
-**Execution.** `execute_plan_batch` (`execution.py:1365`) resolves the basetemp, builds the
+**Execution.** `execute_plan_batch` (`execution.py:1439`) resolves the basetemp, builds the
 invocation, runs it, probes the source before and after, attests one `Attestation` per
 member (`execution.py:1516-1530`), and returns an `ExecutionReceipt`.
 
-**Session state bracket** (BL-147 AP-3, `execution.py:1012` `StateBracket`). Every batch
-`execute_plan_batch` runs, whatever its provider, is bracketed by a snapshot of the
-declared state roots taken just before the provider starts and just after it ends
-(`execution.py:1467`, `:1489`): every `Gepetto/**/data` directory of the lane
+**Session state bracket** (BL-147 AP-3, `execution.py:1012` `StateBracket`; T3 since
+AP-4 R1). Every batch either executor runs (`execute_plan_batch`, and
+`integration.py::execute_integration_batch` at `:585`), whatever the provider (`pytest`,
+`full_pytest`, world, elevated, `node_test`, process), is bracketed through one callable,
+`execution.run_bracketed_batch` (`:1076`); the verdict `block_on_state_drift` (`:1118`)
+is applied last, after each executor's own identity probe. The snapshot of the declared
+state roots is taken just before the provider starts and just after it ends: every `Gepetto/**/data` directory of the lane
 (discovered, `.venv`/`.git`/`__pycache__`/`node_modules` pruned; `*.db` by logical
 `iterdump()` content, `-shm` never, `-wal` only when its database is absent, everything
 else by bytes) and the three `%TEMP%` roots `gepetto-node-trace`, `gepetto-t3`,
-`gepetto-gate-timing` (by entry name, created and removed). The only exclusion is exact:
-this batch's own node trace and its `.progress`/`.collected.*`/`.shard.*` companions.
+`gepetto-gate-timing` (by entry name, created and removed). The only exclusions are exact:
+this batch's own node trace and its `.progress`/`.collected.*`/`.shard.*` companions,
+and, on T3 only, this batch's own basetemp `gepetto-t3/<plan16>-<batch>`; a sibling
+batch's basetemp is drift.
 Any difference — or a snapshot that could not be taken — makes the outcome
 `EXECUTION_ERROR`, is recorded in `ExecutionReceipt.state_drift`
 (`execution.py:203`; part of the receipt digest; never beside `PASS`), and the CLI reports
-the batch **BLOCKED** (exit 2) with the receipt path. Per batch, never per batch group:
-each batch is its own process with its own before/after, so a write is attributed to
-exactly the batch that made it; the basetemp is not a declared root. There is no off
-switch. The development path only: `integration.py` has its own T3 executor and does not
-call it (§9).
+the batch **BLOCKED** (exit 2) with the receipt path; the T3 `execute` CLI does the same
+after its `RECEIPT_DIGEST`/`OUTCOME` lines. A drifted T3 receipt is non-`PASS` and never
+enters a bundle. Per batch, never per batch group: each batch is its own process with its
+own before/after, so a write is attributed to exactly the batch that made it. There is
+no off switch.
 `ProviderOutcome` is closed: `PASS` / `FAIL` / `EXECUTION_ERROR` (`contracts.py:315-318`).
 
 **Member coverage.** Every pytest-family batch runs with the `gepetto_node_trace` plugin
@@ -566,9 +622,11 @@ that keeps it closed and the test that holds it.
   an *exact* trigger (`planner.py:649-654`). A new **structural** file under a capability
   prefix still broadens to GLOBAL — and under `Gepetto/EC/contracts/` that is total, since
   `contracts` is itself a structural component (`catalog_capabilities.py:76-84`).
-- **Every edit under `Gepetto/E3/quality/` is GLOBAL by construction**
-  (`planner.py:271-274`). The Test Center cannot bound a change to itself; a catalog edit
-  additionally forces the D26 sweep. Budget a sweep for any AP that touches this package.
+- **The Test Center bounds a change to itself only outside its machinery and catalog**
+  (BL-147 AP-4 R3, §4). The four machinery modules, the catalog and every unclassified
+  module still plan GLOBAL (machinery and catalog with the D26 sweep); tests, fixtures,
+  the two documents and a digest-neutral `worlds.py` plan bounded. Budget a sweep for any
+  AP that touches the machinery or the catalog.
 - **`live` is deselected from every development and integration gate**
   (`execution.py:111-131`). Evidence that only runs under `live` is asserted by no gate —
   the Epoptis OS-observation seam is currently in exactly that position (F138-09).
@@ -581,10 +639,10 @@ that keeps it closed and the test that holds it.
   (fail-closed, never excluded). Run plan-bound batches of different lanes one at a time;
   a BLOCK naming another plan's trace or a timing-store sidecar is that race, and the
   answer is to re-run the batch, not to widen the bracket.
-- **T3 is not bracketed.** `integration.py::execute_integration_batch` is a separate
-  executor that does not call `StateBracket`; with the replica test retired, a T3 policy
-  batch has no write-boundary observation until integration adopts the bracket (open
-  BL-147 item; `integration.py` was outside AP-3's scope authority).
+- **T3 brackets the primary worktree.** Since AP-4 a T3 batch snapshots the candidate
+  worktree's `Gepetto/**/data`, where the services run from; a service writing there
+  during a T3 batch BLOCKS it, exactly as another lane's gate does on the `%TEMP%` roots.
+  Re-run, or stop the writer, rather than widen the bracket.
 - **The `tempfile.tempdir` redirect covers all three E3 test packages, environment
   included.** It was declared only in `E3/quality/tests/`; `E3/tests/` and
   `devtools/tests/` now import the same fixture rather than restating it. Patching

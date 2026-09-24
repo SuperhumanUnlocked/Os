@@ -22,6 +22,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from .catalog import FULL_PYTEST_PROVIDER, PYTEST_PROVIDER, EvidenceCatalog
@@ -255,7 +256,137 @@ def _structural(path: str) -> bool:
     )
 
 
-def _special_global_reason(path: str) -> ReasonCode | None:
+# --- BL-147 AP-4 R2: the declared reason precedence ---------------------------
+#
+# Several reasons can match one surface. The plan records exactly one of them as
+# the surface's primary reason (AC5) -- the highest in this table -- and the rest
+# as `EvidencePlan.secondary_reasons`, which are diagnostic and move nothing. The
+# order is data, not the order of the `if`s in `plan_development`: the loop
+# collects every reason a surface earns and `resolve_primary` alone decides.
+#
+# Each code carries the plan shape it produces. Every GLOBAL code precedes every
+# code that can produce anything else, which is what makes a secondary reason
+# shape-free BY CONSTRUCTION rather than by care: whenever a lower code loses, the
+# winner is already GLOBAL, and GLOBAL subsumes containment. `_rank_table`
+# refuses a table that breaks this, and the tests prove the table both ways.
+
+SHAPE_GLOBAL = "GLOBAL"
+SHAPE_CONTAINMENT_OR_GLOBAL = "CONTAINMENT_OR_GLOBAL"
+SHAPE_OMISSION = "OMISSION"
+
+#: Highest precedence first. Specific-to-general: what the catalog itself or the
+#: planning machinery changed, then what a declaration names as global, then what
+#: is structurally new, then what nothing owns, then containment.
+REASON_PRECEDENCE: tuple[tuple[ReasonCode, str], ...] = (
+    (ReasonCode.CATALOG_CHANGE, SHAPE_GLOBAL),
+    (ReasonCode.SHARED_GLOBAL_SURFACE, SHAPE_GLOBAL),
+    (ReasonCode.GLOBAL_TEST_INFRA_CHANGE, SHAPE_GLOBAL),
+    (ReasonCode.STRUCTURAL_EXPANSION, SHAPE_GLOBAL),
+    (ReasonCode.UNKNOWN_SEMANTIC_OWNER, SHAPE_GLOBAL),
+    (ReasonCode.UNMAPPED_CHANGED_PATH, SHAPE_GLOBAL),
+    (ReasonCode.INCOMPLETE_EDGE, SHAPE_CONTAINMENT_OR_GLOBAL),
+    # T3 only, and never on a path: its surface is the omitted Family's id.
+    (ReasonCode.DEVINFRA_ONLY_OMITTED, SHAPE_OMISSION),
+)
+
+
+def _rank_table(table: tuple[tuple[ReasonCode, str], ...]) -> dict[ReasonCode, int]:
+    codes = [code for code, _ in table]
+    if len(codes) != len(set(codes)) or set(codes) != set(ReasonCode):
+        raise ContractError("reason precedence must rank every ReasonCode exactly once")
+    shapes = [shape for _, shape in table]
+    if any(shape not in (SHAPE_GLOBAL, SHAPE_CONTAINMENT_OR_GLOBAL, SHAPE_OMISSION) for shape in shapes):
+        raise ContractError("reason precedence names an unknown plan shape")
+    first_other = next(i for i, shape in enumerate(shapes) if shape != SHAPE_GLOBAL)
+    if SHAPE_GLOBAL in shapes[first_other:]:
+        raise ContractError(
+            "reason precedence ranks a non-GLOBAL code above a GLOBAL one; a "
+            "secondary reason could then change the plan shape"
+        )
+    return {code: rank for rank, code in enumerate(codes)}
+
+
+_REASON_RANK = _rank_table(REASON_PRECEDENCE)
+
+
+def resolve_primary(codes: Iterable[ReasonCode]) -> tuple[ReasonCode, tuple[ReasonCode, ...]]:
+    """The primary reason and the secondaries, highest first, by the table alone."""
+    ordered = sorted(set(codes), key=_REASON_RANK.__getitem__)
+    if not ordered:
+        raise ContractError("no reason to resolve")
+    return ordered[0], tuple(ordered[1:])
+
+
+@dataclass(frozen=True, slots=True)
+class _Candidate:
+    """One reason a surface earned, and the effect it has if it is primary.
+
+    `owner` None is the GLOBAL fallback; a name is containment by that owner
+    (which still broadens to GLOBAL after the loop if its boundary is incomplete).
+    """
+
+    code: ReasonCode
+    owner: str | None = None
+
+
+# --- BL-147 AP-4 R3: the classes of `Gepetto/E3/quality/**` -----------------
+#
+# Until AP-4 any path under the quality package was SHARED_GLOBAL_SURFACE before
+# a trigger was read, so every AP of BL-147 planned GLOBAL for editing a test.
+# GLOBAL is now kept for what changes gate semantics: the planning/execution
+# machinery and the catalog. Tests and the two documents are bounded to the
+# Families that name them. `worlds.py` feeds the catalog digest, so it is
+# bounded only while the digest provably did not move. Anything else under the
+# package -- a new module, or one not classified here -- stays GLOBAL.
+
+QUALITY_ROOT = "Gepetto/E3/quality/"
+QUALITY_TESTS_ROOT = "Gepetto/E3/quality/tests/"
+CATALOG_MAP_PATH = "Gepetto/E3/quality/CATALOG_MAP.md"
+#: The oracle that pins the catalog digest (`tests/catalog_map.py` renders it
+#: into CATALOG_MAP.md; `tests/test_catalog_map.py` refuses any difference).
+DIGEST_PIN_ORACLE = "Gepetto/E3/quality/tests/test_catalog_map.py"
+
+QUALITY_CATALOG = "CATALOG"
+QUALITY_MACHINERY = "MACHINERY"
+QUALITY_BOUNDED = "BOUNDED"
+QUALITY_DIGEST_BOUND = "DIGEST_BOUND"
+QUALITY_UNKNOWN = "UNKNOWN"
+
+_QUALITY_BOUNDED_DOCUMENTS = frozenset({
+    "Gepetto/E3/quality/FACT_SHEET.md", CATALOG_MAP_PATH,
+})
+#: Modules that feed the catalog digest without being the catalog: bounded while
+#: the digest is unchanged, CATALOG_CHANGE when it moved.
+_QUALITY_DIGEST_FEEDING = frozenset({"Gepetto/E3/quality/worlds.py"})
+
+
+def _catalog_module(path: str) -> bool:
+    return path.startswith(_CATALOG_MODULE) and (
+        path == f"{_CATALOG_MODULE}.py"
+        or path.startswith(f"{_CATALOG_MODULE}/")
+        or path.startswith(f"{_CATALOG_MODULE}_")
+    )
+
+
+def quality_surface_class(path: str) -> str | None:
+    """R3's class for a path under the quality package; None outside it."""
+    if not path.startswith(QUALITY_ROOT):
+        return None
+    if _catalog_module(path):
+        return QUALITY_CATALOG
+    if path in _SWEEP_FORCING_PATHS:
+        return QUALITY_MACHINERY
+    if path.startswith(QUALITY_TESTS_ROOT) and not path.endswith("/conftest.py"):
+        return QUALITY_BOUNDED
+    if path in _QUALITY_BOUNDED_DOCUMENTS:
+        return QUALITY_BOUNDED
+    if path in _QUALITY_DIGEST_FEEDING:
+        return QUALITY_DIGEST_BOUND
+    return QUALITY_UNKNOWN
+
+
+def _special_global_reasons(path: str) -> tuple[ReasonCode, ...]:
+    """Every path-declared GLOBAL reason for `path`, highest first."""
     # `CATALOG_CHANGE` named one file, from when the catalog was one file.
     # It has been `catalog.py` plus `catalog_devinfra`/`catalog_scoped`/
     # `catalog_shared` for several APs, and those modules are where Family
@@ -264,17 +395,79 @@ def _special_global_reason(path: str) -> ReasonCode | None:
     # plan swept everything; not harmless once D26 lets a plan skip evidence on
     # the strength of a trigger, because the file that defines the trigger would
     # be the one change that never forces the sweep.
-    if path.startswith(_CATALOG_MODULE) and (
-        path == f"{_CATALOG_MODULE}.py"
-        or path.startswith(f"{_CATALOG_MODULE}/")
-        or path.startswith(f"{_CATALOG_MODULE}_")
-    ):
-        return ReasonCode.CATALOG_CHANGE
-    if path.startswith("Gepetto/E3/quality/"):
-        return ReasonCode.SHARED_GLOBAL_SURFACE
+    codes = []
+    quality = quality_surface_class(path)
+    if quality == QUALITY_CATALOG:
+        codes.append(ReasonCode.CATALOG_CHANGE)
+    elif quality in (QUALITY_MACHINERY, QUALITY_UNKNOWN):
+        codes.append(ReasonCode.SHARED_GLOBAL_SURFACE)
     if path in _GLOBAL_TEST_INFRA or path.endswith("/conftest.py"):
-        return ReasonCode.GLOBAL_TEST_INFRA_CHANGE
-    return None
+        codes.append(ReasonCode.GLOBAL_TEST_INFRA_CHANGE)
+    return tuple(sorted(codes, key=_REASON_RANK.__getitem__))
+
+
+def _special_global_reason(path: str) -> ReasonCode | None:
+    """The primary path-declared GLOBAL reason, if any."""
+    codes = _special_global_reasons(path)
+    return codes[0] if codes else None
+
+
+def _member_covers(family: EvidenceFamily, path: str) -> bool:
+    """Whether a required pytest member of `family` executes the file at `path`."""
+    for member in family.members:
+        if not member.required or not member.id.startswith(("pytest:", "pytest-elevated:")):
+            continue
+        selector = selector_path(member.id)
+        if path == selector or path.startswith(selector + "/"):
+            return True
+    return False
+
+
+def _quality_bounded(
+    catalog: EvidenceCatalog, surface: _Surface, changed_paths: frozenset[str],
+    triggered: set[str],
+) -> tuple[list[_Candidate], list[EvidenceFamily]]:
+    """R3: a bounded quality surface selects the quality Families naming it.
+
+    Named means a trigger matching the path or a required member executing it.
+    Their declared edge is deliberately not consulted: `dev.quality_engine_core`
+    and `dev.quality_catalog` declare INCOMPLETE/GLOBAL because the machinery and
+    the catalog can change what every trigger means, and those two paths keep
+    their GLOBAL through `_special_global_reasons`. For a test module or
+    `worlds.py` the Families that name it are the evidence that bounds it.
+
+    Fail-closed: nothing naming it is SHARED_GLOBAL_SURFACE; a digest-feeding
+    module whose digest may have moved -- CATALOG_MAP.md changed beside it, or no
+    selected member runs the digest pin -- is CATALOG_CHANGE; a new file keeps
+    the STRUCTURAL_EXPANSION rule every other surface has.
+    """
+    path = surface.path
+    families = [
+        family for family in catalog.families
+        if any(trigger_matches(trigger, path) for trigger in family.triggers)
+        or (
+            _member_covers(family, path)
+            and any(
+                member_is_bound(member, family_triggered=family.id in triggered)
+                for member in family.members
+            )
+        )
+    ]
+    if not families:
+        return [_Candidate(ReasonCode.SHARED_GLOBAL_SURFACE)], []
+    if quality_surface_class(path) == QUALITY_DIGEST_BOUND and (
+        CATALOG_MAP_PATH in changed_paths
+        or not any(_member_covers(family, DIGEST_PIN_ORACLE) for family in families)
+    ):
+        return [_Candidate(ReasonCode.CATALOG_CHANGE)], []
+    introduced_complete = any(
+        family.edge_quality in (EdgeQuality.EXPLICIT, EdgeQuality.DERIVABLE_COMPLETE)
+        and any(_exact_trigger(trigger, path) for trigger in family.triggers)
+        for family in families
+    )
+    if surface.introduced and _structural(path) and not introduced_complete:
+        return [_Candidate(ReasonCode.STRUCTURAL_EXPANSION)], []
+    return [], families
 
 
 def supplemental_only_family_ids(
@@ -565,7 +758,16 @@ def plan_development(changeset: ChangeSet, catalog: EvidenceCatalog) -> Evidence
         and any(trigger_matches(trigger, surface.path) for trigger in family.triggers)
     }
 
+    changed_paths = frozenset(surface.path for surface in surfaces)
+    secondary: set[PlanReason] = set()
     for surface in surfaces:
+        # Pre-emptive classifications. Each is a proof about the surface, not a
+        # reason to broaden, so none of them enters the precedence competition:
+        # a validated document's oracle, a declared irrelevance or prose file,
+        # a conftest whose affected pytest set is derived, and a conftest whose
+        # directory a complete owner holds entirely. The last one is what
+        # GLOBAL_TEST_INFRA_CHANGE means by its absence -- "a conftest not
+        # proven contained" -- which is why it is decided before that code is.
         oracle = _document_oracle(catalog, surface.path)
         if oracle is not None:
             selected.add(oracle)
@@ -589,87 +791,113 @@ def plan_development(changeset: ChangeSet, catalog: EvidenceCatalog) -> Evidence
                 reasons.add(PlanReason(ReasonCode.INCOMPLETE_EDGE, surface.path))
                 continue
 
-        special = _special_global_reason(surface.path)
-        if special is not None:
-            reasons.add(PlanReason(special, surface.path))
-            global_fallback = True
-            continue
+        # R2. From here every rule adds the reasons it finds to `candidates`
+        # and the Families it would select to `selections`; nothing decides
+        # until `resolve_primary` has seen them all.
+        special = _special_global_reasons(surface.path)
+        candidates = [_Candidate(code) for code in special]
+        selections: list[EvidenceFamily] = []
 
-        matching = tuple(
-            family for family in catalog.families
-            if any(trigger_matches(trigger, surface.path) for trigger in family.triggers)
-        )
-        # BL-138 AP-10 WO-B. A `**/<glob>` trigger says "this Family has
-        # something to prove about any file named like that", NOT "this Family
-        # maps this path". The distinction is load-bearing: without it the
-        # ownership ratchet, whose trigger matches every `test_*.py` in the
-        # repository, would answer the mapping question for all of them and
-        # DISPLACE the owner's evidence. Measured before the split existed:
-        # `Gepetto/M2/tests/test_profiles.py` planned `['dev.ownership_ratchet']`
-        # alone, having silently dropped the M2 containment it used to get.
-        #
-        # Supplemental Families are therefore selected on their own merits and
-        # then stood down: the surface carries on to its real owner exactly as if
-        # they had not matched.
-        supplemental = tuple(
-            family for family in matching
-            if not _bounds_surface(family, surface.path)
-        )
-        bounding = tuple(family for family in matching if family not in supplemental)
-
-        def _account(family: object) -> None:
-            """Select the Family, or record why its edge cannot bound anything."""
-            nonlocal global_fallback
-            if family.edge_quality in (EdgeQuality.EXPLICIT, EdgeQuality.DERIVABLE_COMPLETE):
-                if not _optional_diagnostic_only(family) and not any(
-                    member_is_bound(member, family_triggered=True) for member in family.members
-                ):
-                    raise ContractError(f"mapping {surface.path!r} selects zero executable members in {family.id!r}")
-                selected.add(family.id)
-                return
-            if family.owner == "Shared" or family.fallback == "GLOBAL":
-                reasons.add(PlanReason(ReasonCode.SHARED_GLOBAL_SURFACE, surface.path))
-                global_fallback = True
-                return
-            boundary = catalog.boundary(family.owner)
-            if boundary is None:
-                reasons.add(PlanReason(ReasonCode.UNKNOWN_SEMANTIC_OWNER, surface.path))
-                global_fallback = True
-            elif boundary.complete:
-                affected_owners.add(family.owner)
-                reasons.add(PlanReason(ReasonCode.INCOMPLETE_EDGE, surface.path))
-            else:
-                reasons.add(PlanReason(ReasonCode.INCOMPLETE_EDGE, surface.path))
-                global_fallback = True
-
-        for family in supplemental:
-            _account(family)
-
-        if bounding:
-            introduced_complete = any(
-                family.edge_quality in (EdgeQuality.EXPLICIT, EdgeQuality.DERIVABLE_COMPLETE)
-                and any(_exact_trigger(trigger, surface.path) for trigger in family.triggers)
-                for family in bounding
-            )
-            if surface.introduced and _structural(surface.path) and not introduced_complete:
-                reasons.add(PlanReason(ReasonCode.STRUCTURAL_EXPANSION, surface.path))
-                global_fallback = True
-                continue
-
-            for family in bounding:
-                _account(family)
-            continue
-
-        owner = catalog.owner_for_path(surface.path)
-        if surface.introduced and _structural(surface.path):
-            reasons.add(PlanReason(ReasonCode.STRUCTURAL_EXPANSION, surface.path))
-            global_fallback = True
-        elif owner is not None:
-            affected_owners.add(owner)
-            reasons.add(PlanReason(ReasonCode.INCOMPLETE_EDGE, surface.path))
+        if not special and quality_surface_class(surface.path) in (
+            QUALITY_BOUNDED, QUALITY_DIGEST_BOUND,
+        ):
+            found, selections = _quality_bounded(catalog, surface, changed_paths, triggered)
+            candidates.extend(found)
         else:
-            reasons.add(PlanReason(ReasonCode.UNMAPPED_CHANGED_PATH, surface.path))
-            global_fallback = True
+            matching = tuple(
+                family for family in catalog.families
+                if any(trigger_matches(trigger, surface.path) for trigger in family.triggers)
+            )
+            # BL-138 AP-10 WO-B. A `**/<glob>` trigger says "this Family has
+            # something to prove about any file named like that", NOT "this Family
+            # maps this path". The distinction is load-bearing: without it the
+            # ownership ratchet, whose trigger matches every `test_*.py` in the
+            # repository, would answer the mapping question for all of them and
+            # DISPLACE the owner's evidence. Measured before the split existed:
+            # `Gepetto/M2/tests/test_profiles.py` planned `['dev.ownership_ratchet']`
+            # alone, having silently dropped the M2 containment it used to get.
+            #
+            # Supplemental Families are therefore selected on their own merits and
+            # then stood down: the surface carries on to its real owner exactly as if
+            # they had not matched.
+            supplemental = tuple(
+                family for family in matching
+                if not _bounds_surface(family, surface.path)
+            )
+            bounding = tuple(family for family in matching if family not in supplemental)
+
+            def _account(family: EvidenceFamily) -> _Candidate | None:
+                """None when the Family's edge bounds the surface; else why not."""
+                if family.edge_quality in (EdgeQuality.EXPLICIT, EdgeQuality.DERIVABLE_COMPLETE):
+                    return None
+                if family.owner == "Shared" or family.fallback == "GLOBAL":
+                    return _Candidate(ReasonCode.SHARED_GLOBAL_SURFACE)
+                boundary = catalog.boundary(family.owner)
+                if boundary is None:
+                    return _Candidate(ReasonCode.UNKNOWN_SEMANTIC_OWNER)
+                if boundary.complete:
+                    return _Candidate(ReasonCode.INCOMPLETE_EDGE, family.owner)
+                return _Candidate(ReasonCode.INCOMPLETE_EDGE)
+
+            for family in supplemental:
+                found = _account(family)
+                if found is None:
+                    selections.append(family)
+                else:
+                    candidates.append(found)
+
+            if bounding:
+                introduced_complete = any(
+                    family.edge_quality in (EdgeQuality.EXPLICIT, EdgeQuality.DERIVABLE_COMPLETE)
+                    and any(_exact_trigger(trigger, surface.path) for trigger in family.triggers)
+                    for family in bounding
+                )
+                structural = (
+                    surface.introduced and _structural(surface.path) and not introduced_complete
+                )
+                if structural:
+                    candidates.append(_Candidate(ReasonCode.STRUCTURAL_EXPANSION))
+                for family in bounding:
+                    found = _account(family)
+                    if found is not None:
+                        candidates.append(found)
+                    elif not structural:
+                        # A structural expansion sweeps; its bounding Families
+                        # still report why they could not bound, never select.
+                        selections.append(family)
+            else:
+                owner = catalog.owner_for_path(surface.path)
+                if surface.introduced and _structural(surface.path):
+                    candidates.append(_Candidate(ReasonCode.STRUCTURAL_EXPANSION))
+                if owner is not None:
+                    candidates.append(_Candidate(ReasonCode.INCOMPLETE_EDGE, owner))
+                else:
+                    candidates.append(_Candidate(ReasonCode.UNMAPPED_CHANGED_PATH))
+
+        if special:
+            # A path-declared GLOBAL surface selects nothing on its own account;
+            # its trigger matches above only report, as secondaries.
+            selections = []
+        for family in selections:
+            if not _optional_diagnostic_only(family) and not any(
+                member_is_bound(member, family_triggered=True) for member in family.members
+            ):
+                raise ContractError(f"mapping {surface.path!r} selects zero executable members in {family.id!r}")
+            selected.add(family.id)
+
+        if candidates:
+            primary, others = resolve_primary(candidate.code for candidate in candidates)
+            reasons.add(PlanReason(primary, surface.path))
+            secondary.update(PlanReason(code, surface.path) for code in others)
+            # Only the primary acts. The table guarantees a losing code never
+            # outranks GLOBAL, so this is the shape the union of effects had.
+            for candidate in candidates:
+                if candidate.code is not primary:
+                    continue
+                if candidate.owner is None:
+                    global_fallback = True
+                else:
+                    affected_owners.add(candidate.owner)
 
     if not global_fallback and affected_owners:
         for owner in sorted(affected_owners):
@@ -730,4 +958,5 @@ def plan_development(changeset: ChangeSet, catalog: EvidenceCatalog) -> Evidence
         triggered_family_ids=tuple(sorted(triggered)),
         reasons=tuple(sorted(reasons, key=lambda item: item.sort_key())),
         batches=batches,
+        secondary_reasons=tuple(sorted(secondary, key=lambda item: item.sort_key())),
     )

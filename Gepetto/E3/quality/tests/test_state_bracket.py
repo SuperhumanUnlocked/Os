@@ -11,10 +11,10 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "Proves the snapshot the executor's per-batch state bracket is made of: logical database projection, sidecar handling, temp-root entries, the exact own-trace exclusion, fail-closed snapshots, and the receipt contract for drift."
+# Summary: "Proves the snapshot the executors' per-batch state bracket is made of: logical database projection, sidecar handling, temp-root entries, the exact own-trace and own-basetemp exclusions, fail-closed snapshots, the receipt contract for drift, and (BL-147 AP-4) that the T3 executor runs every provider through the same bracket."
 # DocID: "bl147-ap3-state-bracket-tests-v1"
 # Visibility: "Visible"
-# Calls: ["Gepetto.E3.QualityExecution"]
+# Calls: ["Gepetto.E3.QualityExecution", "Gepetto.E3.QualityIntegration"]
 # DependsOn: ["pip:pytest"]
 # ---
 
@@ -29,6 +29,7 @@ oracles that the bracket really decides a batch stay in that file.
 from __future__ import annotations
 
 import hashlib
+import sys
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -248,3 +249,173 @@ class _Receipt:
         self.attestations = ()
         self.state_drift = state_drift
         self.receipt_digest = digest
+
+
+# --- BL-147 AP-4 R1: the T3 executor adopts the same bracket -----------------
+
+from types import SimpleNamespace  # noqa: E402
+
+from Gepetto.E3.quality import integration  # noqa: E402
+from Gepetto.E3.quality.catalog import FULL_PYTEST_PROVIDER, PYTEST_PROVIDER  # noqa: E402
+from Gepetto.E3.quality.catalog_shared import POWERSHELL_SMOKE_PROVIDER  # noqa: E402
+from Gepetto.E3.quality.contracts import ProviderOutcome  # noqa: E402
+from Gepetto.E3.quality.integration import (  # noqa: E402
+    IntegrationBundle,
+    IntegrationPolicy,
+    execute_integration_batch,
+    validate_integration_bundle,
+)
+from Gepetto.E3.quality.member_coverage import write_covering_trace_from_argv  # noqa: E402
+from Gepetto.E3.quality.tests.test_quality_integration import (  # noqa: E402
+    CANDIDATE,
+    TestProductionBundleCLI,
+    cli_base,
+    synthetic_catalog,
+    t3,
+)
+
+
+@pytest.fixture
+def catalog():
+    return synthetic_catalog()
+
+
+def _t3_receipt(plan, catalog, batch, lane: Path, write, *, policy=IntegrationPolicy.OFF):
+    """One T3 batch through `execute_integration_batch`, no real provider.
+
+    `write(lane, temp, basetemp)` is what the "provider" does besides passing.
+    The temp roots are the (per-test, redirected) `tempfile.gettempdir()` the
+    executor derives its own basetemp and node trace from, so the batch's own
+    entries really are the ones it wrote.
+    """
+    import tempfile
+
+    temp = Path(tempfile.gettempdir())
+    basetemp = temp / integration.T3_TEMP_ROOT / (
+        f"{plan.plan_digest[-16:]}-{batch.id.partition(':')[2]}"
+    )
+
+    def runner(argv, cwd):
+        write_covering_trace_from_argv(argv, batch)
+        write(lane, temp, basetemp)
+        return SimpleNamespace(returncode=0, stdout="ok", stderr="")
+
+    return execute_integration_batch(
+        plan=plan, catalog=catalog, candidate_fingerprint=CANDIDATE, policy=policy,
+        batch_id=batch.id, actual_context=batch.required_context,
+        lane_root=Path(r"D:\integration"), canonical_python=Path(r"D:\python.exe"),
+        powershell_path=Path("pwsh.exe"), candidate_probe=lambda: CANDIDATE,
+        runner=runner, timing=False, state_lane_root=lane,
+    )
+
+
+def _lane(tmp_path: Path) -> Path:
+    lane = tmp_path / "lane"
+    (lane / "Gepetto" / "c" / "data").mkdir(parents=True)
+    return lane
+
+
+def _nothing(lane, temp, basetemp):
+    return None
+
+
+def _live_write(lane, temp, basetemp):
+    (lane / "Gepetto" / "c" / "data" / "live.txt").write_text("written by a test")
+
+
+class TestTheT3PathIsBracketed:
+    def test_there_is_one_implementation(self):
+        """R1: no second bracket. Both executors call the same two functions."""
+        import inspect
+
+        assert integration.run_bracketed_batch is execution.run_bracketed_batch
+        assert integration.block_on_state_drift is execution.block_on_state_drift
+        source = inspect.getsource(integration)
+        assert "StateBracket(" not in source and "state_snapshot(" not in source
+        assert integration.T3_TEMP_ROOT in STATE_TEMP_ROOTS
+
+    def test_a_clean_t3_batch_passes_with_empty_drift(self, catalog, tmp_path, real_state_roots):
+        plan = t3(catalog)
+        batch = next(b for b in plan.batches if b.provider == PYTEST_PROVIDER)
+        receipt = _t3_receipt(plan, catalog, batch, _lane(tmp_path), _nothing)
+        assert receipt.provider_result.outcome is ProviderOutcome.PASS
+        assert receipt.state_drift == ()
+
+    @pytest.mark.parametrize(("path", "policy", "provider"), (
+        ("bounded.py", IntegrationPolicy.OFF, PYTEST_PROVIDER),
+        ("powershell.py", IntegrationPolicy.OFF, POWERSHELL_SMOKE_PROVIDER),
+        ("bounded.py", IntegrationPolicy.REQUIRE_FULL_PYTEST, FULL_PYTEST_PROVIDER),
+        ("bounded.py", IntegrationPolicy.REQUIRE_FULL_PYTEST, "pytest_assessment"),
+    ))
+    def test_a_live_write_blocks_every_provider(
+        self, catalog, tmp_path, real_state_roots, path, policy, provider
+    ):
+        plan = t3(catalog, path, policy)
+        batch = next(b for b in plan.batches if b.provider == provider)
+        receipt = _t3_receipt(plan, catalog, batch, _lane(tmp_path), _live_write, policy=policy)
+        assert receipt.provider_result.outcome is ProviderOutcome.EXECUTION_ERROR
+        assert receipt.state_drift == ("created:   Gepetto/c/data/live.txt",)
+        assert "state bracket: 1 entry changed outside" in receipt.provider_result.detail
+        # ...and a drifted receipt can never enter a bundle.
+        bundle = IntegrationBundle.create(plan=plan, policy=policy, receipts=(receipt,))
+        with pytest.raises(ContractError):
+            validate_integration_bundle(
+                plan=plan, catalog=catalog, candidate_fingerprint=CANDIDATE,
+                policy=policy, bundle=bundle,
+            )
+
+    def test_the_batchs_own_basetemp_is_its_own_and_a_siblings_is_not(
+        self, catalog, tmp_path, real_state_roots
+    ):
+        plan = t3(catalog)
+        batch = next(b for b in plan.batches if b.provider == PYTEST_PROVIDER)
+
+        def own(lane, temp, basetemp):
+            (basetemp / "tmp").mkdir(parents=True)
+
+        assert _t3_receipt(plan, catalog, batch, _lane(tmp_path), own).state_drift == ()
+
+        def sibling(lane, temp, basetemp):
+            (basetemp.parent / "0000000000000000-foreign").mkdir(parents=True)
+
+        drift = _t3_receipt(plan, catalog, batch, _lane(tmp_path / "2"), sibling).state_drift
+        assert drift == ("created:   %TEMP%/gepetto-t3/0000000000000000-foreign",)
+
+    def test_a_snapshot_that_cannot_be_taken_blocks_the_t3_batch(
+        self, catalog, tmp_path, monkeypatch
+    ):
+        def broken(lane_root, directories=None):
+            raise OSError("unreadable root")
+
+        monkeypatch.setattr(execution, "state_snapshot", broken)
+        plan = t3(catalog)
+        batch = next(b for b in plan.batches if b.provider == PYTEST_PROVIDER)
+        receipt = _t3_receipt(plan, catalog, batch, _lane(tmp_path), _nothing)
+        assert receipt.provider_result.outcome is ProviderOutcome.EXECUTION_ERROR
+        assert len(receipt.state_drift) == 1
+        assert "snapshot failed before the batch" in receipt.state_drift[0]
+
+    def test_the_t3_cli_reports_drift_as_blocked_with_a_receipt(
+        self, tmp_path, monkeypatch, capsys, real_state_roots
+    ):
+        import json
+
+        root, _catalog, plan, plan_path = TestProductionBundleCLI.prepare(tmp_path, monkeypatch)
+        batch = plan.batches[0]
+        (root / "Gepetto" / "c" / "data").mkdir(parents=True)
+
+        def drifting(argv, cwd):
+            write_covering_trace_from_argv(argv, batch)
+            (root / "Gepetto" / "c" / "data" / "live.txt").write_text("x")
+            return SimpleNamespace(returncode=0, stdout="ok", stderr="")
+
+        monkeypatch.setattr(integration, "_default_runner", drifting)
+        output = tmp_path / "receipt.json"
+        assert integration._cli([
+            "execute", *cli_base(root), "--plan", str(plan_path),
+            "--batch", batch.id, "--powershell", sys.executable,
+            "--output", str(output),
+        ]) == 2
+        receipt = ExecutionReceipt.from_dict(json.loads(output.read_text(encoding="utf-8")))
+        assert receipt.state_drift == ("created:   Gepetto/c/data/live.txt",)
+        assert "[BLOCKED] state bracket drift:" in capsys.readouterr().err

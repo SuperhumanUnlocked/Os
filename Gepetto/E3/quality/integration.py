@@ -28,7 +28,6 @@ import json
 import subprocess
 import sys
 import tempfile
-import time
 import traceback
 from dataclasses import dataclass, replace
 from enum import Enum
@@ -65,11 +64,11 @@ from .execution import (
     _batch_identity,
     _collect_batch_timing,
     _note_timing_failure,
-    _result_detail,
     _project_result,
     _publish_receipt,
     _bounded_diagnostic,
     _write_atomic,
+    block_on_state_drift,
     build_provider_invocation,
     catalog_digest_causes,
     context_field_diff,
@@ -77,6 +76,7 @@ from .execution import (
     full_pytest_deselected,
     mint_run_id,
     require_world_coverage,
+    run_bracketed_batch,
     world_batch_context,
 )
 from .gate_timing import record_batch, render
@@ -103,7 +103,10 @@ from .planner import (
     supplemental_only_family_ids,
 )
 from .source import collect_development_changeset
-from .node_test import NODE_TEST_PROVIDER, node_result, run_node
+from .node_test import NODE_TEST_PROVIDER, run_node
+
+#: The per-batch basetemp root, one of `execution.STATE_TEMP_ROOTS`.
+T3_TEMP_ROOT = "gepetto-t3"
 
 #: The dev-lanes run control state, in the git common dir. Named here as well
 #: as in the controller because the two arrive independently and must agree -
@@ -328,6 +331,7 @@ def plan_integration(
         triggered_family_ids=triggered_family_ids,
         reasons=tuple(sorted(reasons, key=lambda item: item.sort_key())),
         batches=tuple(batches),
+        secondary_reasons=architecture.secondary_reasons,
     )
 
 
@@ -595,6 +599,8 @@ def execute_integration_batch(
     timing_db: Path | None = None,
     run_id: str = "",
     timing_stream=None,
+    state_lane_root: Path | None = None,
+    state_temp_base: Path | None = None,
 ) -> ExecutionReceipt:
     """Execute one T3 batch and invalidate it on any candidate mutation.
 
@@ -602,6 +608,12 @@ def execute_integration_batch(
     (BL-138 AP-6). T3 is where the 594-622 s figure came from and where a trend
     is worth most; it is captured through the identical, equally powerless path
     -- diagnostic only, and unable to change this receipt or its outcome.
+
+    Every batch runs inside the development executor's `StateBracket`
+    (`execution.run_bracketed_batch`) over `state_lane_root` (default:
+    `lane_root`) and `state_temp_base` (default: `tempfile.gettempdir()`). Drift
+    or a failed snapshot is EXECUTION_ERROR, recorded in `receipt.state_drift`,
+    and the CLI reports the batch BLOCKED. Not switchable.
     """
     validate_integration_plan(
         plan, catalog, candidate_fingerprint, policy=policy
@@ -626,7 +638,7 @@ def execute_integration_batch(
         raise ContractError("T3 plan is stale before provider execution")
     pytest_basetemp = (
         Path(tempfile.gettempdir())
-        / "gepetto-t3"
+        / T3_TEMP_ROOT
         / f"{plan.plan_digest[-16:]}-{batch.id.partition(':')[2]}"
     )
     pytest_basetemp.parent.mkdir(parents=True, exist_ok=True)
@@ -641,35 +653,32 @@ def execute_integration_batch(
         pytest_basetemp=pytest_basetemp,
     )
     prepare_node_trace(plan, batch)
-    outcome = ProviderOutcome.EXECUTION_ERROR
-    detail = "provider did not execute"
     stream = sys.stderr if timing_stream is None else timing_stream
     progress = _BatchProgress(
         node_trace_path(plan, batch)
         if timing and batch.provider in PYTEST_FAMILY_PROVIDERS else None,
         f"{batch.id} {batch.provider}", len(batch.members), stream,
     )
-    # L1, measured around the runner and outside the `try`, so a T3 batch that
-    # ends in EXECUTION_ERROR still records what the failure cost.
-    started = time.monotonic()
-    try:
-        with progress:
-            completed = (
-                run_node(invocation.argv, lane_root)
-                if batch.provider == NODE_TEST_PROVIDER and runner is None
-                else (runner or _default_runner)(invocation.argv, lane_root)
-            )
-        returncode = getattr(completed, "returncode", None)
-        if batch.provider == NODE_TEST_PROVIDER:
-            outcome, detail = node_result(completed, batch, lane_root)
-        elif type(returncode) is not int:
-            detail = "provider returned a malformed result without an integer return code"
-        else:
-            outcome = ProviderOutcome.PASS if returncode == 0 else ProviderOutcome.FAIL
-            detail = _result_detail(completed)
-    except Exception as error:
-        detail = f"provider execution error: {type(error).__name__}: {error}"
-    wall_seconds = time.monotonic() - started
+    # BL-147 AP-4 R1: the development executor's bracket, the same callable,
+    # around every T3 batch whatever its provider. This batch's basetemp lives
+    # under the declared `gepetto-t3` root, so it is named as its own entry --
+    # exactly, as its node trace is; a sibling batch's basetemp stays drift.
+    run = run_bracketed_batch(
+        batch=batch,
+        lane_root=lane_root,
+        launch=lambda: (
+            run_node(invocation.argv, lane_root)
+            if batch.provider == NODE_TEST_PROVIDER and runner is None
+            else (runner or _default_runner)(invocation.argv, lane_root)
+        ),
+        progress=progress,
+        state_lane_root=state_lane_root or lane_root,
+        state_temp_base=state_temp_base or Path(tempfile.gettempdir()),
+        own=(node_trace_path(plan, batch).name,),
+        own_entries=(f"{T3_TEMP_ROOT}/{pytest_basetemp.name}",),
+    )
+    outcome, detail = run.outcome, run.detail
+    wall_seconds, state_drift = run.wall_seconds, run.state_drift
     try:
         after = _candidate(probe())
     except Exception as error:
@@ -679,6 +688,7 @@ def execute_integration_batch(
     if not after or integration_identity(after, catalog.digest) != plan.source_identity:
         outcome = ProviderOutcome.EXECUTION_ERROR
         detail = "prepared candidate changed during provider execution"
+    outcome, detail = block_on_state_drift(outcome, detail, state_drift)
     enforce_bound_member_coverage(plan, batch, outcome)
     detail = _project_result(plan, batch, outcome, detail)
     if invocation.runtime_identity:
@@ -708,6 +718,7 @@ def execute_integration_batch(
         execution_context=actual_context,
         provider_result=result,
         attestations=attestations,
+        state_drift=state_drift,
     )
     if timing:
         stream = sys.stderr if timing_stream is None else timing_stream
@@ -1084,6 +1095,15 @@ def _cli(argv: Sequence[str] | None = None) -> int:
             # already parse them; the D8 block is added alongside, not instead.
             print(f"RECEIPT_DIGEST={receipt.receipt_digest}")
             print(f"OUTCOME={receipt.provider_result.outcome.value}")
+            if receipt.state_drift:
+                # BL-147 AP-4 R1, as the development CLI does: a refusal with a
+                # receipt that names why, never a red test.
+                print("[BLOCKED] state bracket drift:", file=sys.stderr)
+                for entry in receipt.state_drift[:50]:
+                    print("  " + _bounded_diagnostic(entry), file=sys.stderr)
+                return emit_result_block(
+                    "BLOCKED", 2, run_id, receipt_path, suppressed=owned_by_wrapper
+                )
             if receipt.provider_result.outcome is not ProviderOutcome.PASS:
                 return emit_result_block(
                     "FAIL", 1, run_id, receipt_path,

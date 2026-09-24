@@ -115,6 +115,12 @@ def render(catalog: EvidenceCatalog) -> str:
         f"{sum(len(f.members) for f in catalog.families)} members and "
         f"{len(catalog.owner_boundaries)} owner boundaries.\n"
     )
+    # BL-147 AP-4 R3: the digest pin. Any change that moves the catalog digest
+    # now moves this file, so a digest-feeding module (`worlds.py`) edited
+    # WITHOUT this file changing has provably left the digest where it was --
+    # and the planner may bound it. Edited WITH it, the planner reads
+    # CATALOG_CHANGE.
+    lines.append(f"Catalog digest (map context): `{catalog.digest}`\n")
     by_owner: dict[str, list] = {}
     for family in catalog.families:
         by_owner.setdefault(family.owner, []).append(family)

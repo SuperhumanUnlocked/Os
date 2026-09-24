@@ -1014,14 +1014,21 @@ class StateBracket:
 
     `own` names the entries this batch's executor itself writes into a temp root
     -- its node trace and the trace's `.progress`/`.collected.*`/`.shard.*`
-    companions, all derived from the plan digest and batch id. They are the only
-    exclusion, and they are exact: another batch's trace is somebody else's.
+    companions, all derived from the plan digest and batch id. `own_entries`
+    names exact `<root>/<name>` entries besides -- the T3 executor's per-batch
+    basetemp under `gepetto-t3`, which is that batch's own sandbox. They are the
+    only exclusions, and they are exact: another batch's trace or basetemp is
+    somebody else's.
     """
 
-    def __init__(self, lane_root: Path, temp_base: Path, own: tuple[str, ...]) -> None:
+    def __init__(
+        self, lane_root: Path, temp_base: Path, own: tuple[str, ...],
+        own_entries: tuple[str, ...] = (),
+    ) -> None:
         self._lane_root = lane_root
         self._temp_base = temp_base
         self._own = own
+        self._own_entries = frozenset(own_entries)
         self._before: tuple[dict[str, str], frozenset[str]] | None = None
         self._failure: str | None = None
 
@@ -1029,6 +1036,8 @@ class StateBracket:
         return state_snapshot(self._lane_root), state_temp_entries(self._temp_base)
 
     def _mine(self, entry: str) -> bool:
+        if entry in self._own_entries:
+            return True
         root, _, name = entry.partition("/")
         return root == "gepetto-node-trace" and any(
             name == own or name.startswith(own + ".") for own in self._own
@@ -1052,6 +1061,71 @@ class StateBracket:
         drift += [f"created:   %TEMP%/{e}" for e in sorted(temp_after - temp_before) if not self._mine(e)]
         drift += [f"removed:   %TEMP%/{e}" for e in sorted(temp_before - temp_after) if not self._mine(e)]
         return tuple(drift)
+
+
+@dataclass(frozen=True, slots=True)
+class BracketedRun:
+    """What one provider launch inside a `StateBracket` produced."""
+
+    outcome: ProviderOutcome
+    detail: str
+    wall_seconds: float
+    state_drift: tuple[str, ...]
+
+
+def run_bracketed_batch(
+    *,
+    batch: ProviderBatch,
+    lane_root: Path,
+    launch: Callable[[], Any],
+    progress: Any,
+    state_lane_root: Path,
+    state_temp_base: Path,
+    own: tuple[str, ...],
+    own_entries: tuple[str, ...] = (),
+) -> BracketedRun:
+    """The one bracketed provider launch both executors share (BL-147 AP-4 R1).
+
+    Snapshot, launch, derive the provider outcome, snapshot again. The drift is
+    returned rather than applied because each executor runs its own identity
+    probe between the launch and the verdict; `block_on_state_drift` is the
+    verdict, applied last, so a drifted batch reads BLOCKED whatever the probe
+    said. The wall is measured around the launch and outside the `try`, so a
+    batch ending in EXECUTION_ERROR still records what the failure cost.
+    """
+    bracket = StateBracket(state_lane_root, state_temp_base, own, own_entries)
+    bracket.open()
+    outcome = ProviderOutcome.EXECUTION_ERROR
+    detail = "provider did not execute"
+    started = time.monotonic()
+    try:
+        with progress:
+            completed = launch()
+        returncode = getattr(completed, "returncode", None)
+        if batch.provider == NODE_TEST_PROVIDER:
+            outcome, detail = node_result(completed, batch, lane_root)
+        elif type(returncode) is not int:
+            detail = "provider returned a malformed result without an integer return code"
+        else:
+            outcome = ProviderOutcome.PASS if returncode == 0 else ProviderOutcome.FAIL
+            detail = _result_detail(completed)
+    except Exception as error:
+        detail = f"provider execution error: {type(error).__name__}: {error}"
+    wall_seconds = time.monotonic() - started
+    return BracketedRun(outcome, detail, wall_seconds, bracket.close())
+
+
+def block_on_state_drift(
+    outcome: ProviderOutcome, detail: str, state_drift: tuple[str, ...]
+) -> tuple[ProviderOutcome, str]:
+    """Drift, or a snapshot that could not be taken, BLOCKS the batch."""
+    if not state_drift:
+        return outcome, detail
+    return ProviderOutcome.EXECUTION_ERROR, (
+        f"state bracket: {len(state_drift)} entr{'y' if len(state_drift) == 1 else 'ies'} "
+        "changed outside the batch basetemp: " + "; ".join(state_drift[:5])
+        + ("; ..." if len(state_drift) > 5 else "")
+    )
 
 
 def _default_runner(argv: tuple[str, ...], cwd: Path) -> subprocess.CompletedProcess[str]:
@@ -1448,8 +1522,6 @@ def execute_plan_batch(
         pytest_basetemp=basetemp,
     )
     prepare_node_trace(plan, batch)
-    outcome = ProviderOutcome.EXECUTION_ERROR
-    detail = "provider did not execute"
     stream = sys.stderr if timing_stream is None else timing_stream
     progress = _BatchProgress(
         node_trace_path(plan, batch)
@@ -1458,35 +1530,21 @@ def execute_plan_batch(
         len(batch.members),
         stream,
     )
-    trace = node_trace_path(plan, batch)
-    bracket = StateBracket(
-        state_lane_root or lane_root,
-        state_temp_base or Path(tempfile.gettempdir()),
-        (trace.name,),
+    run = run_bracketed_batch(
+        batch=batch,
+        lane_root=lane_root,
+        launch=lambda: (
+            run_node(invocation.argv, lane_root)
+            if batch.provider == NODE_TEST_PROVIDER and runner is _default_runner
+            else runner(invocation.argv, lane_root)
+        ),
+        progress=progress,
+        state_lane_root=state_lane_root or lane_root,
+        state_temp_base=state_temp_base or Path(tempfile.gettempdir()),
+        own=(node_trace_path(plan, batch).name,),
     )
-    bracket.open()
-    # L1, and it is measured around the runner rather than inside the `try`, so
-    # a batch that ends in EXECUTION_ERROR still records what the failure cost.
-    started = time.monotonic()
-    try:
-        with progress:
-            completed = (
-                run_node(invocation.argv, lane_root)
-                if batch.provider == NODE_TEST_PROVIDER and runner is _default_runner
-                else runner(invocation.argv, lane_root)
-            )
-        returncode = getattr(completed, "returncode", None)
-        if batch.provider == NODE_TEST_PROVIDER:
-            outcome, detail = node_result(completed, batch, lane_root)
-        elif type(returncode) is not int:
-            detail = "provider returned a malformed result without an integer return code"
-        else:
-            outcome = ProviderOutcome.PASS if returncode == 0 else ProviderOutcome.FAIL
-            detail = _result_detail(completed)
-    except Exception as error:
-        detail = f"provider execution error: {type(error).__name__}: {error}"
-    wall_seconds = time.monotonic() - started
-    state_drift = bracket.close()
+    outcome, detail = run.outcome, run.detail
+    wall_seconds, state_drift = run.wall_seconds, run.state_drift
 
     try:
         after = source_probe()
@@ -1498,13 +1556,7 @@ def execute_plan_batch(
     if after != plan.source_identity:
         outcome = ProviderOutcome.EXECUTION_ERROR
         detail = "development identity changed during provider execution"
-    if state_drift:
-        outcome = ProviderOutcome.EXECUTION_ERROR
-        detail = (
-            f"state bracket: {len(state_drift)} entr{'y' if len(state_drift) == 1 else 'ies'} "
-            "changed outside the batch basetemp: " + "; ".join(state_drift[:5])
-            + ("; ..." if len(state_drift) > 5 else "")
-        )
+    outcome, detail = block_on_state_drift(outcome, detail, state_drift)
     enforce_bound_member_coverage(plan, batch, outcome)
     detail = _project_result(plan, batch, outcome, detail)
     if invocation.runtime_identity:

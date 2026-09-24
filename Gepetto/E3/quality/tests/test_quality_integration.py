@@ -121,6 +121,10 @@ def family(
 
 @pytest.fixture
 def catalog():
+    return synthetic_catalog()
+
+
+def synthetic_catalog():
     standard = context()
     families = (
         family(

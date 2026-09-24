@@ -38,6 +38,8 @@ and NARROW owed by AP-3. It is not a planner input.
 
 106 Families over 399 members and 14 owner boundaries.
 
+Catalog digest (map context): `sha256:27f9a27682187ffa09ca32d3faca2fb66db22117d351c8dfad83c17278eaa40f`
+
 
 ### E3 — boundary incomplete
 

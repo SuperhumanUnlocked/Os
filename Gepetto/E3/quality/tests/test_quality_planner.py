@@ -548,7 +548,6 @@ class TestPositiveDocumentation:
     @pytest.mark.parametrize("path", (
         "unknown.md", "docs/new.md", "tests/fixtures/input.md", "data/input.md",
         "assets/prompt.md", "Gepetto/EC/ui/assets/help.md",
-        "Gepetto/E3/quality/tests/fixtures/input.md",
         "Gepetto/EC/file_service/README.md",
     ))
     def test_unknown_and_runtime_markdown_fails_closed(self, catalog, path):
@@ -556,6 +555,18 @@ class TestPositiveDocumentation:
         assert not documentation_only(catalog, path)
         plan = plan_development(changeset(catalog, snapshot_entry(path)), catalog)
         assert plan.requested_gate is GateLevel.T2
+        assert plan.batches
+
+    def test_markdown_under_the_quality_tests_is_gated_by_the_quality_suite(self, catalog):
+        """Still not prose, still gated -- but since BL-147 AP-4 R3 bounded to
+        the quality Families that name it rather than GLOBAL
+        (`test_quality_refinement.py`)."""
+        from Gepetto.E3.quality.planner import documentation_only
+        path = "Gepetto/E3/quality/tests/fixtures/input.md"
+        assert not documentation_only(catalog, path)
+        plan = plan_development(changeset(catalog, snapshot_entry(path)), catalog)
+        assert plan.requested_gate is GateLevel.T1
+        assert "dev.quality_engine_tests" in plan.family_ids
         assert plan.batches
 
     @pytest.mark.parametrize("path", (".gitignore", ".gitattributes"))

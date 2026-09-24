@@ -1037,6 +1037,13 @@ class EvidencePlan:
     reasons: tuple[PlanReason, ...]
     batches: tuple[ProviderBatch, ...]
     plan_digest: str
+    # BL-147 AP-4 R2. The reasons that ALSO matched a surface but lost to its
+    # primary under the planner's declared precedence (`planner.
+    # REASON_PRECEDENCE`). Diagnostic only: no plan-shape effect, never read by
+    # a validator or executor. Digest-bearing when present -- a plan's reasons are
+    # part of what it claims -- and absent from the payload when empty, so a plan
+    # with no contested surface keeps the identity it had before the field.
+    secondary_reasons: tuple[PlanReason, ...] = ()
 
     def __post_init__(self) -> None:
         require_plan_schema(self.schema_version)
@@ -1073,6 +1080,24 @@ class EvidencePlan:
         reason_keys = tuple(reason.sort_key() for reason in self.reasons)
         if len(reason_keys) != len(set(reason_keys)):
             raise ContractError("plan.reasons must not contain duplicates")
+        # AC5: exactly one primary reason per surface (per omitted Family, for
+        # DEVINFRA_ONLY_OMITTED, whose surface is the Family id).
+        primary = {reason.affected_surface: reason.code for reason in self.reasons}
+        if len(primary) != len(self.reasons):
+            raise ContractError("plan.reasons must name each affected surface once")
+        if not isinstance(self.secondary_reasons, tuple) or not all(
+            isinstance(reason, PlanReason) for reason in self.secondary_reasons
+        ):
+            raise ContractError("plan.secondary_reasons must be a tuple of PlanReason")
+        secondary_keys = tuple(reason.sort_key() for reason in self.secondary_reasons)
+        if len(secondary_keys) != len(set(secondary_keys)):
+            raise ContractError("plan.secondary_reasons must not contain duplicates")
+        for reason in self.secondary_reasons:
+            if primary.get(reason.affected_surface) in (None, reason.code):
+                raise ContractError(
+                    f"plan.secondary_reasons entry {reason.to_dict()} has no distinct "
+                    "primary reason on its surface"
+                )
         if not isinstance(self.batches, tuple) or not all(
             isinstance(batch, ProviderBatch) for batch in self.batches
         ):
@@ -1095,7 +1120,7 @@ class EvidencePlan:
             "schema_version": self.schema_version,
             "source_identity": self.source_identity,
             "triggered_family_ids": sorted(self.triggered_family_ids),
-        }
+        } | _secondary_payload(self.secondary_reasons)
 
     def triggered(self, family_id: str) -> bool:
         """Whether a changed path pointed at this Family, or the sweep forced it."""
@@ -1113,6 +1138,7 @@ class EvidencePlan:
         triggered_family_ids: tuple[str, ...],
         reasons: tuple[PlanReason, ...],
         batches: tuple[ProviderBatch, ...],
+        secondary_reasons: tuple[PlanReason, ...] = (),
     ) -> Self:
         gate = requested_gate if isinstance(requested_gate, GateLevel) else GateLevel.parse(
             requested_gate, field="gate level"
@@ -1122,6 +1148,9 @@ class EvidencePlan:
         )
         if not all(isinstance(reason, PlanReason) for reason in reasons):
             raise ContractError("plan.reasons must be a tuple of PlanReason")
+        if not all(isinstance(reason, PlanReason) for reason in secondary_reasons):
+            raise ContractError("plan.secondary_reasons must be a tuple of PlanReason")
+        secondary = tuple(sorted(secondary_reasons, key=lambda item: item.sort_key()))
         fields = (
             PLAN_SCHEMA_VERSION, gate, plan_lifecycle, source_identity, catalog_digest,
             tuple(sorted(family_ids)),
@@ -1139,8 +1168,8 @@ class EvidencePlan:
             "schema_version": PLAN_SCHEMA_VERSION,
             "source_identity": source_identity,
             "triggered_family_ids": list(fields[6]),
-        }
-        return cls(*fields, digest_payload("evidence-plan-v2", payload))
+        } | _secondary_payload(secondary)
+        return cls(*fields, digest_payload("evidence-plan-v2", payload), secondary)
 
     def to_dict(self) -> dict[str, Any]:
         return self._payload() | {"plan_digest": self.plan_digest}
@@ -1152,15 +1181,26 @@ class EvidencePlan:
         # the reinterpretation D26 forbids. The version says what the file is.
         if isinstance(value, Mapping) and "schema_version" in value:
             require_plan_schema(value["schema_version"])
+        # `secondary_reasons` is present exactly when non-empty (`_payload`);
+        # an explicit empty list is a second spelling of absence and refused.
+        optional = (
+            ("secondary_reasons",)
+            if isinstance(value, Mapping) and "secondary_reasons" in value else ()
+        )
         item = strict_object(
             value,
             required=(
                 "schema_version", "requested_gate", "lifecycle", "source_identity",
                 "catalog_digest", "family_ids", "triggered_family_ids", "reasons",
-                "batches", "plan_digest",
+                "batches", "plan_digest", *optional,
             ),
             contract="EvidencePlan",
         )
+        secondary = tuple(PlanReason.from_dict(reason) for reason in _sequence(
+            item.get("secondary_reasons", []), field="plan.secondary_reasons"
+        ))
+        if optional and not secondary:
+            raise ContractError("plan.secondary_reasons is present only when non-empty")
         return cls(
             require_plan_schema(item["schema_version"]),
             GateLevel.parse(item["requested_gate"], field="gate level"),
@@ -1176,7 +1216,14 @@ class EvidencePlan:
                 item["batches"], field="plan.batches"
             )),
             validate_digest(item["plan_digest"], field="plan.plan_digest"),
+            secondary,
         )
+
+
+def _secondary_payload(secondary: tuple[PlanReason, ...]) -> dict[str, Any]:
+    return {"secondary_reasons": [reason.to_dict() for reason in sorted(
+        secondary, key=lambda item: item.sort_key()
+    )]} if secondary else {}
 
 
 @dataclass(frozen=True, slots=True)
