@@ -44,6 +44,7 @@ import pytest
 
 from Gepetto.EC.workerbee.result_envelope import ProcessingStage
 from Gepetto.EC.workerbee.tool_result_projection import (
+    _SEARCH_MAX_RESULTS_CEILING,
     envelope_to_result,
     fit_payload_to_budget,
     llm_tool_content,
@@ -189,6 +190,26 @@ class TestNoticeIsRenderedFromTheFields:
 # ============================================================================
 
 
+def _search_capped_body(max_results: int) -> dict:
+    """An access_search_content body shaped exactly like
+    file_ops.search_content returns it on a cut: exactly max_results matches in
+    the producer's own match shape, and -- because the producer never counts
+    past its cap -- total_matches None with total_matches_known False."""
+    matches = [
+        {"path": f"pkg/mod_{i:03d}.py", "line_number": i + 1,
+         "line_content": f"    needle = resolve_{i}(context)",
+         "context_before": [f"def handler_{i}(context):", "    # lookup"],
+         "context_after": ["    return needle", ""]}
+        for i in range(max_results)
+    ]
+    return {
+        "path": ".", "query": "needle", "matches": matches,
+        "match_count": max_results, "files_searched": 50, "files_skipped": 2,
+        "truncated": True, "has_more": True,
+        "total_matches": None, "total_matches_known": False,
+    }
+
+
 _TOOL_BODIES = {
     "access_tree": {
         "path": ".", "tree": [{"name": f"n{i}", "path": f"p{i}", "type": "file",
@@ -201,14 +222,7 @@ _TOOL_BODIES = {
         "match_count": 700, "truncated": True, "truncated_reason": "max_results",
         "scanned_entries": 1000,
     },
-    "access_search_content": {
-        "path": ".", "query": "needle",
-        "matches": [{"file": f"f{i}.py", "line": i, "text": "needle here " * 4}
-                    for i in range(200)],
-        "match_count": 200, "files_searched": 50, "files_skipped": 2,
-        "truncated": True, "has_more": True,
-        "total_matches": None, "total_matches_known": False,
-    },
+    "access_search_content": _search_capped_body(_SEARCH_MAX_RESULTS_CEILING),
     "access_list": {
         "path": ".",
         "files": [{"name": f"f{i}.py", "path": f"f{i}.py", "type": "file",
@@ -243,6 +257,38 @@ class TestPerToolValidity:
             if isinstance(value, list):
                 continue
             assert parsed[key] == value, f"{tool}.{key} lost in the cut"
+
+
+# ============================================================================
+# A truncated search in the producer's real shape drives its continuation hint
+# ============================================================================
+
+
+class TestTruncatedSearchContinuation:
+    """The producer never counts past its cap, so a cut search arrives with
+    total_matches None. That real body -- not a known-total fixture it cannot
+    emit -- must yield the hint, and the hint must not advise raising a
+    max_results that is already at its ceiling."""
+
+    def test_below_the_ceiling_advises_raising_max_results(self) -> None:
+        body = json.dumps(_search_capped_body(20), ensure_ascii=False)
+        env = success_envelope_from_200(body, "access_search_content", "tc", BUDGET)
+        assert env.continuation_hint == (
+            "Showing 20 matches; the result cap was reached and more exist. "
+            "Raise max_results, or narrow path or file_pattern, to see the rest."
+        )
+
+    def test_at_the_ceiling_advises_narrowing_only(self) -> None:
+        ceiling = _SEARCH_MAX_RESULTS_CEILING
+        body = json.dumps(_search_capped_body(ceiling), ensure_ascii=False)
+        env = success_envelope_from_200(body, "access_search_content", "tc", BUDGET)
+        assert env.processing_stage == ProcessingStage.RAW_TRUNCATED.value
+        assert env.continuation_hint == (
+            f"Showing {ceiling} matches; the result cap was reached and more "
+            "exist, and max_results is already at its maximum. Narrow path, "
+            "file_pattern, or query to see the rest."
+        )
+        assert "raise" not in env.continuation_hint.lower()
 
 
 # ============================================================================

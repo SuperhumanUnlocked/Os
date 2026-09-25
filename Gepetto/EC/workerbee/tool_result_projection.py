@@ -64,7 +64,11 @@ from .result_envelope import (
     make_error_envelope,
     make_success_envelope,
 )
-from .tool_decode import decoded_from_class
+
+# `_fileops` rides the edge tool_decode already holds to the fileops contract
+# module, so the search ceiling below is read from its SSOT without adding an
+# import edge (and a consumer-map regeneration) to this module.
+from .tool_decode import _fileops, decoded_from_class
 
 
 def envelope_to_result(envelope) -> dict[str, Any]:
@@ -195,12 +199,6 @@ _RANGELESS_READ_TOOLS = frozenset({"access_read"})
 # Each entry is name-guarded AND shape-checked, exactly as Pattern A is: a
 # field-name collision in some other tool's body must not be read as a
 # truncated collection.
-# --- Pattern B: collection tools that cap their own results (BL-077 AP-6) ----
-# Pattern A (single-file reads) carries content + line metadata and gets an
-# actionable continuation sentence. These four cap a *collection* instead, and
-# each already carries different material about its own cut. They are given the
-# same treatment, but not the same sentence: flattening four different cuts into
-# one generic line would throw away numbers the model can act on.
 
 
 def _is_truncatable_collection(payload: object, required: tuple[str, ...]) -> bool:
@@ -214,11 +212,18 @@ def _is_truncatable_collection(payload: object, required: tuple[str, ...]) -> bo
 
 
 def is_search_result(payload: object) -> bool:
-    """access_search_content: match counts plus a known/unknown total."""
-    return (
-        _is_truncatable_collection(payload, ("match_count", "total_matches"))
-        and isinstance(payload.get("total_matches_known"), bool)
-    )
+    """access_search_content: a match count plus a total that is known exactly
+    when the search was NOT cut. file_ops.search_content never counts past its
+    cap, so a truncated body carries total_matches None with
+    total_matches_known False, and a complete body carries the integer total.
+    Any other pairing is not this producer's body."""
+    if not _is_truncatable_collection(payload, ("match_count",)):
+        return False
+    known = payload.get("total_matches_known")
+    if not isinstance(known, bool) or known == payload["truncated"]:
+        return False
+    total = payload.get("total_matches")
+    return isinstance(total, int) if known else total is None
 
 
 def is_tree_result(payload: object) -> bool:
@@ -241,17 +246,26 @@ def is_list_result(payload: object) -> bool:
     return _is_truncatable_collection(payload, ("returned_items", "total_items"))
 
 
+# The highest max_results access_search_content accepts; the adapters reject
+# anything above it rather than clamping.
+_SEARCH_MAX_RESULTS_CEILING = _fileops.MAX_RESULTS[1]
+
+
 def _search_hint(payload: dict) -> str:
-    if payload["total_matches_known"]:
+    # Reached only for a truncated body, which returns exactly max_results
+    # matches -- so match_count IS the effective max_results of the call. At
+    # the ceiling, raising it is an instruction the model cannot follow.
+    shown = payload["match_count"]
+    if shown >= _SEARCH_MAX_RESULTS_CEILING:
         return (
-            f"Showing {payload['match_count']} of {payload['total_matches']} "
-            "matches; the result cap was reached. Raise max_results, or "
-            "narrow path or file_pattern, to see the rest."
+            f"Showing {shown} matches; the result cap was reached and more "
+            "exist, and max_results is already at its maximum. Narrow path, "
+            "file_pattern, or query to see the rest."
         )
     return (
-        f"Showing {payload['match_count']} matches; the result cap was "
-        "reached and more exist. Raise max_results, or narrow path or "
-        "file_pattern, to see the rest."
+        f"Showing {shown} matches; the result cap was reached and more "
+        "exist. Raise max_results, or narrow path or file_pattern, to see "
+        "the rest."
     )
 
 

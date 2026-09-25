@@ -32,6 +32,7 @@ import pytest
 
 from Gepetto.EC.workerbee.tool_result_projection import (
     _COLLECTION_TOOLS,
+    _SEARCH_MAX_RESULTS_CEILING,
     collection_continuation_hint,
     is_find_result,
     is_list_result,
@@ -45,12 +46,15 @@ from Gepetto.EC.workerbee.tool_result_projection import (
 BUDGET = 12000
 
 
-def _search(truncated=True, match_count=50, total_matches=873, known=True):
+def _search(truncated=True, match_count=50):
+    """Producer truth (file_ops.search_content): a truncated search never
+    counts past its cap, so its total is unknown; a complete one knows it."""
     return {
         "path": ".", "query": "def ", "matches": [],
         "match_count": match_count, "files_searched": 12, "files_skipped": 0,
         "truncated": truncated, "has_more": truncated,
-        "total_matches": total_matches, "total_matches_known": known,
+        "total_matches": None if truncated else match_count,
+        "total_matches_known": not truncated,
     }
 
 
@@ -92,20 +96,22 @@ def _project(payload, tool_name, budget=BUDGET):
 
 class TestSentences:
 
-    def test_search_with_a_known_total(self):
+    def test_search_below_the_max_results_ceiling(self):
         assert collection_continuation_hint(
             _search(), "access_search_content"
         ) == (
-            "Showing 50 of 873 matches; the result cap was reached. "
+            "Showing 50 matches; the result cap was reached and more exist. "
             "Raise max_results, or narrow path or file_pattern, to see the rest."
         )
 
-    def test_search_with_an_unknown_total(self):
+    def test_search_at_the_max_results_ceiling(self):
+        ceiling = _SEARCH_MAX_RESULTS_CEILING
         assert collection_continuation_hint(
-            _search(known=False), "access_search_content"
+            _search(match_count=ceiling), "access_search_content"
         ) == (
-            "Showing 50 matches; the result cap was reached and more exist. "
-            "Raise max_results, or narrow path or file_pattern, to see the rest."
+            f"Showing {ceiling} matches; the result cap was reached and more "
+            "exist, and max_results is already at its maximum. Narrow path, "
+            "file_pattern, or query to see the rest."
         )
 
     def test_tree(self):
@@ -168,7 +174,7 @@ class TestSentencesAreActionable:
         assert any(verb in hint for verb in ("Raise", "Lower", "Narrow", "List", "run"))
 
     @pytest.mark.parametrize("payload,tool,number", [
-        (_search(), "access_search_content", "873"),
+        (_search(), "access_search_content", "50"),
         (_tree(), "access_tree", "500"),
         (_find(), "access_find", "4210"),
         (_list(), "access_list", "1875"),
@@ -266,6 +272,30 @@ class TestDetection:
         payload["truncated"] = "yes"
         assert collection_continuation_hint(payload, "access_search_content") is None
 
+    def test_a_truncated_search_with_an_unknown_total_is_a_shape_match(self):
+        """The body the producer actually emits on a cut."""
+        assert is_search_result(_search()) is True
+
+    def test_a_truncated_search_claiming_a_known_total_is_not_a_shape_match(self):
+        """The producer cannot emit it: a cut search never counts its total."""
+        payload = _search()
+        payload["total_matches"] = 873
+        payload["total_matches_known"] = True
+        assert is_search_result(payload) is False
+        assert collection_continuation_hint(payload, "access_search_content") is None
+
+    def test_a_known_search_total_that_is_not_an_integer_is_not_a_shape_match(self):
+        payload = _search(truncated=False)
+        payload["total_matches"] = None
+        assert is_search_result(payload) is False
+        payload["total_matches"] = "50"
+        assert is_search_result(payload) is False
+
+    def test_an_unknown_search_total_that_carries_a_number_is_not_a_shape_match(self):
+        payload = _search()
+        payload["total_matches"] = 873
+        assert is_search_result(payload) is False
+
     def test_a_non_integer_count_is_not_a_shape_match(self):
         payload = _list()
         payload["total_items"] = "1875"
@@ -320,7 +350,7 @@ class TestReachesTheModel:
 
         assert envelope.processing_stage == "raw_truncated"
         assert envelope.continuation_hint == (
-            "Showing 50 of 873 matches; the result cap was reached. "
+            "Showing 50 matches; the result cap was reached and more exist. "
             "Raise max_results, or narrow path or file_pattern, to see the rest."
         )
 
