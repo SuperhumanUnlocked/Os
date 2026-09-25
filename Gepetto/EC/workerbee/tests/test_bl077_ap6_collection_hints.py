@@ -1,6 +1,6 @@
 # ---
 # Header_Standard: "V1.4"
-# Title: "S5 BL-077 AP-6 Pattern-B truncation visibility"
+# Title: "S5 Tool-result projection registry and reduction guidance"
 # DocType: "Test"
 # System: "Gepetto"
 # Component: "Gepetto.EC.WorkerBee.Tests.Bl077Ap6CollectionHints"
@@ -11,11 +11,12 @@
 # Maturity: "2 - Stabilizing"
 # Status: "Active"
 # Summary: >
-#   Tests for BL-077 AP-6: every Pattern-B (collection) truncation reaches the
-#   model as an actionable sentence carried in continuation_hint, detected by
-#   shape plus tool-name guard; each tool's own detail is used rather than one
-#   generic line; untruncated results gain no message; and Pattern A behaviour
-#   is unchanged.
+#   Tests for the one projection registry (BL-128 AP-3, superseding the BL-077
+#   AP-6 Pattern-A/Pattern-B split): membership is the key set; guidance is
+#   built from the producer's reduction events and the Worker's own; every
+#   entry advises only parameters its
+#   tool exposes, in Catalog range (the AP-1 search ceiling kept); the budget
+#   counts tool data only; and the model sees guidance, never `reduction`.
 # DocID: "s5-test-bl077-ap6-hints-001"
 # Visibility: "Visible"
 # Calls:
@@ -24,21 +25,17 @@
 #   - "pip:pytest"
 # ---
 
-"""Pattern-B truncation becomes model-visible (BL-077 AP-6)."""
+"""The Worker projection registry and its event-driven guidance (BL-128 AP-3)."""
 
 import json
 
 import pytest
 
 from Gepetto.EC.workerbee.tool_result_projection import (
-    _COLLECTION_TOOLS,
-    _SEARCH_MAX_RESULTS_CEILING,
-    collection_continuation_hint,
-    is_find_result,
-    is_list_result,
-    is_search_result,
-    is_single_read_result,
-    is_tree_result,
+    _MAX_DEPTH_CEILING,
+    _MAX_RESULTS_CEILING,
+    PROJECTED_TOOLS,
+    envelope_to_result,
     llm_tool_content,
     success_envelope_from_200,
 )
@@ -46,375 +43,472 @@ from Gepetto.EC.workerbee.tool_result_projection import (
 BUDGET = 12000
 
 
-def _search(truncated=True, match_count=50):
-    """Producer truth (file_ops.search_content): a truncated search never
-    counts past its cap, so its total is unknown; a complete one knows it."""
-    return {
-        "path": ".", "query": "def ", "matches": [],
-        "match_count": match_count, "files_searched": 12, "files_skipped": 0,
-        "truncated": truncated, "has_more": truncated,
-        "total_matches": None if truncated else match_count,
-        "total_matches_known": not truncated,
-    }
+def _ev(reason, unit=None, limit=None, delivered=None, available=None, stage="tool"):
+    event = {"stage": stage, "reason": reason}
+    for key, value in (("unit", unit), ("limit", limit),
+                       ("delivered", delivered), ("available", available)):
+        if value is not None:
+            event[key] = value
+    return event
 
 
-def _tree(truncated=True, entry_count=500, max_depth=5, max_entries=500):
-    return {
-        "path": ".", "tree": {}, "entry_count": entry_count,
-        "truncated": truncated, "max_depth": max_depth,
-        "max_entries": max_entries,
-    }
+def _with(body, *events):
+    """A producer body carrying `events` as its reduction."""
+    body = dict(body)
+    if events:
+        body["reduction"] = {"events": list(events)}
+    return body
 
 
-def _find(truncated=True, reason="max_results", match_count=100, scanned=4210):
-    return {
-        "path": ".", "pattern": "*.py", "type": "file", "matches": [],
-        "match_count": match_count,
-        "truncated": truncated, "truncated_reason": reason if truncated else None,
-        "scanned_entries": scanned,
-    }
+def _search(n=50, limit=None):
+    return {"path": ".", "query": "def ", "matches": [], "match_count": n,
+            "files_searched": 12, "files_skipped": 0}
 
 
-def _list(truncated=True, returned=200, total=1875):
-    return {
-        "path": ".", "files": [], "directories": [],
-        "total_items": total, "returned_items": returned,
-        "truncated": truncated,
-    }
+def _tree(entry_count=500, max_depth=5):
+    return {"path": ".", "tree": [], "entry_count": entry_count,
+            "max_depth": max_depth, "max_entries": 500}
 
 
-def _project(payload, tool_name, budget=BUDGET):
-    return success_envelope_from_200(
-        json.dumps(payload), tool_name, "toolcall-0001", budget
-    )
+def _find(n=100, scanned=4210):
+    return {"path": ".", "pattern": "*.py", "type": "file", "matches": [],
+            "match_count": n, "scanned_entries": scanned}
+
+
+def _list(returned=200, total=1875):
+    return {"path": ".", "files": [], "directories": [],
+            "total_items": total, "returned_items": returned}
+
+
+def _read(content="line one\nline two\n", lines=2, total=42):
+    return {"content": content, "lines_returned": lines, "total_lines": total}
+
+
+def _project(body, tool, budget=BUDGET):
+    return success_envelope_from_200(json.dumps(body), tool, "toolcall-0001", budget)
+
+
+def _hint(body, tool, budget=BUDGET):
+    return _project(body, tool, budget).continuation_hint
+
+
+def _model_sees(body, tool, budget=BUDGET):
+    return llm_tool_content(envelope_to_result(_project(body, tool, budget)))
 
 
 # ============================================================================
-# The four sentences, verbatim
+# D3 -- one registry; membership is the key set
 # ============================================================================
 
 
-class TestSentences:
+class TestRegistry:
+
+    def test_membership_is_exactly_the_nine_read_tools(self):
+        assert PROJECTED_TOOLS == frozenset({
+            "access_read", "access_read_preview", "access_read_tail",
+            "access_read_range", "access_read_multi", "access_list",
+            "access_search_content", "access_tree", "access_find",
+        })
+
+    @pytest.mark.parametrize("tool", ["access_stat", "no_such_tool"])
+    def test_a_tool_outside_the_registry_gets_no_guidance_and_its_body_untouched(self, tool):
+        body = _with(_list(), _ev("entry_limit", "entries", 200, 200, 1875))
+        env = _project(body, tool)
+        assert env.continuation_hint is None
+        assert json.loads(env.data) == body
+
+    @pytest.mark.parametrize("reduction", [
+        {"events": [{"stage": "tool", "reason": "cut"}]},
+        {"events": [{"stage": "tool"}]},
+        {"events": "result_limit"},
+        ["not", "an", "object"],
+    ])
+    def test_a_malformed_chain_is_not_read_in_part(self, reduction):
+        body = dict(_search(), reduction=reduction)
+        assert _hint(body, "access_search_content") is None
+
+
+# ============================================================================
+# D4 -- one guidance test per entry, reduced and not reduced
+# ============================================================================
+
+
+class TestGuidancePerEntry:
+
+    def test_list(self):
+        body = _with(_list(), _ev("entry_limit", "entries", 200, 200, 1875))
+        assert _hint(body, "access_list") == (
+            "Showing 200 of 1875 entries; the listing was capped. List a "
+            "subdirectory to see the rest."
+        )
 
     def test_search_below_the_max_results_ceiling(self):
-        assert collection_continuation_hint(
-            _search(), "access_search_content"
-        ) == (
+        body = _with(_search(50), _ev("result_limit", "matches", 50, 50))
+        assert _hint(body, "access_search_content") == (
             "Showing 50 matches; the result cap was reached and more exist. "
             "Raise max_results, or narrow path or file_pattern, to see the rest."
         )
 
     def test_search_at_the_max_results_ceiling(self):
-        ceiling = _SEARCH_MAX_RESULTS_CEILING
-        assert collection_continuation_hint(
-            _search(match_count=ceiling), "access_search_content"
-        ) == (
+        """AP-1 kept: the event's limit is the effective max_results."""
+        ceiling = _MAX_RESULTS_CEILING
+        body = _with(_search(ceiling),
+                     _ev("result_limit", "matches", ceiling, ceiling))
+        hint = _hint(body, "access_search_content")
+        assert hint == (
             f"Showing {ceiling} matches; the result cap was reached and more "
             "exist, and max_results is already at its maximum. Narrow path, "
             "file_pattern, or query to see the rest."
         )
+        assert "raise" not in hint.lower()
 
-    def test_tree(self):
-        assert collection_continuation_hint(_tree(), "access_tree") == (
-            "Tree truncated at 500 entries (depth limit 5, entry limit 500). "
-            "Lower max_depth, or run access_tree on a subdirectory, to see a "
-            "complete view."
+    def test_tree_entry_limit(self):
+        body = _with(_tree(), _ev("entry_limit", "entries", 500, 500))
+        assert _hint(body, "access_tree") == (
+            "Tree truncated at 500 entries (entry limit 500). Lower max_depth, "
+            "or run access_tree on a subdirectory, to see a complete view."
         )
 
-    def test_find_hit_the_result_limit(self):
-        assert collection_continuation_hint(_find(), "access_find") == (
-            "Find stopped at 100 matches (result limit) after scanning 4210 "
-            "entries. Raise max_results, or narrow path or pattern, to see the "
-            "rest."
-        )
-
-    def test_find_hit_the_depth_limit(self):
-        assert collection_continuation_hint(
-            _find(reason="max_depth"), "access_find"
-        ) == (
-            "Find stopped at 100 matches (depth limit) after scanning 4210 "
-            "entries. Narrow path to search a shallower subtree."
-        )
-
-    def test_find_hit_the_scan_ceiling(self):
-        assert collection_continuation_hint(
-            _find(reason="scan_ceiling"), "access_find"
-        ) == (
-            "Find stopped at 100 matches (scan ceiling) after scanning 4210 "
-            "entries. Narrow path or pattern so fewer entries must be scanned."
-        )
-
-    def test_find_with_an_unrecognised_reason_still_says_something_useful(self):
-        hint = collection_continuation_hint(
-            _find(reason="some_new_limit"), "access_find"
-        )
-        assert "some_new_limit" in hint
-        assert "Narrow path or pattern" in hint
-
-    def test_list(self):
-        assert collection_continuation_hint(_list(), "access_list") == (
-            "Showing 200 of 1875 entries; the listing was capped. "
-            "List a subdirectory to see the rest."
-        )
-
-
-class TestSentencesAreActionable:
-    """Each names what was cut and what to do next -- and advises only
-    parameters the tool actually exposes to the model."""
-
-    @pytest.mark.parametrize("payload,tool", [
-        (_search(), "access_search_content"),
-        (_tree(), "access_tree"),
-        (_find(), "access_find"),
-        (_list(), "access_list"),
-    ])
-    def test_every_sentence_names_a_next_action(self, payload, tool):
-        hint = collection_continuation_hint(payload, tool)
-        assert hint
-        assert any(verb in hint for verb in ("Raise", "Lower", "Narrow", "List", "run"))
-
-    @pytest.mark.parametrize("payload,tool,number", [
-        (_search(), "access_search_content", "50"),
-        (_tree(), "access_tree", "500"),
-        (_find(), "access_find", "4210"),
-        (_list(), "access_list", "1875"),
-    ])
-    def test_every_sentence_carries_the_tool_s_own_numbers(
-        self, payload, tool, number
-    ):
-        """Not flattened to one generic line: each uses the detail its tool
-        already carried."""
-        assert number in collection_continuation_hint(payload, tool)
-
-    def test_tree_does_not_advise_raising_a_parameter_it_cannot_set(self):
-        """access_tree exposes max_depth but NOT max_entries."""
-        hint = collection_continuation_hint(_tree(), "access_tree")
-        assert "Raise max_entries" not in hint
-        assert "Lower max_depth" in hint
-
-    def test_list_does_not_advise_a_limit_parameter(self):
-        """access_list exposes only `path`; the cap is governance-set."""
-        hint = collection_continuation_hint(_list(), "access_list")
-        assert "max_" not in hint
+    def test_tree_entry_limit_at_the_depth_floor_does_not_advise_lowering(self):
+        body = _with(_tree(max_depth=0), _ev("entry_limit", "entries", 500, 500))
+        hint = _hint(body, "access_tree")
+        assert "Lower max_depth" not in hint
         assert "subdirectory" in hint
 
-    def test_the_four_sentences_are_distinct(self):
-        hints = {
-            collection_continuation_hint(_search(), "access_search_content"),
-            collection_continuation_hint(_tree(), "access_tree"),
-            collection_continuation_hint(_find(), "access_find"),
-            collection_continuation_hint(_list(), "access_list"),
-        }
-        assert len(hints) == 4
+    def test_tree_depth_limit_below_the_ceiling(self):
+        body = _with(_tree(max_depth=2), _ev("depth_limit", "depth", 2))
+        assert _hint(body, "access_tree") == (
+            "Directories at depth limit 2 have contents that were not listed. "
+            "Raise max_depth, or run access_tree on a subdirectory, to see "
+            "deeper levels."
+        )
 
+    def test_tree_depth_limit_at_the_ceiling(self):
+        top = _MAX_DEPTH_CEILING
+        body = _with(_tree(max_depth=top), _ev("depth_limit", "depth", top))
+        hint = _hint(body, "access_tree")
+        assert "Raise max_depth" not in hint
+        assert "already at its maximum" in hint
 
-# ============================================================================
-# An untruncated result gains no message
-# ============================================================================
+    def test_tree_never_advises_a_parameter_it_does_not_expose(self):
+        body = _with(_tree(), _ev("entry_limit", "entries", 500, 500))
+        assert "max_entries" not in _hint(body, "access_tree")
 
+    def test_find_result_limit(self):
+        body = _with(_find(50), _ev("result_limit", "matches", 50, 50))
+        assert _hint(body, "access_find") == (
+            "Find stopped at 50 matches (result limit). Raise max_results, or "
+            "narrow path or pattern, to see the rest."
+        )
 
-class TestUntruncatedIsSilent:
+    def test_find_result_limit_at_the_ceiling(self):
+        ceiling = _MAX_RESULTS_CEILING
+        body = _with(_find(ceiling), _ev("result_limit", "matches", ceiling, ceiling))
+        hint = _hint(body, "access_find")
+        assert "Raise max_results" not in hint
+        assert "already at its maximum" in hint
 
-    @pytest.mark.parametrize("payload,tool", [
-        (_search(truncated=False), "access_search_content"),
-        (_tree(truncated=False), "access_tree"),
-        (_find(truncated=False), "access_find"),
-        (_list(truncated=False), "access_list"),
+    def test_find_scan_ceiling(self):
+        body = _with(_find(3), _ev("scan_ceiling", "entries", 1000, 1000))
+        assert _hint(body, "access_find") == (
+            "Find stopped after scanning 1000 entries (scan ceiling). Narrow "
+            "path so fewer entries must be scanned."
+        )
+
+    def test_find_depth_limit_is_a_fact_not_a_parameter(self):
+        body = _with(_find(3), _ev("depth_limit", "depth", 10))
+        hint = _hint(body, "access_find")
+        assert hint == (
+            "Directories below depth 10 were not searched; that depth limit is "
+            "fixed. Run access_find on a subdirectory to search below it."
+        )
+        assert "max_depth" not in hint
+
+    def test_preview_line_window_names_the_next_line(self):
+        body = _with(_read(lines=80, total=410),
+                     _ev("line_window", "lines", 80, 80, 410))
+        assert _hint(body, "access_read_preview") == (
+            "Showing the first 80 of 410 lines. Continue with access_read_range "
+            "from line 81."
+        )
+
+    def test_tail_line_window_names_what_precedes(self):
+        body = _with(_read(lines=20, total=32),
+                     _ev("line_window", "lines", 20, 20, 32))
+        assert _hint(body, "access_read_tail") == (
+            "Showing the last 20 of 32 lines. Lines 1-12 precede them; read them "
+            "with access_read_range."
+        )
+
+    def test_range_line_window_invents_no_offset(self):
+        """The body does not carry the requested start, so no line number is
+        named -- the model knows what it asked for."""
+        body = _with(_read(lines=4, total=100),
+                     _ev("line_window", "lines", 4, 4, 10))
+        assert _hint(body, "access_read_range") == (
+            "The line limit returned 4 of the 10 existing lines in the requested "
+            "range. Request the remaining lines with another access_read_range "
+            "call."
+        )
+
+    def test_whole_read_byte_limit_points_at_the_bounded_tools(self):
+        body = _with(_read(), _ev("byte_limit", "bytes", 10, 10, 40))
+        assert _hint(body, "access_read") == (
+            "Content was cut at the byte limit (10 of 40 bytes kept). Use "
+            "access_read_range or access_read_preview to read a bounded section."
+        )
+
+    @pytest.mark.parametrize("tool,body", [
+        ("access_read", _read()),
+        ("access_read_preview", _read()),
+        ("access_read_tail", _read()),
+        ("access_read_range", _read()),
+        ("access_list", _list(returned=3, total=3)),
+        ("access_search_content", _search(3)),
+        ("access_tree", _tree(3)),
+        ("access_find", _find(3)),
     ])
-    def test_no_hint_when_complete(self, payload, tool):
-        assert collection_continuation_hint(payload, tool) is None
-
-    @pytest.mark.parametrize("payload,tool", [
-        (_search(truncated=False), "access_search_content"),
-        (_list(truncated=False), "access_list"),
-    ])
-    def test_the_envelope_carries_no_hint_either(self, payload, tool):
-        assert _project(payload, tool).continuation_hint is None
+    def test_an_unreduced_result_gets_no_guidance(self, tool, body):
+        """A complete answer is not decorated with a caveat."""
+        assert _hint(body, tool) is None
 
 
 # ============================================================================
-# Shape + name guard, as Pattern A does. No name-only dispatch.
+# D4 -- the whole chain decides, never the last event
 # ============================================================================
 
 
-class TestDetection:
+class TestWholeChain:
 
-    def test_the_guarded_name_set(self):
-        assert _COLLECTION_TOOLS == frozenset({
-            "access_search_content", "access_tree", "access_find", "access_list",
-        })
+    def test_tree_entry_and_depth_together_point_only_at_a_subdirectory(self):
+        """Raising max_depth would spend the already-met entry cap sooner, and
+        lowering it would hide the depth that was cut -- so neither is advised."""
+        body = _with(_tree(), _ev("depth_limit", "depth", 5),
+                     _ev("entry_limit", "entries", 500, 500))
+        hint = _hint(body, "access_tree")
+        assert hint == (
+            "Directories at depth limit 5 have contents that were not listed. "
+            "Tree truncated at 500 entries (entry limit 500). Run access_tree "
+            "on a subdirectory to see a complete view."
+        )
 
-    @pytest.mark.parametrize("payload,tool", [
-        (_search(), "access_search_content"),
-        (_tree(), "access_tree"),
-        (_find(), "access_find"),
-        (_list(), "access_list"),
-    ])
-    def test_right_shape_wrong_name_is_no_hint(self, payload, tool):
-        """No shape-only dispatch: another tool's body that happens to carry
-        these field names is not read as this tool's truncation."""
-        for other in _COLLECTION_TOOLS - {tool}:
-            assert collection_continuation_hint(payload, other) is None
-        assert collection_continuation_hint(payload, "access_stat") is None
-        assert collection_continuation_hint(payload, "access_read") is None
+    def test_find_states_every_cut_in_order(self):
+        body = _with(_find(), _ev("depth_limit", "depth", 10),
+                     _ev("result_limit", "matches", 100, 100))
+        hint = _hint(body, "access_find")
+        assert hint.index("not searched") < hint.index("result limit")
 
-    @pytest.mark.parametrize("tool", sorted(_COLLECTION_TOOLS))
-    def test_right_name_wrong_shape_is_no_hint(self, tool):
-        """No name-only dispatch either: the name alone does not license a
-        sentence built from fields that are not there."""
-        assert collection_continuation_hint({"truncated": True}, tool) is None
-        assert collection_continuation_hint({}, tool) is None
-        assert collection_continuation_hint(None, tool) is None
-        assert collection_continuation_hint("not a dict", tool) is None
+    def test_preview_line_and_byte_cut_gives_no_offset(self):
+        """The byte cap ended the text inside the window, so 'from line 81'
+        would point past what the model saw."""
+        body = _with(_read(lines=80, total=410),
+                     _ev("line_window", "lines", 80, 80, 410),
+                     _ev("byte_limit", "bytes", 20, 20, 900))
+        hint = _hint(body, "access_read_preview")
+        assert hint == (
+            "Showing the first 80 of 410 lines. Content was cut at the byte "
+            "limit (20 of 900 bytes kept). Read a smaller line range with "
+            "access_read_range to see the rest."
+        )
 
-    def test_a_non_boolean_truncated_is_not_a_shape_match(self):
-        payload = _search()
-        payload["truncated"] = "yes"
-        assert collection_continuation_hint(payload, "access_search_content") is None
+    def test_tool_and_worker_event_on_a_read(self):
+        body = _with(_read(content="x" * 1000, lines=80, total=410),
+                     _ev("line_window", "lines", 80, 80, 410))
+        env = _project(body, "access_read_preview", budget=600)
+        assert [e["stage"] for e in env.reduction_events] == ["tool", "worker"]
+        assert env.reduction_events[1] == _ev(
+            "worker_char_budget", "chars", 600, 600, 1000, stage="worker",
+        )
+        assert env.continuation_hint == (
+            "Showing the first 80 of 410 lines. Output was capped at the result "
+            "limit (600 of 1000 chars shown). Read a smaller line range with "
+            "access_read_range to see the rest."
+        )
 
-    def test_a_truncated_search_with_an_unknown_total_is_a_shape_match(self):
-        """The body the producer actually emits on a cut."""
-        assert is_search_result(_search()) is True
+    def test_tool_and_worker_event_on_a_collection(self):
+        """Presentation never implies the tool's count equals what is shown."""
+        body = _with(dict(_search(40), matches=[{"path": f"m{i}.py", "line": "x" * 80}
+                                                for i in range(40)]),
+                     _ev("result_limit", "matches", 40, 40))
+        env = _project(body, "access_search_content", budget=1500)
+        visible = len(json.loads(env.data)["matches"])
+        assert 0 < visible < 40
+        assert [e["reason"] for e in env.reduction_events] == [
+            "result_limit", "worker_structural_budget",
+        ]
+        assert env.continuation_hint == (
+            "Returned 40 matches; the result cap was reached and more exist. "
+            "Raise max_results, or narrow path or file_pattern, to see the rest. "
+            f"Only {visible} of the 40 returned matches fit the result limit and "
+            "are shown."
+        )
 
-    def test_a_truncated_search_claiming_a_known_total_is_not_a_shape_match(self):
-        """The producer cannot emit it: a cut search never counts its total."""
-        payload = _search()
-        payload["total_matches"] = 873
-        payload["total_matches_known"] = True
-        assert is_search_result(payload) is False
-        assert collection_continuation_hint(payload, "access_search_content") is None
-
-    def test_a_known_search_total_that_is_not_an_integer_is_not_a_shape_match(self):
-        payload = _search(truncated=False)
-        payload["total_matches"] = None
-        assert is_search_result(payload) is False
-        payload["total_matches"] = "50"
-        assert is_search_result(payload) is False
-
-    def test_an_unknown_search_total_that_carries_a_number_is_not_a_shape_match(self):
-        payload = _search()
-        payload["total_matches"] = 873
-        assert is_search_result(payload) is False
-
-    def test_a_non_integer_count_is_not_a_shape_match(self):
-        payload = _list()
-        payload["total_items"] = "1875"
-        assert collection_continuation_hint(payload, "access_list") is None
-
-    @pytest.mark.parametrize("predicate,good,bad", [
-        (is_search_result, _search(), _tree()),
-        (is_tree_result, _tree(), _search()),
-        (is_find_result, _find(), _tree()),
-        (is_list_result, _list(), _search()),
-    ])
-    def test_each_shape_predicate_rejects_the_others(self, predicate, good, bad):
-        assert predicate(good) is True
-        assert predicate(bad) is False
-
-    def test_a_collection_body_is_not_a_single_read_body(self):
-        """The two families must not be confusable in either direction."""
-        for payload in (_search(), _tree(), _find(), _list()):
-            assert is_single_read_result(payload) is False
+    def test_a_worker_cut_of_an_unreduced_collection_is_still_stated(self):
+        body = dict(_list(returned=300, total=300),
+                    files=[{"name": f"f{i}.py", "size": i} for i in range(300)])
+        env = _project(body, "access_list", budget=1500)
+        visible = len(json.loads(env.data)["files"])
+        assert env.continuation_hint == (
+            f"Only {visible} of the 300 returned entries fit the result limit "
+            "and are shown."
+        )
 
 
 # ============================================================================
-# The sentence reaches the model
+# D6 -- the budget counts tool data only
 # ============================================================================
 
 
-class TestReachesTheModel:
+class TestBudget:
 
-    @pytest.mark.parametrize("payload,tool", [
-        (_search(), "access_search_content"),
-        (_tree(), "access_tree"),
-        (_find(), "access_find"),
-        (_list(), "access_list"),
-    ])
-    def test_hint_survives_into_the_llm_projection(self, payload, tool):
-        """Same field Pattern A uses, so the model meets one affordance."""
-        envelope = _project(payload, tool)
-        assert envelope.continuation_hint
+    def test_reduction_metadata_is_not_counted_against_the_budget(self):
+        """Tool data just under budget stays whole even though the body with
+        its reduction object would not fit."""
+        base = dict(_search(1), matches=["m" * 100])
+        base_len = len(json.dumps(base))
+        events = [_ev("result_limit", "matches", 1, 1)] * 20
+        body = dict(base, reduction={"events": events})
+        assert len(json.dumps(body)) > base_len + 200
+        env = _project(body, "access_search_content", budget=base_len + 10)
+        assert env.processing_stage == "raw"
+        assert env.original_chars == base_len
+        assert [e["stage"] for e in env.reduction_events] == ["tool"] * 20
 
-        lean = llm_tool_content(
-            {"status": "success", "data": envelope.data,
-             "continuation_hint": envelope.continuation_hint}
-        )
-        assert lean["continuation_hint"] == envelope.continuation_hint
+    def test_no_worker_event_without_a_real_removal(self):
+        """Scalars alone over budget: nothing can be removed, so nothing was
+        cut -- the body is handed over whole, with no Worker event."""
+        body = dict(_list(returned=0, total=0), note="z" * 500)
+        env = _project(body, "access_list", budget=100)
+        assert env.processing_stage == "raw"
+        assert env.reduction_events is None
+        assert env.continuation_hint is None
 
-    def test_hint_survives_a_structural_payload_cut(self):
-        """A big collection is shrunk to fit the result budget; the sentence
-        explaining the tool's OWN cut must not be lost in the worker's."""
-        payload = _search()
-        payload["matches"] = [{"line": i, "text": "x" * 200} for i in range(400)]
-        envelope = _project(payload, "access_search_content", budget=2000)
-
-        assert envelope.processing_stage == "raw_truncated"
-        assert envelope.continuation_hint == (
-            "Showing 50 matches; the result cap was reached and more exist. "
-            "Raise max_results, or narrow path or file_pattern, to see the rest."
-        )
-
-    def test_an_untruncated_collection_projects_no_hint_to_the_model(self):
-        envelope = _project(_list(truncated=False), "access_list")
-        lean = llm_tool_content(
-            {"status": "success", "data": envelope.data,
-             "continuation_hint": envelope.continuation_hint}
-        )
-        assert "continuation_hint" not in lean
+    def test_a_worker_event_follows_the_tool_events(self):
+        body = _with(dict(_search(40), matches=["m" * 100] * 40),
+                     _ev("result_limit", "matches", 40, 40))
+        env = _project(body, "access_search_content", budget=1000)
+        head, tail = env.reduction_events
+        assert head == _ev("result_limit", "matches", 40, 40)
+        assert tail["stage"] == "worker"
+        assert tail["reason"] == "worker_structural_budget"
+        assert tail["limit"] == 1000
+        assert tail["delivered"] == len(env.data)
 
 
 # ============================================================================
-# Pattern A is unchanged
+# The model sees guidance, never `reduction`
 # ============================================================================
 
 
-def _read_body(truncated=True, marker="[... 40 more lines, use access_read_range for continuation]"):
-    return {
-        "content": "line one\nline two\n",
-        "lines_returned": 2,
-        "total_lines": 42,
-        "truncated": truncated,
-        "truncation_marker": marker,
-    }
+_REDUCED = [
+    ("access_read", _with(_read(), _ev("byte_limit", "bytes", 10, 10, 40))),
+    ("access_read_preview", _with(_read(), _ev("line_window", "lines", 2, 2, 42))),
+    ("access_read_tail", _with(_read(), _ev("line_window", "lines", 2, 2, 42))),
+    ("access_read_range", _with(_read(), _ev("line_window", "lines", 2, 2, 9))),
+    ("access_list", _with(_list(), _ev("entry_limit", "entries", 200, 200, 1875))),
+    ("access_search_content", _with(_search(), _ev("result_limit", "matches", 50, 50))),
+    ("access_tree", _with(_tree(), _ev("entry_limit", "entries", 500, 500))),
+    ("access_find", _with(_find(), _ev("result_limit", "matches", 100, 100))),
+]
 
 
-class TestPatternAUnchanged:
+class TestModelView:
 
-    def test_single_read_still_lifts_line_metadata(self):
-        envelope = _project(_read_body(), "access_read_range")
-        assert envelope.lines_returned == 2
-        assert envelope.total_lines == 42
-        assert envelope.line_truncated is True
+    @pytest.mark.parametrize("tool,body", _REDUCED)
+    def test_reduction_is_consumed_not_forwarded(self, tool, body):
+        seen = _model_sees(body, tool)
+        assert "reduction" not in seen
+        assert "reduction" not in seen["data"]
+        assert seen["continuation_hint"]
 
-    def test_single_read_marker_is_still_the_hint(self):
-        envelope = _project(_read_body(), "access_read_range")
-        assert envelope.continuation_hint == (
-            "[... 40 more lines, use access_read_range for continuation]"
+    @pytest.mark.parametrize("tool,body", _REDUCED[:4])
+    def test_read_keys_are_unchanged(self, tool, body):
+        seen = _model_sees(body, tool)
+        assert seen["line_truncated"] is True
+        assert seen["content_char_truncated"] is False
+        assert seen["data"] == body["content"]
+
+    def test_a_structural_cut_keeps_its_model_keys(self):
+        body = _with(dict(_search(40), matches=["m" * 100] * 40),
+                     _ev("result_limit", "matches", 40, 40))
+        seen = _model_sees(body, "access_search_content", budget=1000)
+        assert seen["raw_truncated"] is True
+        assert seen["notice"].startswith("Result incomplete:")
+        assert "reduction" not in seen["data"]
+
+    def test_guidance_reaches_the_model_for_collections(self):
+        """The defect this closes: a collection's hint used to be built on the
+        envelope and dropped by envelope_to_result, so it never arrived."""
+        tool, body = _REDUCED[5]
+        assert _model_sees(body, tool)["continuation_hint"] == _hint(body, tool)
+
+
+# ============================================================================
+# access_read_multi -- per-entry chains, one aggregate line
+# ============================================================================
+
+
+def _multi(*entries):
+    return {"status": "success", "results": list(entries),
+            "total_requested": len(entries), "total_success": len(entries)}
+
+
+def _entry(path, *events, content="text\n"):
+    item = {"status": "success", "path": path, "content": content,
+            "lines_returned": 1, "total_lines": 1}
+    return _with(item, *events)
+
+
+class TestReadMulti:
+
+    def test_reduced_entries_are_named_once_with_the_strategy(self):
+        body = _multi(
+            _entry("a.txt", _ev("line_window", "lines", 80, 80, 410)),
+            _entry("b.txt"),
+            _entry("c.log", _ev("byte_limit", "bytes", 20, 20, 900)),
+        )
+        seen = _model_sees(body, "access_read_multi")
+        assert seen["continuation_hint"] == (
+            "Partly read: a.txt (80 of 410 lines); c.log (cut at the byte "
+            "limit). Read the rest of each with access_read_range or "
+            "access_read_preview."
         )
 
-    def test_rangeless_read_still_gets_the_rangeless_hint_on_a_char_cut(self):
-        body = _read_body()
-        body["content"] = "x" * 5000
-        envelope = success_envelope_from_200(
-            json.dumps(body), "access_read", "toolcall-0001", 100
+    def test_every_entry_reduction_is_consumed_not_forwarded(self):
+        body = _multi(_entry("a.txt", _ev("line_window", "lines", 2, 2, 9)),
+                      _entry("b.txt"))
+        seen = _model_sees(body, "access_read_multi")
+        assert "reduction" not in seen
+        results = json.loads(seen["data"])["results"]
+        assert all("reduction" not in item for item in results)
+        assert [item["path"] for item in results] == ["a.txt", "b.txt"]
+
+    def test_an_unreduced_batch_is_forwarded_byte_for_byte(self):
+        body = _multi(_entry("a.txt"), _entry("b.txt"))
+        seen = _model_sees(body, "access_read_multi")
+        assert "continuation_hint" not in seen
+        assert seen["data"] == json.dumps(body)
+
+    def test_entry_chains_then_the_worker_cut(self):
+        body = _multi(*[_entry(f"f{i}.txt", _ev("line_window", "lines", 1, 1, 5),
+                               content="x" * 200) for i in range(20)])
+        env = _project(body, "access_read_multi", budget=1500)
+        reasons = [e["reason"] for e in env.reduction_events]
+        assert reasons == ["line_window"] * 20 + ["worker_structural_budget"]
+        visible = len(json.loads(env.data)["results"])
+        assert env.continuation_hint.endswith(
+            f"Only {visible} of the 20 returned files fit the result limit and "
+            "are shown."
         )
-        assert "access_read_range or access_read_preview" in envelope.continuation_hint
-        assert envelope.content_char_truncated is True
 
-    def test_range_capable_read_still_gets_the_range_hint_on_a_char_cut(self):
-        body = _read_body()
-        body["content"] = "x" * 5000
-        envelope = success_envelope_from_200(
-            json.dumps(body), "access_read_range", "toolcall-0001", 100
-        )
-        assert "read a smaller line range" in envelope.continuation_hint
+    def test_the_aggregate_line_is_bounded(self):
+        """Guidance is outside the tool-data budget, so it may not grow with
+        the batch: five paths are named, the rest are counted."""
+        body = _multi(*[_entry(f"dir/file_{i:02d}.txt",
+                               _ev("line_window", "lines", 1, 1, 5))
+                        for i in range(50)])
+        hint = _model_sees(body, "access_read_multi")["continuation_hint"]
+        assert "file_04.txt" in hint
+        assert "file_05.txt" not in hint
+        assert "and 45 more files" in hint
 
-    def test_an_untruncated_read_keeps_its_none_marker(self):
-        envelope = _project(_read_body(truncated=False, marker=None), "access_read")
-        assert envelope.continuation_hint is None
-        assert envelope.line_truncated is False
-
-    def test_a_read_tool_never_takes_the_collection_path(self):
-        for tool in ("access_read", "access_read_preview",
-                     "access_read_range", "access_read_tail"):
-            assert collection_continuation_hint(_read_body(), tool) is None

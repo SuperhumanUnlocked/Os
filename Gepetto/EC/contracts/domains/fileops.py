@@ -25,7 +25,8 @@
 #   not model-facing input constraints and stay in bounds.py. Also declares the
 #   typed refusal REASONS of the stale-safe edit surface (BL-084 AP-1) and of
 #   the governed Move surface (AP-3), plus the exact data payload each may
-#   carry and the two-endpoint vocabulary Move's reasons name.
+#   carry and the two-endpoint vocabulary Move's reasons name. Declares the
+#   ReductionEvent output vocabulary (BL-128) a reduced result carries.
 # DocID: "bl122-domain-fileops-001"
 # Visibility: "Visible"
 # Calls: []
@@ -623,6 +624,115 @@ def failure_reason(name: str) -> FailureReason:
             f"unknown failure reason {name!r}; the {TOOLSET} domain declares "
             f"{list(FAILURE_REASON_NAMES)}"
         ) from None
+
+
+# --- reduction events: what a result factually lost (BL-128 AP-2, D1) -------
+#
+# A successful read or collection result carries `reduction: {"events": [...]}`
+# ONLY when information was actually reduced, and each event states one cut:
+# who made it (stage), why (reason), and -- where known without extra work --
+# in what unit, against which limit, how much was delivered and how much there
+# was. Facts only: no continuation strategy and no prose. Guidance is derived
+# by the Worker from these facts, never parsed out of text.
+#
+# An event requires evidence of omitted eligible information (D8): a cap that
+# was merely reached is not a cut. Unknown optional values are OMITTED, never
+# serialized as null, and events are listed in the order the cuts occurred.
+#
+# Deliberately NOT in CONSTRAINTS (these are output facts, not caller inputs)
+# and NOT in FAILURE_REASONS (a reduced result is a success, not a refusal).
+
+REDUCTION_KEY = "reduction"
+REDUCTION_EVENTS_KEY = "events"
+
+STAGE_TOOL = "tool"
+STAGE_WORKER = "worker"
+REDUCTION_STAGES: tuple[str, ...] = (STAGE_TOOL, STAGE_WORKER)
+
+REASON_LINE_WINDOW = "line_window"
+REASON_BYTE_LIMIT = "byte_limit"
+REASON_RESULT_LIMIT = "result_limit"
+REASON_ENTRY_LIMIT = "entry_limit"
+REASON_DEPTH_LIMIT = "depth_limit"
+REASON_SCAN_CEILING = "scan_ceiling"
+REASON_WORKER_CHAR_BUDGET = "worker_char_budget"
+REASON_WORKER_STRUCTURAL_BUDGET = "worker_structural_budget"
+REDUCTION_REASONS: tuple[str, ...] = (
+    REASON_LINE_WINDOW,
+    REASON_BYTE_LIMIT,
+    REASON_RESULT_LIMIT,
+    REASON_ENTRY_LIMIT,
+    REASON_DEPTH_LIMIT,
+    REASON_SCAN_CEILING,
+    REASON_WORKER_CHAR_BUDGET,
+    REASON_WORKER_STRUCTURAL_BUDGET,
+)
+
+UNIT_LINES = "lines"
+UNIT_BYTES = "bytes"
+UNIT_MATCHES = "matches"
+UNIT_ENTRIES = "entries"
+UNIT_DEPTH = "depth"
+UNIT_CHARS = "chars"
+REDUCTION_UNITS: tuple[str, ...] = (
+    UNIT_LINES, UNIT_BYTES, UNIT_MATCHES, UNIT_ENTRIES, UNIT_DEPTH, UNIT_CHARS,
+)
+
+# Wire order of an event's fields. The optional measurements follow the three
+# vocabulary fields and appear only when set.
+REDUCTION_EVENT_FIELDS: tuple[str, ...] = (
+    "stage", "reason", "unit", "limit", "delivered", "available",
+)
+
+
+@dataclass(frozen=True, slots=True)
+class ReductionEvent:
+    """One factual reduction of a result. Validated at construction, so a
+    producer cannot emit a token outside the vocabulary or a non-integer
+    measurement."""
+
+    stage: str
+    reason: str
+    unit: str | None = None
+    limit: int | None = None
+    delivered: int | None = None
+    available: int | None = None
+
+    def __post_init__(self) -> None:
+        if self.stage not in REDUCTION_STAGES:
+            raise ValueError(f"unknown reduction stage {self.stage!r}")
+        if self.reason not in REDUCTION_REASONS:
+            raise ValueError(f"unknown reduction reason {self.reason!r}")
+        if self.unit is not None and self.unit not in REDUCTION_UNITS:
+            raise ValueError(f"unknown reduction unit {self.unit!r}")
+        for name in ("limit", "delivered", "available"):
+            value = getattr(self, name)
+            if value is None:
+                continue
+            # bool is an int subclass; a flag is not a measurement.
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(
+                    f"reduction {name} must be a non-negative int, got {value!r}"
+                )
+
+    def to_wire(self) -> dict[str, str | int]:
+        """The event as its wire object: unset optionals omitted, never null."""
+        wire: dict[str, str | int] = {}
+        for name in REDUCTION_EVENT_FIELDS:
+            value = getattr(self, name)
+            if value is not None:
+                wire[name] = value
+        return wire
+
+
+def reduction_body(
+    events: tuple[ReductionEvent, ...] | list[ReductionEvent],
+) -> dict[str, list[dict[str, str | int]]] | None:
+    """The `reduction` wire value for `events` in occurrence order, or None when
+    nothing was reduced -- an unreduced result carries no `reduction` key."""
+    if not events:
+        return None
+    return {REDUCTION_EVENTS_KEY: [event.to_wire() for event in events]}
 
 
 def facet_names() -> frozenset[str]:

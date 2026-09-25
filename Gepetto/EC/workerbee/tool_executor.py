@@ -164,7 +164,7 @@ def execute_tool_call(
                 logger.info("Tool %s returned 202 (session_required), polling read session",
                             tool_name)
                 decision = poll_read_session(
-                    tool_name, arguments, s1_base_url, trace_ref, max_result_chars,
+                    tool_name, arguments, s1_base_url, trace_ref,
                     reason_map_override,
                     get_fn=get_fn, sleep_fn=sleep_fn,
                 )
@@ -195,7 +195,7 @@ def execute_tool_call(
             logger.info("Tool %s returned 202 (pending), polling request %s",
                         tool_name, request_id)
             return poll_write_approval(
-                request_id, s1_base_url, trace_ref, max_result_chars,
+                request_id, s1_base_url, trace_ref,
                 reason_map_override,
                 tool_name=tool_name,
                 get_fn=get_fn, sleep_fn=sleep_fn,

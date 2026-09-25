@@ -44,7 +44,7 @@ import pytest
 
 from Gepetto.EC.workerbee.result_envelope import ProcessingStage
 from Gepetto.EC.workerbee.tool_result_projection import (
-    _SEARCH_MAX_RESULTS_CEILING,
+    _MAX_RESULTS_CEILING,
     envelope_to_result,
     fit_payload_to_budget,
     llm_tool_content,
@@ -66,7 +66,6 @@ def _tree_body(nodes: int) -> str:
             for i in range(nodes)
         ],
         "entry_count": nodes,
-        "truncated": False,
         "max_depth": 3,
         "max_entries": 1000,
     }, ensure_ascii=False)
@@ -102,7 +101,6 @@ class TestB1Regression:
         env = success_envelope_from_200(b1_body, "access_tree", "tc-1", BUDGET)
         parsed = json.loads(env.data)
         assert parsed["entry_count"] == 330
-        assert parsed["truncated"] is False
         assert parsed["max_depth"] == 3
         assert parsed["max_entries"] == 1000
 
@@ -194,7 +192,9 @@ def _search_capped_body(max_results: int) -> dict:
     """An access_search_content body shaped exactly like
     file_ops.search_content returns it on a cut: exactly max_results matches in
     the producer's own match shape, and -- because the producer never counts
-    past its cap -- total_matches None with total_matches_known False."""
+    past its cap -- total_matches None with total_matches_known False. Since
+    BL-128 AP-2 the cut is also recorded as the producer's `reduction` event,
+    which is what the Worker reads."""
     matches = [
         {"path": f"pkg/mod_{i:03d}.py", "line_number": i + 1,
          "line_content": f"    needle = resolve_{i}(context)",
@@ -205,8 +205,11 @@ def _search_capped_body(max_results: int) -> dict:
     return {
         "path": ".", "query": "needle", "matches": matches,
         "match_count": max_results, "files_searched": 50, "files_skipped": 2,
-        "truncated": True, "has_more": True,
         "total_matches": None, "total_matches_known": False,
+        "reduction": {"events": [{
+            "stage": "tool", "reason": "result_limit", "unit": "matches",
+            "limit": max_results, "delivered": max_results,
+        }]},
     }
 
 
@@ -214,15 +217,18 @@ _TOOL_BODIES = {
     "access_tree": {
         "path": ".", "tree": [{"name": f"n{i}", "path": f"p{i}", "type": "file",
                                "size": i} for i in range(400)],
-        "entry_count": 400, "truncated": False, "max_depth": 3, "max_entries": 1000,
+        "entry_count": 400, "max_depth": 3, "max_entries": 1000,
     },
     "access_find": {
         "path": ".", "pattern": "*.py", "type": "any",
         "matches": [f"some/dir/file_{i:04d}.py" for i in range(700)],
-        "match_count": 700, "truncated": True, "truncated_reason": "max_results",
+        "match_count": 700,
+        "reduction": {"events": [{"stage": "tool", "reason": "result_limit",
+                                  "unit": "matches", "limit": 100,
+                                  "delivered": 700}]},
         "scanned_entries": 1000,
     },
-    "access_search_content": _search_capped_body(_SEARCH_MAX_RESULTS_CEILING),
+    "access_search_content": _search_capped_body(_MAX_RESULTS_CEILING),
     "access_list": {
         "path": ".",
         "files": [{"name": f"f{i}.py", "path": f"f{i}.py", "type": "file",
@@ -256,6 +262,10 @@ class TestPerToolValidity:
         for key, value in original.items():
             if isinstance(value, list):
                 continue
+            if key == "reduction":
+                # Consumed by the Worker, never forwarded (BL-128 AP-3).
+                assert key not in parsed
+                continue
             assert parsed[key] == value, f"{tool}.{key} lost in the cut"
 
 
@@ -279,14 +289,20 @@ class TestTruncatedSearchContinuation:
         )
 
     def test_at_the_ceiling_advises_narrowing_only(self) -> None:
-        ceiling = _SEARCH_MAX_RESULTS_CEILING
+        """The ceiling body is also over the Worker budget, so the chain is
+        tool result_limit + Worker structural cut: the tool's count is stated
+        as RETURNED and the visible share is stated separately."""
+        ceiling = _MAX_RESULTS_CEILING
         body = json.dumps(_search_capped_body(ceiling), ensure_ascii=False)
         env = success_envelope_from_200(body, "access_search_content", "tc", BUDGET)
         assert env.processing_stage == ProcessingStage.RAW_TRUNCATED.value
+        visible = len(json.loads(env.data)["matches"])
         assert env.continuation_hint == (
-            f"Showing {ceiling} matches; the result cap was reached and more "
+            f"Returned {ceiling} matches; the result cap was reached and more "
             "exist, and max_results is already at its maximum. Narrow path, "
-            "file_pattern, or query to see the rest."
+            "file_pattern, or query to see the rest. "
+            f"Only {visible} of the {ceiling} returned matches fit the result "
+            "limit and are shown."
         )
         assert "raise" not in env.continuation_hint.lower()
 
@@ -344,12 +360,12 @@ class TestFitPayloadToBudget:
         body = json.dumps({
             "matches": [f"path/to/file_{i}.py" for i in range(500)],
             "match_count": 500,
-            "truncated": True,
+            "complete": False,
         })
         for budget in (200, 1000, 5000, 20_000):
             parsed = json.loads(fit_payload_to_budget(body, budget))
             assert parsed["match_count"] == 500
-            assert parsed["truncated"] is True
+            assert parsed["complete"] is False
 
 
 # ============================================================================
@@ -363,8 +379,6 @@ class TestSingleFileReads:
             "content": "x" * chars,
             "lines_returned": 10,
             "total_lines": 10,
-            "truncated": False,
-            "truncation_marker": None,
         })
 
     def test_content_is_cut_without_an_embedded_notice(self) -> None:

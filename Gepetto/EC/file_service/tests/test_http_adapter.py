@@ -224,7 +224,7 @@ class TestHTTPAdapter:
         data = response.json()
         assert data["status"] == "success"
         assert "test.txt" in data["matches"]
-        assert data["truncated"] is False
+        assert "reduction" not in data
         assert "scanned_entries" in data
 
     def test_find_type_directory(self):
@@ -248,6 +248,36 @@ class TestHTTPAdapter:
         )
         assert response.status_code == 403, response.json()
         assert response.json()["status"] == "denied"
+
+    def test_reduction_reaches_the_http_body_unchanged(self):
+        """BL-128 AP-2 seam parity: the producer's `reduction` crosses M2 and
+        the HTTP projection unchanged, beside the merged status-body names."""
+        response = self.client.post(
+            "/access_search_content",
+            json={"client_id": "internal_2", "query": "Line", "max_results": 2},
+        )
+        assert response.status_code == 200, response.json()
+        data = response.json()
+        assert data["status"] == "success"
+        assert data["reduction"] == {"events": [{
+            "stage": "tool", "reason": "result_limit", "unit": "matches",
+            "limit": 2, "delivered": 2,
+        }]}
+        for merged in ("signals", "meta", "reason", "failure_class"):
+            assert merged not in data
+            assert merged not in data["reduction"]
+
+    def test_an_unreduced_http_read_has_no_reduction_key(self):
+        response = self.client.post(
+            "/access_read_range",
+            json={"client_id": "internal_2", "path": "test.txt",
+                  "start": 2, "end": 50},
+        )
+        assert response.status_code == 200, response.json()
+        data = response.json()
+        # D10 end to end: past EOF, every existing line returned.
+        assert data["lines_returned"] == 2
+        assert "reduction" not in data
 
     def test_find_invalid_type_is_422(self):
         """An out-of-enum type is rejected by the DTO with 422 (parity with the

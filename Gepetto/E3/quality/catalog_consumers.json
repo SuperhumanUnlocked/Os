@@ -2392,6 +2392,7 @@
     "Gepetto/EC/file_service/file_ops.py",
     "Gepetto/EC/file_service/write_executor.py",
     "Gepetto/EC/workerbee/tool_decode.py",
+    "Gepetto/EC/workerbee/tool_result_projection.py",
     "Gepetto/M2/flow/operation_router.py"
    ],
    "providers": [],
@@ -2421,6 +2422,7 @@
     "Gepetto/EC/file_service/file_ops.py",
     "Gepetto/EC/file_service/write_executor.py",
     "Gepetto/EC/workerbee/tool_decode.py",
+    "Gepetto/EC/workerbee/tool_result_projection.py",
     "Gepetto/M2/flow/operation_router.py"
    ],
    "providers": [],
@@ -9477,7 +9479,6 @@
      "Gepetto/EC/device_agents/tests/test_qualified_launch.py",
      "Gepetto/EC/device_agents/tests/test_runtime.py",
      "Gepetto/EC/file_service/tests/conftest.py",
-     "Gepetto/EC/file_service/tests/test_bl077_ap6_list_cap.py",
      "Gepetto/EC/file_service/tests/test_bl084_ap1_dispatch_and_wire.py",
      "Gepetto/EC/file_service/tests/test_bl084_ap1_stale_safe_edit.py",
      "Gepetto/EC/file_service/tests/test_bl084_ap2_edit_result_shape.py",

@@ -491,3 +491,72 @@ def test_every_failure_reason_is_well_formed() -> None:
         assert r.summary.strip()
         assert len(set(r.data_fields)) == len(r.data_fields)
         assert all(f and f.strip() for f in r.data_fields)
+
+
+# --- reduction events (BL-128 AP-2, D1) ------------------------------------
+
+
+def test_reduction_vocabulary_is_exactly_the_declared_one() -> None:
+    assert fileops.REDUCTION_STAGES == ("tool", "worker")
+    assert fileops.REDUCTION_REASONS == (
+        "line_window", "byte_limit", "result_limit", "entry_limit",
+        "depth_limit", "scan_ceiling", "worker_char_budget",
+        "worker_structural_budget",
+    )
+    assert fileops.REDUCTION_UNITS == (
+        "lines", "bytes", "matches", "entries", "depth", "chars",
+    )
+
+
+def test_reduction_vocabulary_stays_out_of_inputs_and_refusals() -> None:
+    """Output facts, not caller inputs and not refusals: nothing here may
+    widen CONSTRAINTS or FAILURE_REASONS, and no reason token may read as a
+    failure class."""
+    from Gepetto.EC.contracts.tool_failure_contract import FailureClass
+
+    reasons = set(fileops.REDUCTION_REASONS)
+    assert not reasons & set(fileops.CONSTRAINT_NAMES)
+    assert not reasons & set(fileops.FAILURE_REASON_NAMES)
+    assert not reasons & {fc.value for fc in FailureClass}
+
+
+def test_reduction_event_omits_unset_optionals_never_null() -> None:
+    event = fileops.ReductionEvent(stage="tool", reason="result_limit",
+                                   unit="matches", limit=20, delivered=20)
+    assert event.to_wire() == {
+        "stage": "tool", "reason": "result_limit", "unit": "matches",
+        "limit": 20, "delivered": 20,
+    }
+    bare = fileops.ReductionEvent(stage="tool", reason="depth_limit")
+    assert bare.to_wire() == {"stage": "tool", "reason": "depth_limit"}
+    assert None not in bare.to_wire().values()
+
+
+def test_reduction_event_wire_field_order_is_fixed() -> None:
+    event = fileops.ReductionEvent(stage="tool", reason="byte_limit",
+                                   unit="bytes", limit=10, delivered=9,
+                                   available=40)
+    assert tuple(event.to_wire()) == fileops.REDUCTION_EVENT_FIELDS
+
+
+@pytest.mark.parametrize("kwargs,match", [
+    ({"stage": "server", "reason": "byte_limit"}, "stage"),
+    ({"stage": "tool", "reason": "truncated"}, "reason"),
+    ({"stage": "tool", "reason": "byte_limit", "unit": "kb"}, "unit"),
+    ({"stage": "tool", "reason": "byte_limit", "limit": True}, "limit"),
+    ({"stage": "tool", "reason": "byte_limit", "delivered": -1}, "delivered"),
+    ({"stage": "tool", "reason": "byte_limit", "available": "9"}, "available"),
+])
+def test_reduction_event_rejects_values_outside_the_contract(kwargs, match) -> None:
+    with pytest.raises(ValueError, match=match):
+        fileops.ReductionEvent(**kwargs)
+
+
+def test_reduction_body_is_absent_without_events_and_ordered_with_them() -> None:
+    assert fileops.reduction_body([]) is None
+    first = fileops.ReductionEvent(stage="tool", reason="line_window")
+    second = fileops.ReductionEvent(stage="tool", reason="byte_limit")
+    assert fileops.reduction_body([first, second]) == {
+        "events": [first.to_wire(), second.to_wire()],
+    }
+    assert fileops.REDUCTION_KEY == "reduction"

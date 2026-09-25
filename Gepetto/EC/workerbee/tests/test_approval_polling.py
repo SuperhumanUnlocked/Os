@@ -220,7 +220,7 @@ class TestWritePollDirect:
         NOT the old `unknown` sentinel that mis-fired the n=1 same_failure_class
         budget as a loop abort."""
         result = poll_write_approval(
-            "req-1", "http://s1", "tc-1", 10000,
+            "req-1", "http://s1", "tc-1",
             get_fn=_FakeTransport(_poll_pending_response()), sleep_fn=_no_sleep,
         ).result
         assert result["status"] == "error"
@@ -232,7 +232,7 @@ class TestWritePollDirect:
         (task-terminal); both pollers route expired through decode_poll_failure,
         so write and read agree on one class."""
         result = poll_write_approval(
-            "req-1", "http://s1", "tc-1", 10000,
+            "req-1", "http://s1", "tc-1",
             get_fn=_FakeTransport(_poll_expired_response()), sleep_fn=_no_sleep,
         ).result
         assert result["status"] == "error"
@@ -243,7 +243,7 @@ class TestWritePollDirect:
         """outcome=executed -> success envelope."""
         fake_get = _FakeTransport(_poll_executed_response())
         result = poll_write_approval(
-            "req-1", "http://s1", "tc-1", 10000, get_fn=fake_get, sleep_fn=_no_sleep,
+            "req-1", "http://s1", "tc-1", get_fn=fake_get, sleep_fn=_no_sleep,
         ).result
         assert result["status"] == "success"
         assert fake_get.call_count == 1
@@ -251,7 +251,7 @@ class TestWritePollDirect:
     def test_write_poll_rejected_is_rejected_envelope(self):
         """outcome=rejected -> rejected envelope (governance decision, not error)."""
         result = poll_write_approval(
-            "req-1", "http://s1", "tc-1", 10000,
+            "req-1", "http://s1", "tc-1",
             get_fn=_FakeTransport(_poll_rejected_response("Policy violation")),
             sleep_fn=_no_sleep,
         ).result
@@ -265,7 +265,7 @@ class TestWritePollDirect:
             _poll_500_response(), _poll_500_response(), _poll_pending_response(),
         ] * 3))  # 9 polls, never 3 consecutive 5xx
         result = poll_write_approval(
-            "req-1", "http://s1", "tc-1", 10000, get_fn=fake_get, sleep_fn=_no_sleep,
+            "req-1", "http://s1", "tc-1", get_fn=fake_get, sleep_fn=_no_sleep,
         ).result
         assert result["status"] == "error"
         assert result["failure_class"] == "approval_timeout"
@@ -301,7 +301,7 @@ class TestWritePollGovernanceVocabulary:
         )
         with caplog.at_level(logging.WARNING):
             result = poll_write_approval(
-                "req-1", "http://s1", "tc-1", 10000,
+                "req-1", "http://s1", "tc-1",
                 get_fn=fake_get, sleep_fn=_no_sleep,
             ).result
 
@@ -319,7 +319,7 @@ class TestWritePollGovernanceVocabulary:
     def test_three_403_do_not_freeze_via_run_loop(self):
         """A 403 on every poll never yields S1_UNAVAILABLE (regression guard)."""
         result = poll_write_approval(
-            "req-1", "http://s1", "tc-1", 10000,
+            "req-1", "http://s1", "tc-1",
             get_fn=_FakeTransport(_poll_status_response(403)), sleep_fn=_no_sleep,
         ).result
         assert result["failure_class"] == "ownership_violation"
@@ -329,7 +329,7 @@ class TestWritePollGovernanceVocabulary:
         """Bare 422 -> terminal invalid_tool_args, not counted."""
         fake_get = _FakeTransport(_poll_status_response(422, {}))
         result = poll_write_approval(
-            "req-1", "http://s1", "tc-1", 10000, get_fn=fake_get, sleep_fn=_no_sleep,
+            "req-1", "http://s1", "tc-1", get_fn=fake_get, sleep_fn=_no_sleep,
         ).result
         assert result["status"] == "error"
         assert result["failure_class"] == "invalid_tool_args"
@@ -341,7 +341,7 @@ class TestWritePollGovernanceVocabulary:
             409, {"failure_class": "write_failed"},
         ))
         result = poll_write_approval(
-            "req-1", "http://s1", "tc-1", 10000, get_fn=fake_get, sleep_fn=_no_sleep,
+            "req-1", "http://s1", "tc-1", get_fn=fake_get, sleep_fn=_no_sleep,
         ).result
         assert result["status"] == "error"
         assert result["failure_class"] == "write_failed"
@@ -351,7 +351,7 @@ class TestWritePollGovernanceVocabulary:
         """409 with no typed body -> fail-closed UNKNOWN terminal, not counted."""
         fake_get = _FakeTransport(_poll_status_response(409, {}))
         result = poll_write_approval(
-            "req-1", "http://s1", "tc-1", 10000, get_fn=fake_get, sleep_fn=_no_sleep,
+            "req-1", "http://s1", "tc-1", get_fn=fake_get, sleep_fn=_no_sleep,
         ).result
         assert result["status"] == "error"
         assert result["failure_class"] == "unknown"
@@ -361,7 +361,7 @@ class TestWritePollGovernanceVocabulary:
         """delete-404 -> success terminal (target absent = goal reached)."""
         fake_get = _FakeTransport(_poll_404_response())
         result = poll_write_approval(
-            "req-1", "http://s1", "tc-1", 10000, tool_name="access_delete",
+            "req-1", "http://s1", "tc-1", tool_name="access_delete",
             get_fn=fake_get, sleep_fn=_no_sleep,
         ).result
         assert result["status"] == "success"
@@ -370,13 +370,13 @@ class TestWritePollGovernanceVocabulary:
     def test_edit_404_is_error(self):
         """Non-delete 404 -> error terminal (existing behavior unregressed)."""
         result = poll_write_approval(
-            "req-1", "http://s1", "tc-1", 10000, tool_name="access_edit",
+            "req-1", "http://s1", "tc-1", tool_name="access_edit",
             get_fn=_FakeTransport(_poll_404_response()), sleep_fn=_no_sleep,
         ).result
         assert result["status"] == "error"
         # No tool_name (default None) also stays error.
         result_none = poll_write_approval(
-            "req-1", "http://s1", "tc-1", 10000,
+            "req-1", "http://s1", "tc-1",
             get_fn=_FakeTransport(_poll_404_response()), sleep_fn=_no_sleep,
         ).result
         assert result_none["status"] == "error"
@@ -385,7 +385,7 @@ class TestWritePollGovernanceVocabulary:
         """5xx is STILL the only status that reaches the S1_UNAVAILABLE freeze."""
         fake_get = _FakeTransport(_poll_500_response())
         result = poll_write_approval(
-            "req-1", "http://s1", "tc-1", 10000, get_fn=fake_get, sleep_fn=_no_sleep,
+            "req-1", "http://s1", "tc-1", get_fn=fake_get, sleep_fn=_no_sleep,
         ).result
         assert result["status"] == "error"
         assert result["failure_class"] == "s1_unavailable"
@@ -397,7 +397,7 @@ class TestWritePollGovernanceVocabulary:
         import httpx2
         fake_get = _FakeTransport(httpx2.TimeoutException("poll timed out"))
         result = poll_write_approval(
-            "req-1", "http://s1", "tc-1", 10000, get_fn=fake_get, sleep_fn=_no_sleep,
+            "req-1", "http://s1", "tc-1", get_fn=fake_get, sleep_fn=_no_sleep,
         ).result
         assert result["status"] == "error"
         assert result["failure_class"] == "approval_timeout"
@@ -409,7 +409,7 @@ class TestWritePollGovernanceVocabulary:
         """A stray 4xx (e.g. 400) is terminal, never the freeze."""
         fake_get = _FakeTransport(_poll_status_response(400, {}))
         result = poll_write_approval(
-            "req-1", "http://s1", "tc-1", 10000, get_fn=fake_get, sleep_fn=_no_sleep,
+            "req-1", "http://s1", "tc-1", get_fn=fake_get, sleep_fn=_no_sleep,
         ).result
         assert result["status"] == "error"
         assert result["failure_class"] != "s1_unavailable"
@@ -437,7 +437,7 @@ class TestReadSessionPoll:
         fake_get = _FakeTransport(_session_poll_response(
             "approved", meta={"repeat_original_call": True}))
         decision = poll_read_session(
-            "access_read_preview", {"path": "a.txt"}, "http://s1", "tc-1", 10000,
+            "access_read_preview", {"path": "a.txt"}, "http://s1", "tc-1",
             get_fn=fake_get, sleep_fn=_no_sleep,
         )
         assert decision.action == ApprovalAction.REISSUE_ORIGINAL_CALL
@@ -449,7 +449,7 @@ class TestReadSessionPoll:
         approval_timeout (task), NOT unknown, NOT operator_rejected."""
         fake_get = _FakeTransport(_session_poll_response("session_required"))
         result = poll_read_session(
-            "access_read_preview", {"path": "a.txt"}, "http://s1", "tc-1", 10000,
+            "access_read_preview", {"path": "a.txt"}, "http://s1", "tc-1",
             get_fn=fake_get, sleep_fn=_no_sleep,
         ).result
         assert result["status"] == "error"
@@ -461,7 +461,7 @@ class TestReadSessionPoll:
         """Matrix #3a: denied -> task-terminal operator_rejected."""
         fake_get = _FakeTransport(_session_poll_response("denied"))
         result = poll_read_session(
-            "access_read_preview", {"path": "a.txt"}, "http://s1", "tc-1", 10000,
+            "access_read_preview", {"path": "a.txt"}, "http://s1", "tc-1",
             get_fn=fake_get, sleep_fn=_no_sleep,
         ).result
         assert result["status"] == "rejected"
@@ -472,7 +472,7 @@ class TestReadSessionPoll:
     def test_rejected_is_operator_rejected(self):
         """Matrix #3a: rejected -> task-terminal operator_rejected."""
         result = poll_read_session(
-            "access_read_preview", {"path": "a.txt"}, "http://s1", "tc-1", 10000,
+            "access_read_preview", {"path": "a.txt"}, "http://s1", "tc-1",
             get_fn=_FakeTransport(_session_poll_response("rejected")), sleep_fn=_no_sleep,
         ).result
         assert result["status"] == "rejected"
@@ -481,7 +481,7 @@ class TestReadSessionPoll:
     def test_expired_is_approval_timeout(self):
         """Matrix #3b: expired -> approval_timeout (error, task-terminal)."""
         result = poll_read_session(
-            "access_read_preview", {"path": "a.txt"}, "http://s1", "tc-1", 10000,
+            "access_read_preview", {"path": "a.txt"}, "http://s1", "tc-1",
             get_fn=_FakeTransport(_session_poll_response("expired")), sleep_fn=_no_sleep,
         ).result
         assert result["status"] == "error"
@@ -494,7 +494,7 @@ class TestReadSessionPoll:
         timeout."""
         fake_get = _FakeTransport(_session_poll_http(503))
         result = poll_read_session(
-            "access_read_preview", {"path": "a.txt"}, "http://s1", "tc-1", 10000,
+            "access_read_preview", {"path": "a.txt"}, "http://s1", "tc-1",
             get_fn=fake_get, sleep_fn=_no_sleep,
         ).result
         assert result["status"] == "error"
@@ -513,7 +513,7 @@ class TestReadSessionPoll:
             _session_poll_response("approved"),
         )
         decision = poll_read_session(
-            "access_read_preview", {"path": "a.txt"}, "http://s1", "tc-1", 10000,
+            "access_read_preview", {"path": "a.txt"}, "http://s1", "tc-1",
             get_fn=fake_get, sleep_fn=_no_sleep,
         )
         assert decision.action == ApprovalAction.REISSUE_ORIGINAL_CALL
@@ -524,7 +524,7 @@ class TestReadSessionPoll:
         server-derived anchor) -> terminal, not retried."""
         fake_get = _FakeTransport(_session_poll_http(403))
         result = poll_read_session(
-            "access_read_preview", {"path": "a.txt"}, "http://s1", "tc-1", 10000,
+            "access_read_preview", {"path": "a.txt"}, "http://s1", "tc-1",
             get_fn=fake_get, sleep_fn=_no_sleep,
         ).result
         assert result["status"] == "error"

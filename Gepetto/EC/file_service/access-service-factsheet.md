@@ -15,13 +15,13 @@
 
 | Tool | Args | Returns | Mutating |
 |------|------|---------|----------|
-| `access_list` | `path` | `{files, directories}` | No |
-| `access_read_preview` | `path, lines=80` | `{content, lines_returned, truncated}` | No |
-| `access_read_tail` | `path, lines=80` | `{content, lines_returned, truncated}` | No |
-| `access_read_range` | `path, start, end` | `{content, lines_returned, truncated}` | No |
-| `access_tree` | `path=".", max_depth=3, exclude_patterns=[]` | `{tree, entry_count}` | No |
-| `access_search_content` | `query, path=".", file_pattern="*", max_results=20, context_lines=2` | `{matches, match_count}` | No |
-| `access_read_multi` | `paths[], lines=80` | `{results[], total_success}` | No |
+| `access_list` | `path` | `{files, directories, total_items, returned_items, reduction?}` | No |
+| `access_read_preview` | `path, lines=80` | `{content, lines_returned, total_lines, reduction?}` | No |
+| `access_read_tail` | `path, lines=80` | `{content, lines_returned, total_lines, reduction?}` | No |
+| `access_read_range` | `path, start, end` | `{content, lines_returned, total_lines, reduction?}` | No |
+| `access_tree` | `path=".", max_depth=3, exclude_patterns=[]` | `{tree, entry_count, reduction?}` | No |
+| `access_search_content` | `query, path=".", file_pattern="*", max_results=20, context_lines=2` | `{matches, match_count, total_matches, total_matches_known, reduction?}` | No |
+| `access_read_multi` | `paths[], lines=80` | `{results[] (each may carry reduction), total_success}` | No |
 | `access_write` | `path, content` | `{status: "success"|"pending_confirmation", ...}` | Yes |
 | `access_append` | `path, content` | `{status: "success"|"pending_confirmation", ...}` | Yes |
 | `access_edit` | `path, edits[{old_text, new_text}], dry_run=false` | `{status: "success"|"pending_confirmation", diff}` | Yes |
@@ -36,9 +36,9 @@
 | Endpoint | Method | Request | Response | Auth |
 |----------|--------|---------|----------|------|
 | `/access_list` | POST | `{path}` | `{files, directories}` | IP+ClientID |
-| `/access_read_preview` | POST | `{path, lines}` | `{content, truncated}` | IP+ClientID |
-| `/access_read_tail` | POST | `{path, lines}` | `{content, truncated}` | IP+ClientID |
-| `/access_read_range` | POST | `{path, start, end}` | `{content}` | IP+ClientID |
+| `/access_read_preview` | POST | `{path, lines}` | `{content, lines_returned, total_lines, reduction?}` | IP+ClientID |
+| `/access_read_tail` | POST | `{path, lines}` | `{content, lines_returned, total_lines, reduction?}` | IP+ClientID |
+| `/access_read_range` | POST | `{path, start, end}` | `{content, lines_returned, total_lines, reduction?}` | IP+ClientID |
 | `/access_tree` | POST | `{path, max_depth, exclude_patterns}` | `{tree, entry_count}` | IP+ClientID |
 | `/access_search_content` | POST | `{query, path, file_pattern, max_results, context_lines}` | `{matches, match_count}` | IP+ClientID |
 | `/access_read_multi` | POST | `{paths, lines}` | `{results[], total_success}` | IP+ClientID |
@@ -48,6 +48,19 @@
 | `/access_delete` | POST | `{path}` | `{request_id}` | IP+ClientID |
 
 **Header:** `X-Access-Client-Id: <client_id>` OR `X-Client-Id: <client_id>` (fallback)
+
+#### Result reduction (`reduction`, BL-128)
+
+A read or collection result carries `reduction: {"events": [...]}` **only when information was actually reduced**; an unreduced result has no `reduction` key. MCP and HTTP pass it through unchanged. The type lives in `Gepetto/EC/contracts/domains/fileops.py` (`ReductionEvent`).
+
+| Field | Values |
+|-------|--------|
+| `stage` | `tool` (this service) · `worker` (the Worker's own cut, never on this wire) |
+| `reason` | `line_window` · `byte_limit` · `result_limit` · `entry_limit` · `depth_limit` · `scan_ceiling` · `worker_char_budget` · `worker_structural_budget` |
+| `unit` (optional) | `lines` · `bytes` · `matches` · `entries` · `depth` · `chars` |
+| `limit`, `delivered`, `available` (optional) | non-negative integers; omitted when unknown, never `null` |
+
+Events are listed in the order the cuts occurred, and each needs evidence of omitted eligible information: Search/Find `result_limit` an existing N+1 match; List a total above the cap; Tree `entry_limit` another eligible (non-excluded) entry; Find `scan_ceiling` an unscanned eligible entry; `depth_limit` a boundary directory whose one-level probe found an eligible child (unreadable = no event). A range past EOF is not a reduction. The wire carries facts only -- no continuation advice; `access_read_multi` has no event of its own (its batch ceiling rejects the call), each entry carries its own. The former `truncated`, `truncated_reason`, `truncation_marker` and Search `has_more` fields are removed; counts (`total_items`, `returned_items`, `entry_count`, `match_count`, `total_matches`, `total_matches_known`, `scanned_entries`, `files_skipped`, `lines_returned`, `total_lines`) remain as domain facts.
 
 **Granular action mapping:** Each endpoint passes its specific action (`list`, `read_preview`, `read_tail`, `read_range`, `tree`, `search_content`, `write`, `append`, `edit`, `delete`) to `check_access()`. Read actions resolve against per-client `read_auto_approve`; write actions resolve against `write_auto_approve`.
 

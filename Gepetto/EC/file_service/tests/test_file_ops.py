@@ -30,6 +30,7 @@ takes a ResolvedPath resolved through the real PathResolver via _rp(), so
 tests exercise the production boundary contract. Boundary-escape rejection
 is covered by test_path_resolver.py, not here."""
 
+import os
 import shutil
 import tempfile
 from pathlib import Path
@@ -70,6 +71,13 @@ def _rp(workspace, rel: str) -> ResolvedPath:
     result = _resolve_path(workspace, rel)
     assert isinstance(result, ResolvedPath), f"unexpected resolution: {result}"
     return result
+
+
+def _reasons(body) -> list:
+    """The reduction reasons a producer recorded, in order ([] if none)."""
+    if not isinstance(body, dict):
+        body = body.to_dict()
+    return [e["reason"] for e in body.get("reduction", {}).get("events", [])]
 
 
 class TestTruncation:
@@ -157,7 +165,7 @@ class TestFileOperations:
         
         assert result.lines_returned == 3
         assert result.total_lines == 5
-        assert result.truncated is True
+        assert _reasons(result) == ["line_window"]
         assert "Line 1" in result.content
         assert "Line 3" in result.content
         assert "Line 4" not in result.content
@@ -167,7 +175,7 @@ class TestFileOperations:
         result = self.file_ops.read_preview(_rp(self.workspace, "test.txt"), lines=10, limits=limits)
 
         assert result.lines_returned == 2
-        assert result.truncated is True
+        assert _reasons(result) == ["line_window"]
         assert "Line 1" in result.content
         assert "Line 2" in result.content
         assert "Line 3" not in result.content
@@ -177,7 +185,7 @@ class TestFileOperations:
         result = self.file_ops.read_preview(_rp(self.workspace, "test.txt"), lines=10, limits=limits)
 
         assert len(result.content.encode('utf-8')) <= 20
-        assert result.truncated is True
+        assert _reasons(result) == ["byte_limit"]
     
     def test_read_file_no_limit(self):
         limits = ClientLimits(max_lines=0, max_bytes=0)
@@ -185,7 +193,7 @@ class TestFileOperations:
 
         assert result.lines_returned == 5
         assert result.total_lines == 5
-        assert result.truncated is False
+        assert _reasons(result) == []
         assert "Line 1" in result.content
         assert "Line 5" in result.content
 
@@ -195,7 +203,7 @@ class TestFileOperations:
         result = self.file_ops.read_file(_rp(self.workspace, "test.txt"), limits=limits)
 
         assert result.lines_returned == 5
-        assert result.truncated is False
+        assert _reasons(result) == []
         assert "Line 5" in result.content
 
     def test_read_file_with_byte_limit(self):
@@ -204,7 +212,7 @@ class TestFileOperations:
         result = self.file_ops.read_file(_rp(self.workspace, "test.txt"), limits=limits)
 
         assert len(result.content.encode('utf-8')) <= 20
-        assert result.truncated is True
+        assert _reasons(result) == ["byte_limit"]
 
     def test_read_tail_no_limit(self):
         limits = ClientLimits(max_lines=0, max_bytes=0)
@@ -212,7 +220,7 @@ class TestFileOperations:
         
         assert result.lines_returned == 2
         assert result.total_lines == 5
-        assert result.truncated is True
+        assert _reasons(result) == ["line_window"]
         assert "Line 4" in result.content
         assert "Line 5" in result.content
         assert "Line 1" not in result.content
@@ -222,7 +230,7 @@ class TestFileOperations:
         result = self.file_ops.read_tail(_rp(self.workspace, "test.txt"), lines=10, limits=limits)
 
         assert result.lines_returned == 1
-        assert result.truncated is True
+        assert _reasons(result) == ["line_window"]
         assert "Line 5" in result.content
     
     def test_read_range_valid(self):
@@ -240,7 +248,7 @@ class TestFileOperations:
         result = self.file_ops.read_range(_rp(self.workspace, "test.txt"), start=1, end=10, limits=limits)
 
         assert result.lines_returned == 2
-        assert result.truncated is True
+        assert _reasons(result) == ["line_window"]
     
     def test_read_range_invalid(self):
         limits = ClientLimits(max_lines=0, max_bytes=0)
@@ -257,13 +265,11 @@ class TestFileOperations:
         with pytest.raises(FileNotFoundError):
             self.file_ops.read_preview(_rp(self.workspace, "nonexistent.txt"), lines=10, limits=limits)
     
-    def test_truncation_marker(self):
+    def test_line_window_is_recorded_as_an_event(self):
         limits = ClientLimits(max_lines=2, max_bytes=0)
         result = self.file_ops.read_preview(_rp(self.workspace, "large.txt"), lines=10, limits=limits)
         
-        assert result.truncated is True
-        assert result.truncation_marker is not None
-        assert "more lines" in result.truncation_marker
+        assert _reasons(result) == ["line_window"]
 
 
 class TestEffectiveByteCap:
@@ -315,7 +321,7 @@ class TestByteCeilingEnforcement:
         limits = ClientLimits(max_lines=0, max_bytes=0)
         result = self.file_ops.read_file(_rp(self.workspace, "test.txt"), limits=limits)
 
-        assert result.truncated is True
+        assert _reasons(result) == ["byte_limit"]
         assert len(result.content.encode('utf-8')) <= 20
 
     def test_read_preview_zero_bytes_capped_at_ceiling(self, monkeypatch):
@@ -328,7 +334,7 @@ class TestByteCeilingEnforcement:
             _rp(self.workspace, "test.txt"), lines=10, limits=limits
         )
 
-        assert result.truncated is True
+        assert _reasons(result) == ["byte_limit"]
         assert len(result.content.encode('utf-8')) <= 20
 
     def test_read_file_zero_bytes_under_ceiling_not_truncated(self):
@@ -337,7 +343,7 @@ class TestByteCeilingEnforcement:
         limits = ClientLimits(max_lines=0, max_bytes=0)
         result = self.file_ops.read_file(_rp(self.workspace, "test.txt"), limits=limits)
 
-        assert result.truncated is False
+        assert _reasons(result) == []
         assert "Line 5" in result.content
 
 
@@ -421,8 +427,7 @@ class TestFind:
                                type_filter="any", max_results=100)
         assert r["matches"] == ["a.py", "sub/c.py", "sub2/e.py"]
         assert r["match_count"] == 3
-        assert r["truncated"] is False
-        assert r["truncated_reason"] is None
+        assert _reasons(r) == []
 
     def test_deterministic_order_across_runs(self):
         r1 = self.file_ops.find(_rp(self.workspace, "."), pattern="*",
@@ -451,8 +456,7 @@ class TestFind:
         r = self.file_ops.find(_rp(self.workspace, "."), pattern="*.py",
                                type_filter="any", max_results=2)
         assert len(r["matches"]) == 2
-        assert r["truncated"] is True
-        assert r["truncated_reason"] == "max_results"
+        assert _reasons(r) == ["result_limit"]
 
     def test_scan_ceiling_hard_break(self, monkeypatch):
         """The scan ceiling fires INSIDE the walk (per entry), hard-breaking
@@ -461,8 +465,7 @@ class TestFind:
         r = self.file_ops.find(_rp(self.workspace, "."), pattern="*.py",
                                type_filter="any", max_results=100)
         assert r["scanned_entries"] == 2
-        assert r["truncated"] is True
-        assert r["truncated_reason"] == "scan_ceiling"
+        assert _reasons(r) == ["scan_ceiling"]
 
     def test_max_depth_root_only(self, monkeypatch):
         """max_depth=0 => root entries only; the un-entered real subdirs mark
@@ -472,12 +475,12 @@ class TestFind:
                                type_filter="any", max_results=100)
         assert r["matches"] == ["a.py"]  # sub/sub2 not descended
         assert r["scanned_entries"] == 4  # a.py, b.txt, sub, sub2
-        assert r["truncated"] is True
-        assert r["truncated_reason"] == "max_depth"
+        assert _reasons(r) == ["depth_limit"]
 
-    def test_truncated_reason_priority_depth_over_results(self, monkeypatch):
+    def test_depth_cut_is_recorded_beside_an_exactly_full_result(self, monkeypatch):
         """When both max_depth and max_results trip in one walk, the single
-        truncated_reason is max_depth (priority max_depth > max_results)."""
+        depth cut is recorded; the single match that exactly fills
+        max_results=1 is not a cut (D8 N+1), so no result_limit event."""
         # Tree where a subdir ('0deep') sorts BEFORE the matching file ('m.py'),
         # so the depth flag is set before the results cap stops the walk.
         base = self.workspace / "prio"
@@ -491,8 +494,7 @@ class TestFind:
         # 0deep -> hit_depth (un-entered subdir at max depth); m.py -> match #1
         # hits max_results and stops. Both flags set; max_depth wins.
         assert r["matches"] == ["prio/m.py"]
-        assert r["truncated"] is True
-        assert r["truncated_reason"] == "max_depth"
+        assert _reasons(r) == ["depth_limit"]
 
     def test_missing_root_raises_file_not_found(self):
         """A missing (but in-jail) root raises -> router maps to denied/race."""
@@ -562,8 +564,7 @@ class TestBreadthFirstStarvation:
         assert r["match_count"] == 1
         # The tree really is incomplete, so the walk still says so -- the fix is
         # WHICH entries the budget buys, not the ceiling or its reason.
-        assert r["truncated"] is True
-        assert r["truncated_reason"] == "scan_ceiling"
+        assert _reasons(r) == ["scan_ceiling"]
         assert r["scanned_entries"] == 10
 
     def test_find_max_results_does_not_starve_the_root_file(self, tmp_path):
@@ -578,8 +579,7 @@ class TestBreadthFirstStarvation:
         # root file. Only then does depth 1 spend what is left.
         assert r["matches"][:2] == [self.FAT, self.ROOT_FILE]
         assert r["match_count"] == 5
-        assert r["truncated"] is True
-        assert r["truncated_reason"] == "max_results"
+        assert _reasons(r) == ["result_limit"]
 
     def test_find_visits_every_entry_of_a_level_before_any_deeper_one(
             self, tmp_path):
@@ -604,8 +604,7 @@ class TestBreadthFirstStarvation:
             # depth 2
             "a_dir/inner/deep.txt",
         ]
-        assert r["truncated"] is False
-        assert r["truncated_reason"] is None
+        assert _reasons(r) == []
         assert r["scanned_entries"] == 7  # every entry examined, none twice
 
     def test_find_scanned_entries_counts_entries_examined(self, tmp_path):
@@ -639,7 +638,7 @@ class TestBreadthFirstStarvation:
         names = [n["name"] for n in t["tree"]]
         assert names == [self.FAT, self.ROOT_FILE]
         assert t["entry_count"] == 10
-        assert t["truncated"] is True
+        assert _reasons(t) == ["entry_limit"]
         # The budget left over after depth 0 went to the fat dir's children.
         assert len(t["tree"][0]["children"]) == 8
 
@@ -655,10 +654,10 @@ class TestBreadthFirstStarvation:
         t = FileOperations().directory_tree(_rp(tmp_path, "."), max_depth=3,
                                             max_entries=1000)
 
-        assert set(t) == {"path", "tree", "entry_count", "truncated",
-                          "max_depth", "max_entries"}
+        assert set(t) == {"path", "tree", "entry_count", "max_depth",
+                          "max_entries"}
         assert t["entry_count"] == 5
-        assert t["truncated"] is False
+        assert _reasons(t) == []
         assert t["tree"] == [
             {
                 "name": "a_dir", "path": "a_dir", "type": "directory",
@@ -767,7 +766,7 @@ class TestFindCaseSemantics:
         r = self._find("*.py")
         assert r["matches"] == []
         assert r["match_count"] == 0
-        assert r["truncated"] is False
+        assert _reasons(r) == []
 
     def test_truncation_semantics_unchanged_under_the_fold(self):
         """max_results still caps and still reports its reason -- the fold
@@ -775,12 +774,11 @@ class TestFindCaseSemantics:
         r = self._find("*.md", max_results=2)
         assert len(r["matches"]) == 2
         assert r["match_count"] == 2
-        assert r["truncated"] is True
-        assert r["truncated_reason"] == "max_results"
+        assert _reasons(r) == ["result_limit"]
 
 
 class TestSearchContentEnrichment:
-    """access_search_content count enrichment: has_more via N+1,
+    """access_search_content count enrichment: the result_limit event via N+1,
     cost-aware total_matches (free-only), match_count unchanged. The file has 5
     matching lines followed by 5 non-matching lines so the N+1 precision (vs the
     old blind 'stopped scanning' flag) is exercised."""
@@ -801,12 +799,11 @@ class TestSearchContentEnrichment:
             _rp(self.workspace, "."), "needle", max_results=max_results,
         )
 
-    def test_has_more_true_on_truncation(self):
+    def test_a_cut_search_records_its_result_limit(self):
         r = self._search(max_results=3)
         assert r["match_count"] == 3           # unchanged contract
         assert len(r["matches"]) == 3
-        assert r["has_more"] is True
-        assert r["truncated"] is True
+        assert _reasons(r) == ["result_limit"]
         # Cost-aware: exact total not paid on truncation.
         assert r["total_matches"] is None
         assert r["total_matches_known"] is False
@@ -814,19 +811,17 @@ class TestSearchContentEnrichment:
     def test_exhausted_total_known_for_free(self):
         r = self._search(max_results=10)
         assert r["match_count"] == 5
-        assert r["has_more"] is False
-        assert r["truncated"] is False
+        assert _reasons(r) == []
         assert r["total_matches"] == 5
         assert r["total_matches_known"] is True
 
     def test_exactly_max_results_is_not_truncated(self):
         """N+1 precision: exactly max_results matches (with trailing
-        non-matching lines) -> has_more False. The old cap-stop flag would have
-        blindly reported truncated True here."""
+        non-matching lines) -> no event. A cap-stop flag would have blindly
+        reported a cut here."""
         r = self._search(max_results=5)
         assert r["match_count"] == 5
-        assert r["has_more"] is False
-        assert r["truncated"] is False
+        assert _reasons(r) == []
         assert r["total_matches"] == 5
         assert r["total_matches_known"] is True
 
@@ -835,7 +830,7 @@ class TestSearchContentEnrichment:
             _rp(self.workspace, "."), "NOPE_xyz", max_results=20,
         )
         assert r["match_count"] == 0
-        assert r["has_more"] is False
+        assert _reasons(r) == []
         assert r["total_matches"] == 0
         assert r["total_matches_known"] is True
 
@@ -980,6 +975,332 @@ class TestEditFilePurity:
                 _rp(self.workspace, "gone.txt"),
                 [EditOperation("a", "b")],
             )
+
+
+class TestReductionEvents:
+    """BL-128 AP-2: every producer records `reduction.events` at its cut site,
+    only when information was provably omitted (D8), and an unreduced result
+    carries no `reduction` key at all. Legacy fields are asserted beside the
+    events only where a D8/D10 fix changed them."""
+
+    def _events(self, body):
+        if not isinstance(body, dict):
+            body = body.to_dict()
+        return body["reduction"]["events"]
+
+    def _unreduced(self, body):
+        if not isinstance(body, dict):
+            body = body.to_dict()
+        return "reduction" not in body
+
+    # -- single-file reads -------------------------------------------------
+
+    def test_unreduced_reads_carry_no_reduction_key(self, tmp_path):
+        (tmp_path / "f.txt").write_text("a\nb\nc\n")
+        ops, lim = FileOperations(), ClientLimits(max_lines=0, max_bytes=0)
+        f = _rp(tmp_path, "f.txt")
+        assert self._unreduced(ops.read_file(f, lim))
+        assert self._unreduced(ops.read_preview(f, 10, lim))
+        assert self._unreduced(ops.read_tail(f, 10, lim))
+        assert self._unreduced(ops.read_range(f, 1, 3, lim))
+
+    def test_read_file_byte_cut_is_a_byte_limit_event(self, tmp_path):
+        (tmp_path / "f.txt").write_text("x" * 40)
+        r = FileOperations().read_file(_rp(tmp_path, "f.txt"),
+                                       ClientLimits(max_lines=0, max_bytes=10))
+        assert self._events(r) == [{
+            "stage": "tool", "reason": "byte_limit", "unit": "bytes",
+            "limit": 10, "delivered": 10, "available": 40,
+        }]
+
+    def test_preview_events_follow_the_order_of_the_cuts(self, tmp_path):
+        """Line window first, then the byte cap on what the window kept."""
+        (tmp_path / "f.txt").write_text("".join(f"line {i:03d}\n" for i in range(50)))
+        r = FileOperations().read_preview(_rp(tmp_path, "f.txt"), 10,
+                                          ClientLimits(max_lines=0, max_bytes=20))
+        assert self._events(r) == [
+            {"stage": "tool", "reason": "line_window", "unit": "lines",
+             "limit": 10, "delivered": 10, "available": 50},
+            {"stage": "tool", "reason": "byte_limit", "unit": "bytes",
+             "limit": 20, "delivered": 20, "available": 90},
+        ]
+
+    def test_tail_line_window(self, tmp_path):
+        (tmp_path / "f.txt").write_text("".join(f"{i}\n" for i in range(30)))
+        r = FileOperations().read_tail(_rp(tmp_path, "f.txt"), 5,
+                                       ClientLimits(max_lines=0, max_bytes=0))
+        assert self._events(r) == [{
+            "stage": "tool", "reason": "line_window", "unit": "lines",
+            "limit": 5, "delivered": 5, "available": 30,
+        }]
+
+    def test_range_withheld_by_max_lines_is_a_line_window(self, tmp_path):
+        (tmp_path / "f.txt").write_text("".join(f"{i}\n" for i in range(20)))
+        r = FileOperations().read_range(_rp(tmp_path, "f.txt"), 3, 12,
+                                        ClientLimits(max_lines=4, max_bytes=0))
+        assert self._events(r) == [{
+            "stage": "tool", "reason": "line_window", "unit": "lines",
+            "limit": 4, "delivered": 4, "available": 10,
+        }]
+
+    def test_range_past_eof_is_not_a_reduction(self, tmp_path):
+        """D10: every existing line of the range was returned -- the lines
+        beyond EOF never existed, so nothing was lost."""
+        (tmp_path / "f.txt").write_text("a\nb\nc\n")
+        r = FileOperations().read_range(_rp(tmp_path, "f.txt"), 2, 50,
+                                        ClientLimits(max_lines=0, max_bytes=0))
+        assert r.lines_returned == 2
+        assert r.total_lines == 3
+        assert self._unreduced(r)
+
+    def test_range_starting_past_eof_is_not_a_reduction(self, tmp_path):
+        (tmp_path / "f.txt").write_text("a\nb\nc\n")
+        r = FileOperations().read_range(_rp(tmp_path, "f.txt"), 9, 20,
+                                        ClientLimits(max_lines=5, max_bytes=0))
+        assert r.lines_returned == 0
+        assert r.total_lines == 3
+        assert self._unreduced(r)
+
+    # -- list ----------------------------------------------------------------
+
+    def test_list_entry_limit_when_the_total_exceeds_the_cap(self, tmp_path):
+        for i in range(5):
+            (tmp_path / f"f{i}.txt").write_text("x")
+        r = FileOperations().list_directory(_rp(tmp_path, "."),
+                                            ClientLimits(max_lines=3, max_bytes=0))
+        assert self._events(r) == [{
+            "stage": "tool", "reason": "entry_limit", "unit": "entries",
+            "limit": 3, "delivered": 3, "available": 5,
+        }]
+
+    def test_list_exactly_at_the_cap_is_not_reduced(self, tmp_path):
+        for i in range(3):
+            (tmp_path / f"f{i}.txt").write_text("x")
+        r = FileOperations().list_directory(_rp(tmp_path, "."),
+                                            ClientLimits(max_lines=3, max_bytes=0))
+        assert self._unreduced(r)
+
+    # -- search --------------------------------------------------------------
+
+    def test_search_result_limit_needs_the_n_plus_one_match(self, tmp_path):
+        (tmp_path / "hits.txt").write_text("needle\n" * 4)
+        ops = FileOperations()
+        cut = ops.search_content(_rp(tmp_path, "."), "needle", max_results=3)
+        assert self._events(cut) == [{
+            "stage": "tool", "reason": "result_limit", "unit": "matches",
+            "limit": 3, "delivered": 3,
+        }]
+        exact = ops.search_content(_rp(tmp_path, "."), "needle", max_results=4)
+        assert self._unreduced(exact)
+
+    # -- tree ----------------------------------------------------------------
+
+    def test_tree_entry_limit_when_another_eligible_entry_exists(self, tmp_path):
+        for name in ("a.txt", "b.txt", "c.txt"):
+            (tmp_path / name).write_text("x")
+        t = FileOperations().directory_tree(_rp(tmp_path, "."), max_depth=3,
+                                            max_entries=2)
+        assert self._events(t) == [{
+            "stage": "tool", "reason": "entry_limit", "unit": "entries",
+            "limit": 2, "delivered": 2,
+        }]
+
+    def test_tree_an_excluded_next_entry_is_not_a_cut(self, tmp_path):
+        """D8: the cap is reached, but the only entry left is an excluded
+        directory -- nothing eligible was withheld (was: truncated True)."""
+        (tmp_path / "a.txt").write_text("x")
+        (tmp_path / "b.txt").write_text("x")
+        (tmp_path / "node_modules").mkdir()
+        (tmp_path / "node_modules" / "dep.js").write_text("x")
+        t = FileOperations().directory_tree(_rp(tmp_path, "."), max_depth=3,
+                                            max_entries=2)
+        assert t["entry_count"] == 2
+        assert self._unreduced(t)
+
+    def test_tree_depth_limit_with_an_eligible_child(self, tmp_path):
+        (tmp_path / "a_dir").mkdir()
+        (tmp_path / "a_dir" / "deep.txt").write_text("x")
+        t = FileOperations().directory_tree(_rp(tmp_path, "."), max_depth=0,
+                                            max_entries=1000)
+        assert "children" not in t["tree"][0]
+        assert self._events(t) == [{
+            "stage": "tool", "reason": "depth_limit", "unit": "depth",
+            "limit": 0,
+        }]
+
+    def test_tree_depth_boundary_holding_only_excluded_dirs_is_not_a_cut(
+            self, tmp_path):
+        (tmp_path / "empty_dir").mkdir()
+        (tmp_path / "vcs_dir").mkdir()
+        (tmp_path / "vcs_dir" / ".git").mkdir()
+        t = FileOperations().directory_tree(_rp(tmp_path, "."), max_depth=0,
+                                            max_entries=1000)
+        assert self._unreduced(t)
+
+    def test_tree_unreadable_boundary_is_no_depth_event(self, tmp_path,
+                                                        monkeypatch):
+        """Indeterminate is not reclassified as empty -- and not as a cut."""
+        blocked = tmp_path / "locked"
+        blocked.mkdir()
+        (blocked / "secret.txt").write_text("x")
+        real_scandir = os.scandir
+
+        def guarded(path="."):
+            if Path(path) == blocked:
+                raise PermissionError(f"denied: {path}")
+            return real_scandir(path)
+
+        monkeypatch.setattr(os, "scandir", guarded)
+        t = FileOperations().directory_tree(_rp(tmp_path, "."), max_depth=0,
+                                            max_entries=1000)
+        assert [n["name"] for n in t["tree"]] == ["locked"]
+        assert self._unreduced(t)
+
+    def test_tree_events_are_listed_in_occurrence_order(self, tmp_path):
+        """The depth probe fires on a level-0 boundary before the cap is met
+        further along the same level."""
+        (tmp_path / "a_dir").mkdir()
+        (tmp_path / "a_dir" / "deep.txt").write_text("x")
+        for name in ("b.txt", "c.txt"):
+            (tmp_path / name).write_text("x")
+        t = FileOperations().directory_tree(_rp(tmp_path, "."), max_depth=0,
+                                            max_entries=2)
+        assert [e["reason"] for e in self._events(t)] == [
+            "depth_limit", "entry_limit",
+        ]
+
+    # -- find ----------------------------------------------------------------
+
+    def test_find_exactly_max_results_is_not_a_cut(self, tmp_path):
+        """D8 N+1 (was: truncated at exactly N)."""
+        for name in ("a.py", "b.py"):
+            (tmp_path / name).write_text("x")
+        r = FileOperations().find(_rp(tmp_path, "."), pattern="*.py",
+                                  type_filter="any", max_results=2)
+        assert r["matches"] == ["a.py", "b.py"]
+        assert self._unreduced(r)
+
+    def test_find_result_limit_with_an_n_plus_one_match(self, tmp_path):
+        for name in ("a.py", "b.py", "c.py"):
+            (tmp_path / name).write_text("x")
+        r = FileOperations().find(_rp(tmp_path, "."), pattern="*.py",
+                                  type_filter="any", max_results=2)
+        assert r["matches"] == ["a.py", "b.py"]
+        assert self._events(r) == [{
+            "stage": "tool", "reason": "result_limit", "unit": "matches",
+            "limit": 2, "delivered": 2,
+        }]
+
+    def test_find_scan_ceiling_before_exhaustion(self, tmp_path, monkeypatch):
+        for name in ("a.txt", "b.txt", "c.txt"):
+            (tmp_path / name).write_text("x")
+        monkeypatch.setattr(bounds, "MAX_SCANNED_ENTRIES", 2)
+        r = FileOperations().find(_rp(tmp_path, "."), pattern="*",
+                                  type_filter="any", max_results=100)
+        assert self._events(r) == [{
+            "stage": "tool", "reason": "scan_ceiling", "unit": "entries",
+            "limit": 2, "delivered": 2,
+        }]
+
+    def test_find_scan_ceiling_with_only_excluded_dirs_left_is_not_a_cut(
+            self, tmp_path, monkeypatch):
+        (tmp_path / "a.txt").write_text("x")
+        (tmp_path / "b.txt").write_text("x")
+        (tmp_path / "venv").mkdir()
+        (tmp_path / "venv" / "lib.py").write_text("x")
+        monkeypatch.setattr(bounds, "MAX_SCANNED_ENTRIES", 2)
+        r = FileOperations().find(_rp(tmp_path, "."), pattern="*",
+                                  type_filter="any", max_results=100)
+        assert self._unreduced(r)
+
+    def test_find_empty_boundary_dir_is_not_a_depth_cut(self, tmp_path,
+                                                        monkeypatch):
+        """D8/D9 (was: any directory at the limit marked max_depth)."""
+        (tmp_path / "empty_dir").mkdir()
+        (tmp_path / "a.py").write_text("x")
+        monkeypatch.setattr(bounds, "MAX_DEPTH", (0, 0))
+        r = FileOperations().find(_rp(tmp_path, "."), pattern="*.py",
+                                  type_filter="any", max_results=100)
+        assert self._unreduced(r)
+
+    def test_find_boundary_holding_only_a_symlink_is_not_a_depth_cut(
+            self, tmp_path, monkeypatch):
+        """find never follows a symlink, so it could never have returned one:
+        a boundary dir holding only a link withholds nothing."""
+        (tmp_path / "sub").mkdir()
+        target = tmp_path / "target.py"
+        target.write_text("x")
+        try:
+            (tmp_path / "sub" / "link.py").symlink_to(target)
+        except (OSError, NotImplementedError):
+            pytest.skip("symlink creation not permitted on this host")
+        monkeypatch.setattr(bounds, "MAX_DEPTH", (0, 0))
+        r = FileOperations().find(_rp(tmp_path, "."), pattern="*.py",
+                                  type_filter="any", max_results=100)
+        assert self._unreduced(r)
+
+    def test_find_probe_ignores_a_link_child_deterministically(
+            self, tmp_path, monkeypatch):
+        """Same rule without needing symlink privilege: the probe is handed a
+        child that is a link (neither a real file nor a real directory)."""
+        sub = tmp_path / "sub"
+        sub.mkdir()
+
+        class _Link:
+            name = "link.py"
+
+            def is_dir(self, follow_symlinks=True):
+                return follow_symlinks      # a link to a directory
+
+            def is_file(self, follow_symlinks=True):
+                return False
+
+        class _Listing:
+            def __enter__(self):
+                return iter([_Link()])
+
+            def __exit__(self, *exc):
+                return False
+
+        real_scandir = os.scandir
+
+        def fake(path="."):
+            if Path(path) == sub:
+                return _Listing()
+            return real_scandir(path)
+
+        monkeypatch.setattr(os, "scandir", fake)
+        monkeypatch.setattr(bounds, "MAX_DEPTH", (0, 0))
+        r = FileOperations().find(_rp(tmp_path, "."), pattern="*",
+                                  type_filter="any", max_results=100)
+        assert r["matches"] == ["sub"]
+        assert self._unreduced(r)
+        # directory_tree records any entry, so the same child IS a depth cut.
+        t = FileOperations().directory_tree(_rp(tmp_path, "."), max_depth=0)
+        assert [e["reason"] for e in self._events(t)] == ["depth_limit"]
+
+    def test_find_depth_limit_with_an_eligible_child(self, tmp_path,
+                                                     monkeypatch):
+        (tmp_path / "sub").mkdir()
+        (tmp_path / "sub" / "b.py").write_text("x")
+        monkeypatch.setattr(bounds, "MAX_DEPTH", (0, 0))
+        r = FileOperations().find(_rp(tmp_path, "."), pattern="*.py",
+                                  type_filter="any", max_results=100)
+        assert self._events(r) == [{
+            "stage": "tool", "reason": "depth_limit", "unit": "depth",
+            "limit": 0,
+        }]
+
+    def test_unreduced_collections_carry_no_reduction_key(self, tmp_path):
+        (tmp_path / "a.py").write_text("needle\n")
+        ops = FileOperations()
+        root = _rp(tmp_path, ".")
+        assert self._unreduced(ops.list_directory(
+            root, ClientLimits(max_lines=0, max_bytes=0)))
+        assert self._unreduced(ops.search_content(root, "needle", max_results=5))
+        assert self._unreduced(ops.directory_tree(root, max_depth=3))
+        assert self._unreduced(ops.find(root, pattern="*.py", type_filter="any",
+                                        max_results=5))
 
 
 if __name__ == "__main__":

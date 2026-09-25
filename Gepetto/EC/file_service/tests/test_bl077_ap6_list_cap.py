@@ -13,8 +13,9 @@
 # Summary: >
 #   Tests for the BL-077 AP-6 list_directory entry cap: max_lines governs
 #   (one directory entry = one line), 0 stays unlimited, total_items remains the
-#   true total while returned_items reports delivery, the truncated flag tracks
-#   the difference, and the cap falls on the combined sorted stream so files and
+#   true total while returned_items reports delivery, an entry_limit reduction
+#   event records the difference (BL-128), and the cap falls on the combined
+#   sorted stream so files and
 #   directories shrink together rather than one being emptied.
 # DocID: "bl077-ap6-test-listcap-001"
 # Visibility: "Visible"
@@ -29,8 +30,6 @@
 import shutil
 import tempfile
 from pathlib import Path
-
-import pytest
 
 from Gepetto.EC.file_service.file_ops import ClientLimits, FileOperations
 from Gepetto.EC.file_service.path_resolver import resolve as _resolve_path
@@ -73,7 +72,7 @@ class TestListDirectoryCap:
         result = self._list(0)
         assert result["total_items"] == 10
         assert result["returned_items"] == 10
-        assert result["truncated"] is False
+        assert "reduction" not in result
         assert len(result["files"]) + len(result["directories"]) == 10
 
     def test_cap_limits_delivered_entries(self):
@@ -87,15 +86,18 @@ class TestListDirectoryCap:
         result = self._list(4)
         assert result["total_items"] == 10
 
-    def test_truncated_tracks_the_difference(self):
-        assert self._list(4)["truncated"] is True
-        assert self._list(10)["truncated"] is False
-        assert self._list(99)["truncated"] is False
+    def test_the_entry_limit_event_tracks_the_difference(self):
+        assert self._list(4)["reduction"] == {"events": [{
+            "stage": "tool", "reason": "entry_limit", "unit": "entries",
+            "limit": 4, "delivered": 4, "available": 10,
+        }]}
+        assert "reduction" not in self._list(10)
+        assert "reduction" not in self._list(99)
 
     def test_a_cap_at_exactly_the_entry_count_is_not_truncation(self):
         result = self._list(10)
         assert result["returned_items"] == result["total_items"] == 10
-        assert result["truncated"] is False
+        assert "reduction" not in result
 
     def test_the_cap_falls_on_the_combined_sorted_stream(self):
         """Not per list: a per-list cap would empty one while the other
@@ -123,14 +125,13 @@ class TestListDirectoryCap:
     def test_cap_of_one_still_returns_one_entry(self):
         result = self._list(1)
         assert result["returned_items"] == 1
-        assert result["truncated"] is True
+        assert [e["reason"] for e in result["reduction"]["events"]] == ["entry_limit"]
 
-    def test_untruncated_shape_is_backward_compatible(self):
-        """Only two keys are added; every pre-AP-6 key keeps its meaning."""
+    def test_unreduced_shape_carries_only_the_listing_keys(self):
+        """No reduction, no `reduction` key -- and no legacy flag (BL-128)."""
         result = self._list(0)
         assert set(result) == {
-            "path", "files", "directories",
-            "total_items", "returned_items", "truncated",
+            "path", "files", "directories", "total_items", "returned_items",
         }
         assert result["path"] == "."
 
@@ -142,7 +143,7 @@ class TestListDirectoryCap:
         assert empty.is_dir()
         assert result["total_items"] == 0
         assert result["returned_items"] == 0
-        assert result["truncated"] is False
+        assert "reduction" not in result
 
     def test_max_bytes_does_not_cap_entries(self):
         """max_bytes is a size limit and is deliberately not the entry lever;
@@ -151,4 +152,4 @@ class TestListDirectoryCap:
             _rp(self.workspace, "."), ClientLimits(max_lines=0, max_bytes=1)
         )
         assert result["returned_items"] == 10
-        assert result["truncated"] is False
+        assert "reduction" not in result

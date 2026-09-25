@@ -73,7 +73,6 @@ def test_routed_read_multi_entry_preserves_full_success_data_omits_diagnostics()
             "content": "abc",
             "lines_returned": 1,
             "total_lines": 3,
-            "truncated": False,
             "extra_data": "kept",
         },
         diagnostics={"client_id": "internal_2", "resolved_path": "/abs/x"},

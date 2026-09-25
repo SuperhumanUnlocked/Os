@@ -154,7 +154,6 @@ def poll_write_approval(
     request_id: str,
     s1_base_url: str,
     trace_ref: str,
-    max_result_chars: int,
     reason_map_override: dict[str, str] | None = None,
     *,
     tool_name: str | None = None,
@@ -240,8 +239,6 @@ def poll_write_approval(
                         trace_ref=trace_ref,
                         data=data,
                         original_chars=len(data),
-                        truncated=False,
-                        max_chars=max_result_chars,
                     )
                     return ApprovalDecision.return_result(envelope_to_result(envelope))
                 logger.warning("Write poll: request not found (404) after %ds", elapsed)
@@ -275,8 +272,6 @@ def poll_write_approval(
                         trace_ref=trace_ref,
                         data=data,
                         original_chars=len(data),
-                        truncated=False,
-                        max_chars=max_result_chars,
                     )
                     return ApprovalDecision.return_result(envelope_to_result(envelope))
 
@@ -509,7 +504,6 @@ def poll_read_session(
     arguments: dict,
     s1_base_url: str,
     trace_ref: str,
-    max_result_chars: int,
     reason_map_override: dict[str, str] | None = None,
     *,
     get_fn: GetFn = httpx2.get,

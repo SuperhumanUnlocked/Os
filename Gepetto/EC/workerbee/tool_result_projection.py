@@ -16,14 +16,18 @@
 #   worker needs: the full result dict (envelope -> dict, telemetry kept for the
 #   log) and the lean LLM-facing content (governance wrapper stripped, error
 #   message compacted, structured retryable hint). Also builds the success
-#   envelope from an S1 200 body (single-file read affordance + pre-truncation
-#   governance stripping). Pure: no HTTP, no sleeping, no loop-module import.
+#   envelope from an S1 200 body through one tool-name projection registry:
+#   the producer's reduction events are consumed (never forwarded), guidance
+#   is derived from the whole event chain within the Tool Catalog bounds, and
+#   the budget counts tool data only. Pure: no HTTP, no sleeping, no
+#   loop-module import.
 # DocID: "wb-toolresult-001"
 # Visibility: "Visible"
 # Calls:
 #   - "Gepetto.EC.WorkerBee.ResultEnvelope"
 #   - "Gepetto.EC.WorkerBee.ToolDecode"
 #   - "Gepetto.EC.Contracts.GovernanceDiagnostics"
+#   - "Gepetto.EC.Contracts.Domains.FileOps"
 # DependsOn: []
 # ---
 
@@ -41,9 +45,12 @@ its lean LLM-facing projection. Two boundaries live here:
     (strip_governance_fields), the error message compacted
     (lean_error_message), and a structured retryable hint attached.
 
-success_envelope_from_200 parses the S1 200 body BEFORE truncation: single-file
-reads project their content as model data with line metadata lifted to envelope
-fields; other JSON has the governance wrapper stripped before the char cut.
+success_envelope_from_200 parses the S1 200 body BEFORE any cut and dispatches
+on one registry (tool name -> entry): single-file reads project their content as
+model data with line metadata lifted to envelope fields; collections hand over
+their body without `reduction` and without the governance wrapper. Guidance is
+built from the reduction events (the producer's, then the Worker's own), never
+from legacy completeness fields.
 
 Pure: no HTTP, no sleeping, no import of the loop module -- so it cannot
 re-acquire a cycle with the loop that consumes it.
@@ -54,8 +61,9 @@ from __future__ import annotations
 import copy
 import dataclasses
 import json
-from typing import Any, Callable, NotRequired, TypedDict, TypeGuard
+from typing import Any, Callable
 
+from Gepetto.EC.contracts.domains import fileops
 from Gepetto.EC.contracts.governance_diagnostics import GovernanceWrapper
 
 from .result_envelope import (
@@ -64,11 +72,7 @@ from .result_envelope import (
     make_error_envelope,
     make_success_envelope,
 )
-
-# `_fileops` rides the edge tool_decode already holds to the fileops contract
-# module, so the search ceiling below is read from its SSOT without adding an
-# import edge (and a consumer-map regeneration) to this module.
-from .tool_decode import _fileops, decoded_from_class
+from .tool_decode import decoded_from_class
 
 
 def envelope_to_result(envelope) -> dict[str, Any]:
@@ -88,6 +92,11 @@ def envelope_to_result(envelope) -> dict[str, Any]:
             # S1 body carried no sha, so the key is absent rather than null.
             if envelope.file_sha256 is not None:
                 d["file_sha256"] = envelope.file_sha256
+        elif envelope.continuation_hint is not None:
+            # BL-128: a collection's guidance rides the same key. Before this
+            # branch the hint was built and then dropped right here -- it
+            # existed on the envelope and never reached the model.
+            d["continuation_hint"] = envelope.continuation_hint
     if envelope.error_type:
         d["error_type"] = envelope.error_type
     if envelope.message:
@@ -175,220 +184,350 @@ def lean_error_message(message: str | None) -> str | None:
     return f"{prefix}{json.dumps(cleaned, ensure_ascii=False)}"
 
 
-# Single-file read tools: the affordance below lifts S1 line metadata only for
-# these. A renamed/new read tool simply falls back to the whole-body path until
-# added here (degraded, never misread) -- the shape check is the real guard.
-_SINGLE_READ_TOOLS = frozenset({
-    "access_read", "access_read_preview", "access_read_range", "access_read_tail",
-})
-
-# Whole-file reads take no line-range parameter, so a char-cut continuation
-# hint must NOT tell the model to "read a smaller line range": on
-# access_read that wording sent a weak worker into a retry loop trying to add a
-# range arg the tool does not accept. These reads get a rangeless hint instead.
-_RANGELESS_READ_TOOLS = frozenset({"access_read"})
-
-
-# --- Pattern B: collection tools that cap their own results (BL-077 AP-6) ----
-# Pattern A (single-file reads) carries content + line metadata and gets an
-# actionable continuation sentence. These four cap a *collection* instead, and
-# each already carries different material about its own cut. They are given the
-# same treatment, but not the same sentence: flattening four different cuts into
-# one generic line would throw away numbers the model can act on.
+# --- One projection registry (BL-128 AP-3, D3) -------------------------------
 #
-# Each entry is name-guarded AND shape-checked, exactly as Pattern A is: a
-# field-name collision in some other tool's body must not be read as a
-# truncated collection.
+# tool name -> how the Worker projects that tool's success body. Membership IS
+# the key set: there is no second tool list, and a tool outside it has its body
+# passed through (governance wrapper stripped) with no guidance.
+#
+# Each entry reads the REDUCTION EVENTS the producer recorded at its cut site
+# (fileops.ReductionEvent, D1/D5) plus the Worker's own event when it cut (D6),
+# never the legacy completeness fields. Guidance (D4) is built from the whole
+# chain, the tool's domain counts, the Tool Catalog bounds in `fileops` and
+# what is actually visible -- and advises only parameters the tool exposes, in
+# range. Generated prose is output only; nothing parses it.
+
+# Catalog bounds the guidance may advise within.
+_MAX_RESULTS_CEILING = fileops.MAX_RESULTS[1]
+_MAX_DEPTH_FLOOR, _MAX_DEPTH_CEILING = fileops.MAX_DEPTH
+
+_READ = "read"              # body = content + line metadata; content is the data
+_COLLECTION = "collection"  # body = JSON object; its top-level lists are the data
 
 
-def _is_truncatable_collection(payload: object, required: tuple[str, ...]) -> bool:
-    """Shape check shared by the four collection bodies: a boolean `truncated`
-    plus this tool's own integer detail fields."""
-    if not isinstance(payload, dict):
-        return False
-    if not isinstance(payload.get("truncated"), bool):
-        return False
-    return all(isinstance(payload.get(field), int) for field in required)
+@dataclasses.dataclass(frozen=True)
+class _Chain:
+    """Everything guidance may consult for one result."""
 
+    tool: str
+    events: tuple[fileops.ReductionEvent, ...]   # tool events, then the Worker's
+    payload: dict[str, Any]                      # domain facts of the body
+    visible: int | None = None                   # payload items shown after a Worker cut
+    # Batch tools: each entry's own chain, keyed by the entry's path, in order.
+    per_path: tuple[tuple[str, tuple[fileops.ReductionEvent, ...]], ...] = ()
 
-def is_search_result(payload: object) -> bool:
-    """access_search_content: a match count plus a total that is known exactly
-    when the search was NOT cut. file_ops.search_content never counts past its
-    cap, so a truncated body carries total_matches None with
-    total_matches_known False, and a complete body carries the integer total.
-    Any other pairing is not this producer's body."""
-    if not _is_truncatable_collection(payload, ("match_count",)):
-        return False
-    known = payload.get("total_matches_known")
-    if not isinstance(known, bool) or known == payload["truncated"]:
-        return False
-    total = payload.get("total_matches")
-    return isinstance(total, int) if known else total is None
+    def first(self, reason: str) -> fileops.ReductionEvent | None:
+        return next((e for e in self.events if e.reason == reason), None)
 
-
-def is_tree_result(payload: object) -> bool:
-    """access_tree: entry count against its depth and entry ceilings."""
-    return _is_truncatable_collection(
-        payload, ("entry_count", "max_depth", "max_entries")
-    )
-
-
-def is_find_result(payload: object) -> bool:
-    """access_find: match count, scan volume, and a single reason string."""
-    return (
-        _is_truncatable_collection(payload, ("match_count", "scanned_entries"))
-        and "truncated_reason" in payload
-    )
-
-
-def is_list_result(payload: object) -> bool:
-    """access_list: delivered against true entry count."""
-    return _is_truncatable_collection(payload, ("returned_items", "total_items"))
-
-
-# The highest max_results access_search_content accepts; the adapters reject
-# anything above it rather than clamping.
-_SEARCH_MAX_RESULTS_CEILING = _fileops.MAX_RESULTS[1]
-
-
-def _search_hint(payload: dict) -> str:
-    # Reached only for a truncated body, which returns exactly max_results
-    # matches -- so match_count IS the effective max_results of the call. At
-    # the ceiling, raising it is an instruction the model cannot follow.
-    shown = payload["match_count"]
-    if shown >= _SEARCH_MAX_RESULTS_CEILING:
-        return (
-            f"Showing {shown} matches; the result cap was reached and more "
-            "exist, and max_results is already at its maximum. Narrow path, "
-            "file_pattern, or query to see the rest."
+    @property
+    def worker_cut(self) -> fileops.ReductionEvent | None:
+        return next(
+            (e for e in self.events if e.stage == fileops.STAGE_WORKER), None,
         )
-    return (
-        f"Showing {shown} matches; the result cap was reached and more "
-        "exist. Raise max_results, or narrow path or file_pattern, to see "
+
+
+@dataclasses.dataclass(frozen=True)
+class _Entry:
+    kind: str
+    guide: Callable[[_Chain], list[str]]
+    # Collections: the domain count of returned items and the payload lists
+    # that carry them, so a Worker cut can be stated against what is visible.
+    count_field: str | None = None
+    noun: str = "items"
+    lists: tuple[str, ...] = ()
+    # Batch tools: the list whose entries each carry their own `reduction`.
+    batch_key: str | None = None
+
+
+def _int(payload: dict[str, Any], key: str) -> int | None:
+    value = payload.get(key)
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+# -- single-file reads ------------------------------------------------------
+
+def _read_guide(c: _Chain) -> list[str]:
+    if not c.events:
+        return []
+    facts: list[str] = []
+    for e in c.events:
+        if e.reason == fileops.REASON_LINE_WINDOW:
+            if c.tool == "access_read_preview":
+                facts.append(f"Showing the first {e.delivered} of {e.available} lines.")
+            elif c.tool == "access_read_tail":
+                facts.append(f"Showing the last {e.delivered} of {e.available} lines.")
+            else:
+                facts.append(
+                    f"The line limit returned {e.delivered} of the "
+                    f"{e.available} existing lines in the requested range."
+                )
+        elif e.reason == fileops.REASON_BYTE_LIMIT:
+            facts.append(
+                f"Content was cut at the byte limit ({e.delivered} of "
+                f"{e.available} bytes kept)."
+            )
+        elif e.reason == fileops.REASON_WORKER_CHAR_BUDGET:
+            facts.append(
+                f"Output was capped at the result limit ({e.delivered} of "
+                f"{e.available} chars shown)."
+            )
+    # Strategy from the WHOLE chain. A byte or Worker cut ends the visible
+    # text mid-window, so a line offset derived from the line window would
+    # point past what the model saw -- no offset is given then.
+    lines = c.first(fileops.REASON_LINE_WINDOW)
+    content_cut = c.first(fileops.REASON_BYTE_LIMIT) or c.worker_cut
+    if c.tool == "access_read":
+        # Whole-file read: it takes no range, so point at the bounded tools.
+        facts.append(
+            "Use access_read_range or access_read_preview to read a bounded "
+            "section."
+        )
+    elif (
+        content_cut or lines is None
+        # An offset is derived only from measurements the event actually
+        # carries; an event without them yields no line number.
+        or lines.delivered is None or lines.available is None
+    ):
+        facts.append("Read a smaller line range with access_read_range to see the rest.")
+    elif c.tool == "access_read_preview":
+        facts.append(f"Continue with access_read_range from line {lines.delivered + 1}.")
+    elif c.tool == "access_read_tail":
+        facts.append(
+            f"Lines 1-{lines.available - lines.delivered} precede them; read "
+            "them with access_read_range."
+        )
+    else:
+        facts.append("Request the remaining lines with another access_read_range call.")
+    return facts
+
+
+# -- collections --------------------------------------------------------------
+
+def _shown(c: _Chain) -> str:
+    """'Showing' only when the model sees what the tool returned; after a
+    Worker cut the tool's count is what was RETURNED, not what is visible."""
+    return "Returned" if c.worker_cut else "Showing"
+
+
+def _list_guide(c: _Chain) -> list[str]:
+    e = c.first(fileops.REASON_ENTRY_LIMIT)
+    if e is None:
+        return []
+    # access_list exposes only `path`: the cap is governance-set.
+    return [
+        f"{_shown(c)} {e.delivered} of {e.available} entries; the listing was "
+        "capped. List a subdirectory to see the rest."
+    ]
+
+
+def _search_guide(c: _Chain) -> list[str]:
+    e = c.first(fileops.REASON_RESULT_LIMIT)
+    if e is None:
+        return []
+    # BL-128 AP-1: at the ceiling, raising max_results is an instruction the
+    # model cannot follow. The event's limit IS the effective max_results.
+    if e.limit is not None and e.limit >= _MAX_RESULTS_CEILING:
+        return [
+            f"{_shown(c)} {e.delivered} matches; the result cap was reached and "
+            "more exist, and max_results is already at its maximum. Narrow "
+            "path, file_pattern, or query to see the rest."
+        ]
+    return [
+        f"{_shown(c)} {e.delivered} matches; the result cap was reached and "
+        "more exist. Raise max_results, or narrow path or file_pattern, to see "
         "the rest."
-    )
+    ]
 
 
-def _tree_hint(payload: dict) -> str:
-    return (
-        f"Tree truncated at {payload['entry_count']} entries "
-        f"(depth limit {payload['max_depth']}, entry limit "
-        f"{payload['max_entries']}). Lower max_depth, or run access_tree on "
-        "a subdirectory, to see a complete view."
-    )
+def _tree_guide(c: _Chain) -> list[str]:
+    entries = c.first(fileops.REASON_ENTRY_LIMIT)
+    depth = c.first(fileops.REASON_DEPTH_LIMIT)
+    out: list[str] = []
+    for e in c.events:
+        if e is entries:
+            out.append(f"Tree truncated at {e.delivered} entries (entry limit {e.limit}).")
+        elif e is depth:
+            out.append(
+                f"Directories at depth limit {e.limit} have contents that were "
+                "not listed."
+            )
+    if entries is None and depth is None:
+        return out
+    # Strategy from the whole chain. access_tree exposes max_depth, never
+    # max_entries. With the entry cap already met, a deeper walk only spends
+    # the same budget sooner, so both cuts together point at a subdirectory.
+    if entries is not None and depth is not None:
+        out.append("Run access_tree on a subdirectory to see a complete view.")
+    elif depth is not None:
+        if depth.limit is not None and depth.limit < _MAX_DEPTH_CEILING:
+            out.append(
+                "Raise max_depth, or run access_tree on a subdirectory, to see "
+                "deeper levels."
+            )
+        else:
+            out.append(
+                "max_depth is already at its maximum; run access_tree on a "
+                "subdirectory to see deeper levels."
+            )
+    else:
+        max_depth = _int(c.payload, "max_depth")
+        if max_depth is not None and max_depth > _MAX_DEPTH_FLOOR:
+            out.append(
+                "Lower max_depth, or run access_tree on a subdirectory, to see a "
+                "complete view."
+            )
+        else:
+            out.append("Run access_tree on a subdirectory to see a complete view.")
+    return out
 
 
-def _find_hint(payload: dict) -> str:
-    scanned = payload["scanned_entries"]
-    found = payload["match_count"]
-    reason = payload.get("truncated_reason")
-    if reason == "max_results":
+def _find_guide(c: _Chain) -> list[str]:
+    out: list[str] = []
+    for e in c.events:
+        if e.reason == fileops.REASON_RESULT_LIMIT:
+            if e.limit is not None and e.limit >= _MAX_RESULTS_CEILING:
+                advice = (
+                    "max_results is already at its maximum; narrow path or "
+                    "pattern to see the rest."
+                )
+            else:
+                advice = "Raise max_results, or narrow path or pattern, to see the rest."
+            out.append(f"Find stopped at {e.delivered} matches (result limit). {advice}")
+        elif e.reason == fileops.REASON_SCAN_CEILING:
+            out.append(
+                f"Find stopped after scanning {e.delivered} entries (scan "
+                "ceiling). Narrow path so fewer entries must be scanned."
+            )
+        elif e.reason == fileops.REASON_DEPTH_LIMIT:
+            # An internal ceiling, not a parameter: stated as a fact.
+            out.append(
+                f"Directories below depth {e.limit} were not searched; that "
+                "depth limit is fixed. Run access_find on a subdirectory to "
+                "search below it."
+            )
+    return out
+
+
+def _entry_cut(events: tuple[fileops.ReductionEvent, ...]) -> str:
+    """One entry's cuts as a short parenthetical, in chain order."""
+    parts = []
+    for e in events:
+        if e.reason == fileops.REASON_LINE_WINDOW:
+            parts.append(f"{e.delivered} of {e.available} lines")
+        elif e.reason == fileops.REASON_BYTE_LIMIT:
+            parts.append("cut at the byte limit")
+    return ", ".join(parts) or "reduced"
+
+
+# How many reduced paths the read_multi guidance names before summarizing.
+_READ_MULTI_NAMED = 5
+
+
+def _read_multi_guide(c: _Chain) -> list[str]:
+    """One aggregate line for the batch: which paths came back partial, and
+    the single-file tools that read the rest (read_multi itself has no range
+    parameter, and its entries carry no requested start to offset from)."""
+    reduced = [(path, events) for path, events in c.per_path if events]
+    if not reduced:
+        return []
+    # Guidance sits outside the tool-data budget (D6), so it is bounded here:
+    # a 50-path batch must not turn the hint into a second payload.
+    named = reduced[:_READ_MULTI_NAMED]
+    listed = "; ".join(f"{path} ({_entry_cut(events)})" for path, events in named)
+    if len(reduced) > len(named):
+        listed += f"; and {len(reduced) - len(named)} more files"
+    return [
+        f"Partly read: {listed}. Read the rest of each with access_read_range "
+        "or access_read_preview."
+    ]
+
+
+def _worker_structural_sentence(entry: _Entry, c: _Chain) -> str | None:
+    """The Worker's own cut, stated against what is visible (D6): the tool's
+    count describes what it returned, never what survived the budget."""
+    if c.worker_cut is None:
+        return None
+    total = _int(c.payload, entry.count_field) if entry.count_field else None
+    if c.visible is not None and total is not None:
         return (
-            f"Find stopped at {found} matches (result limit) after scanning "
-            f"{scanned} entries. Raise max_results, or narrow path or "
-            "pattern, to see the rest."
+            f"Only {c.visible} of the {total} returned {entry.noun} fit the "
+            "result limit and are shown."
         )
-    if reason == "max_depth":
-        return (
-            f"Find stopped at {found} matches (depth limit) after scanning "
-            f"{scanned} entries. Narrow path to search a shallower subtree."
-        )
-    if reason == "scan_ceiling":
-        return (
-            f"Find stopped at {found} matches (scan ceiling) after scanning "
-            f"{scanned} entries. Narrow path or pattern so fewer entries "
-            "must be scanned."
-        )
-    return (
-        f"Find stopped at {found} matches ({reason}) after scanning "
-        f"{scanned} entries. Narrow path or pattern to see the rest."
-    )
+    return "Part of this result was cut to fit the result limit."
 
 
-def _list_hint(payload: dict) -> str:
-    return (
-        f"Showing {payload['returned_items']} of {payload['total_items']} "
-        "entries; the listing was capped. List a subdirectory to see the "
-        "rest."
-    )
-
-
-# Name -> (shape check, sentence builder). The mapping IS the tool-name guard:
-# an unlisted name yields no lookup and therefore no sentence, so the guard
-# cannot be bypassed by adding a branch elsewhere. Each entry then still has to
-# pass its own shape check, so neither name nor shape alone licenses a message.
-#
-# One sentence builder PER TOOL rather than one shared sentence, and that is the
-# constraint the split exists to satisfy: a hint may advise only parameters the
-# tool it describes actually exposes. access_tree has max_depth but no
-# max_entries; access_list exposes only path. Telling a model to raise a limit
-# it cannot reach spends a turn on an instruction that cannot be followed, and
-# teaches it a parameter that does not exist. A new entry here inherits that
-# obligation -- check the tool's own signature before writing its advice.
-_COLLECTION_HINTS: dict[str, tuple[Callable[[object], bool], Callable[[dict], str]]] = {
-    "access_search_content": (is_search_result, _search_hint),
-    "access_tree": (is_tree_result, _tree_hint),
-    "access_find": (is_find_result, _find_hint),
-    "access_list": (is_list_result, _list_hint),
+_PROJECTIONS: dict[str, _Entry] = {
+    "access_read": _Entry(_READ, _read_guide),
+    "access_read_preview": _Entry(_READ, _read_guide),
+    "access_read_tail": _Entry(_READ, _read_guide),
+    "access_read_range": _Entry(_READ, _read_guide),
+    "access_list": _Entry(
+        _COLLECTION, _list_guide, "returned_items", "entries",
+        ("files", "directories"),
+    ),
+    "access_search_content": _Entry(
+        _COLLECTION, _search_guide, "match_count", "matches", ("matches",),
+    ),
+    # The tree nests its entries, so a top-level count would misstate what
+    # is visible; its Worker cut is stated without numbers.
+    "access_tree": _Entry(_COLLECTION, _tree_guide, "entry_count", "entries"),
+    "access_find": _Entry(
+        _COLLECTION, _find_guide, "match_count", "matches", ("matches",),
+    ),
+    # A batch of single reads: every entry carries its own reduction, which is
+    # consumed per entry and stated once for the batch.
+    "access_read_multi": _Entry(
+        _COLLECTION, _read_multi_guide, "total_requested", "files",
+        ("results",), batch_key="results",
+    ),
 }
 
-# Derived, never re-typed: one source for which tools this applies to.
-_COLLECTION_TOOLS = frozenset(_COLLECTION_HINTS)
+# Derived, never re-typed: the tools this projection governs.
+PROJECTED_TOOLS = frozenset(_PROJECTIONS)
 
 
-def collection_continuation_hint(payload: object, tool_name: str) -> str | None:
-    """The actionable sentence for a truncated collection result, or None.
-
-    None for an untruncated result -- a complete answer must not be decorated
-    with a caveat -- None for a tool outside the mapping, and None for any body
-    that fails its tool's shape check.
-
-    Every sentence names what was cut and what to do next, and advises only
-    parameters the model can actually set: access_tree exposes max_depth but not
-    max_entries, and access_list exposes only path, so neither is told to raise
-    a limit it cannot reach.
-    """
-    entry = _COLLECTION_HINTS.get(tool_name)
-    if entry is None:
+def _tool_events(payload: dict[str, Any]) -> tuple[fileops.ReductionEvent, ...] | None:
+    """The producer's events, validated against the contract. None when the
+    `reduction` value is malformed: a chain that cannot be read is not read
+    at all (no guidance), rather than read in part."""
+    body = payload.get(fileops.REDUCTION_KEY)
+    if body is None:
+        return ()
+    raw = body.get(fileops.REDUCTION_EVENTS_KEY) if isinstance(body, dict) else None
+    if not isinstance(raw, list):
         return None
-    shape_matches, build_sentence = entry
-    if not shape_matches(payload) or not payload["truncated"]:
+    try:
+        return tuple(fileops.ReductionEvent(**event) for event in raw)
+    except (TypeError, ValueError):
         return None
-    return build_sentence(payload)
 
 
-class SingleReadResult(TypedDict):
-    """The single-file read body as this module reads it, and no wider.
-
-    Local to the projection: it names the four fields the shape check proves
-    and the one optional field the reader consults, not S1's whole read
-    contract. `truncation_marker` is `NotRequired` because the guard below does
-    not test it -- the reader reaches it with `.get`.
-    """
-
-    content: str
-    lines_returned: int
-    total_lines: int
-    truncated: bool
-    truncation_marker: NotRequired[str | None]
-
-
-def is_single_read_result(payload: object) -> TypeGuard[SingleReadResult]:
-    """True for a single-file read body: content + line metadata at top level.
-    Shape, not name -- paired with a tool-name guard at the call site so a
-    field-name collision in another tool's body cannot be read as a file.
-
-    `TypeGuard`, not `TypeIs`: the checked keys are a subset of the body's, so
-    a false result proves nothing about the argument and must not narrow the
-    negative branch.
-    """
-    return (
-        isinstance(payload, dict)
-        and isinstance(payload.get("content"), str)
-        and isinstance(payload.get("lines_returned"), int)
-        and isinstance(payload.get("total_lines"), int)
-        and isinstance(payload.get("truncated"), bool)
+def _worker_event(reason: str, limit: int, delivered: int, available: int) -> fileops.ReductionEvent:
+    return fileops.ReductionEvent(
+        stage=fileops.STAGE_WORKER, reason=reason, unit=fileops.UNIT_CHARS,
+        limit=limit, delivered=delivered, available=available,
     )
+
+
+def _guidance(entry: _Entry, chain: _Chain) -> str | None:
+    sentences = entry.guide(chain)
+    if entry.kind == _COLLECTION:
+        worker = _worker_structural_sentence(entry, chain)
+        if worker is not None:
+            sentences.append(worker)
+    return " ".join(sentences) or None
+
+
+def _wire(events: tuple[fileops.ReductionEvent, ...]) -> tuple[dict[str, Any], ...] | None:
+    return tuple(e.to_wire() for e in events) or None
+
+
+def _payload_items(body: dict[str, Any], keys: tuple[str, ...]) -> int:
+    return sum(len(body[k]) for k in keys if isinstance(body.get(k), list))
+
+
+def _all_list_items(body: dict[str, Any]) -> int:
+    return sum(len(v) for v in body.values() if isinstance(v, list))
 
 
 # Rendered FROM the structured fields, never stored beside them: the numbers
@@ -416,9 +555,9 @@ def fit_payload_to_budget(data: str, budget: int) -> str:
 
     The defect this replaces (BL-123 IST-4 F2/F3): the old path cut the
     serialized JSON string at `budget` chars. Every tool that returns a list
-    puts its completeness metadata AFTER that list -- `truncated`,
-    `truncated_reason`, `entry_count`, `match_count` -- so a char cut deleted
-    precisely the fields saying the result was incomplete, and left a payload
+    puts its completeness metadata AFTER that list -- the counts such as
+    `entry_count` and `match_count` -- so a char cut deleted precisely the
+    fields saying the result was incomplete, and left a payload
     prefix that reads as complete. 30B-B1 is that failure.
 
     Here the body is shrunk structurally: list-valued fields lose elements from
@@ -471,61 +610,91 @@ def fit_payload_to_budget(data: str, budget: int) -> str:
     return apply(best)
 
 
+def _budgeted(data: str, budget: int) -> tuple[str, fileops.ReductionEvent | None]:
+    """Fit tool DATA to the Worker budget (D6). The Worker event is recorded
+    only when something was actually removed: a body with no payload list to
+    shrink (or no JSON at all) is handed over whole rather than broken, and
+    then nothing was cut."""
+    if len(data) <= budget:
+        return data, None
+    fitted = fit_payload_to_budget(data, budget)
+    try:
+        before, after = json.loads(data), json.loads(fitted)
+    except (json.JSONDecodeError, ValueError):
+        return data, None
+    if not isinstance(before, dict) or _all_list_items(after) >= _all_list_items(before):
+        return data, None
+    return fitted, _worker_event(
+        fileops.REASON_WORKER_STRUCTURAL_BUDGET, budget, len(fitted), len(data),
+    )
+
+
+def _stage(cut: bool) -> str:
+    return ProcessingStage.RAW_TRUNCATED.value if cut else ProcessingStage.RAW.value
+
+
 def success_envelope_from_200(
     body_text: str,
     tool_name: str,
     trace_ref: str,
     max_result_chars: int,
 ):
-    """Build a success envelope from an S1 200 body, parsing BEFORE truncation.
-    Single-file reads project their content as model data with line metadata
-    lifted to envelope fields (so a char cut cannot eat the continuation info);
-    other JSON has the governance wrapper stripped before the cut (a truncated
-    JSON can no longer be stripped at projection time)."""
+    """Build a success envelope from an S1 200 body, parsing BEFORE any cut.
+
+    A tool in the projection registry has its `reduction` consumed here, never
+    forwarded: single-file reads project their content as model data with the
+    line metadata lifted to envelope fields; collections hand over the body
+    without `reduction` and without the governance wrapper. The budget counts
+    that tool data only -- guidance and reduction metadata sit outside it (D6).
+    Any other tool's body passes through with the wrapper stripped."""
     try:
         payload = json.loads(body_text)
     except (json.JSONDecodeError, ValueError):
         payload = None
 
-    if tool_name in _SINGLE_READ_TOOLS and is_single_read_result(payload):
-        content = payload["content"]
-        original_chars = len(content)
-        char_cut = original_chars > max_result_chars
-        # S1's per-mode continuation marker is accurate only if the worker did
-        # not further char-cut the shown content; otherwise it would promise
-        # lines the model never saw, so report the worker's own cut instead.
-        # Op-aware: range-capable reads advise a smaller line
-        # range; whole-file access_read (no range param) redirects to a
-        # bounded read tool instead.
-        if char_cut:
-            if tool_name in _RANGELESS_READ_TOOLS:
-                hint = (
-                    "Output was capped at the result limit; use "
-                    "access_read_range or access_read_preview to read a "
-                    "bounded section."
-                )
-            else:
-                hint = (
-                    "Shown content was further truncated to fit the result limit; "
-                    "read a smaller line range to see the rest."
-                )
-        else:
-            hint = payload.get("truncation_marker")
-        # File content is the payload here, so cutting it IS the structural cut
-        # -- but it is cut HERE, and the envelope is built with truncated=False,
-        # so make_success_envelope cannot append its own "[NOTICE: ...]" string
-        # into the content. One notice, rendered once, from the numbers.
-        envelope = make_success_envelope(
+    entry = _PROJECTIONS.get(tool_name)
+    if entry is None or not isinstance(payload, dict):
+        data = (strip_governance_fields(body_text) if isinstance(payload, dict) else None) or body_text
+        shown, cut = _budgeted(data, max_result_chars)
+        return make_success_envelope(
             trace_ref=trace_ref,
-            data=content[:max_result_chars] if char_cut else content,
-            original_chars=original_chars,
-            truncated=False,
-            max_chars=max_result_chars,
-            lines_returned=payload["lines_returned"],
-            total_lines=payload["total_lines"],
-            line_truncated=payload["truncated"],
+            data=shown,
+            original_chars=len(data),
+            processing_stage=_stage(cut is not None),
+            reduction_events=_wire((cut,)) if cut is not None else None,
+        )
+
+    tool_events = _tool_events(payload)
+    known = tool_events if tool_events is not None else ()
+
+    if entry.kind == _READ and isinstance(payload.get("content"), str):
+        content = payload["content"]
+        char_cut = None
+        shown = content
+        if len(content) > max_result_chars:
+            # File content is the payload, so cutting it IS the Worker's cut --
+            # made here, and recorded as its event after the tool's.
+            shown = content[:max_result_chars]
+            char_cut = _worker_event(
+                fileops.REASON_WORKER_CHAR_BUDGET, max_result_chars,
+                len(shown), len(content),
+            )
+        events = known + ((char_cut,) if char_cut is not None else ())
+        hint = (
+            _guidance(entry, _Chain(tool_name, events, payload))
+            if tool_events is not None else None
+        )
+        return make_success_envelope(
+            trace_ref=trace_ref,
+            data=shown,
+            original_chars=len(content),
+            processing_stage=_stage(char_cut is not None),
+            lines_returned=_int(payload, "lines_returned"),
+            total_lines=_int(payload, "total_lines"),
+            # The tool itself reduced this read (line window or byte cap).
+            line_truncated=bool(known),
             continuation_hint=hint,
-            content_char_truncated=char_cut,
+            content_char_truncated=char_cut is not None,
             # The operand of the next call, not telemetry. access_edit_range
             # requires base_sha256 and the model cannot compute it, so a read
             # that does not hand the sha over leaves the only correct value
@@ -533,47 +702,54 @@ def success_envelope_from_200(
             # edit was refused as stale. Lifted to the envelope rather than
             # left in `content`, because content is what the char cut eats.
             file_sha256=payload.get("file_sha256"),
-        )
-        if char_cut:
-            envelope = dataclasses.replace(
-                envelope, processing_stage=ProcessingStage.RAW_TRUNCATED.value,
-            )
-        return envelope
-
-    # Pattern B (AP-6): a collection tool that capped its own result says so in
-    # the same field Pattern A uses, so the model meets one affordance rather
-    # than two. Computed once and carried into whichever envelope is built
-    # below; None for untruncated results and for every other tool.
-    collection_hint = collection_continuation_hint(payload, tool_name)
-
-    data = strip_governance_fields(body_text) if isinstance(payload, dict) else body_text
-    original_chars = len(data)
-    if original_chars <= max_result_chars:
-        return make_success_envelope(
-            trace_ref=trace_ref,
-            data=data,
-            original_chars=original_chars,
-            truncated=False,
-            max_chars=max_result_chars,
-            continuation_hint=collection_hint,
+            reduction_events=_wire(events),
         )
 
-    # Over budget: shrink the PAYLOAD inside the body, never the serialized
-    # string. `truncated=False` is passed deliberately -- the data handed over is
-    # already within budget, so make_success_envelope's char-cut branch must not
-    # fire. The RAW_TRUNCATED stage is then set explicitly, because the cut did
-    # happen; it was just structural.
-    fitted = fit_payload_to_budget(data, max_result_chars)
-    envelope = make_success_envelope(
-        trace_ref=trace_ref,
-        data=fitted,
-        original_chars=original_chars,
-        truncated=False,
-        max_chars=max_result_chars,
-        continuation_hint=collection_hint,
+    # Collection: the tool data is the body minus what is not tool data. It is
+    # re-serialized only when something was removed, so an ordinary body
+    # reaches the model byte-for-byte as S1 sent it.
+    tool_data = {
+        k: v for k, v in payload.items()
+        if k != fileops.REDUCTION_KEY and k not in _GOVERNANCE_DIAGNOSTIC_FIELDS
+    }
+    per_path: list[tuple[str, tuple[fileops.ReductionEvent, ...]]] = []
+    batch_changed = False
+    if entry.batch_key and isinstance(payload.get(entry.batch_key), list):
+        items = []
+        for item in payload[entry.batch_key]:
+            if isinstance(item, dict) and fileops.REDUCTION_KEY in item:
+                item_events = _tool_events(item)
+                item = {k: v for k, v in item.items() if k != fileops.REDUCTION_KEY}
+                batch_changed = True
+                if item_events is None:
+                    # Unreadable chain: the entry is still consumed, not read.
+                    tool_events = None
+                else:
+                    per_path.append((str(item.get("path", "?")), item_events))
+                    known = known + item_events
+            items.append(item)
+        tool_data[entry.batch_key] = items
+    data = (
+        body_text if len(tool_data) == len(payload) and not batch_changed
+        else json.dumps(tool_data, ensure_ascii=False)
     )
-    return dataclasses.replace(
-        envelope, processing_stage=ProcessingStage.RAW_TRUNCATED.value,
+    shown, cut = _budgeted(data, max_result_chars)
+    events = known + ((cut,) if cut is not None else ())
+    visible = (
+        _payload_items(json.loads(shown), entry.lists)
+        if cut is not None and entry.lists else None
+    )
+    hint = (
+        _guidance(entry, _Chain(tool_name, events, payload, visible, tuple(per_path)))
+        if tool_events is not None else None
+    )
+    return make_success_envelope(
+        trace_ref=trace_ref,
+        data=shown,
+        original_chars=len(data),
+        processing_stage=_stage(cut is not None),
+        continuation_hint=hint,
+        reduction_events=_wire(events),
     )
 
 

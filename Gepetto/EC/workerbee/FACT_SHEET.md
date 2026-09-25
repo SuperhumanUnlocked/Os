@@ -72,7 +72,7 @@ RECEIVE → Preflight → LOOP (LLM → Tools → Stagnation) → TERMINATE → 
 | `llm_client.py` | One OpenAI-compatible LLM HTTP request (`call_llm`, injectable `post_fn`) |
 | `tool_executor.py` | Tool HTTP execution: endpoint resolve, 200/202 dispatch, one-time read reissue |
 | `approval_polling.py` | Write/read approval polling → typed `ApprovalDecision`; owns poll constants + `ACCESS_CLIENT_ID` |
-| `tool_result_projection.py` | Pure projection: envelope conversion, governance stripping, lean LLM content, read affordance |
+| `tool_result_projection.py` | Pure projection: one tool-name registry (9 read tools) consuming S1 `reduction.events`, event-chain guidance, tool-data budget, governance stripping, lean LLM content |
 | `tool_decode.py` | Failure decode funnel (`decode_tool_failure`, `decode_poll_failure` → FailureClass) |
 | `loop_control.py` | Loop budgets / strike logic (`LoopControlState` + decision DTO) |
 | `preflight.py` | S1 health, runtime health + model loaded, bootstrap budget (AD-3.10) |
@@ -88,7 +88,7 @@ RECEIVE → Preflight → LOOP (LLM → Tools → Stagnation) → TERMINATE → 
 - S5 does **NOT** call back to M² during execution
 - Governance fields (`client_id`) injected at tool execution, never in LLM messages
 - Think blocks extracted and tracked (metadata always, content debug-only)
-- Tool results processed through AD-3.3 pipeline (Phase 1 = truncation)
+- Tool results processed through AD-3.3 pipeline: one projection registry reads the S1 `reduction.events`, budgets tool data only (12,000 chars; `reduction` and guidance are outside it), appends its own `worker_char_budget` / `worker_structural_budget` event only after an actual removal, and derives `continuation_hint` from the whole event chain within the Tool Catalog bounds (BL-128)
 - Write operations: HTTP 202 → blocking poll on `/ops/pending/{request_id}` (AD-3.17)
 
 ---
@@ -128,6 +128,8 @@ and M²'s RUNNING-only `runtime_context_ceiling`; no Worker launch copy remains.
 - S5 MUST NOT call back to M² during execution
 - Messages array MUST NOT include governance/client data in LLM calls
 - Tool results MUST pass through AD-3.3 pipeline
+- `continuation_hint` is Worker assistance, not wire truth: generated from the reduction chain, output only, never parsed; it names only parameters the tool exposes, in range, and invents no line offset
+- `reduction` is consumed, never forwarded to the model; the full chain (tool events, then the Worker's) is kept on `ToolResultEnvelope.reduction_events` and stays out of `envelope_to_result`
 - All termination paths MUST produce a WorkerResult (never raise)
 - `client_id` MUST be injected at S1 tool calls, not in LLM messages
 - Write operations MUST poll for approval (AD-3.17), never auto-execute

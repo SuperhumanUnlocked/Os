@@ -29,7 +29,6 @@ from Gepetto.EC.contracts.governance_diagnostics import GovernanceWrapper
 from Gepetto.EC.workerbee.tool_result_projection import (
     _GOVERNANCE_DIAGNOSTIC_FIELDS,
     envelope_to_result,
-    is_single_read_result,
     lean_error_message,
     llm_tool_content,
     success_envelope_from_200,
@@ -237,66 +236,81 @@ class TestReadAffordance:
         "approval_outcome": "approved", "client_id": "external_1",
     }
 
-    def _read_body(self, content, lines_returned, total_lines, truncated, marker=None):
-        return json.dumps({
+    def _read_body(self, content, lines_returned, total_lines, events=None):
+        """An S1 read body; a reduced read carries `reduction.events`."""
+        body = {
             "status": "success", "content": content,
             "lines_returned": lines_returned, "total_lines": total_lines,
-            "truncated": truncated, "truncation_marker": marker, **self._GOV,
-        })
+            **self._GOV,
+        }
+        if events:
+            body["reduction"] = {"events": events}
+        return json.dumps(body)
+
+    @staticmethod
+    def _lines(delivered, available, limit=None):
+        return [{"stage": "tool", "reason": "line_window", "unit": "lines",
+                 "limit": limit or delivered, "delivered": delivered,
+                 "available": available}]
 
     def test_single_read_data_is_content_not_json(self):
         env = success_envelope_from_200(
-            self._read_body("line1\nline2\n", 2, 2, False), "access_read", "tc-r1", 12000)
+            self._read_body("line1\nline2\n", 2, 2), "access_read", "tc-r1", 12000)
         assert env.data == "line1\nline2\n"
         assert env.lines_returned == 2
         assert env.total_lines == 2
         assert env.line_truncated is False
         assert env.content_char_truncated is False
 
-    def test_line_truncated_read_lifts_s1_marker(self):
-        marker = "[... 330 more lines, use access_read_range for continuation]"
+    def test_line_window_read_gets_guidance_from_its_event(self):
         env = success_envelope_from_200(
-            self._read_body("first lines", 80, 410, True, marker),
+            self._read_body("first lines", 80, 410,
+                            events=self._lines(80, 410)),
             "access_read_preview", "tc-r2", 12000)
         assert env.line_truncated is True
         assert env.total_lines == 410
-        assert env.continuation_hint == marker
+        assert env.continuation_hint == (
+            "Showing the first 80 of 410 lines. Continue with access_read_range "
+            "from line 81."
+        )
         assert env.content_char_truncated is False
 
-    def test_char_cut_replaces_marker_with_worker_note(self):
-        # S1 returned 80 lines but the worker char-cut the shown content: S1's
-        # "continue at 81" marker would be wrong, so it must not be lifted.
-        marker = "[... 330 more lines, use access_read_range for continuation]"
+    def test_char_cut_gives_no_line_offset(self):
+        # The tool returned 80 lines but the worker char-cut the shown content:
+        # "continue at line 81" would point past what the model saw.
         env = success_envelope_from_200(
-            self._read_body("x" * 1000, 80, 410, True, marker),
+            self._read_body("x" * 1000, 80, 410,
+                            events=self._lines(80, 410)),
             "access_read_range", "tc-r3", 600)
         assert env.content_char_truncated is True
-        assert env.continuation_hint != marker
+        assert "from line" not in env.continuation_hint   # no invented offset
         assert "smaller line range" in env.continuation_hint
         assert env.lines_returned == 80   # S1 line metadata still survives
         assert env.total_lines == 410
 
-    def test_read_tail_marker_lifted(self):
-        marker = "[... 12 lines before this, use access_read_range for full content]"
+    def test_read_tail_line_window(self):
         env = success_envelope_from_200(
-            self._read_body("tail content", 20, 32, True, marker),
+            self._read_body("tail content", 20, 32,
+                            events=self._lines(20, 32)),
             "access_read_tail", "tc-r4", 12000)
-        assert env.continuation_hint == marker
+        assert env.continuation_hint == (
+            "Showing the last 20 of 32 lines. Lines 1-12 precede them; read "
+            "them with access_read_range."
+        )
 
     def test_char_cut_whole_file_read_gets_rangeless_hint(self):
         # access_read (whole-file) has no line-range param, so the
         # char-cut hint must NOT tell the model to read a smaller line range
         # (that looped a weak worker); it redirects to a bounded read tool.
         env = success_envelope_from_200(
-            self._read_body("x" * 1000, 1, 1, False, "[... truncated to byte limit]"),
+            self._read_body("x" * 1000, 1, 1),
             "access_read", "tc-r-ap6", 600)
         assert env.content_char_truncated is True
         assert "smaller line range" not in env.continuation_hint
         assert "access_read_range" in env.continuation_hint
         # Range-capable read keeps the line-range wording (unchanged path).
         env_range = success_envelope_from_200(
-            self._read_body("x" * 1000, 80, 410, True,
-                            "[... 330 more lines, use access_read_range for continuation]"),
+            self._read_body("x" * 1000, 80, 410, events=self._lines(80, 410)),
             "access_read_range", "tc-r-ap6b", 600)
         assert "smaller line range" in env_range.continuation_hint
 
@@ -304,16 +318,18 @@ class TestReadAffordance:
         # Right shape, wrong tool name -> the name guard sends it to the
         # whole-body path; it is not read as a file.
         body = json.dumps({"status": "success", "content": "x",
-                           "lines_returned": 1, "total_lines": 1, "truncated": False})
+                           "lines_returned": 1, "total_lines": 1})
         env = success_envelope_from_200(body, "access_list", "tc-r5", 12000)
         assert env.lines_returned is None
         assert json.loads(env.data)["content"] == "x"
 
-    def test_read_shape_mismatch_not_treated_as_read(self):
-        # Right tool name, wrong shape (no line metadata) -> whole-body path.
+    def test_read_without_line_metadata_lifts_no_line_fields(self):
+        # Right tool name, no line metadata -> content is still the data, but
+        # there are no line fields to lift.
         body = json.dumps({"status": "success", "content": "x", **self._GOV})
         env = success_envelope_from_200(body, "access_read", "tc-r6", 12000)
         assert env.lines_returned is None
+        assert env.data == "x"
 
     def test_non_read_json_governance_stripped_before_truncation(self):
         body = json.dumps({"status": "success", "entries": ["a.txt", "b.txt"], **self._GOV})
@@ -325,33 +341,33 @@ class TestReadAffordance:
 
     def test_read_governance_not_in_content(self):
         env = success_envelope_from_200(
-            self._read_body("pure file text", 1, 1, False), "access_read", "tc-r8", 12000)
+            self._read_body("pure file text", 1, 1), "access_read", "tc-r8", 12000)
         assert env.data == "pure file text"
         for field in _GOVERNANCE_DIAGNOSTIC_FIELDS:
             assert field not in env.data
 
     def test_projection_includes_read_fields(self):
+        byte_cut = [{"stage": "tool", "reason": "byte_limit", "unit": "bytes",
+                     "limit": 1, "delivered": 1, "available": 9}]
         env = success_envelope_from_200(
-            self._read_body("c", 80, 410, True, "[... more]"), "access_read", "tc-r9", 12000)
+            self._read_body("c", 80, 410, events=byte_cut),
+            "access_read", "tc-r9", 12000)
         lean = llm_tool_content(envelope_to_result(env))
         assert lean["data"] == "c"
         assert lean["lines_returned"] == 80
         assert lean["total_lines"] == 410
         assert lean["line_truncated"] is True
-        assert lean["continuation_hint"] == "[... more]"
+        assert lean["continuation_hint"] == (
+            "Content was cut at the byte limit (1 of 9 bytes kept). Use "
+            "access_read_range or access_read_preview to read a bounded section."
+        )
+        assert "reduction" not in lean
 
     def test_truncated_read_gives_model_text_not_broken_json(self):
         # The model-facing data for a truncated read is file text, never a
         # half-parsed JSON string (the pre-A5 failure mode).
         env = success_envelope_from_200(
-            self._read_body("y" * 2000, 50, 50, False), "access_read", "tc-r10", 600)
+            self._read_body("y" * 2000, 50, 50), "access_read", "tc-r10", 600)
         data = llm_tool_content(envelope_to_result(env))["data"]
         assert data.startswith("y")
         assert not data.lstrip().startswith("{")
-
-    def testis_single_read_result_shape_guard(self):
-        assert is_single_read_result(
-            {"content": "x", "lines_returned": 1, "total_lines": 1, "truncated": False})
-        assert not is_single_read_result({"entries": ["a"]})
-        assert not is_single_read_result({"content": "x", "lines_returned": 1})
-        assert not is_single_read_result("not a dict")

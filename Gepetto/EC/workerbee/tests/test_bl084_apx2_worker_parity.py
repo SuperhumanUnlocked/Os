@@ -66,8 +66,6 @@ def _s1_read_body(*, sha: str | None = SHA, content: str = "one\ntwo\nthree\n") 
         "content": content,
         "lines_returned": content.count("\n"),
         "total_lines": content.count("\n"),
-        "truncated": False,
-        "truncation_marker": None,
     }
     if sha is not None:
         body["file_sha256"] = sha
@@ -236,3 +234,51 @@ class TestWorkerToolsBlockNamesTheShaSource:
         block = measure_mod.json_bytes(format_openai_tools())
         assert block == 8399
         assert block <= 8738
+
+
+# ============================================================================
+# BL-128 AP-2 -- a producer's reduction reaches the Worker unchanged
+# ============================================================================
+
+
+def _s1_search_body(matches: int) -> str:
+    """A cut access_search_content body carrying the producer's reduction."""
+    event = _fileops.ReductionEvent(
+        stage=_fileops.STAGE_TOOL, reason=_fileops.REASON_RESULT_LIMIT,
+        unit=_fileops.UNIT_MATCHES, limit=matches, delivered=matches,
+    )
+    return json.dumps({
+        "path": ".", "query": "needle",
+        "matches": [{"path": f"m{i}.py", "line_number": i + 1,
+                     "line_content": "needle " * 8,
+                     "context_before": [], "context_after": []}
+                    for i in range(matches)],
+        "match_count": matches, "files_searched": 3, "files_skipped": 0,
+        "total_matches": None, "total_matches_known": False,
+        "reduction": _fileops.reduction_body([event]),
+    })
+
+
+class TestWorkerCarriesToolReduction:
+    """Channel parity for the new fact: what MCP and HTTP hand over, the Worker
+    receives intact -- as the head of its reduction chain, consumed rather
+    than forwarded (BL-128 AP-3). When its own budget cuts, its event follows
+    the tool's; the model sees the guidance, never the `reduction` object."""
+
+    @pytest.mark.parametrize("max_chars,worker_cut", [(100_000, False), (1_500, True)])
+    def test_the_tool_event_heads_the_chain(self, max_chars: int, worker_cut: bool) -> None:
+        body = _s1_search_body(20)
+        envelope = success_envelope_from_200(
+            body, "access_search_content", "toolcall-0001", max_chars,
+        )
+        tool_event = json.loads(body)["reduction"]["events"][0]
+        assert envelope.reduction_events[0] == tool_event
+        stages = [e["stage"] for e in envelope.reduction_events]
+        assert stages == (["tool", "worker"] if worker_cut else ["tool"])
+        assert "reduction" not in json.loads(envelope.data)
+        seen = llm_tool_content(envelope_to_result(envelope))
+        assert "reduction" not in seen
+        assert "reduction" not in json.loads(seen["data"])
+        assert seen["continuation_hint"].startswith(
+            "Returned 20 matches" if worker_cut else "Showing 20 matches"
+        )

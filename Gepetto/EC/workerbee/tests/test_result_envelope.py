@@ -158,8 +158,6 @@ class TestSuccessEnvelope:
             trace_ref="tc-010",
             data="hello world",
             original_chars=11,
-            truncated=False,
-            max_chars=12000,
         )
         assert env.status == "success"
         assert env.data == "hello world"
@@ -168,31 +166,29 @@ class TestSuccessEnvelope:
         assert env.delivered_chars == 11
         assert env.trace_ref == "tc-010"
 
-    def test_truncated_envelope(self):
-        long_data = "x" * 15000
+    def test_a_cut_is_stated_by_the_caller_never_made_here(self):
+        """BL-128 AP-3: the builder never cuts and never appends a
+        '[NOTICE: ...]' string into the payload. The projection cuts first,
+        records its Worker event, and hands over final data plus the stage."""
         env = make_success_envelope(
             trace_ref="tc-011",
-            data=long_data,
+            data="x" * 12000,
             original_chars=15000,
-            truncated=True,
-            max_chars=12000,
+            processing_stage="raw_truncated",
+            reduction_events=({"stage": "worker",
+                               "reason": "worker_char_budget"},),
         )
         assert env.status == "success"
         assert env.processing_stage == "raw_truncated"
         assert env.original_chars == 15000
-        assert env.delivered_chars < 15000
-        assert "[NOTICE: Result truncated" in env.data
+        assert env.delivered_chars == 12000
+        assert env.data == "x" * 12000
+        assert env.reduction_events[0]["reason"] == "worker_char_budget"
 
-    def test_truncated_data_starts_with_original(self):
-        data = "A" * 500 + "B" * 500
-        env = make_success_envelope(
-            trace_ref="tc-012",
-            data=data,
-            original_chars=1000,
-            truncated=True,
-            max_chars=600,
-        )
-        assert env.data.startswith("A" * 500)
+    def test_the_default_stage_is_raw_and_the_chain_empty(self):
+        env = make_success_envelope(trace_ref="tc-012", data="ok", original_chars=2)
+        assert env.processing_stage == "raw"
+        assert env.reduction_events is None
 
 
 # ============================================================================
@@ -208,8 +204,6 @@ class TestReservedPipelineFields:
             trace_ref="tc-020",
             data="ok",
             original_chars=2,
-            truncated=False,
-            max_chars=12000,
         )
         assert env.source_stage is None
         assert env.compression_method is None
@@ -218,10 +212,9 @@ class TestReservedPipelineFields:
     def test_truncated_has_null_reserved_fields(self):
         env = make_success_envelope(
             trace_ref="tc-021",
-            data="x" * 20000,
+            data="x" * 12000,
             original_chars=20000,
-            truncated=True,
-            max_chars=12000,
+            processing_stage="raw_truncated",
         )
         assert env.source_stage is None
         assert env.compression_method is None
@@ -269,8 +262,6 @@ class TestWorkerResultFrozen:
             trace_ref="tc-030",
             data="ok",
             original_chars=2,
-            truncated=False,
-            max_chars=12000,
         )
         with pytest.raises(AttributeError):
             env.data = "modified"
@@ -631,8 +622,6 @@ def test_make_success_sets_outcome():
         trace_ref="toolcall-0007",
         data="hello",
         original_chars=5,
-        truncated=False,
-        max_chars=100,
     )
     assert env.outcome == Outcome.SUCCESS.value
     assert env.failure_class is None
