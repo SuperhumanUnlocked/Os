@@ -433,7 +433,9 @@ class TestExpectedShapes:
         assert len(paths) == 13
         result = plan(catalog, *paths)
         assert not is_global(result) and result.requested_gate is GateLevel.T2
-        assert len(result.family_ids) == 61  # design: 59
+        # design: 59; +2 BL-159; +1 BL-128 ec_workerbee.tool_execution_contract via
+        # file_ops.py's test consumers (AP-6 bound workerbee tests to FileOperations).
+        assert len(result.family_ids) == 62
 
     def test_f150_02(self, catalog):
         result = plan(

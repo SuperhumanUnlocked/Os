@@ -103,7 +103,8 @@ def test_read_denied_reason_without_failure_class_stays_issue_less() -> None:
 def test_read_success_mapping_preserves_data_diagnostics_and_meta() -> None:
     routed = RoutedReadResult(
         outcome="success",
-        data={"content": "abc", "truncated": True},
+        data={"content": "abc", "reduction": {"events": [
+            {"stage": "tool", "reason": "byte_limit"}]}},
         diagnostics={"client_workspace_root": "D:/Lab"},
         meta={"request_id": "read-1"},
     )
@@ -332,3 +333,22 @@ def test_operator_detail_key_sets_for_mapped_results() -> None:
 def test_error_without_failure_class_or_reason_still_stresses_invariant() -> None:
     with pytest.raises(ValueError, match="error result requires failure_class or reason"):
         read_to_wire(RoutedReadResult(outcome="error"))
+
+
+
+def test_read_success_mapping_carries_reduction_unchanged() -> None:
+    """BL-128 AP-2: M2 routes the EC reduction facts as opaque data -- no
+    re-key, no copy into another axis, no interpretation."""
+    reduction = {"events": [{"stage": "tool", "reason": "entry_limit",
+                             "unit": "entries", "limit": 2, "delivered": 2}]}
+    routed = RoutedReadResult(
+        outcome="success",
+        data={"tree": [], "entry_count": 2, "reduction": reduction},
+    )
+
+    wire = read_to_wire(routed)
+
+    assert wire.data["reduction"] == reduction
+    assert routed.as_dict()["data"]["reduction"] == reduction
+    assert wire.signals == ()
+    assert wire.issue is None

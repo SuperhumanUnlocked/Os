@@ -78,6 +78,19 @@ class TestMCPSearchContent:
         assert result['match_count'] == 1
         assert result['matches'][0]['path'] == 'script.py'
 
+    def test_search_file_pattern_is_case_insensitive(self, mcp_adapter, temp_workspace):
+        """BL-128 D11 over the MCP seam: an upper-case pattern selects a
+        mixed-case file, and the path comes back at its on-disk casing."""
+        (temp_workspace['workspace'] / "Script.Py").write_text("hello world\n")
+
+        create_session(mcp_adapter)
+
+        result = mcp_adapter.handle_search_content("HELLO", file_pattern="*.PY")
+
+        assert result['match_count'] == 1
+        assert result['matches'][0]['path'] == 'Script.Py'
+        assert result['matches'][0]['line_content'] == 'hello world'
+
     def test_search_skips_binary(self, mcp_adapter, temp_workspace):
         """Files with null bytes are skipped."""
         (temp_workspace['workspace'] / "binary.dat").write_bytes(
@@ -93,7 +106,7 @@ class TestMCPSearchContent:
         assert result['files_skipped'] >= 1
 
     def test_search_truncation(self, mcp_adapter, temp_workspace):
-        """Sets the truncated flag."""
+        """A cut search records its result_limit event."""
         content = "\n".join([f"match line {i}" for i in range(50)])
         (temp_workspace['workspace'] / "many.txt").write_text(content)
 
@@ -102,11 +115,12 @@ class TestMCPSearchContent:
         result = mcp_adapter.handle_search_content("match", max_results=3)
 
         assert result['match_count'] == 3
-        assert result['truncated'] is True
+        assert [e['reason'] for e in result['reduction']['events']] == ['result_limit']
 
-    def test_search_enrichment_truncated_projects(self, mcp_adapter, temp_workspace):
-        """On truncation the enrichment fields project through the adapter:
-        has_more True, total_matches null (cost-aware), match_count unchanged."""
+    def test_search_enrichment_cut_projects(self, mcp_adapter, temp_workspace):
+        """On a cut the enrichment fields project through the adapter:
+        total_matches null (cost-aware), match_count unchanged; the cut itself
+        is the result_limit event (BL-128 removed the duplicate flag)."""
         content = "\n".join([f"match line {i}" for i in range(50)])
         (temp_workspace['workspace'] / "many.txt").write_text(content)
 
@@ -115,13 +129,13 @@ class TestMCPSearchContent:
         result = mcp_adapter.handle_search_content("match", max_results=3)
 
         assert result['match_count'] == 3
-        assert result['has_more'] is True
+        assert 'reduction' in result
         assert result['total_matches'] is None
         assert result['total_matches_known'] is False
 
     def test_search_enrichment_exhausted_projects(self, mcp_adapter, temp_workspace):
         """When the search exhausts within the cap, total_matches is known
-        for free and has_more is False."""
+        for free and there is no reduction."""
         (temp_workspace['workspace'] / "few.txt").write_text(
             "alpha\nbeta alpha\ngamma\n"
         )
@@ -130,7 +144,7 @@ class TestMCPSearchContent:
 
         result = mcp_adapter.handle_search_content("alpha", max_results=20)
 
-        assert result['has_more'] is False
+        assert 'reduction' not in result
         assert result['total_matches'] == result['match_count']
         assert result['total_matches_known'] is True
 
@@ -150,3 +164,34 @@ class TestMCPSearchContent:
         result = mcp_adapter.handle_search_content("test")
 
         assert result['status'] == 'session_required'
+
+
+class TestSearchReductionOverMcp:
+    """BL-128 AP-2 seam parity: the producer's `reduction` crosses M2 and the
+    MCP projection unchanged, beside -- never inside or over -- the merged
+    status-body names."""
+
+    def test_reduction_reaches_the_mcp_body_unchanged(self, mcp_adapter, temp_workspace):
+        content = "\n".join([f"match line {i}" for i in range(50)])
+        (temp_workspace['workspace'] / "many.txt").write_text(content)
+        create_session(mcp_adapter)
+
+        result = mcp_adapter.handle_search_content("match", max_results=3)
+
+        assert result['status'] == 'success'
+        assert result['reduction'] == {"events": [{
+            "stage": "tool", "reason": "result_limit", "unit": "matches",
+            "limit": 3, "delivered": 3,
+        }]}
+        for merged in ("status", "signals", "meta", "reason", "failure_class")[1:]:
+            assert merged not in result
+            assert merged not in result['reduction']
+
+    def test_an_unreduced_search_has_no_reduction_key(self, mcp_adapter, temp_workspace):
+        (temp_workspace['workspace'] / "one.txt").write_text("match here\n")
+        create_session(mcp_adapter)
+
+        result = mcp_adapter.handle_search_content("match", max_results=10)
+
+        assert result['status'] == 'success'
+        assert 'reduction' not in result

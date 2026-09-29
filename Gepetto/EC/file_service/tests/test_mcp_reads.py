@@ -74,7 +74,7 @@ class TestMCPReads:
         assert 'content' in result
         assert 'lines_returned' in result
         assert 'total_lines' in result
-        assert 'truncated' in result
+        assert 'truncated' not in result      # BL-128: legacy flag gone
 
         # Path should be relative (no absolute paths for external)
         assert not result['path'].startswith('D:')
@@ -102,3 +102,27 @@ class TestMCPReads:
         assert result['status'] == 'success'
         for d in result['directories']:
             assert 'size' not in d
+
+
+class TestReadReductionOverMcp:
+    """BL-128 AP-2 seam parity: a FileOpResult's `reduction` survives the
+    router's to_dict normalization and the MCP projection."""
+
+    def test_line_window_reaches_the_mcp_body_unchanged(self, mcp_adapter):
+        create_session(mcp_adapter)
+
+        result = mcp_adapter.handle_read_preview("test.txt", lines=2)
+
+        assert result['status'] == 'success'
+        assert result['reduction'] == {"events": [{
+            "stage": "tool", "reason": "line_window", "unit": "lines",
+            "limit": 2, "delivered": 2, "available": 3,
+        }]}
+
+    def test_a_whole_read_has_no_reduction_key(self, mcp_adapter):
+        create_session(mcp_adapter)
+
+        result = mcp_adapter.handle_read_preview("test.txt", lines=100)
+
+        assert result['status'] == 'success'
+        assert 'reduction' not in result

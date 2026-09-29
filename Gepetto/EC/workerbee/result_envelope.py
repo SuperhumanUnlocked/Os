@@ -159,6 +159,11 @@ class ToolResultEnvelope:
     # can eat it, or dropping it entirely, costs the model the one value it
     # cannot compute for itself (BL-084 AP-X-2).
     file_sha256: str | None = None
+    # BL-128 D6: the complete reduction chain for this result, in occurrence
+    # order -- the tool's own events as the producer recorded them, then the
+    # Worker's, if it cut. Wire-shaped dicts. Consumed by the guidance and kept
+    # for the log; never projected to the model (llm_tool_content).
+    reduction_events: tuple[dict[str, Any], ...] | None = None
 
     # --- Reserved Phase 3.x (schema-present, value=None in Phase 1) ---
     source_stage: str | None = None
@@ -200,37 +205,30 @@ def make_success_envelope(
     trace_ref: str,
     data: str,
     original_chars: int,
-    truncated: bool,
-    max_chars: int,
     *,
+    processing_stage: str = ProcessingStage.RAW.value,
     lines_returned: int | None = None,
     total_lines: int | None = None,
     line_truncated: bool | None = None,
     continuation_hint: str | None = None,
     content_char_truncated: bool | None = None,
     file_sha256: str | None = None,
+    reduction_events: tuple[dict[str, Any], ...] | None = None,
 ) -> ToolResultEnvelope:
-    """Create a success envelope, applying truncation if needed. The optional
-    read-metadata fields are set for single-file reads (lifted from S1) and
-    left None elsewhere."""
-    if truncated:
-        notice = (
-            f"\n\n[NOTICE: Result truncated from {original_chars} "
-            f"to {max_chars} chars]"
-        )
-        delivered = data[:max_chars] + notice
-        stage = ProcessingStage.RAW_TRUNCATED.value
-    else:
-        delivered = data
-        stage = ProcessingStage.RAW.value
+    """Create a success envelope around data that is already final.
 
+    Every budget cut happens BEFORE this call (tool_result_projection, where
+    the cut is structural and recorded as a Worker reduction event), so this
+    builder never cuts and never appends text into the payload; a caller that
+    did cut says so through `processing_stage`. The optional read-metadata
+    fields are set for single-file reads and left None elsewhere."""
     return ToolResultEnvelope(
         status="success",
         trace_ref=trace_ref,
-        data=delivered,
-        processing_stage=stage,
+        data=data,
+        processing_stage=processing_stage,
         original_chars=original_chars,
-        delivered_chars=len(delivered),
+        delivered_chars=len(data),
         source_stage=None,
         compression_method=None,
         compression_model=None,
@@ -241,6 +239,7 @@ def make_success_envelope(
         continuation_hint=continuation_hint,
         content_char_truncated=content_char_truncated,
         file_sha256=file_sha256,
+        reduction_events=reduction_events,
     )
 
 

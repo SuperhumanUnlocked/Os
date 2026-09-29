@@ -90,20 +90,25 @@ class FileOpResult:
     content: str
     lines_returned: int
     total_lines: int
-    truncated: bool
-    truncation_marker: Optional[str] = None
     # SHA-256 of the WHOLE file's raw bytes, 64 lowercase hex, taken from the
     # same single read that produced `content` (BL-084 AP-1 M1). Whole-file, not
     # payload-of-this-response: it is the base token a caller echoes back as
     # edit_range's base_sha256, so it must identify the file, not the slice. A
-    # truncated read still reports the file's sha -- `truncated` says the content
+    # reduced read still reports the file's sha -- `reduction` says the content
     # is partial. Optional so a result built without a snapshot (tests, future
     # non-file sources) stays constructible.
     file_sha256: Optional[str] = None
+    # BL-128 AP-2: the `reduction` wire value (fileops.reduction_body) when the
+    # read actually lost content; None otherwise, and then absent from the dict
+    # -- an unreduced result carries no `reduction` key, never a null one.
+    reduction: Optional[dict] = None
 
     def to_dict(self) -> dict:
         """Convert to dict for adapter formatting"""
-        return asdict(self)
+        result = asdict(self)
+        if result[_fileops.REDUCTION_KEY] is None:
+            del result[_fileops.REDUCTION_KEY]
+        return result
 
 
 class PathValidationError(Exception):
@@ -192,6 +197,86 @@ def truncate_to_bytes_safe(content: str, max_bytes: int) -> tuple[str, bool]:
     decoded = truncated_bytes.decode('utf-8', errors='ignore')
 
     return decoded, True
+
+
+# --- reduction events (BL-128 AP-2) ------------------------------------------
+#
+# Each producer records a ReductionEvent at the cut site, before the dropped
+# material is gone, and only when the cut provably omitted something (D8).
+# `available` is filled only where this producer already knows it; it never
+# pays for an extra walk to learn it.
+
+
+def _tool_event(
+    reason: str,
+    unit: str,
+    limit: Optional[int] = None,
+    delivered: Optional[int] = None,
+    available: Optional[int] = None,
+) -> _fileops.ReductionEvent:
+    """A tool-stage event; validation lives in the contract type."""
+    return _fileops.ReductionEvent(
+        stage=_fileops.STAGE_TOOL,
+        reason=reason,
+        unit=unit,
+        limit=limit,
+        delivered=delivered,
+        available=available,
+    )
+
+
+def _byte_capped(
+    content: str,
+    limits: "ClientLimits",
+    events: List[_fileops.ReductionEvent],
+) -> str:
+    """Apply the hard byte cap; record a byte_limit event when it cut."""
+    effective = effective_byte_cap(limits)
+    available = len(content.encode('utf-8'))
+    if available <= effective:
+        return content
+    content, _ = truncate_to_bytes_safe(content, effective)
+    events.append(_tool_event(
+        _fileops.REASON_BYTE_LIMIT, _fileops.UNIT_BYTES,
+        limit=effective,
+        delivered=len(content.encode('utf-8')),
+        available=available,
+    ))
+    return content
+
+
+def _with_reduction(result: dict, events: List[_fileops.ReductionEvent]) -> dict:
+    """Attach `reduction` to a collection body only when something was cut."""
+    body = _fileops.reduction_body(events)
+    if body is not None:
+        result[_fileops.REDUCTION_KEY] = body
+    return result
+
+
+def _has_eligible_child(
+    dir_path, excluded, *, follow_symlinks: bool = True,
+) -> Optional[bool]:
+    """D9 depth probe: does this directory hold anything the walk would have
+    delivered one level deeper?
+
+    One non-recursive scandir that stops at the first eligible child -- a file,
+    or a directory whose name is not excluded. `follow_symlinks` mirrors the
+    caller's walk: directory_tree records any entry, while find never follows a
+    symlink and so can only ever return a real file or directory. True: an
+    eligible descendant is evidenced. False: confirmed none. None: unreadable
+    -- indeterminate, which is NOT reclassified as empty.
+    """
+    try:
+        with os.scandir(dir_path) as it:
+            for entry in it:
+                is_dir = entry.is_dir(follow_symlinks=follow_symlinks)
+                if is_dir and entry.name in excluded:
+                    continue
+                if follow_symlinks or is_dir or entry.is_file(follow_symlinks=False):
+                    return True
+    except OSError:
+        return None
+    return False
 
 
 def effective_byte_cap(limits: ClientLimits) -> int:
@@ -759,8 +844,8 @@ class FileOperations:
         and bytes are already bounded downstream by the worker's result budget.
 
         The whole directory is still walked, so ``total_items`` is the true
-        total and ``returned_items`` is what was delivered; ``truncated`` says
-        whether they differ. The cap is applied to the combined, alphabetically
+        total and ``returned_items`` is what was delivered; a ``reduction``
+        entry_limit event records that they differ. The cap is applied to the combined, alphabetically
         sorted stream rather than per list, so files and directories shrink in
         proportion instead of one being emptied while the other survives.
         """
@@ -803,14 +888,21 @@ class FileOperations:
                 })
 
         returned_items = len(files) + len(directories)
-        return {
+        events: List[_fileops.ReductionEvent] = []
+        if returned_items < total_items:
+            # D8: every entry is eligible (a listing excludes nothing), so a
+            # total above the delivered count is the omission proof.
+            events.append(_tool_event(
+                _fileops.REASON_ENTRY_LIMIT, _fileops.UNIT_ENTRIES,
+                limit=entry_cap, delivered=returned_items, available=total_items,
+            ))
+        return _with_reduction({
             "path": rel_path,
             "files": files,
             "directories": directories,
             "total_items": total_items,
             "returned_items": returned_items,
-            "truncated": returned_items < total_items,
-        }
+        }, events)
     
     def read_file(
         self,
@@ -842,24 +934,15 @@ class FileOperations:
         content = snapshot.text
 
         # byte cap only; max_lines ignored
-        truncated_by_bytes = False
-        effective = effective_byte_cap(limits)
-        if len(content.encode('utf-8')) > effective:
-            content, truncated_by_bytes = truncate_to_bytes_safe(
-                content, effective
-            )
-
-        truncation_marker = None
-        if truncated_by_bytes:
-            truncation_marker = "[... truncated to byte limit]"
+        events: List[_fileops.ReductionEvent] = []
+        content = _byte_capped(content, limits, events)
 
         return FileOpResult(
             content=content,
             lines_returned=total_lines,
             total_lines=total_lines,
-            truncated=truncated_by_bytes,
-            truncation_marker=truncation_marker,
             file_sha256=snapshot.sha256,
+            reduction=_fileops.reduction_body(events),
         )
 
     def stat(self, resolved: ResolvedPath) -> dict:
@@ -939,29 +1022,20 @@ class FileOperations:
         selected_lines = all_lines[:effective_lines]
         content = ''.join(selected_lines)
 
-        truncated_by_bytes = False
-        effective = effective_byte_cap(limits)
-        if len(content.encode('utf-8')) > effective:
-            content, truncated_by_bytes = truncate_to_bytes_safe(
-                content, effective
-            )
+        events: List[_fileops.ReductionEvent] = []
+        if len(selected_lines) < total_lines:
+            events.append(_tool_event(
+                _fileops.REASON_LINE_WINDOW, _fileops.UNIT_LINES,
+                limit=effective_lines, delivered=len(selected_lines),
+                available=total_lines,
+            ))
+        content = _byte_capped(content, limits, events)
 
-        truncated = (len(selected_lines) < total_lines) or truncated_by_bytes
-
-        truncation_marker = None
-        if truncated:
-            remaining = total_lines - len(selected_lines)
-            if remaining > 0:
-                truncation_marker = f"[... {remaining} more lines, use access_read_range for continuation]"
-            else:
-                truncation_marker = "[... truncated to byte limit]"
-        
         return FileOpResult(
             content=content,
             lines_returned=len(selected_lines),
             total_lines=total_lines,
-            truncated=truncated,
-            truncation_marker=truncation_marker
+            reduction=_fileops.reduction_body(events),
         )
     
     def read_tail(
@@ -993,29 +1067,20 @@ class FileOperations:
         selected_lines = all_lines[-effective_lines:] if effective_lines > 0 else all_lines
         content = ''.join(selected_lines)
 
-        truncated_by_bytes = False
-        effective = effective_byte_cap(limits)
-        if len(content.encode('utf-8')) > effective:
-            content, truncated_by_bytes = truncate_to_bytes_safe(
-                content, effective
-            )
+        events: List[_fileops.ReductionEvent] = []
+        if len(selected_lines) < total_lines:
+            events.append(_tool_event(
+                _fileops.REASON_LINE_WINDOW, _fileops.UNIT_LINES,
+                limit=effective_lines, delivered=len(selected_lines),
+                available=total_lines,
+            ))
+        content = _byte_capped(content, limits, events)
 
-        truncated = (len(selected_lines) < total_lines) or truncated_by_bytes
-
-        truncation_marker = None
-        if truncated:
-            skipped = total_lines - len(selected_lines)
-            if skipped > 0:
-                truncation_marker = f"[... {skipped} lines before this, use access_read_range for full content]"
-            else:
-                truncation_marker = "[... truncated to byte limit]"
-        
         return FileOpResult(
             content=content,
             lines_returned=len(selected_lines),
             total_lines=total_lines,
-            truncated=truncated,
-            truncation_marker=truncation_marker
+            reduction=_fileops.reduction_body(events),
         )
     
     def read_range(
@@ -1057,29 +1122,27 @@ class FileOperations:
         selected_lines = snapshot.lines[start_idx:end_idx]
         content = snapshot.slice_text(start_idx, end_idx)
 
-        truncated_by_bytes = False
-        effective = effective_byte_cap(limits)
-        if len(content.encode('utf-8')) > effective:
-            content, truncated_by_bytes = truncate_to_bytes_safe(
-                content, effective
-            )
+        # D10: a range reaching past EOF loses nothing -- the lines it names
+        # that do not exist were never available. Only lines that exist inside
+        # the requested window and were withheld by max_lines are a cut.
+        available_end = min(end, total_lines)
+        line_cut = end_idx < available_end
 
-        truncated = (end_idx < end) or truncated_by_bytes
+        events: List[_fileops.ReductionEvent] = []
+        if line_cut:
+            events.append(_tool_event(
+                _fileops.REASON_LINE_WINDOW, _fileops.UNIT_LINES,
+                limit=limits.max_lines, delivered=len(selected_lines),
+                available=available_end - start_idx,
+            ))
+        content = _byte_capped(content, limits, events)
 
-        truncation_marker = None
-        if truncated:
-            if end_idx < end:
-                truncation_marker = f"[... truncated at line {end_idx}, requested up to {end}]"
-            else:
-                truncation_marker = "[... truncated to byte limit]"
-        
         return FileOpResult(
             content=content,
             lines_returned=len(selected_lines),
             total_lines=total_lines,
-            truncated=truncated,
-            truncation_marker=truncation_marker,
             file_sha256=snapshot.sha256,
+            reduction=_fileops.reduction_body(events),
         )
 
     def write_file(self, resolved: ResolvedPath, content: str) -> dict:
@@ -1132,9 +1195,16 @@ class FileOperations:
         directory. Skips binary, oversized, and VCS/build dirs; match paths are
         relativized against resolved.client_root.
 
+        Case policy (BL-128 D11), identical on every platform: ``query`` and
+        each line compare casefolded, and ``file_pattern`` matches the
+        casefolded path with ``PurePath.match`` forced case-sensitive -- so
+        the host flavour contributes its separator/anchor rules but never its
+        case rule. Returned paths and ``line_content`` keep the original casing.
+
         Count enrichment (additive): the internal search is capped
-        at ``max_results + 1`` (N+1). ``has_more`` is True iff that probe match
-        materialized (>=1 match beyond the returned set). ``total_matches`` is
+        at ``max_results + 1`` (N+1). A ``result_limit`` reduction event is
+        recorded iff that probe match materialized (>=1 match beyond the
+        returned set). ``total_matches`` is
         the exact total ONLY when the search exhausted the set within the cap
         (free); on true truncation it is ``None`` (``total_matches_known`` False)
         -- never a forced full-repo walk. ``match_count`` is unchanged.
@@ -1148,13 +1218,15 @@ class FileOperations:
         if not abs_path.is_dir():
             raise NotADirectoryError(f"Not a directory: {rel_path}")
 
-        query_lower = query.lower()
+        # Casefold, not lower(): 'ß' must meet 'SS' (parity with `find`).
+        query_folded = query.casefold()
+        pattern_folded = file_pattern.casefold()
         matches = []
         files_searched = 0
         files_skipped = 0
-        # N+1: search one past the cap so has_more is an exact signal, not a
+        # N+1: search one past the cap so the cut is an exact signal, not a
         # blind "we stopped scanning" flag. The (max_results+1)-th match, if it
-        # exists, is dropped from the returned set and flips has_more True.
+        # exists, is dropped from the returned set and proves the cut.
         internal_limit = max_results + 1
         stop = False
 
@@ -1162,8 +1234,7 @@ class FileOperations:
             if stop:
                 break
             dirnames[:] = [
-                d for d in dirnames
-                if d not in ("__pycache__", ".git", "node_modules", "venv")
+                d for d in dirnames if d not in _fileops.DEFAULT_EXCLUDED_DIRS
             ]
 
             for filename in sorted(filenames):
@@ -1171,7 +1242,13 @@ class FileOperations:
                     break
 
                 file_path = Path(dirpath) / filename
-                if file_pattern != "*" and not file_path.match(file_pattern):
+                # Both operands casefolded, then matched case-sensitively: the
+                # same `PurePath.match` (right-anchored, per component, so
+                # 'src/*.py' still works) with no host case convention left in
+                # it. `file_path` itself is untouched -- on-disk casing is kept.
+                if file_pattern != "*" and not Path(
+                    os.fspath(file_path).casefold()
+                ).match(pattern_folded, case_sensitive=True):
                     continue
 
                 try:
@@ -1186,17 +1263,18 @@ class FileOperations:
                     files_skipped += 1
                     continue
 
-                files_searched += 1
-
                 try:
                     with file_path.open('r', encoding='utf-8', errors='replace') as f:
                         lines = f.readlines()
                 except (OSError, PermissionError):
                     files_skipped += 1
                     continue
+                # Counted only once the content is in hand: a file that fails
+                # to open is skipped, never also "searched".
+                files_searched += 1
 
                 for line_idx, line in enumerate(lines):
-                    if query_lower in line.lower():
+                    if query_folded in line.casefold():
                         ctx_start = max(0, line_idx - context_lines)
                         ctx_end = min(len(lines), line_idx + context_lines + 1)
 
@@ -1222,9 +1300,9 @@ class FileOperations:
                             stop = True
                             break
 
-        # has_more: did the (max_results+1)-th match materialize?
-        has_more = len(matches) > max_results
-        if has_more:
+        # Did the (max_results+1)-th match materialize?
+        cut = len(matches) > max_results
+        if cut:
             # Drop the probe match. The exact total would cost a full scan past
             # the cap, so it stays unknown (cost-aware).
             matches = matches[:max_results]
@@ -1236,20 +1314,25 @@ class FileOperations:
             total_matches = len(matches)
             total_matches_known = True
 
-        return {
+        events: List[_fileops.ReductionEvent] = []
+        if cut:
+            # D8: the materialized (max_results+1)-th match is the proof. The
+            # total stays unknown (cost-aware), so `available` is omitted.
+            events.append(_tool_event(
+                _fileops.REASON_RESULT_LIMIT, _fileops.UNIT_MATCHES,
+                limit=max_results, delivered=len(matches),
+            ))
+
+        return _with_reduction({
             "path": rel_path,
             "query": query,
             "matches": matches,
             "match_count": len(matches),
             "files_searched": files_searched,
             "files_skipped": files_skipped,
-            # truncated stays == has_more: search_content's only truncation
-            # cause is the result cap (whole-tree walk otherwise).
-            "truncated": has_more,
-            "has_more": has_more,
             "total_matches": total_matches,
             "total_matches_known": total_matches_known,
-        }
+        }, events)
     
     def directory_tree(
         self,
@@ -1260,7 +1343,8 @@ class FileOperations:
     ) -> dict:
         """Build a recursive directory tree (max_depth, max_entries caps;
         default-excludes VCS/build dirs). Entry paths are relativized against
-        resolved.client_root. Returns tree + entry_count + truncated flag.
+        resolved.client_root. Returns tree + entry_count, plus `reduction`
+        when the entry or depth limit withheld eligible entries.
 
         The tree is BUILT breadth-first (every entry at one depth is recorded
         before any entry one level deeper) while the RESULT stays the same
@@ -1273,7 +1357,7 @@ class FileOperations:
         alphabetical, so the walk remains deterministic across machines.
         """
         if exclude_patterns is None:
-            exclude_patterns = ["__pycache__", ".git", "node_modules", "venv"]
+            exclude_patterns = list(_fileops.DEFAULT_EXCLUDED_DIRS)
         
         abs_path = resolved.absolute
         rel_path = resolved.relative
@@ -1285,8 +1369,14 @@ class FileOperations:
             raise NotADirectoryError(f"Not a directory: {rel_path}")
         
         entry_count = 0
-        truncated = False
+        # The walk stops at the first eligible entry beyond the cap.
+        capped = False
         client_root = resolved.client_root
+        excluded = frozenset(exclude_patterns)
+        events: List[_fileops.ReductionEvent] = []
+        # D9: one proof is enough for the depth event, so probing stops at the
+        # first boundary directory that evidences an eligible child.
+        depth_cut = False
 
         # Nesting is decoupled from visit order: a directory node's "children"
         # list is attached to the node the moment the node is created, then
@@ -1297,10 +1387,10 @@ class FileOperations:
         tree: list = []
         frontier: List[tuple] = [(abs_path, tree, 0)]
 
-        while frontier and not truncated:
+        while frontier and not capped:
             next_frontier: List[tuple] = []
             for dir_path, container, current_depth in frontier:
-                if truncated:
+                if capped:
                     break
 
                 try:
@@ -1309,12 +1399,19 @@ class FileOperations:
                     continue
 
                 for item in items:
-                    if entry_count >= max_entries:
-                        truncated = True
-                        break
-
-                    if item.is_dir() and item.name in exclude_patterns:
+                    # Exclusions first: an excluded directory is not an entry the
+                    # cap withheld, so it can never be the proof of a cut (D8).
+                    if item.is_dir() and item.name in excluded:
                         continue
+
+                    if entry_count >= max_entries:
+                        # Another ELIGIBLE entry exists beyond the cap.
+                        capped = True
+                        events.append(_tool_event(
+                            _fileops.REASON_ENTRY_LIMIT, _fileops.UNIT_ENTRIES,
+                            limit=max_entries, delivered=entry_count,
+                        ))
+                        break
 
                     entry_count += 1
                     item_rel = str(item.relative_to(client_root)).replace("\\", "/")
@@ -1333,6 +1430,15 @@ class FileOperations:
                             children: list = []
                             node["children"] = children
                             next_frontier.append((item, children, current_depth + 1))
+                        elif not depth_cut and _has_eligible_child(item, excluded):
+                            # A boundary directory the walk does not open, with
+                            # an eligible child evidenced by the probe. Empty or
+                            # unreadable (None) is no depth event.
+                            depth_cut = True
+                            events.append(_tool_event(
+                                _fileops.REASON_DEPTH_LIMIT, _fileops.UNIT_DEPTH,
+                                limit=max_depth,
+                            ))
                         container.append(node)
                     else:
                         try:
@@ -1348,14 +1454,13 @@ class FileOperations:
 
             frontier = next_frontier
 
-        return {
+        return _with_reduction({
             "path": rel_path,
             "tree": tree,
             "entry_count": entry_count,
-            "truncated": truncated,
             "max_depth": max_depth,
             "max_entries": max_entries,
-        }
+        }, events)
     
     def find(
         self,
@@ -1370,8 +1475,8 @@ class FileOperations:
         paths preserve actual casing. The fold is applied to both operands of
         ``fnmatchcase`` rather than by calling ``fnmatch``, so the semantics are
         identical on every platform instead of following the host OS. Directory
-        exclusions are NOT folded -- they are exact names (``__pycache__``,
-        ``.git``, ``node_modules``, ``venv``), not patterns.
+        exclusions are NOT folded -- they are exact names
+        (``fileops.DEFAULT_EXCLUDED_DIRS``), not patterns.
 
         Deliberately NOT a content search and NOT ``os.walk``/``glob.glob``
         (those read the whole tree before any limit can fire). The walk is an
@@ -1398,9 +1503,8 @@ class FileOperations:
           so the walk can never escape the client jail; the root itself is
           boundary-resolved upstream (escape -> denied, never reaches here).
 
-        ``truncated_reason`` is a single value by priority
-        ``max_depth`` > ``scan_ceiling`` > ``max_results``: the reason
-        reflecting the most structural limit on completeness.
+        Every ceiling that provably withheld an eligible entry is recorded as
+        a ``reduction`` event, in the order the walk met it.
         """
         abs_path = resolved.absolute
         rel_path = resolved.relative
@@ -1415,13 +1519,12 @@ class FileOperations:
         max_depth = bounds.MAX_DEPTH[1]
 
         client_root = resolved.client_root
-        exclude = {"__pycache__", ".git", "node_modules", "venv"}
+        exclude = frozenset(_fileops.DEFAULT_EXCLUDED_DIRS)
         matches: List[str] = []
+        events: List[_fileops.ReductionEvent] = []
         state = {
             "scanned": 0,
             "hit_depth": False,
-            "hit_scan": False,
-            "hit_results": False,
             "stop": False,
         }
 
@@ -1457,15 +1560,22 @@ class FileOperations:
                 if state["stop"]:
                     break
                 for entry in _entries_sorted(dir_path):
-                    if state["scanned"] >= max_scanned:
-                        state["hit_scan"] = True
-                        state["stop"] = True
-                        break
-                    state["scanned"] += 1
-
                     # Real type only; a symlink is neither (never followed).
                     is_dir = entry.is_dir(follow_symlinks=False)
                     is_file = entry.is_file(follow_symlinks=False)
+
+                    if state["scanned"] >= max_scanned:
+                        if is_dir and entry.name in exclude:
+                            # Never walked anyway: not evidence of an omission.
+                            continue
+                        # D8: the walk stops with an eligible entry unexamined.
+                        state["stop"] = True
+                        events.append(_tool_event(
+                            _fileops.REASON_SCAN_CEILING, _fileops.UNIT_ENTRIES,
+                            limit=max_scanned, delivered=state["scanned"],
+                        ))
+                        break
+                    state["scanned"] += 1
 
                     # VCS/build dirs: neither matched nor traversed (parity with
                     # search_content / directory_tree; also bounds the walk).
@@ -1481,46 +1591,48 @@ class FileOperations:
                     if _type_matches(is_dir, is_file) and fnmatchcase(
                         entry.name.casefold(), pattern.casefold()
                     ):
+                        if len(matches) >= max_results:
+                            # D8 N+1: this match is one past the cap, so the
+                            # cap provably withheld a result. It is not kept.
+                            state["stop"] = True
+                            events.append(_tool_event(
+                                _fileops.REASON_RESULT_LIMIT,
+                                _fileops.UNIT_MATCHES,
+                                limit=max_results, delivered=len(matches),
+                            ))
+                            break
                         rel = os.path.relpath(
                             entry.path, client_root
                         ).replace("\\", "/")
                         matches.append(rel)
-                        if len(matches) >= max_results:
-                            state["hit_results"] = True
-                            state["stop"] = True
-                            break
 
                     if is_dir:
                         if depth < max_depth:
                             next_frontier.append(entry.path)
-                        else:
-                            # A real subdirectory we refused to descend into:
-                            # the result is structurally incomplete below
-                            # max_depth.
+                        elif not state["hit_depth"] and _has_eligible_child(
+                            entry.path, exclude, follow_symlinks=False
+                        ):
+                            # A real subdirectory we refused to descend into,
+                            # with an eligible child evidenced by the probe
+                            # (D9): the result is incomplete below max_depth.
+                            # An empty or unreadable one is not.
                             state["hit_depth"] = True
+                            events.append(_tool_event(
+                                _fileops.REASON_DEPTH_LIMIT, _fileops.UNIT_DEPTH,
+                                limit=max_depth,
+                            ))
 
             frontier = next_frontier
             depth += 1
 
-        if state["hit_depth"]:
-            truncated_reason: Optional[str] = "max_depth"
-        elif state["hit_scan"]:
-            truncated_reason = "scan_ceiling"
-        elif state["hit_results"]:
-            truncated_reason = "max_results"
-        else:
-            truncated_reason = None
-
-        return {
+        return _with_reduction({
             "path": rel_path,
             "pattern": pattern,
             "type": type_filter,
             "matches": matches,
             "match_count": len(matches),
-            "truncated": truncated_reason is not None,
-            "truncated_reason": truncated_reason,
             "scanned_entries": state["scanned"],
-        }
+        }, events)
 
     def append_file(self, resolved: ResolvedPath, content: str) -> dict:
         """Append content to an existing file (FileNotFoundError if absent).

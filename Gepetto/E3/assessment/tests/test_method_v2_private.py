@@ -50,11 +50,14 @@ def test_identity_and_frozen_plan():
     assert [t.assets["primary_role"] for t in first] == ["GATE", "QUALIFICATION"]
     assert [t.assets["time_limit_seconds"] for t in first] == [480, 900]
     assert first[0].assets["message_limit"] == 5
+    # Rebased at BL-128 AP-4: the bound worker tool schemas gained the
+    # search file_pattern case-policy sentence (D11); a73ee260 is the prior id.
     assert first[0].task_identity == (
-        "sha256:a73ee260af58e52e74246bb3318fd99604a05a8f8b498a930ca2cbd146603d79"
+        "sha256:6d05bb7833d01ec19a7ddc62bbae9573085e80975f43d74848bfe124e572970c"
     )
-    assert first[0].task_identity != (
-        "sha256:9e656ee8f5e354f3fa31ce7953204e7372f3621e886fa8257bc32b8813950d69"
+    assert first[0].task_identity not in (
+        "sha256:9e656ee8f5e354f3fa31ce7953204e7372f3621e886fa8257bc32b8813950d69",
+        "sha256:a73ee260af58e52e74246bb3318fd99604a05a8f8b498a930ca2cbd146603d79",
     )
     assert plan_identity() == "sha256:c2f0aa46aeaf4702015357a8db53ad255877edc2884d7bf49564c621ca02845a"
     assert len(repository_fixture_files()) == 7

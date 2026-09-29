@@ -2392,6 +2392,7 @@
     "Gepetto/EC/file_service/file_ops.py",
     "Gepetto/EC/file_service/write_executor.py",
     "Gepetto/EC/workerbee/tool_decode.py",
+    "Gepetto/EC/workerbee/tool_result_projection.py",
     "Gepetto/M2/flow/operation_router.py"
    ],
    "providers": [],
@@ -2421,6 +2422,7 @@
     "Gepetto/EC/file_service/file_ops.py",
     "Gepetto/EC/file_service/write_executor.py",
     "Gepetto/EC/workerbee/tool_decode.py",
+    "Gepetto/EC/workerbee/tool_result_projection.py",
     "Gepetto/M2/flow/operation_router.py"
    ],
    "providers": [],
@@ -3308,6 +3310,10 @@
     "Gepetto/EC/file_service/tests/test_startup_maintenance.py",
     "Gepetto/EC/file_service/tests/test_workspace_root_per_client.py",
     "Gepetto/EC/file_service/tests/test_write_executor.py",
+    "Gepetto/EC/workerbee/tests/test_bl077_ap6_collection_hints.py",
+    "Gepetto/EC/workerbee/tests/test_bl084_apx2_worker_parity.py",
+    "Gepetto/EC/workerbee/tests/test_structural_truncation.py",
+    "Gepetto/EC/workerbee/tests/test_tool_result_projection.py",
     "Gepetto/EC/workerbee/tests/test_tool_schema.py",
     "Gepetto/M2/flow/stores/tests/test_pending_retention.py",
     "Gepetto/M2/flow/stores/tests/test_sqlite_pending_store.py",
@@ -3529,6 +3535,7 @@
     "Gepetto/EC/file_service/tests/test_http_adapter.py",
     "Gepetto/EC/file_service/tests/test_mcp_read_multi.py",
     "Gepetto/EC/file_service/tests/test_package_surface.py",
+    "Gepetto/EC/workerbee/tests/test_bl077_ap6_collection_hints.py",
     "Gepetto/M2/flow/tests/test_whole_read_multi_batch.py"
    ]
   },
@@ -3625,6 +3632,10 @@
     "Gepetto/EC/file_service/tests/test_mcp_writes.py",
     "Gepetto/EC/file_service/tests/test_package_surface.py",
     "Gepetto/EC/file_service/tests/test_write_executor.py",
+    "Gepetto/EC/workerbee/tests/test_bl077_ap6_collection_hints.py",
+    "Gepetto/EC/workerbee/tests/test_bl084_apx2_worker_parity.py",
+    "Gepetto/EC/workerbee/tests/test_structural_truncation.py",
+    "Gepetto/EC/workerbee/tests/test_tool_result_projection.py",
     "Gepetto/M2/flow/tests/test_confirmation_hub.py",
     "Gepetto/M2/flow/tests/test_operation_router_read.py",
     "Gepetto/M2/flow/tests/test_operation_router_write.py",
@@ -3661,6 +3672,10 @@
     "Gepetto/EC/file_service/tests/test_mcp_tree.py",
     "Gepetto/EC/file_service/tests/test_package_surface.py",
     "Gepetto/EC/file_service/tests/test_path_resolver.py",
+    "Gepetto/EC/workerbee/tests/test_bl077_ap6_collection_hints.py",
+    "Gepetto/EC/workerbee/tests/test_bl084_apx2_worker_parity.py",
+    "Gepetto/EC/workerbee/tests/test_structural_truncation.py",
+    "Gepetto/EC/workerbee/tests/test_tool_result_projection.py",
     "Gepetto/M2/flow/tests/test_operation_router_read.py",
     "Gepetto/M2/flow/tests/test_operation_router_write.py"
    ]
@@ -9477,7 +9492,6 @@
      "Gepetto/EC/device_agents/tests/test_qualified_launch.py",
      "Gepetto/EC/device_agents/tests/test_runtime.py",
      "Gepetto/EC/file_service/tests/conftest.py",
-     "Gepetto/EC/file_service/tests/test_bl077_ap6_list_cap.py",
      "Gepetto/EC/file_service/tests/test_bl084_ap1_dispatch_and_wire.py",
      "Gepetto/EC/file_service/tests/test_bl084_ap1_stale_safe_edit.py",
      "Gepetto/EC/file_service/tests/test_bl084_ap2_edit_result_shape.py",

@@ -317,7 +317,11 @@ class TestWorkerProjectionByteIdentical:
     # deliberately withheld -- so unlike every rebase above, this one is not
     # prose. No existing tool's text, facet, name, type or required list
     # moved; the digest changes because the SET does.
-    _BASELINE_SHA256 = "7e4651a8834b4d15470d4e54b460d9dd1834b636b3e178088084f36101a97b2e"
+    # Rebased at BL-128 AP-4 (WO-4-B) by one declared prose change:
+    # access_search_content.file_pattern gained "matched case-insensitively"
+    # because search now casefolds (D11). No facet, name, type or required
+    # list moved.
+    _BASELINE_SHA256 = "0bc378486bbd82e2a5b37073b18e8a6881384fa5b1e558d5caab593d311125f5"
 
     def test_projection_bytes_unchanged(self):
         blob = json.dumps(format_openai_tools(), sort_keys=True)

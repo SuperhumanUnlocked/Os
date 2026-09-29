@@ -164,11 +164,29 @@ MEASUREMENT_SCHEMA_VERSION = 1
 # AP-2 because the worker grant was withheld -- the catalog cannot widen a
 # governed surface on its own -- so this is the whole BL's worker cost arriving
 # in one commit, against the ceiling R6 raised for exactly it.
+#
+# Rebased at BL-128 AP-4 (WO-4-B, D11/D13): access_search_content.file_pattern
+# now states its case policy ("matched case-insensitively, " = 28 B), served on
+# both channels. No tool, schema shape or ceiling moved:
+#
+#   content          8321 -> 8349  (+28)
+#   repo_projection  8814 -> 8842  (+28)
+#   wire            11047 -> 11075 (+28)
+#   tools_block      8399 -> 8427  (+28)
+#
+# Rebased at BL-128 AP-7 (WO-7-B, D13): the MCP-only access_tree
+# exclude_patterns default gained ".venv" (+8 B, `,".venv"`). The worker channel
+# does not expose that parameter, so tools_block did not move:
+#
+#   content          8349 -> 8357  (+8)
+#   repo_projection  8842 -> 8850  (+8)
+#   wire            11075 -> 11083 (+8)
+#   tools_block      8427 -> 8427  (+0)
 BASELINE_ANCHORS: dict[tuple[str, str], int] = {
-    (CHANNEL_MCP, MCP_CONTENT_SEGMENT): 8321,
-    (CHANNEL_MCP, MCP_REPO_PROJECTION_SEGMENT): 8814,
-    (CHANNEL_MCP, MCP_WIRE_SEGMENT): 11047,
-    (CHANNEL_WORKER, "tools_block"): 8399,
+    (CHANNEL_MCP, MCP_CONTENT_SEGMENT): 8357,
+    (CHANNEL_MCP, MCP_REPO_PROJECTION_SEGMENT): 8850,
+    (CHANNEL_MCP, MCP_WIRE_SEGMENT): 11083,
+    (CHANNEL_WORKER, "tools_block"): 8427,
 }
 
 # Concept section 2.5, live-verified 2026-08-08, superseded for the MCP row by

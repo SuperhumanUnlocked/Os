@@ -37,7 +37,7 @@ class TestMCPTree:
         assert result['status'] == 'success'
         assert 'tree' in result
         assert result['entry_count'] > 0
-        assert result['truncated'] is False
+        assert 'reduction' not in result
 
         names = [n['name'] for n in result['tree']]
         assert 'test.txt' in names
@@ -90,6 +90,18 @@ class TestMCPTree:
         names = [n['name'] for n in result['tree']]
         assert '__pycache__' not in names
 
+    def test_tree_skips_venv_by_default(self, mcp_adapter, temp_workspace):
+        """BL-128 AP-7: `.venv` joined the default exclusions on the MCP channel."""
+        (temp_workspace['workspace'] / ".venv").mkdir()
+        (temp_workspace['workspace'] / ".venv" / "pyvenv.cfg").write_text("x")
+
+        create_session(mcp_adapter)
+
+        result = mcp_adapter.handle_tree(".")
+
+        names = [n['name'] for n in result['tree']]
+        assert '.venv' not in names
+
     def test_tree_custom_exclude_overrides_default(self, mcp_adapter, temp_workspace):
         """Custom exclude_patterns replaces defaults, not appends."""
         (temp_workspace['workspace'] / "__pycache__").mkdir()
@@ -102,7 +114,7 @@ class TestMCPTree:
         assert '__pycache__' in names
 
     def test_tree_truncation(self, mcp_adapter, temp_workspace):
-        """Sets the truncated flag."""
+        """A capped tree records its entry_limit event."""
         for i in range(5):
             (temp_workspace['workspace'] / f"file_{i}.txt").write_text(f"content {i}")
 
@@ -114,7 +126,7 @@ class TestMCPTree:
         resolved = resolve_path(temp_workspace['workspace'], ".")
         result = mcp_adapter.file_ops.directory_tree(resolved, max_entries=2)
 
-        assert result['truncated'] is True
+        assert [e['reason'] for e in result['reduction']['events']] == ['entry_limit']
         assert result['entry_count'] == 2
 
     @patch('time.sleep')
@@ -122,3 +134,26 @@ class TestMCPTree:
         result = mcp_adapter.handle_tree(".")
 
         assert result['status'] == 'session_required'
+
+
+class TestTreeReductionOverMcp:
+    """BL-128 AP-2 seam parity: the D9 depth event reaches the MCP body."""
+
+    def test_depth_event_reaches_the_mcp_body_unchanged(self, mcp_adapter, temp_workspace):
+        (temp_workspace['workspace'] / "subdir" / "deep.txt").write_text("x")
+        create_session(mcp_adapter)
+
+        result = mcp_adapter.handle_tree(max_depth=0)
+
+        assert result['status'] == 'success'
+        assert result['reduction'] == {"events": [{
+            "stage": "tool", "reason": "depth_limit", "unit": "depth", "limit": 0,
+        }]}
+
+    def test_an_unreduced_tree_has_no_reduction_key(self, mcp_adapter, temp_workspace):
+        create_session(mcp_adapter)
+
+        result = mcp_adapter.handle_tree(max_depth=5)
+
+        assert result['status'] == 'success'
+        assert 'reduction' not in result

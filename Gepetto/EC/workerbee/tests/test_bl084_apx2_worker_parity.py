@@ -45,6 +45,8 @@ import pytest
 from Gepetto.E3.comms_harness import measure as measure_mod
 from Gepetto.EC.contracts import tool_failure_contract as _failure
 from Gepetto.EC.contracts.domains import fileops as _fileops
+from Gepetto.EC.file_service.file_ops import ClientLimits, FileOperations
+from Gepetto.EC.file_service.path_resolver import resolve
 from Gepetto.EC.workerbee.tool_decode import decode_tool_failure
 from Gepetto.EC.workerbee.tool_result_projection import (
     envelope_to_result,
@@ -56,22 +58,31 @@ from Gepetto.EC.workerbee.tool_schema import format_openai_tools
 # The three typed refusals access_edit_range answers with (BL-084 AP-1).
 EDIT_TOKENS: tuple[str, ...] = tuple(r.name for r in _fileops.EDIT_FAILURE_REASONS)
 
-SHA = "a" * 64
+# The producer puts file_sha256 on these reads; read_preview/read_tail leave it
+# None (FileOperations at BL-128 AP-6), which is the "absent" case below.
 RANGE_READ_TOOLS: tuple[str, ...] = ("access_read", "access_read_range")
+NO_SHA_READ_TOOLS: tuple[str, ...] = ("access_read_preview", "access_read_tail")
+
+_OPS = FileOperations()
+_OPEN = ClientLimits(max_lines=0, max_bytes=0)
 
 
-def _s1_read_body(*, sha: str | None = SHA, content: str = "one\ntwo\nthree\n") -> str:
-    """An S1 single-file read body, as /access_read returns it over HTTP."""
-    body: dict = {
-        "content": content,
-        "lines_returned": content.count("\n"),
-        "total_lines": content.count("\n"),
-        "truncated": False,
-        "truncation_marker": None,
-    }
-    if sha is not None:
-        body["file_sha256"] = sha
-    return json.dumps(body)
+def _s1_read_body(root, tool: str, content: str = "one\ntwo\nthree\n") -> str:
+    """A real S1 single-file read body (FileOperations output flattened as the
+    HTTP projection does, BL-128 AP-6)."""
+    f = root / "f.txt"
+    f.write_text(content, encoding="utf-8", newline="\n")
+    rp = resolve(root, f.name)
+    n = content.count("\n") or 1
+    if tool == "access_read":
+        result = _OPS.read_file(rp, _OPEN)
+    elif tool == "access_read_range":
+        result = _OPS.read_range(rp, 1, n, _OPEN)
+    elif tool == "access_read_preview":
+        result = _OPS.read_preview(rp, n, _OPEN)
+    else:
+        result = _OPS.read_tail(rp, n, _OPEN)
+    return json.dumps({"status": "success", **result.to_dict()})
 
 
 def _model_sees(body_text: str, tool: str, max_chars: int = 10_000) -> dict:
@@ -95,26 +106,34 @@ class TestWorkerReadCarriesFileSha256:
     """
 
     @pytest.mark.parametrize("tool", RANGE_READ_TOOLS)
-    def test_the_model_sees_the_sha(self, tool: str) -> None:
-        assert _model_sees(_s1_read_body(), tool)["file_sha256"] == SHA
+    def test_the_model_sees_the_sha(self, tool: str, tmp_path) -> None:
+        body = _s1_read_body(tmp_path, tool)
+        sha = json.loads(body)["file_sha256"]
+        assert len(sha) == 64
+        assert _model_sees(body, tool)["file_sha256"] == sha
 
     @pytest.mark.parametrize("tool", RANGE_READ_TOOLS)
-    def test_a_char_cut_cannot_eat_it(self, tool: str) -> None:
+    def test_a_char_cut_cannot_eat_it(self, tool: str, tmp_path) -> None:
         """Why it is an envelope field and not left inside `content`: the worker
         cuts content to the result budget, and a sha carried in the cut region
         would vanish exactly on the large files an edit most needs it for."""
-        seen = _model_sees(_s1_read_body(content="x" * 5000 + "\n"), tool, max_chars=64)
-        assert seen["file_sha256"] == SHA
+        body = _s1_read_body(tmp_path, tool, content="x" * 5000 + "\n")
+        seen = _model_sees(body, tool, max_chars=64)
+        assert seen["file_sha256"] == json.loads(body)["file_sha256"]
         assert seen["content_char_truncated"] is True
 
-    @pytest.mark.parametrize("tool", RANGE_READ_TOOLS)
-    def test_a_read_without_a_sha_omits_the_key(self, tool: str) -> None:
+    @pytest.mark.parametrize("tool", NO_SHA_READ_TOOLS)
+    def test_a_read_without_a_sha_omits_the_key(self, tool: str, tmp_path) -> None:
         """Absent, not null: a key whose value is None reads to a model as a
-        value it may pass on, and sha256(None) is the failure this AP fixes."""
-        assert "file_sha256" not in _model_sees(_s1_read_body(sha=None), tool)
+        value it may pass on, and sha256(None) is the failure this AP fixes.
+        The producer's preview/tail bodies carry file_sha256 = None."""
+        body = _s1_read_body(tmp_path, tool)
+        assert json.loads(body)["file_sha256"] is None
+        assert "file_sha256" not in _model_sees(body, tool)
 
-    def test_a_non_read_tool_is_untouched(self) -> None:
-        body = json.dumps({"status": "success", "path": "x.txt", "size": 3})
+    def test_a_non_read_tool_is_untouched(self, tmp_path) -> None:
+        (tmp_path / "x.txt").write_text("abc", encoding="utf-8")
+        body = json.dumps({"status": "success", **_OPS.stat(resolve(tmp_path, "x.txt"))})
         assert "file_sha256" not in _model_sees(body, "access_stat")
 
 
@@ -232,7 +251,49 @@ class TestWorkerToolsBlockNamesTheShaSource:
         assert token in described
 
     def test_the_channel_ceiling_still_holds(self) -> None:
-        """AP-X-2 changed no catalog text, so this is a no-movement receipt."""
+        """AP-X-2 changed no catalog text, so this is a no-movement receipt.
+        Rebased at BL-128 AP-4: +28 B, the file_pattern case-policy sentence."""
         block = measure_mod.json_bytes(format_openai_tools())
-        assert block == 8399
+        assert block == 8427
         assert block <= 8738
+
+
+# ============================================================================
+# BL-128 AP-2 -- a producer's reduction reaches the Worker unchanged
+# ============================================================================
+
+
+def _s1_search_body(root, matches: int) -> str:
+    """A real access_search_content body cut at `matches` (N+1 present), so it
+    carries the producer's own result_limit reduction."""
+    (root / "hits.txt").write_text(("needle " * 8 + "\n") * (matches + 1),
+                                   encoding="utf-8", newline="\n")
+    result = _OPS.search_content(resolve(root, "."), "needle", max_results=matches)
+    return json.dumps({"status": "success", **result})
+
+
+class TestWorkerCarriesToolReduction:
+    """Channel parity for the new fact: what MCP and HTTP hand over, the Worker
+    receives intact -- as the head of its reduction chain, consumed rather
+    than forwarded (BL-128 AP-3). When its own budget cuts, its event follows
+    the tool's; the model sees the guidance, never the `reduction` object."""
+
+    @pytest.mark.parametrize("max_chars,worker_cut", [(100_000, False), (1_500, True)])
+    def test_the_tool_event_heads_the_chain(
+        self, max_chars: int, worker_cut: bool, tmp_path,
+    ) -> None:
+        body = _s1_search_body(tmp_path, 20)
+        envelope = success_envelope_from_200(
+            body, "access_search_content", "toolcall-0001", max_chars,
+        )
+        tool_event = json.loads(body)["reduction"]["events"][0]
+        assert envelope.reduction_events[0] == tool_event
+        stages = [e["stage"] for e in envelope.reduction_events]
+        assert stages == (["tool", "worker"] if worker_cut else ["tool"])
+        assert "reduction" not in json.loads(envelope.data)
+        seen = llm_tool_content(envelope_to_result(envelope))
+        assert "reduction" not in seen
+        assert "reduction" not in json.loads(seen["data"])
+        assert seen["continuation_hint"].startswith(
+            "Returned 20 matches" if worker_cut else "Showing 20 matches"
+        )

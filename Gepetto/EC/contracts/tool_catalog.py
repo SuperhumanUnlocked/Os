@@ -60,12 +60,16 @@ MCP = "mcp"
 def _numeric_bounds(name: str) -> dict[str, int]:
     """`numeric_bounds` facet payload for a declared constraint."""
     c = fileops.constraint(name)
+    # Only closed constraints reach here (unlike _string_length_bounds).
+    assert c.minimum is not None and c.maximum is not None
     return {"minimum": c.minimum, "maximum": c.maximum}
 
 
 def _array_length_bounds(name: str) -> dict[str, int]:
     """`array_length_bounds` facet payload for a declared constraint."""
     c = fileops.constraint(name)
+    # Only closed constraints reach here (unlike _string_length_bounds).
+    assert c.minimum is not None and c.maximum is not None
     return {"minItems": c.minimum, "maxItems": c.maximum}
 
 
@@ -195,7 +199,7 @@ _CATALOG: dict[str, dict[str, Any]] = {
                 "type": "array",
                 "items": {"type": "string"},
                 "description": "Directory names to skip during traversal",
-                "default": ["__pycache__", ".git", "node_modules", "venv"],
+                "default": list(fileops.DEFAULT_EXCLUDED_DIRS),
             },
         },
         "mcp_docstring": "Recursive directory tree under a relative path.",
@@ -210,7 +214,7 @@ _CATALOG: dict[str, dict[str, Any]] = {
         "parameters": {
             "query": {"type": "string", "description": "Text to search for", **_string_length_bounds("QUERY_LEN")},
             "path": {"type": "string", "description": "Directory to search in", "default": "."},
-            "file_pattern": {"type": "string", "description": "Glob pattern for files, e.g. '*.py'", "default": "*"},
+            "file_pattern": {"type": "string", "description": "Glob pattern for files, matched case-insensitively, e.g. '*.py'", "default": "*"},
             "max_results": {"type": "integer", "description": "Maximum matches to return", "default": 20, **_numeric_bounds("MAX_RESULTS")},
         },
         "required": ["query"],
