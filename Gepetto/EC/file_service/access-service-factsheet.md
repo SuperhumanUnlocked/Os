@@ -162,7 +162,7 @@ Events are listed in the order the cuts occurred. The wire carries facts only â€
 ### Search
 
 - Directories in `DEFAULT_EXCLUDED_DIRS` are not walked.
-- `files_skipped` counts files the search could not cover: larger than 1 MiB, unstat-able, binary (NUL byte in the first 1024 bytes), or unreadable at open. It is coverage information, not a cut, and records no event: `files_skipped > 0` means coverage of those files is unknown, never that the result is complete for them. A file that fails at open was already counted in `files_searched`.
+- `files_skipped` counts files the search could not cover: larger than 1 MiB, unstat-able, binary (NUL byte in the first 1024 bytes), or unreadable at open. It is coverage information, not a cut, and records no event: `files_skipped > 0` means coverage of those files is unknown, never that the result is complete for them. `files_searched` counts only files whose content was actually scanned, so `files_searched + files_skipped` = the files considered after `file_pattern` and exclusion filtering (up to the point a cut stopped the walk).
 - `total_matches` is the exact total only when the search finished within `max_results` (`total_matches_known: true`); on a cut it is `null` with `total_matches_known: false` â€” the service never walks past the cap to count.
 
 ### Find

@@ -1263,14 +1263,15 @@ class FileOperations:
                     files_skipped += 1
                     continue
 
-                files_searched += 1
-
                 try:
                     with file_path.open('r', encoding='utf-8', errors='replace') as f:
                         lines = f.readlines()
                 except (OSError, PermissionError):
                     files_skipped += 1
                     continue
+                # Counted only once the content is in hand: a file that fails
+                # to open is skipped, never also "searched".
+                files_searched += 1
 
                 for line_idx, line in enumerate(lines):
                     if query_folded in line.casefold():

@@ -921,6 +921,37 @@ class TestSearchContentCaseSemantics:
         assert _reasons(r) == []
 
 
+class TestSearchCoverageCounters:
+    """files_searched counts files whose content was actually scanned;
+    oversized and unreadable files count in files_skipped only, so the two sum
+    to the files considered after file_pattern and exclusion filtering."""
+
+    def test_unreadable_and_oversized_are_skipped_only(self, tmp_path, monkeypatch):
+        (tmp_path / "ok.txt").write_text("needle\n")
+        (tmp_path / "big.txt").write_bytes(b"x" * (1_048_576 + 1))
+        (tmp_path / "locked.txt").write_text("needle\n")
+        (tmp_path / "other.log").write_text("needle\n")   # filtered by file_pattern
+
+        real_open = Path.open
+
+        def failing_text_open(self, mode="r", *args, **kwargs):
+            # The binary probe ('rb') succeeds; only the content read fails,
+            # which is the path that used to count the file twice.
+            if self.name == "locked.txt" and "b" not in mode:
+                raise PermissionError("simulated open failure")
+            return real_open(self, mode, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "open", failing_text_open)
+        r = FileOperations().search_content(
+            _rp(tmp_path, "."), "needle", file_pattern="*.txt",
+        )
+        assert r["files_searched"] == 1
+        assert r["files_skipped"] == 2
+        assert r["files_searched"] + r["files_skipped"] == 3
+        assert [m["path"] for m in r["matches"]] == ["ok.txt"]
+        assert "reduction" not in r
+
+
 class TestDefaultExcludedDirs:
     """BL-128 AP-7 (F128-07): search, tree and find skip `.venv` by default, from
     one source (fileops.DEFAULT_EXCLUDED_DIRS) that the Catalog default also
