@@ -183,6 +183,8 @@ def execute_tool_call(
                         allow_session_poll=False,
                         post_fn=post_fn, get_fn=get_fn, sleep_fn=sleep_fn,
                     )
+                # RETURN_RESULT always carries one (ApprovalDecision.__post_init__).
+                assert decision.result is not None
                 return decision.result
 
             if not request_id:
@@ -194,12 +196,15 @@ def execute_tool_call(
                 )
             logger.info("Tool %s returned 202 (pending), polling request %s",
                         tool_name, request_id)
-            return poll_write_approval(
+            write_decision = poll_write_approval(
                 request_id, s1_base_url, trace_ref,
                 reason_map_override,
                 tool_name=tool_name,
                 get_fn=get_fn, sleep_fn=sleep_fn,
-            ).result
+            )
+            # The write poll never re-issues, so its decision is RETURN_RESULT.
+            assert write_decision.result is not None
+            return write_decision.result
         else:
             try:
                 body = resp.json()

@@ -184,10 +184,10 @@ def test_file_ops_binds_the_whole_vocabulary_by_identity() -> None:
 
 
 def test_find_type_matches_both_runtime_checks() -> None:
-    """AP-3 declares the set; the runtimes keep their own copies until AP-5.
+    """The contract declares the set and both runtimes derive from it.
 
-    Until that alignment lands, equality is a test obligation -- so a drift
-    between contract and either runtime fails here rather than in production.
+    Equality stays a test obligation -- so a runtime that stops deriving and
+    drifts from the contract fails here rather than in production.
     """
     from Gepetto.EC.file_service.adapters import http_endpoints_fileops
 

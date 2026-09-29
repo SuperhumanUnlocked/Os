@@ -60,12 +60,16 @@ MCP = "mcp"
 def _numeric_bounds(name: str) -> dict[str, int]:
     """`numeric_bounds` facet payload for a declared constraint."""
     c = fileops.constraint(name)
+    # Only closed constraints reach here (unlike _string_length_bounds).
+    assert c.minimum is not None and c.maximum is not None
     return {"minimum": c.minimum, "maximum": c.maximum}
 
 
 def _array_length_bounds(name: str) -> dict[str, int]:
     """`array_length_bounds` facet payload for a declared constraint."""
     c = fileops.constraint(name)
+    # Only closed constraints reach here (unlike _string_length_bounds).
+    assert c.minimum is not None and c.maximum is not None
     return {"minItems": c.minimum, "maxItems": c.maximum}
 
 

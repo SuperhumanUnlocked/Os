@@ -752,8 +752,16 @@ def facet_names() -> frozenset[str]:
 # unchanged and resolves an identical value.
 FIND_TYPE_VALUES: tuple[str, ...] = FIND_TYPE.values
 
-MAX_DEPTH: tuple[int, int] = CONSTRAINT_BY_NAME["MAX_DEPTH"].as_range
-MAX_RESULTS: tuple[int, int] = CONSTRAINT_BY_NAME["MAX_RESULTS"].as_range
-CONTEXT_LINES: tuple[int, int] = CONSTRAINT_BY_NAME["CONTEXT_LINES"].as_range
-PATHS_LEN: tuple[int, int] = CONSTRAINT_BY_NAME["PATHS_LEN"].as_range
-LINES: tuple[int, int] = CONSTRAINT_BY_NAME["LINES"].as_range
+
+def _closed_range(name: str) -> tuple[int, int]:
+    """`as_range` of a constraint that declares both ends (all five below)."""
+    low, high = CONSTRAINT_BY_NAME[name].as_range
+    assert low is not None and high is not None
+    return (low, high)
+
+
+MAX_DEPTH: tuple[int, int] = _closed_range("MAX_DEPTH")
+MAX_RESULTS: tuple[int, int] = _closed_range("MAX_RESULTS")
+CONTEXT_LINES: tuple[int, int] = _closed_range("CONTEXT_LINES")
+PATHS_LEN: tuple[int, int] = _closed_range("PATHS_LEN")
+LINES: tuple[int, int] = _closed_range("LINES")

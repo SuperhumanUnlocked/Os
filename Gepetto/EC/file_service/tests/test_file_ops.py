@@ -1066,8 +1066,9 @@ class TestEditFilePurity:
 class TestReductionEvents:
     """BL-128 AP-2: every producer records `reduction.events` at its cut site,
     only when information was provably omitted (D8), and an unreduced result
-    carries no `reduction` key at all. Legacy fields are asserted beside the
-    events only where a D8/D10 fix changed them."""
+    carries no `reduction` key at all. Domain counts are asserted beside the
+    events only where a D8/D10 fix changed them; the legacy truncation flags
+    were removed in AP-3."""
 
     def _events(self, body):
         if not isinstance(body, dict):
