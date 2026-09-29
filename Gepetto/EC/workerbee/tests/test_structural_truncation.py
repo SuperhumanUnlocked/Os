@@ -42,6 +42,8 @@ import json
 
 import pytest
 
+from Gepetto.EC.file_service.file_ops import ClientLimits, FileOperations
+from Gepetto.EC.file_service.path_resolver import resolve
 from Gepetto.EC.workerbee.result_envelope import ProcessingStage
 from Gepetto.EC.workerbee.tool_result_projection import (
     _MAX_RESULTS_CEILING,
@@ -54,27 +56,40 @@ from Gepetto.EC.workerbee.tool_result_projection import (
 
 BUDGET = 12000
 
+# Since BL-128 AP-6 every tool body here is REAL FileOperations output on a tmp
+# tree, flattened as S1's HTTP projection does (`status` + the result dict).
+_OPS = FileOperations()
+_OPEN = ClientLimits(max_lines=0, max_bytes=0)
 
-def _tree_body(nodes: int) -> str:
-    """An access_tree body shaped exactly like file_ops.directory_tree returns:
-    the big list FIRST, the completeness scalars LAST."""
-    return json.dumps({
-        "path": ".",
-        "tree": [
-            {"name": f"entry_{i:04d}", "path": f"dir/entry_{i:04d}", "type": "file",
-             "size": 1024 + i}
-            for i in range(nodes)
-        ],
-        "entry_count": nodes,
-        "max_depth": 3,
-        "max_entries": 1000,
-    }, ensure_ascii=False)
+
+def _write(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+    return path
+
+
+def _s1(result) -> dict:
+    payload = result.to_dict() if hasattr(result, "to_dict") else dict(result)
+    return {"status": "success", **payload}
+
+
+def _touch(root, n, *, prefix="f", ext=".txt"):
+    for i in range(n):
+        _write(root / f"{prefix}{i:04d}{ext}", "x")
+    return root
+
+
+def _tree_body(root, nodes: int) -> str:
+    """A real access_tree body over `nodes` files: the producer puts the big
+    list FIRST and the completeness scalars LAST."""
+    _touch(root, nodes, prefix="entry_" + "p" * 24 + "_")
+    return json.dumps(_s1(_OPS.directory_tree(resolve(root, "."))), ensure_ascii=False)
 
 
 @pytest.fixture(scope="module")
-def b1_body() -> str:
+def b1_body(tmp_path_factory) -> str:
     """A tree body in the 30B-B1 size class (>26 000 chars)."""
-    body = _tree_body(330)
+    body = _tree_body(tmp_path_factory.mktemp("b1"), 330)
     assert len(body) > 26000, f"fixture too small: {len(body)}"
     return body
 
@@ -174,8 +189,8 @@ class TestNoticeIsRenderedFromTheFields:
         """Change the numbers, the sentence changes -- it is derived, not stored."""
         assert render_incomplete_notice(5, 9) != render_incomplete_notice(6, 9)
 
-    def test_absent_when_nothing_was_cut(self) -> None:
-        small = json.dumps({"path": ".", "files": [], "total_items": 0})
+    def test_absent_when_nothing_was_cut(self, tmp_path) -> None:
+        small = json.dumps(_s1(_OPS.list_directory(resolve(tmp_path, "."), _OPEN)))
         env = success_envelope_from_200(small, "access_list", "tc-2", BUDGET)
         lean = llm_tool_content(envelope_to_result(env))
         assert "notice" not in lean
@@ -188,77 +203,65 @@ class TestNoticeIsRenderedFromTheFields:
 # ============================================================================
 
 
-def _search_capped_body(max_results: int) -> dict:
-    """An access_search_content body shaped exactly like
-    file_ops.search_content returns it on a cut: exactly max_results matches in
-    the producer's own match shape, and -- because the producer never counts
-    past its cap -- total_matches None with total_matches_known False. Since
-    BL-128 AP-2 the cut is also recorded as the producer's `reduction` event,
-    which is what the Worker reads."""
-    matches = [
-        {"path": f"pkg/mod_{i:03d}.py", "line_number": i + 1,
-         "line_content": f"    needle = resolve_{i}(context)",
-         "context_before": [f"def handler_{i}(context):", "    # lookup"],
-         "context_after": ["    return needle", ""]}
-        for i in range(max_results)
-    ]
-    return {
-        "path": ".", "query": "needle", "matches": matches,
-        "match_count": max_results, "files_searched": 50, "files_skipped": 2,
-        "total_matches": None, "total_matches_known": False,
-        "reduction": {"events": [{
-            "stage": "tool", "reason": "result_limit", "unit": "matches",
-            "limit": max_results, "delivered": max_results,
-        }]},
-    }
+def _search_capped_body(root, max_results: int) -> dict:
+    """A real access_search_content body cut at `max_results`: the producer
+    never counts past its cap, so total_matches is None and the N+1 match is
+    recorded as its `reduction` event -- which is what the Worker reads."""
+    _write(root / "pkg" / "mod.py", "".join(
+        f"def handler_{i}(context):\n    needle = resolve_{i}(context)\n    return needle\n"
+        for i in range(max_results + 1)
+    ))
+    return _s1(_OPS.search_content(resolve(root, "."), "needle = ", max_results=max_results))
 
 
-_TOOL_BODIES = {
-    "access_tree": {
-        "path": ".", "tree": [{"name": f"n{i}", "path": f"p{i}", "type": "file",
-                               "size": i} for i in range(400)],
-        "entry_count": 400, "max_depth": 3, "max_entries": 1000,
-    },
-    "access_find": {
-        "path": ".", "pattern": "*.py", "type": "any",
-        "matches": [f"some/dir/file_{i:04d}.py" for i in range(700)],
-        "match_count": 700,
-        "reduction": {"events": [{"stage": "tool", "reason": "result_limit",
-                                  "unit": "matches", "limit": 100,
-                                  "delivered": 700}]},
-        "scanned_entries": 1000,
-    },
-    "access_search_content": _search_capped_body(_MAX_RESULTS_CEILING),
-    "access_list": {
-        "path": ".",
-        "files": [{"name": f"f{i}.py", "path": f"f{i}.py", "type": "file",
-                   "size": i} for i in range(300)],
-        "directories": [{"name": f"d{i}", "path": f"d{i}", "type": "directory"}
-                        for i in range(200)],
-        "total_items": 500,
-    },
-    "access_read_multi": {
-        "status": "success",
-        "results": [{"path": f"f{i}.py", "status": "success",
-                     "content": "line\n" * 20} for i in range(120)],
-        "total_requested": 120, "total_success": 120,
-    },
-}
+# Per-tool validity is budget-agnostic, so it runs under a smaller Worker budget
+# and keeps the real fixtures small; each body must still exceed it.
+_VALIDITY_BUDGET = 2000
 
 
-@pytest.mark.parametrize("tool", sorted(_TOOL_BODIES))
+def _tool_body(tool: str, root) -> dict:
+    """A real body per collection tool, larger than _VALIDITY_BUDGET."""
+    if tool == "access_tree":
+        return _s1(_OPS.directory_tree(resolve(_touch(root, 60), ".")))
+    if tool == "access_find":
+        _touch(root, 101, prefix="module_file_", ext=".py")
+        return _s1(_OPS.find(resolve(root, "."), pattern="*.py", type_filter="any",
+                             max_results=100))
+    if tool == "access_search_content":
+        return _search_capped_body(root, _MAX_RESULTS_CEILING)
+    if tool == "access_list":
+        _touch(root, 30)
+        for i in range(20):
+            (root / f"d{i:02d}").mkdir()
+        return _s1(_OPS.list_directory(resolve(root, "."), _OPEN))
+    names = [f"f{i:02d}.py" for i in range(30)]
+    for n in names:
+        _write(root / n, "line\n" * 20)
+    results = [{"status": "success", **_OPS.read_preview(resolve(root, n), 80, _OPEN).to_dict(),
+                "path": n} for n in names]
+    return {"status": "success", "results": results,
+            "total_requested": len(names), "total_success": len(names)}
+
+
+_VALIDITY_TOOLS = ["access_find", "access_list", "access_read_multi",
+                   "access_search_content", "access_tree"]
+
+
+@pytest.mark.parametrize("tool", _VALIDITY_TOOLS)
 class TestPerToolValidity:
-    def test_body_fits_and_stays_valid_json(self, tool: str) -> None:
-        body = json.dumps(_TOOL_BODIES[tool], ensure_ascii=False)
-        assert len(body) > BUDGET, f"{tool} fixture is not over budget"
-        env = success_envelope_from_200(body, tool, "tc", BUDGET)
-        assert len(env.data) <= BUDGET
+    def test_body_fits_and_stays_valid_json(self, tool: str, tmp_path) -> None:
+        body = json.dumps(_tool_body(tool, tmp_path), ensure_ascii=False)
+        assert len(body) > _VALIDITY_BUDGET, f"{tool} fixture is not over budget"
+        env = success_envelope_from_200(body, tool, "tc", _VALIDITY_BUDGET)
+        assert len(env.data) <= _VALIDITY_BUDGET
         json.loads(env.data)
 
-    def test_every_scalar_field_survives(self, tool: str) -> None:
-        original = _TOOL_BODIES[tool]
+    def test_every_scalar_field_survives(self, tool: str, tmp_path) -> None:
+        original = _tool_body(tool, tmp_path)
         body = json.dumps(original, ensure_ascii=False)
-        parsed = json.loads(success_envelope_from_200(body, tool, "tc", BUDGET).data)
+        parsed = json.loads(
+            success_envelope_from_200(body, tool, "tc", _VALIDITY_BUDGET).data
+        )
         for key, value in original.items():
             if isinstance(value, list):
                 continue
@@ -280,20 +283,23 @@ class TestTruncatedSearchContinuation:
     emit -- must yield the hint, and the hint must not advise raising a
     max_results that is already at its ceiling."""
 
-    def test_below_the_ceiling_advises_raising_max_results(self) -> None:
-        body = json.dumps(_search_capped_body(20), ensure_ascii=False)
-        env = success_envelope_from_200(body, "access_search_content", "tc", BUDGET)
+    def test_below_the_ceiling_advises_raising_max_results(self, tmp_path) -> None:
+        body = _search_capped_body(tmp_path, 20)
+        assert body["total_matches"] is None
+        env = success_envelope_from_200(
+            json.dumps(body, ensure_ascii=False), "access_search_content", "tc", BUDGET,
+        )
         assert env.continuation_hint == (
             "Showing 20 matches; the result cap was reached and more exist. "
             "Raise max_results, or narrow path or file_pattern, to see the rest."
         )
 
-    def test_at_the_ceiling_advises_narrowing_only(self) -> None:
+    def test_at_the_ceiling_advises_narrowing_only(self, tmp_path) -> None:
         """The ceiling body is also over the Worker budget, so the chain is
         tool result_limit + Worker structural cut: the tool's count is stated
         as RETURNED and the visible share is stated separately."""
         ceiling = _MAX_RESULTS_CEILING
-        body = json.dumps(_search_capped_body(ceiling), ensure_ascii=False)
+        body = json.dumps(_search_capped_body(tmp_path, ceiling), ensure_ascii=False)
         env = success_envelope_from_200(body, "access_search_content", "tc", BUDGET)
         assert env.processing_stage == ProcessingStage.RAW_TRUNCATED.value
         visible = len(json.loads(env.data)["matches"])
@@ -357,14 +363,15 @@ class TestFitPayloadToBudget:
         assert json.loads(out)["note"] == "z" * 500
 
     def test_result_is_always_parseable_across_budgets(self) -> None:
+        # A generic dict, not a tool body: this pins the shrink algorithm only.
         body = json.dumps({
-            "matches": [f"path/to/file_{i}.py" for i in range(500)],
-            "match_count": 500,
+            "items": [f"path/to/file_{i}.py" for i in range(500)],
+            "item_count": 500,
             "complete": False,
         })
         for budget in (200, 1000, 5000, 20_000):
             parsed = json.loads(fit_payload_to_budget(body, budget))
-            assert parsed["match_count"] == 500
+            assert parsed["item_count"] == 500
             assert parsed["complete"] is False
 
 
@@ -374,24 +381,23 @@ class TestFitPayloadToBudget:
 
 
 class TestSingleFileReads:
-    def _read_body(self, chars: int) -> str:
-        return json.dumps({
-            "content": "x" * chars,
-            "lines_returned": 10,
-            "total_lines": 10,
-        })
+    @staticmethod
+    def _read_body(root, chars: int) -> str:
+        """A real access_read body: 10 lines totalling `chars` chars."""
+        f = _write(root / "f.txt", ("x" * (chars // 10 - 1) + "\n") * 10)
+        return json.dumps(_s1(_OPS.read_file(resolve(root, f.name), _OPEN)))
 
-    def test_content_is_cut_without_an_embedded_notice(self) -> None:
+    def test_content_is_cut_without_an_embedded_notice(self, tmp_path) -> None:
         env = success_envelope_from_200(
-            self._read_body(20_000), "access_read", "tc", BUDGET
+            self._read_body(tmp_path, 20_000), "access_read", "tc", BUDGET
         )
         assert len(env.data) == BUDGET
         assert "NOTICE" not in env.data
         assert env.processing_stage == ProcessingStage.RAW_TRUNCATED.value
 
-    def test_line_metadata_and_hint_survive(self) -> None:
+    def test_line_metadata_and_hint_survive(self, tmp_path) -> None:
         env = success_envelope_from_200(
-            self._read_body(20_000), "access_read", "tc", BUDGET
+            self._read_body(tmp_path, 20_000), "access_read", "tc", BUDGET
         )
         lean = llm_tool_content(envelope_to_result(env))
         assert lean["total_lines"] == 10
@@ -400,9 +406,8 @@ class TestSingleFileReads:
         assert lean["raw_truncated"] is True
         assert lean["notice"].startswith("Result incomplete:")
 
-    def test_small_read_is_untouched(self) -> None:
-        env = success_envelope_from_200(
-            self._read_body(100), "access_read", "tc", BUDGET
-        )
-        assert env.data == "x" * 100
+    def test_small_read_is_untouched(self, tmp_path) -> None:
+        body = self._read_body(tmp_path, 100)
+        env = success_envelope_from_200(body, "access_read", "tc", BUDGET)
+        assert env.data == json.loads(body)["content"]
         assert env.processing_stage == ProcessingStage.RAW.value
