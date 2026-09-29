@@ -201,6 +201,9 @@ def lean_error_message(message: str | None) -> str | None:
 _MAX_RESULTS_CEILING = fileops.MAX_RESULTS[1]
 _MAX_DEPTH_FLOOR, _MAX_DEPTH_CEILING = fileops.MAX_DEPTH
 
+# The entry type a directory node carries (same derivation as the producer).
+_TYPE_DIRECTORY = fileops.FIND_TYPE.values[2]
+
 _READ = "read"              # body = content + line metadata; content is the data
 _COLLECTION = "collection"  # body = JSON object; its top-level lists are the data
 
@@ -215,6 +218,14 @@ class _Chain:
     visible: int | None = None                   # payload items shown after a Worker cut
     # Batch tools: each entry's own chain, keyed by the entry's path, in order.
     per_path: tuple[tuple[str, tuple[fileops.ReductionEvent, ...]], ...] = ()
+    # Reads after a Worker cut: the file line the returned content starts at
+    # and the last line whose text is fully visible -- both exact, else None.
+    first_line: int | None = None
+    last_line: int | None = None
+    # Collections after a Worker cut: top-level directories dropped whole (in
+    # tool order), and batch entries whose results were dropped.
+    dropped: tuple[str, ...] = ()
+    hidden_paths: frozenset[str] = frozenset()
 
     def first(self, reason: str) -> fileops.ReductionEvent | None:
         return next((e for e in self.events if e.reason == reason), None)
@@ -237,6 +248,9 @@ class _Entry:
     lists: tuple[str, ...] = ()
     # Batch tools: the list whose entries each carry their own `reduction`.
     batch_key: str | None = None
+    # Nested collections: the list whose nodes carry `children`, counted
+    # recursively so a Worker cut is stated against every visible node.
+    nested: str | None = None
 
 
 def _int(payload: dict[str, Any], key: str) -> int | None:
@@ -249,6 +263,8 @@ def _int(payload: dict[str, Any], key: str) -> int | None:
 def _read_guide(c: _Chain) -> list[str]:
     if not c.events:
         return []
+    if c.worker_cut is not None:
+        return _read_guide_worker_cut(c)
     facts: list[str] = []
     for e in c.events:
         if e.reason == fileops.REASON_LINE_WINDOW:
@@ -266,16 +282,11 @@ def _read_guide(c: _Chain) -> list[str]:
                 f"Content was cut at the byte limit ({e.delivered} of "
                 f"{e.available} bytes kept)."
             )
-        elif e.reason == fileops.REASON_WORKER_CHAR_BUDGET:
-            facts.append(
-                f"Output was capped at the result limit ({e.delivered} of "
-                f"{e.available} chars shown)."
-            )
-    # Strategy from the WHOLE chain. A byte or Worker cut ends the visible
-    # text mid-window, so a line offset derived from the line window would
-    # point past what the model saw -- no offset is given then.
+    # Strategy from the WHOLE chain. A byte cut ends the visible text
+    # mid-window, so a line offset derived from the line window would point
+    # past what the model saw -- no offset is given then.
     lines = c.first(fileops.REASON_LINE_WINDOW)
-    content_cut = c.first(fileops.REASON_BYTE_LIMIT) or c.worker_cut
+    content_cut = c.first(fileops.REASON_BYTE_LIMIT)
     if c.tool == "access_read":
         # Whole-file read: it takes no range, so point at the bounded tools.
         facts.append(
@@ -299,6 +310,87 @@ def _read_guide(c: _Chain) -> list[str]:
     else:
         facts.append("Request the remaining lines with another access_read_range call.")
     return facts
+
+
+def _read_guide_worker_cut(c: _Chain) -> list[str]:
+    """A Worker cut after (or without) the tool's own reduction (D6): what the
+    tool RETURNED and what is VISIBLE stand in one sentence, so the returned
+    line count can never read as what the model sees. The continuation starts
+    at the visible end -- the last fully visible line, stated only when exact."""
+    w = c.worker_cut
+    assert w is not None
+    clauses: list[str] = []
+    lines = c.first(fileops.REASON_LINE_WINDOW)
+    if lines is not None and lines.delivered is not None and lines.available is not None:
+        if c.tool == "access_read_preview":
+            clauses.append(f"Returned the first {lines.delivered} of {lines.available} lines")
+        elif c.tool == "access_read_tail":
+            clauses.append(f"Returned the last {lines.delivered} of {lines.available} lines")
+        else:
+            clauses.append(
+                f"The line limit returned {lines.delivered} of the "
+                f"{lines.available} existing lines in the requested range"
+            )
+    else:
+        returned = _int(c.payload, "lines_returned")
+        total = _int(c.payload, "total_lines")
+        if returned is not None and total is not None:
+            clauses.append(f"Returned {returned} of {total} lines")
+    byte_cut = c.first(fileops.REASON_BYTE_LIMIT)
+    if byte_cut is not None:
+        clauses.append(
+            f"content was cut at the byte limit ({byte_cut.delivered} of "
+            f"{byte_cut.available} bytes kept)"
+        )
+    visible = f"only {w.delivered} of {w.available} chars are shown"
+    if c.last_line is not None:
+        visible += f" (through line {c.last_line})"
+    clauses.append(visible)
+    sentence = "; ".join(clauses)
+    facts = [sentence[0].upper() + sentence[1:] + "."]
+
+    total_lines = _int(c.payload, "total_lines")
+    if c.last_line is None:
+        if c.tool == "access_read":
+            facts.append(
+                "Use access_read_range or access_read_preview to read a bounded "
+                "section."
+            )
+        else:
+            facts.append("Read a smaller line range with access_read_range to see the rest.")
+    elif c.tool == "access_read_tail" and total_lines is not None and c.first_line is not None:
+        rest = f"Read lines {c.last_line + 1}-{total_lines} with access_read_range"
+        if c.first_line > 1:
+            rest += f"; lines 1-{c.first_line - 1} precede them"
+        facts.append(rest + ".")
+    else:
+        facts.append(f"Continue with access_read_range from line {c.last_line + 1}.")
+    return facts
+
+
+def _read_first_line(tool: str, payload: dict[str, Any]) -> int | None:
+    """The file line the returned content starts at, where the body proves it.
+    A byte cut trims only the end, so the start survives it. access_read_range
+    does not echo its `start`, so its first line is not derivable here."""
+    if tool in ("access_read", "access_read_preview"):
+        return 1
+    if tool == "access_read_tail":
+        returned = _int(payload, "lines_returned")
+        total = _int(payload, "total_lines")
+        if returned is not None and total is not None and 0 < returned <= total:
+            return total - returned + 1
+    return None
+
+
+def _last_visible_line(first_line: int | None, content: str, shown: str) -> int | None:
+    """Last file line whose text is FULLY visible in `shown` (a strict prefix
+    of `content`), or None when not exact. S1 content is universal-newline
+    decoded, so '\\n' is its only terminator; a line whose terminator was the
+    first char cut is still fully visible."""
+    if first_line is None or len(shown) >= len(content):
+        return None
+    complete = shown.count("\n") + (1 if content[len(shown)] == "\n" else 0)
+    return first_line + complete - 1 if complete > 0 else None
 
 
 # -- collections --------------------------------------------------------------
@@ -343,9 +435,12 @@ def _tree_guide(c: _Chain) -> list[str]:
     entries = c.first(fileops.REASON_ENTRY_LIMIT)
     depth = c.first(fileops.REASON_DEPTH_LIMIT)
     out: list[str] = []
+    returned = " returned" if c.worker_cut else ""
     for e in c.events:
         if e is entries:
-            out.append(f"Tree truncated at {e.delivered} entries (entry limit {e.limit}).")
+            out.append(
+                f"Tree truncated at {e.delivered}{returned} entries (entry limit {e.limit})."
+            )
         elif e is depth:
             out.append(
                 f"Directories at depth limit {e.limit} have contents that were "
@@ -392,7 +487,10 @@ def _find_guide(c: _Chain) -> list[str]:
                 )
             else:
                 advice = "Raise max_results, or narrow path or pattern, to see the rest."
-            out.append(f"Find stopped at {e.delivered} matches (result limit). {advice}")
+            returned = " returned" if c.worker_cut else ""
+            out.append(
+                f"Find stopped at {e.delivered}{returned} matches (result limit). {advice}"
+            )
         elif e.reason == fileops.REASON_SCAN_CEILING:
             out.append(
                 f"Find stopped after scanning {e.delivered} entries (scan "
@@ -408,14 +506,17 @@ def _find_guide(c: _Chain) -> list[str]:
     return out
 
 
-def _entry_cut(events: tuple[fileops.ReductionEvent, ...]) -> str:
-    """One entry's cuts as a short parenthetical, in chain order."""
+def _entry_cut(events: tuple[fileops.ReductionEvent, ...], hidden: bool = False) -> str:
+    """One entry's cuts as a short parenthetical, in chain order; an entry the
+    Worker dropped is marked so its returned count cannot read as visible."""
     parts = []
     for e in events:
         if e.reason == fileops.REASON_LINE_WINDOW:
             parts.append(f"{e.delivered} of {e.available} lines")
         elif e.reason == fileops.REASON_BYTE_LIMIT:
             parts.append("cut at the byte limit")
+    if hidden:
+        parts.append("returned but not shown")
     return ", ".join(parts) or "reduced"
 
 
@@ -433,7 +534,9 @@ def _read_multi_guide(c: _Chain) -> list[str]:
     # Guidance sits outside the tool-data budget (D6), so it is bounded here:
     # a 50-path batch must not turn the hint into a second payload.
     named = reduced[:_READ_MULTI_NAMED]
-    listed = "; ".join(f"{path} ({_entry_cut(events)})" for path, events in named)
+    listed = "; ".join(
+        f"{path} ({_entry_cut(events, path in c.hidden_paths)})" for path, events in named
+    )
     if len(reduced) > len(named):
         listed += f"; and {len(reduced) - len(named)} more files"
     return [
@@ -445,15 +548,37 @@ def _read_multi_guide(c: _Chain) -> list[str]:
 def _worker_structural_sentence(entry: _Entry, c: _Chain) -> str | None:
     """The Worker's own cut, stated against what is visible (D6): the tool's
     count describes what it returned, never what survived the budget."""
-    if c.worker_cut is None:
+    w = c.worker_cut
+    if w is None:
         return None
     total = _int(c.payload, entry.count_field) if entry.count_field else None
     if c.visible is not None and total is not None:
-        return (
+        sentence = (
             f"Only {c.visible} of the {total} returned {entry.noun} fit the "
             "result limit and are shown."
         )
-    return "Part of this result was cut to fit the result limit."
+    else:
+        # No item count to state against: the Worker's own measure still is.
+        sentence = (
+            f"Part of this result was cut to fit the result limit ({w.delivered} "
+            f"of {w.available} chars shown)."
+        )
+    if c.dropped:
+        # A dropped directory is where the rest lives; name it so the subtree
+        # call can target it (bounded like the read_multi paths).
+        named = list(c.dropped[:_DROPPED_NAMED])
+        listed = ", ".join(named)
+        if len(c.dropped) > len(named):
+            listed += f" and {len(c.dropped) - len(named)} more"
+        target = "that subdirectory" if len(c.dropped) == 1 else "one of those subdirectories"
+        sentence += (
+            f" Not shown: {listed}; run access_tree on {target} to see its entries."
+        )
+    return sentence
+
+
+# How many dropped directories the structural sentence names before summarizing.
+_DROPPED_NAMED = 5
 
 
 _PROJECTIONS: dict[str, _Entry] = {
@@ -468,9 +593,11 @@ _PROJECTIONS: dict[str, _Entry] = {
     "access_search_content": _Entry(
         _COLLECTION, _search_guide, "match_count", "matches", ("matches",),
     ),
-    # The tree nests its entries, so a top-level count would misstate what
-    # is visible; its Worker cut is stated without numbers.
-    "access_tree": _Entry(_COLLECTION, _tree_guide, "entry_count", "entries"),
+    # The tree nests its entries, so a top-level count would misstate what is
+    # visible: its Worker cut counts every visible node, against entry_count.
+    "access_tree": _Entry(
+        _COLLECTION, _tree_guide, "entry_count", "entries", nested="tree",
+    ),
     "access_find": _Entry(
         _COLLECTION, _find_guide, "match_count", "matches", ("matches",),
     ),
@@ -528,6 +655,29 @@ def _payload_items(body: dict[str, Any], keys: tuple[str, ...]) -> int:
 
 def _all_list_items(body: dict[str, Any]) -> int:
     return sum(len(v) for v in body.values() if isinstance(v, list))
+
+
+def _nested_nodes(nodes: Any) -> int:
+    """Every node of a nested listing, children included."""
+    if not isinstance(nodes, list):
+        return 0
+    return sum(
+        1 + _nested_nodes(n.get("children")) for n in nodes if isinstance(n, dict)
+    )
+
+
+def _dropped_directories(before: Any, after: Any) -> tuple[str, ...]:
+    """Top-level directory nodes present in `before` and absent from `after`,
+    in tool order. The budget shortens only top-level lists, so a directory is
+    either kept with its subtree or dropped whole."""
+    if not isinstance(before, list):
+        return ()
+    kept = {n.get("path") for n in after if isinstance(n, dict)} if isinstance(after, list) else set()
+    return tuple(
+        str(n["path"]) for n in before
+        if isinstance(n, dict) and n.get("type") == _TYPE_DIRECTORY
+        and n.get("path") is not None and n.get("path") not in kept
+    )
 
 
 # Rendered FROM the structured fields, never stored beside them: the numbers
@@ -680,8 +830,13 @@ def success_envelope_from_200(
                 len(shown), len(content),
             )
         events = known + ((char_cut,) if char_cut is not None else ())
+        first_line = _read_first_line(tool_name, payload) if char_cut is not None else None
         hint = (
-            _guidance(entry, _Chain(tool_name, events, payload))
+            _guidance(entry, _Chain(
+                tool_name, events, payload,
+                first_line=first_line,
+                last_line=_last_visible_line(first_line, content, shown),
+            ))
             if tool_events is not None else None
         )
         return make_success_envelope(
@@ -735,12 +890,29 @@ def success_envelope_from_200(
     )
     shown, cut = _budgeted(data, max_result_chars)
     events = known + ((cut,) if cut is not None else ())
-    visible = (
-        _payload_items(json.loads(shown), entry.lists)
-        if cut is not None and entry.lists else None
-    )
+    visible: int | None = None
+    dropped: tuple[str, ...] = ()
+    hidden_paths: frozenset[str] = frozenset()
+    if cut is not None:
+        shown_body = json.loads(shown)
+        if entry.nested:
+            visible = _nested_nodes(shown_body.get(entry.nested))
+            dropped = _dropped_directories(
+                tool_data.get(entry.nested), shown_body.get(entry.nested),
+            )
+        elif entry.lists:
+            visible = _payload_items(shown_body, entry.lists)
+        if entry.batch_key and isinstance(shown_body.get(entry.batch_key), list):
+            kept = {
+                str(item.get("path", "?")) for item in shown_body[entry.batch_key]
+                if isinstance(item, dict)
+            }
+            hidden_paths = frozenset(path for path, _ in per_path if path not in kept)
     hint = (
-        _guidance(entry, _Chain(tool_name, events, payload, visible, tuple(per_path)))
+        _guidance(entry, _Chain(
+            tool_name, events, payload, visible, tuple(per_path),
+            dropped=dropped, hidden_paths=hidden_paths,
+        ))
         if tool_events is not None else None
     )
     return make_success_envelope(

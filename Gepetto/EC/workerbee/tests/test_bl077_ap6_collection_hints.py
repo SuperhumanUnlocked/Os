@@ -28,6 +28,7 @@
 """The Worker projection registry and its event-driven guidance (BL-128 AP-3)."""
 
 import json
+import re
 
 import pytest
 
@@ -319,10 +320,13 @@ class TestWholeChain:
         assert env.reduction_events[1] == _ev(
             "worker_char_budget", "chars", 600, 600, 1000, stage="worker",
         )
+        # BL-128 AP-5: returned and visible in one sentence (live AP-X-2 case 9
+        # read "Showing the first ..." while far fewer lines were visible). The
+        # content has no line break, so no line is fully visible: no offset.
         assert env.continuation_hint == (
-            "Showing the first 80 of 410 lines. Output was capped at the result "
-            "limit (600 of 1000 chars shown). Read a smaller line range with "
-            "access_read_range to see the rest."
+            "Returned the first 80 of 410 lines; only 600 of 1000 chars are "
+            "shown. Read a smaller line range with access_read_range to see the "
+            "rest."
         )
 
     def test_tool_and_worker_event_on_a_collection(self):
@@ -511,4 +515,249 @@ class TestReadMulti:
         assert "file_04.txt" in hint
         assert "file_05.txt" not in hint
         assert "and 45 more files" in hint
+
+    def test_an_entry_the_worker_dropped_is_marked_not_shown(self):
+        """A named entry whose result did not survive the budget must not read
+        as partly VISIBLE: its returned count is marked as not shown."""
+        body = _multi(*[_entry(f"f{i}.txt", _ev("line_window", "lines", 1, 1, 5),
+                               content="x" * 200) for i in range(5)])
+        env = _project(body, "access_read_multi", budget=800)
+        kept = {r["path"] for r in json.loads(env.data)["results"]}
+        assert 0 < len(kept) < 5
+        hint = llm_tool_content(envelope_to_result(env))["continuation_hint"]
+        for i in range(5):
+            label = "1 of 5 lines" if f"f{i}.txt" in kept else "1 of 5 lines, returned but not shown"
+            assert f"f{i}.txt ({label})" in hint
+
+
+# ============================================================================
+# BL-128 AP-5 (D6) -- a Worker cut after a tool reduction: returned AND visible
+# ============================================================================
+
+
+def _numbered(n, width=40, start=1):
+    """n file lines, each ending in '\\n', numbered from `start`."""
+    return "".join(f"line {i:04d} {'w' * width}\n" for i in range(start, start + n))
+
+
+def _last_full_line(content, budget, first=1):
+    """Independent oracle: the last line whose text is complete in the prefix."""
+    shown = content[:budget]
+    complete = shown.count("\n") + (1 if content[budget] == "\n" else 0)
+    return first + complete - 1
+
+
+class TestChainAwareReadGuidance:
+    """MUST 1: after a worker_char_budget event the read guidance states the
+    returned lines and the visible chars in ONE sentence, names the last fully
+    visible line only when exact, and continues from the visible end."""
+
+    def test_preview_states_returned_and_visible_and_continues_from_the_visible_end(self):
+        content = _numbered(500)
+        body = _with(_read(content=content, lines=500, total=1000),
+                     _ev("line_window", "lines", 500, 500, 1000))
+        seen = _model_sees(body, "access_read_preview")
+        last = _last_full_line(content, BUDGET)
+        assert last < 500
+        assert seen["continuation_hint"] == (
+            f"Returned the first 500 of 1000 lines; only {BUDGET} of {len(content)} "
+            f"chars are shown (through line {last}). Continue with "
+            f"access_read_range from line {last + 1}."
+        )
+        # The oracle agrees with what the model actually received.
+        assert seen["data"].split("\n")[last - 1].startswith(f"line {last:04d}")
+
+    def test_a_line_whose_terminator_was_the_first_char_cut_is_fully_visible(self):
+        line = "abcdefghi\n"                       # 10 chars per line
+        content = line * 50
+        body = _with(_read(content=content, lines=50, total=90),
+                     _ev("line_window", "lines", 50, 50, 90))
+        hint = _hint(body, "access_read_preview", budget=39)   # cut right before a '\n'
+        assert "(through line 4)" in hint
+        assert hint.endswith("Continue with access_read_range from line 5.")
+
+    def test_no_fully_visible_line_means_no_line_number_and_no_offset(self):
+        body = _with(_read(content="x" * 5000 + "\n", lines=1, total=3),
+                     _ev("line_window", "lines", 1, 1, 3))
+        hint = _hint(body, "access_read_preview", budget=100)
+        assert "through line" not in hint
+        assert "from line" not in hint
+        assert hint.endswith("Read a smaller line range with access_read_range to see the rest.")
+
+    def test_tail_names_both_unseen_stretches(self):
+        content = _numbered(80, width=200, start=921)
+        body = _with(_read(content=content, lines=80, total=1000),
+                     _ev("line_window", "lines", 80, 80, 1000))
+        hint = _hint(body, "access_read_tail")
+        last = _last_full_line(content, BUDGET, first=921)
+        assert hint == (
+            f"Returned the last 80 of 1000 lines; only {BUDGET} of {len(content)} "
+            f"chars are shown (through line {last}). Read lines {last + 1}-1000 "
+            "with access_read_range; lines 1-920 precede them."
+        )
+
+    def test_range_start_is_not_on_the_body_so_no_line_number_is_invented(self):
+        content = _numbered(500, start=101)
+        body = _with(_read(content=content, lines=500, total=900),
+                     _ev("line_window", "lines", 500, 500, 600))
+        hint = _hint(body, "access_read_range")
+        assert hint == (
+            "The line limit returned 500 of the 600 existing lines in the "
+            f"requested range; only {BUDGET} of {len(content)} chars are shown. "
+            "Read a smaller line range with access_read_range to see the rest."
+        )
+
+    def test_whole_read_with_byte_and_worker_cut_keeps_chain_order(self):
+        content = _numbered(400)
+        body = _with(_read(content=content, lines=700, total=700),
+                     _ev("byte_limit", "bytes", 20000, len(content), 40000))
+        hint = _hint(body, "access_read")
+        last = _last_full_line(content, BUDGET)
+        assert hint == (
+            f"Returned 700 of 700 lines; content was cut at the byte limit "
+            f"({len(content)} of 40000 bytes kept); only {BUDGET} of {len(content)} "
+            f"chars are shown (through line {last}). Continue with "
+            f"access_read_range from line {last + 1}."
+        )
+
+    def test_a_worker_cut_alone_still_states_returned_and_visible(self):
+        content = _numbered(300)
+        hint = _hint(_read(content=content, lines=300, total=300), "access_read")
+        last = _last_full_line(content, BUDGET)
+        assert hint == (
+            f"Returned 300 of 300 lines; only {BUDGET} of {len(content)} chars are "
+            f"shown (through line {last}). Continue with access_read_range from "
+            f"line {last + 1}."
+        )
+
+    @pytest.mark.parametrize("tool", ["access_read_preview", "access_read_tail"])
+    def test_showing_is_never_said_after_a_worker_cut(self, tool):
+        body = _with(_read(content=_numbered(500), lines=500, total=1000),
+                     _ev("line_window", "lines", 500, 500, 1000))
+        assert "Showing" not in _hint(body, tool)
+
+
+class TestChainAwareStructuralGuidance:
+    """MUST 2: a worker_structural_budget cut of a tree names counts (entries
+    kept / entries returned) and a dropped directory as the subtree target;
+    the bare 'Part of this result was cut' sentence is gone."""
+
+    @staticmethod
+    def _live_tree():
+        """The AP-X-2 O-1 shape: a small directory before one holding the rest."""
+        inner = {"name": "inner", "path": "t/a_sub/inner", "type": "directory"}
+        many = [{"name": f"f{i:04d}.txt", "path": f"t/z_many/f{i:04d}.txt",
+                 "type": "file", "size": 1} for i in range(997)]
+        tree = [
+            {"name": "a_sub", "path": "t/a_sub", "type": "directory", "children": [inner]},
+            {"name": "z_many", "path": "t/z_many", "type": "directory", "children": many},
+        ]
+        return _with({"path": "t", "tree": tree, "entry_count": 1000,
+                      "max_depth": 1, "max_entries": 1000},
+                     _ev("depth_limit", "depth", 1),
+                     _ev("entry_limit", "entries", 1000, 1000))
+
+    def test_a_dropped_directory_is_named_with_counts(self):
+        seen = _model_sees(self._live_tree(), "access_tree")
+        assert json.loads(seen["data"])["tree"][0]["path"] == "t/a_sub"
+        assert seen["continuation_hint"] == (
+            "Directories at depth limit 1 have contents that were not listed. "
+            "Tree truncated at 1000 returned entries (entry limit 1000). Run "
+            "access_tree on a subdirectory to see a complete view. Only 2 of the "
+            "1000 returned entries fit the result limit and are shown. Not shown: "
+            "t/z_many; run access_tree on that subdirectory to see its entries."
+        )
+
+    def test_files_dropped_are_counted_without_a_subtree_target(self):
+        tree = [{"name": f"f{i:04d}.txt", "path": f"t/f{i:04d}.txt",
+                 "type": "file", "size": 1} for i in range(1000)]
+        env = _project({"path": "t", "tree": tree, "entry_count": 1000,
+                        "max_depth": 1, "max_entries": 1000}, "access_tree")
+        visible = len(json.loads(env.data)["tree"])
+        assert 0 < visible < 1000
+        assert env.continuation_hint == (
+            f"Only {visible} of the 1000 returned entries fit the result limit "
+            "and are shown."
+        )
+
+    def test_without_an_item_count_the_worker_measure_is_still_stated(self):
+        tree = [{"name": f"f{i:04d}.txt", "path": f"t/f{i:04d}.txt",
+                 "type": "file", "size": 1} for i in range(1000)]
+        env = _project({"path": "t", "tree": tree}, "access_tree")
+        w = env.reduction_events[-1]
+        assert env.continuation_hint == (
+            "Part of this result was cut to fit the result limit "
+            f"({w['delivered']} of {w['available']} chars shown)."
+        )
+
+    def test_the_bare_sentence_never_appears(self):
+        assert not _model_sees(self._live_tree(), "access_tree")[
+            "continuation_hint"
+        ].endswith("Part of this result was cut to fit the result limit.")
+
+
+def _cut_case(tool):
+    """For each registry entry: a body whose chain is [tool event, Worker
+    event], and the count the TOOL returned (in the guidance's own unit)."""
+    rows = [{"path": f"p/m{i:03d}.py", "line_number": i, "line_content": "x" * 120}
+            for i in range(100)]
+    if tool == "access_read":
+        content = _numbered(400)
+        return (_with(_read(content=content, lines=400, total=400),
+                      _ev("byte_limit", "bytes", 20000, len(content), 40000)), 400)
+    if tool in ("access_read_preview", "access_read_tail"):
+        return (_with(_read(content=_numbered(500, width=60), lines=500, total=1000),
+                      _ev("line_window", "lines", 500, 500, 1000)), 500)
+    if tool == "access_read_range":
+        return (_with(_read(content=_numbered(500, width=60), lines=500, total=1000),
+                      _ev("line_window", "lines", 500, 500, 700)), 500)
+    if tool == "access_list":
+        files = [{"name": f"f{i:03d}.py", "path": f"f{i:03d}.py", "type": "file",
+                  "size": i} for i in range(300)]
+        return (_with(dict(_list(returned=300, total=900), files=files),
+                      _ev("entry_limit", "entries", 300, 300, 900)), 300)
+    if tool == "access_search_content":
+        return (_with(dict(_search(100), matches=rows),
+                      _ev("result_limit", "matches", 50, 100)), 100)
+    if tool == "access_find":
+        return (_with(dict(_find(n=300), matches=[f"deep/{'d' * 40}/file_{i:04d}.py" for i in range(300)]),
+                      _ev("result_limit", "matches", 50, 300)), 300)
+    if tool == "access_tree":
+        return (TestChainAwareStructuralGuidance._live_tree(), 1000)
+    if tool == "access_read_multi":
+        return (_multi(*[_entry(f"f{i:02d}.txt", _ev("line_window", "lines", 1, 1, 5),
+                                content="x" * 400) for i in range(60)]), 60)
+    raise AssertionError(f"no cut case for {tool}")
+
+
+def _sentences(text):
+    return [s for s in re.split(r"(?<=\.) ", text) if s]
+
+
+class TestReturnedCountNeverStandsAlone:
+    """MUST 3: for every registry entry and a [tool event, Worker event] chain,
+    no sentence states the tool-returned count as shown, and the returned and
+    visible counts stand together in one sentence -- through the model view."""
+
+    @pytest.mark.parametrize("tool", sorted(PROJECTED_TOOLS))
+    def test_every_entry(self, tool):
+        body, returned = _cut_case(tool)
+        env = _project(body, tool)
+        assert [e["stage"] for e in env.reduction_events][-1] == "worker"
+        assert env.reduction_events[0]["stage"] == "tool"
+        worker = env.reduction_events[-1]
+        if worker["reason"] == "worker_char_budget":
+            visible = worker["delivered"]
+        elif tool == "access_tree":
+            visible = 2
+        else:
+            data = json.loads(env.data)
+            visible = sum(len(v) for v in data.values() if isinstance(v, list))
+        hint = llm_tool_content(envelope_to_result(env))["continuation_hint"]
+        assert "reduction" not in json.dumps(llm_tool_content(envelope_to_result(env)))
+        n, v = re.compile(rf"\b{returned}\b"), re.compile(rf"\b{visible}\b")
+        with_n = [s for s in _sentences(hint) if n.search(s)]
+        assert with_n, hint
+        assert all("Showing" not in s for s in with_n), hint
+        assert any(v.search(s) for s in with_n), hint
 
