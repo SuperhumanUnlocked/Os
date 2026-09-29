@@ -210,7 +210,7 @@ _CATALOG: dict[str, dict[str, Any]] = {
         "parameters": {
             "query": {"type": "string", "description": "Text to search for", **_string_length_bounds("QUERY_LEN")},
             "path": {"type": "string", "description": "Directory to search in", "default": "."},
-            "file_pattern": {"type": "string", "description": "Glob pattern for files, e.g. '*.py'", "default": "*"},
+            "file_pattern": {"type": "string", "description": "Glob pattern for files, matched case-insensitively, e.g. '*.py'", "default": "*"},
             "max_results": {"type": "integer", "description": "Maximum matches to return", "default": 20, **_numeric_bounds("MAX_RESULTS")},
         },
         "required": ["query"],

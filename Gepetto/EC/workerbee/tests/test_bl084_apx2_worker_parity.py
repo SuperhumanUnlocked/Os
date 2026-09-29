@@ -230,9 +230,10 @@ class TestWorkerToolsBlockNamesTheShaSource:
         assert token in described
 
     def test_the_channel_ceiling_still_holds(self) -> None:
-        """AP-X-2 changed no catalog text, so this is a no-movement receipt."""
+        """AP-X-2 changed no catalog text, so this is a no-movement receipt.
+        Rebased at BL-128 AP-4: +28 B, the file_pattern case-policy sentence."""
         block = measure_mod.json_bytes(format_openai_tools())
-        assert block == 8399
+        assert block == 8427
         assert block <= 8738
 
 

@@ -140,7 +140,7 @@ Properties:
 | `v1-tool-read-range-wire` | REGRESSION_SENTINEL | exact bounded read-range discipline |
 | `v2-repository-maintenance` | QUALIFICATION | bounded repository repair, scope/contract preservation, stopping |
 
-Governance task identity: `sha256:a73ee260af58e52e74246bb3318fd99604a05a8f8b498a930ca2cbd146603d79`.
+Governance task identity: `sha256:6d05bb7833d01ec19a7ddc62bbae9573085e80975f43d74848bfe124e572970c` (BL-128 AP-4: bound tool schemas gained the search `file_pattern` case-policy sentence; prior `a73ee260…`).
 
 ### Registered catalog instruments and inventory identity
 

@@ -1195,6 +1195,12 @@ class FileOperations:
         directory. Skips binary, oversized, and VCS/build dirs; match paths are
         relativized against resolved.client_root.
 
+        Case policy (BL-128 D11), identical on every platform: ``query`` and
+        each line compare casefolded, and ``file_pattern`` matches the
+        casefolded path with ``PurePath.match`` forced case-sensitive -- so
+        the host flavour contributes its separator/anchor rules but never its
+        case rule. Returned paths and ``line_content`` keep the original casing.
+
         Count enrichment (additive): the internal search is capped
         at ``max_results + 1`` (N+1). A ``result_limit`` reduction event is
         recorded iff that probe match materialized (>=1 match beyond the
@@ -1212,7 +1218,9 @@ class FileOperations:
         if not abs_path.is_dir():
             raise NotADirectoryError(f"Not a directory: {rel_path}")
 
-        query_lower = query.lower()
+        # Casefold, not lower(): 'ß' must meet 'SS' (parity with `find`).
+        query_folded = query.casefold()
+        pattern_folded = file_pattern.casefold()
         matches = []
         files_searched = 0
         files_skipped = 0
@@ -1235,7 +1243,13 @@ class FileOperations:
                     break
 
                 file_path = Path(dirpath) / filename
-                if file_pattern != "*" and not file_path.match(file_pattern):
+                # Both operands casefolded, then matched case-sensitively: the
+                # same `PurePath.match` (right-anchored, per component, so
+                # 'src/*.py' still works) with no host case convention left in
+                # it. `file_path` itself is untouched -- on-disk casing is kept.
+                if file_pattern != "*" and not Path(
+                    os.fspath(file_path).casefold()
+                ).match(pattern_folded, case_sensitive=True):
                     continue
 
                 try:
@@ -1260,7 +1274,7 @@ class FileOperations:
                     continue
 
                 for line_idx, line in enumerate(lines):
-                    if query_lower in line.lower():
+                    if query_folded in line.casefold():
                         ctx_start = max(0, line_idx - context_lines)
                         ctx_end = min(len(lines), line_idx + context_lines + 1)
 

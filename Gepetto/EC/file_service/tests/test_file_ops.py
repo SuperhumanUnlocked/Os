@@ -835,6 +835,92 @@ class TestSearchContentEnrichment:
         assert r["total_matches_known"] is True
 
 
+class TestSearchContentCaseSemantics:
+    """access_search_content case policy (BL-128 D11), identical on every
+    platform: query and line compare casefolded; file_pattern matches the
+    casefolded path through PurePath.match forced case-sensitive, keeping its
+    right-anchored, per-component semantics. Returned paths and line_content
+    keep their real casing.
+
+    The 'ß' cases are what make these bite on Windows too: the host's own
+    case-insensitive PurePath.match and str.lower() both leave 'ß' != 'ss', so
+    a revert to either fails here, not only on POSIX. Names differ in case
+    pattern, never only in case (see TestFindCaseSemantics)."""
+
+    def setup_method(self):
+        self.temp_dir = tempfile.mkdtemp()
+        self.workspace = Path(self.temp_dir)
+        self.file_ops = FileOperations()
+        (self.workspace / "src").mkdir()
+        (self.workspace / "src" / "Main.PY").write_text("needle\n")
+        (self.workspace / "other").mkdir()
+        (self.workspace / "other" / "util.py").write_text("needle\n")
+        (self.workspace / "NOTES.TXT").write_text("needle\n")
+        (self.workspace / "straße.md").write_text("needle\n", encoding="utf-8")
+        (self.workspace / "prose.txt").write_text(
+            "Hello World\nSTRASSE\nStraße\nneedle\n", encoding="utf-8",
+        )
+
+    def teardown_method(self):
+        shutil.rmtree(self.temp_dir)
+
+    def _search(self, query, file_pattern="*"):
+        return self.file_ops.search_content(
+            _rp(self.workspace, "."), query, file_pattern=file_pattern,
+            max_results=100,
+        )
+
+    def _paths(self, file_pattern):
+        return sorted(m["path"] for m in self._search("needle", file_pattern)["matches"])
+
+    def _lines(self, query):
+        return [m["line_content"] for m in self._search(query, "prose.txt")["matches"]]
+
+    # -- content ---------------------------------------------------------
+
+    def test_ascii_case_is_ignored_and_line_content_keeps_its_casing(self):
+        assert self._lines("hELLO wORLD") == ["Hello World"]
+
+    def test_sharp_s_meets_double_s_both_ways(self):
+        """casefold('ß') == 'ss': one query finds both spellings."""
+        assert self._lines("straße") == ["STRASSE", "Straße"]
+        assert self._lines("STRASSE") == ["STRASSE", "Straße"]
+
+    def test_casefold_hits_where_lower_misses(self):
+        """'STRASSE'.lower() is not in 'straße' -- the pre-D11 str.lower()
+        comparison returned only the first line here."""
+        assert "strasse" not in "Straße".lower()
+        assert self._lines("STRASSE") == ["STRASSE", "Straße"]
+
+    # -- file_pattern ----------------------------------------------------
+
+    def test_lowercase_pattern_matches_mixed_case_file(self):
+        assert self._paths("*.py") == ["other/util.py", "src/Main.PY"]
+        assert self._paths("*.txt") == ["NOTES.TXT", "prose.txt"]
+
+    def test_uppercase_pattern_matches_lowercase_file(self):
+        assert self._paths("UTIL.PY") == ["other/util.py"]
+        assert self._paths("*.TXT") == ["NOTES.TXT", "prose.txt"]
+
+    def test_multi_component_pattern_keeps_right_anchored_semantics(self):
+        """PurePath.match stays per component: 'src/*.py' selects only the file
+        whose parent is src, whatever the casing of either side."""
+        assert self._paths("src/*.py") == ["src/Main.PY"]
+        assert self._paths("SRC/MAIN.py") == ["src/Main.PY"]
+        assert self._paths("other/*.PY") == ["other/util.py"]
+        assert self._paths("*/main.py") == ["src/Main.PY"]
+
+    def test_pattern_casefolds_like_find(self):
+        """The same fold as access_find: 'STRASSE.MD' names 'straße.md'."""
+        assert self._paths("STRASSE.MD") == ["straße.md"]
+
+    def test_non_matching_pattern_still_returns_nothing(self):
+        r = self._search("needle", "*.rs")
+        assert r["matches"] == []
+        assert r["files_searched"] == 0
+        assert _reasons(r) == []
+
+
 class TestCalculateFileHash:
 
     def setup_method(self):

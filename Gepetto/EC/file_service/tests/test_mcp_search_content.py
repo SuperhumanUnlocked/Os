@@ -78,6 +78,19 @@ class TestMCPSearchContent:
         assert result['match_count'] == 1
         assert result['matches'][0]['path'] == 'script.py'
 
+    def test_search_file_pattern_is_case_insensitive(self, mcp_adapter, temp_workspace):
+        """BL-128 D11 over the MCP seam: an upper-case pattern selects a
+        mixed-case file, and the path comes back at its on-disk casing."""
+        (temp_workspace['workspace'] / "Script.Py").write_text("hello world\n")
+
+        create_session(mcp_adapter)
+
+        result = mcp_adapter.handle_search_content("HELLO", file_pattern="*.PY")
+
+        assert result['match_count'] == 1
+        assert result['matches'][0]['path'] == 'Script.Py'
+        assert result['matches'][0]['line_content'] == 'hello world'
+
     def test_search_skips_binary(self, mcp_adapter, temp_workspace):
         """Files with null bytes are skipped."""
         (temp_workspace['workspace'] / "binary.dat").write_bytes(
