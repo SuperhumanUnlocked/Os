@@ -1,11 +1,11 @@
 # Access Service - Fact Sheet
 
 **Component:** Gepetto.EC.FileService  
-**Fact Sheet Version:** v4.0.2
-**Describes Code Version:** `c5764141`
-**Last Updated:** 2026-09-19
+**Fact Sheet Version:** v5.0.0
+**Describes Code Version:** `67014a7d`
+**Last Updated:** 2026-09-29
 **Maintainer:** Mirko Kubin  
-**Status:** Production-Ready (full suite green, 1715 tests)
+**Status:** Production-Ready
 
 ---
 
@@ -13,19 +13,29 @@
 
 ### MCP Tools (Claude Desktop, ChatGPT Desktop)
 
+17 tools. Argument defaults come from the Tool Catalog (`Gepetto/EC/contracts/tool_catalog.py`); read results follow the [read result contract](#read-result-contract).
+
 | Tool | Args | Returns | Mutating |
 |------|------|---------|----------|
-| `access_list` | `path` | `{files, directories, total_items, returned_items, reduction?}` | No |
-| `access_read_preview` | `path, lines=80` | `{content, lines_returned, total_lines, reduction?}` | No |
-| `access_read_tail` | `path, lines=80` | `{content, lines_returned, total_lines, reduction?}` | No |
-| `access_read_range` | `path, start, end` | `{content, lines_returned, total_lines, reduction?}` | No |
-| `access_tree` | `path=".", max_depth=3, exclude_patterns=[]` | `{tree, entry_count, reduction?}` | No |
-| `access_search_content` | `query, path=".", file_pattern="*", max_results=20, context_lines=2` | `{matches, match_count, total_matches, total_matches_known, reduction?}` | No |
-| `access_read_multi` | `paths[], lines=80` | `{results[] (each may carry reduction), total_success}` | No |
+| `access_read` | `path` | read body | No |
+| `access_read_preview` | `path, lines=80` | read body | No |
+| `access_read_tail` | `path, lines=80` | read body | No |
+| `access_read_range` | `path, start, end` | read body | No |
+| `access_read_multi` | `paths[], lines=80, full=false` | `{results[], total_requested, total_success}` | No |
+| `access_list` | `path` | `{path, files, directories, total_items, returned_items, reduction?}` | No |
+| `access_tree` | `path=".", max_depth=3, exclude_patterns=DEFAULT_EXCLUDED_DIRS` | `{path, tree, entry_count, max_depth, max_entries, reduction?}` | No |
+| `access_search_content` | `query, path=".", file_pattern="*", max_results=20, context_lines=2` | `{path, query, matches, match_count, files_searched, files_skipped, total_matches, total_matches_known, reduction?}` | No |
+| `access_find` | `path=".", pattern="*", type="any", max_results=20` | `{path, pattern, type, matches, match_count, scanned_entries, reduction?}` | No |
+| `access_stat` | `path` | `{path, exists, type, size_bytes, modified_at}` | No |
+| `access_poll` | `request_id` | poll outcome of a pending operation (MCP only) | No |
 | `access_write` | `path, content` | `{status: "success"|"pending_confirmation", ...}` | Yes |
 | `access_append` | `path, content` | `{status: "success"|"pending_confirmation", ...}` | Yes |
 | `access_edit` | `path, edits[{old_text, new_text}], dry_run=false` | `{status: "success"|"pending_confirmation", diff}` | Yes |
+| `access_edit_range` | `path, start, end, replacement, base_sha256, dry_run=false` | `{status: "success"|"pending_confirmation", ...}` | Yes |
+| `access_move` | `source_path, destination_path, overwrite=false, dry_run=false` | `{status: "success"|"pending_confirmation", ...}` | Yes |
 | `access_delete` | `path` | `{status: "success"|"pending_confirmation", ...}` | Yes |
+
+`context_lines` and `exclude_patterns` are MCP-only parameters; the Worker channel does not expose them.
 
 **Auth:** External clients with `read_auto_approve=false` require an active session for read operations; sessions are created by operator approval via `/ops/sessions/requests/approve`. Clients with `read_auto_approve=true` bypass the session gate. Write operations resolve per `write_auto_approve`: when True, the tool executes directly and returns `"success"`; when False, it creates a pending request and returns `"pending_confirmation"`.
 
@@ -33,36 +43,32 @@
 
 #### Filesystem Operations (`/access_*`)
 
-| Endpoint | Method | Request | Response | Auth |
+16 endpoints. Every body is status-keyed (`status` first); reads carry the same fields as MCP.
+
+| Endpoint | Method | Request | Response (200) | Auth |
 |----------|--------|---------|----------|------|
-| `/access_list` | POST | `{path}` | `{files, directories}` | IP+ClientID |
-| `/access_read_preview` | POST | `{path, lines}` | `{content, lines_returned, total_lines, reduction?}` | IP+ClientID |
-| `/access_read_tail` | POST | `{path, lines}` | `{content, lines_returned, total_lines, reduction?}` | IP+ClientID |
-| `/access_read_range` | POST | `{path, start, end}` | `{content, lines_returned, total_lines, reduction?}` | IP+ClientID |
-| `/access_tree` | POST | `{path, max_depth, exclude_patterns}` | `{tree, entry_count}` | IP+ClientID |
-| `/access_search_content` | POST | `{query, path, file_pattern, max_results, context_lines}` | `{matches, match_count}` | IP+ClientID |
-| `/access_read_multi` | POST | `{paths, lines}` | `{results[], total_success}` | IP+ClientID |
-| `/access_write` | POST | `{path, content}` | `{request_id}` | IP+ClientID |
-| `/access_append` | POST | `{path, content}` | `{request_id}` | IP+ClientID |
-| `/access_edit` | POST | `{path, edits[{old_text, new_text}], dry_run}` | `{status, diff}` or `{request_id}` | IP+ClientID |
-| `/access_delete` | POST | `{path}` | `{request_id}` | IP+ClientID |
+| `/access_read` | POST | `{path}` | read body | IP+ClientID |
+| `/access_read_preview` | POST | `{path, lines}` | read body | IP+ClientID |
+| `/access_read_tail` | POST | `{path, lines}` | read body | IP+ClientID |
+| `/access_read_range` | POST | `{path, start, end}` | read body | IP+ClientID |
+| `/access_read_multi` | POST | `{paths, lines, full}` | `{status, results[], total_requested, total_success}` | IP+ClientID |
+| `/access_list` | POST | `{path}` | `{status, path, files, directories, total_items, returned_items, reduction?}` | IP+ClientID |
+| `/access_tree` | POST | `{path, max_depth, exclude_patterns}` | `{status, path, tree, entry_count, max_depth, max_entries, reduction?}` | IP+ClientID |
+| `/access_search_content` | POST | `{query, path, file_pattern, max_results, context_lines}` | `{status, path, query, matches, match_count, files_searched, files_skipped, total_matches, total_matches_known, reduction?}` | IP+ClientID |
+| `/access_find` | POST | `{path, pattern, type, max_results}` | `{status, path, pattern, type, matches, match_count, scanned_entries, reduction?}` | IP+ClientID |
+| `/access_stat` | POST | `{path}` | `{status, path, exists, type, size_bytes, modified_at}` | IP+ClientID |
+| `/access_write` | POST | `{path, content}` | write body | IP+ClientID |
+| `/access_append` | POST | `{path, content}` | write body | IP+ClientID |
+| `/access_edit` | POST | `{path, edits[{old_text, new_text}], dry_run}` | write body; `dry_run` → `{status, dry_run: true, ...}` | IP+ClientID |
+| `/access_edit_range` | POST | `{path, start, end, replacement, base_sha256, dry_run}` | write body | IP+ClientID |
+| `/access_move` | POST | `{source_path, destination_path, overwrite, dry_run}` | write body | IP+ClientID |
+| `/access_delete` | POST | `{path}` | write body | IP+ClientID |
+
+**Write body:** `success` → `{status: "success", ...data}`; `pending_confirmation` (HTTP 202) → `{status, request_id, ...data, meta}`; `denied` → 403 with `reason`. HTTP does not run the MCP fast-path poll; the client polls `/ops/pending`.
 
 **Header:** `X-Access-Client-Id: <client_id>` OR `X-Client-Id: <client_id>` (fallback)
 
-#### Result reduction (`reduction`, BL-128)
-
-A read or collection result carries `reduction: {"events": [...]}` **only when information was actually reduced**; an unreduced result has no `reduction` key. MCP and HTTP pass it through unchanged. The type lives in `Gepetto/EC/contracts/domains/fileops.py` (`ReductionEvent`).
-
-| Field | Values |
-|-------|--------|
-| `stage` | `tool` (this service) · `worker` (the Worker's own cut, never on this wire) |
-| `reason` | `line_window` · `byte_limit` · `result_limit` · `entry_limit` · `depth_limit` · `scan_ceiling` · `worker_char_budget` · `worker_structural_budget` |
-| `unit` (optional) | `lines` · `bytes` · `matches` · `entries` · `depth` · `chars` |
-| `limit`, `delivered`, `available` (optional) | non-negative integers; omitted when unknown, never `null` |
-
-Events are listed in the order the cuts occurred, and each needs evidence of omitted eligible information: Search/Find `result_limit` an existing N+1 match; List a total above the cap; Tree `entry_limit` another eligible (non-excluded) entry; Find `scan_ceiling` an unscanned eligible entry; `depth_limit` a boundary directory whose one-level probe found an eligible child (unreadable = no event). A range past EOF is not a reduction. The wire carries facts only -- no continuation advice; `access_read_multi` has no event of its own (its batch ceiling rejects the call), each entry carries its own. The former `truncated`, `truncated_reason`, `truncation_marker` and Search `has_more` fields are removed; counts (`total_items`, `returned_items`, `entry_count`, `match_count`, `total_matches`, `total_matches_known`, `scanned_entries`, `files_skipped`, `lines_returned`, `total_lines`) remain as domain facts.
-
-**Granular action mapping:** Each endpoint passes its specific action (`list`, `read_preview`, `read_tail`, `read_range`, `tree`, `search_content`, `write`, `append`, `edit`, `delete`) to `check_access()`. Read actions resolve against per-client `read_auto_approve`; write actions resolve against `write_auto_approve`.
+**Granular action mapping:** each endpoint passes its specific action (e.g. `list`, `read_preview`, `tree`, `search_content`, `write`, `edit`, `delete`) to `check_access()`. Read actions resolve against per-client `read_auto_approve`; write actions resolve against `write_auto_approve`.
 
 #### Ops Endpoints (`/ops/*`)
 
@@ -85,6 +91,8 @@ Events are listed in the order the cuts occurred, and each needs evidence of omi
 
 **Security:** Ops authz runs via `extract_and_validate_ops_client` — three layers: header (`X-Access-Client-Id`), IP binding, and `MKStore.governance_authorized` lookup against `MK/governance.db`. Actor≠Actor invariant prevents self-approval on `/ops/pending/{id}/approve|reject`.
 
+**`/ops/sessions/self/poll`:** the session anchor is derived server-side as `session:<authenticated_client_id>` and is never wire-supplied. A worker-only slot (e.g. `internal_2`) reaches `/self/poll` but is denied on `/list`, `/revoke`, `/requests*`. It returns a multi-shape body keyed on `outcome` (approved / session_required / denied / rejected / expired) via `routed_poll_to_http`, so it has no `response_model` and is intentionally absent from the DTO-discipline allowlist (`Gepetto/tests/test_dto_discipline.py`). Poll errors: ownership_violation → 403, s1_unavailable → 503, else 500. All other `/ops/*` routes declare a `response_model` from `dtos/ui/*` (`extra="forbid"`).
+
 #### Other Endpoints
 
 | Endpoint | Method | Auth | Purpose |
@@ -93,15 +101,95 @@ Events are listed in the order the cuts occurred, and each needs evidence of omi
 
 ---
 
+## Read result contract
+
+Every read tool answers the same way on MCP and HTTP: the Router shapes one result, both adapters project it with `project_status_body` (`Gepetto/M2/flow/surface_projection.py`). Audit diagnostics are dropped unless `GEPETTO_MCP_DEBUG` is on for an MCP adapter.
+
+### Per-tool result
+
+| Tool | Fields (besides `status`) | Reasons it can emit (tool stage) |
+|------|---------------------------|----------------------------------|
+| `access_read` | `content, lines_returned, total_lines, file_sha256` | `byte_limit` |
+| `access_read_preview` | `content, lines_returned, total_lines, file_sha256` (always `null`) | `line_window`, `byte_limit` |
+| `access_read_tail` | `content, lines_returned, total_lines, file_sha256` (always `null`) | `line_window`, `byte_limit` |
+| `access_read_range` | `content, lines_returned, total_lines, file_sha256` | `line_window`, `byte_limit` |
+| `access_read_multi` | `results[], total_requested, total_success`; each entry = `status`, `path` + the single-read body (`access_read_preview` body; with `full=true` the `access_read` body) or that path's failure body | none of its own; each entry carries its own `reduction` |
+| `access_list` | `path, files[{name, path, type, size}], directories[{name, path, type}], total_items, returned_items` | `entry_limit` |
+| `access_search_content` | `path, query, matches[{path, line_number, line_content, context_before, context_after}], match_count, files_searched, files_skipped, total_matches, total_matches_known` | `result_limit` |
+| `access_tree` | `path, tree[{name, path, type, size (files), children (opened directories)}], entry_count, max_depth, max_entries` | `depth_limit`, `entry_limit` |
+| `access_find` | `path, pattern, type, matches[path], match_count, scanned_entries` | `depth_limit`, `scan_ceiling`, `result_limit` |
+
+`file_sha256` on preview and tail is `null` at every layer: the producer does not hash a partial read, and neither the Router nor the adapters fill it in. Only `access_read` and `access_read_range` (and `read_multi` entries with `full=true`) carry a sha — the `base_sha256` operand of `access_edit_range`.
+
+`total_items`, `returned_items`, `entry_count`, `match_count`, `files_searched`, `files_skipped`, `total_matches`, `total_matches_known`, `scanned_entries`, `lines_returned`, `total_lines`, `max_depth` and `max_entries` are domain facts. `truncated`, `truncated_reason`, `truncation_marker` and Search `has_more` are removed; the only truncation contract is `reduction`.
+
+### `reduction`
+
+A result carries `reduction: {"events": [...]}` **only when at least one event was recorded**; an unreduced result has no `reduction` key (never `null`, never an empty list). The type is `ReductionEvent` in `Gepetto/EC/contracts/domains/fileops.py`.
+
+| Field | Values |
+|-------|--------|
+| `stage` | `tool` (this service) · `worker` (the Worker's own cut, never on this wire) |
+| `reason` | `line_window` · `byte_limit` · `result_limit` · `entry_limit` · `depth_limit` · `scan_ceiling` · `worker_char_budget` · `worker_structural_budget` |
+| `unit` (optional) | `lines` · `bytes` · `matches` · `entries` · `depth` · `chars` |
+| `limit`, `delivered`, `available` (optional) | non-negative integers; omitted when unknown, never `null` |
+
+Events are listed in the order the cuts occurred. The wire carries facts only — no continuation advice. Each event requires evidence that eligible information was omitted:
+
+| Reason | Unit · fields | Evidence |
+|--------|---------------|----------|
+| `line_window` | lines · limit, delivered, available | the client's `max_lines` withheld existing lines (preview/tail: `min(lines, max_lines)`; range: the requested range capped at `max_lines`) |
+| `byte_limit` | bytes · limit, delivered, available | the content exceeded the effective byte cap (client `max_bytes`, or `DEFAULT_BYTE_CEILING` 32 MiB when 0, env `GEPETTO_READ_BYTE_CEILING`); the cut is UTF-8 safe and trims the end |
+| `result_limit` | matches · limit, delivered | an existing match beyond `max_results` (N+1); the total is not measured |
+| `entry_limit` | entries · limit, delivered (+ available for list) | list: `total_items` above the client `max_lines` cap; tree: another eligible (non-excluded) entry beyond the cap |
+| `depth_limit` | depth · limit | a boundary directory whose one-level probe found an eligible child |
+| `scan_ceiling` | entries · limit, delivered | find stopped with an eligible entry unscanned |
+
+### Case policy
+
+- `access_search_content` compares `query` and each line casefolded.
+- `file_pattern` matches the casefolded path with `PurePath.match` forced case-sensitive: case-insensitive on every platform, same right-anchored component semantics (`src/*.py` still selects only files whose parent is `src`).
+- `access_find` matches `pattern` against entry names with `fnmatchcase` on casefolded operands (unchanged).
+- Returned paths and `line_content` keep their on-disk casing. Path resolution itself stays native filesystem semantics.
+
+### Tree
+
+- The entry cap is fixed at 1000 (`max_entries` in the body). It is not a caller parameter on any channel.
+- The walk is level order: every entry at one depth is recorded before any deeper one; entries within a directory are alphabetical. `entry_count` counts every recorded node, nested ones included.
+- Root entries are depth 0. A directory at depth `max_depth` is not opened (no `children` key). Depth probe: one non-recursive listing of such a boundary directory, stopping at the first eligible child (a file or a non-excluded directory). An eligible child → one `depth_limit` event for the result; an empty, excluded-only or unreadable boundary → no event. The walk stops at the entry cap, so boundaries it never reaches are not probed.
+- Default exclusions: `DEFAULT_EXCLUDED_DIRS` = `__pycache__`, `.git`, `node_modules`, `venv`, `.venv` (exact names, not patterns). An excluded directory is neither listed, counted, nor evidence of a cut. An explicit `exclude_patterns` replaces the default entirely (`[]` = exclude nothing).
+
+### Search
+
+- Directories in `DEFAULT_EXCLUDED_DIRS` are not walked.
+- `files_skipped` counts files the search could not cover: larger than 1 MiB, unstat-able, binary (NUL byte in the first 1024 bytes), or unreadable at open. It is coverage information, not a cut, and records no event: `files_skipped > 0` means coverage of those files is unknown, never that the result is complete for them. A file that fails at open was already counted in `files_searched`.
+- `total_matches` is the exact total only when the search finished within `max_results` (`total_matches_known: true`); on a cut it is `null` with `total_matches_known: false` — the service never walks past the cap to count.
+
+### Find
+
+- `result_limit` needs an N+1 match: the walk continues past N until it finds one more match, which is not returned. `scanned_entries` counts the entries actually scanned, the proof entry included, so it can exceed what the returned matches alone would need.
+- The depth limit is fixed (`bounds.MAX_DEPTH[1]` = 10), not a parameter. The scan ceiling is `MAX_SCANNED_ENTRIES` (1000, env `GEPETTO_FIND_MAX_SCANNED_ENTRIES`).
+- Symlinked directories are never followed. Directories in `DEFAULT_EXCLUDED_DIRS` are neither matched nor traversed.
+
+### Read range past EOF
+
+A range reaching past EOF is not a reduction: lines that do not exist were never available. `lines_returned` counts the existing lines delivered (0 when `start` is past EOF) and `total_lines` is the file's line count.
+
+### read_multi
+
+Preview mode routes each path as `read_preview`. `full=true` runs a fail-fast batch pre-flight against `BATCH_BYTE_CEILING` (64 MiB, env `GEPETTO_BATCH_BYTE_CEILING`) and rejects the whole call when it would exceed it (HTTP 413; a denied path → 403) before reading any byte; otherwise each path is read whole. A missing or denied file is a per-entry failure.
+
+---
+
 ## State
 
 **DB:** SQLite `EC/file_service/data/access.db` (ACID, multi-process safe)  
-**Governance DB:** SQLite `MK/governance/data/governance.db` — single source of truth for client slots, identity, trust (read_auto_approve, write_auto_approve, workspace_root, governance_authorized, visible_in_ui). Replaces the retired `MK/policies/clients.yaml` and `EC/file_service/data/client_settings.db`.  
+**Governance DB:** SQLite `MK/governance/data/governance.db` — single source of truth for client slots, identity, trust (read_auto_approve, write_auto_approve, workspace_root, governance_authorized, visible_in_ui).  
 **Sessions:** SQLite-backed in `access.db` (active sessions + workspace_root_revision)  
 **Session Requests:** SQLite-backed in `access.db` (pending approval requests from external clients)  
-**Pending Writes:** SQLite-backed in `access.db` (table `pending_writes`, BL-05X) + payload files (see below)  
+**Pending Writes:** SQLite-backed in `access.db` (table `pending_writes`) + payload files (see below)  
 **Pending Payloads:** `EC/file_service/data/pending_payloads/req_*.txt` (temp files, cleaned on every terminal state — rejected/expired/executed/failed)  
-**Configuration boundary:** no Access-local runtime config file and no local MainHost topology authority. Network topology is a typed projection of canonical `Gepetto.config`; invalid/missing config and campaign-fingerprint mismatch fail startup. Identity/auth/workspace comes from `governance.db`; timing defaults are Access/M² code contracts. Registered process-boundary ENV supplies MCP identity/debug and safety ceilings; it does not redefine shared runtime topology (BL-132 AP-2A retired `service.yaml`).
+**Configuration boundary:** no Access-local runtime config file and no local MainHost topology authority. Network topology is a typed projection of canonical `Gepetto.config`; invalid/missing config and campaign-fingerprint mismatch fail startup. Identity/auth/workspace comes from `governance.db`; timing defaults are Access/M² code contracts. Registered process-boundary ENV supplies MCP identity/debug and safety ceilings; it does not redefine shared runtime topology.
 
 **SQLite Tables (access.db):**
 - `sessions`: client_id, session_id, workspace_root_revision, status, expires_at
@@ -119,7 +207,7 @@ Events are listed in the order the cuts occurred, and each needs evidence of omi
 
 ### Clients (`MK/governance.db.clients`)
 
-Client slots are fixed (7 total) and live in `MK/governance/data/governance.db`. Per-slot configuration is mutable via `/ops/clients/{slot_id}` (PUT) for approval flags and `/ops/clients/{slot_id}/workspace_root` (PUT) for workspace root. The legacy `MK/policies/clients.yaml` was retired in BL-046 Slice 1 E-1.
+Client slots are fixed (7 total) and live in `MK/governance/data/governance.db`. Per-slot configuration is mutable via `/ops/clients/{slot_id}` (PUT) for approval flags and `/ops/clients/{slot_id}/workspace_root` (PUT) for workspace root.
 
 | Slot ID | Type | Typical Use |
 |---------|------|-------------|
@@ -133,13 +221,13 @@ Client slots are fixed (7 total) and live in `MK/governance/data/governance.db`.
 Per-slot flags read from `governance.db.clients`:
 - `read_auto_approve` (bool) — if True, bypasses session gate for read operations
 - `write_auto_approve` (bool) — if True, write/append/edit/delete execute directly; otherwise pending_confirmation
-- `workspace_root` (str, nullable) — per-client filesystem root; there is no global fallback root (the global root and its config block are retired)
+- `workspace_root` (str, nullable) — per-client filesystem root; there is no global fallback root
 - `governance_authorized` (bool) — enables Ops endpoints (`/ops/*`) for this slot
 - `visible_in_ui` (bool) — controls visibility in Governance Panel
 
 Flags are mutated through `GovernanceTooling` (the sole writer for governance.db) — via the `/ops/clients/*` endpoints or the MK admin CLI. Changes apply to new operations only (INV-4).
 
-### Configuration Sources (BL-132 AP-2A — `service.yaml` fully retired)
+### Configuration Sources
 
 There is no Access-local runtime config file. Access still has legitimate
 domain-local and process-boundary configuration; every value has one named
@@ -152,6 +240,7 @@ owner:
 | Session TTL (240 min) | `Gepetto.M2.identity.session_manager.SessionManager` default `timeout_minutes` |
 | Confirmation timeout (60 min) | `Gepetto.M2.flow.confirmation_hub.DEFAULT_CONFIRMATION_TIMEOUT_MINUTES` |
 | Stale-approved grace (300 s) | `Gepetto.EC.file_service.pending_maintenance.DEFAULT_STALE_APPROVED_GRACE_SECONDS` |
+| Default traversal exclusions | `Gepetto.EC.contracts.domains.fileops.DEFAULT_EXCLUDED_DIRS` (Catalog default and all three walks derive from it) |
 
 | Process/domain input | Owner and lifetime |
 |-------|-------|
@@ -162,11 +251,11 @@ owner:
 | `config/claude_desktop_mcp.json.template` | Host-launch template for machine-local MCP client configuration; not an Access runtime config source |
 | `AccessService(config_dir=...)` | Legacy-named dependency-injection seam that relocates the Access data tree for tests; it loads no config file. `config_dir` and `mk_db_path` each accept a `str` or a `Path`, and `None` — the default — means the production tree. `create_app()` takes the same two, same meaning. |
 
-The production bind is therefore `services.access.host` — loopback `127.0.0.1` today, not the wildcard the retired file carried.
+The production bind is therefore `services.access.host` — loopback `127.0.0.1` today.
 
-Ops routes (`/ops/*`) are mounted unconditionally, which is what the production app always did; the retired `http.ops.enabled` flag never gated it. Authorization is unchanged and enforced per request.
+Ops routes (`/ops/*`) are mounted unconditionally. Authorization is enforced per request.
 
-**Identity/auth (BL-062 AP-4):** the auth gate resolves identity from `governance.db` `client_bindings` (internal = `ip_allowlist`, external/MCP = `process_anchor` via `ACCESS_ADAPTER_ANCHOR`). Provision via `python -m Gepetto.MK.governance apply-topology`.
+**Identity/auth:** the auth gate resolves identity from `governance.db` `client_bindings` (internal = `ip_allowlist`, external/MCP = `process_anchor` via `ACCESS_ADAPTER_ANCHOR`). Provision via `python -m Gepetto.MK.governance apply-topology`.
 
 ---
 
@@ -203,7 +292,7 @@ Request → check_access(client_id, action, path)
 4. allow
 ```
 
-Decision flow uses a single governance source (governance.db via MKStore) for all per-client flags. No zone policy layer (PolicyEngine retired in BL-051 AP-11a). Auto-approval is a binary per-slot decision; granularity per action is achieved through separate read/write flags.
+Decision flow uses a single governance source (governance.db via MKStore) for all per-client flags. There is no zone policy layer. Auto-approval is a binary per-slot decision; granularity per action is achieved through separate read/write flags.
 
 ---
 
@@ -233,6 +322,8 @@ Decision flow uses a single governance source (governance.db via MKStore) for al
 - Edit dry_run MUST NOT create pending request (preview only)
 - Delete MUST NOT support directories (files only)
 - Append requires existing file (denied otherwise)
+- A `ReductionEvent` MUST mean evidenced omitted eligible information; reaching a cap exactly, a range past EOF, an excluded next entry or an unreadable depth boundary records no event
+- `reduction` MUST be absent when no event was recorded, and MUST travel unchanged through Router, MCP and HTTP; this service never emits a `worker`-stage event
 
 ---
 
@@ -249,6 +340,8 @@ Decision flow uses a single governance source (governance.db via MKStore) for al
 - **Append requires existing file** → Append to non-existent file = denied
 - **Ops endpoints require `governance_authorized`** → Layer 3 check in `extract_and_validate_ops_client`; not all slots may access `/ops/*`
 - **MCP uses module invocation** → `python -m Gepetto.EC.file_service.adapters.mcp_adapter` with `PYTHONPATH=D:\Gepetto_Os` and `ACCESS_CLIENT_ID=<slot_id>`
+- **Unknown request fields are ignored** → e.g. `max_entries` sent to `/access_tree` is dropped silently (200); the tree cap stays 1000
+- **`file_sha256` on preview/tail is `null`** → only a whole read or a range read yields the edit operand
 
 ---
 
@@ -257,18 +350,15 @@ Decision flow uses a single governance source (governance.db via MKStore) for al
 ```powershell
 # Module test suite (component-scoped)
 cd D:\Gepetto_Os
-uv run --frozen --no-sync python -m pytest Gepetto\EC\file_service -v
-
-# Full repo suite — baseline 1715 tests green (master.md §3)
-uv run --frozen --no-sync python -m pytest Gepetto\config\tests Gepetto\EC Gepetto\M2 Gepetto\persistence\tests Gepetto\MK Gepetto\tests -v --basetemp=D:\Temp\pytest-manual
+$env:PYTHONPATH = "D:\Gepetto_Os"
+.\.venv\Scripts\python.exe -m pytest Gepetto\EC\file_service -q
 
 # HTTP smoke tests
 curl.exe -s http://127.0.0.1:8100/health | python -m json.tool
 curl.exe -s -H "X-Access-Client-Id: internal_0" http://127.0.0.1:8100/ops/clients | python -m json.tool
 curl.exe -s -X POST -H "Content-Type: application/json" -H "X-Access-Client-Id: internal_0" -d '{"path": "Gepetto"}' http://127.0.0.1:8100/access_list | python -m json.tool
 ```
-Basetemp authority is master.md §3 (lane-private names); the value above is the lane-1 example.
-
+Plan-bound gates and basetemp authority: master.md §6.
 
 ---
 
@@ -277,14 +367,15 @@ Basetemp authority is master.md §3 (lane-private names); the value above is the
 ```
 Gepetto/EC/file_service/                # S1: File Operations
 ├── access_service.py                   # Core + Gatekeeper (check_access)
-├── file_ops.py                         # File operations + limits + edit logic
+├── file_ops.py                         # File operations + limits + edit logic + reduction events
+├── bounds.py                           # Catalog bounds re-export + process-boundary safety ceilings
 ├── write_executor.py                   # Write/append/edit/delete execution
 ├── adapters/
-│   ├── mcp_adapter.py                  # MCP stdio (FastMCP) — 15 tools
+│   ├── mcp_adapter.py                  # MCP stdio (FastMCP) — 17 tools
 │   ├── http_adapter.py                 # FastAPI (port 8100) — app + middleware
-│   ├── http_common.py                  # Shared HTTP helpers (extract_client_id, decision_to_http, ops authz)
+│   ├── http_common.py                  # Shared HTTP helpers (extract_client_id, decision_to_http, ops authz, routed → HTTP)
 │   ├── http_deps.py                    # FastAPI dependency injection
-│   ├── http_endpoints_fileops.py       # /access_* endpoints (11)
+│   ├── http_endpoints_fileops.py       # /access_* endpoints (16)
 │   ├── http_endpoints_ops_pending.py   # /ops/pending/* (4 endpoints)
 │   ├── http_endpoints_ops_sessions.py  # /ops/sessions/* (6 endpoints, incl. worker-self /self/poll)
 │   └── http_endpoints_ops_clients.py   # /ops/clients/* (4 endpoints incl. workspace_root + preview)
@@ -300,59 +391,9 @@ Gepetto/EC/file_service/                # S1: File Operations
 └── tests/
 ```
 
-**Governance layer:** `M2/` (SessionManager, ConfirmationHub) and `MK/governance/` (MKStore, GovernanceTooling, governance.db) are separate components — see M² and MK Governance Fact Sheets. The retired PolicyEngine (BL-051 AP-11a) was removed; zone-based policy enforcement no longer applies.
-
----
-
-## Recent Changes
-
-### BL-075 — Worker Read-Session Approval over HTTP (Repair)
-
-- New endpoint `GET /ops/sessions/self/poll`: lets a local worker poll the
-  status of its OWN pending read-session after an HTTP 202 (`session_required`).
-  The session anchor is derived server-side as `session:<authenticated_client_id>`
-  and is never wire-supplied — Anti-IDOR by construction.
-- **Auth exception:** gated on `worker_authorized` (header → IP → capability),
-  NOT the governance_authorized Ops gate that fronts the other `/ops/sessions/*`
-  management routes. A worker-only slot (e.g. `internal_2`) can reach `/self/poll`
-  but is still denied on `/list`, `/revoke`, `/requests*`.
-- **Class-C endpoint (deliberate):** returns a multi-shape body keyed on
-  `outcome` (approved / session_required / denied / rejected / expired) via the
-  `routed_poll_to_http` mapper + `JSONResponse`, mirroring the fileops
-  `/access_*` reads rather than the DTO-typed management routes. It therefore
-  has NO `response_model` and is intentionally absent from the DTO discipline
-  allowlist (`Gepetto/tests/test_dto_discipline.py`). Poll-error mapping:
-  ownership_violation → 403 (Anti-IDOR), s1_unavailable → 503, else 500.
-
-### BL-05W — Legacy Profile-Binding Retire (2026-05-11)
-
-- Dropped `governance.db.clients.active_profile_id` column (Migration 005). Static client→profile binding model retired; runtime lifecycle lives in `registry.db.runtime_instances.runtime_status` since BL-046 Slice 2 + BL-051.
-- Test impact: 1732 → 1715.
-
-### BL-05Y — UI DTO Contract Normalization (2026-05-11)
-
-- 18 wrapper DTOs introduced for S1 ops endpoints (`/ops/clients/*`, `/ops/pending/*`, `/ops/sessions/*`). All endpoints now declare `response_model=...` for OpenAPI typing.
-- DTOs live in `dtos/ui/governance.py` and `dtos/ui/sessions.py`. Owned by S1 (despite the routers being physically in M² in earlier iterations).
-- `extra="forbid"` discipline across all DTOs: Domain-to-DTO drift fails loud rather than silently dropping fields.
-- AP-4 DTO discipline hook (`Gepetto/tests/test_dto_discipline.py`, AST-based) verifies every Class-A endpoint has a `response_model` pointing to `Gepetto.EC.file_service.dtos.ui.*`. 27 endpoints + 1 count guard.
-
-### BL-051 — Per-Client Workspace Roots, PolicyEngine Retire (2026-05-08)
-
-- Per-client `workspace_root` (AP-6): each slot has its own filesystem root, mutable via `/ops/clients/{slot_id}/workspace_root`. Side-effects scoped to the target slot only.
-- `WorkspaceRootChangePreviewDTO` and the preview endpoint (`POST /ops/clients/{slot_id}/workspace_root/preview`) expose exactly which sessions / pending requests / session requests would be invalidated.
-- PolicyEngine retired (AP-11a): zone-based policy layer removed; governance reduced to per-slot `read_auto_approve` / `write_auto_approve` flags from `governance.db`.
-- AccessDecision diagnostic fields (AP-10.5b): `resolved_path`, `client_workspace_root`, `requested_path_kind`, `approval_mode`, `approval_outcome` flow through to HTTP responses and MCP results.
-- Session and pending state per-slot invalidation: workspace root change cleans only the affected slot, not the global pool.
-
-### BL-046 — Governance.db Consolidation (2026-04-26)
-
-- `MK/policies/clients.yaml` retired (Slice 1 E-1). Client state — identity, trust, boundary — lives in `MK/governance/data/governance.db` as the single source of truth.
-- `client_settings.db` (AD-3.15) absorbed into `governance.db`: confirmation modes simplified to `read_auto_approve` / `write_auto_approve` booleans on `clients` table.
-- `GovernanceTooling` introduced as the sole writer to `governance.db`. All other code (including S1) reads via `MKStore`.
-- Ops authorization layer 3 (`MKStore.governance_authorized`) replaces the earlier `clients.yaml` visible/approve allowlists.
+The reduction contract (`ReductionEvent`, vocabulary, `DEFAULT_EXCLUDED_DIRS`) lives in `Gepetto/EC/contracts/domains/fileops.py`. **Governance layer:** `M2/` (SessionManager, ConfirmationHub, OperationRouter) and `MK/governance/` (MKStore, GovernanceTooling, governance.db) are separate components — see the M² and MK Governance Fact Sheets.
 
 ---
 
 **Maintainer:** Mirko Kubin  
-**Contributors:** ChatGPT (Triangle Review), Claude (Implementation), Gemini (Review)  
-**Last Review:** 2026-05-12 (BL-053 AP-I-9)
+**Contributors:** ChatGPT (Triangle Review), Claude (Implementation), Gemini (Review)

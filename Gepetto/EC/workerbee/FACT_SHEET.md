@@ -1,9 +1,9 @@
 # S5 Worker Bee - Fact Sheet
 
 **Component:** Gepetto.EC.WorkerBee  
-**Fact Sheet Version:** v1.0.2
-**Describes Code Version:** `c5764141`  
-**Last Updated:** 2026-09-19
+**Fact Sheet Version:** v2.0.0
+**Describes Code Version:** `67014a7d`  
+**Last Updated:** 2026-09-29
 **Maintainer:** Mirko Kubin  
 **Status:** Production-Ready
 
@@ -68,15 +68,15 @@ RECEIVE → Preflight → LOOP (LLM → Tools → Stagnation) → TERMINATE → 
 
 | Component | Purpose |
 |-----------|---------|
-| `worker_loop.py` | Orchestration only: turn loop, mutable turn state, terminations, think tracking (transport extracted 2026-07-10, BL-097 slice) |
+| `worker_loop.py` | Orchestration only: turn loop, mutable turn state, terminations, think tracking |
 | `llm_client.py` | One OpenAI-compatible LLM HTTP request (`call_llm`, injectable `post_fn`) |
 | `tool_executor.py` | Tool HTTP execution: endpoint resolve, 200/202 dispatch, one-time read reissue |
 | `approval_polling.py` | Write/read approval polling → typed `ApprovalDecision`; owns poll constants + `ACCESS_CLIENT_ID` |
-| `tool_result_projection.py` | Pure projection: one tool-name registry (9 read tools) consuming S1 `reduction.events`, event-chain guidance, tool-data budget, governance stripping, lean LLM content |
+| `tool_result_projection.py` | Pure projection: one tool-name registry (9 read tools) consuming S1 `reduction.events`, event-chain guidance, tool-data budget, governance stripping, lean LLM content (see [Tool-result projection](#tool-result-projection)) |
 | `tool_decode.py` | Failure decode funnel (`decode_tool_failure`, `decode_poll_failure` → FailureClass) |
 | `loop_control.py` | Loop budgets / strike logic (`LoopControlState` + decision DTO) |
 | `preflight.py` | S1 health, runtime health + model loaded, bootstrap budget (AD-3.10) |
-| `tool_schema.py` | Two-layer schema: canonical tool defs + OpenAI Function Calling formatter (11 tools, write-tool set) |
+| `tool_schema.py` | Two-layer schema: canonical tool defs + OpenAI Function Calling formatter (16 worker tools from the Tool Catalog, write-tool set) |
 | `turn_degeneration.py` | Detects stuck loops: identical calls (3x), consecutive errors (3x), empty turns (2x) |
 | `result_envelope.py` | Domain contracts: ToolResultEnvelope (AD-3.3 pipeline), WorkerResult, GovernanceBundle, error taxonomy |
 | `http_adapter.py` | FastAPI service (port 8300), Pydantic→domain conversion |
@@ -88,8 +88,59 @@ RECEIVE → Preflight → LOOP (LLM → Tools → Stagnation) → TERMINATE → 
 - S5 does **NOT** call back to M² during execution
 - Governance fields (`client_id`) injected at tool execution, never in LLM messages
 - Think blocks extracted and tracked (metadata always, content debug-only)
-- Tool results processed through AD-3.3 pipeline: one projection registry reads the S1 `reduction.events`, budgets tool data only (12,000 chars; `reduction` and guidance are outside it), appends its own `worker_char_budget` / `worker_structural_budget` event only after an actual removal, and derives `continuation_hint` from the whole event chain within the Tool Catalog bounds (BL-128)
+- Tool results processed through the AD-3.3 pipeline: `tool_executor` hands every S1 200 body to `success_envelope_from_200`; `worker_loop` puts `llm_tool_content(envelope_to_result(...))` into the messages array (see [Tool-result projection](#tool-result-projection))
 - Write operations: HTTP 202 → blocking poll on `/ops/pending/{request_id}` (AD-3.17)
+
+---
+
+## Tool-result projection
+
+`tool_result_projection.py` turns one S1 200 body into the envelope (full, for the log) and the lean model view. It is pure: no HTTP, no loop import.
+
+### Registry
+
+- One tool-name registry, `_PROJECTIONS`, with 9 entries: `access_read`, `access_read_preview`, `access_read_tail`, `access_read_range`, `access_read_multi`, `access_list`, `access_search_content`, `access_tree`, `access_find`. Membership is the key set (`PROJECTED_TOOLS`); there is no second tool list.
+- A tool outside the registry (or a non-JSON body) is passed through with the S1 governance wrapper stripped, budgeted, and given no guidance.
+- The producer's `reduction` is read, validated against `ReductionEvent`, and consumed: it is never forwarded to the model. A malformed chain is not read in part — the result gets no guidance. `read_multi` consumes each entry's `reduction` and states the batch once.
+- The wire is truth; guidance (`continuation_hint`) is Worker assistance derived from the event chain, the tool's domain counts, the Tool Catalog bounds and what is actually visible. It is output only and never parsed.
+
+### Budget
+
+- The per-result budget is the bundle's `limits.max_single_tool_result_chars` (default 12,000). It counts tool data only; `reduction`, guidance and the notice sit outside it.
+- Reads: the file content is the data. Content over budget is cut to the budget and a `worker_char_budget` event (unit chars, limit, delivered, available) is appended after the tool's events.
+- Collections: the body minus `reduction` and the governance wrapper is the data. Over budget, every top-level list loses the same fraction from the end (a list kept at all keeps at least one element) until the serialized body fits; scalars always survive. A `worker_structural_budget` event is appended only when items were actually removed — a body whose scalars alone exceed the budget is handed over whole, with no event.
+- Nested lists are not shrunk: a tree keeps or drops each top-level node with its whole subtree.
+
+### Guidance
+
+Without a Worker cut:
+
+| Tool | Wording (from the events) |
+|------|---------------------------|
+| read_preview | "Showing the first N of M lines." + "Continue with access_read_range from line N+1." |
+| read_tail | "Showing the last N of M lines." + "Lines 1-(M-N) precede them; read them with access_read_range." |
+| read_range | "The line limit returned N of the M existing lines in the requested range." + "Request the remaining lines with another access_read_range call." |
+| byte cut (any read) | "Content was cut at the byte limit (X of Y bytes kept)." — no line offset; `access_read` points at access_read_range / access_read_preview |
+| list | "Showing N of M entries; the listing was capped. List a subdirectory to see the rest." |
+| search | "Showing N matches; the result cap was reached and more exist." + raise `max_results` or narrow — at `MAX_RESULTS[1]` (100) narrowing only |
+| tree | entry cut: "Tree truncated at N entries (entry limit L)."; depth cut: "Directories at depth limit D have contents that were not listed."; both → subtree only; depth only → raise `max_depth` below 10, else "already at its maximum"; entry only → lower `max_depth` above 0, else subtree |
+| find | result cut: "Find stopped at N matches (result limit)." + raise / narrow (ceiling-aware); scan cut: narrow path; depth: "…that depth limit is fixed. Run access_find on a subdirectory…" |
+| read_multi | "Partly read: path (cuts); … and K more files. Read the rest of each with access_read_range or access_read_preview." — at most 5 paths named |
+
+After a Worker cut the returned count is never presented as visible:
+
+- **Reads:** one sentence — "Returned the first/last N of M lines" (range: "The line limit returned …"; no line window: "Returned N of M lines"), then any byte cut, then "only V of N chars are shown (through line L)". `L` is the last fully visible line, stated only when exact: the first content line is 1 for read/preview and `total_lines − lines_returned + 1` for tail; `access_read_range` does not echo its start, so `L` is omitted. The continuation starts at `L+1` (tail also names lines `1-(F−1)`); without `L` it is "Read a smaller line range…" (read: the bounded-section sentence).
+- **Collections:** the tool sentence says "Returned …" / "… returned …" instead of "Showing", followed by "Only V of the N returned <items> fit the result limit and are shown." Tree counts every visible node against `entry_count` and names top-level directories dropped whole (at most 5, then "and K more") as the next `access_tree` target. read_multi marks a named entry whose result was dropped "returned but not shown".
+- Guidance never names a parameter the tool does not expose (`max_entries`, Find depth), a value outside the Catalog bounds, or an offset the body does not prove.
+
+### Model view
+
+`llm_tool_content` carries `status`, `data` (governance wrapper stripped), for reads `lines_returned`, `total_lines`, `line_truncated`, `content_char_truncated`, `file_sha256` (only when non-null), `continuation_hint` for every registry tool that has one, and — when the Worker cut — `raw_truncated`, `original_chars`, `delivered_chars` and the notice "Result incomplete: D of O chars delivered. Narrow the scope and fetch again." It never carries `reduction`. Errors carry `error_type`, compact `message`, typed failure fields and `retryable`.
+
+### Evidence and observability
+
+- Worker behaviour is proven only through `envelope_to_result → llm_tool_content`: assertions on the envelope alone can pass while the model never sees the field.
+- The full chain (tool events, then the Worker's) lives on `ToolResultEnvelope.reduction_events` and stays out of `envelope_to_result`, so it is not in `tool_call_log` or the Worker log; `tool_call_log` carries `processing_stage`, `original_chars` and `delivered_chars`. End-to-end observation of the chain belongs to BL-127.
 
 ---
 
@@ -104,10 +155,10 @@ RECEIVE → Preflight → LOOP (LLM → Tools → Stagnation) → TERMINATE → 
 wins over the startup projection. Static hydration verifies the Bootstrap
 campaign fingerprint when supplied.
 
-The former `execution_profiles.yaml`, loader/model, startup load, and static
-`--max-model-len` preflight are retired. `result_envelope.resolve_context_budget()`
-is the sole Worker ceiling resolver. It consumes the governed `context_limit`
-and M²'s RUNNING-only `runtime_context_ceiling`; no Worker launch copy remains.
+`result_envelope.resolve_context_budget()` is the sole Worker ceiling resolver.
+It consumes the governed `context_limit` and M²'s RUNNING-only
+`runtime_context_ceiling`; there is no Worker-local execution-profile file and
+no launch-time `--max-model-len` copy.
 
 ---
 
@@ -130,6 +181,8 @@ and M²'s RUNNING-only `runtime_context_ceiling`; no Worker launch copy remains.
 - Tool results MUST pass through AD-3.3 pipeline
 - `continuation_hint` is Worker assistance, not wire truth: generated from the reduction chain, output only, never parsed; it names only parameters the tool exposes, in range, and invents no line offset
 - `reduction` is consumed, never forwarded to the model; the full chain (tool events, then the Worker's) is kept on `ToolResultEnvelope.reduction_events` and stays out of `envelope_to_result`
+- A Worker event is appended only after an actual removal, and always after the tool's events; the tool's events are never rewritten
+- After a Worker cut, guidance never presents the tool's returned count as what is visible
 - All termination paths MUST produce a WorkerResult (never raise)
 - `client_id` MUST be injected at S1 tool calls, not in LLM messages
 - Write operations MUST poll for approval (AD-3.17), never auto-execute
@@ -143,6 +196,7 @@ and M²'s RUNNING-only `runtime_context_ceiling`; no Worker launch copy remains.
 - **Stagnation detection** — kills loop on 3x identical / 3x errors / 2x empty
 - **`llm_endpoint` per-request** — M² passes dynamic endpoint from Registry; overrides startup default
 - **Bootstrap budget** — 12000 chars combined (system_prompt + pre_task_context), AD-3.10
+- **Tool-result budget ≠ bootstrap budget** — the 12,000-char tool budget comes from the bundle per request and counts tool data only
 
 ---
 
@@ -171,16 +225,17 @@ Gepetto/EC/workerbee/
 ## Start
 
 ```powershell
-cd D:\Gepetto_Os\Gepetto
+cd D:\Gepetto_Os
 $env:PYTHONPATH = "D:\Gepetto_Os"
-uv run --locked python -m Gepetto.EC.workerbee.http_adapter
+.\.venv\Scripts\python.exe -m Gepetto.EC.workerbee.http_adapter
 ```
 
 ## Test/Smoke
 
 ```powershell
 cd D:\Gepetto_Os
-uv run --locked python -m pytest Gepetto\EC\workerbee\tests\ -v
+$env:PYTHONPATH = "D:\Gepetto_Os"
+.\.venv\Scripts\python.exe -m pytest Gepetto\EC\workerbee\tests -q
 
 curl http://127.0.0.1:8300/health
 ```
