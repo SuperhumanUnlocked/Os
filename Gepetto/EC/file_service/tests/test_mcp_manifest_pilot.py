@@ -151,6 +151,10 @@ from Gepetto.EC.workerbee.tool_schema import CANONICAL_TOOLS
 # BL-128 AP-4 (WO-4-B) rebases it by ONE declared description, no shape:
 # access_search_content.file_pattern states its case policy (D11). The schema
 # fingerprint moves with it, by design.
+#
+# BL-128 AP-7 (WO-7-B) rebases one declared default, no shape: access_tree's
+# exclude_patterns default gained ".venv" (one source,
+# fileops.DEFAULT_EXCLUDED_DIRS). The schema fingerprint moves with it.
 _BASELINE_JSON = r"""
 {
   "access_append": {"annotations": {"destructiveHint": false, "idempotentHint": false, "openWorldHint": false, "readOnlyHint": false, "title": null}, "description": "Append content to the end of an existing file.", "inputSchema": {"additionalProperties": false, "properties": {"content": {"description": "Content to append", "type": "string"}, "path": {"description": "Relative path of the file to append to", "type": "string"}}, "required": ["path", "content"], "type": "object"}},
@@ -168,7 +172,7 @@ _BASELINE_JSON = r"""
   "access_read_tail": {"annotations": {"destructiveHint": null, "idempotentHint": null, "openWorldHint": false, "readOnlyHint": true, "title": null}, "description": "Read the last N lines of a file (default 80).", "inputSchema": {"additionalProperties": false, "properties": {"lines": {"default": 80, "description": "Number of lines to read", "maximum": 500, "minimum": 1, "type": "integer"}, "path": {"description": "Relative path to the file", "type": "string"}}, "required": ["path"], "type": "object"}},
   "access_search_content": {"annotations": {"destructiveHint": null, "idempotentHint": null, "openWorldHint": false, "readOnlyHint": true, "title": null}, "description": "Search file contents for a text pattern (grep-like); binary files are skipped.", "inputSchema": {"additionalProperties": false, "properties": {"context_lines": {"default": 2, "description": "Lines of context around each match", "maximum": 10, "minimum": 0, "type": "integer"}, "file_pattern": {"default": "*", "description": "Glob pattern for files, matched case-insensitively, e.g. '*.py'", "type": "string"}, "max_results": {"default": 20, "description": "Maximum matches to return", "maximum": 100, "minimum": 1, "type": "integer"}, "path": {"default": ".", "description": "Directory to search in", "type": "string"}, "query": {"description": "Text to search for", "minLength": 1, "type": "string"}}, "required": ["query"], "type": "object"}},
   "access_stat": {"annotations": {"destructiveHint": null, "idempotentHint": null, "openWorldHint": false, "readOnlyHint": true, "title": null}, "description": "Metadata for a path without reading it: existence, type, size and last-modified time.", "inputSchema": {"additionalProperties": false, "properties": {"path": {"description": "Relative path to stat", "type": "string"}}, "required": ["path"], "type": "object"}},
-  "access_tree": {"annotations": {"destructiveHint": null, "idempotentHint": null, "openWorldHint": false, "readOnlyHint": true, "title": null}, "description": "Recursive directory tree under a relative path.", "inputSchema": {"additionalProperties": false, "properties": {"exclude_patterns": {"default": ["__pycache__", ".git", "node_modules", "venv"], "description": "Directory names to skip during traversal", "items": {"type": "string"}, "type": "array"}, "max_depth": {"default": 3, "description": "Maximum recursion depth", "maximum": 10, "minimum": 0, "type": "integer"}, "path": {"default": ".", "description": "Relative path to the directory", "type": "string"}}, "type": "object"}},
+  "access_tree": {"annotations": {"destructiveHint": null, "idempotentHint": null, "openWorldHint": false, "readOnlyHint": true, "title": null}, "description": "Recursive directory tree under a relative path.", "inputSchema": {"additionalProperties": false, "properties": {"exclude_patterns": {"default": ["__pycache__", ".git", "node_modules", "venv", ".venv"], "description": "Directory names to skip during traversal", "items": {"type": "string"}, "type": "array"}, "max_depth": {"default": 3, "description": "Maximum recursion depth", "maximum": 10, "minimum": 0, "type": "integer"}, "path": {"default": ".", "description": "Relative path to the directory", "type": "string"}}, "type": "object"}},
   "access_write": {"annotations": {"destructiveHint": true, "idempotentHint": false, "openWorldHint": false, "readOnlyHint": false, "title": null}, "description": "Create or overwrite a file with the full content given.", "inputSchema": {"additionalProperties": false, "properties": {"content": {"description": "Full file content to write", "type": "string"}, "path": {"description": "Relative path for the file to write", "type": "string"}}, "required": ["path", "content"], "type": "object"}}
 }
 """
@@ -461,7 +465,7 @@ def test_mcp_only_params_present_and_never_in_worker() -> None:
     assert sc["context_lines"].kind == "int" and sc["context_lines"].default == 2
     tr = {mp.name: mp for mp in MANIFEST["access_tree"].mcp_signature}
     assert tr["exclude_patterns"].kind == "list[str]"
-    assert tr["exclude_patterns"].default == ["__pycache__", ".git", "node_modules", "venv"]
+    assert tr["exclude_patterns"].default == ["__pycache__", ".git", "node_modules", "venv", ".venv"]
 
     # ...and never leak into the worker projection (catalog `parameters`).
     assert "context_lines" not in CANONICAL_TOOLS["access_search_content"]["parameters"]

@@ -89,9 +89,11 @@ WORKER_LOOP_PATH = (
 # it held flat through AP-1 and AP-2 only because the grant was withheld.
 # Rebased at BL-128 AP-4 (WO-4-B): +28 B on every row, the file_pattern case
 # policy sentence on access_search_content (both channels).
-ANCHOR_MCP_CONTENT = 8349
-ANCHOR_MCP_REPO_PROJECTION = 8842
-ANCHOR_MCP_WIRE = 11075
+# Rebased at BL-128 AP-7 (WO-7-B): +8 B on the three MCP rows only, `.venv`
+# joining the MCP-only access_tree exclude_patterns default.
+ANCHOR_MCP_CONTENT = 8357
+ANCHOR_MCP_REPO_PROJECTION = 8850
+ANCHOR_MCP_WIRE = 11083
 ANCHOR_WORKER_TOOLS_BLOCK = 8427
 
 # Tools on the MCP channel. One place, so the two literal-cost tests below
@@ -263,11 +265,12 @@ class TestSerializationAnchors:
         answered, and what it asks now is whether the answer held.
 
         BL-128 AP-4 spent 28 B of it on each channel (the file_pattern case
-        policy): 185 -> 157 and 339 -> 311.
+        policy): 185 -> 157 and 339 -> 311. AP-7 spent 8 B more on MCP only
+        (the `.venv` default): 157 -> 149.
         """
         content = _segment(measured, "mcp", "content")["bytes"]
         tools_block = _segment(measured, "worker", "tools_block")["bytes"]
-        assert CEILING_MCP_CONTENT - content == 157
+        assert CEILING_MCP_CONTENT - content == 149
         assert CEILING_WORKER_TOOLS_BLOCK - tools_block == 311
 
     def test_neither_channel_spent_more_than_it_was_granted(self, measured: dict) -> None:

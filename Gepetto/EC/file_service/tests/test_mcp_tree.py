@@ -90,6 +90,18 @@ class TestMCPTree:
         names = [n['name'] for n in result['tree']]
         assert '__pycache__' not in names
 
+    def test_tree_skips_venv_by_default(self, mcp_adapter, temp_workspace):
+        """BL-128 AP-7: `.venv` joined the default exclusions on the MCP channel."""
+        (temp_workspace['workspace'] / ".venv").mkdir()
+        (temp_workspace['workspace'] / ".venv" / "pyvenv.cfg").write_text("x")
+
+        create_session(mcp_adapter)
+
+        result = mcp_adapter.handle_tree(".")
+
+        names = [n['name'] for n in result['tree']]
+        assert '.venv' not in names
+
     def test_tree_custom_exclude_overrides_default(self, mcp_adapter, temp_workspace):
         """Custom exclude_patterns replaces defaults, not appends."""
         (temp_workspace['workspace'] / "__pycache__").mkdir()

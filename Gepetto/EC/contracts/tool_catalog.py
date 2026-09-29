@@ -199,7 +199,7 @@ _CATALOG: dict[str, dict[str, Any]] = {
                 "type": "array",
                 "items": {"type": "string"},
                 "description": "Directory names to skip during traversal",
-                "default": ["__pycache__", ".git", "node_modules", "venv"],
+                "default": list(fileops.DEFAULT_EXCLUDED_DIRS),
             },
         },
         "mcp_docstring": "Recursive directory tree under a relative path.",

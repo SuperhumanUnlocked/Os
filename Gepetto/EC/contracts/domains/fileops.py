@@ -329,6 +329,18 @@ VALUE_SETS: tuple[ValueSet, ...] = (FIND_TYPE,)
 ENTRY_TYPE_OTHER = "other"
 
 
+# --- default traversal exclusions -------------------------------------------
+#
+# Directory names search, tree and find skip unless the caller says otherwise
+# (only access_tree exposes exclude_patterns, and an explicit list replaces this
+# one whole). Exact names, not patterns. One source: the Catalog default and all
+# three walks derive from it (BL-128 AP-7 added `.venv`, the venv spelling the
+# repo itself uses).
+DEFAULT_EXCLUDED_DIRS: tuple[str, ...] = (
+    "__pycache__", ".git", "node_modules", "venv", ".venv",
+)
+
+
 def _check_value_sets() -> dict[str, ValueSet]:
     """Index VALUE_SETS by name, asserting well-formedness at import."""
     index: dict[str, ValueSet] = {}

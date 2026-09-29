@@ -921,6 +921,60 @@ class TestSearchContentCaseSemantics:
         assert _reasons(r) == []
 
 
+class TestDefaultExcludedDirs:
+    """BL-128 AP-7 (F128-07): search, tree and find skip `.venv` by default, from
+    one source (fileops.DEFAULT_EXCLUDED_DIRS) that the Catalog default also
+    derives from; an explicit tree exclude_patterns still replaces it whole."""
+
+    def _workspace(self, tmp_path):
+        (tmp_path / ".venv" / "lib").mkdir(parents=True)
+        (tmp_path / ".venv" / "lib" / "site.py").write_text("needle\n")
+        (tmp_path / "app.py").write_text("needle\n")
+        return tmp_path
+
+    def test_the_walks_read_the_contract_constant(self, tmp_path):
+        """Reached through file_ops (no new import edge); the Catalog side is
+        pinned by test_mcp_manifest_pilot's exclude_patterns default."""
+        from .. import file_ops
+        excluded = file_ops._fileops.DEFAULT_EXCLUDED_DIRS
+        assert ".venv" in excluded
+        for name in excluded:
+            (tmp_path / name).mkdir()
+            (tmp_path / name / "x.py").write_text("x")
+        r = FileOperations().directory_tree(_rp(tmp_path, "."))
+        assert r["tree"] == []
+
+    def test_search_skips_venv(self, tmp_path):
+        r = FileOperations().search_content(_rp(self._workspace(tmp_path), "."), "needle")
+        assert [m["path"] for m in r["matches"]] == ["app.py"]
+
+    def test_tree_skips_venv(self, tmp_path):
+        r = FileOperations().directory_tree(_rp(self._workspace(tmp_path), "."))
+        assert [n["name"] for n in r["tree"]] == ["app.py"]
+
+    def test_find_skips_venv(self, tmp_path):
+        r = FileOperations().find(_rp(self._workspace(tmp_path), "."), pattern="*.py",
+                                  type_filter="any", max_results=20)
+        assert r["matches"] == ["app.py"]
+
+    def test_explicit_tree_exclusions_replace_the_default(self, tmp_path):
+        r = FileOperations().directory_tree(
+            _rp(self._workspace(tmp_path), "."), exclude_patterns=[],
+        )
+        assert ".venv" in [n["name"] for n in r["tree"]]
+
+    def test_a_venv_does_not_consume_the_entry_cap(self, tmp_path):
+        """The AP-X-2 O-2 shape: exactly max_entries eligible entries plus a
+        `.venv` -- the cap is met, nothing eligible was withheld, no event."""
+        for i in range(5):
+            (tmp_path / f"f{i}.txt").write_text("x")
+        (tmp_path / ".venv").mkdir()
+        (tmp_path / ".venv" / "pyvenv.cfg").write_text("x")
+        r = FileOperations().directory_tree(_rp(tmp_path, "."), max_entries=5)
+        assert r["entry_count"] == 5
+        assert "reduction" not in r
+
+
 class TestCalculateFileHash:
 
     def setup_method(self):

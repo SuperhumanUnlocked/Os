@@ -548,21 +548,17 @@ def _read_multi_guide(c: _Chain) -> list[str]:
 def _worker_structural_sentence(entry: _Entry, c: _Chain) -> str | None:
     """The Worker's own cut, stated against what is visible (D6): the tool's
     count describes what it returned, never what survived the budget."""
-    w = c.worker_cut
-    if w is None:
+    if c.worker_cut is None:
         return None
     total = _int(c.payload, entry.count_field) if entry.count_field else None
-    if c.visible is not None and total is not None:
-        sentence = (
-            f"Only {c.visible} of the {total} returned {entry.noun} fit the "
-            "result limit and are shown."
-        )
-    else:
-        # No item count to state against: the Worker's own measure still is.
-        sentence = (
-            f"Part of this result was cut to fit the result limit ({w.delivered} "
-            f"of {w.available} chars shown)."
-        )
+    if c.visible is None or total is None:
+        # Every registry producer emits its count field (BL-128 AP-6), so this
+        # is outside the contract; the notice still states the Worker's cut.
+        return None
+    sentence = (
+        f"Only {c.visible} of the {total} returned {entry.noun} fit the "
+        "result limit and are shown."
+    )
     if c.dropped:
         # A dropped directory is where the rest lives; name it so the subtree
         # call can target it (bounded like the read_multi paths).

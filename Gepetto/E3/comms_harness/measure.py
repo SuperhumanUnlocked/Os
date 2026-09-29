@@ -173,10 +173,19 @@ MEASUREMENT_SCHEMA_VERSION = 1
 #   repo_projection  8814 -> 8842  (+28)
 #   wire            11047 -> 11075 (+28)
 #   tools_block      8399 -> 8427  (+28)
+#
+# Rebased at BL-128 AP-7 (WO-7-B, D13): the MCP-only access_tree
+# exclude_patterns default gained ".venv" (+8 B, `,".venv"`). The worker channel
+# does not expose that parameter, so tools_block did not move:
+#
+#   content          8349 -> 8357  (+8)
+#   repo_projection  8842 -> 8850  (+8)
+#   wire            11075 -> 11083 (+8)
+#   tools_block      8427 -> 8427  (+0)
 BASELINE_ANCHORS: dict[tuple[str, str], int] = {
-    (CHANNEL_MCP, MCP_CONTENT_SEGMENT): 8349,
-    (CHANNEL_MCP, MCP_REPO_PROJECTION_SEGMENT): 8842,
-    (CHANNEL_MCP, MCP_WIRE_SEGMENT): 11075,
+    (CHANNEL_MCP, MCP_CONTENT_SEGMENT): 8357,
+    (CHANNEL_MCP, MCP_REPO_PROJECTION_SEGMENT): 8850,
+    (CHANNEL_MCP, MCP_WIRE_SEGMENT): 11083,
     (CHANNEL_WORKER, "tools_block"): 8427,
 }
 

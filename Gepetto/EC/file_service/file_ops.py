@@ -1234,8 +1234,7 @@ class FileOperations:
             if stop:
                 break
             dirnames[:] = [
-                d for d in dirnames
-                if d not in ("__pycache__", ".git", "node_modules", "venv")
+                d for d in dirnames if d not in _fileops.DEFAULT_EXCLUDED_DIRS
             ]
 
             for filename in sorted(filenames):
@@ -1357,7 +1356,7 @@ class FileOperations:
         alphabetical, so the walk remains deterministic across machines.
         """
         if exclude_patterns is None:
-            exclude_patterns = ["__pycache__", ".git", "node_modules", "venv"]
+            exclude_patterns = list(_fileops.DEFAULT_EXCLUDED_DIRS)
         
         abs_path = resolved.absolute
         rel_path = resolved.relative
@@ -1475,8 +1474,8 @@ class FileOperations:
         paths preserve actual casing. The fold is applied to both operands of
         ``fnmatchcase`` rather than by calling ``fnmatch``, so the semantics are
         identical on every platform instead of following the host OS. Directory
-        exclusions are NOT folded -- they are exact names (``__pycache__``,
-        ``.git``, ``node_modules``, ``venv``), not patterns.
+        exclusions are NOT folded -- they are exact names
+        (``fileops.DEFAULT_EXCLUDED_DIRS``), not patterns.
 
         Deliberately NOT a content search and NOT ``os.walk``/``glob.glob``
         (those read the whole tree before any limit can fire). The walk is an
@@ -1519,7 +1518,7 @@ class FileOperations:
         max_depth = bounds.MAX_DEPTH[1]
 
         client_root = resolved.client_root
-        exclude = frozenset({"__pycache__", ".git", "node_modules", "venv"})
+        exclude = frozenset(_fileops.DEFAULT_EXCLUDED_DIRS)
         matches: List[str] = []
         events: List[_fileops.ReductionEvent] = []
         state = {
