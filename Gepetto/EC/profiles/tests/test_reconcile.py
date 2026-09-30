@@ -1,26 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Profile Reconciler Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Profiles.Tests"
-# FilePath: "Gepetto/EC/profiles/tests/test_reconcile.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Reconciler contract: universe math over
-#   bindings u EC, refusal blocks the remote call, the fail-closed root guard,
-#   DEGRADED aggregation, idempotency, and the trigger hook's client union.
-# DocID: "8a6b7c8d9e0f123456789012345ab8a6"
-# Visibility: "Visible"
-# Calls: ["Gepetto.EC.Profiles", "Gepetto.EC.Registry"]
-# DependsOn: ["pip:pytest", "Gepetto.EC.Profiles", "Gepetto.EC.Registry"]
-# ---
-
 """Reconciler contract, driven through a fake deploy port and fake bindings.
 
 No device, no ssh, no state-root move. `deploy_profiles` and

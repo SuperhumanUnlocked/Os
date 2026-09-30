@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Row Observation Assembly"
-# DocType: "Code"
-# CodeType: "Library"
-# System: "Gepetto"
-# Component: "Gepetto.Epoptis.DependencyReporting.Observe"
-# FilePath: "Gepetto/Epoptis/dependency_reporting/observe.py"
-# Layer: "Orchestration"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Builds one observation per manifest row: installed and upstream versions, both comparison axes capped by the declared version scheme, integrity verdict and consumer facts."
-# DocID: "3033f4a60f19db2ab370034b4ef59197"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
 """Per-row observation assembly.
 
 Two invariants are enforced here rather than trusted.

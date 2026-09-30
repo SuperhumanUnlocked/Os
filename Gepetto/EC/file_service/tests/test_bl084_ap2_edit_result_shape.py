@@ -1,33 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Canonical Edit-Result Shape Tests"
-# DocType: "Test"
-# CodeType: "Tests"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.Tests.EditResultShape"
-# FilePath: "Gepetto/EC/file_service/tests/test_bl084_ap2_edit_result_shape.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "1 - Emerging"
-# Status: "Active"
-# Summary: >
-#   BL-084 AP-2: the one canonical edit-result shape. Cap honoured against the
-#   client byte budget, UTF-8-safe truncation at a multibyte boundary,
-#   diff_bytes as the full untruncated length, the preview as a projection of
-#   the same diff with independent flags, content_after absent from every
-#   public channel including the dry run, and remediation for the three AP-1
-#   reason tokens reaching the wire.
-# DocID: "bl084-ap2-edit-result-shape-tests-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.M2.Flow.OperationRouter"
-#   - "Gepetto.EC.FileService.MCPAdapter"
-# DependsOn:
-#   - "pip:pytest"
-#   - "pip:fastapi"
-# ---
-
 """BL-084 AP-2: canonical edit-result shaping.
 
 The unit half pins the shaper directly, because a cap and a UTF-8 boundary are

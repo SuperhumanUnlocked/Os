@@ -1,27 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "PendingStore Contract — Pending Write Approval Storage"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Flow.Stores.PendingStore"
-# FilePath: "Gepetto/M2/flow/stores/pending_store.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Stabilizing"
-# Status: "Active"
-# Summary: >
-#   Storage contract for pending write approvals. Defines the PendingStore
-#   Protocol, the ApprovalResult enum, request/record dataclasses, and the
-#   DuplicateRequestError exception. Backend-agnostic; the SQLite backend
-#   lives in sqlite_pending_store.py.
-# DocID: "a7b8c9d0e1f2345678901234567890ab"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
-
 """
 PendingStore Contract — storage interface for pending write approvals.
 

@@ -1,37 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S1 UI DTO Tests \u2014 Sessions Action Response Wrappers"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.Tests.DtosUiSessionsActionsResponses"
-# FilePath: "Gepetto/EC/file_service/tests/test_dtos_ui_sessions_actions_responses.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Unit tests for the seven DTOs covering /ops/sessions/* endpoints:
-#   five response wrappers, one item DTO (SessionRequestDTO), and one
-#   shared request DTO (SessionRequestActionRequest). Field discipline,
-#   extra="forbid" enforcement, Literal pin checks (in particular the
-#   action-endpoint "ok" literal vs the GET-endpoint "success"),
-#   and the approved=Literal[True] hardening on approve.
-# DocID: "bl05y-ap2biii-test-dtos-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.FileService.Dtos.Ui.Sessions.SessionRequestDTO"
-#   - "Gepetto.EC.FileService.Dtos.Ui.Sessions.SessionsListResponse"
-#   - "Gepetto.EC.FileService.Dtos.Ui.Sessions.SessionRevokeResponse"
-#   - "Gepetto.EC.FileService.Dtos.Ui.Sessions.SessionRequestsListResponse"
-#   - "Gepetto.EC.FileService.Dtos.Ui.Sessions.SessionRequestApproveResponse"
-#   - "Gepetto.EC.FileService.Dtos.Ui.Sessions.SessionRequestDenyResponse"
-#   - "Gepetto.EC.FileService.Dtos.Ui.Sessions.SessionRequestActionRequest"
-# DependsOn:
-#   - "pip:pytest"
-#   - "pip:pydantic"
-# ---
-
 """Tests for the S1 sessions action response wrapper DTOs.
 
 The five top-level wrappers form the DTO discipline-hook surface for

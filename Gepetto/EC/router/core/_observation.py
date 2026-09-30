@@ -1,30 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Physical Runtime Observation Client"
-# DocType: "Code"
-# CodeType: "Component"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Router.Core.Observation"
-# FilePath: "Gepetto/EC/router/core/_observation.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Router-side mirror of the BL-143 device-neutral physical runtime
-#   observation contract, plus observe_runtime: the typed Device Agent client
-#   that returns a RuntimeObservation and never raises. Transport, HTTP and
-#   payload failures become INDETERMINATE with a diagnostic — never ABSENT.
-# DocID: "runtime-observation-client-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Device Agent HTTP API (/runtime/workload/*/observation)"
-# DependsOn:
-#   - "pip:httpx2"
-#   - "pip:pydantic"
-# ---
-
 """
 Typed physical runtime observation — Router client for the Device Agent.
 

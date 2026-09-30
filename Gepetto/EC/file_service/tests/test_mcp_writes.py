@@ -1,25 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "MCP Adapter Write Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.Tests"
-# FilePath: "Gepetto/EC/file_service/tests/test_mcp_writes.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Write tool tests: write/append pending flows, nonexistent file,
-#   target_pre_hash, allowed-zone behavior.
-# Version: "0.1.0"
-# DocID: "a7b8c9d0e1f2345678901234567890a1"
-# Visibility: "Visible"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 from unittest.mock import patch
 
 from Gepetto.EC.file_service.adapters.mcp_adapter import MCPAdapter

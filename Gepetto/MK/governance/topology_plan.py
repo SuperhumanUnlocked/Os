@@ -1,32 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "MK Governance Topology Planner"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.MK.Governance.TopologyPlan"
-# FilePath: "Gepetto/MK/governance/topology_plan.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "1 - Draft"
-# Status: "Active"
-# Summary: >
-#   Pure planner extracted from apply_topology (BL-079 AP-1): projects a parsed
-#   ClientTopology + authz manifest into a TopologyPlan -- the full governance.db
-#   row effects apply writes, and nothing else. No I/O, no store, no side effects.
-#   The one executable topology truth shared by apply and the reconstruction
-#   oracle; create-vs-replace and the missing-client authz reconciliation are
-#   runtime existence decisions that stay in execute.
-# DocID: "bca6510a1a0000000000000000000000"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.MK.Governance.AuthzManifest"
-#   - "Gepetto.MK.Governance.Identity"
-#   - "Gepetto.MK.Governance.TopologyLocal"
-# DependsOn: []
-# ---
-
 """Pure topology planner.
 
 ``build_topology_plan(topology, authz_manifest) -> TopologyPlan`` describes every

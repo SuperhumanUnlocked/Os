@@ -1,24 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Config Loader Unit Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.Config.LoaderTests"
-# FilePath: "Gepetto/config/tests/test_loader.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Created_Date: "2026-03-02"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Unit tests for the Gepetto config loader module."
-# Version: "0.1.0"
-# DocID: "a1b2c3d4e5f6789001config0test0001"
-# Visibility: "Visible"
-# Calls: ["Gepetto.Config.Loader"]
-# DependsOn: ["pip:pytest"]
-# ---
-
 """
 Purpose: Unit tests for Gepetto config loader.
 Run: cd D:\\Lab && .\\Gepetto\\venv\\Scripts\\python.exe -m pytest Gepetto\\config\\tests -v

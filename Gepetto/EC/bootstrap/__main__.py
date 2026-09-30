@@ -1,30 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Bootstrap Operator CLI Entry"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Bootstrap.Main"
-# FilePath: "Gepetto/EC/bootstrap/__main__.py"
-# Layer: "Execution"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   The productive operator entry behind Gepetto/bin/gepetto.cmd. Verbs
-#   start|status|stop|restart [--service <id>] plus --help. Invokes
-#   MainHostOperations, prints the operation report, and returns
-#   OperationResult.exit_code. Owns no lifecycle decision the core already owns.
-# DocID: "ec-bootstrap-main-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.Bootstrap.Campaign"
-#   - "Gepetto.EC.Bootstrap.Probes"
-#   - "Gepetto.EC.MainHostLifecycle.Operations"
-# DependsOn: []
-# ---
-
 """`python -m Gepetto.EC.bootstrap` — the operator entry.
 
 This module is the **impure edge and nothing more**. Lifecycle verbs invoke

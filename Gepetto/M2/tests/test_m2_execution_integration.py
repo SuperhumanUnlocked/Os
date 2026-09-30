@@ -1,30 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "M2 /execute -> S5/S2 routing integration tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Tests.ExecutionIntegration"
-# FilePath: "Gepetto/M2/tests/test_m2_execution_integration.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Integration tests for M2's /execute routing: Heavy worker path (M2 -> S5 /run
-#   with governance bundle from registry columns), ollama pass-through (M2 -> S2,
-#   no DB lookup), and worker-unavailable -> 503 (AD-3.7). Relocated here from the
-#   S5 workerbee suite (BL-063 AP-7 F-A): these exercise M2 endpoints, so they live
-#   with M2 and inherit the M2 conftest caller-gate bypass.
-# DocID: "m2-test-execution-integration-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.M2.Service"
-# DependsOn:
-#   - "pip:pytest"
-#   - "pip:fastapi"
-# ---
-
 """M2 /execute -> S5/S2 routing integration (Heavy worker, ollama, unavailable)."""
 
 import json

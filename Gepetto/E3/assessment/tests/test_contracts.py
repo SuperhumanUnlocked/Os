@@ -1,23 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "E3 Assessment Contract Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.E3.AssessmentContractTests"
-# FilePath: "Gepetto/E3/assessment/tests/test_contracts.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "V1 closure, identity, JSON validation, binding, and round-trip proofs."
-# DocID: "bl052-assessment-contract-tests-v1"
-# Visibility: "Visible"
-# Calls: ["Gepetto.E3.AssessmentContracts"]
-# DependsOn: ["pip:pytest"]
-# ---
-
 from __future__ import annotations
 
 import json

@@ -1,23 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Profile Test Support"
-# DocType: "Code"
-# CodeType: "Library"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Profiles.Tests"
-# FilePath: "Gepetto/EC/profiles/tests/support.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Shared builders for the profile-reconciler suites: fake deploy port, fake binding, a generatable row."
-# DocID: "3fb01c2d3e4f567890123456789fa3fb"
-# Visibility: "Visible"
-# Calls: ["Gepetto.EC.Registry"]
-# DependsOn: ["Gepetto.EC.Registry"]
-# ---
-
 """Builders shared by the reconciler suites.
 
 A module rather than a `conftest.py` export: these are values a test

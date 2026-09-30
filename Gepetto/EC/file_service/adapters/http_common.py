@@ -1,25 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "HTTP Common Utilities"
-# DocType: "Code"
-# CodeType: "Service"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.HttpCommon"
-# FilePath: "Gepetto/EC/file_service/adapters/http_common.py"
-# Layer: "Presentation"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Shared utilities for HTTP adapter and routers.
-#   Avoids circular imports between adapter and endpoint modules.
-# Version: "1.0.0"
-# DocID: "f6a789012345678901abcdef12345678"
-# Visibility: "Visible"
-# DependsOn:
-#   - "pip:fastapi"
-# ---
-
 """Shared HTTP helpers for the adapter and routers: client-id identity
 (extract / IP-binding / ops-gates) and the OperationResult /
 Routed*Result → HTTP status+body renderers. Extracted to avoid circular

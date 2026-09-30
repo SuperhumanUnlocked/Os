@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Gepetto Persistence Framework"
-# DocType: "Code"
-# CodeType: "Library"
-# System: "Gepetto"
-# Component: "Gepetto.Persistence"
-# FilePath: "Gepetto/persistence/__init__.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: "Package init for the persistence framework (runner, bootstrap, adopt, CLI)."
-# DocID: "a1b2c3d4e5f67890123456789abc0001"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
 """
 Gepetto Persistence Framework.
 

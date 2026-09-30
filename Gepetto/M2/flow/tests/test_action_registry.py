@@ -1,29 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Action Registry Tests"
-# DocType: "Code"
-# CodeType: "Tests"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Flow.ActionRegistry.Tests"
-# FilePath: "Gepetto/M2/flow/tests/test_action_registry.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Stabilizing"
-# Status: "Active"
-# Summary: >
-#   Tests for the action classification registry: key set,
-#   name/key consistency, READ/WRITE partition, params_type hierarchy,
-#   and the MCP-annotations <= registry cross-check.
-# DocID: "bl070-action-registry-tests-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.M2.Flow.ActionRegistry"
-#   - "Gepetto.M2.Flow.OperationParams"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 from __future__ import annotations
 
 import dataclasses

@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Access Service Test Support"
-# DocType: "Code"
-# CodeType: "Library"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService"
-# FilePath: "Gepetto/EC/file_service/test_support.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Public test-support helpers for access service tests: DB preparation via MigrationRunner."
-# DocID: "a1c2e3s5s7s9s0d2b4t6e8s900112233445566ff"
-# Visibility: "Visible"
-# Calls: ["Gepetto.Persistence"]
-# DependsOn: []
-# ---
 """
 Public test-support helpers for the Access Service.
 

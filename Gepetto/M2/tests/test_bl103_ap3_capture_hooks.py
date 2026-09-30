@@ -1,25 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "BL-103 AP-3 execute capture hooks + rehydrate GET"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Tests.Bl103Ap3CaptureHooks"
-# FilePath: "Gepetto/M2/tests/test_bl103_ap3_capture_hooks.py"
-# Layer: "Domain"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Stabilizing"
-# Status: "Active"
-# Summary: >
-#   Drives execute() with the result store pointed at a tmp migrated access.db
-#   and pins: capture-before-return for worker/chat/ollama/5xx/exception paths
-#   (render subset only — diagnostics/think_blocks/tokens absent); fail-open on
-#   receipt AND completion hooks (response unchanged, ERROR logged); and the GET
-#   rehydrate 4-status mapping incl. anti-IDOR byte-identical 'unknown'.
-# DocID: "bl103-ap3-test-capture-hooks-001"
-# Visibility: "Visible"
-# ---
-
 """execute() capture hooks + GET /ui/execute/result rehydrate."""
 
 import json

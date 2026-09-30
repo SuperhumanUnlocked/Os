@@ -1,36 +1,4 @@
-"""
----
-Header_Standard: "V1.4"
-Title: "S2 Profiles API — /api/profiles"
-DocType: "Code"
-CodeType: "Component"
-System: "Gepetto"
-Component: "Gepetto.EC.Router.API.Profiles"
-FilePath: "Gepetto/EC/router/api/profiles.py"
-Layer: "Presentation"
-C4_Level: "Component"
-Owner: "Mirko Kubin"
-Maturity: "3 - Stable"
-Status: "Active"
-Summary: >
-  GET /api/profiles — list of RuntimeProfileDTO for the runtime-launch UI,
-  each row carrying its derived BL-152 deploy state and reason (one bounded
-  agent read per agent URL per request).
-  GET /api/profiles/token — opaque Registry-only change token for the same
-  listing; one Registry read, no device call, safe to poll.
-  POST /api/profiles/deploy — redeploy ONE client's whole profile bundle.
-  Distinct from /api/heavy/profiles, which keeps the HeavyProfileResponse
-  contract for its existing consumers.
-DocID: "api-profiles-001"
-Visibility: "Visible"
-Calls:
-  - "Gepetto.EC.Registry.Store"
-  - "Gepetto.EC.Router.Dtos.Ui.Factory"
-DependsOn:
-  - "pip:fastapi"
----
-
-"""
+"""Runtime-launch profile routes: the profile listing with derived deploy state, its Registry-only change token, and whole-bundle redeploy for one client."""
 
 from __future__ import annotations
 

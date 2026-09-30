@@ -1,31 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "MK Governance Reconstruction Oracle"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.MK.Governance.ReconstructionOracle"
-# FilePath: "Gepetto/MK/governance/reconstruction_oracle.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "1 - Draft"
-# Status: "Active"
-# Summary: >
-#   BL-079 AP-2 reconstruction oracle: builds an ephemeral governance.db from the
-#   PRODUCTION mechanisms only (migrate -> real 001_all_slots.sql seed -> real
-#   TopologyPlan via the real apply path) and exposes the handle. The EXPECTED
-#   durable state a from-git rebuild yields, for later semantic comparison
-#   (AP-4/AP-5). No second seed representation, no hand-authored expected rows.
-# DocID: "bca6510a1c0000000000000000000000"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.MK.Governance.TopologyApply"
-#   - "Gepetto.MK.Governance.Store"
-#   - "Gepetto.Persistence"
-# DependsOn: []
-# ---
-
 """Reconstruction oracle — a scratch governance.db built by the production chain.
 
 Reconstructs an ephemeral governance.db from the canonical mechanisms only:

@@ -1,34 +1,5 @@
 """
----
-Header_Standard: "V1.4"
-Title: "Router FastAPI Service"
-DocType: "Code"
-CodeType: "Service"
-System: "Gepetto"
-Component: "Gepetto.EC.Router"
-FilePath: "Gepetto/EC/router/service.py"
-Layer: "Presentation"
-C4_Level: "Container"
-Owner: "Mirko Kubin"
-Maturity: "3 - Stable"
-Status: "Active"
-Summary: >
-  FastAPI application for Router service. Initializes configuration,
-  registers routes, configures CORS. Entry point for uvicorn.
-  Registry-first profile loading (fail-fast, no YAML fallback).
-  Status write-back to Registry DB via RuntimeManager.
-  RuntimeManager uses Agent2 HTTP (AD-3.18).
-DocID: "bcdef1234567890a1b2c3d4e5f67890ab"
-Visibility: "Visible"
-Calls:
-  - "Gepetto.EC.Router.Config"
-  - "Gepetto.EC.Router.API"
-  - "Gepetto.EC.Router.Core.RuntimeManager"
-  - "Gepetto.EC.Registry.Store"
-DependsOn:
-  - "pip:fastapi"
-  - "pip:uvicorn"
----
+FastAPI application for the Router service: loads configuration Registry-first (fail-fast, no YAML fallback), registers routes and configures CORS.
 
 Run standalone: python -m Gepetto.EC.router.service
 Dependencies: FastAPI, uvicorn, pydantic, pyyaml, httpx2

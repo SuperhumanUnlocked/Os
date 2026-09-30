@@ -1,31 +1,3 @@
-"""
----
-Header_Standard: "V1.4"
-Title: "Heavy Runtime Reconciler Tests"
-DocType: "Code"
-CodeType: "Test"
-System: "Gepetto"
-Component: "Gepetto.EC.Router.Tests.TestRuntimeReconciler"
-FilePath: "Gepetto/EC/router/tests/test_runtime_reconciler.py"
-Layer: "Test"
-Owner: "Mirko Kubin"
-Maturity: "2 - Draft"
-Status: "Active"
-Summary: >
-  BL-143 AP-2A contract tests for core/_reconciler.reconcile_heavy_scope:
-  the full persisted-status x presence decision matrix, the single-write rule
-  (only verified ABSENT writes), missing workload name, write failure
-  isolation, concurrency (N rows cost one timeout), totality, and the
-  device-neutrality of the module's own imports.
-DocID: "router-test-reconciler-001"
-Visibility: "Visible"
-DependsOn:
-  - "Gepetto.EC.Router.Core.Reconciler"
-  - "pip:pytest"
-  - "pip:pytest-asyncio"
----
-"""
-
 from __future__ import annotations
 
 import ast

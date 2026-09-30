@@ -1,31 +1,3 @@
-"""
----
-Header_Standard: "V1.4"
-Title: "S2 Heavy chat null-content Regression Test"
-DocType: "Code"
-CodeType: "Test"
-System: "Gepetto"
-Component: "Gepetto.EC.Router.Tests.TestApiHeavyChatNullContent"
-FilePath: "Gepetto/EC/router/tests/test_api_heavy_chat_null_content.py"
-Layer: "Test"
-Owner: "Mirko Kubin"
-Maturity: "2 - Stabilizing"
-Status: "Active"
-Summary: >
-  POST /api/heavy/chat must return 200 with an empty string when the upstream
-  answers 200 with message.content = null, which is the normal shape for a
-  reasoning-parser profile whose generation was cut off inside the reasoning
-  block. Regression for BL-050 AP-5 WO-5-B1 (ruling F5): the handler used a
-  .get default that never fires on a present-but-null key, so the typed
-  response model rejected its own payload and the caller saw 502.
-DocID: "bl050-apx-test-heavy-chat-null-001"
-Visibility: "Visible"
-DependsOn:
-  - "pip:pytest"
-  - "pip:fastapi"
----
-"""
-
 from __future__ import annotations
 
 import pytest

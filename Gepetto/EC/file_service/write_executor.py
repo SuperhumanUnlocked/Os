@@ -1,33 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Write Executor - Approved Operation Execution"
-# DocType: "Code"
-# CodeType: "Component"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.WriteExecutor"
-# FilePath: "Gepetto/EC/file_service/write_executor.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Executes write/append/edit/edit_range/delete via one content-agnostic
-#   core (_execute_core: resolve -> drift guard -> mutate) plus two thin
-#   adapters: execute_from_event (pending; reads the payload bytes) and
-#   execute_from_content (auto; content already in memory). Both run the SAME
-#   expected_sha256 drift guard. execute_move is the two-endpoint sibling: its
-#   drift guard is a pair of fingerprints rather than a content hash, and it
-#   mutates through the native rename/replace primitives. Workspace-stateless:
-#   resolves against the request-time per-client root.
-# DocID: "d5e6f7a8b901234567890abcdef12345"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.FileService.FileOps"
-#   - "Gepetto.EC.FileService.PathResolver"
-# DependsOn: []
-# ---
-
 """Write Executor - Approved Operation Execution.
 
 One path (_execute_core: resolve -> drift guard -> mutate) for

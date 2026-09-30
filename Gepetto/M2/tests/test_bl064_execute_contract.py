@@ -1,25 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "BL-064 /execute Response Contract — DTO projection tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Tests.Bl064ExecuteContract"
-# FilePath: "Gepetto/M2/tests/test_bl064_execute_contract.py"
-# Layer: "Domain"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Stabilizing"
-# Status: "Active"
-# Summary: >
-#   Unit tests for the BL-064 /execute success contract: worker projection
-#   (core fields vs. diagnostics block), worker-ran-but-no-answer as a success
-#   shape, chat projection, discriminated-union resolution on `kind`, and the
-#   AP-3 error contract (transport_error_status mapping + ExecuteErrorDTO).
-#   Dict-based projection only — no S5 WorkerResult type import.
-# DocID: "bl064-test-execute-contract-001"
-# Visibility: "Visible"
-# ---
-
 """Unit tests for the /execute response contract."""
 
 from pydantic import TypeAdapter

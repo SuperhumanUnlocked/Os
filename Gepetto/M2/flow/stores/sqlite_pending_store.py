@@ -1,26 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "SQLitePendingStore — SQLite-backed PendingStore implementation"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Flow.Stores.SQLitePendingStore"
-# FilePath: "Gepetto/M2/flow/stores/sqlite_pending_store.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Stabilizing"
-# Status: "Active"
-# Summary: >
-#   SQLite backend for the PendingStore contract. Owns no DDL — the
-#   pending_writes table is provisioned via Persistence Framework
-#   migration 002_pending_writes.sql against access.db.
-# DocID: "b8c9d0e1f2a3456789012345678901cd"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
-
 """
 SQLitePendingStore — SQLite-backed implementation of PendingStore.
 

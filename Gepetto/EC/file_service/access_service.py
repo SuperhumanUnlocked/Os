@@ -1,36 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Access Service Main Module"
-# DocType: "Code"
-# CodeType: "Service"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.Core"
-# FilePath: "Gepetto/EC/file_service/access_service.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Main access service module with request dispatch, config loading,
-#   and session-gate logic. Two gates share one policy prefix: check_access
-#   (single path) and check_move_access (both Move endpoints, one operation). Orchestrates SessionManager,
-#   ConfirmationHub, and per-client governance via MKStore. Reads client
-#   state from MKStore (MK/governance.db). Per-client governance
-#   (workspace_root, read/write_auto_approve flags) is the sole
-#   authorization surface.
-# Version: "2.0.0"
-# DocID: "acc1000005e5f6789012345678901234567890ab"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.M2.Identity.SessionManager"
-#   - "Gepetto.M2.Identity.Stores"
-#   - "Gepetto.M2.Flow.ConfirmationHub"
-#   - "Gepetto.EC.FileService.WriteExecutor"
-#   - "Gepetto.MK.Governance.Store"
-# DependsOn:
-# ---
-
 """
 Access Service - central filesystem-governance gatekeeper.
 

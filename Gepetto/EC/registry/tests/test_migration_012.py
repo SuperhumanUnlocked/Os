@@ -1,30 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Migration 012 — drop the five retired UI columns"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Registry.Tests"
-# FilePath: "Gepetto/EC/registry/tests/test_migration_012.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Migration 012 drops the five retired RuntimeLaunch UI columns; the six
-#   surfaces that describe a row stay equal, a production-shaped database
-#   survives the drop byte for byte, and a pre-drop JSON backup is refused
-#   by name rather than silently accepted.
-# DocID: "5b2c3d4e5f6a789012345678901de5b2"
-# Visibility: "Visible"
-# Calls: ["Gepetto.EC.Registry"]
-# DependsOn:
-#   - "pip:pytest"
-#   - "Gepetto.EC.Registry"
-#   - "Gepetto.Persistence"
-# ---
-
 """Migration 012: the last of the BL-051 slider model leaves the schema.
 
 007 added six UI columns so the RuntimeLaunch panel could remember an

@@ -1,26 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Wire Result Contract - Neutral Requester DTOs"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Flow.WireResult"
-# FilePath: "Gepetto/M2/flow/wire_result.py"
-# Layer: "Orchestration"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Stabilizing"
-# Status: "Active"
-# Summary: >
-#   Neutral requester-facing wire DTOs for later adapter renderers:
-#   WireResult plus Issue and Signal companions, with compact and
-#   operator-detail serialization profiles.
-# DocID: "bl069-wire-result-001"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
-
 """Neutral requester-facing wire result DTOs."""
 
 from __future__ import annotations

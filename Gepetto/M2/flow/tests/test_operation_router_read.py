@@ -1,28 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Operation Router route_read Tests"
-# DocType: "Code"
-# CodeType: "Tests"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Flow.OperationRouter.Tests.Read"
-# FilePath: "Gepetto/M2/flow/tests/test_operation_router_read.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Stabilizing"
-# Status: "Active"
-# Summary: >
-#   Behavioral tests for OperationRouter.route_read.
-#   Covers 6 read actions via parametrized success dispatch + branch
-#   coverage (denied, session_required, exceptions, edge cases).
-# DocID: "bl058-op-router-read-tests-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.M2.Flow.OperationRouter"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 from __future__ import annotations
 
 from pathlib import Path

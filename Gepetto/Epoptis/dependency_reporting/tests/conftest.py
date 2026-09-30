@@ -1,21 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Dependency Reporting Test Fixtures"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.Epoptis.DependencyReporting.Tests"
-# FilePath: "Gepetto/Epoptis/dependency_reporting/tests/conftest.py"
-# Layer: "Validation"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Builds a minimal but fully valid manifest in a tmp repo, plus mutators that break exactly one loader check at a time so each of the nine failures is proven in isolation."
-# DocID: "18d9ae2f7d9cf7c90c201f61528ceb4d"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
 """Offline fixtures.
 
 The good manifest is built here rather than copied from the real one on

@@ -1,21 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "DB Registry Seam Guard"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.Persistence"
-# FilePath: "Gepetto/persistence/tests/test_db_registry_guard.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: "AST guard: no production code imports the persistence CLI (only __main__), and no test imports the registry seam symbols from cli (they live in db_registry)."
-# DocID: "a1b2c3d4e5f67890123456789abc0011"
-# Visibility: "Visible"
-# Calls: ["Gepetto.Persistence"]
-# DependsOn: ["Gepetto.Persistence"]
-# ---
 """AST guards keeping the cli/db_registry seam clean.
 
 1. Production code must not import ``Gepetto.persistence.cli`` in any form

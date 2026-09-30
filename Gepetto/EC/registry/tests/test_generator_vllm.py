@@ -1,21 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "vLLM Client Release Generator Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Registry.Tests"
-# FilePath: "Gepetto/EC/registry/tests/test_generator_vllm.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Tests for the generator core and the vLLM emitter: determinism, refusal, collision, shell syntax, real-contract verification."
-# DocID: "e8f9a0b1c2d3456789012345678ef016"
-# Visibility: "Visible"
-# Calls: ["Gepetto.EC.Registry"]
-# DependsOn: ["pip:pytest", "pip:pyyaml"]
-# ---
 """
 Generator tests.
 

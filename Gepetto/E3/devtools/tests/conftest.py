@@ -1,23 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "DevTools Test Marker Registration"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.E3.DevTools.Tests.Conftest"
-# FilePath: "Gepetto/E3/devtools/tests/conftest.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Registers the `process` marker that names shell/git subprocess-matrix evidence, which the substituting development Full-pytest run deselects."
-# DocID: "bl129-devtools-tests-conftest-v1"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: ["pip:pytest"]
-# ---
-
 """Local marker registration for the devtools test package."""
 
 from __future__ import annotations

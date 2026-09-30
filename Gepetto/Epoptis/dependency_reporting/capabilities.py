@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Embedded Runtime Capability Observation"
-# DocType: "Code"
-# CodeType: "Library"
-# System: "Gepetto"
-# Component: "Gepetto.Epoptis.DependencyReporting.Capabilities"
-# FilePath: "Gepetto/Epoptis/dependency_reporting/capabilities.py"
-# Layer: "Data"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Generic registry and probe for capabilities that arrive bundled inside a runtime rather than through a manager: repository evidence gate, in-runtime version reading, and conformity against the floors the consuming code itself declares."
-# DocID: "0087daf6abc8c01037ca6af789591926"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
 """Capabilities that nobody installs.
 
 A manifest row exists because something was *acquired* — a manager fetched it, a

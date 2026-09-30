@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Declared Constraint Join"
-# DocType: "Code"
-# CodeType: "Library"
-# System: "Gepetto"
-# Component: "Gepetto.Epoptis.DependencyReporting.Constraints"
-# FilePath: "Gepetto/Epoptis/dependency_reporting/constraints.py"
-# Layer: "Data"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Reads declared constraint VALUES live from the files the manifest cites, so no constraint is ever copied into a second place where it could diverge."
-# DocID: "e1f506219e3557d5a15254e4b97eafe0"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
 """Live join of ``declared_constraints`` references to their current values.
 
 The manifest deliberately stores *references* and never the constraint text.

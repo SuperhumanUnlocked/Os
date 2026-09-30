@@ -1,26 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "OperationResult Contract Unit Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Flow.OperationResult.Tests"
-# FilePath: "Gepetto/M2/flow/tests/test_operation_result.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Stabilizing"
-# Status: "Active"
-# Summary: >
-#   Unit tests for OperationResult contract: frozen discipline, MappingProxy
-#   immutability (top-level), is_terminal() against current_status, as_dict()
-#   shape + datetime serialization, nested-mutation isolation.
-# DocID: "c1d2e3f4a5b6789012345678901234cd"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """Unit tests for the OperationResult contract: frozen+slots discipline,
 MappingProxy immutability, is_terminal() vs current_status, as_dict()
 shape + datetime serialization, and Literal-vocabulary acceptance.

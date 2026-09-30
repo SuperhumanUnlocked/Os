@@ -1,23 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "E3 Assessment V1 Task Inventory"
-# DocType: "Code"
-# CodeType: "Contract"
-# System: "Gepetto"
-# Component: "Gepetto.E3.AssessmentTaskInventory"
-# FilePath: "Gepetto/E3/assessment/inventory.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Small high-signal English V1 assessment task inventory."
-# DocID: "bl052-assessment-task-inventory-v1"
-# Visibility: "Visible"
-# Calls: ["Gepetto.E3.AssessmentContracts"]
-# DependsOn: []
-# ---
-
 """Versioned, scorer-independent task inventory."""
 
 from __future__ import annotations

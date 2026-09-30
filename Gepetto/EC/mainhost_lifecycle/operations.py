@@ -1,31 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "MainHost Lifecycle Operations"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.EC.MainHostLifecycle.Operations"
-# FilePath: "Gepetto/EC/mainhost_lifecycle/operations.py"
-# Layer: "Execution"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   One productive MainHost operation API for START, STATUS, STOP and RESTART.
-#   STATUS is read-only. STOP and RESTART acquire the single lifecycle guard.
-#   START composes the existing Bootstrap campaign; RESTART holds that guard
-#   across verified STOP, fresh observation/resource proof, then START.
-# DocID: "ec-mainhost-lifecycle-operations-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.MainHostLifecycle.Controller"
-#   - "Gepetto.EC.MainHostLifecycle.Guard"
-#   - "Gepetto.EC.MainHostLifecycle.WinProcess"
-#   - "Gepetto.EC.Bootstrap.Campaign"
-# DependsOn: []
-# ---
-
 """One MainHost lifecycle operation API: START, STATUS, STOP, RESTART.
 
 This module orchestrates. It does not own a second inventory, observer

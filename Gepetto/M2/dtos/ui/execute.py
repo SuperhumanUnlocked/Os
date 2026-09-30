@@ -1,30 +1,4 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "M2 UI DTOs — /execute Response Contract"
-# DocType: "Code"
-# CodeType: "Component"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Dtos.Ui.Execute"
-# FilePath: "Gepetto/M2/dtos/ui/execute.py"
-# Layer: "Domain"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Stabilizing"
-# Status: "Active"
-# Summary: >
-#   UI-facing response contract for POST /execute (BL-064). Discriminated
-#   success union on `kind`: ExecuteWorkerResultDTO ("worker", S5) and
-#   ExecuteChatResultDTO ("chat", S2 heavy + Ollama). Worker telemetry lives
-#   in an explicit WorkerDiagnosticsDTO block (display-only), separate from the
-#   stable core. Projection is dict-based — S5's internal WorkerResult type is
-#   never imported. Error responses use ExecuteErrorDTO (kind="error"),
-#   returned via JSONResponse with the corrected HTTP status (BL-064 AP-3),
-#   separate from this success union.
-# Version: "0.1.0"
-# DocID: "bl064-dto-execute-001"
-# Visibility: "Visible"
-# DependsOn:
-#   - "pip:pydantic"
-# ---
+"""UI-facing response contract for POST /execute: a success union discriminated on kind, with worker diagnostics kept separate; S5's internal result type is never imported."""
 
 from __future__ import annotations
 

@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Resilience Policy Loader Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.Persistence.Tests"
-# FilePath: "Gepetto/persistence/tests/test_resilience_policy.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Tests for the resilience policy loader, hardcoded fallback, and resilience-policy-check CLI (BL-054 AP-1a)."
-# DocID: "a1b2c3d4e5f67890123456789abc1009"
-# Visibility: "Visible"
-# Calls: ["Gepetto.Persistence"]
-# DependsOn: ["Gepetto.Persistence"]
-# ---
 """
 Tests for ``Gepetto.persistence.resilience_policy`` + the CLI command
 ``resilience-policy-check``.

@@ -1,25 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "MainHost Lifecycle Windows Smoke Contract Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.MainHostLifecycle.Tests.SmokeWindows"
-# FilePath: "Gepetto/EC/mainhost_lifecycle/tests/test_smoke_windows.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Harness-only AC11 contract: start budget exceeds the product Heavy
-#   health window, qualified representative selection, and owned cleanup
-#   after an accepted /api/heavy/load.
-# DocID: "ec-mainhost-lifecycle-test-smoke-windows-001"
-# Visibility: "Visible"
-# Calls: ["Gepetto.EC.MainHostLifecycle.Tests.SmokeWindows"]
-# DependsOn: ["pip:pytest"]
-# ---
-
 from __future__ import annotations
 
 import pytest

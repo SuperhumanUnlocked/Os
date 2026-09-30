@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Persistence DB Identity"
-# DocType: "Code"
-# CodeType: "Library"
-# System: "Gepetto"
-# Component: "Gepetto.Persistence"
-# FilePath: "Gepetto/persistence/identity.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: "DB identity stamp (_sys_metadata) + verify; a divergent DB is an identity fault, never corruption."
-# DocID: "a1b2c3d4e5f67890123456789abc0008"
-# Visibility: "Visible"
-# Calls: ["Gepetto.Persistence"]
-# DependsOn: ["Gepetto.Persistence"]
-# ---
 """
 DB identity & authority.
 

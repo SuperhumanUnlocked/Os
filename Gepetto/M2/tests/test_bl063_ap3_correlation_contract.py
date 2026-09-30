@@ -1,28 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "BL-063 AP-3 hard execute/result correlation contract"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Tests.Bl063Ap3CorrelationContract"
-# FilePath: "Gepetto/M2/tests/test_bl063_ap3_correlation_contract.py"
-# Layer: "Domain"
-# Owner: "Mirko Kubin"
-# Maturity: "1 - Emerging"
-# Status: "Active"
-# Summary: >
-#   Pins the hard-reject correlation contract on both M2 boundaries: /execute
-#   requires a canonical UUIDv4 body id (missing -> CORRELATION_REQUIRED,
-#   non-canonical incl. legacy -> CORRELATION_INVALID, stray header != body ->
-#   CORRELATION_MISMATCH, equal header proceeds), rejects fire before the
-#   pending row is armed, and both endpoints echo X-Correlation-Id. result-GET
-#   validates the path id (canonical proceeds, anything else incl. the retired
-#   legacy corr-<12hex> -> CORRELATION_INVALID). Plus correlation_contract.validate
-#   units. Legacy-tolerance assertions were inverted at AP-7 (retirement).
-# DocID: "bl063-ap3-test-correlation-contract-001"
-# Visibility: "Visible"
-# ---
-
 """BL-063 AP-3 — hard execute/result correlation contract + validate units."""
 
 import sqlite3

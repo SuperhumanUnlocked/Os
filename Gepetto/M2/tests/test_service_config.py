@@ -1,23 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "M2 config resolution"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Tests.ServiceConfig"
-# FilePath: "Gepetto/M2/tests/test_service_config.py"
-# Layer: "Test"
-# Owner: "Mirko Kubin"
-# Status: "Active"
-# Summary: >
-#   M2 resolves listen port, peer URLs and runtime-target connectivity through
-#   the config loader
-#   only. Covers the three-layer precedence: committed defaults, runtime.local.json,
-#   ENV. No sockets are opened.
-# DocID: "m2-tests-service-config-001"
-# Visibility: "Visible"
-# ---
-
 """M2 config resolution — defaults, runtime.local.json, and ENV precedence."""
 
 import json

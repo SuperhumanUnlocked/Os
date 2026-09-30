@@ -1,29 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S5 Tool Executor Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.WorkerBee.Tests.ToolExecutor"
-# FilePath: "Gepetto/EC/workerbee/tests/test_tool_executor.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Beta"
-# Status: "Active"
-# Summary: >
-#   Unit tests for execute_tool_call: endpoint dispatch (unknown tool, 200
-#   success), the 202-without-request_id guard, and the executor-owned single
-#   bounded re-issue after an approved read session (success, second-202
-#   fail-closed, transient-on-reissue). Transport is injected via the
-#   post_fn/get_fn/sleep_fn seams -- no real network, no real sleep.
-# DocID: "wb-test-toolexecutor-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.WorkerBee.ToolExecutor"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 import json
 from unittest.mock import MagicMock
 

@@ -1,29 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Deploy Gate Tests"
-# DocType: "Code"
-# CodeType: "Tests"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Router.Tests"
-# FilePath: "Gepetto/EC/router/tests/test_deploy_gate.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   A Heavy start proceeds only for a profile the device
-#   confirms at the exact revision. Both checks — the synchronous 409
-#   pre-flight and the in-task gate — refused per state, and the proof that
-#   no start-path suite can reach the network.
-# DocID: "router-tests-deploy-gate-001"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn:
-#   - "pip:pytest"
-#   - "pip:pytest-asyncio"
-# ---
-
 """The deploy gate, on both paths.
 
 Nothing here opens a socket: every manager is built with an injected inventory

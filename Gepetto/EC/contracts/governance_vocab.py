@@ -1,30 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Governance Value Vocabulary - approval_mode / approval_outcome / requested_path_kind"
-# DocType: "Code"
-# CodeType: "Contract"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Contracts.GovernanceVocab"
-# FilePath: "Gepetto/EC/contracts/governance_vocab.py"
-# Layer: "Contract"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Closed value vocabularies for the three governance-diagnostic fields typed
-#   in BL-086: approval_mode, approval_outcome, requested_path_kind. Plain Enum
-#   (NOT str/StrEnum) so a member compares False to a bare string -- this keeps
-#   the vocabularies isolated from the >=4 unrelated live vocabularies that
-#   share English words (DecisionStatus, worker Outcome, poll/routed outcome,
-#   ConfirmationHub/session-request status). Each `.value` IS the exact wire
-#   literal. stdlib-only leaf: imports no Gepetto module (D4, no reverse import).
-# DocID: "bl086-governance-vocab-001"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
-
 """Governance value vocabularies.
 
 Three closed, code-produced value-sets for the diagnostic fields that record

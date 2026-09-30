@@ -1,21 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Adapter and Failure-Semantics Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.Epoptis.DependencyReporting.Tests"
-# FilePath: "Gepetto/Epoptis/dependency_reporting/tests/test_adapters.py"
-# Layer: "Validation"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Offline degradation to unknown with a successful run, cascade failure across a manager subtree, winget column parsing, prerelease suppression, cache TTL floor and GITHUB_TOKEN whitespace handling."
-# DocID: "dd0dd2485fceba0934ecab817b8f7134"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
 """Adapter behaviour under failure. Every test here runs offline."""
 
 from __future__ import annotations

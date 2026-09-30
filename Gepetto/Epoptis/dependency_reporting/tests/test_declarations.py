@@ -1,21 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Direct Declaration Upstream Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.Epoptis.DependencyReporting.Tests"
-# FilePath: "Gepetto/Epoptis/dependency_reporting/tests/test_declarations.py"
-# Layer: "Validation"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Enumeration of direct declarations, the default-index precondition, PEP 440 comparison, the PyPI slim/choose-latest logic against captured payloads, and the rule that a transitive package never receives an upstream verdict."
-# DocID: "7d2fa9b41c6e40538ba2e07c95f13ba6"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
 """The upstream axis for direct declarations.
 
 Every test here runs offline. The PyPI adapter is exercised against captured

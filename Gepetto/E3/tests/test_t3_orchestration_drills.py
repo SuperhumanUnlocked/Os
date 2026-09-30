@@ -1,28 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "T3 Orchestration Drills"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.E3.T3OrchestrationDrills"
-# FilePath: "Gepetto/E3/tests/test_t3_orchestration_drills.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Drives `dev-lanes.ps1 integrate start|elevated|continue` against disposable
-#   repositories: a standard-only plan reaching VERIFIED in one invocation, the D9
-#   elevated handoff and its out-of-band execution, and the refusals -- wrong run
-#   id, foreign receipt, out-of-band Git during the pause, abort and recover
-#   mid-orchestration.
-# DocID: "bl129-t3-orchestration-drills-v1"
-# Visibility: "Visible"
-# Calls: ["Gepetto.E3.DrillHarness"]
-# DependsOn: ["pytest"]
-# ---
-
 """Drills for the T3 orchestration.
 
 What is real here and what is simulated, stated once so no case has to imply it:

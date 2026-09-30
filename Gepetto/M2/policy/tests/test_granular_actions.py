@@ -1,25 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Granular Actions Unit Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Policy.GranularActions.Tests"
-# FilePath: "Gepetto/M2/policy/tests/test_granular_actions.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: "Unit tests for granular actions (list, read_preview, read_tail, read_range) with existence/type checks"
-# Version: "1.0.0"
-# DocID: "acc1100003e5f6789012345678901234567890ab"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.FileService.AccessService"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """6 granular-action cases (see per-test 'Case N'). Regression: existence/type checks run BEFORE the session gate, so non-existent paths never create a session request."""
 
 import tempfile

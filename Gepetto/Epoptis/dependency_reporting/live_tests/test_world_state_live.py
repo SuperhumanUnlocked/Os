@@ -1,21 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "uv World State Live Drift Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.Epoptis.DependencyReporting.LiveTests"
-# FilePath: "Gepetto/Epoptis/dependency_reporting/live_tests/test_world_state_live.py"
-# Layer: "Validation"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "A full observation run against a throwaway world whose pin, environment and lock all diverge, proving the canonical environment is byte-identical afterwards."
-# DocID: "bl138-apx3fix-epoptis-world-state-live"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
 """The drift fixture — a full observation run against a world that is wrong.
 
 The live smoke next door proves the reporter does not damage a *conforming*

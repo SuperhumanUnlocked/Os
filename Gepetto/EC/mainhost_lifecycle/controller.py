@@ -1,26 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "MainHost Lifecycle Controller Decisions"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.EC.MainHostLifecycle.Controller"
-# FilePath: "Gepetto/EC/mainhost_lifecycle/controller.py"
-# Layer: "Execution"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Pure lifecycle decisions: project presence/ownership from port evidence,
-#   derive STATUS-visible state, and refuse mutation until a reclaimed guard
-#   is followed by a fresh scope observation.
-# DocID: "ec-mainhost-lifecycle-controller-001"
-# Visibility: "Visible"
-# Calls: ["Gepetto.EC.Bootstrap.Facts", "Gepetto.EC.Bootstrap.Ports"]
-# DependsOn: []
-# ---
-
 """Pure MainHost lifecycle decisions.
 
 This module does not spawn, stop, or signal processes. It turns typed

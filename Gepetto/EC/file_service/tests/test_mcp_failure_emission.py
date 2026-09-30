@@ -1,32 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "MCP Failure Emission Policy Tests (BL-122 AP-6)"
-# DocType: "Test"
-# CodeType: "Tests"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.Tests.MCPFailureEmission"
-# FilePath: "Gepetto/EC/file_service/tests/test_mcp_failure_emission.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "1 - Emerging"
-# Status: "Active"
-# Summary: >
-#   Proves the MCP failure body follows the declared emission policy: denied
-#   and not-found bodies carry failure_class + issue_code + remediation, the
-#   raw failure_class/reason are untouched, success bodies gain nothing, and
-#   flipping the policy changes what is emitted. Uses the adapter's own body
-#   builders so the assertions cover the production seam (_project_status),
-#   not a re-implementation.
-# DocID: "bl122-test-mcp-failure-emission-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.FileService.MCPAdapter"
-#   - "Gepetto.EC.Contracts.ToolFailureContract"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """MCP failure bodies follow the declared per-projection emission policy."""
 
 from __future__ import annotations

@@ -1,28 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Entry Wrapper Evidence"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Bootstrap.Tests.EntryWrappers"
-# FilePath: "Gepetto/EC/bootstrap/tests/test_entry_wrappers.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Evidence for the D1 entry boundary: the two tracked wrappers in Gepetto/bin/
-#   are the single tracked place that binds the interpreter, they own only the
-#   AC6(a) mechanical entry check, they behave identically from every shell and
-#   every CWD, and the MCP wrapper never writes a byte to stdout.
-#   Deliberately NOT conftest.py and deliberately unmarked -- see the module
-#   docstring for why both of those are load-bearing.
-# DocID: "ec-bootstrap-entry-wrappers-test-001"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
-
 """Evidence for the stable entry wrappers (BL-085 AP-3).
 
 **Why these tests are unmarked.** `catalog_bootstrap.py` states that the

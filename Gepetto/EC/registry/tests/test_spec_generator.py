@@ -1,21 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S0 Spec Generator Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Registry"
-# FilePath: "Gepetto/EC/registry/tests/test_spec_generator.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Spec generator tests — sanity checks that public surface raises NotImplementedError pending BL-050."
-# DocID: "c3d4e5f6a7b8901234567890123cdef3"
-# Visibility: "Visible"
-# Calls: ["Gepetto.EC.Registry"]
-# DependsOn: ["pip:pytest"]
-# ---
 """
 Unit tests for S0 Spec Generator.
 

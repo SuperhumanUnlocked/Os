@@ -1,33 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Schema Facet Meta-Model"
-# DocType: "Code"
-# CodeType: "Contract"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Contracts.FacetModel"
-# FilePath: "Gepetto/EC/contracts/facet_model.py"
-# Layer: "Contract"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "1 - Emerging"
-# Status: "Active"
-# Summary: >
-#   Static, versioned meta-model of the SEMANTIC facets a catalog parameter
-#   schema may express. One Facet record per facet: semantic name, the dialect
-#   keyword(s) that spell it, facet class (declarative_only | enforced), and a
-#   per-projection (MCP / worker) representation-rule + intentional-omission
-#   slot. Closed set at MODEL_VERSION 1.0 -- future ToolSets extend it
-#   EXPLICITLY (new facet record + version bump), never by tolerating an
-#   unknown keyword. Replaces the hardcoded 7-keyword allow-set that
-#   capability_manifest._assert_schema_profile used to carry; that validator now
-#   checks catalog schemas against PROFILE_KEYWORDS here. Self-validates at
-#   import (fail-closed). stdlib-only leaf: imports no Gepetto module (D4).
-# DocID: "bl122-facet-model-001"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
-
 """Semantic facet meta-model for catalog parameter schemas.
 
 A catalog parameter schema is a JSON-Schema *dialect fragment*. This module is

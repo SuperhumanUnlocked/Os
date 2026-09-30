@@ -1,28 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Gepetto Config Loader"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.Config.Loader"
-# FilePath: "Gepetto/config/loader.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Created_Date: "2026-03-02"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Central config loader for Gepetto Workbench. Loads runtime.json defaults,
-#   merges runtime.local.json overrides, applies ENV variable overrides.
-#   Resolves BundleRoot via marker file detection. Normalizes paths to OS-native format.
-# Version: "0.1.0"
-# DocID: "a1b2c3d4e5f6789001config0loader01"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
-
 """
 Central config loader: runtime.json (defaults) -> runtime.local.json ->
 ENV (highest priority). BundleRoot found by walking up to the config/runtime.json

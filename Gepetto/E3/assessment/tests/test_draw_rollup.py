@@ -1,23 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "E3 Assessment Draw Rollup Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.E3.AssessmentDrawRollupTests"
-# FilePath: "Gepetto/E3/assessment/tests/test_draw_rollup.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "A majority of draws decides pass/fail; every number stays the anchor's."
-# DocID: "bl134-assessment-draw-rollup-tests-v1"
-# Visibility: "Visible"
-# Calls: ["Gepetto.E3.AssessmentDimensionRollup", "Gepetto.E3.AssessmentRunner"]
-# DependsOn: ["pip:pytest"]
-# ---
-
 """BL-134 AP-11-V WO-21 -- one task, several draws, one honest verdict.
 
 EVERY FIXTURE HERE IS A MEASURED FILE, COPIED BYTE FOR BYTE. The three

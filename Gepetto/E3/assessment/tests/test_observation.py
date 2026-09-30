@@ -1,23 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "E3 Assessment Container Observation Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.E3.AssessmentContainerObservationTests"
-# FilePath: "Gepetto/E3/assessment/tests/test_observation.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Observation mapping, three-valued artifact id, provenance, and subject constitution."
-# DocID: "bl134-assessment-container-observation-tests-v1"
-# Visibility: "Visible"
-# Calls: ["Gepetto.E3.AssessmentContainerObservation"]
-# DependsOn: ["pip:pytest"]
-# ---
-
 """Observation mapping, the three-valued artifact id, and what it lets through."""
 
 from __future__ import annotations

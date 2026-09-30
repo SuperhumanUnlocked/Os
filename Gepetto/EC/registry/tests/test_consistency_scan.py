@@ -1,25 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "C1 Cross-DB Reference Scan Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Registry.Tests"
-# FilePath: "Gepetto/EC/registry/tests/test_consistency_scan.py"
-# Layer: "Domain"
-# Owner: "Mirko Kubin"
-# Maturity: "1 - Draft"
-# Status: "Active"
-# Summary: >
-#   BL-079 C1 tests: orphan accumulation, both scan directions (governance export
-#   = live registry vs candidate roster; registry export = candidate refs vs
-#   governance oracle), NULL client_id no-fault, clean resolve, detail payload.
-# DocID: "bca6510a200000000000000000000000"
-# Visibility: "Visible"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 from __future__ import annotations
 
 import sqlite3

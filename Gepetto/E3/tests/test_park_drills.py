@@ -1,27 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Park Lifecycle Drills"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.E3.ParkDrills"
-# FilePath: "Gepetto/E3/tests/test_park_drills.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Drives tools/dev-lanes.ps1 against disposable repositories to prove the
-#   guarded `park` command: policy before fetch, detach at origin/master, pending
-#   close, abort before detach, park to retire occupancy, and primary detached
-#   integration ineligibility.
-# DocID: "bl136-park-drills-v1"
-# Visibility: "Visible"
-# Calls: ["Gepetto.E3.DrillHarness"]
-# DependsOn: ["pytest", "psutil"]
-# ---
-
 """Drills for the park lifecycle command."""
 
 from __future__ import annotations

@@ -1,30 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Device Agent Runtime Observation Contract Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.DeviceAgents"
-# FilePath: "Gepetto/EC/device_agents/tests/test_runtime_observation.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   BL-143 contract tests: the docker-outcome -> presence mapping of
-#   container_inspector.observe_container, the RuntimeObservation identity
-#   invariant, device-neutrality of the DTO surface, and the
-#   /runtime/workload/{name}/observation endpoint. Injected runner only —
-#   zero real docker invocation.
-# DocID: "da-test-runtime-observation-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.DeviceAgents.App.API.Runtime"
-#   - "Gepetto.EC.DeviceAgents.App.Platform.Linux.ContainerInspector"
-# DependsOn:
-#   - "pip:pytest"
-#   - "pip:fastapi"
-# ---
 """
 Tests for the BL-143 physical runtime observation contract (Agent side).
 

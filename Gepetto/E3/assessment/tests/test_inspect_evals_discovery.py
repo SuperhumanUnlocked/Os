@@ -1,23 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Inspect Extension Discovery Regression"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.E3.AssessmentInspectEvalsDiscoveryTests"
-# FilePath: "Gepetto/E3/assessment/tests/test_inspect_evals_discovery.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Offline proof that Inspect discovers the installed base inspect-evals catalog."
-# DocID: "bl132-ap5-inspect-evals-discovery-v1"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: ["pip:pytest", "pip:inspect-ai", "pip:inspect-evals"]
-# ---
-
 """Durable regression for the Inspect extension/discovery contract (BL-132 AP-5).
 
 What this protects

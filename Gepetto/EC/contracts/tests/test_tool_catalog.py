@@ -1,31 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Tool Catalog Tests"
-# DocType: "Test"
-# CodeType: "Tests"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Contracts.Tests.ToolCatalog"
-# FilePath: "Gepetto/EC/contracts/tests/test_tool_catalog.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Stabilizing"
-# Status: "Active"
-# Summary: >
-#   Drift guards for the Tool Catalog (BL-026): channel membership (worker 14,
-#   mcp 15, worker subset of mcp, mcp-only = poll), worker-schema shape,
-#   the worker tool-schema is a projection of the catalog, and MCP docstrings
-#   are ASCII, and non-exempt MCP docstrings stay <=2 sentences with no
-#   Args/Returns blocks (AP-B1: enforced now the adapter renders from the
-#   catalog).
-# DocID: "bl026-tool-catalog-tests-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.Contracts.ToolCatalog"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """Drift tests for the Tool Catalog -- one semantics, two channel projections."""
 
 from __future__ import annotations

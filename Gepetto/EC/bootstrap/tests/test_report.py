@@ -1,28 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Bootstrap Final Report Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Bootstrap.Tests.Report"
-# FilePath: "Gepetto/EC/bootstrap/tests/test_report.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Unit tests for the final report (amended L4): rendering for every terminal
-#   incl. DEGRADED_USABLE and partial FAILED, the classified-cause invariant,
-#   the living-services block a failed campaign must print, and that
-#   window-close is not claimed as the lifecycle mechanism.
-# DocID: "ec-bootstrap-test-report-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.Bootstrap.Report"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 from __future__ import annotations
 
 import pytest

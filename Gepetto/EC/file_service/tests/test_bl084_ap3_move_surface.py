@@ -1,31 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Governed Move - Operator Surface Tests"
-# DocType: "Test"
-# CodeType: "Tests"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.Tests.GovernedMoveSurface"
-# FilePath: "Gepetto/EC/file_service/tests/test_bl084_ap3_move_surface.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "1 - Emerging"
-# Status: "Active"
-# Summary: >
-#   BL-084 AP-3 WO-3-B: what the operator is shown before approving. The
-#   /ops/pending list and detail bodies carry both Move endpoints and the
-#   replace intent, the staged preview says whether it was cut, and a
-#   write/append row is byte-for-byte what it was.
-# DocID: "bl084-ap3-move-surface-tests-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.FileService.HttpEndpointsOpsPending"
-#   - "Gepetto.M2.Flow.ConfirmationHub"
-# DependsOn:
-#   - "pip:pytest"
-#   - "pip:fastapi"
-# ---
-
 """BL-084 AP-3 (WO-3-B): the pre-approval operator surface for a Move.
 
 Driven through the real app via `create_app`, because the claim being tested

@@ -1,39 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "M2 HTTP Service"
-# DocType: "Code"
-# CodeType: "Service"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Service"
-# FilePath: "Gepetto/M2/service.py"
-# Layer: "Orchestration"
-# C4_Level: "Container"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   M2 HTTP service. Port 8200. Unified execution entry point (AD-3.2).
-#   Thin structural router: /execute routes to S5 (worker) or S2 (chat).
-#   Also serves worker discovery (/api/worker/models) and health.
-#   M2 is sole entry point for worker execution — S5 not Caddy-exposed.
-#   Coexists with existing library usage by S1 (file_service imports M2).
-#   Worker-governance fields are read directly from RuntimeInstance columns.
-#   Ollama profiles served live from Agent (Ollama is never a worker target,
-#   so no DB-side Ollama rows in /api/profiles output).
-# DocID: "m2-service-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.M2.Flow.ExecutionRouter"
-#   - "Gepetto.M2.Policy.GovernanceBundle"
-#   - "Gepetto.M2.Policy.WorkerPolicy"
-#   - "Gepetto.EC.Registry.Store"
-# DependsOn:
-#   - "pip:fastapi"
-#   - "pip:uvicorn"
-#   - "pip:pyyaml"
-#   - "pip:httpx2"
-# ---
-
 """
 M2 HTTP Service — thin structural router (port 8200).
 

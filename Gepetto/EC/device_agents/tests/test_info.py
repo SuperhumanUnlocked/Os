@@ -1,24 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Info Endpoint Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.DeviceAgents"
-# FilePath: "Gepetto/EC/device_agents/tests/test_info.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Review"
-# Status: "Active"
-# Summary: "Tests for GET /info three-source inventory: all-present exact contract, each source absent (incl. agent_version dev fallback), malformed tolerance, env-unset, and /health left untouched."
-# DocID: "da-test-info-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.DeviceAgents"
-# DependsOn:
-#   - "pip:pytest"
-#   - "pip:fastapi"
-# ---
 import json
 
 from fastapi.testclient import TestClient

@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S0 Registry Launch Manifest Ingest"
-# DocType: "Code"
-# CodeType: "Library"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Registry"
-# FilePath: "Gepetto/EC/registry/manifest_ingest.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Ingest the BL-052 frozen launch manifest into the canonical EC launch columns via RegistryTooling."
-# DocID: "c4d5e6f7a8b9012345678901234cdef2"
-# Visibility: "Visible"
-# Calls: ["Gepetto.EC.Registry"]
-# DependsOn: ["pip:pyyaml"]
-# ---
 """
 BL-052 frozen launch manifest -> S0 Registry canonical launch columns.
 

@@ -1,21 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Dev Binary Channel Fetch And Verify Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.E3.DevTools.Tests.FetchDevBinaries"
-# FilePath: "Gepetto/E3/devtools/tests/test_fetch_dev_binaries.py"
-# Layer: "Validation"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Offline proof that the pinned dev-binary channel fetches, extracts and verifies exactly what its manifest pins, that a bundle writes nothing unless every member matches, and that --check reports 0/1/2 naming the member at fault."
-# DocID: "bl161-ap1b-fetch-dev-binaries-tests"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
 """The dev-binary channel's oracle.
 
 `tools/fetch_dev_binaries.py` is what stands between an audited upstream digest

@@ -1,26 +1,4 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Access Service SQLite Session Request Store"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Identity.Stores.SqliteSessionRequestStore"
-# FilePath: "Gepetto/M2/identity/stores/sqlite_session_request_store.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   SQLite-backed store for pending per-client session requests (status-scoped),
-#   used by the M2 identity/session-approval flow.
-# DocID: "6d2b3c4d5e6f70819a2b3c4d5e6f7081"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.M2.Identity.Stores.SessionRequestStore"
-#   - "Gepetto.M2.Identity"
-# DependsOn: []
-# ---
+"""SQLite-backed store for pending per-client session requests in the M2 session-approval flow."""
 
 import json
 import uuid

@@ -1,23 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "E3 Assessment Container Observation"
-# DocType: "Code"
-# CodeType: "Contract"
-# System: "Gepetto"
-# Component: "Gepetto.E3.AssessmentContainerObservation"
-# FilePath: "Gepetto/E3/assessment/observation.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Assessment-side container observation, read over HTTP, and the provenance it proves."
-# DocID: "bl134-assessment-container-observation-v1"
-# Visibility: "Visible"
-# Calls: ["Device Agent HTTP API (/runtime/workload/*/observation)"]
-# DependsOn: []
-# ---
-
 """What was actually running, read from the Device Agent over HTTP and nothing else.
 
 A Subject claims which container and which image produced a measurement. This

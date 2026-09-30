@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Migration Runner"
-# DocType: "Code"
-# CodeType: "Library"
-# System: "Gepetto"
-# Component: "Gepetto.Persistence"
-# FilePath: "Gepetto/persistence/runner.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: "MigrationRunner: discovers and applies pending SQL migrations in numeric order."
-# DocID: "a1b2c3d4e5f67890123456789abc0002"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
 """
 MigrationRunner — custom minimal migration runner (stdlib sqlite3 only).
 

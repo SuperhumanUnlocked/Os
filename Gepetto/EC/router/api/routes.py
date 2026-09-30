@@ -1,30 +1,4 @@
-"""
----
-Header_Standard: "V1.4"
-Title: "Router API Routes"
-DocType: "Code"
-CodeType: "Component"
-System: "Gepetto"
-Component: "Gepetto.EC.Router.APIRoutes"
-FilePath: "Gepetto/EC/router/api/routes.py"
-Layer: "Presentation"
-C4_Level: "Component"
-Owner: "Mirko Kubin"
-Maturity: "3 - Stable"
-Status: "Active"
-Summary: >
-  FastAPI routes for Router service. Implements /api/models and /api/health
-  with UI compatibility.
-DocID: "abcdef1234567890a1b2c3d4e5f67890a"
-Visibility: "Visible"
-Calls:
-  - "Gepetto.EC.Router.ConfigSchema"
-  - "Gepetto.EC.Router.HealthProbe"
-  - "Gepetto.EC.Router.APIModels"
-DependsOn:
-  - "pip:fastapi"
----
-"""
+"""FastAPI routes for the Router service: /api/models and /api/health."""
 
 from fastapi import APIRouter
 

@@ -1,23 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "E3 Assessment V1 Runner"
-# DocType: "Code"
-# CodeType: "Service"
-# System: "Gepetto"
-# Component: "Gepetto.E3.AssessmentRunner"
-# FilePath: "Gepetto/E3/assessment/runner.py"
-# Layer: "Application"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Stable resumable V1 Assessment application entry point."
-# DocID: "bl052-assessment-runner-v1"
-# Visibility: "Visible"
-# Calls: ["Gepetto.E3.AssessmentExecution", "Gepetto.E3.AssessmentTaskInventory", "Gepetto.E3.AssessmentScoring", "Gepetto.E3.AssessmentBaselineStore"]
-# DependsOn: []
-# ---
-
 """Application-owned V1 Assessment execution, recovery, and persistence."""
 
 from __future__ import annotations

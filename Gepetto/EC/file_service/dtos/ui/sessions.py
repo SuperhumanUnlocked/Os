@@ -1,30 +1,4 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S1 UI DTOs — Sessions and Pending Surface"
-# DocType: "Code"
-# CodeType: "Component"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.Dtos.Ui.Sessions"
-# FilePath: "Gepetto/EC/file_service/dtos/ui/sessions.py"
-# Layer: "Domain"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   UI-facing DTOs for the S1 sessions/pending surface.
-#   Field shapes derived from M² endpoint responses:
-#   PendingRequestDTO mirrors ConfirmationHub.get_pending_requests()
-#   (write/append/edit/delete plus the two-endpoint move)
-#   (Gepetto/M2/flow/confirmation_hub.py); ActiveSessionDTO mirrors
-#   SessionData.to_dict() (Gepetto/M2/identity/stores/session_store.py).
-#   The endpoint routers physically live in M² but are mounted on S1
-#   (http_adapter.py); DTO ownership stays in S1.
-# Version: "0.1.0"
-# DocID: "bl051-ap3-dto-sessions-001"
-# Visibility: "Visible"
-# DependsOn:
-#   - "pip:pydantic"
-# ---
+"""UI-facing DTOs for the S1 pending-request and session surfaces, mirroring the M2 endpoint responses mounted on S1; DTO ownership stays in S1."""
 
 from datetime import datetime
 from typing import Any, Dict, List, Literal, Optional

@@ -1,28 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Spark-Endpoint Defaulted-Warning Unit Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.Config.Tests"
-# FilePath: "Gepetto/config/tests/test_spark_defaulted.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "1 - Draft"
-# Status: "Active"
-# Summary: >
-#   Unit tests for BL-062 AP-3.5d-warn spark-endpoint defaulted detection:
-#   provenance-based (override present -> quiet; no override + loopback base ->
-#   warn), so a legitimately loopback-local Spark override is not flagged.
-# DocID: "a1b2c3d4e5f6789001config0spark001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.Config.Loader"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """Unit tests for ``loader.spark_endpoint_is_defaulted`` / ``spark_defaulted_warning``."""
 from __future__ import annotations
 

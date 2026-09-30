@@ -1,27 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Boot-Gate Semantic Emission Tests (Slice-2)"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.Persistence.Tests"
-# FilePath: "Gepetto/persistence/tests/test_boot_semantic_emission.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "1 - Draft"
-# Status: "Active"
-# Summary: >
-#   BL-079 AP-8 tests: subcode->startup-class mapping; classify emits the semantic
-#   class only on an otherwise-OK DB; all three classes have policy rules and plan
-#   CONDITIONAL/no-restore; unavailable != data_drift; preflight exit lets a
-#   CONDITIONAL finding boot; healthy is clean; run once, governance leg only.
-# DocID: "bca6510a230000000000000000000000"
-# Visibility: "Visible"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 from __future__ import annotations
 
 import dataclasses

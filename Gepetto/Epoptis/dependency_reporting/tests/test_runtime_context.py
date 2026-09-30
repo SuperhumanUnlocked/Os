@@ -1,21 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Runtime Context and Embedded Capability Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.Epoptis.DependencyReporting.Tests"
-# FilePath: "Gepetto/Epoptis/dependency_reporting/tests/test_runtime_context.py"
-# Layer: "Validation"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Proves the BL-133 AP-1 additions: the evidence gate refuses to probe without a consumer, floors are derived from the canonical definition where one is named and from consuming code otherwise, capability versions are read per governed runtime, provenance is key-addressed, host rows are checked rather than labelled, and latest.json grew only additively."
-# DocID: "0699eb2ad3f8291cc2b7c8a33f512ea3"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
 """What the runtime-context block has to keep being true.
 
 The tests are grouped by the claim they defend rather than by module, because

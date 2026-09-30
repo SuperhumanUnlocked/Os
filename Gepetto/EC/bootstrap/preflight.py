@@ -1,28 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Bootstrap Preflight"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Bootstrap.Preflight"
-# FilePath: "Gepetto/EC/bootstrap/preflight.py"
-# Layer: "Execution"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Pure preflight verdict (AC6b): bundle marker, config loadable, interpreter,
-#   caddy binary + Caddyfile, Windows Terminal, persistence dry-run, and the L3
-#   ENV mapping derived solely from loader output plus declared Caddyfile keys.
-#   Nothing here spawns and nothing here mutates.
-# DocID: "ec-bootstrap-preflight-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.Config.Loader"
-# DependsOn: []
-# ---
-
 """
 Preflight (AC6b) — reject everything before any spawn.
 

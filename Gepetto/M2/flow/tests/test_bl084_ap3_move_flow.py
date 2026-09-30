@@ -1,31 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Governed Move - Router Dispatch, Pending Persistence and Approval Tests"
-# DocType: "Test"
-# CodeType: "Tests"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Flow.Tests.GovernedMoveFlow"
-# FilePath: "Gepetto/M2/flow/tests/test_bl084_ap3_move_flow.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "1 - Emerging"
-# Status: "Active"
-# Summary: >
-#   BL-084 AP-3 WO-3-B: route_write's Move intercept ahead of the _HasPath
-#   cast, the dry-run/AUTO/PENDING fork, the one-row two-endpoint pending
-#   record (store + migration 006), and approval executing the AP-3-A
-#   primitive so a drifted endpoint is refused typed instead of moved.
-# DocID: "bl084-ap3-move-flow-tests-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.M2.Flow.OperationRouter"
-#   - "Gepetto.M2.Flow.ConfirmationHub"
-#   - "Gepetto.M2.Flow.Stores.SQLitePendingStore"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """BL-084 AP-3 (WO-3-B): Move through the M² dispatch and persistence path.
 
 The governance verdict, the fingerprints and the native primitive all belong

@@ -1,32 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "File-Access Domain Constraint Tests"
-# DocType: "Test"
-# CodeType: "Tests"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Contracts.Tests.DomainFileOps"
-# FilePath: "Gepetto/EC/contracts/tests/test_domain_fileops.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "1 - Emerging"
-# Status: "Active"
-# Summary: >
-#   Guards for the relocated file_access input constraints: the five values are
-#   unchanged from their pre-relocation literals, every facet name referenced
-#   resolves in facet_model, PATHS_LEN is the sole facet-unmapped constraint,
-#   and the D5 import direction holds -- the whole contracts package imports
-#   nothing from file_service, and the domain module imports no Gepetto module
-#   at all. Static AST walk, so it cannot be defeated by a lazy import.
-# DocID: "bl122-test-domain-fileops-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.Contracts.Domains.FileOps"
-#   - "Gepetto.EC.Contracts.FacetModel"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """Value fidelity, facet association, and D5 import-direction for the domain."""
 
 from __future__ import annotations
@@ -42,7 +13,7 @@ from Gepetto.EC.contracts.domains import fileops
 
 CONTRACTS_DIR = pathlib.Path(facet_model.__file__).parent
 
-# The literals as they stood in file_service/bounds.py:35-39 BEFORE the
+# The literals as they stood in file_service/bounds.py:11-15 BEFORE the
 # relocation. Restated here independently so the move cannot have altered a
 # value without this test failing.
 PRE_RELOCATION_VALUES = {

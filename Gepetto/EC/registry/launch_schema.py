@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S0 Registry Canonical Launch Schema"
-# DocType: "Code"
-# CodeType: "Library"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Registry"
-# FilePath: "Gepetto/EC/registry/launch_schema.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Canonical launch vocabulary (parser/quantization/runtime-family tokens) and the generator-relevant profile revision digest."
-# DocID: "c3d4e5f6a7b8901234567890123cdef1"
-# Visibility: "Visible"
-# Calls: ["Gepetto.EC.Registry"]
-# DependsOn: []
-# ---
 """
 Canonical EC launch vocabulary — the single definition of the token sets
 that describe how a Model x Runtime profile is launched, plus the
@@ -864,8 +845,8 @@ def validate_launch_fields(row: Any) -> list[FieldViolation]:
 #
 # The union of this set and INTAKE_NOT_WRITABLE must be the complete
 # column list. That is asserted by a test against store._INSTANCE_COLUMNS
-# rather than by importing it: launch_schema is a leaf module (DependsOn
-# []) and taking a dependency on the store to hold a classification would
+# rather than by importing it: launch_schema is a leaf module (stdlib
+# imports only) and taking a dependency on the store to hold a classification would
 # invert the direction the rest of the package imports in. The test is the
 # coupling, and it fails on an unclassified column.
 

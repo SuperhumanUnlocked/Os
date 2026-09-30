@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Report Markdown View"
-# DocType: "Code"
-# CodeType: "Library"
-# System: "Gepetto"
-# Component: "Gepetto.Epoptis.DependencyReporting.Render"
-# FilePath: "Gepetto/Epoptis/dependency_reporting/render.py"
-# Layer: "Presentation"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Renders the JSON report as markdown: a drift table carrying both comparison axes with their observation status, an incomplete-observations table, a manager_ref tree, and an unmanaged section that keeps the single finding separate from the factual nulls."
-# DocID: "b48762fac8e53bbd57562454d6bc2078"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
 """Markdown rendering of a report.
 
 Line 1 states when the report was generated, absolutely, and tells the reader to

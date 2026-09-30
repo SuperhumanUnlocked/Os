@@ -1,27 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "BL-063 AP-5 M2 caller gate"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Tests.Bl063Ap5CallerGate"
-# FilePath: "Gepetto/M2/tests/test_bl063_ap5_caller_gate.py"
-# Layer: "Domain"
-# Owner: "Mirko Kubin"
-# Maturity: "1 - Emerging"
-# Status: "Active"
-# Summary: >
-#   Pins the fail-closed caller gate: RESOLVED via direct peer and via
-#   trusted-proxy last-XFF (forged prefix ignored); typed 403s for
-#   SLOT_UNKNOWN (unknown/inactive/external-no-ip), CALLER_BINDING_MISMATCH,
-#   CALLER_GATE_STORE_UNAVAILABLE, CALLER_GATE_NO_TRANSPORT (request None).
-#   Integration (real gate): gate 403 fires before correlation 400 and before
-#   any result-store access; after a gate pass the anti-IDOR unknown-collapse is
-#   unchanged. These tests opt out of the conftest bypass via real_caller_gate.
-# DocID: "bl063-ap5-test-caller-gate-001"
-# Visibility: "Visible"
-# ---
-
 """BL-063 AP-5 — M2 caller gate: resolution, typed 403s, gate-first ordering."""
 
 import json

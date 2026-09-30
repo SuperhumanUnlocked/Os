@@ -1,31 +1,3 @@
-"""
----
-Header_Standard: "V1.4"
-Title: "Router Health Probe Tests"
-DocType: "Code"
-CodeType: "Tests"
-System: "Gepetto"
-Component: "Gepetto.EC.Router.Tests"
-FilePath: "Gepetto/EC/router/tests/test_health.py"
-Layer: "Infrastructure"
-C4_Level: "Component"
-Owner: "Mirko Kubin"
-Maturity: "3 - Stable"
-Status: "Active"
-Summary: >
-  Unit tests for health probe system. Tests HTTP probing, timeout/retry logic,
-  cache TTL, and error handling. All tests are async (pytest.mark.asyncio).
-DocID: "d4e5f67890abcdef1234567890a1b3c4"
-Visibility: "Visible"
-Calls: []
-DependsOn:
-  - "Gepetto.EC.Router.Core.Health"
-  - "pip:pytest"
-  - "pip:pytest-asyncio"
-  - "pip:httpx2"
----
-"""
-
 import asyncio
 import logging
 from datetime import UTC, datetime, timedelta

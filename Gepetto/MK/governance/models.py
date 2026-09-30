@@ -1,25 +1,4 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "MK Governance Domain Models"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.MK.Governance.Models"
-# FilePath: "Gepetto/MK/governance/models.py"
-# Layer: "Data"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Typed domain models for MK/governance.db. Frozen ``Client`` dataclass
-#   matches the clients-table row schema. Consumed by MKStore and
-#   downstream (PolicyEngine, S1 DTOs).
-# DocID: "bca6510a020000000000000000000000"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
+"""Typed domain models for MK/governance.db; the frozen Client dataclass matches the clients-table row schema."""
 
 from dataclasses import dataclass
 from typing import Optional

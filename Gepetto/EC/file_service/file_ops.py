@@ -1,32 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Access Service File Operations"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.FileOps"
-# FilePath: "Gepetto/EC/file_service/file_ops.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Transport-neutral file operations with limit enforcement. Workspace-
-#   stateless: every method consumes a ResolvedPath (boundary already
-#   resolved by PathResolver upstream); holds no workspace_root. The edit and
-#   read paths share one snapshot loader (BL-084 AP-1), so content, sha, line
-#   model and newline convention always describe the same single read. Also
-#   owns the governed Move surface (AP-3): endpoint fingerprints, the
-#   case-only/same-object classification, and the two native Windows
-#   rename/replace calls -- filesystem truth only, never policy.
-# Version: "0.1.0"
-# DocID: "f1e2d3c4b5a6978890abcdef12345678"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
-
 """
 Access Service File Operations
 

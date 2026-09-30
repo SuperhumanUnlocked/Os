@@ -1,31 +1,4 @@
-"""
----
-Header_Standard: "V1.4"
-Title: "Device Agent Deploy Manifests"
-DocType: "Code"
-CodeType: "Component"
-System: "Gepetto"
-Component: "Gepetto.EC.DeviceAgents"
-FilePath: "Gepetto/EC/device_agents/deploy/manifests.py"
-Layer: "Infrastructure"
-C4_Level: "Component"
-Owner: "Mirko Kubin"
-Maturity: "3 - Review"
-Status: "Active"
-Summary: >
-  Deploy-side manifest models (ReleaseManifest, ProfileManifest), the split
-  release identities (profile_bundle_id / agent_payload_id / release_id), and
-  pure validators: spec/start-script pairing, sha256 compute/verify over a
-  root, and a min-agent-version gate. No side effects beyond reading paths.
-DocID: "da-deploy-manifests-001"
-Visibility: "Visible"
-Calls: []
-DependsOn:
-  - "pip:pydantic"
-  - "pip:pyyaml"
-  - "pip:packaging"
----
-"""
+"""Deploy-side release and profile manifest models, the split release identities, and pure validators for pairing, sha256 and the min-agent version; no side effects beyond reading paths."""
 
 import hashlib
 from pathlib import Path

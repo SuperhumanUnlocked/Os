@@ -1,23 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Deploy + Bootstrap Ops Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.DeviceAgents"
-# FilePath: "Gepetto/EC/device_agents/tests/test_deploy_ops.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Review"
-# Status: "Active"
-# Summary: "Mocked-runner tests (zero real ssh) for deploy (scp+ssh argv, exit-code map, timeout plumbing, UNCHANGED) and bootstrap (5-step sequence, ssh -t, echo-before-run, provisioning argv), plus CLI binding-error exit."
-# DocID: "da-test-deploy-ops-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.DeviceAgents"
-# DependsOn:
-#   - "pip:pytest"
-# ---
 import datetime
 import subprocess
 

@@ -1,27 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Lane Selfcheck Drills"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.E3.SelfcheckDrills"
-# FilePath: "Gepetto/E3/tests/test_selfcheck_drills.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Drives tools/dev-lanes.ps1 against disposable repositories to prove the
-#   read-only `selfcheck` command: production vs independent plain-Git agreement,
-#   injected single-fact disagreement, detached/ahead-behind/dirty/dependency
-#   facts owned by status, zero mutation, and the D8 result contract.
-# DocID: "bl136-selfcheck-drills-v1"
-# Visibility: "Visible"
-# Calls: ["Gepetto.E3.DrillHarness"]
-# DependsOn: ["pytest"]
-# ---
-
 """Drills for the read-only lane selfcheck command."""
 
 from __future__ import annotations

@@ -1,30 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S5 LLM Client"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.EC.WorkerBee.LlmClient"
-# FilePath: "Gepetto/EC/workerbee/llm_client.py"
-# Layer: "Execution"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Beta"
-# Status: "Active"
-# Summary: >
-#   Thin client for the Worker-LLM over the OpenAI-compatible
-#   chat/completions surface (vLLM/Ollama). Builds the payload (tool_choice
-#   auto), POSTs, and returns the raw API response dict with a wall-clock
-#   stamp, or a structured {'error': True, ...} dict on non-200 / timeout /
-#   transport fault -- never raises. The post_fn seam lets tests inject a fake
-#   instead of patching module globals.
-# DocID: "wb-llmclient-001"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn:
-#   - "pip:httpx2"
-# ---
-
 """
 LLM Client
 

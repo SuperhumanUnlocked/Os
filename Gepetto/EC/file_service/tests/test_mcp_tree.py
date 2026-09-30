@@ -1,25 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "MCP Adapter Tree Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.Tests"
-# FilePath: "Gepetto/EC/file_service/tests/test_mcp_tree.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Tests for access_tree tool: recursive directory tree with
-#   depth limits, exclude patterns, truncation, and governance.
-# Version: "0.1.0"
-# DocID: "c9d0e1f2a3b4567890123456789012c3"
-# Visibility: "Visible"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 from unittest.mock import patch
 
 from ..path_resolver import resolve as resolve_path

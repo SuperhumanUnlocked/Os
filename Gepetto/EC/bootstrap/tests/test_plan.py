@@ -1,28 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Bootstrap Start Plan Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Bootstrap.Tests.Plan"
-# FilePath: "Gepetto/EC/bootstrap/tests/test_plan.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Unit tests for pure plan generation (M4): port class to plan action for every
-#   class, the L2 owner/evidence gates, convergence, evidence_requires gating,
-#   depends_on to BLOCKED, required vs non-required outcomes, and the complete L4
-#   campaign-verdict mapping. Purity is asserted, not assumed.
-# DocID: "ec-bootstrap-test-plan-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.Bootstrap.Plan"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 from __future__ import annotations
 
 import pytest

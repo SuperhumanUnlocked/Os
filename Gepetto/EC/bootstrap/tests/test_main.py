@@ -1,28 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Bootstrap Operator CLI Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Bootstrap.Tests.Main"
-# FilePath: "Gepetto/EC/bootstrap/tests/test_main.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   The ruled CLI contract: start|status|stop|restart [--service <id>] plus
-#   --help, usage on stdout for --help and on stderr for misuse, and
-#   OperationResult.exit_code as the single terminal map. Seams are injected,
-#   so no case here observes a port, spawns a pane or touches the live stack.
-# DocID: "ec-bootstrap-test-main-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.Bootstrap.Main"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """Evidence for `python -m Gepetto.EC.bootstrap` (BL-145 AP-4B).
 
 Every case drives `main()` with injected `campaign` / `lifecycle` callables.

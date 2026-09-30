@@ -1,29 +1,5 @@
 """
----
-Header_Standard: "V1.4"
-Title: "Deployment Binding Loader"
-DocType: "Code"
-CodeType: "Component"
-System: "Gepetto"
-Component: "Gepetto.EC.DeviceAgents"
-FilePath: "Gepetto/EC/device_agents/deploy/binding.py"
-Layer: "Infrastructure"
-C4_Level: "Component"
-Owner: "Mirko Kubin"
-Maturity: "3 - Review"
-Status: "Active"
-Summary: >
-  Loads a machine-local deployment binding (host/ssh/service users + identity
-  inputs) from deployment_targets.yaml on the configured state root, applies
-  documented defaults, enumerates all bindings by client_id, and reads the
-  target-type manifest. Structured errors name exactly what is missing.
-DocID: "da-binding-001"
-Visibility: "Visible"
-Calls: ["Gepetto.Persistence"]
-DependsOn:
-  - "pip:pyyaml"
-  - "Gepetto.Persistence"
----
+Loads the machine-local deployment binding from deployment_targets.yaml, applies documented defaults and reads the target-type manifest; errors name exactly what is missing.
 
 Runs on the MainHost only: `deploy/` drives a deployment, and the device bundle
 carries `app/` alone (`build.py`), so the state-root import below never has to

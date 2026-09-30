@@ -1,21 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "uv World State Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.Epoptis.DependencyReporting.Tests"
-# FilePath: "Gepetto/Epoptis/dependency_reporting/tests/test_world_state.py"
-# Layer: "Validation"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "The non-interference guard on every uv argv, the four-way population comparison, projection parsing, and a full observation run against a throwaway world whose pin, environment and lock all diverge — proving the canonical environment is byte-identical afterwards."
-# DocID: "9a41cd6e7b03428fa5d19e0c8b47f236"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
 """World-state observation.
 
 The drift fixture at the bottom is the test this AP exists for. The existing

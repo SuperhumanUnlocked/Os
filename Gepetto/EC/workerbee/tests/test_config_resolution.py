@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S5 Worker Bee config resolution"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.WorkerBee.Tests.ConfigResolution"
-# FilePath: "Gepetto/EC/workerbee/tests/test_config_resolution.py"
-# Layer: "Test"
-# Owner: "Mirko Kubin"
-# Status: "Active"
-# Summary: >
-#   S5 resolves listen port and S1/vLLM base URLs through the config loader only.
-#   Covers the three-layer precedence: committed defaults, runtime.local.json, ENV.
-#   No sockets are opened.
-# DocID: "wb-tests-config-resolution-001"
-# Visibility: "Visible"
-# ---
-
 """S5 config resolution — defaults, runtime.local.json, and ENV precedence."""
 
 import json

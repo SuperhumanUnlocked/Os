@@ -1,21 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Lane Provenance Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.E3.DevTools.Tests.Provenance"
-# FilePath: "Gepetto/E3/devtools/tests/test_provenance.py"
-# Layer: "Test"
-# Owner: "Mirko Kubin"
-# Status: "Active"
-# Summary: >
-#   Provenance verdicts against synthetic lane roots under tmp_path (D27: no real
-#   lane 2, no worktree creation). Nothing mutates cwd, os.environ, or sys.path.
-# DocID: "devtools-tests-provenance-001"
-# Visibility: "Visible"
-# ---
-
 """Provenance verdicts against synthetic lane roots."""
 
 import os

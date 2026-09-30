@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Validated Snapshot Producer"
-# DocType: "Code"
-# CodeType: "Library"
-# System: "Gepetto"
-# Component: "Gepetto.Persistence"
-# FilePath: "Gepetto/persistence/snapshot_producer.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Classify-gated snapshot producer: the single shared entry point for the manual CLI (tag=manual) and the curation-event hooks (tag=auto). Best-effort, never raises."
-# DocID: "b3c1d2e4f5a67890123456789abc0b31"
-# Visibility: "Visible"
-# Calls: ["Gepetto.Persistence"]
-# DependsOn: ["Gepetto.Persistence"]
-# ---
 """
 Validated snapshot producer.
 

@@ -1,30 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "WriteExecutor Unit Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.Tests.WriteExecutor"
-# FilePath: "Gepetto/EC/file_service/tests/test_write_executor.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Unit tests for WriteExecutor: workspace-stateless executor
-#   that resolves the target against current_client_root (real PathResolver),
-#   verifies target pre-hash, then mutates via file_ops. file_ops is mocked;
-#   path resolution uses the real resolver against a real temp workspace.
-#   These tests exercise both adapters (execute_from_event +
-#   execute_from_content), the shared core, and the typed reason_code the
-#   router maps on.
-# DocID: "b2c3d4e5f6a789012345678901234567890abcde"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """
 WriteExecutor Unit Tests
 

@@ -1,33 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Governed Move - Authorization, Endpoint State and Native Execution Tests"
-# DocType: "Test"
-# CodeType: "Tests"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.Tests.GovernedMove"
-# FilePath: "Gepetto/EC/file_service/tests/test_bl084_ap3_move.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "1 - Emerging"
-# Status: "Active"
-# Summary: >
-#   BL-084 AP-3 WO-3-A: the two-path Move gate (check_move_access sharing one
-#   policy prefix with check_access, and check_access refusing `move`
-#   outright), endpoint preparation (link-leaf rejection, fingerprints,
-#   case-only classification), and the native Windows rename/replace executor
-#   with its re-validation and typed refusals.
-# DocID: "bl084-ap3-governed-move-tests-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.FileService.AccessService"
-#   - "Gepetto.EC.FileService.FileOps"
-#   - "Gepetto.EC.FileService.PathResolver"
-#   - "Gepetto.EC.FileService.WriteExecutor"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """BL-084 AP-3 (WO-3-A): governed Move on the S1/EC side.
 
 Every filesystem claim here is made against a real NTFS path rather than a

@@ -1,25 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "MCP Adapter Read Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.Tests"
-# FilePath: "Gepetto/EC/file_service/tests/test_mcp_reads.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Read tool happy-path tests: list, read_preview, read_tail, read_range.
-#   Response format, line limits.
-# Version: "0.1.0"
-# DocID: "f6a7b8c9d0e1234567890123456789f0"
-# Visibility: "Visible"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 from .conftest import create_session
 
 

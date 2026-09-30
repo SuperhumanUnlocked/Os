@@ -1,27 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "AP-11 Messages Passthrough Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Tests.MessagesPassthrough"
-# FilePath: "Gepetto/M2/tests/test_messages_passthrough.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   AP-11: Tests for conversation history (messages) passthrough.
-#   Verifies messages reach S2 forward functions but NOT S5.
-# DocID: "m2-test-messages-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.M2.Flow.ExecutionRouter"
-# DependsOn:
-#   - "pip:pytest"
-#   - "pip:httpx2"
-# ---
-
 import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 

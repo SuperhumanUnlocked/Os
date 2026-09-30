@@ -1,30 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "HTTP Wire-Format Tests for /ops/sessions/* Endpoints"
-# DocType: "Test"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.Tests.OpsSessionsWire"
-# FilePath: "Gepetto/EC/file_service/tests/test_ops_sessions_wire.py"
-# Layer: "Test"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Wire-format pin tests for the five /ops/sessions/* endpoints.
-#   Verifies that the externally observable response shape stays stable:
-#   status literals, field names, field presence/absence, types. Also
-#   pins wire-stable 400 (instead of FastAPI default 422) on body
-#   validation failure for approve/deny, including extra="forbid"
-#   contract hardening for unknown body fields.
-# Version: "1.0.0"
-# DocID: "bl05y-ap2b-iii-wire-tests-001"
-# Visibility: "Visible"
-# DependsOn:
-#   - "pip:pytest"
-#   - "pip:fastapi"
-# ---
-
 """
 HTTP wire-format pin tests for /ops/sessions/* endpoints.
 

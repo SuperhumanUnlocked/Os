@@ -1,32 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S5 Worker Bee HTTP Adapter"
-# DocType: "Code"
-# CodeType: "Service"
-# System: "Gepetto"
-# Component: "Gepetto.EC.WorkerBee.HttpAdapter"
-# FilePath: "Gepetto/EC/workerbee/http_adapter.py"
-# Layer: "Presentation"
-# C4_Level: "Container"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   S5 Worker Bee HTTP service. Port 8300. Two endpoints:
-#   POST /run (execute worker task), GET /health. Internal service,
-#   NOT exposed through Caddy — M2 is sole entry point (AD-3.2).
-#   Receives governance bundle inline from M2 (AD-3.6).
-#   Accepts optional llm_endpoint from M2 (dynamic LLM endpoint).
-# DocID: "wb-httpadapter-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.WorkerBee.WorkerLoop"
-#   - "Gepetto.EC.WorkerBee.ResultEnvelope"
-# DependsOn:
-#   - "pip:fastapi"
-#   - "pip:uvicorn"
-# ---
-
 """
 S5 Worker Bee HTTP Adapter
 

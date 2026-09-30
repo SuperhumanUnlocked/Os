@@ -1,27 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Bootstrap Campaign Apply"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Bootstrap.Campaign"
-# FilePath: "Gepetto/EC/bootstrap/campaign.py"
-# Layer: "Execution"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   apply(plan): lock -> mutating persistence preflight -> ENV export -> pane
-#   spawns -> bounded startup-evidence waits -> final report -> release. One
-#   generic loop over service facts, no per-service branch, no teardown, no
-#   monitor, and no interactive read anywhere in this process.
-# DocID: "ec-bootstrap-campaign-001"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
-
 """Apply — the half of the pipeline that is allowed to change things.
 
     facts + preflight + observations -> plan()   -> StartPlan     (pure, AP-1)

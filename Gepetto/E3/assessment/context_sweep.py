@@ -1,23 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "E3 Assessment Context Sweep"
-# DocType: "Code"
-# CodeType: "Service"
-# System: "Gepetto"
-# Component: "Gepetto.E3.AssessmentContextSweep"
-# FilePath: "Gepetto/E3/assessment/context_sweep.py"
-# Layer: "Application"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Runs every declared context band and reports the usable one, plus what the ladder did."
-# DocID: "bl134-assessment-context-sweep-v1"
-# Visibility: "Visible"
-# Calls: ["Gepetto.E3.AssessmentTaskInventory", "Gepetto.E3.AssessmentScoring"]
-# DependsOn: []
-# ---
-
 """Run every declared context band and report the usable one.
 
 The VALUES a sweep produces -- `BandOutcome`, `BandResult` and

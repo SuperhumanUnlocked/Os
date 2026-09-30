@@ -1,31 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S5 Semantic Loop Control"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.EC.WorkerBee.LoopControl"
-# FilePath: "Gepetto/EC/workerbee/loop_control.py"
-# Layer: "Execution"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Beta"
-# Status: "Active"
-# Summary: >
-#   Server-authoritative semantic loop control (BL-075 AP-4). Per-task in-memory
-#   budgets keyed on the typed failure_class, evaluated before the legacy
-#   degeneration check. Closes the BL-060 burn: same_failure_class budget is not
-#   reset by an interleaved success, so varied paths that hit the same boundary
-#   class cannot escape the cap. Policy comes governed from worker_policy.yaml
-#   (failure_class_actions); reset semantics are structural per BudgetKind, never
-#   a governance knob.
-# DocID: "wb-loopcontrol-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.WorkerBee.ResultEnvelope"
-# DependsOn: []
-# ---
-
 """
 Semantic Loop Control
 

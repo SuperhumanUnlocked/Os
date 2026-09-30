@@ -1,28 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "HTTP Adapter Unit Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.Tests.HttpAdapter"
-# FilePath: "Gepetto/EC/file_service/tests/test_http_adapter.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Unit tests for HTTP adapter using create_app() factory.
-#   Tests IP allowlist, client-ID binding, policy enforcement, and write confirmation.
-# Version: "1.1.0"
-# DocID: "e5f6a7b8c9012345678901234567def0"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.FileService.HttpAdapter"
-# DependsOn:
-#   - "pip:pytest"
-#   - "pip:fastapi"
-# ---
-
 """
 Unit Tests for HTTP Adapter — exercises the real http_adapter via the
 create_app() factory (no inline FastAPI apps): IP allowlist, IP→client-ID

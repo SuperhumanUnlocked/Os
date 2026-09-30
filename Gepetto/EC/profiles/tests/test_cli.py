@@ -1,26 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Profile Reconcile CLI Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Profiles.Tests"
-# FilePath: "Gepetto/EC/profiles/tests/test_cli.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   `python -m Gepetto.EC.profiles reconcile` exit classes (R17): 0 converged,
-#   2 DEGRADED (retry later), 3 precondition failure (act now). Plus the
-#   report shape a boot log and an operator both read.
-# DocID: "9b7c8d9e0f1a234567890123456bc9b7"
-# Visibility: "Visible"
-# Calls: ["Gepetto.EC.Profiles"]
-# DependsOn: ["pip:pytest", "Gepetto.EC.Profiles"]
-# ---
-
 """Exit classes, because at boot they are the whole interface.
 
 The startup campaign runs this command and branches on its exit code alone

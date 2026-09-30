@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Bundle Provenance and Output Convention Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.DeviceAgents.Tests.BuildProvenance"
-# FilePath: "Gepetto/EC/device_agents/tests/test_build_provenance.py"
-# Layer: "Test"
-# Owner: "Mirko Kubin"
-# Status: "Active"
-# Summary: >
-#   Source-provenance block in release-manifest.json (fake git runner), the dirty
-#   flag, additive compatibility with pre-AP-6 manifests, and the var/dist output
-#   default. No remote I/O, no real git process.
-# DocID: "da-tests-build-provenance-001"
-# Visibility: "Visible"
-# ---
-
 """Bundle source provenance and the var/dist output convention."""
 
 import datetime

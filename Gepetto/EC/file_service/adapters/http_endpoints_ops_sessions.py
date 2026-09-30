@@ -1,25 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "HTTP Ops Sessions Endpoints"
-# DocType: "Code"
-# CodeType: "Service"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.HttpEndpointsOpsSessions"
-# FilePath: "Gepetto/EC/file_service/adapters/http_endpoints_ops_sessions.py"
-# Layer: "Presentation"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Ops Sessions HTTP endpoints (/ops/sessions/*) for Access Service.
-#   List/revoke sessions, approve/deny session requests.
-# Version: "1.0.0"
-# DocID: "c901234567890123def34567890123de"
-# Visibility: "Visible"
-# DependsOn:
-#   - "pip:fastapi"
-# ---
-
 """HTTP router for /ops/sessions/* — list active sessions (read-only),
 revoke (destructive), list session requests, approve/deny requests
 (create/destroy sessions).

@@ -1,25 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "MCP Adapter Read Multi Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.Tests"
-# FilePath: "Gepetto/EC/file_service/tests/test_mcp_read_multi.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Tests for access_read_multi tool: batch-read with partial results,
-#   session enforcement, and per-file error handling.
-# Version: "0.1.0"
-# DocID: "d0e1f2a3b4c5678901234567890123d4"
-# Visibility: "Visible"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 from unittest.mock import patch
 
 from Gepetto.EC.file_service import bounds

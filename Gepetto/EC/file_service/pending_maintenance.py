@@ -1,27 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Pending-Store Startup Maintenance"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.PendingMaintenance"
-# FilePath: "Gepetto/EC/file_service/pending_maintenance.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Pending-store startup maintenance: stale-approved reconciliation
-#   and orphan payload sweep. Workspace-stateless — operates on an
-#   injected PendingStore + payload_dir.
-# DocID: "b7c8d9e0f1a2334455667788990aabbc"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.M2.Flow.Stores.SQLitePendingStore"
-# DependsOn: []
-# ---
-
 """
 Pending-store startup maintenance.
 

@@ -1,23 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "E3 Assessment Operator Entry Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.E3.AssessmentOperatorEntryTests"
-# FilePath: "Gepetto/E3/assessment/tests/test_operator_entry.py"
-# Layer: "Application"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "New-scope and explicit-resume proofs for the operator entry point."
-# DocID: "bl052-assessment-operator-entry-tests-v1"
-# Visibility: "Visible"
-# Calls: ["Gepetto.E3.AssessmentOperatorEntry"]
-# DependsOn: ["pip:pytest"]
-# ---
-
 """Operator entry delegates one safe new or resumed scope to the runner."""
 
 import json

@@ -1,29 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "M2 Governance Bundle Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Tests.GovernanceBundle"
-# FilePath: "Gepetto/M2/tests/test_governance_bundle.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Unit tests for governance bundle assembly:
-#   S0 identity + MK governance overlay merge, semantic capabilities,
-#   context_limit capping, default values.
-# DocID: "m2-test-govbundle-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.M2.Policy.GovernanceBundle"
-#   - "Gepetto.M2.Policy.WorkerPolicy"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
-
 import pytest
 
 from Gepetto.EC.registry.models import RegistrySemanticError, RuntimeInstance

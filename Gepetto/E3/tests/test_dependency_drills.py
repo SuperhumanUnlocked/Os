@@ -1,29 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Dependency Surface Drills"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.E3.DependencyDrills"
-# FilePath: "Gepetto/E3/tests/test_dependency_drills.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Drives the dependency-surface preflight against disposable repositories: a
-#   contract commit authored by master is never charged to the lane, one authored
-#   by the lane is undeclared, a maintenance lane declares the same diff, the
-#   verdict is measured against origin/master rather than a stale local master,
-#   and an Assessment-world contract edit passes while root and device-world
-#   edits are still refused (BL-147 AP-X).
-# DocID: "bl138-ap10-dependency-drills-v1"
-# Visibility: "Visible"
-# Calls: ["Gepetto.E3.DrillHarness"]
-# DependsOn: ["pytest"]
-# ---
-
 """Drills for the dependency-surface control.
 
 BL-138 AP-10 WO-E split these five cases out of `test_lifecycle_drills.py`. They

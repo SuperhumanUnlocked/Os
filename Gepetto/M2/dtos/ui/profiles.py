@@ -1,29 +1,4 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "M2 UI DTOs — Profiles Surface"
-# DocType: "Code"
-# CodeType: "Component"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Dtos.Ui.Profiles"
-# FilePath: "Gepetto/M2/dtos/ui/profiles.py"
-# Layer: "Domain"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   UI-facing DTOs for the M2 profile and worker-model surfaces.
-#   UnifiedProfileDTO is the curated projection for GET /api/profiles —
-#   merged DB-backed profiles (vllm/trt/sglang) plus live Ollama list.
-#   WorkerModelDTO is the curated projection for GET /api/worker/models —
-#   worker-eligible RuntimeInstances filtered by worker_capable.
-#   Both DTOs live in one file because they share the profile/worker
-#   domain. /execute response contract is BL-064 (cross-service union).
-# Version: "0.1.0"
-# DocID: "bl061-dto-profiles-001"
-# Visibility: "Visible"
-# DependsOn:
-#   - "pip:pydantic"
-# ---
+"""UI-facing DTOs for the M2 profile and worker-model surfaces, kept in one module because they share the profile/worker domain."""
 
 from typing import List, Optional
 

@@ -1,31 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S1 Identity Resolver Unit Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.Tests"
-# FilePath: "Gepetto/EC/file_service/tests/test_identity_resolver.py"
-# Layer: "Presentation"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "1 - Draft"
-# Status: "Active"
-# Summary: >
-#   Unit tests for the BL-062 AP-4 identity resolver: every IdentityFailure
-#   class + RESOLVED, IP exact/CIDR matching, external process_anchor equality,
-#   kind-consistency (external on ip_allowlist -> KIND_MISMATCH), the Layer-1
-#   ip_allowlisted union, and fail-closed defaults. Behavior-neutral commit 1.
-# DocID: "bca6510a130000000000000000000000"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.FileService.IdentityResolver"
-#   - "Gepetto.MK.Governance.Store"
-#   - "Gepetto.MK.Governance.Tooling"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 from __future__ import annotations
 
 import pytest

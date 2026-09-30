@@ -1,28 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Client Bundle Service Entry Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Profiles.Tests"
-# FilePath: "Gepetto/EC/profiles/tests/test_client_bundle_entry.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Reconcile_client_bundle is the one entry an
-#   out-of-package caller needs. It loads the bindings, opens its own store
-#   from a db path, enters through reconcile_all, and turns a malformed
-#   binding file into a typed refusal instead of an exception.
-# DocID: "profiles-tests-client-bundle-entry-001"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """The service entry the Router's D6 route calls, tested where it lives.
 
 Nothing here can reach a device: every case injects `deploy=`, and the cases

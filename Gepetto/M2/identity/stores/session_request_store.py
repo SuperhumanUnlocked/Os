@@ -1,24 +1,4 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Session Request Data Structure"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Identity.Stores.SessionRequestStore"
-# FilePath: "Gepetto/M2/identity/stores/session_request_store.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   SessionRequest dataclass: the pending read-session request shape
-#   produced and consumed by SQLiteSessionRequestStore.
-# DocID: "acc1000007e5f6789012345678901234567890ab"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
+"""The pending read-session request shape produced and consumed by SQLiteSessionRequestStore."""
 
 from dataclasses import asdict, dataclass, field
 from datetime import datetime

@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Dependency Report Entry Point"
-# DocType: "Code"
-# CodeType: "CLI"
-# System: "Gepetto"
-# Component: "Gepetto.Epoptis.DependencyReporting.Report"
-# FilePath: "Gepetto/Epoptis/dependency_reporting/report.py"
-# Layer: "Orchestration"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Callable generate_report() plus a thin CLI. Manual trigger only; replaces exactly two artifacts atomically, latest.json and latest.md, never deletes anything, and never writes back into the manifest."
-# DocID: "cd79bd673b60459b18986f3f46d67293"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
 """Report orchestration and CLI.
 
 Canonical invocation, from anywhere::

@@ -1,30 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "MCP Schema Fingerprint Tests (BL-122 AP-7)"
-# DocType: "Test"
-# CodeType: "Tests"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.Tests.SchemaFingerprint"
-# FilePath: "Gepetto/EC/file_service/tests/test_schema_fingerprint.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "1 - Emerging"
-# Status: "Active"
-# Summary: >
-#   The startup schema fingerprint: stable across two builds of the same
-#   declared state, and moving when any projected facet value moves. Also
-#   pins that it is logged exactly once per registration and that it carries
-#   no time- or environment-dependent input (server build/projection identity
-#   only -- never a client-cache key).
-# DocID: "bl122-test-schema-fingerprint-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.FileService.MCPAdapter"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """Schema fingerprint: stable on identical state, moves on any facet change."""
 
 from __future__ import annotations

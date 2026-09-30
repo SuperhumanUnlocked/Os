@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S0 Registry Data Models"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Registry"
-# FilePath: "Gepetto/EC/registry/models.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Unified RuntimeInstance dataclass for S0 Registry."
-# DocID: "b1c2d3e4f5a6789012345678901bcdef"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
 """
 S0 Registry Data Models — the unified RuntimeInstance dataclass for the
 runtime_instances table (55 columns).

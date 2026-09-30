@@ -1,26 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Bootstrap Observation Boundary"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Bootstrap.Observations"
-# FilePath: "Gepetto/EC/bootstrap/observations.py"
-# Layer: "Execution"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   The injection boundary between the impure world and the pure decision core.
-#   Every fact the classifier and planner need about the machine arrives as one
-#   of these frozen values, so plan generation is a total function of its inputs.
-# DocID: "ec-bootstrap-observations-001"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
-
 """
 Observation types — the seam that makes the decision core testable.
 

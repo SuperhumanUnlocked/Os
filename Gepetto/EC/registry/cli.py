@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S0 Registry CLI"
-# DocType: "Code"
-# CodeType: "CLI"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Registry"
-# FilePath: "Gepetto/EC/registry/cli.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Operator CLI for S0 Registry: list, show, add-instance, intake, update-instance, delete-instance, export, import, import-baseline."
-# DocID: "e4f5a6b7c8d9012345678901234ef012"
-# Visibility: "Visible"
-# Calls: ["Gepetto.EC.Registry"]
-# DependsOn: []
-# ---
 """
 S0 Registry CLI — operator entry point for runtime_instances writes/reads.
 

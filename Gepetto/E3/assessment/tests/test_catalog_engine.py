@@ -1,23 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "E3 Catalog Assessment Execution Engine Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.E3.CatalogAssessmentEngineTests"
-# FilePath: "Gepetto/E3/assessment/tests/test_catalog_engine.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Pinning, model-refusal, endpoint and recorded-log mapping proofs for the catalog engine."
-# DocID: "bl134-ap2-catalog-execution-engine-tests-v1"
-# Visibility: "Visible"
-# Calls: ["Gepetto.E3.CatalogAssessmentEngine"]
-# DependsOn: ["pip:pytest", "pip:inspect-ai", "pip:inspect-evals"]
-# ---
-
 """Proofs for the catalog engine.
 
 Every test here is offline. The pinning proofs read the installed catalog's

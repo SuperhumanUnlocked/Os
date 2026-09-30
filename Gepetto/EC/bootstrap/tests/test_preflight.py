@@ -1,31 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Bootstrap Preflight Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Bootstrap.Tests.Preflight"
-# FilePath: "Gepetto/EC/bootstrap/tests/test_preflight.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Unit tests for the pure preflight verdict (AC6b): each prerequisite fails
-#   distinguishably, the persistence dry-run is consumed as an input, and the L3
-#   ENV mapping is derived solely from loader output with no defaulting -- a
-#   non-derivable required key fails preflight. Plus the live-OS contract for
-#   the observation preflight consumes: it is really taken, and a facility it
-#   calls present is one the system can actually use.
-# DocID: "ec-bootstrap-test-preflight-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.Bootstrap.Preflight"
-#   - "Gepetto.EC.Bootstrap.Probes"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 from __future__ import annotations
 
 import os

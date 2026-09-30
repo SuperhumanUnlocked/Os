@@ -1,26 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Surface Projection - Audit Suppression Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Flow.SurfaceProjection"
-# FilePath: "Gepetto/M2/flow/tests/test_surface_projection.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   AP-7 audit suppression at the projection layer: filter_diagnostics drops
-#   the audit keys (6 governance fields + race_after_access_check) but keeps
-#   functional keys (edit_details) on the default body; meta is never gated;
-#   include_audit restores everything.
-# DocID: "bl069-ap7-surface-projection-tests-001"
-# Visibility: "Visible"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """Audit suppression — projection-layer unit tests.
 
 filter_diagnostics is the single source of the audit/functional split. The

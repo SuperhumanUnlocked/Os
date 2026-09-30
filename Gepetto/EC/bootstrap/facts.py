@@ -1,28 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Bootstrap Service Facts"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Bootstrap.Facts"
-# FilePath: "Gepetto/EC/bootstrap/facts.py"
-# Layer: "Execution"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Service start knowledge as data (D3): identity, launch spec, cwd anchor,
-#   ENV requirements, port, startup evidence, bootstrap_required, depends_on,
-#   and the BL-145 lifecycle resource fact consumed by MainHost lifecycle.
-#   Config-dependent values are declarative {dotted.path} placeholders resolved
-#   generically, so no consumer ever branches on a service name.
-# DocID: "ec-bootstrap-facts-001"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
-
 """
 Service facts (D3) — the minimal Cap-B slice.
 

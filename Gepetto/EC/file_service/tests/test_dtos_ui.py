@@ -1,27 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S1 UI DTO Contract Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.Tests.DtosUi"
-# FilePath: "Gepetto/EC/file_service/tests/test_dtos_ui.py"
-# Layer: "Test"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Contract tests for S1 UI DTOs.
-#   Covers field presence, type stability, computed-field serialization,
-#   and the json_schema_extra examples that the UI consumes as the
-#   authoritative shape contract.
-# Version: "1.0.0"
-# DocID: "test-bl051-ap3-dtos-ui-001"
-# Visibility: "Visible"
-# DependsOn:
-#   - "pip:pytest"
-#   - "pip:pydantic"
-# ---
-
 """Contract tests for S1 UI DTOs.
 
 Drift fails the test rather than silently breaking the UI contract.

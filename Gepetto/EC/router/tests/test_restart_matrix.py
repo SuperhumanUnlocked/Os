@@ -1,40 +1,3 @@
-"""
----
-Header_Standard: "V1.4"
-Title: "Router Restart Matrix — Real-Wire Harness"
-DocType: "Code"
-CodeType: "Test"
-System: "Gepetto"
-Component: "Gepetto.EC.Router.Tests.TestRestartMatrix"
-FilePath: "Gepetto/EC/router/tests/test_restart_matrix.py"
-Layer: "Test"
-C4_Level: "Component"
-Owner: "Mirko Kubin"
-Maturity: "2 - Draft"
-Status: "Active"
-Summary: >
-  BL-143 AP-4 WO-11 (+ WO-15): a restart harness with a REAL wire. The real
-  Device Agent app is served by uvicorn on a loopback socket alongside a health
-  endpoint and an OpenAI-shaped warmup endpoint; the Agent's OS touchpoints are
-  displaced at their own seams by an in-memory device table -- docker behind the
-  two container_inspector seams, the profile script behind runtime.SCRIPT_RUNNER
-  -- so NO Agent route is shadowed; the Registry is a migrated temp DB whose
-  rows address the harness. restart() drives the real startup chain of
-  service.py on a fresh RuntimeManager. Nothing in the Router's HTTP path is
-  patched: health_poll, warmup, observe_runtime and httpx2.AsyncClient are the
-  shipped originals, and a request log proves the traffic was real.
-DocID: "router-test-restart-matrix-001"
-Visibility: "Visible"
-DependsOn:
-  - "Gepetto.EC.Router.Core.RuntimeManager"
-  - "Gepetto.EC.DeviceAgents.App"
-  - "pip:pytest"
-  - "pip:pytest-asyncio"
-  - "pip:uvicorn"
-  - "pip:fastapi"
----
-"""
-
 from __future__ import annotations
 
 import inspect
@@ -98,7 +61,7 @@ _CAPABILITIES = json.dumps({
 })
 
 # A warmup body the real `_health.warmup` accepts: it succeeds iff
-# content / reasoning_content / reasoning is not None (_health.py:214-218).
+# content / reasoning_content / reasoning is not None (_health.py:186-190).
 VALID_WARMUP_BODY = {
     "choices": [{"message": {"content": "pong"}}],
 }
@@ -142,7 +105,7 @@ class _Harness:
     shadowed. Only the Agent's OS touchpoints are displaced, each at the seam
     the Agent's own suite uses: `container_inspector.observe_container` and
     `.container_running` read `devices` instead of shelling out
-    (test_runtime_observation.py:310-315, :365), and `runtime.SCRIPT_RUNNER`
+    (test_runtime_observation.py:283-288, :338), and `runtime.SCRIPT_RUNNER`
     runs `devices` instead of a profile script (test_runtime.py). Everything
     above those seams — routing, request validation, script-path resolution
     inside the bundle, response mapping — is production code.
@@ -317,7 +280,7 @@ def harness(tmp_path_factory):
 
         Returns 0 unconditionally: the stop path's verdict comes from the
         observation that FOLLOWS this call, never from its exit code
-        (runtime_manager.py:1631-1634, "its exit code is a hint, never a
+        (runtime_manager.py:1601-1604, "its exit code is a hint, never a
         verdict"), which is exactly what the M6 variant exercises.
         """
         state.exec_calls.append(
@@ -487,7 +450,7 @@ async def restart(
 ) -> RuntimeManager:
     """One Router restart: a brand-new process's startup, minus the web server.
 
-    This is service.py:224-233 executed against real collaborators. A fresh
+    This is service.py:195-204 executed against real collaborators. A fresh
     RuntimeManager begins RECONCILING and knows nothing; everything it ends up
     believing is established here, over the wire, from the Registry rows and
     the device the Agent reports.
@@ -565,7 +528,7 @@ class TestLiveRuntimeIsReAcquiredAcrossRestart:
             # NOT a new runtime_status_since. A runtime that never stopped was
             # not re-acquired, so the lifecycle writer is a documented no-op on
             # an already-RUNNING row and preserves the timestamp
-            # (store.py:620-621, pinned by
+            # (store.py:601-602, pinned by
             # test_runtime_lifecycle_store.py::test_already_running_is_a_noop_preserving_since).
             # See the WO-11 report: this contradicts M2 as literally written,
             # and the product invariant wins.
@@ -711,7 +674,7 @@ class TestPersistedTimesObservedMatrix:
             else:
                 # RUNNING -> RUNNING is a documented no-op that preserves the
                 # lifecycle timestamp: a runtime that never stopped was not
-                # re-acquired (store.py:620-621).
+                # re-acquired (store.py:601-602).
                 assert row.runtime_status_since == SEEDED_SINCE
         finally:
             store.close()

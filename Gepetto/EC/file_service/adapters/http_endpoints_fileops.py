@@ -1,26 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "HTTP FileOps Endpoints"
-# DocType: "Code"
-# CodeType: "Service"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.HttpEndpointsFileOps"
-# FilePath: "Gepetto/EC/file_service/adapters/http_endpoints_fileops.py"
-# Layer: "Presentation"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   FileOps HTTP endpoints (/access_*) for Access Service.
-#   Read operations (access_list, access_read_preview, access_read_tail, access_read_range)
-#   and write operations (access_write, access_append - auto-approve or pending).
-# Version: "1.0.0"
-# DocID: "e5f6a789012345678901abcdef123456"
-# Visibility: "Visible"
-# DependsOn:
-#   - "pip:fastapi"
-# ---
-
 """HTTP router for the /access_* FileOps endpoints — reads plus writes.
 Writes route through the confirmation path (auto-approve or pending).
 """

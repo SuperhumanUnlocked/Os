@@ -1,26 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "MainHost Lifecycle Operation Report"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.EC.MainHostLifecycle.Report"
-# FilePath: "Gepetto/EC/mainhost_lifecycle/report.py"
-# Layer: "Execution"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Pure rendering of OperationResult for the operator CLI. Does not decide
-#   lifecycle truth or exit codes; it prints what the operation API already
-#   classified, including the Heavy-unchanged statement.
-# DocID: "ec-mainhost-lifecycle-report-001"
-# Visibility: "Visible"
-# Calls: ["Gepetto.EC.MainHostLifecycle.Operations"]
-# DependsOn: []
-# ---
-
 """Pure operator rendering of one MainHost lifecycle operation."""
 
 from __future__ import annotations

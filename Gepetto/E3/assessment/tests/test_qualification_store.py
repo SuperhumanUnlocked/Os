@@ -1,23 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "E3 Assessment Qualification Store Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.E3.AssessmentQualificationStoreTests"
-# FilePath: "Gepetto/E3/assessment/tests/test_qualification_store.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Append-only store, purge invariant, scratch GC and ledger rendering tests."
-# DocID: "bl134-assessment-qualification-store-tests-v1"
-# Visibility: "Visible"
-# Calls: ["Gepetto.E3.AssessmentQualificationStore"]
-# DependsOn: ["pip:pytest"]
-# ---
-
 """Append-only store, purge invariant, scratch GC and ledger rendering tests."""
 
 from __future__ import annotations

@@ -1,33 +1,4 @@
-"""
----
-Header_Standard: "V1.4"
-Title: "S2 Clients API — /api/clients/{slot_id}/status"
-DocType: "Code"
-CodeType: "Component"
-System: "Gepetto"
-Component: "Gepetto.EC.Router.API.Clients"
-FilePath: "Gepetto/EC/router/api/clients.py"
-Layer: "Presentation"
-C4_Level: "Component"
-Owner: "Mirko Kubin"
-Maturity: "3 - Stable"
-Status: "Active"
-Summary: >
-  GET /api/clients/{slot_id}/status — per-client read-only runtime view
-  for the runtime-launch UI. Composes ClientRuntimeStatusDTO from
-  RegistryStore (active profiles via list_instances + filter) and
-  MKStore (display_name only — no trust / workspace / governance
-  fields are read here, those live on S1/M²/MK paths).
-DocID: "api-clients-001"
-Visibility: "Visible"
-Calls:
-  - "Gepetto.EC.Registry.Store"
-  - "Gepetto.MK.Governance.Store"
-  - "Gepetto.EC.Router.Dtos.Ui.Factory"
-DependsOn:
-  - "pip:fastapi"
----
-"""
+"""GET /api/clients/{slot_id}/status: per-client read-only runtime view for the runtime-launch UI; no trust, workspace or governance fields are read here."""
 
 from __future__ import annotations
 

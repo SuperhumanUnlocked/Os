@@ -1,26 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "MCP Adapter Governance Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.Tests"
-# FilePath: "Gepetto/EC/file_service/tests/test_mcp_governance.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Governance tests: adapter init, session enforcement, path escape,
-#   JIT config freshness, write auto-approve, polling T1-T10,
-#   session-request deny grace, response diagnostics.
-# Version: "0.1.0"
-# DocID: "b8c9d0e1f2a3456789012345678901b2"
-# Visibility: "Visible"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 from unittest.mock import MagicMock, Mock, patch
 
 import pytest

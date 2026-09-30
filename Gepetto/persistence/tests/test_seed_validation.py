@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Seed Export Validation Gate Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.Persistence.Tests"
-# FilePath: "Gepetto/persistence/tests/test_seed_validation.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Tests for the validate-before-overwrite export gate: structural faults block and are not forceable; min-row-shrink is forceable; cross-DB is out of scope (BL-054)."
-# DocID: "a1b2c3d4e5f67890123456789abc100e"
-# Visibility: "Visible"
-# Calls: ["Gepetto.Persistence"]
-# DependsOn: ["Gepetto.Persistence"]
-# ---
 """
 Tests for ``Gepetto.persistence.seed_validation``.
 

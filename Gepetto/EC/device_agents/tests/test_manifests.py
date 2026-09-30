@@ -1,23 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Device Agent Deploy Manifest Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.DeviceAgents"
-# FilePath: "Gepetto/EC/device_agents/tests/test_manifests.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Review"
-# Status: "Active"
-# Summary: "Unit tests for deploy manifest models and validators (pairing, sha256, min-agent SemVer), plus a real-target pairing check against targets/dgx_spark."
-# DocID: "da-test-manifests-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.DeviceAgents"
-# DependsOn:
-#   - "pip:pytest"
-# ---
 from pathlib import Path
 
 import pytest

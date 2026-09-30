@@ -1,31 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "GovernanceTooling Unit Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.MK.Governance.Tests"
-# FilePath: "Gepetto/MK/governance/tests/test_tooling.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Unit tests for GovernanceTooling write API. Covers init, the six
-#   setters, actor validation, provenance write-through, structural
-#   preservation in clear_slot, and SQLite rowcount semantics for
-#   idempotent updates.
-# DocID: "bca6510a090000000000000000000000"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.MK.Governance.Tooling"
-#   - "Gepetto.MK.Governance.Slots"
-#   - "Gepetto.Persistence"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """Unit tests for ``Gepetto.MK.governance.tooling.GovernanceTooling``.
 
 Mirrors the fixture and class-grouping pattern of ``test_store.py`` so the

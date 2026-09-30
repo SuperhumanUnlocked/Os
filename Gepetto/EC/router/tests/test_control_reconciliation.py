@@ -1,31 +1,3 @@
-"""
----
-Header_Standard: "V1.4"
-Title: "Startup Control Reconciliation Tests"
-DocType: "Code"
-CodeType: "Test"
-System: "Gepetto"
-Component: "Gepetto.EC.Router.Tests.TestControlReconciliation"
-FilePath: "Gepetto/EC/router/tests/test_control_reconciliation.py"
-Layer: "Test"
-Owner: "Mirko Kubin"
-Maturity: "2 - Draft"
-Status: "Active"
-Summary: >
-  The reconcile_control verdict matrix, commit-before-publish
-  ordering on attach, attach from every persisted status against a real migrated
-  Registry, the _set_error/_active_task fix with unchanged 409 semantics, and the
-  manager-side control attributes (M6 moved to AP-3: the published UI DTO
-  is deliberately untouched here).
-DocID: "router-test-control-reconciliation-001"
-Visibility: "Visible"
-DependsOn:
-  - "Gepetto.EC.Router.Core.RuntimeManager"
-  - "pip:pytest"
-  - "pip:pytest-asyncio"
----
-"""
-
 from __future__ import annotations
 
 import json

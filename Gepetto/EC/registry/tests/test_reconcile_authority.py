@@ -1,21 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Reconcile Authority Guard Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Registry.Tests"
-# FilePath: "Gepetto/EC/registry/tests/test_reconcile_authority.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Only the Registry of the active state root may converge a device: path identity, hook selection, and the end-to-end skip."
-# DocID: "bl152-ap1-reconcile-authority-tests-001"
-# Visibility: "Visible"
-# Calls: ["Gepetto.EC.Registry"]
-# DependsOn: ["pip:pytest", "pip:pyyaml"]
-# ---
 """
 The reconcile authority guard.
 
@@ -25,7 +7,7 @@ that consumes it, and the command paths an operator actually runs.
 Why the rule exists, stated once so the tests below are readable as a set:
 a reconciliation deploys what a Registry says, so the Registry it read has
 to be the one this host is run from. `ROOT_NOT_EXTERNAL`
-(`profiles/reconcile.py:279`) does not answer that — it asks where the
+(`profiles/reconcile.py:250`) does not answer that — it asks where the
 STATE ROOT is, never where the ROWS came from — and on any host with a
 real external state root it therefore cannot fire for a temp database.
 During WO-1B that gap published a one-profile bundle built from a pytest

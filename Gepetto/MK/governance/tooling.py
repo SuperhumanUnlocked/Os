@@ -1,28 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "GovernanceTooling — Write API for MK/governance.db"
-# DocType: "Code"
-# CodeType: "Library"
-# System: "Gepetto"
-# Component: "Gepetto.MK.Governance.Tooling"
-# FilePath: "Gepetto/MK/governance/tooling.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Sole writer for MK/governance.db. Six typed setters update the seven
-#   seeded client rows; actor identity is a mandatory per-call kwarg so
-#   updated_by reflects the true caller.
-# DocID: "bca6510a040000000000000000000000"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.MK.Governance.Slots"
-#   - "Gepetto.Persistence"
-# DependsOn: []
-# ---
-
 """GovernanceTooling — sole writer for MK/governance.db.
 
 ``actor`` is a mandatory per-call keyword on every setter; per-method

@@ -1,30 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "AP-4 Smoke Regression"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Bootstrap.Tests.SmokeRegression"
-# FilePath: "Gepetto/EC/bootstrap/tests/test_smoke_regression.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   The failed AP-4 operator smoke, link by link: the wrapper must export
-#   GEPETTO_ROOT as the BundleRoot, the logs directory must never be relative to
-#   the caller's CWD, an uncreatable lock must be reported as uncreatable rather
-#   than as an existing lock, and a lock-related failure must name the path.
-#   Each case reproduces the real condition, not merely the code branch.
-# DocID: "ec-bootstrap-test-smoke-regression-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.Bootstrap.Lock"
-#   - "Gepetto.EC.Bootstrap.Main"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """Regression evidence for the AP-4 smoke failure.
 
 The smoke ran `Gepetto\\bin\\gepetto.cmd start` from `C:\\Windows\\System32`,

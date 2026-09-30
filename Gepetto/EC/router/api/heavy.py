@@ -1,30 +1,4 @@
-"""
----
-Header_Standard: "V1.4"
-Title: "Heavy Slot API Endpoints"
-DocType: "Code"
-CodeType: "Component"
-System: "Gepetto"
-Component: "Gepetto.EC.Router.API.Heavy"
-FilePath: "Gepetto/EC/router/api/heavy.py"
-Layer: "Presentation"
-C4_Level: "Component"
-Owner: "Mirko Kubin"
-Maturity: "3 - Stable"
-Status: "Active"
-Summary: >
-  FastAPI routes for Heavy Slot runtime control. Provides endpoints for
-  profile listing, status, load/stop operations, and chat proxy.
-DocID: "api-heavy-2925-001"
-Visibility: "Visible"
-Calls:
-  - "Gepetto.EC.Router.Core.RuntimeManager"
-DependsOn:
-  - "pip:fastapi"
-  - "pip:httpx2"
----
-
-"""
+"""FastAPI routes for Heavy Slot runtime control: profile listing, status, load/stop and chat proxy."""
 
 import asyncio
 import logging

@@ -1,28 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Bootstrap Port Classifier Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Bootstrap.Tests.Ports"
-# FilePath: "Gepetto/EC/bootstrap/tests/test_ports.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Unit tests for the pure port classifier (AC4 + L2): every port class, the
-#   TIME_WAIT candidate-then-proof path in both directions, tree-aware owner
-#   matching across the uv trampoline pair, and the refusal to treat an
-#   unobserved port as free.
-# DocID: "ec-bootstrap-test-ports-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.Bootstrap.Ports"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 from __future__ import annotations
 
 import pytest

@@ -1,29 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "GovernanceWrapper DTO - Governance Diagnostic Field Set SSoT"
-# DocType: "Code"
-# CodeType: "Contract"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Contracts.GovernanceDiagnostics"
-# FilePath: "Gepetto/EC/contracts/governance_diagnostics.py"
-# Layer: "Contract"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Typed GovernanceWrapper DTO whose field list IS the single source of truth
-#   for the governance diagnostics S1 injects onto every response. Replaces the
-#   BL-069 AP-11 stringly-typed frozensets (S1_GOVERNANCE_WRAPPER_FIELDS truth-
-#   anchor retired). The audit key set is derived from the DTO so it can never
-#   drift from the wrapper's fields. Stdlib-only leaf; imported by the S5 worker
-#   strip and the M2 surface projection with no cycle.
-# DocID: "bl069-governance-diagnostics-ssot-001"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
-
 """GovernanceWrapper DTO — the governance diagnostic SSoT.
 
 S1 injects a fixed governance wrapper onto every response `diagnostics` dict:

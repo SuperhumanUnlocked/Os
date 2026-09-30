@@ -1,29 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "AP-5 Dynamic LLM Endpoint Tests (M2 side)"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Tests.DynamicEndpoint"
-# FilePath: "Gepetto/M2/tests/test_dynamic_endpoint.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Tests for AP-5: Dynamic LLM endpoint resolution from Registry.
-#   Verifies _resolve_llm_endpoint and forward_to_s5 payload.
-#   NOTE: S5 RunRequest tests live in EC/workerbee/tests/ (AD-3.8).
-# DocID: "m2-test-dynendpoint-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.M2.Service._resolve_llm_endpoint"
-#   - "Gepetto.M2.Flow.ExecutionRouter.forward_to_s5"
-#   - "Gepetto.EC.Registry"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """
 Tests for Dynamic LLM Endpoint (M2 side).
 

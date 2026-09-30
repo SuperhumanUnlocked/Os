@@ -1,30 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "AccessService Startup Maintenance Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.StartupMaintenance.Tests"
-# FilePath: "Gepetto/EC/file_service/tests/test_startup_maintenance.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Stabilizing"
-# Status: "Active"
-# Summary: >
-#   Unit tests for the pending-store startup maintenance hooks:
-#   stale-approved reconciliation and orphan payload sweep. Tests build
-#   AccessService via
-#   the shared temp_workspace fixture and exercise the helpers
-#   directly; HTTP-vs-MCP single-owner discipline is verified by
-#   constructing AccessService with run_startup_maintenance=False
-#   (default) and =True and observing the reconciliation outcome.
-# DocID: "9a8b7c6d5e4f3210fedcba0987654321"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """
 Startup maintenance tests.
 

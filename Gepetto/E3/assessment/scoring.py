@@ -1,23 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "E3 Assessment Deterministic Scoring"
-# DocType: "Code"
-# CodeType: "Service"
-# System: "Gepetto"
-# Component: "Gepetto.E3.AssessmentScoring"
-# FilePath: "Gepetto/E3/assessment/scoring.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Engine-independent deterministic V1 task evaluation and measurement."
-# DocID: "bl052-assessment-scoring-v1"
-# Visibility: "Visible"
-# Calls: ["Gepetto.E3.AssessmentContracts", "Gepetto.E3.AssessmentMeasurementRecords"]
-# DependsOn: []
-# ---
-
 """Deterministic, engine-independent evaluation and measurement for V1 tasks."""
 
 from __future__ import annotations

@@ -1,26 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "MainHost Lifecycle Windows Smoke"
-# DocType: "Code"
-# CodeType: "Script"
-# System: "Gepetto"
-# Component: "Gepetto.EC.MainHostLifecycle.Tests.SmokeWindows"
-# FilePath: "Gepetto/EC/mainhost_lifecycle/tests/smoke_windows.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Ordinary-token Windows E2E through gepetto.cmd: five-service
-#   start/status/restart/stop convergence, WT survival, port reuse, and
-#   Router restart while a RUNNING Heavy incarnation is preserved.
-# DocID: "ec-mainhost-lifecycle-smoke-windows-001"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: ["pip:psutil"]
-# ---
-
 """Real Windows lifecycle smoke. Not collected by pytest (not test_*.py)."""
 
 from __future__ import annotations

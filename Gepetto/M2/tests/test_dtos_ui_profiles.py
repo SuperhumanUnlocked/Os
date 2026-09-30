@@ -1,30 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "M2 UI DTO Tests — Profiles + WorkerModel"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Tests.DtosUiProfiles"
-# FilePath: "Gepetto/M2/tests/test_dtos_ui_profiles.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Unit tests for M2 UI DTOs. Validates field discipline of
-#   UnifiedProfileDTO and WorkerModelDTO: required vs optional, type
-#   coercion, JSON Schema availability, importability through the
-#   public re-export at Gepetto.M2.dtos.ui.
-# DocID: "bl061-test-dtos-ui-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.M2.Dtos.Ui.Profiles.UnifiedProfileDTO"
-#   - "Gepetto.M2.Dtos.Ui.Profiles.WorkerModelDTO"
-# DependsOn:
-#   - "pip:pytest"
-#   - "pip:pydantic"
-# ---
-
 import pytest
 from pydantic import ValidationError
 

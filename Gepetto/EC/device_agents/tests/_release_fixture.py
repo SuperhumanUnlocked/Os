@@ -1,29 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Device Agent Test Fixtures"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.DeviceAgents.Tests"
-# FilePath: "Gepetto/EC/device_agents/tests/_release_fixture.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Shared helper for the deploy tests: writes a synthetic generated-release
-#   directory in the flat shape the Registry generator emits, which is now the
-#   only build input for both bundle kinds. Deliberately NOT a conftest.py --
-#   the planner treats that name as GLOBAL test infra (planner.py:192), which
-#   would escalate every future deploy change to a global elevated gate.
-# DocID: "da-tests-release-fixture-001"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """Shared deploy-test release helper.
 
 The build no longer reads ``targets/<type>/{specs,scripts}``; it reads a

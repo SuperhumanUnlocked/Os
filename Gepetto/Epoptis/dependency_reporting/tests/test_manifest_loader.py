@@ -1,21 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Manifest Loader Contract Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.Epoptis.DependencyReporting.Tests"
-# FilePath: "Gepetto/Epoptis/dependency_reporting/tests/test_manifest_loader.py"
-# Layer: "Validation"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "One fixture per loader check: each proves that a manifest breaking exactly that rule is rejected, and that the real shipped manifest passes all nine."
-# DocID: "e40c4856291319fa3fa09063cb97bed9"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
 """The ten-check hard-fail contract.
 
 Each test breaks one rule and asserts the loader names *that* check. Asserting

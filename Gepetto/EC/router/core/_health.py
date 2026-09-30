@@ -1,31 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Health Polling and Warmup Helpers for RuntimeManager"
-# DocType: "Code"
-# CodeType: "Component"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Router.Core.Health"
-# FilePath: "Gepetto/EC/router/core/_health.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Stateless health polling and warmup functions extracted from RuntimeManager.
-#   is_container_running: Agent2 alive-guard check (boolean compatibility probe,
-#   not a BL-143 reconciliation observer — see core/_observation.py).
-#   health_poll: Backoff-based health endpoint polling with alive-guard.
-#   warmup: OpenAI-compatible warmup request to verify model readiness.
-# DocID: "health-helpers-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Agent2 HTTP API (/runtime/container/*/running)"
-#   - "LLM endpoint (/v1/chat/completions)"
-# DependsOn:
-#   - "pip:httpx2"
-# ---
-
 """
 Health polling and warmup — stateless functions for RuntimeManager.
 """

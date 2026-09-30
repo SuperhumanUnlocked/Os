@@ -1,21 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Host Observation Cache"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.Epoptis.DependencyReporting.Tests"
-# FilePath: "Gepetto/Epoptis/dependency_reporting/tests/host_observation_cache.py"
-# Layer: "Validation"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Takes the repository scan and the host probes once per process and replays them, so tests that verify how an observation is PROCESSED stop paying to retake it twenty times."
-# DocID: "3f4b9c2e51d84a7fa9c0e6d3b8271455"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
 """Observe once, replay after (BL-129 D23).
 
 The offline tests in `test_adapters`, `test_liveness_and_output` and

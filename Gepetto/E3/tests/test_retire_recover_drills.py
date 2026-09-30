@@ -1,29 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Retire and Recover Lifecycle Drills"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.E3.RetireRecoverDrills"
-# FilePath: "Gepetto/E3/tests/test_retire_recover_drills.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Drives tools/dev-lanes.ps1 against disposable repositories to prove the
-#   `retire` and `recover` commands: `retire` with its double containment proof, its leased remote delete
-#   and the lease race that refuses it, the D18 pending state its local `-d` can
-#   land in and the verified continuation out of it, `-D` never attempted; and
-#   `recover lock|resume|abort` -- the D6 owner proof, the state-hash gate on
-#   resume, the phases where abort is not available, and the routes resume names.
-# DocID: "bl129-retire-recover-drills-v1"
-# Visibility: "Visible"
-# Calls: ["Gepetto.E3.DrillHarness"]
-# DependsOn: ["pytest", "psutil"]
-# ---
-
 """Drills for the retire and recover lifecycle commands."""
 
 from __future__ import annotations

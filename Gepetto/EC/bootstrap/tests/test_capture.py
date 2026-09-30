@@ -1,27 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Bootstrap Transition Capture Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Bootstrap.Tests.Capture"
-# FilePath: "Gepetto/EC/bootstrap/tests/test_capture.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Unit tests for transition capture (AC5): per-service log truncation as the
-#   current/last retention policy, tail extraction for the report, bootstrap
-#   annotations, the campaign record, and the honest exit-code gap.
-# DocID: "ec-bootstrap-test-capture-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.Bootstrap.Capture"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 from __future__ import annotations
 
 import json

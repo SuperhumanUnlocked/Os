@@ -1,30 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Routed Result Contract - Transport-Neutral DTOs + Vocabulary"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Flow.RoutedResults"
-# FilePath: "Gepetto/M2/flow/routed_results.py"
-# Layer: "Orchestration"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Stabilizing"
-# Status: "Active"
-# Summary: >
-#   Transport-neutral result contract for the OperationRouter: the
-#   Routed{Read,Write,Poll}Result DTOs, the router-public outcome
-#   literals and the failure/reason vocabulary they carry, plus the
-#   two builders that shape AccessDecision / file_ops output into the
-#   DTO surface. No routing logic. Consumed by operation_router and the
-#   MCP/HTTP adapters.
-# DocID: "bl072-routed-results-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.FileService.Core"
-# DependsOn: []
-# ---
-
 """Routed result contract.
 
 The OperationRouter returns one of three transport-neutral DTOs

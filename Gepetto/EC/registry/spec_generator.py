@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S0 Registry Spec Generator"
-# DocType: "Code"
-# CodeType: "Library"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Registry"
-# FilePath: "Gepetto/EC/registry/spec_generator.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Agent Spec YAML serialisation helpers; generation entry points live in registry/generator/."
-# DocID: "a1b2c3d4e5f6789012345678901abcd1"
-# Visibility: "Visible"
-# Calls: ["Gepetto.EC.Registry"]
-# DependsOn: ["pip:pyyaml"]
-# ---
 """
 S0 Spec serialisation helpers — Registry → Agent Spec YAML.
 

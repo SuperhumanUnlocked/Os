@@ -1,36 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S5 Tool-Result Projection"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.EC.WorkerBee.ToolResult"
-# FilePath: "Gepetto/EC/workerbee/tool_result_projection.py"
-# Layer: "Execution"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Beta"
-# Status: "Active"
-# Summary: >
-#   Pure projection layer between an S1 tool response and the two shapes the
-#   worker needs: the full result dict (envelope -> dict, telemetry kept for the
-#   log) and the lean LLM-facing content (governance wrapper stripped, error
-#   message compacted, structured retryable hint). Also builds the success
-#   envelope from an S1 200 body through one tool-name projection registry:
-#   the producer's reduction events are consumed (never forwarded), guidance
-#   is derived from the whole event chain within the Tool Catalog bounds, and
-#   the budget counts tool data only. Pure: no HTTP, no sleeping, no
-#   loop-module import.
-# DocID: "wb-toolresult-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.WorkerBee.ResultEnvelope"
-#   - "Gepetto.EC.WorkerBee.ToolDecode"
-#   - "Gepetto.EC.Contracts.GovernanceDiagnostics"
-#   - "Gepetto.EC.Contracts.Domains.FileOps"
-# DependsOn: []
-# ---
-
 """
 Tool-Result Projection
 

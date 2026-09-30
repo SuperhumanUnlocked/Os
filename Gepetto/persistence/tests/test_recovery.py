@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Recovery Orchestrator Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.Persistence.Tests"
-# FilePath: "Gepetto/persistence/tests/test_recovery.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Tests for recovery.py: plan decision tree, snapshot revalidation, safe-replace restore, two-stage seed fallback, circuit breaker + panic, and the recover CLI (BL-054 AP-6)."
-# DocID: "a1b2c3d4e5f67890123456789abc1121"
-# Visibility: "Visible"
-# Calls: ["Gepetto.Persistence"]
-# DependsOn: ["Gepetto.Persistence"]
-# ---
 """
 Tests for ``Gepetto.persistence.recovery``.
 

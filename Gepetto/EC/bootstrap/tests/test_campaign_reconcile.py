@@ -1,26 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Campaign Profile-Reconcile Step Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Bootstrap.Tests"
-# FilePath: "Gepetto/EC/bootstrap/tests/test_campaign_reconcile.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   The startup profile-reconcile step (BL-050 AP-3 WO-3-B3): it runs after the
-#   DB preflight and before ENV export and any spawn, degrades on 2, fails the
-#   campaign on 3 and -1, and the campaign imports no profile code to do it.
-# DocID: "5bd23e4f5a6b789012345678901bc5bd"
-# Visibility: "Visible"
-# Calls: ["Gepetto.EC.Bootstrap"]
-# DependsOn: ["pip:pytest", "Gepetto.EC.Bootstrap"]
-# ---
-
 """The campaign's one profile step, and the boundary that keeps it one step.
 
 Two properties, and the second is the reason the step is a subprocess at all:

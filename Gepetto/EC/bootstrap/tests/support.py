@@ -1,27 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Bootstrap Test Builders"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Bootstrap.Tests.Support"
-# FilePath: "Gepetto/EC/bootstrap/tests/support.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Shared builders for the bootstrap decision-core suite: a synthetic config,
-#   a passing preflight, and terse constructors for port/evidence observations.
-#   Deliberately NOT conftest.py: a conftest is global test infrastructure to
-#   the evidence planner and would broaden every future plan that touches it.
-# DocID: "ec-bootstrap-test-support-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.Bootstrap.Preflight"
-# DependsOn: []
-# ---
-
 from __future__ import annotations
 
 from typing import Any

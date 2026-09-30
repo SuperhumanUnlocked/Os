@@ -1,26 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "ValidationOutcome Contract Unit Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Flow.ValidationOutcome.Tests"
-# FilePath: "Gepetto/M2/flow/tests/test_validation_outcome.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Stabilizing"
-# Status: "Active"
-# Summary: >
-#   Unit tests for ValidationOutcome contract: frozen discipline, slots
-#   protection, MappingProxy immutability (top-level), __post_init__ source-
-#   dict isolation, `ok` property semantics, Literal vocabulary acceptance.
-# DocID: "e5f6a7b8c9d0123456789012abcdef45"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """ValidationOutcome contract: frozen+slots discipline, MappingProxy details
 immutability, source-dict isolation, `ok` semantics, Literal value-domain."""
 

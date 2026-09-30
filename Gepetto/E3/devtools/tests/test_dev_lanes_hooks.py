@@ -1,20 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Dev-Lanes Hook Checkout Matrix"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.E3.DevTools.Tests.DevLanesHooks"
-# FilePath: "Gepetto/E3/devtools/tests/test_dev_lanes_hooks.py"
-# Layer: "Test"
-# Owner: "Mirko Kubin"
-# Status: "Active"
-# Summary: >
-#   Checkout-bytes contract for repository hooks, driven through the shared Lanes harness.
-# DocID: "devtools-tests-dev-lanes-hooks-001"
-# Visibility: "Visible"
-# ---
-
 """Hook checkout-bytes matrix against disposable git repositories."""
 
 import shutil

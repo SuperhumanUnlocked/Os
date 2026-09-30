@@ -1,15 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Live Property Visibility Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.Epoptis.DependencyReporting.Tests"
-# FilePath: "Gepetto/Epoptis/dependency_reporting/tests/test_live_visibility.py"
-# Owner: "Mirko Kubin"
-# Status: "Active"
-# Summary: "Inventory completeness and read-only visibility without live execution."
-# DocID: "bl144-ap2-live-visibility-tests"
-# ---
 from __future__ import annotations
 
 import ast

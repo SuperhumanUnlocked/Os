@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "EC Profiles Package"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Profiles"
-# FilePath: "Gepetto/EC/profiles/__init__.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Profile-reconcile composition seam: trigger contracts now, reconciler + CLI in WO-3-B2."
-# DocID: "f1a2b3c4d5e6789012345678901bcdef"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
 """
 EC Profiles — the profile-reconcile composition seam.
 

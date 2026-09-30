@@ -1,32 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Bootstrap Pane Spawn Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Bootstrap.Tests.Spawn"
-# FilePath: "Gepetto/EC/bootstrap/tests/test_spawn.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Unit tests for pane spawn: script generation (tee to the transition log,
-#   pane holds open, no interactive read in the bootstrap), the argv-list
-#   wt.exe invocation with no shell, quoting, and the honest exit-code gap of
-#   the pane seam. One end-to-end check runs a generated script under pwsh.
-#   Plus the live contract for the persistence dry-run argv (S15): the verb the
-#   probe spawns is one the persistence CLI actually accepts, read from the real
-#   parser rather than by running it.
-# DocID: "ec-bootstrap-test-spawn-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.Bootstrap.Spawn"
-#   - "Gepetto.EC.Bootstrap.Probes"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 from __future__ import annotations
 
 import importlib

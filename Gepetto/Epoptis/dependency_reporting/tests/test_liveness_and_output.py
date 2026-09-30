@@ -1,21 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Liveness, Capped Rows and Single-View Output Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.Epoptis.DependencyReporting.Tests"
-# FilePath: "Gepetto/Epoptis/dependency_reporting/tests/test_liveness_and_output.py"
-# Layer: "Validation"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "upstream_liveness facts and their degradation, the declaration-ceiling derivation, the absence of any drift duration, and the two-artifact atomic writer that never deletes."
-# DocID: "c40a7e15b8d3496fa2e6d70b1548f93c"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
 """Liveness facts, capped rows, and the output contract.
 
 Everything here runs offline against captured payload shapes. The states worth

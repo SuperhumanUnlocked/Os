@@ -1,32 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Governed Move - Channel Exposure and Cross-Channel Parity Tests"
-# DocType: "Test"
-# CodeType: "Tests"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.Tests.GovernedMoveChannels"
-# FilePath: "Gepetto/EC/file_service/tests/test_bl084_ap3_move_channels.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "1 - Emerging"
-# Status: "Active"
-# Summary: >
-#   BL-084 AP-3 WO-3-C: access_move served on MCP, HTTP and Worker under the
-#   PL R7 grant; the registration seam honouring channel membership (the F1
-#   defect); and MCP/HTTP wire bodies byte-compared for one success and two
-#   typed refusals, so a Move means the same thing on every channel.
-# DocID: "bl084-ap3-move-channels-tests-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.FileService.Adapters.McpAdapter"
-#   - "Gepetto.EC.FileService.Adapters.HttpEndpointsFileops"
-#   - "Gepetto.EC.Contracts.ToolCatalog"
-# DependsOn:
-#   - "pip:pytest"
-#   - "pip:fastapi"
-# ---
-
 """BL-084 AP-3 (WO-3-C): the channels, and that they agree.
 
 Parity here is asserted by COMPARING BODIES, not by checking that both channels

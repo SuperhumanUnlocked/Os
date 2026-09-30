@@ -1,29 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Reconstruction Completeness Sweep (C3-arming guard)"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.MK.Governance.Tests"
-# FilePath: "Gepetto/MK/governance/tests/test_reconstruction_sweep.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "1 - Draft"
-# Status: "Active"
-# Summary: >
-#   BL-079 AP-3 completeness sweep: every seedable-public clients column (the
-#   durable-curated projection C3 diffs) names a reconstruction source. A new
-#   sourceless public column fails this test (SWEEP-OPEN) rather than silently
-#   arming C3 against an unreconstructable field.
-# DocID: "bca6510a1d0000000000000000000000"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.MK.Governance.TopologyPlan"
-#   - "Gepetto.MK.Governance.AuthzManifest"
-#   - "Gepetto.Persistence"
-# ---
-
 from __future__ import annotations
 
 from dataclasses import fields

@@ -1,28 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S5 Preflight Verification"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.EC.WorkerBee.Preflight"
-# FilePath: "Gepetto/EC/workerbee/preflight.py"
-# Layer: "Execution"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Preflight verification before worker loop starts. Checks: S1 health,
-#   vLLM health + model loaded, execution profile exists, context budget
-#   alignment (AD-3.4). All checks must pass or task never starts.
-# DocID: "wb-preflight-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.FileService.HttpAdapter"
-# DependsOn:
-#   - "pip:httpx2"
-# ---
-
 """
 Preflight Verification (AD-3.4)
 

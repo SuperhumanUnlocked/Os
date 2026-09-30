@@ -1,29 +1,6 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "RegistryTooling MK Client-FK Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Registry.Tests"
-# FilePath: "Gepetto/EC/registry/tests/test_tooling_client_fk.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Cross-DB client_id FK (BL-050 AP-3, R20): a wired MKStore makes
-#   add/update/import refuse an unknown or inactive client before any write;
-#   an unwired one keeps the bootstrap/test path open; the productive CLI
-#   composition wires it and reports the refusal as its own exit class.
-# DocID: "4c2c5d6e7f8a901234567890123bc4c2"
-# Visibility: "Visible"
-# Calls: ["Gepetto.EC.Registry", "Gepetto.MK.Governance"]
-# DependsOn: ["pip:pytest", "Gepetto.EC.Registry"]
-# ---
 """Cross-DB client_id foreign key against MK governance.
 
-`cli.py:272` has carried a `except ClientFKError` arm since the facade was
+`cli.py:253` has carried a `except ClientFKError` arm since the facade was
 written, and until now nothing could raise it: no composition wired an
 MKStore, so every operator write trusted whatever client_id was typed. R20
 closes that — a productive write composition validates, and a row can no

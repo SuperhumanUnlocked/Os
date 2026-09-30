@@ -1,29 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S5 Tool Schema Contract"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.EC.WorkerBee.ToolSchema"
-# FilePath: "Gepetto/EC/workerbee/tool_schema.py"
-# Layer: "Execution"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Two-layer tool schema: Layer 1 = canonical worker tool defs PROJECTED from
-#   the Tool Catalog (Gepetto/EC/contracts/tool_catalog.py, the single source
-#   for both channels); Layer 2 = OpenAI formatter (JSON Schema Draft-07 for
-#   vLLM/Ollama). Governance fields (client_id) never exposed to the LLM.
-# DocID: "wb-toolschema-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.FileService.HttpAdapter"
-# DependsOn:
-#   - "Gepetto.EC.Contracts.ToolCatalog"
-# ---
-
 """
 Tool Schema Contract
 

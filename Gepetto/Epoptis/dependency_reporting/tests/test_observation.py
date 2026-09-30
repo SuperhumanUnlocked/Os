@@ -1,21 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Observation Semantics Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.Epoptis.DependencyReporting.Tests"
-# FilePath: "Gepetto/Epoptis/dependency_reporting/tests/test_observation.py"
-# Layer: "Validation"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Comparison caps, integrity verdicts including not_pinned for an extracted exe, declared-constraint violation, and the rule that a prerelease never drives a behind verdict."
-# DocID: "f0236ccd42642ca91c586387c557a745"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
 """Semantics that a reader of the report depends on being true."""
 
 from __future__ import annotations

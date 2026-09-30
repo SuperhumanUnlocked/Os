@@ -1,37 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Canonical Tool Contract Conformance Matrix (BL-122 AP-7)"
-# DocType: "Test"
-# CodeType: "Tests"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Contracts.Tests.ConformanceMatrix"
-# FilePath: "Gepetto/EC/contracts/tests/test_conformance_matrix.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "1 - Emerging"
-# Status: "Active"
-# Summary: >
-#   The BL-122 acceptance, proven structurally. Derives the applicability
-#   matrix (facet x tool x parameter x projection) from the live catalog and
-#   facet_model slots -- no hand-listed cells, no sampling, no counts -- and
-#   asserts C=P for declarative_only facets and C=P=R for enforced ones. Every
-#   non-applicable cell must be justified by DECLARED channel topology
-#   (channels tuple / mcp_extra_params); an unjustified hole fails. Also
-#   covers synthetic per-facet projector mutation and the 27x2 failure
-#   emission matrix. Cross-layer by design: a conformance suite must see the
-#   contract AND both projections.
-# DocID: "bl122-test-conformance-matrix-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.Contracts.FacetModel"
-#   - "Gepetto.EC.Contracts.ToolCatalog"
-#   - "Gepetto.EC.FileService.MCPAdapter"
-#   - "Gepetto.EC.WorkerBee.ToolSchema"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """Exhaustive facet x tool x parameter x projection conformance."""
 
 from __future__ import annotations

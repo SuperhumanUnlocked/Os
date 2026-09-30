@@ -1,36 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "E3 Comms Harness Capture"
-# DocType: "Code"
-# CodeType: "CLI"
-# System: "Gepetto"
-# Component: "Gepetto.E3.CommsHarness.Capture"
-# FilePath: "Gepetto/E3/comms_harness/capture.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Assembles the REAL payloads sent to local LLMs, via the live code paths
-#   only: the four static worker segments exactly as worker_loop.py assembles
-#   them, and the MCP tools/list views from an in-process FastMCP server:
-#   Gepetto-controlled content, canonical projection, and the real wire as
-#   FastMCP itself serializes it.
-#   No text is re-authored here. Emits a segments JSON with capture provenance.
-# DocID: "gepetto-e3-commsharness-capture-v1"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.WorkerBee.ToolSchema"
-#   - "Gepetto.EC.Contracts.ToolCatalog"
-#   - "Gepetto.EC.Contracts.ToolFailureContract"
-#   - "Gepetto.EC.FileService.McpAdapter"
-#   - "Gepetto.M2.Service"
-#   - "Gepetto.M2.Policy.WorkerPolicy"
-# DependsOn:
-#   - "pip:fastmcp"
-# ---
-
 """Segment capture for the BL-123 communication budget.
 
 Every segment is produced by calling the same code the running system calls.
@@ -40,13 +7,13 @@ that source by a test (`test_workspace_root_line_mirrors_worker_loop`).
 
 Worker channel (static-per-run, resent every turn -- concept section 2.2):
 
-  system_prompt        messages[0].content            worker_loop.py:182-184
-  tools_block          the `tools=` argument           worker_loop.py:171-172
-  workspace_root_line  prefix of messages[1].content   worker_loop.py:186-196
-  codebase_overview    prefix of messages[1].content   worker_loop.py:192-196
+  system_prompt        messages[0].content            worker_loop.py:148-150
+  tools_block          the `tools=` argument           worker_loop.py:137-138
+  workspace_root_line  prefix of messages[1].content   worker_loop.py:152-162
+  codebase_overview    prefix of messages[1].content   worker_loop.py:158-162
 
 The two prose worker segments reach S5 through the bootstrap key that M2 fills
-from `worker_instructions.yaml` (`execution_router.py:208-212`): system_prompt
+from `worker_instructions.yaml` (`execution_router.py:183-187`): system_prompt
 -> bootstrap.system_prompt, codebase_overview -> bootstrap.pre_task_context.
 
 MCP channel: an in-process FastMCP server with the production `register_tools`
@@ -109,7 +76,7 @@ SEGMENTS_SCHEMA_VERSION = 1
 # Matches the M2 default (`worker_policy.evaluate_permissions`).
 DEFAULT_CLIENT_ID = "internal_2"
 
-# Mirrors worker_loop.py:189 verbatim. The only model-facing literal in this
+# Mirrors worker_loop.py:155 verbatim. The only model-facing literal in this
 # module; a test pins it to the worker_loop source, so a drift there fails the
 # gate rather than silently mis-measuring.
 _WORKSPACE_ROOT_TEMPLATE = "The workspace root is: {workspace_root}\n\n"
@@ -222,28 +189,28 @@ def worker_segments(
     allowed = evaluate_permissions(policy, client_id=client_id).allowed_tools
 
     return [
-        # worker_loop.py:182-184 -- messages[0], role "system".
+        # worker_loop.py:148-150 -- messages[0], role "system".
         _segment(
             CHANNEL_WORKER,
             "system_prompt",
             KIND_PROSE,
             instructions["system_prompt"],
         ),
-        # worker_loop.py:171-172 -- the `tools=` argument of the LLM call.
+        # worker_loop.py:137-138 -- the `tools=` argument of the LLM call.
         _segment(
             CHANNEL_WORKER,
             "tools_block",
             KIND_JSON,
             format_openai_tools(tool_names=allowed),
         ),
-        # worker_loop.py:186-190 -- injected only when preflight returned a root.
+        # worker_loop.py:152-156 -- injected only when preflight returned a root.
         _segment(
             CHANNEL_WORKER,
             "workspace_root_line",
             KIND_PROSE,
             _WORKSPACE_ROOT_TEMPLATE.format(workspace_root=workspace_root),
         ),
-        # worker_loop.py:192-196 -- bootstrap.pre_task_context, prefixed to the task.
+        # worker_loop.py:158-162 -- bootstrap.pre_task_context, prefixed to the task.
         _segment(
             CHANNEL_WORKER,
             "codebase_overview",

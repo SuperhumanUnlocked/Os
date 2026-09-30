@@ -1,26 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S5 Preflight Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.WorkerBee.Tests.Preflight"
-# FilePath: "Gepetto/EC/workerbee/tests/test_preflight.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Unit tests for preflight verification: S1 health and runtime health/model
-#   identity. Context ceiling validation is owned by resolve_context_budget.
-# DocID: "wb-test-preflight-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.WorkerBee.Preflight"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """
 Preflight coverage for the two live dependency checks.
 """

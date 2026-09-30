@@ -1,26 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S1 Package Surface Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.Tests.PackageSurface"
-# FilePath: "Gepetto/EC/file_service/tests/test_package_surface.py"
-# Layer: "Test"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Oracle of `s1.package_surface` (BL-147 AP-2): the S1 surfaces that carry no
-#   behaviour of their own -- package markers, the UI DTO re-exports, the
-#   access-service fact sheet and the MCP client config template -- still
-#   resolve to what their callers and readers depend on.
-# Version: "0.1.0"
-# DocID: "test-bl147-ap2-s1-package-surface-001"
-# Visibility: "Visible"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """The S1 package surface, asserted where its consumers meet it.
 
 `m2.package_surface` is the precedent: a partition proof needs every tracked

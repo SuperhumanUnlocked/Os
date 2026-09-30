@@ -1,21 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Launch Manifest Ingest Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Registry.Tests"
-# FilePath: "Gepetto/EC/registry/tests/test_manifest_ingest.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Tests for the BL-052 frozen launch manifest ingest: mapping, refusals, idempotency, worklist."
-# DocID: "e7f8a9b0c1d2345678901234567ef015"
-# Visibility: "Visible"
-# Calls: ["Gepetto.EC.Registry"]
-# DependsOn: ["pip:pytest", "pip:pyyaml"]
-# ---
 """
 Manifest ingest tests.
 

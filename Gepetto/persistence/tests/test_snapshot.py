@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Pre-Migration Snapshot Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.Persistence.Tests"
-# FilePath: "Gepetto/persistence/tests/test_snapshot.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Tests for the VACUUM INTO snapshot primitive, the runner pre-migration hook, and the migrate CLI wiring (BL-054 AP-3)."
-# DocID: "a1b2c3d4e5f67890123456789abc110c"
-# Visibility: "Visible"
-# Calls: ["Gepetto.Persistence"]
-# DependsOn: ["Gepetto.Persistence"]
-# ---
 """
 Tests for ``Gepetto.persistence.snapshot`` + the runner pre-migration hook +
 the ``migrate`` CLI wiring.

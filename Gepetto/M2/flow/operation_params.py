@@ -1,26 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Operation Params - Filesystem Operation Parameter Types"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Flow.OperationParams"
-# FilePath: "Gepetto/M2/flow/operation_params.py"
-# Layer: "Orchestration"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Stabilizing"
-# Status: "Active"
-# Summary: >
-#   Canonical home for the routing parameter dataclasses (discriminated
-#   union) consumed by OperationRouter, ActionRegistry, and the wire
-#   adapters. Leaf module: depends only on file_ops.EditOperation.
-# DocID: "bl070-op-params-001"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
-
 """Routing parameter dataclasses (discriminated union).
 
 Leaf module: imports only EditOperation from EC's file_ops, and must not

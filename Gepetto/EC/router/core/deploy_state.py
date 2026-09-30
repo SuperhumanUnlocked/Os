@@ -1,29 +1,5 @@
 """
----
-Header_Standard: "V1.4"
-Title: "Profile Deploy State"
-DocType: "Code"
-CodeType: "Component"
-System: "Gepetto"
-Component: "Gepetto.EC.Router.Core.DeployState"
-FilePath: "Gepetto/EC/router/core/deploy_state.py"
-Layer: "Core"
-C4_Level: "Component"
-Owner: "Mirko Kubin"
-Maturity: "2 - Draft"
-Status: "Active"
-Summary: >
-  The Router's answer to "is this Heavy profile on its device, and at which
-  revision". Five closed states with a closed reason each, DERIVED from four
-  inputs by a pure function. Nothing here is stored and nothing is asked of a
-  device; the caller supplies the observation.
-DocID: "router-deploy-state-152-001"
-Visibility: "Visible"
-Calls:
-  - "Gepetto.EC.Router.Core.Inventory"
-DependsOn:
-  - "Gepetto.EC.Registry"
----
+Whether a Heavy profile is on its device and at which revision: five closed states, derived by a pure function from caller-supplied observations.
 
 DERIVED, NEVER STORED. A deploy state is a statement about a device at an
 instant, and a stored one is a claim that outlives the fact it describes. Every

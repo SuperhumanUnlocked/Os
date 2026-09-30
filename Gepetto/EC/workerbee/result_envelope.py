@@ -1,26 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S5 Result Envelope and Error Types"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.EC.WorkerBee.ResultEnvelope"
-# FilePath: "Gepetto/EC/workerbee/result_envelope.py"
-# Layer: "Execution"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Data contracts for S5 Worker Bee: ToolResultEnvelope (with AD-3.3
-#   pipeline fields), WorkerResult, WorkerTaskRequest, GovernanceBundle,
-#   and error taxonomy. All domain types are frozen dataclasses.
-# DocID: "wb-resultenv-001"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
-
 """
 Result Envelope and Error Types
 

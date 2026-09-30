@@ -1,20 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "AP-10 M2 Routing Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Tests.AP10"
-# FilePath: "Gepetto/M2/tests/test_ap10_m2_routing.py"
-# Layer: "Test"
-# Owner: "Mirko Kubin"
-# Status: "Active"
-# Summary: >
-#   AP-10 tests for AP-9 M2 routing generalization.
-#   Covers: normalize_s2_response, forward_to_s2_ollama,
-#   /api/profiles Ollama sync, /execute Ollama + Heavy paths.
-# DocID: "m2-test-ap10-001"
-# ---
-
 import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 

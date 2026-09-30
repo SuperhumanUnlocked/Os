@@ -1,25 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "C2 Required-Row Check Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.MK.Governance.Tests"
-# FilePath: "Gepetto/MK/governance/tests/test_consistency_checks.py"
-# Layer: "Domain"
-# Owner: "Mirko Kubin"
-# Maturity: "1 - Draft"
-# Status: "Active"
-# Summary: >
-#   BL-079 C2 tests: manifest required:true row present-and-correct passes; absent
-#   row -> required_row_missing; wrong authz flag -> required_field_mismatch;
-#   optional (required:false) absence is no fault; detail payload carried.
-# DocID: "bca6510a210000000000000000000000"
-# Visibility: "Visible"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 from __future__ import annotations
 
 import copy

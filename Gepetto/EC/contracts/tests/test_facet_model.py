@@ -1,30 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Schema Facet Meta-Model Tests"
-# DocType: "Test"
-# CodeType: "Tests"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Contracts.Tests.FacetModel"
-# FilePath: "Gepetto/EC/contracts/tests/test_facet_model.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "1 - Emerging"
-# Status: "Active"
-# Summary: >
-#   Guards for the static facet meta-model: closure of the v1 facet set,
-#   keyword uniqueness, name-vs-spelling separation (allows_null is a facet
-#   NAME, nullable is its keyword), PROFILE_KEYWORDS composition, per-facet
-#   projection-slot totality over PROJECTIONS, and fail-closed lookup on an
-#   unknown facet name / unknown projection. stdlib + pytest only.
-# DocID: "bl122-test-facet-model-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.Contracts.FacetModel"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """Closure, self-consistency, and fail-closed lookup for the facet meta-model."""
 
 from __future__ import annotations

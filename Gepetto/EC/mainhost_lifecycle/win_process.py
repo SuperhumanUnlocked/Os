@@ -1,27 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "MainHost Windows Process Control"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.EC.MainHostLifecycle.WinProcess"
-# FilePath: "Gepetto/EC/mainhost_lifecycle/win_process.py"
-# Layer: "Execution"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Measured Windows leaf control: discover the resource-owning leaf from
-#   listener plus process-tree evidence, send CTRL_BREAK from a disposable
-#   console-isolated helper, fall back to identity-checked TerminateProcess,
-#   prove exclusive TCP reuse, and retire the matching childless pwsh pane.
-# DocID: "ec-mainhost-lifecycle-win-process-001"
-# Visibility: "Visible"
-# Calls: ["Gepetto.EC.Bootstrap.Facts", "Gepetto.EC.Bootstrap.Ports"]
-# DependsOn: ["pip:psutil"]
-# ---
-
 """Measured Windows leaf control for MainHost lifecycle.
 
 This module owns the Windows STOP *mechanism*, not productive STOP/RESTART

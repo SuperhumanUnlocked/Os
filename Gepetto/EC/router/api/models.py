@@ -1,27 +1,4 @@
-"""
----
-Header_Standard: "V1.4"
-Title: "Router API Models"
-DocType: "Code"
-CodeType: "Component"
-System: "Gepetto"
-Component: "Gepetto.EC.Router.APIModels"
-FilePath: "Gepetto/EC/router/api/models.py"
-Layer: "Presentation"
-C4_Level: "Component"
-Owner: "Mirko Kubin"
-Maturity: "3 - Stable"
-Status: "Active"
-Summary: >
-  Pydantic models for Router API responses. Defines the /api/health schema
-  and the standard error response.
-DocID: "0abcdef1234567890a1b2c3d4e5f67890"
-Visibility: "Visible"
-Calls: []
-DependsOn:
-  - "pip:pydantic"
----
-"""
+"""Pydantic models for Router API responses: the /api/health schema and the standard error response."""
 
 from typing import Any, Dict, Literal, Union
 

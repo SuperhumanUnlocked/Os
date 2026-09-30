@@ -1,28 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Path Resolver Unit Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.Tests.PathResolver"
-# FilePath: "Gepetto/EC/file_service/tests/test_path_resolver.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "1 - Experimental"
-# Status: "Active"
-# Summary: >
-#   Unit tests for the governance-free PathResolver leaf: containment verdict,
-#   symlink-escape (incl. non-existent target), Windows drive/UNC mismatch,
-#   root validity (missing / not-directory), invalid path syntax, stable
-#   forward-slash relative output, frozen result objects, and reject events.
-# Version: "0.1.0"
-# DocID: "b3f8c0a16d2e47b9aa51e7c4d09f8261"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: ["Gepetto.EC.FileService.PathResolver"]
-# ---
-
 """Unit tests for path_resolver.resolve (boundary leaf, governance-free)."""
 
 import dataclasses

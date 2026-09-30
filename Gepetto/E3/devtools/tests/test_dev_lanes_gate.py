@@ -1,20 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Dev-Lanes Gate-Evidence Matrix"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.E3.DevTools.Tests.DevLanesGate"
-# FilePath: "Gepetto/E3/devtools/tests/test_dev_lanes_gate.py"
-# Layer: "Test"
-# Owner: "Mirko Kubin"
-# Status: "Active"
-# Summary: >
-#   Candidate-bound T3 plan/bundle evidence that is the only path to VERIFIED.
-# DocID: "devtools-tests-dev-lanes-gate-001"
-# Visibility: "Visible"
-# ---
-
 """Gate-evidence matrix against disposable git repositories."""
 
 import json

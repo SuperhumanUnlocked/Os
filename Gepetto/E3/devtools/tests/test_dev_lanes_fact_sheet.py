@@ -1,21 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Dev-Lanes FACT_SHEET Consistency"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.E3.DevTools.Tests.DevLanesFactSheet"
-# FilePath: "Gepetto/E3/devtools/tests/test_dev_lanes_fact_sheet.py"
-# Layer: "Test"
-# Owner: "Mirko Kubin"
-# Status: "Active"
-# Summary: >
-#   Lightweight machine-check that the operating FACT_SHEET command, result,
-#   phase, recovery, and reference contracts match the live controller.
-# DocID: "devtools-tests-dev-lanes-fact-sheet-001"
-# Visibility: "Visible"
-# ---
-
 """FACT_SHEET bounded-contract consistency against the live controller."""
 
 from __future__ import annotations

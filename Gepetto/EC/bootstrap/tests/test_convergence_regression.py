@@ -1,30 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "AP-4 Convergence Regression"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Bootstrap.Tests.ConvergenceRegression"
-# FilePath: "Gepetto/EC/bootstrap/tests/test_convergence_regression.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   The crashed convergence run, link by link: netstat's LISTENING state must be
-#   recognised, the process table must actually parse, a converged stack must
-#   reach zero capture calls, a log held by a live process must be a classified
-#   refusal rather than a crash, and no unexpected exception may ever reach the
-#   operator as a traceback.
-# DocID: "ec-bootstrap-test-convergence-regression-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.Bootstrap.Probes"
-#   - "Gepetto.EC.Bootstrap.Campaign"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """Regression evidence for the AP-4 convergence crash.
 
 The operator ran `gepetto.cmd start` against a fully running stack and got a raw

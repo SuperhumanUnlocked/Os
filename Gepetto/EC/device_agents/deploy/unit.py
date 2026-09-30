@@ -1,27 +1,4 @@
-"""
----
-Header_Standard: "V1.4"
-Title: "Systemd Unit Renderer"
-DocType: "Code"
-CodeType: "Component"
-System: "Gepetto"
-Component: "Gepetto.EC.DeviceAgents"
-FilePath: "Gepetto/EC/device_agents/deploy/unit.py"
-Layer: "Infrastructure"
-C4_Level: "Component"
-Owner: "Mirko Kubin"
-Maturity: "3 - Review"
-Status: "Active"
-Summary: >
-  Renders the gepetto-device-agent systemd unit from its template. Values come
-  from the binding (service user/group) and the target manifest (roots, bind
-  host, port). Refuses to emit a unit with any unresolved placeholder.
-DocID: "da-unit-001"
-Visibility: "Visible"
-Calls: []
-DependsOn: []
----
-"""
+"""Renders the gepetto-device-agent systemd unit from its template and refuses to emit a unit with any unresolved placeholder."""
 
 from pathlib import Path
 

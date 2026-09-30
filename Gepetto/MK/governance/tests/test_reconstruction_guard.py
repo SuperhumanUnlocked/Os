@@ -1,33 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Governance Reconstruction Visibility Guard"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.MK.Governance.Tests"
-# FilePath: "Gepetto/MK/governance/tests/test_reconstruction_guard.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "1 - Draft"
-# Status: "Active"
-# Summary: >
-#   BL-088 AP-2b guard: pins the visible_in_ui distribution produced by the
-#   full reconstruction chain (migrate -> seed(internal_0) -> apply-topology ->
-#   authz manifest), NOT the SQLite column default. After the seed was reduced
-#   to the internal_0 singleton, the active roster's visibility is coincidental
-#   (create_client leaves visible_in_ui at the column DEFAULT 1); this test
-#   makes that coincidence a bounded, tested invariant.
-# DocID: "bca6510a160000000000000000000000"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.MK.Governance.TopologyApply"
-#   - "Gepetto.MK.Governance.Store"
-#   - "Gepetto.Persistence"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """Reconstruction visibility guard.
 
 Exercises the canonical from-scratch chain on a scratch governance.db and

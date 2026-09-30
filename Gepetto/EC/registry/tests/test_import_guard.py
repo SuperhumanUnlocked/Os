@@ -1,27 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "EC Registry Import-Guard Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Registry.Tests"
-# FilePath: "Gepetto/EC/registry/tests/test_import_guard.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Mechanical architecture verification: Gepetto/MK/** and Gepetto/EC/file_service/**
-#   must never import RuntimeLifecycleStore. Lifecycle is owned by EC Registry;
-#   MK and S1 have no lifecycle write/read responsibility.
-# DocID: "17c8d9e0f1234567890123456701bcde"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """Import-guard tests for EC Registry RuntimeLifecycleStore.
 
 Verify that:

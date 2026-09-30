@@ -1,27 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Generator Release Identity Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Registry.Tests"
-# FilePath: "Gepetto/EC/registry/tests/test_generator_identity.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   profile_bundle_id on ReleaseResult: determinism, sensitivity to a single
-#   byte, agreement with the on-disk digest the bundle builder stamps, and the
-#   empty-release digest.
-# DocID: "reg-generator-identity-001"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """Identity of a generated profile release (BL-050 AP-4).
 
 The generator reports the id before anything reaches disk; the bundle builder

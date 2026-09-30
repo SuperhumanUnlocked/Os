@@ -1,23 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "E3 Assessment Contracts"
-# DocType: "Code"
-# CodeType: "Contract"
-# System: "Gepetto"
-# Component: "Gepetto.E3.AssessmentContracts"
-# FilePath: "Gepetto/E3/assessment/contracts.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Closed V1 contracts for assessment subjects, tasks, and reproducible results."
-# DocID: "bl052-assessment-contracts-v1"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
-
 """Versioned, deterministic, device-neutral E3 assessment contracts."""
 
 from __future__ import annotations

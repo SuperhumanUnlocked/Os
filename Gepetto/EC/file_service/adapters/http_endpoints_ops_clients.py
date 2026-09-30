@@ -1,29 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "HTTP Ops Client Settings Endpoints"
-# DocType: "Code"
-# CodeType: "Service"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.HttpEndpointsOpsClients"
-# FilePath: "Gepetto/EC/file_service/adapters/http_endpoints_ops_clients.py"
-# Layer: "Presentation"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Ops Client Settings HTTP endpoints (/ops/clients/*) for Access Service.
-#   GET lists all 7 governance slots, PUT updates per-slot read/write
-#   auto-approve flags. Rewired to MKStore (read) and GovernanceTooling
-#   (write); legacy clients.yaml + client_settings table are no longer
-#   consulted.
-# Version: "2.0.0"
-# DocID: "ops-clients-001"
-# Visibility: "Visible"
-# DependsOn:
-#   - "pip:fastapi"
-#   - "pip:pydantic"
-# ---
-
 """HTTP router for /ops/clients/* — list slots, set per-slot auto-approve
 flags + workspace_root.
 

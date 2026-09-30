@@ -1,26 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "MainHost Windows Process Control Real-Tree Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.MainHostLifecycle.Tests.WinProcessWindows"
-# FilePath: "Gepetto/EC/mainhost_lifecycle/tests/test_win_process_windows.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Real disposable process trees on ephemeral ports: Uvicorn lifespan
-#   CTRL_BREAK, Caddy admin-off graceful stop, same-incarnation force
-#   fallback, launcher-vs-leaf identity, resource reuse, pane retirement,
-#   WT exclusion and ordinary-token execution. Never Workbench ports.
-# DocID: "ec-mainhost-lifecycle-test-win-process-windows-001"
-# Visibility: "Visible"
-# Calls: ["Gepetto.EC.MainHostLifecycle.WinProcess"]
-# DependsOn: ["pip:pytest", "pip:psutil"]
-# ---
-
 from __future__ import annotations
 
 import ctypes

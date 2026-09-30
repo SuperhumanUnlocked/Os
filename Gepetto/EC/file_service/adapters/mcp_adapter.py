@@ -1,31 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Access Service MCP Adapter"
-# DocType: "Code"
-# CodeType: "Service"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.MCPAdapter"
-# FilePath: "Gepetto/EC/file_service/adapters/mcp_adapter.py"
-# Layer: "Presentation"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   MCP server adapter for external LLM clients (Claude, ChatGPT).
-#   Provides file operations with session and policy enforcement.
-#   Uses central AccessService.check_access() for governance.
-# Version: "0.3.0"
-# DocID: "b2c3d4e5f6a7889012345678901234bc"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.FileService.AccessService"
-#   - "Gepetto.M2.Flow.OperationRouter"
-#   - "Gepetto.M2.Flow.ConfirmationHub"
-# DependsOn:
-#   - "pip:fastmcp"
-# ---
-
 """MCP server adapter for external LLM clients (Claude/ChatGPT Desktop).
 
 Read tools (list, read, preview, tail, range, multi, search, tree) and

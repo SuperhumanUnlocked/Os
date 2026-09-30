@@ -1,23 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "tmp_path Write Boundary"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.E3.Tests.WriteBoundary"
-# FilePath: "Gepetto/E3/tests/test_write_boundary.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "The two oracles of dev.session_write_boundary since BL-147 AP-3: the executor's per-batch state bracket BLOCKS a batch that writes a declared state root, and passes a batch that writes only its own basetemp."
-# DocID: "bl138-e3-write-boundary-v1"
-# Visibility: "Visible"
-# Calls: ["Gepetto.E3.QualityExecution"]
-# DependsOn: ["pip:pytest"]
-# ---
-
 """A test session must not write outside its basetemp.
 
 That invariant was asserted nowhere until BL-138, and BL-133 AP-X-3 found what

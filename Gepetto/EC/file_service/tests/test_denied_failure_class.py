@@ -1,29 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Denied Read-Wire Render Tests"
-# DocType: "Code"
-# CodeType: "Tests"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.Tests.DeniedReadWire"
-# FilePath: "Gepetto/EC/file_service/tests/test_denied_failure_class.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Stabilizing"
-# Status: "Active"
-# Summary: >
-#   Read-wire render forward for denied reads (BL-075 Addendum C): the
-#   http_common adapter carries (or omits) failure_class on the 403 body. The
-#   reason->failure_class map and helpers moved to the EC tool-failure contract
-#   in BL-076; their behaviour is covered by that module's contract tests.
-# DocID: "bl075c-denied-readwire-tests-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.FileService.Adapters.HttpCommon"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 from __future__ import annotations
 
 from Gepetto.EC.file_service.adapters.http_common import (

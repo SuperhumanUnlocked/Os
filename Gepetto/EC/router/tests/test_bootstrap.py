@@ -1,30 +1,3 @@
-"""
----
-Header_Standard: "V1.4"
-Title: "S2 Bootstrap Runtime State Reconciliation Tests"
-DocType: "Code"
-CodeType: "Test"
-System: "Gepetto"
-Component: "Gepetto.EC.Router.Tests.TestBootstrap"
-FilePath: "Gepetto/EC/router/tests/test_bootstrap.py"
-Layer: "Test"
-Owner: "Mirko Kubin"
-Maturity: "2 - Draft"
-Status: "Active"
-Summary: >
-  Tests for reconcile_runtime_state_at_startup: Heavy scope selection,
-  best-effort totality, and the end-to-end walk against a real migrated
-  Registry through the transition-enforcing lifecycle surface (all four
-  persisted statuses, atomicity, and the invisibility of the intermediate
-  ERROR). Also pins that service.py keeps the call best-effort and that the
-  boolean alive-guard probe is no longer on this path.
-DocID: "bl051-ap7-epsilon-test-bootstrap-001"
-Visibility: "Visible"
-DependsOn:
-  - "pip:pytest"
----
-"""
-
 from __future__ import annotations
 
 import ast

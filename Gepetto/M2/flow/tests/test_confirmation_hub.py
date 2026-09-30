@@ -1,25 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "ConfirmationHub Unit Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Flow.ConfirmationHub.Tests"
-# FilePath: "Gepetto/M2/flow/tests/test_confirmation_hub.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Unit tests for ConfirmationHub: SQLite-backed state machine,
-#   integrity checks, payload management.
-# DocID: "a1b2c3d4e5f6789012345678901234567890abcd"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """
 ConfirmationHub Unit Tests
 

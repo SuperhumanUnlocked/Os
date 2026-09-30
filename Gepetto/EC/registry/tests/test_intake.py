@@ -1,21 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S0 Registry Profile Intake Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Registry.Tests"
-# FilePath: "Gepetto/EC/registry/tests/test_intake.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "intake command: accept path, refusal matrix, write-nothing proof, hook discipline, and the writer coverage every emitter-required field must have."
-# DocID: "bl152-ap1-registry-intake-tests-001"
-# Visibility: "Visible"
-# Calls: ["Gepetto.EC.Registry"]
-# DependsOn: ["pip:pytest", "pip:pyyaml"]
-# ---
 """
 Intake tests.
 

@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Lane Execution Provenance"
-# DocType: "Code"
-# CodeType: "Library"
-# System: "Gepetto"
-# Component: "Gepetto.E3.DevTools.Provenance"
-# FilePath: "Gepetto/E3/devtools/provenance.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Fail-closed preflight proving a process really runs in its assigned lane: cwd, PYTHONPATH, sys.path precedence, resolved Gepetto package, and absence of a lane-local .venv."
-# DocID: "devtools-provenance-001"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
 """Execution-provenance preflight (concept D26).
 
 Runs BEFORE any lane command. The check order is the contract: path

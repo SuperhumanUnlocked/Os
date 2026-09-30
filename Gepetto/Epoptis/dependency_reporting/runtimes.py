@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Governed Runtime and Host Inventory Observation"
-# DocType: "Code"
-# CodeType: "Library"
-# System: "Gepetto"
-# Component: "Gepetto.Epoptis.DependencyReporting.Runtimes"
-# FilePath: "Gepetto/Epoptis/dependency_reporting/runtimes.py"
-# Layer: "Data"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Separates the interpreters that actually run Gepetto — one per uv world, with key-addressed declaration provenance — from host interpreters, which are inventory only and are categorised against the governed set rather than by assertion."
-# DocID: "678edbb24763e7312459d4bf4ebeed3b"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
 """Which Python is the system's Python.
 
 BL-132 AP-4 settled the question and this module makes the report say it: the

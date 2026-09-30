@@ -1,31 +1,3 @@
-"""
----
-Header_Standard: "V1.4"
-Title: "Refresh and Command Availability Tests"
-DocType: "Code"
-CodeType: "Test"
-System: "Gepetto"
-Component: "Gepetto.EC.Router.Tests.TestRefreshAndAvailability"
-FilePath: "Gepetto/EC/router/tests/test_refresh_and_availability.py"
-Layer: "Test"
-Owner: "Mirko Kubin"
-Maturity: "2 - Draft"
-Status: "Active"
-Summary: >
-  BL-143 AP-2B WO-7b: refresh against a real migrated Registry (UNRESOLVED ->
-  CONTROLLED, CONTROLLED -> UNRESOLVED, readiness re-evaluation, busy refusal,
-  never RECONCILING, never raises), the /api/heavy/refresh 200/409 contract, the
-  can_start/can_stop/can_refresh truth table, and structural pins that refresh
-  spawns no background work and leaves the fenced functions byte-identical.
-DocID: "router-test-refresh-availability-001"
-Visibility: "Visible"
-DependsOn:
-  - "Gepetto.EC.Router.Core.RuntimeManager"
-  - "pip:pytest"
-  - "pip:pytest-asyncio"
----
-"""
-
 from __future__ import annotations
 
 import ast

@@ -1,26 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Access Service Session Manager"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Identity.SessionManager"
-# FilePath: "Gepetto/M2/identity/session_manager.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Manages read sessions for external clients. Handles session creation,
-#   validation, timeout, and activity tracking. Works with any SessionStore implementation.
-# DocID: "acc1000003e5f6789012345678901234567890ab"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.M2.Identity.Stores.SessionStore"
-# DependsOn: []
-# ---
-
 """
 Session Manager for Access Service
 

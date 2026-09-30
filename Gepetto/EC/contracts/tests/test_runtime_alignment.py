@@ -1,35 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Runtime Alignment Guards (C=P=R)"
-# DocType: "Test"
-# CodeType: "Tests"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Contracts.Tests.RuntimeAlignment"
-# FilePath: "Gepetto/EC/contracts/tests/test_runtime_alignment.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "1 - Emerging"
-# Status: "Active"
-# Summary: >
-#   BL-122 AP-5 acceptance guards. Proves every enforced-facet value has ONE
-#   authoritative site: each consuming layer (MCP handlers, HTTP request
-#   models, M2 param dataclasses, file_ops) is asserted to resolve the SAME
-#   OBJECT the catalog declares, and an AST sweep of those four seam files
-#   proves no declared default or bound survives as a re-typed literal. Also
-#   pins the cross-transport agreement for the access_find type enum and the
-#   AP-5 query min-length rule. This test MAY import runtime modules --
-#   cross-layer checks live in tests, never in the contract leaves.
-# DocID: "bl122-test-runtime-alignment-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.Contracts.ToolCatalog"
-#   - "Gepetto.EC.FileService.MCPAdapter"
-#   - "Gepetto.M2.Flow.OperationParams"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """One authoritative site per enforced-facet value, proven per consuming layer."""
 
 from __future__ import annotations

@@ -1,23 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "E3 Inspect Assessment Adapter"
-# DocType: "Code"
-# CodeType: "Adapter"
-# System: "Gepetto"
-# Component: "Gepetto.E3.InspectAssessmentAdapter"
-# FilePath: "Gepetto/E3/assessment/inspect_adapter.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Thin Inspect AI execution and evidence mapping for E3 Assessment."
-# DocID: "bl052-inspect-assessment-adapter-v1"
-# Visibility: "Visible"
-# Calls: ["Gepetto.E3.AssessmentExecution", "Gepetto.E3.AssessmentContracts"]
-# DependsOn: ["pip:inspect-ai"]
-# ---
-
 """Inspect AI 0.3.258 execution behind Gepetto Assessment authority."""
 
 from __future__ import annotations

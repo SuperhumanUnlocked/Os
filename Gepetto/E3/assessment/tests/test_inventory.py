@@ -1,23 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "E3 Assessment V1 Task Inventory Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.E3.AssessmentTaskInventoryTests"
-# FilePath: "Gepetto/E3/assessment/tests/test_inventory.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "V1 inventory identity, admission, coverage, and projection proofs."
-# DocID: "bl052-assessment-task-inventory-tests-v1"
-# Visibility: "Visible"
-# Calls: ["Gepetto.E3.AssessmentTaskInventory", "Gepetto.E3.InspectAssessmentAdapter"]
-# DependsOn: ["pip:pytest", "pip:inspect-ai"]
-# ---
-
 from __future__ import annotations
 
 import json

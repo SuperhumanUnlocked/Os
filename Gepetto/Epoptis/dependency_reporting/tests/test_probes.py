@@ -1,24 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Probe Transport Contract Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.Epoptis.DependencyReporting.Tests"
-# FilePath: "Gepetto/Epoptis/dependency_reporting/tests/test_probes.py"
-# Layer: "Validation"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Live-OS contract for run_argv, the transport every version probe runs through: a real binary runs and returns its output, an absent one is a typed source failure rather than a crash, a non-zero exit is a result, streams are merged, a timeout is bounded -- and on Windows a PATHEXT shim is resolved before the spawn, which bare CreateProcess would not find."
-# DocID: "6b1f0c74a25e4d3b8e57a9d0c41f2b83"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.Epoptis.DependencyReporting.Probes"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """The transport under every probe, asked of the real machine.
 
 `run_argv` is where all three probe strategies meet the OS. It has been running

@@ -1,24 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Productive State Root — resolver, single derivation, externality"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.Persistence.Tests"
-# FilePath: "Gepetto/persistence/tests/test_state_root.py"
-# Layer: "Test"
-# Owner: "Mirko Kubin"
-# Created_Date: "2026-09-06"
-# Status: "Active"
-# Summary: >
-#   Proves the BL-050 AP-3 state-root contract: paths.data_dir is the one
-#   derivation (relative under BundleRoot, absolute as given), it is memoized
-#   with an explicit reset, the two former registry-path derivations now agree,
-#   importing a domain module still reads no config, and the fail-closed
-#   externality predicate answers both cases.
-# DocID: "bl050-ap3-state-root-tests-001"
-# Visibility: "Visible"
-# ---
 """Productive-State-Root — the tests that hold the single derivation in place.
 
 The defect this replaces: `EC/registry/store` and `persistence/db_registry`

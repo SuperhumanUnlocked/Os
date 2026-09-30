@@ -1,31 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S1 Identity Resolver (client_bindings)"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.IdentityResolver"
-# FilePath: "Gepetto/EC/file_service/identity_resolver.py"
-# Layer: "Presentation"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "1 - Draft"
-# Status: "Active"
-# Summary: >
-#   BL-062 AP-4 identity resolver: the S1 auth gate that resolves a presented
-#   client_id + anchor (header IP for internals, ACCESS_ADAPTER_ANCHOR for
-#   externals) against governance.db client_bindings -- the durable SoT after
-#   the service.yaml cut. Per-request, NO cache (§4). Fail-closed: anything not
-#   RESOLVED is a denial. Enforces client_kind<->binding_kind consistency HERE
-#   (the writer and migration stay kind-agnostic, §4).
-# DocID: "bca6510a120000000000000000000000"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.MK.Governance.Store"
-#   - "Gepetto.MK.Governance.Identity"
-# DependsOn: []
-# ---
-
 """S1 identity resolver.
 
 Resolves a claimed ``client_id`` plus the anchor it presents against the

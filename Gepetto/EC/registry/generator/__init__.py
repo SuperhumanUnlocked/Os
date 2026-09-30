@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S0 Registry Client Release Generator"
-# DocType: "Code"
-# CodeType: "Library"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Registry"
-# FilePath: "Gepetto/EC/registry/generator/__init__.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Public API of the client-release generator: Agent Specs and lifecycle scripts from canonical Registry rows."
-# DocID: "c5d6e7f8a9b0123456789012345cdef3"
-# Visibility: "Visible"
-# Calls: ["Gepetto.EC.Registry"]
-# DependsOn: []
-# ---
 """
 Client-release generator — canonical Registry rows -> Agent Spec + scripts.
 

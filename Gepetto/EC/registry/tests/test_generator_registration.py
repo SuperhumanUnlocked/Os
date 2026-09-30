@@ -1,27 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Generator Emitter Registration Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Registry.Tests"
-# FilePath: "Gepetto/EC/registry/tests/test_generator_registration.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   The generator PACKAGE owns emitter registration, so
-#   one import of it is complete on its own, no consumer names a concrete
-#   emitter, and the six tracked profiles emit byte-identical artefacts.
-# DocID: "reg-generator-registration-001"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """Who is responsible for a registered emitter.
 
 Registration happens as an import side effect of an emitter module. Until

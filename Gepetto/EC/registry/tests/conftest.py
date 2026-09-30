@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Registry test fixtures — live-state write boundary"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Registry.Tests.Conftest"
-# FilePath: "Gepetto/EC/registry/tests/conftest.py"
-# Layer: "Test"
-# Owner: "Mirko Kubin"
-# Status: "Active"
-# Summary: >
-#   Package-wide autouse redirect of the registry default DB path into
-#   tmp_path, so no test reaches the operator's live EC/registry/data tree —
-#   neither the database nor the backups derived from it.
-# DocID: "bl138-registry-tests-conftest-001"
-# Visibility: "Visible"
-# ---
-
 """Registry test fixtures — the live-state write boundary."""
 
 import pytest

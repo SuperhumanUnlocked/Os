@@ -1,23 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Ownership Ratchet"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.E3.DevTools.Tests.OwnershipRatchet"
-# FilePath: "Gepetto/E3/devtools/tests/test_ownership_ratchet.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "The shrink-only guard on unowned pytest nodes: every collected node is either claimed by a catalog Family member or listed in ownership_inventory.json with a disposition, and the inventory may lose entries but never silently gain them."
-# DocID: "bl138-e3-ownership-ratchet-v1"
-# Visibility: "Visible"
-# Calls: ["Gepetto.E3.QualityCatalog", "Gepetto.E3.QualityMemberCoverage"]
-# DependsOn: ["pip:pytest"]
-# ---
-
 """The ownership ratchet.
 
 A node no Family claims is executed by every GLOBAL run and attested by nothing.

@@ -1,33 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "MK Governance Topology Apply-Step"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.MK.Governance.TopologyApply"
-# FilePath: "Gepetto/MK/governance/topology_apply.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "1 - Draft"
-# Status: "Active"
-# Summary: >
-#   BL-062 AP-3.5c apply-step: provisions governance.db from the machine-local
-#   client_topology.local.json using ONLY existing primitives (create_client /
-#   replace_active_client_bindings / set_workspace_root, then the authz manifest
-#   applier). Owns stage 2 (topology) + 3 (authz) of the recovery chain; seed
-#   (1) and registry import (4) are adjacent commands, never called here.
-# DocID: "bca6510a100000000000000000000000"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.MK.Governance.TopologyLocal"
-#   - "Gepetto.MK.Governance.TopologyPlan"
-#   - "Gepetto.MK.Governance.AuthzManifest"
-#   - "Gepetto.MK.Governance.Store"
-#   - "Gepetto.MK.Governance.Tooling"
-# DependsOn: []
-# ---
-
 """Topology apply-step.
 
 Provisions governance.db from ``client_topology.local.json``:

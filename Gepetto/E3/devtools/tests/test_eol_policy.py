@@ -1,23 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Worktree Line-Ending Policy"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.E3.Devtools.Tests.EolPolicy"
-# FilePath: "Gepetto/E3/devtools/tests/test_eol_policy.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Every tracked or non-ignored untracked file whose .gitattributes declares an eol has exactly that line ending in the worktree; a generator that writes the wrong one is red in the plan that ran it."
-# DocID: "bl147-ap4-eol-policy-v1"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: ["pip:pytest"]
-# ---
-
 """EOL-drift guard (BL-147 AP-4 WO-4-D, PL R6; finding F161-w).
 
 `.gitattributes` declares `eol=lf` for Python, Markdown and JSON and `eol=crlf`

@@ -1,30 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "BL-077 AP-4a — max_tokens cap without a fabricated ceiling"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Tests.Bl077Ap4aMaxTokensCap"
-# FilePath: "Gepetto/M2/tests/test_bl077_ap4a_max_tokens_cap.py"
-# Layer: "Domain"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Stabilizing"
-# Status: "Active"
-# Summary: >
-#   Tests that the UI max_tokens override is capped at the governed
-#   context_limit when one exists, and simply dropped when none does -- the
-#   removal of the last fabricated ceiling in the chain (BL-077 AP-4a E,
-#   formerly M2/service.py's `.get("context_limit", 32768)`). Nothing replaces
-#   it: with no bound available the override is not applied.
-# DocID: "bl077-ap4a-test-maxtokens-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.M2.Service"
-# DependsOn:
-#   - "pip:pytest"
-#   - "pip:fastapi"
-# ---
-
 """The max_tokens cap no longer invents a ceiling (BL-077 AP-4a E)."""
 
 import inspect

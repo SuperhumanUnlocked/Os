@@ -1,30 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Operation Router route_poll Tests"
-# DocType: "Code"
-# CodeType: "Tests"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Flow.OperationRouter.Tests.Poll"
-# FilePath: "Gepetto/M2/flow/tests/test_operation_router_poll.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Stabilizing"
-# Status: "Active"
-# Summary: >
-#   Behavioral tests for OperationRouter.route_poll.
-#   Covers the two anchor kinds (session:<cid> and Hub-UUID), the
-#   anti-IDOR ownership_violation collapse, the read-session approved
-#   repeat_original_call signal, and the router non-blocking
-#   invariant (no time.sleep, no internal polling loop).
-# DocID: "bl058-op-router-poll-tests-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.M2.Flow.OperationRouter"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """Behavioral tests for route_poll (router-internal dispatch + outcome
 mapping). MCP-Adapter fast-path UX is tested separately in
 Gepetto/EC/file_service/tests/test_mcp_governance.py. Router is

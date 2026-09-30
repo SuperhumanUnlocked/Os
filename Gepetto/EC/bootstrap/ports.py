@@ -1,27 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Bootstrap Port Classifier"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Bootstrap.Ports"
-# FilePath: "Gepetto/EC/bootstrap/ports.py"
-# Layer: "Execution"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Pure port classification (AC4 + L2): FREE, OWNED_BY_EXPECTED,
-#   TRANSIENT_CANDIDATE, TEMPORARILY_UNAVAILABLE, FOREIGN_CONFLICT. Owner match
-#   is tree-aware against the declared execution identity; observed TIME_WAIT
-#   only ever marks a candidate until a bounded usability proof settles it.
-# DocID: "ec-bootstrap-ports-001"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
-
 """
 Port classification (AC4, L2).
 

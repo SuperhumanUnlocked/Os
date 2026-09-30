@@ -1,27 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Bootstrap Pane Spawn"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Bootstrap.Spawn"
-# FilePath: "Gepetto/EC/bootstrap/spawn.py"
-# Layer: "Execution"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Windows Terminal pane spawn built from service facts: one pane script per
-#   service that tees its own output to a transition log, and one argv-list
-#   wt.exe invocation with no shell in the middle. The spawn seam is injectable
-#   so the campaign can be exercised without Windows Terminal.
-# DocID: "ec-bootstrap-spawn-001"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
-
 """Pane spawn (P2 preserved, AC5 satisfied).
 
 The pane is the operator's diagnosis surface. MainHost lifecycle stop is

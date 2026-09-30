@@ -1,29 +1,3 @@
-"""
----
-Header_Standard: "V1.4"
-Title: "S2 Clients API Tests"
-DocType: "Code"
-CodeType: "Test"
-System: "Gepetto"
-Component: "Gepetto.EC.Router.Tests.TestApiClients"
-FilePath: "Gepetto/EC/router/tests/test_api_clients.py"
-Layer: "Test"
-Owner: "Mirko Kubin"
-Maturity: "3 - Stable"
-Status: "Active"
-Summary: >
-  Tests for GET /api/clients/{slot_id}/status.
-  Covers DTO shape, filter+sort behaviour, OFF exclusion, MK lookup
-  for display_name, unknown-slot fallback (None display_name), and
-  module-level DI isolation for both stores.
-DocID: "bl051-ap7-gamma-test-api-clients-001"
-Visibility: "Visible"
-DependsOn:
-  - "pip:pytest"
-  - "pip:fastapi"
----
-"""
-
 from __future__ import annotations
 
 import json

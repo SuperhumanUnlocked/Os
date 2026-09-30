@@ -1,28 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Reconcile Authority Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Profiles.Tests"
-# FilePath: "Gepetto/EC/profiles/tests/test_reconcile_authority.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Every reconcile entry is bound to
-#   is_state_root_registry. A non-authoritative database generates nothing,
-#   deploys nothing, and reports the typed NOT_STATE_ROOT_REGISTRY status —
-#   through the library, the operator CLI and the Registry write hook alike.
-# DocID: "profiles-tests-reconcile-authority-001"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """The authority rule, asserted at every door into the deploy path.
 
 Nothing here can reach a device: the deploy port is replaced by a recorder in

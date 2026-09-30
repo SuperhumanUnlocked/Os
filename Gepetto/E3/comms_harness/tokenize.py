@@ -1,29 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "E3 Comms Harness Tokenize"
-# DocType: "Code"
-# CodeType: "CLI"
-# System: "Gepetto"
-# Component: "Gepetto.E3.CommsHarness.Tokenize"
-# FilePath: "Gepetto/E3/comms_harness/tokenize.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Offline per-segment token counts against a local HF tokenizer directory
-#   (the same model dirs the Spark vLLM runtime serves). transformers and
-#   tokenizers are imported lazily inside the command, so importing this module
-#   never requires them -- Windows runs capture/measure, Spark runs tokenize.
-# DocID: "gepetto-e3-commsharness-tokenize-v1"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.E3.CommsHarness.Capture"
-#   - "Gepetto.E3.CommsHarness.Measure"
-# DependsOn: []
-# ---
-
 """Offline token counting for the BL-123 communication budget.
 
 Tier-2 metric (D1): static prompt tokens per gating model. Bytes are the

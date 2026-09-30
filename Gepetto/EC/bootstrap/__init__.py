@@ -1,28 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "MainHost Bootstrap Package"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Bootstrap"
-# FilePath: "Gepetto/EC/bootstrap/__init__.py"
-# Layer: "Execution"
-# C4_Level: "Container"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   MainHost bootstrap — START campaign machinery for the five Workbench
-#   services: facts, preflight, port classification, plan, apply. Operator
-#   verbs start|status|stop|restart are dispatched by __main__ into
-#   MainHostOperations.
-# DocID: "ec-bootstrap-pkg-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.Config.Loader"
-# DependsOn: []
-# ---
-
 """MainHost Bootstrap — START campaign machinery.
 
     facts + preflight + observations  ->  plan()   ->  StartPlan

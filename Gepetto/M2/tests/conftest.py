@@ -1,23 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "M2 test fixtures — caller-gate bypass"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Tests.Conftest"
-# FilePath: "Gepetto/M2/tests/conftest.py"
-# Layer: "Test"
-# Owner: "Mirko Kubin"
-# Status: "Active"
-# Summary: >
-#   Shared M2 test fixtures. The pre-existing execute()/result-GET suites predate
-#   the fail-closed caller gate; an autouse fixture bypasses it (permissive) so
-#   each keeps testing its own concern. Tests that assert gate behavior opt out
-#   with the `real_caller_gate` marker and drive the real gate.
-# DocID: "m2-tests-conftest-001"
-# Visibility: "Visible"
-# ---
-
 """Shared M2 test fixtures — permissive caller-gate bypass (marker opt-out)."""
 
 import pytest

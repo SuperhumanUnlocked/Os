@@ -1,26 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S5 Tool Schema Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.WorkerBee.Tests.ToolSchema"
-# FilePath: "Gepetto/EC/workerbee/tests/test_tool_schema.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Unit tests for tool schema contract: OpenAI format validity,
-#   subset filtering, governance field exclusion, HTTP endpoint lookup.
-# DocID: "wb-test-toolschema-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.WorkerBee.ToolSchema"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """Tests for the tool-schema contract: OpenAI format, subset filtering, governance-field exclusion."""
 
 import hashlib

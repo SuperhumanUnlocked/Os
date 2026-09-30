@@ -1,31 +1,3 @@
-"""
----
-Header_Standard: "V1.4"
-Title: "START Observation Gate Tests"
-DocType: "Code"
-CodeType: "Test"
-System: "Gepetto"
-Component: "Gepetto.EC.Router.Tests.TestStartGate"
-FilePath: "Gepetto/EC/router/tests/test_start_gate.py"
-Layer: "Test"
-Owner: "Mirko Kubin"
-Maturity: "2 - Draft"
-Status: "Active"
-Summary: >
-  START refusals before any Agent call (unresolved scope,
-  reconciling, busy), the pre-start observation gate across all three presences
-  with a recording fake Agent, the unverified-cleanup abort, incarnation capture
-  after READY and its use by a subsequent stop's identity check, the full happy
-  path on a real migrated Registry, and AST fence pins.
-DocID: "router-test-start-gate-001"
-Visibility: "Visible"
-DependsOn:
-  - "Gepetto.EC.Router.Core.RuntimeManager"
-  - "pip:pytest"
-  - "pip:pytest-asyncio"
----
-"""
-
 from __future__ import annotations
 
 import ast

@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S0 Registry TensorRT-LLM Emitter"
-# DocType: "Code"
-# CodeType: "Library"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Registry"
-# FilePath: "Gepetto/EC/registry/generator/tensorrt.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "TensorRT-LLM emitter: Agent Spec, start script and derived LlmArgs config from a canonical Registry row."
-# DocID: "c9d0e1f2a3b4567890123456789cdef7"
-# Visibility: "Visible"
-# Calls: ["Gepetto.EC.Registry"]
-# DependsOn: ["pip:pyyaml"]
-# ---
 """
 TensorRT-LLM emitter — one canonical row -> Spec + start script + config.
 

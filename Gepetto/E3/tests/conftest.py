@@ -1,23 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Lane Lifecycle Drill Marker Registration"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.E3.Tests.Conftest"
-# FilePath: "Gepetto/E3/tests/conftest.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Registers the `process` marker for the lane-lifecycle drill tree, whose cases drive real git and PowerShell subprocesses and are deselected from a substituting development Full-pytest run."
-# DocID: "bl129-e3-drill-tests-conftest-v1"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: ["pip:pytest"]
-# ---
-
 """Local marker registration and temp-root isolation for the drill package."""
 
 from __future__ import annotations

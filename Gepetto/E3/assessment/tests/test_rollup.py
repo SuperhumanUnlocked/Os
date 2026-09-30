@@ -1,23 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "E3 Assessment Dimension Rollup Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.E3.AssessmentDimensionRollupTests"
-# FilePath: "Gepetto/E3/assessment/tests/test_rollup.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Fixed metric keys, per-pair verdicts, and the cap rate that never scores."
-# DocID: "bl134-assessment-dimension-rollup-tests-v1"
-# Visibility: "Visible"
-# Calls: ["Gepetto.E3.AssessmentDimensionRollup"]
-# DependsOn: ["pip:pytest"]
-# ---
-
 """Fixed metric keys, one verdict per pair, and the cap rate that never scores."""
 
 from __future__ import annotations

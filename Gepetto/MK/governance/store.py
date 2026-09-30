@@ -1,28 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "MKStore - Read API for MK/governance.db"
-# DocType: "Code"
-# CodeType: "Library"
-# System: "Gepetto"
-# Component: "Gepetto.MK.Governance.Store"
-# FilePath: "Gepetto/MK/governance/store.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Typed, read-only access library for MK/governance.db. Single-SELECT per
-#   lookup, no caching; returned Client instances are frozen dataclasses
-#   treated as immutable snapshots.
-# DocID: "bca6510a030000000000000000000000"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.MK.Governance.Models"
-#   - "Gepetto.Persistence"
-# DependsOn: []
-# ---
-
 """MKStore - read-only access library for MK/governance.db.
 
 Not thread-safe beyond SQLite's own guarantees: each call opens a fresh

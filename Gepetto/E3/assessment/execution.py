@@ -1,23 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "E3 Assessment Execution Boundary"
-# DocType: "Code"
-# CodeType: "Contract"
-# System: "Gepetto"
-# Component: "Gepetto.E3.AssessmentExecution"
-# FilePath: "Gepetto/E3/assessment/execution.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Replaceable Gepetto-owned boundary for assessment execution and recovery."
-# DocID: "bl052-assessment-execution-v1"
-# Visibility: "Visible"
-# Calls: ["Gepetto.E3.AssessmentContracts"]
-# DependsOn: []
-# ---
-
 """Gepetto-owned execution seam for replaceable assessment engines."""
 
 from __future__ import annotations

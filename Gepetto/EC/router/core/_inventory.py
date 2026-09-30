@@ -1,29 +1,5 @@
 """
----
-Header_Standard: "V1.4"
-Title: "Device Profile Inventory Reader"
-DocType: "Code"
-CodeType: "Component"
-System: "Gepetto"
-Component: "Gepetto.EC.Router.Core.Inventory"
-FilePath: "Gepetto/EC/router/core/_inventory.py"
-Layer: "Infrastructure"
-C4_Level: "Component"
-Owner: "Mirko Kubin"
-Maturity: "2 - Draft"
-Status: "Active"
-Summary: >
-  One bounded, total read of a Device Agent's GET /profiles. Never raises:
-  timeout, transport fault, non-JSON body and schema violation resolve to
-  AGENT_UNREACHABLE, and a 404 resolves to AGENT_TOO_OLD.
-DocID: "router-inventory-reader-152-001"
-Visibility: "Visible"
-Calls:
-  - "Gepetto.EC.Router.Core.AgentHelpers"
-DependsOn:
-  - "pip:httpx2"
-  - "pip:pydantic"
----
+One bounded, total read of a Device Agent's GET /profiles that never raises: faults resolve to AGENT_UNREACHABLE and a 404 to AGENT_TOO_OLD.
 
 The Router and the Device Agent are separate deployables, so the response
 contract is MIRRORED here rather than imported, exactly as `_observation.py`

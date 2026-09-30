@@ -1,30 +1,3 @@
-"""
----
-Header_Standard: "V1.4"
-Title: "Bounded Readiness Evaluation Tests"
-DocType: "Code"
-CodeType: "Test"
-System: "Gepetto"
-Component: "Gepetto.EC.Router.Tests.TestReadinessEvaluation"
-FilePath: "Gepetto/EC/router/tests/test_readiness_evaluation.py"
-Layer: "Test"
-Owner: "Mirko Kubin"
-Maturity: "2 - Draft"
-Status: "Active"
-Summary: >
-  BL-143 AP-2B WO-6b: evaluate_readiness outcomes, the wall-clock bound against
-  an endpoint that never answers 200, the process-loss path through the
-  sanctioned reconciler on a real migrated Registry, the no-op preconditions,
-  and the pin that HeavyState never passes through CHECKING/WARMING.
-DocID: "router-test-readiness-evaluation-001"
-Visibility: "Visible"
-DependsOn:
-  - "Gepetto.EC.Router.Core.RuntimeManager"
-  - "pip:pytest"
-  - "pip:pytest-asyncio"
----
-"""
-
 from __future__ import annotations
 
 import ast

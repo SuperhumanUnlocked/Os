@@ -1,26 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S5 RunRequest LLM Endpoint Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.WorkerBee.Tests.RunRequestEndpoint"
-# FilePath: "Gepetto/EC/workerbee/tests/test_run_request_endpoint.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Tests for S5 RunRequest llm_endpoint field. Separated from M2 tests
-#   to respect AD-3.8 import boundary (M2 must not import EC.workerbee).
-# DocID: "s5-test-runreq-endpoint-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.WorkerBee.HttpAdapter.RunRequest"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """Lives in EC/workerbee/tests/ (not M2): AD-3.8 forbids M2 importing EC.workerbee, even in tests."""
 
 from Gepetto.EC.workerbee.http_adapter import RunRequest

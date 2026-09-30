@@ -1,29 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Bootstrap Real-Observation Contracts"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Bootstrap.Tests.RealObservation"
-# FilePath: "Gepetto/EC/bootstrap/tests/test_real_observation.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Live-OS contract for the port-usability proof (S2): it really binds, it
-#   releases what it proved, it refuses a port another process holds, and it
-#   never configures the socket in a way that would make the answer meaningless.
-#   Home for probe-level real-observation contracts whose seam has no other
-#   Bootstrap-owned test file that stays inside the boundary's own gate.
-# DocID: "ec-bootstrap-test-real-observation-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.Bootstrap.Probes"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """Real observation, for the one probe input that is not an observation.
 
 Every other classifier input arrives as a dataclass a test constructed.

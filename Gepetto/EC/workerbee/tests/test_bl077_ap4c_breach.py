@@ -1,33 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S5 BL-077 AP-4c Breach Attribution Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.WorkerBee.Tests.Bl077Ap4cBreach"
-# FilePath: "Gepetto/EC/workerbee/tests/test_bl077_ap4c_breach.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Stabilizing"
-# Status: "Active"
-# Summary: >
-#   Tests for AP-4c breach attribution: extraction of the runtime's own numbers
-#   behind llm_client, classification against the three things the guard
-#   asserted (ceiling / prediction+margin / effective max_tokens), the
-#   multi-cause and unclassified outcomes, termination as CONTEXT_LIMIT with the
-#   attribution on the per-turn record, capture of reported_input as a D9
-#   residual sample, a non-budget 400 left as an ordinary retried error, and the
-#   AST-level proof that no retry path exists on the breach branch.
-# DocID: "s5-test-bl077-ap4c-breach-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.WorkerBee.LlmClient"
-#   - "Gepetto.EC.WorkerBee.ResultEnvelope"
-#   - "Gepetto.EC.WorkerBee.WorkerLoop"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """Breach attribution for a 400 the guard did not prevent (BL-077 AP-4c)."""
 
 import ast

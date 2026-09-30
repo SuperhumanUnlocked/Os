@@ -1,21 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Registry auto-backup — location and rotation"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Registry.Tests.ToolingBackup"
-# FilePath: "Gepetto/EC/registry/tests/test_tooling_backup.py"
-# Layer: "Test"
-# Owner: "Mirko Kubin"
-# Status: "Active"
-# Summary: >
-#   Proves the pre-destructive snapshot lands beside the database actually in
-#   use and that the directory is bounded at BACKUP_KEEP_LAST, without the
-#   rotation ever removing the snapshot the caller is about to rely on.
-# DocID: "bl138-apx3fix-registry-backup-001"
-# Visibility: "Visible"
-# ---
 """Where the registry auto-backup writes, and what it removes.
 
 Two findings, one mechanism. `_BACKUP_DIR` used to be a module-level constant

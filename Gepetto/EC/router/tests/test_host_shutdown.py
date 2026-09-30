@@ -1,25 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Router Host Shutdown vs Heavy STOP Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Router.Tests.TestHostShutdown"
-# FilePath: "Gepetto/EC/router/tests/test_host_shutdown.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Router host shutdown releases local work without canonical
-#   Heavy STOP. RUNNING survives; STARTING/CHECKING/WARMING abandon locally;
-#   explicit manager.stop(cancel=True) still verifies remote Heavy STOP.
-# DocID: "router-test-host-shutdown-001"
-# Visibility: "Visible"
-# Calls: ["Gepetto.EC.Router.Core.RuntimeManager"]
-# DependsOn: ["pip:pytest", "pip:pytest-asyncio"]
-# ---
-
 from __future__ import annotations
 
 import ast

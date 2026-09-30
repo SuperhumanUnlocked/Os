@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S0 Registry Ollama Desired-State Store"
-# DocType: "Code"
-# CodeType: "Library"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Registry"
-# FilePath: "Gepetto/EC/registry/ollama_desired_state_store.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "OllamaDesiredStateStore: S2 sole-writer accessor for the operator's desired Ollama lifecycle intent in registry.db."
-# DocID: "f6a7b8c9d0e1234567890123456ef052"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
 """
 OllamaDesiredStateStore — accessor over the ``runtime_desired_state`` table.
 Records whether the operator wants the Ollama daemon running or

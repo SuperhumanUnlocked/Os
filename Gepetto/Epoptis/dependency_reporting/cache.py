@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Upstream Response Cache"
-# DocType: "Code"
-# CodeType: "Library"
-# System: "Gepetto"
-# Component: "Gepetto.Epoptis.DependencyReporting.Cache"
-# FilePath: "Gepetto/Epoptis/dependency_reporting/cache.py"
-# Layer: "Storage"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Mandatory on-disk cache for upstream adapter responses with a >=24h floor, so repeated runs cannot turn a manual report into an unintended polling client."
-# DocID: "0643dcb9501e20f9185af89f9e81364e"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
 """A 24-hour on-disk cache for upstream responses.
 
 The TTL is a floor, not a tuning knob. This reporter is manually triggered, but

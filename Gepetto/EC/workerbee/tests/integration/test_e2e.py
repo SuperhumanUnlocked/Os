@@ -1,29 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "WorkerBee Integration E2E Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.WorkerBee.Tests.Integration.E2E"
-# FilePath: "Gepetto/EC/workerbee/tests/integration/test_e2e.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Integration checks for the workerbee/M2 wiring: config layer loads, all
-#   workerbee + M2 modules import cleanly, and the AD-3.8 thin-router boundary
-#   holds (no M2 file imports EC.workerbee). The M2 /execute routing-flow tests
-#   moved to Gepetto/M2/tests/test_m2_execution_integration.py (BL-063 AP-7 F-A).
-# DocID: "wb-test-integ-e2e-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.M2.Service"
-#   - "Gepetto.EC.WorkerBee.HttpAdapter"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """
 Testing:
   - Config layer loads correctly (runtime.json + worker_policy.yaml)

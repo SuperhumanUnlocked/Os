@@ -1,34 +1,3 @@
-"""
----
-Header_Standard: "V1.4"
-Title: "Router Runtime Observation Client Tests"
-DocType: "Code"
-CodeType: "Tests"
-System: "Gepetto"
-Component: "Gepetto.EC.Router.Tests"
-FilePath: "Gepetto/EC/router/tests/test_runtime_observation_client.py"
-Layer: "Infrastructure"
-C4_Level: "Component"
-Owner: "Mirko Kubin"
-Maturity: "2 - Draft"
-Status: "Active"
-Summary: >
-  BL-143 contract tests for core/_observation.observe_runtime: faithful
-  passthrough of ALIVE/ABSENT/INDETERMINATE, and every client-side failure
-  (transport, timeout, HTTP status, malformed payload) resolving to
-  INDETERMINATE with a diagnostic and never to ABSENT. Also pins that the
-  boolean alive-guard in _health.py keeps its exact three-valued semantics.
-DocID: "router-test-observation-client-001"
-Visibility: "Visible"
-Calls: []
-DependsOn:
-  - "Gepetto.EC.Router.Core.Observation"
-  - "pip:pytest"
-  - "pip:pytest-asyncio"
-  - "pip:httpx2"
----
-"""
-
 import ast
 from pathlib import Path
 from unittest.mock import AsyncMock, patch

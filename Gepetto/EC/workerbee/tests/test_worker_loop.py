@@ -1,27 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S5 Worker Loop Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.WorkerBee.Tests.WorkerLoop"
-# FilePath: "Gepetto/EC/workerbee/tests/test_worker_loop.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Unit tests for the worker loop: termination conditions, abort rules,
-#   think block extraction, context estimation, tool execution with mocked
-#   LLM and S1 services. Tests run offline (no real network calls).
-# DocID: "wb-test-workerloop-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.WorkerBee.WorkerLoop"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """
 Tests for Worker Loop
 

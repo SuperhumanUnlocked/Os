@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Typed Version Probes"
-# DocType: "Code"
-# CodeType: "Library"
-# System: "Gepetto"
-# Component: "Gepetto.Epoptis.DependencyReporting.Probes"
-# FilePath: "Gepetto/Epoptis/dependency_reporting/probes.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Executes the manifest's typed version_check blocks and resolves %TOKEN% locations. Argument vectors only; a raw shell string is never constructed or executed."
-# DocID: "1343df54a6958993dfd102b8ec2239d7"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
 """Token resolution and typed ``version_check`` execution.
 
 Every probe runs as an argv list with ``shell=False``. That is not stylistic:

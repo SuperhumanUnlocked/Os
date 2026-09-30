@@ -1,30 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "GovernanceWrapper DTO - Tests"
-# DocType: "Test"
-# CodeType: "Tests"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Contracts.Tests.GovernanceDiagnostics"
-# FilePath: "Gepetto/EC/contracts/tests/test_governance_diagnostics.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Pins the typed GovernanceWrapper SSoT (BL-062 AP-5): exact field_names()
-#   membership, AUDIT_DIAGNOSTIC_KEYS derived (wrapper + race), the strict-subset
-#   invariant, edit_details excluded-by-design, to_diagnostics/from_decision
-#   round-trip, the two consumers source the DTO, and resolved_path stays
-#   stripped from both the worker LLM body and the default HTTP/requester body.
-# DocID: "bl069-governance-diagnostics-tests-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.Contracts.GovernanceDiagnostics"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """SSoT tests for the typed GovernanceWrapper diagnostic DTO."""
 
 from __future__ import annotations

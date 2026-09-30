@@ -1,33 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S1 UI DTO Tests \u2014 Pending Response Wrappers"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.Tests.DtosUiSessionsPendingResponses"
-# FilePath: "Gepetto/EC/file_service/tests/test_dtos_ui_sessions_pending_responses.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Unit tests for the four /ops/pending/* response wrapper DTOs and
-#   the new PendingRequestDetailDTO item DTO. Field
-#   discipline, extra="forbid" enforcement, Literal validation, and
-#   Detail-vs-List shape distinction.
-# DocID: "bl05y-ap2bii-test-dtos-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.FileService.Dtos.Ui.Sessions.PendingListResponse"
-#   - "Gepetto.EC.FileService.Dtos.Ui.Sessions.PendingDetailResponse"
-#   - "Gepetto.EC.FileService.Dtos.Ui.Sessions.PendingOperationResultDTO"
-#   - "Gepetto.EC.FileService.Dtos.Ui.Sessions.PendingRejectRequest"
-#   - "Gepetto.EC.FileService.Dtos.Ui.Sessions.PendingRequestDetailDTO"
-# DependsOn:
-#   - "pip:pytest"
-#   - "pip:pydantic"
-# ---
-
 """Tests for the S1 pending response wrapper DTOs.
 
 The four top-level wrappers are the DTO discipline-hook surface for

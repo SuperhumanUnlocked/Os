@@ -1,33 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S2 Bootstrap Runtime State Reconciliation"
-# DocType: "Code"
-# CodeType: "Component"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Router.Bootstrap"
-# FilePath: "Gepetto/EC/router/bootstrap.py"
-# Layer: "Application"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Bootstrap-time runtime state reconciliation for runtime_instances.
-#   Draws the Heavy row subset (ALWAYS_ON_RUNTIMES exclusion), hands it to
-#   core._reconciler.reconcile_heavy_scope with the caller-supplied observer,
-#   and logs one summary line. Every write decision lives in the reconciler;
-#   this module owns scope selection and reporting only.
-#   Best-effort — never raises, never blocks bootstrap.
-# DocID: "router-bootstrap-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.Registry.RegistryStore.list_instances"
-#   - "Gepetto.EC.Router.Core.Reconciler.reconcile_heavy_scope"
-# DependsOn:
-#   - "Gepetto.EC.Registry"
-#   - "Gepetto.EC.Router.Core.Reconciler"
-# ---
-
 """
 S2 bootstrap runtime state reconciliation.
 

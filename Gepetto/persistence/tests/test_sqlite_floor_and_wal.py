@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "SQLite Floor Guard and WAL Mechanics Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.Persistence.Tests"
-# FilePath: "Gepetto/persistence/tests/test_sqlite_floor_and_wal.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Tests for the central SQLite version floor guard, connect_write's WAL establishment, and the checkpoint/sidecar helpers the file-copy recovery path relies on (BL-133 AP-4.5)."
-# DocID: "a1b2c3d4e5f67890123456789abc1120"
-# Visibility: "Visible"
-# Calls: ["Gepetto.Persistence"]
-# DependsOn: ["Gepetto.Persistence"]
-# ---
 """
 Tests for the BL-133 AP-4.5 SQLite hygiene layer in ``Gepetto.persistence._db``.
 
