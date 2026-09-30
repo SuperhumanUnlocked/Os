@@ -1,4 +1,6 @@
-"""SQLite-backed store for pending per-client session requests in the M2 session-approval flow."""
+"""SQLite-backed store for pending per-client session requests in the M2
+session-approval flow.
+"""
 
 import json
 import uuid

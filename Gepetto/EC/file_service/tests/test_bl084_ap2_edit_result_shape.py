@@ -1,4 +1,4 @@
-"""BL-084 AP-2: canonical edit-result shaping.
+"""Canonical edit-result shaping.
 
 The unit half pins the shaper directly, because a cap and a UTF-8 boundary are
 exact arithmetic that an end-to-end test would only obscure. The channel half

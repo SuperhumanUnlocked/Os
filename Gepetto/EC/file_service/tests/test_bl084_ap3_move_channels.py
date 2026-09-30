@@ -1,4 +1,4 @@
-"""BL-084 AP-3 (WO-3-C): the channels, and that they agree.
+"""The channels, and that they agree.
 
 Parity here is asserted by COMPARING BODIES, not by checking that both channels
 answered. Two adapters can each be individually correct and still disagree

@@ -1,4 +1,6 @@
-"""Typed domain models for MK/governance.db; the frozen Client dataclass matches the clients-table row schema."""
+"""Typed domain models for MK/governance.db; the frozen Client dataclass
+matches the clients-table row schema.
+"""
 
 from dataclasses import dataclass
 from typing import Optional

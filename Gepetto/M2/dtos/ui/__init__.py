@@ -1,4 +1,6 @@
-"""UI-facing, contract-stable DTOs for M2 Service: profile and worker-model views, and the POST /execute response contract."""
+"""UI-facing, contract-stable DTOs for M2 Service: profile and worker-model
+views, and the POST /execute response contract.
+"""
 
 from Gepetto.M2.dtos.ui.execute import (
     ExecuteChatResultDTO,

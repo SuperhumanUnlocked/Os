@@ -1,4 +1,6 @@
-"""The pending read-session request shape produced and consumed by SQLiteSessionRequestStore."""
+"""The pending read-session request shape produced and consumed by
+SQLiteSessionRequestStore.
+"""
 
 from dataclasses import asdict, dataclass, field
 from datetime import datetime

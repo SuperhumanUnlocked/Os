@@ -1,4 +1,6 @@
-"""Abstract session storage interface, so the store backend can change without changing business logic."""
+"""Abstract session storage interface, so the store backend can change without
+changing business logic.
+"""
 
 from abc import ABC, abstractmethod
 from datetime import datetime

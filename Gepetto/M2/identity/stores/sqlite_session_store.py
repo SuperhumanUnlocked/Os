@@ -1,4 +1,6 @@
-"""SQLite-backed SessionStore that is process-safe, thread-safe for FastAPI and root-safe through revision tracking."""
+"""SQLite-backed SessionStore that is process-safe, thread-safe for FastAPI and
+root-safe through revision tracking.
+"""
 
 from datetime import datetime, timezone
 from pathlib import Path

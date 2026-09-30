@@ -1,4 +1,6 @@
-"""UI-facing, contract-stable DTOs for S1 Access Service, grouped by UI surface; the UI never imports internal endpoint models."""
+"""UI-facing, contract-stable DTOs for S1 Access Service, grouped by UI
+surface; the UI never imports internal endpoint models.
+"""
 
 from Gepetto.EC.file_service.dtos.ui.governance import (
     GovernanceClientDTO,

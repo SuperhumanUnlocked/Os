@@ -1,4 +1,6 @@
-"""UI-facing DTOs for the M2 profile and worker-model surfaces, kept in one module because they share the profile/worker domain."""
+"""UI-facing DTOs for the M2 profile and worker-model surfaces, kept in one
+module because they share the profile/worker domain.
+"""
 
 from typing import List, Optional
 
