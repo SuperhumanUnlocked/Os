@@ -1,25 +1,3 @@
-/*
----
-Header_Standard: "V1.4"
-Title: "Chat Panel"
-DocType: "Code"
-CodeType: "Component"
-System: "Gepetto"
-Component: "Gepetto.UI.ChatPanel"
-FilePath: "Gepetto/EC/ui/js/panels/chat-panel.js"
-Layer: "Presentation"
-C4_Level: "Component"
-Owner: "Mirko Kubin"
-Maturity: "4 - Mature"
-Status: "Active"
-Summary: "Unified chat panel. Slot-bound to a single client (default `internal_2`); tab title shows display_name from GovernanceClientDTO with slot-id fallback. Single storage, single view, no segment switch."
-DocID: "a7b8c9d0e1f2345607080910111213a7"
-Visibility: "Visible"
-Calls:
-  - "Gepetto.UI.ChatView"
-DependsOn: []
----
-*/
 // ARCHITECTURE:
 // - ChatPanel is ServiceHub entry point (lifecycle owner)
 // - Single unified storage key (Clean Start, no migration)

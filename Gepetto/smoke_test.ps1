@@ -1,33 +1,4 @@
 <#
----
-Header_Standard: "V1.4"
-Title: "Gepetto Workbench Smoke Test"
-DocType: "Code"
-CodeType: "Script"
-System: "Gepetto"
-Component: "Gepetto.Test.SmokeTest"
-FilePath: "Gepetto/smoke_test.ps1"
-Layer: "Test"
-C4_Level: "Component"
-Owner: "Mirko Kubin"
-Created_Date: "2026-03-03"
-Maturity: "2 - Draft"
-Status: "Active"
-Summary: >
-  Automated smoke test for Gepetto Workbench portability validation.
-  Reads hosts/ports from Config Layer (runtime.json + local + ENV),
-  then checks all health endpoints. Designed for rename test matrix.
-Version: "1.0.0"
-DocID: "smoke-test-ps1-2026-0303-001"
-Visibility: "Visible"
-Calls: []
-DependsOn:
-  - "file:Gepetto/config/loader.py"
-  - "file:Gepetto/config/runtime.json"
-Phase: "2.10.7"
-Contract: "Portability Contract rule 8 (health-checkable), Section 9 (Validation)"
----
-
 Purpose: Automated health check smoke test reading all values from Config Layer.
 Run: .\smoke_test.ps1 from BundleRoot (Gepetto\) while Workbench is running.
 Requires: Running Workbench (all 3 services), Python venv with config loader.

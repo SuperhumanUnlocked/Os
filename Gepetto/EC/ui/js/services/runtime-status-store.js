@@ -1,27 +1,3 @@
-/*
----
-Header_Standard: "V1.4"
-Title: "Runtime Status Store"
-DocType: "Code"
-CodeType: "Component"
-System: "Gepetto"
-Component: "Gepetto.UI.RuntimeStatusStore"
-FilePath: "Gepetto/EC/ui/js/services/runtime-status-store.js"
-Layer: "Presentation"
-C4_Level: "Component"
-Owner: "Mirko Kubin"
-Maturity: "2 - Draft"
-Status: "Active"
-Summary: "Single backend-fed UI runtime-status snapshot store at the ServiceHub. Owns the status snapshot, its refresh lifecycle, subscriber notification, and the gepetto.rtl.* preference bundle. A projection of backend truth, never a second truth."
-DocID: "bl073-runtime-status-store-001"
-Visibility: "Visible"
-Calls:
-  - "Gepetto.UI.RuntimeClient"
-  - "Gepetto.UI.HeavyClient"
-  - "Gepetto.UI.AccessClient"
-DependsOn: []
----
-*/
 // Design:
 // - ONE snapshot store, registered at the ServiceHub. Backend + registry stay
 //   authoritative; this store is a projection that the UI reads instead of each

@@ -1,24 +1,3 @@
-/*
----
-Header_Standard: "V1.4"
-Title: "Runtime Control Gating"
-DocType: "Code"
-CodeType: "Component"
-System: "Gepetto"
-Component: "Gepetto.UI.RuntimeControlGating"
-FilePath: "Gepetto/EC/ui/js/panels/runtime-control-gating.js"
-Layer: "Presentation"
-C4_Level: "Component"
-Owner: "Mirko Kubin"
-Maturity: "2 - Draft"
-Status: "Active"
-Summary: "Single source of truth for whether the Start/Stop/Refresh controls are offerable. Reads the backend can_* flags and nothing else. BL-143 AP-3."
-DocID: "bl143-ap3-runtime-control-gating-001"
-Visibility: "Visible"
-Calls: []
-DependsOn: []
----
-*/
 // Why this file exists.
 //
 // Command availability used to be a state-name ladder, written TWICE — once in

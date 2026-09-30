@@ -1,27 +1,3 @@
-/*
----
-Header_Standard: "V1.4"
-Title: "RuntimeLaunch Control Plane"
-DocType: "Code"
-CodeType: "Component"
-System: "Gepetto"
-Component: "Gepetto.UI.RuntimeLaunchPanel"
-FilePath: "Gepetto/EC/ui/js/panels/runtime-launch-panel.js"
-Layer: "Presentation"
-C4_Level: "Component"
-Owner: "Mirko Kubin"
-Maturity: "4 - Mature"
-Status: "Active"
-Summary: "Per-client accordion orchestrator for RuntimeLaunch. Pure consumer of the ServiceHub RuntimeStatusStore: renders from snapshots, subscribes/unsubscribes, store-driven selector lock + D4 states. Owns no status polling and no localStorage."
-DocID: "a1b2c3d4e5f6789001020304050607a1"
-Visibility: "Visible"
-Calls:
-  - "Gepetto.UI.RuntimeStatusStore"
-  - "Gepetto.UI.RuntimeLaunchRenderer"
-  - "Gepetto.UI.RuntimeLaunchOverrides"
-DependsOn: []
----
-*/
 // Design Philosophy:
 // - Top-level structure: one accordion per client slot. Inside each
 //   accordion the operator picks a runtime, then a profile, then params.

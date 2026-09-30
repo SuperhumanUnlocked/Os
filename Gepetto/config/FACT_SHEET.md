@@ -1,21 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Config Layer — Fact Sheet"
-# DocType: "Spec"
-# System: "Gepetto"
-# Component: "Gepetto.Config"
-# FilePath: "Gepetto/config/FACT_SHEET.md"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: "Config Layer — runtime.json + local overrides + ENV merge. Shared library, no service."
-# Version: "1.0.0"
-# DocID: "a1b2c3d4e5f6789001config0sheet001"
-# Visibility: "Visible"
-# ---
-
 # Config Layer — Fact Sheet
 
 **Component:** Gepetto.Config

@@ -1,24 +1,3 @@
-/*
----
-Header_Standard: "V1.4"
-Title: "Chat View Worker Mixin"
-DocType: "Code"
-CodeType: "Component"
-System: "Gepetto"
-Component: "Gepetto.UI.ChatViewWorker"
-FilePath: "Gepetto/EC/ui/js/panels/chat-view-worker.js"
-Layer: "Presentation"
-C4_Level: "Component"
-Owner: "Mirko Kubin"
-Maturity: "4 - Mature"
-Status: "Active"
-Summary: "Worker-specific rendering for ChatView. Handles WorkerResult bubbles, tool call logs, termination badges, worker loading indicator."
-DocID: "d4e5f6a7b8c9012304050607080910w1"
-Visibility: "Visible"
-Calls: []
-DependsOn: []
----
-*/
 // ARCHITECTURE:
 // - Mixin for ChatView (Object.assign pattern)
 // - Worker-specific display logic only

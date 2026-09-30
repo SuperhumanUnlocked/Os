@@ -1,24 +1,3 @@
-/*
----
-Header_Standard: "V1.4"
-Title: "Chat View Renderer Mixin"
-DocType: "Code"
-CodeType: "Component"
-System: "Gepetto"
-Component: "Gepetto.UI.ChatViewRenderer"
-FilePath: "Gepetto/EC/ui/js/panels/chat-view-renderer.js"
-Layer: "Presentation"
-C4_Level: "Component"
-Owner: "Mirko Kubin"
-Maturity: "4 - Mature"
-Status: "Active"
-Summary: "Pure rendering mixin for ChatView. DOM rendering, status bar, message bubbles, system messages. Ollama-aware via Panel-API."
-DocID: "d4e5f6a7b8c9012304050607080910r1"
-Visibility: "Visible"
-Calls: []
-DependsOn: []
----
-*/
 // ARCHITECTURE:
 // - Mixin for ChatView (Object.assign pattern)
 // - Pure rendering — no state management, no business logic

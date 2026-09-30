@@ -1,24 +1,3 @@
-/*
----
-Header_Standard: "V1.4"
-Title: "RuntimeLaunch Overrides"
-DocType: "Code"
-CodeType: "Module"
-System: "Gepetto"
-Component: "Gepetto.UI.RuntimeLaunchOverrides"
-FilePath: "Gepetto/EC/ui/js/panels/runtime-launch-overrides.js"
-Layer: "Presentation"
-C4_Level: "Component"
-Owner: "Mirko Kubin"
-Maturity: "4 - Mature"
-Status: "Active"
-Summary: "Per-slot kv_cache_budget preference and Device-Spec resolve validation for RuntimeLaunch. Mixed into RuntimeLaunchPanel prototype."
-DocID: "c3d4e5f6a7b8901203040506070809c3"
-Visibility: "Visible"
-Calls: []
-DependsOn: []
----
-*/
 // GUARDRAILS: Override state lives on the panel instance
 // (`this.overrideState[slot][runtime]`). This module reads/writes that
 // state and manages the Device-Spec resolve cycle. No direct DOM rendering — delegates

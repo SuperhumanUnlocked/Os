@@ -1,21 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Persistence Framework — Fact Sheet"
-# DocType: "Spec"
-# System: "Gepetto"
-# Component: "Gepetto.Persistence"
-# FilePath: "Gepetto/persistence/FACT_SHEET.md"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: "Persistence Framework — SQLite migration runner, bootstrap check, adoption, seed application. CLI + library."
-# Version: "1.0.0"
-# DocID: "a1b2c3d4e5f6789001persist0sheet01"
-# Visibility: "Visible"
-# ---
-
 # Persistence Framework — Fact Sheet
 
 **Component:** Gepetto.Persistence

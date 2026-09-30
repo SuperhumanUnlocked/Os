@@ -1,25 +1,3 @@
-/*
----
-Header_Standard: "V1.4"
-Title: "Base Styles"
-DocType: "Code"
-CodeType: "Module"
-System: "Gepetto"
-Component: "Gepetto.UI.BaseStyles"
-FilePath: "Gepetto/EC/ui/css/base.css"
-Layer: "Presentation"
-C4_Level: "Component"
-Owner: "Mirko Kubin"
-Maturity: "4 - Mature"
-Status: "Active"
-Summary: "Global reset, header, typography, shared utilities, animations, toast notifications."
-DocID: "d0e1f2a3b4c5678910111213141516d0"
-Visibility: "Visible"
-Calls: []
-DependsOn: []
----
-*/
-
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
 html, body {

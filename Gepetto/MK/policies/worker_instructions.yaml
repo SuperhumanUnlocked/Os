@@ -1,26 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Worker Instructions (Approved Instruction Bundle)"
-# DocType: "Config"
-# System: "Gepetto"
-# Component: "Gepetto.MK.Policies.WorkerInstructions"
-# FilePath: "Gepetto/MK/policies/worker_instructions.yaml"
-# Layer: "Governance"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Approved worker instruction bundle. Combines normative rules,
-#   execution heuristics, and static codebase orientation. MK owns
-#   content authority. M2 loads at startup and delivers to S5 as
-#   separate bootstrap key in /run payload. S5 injects into LLM.
-# DocID: "mk-workerinstructions-001"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
-
 # Worker Instructions — Approved Instruction Bundle (MK-owned)
 #
 # This is NOT governance in the narrow sense (permissions, limits).
@@ -53,7 +30,7 @@ worker_instructions:
   codebase_overview: |
     Application code sits in a Gepetto package: EC (execution: file_service, router,
     workerbee, ui, caddy), M2 (governance), MK/policies (policy YAML), contracts,
-    config, E3. Source files carry a V1.4 header; tests sit beside their module as
+    config, E3. Tests sit beside their module as
     tests/test_{name}.py.
 
     Services (Windows, 127.0.0.1): S1 Access :8100 file_service - S2 Router :8000

@@ -1,25 +1,3 @@
-/*
----
-Header_Standard: "V1.4"
-Title: "Completion Contract View (pure)"
-DocType: "Code"
-CodeType: "Component"
-System: "Gepetto"
-Component: "Gepetto.UI.CompletionContractView"
-FilePath: "Gepetto/EC/ui/js/panels/completion-contract-view.js"
-Layer: "Presentation"
-C4_Level: "Component"
-Owner: "Mirko Kubin"
-Maturity: "2 - Stabilizing"
-Status: "Active"
-Summary: "Pure, DOM-free render model for the BL-130 completion contract: the budget-cut notice (requested -> effective, turns affected) and the partial-output block (incomplete marker, kind label, escaped fragment). Escaping happens here so every consumer inherits it. Dual target: browser global window.CompletionContractView + CommonJS export for node:test."
-DocID: "bl130-ap3-completion-contract-view-001"
-Visibility: "Visible"
-Calls: []
-DependsOn: []
----
-*/
-
 // No DOM, no fetch, no framework, no storage. Pure data-in -> data-out, so the
 // rules can be unit-tested via node:test and so the ESCAPING lives in exactly
 // one place (BL-130 F3): partial_content is RAW model output and may carry

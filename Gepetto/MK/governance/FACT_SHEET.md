@@ -1,21 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "MK Governance — Fact Sheet"
-# DocType: "Spec"
-# System: "Gepetto"
-# Component: "Gepetto.MK.Governance"
-# FilePath: "Gepetto/MK/governance/FACT_SHEET.md"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: "MK Governance — 7-slot client universe, governance.db read/write surface, operator CLI."
-# Version: "1.0.0"
-# DocID: "bca6510a000000000000000000000000"
-# Visibility: "Visible"
-# ---
-
 # MK Governance — Fact Sheet
 
 **Component:** Gepetto.MK.Governance

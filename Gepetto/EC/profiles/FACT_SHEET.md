@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "EC Profiles — Fact Sheet"
-# DocType: "Spec"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Profiles"
-# FilePath: "Gepetto/EC/profiles/FACT_SHEET.md"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "EC Profiles — the profile-reconcile seam: trigger contracts, the one reconciler, and its CLI."
-# DocID: "1d9e0f1a2b3c456789012345678de1d9"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
-
 # EC Profiles — Fact Sheet
 
 **Component:** `Gepetto.EC.Profiles`

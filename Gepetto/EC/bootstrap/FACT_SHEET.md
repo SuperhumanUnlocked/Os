@@ -1,20 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "MainHost Bootstrap — Fact Sheet"
-# DocType: "Spec"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Bootstrap"
-# FilePath: "Gepetto/EC/bootstrap/FACT_SHEET.md"
-# Layer: "Execution"
-# C4_Level: "Container"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "MainHost bootstrap — START campaign machinery composed by the lifecycle CLI behind gepetto.cmd: facts, preflight, port classification, plan, apply, profile reconcile, report."
-# DocID: "ec-bootstrap-sheet-001"
-# Visibility: "Visible"
-# ---
-
 # MainHost Bootstrap — Fact Sheet
 
 **Component:** Gepetto.EC.Bootstrap

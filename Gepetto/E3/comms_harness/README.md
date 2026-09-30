@@ -42,13 +42,13 @@ calls — the policy loaders, `format_openai_tools`, `register_tools`,
 `tools_list_projection`. No model-facing text is re-authored here.
 
 One literal is unavoidable: the workspace-root line is an inline f-string in
-`worker_loop.py:189`, with no function to call. `capture._WORKSPACE_ROOT_TEMPLATE`
+`worker_loop.py:155`, with no function to call. `capture._WORKSPACE_ROOT_TEMPLATE`
 mirrors it, and `test_workspace_root_line_mirrors_worker_loop` pins the copy to
 that source line — a drift fails the gate instead of quietly mis-measuring.
 
 **When you change worker assembly**, treat every stored measurement as void and
-re-capture. Specifically: the message construction in `worker_loop.py:171-196`,
-the bootstrap mapping in `execution_router.py:208-212`, the projection in
+re-capture. Specifically: the message construction in `worker_loop.py:137-162`,
+the bootstrap mapping in `execution_router.py:183-187`, the projection in
 `tool_schema.format_openai_tools`, or the MCP registration in
 `mcp_adapter.register_tools`.
 
@@ -83,10 +83,10 @@ the bootstrap mapping in `execution_router.py:208-212`, the projection in
 
 | Channel | Segment | What it is | Live source |
 |---|---|---|---|
-| `worker` | `system_prompt` | `messages[0].content` | `worker_loop.py:182-184` |
-| `worker` | `tools_block` | the `tools=` argument | `worker_loop.py:171-172` |
-| `worker` | `workspace_root_line` | prefix of `messages[1]` | `worker_loop.py:186-190` |
-| `worker` | `codebase_overview` | prefix of `messages[1]` | `worker_loop.py:192-196` |
+| `worker` | `system_prompt` | `messages[0].content` | `worker_loop.py:148-150` |
+| `worker` | `tools_block` | the `tools=` argument | `worker_loop.py:137-138` |
+| `worker` | `workspace_root_line` | prefix of `messages[1]` | `worker_loop.py:152-156` |
+| `worker` | `codebase_overview` | prefix of `messages[1]` | `worker_loop.py:158-162` |
 | `mcp` | `content` | **gated** — Gepetto-controlled contract data | `capture.content_projection` |
 | `mcp` | `repo_projection` | the server's canonical projection (`schema_fingerprint` input) | `mcp_adapter.tools_list_projection` |
 | `mcp` | `wire` | the REAL `tools/list`, as FastMCP serializes it | `capture.wire_projection` |

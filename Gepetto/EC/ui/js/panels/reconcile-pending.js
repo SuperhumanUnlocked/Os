@@ -1,25 +1,3 @@
-/*
----
-Header_Standard: "V1.4"
-Title: "Pending-Card Reconcile (pure)"
-DocType: "Code"
-CodeType: "Component"
-System: "Gepetto"
-Component: "Gepetto.UI.GovernancePanel.ReconcilePending"
-FilePath: "Gepetto/EC/ui/js/panels/reconcile-pending.js"
-Layer: "Presentation"
-C4_Level: "Component"
-Owner: "Mirko Kubin"
-Maturity: "2 - Stabilizing"
-Status: "Active"
-Summary: "Pure, DOM-free reconcile for the governance pending-card list (BL-095 AP-3 / DD-1). Merges a retained card map against an authoritative single-flight fetch: a card leaves ONLY on (a) answered-here, (b) absence from an authoritative full fetch of its kind, or (c) a server-terminal status. Never drops on client expires_at. Write and session cards live in separate keyspaces (kind:id). Dual target: browser global window.PendingReconcile + CommonJS export for node:test."
-DocID: "bl095-ap3-reconcile-pending-001"
-Visibility: "Visible"
-Calls: []
-DependsOn: []
----
-*/
-
 // No DOM, no fetch, no framework, no storage. Pure data-in -> data-out so the
 // reconcile rules are unit-testable via node:test (the S3 zero-test blindspot).
 (function (root, factory) {
