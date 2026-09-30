@@ -1,26 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "MainHost Windows Process Control Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.MainHostLifecycle.Tests.WinProcess"
-# FilePath: "Gepetto/EC/mainhost_lifecycle/tests/test_win_process.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Identity, refusal and composition contracts for Windows leaf control:
-#   launcher-vs-leaf, FOREIGN/UNVERIFIED/INDETERMINATE, PID reuse, identity
-#   change, permission gaps, WT exclusion, resource-reuse gating, and the
-#   isolated CTRL_BREAK helper shape. No productive verbs.
-# DocID: "ec-mainhost-lifecycle-test-win-process-001"
-# Visibility: "Visible"
-# Calls: ["Gepetto.EC.MainHostLifecycle.WinProcess"]
-# DependsOn: ["pip:pytest"]
-# ---
-
 from __future__ import annotations
 
 import ast

@@ -82,7 +82,6 @@ package-lock.json
 # ============================================
 # Tools (3rd party binaries)
 # ============================================
-tools/structurizr-cli/
 # Caddy is a winget-managed portable package (BL-132 AP-2). Its entire payload
 # lives in EC/caddy/runtime/ so package-manager and repository ownership are
 # directory-separated: winget owns everything below runtime/, the repo owns
@@ -128,7 +127,6 @@ runtime/
 Z_Archiv/
 Knowledgebase/
 ProjectJanitor_reports/
-tools/structurizr-cli/structurizr-cli.zip
 Gepetto/CORDIS/data/cordis.db
 
 # Backup files

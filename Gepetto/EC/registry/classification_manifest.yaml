@@ -1,25 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Registry Classification Manifest"
-# DocType: "Config"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Registry"
-# FilePath: "Gepetto/EC/registry/classification_manifest.yaml"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   EC-owned classification of registry.db (runtime_instances). Drives the
-#   manifest-validated baseline export. Class vocabulary is
-#   owned by the MK resilience policy; this file only assigns columns to it.
-# DocID: "b1c2d3e4f5a6789012345678901bce10"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: ["Gepetto.MK.Policies.ResiliencePolicy"]
-# ---
-
 # ============================================================================
 # Registry classification manifest (EC-owned, BL-054 AP-1c)
 #

@@ -1,27 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "HTTP Ops Pending Endpoints"
-# DocType: "Code"
-# CodeType: "Service"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.HttpEndpointsOpsPending"
-# FilePath: "Gepetto/EC/file_service/adapters/http_endpoints_ops_pending.py"
-# Layer: "Presentation"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Ops Pending HTTP endpoints (/ops/pending/*) for Access Service.
-#   List, detail, approve, reject pending write requests -- including the
-#   two-endpoint move, whose source and destination both reach the operator
-#   before approval.
-# Version: "1.0.0"
-# DocID: "a789012345678901abcdef1234567890"
-# Visibility: "Visible"
-# DependsOn:
-#   - "pip:fastapi"
-# ---
-
 """HTTP router for /ops/pending/* — list, detail, approve, reject pending
 write requests. Approve/reject enforce the Actor≠Actor check.
 """

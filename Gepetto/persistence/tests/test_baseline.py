@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Baseline Export Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.Persistence.Tests"
-# FilePath: "Gepetto/persistence/tests/test_baseline.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Tests for load_manifest, the manifest-driven baseline export, and the export-baseline CLI (BL-054 AP-1c)."
-# DocID: "a1b2c3d4e5f67890123456789abc100b"
-# Visibility: "Visible"
-# Calls: ["Gepetto.Persistence"]
-# DependsOn: ["Gepetto.Persistence"]
-# ---
 """
 Tests for ``Gepetto.persistence.baseline`` + ``load_manifest`` + the
 ``export-baseline`` CLI.

@@ -1,23 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "E3 Assessment V1 Runner Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.E3.AssessmentRunnerTests"
-# FilePath: "Gepetto/E3/assessment/tests/test_runner.py"
-# Layer: "Application"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Stable V1 run, resume, recovery, persistence, failure, and summary regressions."
-# DocID: "bl052-assessment-runner-tests-v1"
-# Visibility: "Visible"
-# Calls: ["Gepetto.E3.AssessmentRunner"]
-# DependsOn: ["pip:pytest"]
-# ---
-
 """Application-level regressions for the stable V1 Assessment runner."""
 
 from __future__ import annotations

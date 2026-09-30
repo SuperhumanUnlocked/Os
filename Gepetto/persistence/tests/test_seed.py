@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Seed Unit Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.Persistence.Tests"
-# FilePath: "Gepetto/persistence/tests/test_seed.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Unit tests for seed.apply_seeds: pre-checks, version, non-empty, atomicity, validation."
-# DocID: "a1b2c3d4e5f67890123456789abc1006"
-# Visibility: "Visible"
-# Calls: ["Gepetto.Persistence"]
-# DependsOn: ["Gepetto.Persistence"]
-# ---
 """
 Unit tests for ``Gepetto.persistence.seed``.
 

@@ -1,27 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Master Guard Hook Drills"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.E3.HookDrills"
-# FilePath: "Gepetto/E3/tests/test_hook_drills.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Drives the repository master-guard hooks against a disposable repository:
-#   self-test mode writes no audit evidence, the same conditions do write when
-#   the hook runs for real, a direct master commit is still blocked, and both
-#   hooks carry the self-test branch before any policy or audit path.
-# DocID: "bl138-ap10-hook-drills-v1"
-# Visibility: "Visible"
-# Calls: ["Gepetto.E3.DrillHarness"]
-# DependsOn: ["pytest"]
-# ---
-
 """Drills for the `.githooks` master guard.
 
 BL-138 AP-10 WO-E split these four cases out of `test_lifecycle_drills.py`. They

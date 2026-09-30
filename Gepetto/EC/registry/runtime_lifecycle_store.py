@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S0 Registry Runtime Lifecycle Store"
-# DocType: "Code"
-# CodeType: "Library"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Registry"
-# FilePath: "Gepetto/EC/registry/runtime_lifecycle_store.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "RuntimeLifecycleStore: facade over RegistryStore.update_status for S2 lifecycle writes."
-# DocID: "d3e4f5a6b7c8901234567890123def01"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
 """
 RuntimeLifecycleStore — facade over RegistryStore.update_status for
 S2 lifecycle writes.

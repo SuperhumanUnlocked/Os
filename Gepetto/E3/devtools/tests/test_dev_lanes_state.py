@@ -1,20 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Dev-Lanes State-Machine Matrix"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.E3.DevTools.Tests.DevLanesState"
-# FilePath: "Gepetto/E3/devtools/tests/test_dev_lanes_state.py"
-# Layer: "Test"
-# Owner: "Mirko Kubin"
-# Status: "Active"
-# Summary: >
-#   Control-state phases, preconditions, abort, and master-guard identity for tools/dev-lanes.ps1.
-# DocID: "devtools-tests-dev-lanes-state-001"
-# Visibility: "Visible"
-# ---
-
 """State-machine matrix against disposable git repositories."""
 
 import os

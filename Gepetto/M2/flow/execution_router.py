@@ -1,28 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "M2 Execution Router"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Flow.ExecutionRouter"
-# FilePath: "Gepetto/M2/flow/execution_router.py"
-# Layer: "Orchestration"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Thin structural router for M2 /execute (AD-3.2, AD-3.8).
-#   S0-based routing: S0 capabilities.tools + MK governance → S5 or S2.
-#   Passes dynamic llm_endpoint from Registry to S5.
-# DocID: "m2-execrouter-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.M2.Policy.GovernanceBundle"
-# DependsOn:
-#   - "pip:httpx2"
-# ---
-
 """
 Execution Router (AD-3.2, AD-3.8)
 

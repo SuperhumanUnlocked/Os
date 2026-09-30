@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Classification Manifest Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.Persistence.Tests"
-# FilePath: "Gepetto/persistence/tests/test_classification.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Synthetic tests for the classification manifest parser + enforcement engine (BL-054 AP-1b)."
-# DocID: "a1b2c3d4e5f67890123456789abc100a"
-# Visibility: "Visible"
-# Calls: ["Gepetto.Persistence"]
-# DependsOn: ["Gepetto.Persistence"]
-# ---
 """
 Synthetic tests for ``Gepetto.persistence.classification``.
 

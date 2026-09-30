@@ -1,26 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "M2 Worker Policy Evaluation"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Policy.WorkerPolicy"
-# FilePath: "Gepetto/M2/policy/worker_policy.py"
-# Layer: "Orchestration"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Evaluates worker permissions from MK policy. Determines allowed/denied
-#   tools and safety limits for a given client. M2 reads MK-owned policy,
-#   never writes it.
-# DocID: "m2-workerpolicy-001"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
-
 """MK owns the policy files, M2 reads only (Prohibition #1).
 Default client is "internal_2" (Spark slot in MK governance)."""
 

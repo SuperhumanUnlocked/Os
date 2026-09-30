@@ -1,28 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S2 Registry Integration Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Router.Tests.S2Registry"
-# FilePath: "Gepetto/EC/router/tests/test_s2_registry.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Integration tests for S2 Registry: verifies load_from_registry, the
-#   neutral runtime-target projection (retired GEPETTO_SPARK_HOST has no
-#   effect), status write-back via lifecycle store, and live registry reads.
-# DocID: "s2-test-registry-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.Router.Config.RuntimesLoader.load_from_registry"
-#   - "Gepetto.EC.Registry"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """
 S2 Registry integration: load_from_registry construction, the neutral
 runtime-target projection of ollama and heavy endpoints (address only; the

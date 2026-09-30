@@ -1,26 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Tool-Failure Contract"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Contracts.ToolFailureContract"
-# FilePath: "Gepetto/EC/contracts/tool_failure_contract.py"
-# Layer: "Contract"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Stabilizing"
-# Status: "Active"
-# Summary: >
-#   EC-neutral home for the shared tool-failure vocabulary (FailureClass,
-#   Outcome, TerminalScope, RetryKind), the static section-3.5 projections,
-#   and the denied-reason failure_class map. stdlib-only leaf (BL-076).
-# DocID: "bl076-tool-failure-contract-001"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
-
 """Tool-failure contract: the shared failure vocabulary and its pure projections.
 
 Domain leaf: imports nothing from workerbee, file_service, or M2, so it can

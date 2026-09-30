@@ -1,26 +1,3 @@
-/*
----
-Header_Standard: "V1.4"
-Title: "Completion Contract View Tests"
-DocType: "Test"
-CodeType: "Test"
-System: "Gepetto"
-Component: "Gepetto.UI.CompletionContractViewTests"
-FilePath: "Gepetto/EC/ui/js/panels/completion-contract-view.test.js"
-Layer: "Presentation"
-C4_Level: "Component"
-Owner: "Mirko Kubin"
-Maturity: "2 - Stabilizing"
-Status: "Active"
-Summary: "node:test unit suite for the BL-130 completion-contract render model: budget notice present/absent and its degraded forms, partial block present/absent, escaping of <think> markup and HTML-dangerous characters, kind labels for both S5 values, malformed-kind degradation, and null/undefined tolerance."
-DocID: "bl130-ap3-completion-contract-view-test-001"
-Visibility: "Visible"
-Calls:
-  - "Gepetto.UI.CompletionContractView"
-DependsOn: []
----
-*/
-
 // Runtime: Node's built-in test runner + assert. No npm, no package.json, no
 // build. Run from the repo root:
 //

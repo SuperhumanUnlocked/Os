@@ -1,28 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Profiles-Only Activation Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.DeviceAgents.Tests"
-# FilePath: "Gepetto/EC/device_agents/tests/test_activate_profiles.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   activate.sh --mode profiles run for real on Linux against a fake device
-#   layout and a live stub agent: flips only profiles_current, invokes no
-#   systemctl and no uv, rolls back with the right code on a failed or
-#   unverifiable probe. Also pins --mode full's command trace.
-# DocID: "da-activate-profiles-001"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """Device-side activation, exercised for real.
 
 The script is the deliverable, so these tests run the actual bash rather than a

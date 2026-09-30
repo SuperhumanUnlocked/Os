@@ -1,30 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "MK Governance Persistence Integration Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.MK.Governance.Tests"
-# FilePath: "Gepetto/MK/governance/tests/test_persistence_integration.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Integration tests for the governance DbSpec in the persistence CLI,
-#   migration 001 schema creation, and seed 001 seven-slot bootstrap.
-#   Verifies per-slot seed values literally. Uses tmp_path-based DB
-#   against the real migration/seed source files.
-# DocID: "bca6510a070000000000000000000000"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.Persistence"
-#   - "Gepetto.MK.Governance.Slots"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """Governance DbSpec integration against the real migration/seed source files under ``Gepetto/MK/governance/``; tmp_path DB, production governance.db never created or modified."""
 from __future__ import annotations
 

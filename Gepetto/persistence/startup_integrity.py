@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Startup Integrity Classification"
-# DocType: "Code"
-# CodeType: "Library"
-# System: "Gepetto"
-# Component: "Gepetto.Persistence"
-# FilePath: "Gepetto/persistence/startup_integrity.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Policy-aware startup integrity classification: maps a DB's observed state to a resilience failure_class (severity-graded) or an operator-setup state. Read-only."
-# DocID: "a1b2c3d4e5f67890123456789abc000f"
-# Visibility: "Visible"
-# Calls: ["Gepetto.Persistence", "Gepetto.MK"]
-# DependsOn: ["Gepetto.Persistence"]
-# ---
 """
 Startup integrity classification.
 

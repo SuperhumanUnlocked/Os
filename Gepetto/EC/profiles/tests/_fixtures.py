@@ -1,23 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Profile Test Fixtures"
-# DocType: "Code"
-# CodeType: "Library"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Profiles.Tests"
-# FilePath: "Gepetto/EC/profiles/tests/_fixtures.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "The one injected fixture for the profile suites, as a pytest plugin module rather than a conftest."
-# DocID: "4ac12d3e4f5a678901234567890ab4ac"
-# Visibility: "Visible"
-# Calls: ["Gepetto.EC.Registry"]
-# DependsOn: ["pip:pytest", "Gepetto.EC.Registry"]
-# ---
-
 """The one fixture the reconciler suites inject.
 
 Real, not faked: the reconciler reads rows through it and the generator turns

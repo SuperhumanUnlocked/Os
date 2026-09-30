@@ -1,28 +1,6 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Agent2 HTTP Helpers for RuntimeManager"
-# DocType: "Code"
-# CodeType: "Component"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Router.Core.AgentHelpers"
-# FilePath: "Gepetto/EC/router/core/_agent_helpers.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Stateless Agent2 HTTP helper functions extracted from RuntimeManager.
-#   All functions receive agent_url as parameter — no class state.
-#   Covers: HTTP POST/GET, /resolve, failure reporting.
-#   AD-3.18: All runtime lifecycle operations via Agent2 HTTP.
-# DocID: "agent-helpers-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Agent2 HTTP API (/runtime/*, /resolve, /report-failure)"
-# DependsOn:
-#   - "pip:httpx2"
-# ---
+"""Stateless Device Agent HTTP helpers extracted from RuntimeManager; every
+function receives agent_url and holds no class state.
+"""
 
 import asyncio
 import logging

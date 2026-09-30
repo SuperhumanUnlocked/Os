@@ -1,29 +1,5 @@
-"""
----
-Header_Standard: "V1.4"
-Title: "Router Configuration Loader"
-DocType: "Code"
-CodeType: "Component"
-System: "Gepetto"
-Component: "Gepetto.EC.Router.ConfigLoader"
-FilePath: "Gepetto/EC/router/config/loader.py"
-Layer: "Infrastructure"
-C4_Level: "Component"
-Owner: "Mirko Kubin"
-Maturity: "3 - Stable"
-Status: "Active"
-Summary: >
-  Router-owned YAML loader. MainHost bind topology and the Access CORS origin
-  are projected from the typed Gepetto config; the retired general ROUTER_*
-  source namespace and YAML runtime.host/runtime.port are rejected, not merged.
-DocID: "d4e5f67890abcdef1234567890a1b2c3"
-Visibility: "Visible"
-Calls:
-  - "Gepetto.EC.Router.ConfigSchema"
-DependsOn:
-  - "pip:pydantic"
-  - "pip:pyyaml"
----
+"""Router-owned YAML loader; bind topology and CORS origin come from the typed
+Gepetto config, and retired ROUTER_* sources are rejected, not merged.
 """
 
 import logging

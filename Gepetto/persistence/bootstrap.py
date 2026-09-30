@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Persistence Bootstrap Check"
-# DocType: "Code"
-# CodeType: "Library"
-# System: "Gepetto"
-# Component: "Gepetto.Persistence"
-# FilePath: "Gepetto/persistence/bootstrap.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: "Strict read-only preflight check against expected schema version."
-# DocID: "a1b2c3d4e5f67890123456789abc0003"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
 """
 Persistence Bootstrap Check.
 

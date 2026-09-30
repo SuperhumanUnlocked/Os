@@ -1,26 +1,6 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S1 UI DTOs — Governance Surface"
-# DocType: "Code"
-# CodeType: "Component"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.Dtos.Ui.Governance"
-# FilePath: "Gepetto/EC/file_service/dtos/ui/governance.py"
-# Layer: "Domain"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   UI-facing DTOs for the S1 governance surface.
-#   GovernanceClientDTO is the curated projection of MK Governance client
-#   state for the Ops UI; WorkspaceRootChangePreviewDTO is the response
-#   shape of POST /ops/clients/{slot_id}/workspace_root/preview.
-# Version: "0.1.0"
-# DocID: "bl051-ap3-dto-governance-001"
-# Visibility: "Visible"
-# DependsOn:
-#   - "pip:pydantic"
-# ---
+"""UI-facing DTOs for the S1 governance surface: the Ops UI client projection
+and the workspace-root change preview.
+"""
 
 from typing import List, Literal, Optional
 

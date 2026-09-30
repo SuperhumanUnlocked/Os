@@ -1,26 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Bootstrap Start Plan"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Bootstrap.Plan"
-# FilePath: "Gepetto/EC/bootstrap/planning.py"
-# Layer: "Execution"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Pure plan generation (P11 core): per-service START | ALREADY_RUNNING |
-#   WAIT_PORT | BLOCKED | CONFLICT plus the campaign verdict mapped per L4.
-#   No exit(), no spawn, no OS access, and no service-name-specific branch.
-# DocID: "ec-bootstrap-plan-001"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
-
 """
 Plan generation — the decision core.
 

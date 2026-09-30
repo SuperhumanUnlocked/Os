@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "uv World State Observation"
-# DocType: "Code"
-# CodeType: "Library"
-# System: "Gepetto"
-# Component: "Gepetto.Epoptis.DependencyReporting.Worlds"
-# FilePath: "Gepetto/Epoptis/dependency_reporting/worlds.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Three independent observations per uv world — lock currency, environment population against a uv-native projection of the frozen lock, and interpreter conformity — behind a guard that refuses any uv argv that could reconcile what it observes."
-# DocID: "b7e0d4a1c92f45e08d3a6b15f7c2e9a4"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
 """Observed state of a uv world.
 
 A world used to be one manifest row whose only reading was a ``file_read`` of

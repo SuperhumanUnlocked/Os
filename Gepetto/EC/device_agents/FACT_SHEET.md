@@ -1,17 +1,3 @@
-# --- V1.4 ---
-# DocType: Documentation
-# Component: "Gepetto.EC.DeviceAgents"
-# FilePath: "Gepetto/EC/device_agents/FACT_SHEET.md"
-# Title: "Device Agent — Fact Sheet & Deploy Guide"
-# Version: "1.0.11"
-# Status: "Production (live on spark-509a)"
-# VerifiedAgainst: "27e87165"
-# Summary: >
-#   Authoritative component doc for the device agent: structure, API, deploy
-#   channel (build/deploy/bootstrap), versioning, lock procedure, invariants.
-# DocID: "da-factsheet-001"
-# --- End Header ---
-
 # Device Agent — Fact Sheet
 
 **What:** Identity-neutral FastAPI agent living on internal device-clients (TA §3a). Serves LLM-runtime lifecycle (profile exec, container inspect, Ollama service toggle) to S2 over HTTP. One codebase for all devices; per-device identity is provisioned data, never code. Origin: BL-029 (2026-07-11) folded the former `gepetto-spark` repo into this tree (archive: GitHub `gepetto-spark` archived, freeze tag `bl-029-fold-in-source` @ `7d3e366`).
@@ -103,7 +89,7 @@ Answers one question: **which profiles could this agent launch from what it hold
 
 **Enumeration.** Every `*.yaml` under `GEPETTO_SPECS_DIR` is listed directly and in sorted order, and each file is classified exactly once — one entry, or one issue. It uses the resolver's own reading (`spec_loader.read_spec_file`) and the resolver's own launch-contract check (`_validate_spec`): no second parser, no weaker validation, so a profile is reported as launchable only if `/resolve` would agree. It is emphatically **not** built on `load_spec`'s alias scan, which exists to find one named profile and walks past whatever it cannot parse — an enumerator that skipped would report a short list as a complete one.
 
-**Identity.** `profile_id` is the canonical `profile.id` from inside the Spec, never the file stem and never an alias. Profiles are ordered by it, so renaming files cannot move the answer. For generated Specs `profile.id` **is** the Registry `runtime_profile_id` verbatim (`generator/vllm.py:135`, `generator/tensorrt.py:174`), so the two systems share one vocabulary with nothing to map.
+**Identity.** `profile_id` is the canonical `profile.id` from inside the Spec, never the file stem and never an alias. Profiles are ordered by it, so renaming files cannot move the answer. For generated Specs `profile.id` **is** the Registry `runtime_profile_id` verbatim (`generator/vllm.py:116`, `generator/tensorrt.py:155`), so the two systems share one vocabulary with nothing to map.
 
 **Issue codes — closed set.** A caller branches on these values, never on log prose.
 
@@ -148,7 +134,7 @@ curl http://192.168.50.151:8000/info
 - **Host-side invocation:** the canonical form is the direct interpreter call above.
   `uv run` is not part of the host path — `--locked` silently resyncs the `.venv`,
   and the `--frozen --no-sync` form is no longer canonical
-  (`Epoptis/dependency_reporting/report.py:38`). Golden Path authority: `Core/Runbook.md`.
+  (`Epoptis/dependency_reporting/report.py:19`). Golden Path authority: `Core/Runbook.md`.
 - **Bundle kinds:** `--kind full` = `agent/` + `profiles/` + activation tooling. `--kind profiles` = `profiles/` + activation tooling only — no agent payload, no agent version, `release_id` is `None`. Both carry the same `profile_bundle_id` for the same release. `--profiles-dir` and `--client-id` are required for both; `--target-type` only for `full`. An unrecognised file in the release dir refuses the build rather than being dropped. Flat release → `profiles/specs/` (`*.yaml` except `*.llmargs.yaml`) + `profiles/scripts/` (`*.sh` + `*.llmargs.yaml`); a TensorRT entry names its config in `ProfileEntry.config`.
 - **Bundle output:** `--output` defaults to `Gepetto/var/dist/bundle-<release_id>.tar.gz`, or `profiles-<client_id>-<profile_bundle_id[:12]>.tar.gz` for a profiles bundle. `Gepetto/var/` is gitignored, so a build never dirties the worktree; `*.tar.gz` is ignored too for explicit outputs elsewhere.
 - **Source provenance (AP-6):** every bundle records `source` in `release-manifest.json` — `branch`, full `commit`, `dirty`, `built_at` (UTC ISO). **Final deploys originate from verified `master`.** A build from a feature branch is a TEST deploy and is self-identifying through that block; a dirty worktree is allowed but sets `dirty=true` and prints a WARN. The field is additive-optional — bundles built before AP-6 carry no `source` and stay valid.
@@ -223,9 +209,9 @@ curl http://192.168.50.151:8000/info
 `pyproject.toml` (direct deps + `requires-python=">=3.14,<3.15"` + `[tool.uv] required-version=">=0.12.17"` — a minimum, never an exact pin, because winget keeps uv current on the machine and reproducibility comes from `uv.lock`, not from the uv binary version (D28), `package=false`) + `uv.lock` (universal — plain `uv lock`, carries linux-aarch64 cp314 wheels) + `.python-version=3.14.7` (exact pin). On-device install = `uv sync --locked --no-build` (BL-111). Regeneration: edit `pyproject.toml` → `uv lock` → validate via the agent tests → commit. **A floor raise ships with the device update in the same wave.** The floor is the lock-writer ↔ installer coupling: raise `required-version` without raising uv on the device and the next activation refuses before it mutates anything — `bundle_verify.py check-uv-version` returns **1** for a real shortfall and **2** for an unreadable policy or unreadable uv, and `activate.sh` maps both to **`E_VALIDATION` (10)**. Raising uv on the device is an operator step (`uv self update`); nothing in the deploy path does it. Lesson retained: the lock is authoritative precisely because a live `pip freeze` once carried 51 phantom packages / ~4.7G torch-CUDA contamination. Refresh cadence: BL-039 andock.
 
 ## Observed version & device state
-**In-tree (live code):** `app/__init__.py` `__version__ = "1.0.11"`. The floor `DEFAULT_MIN_AGENT_VERSION` is still `1.0.8`, set when `/info.profile_bundle_id` arrived (BL-050 AP-4): a generated profile bundle needs an agent that can report the id its activation is verified by. No version since has moved it — **1.0.9 added `artifact_id` to the runtime observation**, **1.0.10 added `GET /profiles`**, which reports on profiles the device already holds and changes nothing a profile bundle must contain, and **1.0.11 made an unusable `docker` a result rather than an exception**, which changes no endpoint's contract and nothing a bundle must carry. A profiles-only bundle therefore still runs on a 1.0.8 agent. A full bundle's floor is the agent it ships (`deploy/build.py:311`). `release_id = agent-<version>-<agent_payload_id[:12]>` (`deploy/build.py`).
+**In-tree (live code):** `app/__init__.py` `__version__ = "1.0.11"`. The floor `DEFAULT_MIN_AGENT_VERSION` is still `1.0.8`, set when `/info.profile_bundle_id` arrived (BL-050 AP-4): a generated profile bundle needs an agent that can report the id its activation is verified by. No version since has moved it — **1.0.9 added `artifact_id` to the runtime observation**, **1.0.10 added `GET /profiles`**, which reports on profiles the device already holds and changes nothing a profile bundle must contain, and **1.0.11 made an unusable `docker` a result rather than an exception**, which changes no endpoint's contract and nothing a bundle must carry. A profiles-only bundle therefore still runs on a 1.0.8 agent. A full bundle's floor is the agent it ships (`deploy/build.py:286`). `release_id = agent-<version>-<agent_payload_id[:12]>` (`deploy/build.py`).
 
-**A version bump deploys nothing by itself.** An agent version reaches a device exclusively through the operator-invoked `deploy build --kind full` + `deploy deploy` path above: `app.__version__` is read only by `deploy/build.py:38` → `build_bundle`, whose single production caller is the CLI (`deploy/__main__.py:51`). The automatic boot-campaign path (`bootstrap/campaign.py:425` → `python -m Gepetto.EC.profiles reconcile` → `ops.deploy_profiles` → `build_profiles_bundle`) ships **profiles only** and never reads the agent version. Bumping `__version__` therefore cannot deploy anything by itself.
+**A version bump deploys nothing by itself.** An agent version reaches a device exclusively through the operator-invoked `deploy build --kind full` + `deploy deploy` path above: `app.__version__` is read only by `deploy/build.py:13` → `build_bundle`, whose single production caller is the CLI (`deploy/__main__.py:27`). The automatic boot-campaign path (`bootstrap/campaign.py:401` → `python -m Gepetto.EC.profiles reconcile` → `ops.deploy_profiles` → `build_profiles_bundle`) ships **profiles only** and never reads the agent version. Bumping `__version__` therefore cannot deploy anything by itself.
 
 **On spark-509a:** agent **1.0.11** (`agent-1.0.11-561996324ccd`), deployed 2026-09-22 — activation exit 0, health gate green, no rollback; `/info` returns `agent_version 1.0.11` and the matching `release_id`. The bundle carries `min_agent_version 1.0.11` (a full bundle's floor is the agent it ships) and `profile_bundle_id 0fe3c2e6…` for client `internal_2`. **Provenance is still not `master`:** the bundle's `release-manifest.json` `source` block names the lane branch at commit `ac846a42` (`dirty: false`), not `master`. That is expected and self-identifying, and the rule is unchanged — the **final deploy originates from verified `master` after release**. The `artifact_id` invariant is proved on the device in both directions: a live workload observation returns `ALIVE` with an `artifact_id`, a stopped-container probe returns `ABSENT` with `artifact_id: null`.
 

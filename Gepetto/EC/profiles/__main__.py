@@ -1,25 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Profile Reconcile CLI"
-# DocType: "Code"
-# CodeType: "Component"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Profiles"
-# FilePath: "Gepetto/EC/profiles/__main__.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Operator entry point: `python -m Gepetto.EC.profiles reconcile --all|--client`.
-#   Exit 0 converged, 2 DEGRADED (retry later), 3 precondition failure (act now).
-# DocID: "6e4f5a6b7c8d901234567890123ef6e4"
-# Visibility: "Visible"
-# Calls: ["Gepetto.EC.Profiles", "Gepetto.EC.Registry"]
-# DependsOn: ["Gepetto.EC.Profiles", "Gepetto.EC.Registry"]
-# ---
-
 """`python -m Gepetto.EC.profiles reconcile` — the out-of-process entry point.
 
 Two callers, one command. An operator runs it to recover a device whose

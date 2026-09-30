@@ -1,26 +1,4 @@
 #!/usr/bin/env python3
-# ---
-# Header_Standard: "V1.4"
-# Title: "Device Agent HTTP Stub"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.DeviceAgents.Tests"
-# FilePath: "Gepetto/EC/device_agents/tests/device_sim/stub_agent.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Stdlib HTTP stub standing in for the device agent's /info and /resolve while
-#   activate.sh --mode profiles is exercised. Behaviour comes from a JSON file so
-#   the test states what the agent says, not how the stub says it.
-# DocID: "da-stub-agent-001"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
 
 """Stub agent for the activation tests.
 

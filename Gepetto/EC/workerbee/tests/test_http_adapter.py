@@ -1,29 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S5 HTTP Adapter Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.WorkerBee.Tests.HttpAdapter"
-# FilePath: "Gepetto/EC/workerbee/tests/test_http_adapter.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Unit tests for S5 HTTP adapter: health endpoint, /run contract,
-#   error responses, Pydantic validation. Uses FastAPI TestClient
-#   with mocked worker loop (no real LLM or S1 calls).
-# DocID: "wb-test-httpadapter-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.WorkerBee.HttpAdapter"
-# DependsOn:
-#   - "pip:pytest"
-#   - "pip:fastapi"
-#   - "pip:httpx2"
-# ---
-
 """
 S5 HTTP adapter coverage: /run returns valid WorkerResult JSON; /health returns healthy.
 """

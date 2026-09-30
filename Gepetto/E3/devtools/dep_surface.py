@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Dependency Surface Scan"
-# DocType: "Code"
-# CodeType: "Library"
-# System: "Gepetto"
-# Component: "Gepetto.E3.DevTools.DepSurface"
-# FilePath: "Gepetto/E3/devtools/dep_surface.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Reports whether a git ref range touches a dependency contract of a world that requires Maintenance (root, device agents; the Assessment world declares it does not). Read-only; git access goes through an injectable runner."
-# DocID: "devtools-dep-surface-001"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
 """Dependency-contract surface scan for the PARALLEL-mode guard preflight.
 
 A NORMAL BL may not modify a dependency contract of a world that requires

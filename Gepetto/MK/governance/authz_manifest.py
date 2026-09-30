@@ -1,30 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "MK Governance authz-Manifest Loader/Applier"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.MK.Governance.AuthzManifest"
-# FilePath: "Gepetto/MK/governance/authz_manifest.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "1 - Draft"
-# Status: "Active"
-# Summary: >
-#   Git-durable authz role manifest (BL-062 AP-3.5) + its loader/applier.
-#   Reads authz_manifest.json and applies the worker/governance/registry
-#   role flags to ALREADY-EXISTING clients via GovernanceTooling. Provisioning
-#   / repair input only -- never a runtime read (the gate reads the DB column),
-#   never a client creator.
-# DocID: "bca6510a0b0000000000000000000000"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.MK.Governance.Store"
-#   - "Gepetto.MK.Governance.Tooling"
-# DependsOn: []
-# ---
-
 """authz-Manifest loader/applier.
 
 The manifest (``authz_manifest.json``) is a git-tracked, durable record of the

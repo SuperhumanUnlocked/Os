@@ -1,26 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Bootstrap Campaign Lock"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Bootstrap.Lock"
-# FilePath: "Gepetto/EC/bootstrap/lock.py"
-# Layer: "Execution"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Cutover facade: the campaign lock is the MainHost lifecycle mutation guard.
-#   Implementation lives in Gepetto.EC.mainhost_lifecycle.guard; the contention
-#   path remains <logs_dir>/bootstrap-campaign.lock.
-# DocID: "ec-bootstrap-lock-001"
-# Visibility: "Visible"
-# Calls: ["Gepetto.EC.MainHostLifecycle.Guard"]
-# DependsOn: ["pip:psutil"]
-# ---
-
 """Campaign lock — cutover re-export of the single lifecycle mutation guard.
 
 The implementation was promoted to `Gepetto.EC.mainhost_lifecycle.guard`.

@@ -1,27 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Wire Result Renderers - Routed Read/Poll Mapping"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Flow.WireRenderers"
-# FilePath: "Gepetto/M2/flow/wire_renderers.py"
-# Layer: "Orchestration"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Stabilizing"
-# Status: "Active"
-# Summary: >
-#   Lossless mapping from routed read/poll DTOs into neutral WireResult
-#   DTOs. Consumed by the HTTP and MCP adapters (http_common, mcp_adapter).
-# DocID: "bl069-wire-renderers-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.M2.Flow.RoutedResults"
-#   - "Gepetto.M2.Flow.WireResult"
-# DependsOn: []
-# ---
-
 """Routed read/poll to neutral WireResult mapping."""
 
 from __future__ import annotations

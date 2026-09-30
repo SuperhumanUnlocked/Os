@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "CLI Integration Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.Persistence.Tests"
-# FilePath: "Gepetto/persistence/tests/test_cli.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Integration tests for the persistence CLI (status, migrate up, adopt, seed)."
-# DocID: "a1b2c3d4e5f67890123456789abc1005"
-# Visibility: "Visible"
-# Calls: ["Gepetto.Persistence"]
-# DependsOn: ["Gepetto.Persistence"]
-# ---
 """
 Integration tests for ``Gepetto.persistence.cli``.
 

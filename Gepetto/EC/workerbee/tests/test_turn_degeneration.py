@@ -1,28 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S5 Turn-Degeneration Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.WorkerBee.Tests.TurnDegeneration"
-# FilePath: "Gepetto/EC/workerbee/tests/test_turn_degeneration.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Beta"
-# Status: "Active"
-# Summary: >
-#   Unit tests for the turn-degeneration tracker (AP-5, replaces the retired
-#   StagnationTracker). Covers success-keyed identical-signature detection,
-#   the rule that errors neither feed nor clear that window (they belong to
-#   loop_control), empty-turn detection, threshold customization, and reset.
-# DocID: "wb-test-turndegen-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.WorkerBee.TurnDegeneration"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 from Gepetto.EC.workerbee.turn_degeneration import TurnDegenerationTracker
 
 # Identical successful signature

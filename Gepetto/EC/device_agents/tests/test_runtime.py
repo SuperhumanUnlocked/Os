@@ -1,28 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Device Agent Runtime Endpoint Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.DeviceAgents"
-# FilePath: "Gepetto/EC/device_agents/tests/test_runtime.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "4 - Mature"
-# Status: "Active"
-# Summary: >
-#   Unit tests for device-agent runtime endpoints (exec-script, container
-#   status, Ollama lifecycle/discovery). Displaces the injected process runner
-#   and httpx2 for isolation; no real systemctl/docker invocation.
-# DocID: "da-test-runtime-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.DeviceAgents.App.API.Runtime"
-# DependsOn:
-#   - "pip:pytest"
-#   - "pip:httpx2"
-#   - "pip:fastapi"
-# ---
 """
 Tests for Agent2 runtime endpoints.
 Displaces the injected process runner and httpx2 for isolation.

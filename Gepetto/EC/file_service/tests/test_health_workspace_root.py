@@ -1,30 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S1 Health Workspace-Root Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.Tests.HealthWorkspaceRoot"
-# FilePath: "Gepetto/EC/file_service/tests/test_health_workspace_root.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Covers the AP-2f joint: S1 /health names the caller's OWN governance
-#   workspace root for an authenticated worker-self caller and nobody else,
-#   S5 preflight lifts exactly that value, and the first user message of a
-#   worker run therefore carries the workspace-root line with the real root.
-# DocID: "fs-test-health-workspace-root-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.FileService.HttpAdapter"
-#   - "Gepetto.EC.WorkerBee.Preflight"
-# DependsOn:
-#   - "pip:pytest"
-#   - "pip:fastapi"
-# ---
-
 """The workspace-root injection chain, end to end.
 
 Before AP-2f this chain was broken at its first joint: `preflight.check_s1_health`
@@ -218,7 +191,7 @@ class TestFirstMessageCarriesTheRoot:
         )
         _check, workspace_root = check_s1_health("http://127.0.0.1:8100")
 
-        # worker_loop.py:186-196, reproduced verbatim.
+        # worker_loop.py:152-162, reproduced verbatim.
         workspace_info = ""
         if workspace_root:
             workspace_info = f"The workspace root is: {workspace_root}\n\n"

@@ -1,31 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "MKStore Unit Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.MK.Governance.Tests"
-# FilePath: "Gepetto/MK/governance/tests/test_store.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Unit tests for MKStore read API. Covers init failure modes,
-#   get_client lookup semantics, list_clients filtering and ordering,
-#   and Client dataclass projection completeness.
-# DocID: "bca6510a080000000000000000000000"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.MK.Governance.Store"
-#   - "Gepetto.MK.Governance.Models"
-#   - "Gepetto.MK.Governance.Slots"
-#   - "Gepetto.Persistence"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 from __future__ import annotations
 
 from dataclasses import FrozenInstanceError, fields, is_dataclass

@@ -1,27 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S2 UI DTO Contract Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Router.Tests.DtosUi"
-# FilePath: "Gepetto/EC/router/tests/test_dtos_ui.py"
-# Layer: "Test"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Contract tests for S2 UI DTOs. Covers field presence, type stability,
-#   sub-DTO composition, the uppercase per-profile RuntimeStatusLiteral,
-#   and the json_schema_extra examples that the UI consumes as the
-#   authoritative shape contract.
-# Version: "1.0.0"
-# DocID: "test-bl051-ap4-dtos-ui-001"
-# Visibility: "Visible"
-# DependsOn:
-#   - "pip:pytest"
-#   - "pip:pydantic"
-# ---
-
 """Contract tests pinning the public shape of S2 UI DTOs. Drift in field
 presence, type stability, sub-DTO composition, or json_schema_extra examples
 fails the test rather than silently breaking the UI contract.

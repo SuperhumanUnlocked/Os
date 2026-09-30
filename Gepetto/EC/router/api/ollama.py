@@ -1,29 +1,4 @@
-"""
----
-Header_Standard: "V1.4"
-Title: "Ollama API Endpoints"
-DocType: "Code"
-CodeType: "Component"
-System: "Gepetto"
-Component: "Gepetto.EC.Router.API.Ollama"
-FilePath: "Gepetto/EC/router/api/ollama.py"
-Layer: "Presentation"
-C4_Level: "Component"
-Owner: "Mirko Kubin"
-Maturity: "3 - Stable"
-Status: "Active"
-Summary: >
-  FastAPI routes for Ollama runtime. Provides endpoints for
-  model listing and chat. Regression for existing UI functionality.
-DocID: "api-ollama-2925-001"
-Visibility: "Visible"
-Calls: []
-DependsOn:
-  - "pip:fastapi"
-  - "pip:httpx2"
----
-
-"""
+"""FastAPI routes for the Ollama runtime: model listing and chat."""
 
 import logging
 from typing import Optional

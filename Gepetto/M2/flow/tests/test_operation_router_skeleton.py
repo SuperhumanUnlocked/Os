@@ -1,30 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Operation Router Skeleton Tests"
-# DocType: "Code"
-# CodeType: "Tests"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Flow.OperationRouter.Tests"
-# FilePath: "Gepetto/M2/flow/tests/test_operation_router_skeleton.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "1 - Experimental"
-# Status: "Active"
-# Summary: >
-#   Structural skeleton tests for operation_router.
-#   No behavioral coverage. The param
-#   dataclasses moved to operation_params (canonical home); the public-
-#   symbol guard is split to assert each symbol against its real module.
-# DocID: "bl058-op-router-tests-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.M2.Flow.OperationRouter"
-#   - "Gepetto.M2.Flow.OperationParams"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 from __future__ import annotations
 
 from unittest.mock import Mock

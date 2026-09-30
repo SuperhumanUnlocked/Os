@@ -1,28 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Assessment Registry Write Boundary"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.E3.Assessment.Tests"
-# FilePath: "Gepetto/E3/assessment/tests/test_registry_write_boundary.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Concept P4: Assessment never writes the EC Registry. No module of this
-#   package may import a Registry write surface or call one of the Registry's
-#   own declared raw writers. Package-wide and source-scanned, so it holds for
-#   code nobody has written yet.
-# DocID: "assessment-registry-write-boundary-001"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """The one profile authority, held as a property of the whole package.
 
 These two scans lived in `test_ec_bridge.py` and are the reason

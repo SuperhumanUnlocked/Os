@@ -1,26 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "SQLitePendingStore Unit Tests"
-# DocType: "Test"
-# CodeType: "Tests"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Flow.Stores.SQLitePendingStore.Tests"
-# FilePath: "Gepetto/M2/flow/stores/tests/test_sqlite_pending_store.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Stabilizing"
-# Status: "Active"
-# Summary: >
-#   Direct store-level tests for SQLitePendingStore. Covers the
-#   client_root_at_request column: create()/get()
-#   round-trip and the non-empty-snapshot create guard.
-# DocID: "d1e2f3a4b5c6789012345678901234ab"
-# Visibility: "Visible"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """SQLitePendingStore unit tests.
 
 The store gained the client_root_at_request column in migration 003.

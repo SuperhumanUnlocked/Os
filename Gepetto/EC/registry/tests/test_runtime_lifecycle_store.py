@@ -1,21 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "RuntimeLifecycleStore Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Registry.Tests"
-# FilePath: "Gepetto/EC/registry/tests/test_runtime_lifecycle_store.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Validate RuntimeLifecycleStore facade: delegation, surface allow-list, idempotency, read helper."
-# DocID: "06b7c8d9e0f12345678901234560abcd"
-# Visibility: "Visible"
-# Calls: ["Gepetto.EC.Registry"]
-# DependsOn: ["pip:pytest"]
-# ---
 """
 Facade over RegistryStore.update_status: tests pin delegation, same-status
 idempotency (preserves runtime_status_since), the 3-method public surface,

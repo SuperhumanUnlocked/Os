@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Persistence CLI"
-# DocType: "Code"
-# CodeType: "CLI"
-# System: "Gepetto"
-# Component: "Gepetto.Persistence"
-# FilePath: "Gepetto/persistence/cli.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: "CLI entry point: python -m Gepetto.persistence (status, migrate, adopt, seed, stamp, resilience-policy-check, export-baseline, recover, preflight, snapshot)."
-# DocID: "a1b2c3d4e5f67890123456789abc0005"
-# Visibility: "Visible"
-# Calls: ["Gepetto.Persistence"]
-# DependsOn: ["Gepetto.Persistence"]
-# ---
 """
 Persistence CLI — ``python -m Gepetto.persistence <command> [options]``.
 (Per-command help lives in the argparse tree.)

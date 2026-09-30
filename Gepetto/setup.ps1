@@ -1,36 +1,4 @@
 <#
----
-Header_Standard: "V1.4"
-Title: "Gepetto Workbench Setup"
-DocType: "Code"
-CodeType: "Script"
-System: "Gepetto"
-Component: "Gepetto.Setup"
-FilePath: "Gepetto/setup.ps1"
-Layer: "Infrastructure"
-C4_Level: "Component"
-Owner: "Mirko Kubin"
-Created_Date: "2026-03-03"
-Maturity: "3 - Stable"
-Status: "Active"
-Summary: >
-  Bootstrap script for Gepetto Workbench. Checks system prerequisites,
-  offers winget-based auto-install, syncs dependencies via uv,
-  copies config template, creates runtime directories.
-  Two modes: Interactive (winget available) or Diagnostic (print-only).
-  Golden Path: pwsh -ExecutionPolicy Bypass -File .\setup.ps1
-Version: "2.0.0"
-DocID: "setup-ps1-2026-0303-001"
-Visibility: "Visible"
-Calls: []
-DependsOn:
-  - "file:Gepetto/config/runtime.json"
-  - "file:pyproject.toml"
-  - "file:uv.lock"
-Phase: "2.11.1"
-Contract: "Portability Contract rules 5, 6, 7"
----
-
 Purpose: Bootstrap for Gepetto Workbench (system checks, auto-install, uv sync, config, dirs).
 Run: pwsh -ExecutionPolicy Bypass -File .\setup.ps1
 Flags: -CheckUpdates  — check for newer versions of installed tools (opt-in, requires winget)

@@ -1,31 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "authz-Manifest Loader/Applier Unit Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.MK.Governance.Tests"
-# FilePath: "Gepetto/MK/governance/tests/test_authz_manifest.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "1 - Draft"
-# Status: "Active"
-# Summary: >
-#   Unit tests for the BL-062 AP-3.5 authz manifest loader/applier: schema
-#   validation, apply-to-existing-clients, required-vs-optional missing-client
-#   handling, internal_0 bootstrap-protection, and the shipped manifest's
-#   validity.
-# DocID: "bca6510a0d0000000000000000000000"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.MK.Governance.AuthzManifest"
-#   - "Gepetto.MK.Governance.Tooling"
-#   - "Gepetto.MK.Governance.Store"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 from __future__ import annotations
 
 import json

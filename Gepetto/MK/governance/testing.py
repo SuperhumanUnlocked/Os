@@ -1,31 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "MK Governance Test DB Fabric"
-# DocType: "Code"
-# CodeType: "Library"
-# System: "Gepetto"
-# Component: "Gepetto.MK.Governance.Testing"
-# FilePath: "Gepetto/MK/governance/testing.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Test-only factory for ephemeral MK/governance.db instances. Consumes
-#   the canonical Persistence API (MigrationRunner + apply_seeds) and
-#   the real repo migrations + seed directories; no SQL duplication, no
-#   parallel migration logic.
-# Version: "1.0.0"
-# DocID: "bca6510a060000000000000000000000"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.Persistence.Runner"
-#   - "Gepetto.Persistence.Seed"
-#   - "Gepetto.MK.Governance.Tooling"
-# DependsOn: []
-# ---
-
 """MK governance test-DB fabric.
 
 Single public entry point: :func:`make_test_governance_db`. Every other

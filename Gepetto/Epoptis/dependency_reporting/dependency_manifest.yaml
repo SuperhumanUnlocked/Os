@@ -1,26 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Dependency Manifest"
-# DocType: "Config"
-# System: "Gepetto"
-# Component: "Gepetto.Epoptis.DependencyReporting"
-# FilePath: "Gepetto/Epoptis/dependency_reporting/dependency_manifest.yaml"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Observation metadata for every externally-acquired dependency of the two
-#   Gepetto roots: what it is, how it was acquired, where it lives, which repo
-#   file declares its constraint, and how to read its installed version. It
-#   carries no upgrade decision of any kind (BL-121 AP-4a).
-# DocID: "cf850105ac8e0f7c5b94bb47b95800be"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
-
 # ============================================================================
 # Dependency manifest (BL-121 AP-4a)
 #

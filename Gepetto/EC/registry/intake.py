@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S0 Registry Profile Intake"
-# DocType: "Code"
-# CodeType: "Library"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Registry"
-# FilePath: "Gepetto/EC/registry/intake.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Launch-parameter file -> validated in-memory RuntimeInstance candidate, or a complete list of refusals."
-# DocID: "bl152-ap1-registry-intake-001"
-# Visibility: "Visible"
-# Calls: ["Gepetto.EC.Registry"]
-# DependsOn: ["pip:pyyaml"]
-# ---
 """
 Profile intake — a launch-parameter file becomes a Registry row, or nothing.
 

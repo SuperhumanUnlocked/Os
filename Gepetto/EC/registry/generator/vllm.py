@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S0 Registry vLLM Emitter"
-# DocType: "Code"
-# CodeType: "Library"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Registry"
-# FilePath: "Gepetto/EC/registry/generator/vllm.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "vLLM emitter: Agent Spec + start script from a canonical Registry row."
-# DocID: "c7d8e9f0a1b2345678901234567cdef5"
-# Visibility: "Visible"
-# Calls: ["Gepetto.EC.Registry"]
-# DependsOn: ["pip:pyyaml"]
-# ---
 """
 vLLM emitter — one canonical row -> one Agent Spec + one start script.
 

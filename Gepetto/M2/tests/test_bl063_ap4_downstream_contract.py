@@ -1,27 +1,4 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "BL-063 AP-4 downstream correlation contract propagation"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Tests.Bl063Ap4DownstreamContract"
-# FilePath: "Gepetto/M2/tests/test_bl063_ap4_downstream_contract.py"
-# Layer: "Domain"
-# Owner: "Mirko Kubin"
-# Maturity: "1 - Emerging"
-# Status: "Active"
-# Summary: >
-#   Pins the S2-hop contract on M2's dispatch path: normalize_s2_response no
-#   longer silently repairs correlation — a non-canonical dispatched id raises
-#   CorrelationContractError, a downstream response echoing a different id is
-#   logged while the original stays authoritative, and a breach raised on the
-#   dispatch path traverses the capture hooks so the result row goes to error
-#   (completed), never eternal pending — under the ORIGINAL correlation.
-# DocID: "bl063-ap4-test-downstream-contract-001"
-# Visibility: "Visible"
-# ---
-
-"""BL-063 AP-4 — S2-hop validation, response-mismatch logging, breach capture."""
+"""S2-hop validation, response-mismatch logging, breach capture."""
 
 import json
 from unittest.mock import patch

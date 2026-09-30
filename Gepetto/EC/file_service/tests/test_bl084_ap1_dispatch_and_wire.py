@@ -1,34 +1,4 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Stale-Safe Edit: Dispatch, Pending Payload and Wire Parity Tests"
-# DocType: "Test"
-# CodeType: "Tests"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.Tests.StaleSafeDispatch"
-# FilePath: "Gepetto/EC/file_service/tests/test_bl084_ap1_dispatch_and_wire.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "1 - Emerging"
-# Status: "Active"
-# Summary: >
-#   BL-084 AP-1 WO-1-B: the M0 hash-basis equality, the shared materialized-edit
-#   dispatcher on both the AUTO and PENDING paths, the Hub's byte-exact payload
-#   round trip, access_edit_range parity across MCP and HTTP, the three typed
-#   reasons reaching both wires under their own token, file_sha256 on both read
-#   surfaces, the withheld worker grant, and write/append newline preservation.
-# DocID: "bl084-ap1-dispatch-wire-tests-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.FileService.MCPAdapter"
-#   - "Gepetto.M2.Flow.OperationRouter"
-#   - "Gepetto.M2.Flow.ConfirmationHub"
-# DependsOn:
-#   - "pip:pytest"
-#   - "pip:fastapi"
-# ---
-
-"""BL-084 AP-1 (WO-1-B): dispatch, pending payload, catalog and projections.
+"""Dispatch, pending payload, catalog and projections.
 
 Byte-level assertions read files back with `read_bytes()`, never `read_text()`:
 the defect under test is newline TRANSLATION, and a text-mode read translates it

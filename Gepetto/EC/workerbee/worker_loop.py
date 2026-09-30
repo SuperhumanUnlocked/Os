@@ -1,37 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S5 Worker Loop"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.EC.WorkerBee.WorkerLoop"
-# FilePath: "Gepetto/EC/workerbee/worker_loop.py"
-# Layer: "Execution"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Core multi-turn agentic loop. Receives task + governance bundle,
-#   runs preflight, calls LLM in a loop, executes tools via S1 HTTP,
-#   processes results through AD-3.3 pipeline, checks stagnation,
-#   returns WorkerResult. S5 speaks outbound to S1 (tools) and vLLM
-#   (LLM calls). Does NOT call back to M2 during execution.
-# DocID: "wb-workerloop-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.WorkerBee.Preflight"
-#   - "Gepetto.EC.WorkerBee.LlmClient"
-#   - "Gepetto.EC.WorkerBee.ToolExecutor"
-#   - "Gepetto.EC.WorkerBee.ToolResult"
-#   - "Gepetto.EC.WorkerBee.LoopControl"
-#   - "Gepetto.EC.WorkerBee.TurnDegeneration"
-#   - "Gepetto.EC.WorkerBee.ResultEnvelope"
-#   - "Gepetto.EC.WorkerBee.ToolSchema"
-#   - "Gepetto.EC.Contracts.ToolFailureContract"
-# DependsOn: []
-# ---
-
 """
 Worker Loop
 

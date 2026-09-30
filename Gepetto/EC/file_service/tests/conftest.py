@@ -1,25 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "MCP Adapter Test Fixtures"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.Tests"
-# FilePath: "Gepetto/EC/file_service/tests/conftest.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Shared fixtures for MCP adapter tests. Provides temp workspace,
-#   config files, adapter instance, and session helper.
-# Version: "0.1.0"
-# DocID: "e5f6a7b8c9d0123456789012345678ef"
-# Visibility: "Visible"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 from unittest.mock import patch
 
 import pytest

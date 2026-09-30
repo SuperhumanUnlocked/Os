@@ -1,23 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "E3 Assessment Baseline JSON Store"
-# DocType: "Code"
-# CodeType: "Store"
-# System: "Gepetto"
-# Component: "Gepetto.E3.AssessmentBaselineStore"
-# FilePath: "Gepetto/E3/assessment/baseline_store.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Canonical append-only JSONL boundary for version-bound Assessment facts."
-# DocID: "bl052-assessment-baseline-store-v1"
-# Visibility: "Visible"
-# Calls: ["Gepetto.E3.AssessmentContracts", "Gepetto.E3.AssessmentMeasurementRecords"]
-# DependsOn: []
-# ---
-
 """Canonical append-only JSONL storage for Assessment baseline facts."""
 
 from __future__ import annotations

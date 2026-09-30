@@ -1,29 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Productive State Root Resolver"
-# DocType: "Code"
-# CodeType: "Library"
-# System: "Gepetto"
-# Component: "Gepetto.Persistence"
-# FilePath: "Gepetto/persistence/state_root.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Created_Date: "2026-09-06"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   The one resolver for live state locations. Derives every managed-state path
-#   from the configured paths.data_dir, replacing the two independent
-#   code-relative derivations (registry store default, persistence DB registry
-#   entry). Lazy and memoized so importing a domain module pulls in no config
-#   machinery.
-# Version: "0.1.0"
-# DocID: "a1b2c3d4e5f67890123456789abc0011"
-# Visibility: "Visible"
-# Calls: ["Gepetto.Config"]
-# DependsOn: ["Gepetto.Config"]
-# ---
 """
 Productive-State-Root -- the single derivation of where live state lives.
 

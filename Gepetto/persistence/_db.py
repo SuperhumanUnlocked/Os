@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Persistence DB Connection Helpers"
-# DocType: "Code"
-# CodeType: "Library"
-# System: "Gepetto"
-# Component: "Gepetto.Persistence"
-# FilePath: "Gepetto/persistence/_db.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: "Centralized sqlite3.connect helpers with distinct read and write semantics, the single SQLite version floor, and WAL mechanics."
-# DocID: "a1b2c3d4e5f67890123456789abc0007"
-# Visibility: "Internal"
-# Calls: []
-# DependsOn: []
-# ---
 """
 Persistence DB connection helpers.
 

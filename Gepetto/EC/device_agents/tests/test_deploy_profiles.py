@@ -1,27 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Profiles Deploy Result Classification Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.DeviceAgents.Tests"
-# FilePath: "Gepetto/EC/device_agents/tests/test_deploy_profiles.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   deploy_profiles(): every D8 result class is reachable, each remote leg is
-#   bounded, and a failure is classified by the PHASE it happened in rather than
-#   escaping as a traceback.
-# DocID: "da-deploy-profiles-001"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """Phase-aware classification of a profiles-only deploy.
 
 The distinction these tests exist to pin: the SAME failure (a timeout) means

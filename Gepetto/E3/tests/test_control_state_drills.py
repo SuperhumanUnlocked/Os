@@ -1,28 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Run Control State Drills"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.E3.ControlStateDrills"
-# FilePath: "Gepetto/E3/tests/test_control_state_drills.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Drives tools/dev-lanes.ps1 against disposable repositories to prove the
-#   discriminated control state: atomic create-new acquisition under contention, the one-active
-#   invariant, archival of terminal runs, the named legacy-lock migration, D5
-#   state-hash binding, the D16 abort contract, the D8 result block on every
-#   terminal path, and the D6 owner check behind `recover lock`.
-# DocID: "bl129-control-state-drills-v1"
-# Visibility: "Visible"
-# Calls: ["Gepetto.E3.DrillHarness"]
-# DependsOn: ["pytest", "psutil"]
-# ---
-
 """Drills for the discriminated run control state."""
 
 from __future__ import annotations

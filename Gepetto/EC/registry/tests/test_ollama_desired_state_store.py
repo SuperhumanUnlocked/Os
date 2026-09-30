@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Ollama Desired-State Store Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Registry.Tests"
-# FilePath: "Gepetto/EC/registry/tests/test_ollama_desired_state_store.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Tests for OllamaDesiredStateStore: fail-loud default, read/write upsert, recovery-sanity (BL-102 AP-1)."
-# DocID: "a7b8c9d0e1f2345678901234567ab063"
-# Visibility: "Visible"
-# Calls: ["Gepetto.EC.Registry"]
-# DependsOn: ["Gepetto.EC.Registry", "Gepetto.Persistence"]
-# ---
 """Unit tests for the Ollama desired-state accessor.
 
 The table is transient-runtime (never seeded), so the accessor's fail-loud

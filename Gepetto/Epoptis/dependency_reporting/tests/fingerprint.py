@@ -1,21 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Machine State Fingerprint"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.Epoptis.DependencyReporting.Tests"
-# FilePath: "Gepetto/Epoptis/dependency_reporting/tests/fingerprint.py"
-# Layer: "Validation"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "The 19-field fingerprint of everything a dependency reporter could damage, in one place so every test that claims non-interference measures the same nineteen things."
-# DocID: "5c1e83b7ad2f40c6be91d47f0a3e6b28"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
 """The 19-field machine-state fingerprint.
 
 Extracted from ``test_live_smoke`` so the live smoke and the drift-fixture run

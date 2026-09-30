@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Direct Declaration Observation"
-# DocType: "Code"
-# CodeType: "Library"
-# System: "Gepetto"
-# Component: "Gepetto.Epoptis.DependencyReporting.Declarations"
-# FilePath: "Gepetto/Epoptis/dependency_reporting/declarations.py"
-# Layer: "Orchestration"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Enumerates each world's DIRECT dependency declarations and observes them upstream against the default index, refusing to compare anything whose source is not that index and refusing to observe transitive packages at all."
-# DocID: "3e8b1c50fa2746d9ae07b394c6f12d8a"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
 """Upstream observation for direct declarations.
 
 **Direct only, and the boundary is the point.** A direct declaration is a line a

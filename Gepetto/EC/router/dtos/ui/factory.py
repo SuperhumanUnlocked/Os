@@ -1,27 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S2 UI DTO Factory — RuntimeInstance → RuntimeProfileDTO"
-# DocType: "Code"
-# CodeType: "Component"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Router.Dtos.Ui.Factory"
-# FilePath: "Gepetto/EC/router/dtos/ui/factory.py"
-# Layer: "Domain"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Factory mapping a Registry RuntimeInstance (+ its BL-152 DeployVerdict)
-#   to a RuntimeProfileDTO. The DTO module imports only the Router's own
-#   closed wire vocabularies from core/; no Registry or MK model reaches
-#   it. The Instance→DTO mapping lives here so the import graph is one-way:
-#   factory → DTO + RuntimeInstance.
-# Version: "0.1.0"
-# DocID: "dto-factory-001"
-# Visibility: "Visible"
-# DependsOn: []
-# ---
-
 """Factory mapping ``RuntimeInstance`` rows to UI DTOs.
 
 The mapper is kept out of both the DTO module (``dtos/ui/runtime.py`` — shapes

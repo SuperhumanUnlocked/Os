@@ -1,21 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "dgx_spark Target Manifest"
-# DocType: "Config"
-# System: "Gepetto"
-# Component: "Gepetto.EC.DeviceAgents"
-# FilePath: "Gepetto/EC/device_agents/targets/dgx_spark/manifest.yaml"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Review"
-# Status: "Active"
-# Summary: "Static target contract for the dgx_spark product class (GB10): platform/arch keys, agent bind, on-device layout roots, and bootstrap-checked prerequisites. Describes a product class, never an individual unit."
-# DocID: "da-manifest-dgx-spark-001"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
 target_type: dgx_spark          # product class GB10, NOT an individual unit
 platform: linux                 # platform seam key (seam extraction = later AP)
 arch: aarch64

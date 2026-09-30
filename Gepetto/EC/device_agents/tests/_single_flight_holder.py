@@ -1,23 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Deploy Single-Flight Holder"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.DeviceAgents.Tests"
-# FilePath: "Gepetto/EC/device_agents/tests/_single_flight_holder.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "A second PROCESS that holds one device's deploy lock, so the cross-process half of the single-flight can be tested rather than assumed."
-# DocID: "da-tests-single-flight-holder-001"
-# Visibility: "Visible"
-# Calls: ["Gepetto.EC.DeviceAgents.Deploy.SingleFlight"]
-# DependsOn: []
-# ---
-
 """Hold one device's deploy lock in a separate process, then exit.
 
 A thread would prove nothing. The lock exists because the four deploy triggers

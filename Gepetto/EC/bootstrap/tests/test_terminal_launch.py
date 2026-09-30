@@ -1,29 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Terminal Launch and Missing-Pane Diagnosis"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Bootstrap.Tests.TerminalLaunch"
-# FilePath: "Gepetto/EC/bootstrap/tests/test_terminal_launch.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   The double-click spawn defect: the Windows Terminal App Execution Alias is
-#   resolved to the real packaged executable before launch, the argv stays a
-#   list so the quoting class cannot return, and a pane that never ran is
-#   reported as a missing window rather than as a bare probe timeout.
-# DocID: "ec-bootstrap-test-terminal-launch-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.Bootstrap.Spawn"
-#   - "Gepetto.EC.Bootstrap.Campaign"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """Regression evidence for the double-click spawn failure.
 
 Operator evidence: double-click and Run-box starts produced UAC prompts, an

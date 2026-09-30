@@ -1,25 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "BL-104 S5 worker hop must not block the M2 event loop"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Tests.Bl104NonBlockingS5"
-# FilePath: "Gepetto/M2/tests/test_bl104_nonblocking_s5.py"
-# Layer: "Domain"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Stabilizing"
-# Status: "Active"
-# Summary: >
-#   Pins the BL-104 invariant: execute() forwards to S5 via a blocking sync
-#   httpx2 call wrapped in asyncio.to_thread, so a worker run never freezes the
-#   M2 event loop. With S5 mocked to a 0.5s blocking sleep, a concurrent 0.05s
-#   coroutine must complete FIRST. Reverting the to_thread wrap (direct blocking
-#   call in the async handler) freezes the loop and fails this test.
-# DocID: "bl104-test-nonblocking-s5-001"
-# Visibility: "Visible"
-# ---
-
 """The S5 worker hop must not block the M2 event loop."""
 
 import asyncio

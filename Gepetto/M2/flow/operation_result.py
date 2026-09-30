@@ -1,26 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "OperationResult Contract — Hub Outcome Vocabulary"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Flow.OperationResult"
-# FilePath: "Gepetto/M2/flow/operation_result.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Stabilizing"
-# Status: "Active"
-# Summary: >
-#   Domain result contract produced by ConfirmationHub and translated by
-#   protocol adapters (HTTP, MCP). This module contains domain vocabulary,
-#   not HTTP/MCP DTOs.
-# DocID: "b1c2d3e4f5a6789012345678901234ab"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
-
 """Domain result contract: ConfirmationHub outcome vocabulary (not HTTP/MCP DTOs)."""
 
 from __future__ import annotations

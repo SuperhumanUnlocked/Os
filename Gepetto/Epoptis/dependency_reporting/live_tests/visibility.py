@@ -1,16 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Maintained Live Evidence Visibility"
-# DocType: "Code"
-# CodeType: "Diagnostic"
-# System: "Gepetto"
-# Component: "Gepetto.Epoptis.DependencyReporting.LiveTests"
-# FilePath: "Gepetto/Epoptis/dependency_reporting/live_tests/visibility.py"
-# Owner: "Mirko Kubin"
-# Status: "Active"
-# Summary: "Read-only property inventory; no live execution or release attestation."
-# DocID: "bl144-ap2-live-visibility"
-# ---
 """Manual visibility only: python -m Gepetto.Epoptis.dependency_reporting.live_tests.visibility.
 
 Normal evidence listed on UNIQUE_MATERIAL rows is partial, never a coverage claim.

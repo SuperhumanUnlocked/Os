@@ -1,29 +1,3 @@
-"""
----
-Header_Standard: "V1.4"
-Title: "S2 Heavy Status Endpoint Smoke Test"
-DocType: "Code"
-CodeType: "Test"
-System: "Gepetto"
-Component: "Gepetto.EC.Router.Tests.TestApiHeavyStatus"
-FilePath: "Gepetto/EC/router/tests/test_api_heavy_status.py"
-Layer: "Test"
-Owner: "Mirko Kubin"
-Maturity: "3 - Stable"
-Status: "Active"
-Summary: >
-  Endpoint smoke test for GET /api/heavy/status.
-  Pins the live endpoint contract — that the swap to RuntimeStatusUiDTO
-  actually serves RuntimeStatusUiDTO-shaped JSON via FastAPI's
-  response_model validation.
-DocID: "bl051-ap7-gamma-test-api-heavy-status-001"
-Visibility: "Visible"
-DependsOn:
-  - "pip:pytest"
-  - "pip:fastapi"
----
-"""
-
 from __future__ import annotations
 
 import pytest

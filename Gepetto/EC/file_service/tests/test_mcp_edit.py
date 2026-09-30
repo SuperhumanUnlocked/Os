@@ -1,26 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "MCP Adapter Edit Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.Tests"
-# FilePath: "Gepetto/EC/file_service/tests/test_mcp_edit.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Tests for access_edit tool: dry_run preview, write flow, atomicity,
-#   validation errors, size/binary guards, governance (session, zone deny,
-#   path escape, pending_confirmation, target_pre_hash).
-# Version: "0.1.0"
-# DocID: "c9d0e1f2a3b4567890123456789012c3"
-# Visibility: "Visible"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 from unittest.mock import patch
 
 # target_pre_hash is bare 64 lowercase hex since BL-084 AP-1 M0 unified the

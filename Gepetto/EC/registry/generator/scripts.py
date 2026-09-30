@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S0 Registry Generator Script Frame"
-# DocType: "Code"
-# CodeType: "Library"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Registry"
-# FilePath: "Gepetto/EC/registry/generator/scripts.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Shared shell-script frame for generated lifecycle scripts: docker anatomy, run manifest, stop template."
-# DocID: "c8d9e0f1a2b3456789012345678cdef6"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
 """
 Shared script frame — the parts identical across every generated launch.
 

@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S0 Registry Tooling"
-# DocType: "Code"
-# CodeType: "Library"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Registry"
-# FilePath: "Gepetto/EC/registry/tooling.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "RegistryTooling: validated CRUD with Pydantic + cross-DB FK, reduced auto-backup."
-# DocID: "d3e4f5a6b7c8901234567890123def01"
-# Visibility: "Visible"
-# Calls: ["Gepetto.EC.Registry", "Gepetto.MK.Governance"]
-# DependsOn: ["pip:pydantic"]
-# ---
 """
 S0 Registry Tooling — validated write-side library for runtime_instances.
 

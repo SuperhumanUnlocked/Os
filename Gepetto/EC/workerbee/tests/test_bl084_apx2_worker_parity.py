@@ -1,30 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S5 Worker-Channel Parity for Stale-Safe Edits"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.WorkerBee.Tests.Bl084Apx2WorkerParity"
-# FilePath: "Gepetto/EC/workerbee/tests/test_bl084_apx2_worker_parity.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Beta"
-# Status: "Active"
-# Summary: >
-#   BL-084 AP-X-2. The Worker channel must serve access_edit_range exactly as
-#   MCP does: read results hand the model file_sha256 (the operand of the next
-#   call), the three typed refusals render their OWN remediation rather than the
-#   generic class text, and the tools block names where base_sha256 comes from.
-# DocID: "bl084-apx2-worker-parity-v1"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.WorkerBee.ToolResultProjection"
-#   - "Gepetto.EC.WorkerBee.ToolDecode"
-#   - "Gepetto.EC.WorkerBee.ToolSchema"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """Worker-channel parity for the stale-safe edit surface.
 
 Written against a live Worker smoke (2026-09-16, Qwen3-32B-NVFP4) in which the

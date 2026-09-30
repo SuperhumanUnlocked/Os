@@ -1,20 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Dev-Lanes Forbidden-Mutation Matrix"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.E3.DevTools.Tests.DevLanesForbidden"
-# FilePath: "Gepetto/E3/devtools/tests/test_dev_lanes_forbidden.py"
-# Layer: "Test"
-# Owner: "Mirko Kubin"
-# Status: "Active"
-# Summary: >
-#   Static D17 absolute-row grep covering the facade and every dotted sibling.
-# DocID: "devtools-tests-dev-lanes-forbidden-001"
-# Visibility: "Visible"
-# ---
-
 """Forbidden-mutation grep across the split dev-lanes controller."""
 
 import shutil

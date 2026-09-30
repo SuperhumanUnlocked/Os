@@ -1,24 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "MainHost Lifecycle Model Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.MainHostLifecycle.Tests.Models"
-# FilePath: "Gepetto/EC/mainhost_lifecycle/tests/test_models.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Presence/ownership separation, BL-143 identity invariant, and the
-#   STATUS-visible projection that excludes operation-local states.
-# DocID: "ec-mainhost-lifecycle-test-models-001"
-# Visibility: "Visible"
-# Calls: ["Gepetto.EC.MainHostLifecycle.Models"]
-# DependsOn: ["pip:pytest"]
-# ---
-
 from __future__ import annotations
 
 import pytest

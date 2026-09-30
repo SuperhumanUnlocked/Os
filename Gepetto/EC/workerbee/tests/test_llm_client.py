@@ -1,28 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S5 LLM Client Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.WorkerBee.Tests.LlmClient"
-# FilePath: "Gepetto/EC/workerbee/tests/test_llm_client.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Beta"
-# Status: "Active"
-# Summary: >
-#   Unit tests for call_llm: the OpenAI-compatible request shape, a successful
-#   JSON response with the wall-clock stamp, and the three failure envelopes
-#   (non-200, timeout, transport exception). Transport is injected via the
-#   post_fn seam -- no real network.
-# DocID: "wb-test-llmclient-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.WorkerBee.LlmClient"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 from unittest.mock import MagicMock
 
 import httpx2

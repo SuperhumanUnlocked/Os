@@ -1,27 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "MainHost Lifecycle Mutation Guard"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.EC.MainHostLifecycle.Guard"
-# FilePath: "Gepetto/EC/mainhost_lifecycle/guard.py"
-# Layer: "Execution"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   The single MainHost lifecycle mutation guard. Promoted from the bootstrap
-#   campaign lock; contention path remains <logs_dir>/bootstrap-campaign.lock.
-#   Stale PID and PID-reuse reclaim; live match is BUSY; malformed/unverifiable
-#   holder is UNKNOWN_LOCK_OWNER and is never reclaimed.
-# DocID: "ec-mainhost-lifecycle-guard-001"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: ["pip:psutil"]
-# ---
-
 """Single MainHost lifecycle mutation guard.
 
 Scope is **one mutating lifecycle operation**, not the running services. STATUS

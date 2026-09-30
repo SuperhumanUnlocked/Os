@@ -1,23 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Mirror-List Parity"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.E3.DevTools.Tests.MirrorParity"
-# FilePath: "Gepetto/E3/devtools/tests/test_mirror_parity.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Asserts the three hand-maintained mirror lists agree with the collected Gepetto/E3/quality module set and that every mirrored module's intra-package imports close within the list, so a disposable lane root can never be built missing a module it will import."
-# DocID: "bl138-e3-mirror-parity-v1"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: ["pip:pytest"]
-# ---
-
 """The three mirror lists must not drift from the package they mirror.
 
 Lives beside the harnesses it guards rather than in `Gepetto/E3/tests/`: that

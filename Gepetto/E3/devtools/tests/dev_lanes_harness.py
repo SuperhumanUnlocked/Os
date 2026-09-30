@@ -1,20 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Dev-Lanes Matrix Harness"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.E3.DevTools.Tests.DevLanesHarness"
-# FilePath: "Gepetto/E3/devtools/tests/dev_lanes_harness.py"
-# Layer: "Test"
-# Owner: "Mirko Kubin"
-# Status: "Active"
-# Summary: >
-#   Shared Shell/Lanes fixtures and controller-source helpers for the split dev-lanes evidence matrix.
-# DocID: "devtools-tests-dev-lanes-harness-001"
-# Visibility: "Visible"
-# ---
-
 """Shared Shell/Lanes mechanics for the split dev-lanes matrix."""
 
 from __future__ import annotations

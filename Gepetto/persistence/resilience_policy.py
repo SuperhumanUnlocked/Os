@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Resilience Policy Loader"
-# DocType: "Code"
-# CodeType: "Library"
-# System: "Gepetto"
-# Component: "Gepetto.Persistence"
-# FilePath: "Gepetto/persistence/resilience_policy.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Typed loader for the MK resilience policy with a hardcoded fail-closed fallback; persistence reads MK directly, pre-M2."
-# DocID: "a1b2c3d4e5f67890123456789abc0009"
-# Visibility: "Visible"
-# Calls: ["Gepetto.MK.Policies.ResiliencePolicy"]
-# DependsOn: []
-# ---
 """
 Resilience policy loader.
 

@@ -1,28 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Per-Call Sanity Bounds Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.Tests"
-# FilePath: "Gepetto/EC/file_service/tests/test_bounds.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Tests adapter-level per-call sanity bounds (bounds.py) and their
-#   symmetric enforcement across the MCP and HTTP adapters: MCP rejects
-#   out-of-bound inputs at the boundary, HTTP yields 422, and both reject
-#   the same value per bound (parity).
-# Version: "0.1.0"
-# DocID: "a1b2c3d4e5f60718293a4b5c6d7e8f90"
-# Visibility: "Visible"
-# DependsOn:
-#   - "pip:pytest"
-#   - "pip:fastapi"
-# ---
-
 """Per-call sanity bounds — constants guard + MCP/HTTP symmetric rejection.
 
 bounds.py is the single source for the five adapter-level per-call bounds;

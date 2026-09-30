@@ -1,23 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Bundle Verifier Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.DeviceAgents"
-# FilePath: "Gepetto/EC/device_agents/tests/test_bundle_verify.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Review"
-# Status: "Active"
-# Summary: "Windows-runnable tests for the stdlib-only bundle verifier: sha256 pass/tamper/missing, minimal-SemVer compare (incl. 1.10.0>1.9.0) + malformed, the uv-version gate read from [tool.uv] required-version, and mocked health polling."
-# DocID: "da-test-bundle-verify-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.DeviceAgents"
-# DependsOn:
-#   - "pip:pytest"
-# ---
 import hashlib
 import json
 import re

@@ -1,30 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Ops Endpoint Authorization Tests"
-# DocType: "Test"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.Tests.OpsAuthz"
-# FilePath: "Gepetto/EC/file_service/tests/test_ops_authz.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Test matrix for the /ops/* authorization gate via
-#   MKStore.governance_authorized, checked centrally in
-#   extract_and_validate_ops_client. Covers all 4 Ops router
-#   families (clients, pending, workspace, sessions) plus the
-#   Actor!=Actor invariant regression.
-# Version: "1.0.0"
-# DocID: "f0a1b2c3d4e5f60718293a4b5c6d7e8f"
-# Visibility: "Visible"
-# DependsOn:
-#   - "pip:pytest"
-#   - "pip:fastapi"
-# ---
-
 """
 Ops Endpoint Authorization Tests.
 

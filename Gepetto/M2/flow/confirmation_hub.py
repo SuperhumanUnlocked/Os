@@ -1,28 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Confirmation Hub - Pending Write Request Management"
-# DocType: "Code"
-# CodeType: "Component"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Flow.ConfirmationHub"
-# FilePath: "Gepetto/M2/flow/confirmation_hub.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Manages pending write/append/edit/delete/move requests with
-#   governance-grade integrity. A Move is ONE request over TWO endpoints. SQLite-backed state machine via SQLitePendingStore with
-#   hash-verified payload integrity. Mixed return surface: OperationResult for
-#   get/approve/reject, legacy str/list/int for create/list/cleanup.
-# DocID: "c4d5e6f7a8b9012345678901abcdef23"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn:
-#   - "pip:pyyaml"
-# ---
-
 """Confirmation Hub — pending write/append/edit/delete/move request lifecycle.
 
 Cleanup policy: every terminal-state record (rejected/expired/executed/failed)

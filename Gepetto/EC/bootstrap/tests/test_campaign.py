@@ -1,29 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Bootstrap Campaign Apply Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Bootstrap.Tests.Campaign"
-# FilePath: "Gepetto/EC/bootstrap/tests/test_campaign.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Unit tests for apply(): fixed step order, lock lifecycle incl. concurrent
-#   refusal and release on every terminal, ENV export from the L3 map only,
-#   capture on a forced startup failure, bounded evidence waits with
-#   evidence_requires gating, and the L4 campaign outcome for every terminal.
-#   Every seam is injected; no Windows Terminal and no live port is touched.
-# DocID: "ec-bootstrap-test-campaign-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.Bootstrap.Campaign"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 from __future__ import annotations
 
 from dataclasses import replace

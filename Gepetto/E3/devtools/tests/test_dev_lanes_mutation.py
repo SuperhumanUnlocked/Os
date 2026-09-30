@@ -1,20 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Dev-Lanes Mutation-Sentinel Matrix"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.E3.DevTools.Tests.DevLanesMutation"
-# FilePath: "Gepetto/E3/devtools/tests/test_dev_lanes_mutation.py"
-# Layer: "Test"
-# Owner: "Mirko Kubin"
-# Status: "Active"
-# Summary: >
-#   Post-evidence dirty-state and candidate-fingerprint identity for tools/dev-lanes.ps1.
-# DocID: "devtools-tests-dev-lanes-mutation-001"
-# Visibility: "Visible"
-# ---
-
 """Mutation-sentinel matrix against disposable git repositories."""
 
 import shutil

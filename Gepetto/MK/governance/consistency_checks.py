@@ -1,28 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Governance Semantic Consistency Checks (C2)"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.MK.Governance.ConsistencyChecks"
-# FilePath: "Gepetto/MK/governance/consistency_checks.py"
-# Layer: "Domain"
-# Owner: "Mirko Kubin"
-# Maturity: "1 - Draft"
-# Status: "Active"
-# Summary: >
-#   BL-079 C2 semantic check (owner MK/governance): manifest-generic guarantee
-#   that every authz-manifest entry with required:true exists in the export
-#   SUBJECT carrying its declared authz-role flags (required_row_missing /
-#   required_field_mismatch). Hosts C3 in AP-5. Pure over the context; no writes.
-# DocID: "bca6510a1f0000000000000000000000"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.MK.Governance.AuthzManifest"
-#   - "Gepetto.Persistence"
-# DependsOn: []
-# ---
-
 """Governance semantic checks (owner MK/governance): C2 + C3.
 
 C2: manifest required:true rows exist in the export candidate with declared

@@ -1,28 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S5 Tool-Failure Decode Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.WorkerBee.Tests.ToolDecode"
-# FilePath: "Gepetto/EC/workerbee/tests/test_tool_decode.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Beta"
-# Status: "Active"
-# Summary: >
-#   Unit tests for the anti-corruption decode layer: denied-reason prefix
-#   mapping, body-failure_class priority, Hub-token mapping, UNKNOWN fallback,
-#   outcome/scope consistency, decode purity, and the separate pre-Epoptis
-#   audit side-effect.
-# DocID: "wb-test-tooldecode-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.WorkerBee.ToolDecode"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 import logging
 
 import pytest

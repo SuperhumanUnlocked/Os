@@ -1,33 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Topology Planner (plan/execute split) Unit Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.MK.Governance.Tests"
-# FilePath: "Gepetto/MK/governance/tests/test_topology_plan.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "1 - Draft"
-# Status: "Active"
-# Summary: >
-#   BL-079 AP-1/AP-2 planner suite: (a) plan/execute equivalence -- the real apply
-#   (via the reconstruction oracle) reproduces the captured full DB state incl.
-#   approvals + visibility (golden regenerated 2026-07-12 via the pre-capture
-#   procedure after AP-2); (b) planner coverage -- the plan touches every field
-#   apply writes (regression guard); (c) loader identity -- planner + oracle
-#   consume the exact topology/manifest objects apply loaded, no re-parse.
-# DocID: "bca6510a1b0000000000000000000000"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.MK.Governance.TopologyPlan"
-#   - "Gepetto.MK.Governance.TopologyApply"
-#   - "Gepetto.MK.Governance.ReconstructionOracle"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 from __future__ import annotations
 
 import json

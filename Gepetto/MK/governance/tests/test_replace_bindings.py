@@ -1,31 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "replace_active_client_bindings Unit Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.MK.Governance.Tests"
-# FilePath: "Gepetto/MK/governance/tests/test_replace_bindings.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "1 - Draft"
-# Status: "Active"
-# Summary: >
-#   Unit tests for GovernanceTooling.replace_active_client_bindings (BL-062
-#   AP-3.5): existing-client gate, empty-set refusal, value validation,
-#   delete+insert semantics, idempotency, internal_0 loopback guard, and the
-#   post-success snapshot hook.
-# DocID: "bca6510a0c0000000000000000000000"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.MK.Governance.Tooling"
-#   - "Gepetto.MK.Governance.Store"
-#   - "Gepetto.Persistence"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 from __future__ import annotations
 
 import pytest

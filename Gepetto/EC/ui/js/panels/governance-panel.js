@@ -1,25 +1,3 @@
-/*
----
-Header_Standard: "V1.4"
-Title: "Governance Panel"
-DocType: "Code"
-CodeType: "Component"
-System: "Gepetto"
-Component: "Gepetto.UI.GovernancePanel"
-FilePath: "Gepetto/EC/ui/js/panels/governance-panel.js"
-Layer: "Presentation"
-C4_Level: "Component"
-Owner: "Mirko Kubin"
-Maturity: "4 - Mature"
-Status: "Active"
-Summary: "Unified governance control center. Manages pending request approvals, active sessions, and per-client governance settings (display name, type, approval policies, workspace root) with preview-before-apply for root changes."
-DocID: "e5f6a7b8c9d0123405060708091011e5"
-Visibility: "Visible"
-Calls: []
-DependsOn: []
----
-*/
-
 class GovernancePanel {
   constructor() {
     this.id = 'governance';

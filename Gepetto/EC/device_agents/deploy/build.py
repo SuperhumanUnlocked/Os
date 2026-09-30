@@ -1,28 +1,5 @@
-"""
----
-Header_Standard: "V1.4"
-Title: "Device Agent Bundle Builder"
-DocType: "Code"
-CodeType: "Component"
-System: "Gepetto"
-Component: "Gepetto.EC.DeviceAgents"
-FilePath: "Gepetto/EC/device_agents/deploy/build.py"
-Layer: "Infrastructure"
-C4_Level: "Component"
-Owner: "Mirko Kubin"
-Maturity: "3 - Review"
-Status: "Active"
-Summary: >
-  Assembles device-agent bundles from a generated profile release: the full
-  bundle (agent/ runtime payload + profiles/) and the profiles-only bundle
-  (profiles/ alone). Pairing-gated staging, split release identities, release +
-  profile manifests with sha256 file lists, deterministic tar.gz. No remote I/O.
-DocID: "da-build-001"
-Visibility: "Visible"
-Calls: []
-DependsOn:
-  - "pip:pyyaml"
----
+"""Assembles the full and the profiles-only device-agent bundles from a
+generated profile release, deterministically and without remote I/O.
 """
 
 import datetime

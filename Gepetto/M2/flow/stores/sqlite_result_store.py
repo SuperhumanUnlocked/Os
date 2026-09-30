@@ -1,28 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "SQLiteResultStore — execution result capture (BL-103)"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Flow.Stores.SQLiteResultStore"
-# FilePath: "Gepetto/M2/flow/stores/sqlite_result_store.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Stabilizing"
-# Status: "Active"
-# Summary: >
-#   SQLite backend capturing /execute results for reload-survivable chat
-#   (BL-103). Identity is the composite (client_slot, correlation_id); row
-#   lifecycle is pending -> completed with TTL derived from expires_at. Owns
-#   no DDL — the execution_results table is provisioned via Persistence
-#   Framework migration 005_execution_results.sql against access.db.
-# DocID: "c9d0e1f2a3b4567890123456789012de"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
-
 """SQLiteResultStore — SQLite backend for execution result capture.
 
 Schema ownership: the execution_results table is created by Persistence

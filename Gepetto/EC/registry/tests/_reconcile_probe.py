@@ -1,21 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Registry Reconcile Probes"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Registry.Tests"
-# FilePath: "Gepetto/EC/registry/tests/_reconcile_probe.py"
-# Layer: "Test"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Opt-in fixtures for observing the reconcile path: the hook factory, the deploy seam, and an authoritative-Registry redirect."
-# DocID: "bl152-ap1-reconcile-probe-001"
-# Visibility: "Visible"
-# Calls: ["Gepetto.EC.Registry"]
-# DependsOn: ["pip:pytest"]
-# ---
 """
 Probes for the reconcile path — imported per test module, never autouse.
 
@@ -147,7 +129,7 @@ def deploy_seam(monkeypatch) -> DeploySpy:
     code, not about a stub.
 
     `reconcile_one` imports `deploy_profiles` lazily, from the module, at
-    call time (`profiles/reconcile.py:234`), so patching the module
+    call time (`profiles/reconcile.py:205`), so patching the module
     attribute is what that import resolves to.
 
     The binding loader is replaced too. A test that reaches binding lookup

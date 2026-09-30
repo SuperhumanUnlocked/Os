@@ -1,28 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S5 Tool-Result Projection Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.WorkerBee.Tests.ToolResult"
-# FilePath: "Gepetto/EC/workerbee/tests/test_tool_result_projection.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Beta"
-# Status: "Active"
-# Summary: >
-#   Unit tests for the pure tool-result projection: lean LLM projection,
-#   governance-wrapper stripping, compact error message + retryable hint, and
-#   the single-file read affordance (content-as-data, line-metadata survival,
-#   pre-truncation governance stripping).
-# DocID: "wb-test-toolresult-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.WorkerBee.ToolResult"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 import json
 
 from Gepetto.EC.contracts.governance_diagnostics import GovernanceWrapper

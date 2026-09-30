@@ -1,27 +1,5 @@
-"""
----
-Header_Standard: "V1.4"
-Title: "Runtimes Configuration Schema"
-DocType: "Code"
-CodeType: "Component"
-System: "Gepetto"
-Component: "Gepetto.EC.Router.Config.RuntimesSchema"
-FilePath: "Gepetto/EC/router/config/runtimes_schema.py"
-Layer: "Infrastructure"
-C4_Level: "Component"
-Owner: "Mirko Kubin"
-Maturity: "3 - Stable"
-Status: "Active"
-Summary: >
-  Pydantic models for runtimes configuration. Defines Spark Agent config,
-  Ollama runtime, Heavy Slot profiles, and state machine types.
-  Spark transport: Agent2 HTTP (no SSH).
-DocID: "runtimes-schema-2925-001"
-Visibility: "Visible"
-Calls: []
-DependsOn:
-  - "pip:pydantic"
----
+"""Pydantic models for runtime configuration: Spark agent, Ollama runtime,
+Heavy Slot profiles and state machine types.
 """
 
 from enum import Enum

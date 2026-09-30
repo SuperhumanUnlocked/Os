@@ -1,25 +1,3 @@
-/*
----
-Header_Standard: "V1.4"
-Title: "M2 Service Client"
-DocType: "Code"
-CodeType: "Service Client"
-System: "Gepetto"
-Component: "Gepetto.UI.M2Client"
-FilePath: "Gepetto/EC/ui/js/services/m2-client.js"
-Layer: "Presentation"
-C4_Level: "Component"
-Owner: "Mirko Kubin"
-Maturity: "3 - Stable"
-Status: "Active"
-Summary: "API client for M2 Service (port 8200 via Caddy /m2). Owns conversation execution via /m2/execute (AD-3.2). Profile discovery delegated to RuntimeClient."
-DocID: "ui-m2client-001"
-Visibility: "Visible"
-Calls: []
-DependsOn:
-  - "Gepetto.UI.GepettoApiClient"
----
-*/
 // M2 Service Client
 //
 // Endpoints:

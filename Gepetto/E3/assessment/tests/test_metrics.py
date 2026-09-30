@@ -1,23 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "E3 Assessment Metrics Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.E3.AssessmentMetricsTests"
-# FilePath: "Gepetto/E3/assessment/tests/test_metrics.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Focused deterministic scoring, measurement, context, and calibration tests."
-# DocID: "bl052-assessment-metrics-tests-v1"
-# Visibility: "Visible"
-# Calls: ["Gepetto.E3.Assessment"]
-# DependsOn: ["pip:pytest"]
-# ---
-
 """Focused deterministic scoring, measurement, context, and calibration tests."""
 
 from __future__ import annotations

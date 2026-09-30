@@ -1,29 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Migration 011 — drop max_seq_len"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Registry.Tests"
-# FilePath: "Gepetto/EC/registry/tests/test_migration_011.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Migration 011 drops the retired max_seq_len column, and the five surfaces
-#   that describe a row (DB, dataclass, _INSTANCE_COLUMNS, backup DTO,
-#   classification manifest, seed) stay equal afterwards.
-# DocID: "4a1b2c3d4e5f678901234567890cd4a1"
-# Visibility: "Visible"
-# Calls: ["Gepetto.EC.Registry"]
-# DependsOn:
-#   - "pip:pytest"
-#   - "Gepetto.EC.Registry"
-#   - "Gepetto.Persistence"
-# ---
-
 """Migration 011: the retired context column leaves the schema.
 
 010 added the canonical launch columns and kept `max_seq_len` "for backup

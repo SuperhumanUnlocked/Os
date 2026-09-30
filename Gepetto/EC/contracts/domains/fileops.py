@@ -1,38 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "File-Access ToolSet Input Constraints"
-# DocType: "Code"
-# CodeType: "Contract"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Contracts.Domains.FileOps"
-# FilePath: "Gepetto/EC/contracts/domains/fileops.py"
-# Layer: "Contract"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "1 - Emerging"
-# Status: "Active"
-# Summary: >
-#   Single authoritative declaration of the model-facing INPUT constraint
-#   VALUES for the file_access ToolSet: MAX_DEPTH, MAX_RESULTS, CONTEXT_LINES,
-#   PATHS_LEN, LINES. Relocated from file_service/bounds.py:35-39 (D5) --
-#   bounds.py now re-exports these, so every existing consumer resolves the
-#   identical value and S1 keeps enforcing them. Each constraint is declared in
-#   facet-model terms (facet name + subject + inclusive min/max) so AP-3 can
-#   reference it from the catalog. Values ONLY: the meta-model lives in
-#   facet_model, which stays free of domain constants. stdlib-only leaf:
-#   imports no Gepetto module -- contracts -> file_service is forbidden.
-#   S1 OUTPUT/safety caps (byte ceilings, scan guards) are NOT here; they are
-#   not model-facing input constraints and stay in bounds.py. Also declares the
-#   typed refusal REASONS of the stale-safe edit surface (BL-084 AP-1) and of
-#   the governed Move surface (AP-3), plus the exact data payload each may
-#   carry and the two-endpoint vocabulary Move's reasons name. Declares the
-#   ReductionEvent output vocabulary (BL-128) a reduced result carries.
-# DocID: "bl122-domain-fileops-001"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
-
 """Model-facing input constraints for the file_access ToolSet.
 
 What belongs here
@@ -138,7 +103,7 @@ class InputConstraint:
 
 # --- the declarations (single authoritative source) -------------------------
 #
-# Values relocated verbatim from file_service/bounds.py:35-39. Changing a
+# Values relocated verbatim from file_service/bounds.py:11-15. Changing a
 # number here is a deliberate contract change: it moves the reject/accept
 # boundary the adapters enforce AND (from AP-3) the limit the catalog declares.
 CONSTRAINTS: tuple[InputConstraint, ...] = (

@@ -1,33 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "E3 Comms Harness Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.E3.CommsHarness.Tests"
-# FilePath: "Gepetto/E3/comms_harness/tests/test_comms_harness.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   T1 guards for the BL-123 measurement harness: the serialization anchors
-#   reproduce exactly, the frozen content ceiling gates content and nothing
-#   else, the real FastMCP-3 wire is pinned as the framework itself serializes
-#   it (sparse annotations, _meta, no invented keys), every diff hazard rule is
-#   enforced, capture is complete (four static worker segments + three MCP
-#   views), and the workspace-root literal still mirrors worker_loop.py.
-# DocID: "gepetto-e3-commsharness-tests-v1"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.E3.CommsHarness.Capture"
-#   - "Gepetto.E3.CommsHarness.Measure"
-#   - "Gepetto.E3.CommsHarness.Diff"
-#   - "Gepetto.E3.CommsHarness.Tokenize"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """Tests for the E3 comms harness.
 
 The anchors are the point of the suite: the figures this tree serves, reproduced
@@ -528,7 +498,7 @@ class TestCaptureCompleteness:
 
 class TestCaptureMirrorsLiveCodePaths:
     def test_workspace_root_line_mirrors_worker_loop(self) -> None:
-        """The harness literal is pinned to worker_loop.py:189.
+        """The harness literal is pinned to worker_loop.py:155.
 
         This is the one place capture holds model-facing text rather than
         calling for it, so the mirror is asserted rather than trusted.

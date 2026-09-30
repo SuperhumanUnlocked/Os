@@ -1,31 +1,3 @@
-"""
----
-Header_Standard: "V1.4"
-Title: "Canonical Stop Target and Verified Stop Tests"
-DocType: "Code"
-CodeType: "Test"
-System: "Gepetto"
-Component: "Gepetto.EC.Router.Tests.TestStopResolution"
-FilePath: "Gepetto/EC/router/tests/test_stop_resolution.py"
-Layer: "Test"
-Owner: "Mirko Kubin"
-Maturity: "2 - Draft"
-Status: "Active"
-Summary: >
-  Canonical stop-target resolution from persisted facts,
-  the verified stop sequence on a real migrated Registry (OFF only after a
-  confirmed ABSENT), the incarnation-mismatch refusal, the 409 for a stop with
-  no target, the _pre_start_cleanup regression, and the AST pin that
-  _stop_internal contains no direct OFF write.
-DocID: "router-test-stop-resolution-001"
-Visibility: "Visible"
-DependsOn:
-  - "Gepetto.EC.Router.Core.RuntimeManager"
-  - "pip:pytest"
-  - "pip:pytest-asyncio"
----
-"""
-
 from __future__ import annotations
 
 import ast

@@ -1,31 +1,6 @@
-"""
----
-Header_Standard: "V1.4"
-Title: "Runtimes Configuration Loader"
-DocType: "Code"
-CodeType: "Component"
-System: "Gepetto"
-Component: "Gepetto.EC.Router.Config.RuntimesLoader"
-FilePath: "Gepetto/EC/router/config/runtimes_loader.py"
-Layer: "Infrastructure"
-C4_Level: "Component"
-Owner: "Mirko Kubin"
-Maturity: "3 - Stable"
-Status: "Active"
-Summary: >
-  Configuration loader for runtimes. Primary path: Registry DB + runtime.json.
-  Fallback path retired. Spark transport: Agent2 HTTP (no SSH). Owns the one
-  Heavy projection pass: a row that cannot be projected is refused on its own
-  and recorded, an unreadable Registry still propagates.
-DocID: "runtimes-loader-2925-001"
-Visibility: "Visible"
-Calls:
-  - "Gepetto.EC.Router.Config.RuntimesSchema"
-  - "Gepetto.EC.Registry.Store"
-  - "Gepetto.Config.Loader"
-DependsOn:
-  - "pip:pydantic"
----
+"""Runtime configuration loader from the Registry DB and runtime.json; a row
+that cannot be projected is refused and recorded, while an unreadable Registry
+still propagates.
 """
 
 import logging

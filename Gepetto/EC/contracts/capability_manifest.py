@@ -1,36 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Tool Capability Manifest"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Contracts.CapabilityManifest"
-# FilePath: "Gepetto/EC/contracts/capability_manifest.py"
-# Layer: "Contract"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "1 - Emerging"
-# Status: "Active"
-# Summary: >
-#   Production ToolCapability manifest -- the joined Axis-A capability record,
-#   promoted from the former test-only _operation_manifest(). One record per
-#   tool: catalog-sourced declaration (name, channels, HTTP binding, param
-#   schema, MCP/worker text, mcp_hint) plus the thin `toolset` namespace and
-#   leaf-derived action-name strings. Builder validates every record on
-#   construction (param schemas against the facet_model meta-model + non-blank
-#   action names + toolset present). stdlib-only leaf: imports ONLY the sibling
-#   contract leaves tool_catalog and facet_model; the M2-side
-#   category/params_type agreement stays TEST-asserted (a contracts leaf must
-#   not import M2). First live consumer: worker WRITE_TOOL_NAMES via
-#   write_tool_names().
-# DocID: "bl090-capability-manifest-001"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn:
-#   - "Gepetto.EC.Contracts.ToolCatalog"
-#   - "Gepetto.EC.Contracts.FacetModel"
-# ---
-
 """Tool capability manifest -- one typed record per tool, built from the catalog.
 
 The record carries Axis-A declaration truth (catalog-sourced)

@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Consumer Edge Discovery"
-# DocType: "Code"
-# CodeType: "Library"
-# System: "Gepetto"
-# Component: "Gepetto.Epoptis.DependencyReporting.Consumers"
-# FilePath: "Gepetto/Epoptis/dependency_reporting/consumers.py"
-# Layer: "Data"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Counts repo call sites per dependency and observes whether each sits on the boot, deploy or PM-access path, with the criteria for each flag documented beside the code that applies them."
-# DocID: "de08d09f2c2c7f58685794d7ea3ba16e"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
 """Where each dependency is actually used, observed from the repository.
 
 The three path flags answer "what breaks if this is missing", which is the

@@ -1,30 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "File Operations Unit Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.Tests.FileOps"
-# FilePath: "Gepetto/EC/file_service/tests/test_file_ops.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Unit tests for file_ops.py: truncation and all read/write operations
-#   with limit enforcement. file_ops is workspace-stateless:
-#   methods consume a ResolvedPath built via the real PathResolver. Boundary
-#   rejection is tested in test_path_resolver.py, not here.
-# Version: "0.1.0"
-# DocID: "a2b3c4d5e6f7889012345678901234ab"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.FileService.FileOps"
-#   - "Gepetto.EC.FileService.PathResolver"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """Unit tests for file_ops. Workspace-stateless: every path-taking method
 takes a ResolvedPath resolved through the real PathResolver via _rp(), so
 tests exercise the production boundary contract. Boundary-escape rejection

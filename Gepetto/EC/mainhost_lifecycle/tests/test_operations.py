@@ -1,25 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "MainHost Lifecycle Operation Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.MainHostLifecycle.Tests.Operations"
-# FilePath: "Gepetto/EC/mainhost_lifecycle/tests/test_operations.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   One operation API for START/STATUS/STOP/RESTART: STATUS is read-only,
-#   STOP converges and refuses, RESTART is STOP then fresh observation then
-#   START with failure fences, and START reuses the Bootstrap campaign.
-# DocID: "ec-mainhost-lifecycle-test-operations-001"
-# Visibility: "Visible"
-# Calls: ["Gepetto.EC.MainHostLifecycle.Operations"]
-# DependsOn: ["pip:pytest"]
-# ---
-
 from __future__ import annotations
 
 import inspect

@@ -1,27 +1,6 @@
 """
----
-Header_Standard: "V1.4"
-Title: "Deploy Single-Flight"
-DocType: "Code"
-CodeType: "Component"
-System: "Gepetto"
-Component: "Gepetto.EC.DeviceAgents"
-FilePath: "Gepetto/EC/device_agents/deploy/single_flight.py"
-Layer: "Infrastructure"
-C4_Level: "Component"
-Owner: "Mirko Kubin"
-Maturity: "2 - Draft"
-Status: "Active"
-Summary: >
-  Cross-process, non-blocking, OS-released single-flight over one target
-  device's deploy sequence. Held from the first shared-effect step through
-  activation; a second caller is refused and performs no leg.
-DocID: "da-deploy-single-flight-001"
-Visibility: "Visible"
-Calls: ["Gepetto.Persistence"]
-DependsOn:
-  - "Gepetto.Persistence"
----
+Cross-process, non-blocking, OS-released single-flight over one target device's
+deploy sequence; a second caller is refused and performs no leg.
 
 Runs on the MainHost only, like the rest of `deploy/`.
 """
@@ -141,7 +120,7 @@ def lock_path_for(key: str, *, override: Optional[Path] = None) -> Path:
 #
 #   cross-process  the four deploy triggers do not share a process, and the
 #                  boot campaign runs its reconcile out-of-process on purpose
-#                  (`bootstrap/campaign.py:850-862`), so an in-process lock
+#                  (`bootstrap/campaign.py:826-838`), so an in-process lock
 #                  cannot see it.
 #   non-blocking   a second caller must be REFUSED, not queued. A queued
 #                  deploy would run later against rows that have moved on.

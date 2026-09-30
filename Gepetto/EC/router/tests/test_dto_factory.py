@@ -1,23 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S2 UI DTO Factory Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Router.Tests.TestDtoFactory"
-# FilePath: "Gepetto/EC/router/tests/test_dto_factory.py"
-# Layer: "Test"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: Tests for productive runtime profile and client-status projection.
-# Version: "0.1.0"
-# DocID: "bl051-ap7-beta-test-dto-factory-001"
-# Visibility: "Visible"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 from __future__ import annotations
 
 from typing import Optional

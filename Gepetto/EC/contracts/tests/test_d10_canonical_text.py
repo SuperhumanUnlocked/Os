@@ -1,29 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "D10 Canonical Tool Text Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Contracts.Tests.D10CanonicalText"
-# FilePath: "Gepetto/EC/contracts/tests/test_d10_canonical_text.py"
-# Layer: "Contract"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Makes BL-123 D10/D5 binding instead of documented: worker_description is the
-#   single authored tool text and mcp_docstring must be a verbatim, in-order
-#   sentence subset of it. Also enforces the MCP docstring house rules (<=2
-#   sentences, ASCII) that the catalog header has always stated but nothing
-#   checked, and pins the root-agnostic property AP-4a established.
-# DocID: "gepetto-contracts-test-d10-canonical-v1"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.Contracts.ToolCatalog"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """D10: one canonical tool text, reduction-only projections.
 
 Before AP-4a the two channels were dual-authored: `worker_description` and

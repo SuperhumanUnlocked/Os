@@ -1,28 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Access Service Path Resolver"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.PathResolver"
-# FilePath: "Gepetto/EC/file_service/path_resolver.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "1 - Experimental"
-# Status: "Active"
-# Summary: >
-#   Governance-free boundary leaf. Resolves a requested path against a single
-#   client root to an absolute + canonical-relative path, or a typed rejection.
-#   Validates the boundary (root) and containment; does NOT check target
-#   existence (operation's job) and does NOT record request shape (caller's).
-# Version: "0.1.0"
-# DocID: "a7c1e9d2b4f3486591ac0db7e5f21340"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
-
 """
 Access Service Path Resolver
 

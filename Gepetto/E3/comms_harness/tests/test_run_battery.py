@@ -1,29 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "E3 Battery Runner Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.E3.CommsHarness.Tests.RunBattery"
-# FilePath: "Gepetto/E3/comms_harness/tests/test_run_battery.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   T1 guards for the BL-123 battery runner: battery.json loads and matches the
-#   PM source doc verbatim, placeholder substitution is correct under several
-#   governance roots and aborts for a non-covering one, the scratch builder
-#   produces exactly the specified fixture, and summary extraction reads a
-#   canned /execute response. No live HTTP, no service, no model.
-# DocID: "gepetto-e3-commsharness-runbattery-tests-v1"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.E3.CommsHarness.RunBattery"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """Tests for the battery runner.
 
 Nothing here touches the network, a service, a model, or the production scratch

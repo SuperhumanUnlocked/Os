@@ -1,33 +1,4 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S5 Tool-result projection registry and reduction guidance"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.WorkerBee.Tests.Bl077Ap6CollectionHints"
-# FilePath: "Gepetto/EC/workerbee/tests/test_bl077_ap6_collection_hints.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Stabilizing"
-# Status: "Active"
-# Summary: >
-#   Tests for the one projection registry (BL-128 AP-3, superseding the BL-077
-#   AP-6 Pattern-A/Pattern-B split): membership is the key set; guidance is
-#   built from the producer's reduction events and the Worker's own; every
-#   entry advises only parameters its
-#   tool exposes, in Catalog range (the AP-1 search ceiling kept); the budget
-#   counts tool data only; and the model sees guidance, never `reduction`.
-#   Since BL-128 AP-6 every body is REAL FileOperations output on a tmp tree.
-# DocID: "s5-test-bl077-ap6-hints-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.WorkerBee.ToolResultProjection"
-#   - "Gepetto.EC.FileService.FileOps"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
-"""The Worker projection registry and its event-driven guidance (BL-128 AP-3).
+"""The Worker projection registry and its event-driven guidance.
 
 Every body here is produced by a real ``FileOperations`` call on a tmp tree
 (BL-128 AP-6, AC10): a hand-built body can combine fields the producer never

@@ -1,32 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S5 Worker Bee Package"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.EC.WorkerBee"
-# FilePath: "Gepetto/EC/workerbee/__init__.py"
-# Layer: "Execution"
-# C4_Level: "Container"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   S5 Worker Bee — agentic execution loop for local LLMs.
-#   Receives tasks via HTTP POST /run, executes multi-turn
-#   tool-calling cycles against S1 Access Service, returns
-#   structured WorkerResult. Governed by M2 via inline bundle.
-# DocID: "wb-pkg-001"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn:
-#   - "pip:fastapi"
-#   - "pip:uvicorn"
-#   - "pip:httpx2"
-#   - "pip:pydantic"
-#   - "pip:pyyaml"
-# ---
-
 """
 S5 Worker Bee — Agentic Execution for Local LLMs
 

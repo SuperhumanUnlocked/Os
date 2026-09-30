@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Dependency Manifest Loader"
-# DocType: "Code"
-# CodeType: "Library"
-# System: "Gepetto"
-# Component: "Gepetto.Epoptis.DependencyReporting.Manifest"
-# FilePath: "Gepetto/Epoptis/dependency_reporting/manifest.py"
-# Layer: "Validation"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Loads dependency_manifest.yaml behind a hard-fail contract of eleven checks. Every check is a load error, never a warning, so no consumer can read a manifest that lies about itself."
-# DocID: "7f8b0a27577792514df4b34d34c544eb"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
 """Manifest loading with a hard-fail validation contract.
 
 The eleven checks below are the AP-4a validation set promoted from hand-run

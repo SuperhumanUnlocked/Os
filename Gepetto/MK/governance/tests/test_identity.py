@@ -1,29 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "MK Governance Identity Contract Unit Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.MK.Governance.Tests"
-# FilePath: "Gepetto/MK/governance/tests/test_identity.py"
-# Layer: "Data"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "1 - Draft"
-# Status: "Active"
-# Summary: >
-#   Unit tests for the BL-062 AP-1 identity/topology contract: enum surfaces,
-#   the IdentityResolution coupling invariant, client_id-format /
-#   binding_value / kind-consistency validators, and the atomic-create
-#   invariant (accept + every reject path -> correct IdentityFailure).
-# DocID: "bca6510a090000000000000000000000"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.MK.Governance.Identity"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 from __future__ import annotations
 
 from dataclasses import FrozenInstanceError

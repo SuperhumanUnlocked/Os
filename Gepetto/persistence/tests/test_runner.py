@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "MigrationRunner Unit Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.Persistence.Tests"
-# FilePath: "Gepetto/persistence/tests/test_runner.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Unit tests for MigrationRunner: discovery, read-only state, execution, rollback, validation, splitting."
-# DocID: "a1b2c3d4e5f67890123456789abc1002"
-# Visibility: "Visible"
-# Calls: ["Gepetto.Persistence"]
-# DependsOn: ["Gepetto.Persistence"]
-# ---
 """
 Unit tests for ``Gepetto.persistence.runner``.
 

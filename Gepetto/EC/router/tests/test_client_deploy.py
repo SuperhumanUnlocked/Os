@@ -1,29 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Client Profile Bundle Redeploy Tests"
-# DocType: "Code"
-# CodeType: "Tests"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Router.Tests"
-# FilePath: "Gepetto/EC/router/tests/test_client_deploy.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   POST /api/profiles/deploy re-runs reconcile for one
-#   client through reconcile_all, exclusive with Heavy start/stop through the
-#   single operation slot, off the event loop, with typed outcomes. Two
-#   independent barriers keep this suite away from spark-509a.
-# DocID: "router-tests-client-deploy-001"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn:
-#   - "pip:pytest"
-#   - "pip:pytest-asyncio"
-# ---
-
 """Redeploying one client's bundle, without ever touching a device.
 
 TWO INDEPENDENT BARRIERS, because one is a habit and two is a guarantee:

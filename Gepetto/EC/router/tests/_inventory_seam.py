@@ -1,27 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Router Inventory Seam Helpers"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Router.Tests"
-# FilePath: "Gepetto/EC/router/tests/_inventory_seam.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   The injected device-inventory reader every suite that drives the START
-#   path must supply, plus the row fields that make a fixture row generatable.
-#   Since BL-152 AP-3B-2b a start reads the device inventory, so a manager
-#   built without this seam would open a socket from a unit test.
-# DocID: "router-tests-inventory-seam-001"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
-
 """What a start-path suite has to inject, in one place.
 
 Deliberately NOT a `conftest.py`: the planner classifies any path ending in

@@ -1,23 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "E3 Catalog Assessment Execution Engine"
-# DocType: "Code"
-# CodeType: "Adapter"
-# System: "Gepetto"
-# Component: "Gepetto.E3.CatalogAssessmentEngine"
-# FilePath: "Gepetto/E3/assessment/catalog_engine.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Executes one pinned, registered inspect_evals catalog task behind the Gepetto assessment boundary."
-# DocID: "bl134-ap2-catalog-execution-engine-v1"
-# Visibility: "Visible"
-# Calls: ["Gepetto.E3.AssessmentExecution", "Gepetto.E3.AssessmentContracts", "Gepetto.E3.InspectAssessmentAdapter"]
-# DependsOn: ["pip:inspect-ai", "pip:inspect-evals"]
-# ---
-
 """Second assessment engine: a registered upstream catalog task, fully pinned.
 
 The V1 engine (`inspect_adapter`) projects one Gepetto-authored prompt into a

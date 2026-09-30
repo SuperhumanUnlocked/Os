@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S0 Registry Store"
-# DocType: "Code"
-# CodeType: "Library"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Registry"
-# FilePath: "Gepetto/EC/registry/store.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "RegistryStore: SQLite CRUD on unified runtime_instances, status transitions, write isolation."
-# DocID: "c2d3e4f5a6b7890123456789012cdef0"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
 """
 S0 RegistryStore — SQLite database for runtime instance data.
 Single Source of Truth for all profile rows in Gepetto OS.
@@ -73,7 +54,7 @@ def _comparable_db_path(path: str | Path) -> str:
     an absolute one reduce to the same string. `os.path.normcase` adds the
     platform's case rule on top (lowercase on Windows, identity on POSIX),
     matching how the repo already compares paths for identity
-    (`EC/file_service/file_ops.py:507-514`).
+    (`EC/file_service/file_ops.py:478-485`).
 
     A plain `==` on two `Path` objects is not enough: on Windows it is
     case-insensitive but NOT normalising, so `D:/x/../registry/registry.db`
@@ -88,7 +69,7 @@ def is_state_root_registry(db_path: str | Path) -> bool:
     The authority question behind every device-mutating action: a
     reconciliation deploys what a Registry says, so the Registry it read has
     to be the one this host is actually run from. Before BL-152 nothing
-    asked it — `ROOT_NOT_EXTERNAL` (`profiles/reconcile.py:279`) asks where
+    asked it — `ROOT_NOT_EXTERNAL` (`profiles/reconcile.py:250`) asks where
     the STATE ROOT is, never where the ROWS came from, so on a host whose
     state root is external (every productive host, and every dev host with
     a real `D:\\Gepetto_State`) a write to a temp or copied database

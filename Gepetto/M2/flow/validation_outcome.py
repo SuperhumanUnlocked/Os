@@ -1,26 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "ValidationOutcome Contract — Hub-Internal Validation Result"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Flow.ValidationOutcome"
-# FilePath: "Gepetto/M2/flow/validation_outcome.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Stabilizing"
-# Status: "Active"
-# Summary: >
-#   Hub-internal validation result contract returned by ConfirmationHub
-#   validation helpers and consumed only by the Hub orchestrator; never
-#   crosses the adapter boundary.
-# DocID: "d3e4f5a6b7c8901234567890abcdef34"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: ["Gepetto.M2.flow.operation_result"]
-# ---
-
 """Hub-internal validation result contract.
 
 Returned by ConfirmationHub validation helpers and consumed by the Hub

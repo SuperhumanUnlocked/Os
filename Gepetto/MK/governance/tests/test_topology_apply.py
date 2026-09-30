@@ -1,30 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Topology Apply-Step + apply-topology CLI Unit Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.MK.Governance.Tests"
-# FilePath: "Gepetto/MK/governance/tests/test_topology_apply.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "1 - Draft"
-# Status: "Active"
-# Summary: >
-#   Unit tests for the BL-062 AP-3.5c apply-step + apply-topology CLI: create-
-#   missing / replace-existing, workspace_root (non-null only), authz via the
-#   manifest (sole grant), idempotency (no drift on re-run), internal_2
-#   assertion, and the LOCAL_TOPOLOGY_TEMPLATE_ONLY marker surfaces.
-# DocID: "bca6510a110000000000000000000000"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.MK.Governance.TopologyApply"
-#   - "Gepetto.MK.Governance.Cli"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 from __future__ import annotations
 
 import json

@@ -1,31 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "E3 Comms Harness Diff"
-# DocType: "Code"
-# CodeType: "CLI"
-# System: "Gepetto"
-# Component: "Gepetto.E3.CommsHarness.Diff"
-# FilePath: "Gepetto/E3/comms_harness/diff.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Compares two measurement JSONs per channel and rules on the BL-123 byte
-#   ceiling. The verdict is a content verdict; framework structure and the real
-#   tools/list total are reported beside it, never gated. Hazard rules are
-#   enforced, not documented: the MCP figure is always the Gepetto-controlled
-#   content view, the real wire must be present as evidence, and parameter
-#   descriptions are always the declared full sweep including mcp_extra_params.
-# DocID: "gepetto-e3-commsharness-diff-v1"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.E3.CommsHarness.Capture"
-#   - "Gepetto.E3.CommsHarness.Measure"
-# DependsOn: []
-# ---
-
 """Measurement diff for the BL-123 byte ceiling.
 
 Acceptance (concept section "BL Acceptance"): the Gepetto-controlled content

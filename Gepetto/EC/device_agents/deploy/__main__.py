@@ -1,27 +1,5 @@
-"""
----
-Header_Standard: "V1.4"
-Title: "Device Agent Deploy CLI"
-DocType: "Code"
-CodeType: "CLI"
-System: "Gepetto"
-Component: "Gepetto.EC.DeviceAgents"
-FilePath: "Gepetto/EC/device_agents/deploy/__main__.py"
-Layer: "Infrastructure"
-C4_Level: "Component"
-Owner: "Mirko Kubin"
-Maturity: "3 - Review"
-Status: "Active"
-Summary: >
-  CLI for the device-agent deploy pipeline. argparse subparsers with
-  set_defaults leaf dispatch (BL-097 pattern). Subcommands: build (local
-  bundle), deploy (non-interactive push+activate), bootstrap (interactive
-  first-time provisioning).
-DocID: "da-deploy-cli-001"
-Visibility: "Visible"
-Calls: []
-DependsOn: []
----
+"""CLI for the device-agent deploy pipeline: build a local bundle, deploy
+(non-interactive push and activate), or bootstrap a device interactively.
 """
 
 import argparse

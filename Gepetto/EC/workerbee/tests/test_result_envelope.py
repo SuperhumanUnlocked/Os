@@ -1,27 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S5 Result Envelope Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.WorkerBee.Tests.ResultEnvelope"
-# FilePath: "Gepetto/EC/workerbee/tests/test_result_envelope.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Unit tests for result envelope and error types: envelope structure,
-#   pipeline fields (AD-3.3), frozen immutability, WorkerResult contract,
-#   GovernanceBundle, WorkerTaskRequest, error taxonomy completeness.
-# DocID: "wb-test-resultenv-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.WorkerBee.ResultEnvelope"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """
 Tests for Result Envelope and Error Types
 

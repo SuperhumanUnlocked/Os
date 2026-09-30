@@ -1,28 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Semantic Export Gate Tests (contract + wiring)"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.Persistence.Tests"
-# FilePath: "Gepetto/persistence/tests/test_semantic_export_gate.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "1 - Draft"
-# Status: "Active"
-# Summary: >
-#   BL-079 AP-4 gate tests: validate_export runs bound semantic checks and
-#   fail-closes on a raising check; semantic faults non-forceable; quiescence
-#   guard detects concurrent commits; activation-matrix binding completeness +
-#   fail-closed unavailable; end-to-end governance export blocks + writes nothing
-#   on a candidate-not-live orphan, and passes on a clean candidate.
-# DocID: "bca6510a220000000000000000000000"
-# Visibility: "Visible"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 from __future__ import annotations
 
 import dataclasses

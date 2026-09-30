@@ -1,28 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Lane Lifecycle Guard Drills"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.E3.LifecycleDrills"
-# FilePath: "Gepetto/E3/tests/test_lifecycle_drills.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Drives tools/dev-lanes.ps1 against disposable repositories to prove the D14
-#   target-integrity gate and the lane-state projection `status` reports --
-#   including that every blocked run mutates nothing. The dependency-surface and
-#   master-guard drills that used to share this module were split out by BL-138
-#   AP-10 WO-E into test_dependency_drills.py and test_hook_drills.py.
-# DocID: "bl129-lifecycle-drills-v1"
-# Visibility: "Visible"
-# Calls: ["Gepetto.E3.DrillHarness"]
-# DependsOn: ["pytest"]
-# ---
-
 """Drills for the mutation-free guard additions."""
 
 from __future__ import annotations

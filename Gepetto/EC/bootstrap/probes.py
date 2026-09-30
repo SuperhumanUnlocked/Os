@@ -1,28 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Bootstrap Read-Only Probes"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Bootstrap.Probes"
-# FilePath: "Gepetto/EC/bootstrap/probes.py"
-# Layer: "Execution"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   The impure edge: read-only collectors that turn machine state into the
-#   frozen observations the pure core consumes. Reads only - no spawn, no
-#   mutation, no lifecycle authority. The TIME_WAIT usability proof binds and
-#   releases immediately so it never holds the target port at spawn time.
-# DocID: "ec-bootstrap-probes-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.Config.Loader"
-# DependsOn: []
-# ---
-
 """
 Read-only probes — everything in this package that touches the real machine.
 

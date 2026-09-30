@@ -1,29 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Deploy Single-Flight Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.DeviceAgents.Tests"
-# FilePath: "Gepetto/EC/device_agents/tests/test_deploy_single_flight.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   One deploy per target device at a time, across PROCESSES.
-#   A second caller is refused before any leg; the lock covers build through
-#   activate; it is released on every failure path and by the OS on a kill;
-#   different devices do not block; full and profiles deploys exclude each
-#   other. No ssh, no scp, no device.
-# DocID: "da-tests-single-flight-001"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """The deploy single-flight, exercised across real process boundaries.
 
 Every remote leg here runs through the injected `runner` seam, so nothing in

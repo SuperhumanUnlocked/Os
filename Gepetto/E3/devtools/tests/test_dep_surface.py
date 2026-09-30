@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Dependency Surface Scan Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.E3.DevTools.Tests.DepSurface"
-# FilePath: "Gepetto/E3/devtools/tests/test_dep_surface.py"
-# Layer: "Test"
-# Owner: "Mirko Kubin"
-# Status: "Active"
-# Summary: >
-#   Verdict coverage for the dependency-contract scan against a fake git runner,
-#   including the per-world Maintenance attribute (BL-147 AP-X), and the root /
-#   Assessment lock-parity tripwire. No real git process, no repository mutation.
-# DocID: "devtools-tests-dep-surface-001"
-# Visibility: "Visible"
-# ---
-
 """Dependency-surface verdicts against a fake git runner, and the lock-parity
 tripwire between the root and Assessment dependency worlds (BL-147 AP-1b)."""
 

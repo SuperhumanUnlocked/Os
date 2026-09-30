@@ -1,30 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S5 Turn-Degeneration Detection"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.EC.WorkerBee.TurnDegeneration"
-# FilePath: "Gepetto/EC/workerbee/turn_degeneration.py"
-# Layer: "Execution"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Beta"
-# Status: "Active"
-# Summary: >
-#   Non-semantic turn-degeneration detection for the S5 worker loop. Two
-#   checks: identical *successful* tool calls (the model hanging on the same
-#   read) and empty turns (no tool call and no answer). Error repetition is
-#   owned by the semantic loop-control budgets (failure_class_actions), not
-#   here — zero overlap. Replaces the retired StagnationTracker; the old
-#   consecutive_errors check is gone (every error path is now typed and capped
-#   by loop_control).
-# DocID: "wb-turndegen-001"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
-
 """
 Turn-Degeneration Detection
 

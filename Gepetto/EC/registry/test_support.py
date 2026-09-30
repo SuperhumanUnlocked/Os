@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Registry Test Support"
-# DocType: "Code"
-# CodeType: "Library"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Registry"
-# FilePath: "Gepetto/EC/registry/test_support.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Public test-support helpers for registry tests: DB preparation via MigrationRunner."
-# DocID: "e5f6a7b8c9d0123456789012345ef047"
-# Visibility: "Visible"
-# Calls: ["Gepetto.Persistence"]
-# DependsOn: []
-# ---
 """
 Public test-support helpers for the EC registry — cross-module test
 infrastructure that prepares a registry SQLite database via the MigrationRunner.

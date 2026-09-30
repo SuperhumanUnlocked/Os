@@ -1,33 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S5 BL-077 AP-3 Profile Contract Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.WorkerBee.Tests.Bl077Ap3ProfileContract"
-# FilePath: "Gepetto/EC/workerbee/tests/test_bl077_ap3_profile_contract.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Stabilizing"
-# Status: "Active"
-# Summary: >
-#   End-to-end survival of the BL-077 AP-3 additive profile fields across all
-#   four stages (RuntimeInstance -> M2 bundle -> ProfileInfoModel -> ProfileInfo
-#   -> run_worker_task) and the fail-closed edge when a bundle carries no
-#   context_limit. Per-stage presence is deliberately NOT the assertion: the
-#   chain has two silent-drop boundaries (Pydantic drops extras; _to_domain
-#   assigns field by field), so only the object handed to run_worker_task proves
-#   anything. Lives here, not in M2: AD-3.8 forbids M2 importing EC.workerbee.
-# DocID: "s5-test-bl077-ap3-profile-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.WorkerBee.HttpAdapter"
-#   - "Gepetto.M2.Policy.GovernanceBundle"
-# DependsOn:
-#   - "pip:pytest"
-#   - "pip:fastapi"
-# ---
-
 """Four-stage survival of the AP-3 profile fields, asserted at the loop boundary."""
 
 import json

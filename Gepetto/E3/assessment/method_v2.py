@@ -1,16 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Method v2 Execution Plan"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.E3.AssessmentMethodV2"
-# FilePath: "Gepetto/E3/assessment/method_v2.py"
-# Layer: "Application"
-# Owner: "Mirko Kubin"
-# Summary: "Frozen Method-v2 instruments, independent ceilings and time-only cost scaling."
-# DocID: "bl151-method-v2-execution-plan"
-# ---
 """A plan definition, not a runner or a replacement for qualification records.
 
 The reference prompt and anchor sample selection are identical for every Subject.

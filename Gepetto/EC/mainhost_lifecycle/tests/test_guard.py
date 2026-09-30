@@ -1,25 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "MainHost Lifecycle Guard Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.MainHostLifecycle.Tests.Guard"
-# FilePath: "Gepetto/EC/mainhost_lifecycle/tests/test_guard.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Single mutation guard: live BUSY, stale PID reclaim, PID-reuse reclaim,
-#   malformed/unverifiable UNKNOWN_LOCK_OWNER with no reclaim, and the claim
-#   carrying operation identity, verb, scope, pid and creation marker.
-# DocID: "ec-mainhost-lifecycle-test-guard-001"
-# Visibility: "Visible"
-# Calls: ["Gepetto.EC.MainHostLifecycle.Guard"]
-# DependsOn: ["pip:pytest"]
-# ---
-
 from __future__ import annotations
 
 import json

@@ -1,28 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Assign and Sync Lifecycle Drills"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.E3.AssignSyncDrills"
-# FilePath: "Gepetto/E3/tests/test_assign_sync_drills.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Drives tools/dev-lanes.ps1 against disposable repositories to prove the
-#   lifecycle commands `assign` and `sync prepare|finalize`, the D4 preview/apply
-#   split, both D18 partial-mutation states, the SYNC_CONFLICT decision point and
-#   its D16 abort, the index/tree digest that binds a sync to what was verified,
-#   and the D17 mutation matrix as a static property of the implementation.
-# DocID: "bl129-assign-sync-drills-v1"
-# Visibility: "Visible"
-# Calls: ["Gepetto.E3.DrillHarness"]
-# DependsOn: ["pytest"]
-# ---
-
 """Drills for the assign and sync lifecycle commands."""
 
 from __future__ import annotations

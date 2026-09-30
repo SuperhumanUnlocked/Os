@@ -1,25 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Client Settings Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.Tests.ClientSettings"
-# FilePath: "Gepetto/EC/file_service/tests/test_client_settings.py"
-# Layer: "Test"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Tests for client settings DB, approval policy wiring,
-#   and /ops/clients API endpoints.
-# Version: "1.0.0"
-# DocID: "test-client-settings-001"
-# Visibility: "Visible"
-# DependsOn:
-#   - "pip:pytest"
-#   - "pip:fastapi"
-# ---
-
 """
 Tests for Client Settings & Approval Policy.
 

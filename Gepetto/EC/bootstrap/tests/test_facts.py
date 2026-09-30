@@ -1,28 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Bootstrap Service Facts Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Bootstrap.Tests.Facts"
-# FilePath: "Gepetto/EC/bootstrap/tests/test_facts.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Unit tests for the D3 facts slice: the managed set matches D6, the declared
-#   per-service contract (ports, evidence kinds, required flags, depends_on vs
-#   evidence_requires) holds, the dataclasses reject malformed facts, and the
-#   placeholder resolver never substitutes silently.
-# DocID: "ec-bootstrap-test-facts-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.Bootstrap.Facts"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 from __future__ import annotations
 
 import re

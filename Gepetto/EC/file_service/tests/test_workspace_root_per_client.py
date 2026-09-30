@@ -1,33 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Per-Client Workspace Root Tests"
-# DocType: "Test"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.Tests.WorkspaceRootPerClient"
-# FilePath: "Gepetto/EC/file_service/tests/test_workspace_root_per_client.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Test matrix for the per-client workspace_root surface:
-#   check_access Step 0a/0b enforcement, idempotent
-#   apply_workspace_root_change_for_client, read-only
-#   preview_workspace_root_change_for_client, cross-client isolation,
-#   and the two new HTTP endpoints
-#   (PUT /ops/clients/{slot_id}/workspace_root,
-#   POST /ops/clients/{slot_id}/workspace_root/preview).
-# Version: "1.0.0"
-# DocID: "a1b2c3d4e5f60718293a4b5c6d7e8f90"
-# Visibility: "Visible"
-# DependsOn:
-#   - "pip:pytest"
-#   - "pip:fastapi"
-#   - "pip:pyyaml"
-# ---
-
 """
 Per-Client Workspace Root Tests.
 

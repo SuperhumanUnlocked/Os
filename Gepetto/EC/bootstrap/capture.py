@@ -1,26 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Bootstrap Transition Capture"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Bootstrap.Capture"
-# FilePath: "Gepetto/EC/bootstrap/capture.py"
-# Layer: "Execution"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Per-transition diagnostics (AC5): service, argv identity, classified cause,
-#   exit code when observable, and the captured launch-phase output. Retention
-#   is current/last transition only, so each campaign truncates what it writes.
-# DocID: "ec-bootstrap-capture-001"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
-
 """Transition capture — why a start failed, after the window is gone.
 
 The legacy launcher captured nothing: service output existed only in a console

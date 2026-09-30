@@ -1,32 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S1 UI DTO Tests \u2014 Governance Response Wrappers"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.Tests.DtosUiGovernanceResponses"
-# FilePath: "Gepetto/EC/file_service/tests/test_dtos_ui_governance_responses.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Unit tests for the four /ops/clients/* response wrapper DTOs and
-#   their two inner helper DTOs. Field discipline,
-#   extra="forbid" enforcement, Literal validation, and is_bound
-#   propagation through GovernanceClientListResponse.
-# DocID: "bl05y-ap2bi-test-dtos-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.FileService.Dtos.Ui.Governance.GovernanceClientListResponse"
-#   - "Gepetto.EC.FileService.Dtos.Ui.Governance.GovernanceClientUpdateResponse"
-#   - "Gepetto.EC.FileService.Dtos.Ui.Governance.WorkspaceRootChangeResponse"
-#   - "Gepetto.EC.FileService.Dtos.Ui.Governance.WorkspaceRootChangePreviewResponse"
-# DependsOn:
-#   - "pip:pytest"
-#   - "pip:pydantic"
-# ---
-
 """Tests for the S1 governance response wrapper DTOs.
 
 The four top-level wrappers are the DTO discipline-hook surface for

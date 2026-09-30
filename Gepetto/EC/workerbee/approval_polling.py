@@ -1,36 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S5 Approval Polling"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.EC.WorkerBee.ApprovalPolling"
-# FilePath: "Gepetto/EC/workerbee/approval_polling.py"
-# Layer: "Execution"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Beta"
-# Status: "Active"
-# Summary: >
-#   Blocking approval pollers for the two S1 governance waits behind an HTTP
-#   202: write approval (GET /ops/pending/{id}) and read-session approval
-#   (GET /ops/sessions/self/poll). Each returns an ApprovalDecision -- either a
-#   ready result dict, or REISSUE_ORIGINAL_CALL telling the caller to repeat the
-#   original tool call once (an approved read session is an entitlement token,
-#   not a cached operation). The poller never re-issues itself: no call back
-#   into the tool executor, so no cross-module recursion.
-# DocID: "wb-approvalpolling-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.WorkerBee.ResultEnvelope"
-#   - "Gepetto.EC.WorkerBee.ToolDecode"
-#   - "Gepetto.EC.WorkerBee.ToolResult"
-#   - "Gepetto.EC.Contracts.ToolFailureContract"
-#   - "Gepetto.EC.FileService.HttpAdapter"
-# DependsOn:
-#   - "pip:httpx2"
-# ---
-
 """
 Approval Polling
 

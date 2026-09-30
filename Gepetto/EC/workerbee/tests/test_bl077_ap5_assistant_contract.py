@@ -1,33 +1,4 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S5 BL-077 AP-5 Assistant Message Contract Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.WorkerBee.Tests.Bl077Ap5AssistantContract"
-# FilePath: "Gepetto/EC/workerbee/tests/test_bl077_ap5_assistant_contract.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Stabilizing"
-# Status: "Active"
-# Summary: >
-#   Tests for the BL-077 AP-5 assistant message contract: one shared normaliser
-#   for both append sites, substitute tool-call ids formed before the assistant
-#   message and reaching both messages, the guaranteed id/function.name/
-#   function.arguments field set, structural absence of positional matching,
-#   field-set symmetry between the two paths, Case 4 dropping unexecuted tool
-#   calls with a WARNING, unchanged degeneration accounting and abort ordering,
-#   and (BL-077 AP-7.1) finish_reason=="stop"-with-tool_calls no longer
-#   reporting FINAL_ANSWER: it falls through to Case 4 and the loop continues.
-# DocID: "s5-test-bl077-ap5-assistant-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.WorkerBee.WorkerLoop"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
-"""One shape for an assistant turn in the history (BL-077 AP-5)."""
+"""One shape for an assistant turn in the history."""
 
 import ast
 import copy

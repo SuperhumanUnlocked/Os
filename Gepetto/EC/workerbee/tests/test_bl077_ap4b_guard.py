@@ -1,33 +1,4 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S5 BL-077 AP-4b Pre-call Context Budget Guard Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.WorkerBee.Tests.Bl077Ap4bGuard"
-# FilePath: "Gepetto/EC/workerbee/tests/test_bl077_ap4b_guard.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Stabilizing"
-# Status: "Active"
-# Summary: >
-#   Tests for the AP-4b pre-call cascade: three branches driven directly across
-#   the full input range (the reduced band is only max_tokens - MIN_OUTPUT wide
-#   and a single capped tool result can jump it, so an integration run alone
-#   would not exercise it), exact branch boundaries, the anchored/anchor-less
-#   margin split, production of Termination.CONTEXT_LIMIT, the guard decision in
-#   the per-turn record, proof that the reduced budget is what reaches the
-#   client, and proof that no branch retries.
-# DocID: "s5-test-bl077-ap4b-guard-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.WorkerBee.ResultEnvelope"
-#   - "Gepetto.EC.WorkerBee.WorkerLoop"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
-"""The pre-call context budget cascade (BL-077 AP-4b)."""
+"""The pre-call context budget cascade."""
 
 import ast
 import inspect

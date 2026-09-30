@@ -1,21 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S0 Registry Store Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Registry"
-# FilePath: "Gepetto/EC/registry/tests/test_store.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Unit tests for RegistryStore: CRUD, status invariants, write isolation."
-# DocID: "d3e4f5a6b7c8901234567890123def01"
-# Visibility: "Visible"
-# Calls: ["Gepetto.EC.Registry"]
-# DependsOn: ["pip:pytest"]
-# ---
 """
 Unit tests for RegistryStore.
 

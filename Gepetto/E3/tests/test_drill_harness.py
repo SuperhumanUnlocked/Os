@@ -1,26 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Drill Harness Self-Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.E3.DrillHarnessTests"
-# FilePath: "Gepetto/E3/tests/test_drill_harness.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Proves each drill-harness builder constructs the state it claims, using read-only
-#   git, and proves the builders stay inside tmp_path without touching process cwd or
-#   environment.
-# DocID: "bl129-drill-harness-tests-v1"
-# Visibility: "Visible"
-# Calls: ["Gepetto.E3.DrillHarness"]
-# DependsOn: ["pytest"]
-# ---
-
 """Self-tests for the temp-repo drill harness."""
 
 from __future__ import annotations

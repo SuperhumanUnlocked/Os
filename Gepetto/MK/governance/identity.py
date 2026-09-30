@@ -1,28 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "MK Governance Identity/Topology Contract"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.MK.Governance.Identity"
-# FilePath: "Gepetto/MK/governance/identity.py"
-# Layer: "Data"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "1 - Draft"
-# Status: "Active"
-# Summary: >
-#   Identity/topology contract for MK governance (BL-062 AP-1). Pure types +
-#   pure validators: client-kind / binding-kind enums, the IdentityResolution
-#   result, client_id-format / binding_value / kind-consistency validators,
-#   and the atomic-create invariant. No DB access, no I/O — the store write
-#   lands in AP-3.
-# DocID: "bca6510a040000000000000000000000"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
-
 """Identity & client-topology contract for MK governance: enums, the
 ``IdentityResolution`` result, and pure validators (no DB access).
 

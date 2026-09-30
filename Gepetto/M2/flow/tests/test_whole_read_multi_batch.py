@@ -1,30 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Whole-file Multi-read Batch Pre-flight Tests"
-# DocType: "Test"
-# CodeType: "Tests"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Flow.OperationRouter.Tests.WholeReadMultiBatch"
-# FilePath: "Gepetto/M2/flow/tests/test_whole_read_multi_batch.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Stabilizing"
-# Status: "Active"
-# Summary: >
-#   BL-082 AP-4: fail-fast batch pre-flight for whole-file access_read_multi.
-#   Covers OperationRouter.preflight_whole_read_multi (per-file cap, aggregate
-#   vs BATCH_BYTE_CEILING, missing-file sizing) and the shared
-#   batch_preflight_body rejection-shape helper.
-# DocID: "bl082-ap4-batch-preflight-tests-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.M2.Flow.OperationRouter"
-#   - "Gepetto.M2.Flow.RoutedResults"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 from __future__ import annotations
 
 from unittest.mock import MagicMock

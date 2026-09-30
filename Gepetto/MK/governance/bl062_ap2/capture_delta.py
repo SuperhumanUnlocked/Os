@@ -1,31 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "BL-062 AP-2 Delta Apply Route"
-# DocType: "Code"
-# CodeType: "Script"
-# System: "Gepetto"
-# Component: "Gepetto.MK.Governance.Bl062Ap2"
-# FilePath: "Gepetto/MK/governance/bl062_ap2/capture_delta.py"
-# Layer: "Infrastructure"
-# Owner: "Mirko Kubin"
-# Maturity: "1 - Draft"
-# Status: "Active"
-# Summary: >
-#   Applies a client_bindings + workspace_root delta into a governance.db
-#   through the validated GovernanceTooling writers. NOT a runtime write
-#   surface. The BL-062 AP-2 Path-X capture/rehearsal/rebuild procedure that
-#   once produced such a delta from the Access service.yaml is retired: that
-#   file no longer exists (BL-132 AP-2A) and the v5->v6 rebuild it served is
-#   long completed.
-# DocID: "bca6510a050000000000000000000000"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.MK.Governance.Identity"
-#   - "Gepetto.MK.Governance.Tooling"
-#   - "Gepetto.Persistence"
-# DependsOn: []
-# ---
-
 """Apply a governance delta through the validated store writers.
 
 A *delta* is a plain dict carrying ``workspace_root`` (client_id -> path) and

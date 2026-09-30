@@ -1,29 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Lane Executor Shell Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.E3.DevTools.Tests.LaneExec"
-# FilePath: "Gepetto/E3/devtools/tests/test_lane_exec.py"
-# Layer: "Test"
-# Owner: "Mirko Kubin"
-# Status: "Active"
-# Summary: >
-#   Proves tools/lane-exec.ps1 runs -Command under one explicitly resolved
-#   PowerShell 7 - the only supported interpreter - blocks fail-closed when no 7
-#   is available, and leaves the canonical-Python PATH binding and child exit
-#   codes intact. Also proves the execution-context
-#   guard: a declared gate and lane, the basetemp map the wrapper owns -
-#   separated per lane AND privilege level so no two contexts share one - both
-#   directions of the lane/-NonPrimary consistency rule, and the refusal of
-#   every route that would let the caller choose the basetemp instead. Every
-#   case runs at whatever privilege the suite was launched with.
-#   Driven against disposable lane roots.
-# DocID: "devtools-tests-lane-exec-001"
-# Visibility: "Visible"
-# ---
-
 """Shell-resolution and execution-context guards for the lane executor wrapper."""
 
 import contextlib

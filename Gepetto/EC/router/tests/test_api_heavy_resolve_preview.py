@@ -1,32 +1,3 @@
-"""
----
-Header_Standard: "V1.4"
-Title: "S2 Heavy resolve-preview Endpoint Contract Test"
-DocType: "Code"
-CodeType: "Test"
-System: "Gepetto"
-Component: "Gepetto.EC.Router.Tests.TestApiHeavyResolvePreview"
-FilePath: "Gepetto/EC/router/tests/test_api_heavy_resolve_preview.py"
-Layer: "Test"
-Owner: "Mirko Kubin"
-Maturity: "2 - Stabilizing"
-Status: "Active"
-Summary: >
-  Endpoint contract test for POST /api/heavy/resolve-preview (BL-064 AP-4).
-  Pins the typed HeavyResolvePreviewResponse across all three agent states
-  (ok / agent_down / agent_error), all HTTP 200, disambiguated by `status`.
-  Includes a pass-through guard: the two opaque Device-Agent blocks survive
-  the S2 projection untouched. Only ui_schema.constraints.kv_cache_budget.allowed
-  reaches the operator (as the selector's allowed list); effective_launch is
-  internal data with no operator presentation.
-DocID: "bl064-ap4-test-resolve-preview-001"
-Visibility: "Visible"
-DependsOn:
-  - "pip:pytest"
-  - "pip:fastapi"
----
-"""
-
 from __future__ import annotations
 
 import pytest

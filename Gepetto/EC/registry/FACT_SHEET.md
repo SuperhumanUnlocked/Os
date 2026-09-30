@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S0 Service Registry — Fact Sheet"
-# DocType: "Spec"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Registry"
-# FilePath: "Gepetto/EC/registry/FACT_SHEET.md"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: "S0 Service Registry — DB+library for runtime profile data. LLM bootstrap reference."
-# DocID: "a0b1c2d3e4f5678901234567890abcde"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
-
 # S0 Service Registry — Fact Sheet
 
 **Component:** `Gepetto.EC.Registry`
@@ -658,8 +639,8 @@ writing to a database that is not the state root's Registry is the ordinary
 condition of every copy and every test. **The Registry write itself commits and
 stays committed**; the hook runs after the commit and never reports on it.
 
-Why it is not `ROOT_NOT_EXTERNAL`: that guard (`profiles/reconcile.py:279` →
-`state_root.py:199-233`) asks where the **state root** is, never where the
+Why it is not `ROOT_NOT_EXTERNAL`: that guard (`profiles/reconcile.py:250` →
+`state_root.py:173-207`) asks where the **state root** is, never where the
 **rows** came from. On any host with a real external state root — every
 productive host — it cannot fire for a temp database, and during BL-152 AP-1 a
 single `intake` run against a pytest-shaped temp DB published a one-profile
@@ -907,7 +888,7 @@ python -m Gepetto.EC.registry.cli update-instance <profile_id> \
 `--no-reconcile` on each write, then converge once at the end. Running
 `reconcile --all` before this step reports **`PROVISIONING_REQUIRED`**, not a
 hard refusal: `PROVISIONABLE_FIELDS` is `{port, kv_cache_budget_default,
-container_name}` (`profiles/contracts.py:271-275`). `container_name` was added
+container_name}` (`profiles/contracts.py:249-253`). `container_name` was added
 to that set precisely because the earlier two-field version did nothing on the
 one state a fresh host is guaranteed to be in — classification is
 all-or-nothing per client, and `container_name` is NULL alongside `port` after

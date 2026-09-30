@@ -1,20 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Dev-Lanes Dependency-Surface Matrix"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.E3.DevTools.Tests.DevLanesDependency"
-# FilePath: "Gepetto/E3/devtools/tests/test_dev_lanes_dependency.py"
-# Layer: "Test"
-# Owner: "Mirko Kubin"
-# Status: "Active"
-# Summary: >
-#   Named-branch dependency-contract verdicts for tools/dev-lanes.ps1.
-# DocID: "devtools-tests-dev-lanes-dependency-001"
-# Visibility: "Visible"
-# ---
-
 """Dependency-surface matrix against disposable git repositories."""
 
 import shutil

@@ -1,26 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Provisioning Classification Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Profiles.Tests"
-# FilePath: "Gepetto/EC/profiles/tests/test_provisioning.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   PROVISIONING_REQUIRED: a fresh host missing only
-#   per-host facts degrades (exit 2) instead of failing startup, while any real
-#   evidence gap stays REFUSED (exit 3). Neither reaches a device.
-# DocID: "2eaf0b1c2d3e456789012345678ef2ea"
-# Visibility: "Visible"
-# Calls: ["Gepetto.EC.Profiles", "Gepetto.EC.Registry"]
-# DependsOn: ["pip:pytest", "Gepetto.EC.Profiles", "Gepetto.EC.Registry"]
-# ---
-
 """The line between an ABSENCE and a DEFECT, and who fixes which.
 
 All three outcomes are a refused release and none reaches a device, so on the

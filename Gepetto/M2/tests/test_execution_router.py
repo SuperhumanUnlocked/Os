@@ -1,30 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "M2 Execution Router Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Tests.ExecutionRouter"
-# FilePath: "Gepetto/M2/tests/test_execution_router.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Unit tests for M2 execution routing: S0-based routing,
-#   fail-closed governance, model mismatch detection, /execute endpoint
-#   integration, thin router boundary.
-# DocID: "m2-test-execrouter-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.M2.Flow.ExecutionRouter"
-#   - "Gepetto.M2.Service"
-# DependsOn:
-#   - "pip:pytest"
-#   - "pip:fastapi"
-#   - "pip:httpx2"
-# ---
-
 """
 Tests for S0-based Execution Router
 

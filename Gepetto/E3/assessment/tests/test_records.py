@@ -1,23 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "E3 Assessment Qualification Record Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.E3.AssessmentQualificationRecordTests"
-# FilePath: "Gepetto/E3/assessment/tests/test_records.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Qualification record, tier fence, and normative test depth derivation tests."
-# DocID: "bl134-assessment-qualification-record-tests-v1"
-# Visibility: "Visible"
-# Calls: ["Gepetto.E3.AssessmentMeasurementRecords"]
-# DependsOn: ["pip:pytest"]
-# ---
-
 """Qualification record, tier fence, and normative test depth derivation tests."""
 
 from __future__ import annotations

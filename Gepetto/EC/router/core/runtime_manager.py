@@ -1,33 +1,6 @@
-"""
----
-Header_Standard: "V1.4"
-Title: "Runtime Manager for Heavy Slot Lifecycle"
-DocType: "Code"
-CodeType: "Component"
-System: "Gepetto"
-Component: "Gepetto.EC.Router.Core.RuntimeManager"
-FilePath: "Gepetto/EC/router/core/runtime_manager.py"
-Layer: "Orchestration"
-C4_Level: "Component"
-Owner: "Mirko Kubin"
-Maturity: "3 - Stable"
-Status: "Active"
-Summary: >
-  Manages Heavy Slot lifecycle with state machine, concurrency control,
-  health polling, and warmup. UI-state-machine layer enforces single-active
-  per client; backend allows multi-active per device.
-  Fire-and-forget status write-back to Registry DB.
-  Runtime lifecycle operations delegated to device-local Agent via HTTP
-  (AD-3.18). Agent2 HTTP helpers extracted to _agent_helpers.py.
-DocID: "runtime-manager-2925-001"
-Visibility: "Visible"
-Calls:
-  - "Gepetto.EC.Router.Core.AgentHelpers"
-  - "Gepetto.EC.Registry.Store"
-DependsOn:
-  - "pip:httpx2"
----
-
+"""Heavy Slot lifecycle manager: state machine, concurrency control, health
+polling and warmup, single-active per client in the UI layer, with lifecycle
+operations delegated to the device agent over HTTP.
 """
 
 import asyncio

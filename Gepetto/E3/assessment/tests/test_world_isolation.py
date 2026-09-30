@@ -1,23 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Assessment World Isolation Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.E3.AssessmentWorldIsolationTests"
-# FilePath: "Gepetto/E3/assessment/tests/test_world_isolation.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Run under the Assessment world's own interpreter: nothing it imports comes from the root venv, the root venv is not on its path, and pytest keeps the lane root as rootdir so node ids stay lane-relative."
-# DocID: "bl147-e3-assessment-world-isolation-v1"
-# Visibility: "Visible"
-# Calls: ["Gepetto.E3.Assessment"]
-# DependsOn: ["pip:pytest"]
-# ---
-
 """BL-147 AP-1b, design §5.1: the Assessment world, observed from inside it.
 
 These tests only mean something under `Gepetto/E3/assessment/.venv`, which is

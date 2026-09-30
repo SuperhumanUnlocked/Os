@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Baseline Import Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Registry.Tests"
-# FilePath: "Gepetto/EC/registry/tests/test_import_baseline.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Tests for the registry baseline restore (AP-1d) plus the write-surface guard + seed-refresh contract (AP-2b) (BL-054)."
-# DocID: "b1c2d3e4f5a6789012345678901bcd11"
-# Visibility: "Visible"
-# Calls: ["Gepetto.EC.Registry"]
-# DependsOn: ["Gepetto.EC.Registry", "Gepetto.Persistence"]
-# ---
 """
 Tests for ``cmd_import_baseline``.
 

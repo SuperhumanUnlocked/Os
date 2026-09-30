@@ -1,26 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "RegistryTooling Reconcile-Trigger Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Registry.Tests"
-# FilePath: "Gepetto/EC/registry/tests/test_tooling_reconcile_hook.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Trigger-seam contract (BL-050 AP-3, R14/D5/D10): every generator-relevant
-#   sanctioned write fires the reconcile hook exactly once and returns its
-#   result; irrelevant and no-op writes fire nothing; a raising hook is
-#   surfaced as REGISTRY_COMMITTED_PROFILE_SYNC_FAILED with the row committed.
-# DocID: "3b1b4c5d6e7f890123456789012ab3b1"
-# Visibility: "Visible"
-# Calls: ["Gepetto.EC.Registry", "Gepetto.EC.Profiles"]
-# DependsOn: ["pip:pytest", "Gepetto.EC.Registry", "Gepetto.EC.Profiles"]
-# ---
 """Trigger-seam contract for the five sanctioned generator-relevant writers.
 
 What is pinned here is the *seam*, not a reconciler: a spy hook records the

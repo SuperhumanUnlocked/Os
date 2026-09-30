@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Central Environment Guard"
-# DocType: "Code"
-# CodeType: "Library"
-# System: "Gepetto"
-# Component: "Gepetto.E3.DevTools.EnvGuard"
-# FilePath: "Gepetto/E3/devtools/env_guard.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Fingerprints a central uv environment (uv.lock hash + pyvenv.cfg + installed top-level names) so a parallel run can prove it mutated nothing. Read-only by construction."
-# DocID: "devtools-env-guard-001"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
 """Central-environment fingerprinting for the zero-mutation proof (AP-7/AP-10).
 
 Three signals, chosen because each catches a different kind of drift:

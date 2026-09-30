@@ -1,38 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S5 Tool Executor"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.EC.WorkerBee.ToolExecutor"
-# FilePath: "Gepetto/EC/workerbee/tool_executor.py"
-# Layer: "Execution"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Beta"
-# Status: "Active"
-# Summary: >
-#   Executes one tool call against the S1 Access Service over HTTP and projects
-#   the response into a worker result dict. Injects the governance client_id,
-#   discriminates the two HTTP 202 governance waits (read-session vs pending
-#   write) to the approval pollers, and owns the single bounded re-issue after an
-#   approved read session (allow_session_poll=False on the repeat). Non-2xx and
-#   local faults are typed through the decode + projection layers. Pure of the
-#   loop: does not import the worker-loop module.
-# DocID: "wb-toolexecutor-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.WorkerBee.ApprovalPolling"
-#   - "Gepetto.EC.WorkerBee.ToolResult"
-#   - "Gepetto.EC.WorkerBee.ToolDecode"
-#   - "Gepetto.EC.WorkerBee.ResultEnvelope"
-#   - "Gepetto.EC.WorkerBee.ToolSchema"
-#   - "Gepetto.EC.Contracts.ToolFailureContract"
-#   - "Gepetto.EC.FileService.HttpAdapter"
-# DependsOn:
-#   - "pip:httpx2"
-# ---
-
 """
 Tool Executor
 

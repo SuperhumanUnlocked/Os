@@ -1,34 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "MCP Manifest-Driven Pilot Tests (BL-090 AP-3a)"
-# DocType: "Test"
-# CodeType: "Tests"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.Tests.MCPManifestPilot"
-# FilePath: "Gepetto/EC/file_service/tests/test_mcp_manifest_pilot.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "1 - Emerging"
-# Status: "Active"
-# Summary: >
-#   AP-3a feasibility gate. Freezes the canonical MCP registration snapshot for
-#   all 15 tools (the byte-identical yardstick for AP-3b) and proves the pilot
-#   tool (access_read) can be registered manifest-driven (signature regenerated
-#   from the capability manifest) at byte-identical schema + behavioral parity.
-#   The snapshot preserves pydantic specifics verbatim (absent param
-#   descriptions, injected titles, default entries) -- it must NOT normalize
-#   them away.
-# DocID: "bl090-mcp-manifest-pilot-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.FileService.MCPAdapter"
-#   - "Gepetto.EC.Contracts.CapabilityManifest"
-# DependsOn:
-#   - "pip:pytest"
-#   - "pip:fastmcp"
-# ---
-
 """Canonical MCP baseline (all 15) + manifest-driven access_read pilot."""
 
 from __future__ import annotations
@@ -215,7 +184,7 @@ class _SpyAdapter:
 # are slated for removal. Reading through this map keeps the assertion on wire
 # truth while the Python-side spelling follows the SDK. The adapter needs no
 # equivalent change: it declares annotations as plain dicts keyed by the wire
-# names (mcp_adapter.py:102-110), which never touched the renamed attributes.
+# names (mcp_adapter.py:74-82), which never touched the renamed attributes.
 _ANNOTATION_FIELDS = {
     "title": "title",
     "readOnlyHint": "read_only_hint",
@@ -651,7 +620,7 @@ def test_axis_b_models_accept_the_richer_payload() -> None:
 #
 # Version-boundary tripwires, not schema tests -- the byte-level schema contract
 # is already held by the BASELINE yardstick above. They exist because the seam
-# registers through **meta (mcp_adapter.py:1073): an unknown or renamed kwarg
+# registers through **meta (mcp_adapter.py:1045): an unknown or renamed kwarg
 # there is forwarded, not rejected, so a silent behaviour change is the failure
 # mode this file has to make loud.
 # ============================================================================
@@ -676,7 +645,7 @@ def test_no_tool_declares_an_output_schema() -> None:
     """`output_schema=None` in _REGISTRATION_SETTINGS must still suppress it.
 
     Left to FastMCP, the `-> dict` return annotation derives an `outputSchema`
-    that no catalog entry declares (mcp_adapter.py:179-181). That kwarg reaches
+    that no catalog entry declares (mcp_adapter.py:151-153). That kwarg reaches
     FastMCP through **meta, so a rename would restore the derived schema
     silently -- this test is the thing that notices.
     """
@@ -693,7 +662,7 @@ def test_handler_runs_on_the_caller_thread() -> None:
 
     Access handlers reach SQLite-backed governance state through one
     process-static OperationRouter, so the serial execution model depends on
-    the handler running on the calling thread (mcp_adapter.py:182-186). Like
+    the handler running on the calling thread (mcp_adapter.py:154-158). Like
     output_schema this is passed via **meta and would fail silently.
     """
     import threading

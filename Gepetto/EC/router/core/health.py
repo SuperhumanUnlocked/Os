@@ -1,31 +1,5 @@
-"""
----
-Header_Standard: "V1.4"
-Title: "Router Health Probe System"
-DocType: "Code"
-CodeType: "Component"
-System: "Gepetto"
-Component: "Gepetto.EC.Router.Core.Health"
-FilePath: "Gepetto/EC/router/core/health.py"
-Layer: "Core"
-C4_Level: "Component"
-Owner: "Mirko Kubin"
-Maturity: "3 - Stable"
-Status: "Active"
-Summary: >
-  Health probe system for backends. Performs async HTTP probes with timeout,
-  retry logic (1 retry on timeout/connection errors only), and TTL-based caching.
-  Probes are non-blocking (async) to prevent blocking FastAPI event loop.
-  
-  /api/health returns cached results immediately, background refresh if stale.
-  Prevents slow /api/health responses blocking UI.
-DocID: "e5f67890abcdef1234567890a1b3c4d5"
-Visibility: "Visible"
-Calls:
-  - "httpx2.AsyncClient"
-DependsOn:
-  - "pip:httpx2"
----
+"""Async backend health probes with timeout, one retry on connection errors and
+TTL caching, so /api/health answers from cache and never blocks the event loop.
 """
 
 import asyncio

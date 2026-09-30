@@ -1,28 +1,3 @@
-"""
----
-Header_Standard: "V1.4"
-Title: "Router API Module"
-DocType: "Code"
-CodeType: "Module"
-System: "Gepetto"
-Component: "Gepetto.EC.Router.API"
-FilePath: "Gepetto/EC/router/api/__init__.py"
-Layer: "Presentation"
-C4_Level: "Component"
-Owner: "Mirko Kubin"
-Maturity: "3 - Stable"
-Status: "Active"
-Summary: >
-  FastAPI routes and models for Router service. Implements /api/models
-  and /api/health with UI compatibility.
-DocID: "90abcdef1234567890a1b2c3d4e5f6789"
-Visibility: "Visible"
-Calls: []
-DependsOn:
-  - "pip:fastapi"
----
-"""
-
 from .clients import (
     router as clients_router,
 )

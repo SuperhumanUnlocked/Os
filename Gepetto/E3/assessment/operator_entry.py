@@ -1,23 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "E3 Assessment Operator Entry"
-# DocType: "Code"
-# CodeType: "CLI"
-# System: "Gepetto"
-# Component: "Gepetto.E3.AssessmentOperatorEntry"
-# FilePath: "Gepetto/E3/assessment/operator_entry.py"
-# Layer: "Application"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Operator-safe executable entry for new or resumed V1 Assessment runs."
-# DocID: "bl052-assessment-operator-entry-v1"
-# Visibility: "Visible"
-# Calls: ["Gepetto.E3.AssessmentRunner"]
-# DependsOn: []
-# ---
-
 """Create or resume one V1 Assessment scope through the application runner."""
 
 from __future__ import annotations

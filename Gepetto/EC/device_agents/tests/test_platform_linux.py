@@ -1,23 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Linux Platform Seam Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.DeviceAgents"
-# FilePath: "Gepetto/EC/device_agents/tests/test_platform_linux.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Review"
-# Status: "Active"
-# Summary: "Seam tests for platform/linux: service_manager command construction (systemctl) and container_inspector docker-CLI parsing, all via an injected runner (zero real subprocess). Includes stdlib-platform shadow check."
-# DocID: "da-test-platform-linux-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.DeviceAgents"
-# DependsOn:
-#   - "pip:pytest"
-# ---
 import subprocess
 from unittest.mock import MagicMock
 

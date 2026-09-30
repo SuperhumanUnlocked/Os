@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Persistence Preflight Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.Persistence.Tests"
-# FilePath: "Gepetto/persistence/tests/test_preflight.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Tests for the preflight boot automat: all-DB classify+recover loop, aggregate exit 0/1, policy-fallback refusal (exit 3), panic-halt, dry-run no-mutation, and the no-reset-breaker surface (BL-054 B2)."
-# DocID: "a1b2c3d4e5f67890123456789abc1122"
-# Visibility: "Visible"
-# Calls: ["Gepetto.Persistence"]
-# DependsOn: ["Gepetto.Persistence"]
-# ---
 """
 Tests for ``cmd_preflight`` — the unattended boot-time automaton the
 Workbench launcher runs before any service starts.

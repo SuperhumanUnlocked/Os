@@ -1,33 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Tool Capability Manifest Tests"
-# DocType: "Test"
-# CodeType: "Tests"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Contracts.Tests.CapabilityManifest"
-# FilePath: "Gepetto/EC/contracts/tests/test_capability_manifest.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "1 - Emerging"
-# Status: "Active"
-# Summary: >
-#   Content + cross-layer drift guards for the production ToolCapability
-#   manifest (promoted from the former test-only _operation_manifest in
-#   test_adapter_parity). Asserts: field sourcing, JSON-Schema Phase-1 profile
-#   conformance, builder validation, catalog<->M2 action coverage + param
-#   agreement, and the mcp_hint<->ActionCategory consistency invariant. This
-#   test MAY import M2 (cross-layer checks live in tests, not in the leaf).
-# DocID: "bl090-test-capability-manifest-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.Contracts.CapabilityManifest"
-#   - "Gepetto.EC.Contracts.ToolCatalog"
-#   - "Gepetto.M2.Flow.ActionRegistry"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """Manifest content + cross-layer (catalog <-> M2 action_registry) drift guards."""
 
 from __future__ import annotations

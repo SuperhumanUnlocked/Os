@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "RegistryTooling Snapshot-Hook Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Registry.Tests"
-# FilePath: "Gepetto/EC/registry/tests/test_tooling_snapshot_hook.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Injection-contract tests for RegistryTooling's curation-snapshot hook (BL-054 B3-3): trigger fires once post-success, no-op writes do not, hook failure never blocks the write. Spy hook, pure in-memory."
-# DocID: "b3c3d2e4f5a6789012345678901b33c3"
-# Visibility: "Visible"
-# Calls: ["Gepetto.EC.Registry"]
-# DependsOn: ["Gepetto.EC.Registry"]
-# ---
 """
 Injection-contract tests for RegistryTooling's curation-snapshot hook (B3-3).
 

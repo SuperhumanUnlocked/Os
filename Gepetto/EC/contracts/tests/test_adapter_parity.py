@@ -1,31 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Adapter Parity Tests"
-# DocType: "Test"
-# CodeType: "Tests"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Contracts.Tests.AdapterParity"
-# FilePath: "Gepetto/EC/contracts/tests/test_adapter_parity.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Stabilizing"
-# Status: "Active"
-# Summary: >
-#   Drift guards for adapter inventories: MCP registration, HTTP FileOps routes,
-#   worker/MCP channel projection, and explicit Ops-route separation. The joined
-#   operation-manifest drift guards moved to test_capability_manifest.py when the
-#   manifest was promoted to production (BL-090 AP-1).
-# DocID: "bl069-adapter-parity-tests-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.Contracts.ToolCatalog"
-#   - "Gepetto.EC.FileService.MCPAdapter"
-#   - "Gepetto.EC.FileService.HttpEndpointsFileOps"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """Adapter inventory parity drift guards (MCP registration, HTTP routes, channels)."""
 
 from __future__ import annotations

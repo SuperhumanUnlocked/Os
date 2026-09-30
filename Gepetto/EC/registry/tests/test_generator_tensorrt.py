@@ -1,21 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "TensorRT-LLM Client Release Generator Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Registry.Tests"
-# FilePath: "Gepetto/EC/registry/tests/test_generator_tensorrt.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Tests for the TensorRT-LLM emitter: one projection per fact, argv/config disjointness, determinism, refusal, real-contract verification."
-# DocID: "e9f0a1b2c3d4567890123456789ef017"
-# Visibility: "Visible"
-# Calls: ["Gepetto.EC.Registry"]
-# DependsOn: ["pip:pytest", "pip:pyyaml"]
-# ---
 """
 TensorRT-LLM emitter tests.
 

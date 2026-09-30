@@ -1,23 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "E3 Assessment Baseline Store Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.E3.AssessmentBaselineStoreTests"
-# FilePath: "Gepetto/E3/assessment/tests/test_baseline_store.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Canonical JSONL, idempotency, conflict, binding, and query regressions."
-# DocID: "bl052-assessment-baseline-store-tests-v1"
-# Visibility: "Visible"
-# Calls: ["Gepetto.E3.AssessmentBaselineStore"]
-# DependsOn: ["pip:pytest"]
-# ---
-
 """Focused regressions for the Assessment baseline JSONL boundary."""
 
 from __future__ import annotations

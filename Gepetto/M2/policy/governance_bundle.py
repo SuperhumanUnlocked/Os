@@ -1,28 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "M2 Governance Bundle Assembly"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Policy.GovernanceBundle"
-# FilePath: "Gepetto/M2/policy/governance_bundle.py"
-# Layer: "Orchestration"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Assembles the governance bundle that M2 passes inline to S5 (AD-3.6).
-#   Merges S0 Registry identity with MK governance overlay
-#   into a single dict for the S5 /run request body.
-#   Worker-governance fields read directly from RuntimeInstance columns.
-# DocID: "m2-govbundle-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.M2.Policy.WorkerPolicy"
-# DependsOn: []
-# ---
-
 """M2 assembles the bundle at routing time; S5 does NOT call back to M2 for
 governance data. Worker-governance fields (worker_status, default_max_tokens,
 default_temperature, worker_context_limit) read directly from RuntimeInstance

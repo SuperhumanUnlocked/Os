@@ -1,21 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Live ProArt Smoke Test"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.Epoptis.DependencyReporting.LiveTests"
-# FilePath: "Gepetto/Epoptis/dependency_reporting/live_tests/test_live_smoke.py"
-# Layer: "Validation"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "One live run against the real host proving the report succeeds, that all three worlds are observed with three checks each, and that all nineteen fingerprinted surfaces are byte-identical before and after."
-# DocID: "38fd44ad0a429d41771558ecd18ed8d6"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
 """The live smoke.
 
 A dependency reporter is exactly the kind of tool that could quietly mutate the

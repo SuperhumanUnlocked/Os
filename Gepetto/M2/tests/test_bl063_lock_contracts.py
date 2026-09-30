@@ -1,26 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "BL-063 AP-1 characterization locks (result-GET boundary)"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Tests.Bl063LockContracts"
-# FilePath: "Gepetto/M2/tests/test_bl063_lock_contracts.py"
-# Layer: "Domain"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Stabilizing"
-# Status: "Active"
-# Summary: >
-#   Two BL-063 protected contracts at the M2 result-GET boundary: (3) anti-IDOR
-#   byte-identity of the 'unknown' response at the SERIALIZED level (absent row vs
-#   foreign-slot row produce the same wire bytes, not merely equal dicts) — a
-#   standing lock; and the AP-7 inversion of the former legacy-read lock: a
-#   corr-<12hex> id now hard-rejects (400 CORRELATION_INVALID) with no exact-read.
-#   Contracts 1/2/4 are locked elsewhere (see BL-063 concept D15 map).
-# DocID: "bl063-ap1-test-lock-contracts-001"
-# Visibility: "Visible"
-# ---
-
 """BL-063 result-GET locks — anti-IDOR bytes + AP-7 legacy retirement."""
 
 import json

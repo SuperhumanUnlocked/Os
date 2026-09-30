@@ -1,26 +1,4 @@
 #!/usr/bin/env bash
-# ---
-# Header_Standard: "V1.4"
-# Title: "On-Target Bundle Activation Script"
-# DocType: "Code"
-# CodeType: "Script"
-# System: "Gepetto"
-# Component: "Gepetto.EC.DeviceAgents"
-# FilePath: "Gepetto/EC/device_agents/deploy/remote/activate.sh"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Review"
-# Status: "Active"
-# Summary: "On-target activation (D-4 contract). --mode full: lock, idempotency short-circuit, validate, stage, venv, atomic dual-symlink flip, health-gated activation with rollback. --mode profiles: the same lock/stage/flip/rollback machinery over the profiles part alone -- no agent_current, no uv sync, no systemctl -- verified through the live agent (/info profile_bundle_id + /resolve). Runs entirely on the device; AP-5 invokes it via one ssh call."
-# DocID: "da-activate-001"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn:
-#   - "system:systemctl"
-#   - "system:flock"
-# ---
-#
 # Exit codes:
 #   0  OK | UNCHANGED        (stdout token distinguishes success vs no-op)
 #   10 VALIDATION_FAILED

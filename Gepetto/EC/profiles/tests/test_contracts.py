@@ -1,26 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Profile Contract Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Profiles.Tests"
-# FilePath: "Gepetto/EC/profiles/tests/test_contracts.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   The trigger seam's vocabulary: ClientSyncStatus stays in step with the
-#   deploy port's D8 classes, the aggregate and leg vocabularies stay apart,
-#   and a returned report cannot be edited after the fact.
-# DocID: "0c8d9e0f1a2b345678901234567cd0c8"
-# Visibility: "Visible"
-# Calls: ["Gepetto.EC.Profiles", "Gepetto.EC.DeviceAgents"]
-# DependsOn: ["pip:pytest", "Gepetto.EC.Profiles"]
-# ---
-
 """The vocabulary, and the one drift that would break the reconciler silently.
 
 `reconcile_client` converts the deploy port's status **verbatim**:

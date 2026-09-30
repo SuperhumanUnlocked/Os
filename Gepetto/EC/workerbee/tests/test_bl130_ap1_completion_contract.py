@@ -1,33 +1,4 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S5 BL-130 AP-1 Completion Contract Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.WorkerBee.Tests.Bl130Ap1CompletionContract"
-# FilePath: "Gepetto/EC/workerbee/tests/test_bl130_ap1_completion_contract.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Stabilizing"
-# Status: "Active"
-# Summary: >
-#   Tests for the BL-130 AP-1 completion contract: the nine-shape partial-tail
-#   classification battery (prose, open think, closed pair then prose, mixed,
-#   cut inside the closing tag, mid-tag cut, multiple closed pairs, a
-#   newline-spanning block, and no content), the budget-cut comparator with
-#   both tie-breaks and its turn count, absence of the summary when no turn was
-#   reduced, and the Case 3 wiring that reports the fragment while leaving
-#   final_answer None.
-# DocID: "s5-test-bl130-ap1-completion-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.WorkerBee.ResultEnvelope"
-#   - "Gepetto.EC.WorkerBee.WorkerLoop"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
-"""The fragment and the cut are reported, never promoted (BL-130 AP-1)."""
+"""The fragment and the cut are reported, never promoted."""
 
 import ast
 import inspect

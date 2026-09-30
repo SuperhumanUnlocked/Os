@@ -1,23 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Device Agent Bundle Build Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.DeviceAgents"
-# FilePath: "Gepetto/EC/device_agents/tests/test_build.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Review"
-# Status: "Active"
-# Summary: "Tests for the deploy build subcommand: real-target build + hash verification, pairing-gate refusal (fake target), version defaults/overrides, manifest determinism, and AP-5 stub refusal."
-# DocID: "da-test-build-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.DeviceAgents"
-# DependsOn:
-#   - "pip:pytest"
-# ---
 import datetime
 import json
 import tarfile
@@ -218,7 +198,7 @@ def test_version_defaults(tmp_path, release_dir):
     assert summary["bundle_version"] == "2026.07.11.1"
     assert summary["agent_version"] == __version__
     # A FULL bundle ships the agent it was built with, so its floor is that
-    # agent (build.py:311) — self-consistent, and it moves with __version__.
+    # agent (build.py:286) — self-consistent, and it moves with __version__.
     # The DEFAULT_MIN_AGENT_VERSION floor is the profiles-only one, and it is
     # deliberately NOT the paired agent: see test_profiles_bundle_round_trip,
     # which still asserts 1.0.8 because profiles do not require a 1.0.9 agent.

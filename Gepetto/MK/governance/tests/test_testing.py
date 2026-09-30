@@ -1,26 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "MK Governance Test-DB Factory Tests"
-# DocType: "Test"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.MK.Governance.Tests.Testing"
-# FilePath: "Gepetto/MK/governance/tests/test_testing.py"
-# Layer: "Test"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Contract tests for make_test_governance_db. Pins the
-#   workspace_root resolution heuristic for SlotActivation: explicit
-#   activation value wins, else default applies to bound slots only.
-# Version: "1.0.0"
-# DocID: "test-mk-governance-testing-001"
-# Visibility: "Visible"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """Contract tests for the MK governance test-DB factory. Scope: workspace_root resolution heuristic (other fields covered indirectly by repo fixtures)."""
 
 from __future__ import annotations

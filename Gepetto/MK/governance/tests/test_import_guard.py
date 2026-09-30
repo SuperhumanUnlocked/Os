@@ -1,30 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "MK Governance Import-Guard Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.MK.Governance.Tests"
-# FilePath: "Gepetto/MK/governance/tests/test_import_guard.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Mechanical architecture verification: Gepetto/EC/router/** must
-#   never import GovernanceTooling. S2 is not the actor that writes
-#   trust/boundary state — those come from S1/Ops endpoints. The
-#   guard substitutes for a missing class-level boundary
-#   (GovernanceTooling stays one class; Import-Guard provides
-#   equivalent mechanical isolation).
-# DocID: "bca6510a100000000000000000000000"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """Import-guard tests for MK governance.
 
 What this guard enforces:

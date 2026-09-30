@@ -1,24 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Binding + Unit Template Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.DeviceAgents"
-# FilePath: "Gepetto/EC/device_agents/tests/test_binding.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Review"
-# Status: "Active"
-# Summary: "Tests for the deployment binding loader (happy, defaults applied, each mandatory-missing named error, unknown target, missing file), the client_id-keyed enumeration (BL-050 AP-3: keying, duplicate rejection, same validation as load, shared default path on the state root) and systemd unit rendering (full render, no brace residue, exact env lines)."
-# DocID: "da-test-binding-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.DeviceAgents"
-# DependsOn:
-#   - "pip:pytest"
-#   - "pip:pyyaml"
-# ---
 import pytest
 import yaml
 from yaml.constructor import ConstructorError

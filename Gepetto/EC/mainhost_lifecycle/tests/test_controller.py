@@ -1,24 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "MainHost Lifecycle Controller Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.MainHostLifecycle.Tests.Controller"
-# FilePath: "Gepetto/EC/mainhost_lifecycle/tests/test_controller.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Controller decisions: presence/ownership projection from port evidence,
-#   mutation gates, and the post-reclaim re-observation requirement.
-# DocID: "ec-mainhost-lifecycle-test-controller-001"
-# Visibility: "Visible"
-# Calls: ["Gepetto.EC.MainHostLifecycle.Controller"]
-# DependsOn: ["pip:pytest"]
-# ---
-
 from __future__ import annotations
 
 import pytest

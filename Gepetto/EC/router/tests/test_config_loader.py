@@ -1,31 +1,3 @@
-"""
----
-Header_Standard: "V1.4"
-Title: "Config Loader Tests"
-DocType: "Test"
-System: "Gepetto"
-Component: "Gepetto.EC.Router.ConfigLoaderTests"
-FilePath: "Gepetto/EC/router/tests/test_config_loader.py"
-Layer: "Validation"
-C4_Level: "Component"
-Owner: "Mirko Kubin"
-Maturity: "3 - Stable"
-Status: "Active"
-Summary: >
-  Tests for the Router configuration loader. Pins the delivered contract:
-  MainHost bind host/port and the Access CORS origin come from typed Gepetto
-  config, retired ROUTER_* ENV and YAML runtime.host/runtime.port fail loud
-  without leaking values, and the runtime target projects only the address.
-DocID: "def1234567890a1b2c3d4e5f67890abcd"
-Visibility: "Visible"
-Calls:
-  - "Gepetto.EC.Router.ConfigLoader"
-  - "Gepetto.EC.Router.ConfigSchema"
-DependsOn:
-  - "pip:pytest"
----
-"""
-
 import json
 import os
 

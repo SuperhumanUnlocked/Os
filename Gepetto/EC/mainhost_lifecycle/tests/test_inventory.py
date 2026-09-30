@@ -1,25 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "MainHost Lifecycle Inventory Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.MainHostLifecycle.Tests.Inventory"
-# FilePath: "Gepetto/EC/mainhost_lifecycle/tests/test_inventory.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   SERVICE_FACTS remains the sole managed inventory; lifecycle facts are
-#   present for the five Workbench services and do not admit Heavy, Ollama or
-#   Device Agent.
-# DocID: "ec-mainhost-lifecycle-test-inventory-001"
-# Visibility: "Visible"
-# Calls: ["Gepetto.EC.Bootstrap.Facts"]
-# DependsOn: ["pip:pytest"]
-# ---
-
 from __future__ import annotations
 
 import pytest

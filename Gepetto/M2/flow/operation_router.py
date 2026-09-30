@@ -1,34 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Operation Router - Filesystem Operation Routing"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Flow.OperationRouter"
-# FilePath: "Gepetto/M2/flow/operation_router.py"
-# Layer: "Orchestration"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Stabilizing"
-# Status: "Active"
-# Summary: >
-#   Routing node for filesystem operations from wire adapters
-#   (MCP, HTTP). Consumes AccessService.check_access as policy
-#   contract, dispatches to FileOperations, orchestrates
-#   ConfirmationHub for write approvals. Transport-neutral.
-#   route_read covers 6 read actions + edit_dry_run; route_write
-#   covers write/append/delete, edit and the two-endpoint move. Result DTOs + vocabulary
-#   live in routed_results.
-# DocID: "bl058-op-router-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.FileService.Core"
-#   - "Gepetto.EC.FileService.FileOps"
-#   - "Gepetto.M2.Flow.ConfirmationHub"
-# DependsOn:
-#   - "Gepetto.M2.Flow.RoutedResults"
-# ---
-
 """Operation Router.
 
 Contract: the Hub receives action='edit' verbatim; the WriteExecutor

@@ -1,27 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "File Service Per-Call Sanity Bounds"
-# DocType: "Code"
-# CodeType: "Contract"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.Bounds"
-# FilePath: "Gepetto/EC/file_service/bounds.py"
-# Layer: "Contract"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Adapter-level per-call sanity bounds. The five model-facing INPUT limits
-#   (MAX_DEPTH, MAX_RESULTS, CONTEXT_LINES, PATHS_LEN, LINES) are DECLARED in
-#   Gepetto.EC.Contracts.Domains.FileOps and re-exported here (BL-122 AP-2,
-#   D5); the OUTPUT/safety caps below are still defined here.
-# Version: "0.2.0"
-# DocID: "6f0f4c91dba54b4d91f7de8b26d61d2d"
-# Visibility: "Visible"
-# DependsOn:
-#   - "Gepetto.EC.Contracts.Domains.FileOps"
-# ---
-
 """Adapter-level per-call sanity bounds.
 
 Two kinds of value live under this name, and only one of them is defined here:

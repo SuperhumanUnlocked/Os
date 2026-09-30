@@ -1,36 +1,8 @@
 <#
----
-Header_Standard: "V1.4"
-Title: "Gepetto Workbench Smoke Test"
-DocType: "Code"
-CodeType: "Script"
-System: "Gepetto"
-Component: "Gepetto.Test.SmokeTest"
-FilePath: "Gepetto/smoke_test.ps1"
-Layer: "Test"
-C4_Level: "Component"
-Owner: "Mirko Kubin"
-Created_Date: "2026-03-03"
-Maturity: "2 - Draft"
-Status: "Active"
-Summary: >
-  Automated smoke test for Gepetto Workbench portability validation.
-  Reads hosts/ports from Config Layer (runtime.json + local + ENV),
-  then checks all health endpoints. Designed for rename test matrix.
-Version: "1.0.0"
-DocID: "smoke-test-ps1-2026-0303-001"
-Visibility: "Visible"
-Calls: []
-DependsOn:
-  - "file:Gepetto/config/loader.py"
-  - "file:Gepetto/config/runtime.json"
-Phase: "2.10.7"
-Contract: "Portability Contract rule 8 (health-checkable), Section 9 (Validation)"
----
-
 Purpose: Automated health check smoke test reading all values from Config Layer.
 Run: .\smoke_test.ps1 from BundleRoot (Gepetto\) while Workbench is running.
-Requires: Running Workbench (all 3 services), Python venv with config loader.
+Requires: Running Workbench (all 5 managed services: access, router, m2,
+          workerbee, caddy), Python venv with config loader.
 Exit Code: 0 = all passed, 1 = failures detected.
 #>
 
@@ -78,18 +50,23 @@ if (-not (Test-Path $VenvPython)) {
     exit 1
 }
 
-# Load merged config via Python loader
-$ConfigJson = & $VenvPython -c @"
+# Load the typed runtime config through the loader and serialize it with the
+# owner's own JSON projection (RuntimeConfig.as_context()). load_config()
+# returns a typed RuntimeConfig, not a dict, and the script never merges
+# config sources itself. -B keeps bytecode out of the repo.
+$ConfigOutput = & $VenvPython -B -c @"
 import json, sys
-sys.path.insert(0, r'$BundleRoot')
-from config.loader import load_config
-cfg = load_config()
-print(json.dumps(cfg))
+sys.path.insert(0, r'$RepoRoot')
+from Gepetto.config.loader import load_config
+print(json.dumps(load_config().as_context()))
 "@ 2>&1
+$LoaderExit = $LASTEXITCODE
+# stderr (warnings) must not reach the JSON parser.
+$ConfigJson = ($ConfigOutput | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] }) -join "`n"
 
-if ($LASTEXITCODE -ne 0) {
+if ($LoaderExit -ne 0) {
     Write-Host "[FATAL] Config loader failed:" -ForegroundColor Red
-    Write-Host $ConfigJson -ForegroundColor Red
+    Write-Host ($ConfigOutput -join "`n") -ForegroundColor Red
     exit 1
 }
 
@@ -105,6 +82,10 @@ $AccessHost  = $Config.services.access.host
 $AccessPort  = $Config.services.access.port
 $RouterHost  = $Config.services.router.host
 $RouterPort  = $Config.services.router.port
+$M2Host      = $Config.services.m2.host
+$M2Port      = $Config.services.m2.port
+$WorkerHost  = $Config.services.workerbee.host
+$WorkerPort  = $Config.services.workerbee.port
 $CaddyHost   = $Config.services.caddy.host
 $CaddyPort   = $Config.services.caddy.port
 
@@ -120,6 +101,8 @@ Write-Host ""
 Write-Host "  BundleRoot:  $BundleRoot" -ForegroundColor Gray
 Write-Host "  Access:      ${AccessHost}:${AccessPort}" -ForegroundColor Gray
 Write-Host "  Router:      ${RouterHost}:${RouterPort}" -ForegroundColor Gray
+Write-Host "  M2:          ${M2Host}:${M2Port}" -ForegroundColor Gray
+Write-Host "  WorkerBee:   ${WorkerHost}:${WorkerPort}" -ForegroundColor Gray
 Write-Host "  Caddy:       ${CaddyHost}:${CaddyPort}" -ForegroundColor Gray
 Write-Host ""
 
@@ -201,6 +184,19 @@ Test-Endpoint `
     -ExpectField "status" `
     -ExpectValues @("ok")
 
+Test-Endpoint `
+    -Name "M2 Service direct" `
+    -Url "http://${M2Host}:${M2Port}/health" `
+    -ExpectField "status" `
+    -ExpectValues @("healthy")
+
+# WorkerBee is not Caddy-exposed: M2 is its only entry point.
+Test-Endpoint `
+    -Name "WorkerBee direct" `
+    -Url "http://${WorkerHost}:${WorkerPort}/health" `
+    -ExpectField "status" `
+    -ExpectValues @("healthy")
+
 Write-Host ""
 Write-Host "  Caddy proxy endpoints:" -ForegroundColor White
 
@@ -216,6 +212,12 @@ Test-Endpoint `
     -Url "http://${CaddyHost}:${CaddyPort}/router/api/health" `
     -ExpectField "status" `
     -ExpectValues @("healthy", "degraded", "stopped")
+
+Test-Endpoint `
+    -Name "M2 via Caddy" `
+    -Url "http://${CaddyHost}:${CaddyPort}/m2/health" `
+    -ExpectField "status" `
+    -ExpectValues @("healthy")
 
 Test-Endpoint `
     -Name "UI via Caddy" `

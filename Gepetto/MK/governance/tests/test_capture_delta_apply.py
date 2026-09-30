@@ -1,31 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "capture_delta.apply_delta Route Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.MK.Governance.Tests"
-# FilePath: "Gepetto/MK/governance/tests/test_capture_delta_apply.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "1 - Draft"
-# Status: "Active"
-# Summary: >
-#   BL-062 AP-7 Find 2: unit coverage for the apply_delta ->
-#   replace_active_client_bindings route. Closes the gap where the AP-3.5a
-#   kind-check bug stayed pytest-green because no unit test drove apply_delta
-#   (only the live rehearse caught it). Includes the external-ip_allowlist
-#   transitional case that a resurrected kind-check would break.
-# DocID: "bca6510a150000000000000000000000"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.MK.Governance.Bl062Ap2.CaptureDelta"
-#   - "Gepetto.MK.Governance.Store"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 from __future__ import annotations
 
 import pytest

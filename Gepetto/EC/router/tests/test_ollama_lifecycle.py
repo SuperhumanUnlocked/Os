@@ -1,27 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Ollama Lifecycle Endpoint Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Router.Tests.OllamaLifecycle"
-# FilePath: "Gepetto/EC/router/tests/test_ollama_lifecycle.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Tests for Ollama lifecycle endpoints (start/stop/status).
-#   Verifies thin Agent2 proxies, error handling, and 503 on unreachable.
-# DocID: "test-ollama-lifecycle-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.Router.API.Ollama"
-# DependsOn:
-#   - "pip:pytest"
-#   - "pip:httpx2"
-# ---
-
 """S2 Ollama lifecycle endpoints:
   - POST /api/ollama/start  -> persist desired='running' (S2-owned), then
                                Agent2 /runtime/ollama/start

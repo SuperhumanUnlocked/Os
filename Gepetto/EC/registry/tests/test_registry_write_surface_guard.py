@@ -1,27 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "EC Registry Write-Surface Guard Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Registry.Tests"
-# FilePath: "Gepetto/EC/registry/tests/test_registry_write_surface_guard.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   write-surface guard: each raw RegistryStore write method may be
-#   called in production only from its sanctioned origin(s); the registry write
-#   modules stay decoupled from seed-export (seed-refresh contract).
-# DocID: "28d9e0f1234567890123456789012cde"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """Write-surface guard for RegistryStore raw mutators.
 
 Static AST drift-sensor with *per-method* sanctioned origins, because the raw

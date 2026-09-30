@@ -1,31 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "E3 Comms Harness Battery Runner"
-# DocType: "Code"
-# CodeType: "CLI"
-# System: "Gepetto"
-# Component: "Gepetto.E3.CommsHarness.RunBattery"
-# FilePath: "Gepetto/E3/comms_harness/run_battery.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Runs the BL-123 E3 battery sequentially against one model: preconditions,
-#   root-agnostic placeholder substitution against the live internal_2
-#   governance root, model load, 12 tasks each on fresh scratch, model stop,
-#   summary. Persists every /execute response body unmodified -- the M2 result
-#   store keeps no diagnostics and expires in 1 h, so these files are the only
-#   evidence the campaign ever has.
-# DocID: "gepetto-e3-commsharness-runbattery-v1"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.E3.CommsHarness.Capture"
-# DependsOn:
-#   - "pip:httpx2"
-# ---
-
 """BL-123 campaign runner (AP-2 baseline / AP-5 validation).
 
 Sequential by necessity, not by preference: S5 runs the worker loop directly on

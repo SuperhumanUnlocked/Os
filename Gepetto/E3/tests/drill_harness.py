@@ -1,29 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Lane Lifecycle Drill Harness"
-# DocType: "Code"
-# CodeType: "Library"
-# System: "Gepetto"
-# Component: "Gepetto.E3.DrillHarness"
-# FilePath: "Gepetto/E3/tests/drill_harness.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Disposable temp-repo fixture builders for the lane-lifecycle drills:
-#   bare origin + seeded master, lane branches with correct/wrong/absent upstream,
-#   behind-upstream and stale-target states, out-of-band remote-ref advance,
-#   control-state JSON in the git common dir, a collectible provider stub so a real
-#   T3 batch can execute, and the elevated-shell stand-in a drill cannot open for
-#   itself. Every path stays under tmp_path.
-# DocID: "bl129-drill-harness-v1"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: ["pytest", "psutil"]
-# ---
-
 """Disposable git universes for lane-lifecycle drills.
 
 Containment is structural, not policed: every path this module *writes* is derived

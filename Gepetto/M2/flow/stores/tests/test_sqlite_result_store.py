@@ -1,28 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "SQLiteResultStore Unit Tests (BL-103 AP-2)"
-# DocType: "Test"
-# CodeType: "Tests"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Flow.Stores.SQLiteResultStore.Tests"
-# FilePath: "Gepetto/M2/flow/stores/tests/test_sqlite_result_store.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Stabilizing"
-# Status: "Active"
-# Summary: >
-#   Store-level tests for SQLiteResultStore over a freshly-migrated access.db
-#   (migration 005): composite PK isolation, upsert re-arm, complete()
-#   idempotency + fail-open insert, composite get() with derived is_expired,
-#   expire_overdue selectivity + log-and-return on failure, and UTC ISO-8601
-#   round-trip. Time is controlled via the now_utc seam — no sleeps, no live DB.
-# DocID: "e1f2a3b4c5d6789012345678901234ef"
-# Visibility: "Visible"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """SQLiteResultStore unit tests."""
 
 import sqlite3

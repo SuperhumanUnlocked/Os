@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "SQLite Connection Helper for M2 Identity Stores"
-# DocType: "Code"
-# CodeType: "Library"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Identity"
-# FilePath: "Gepetto/M2/identity/stores/_sqlite_conn.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: "Shared sqlite3 connection context manager for the two SQLite identity stores."
-# DocID: "b2c3d4e5f6a78901234567890abcde01"
-# Visibility: "Internal"
-# Calls: []
-# DependsOn: []
-# ---
 """Shared SQLite connection context manager for the M2 identity stores.
 
 Single definition of the connection profile that SQLiteSessionStore and

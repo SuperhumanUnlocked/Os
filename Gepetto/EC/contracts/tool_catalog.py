@@ -1,32 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Tool Catalog"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Contracts.ToolCatalog"
-# FilePath: "Gepetto/EC/contracts/tool_catalog.py"
-# Layer: "Contract"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Stabilizing"
-# Status: "Active"
-# Summary: >
-#   Single neutral source of model-facing tool semantics + per-channel text.
-#   One entry per tool carries channel membership (worker/mcp), the worker
-#   schema description + parameters, and the MCP docstring. The two adapters
-#   PROJECT from here; the catalog is never sent to a model. Parameter schemas
-#   additionally declare machine-readable constraints (numeric/array-length
-#   bounds, enum) whose VALUES are imported from the contracts domain module
-#   -- never re-typed here (BL-122 AP-3). Imports only that sibling contract
-#   leaf; no domain-layer import (BL-026 leaf discipline preserved).
-# DocID: "bl026-tool-catalog-001"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn:
-#   - "Gepetto.EC.Contracts.Domains.FileOps"
-# ---
-
 """Tool catalog -- one semantics, two channel projections.
 
 The worker channel (local LLMs via the S1 HTTP tools) exposes 16 tools; the

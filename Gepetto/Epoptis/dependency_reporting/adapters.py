@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Upstream Version Adapters"
-# DocType: "Code"
-# CodeType: "Library"
-# System: "Gepetto"
-# Component: "Gepetto.Epoptis.DependencyReporting.Adapters"
-# FilePath: "Gepetto/Epoptis/dependency_reporting/adapters.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Manager-native upstream lookups dispatched by latest_source scheme, each degrading to a typed observation_status rather than failing the run, so an incomplete observation always states why it is incomplete."
-# DocID: "179f2c3594571d8ceea00f4749b6eaa4"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
 """Upstream adapters, one per ``latest_source`` scheme.
 
 Two rules shape every adapter here.

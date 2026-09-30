@@ -1,25 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "HTTP Adapter Dependencies"
-# DocType: "Code"
-# CodeType: "Service"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.HttpDeps"
-# FilePath: "Gepetto/EC/file_service/adapters/http_deps.py"
-# Layer: "Presentation"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Dependency injection for FastAPI endpoints.
-#   Central access to app.state for testability.
-# Version: "1.0.0"
-# DocID: "d4e5f6a789012345678901abcdef1234"
-# Visibility: "Visible"
-# DependsOn:
-#   - "pip:fastapi"
-# ---
-
 """Depends-compatible accessors for app.state components — keeps routers
 testable and avoids wildcard app.state access.
 """

@@ -1,28 +1,4 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "MainHost Lifecycle Authority"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.EC.MainHostLifecycle"
-# FilePath: "Gepetto/EC/mainhost_lifecycle/__init__.py"
-# Layer: "Execution"
-# C4_Level: "Container"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Bounded MainHost lifecycle authority for the five Workbench services:
-#   typed observation, one reclaimable mutation guard, pure controller
-#   decisions, measured Windows leaf control, and one operation API for
-#   START, STATUS, STOP and RESTART.
-# DocID: "ec-mainhost-lifecycle-pkg-001"
-# Visibility: "Visible"
-# Calls: ["Gepetto.EC.Bootstrap.Facts"]
-# DependsOn: []
-# ---
-
-"""MainHost lifecycle authority (BL-145).
+"""MainHost lifecycle authority.
 
 Managed scope is exactly the identities in `SERVICE_FACTS`. Typed state, the
 single mutation guard, controller decisions, Windows leaf control, and the

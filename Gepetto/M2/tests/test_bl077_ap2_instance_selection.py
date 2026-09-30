@@ -1,33 +1,4 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "BL-077 AP-2 — runtime-instance selection tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Tests.Bl077Ap2InstanceSelection"
-# FilePath: "Gepetto/M2/tests/test_bl077_ap2_instance_selection.py"
-# Layer: "Domain"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Stabilizing"
-# Status: "Active"
-# Summary: >
-#   Tests for M2's runtime-instance selection: canonical RUNNING-first
-#   comparison, runtime priority as second criterion, runtime_profile_id as a
-#   deterministic third, and the explicit no-RUNNING-instance behaviour
-#   (best-available is selected, never refused; the caller distinguishes it via
-#   is_running). Includes a regression test pinning that the forbidden lowercase
-#   status can never satisfy the running check, and an /execute integration test
-#   proving RUNNING-first outranks runtime priority end-to-end.
-# DocID: "bl077-ap2-test-selection-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.M2.Service"
-# DependsOn:
-#   - "pip:pytest"
-#   - "pip:fastapi"
-# ---
-
-"""Selection of the runtime_instances row /execute routes on (BL-077 AP-2)."""
+"""Selection of the runtime_instances row /execute routes on."""
 
 import json
 from types import SimpleNamespace

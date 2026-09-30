@@ -1,23 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "E3 Inspect Assessment Adapter Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.E3.InspectAssessmentAdapterTests"
-# FilePath: "Gepetto/E3/assessment/tests/test_inspect_adapter.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Focused execution-boundary, Inspect projection, and failure proofs."
-# DocID: "bl052-inspect-assessment-adapter-tests-v1"
-# Visibility: "Visible"
-# Calls: ["Gepetto.E3.InspectAssessmentAdapter"]
-# DependsOn: ["pip:pytest", "pip:inspect-ai"]
-# ---
-
 from __future__ import annotations
 
 import asyncio

@@ -1,28 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "M2 Unified Profiles API Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Tests.ProfilesAPI"
-# FilePath: "Gepetto/M2/tests/test_profiles_api.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Unit tests for M2 GET /api/profiles — unified profile view.
-#   Tests Registry + MK governance merge, 3 coverage states, capabilities
-#   from S0, worker readiness, sorted output, not_deployed handling.
-#   BL-030: s5_online passed as bool (caller does async check).
-# DocID: "m2-test-profiles-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.M2.Service._build_profiles_from_registry"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """
 Tests for Phase 3.1 — Unified Profiles API (Registry-backed, no YAML overlay).
 

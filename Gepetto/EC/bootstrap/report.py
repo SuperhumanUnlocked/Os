@@ -1,27 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Bootstrap Final Report"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Bootstrap.Report"
-# FilePath: "Gepetto/EC/bootstrap/report.py"
-# Layer: "Execution"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   The campaign's final report (amended L4): READY | DEGRADED_USABLE |
-#   FAILED(cause), per-service outcomes with classified causes, and the
-#   living services a failed campaign leaves running. Lifecycle stop is
-#   gepetto stop. Rendering is pure; nothing here stops anything.
-# DocID: "ec-bootstrap-report-001"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
-
 """The final report — the campaign's only externally meaningful output.
 
 Two statements in here are load-bearing rather than decorative.

@@ -1,32 +1,4 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "BL-077 AP-3 — governance bundle input contract tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Tests.Bl077Ap3BundleContract"
-# FilePath: "Gepetto/M2/tests/test_bl077_ap3_bundle_contract.py"
-# Layer: "Domain"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Stabilizing"
-# Status: "Active"
-# Summary: >
-#   Tests for the M2 half of the BL-077 AP-3 bundle contract: the four-branch
-#   context-ceiling cascade (both / worker-only / bounds-only / neither), the
-#   absence of any fabricated ceiling, and emission of the three additive
-#   diagnostic fields (runtime_profile_id, runtime_context_ceiling,
-#   runtime_running). The S5 half — survival through all four stages to
-#   run_worker_task — lives in EC/workerbee/tests (AD-3.8: M2 must not import
-#   EC.workerbee, even in tests).
-# DocID: "bl077-ap3-test-bundle-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.M2.Policy.GovernanceBundle"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
-"""M2 governance-bundle input contract (BL-077 AP-3)."""
+"""M2 governance-bundle input contract."""
 
 import json
 

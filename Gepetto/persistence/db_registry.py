@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Persistence DB Registry"
-# DocType: "Code"
-# CodeType: "Library"
-# System: "Gepetto"
-# Component: "Gepetto.Persistence"
-# FilePath: "Gepetto/persistence/db_registry.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: "Neutral registry of managed databases (DbSpec, DEFAULT_DB_REGISTRY), the on-disk expected_version resolver, and the auto-snapshot hook factory. Import-light seam so EC/MK domains never import the CLI."
-# DocID: "a1b2c3d4e5f67890123456789abc0010"
-# Visibility: "Visible"
-# Calls: ["Gepetto.Persistence"]
-# DependsOn: ["Gepetto.Persistence"]
-# ---
 """
 Persistence DB registry — the neutral, import-light seam that names the managed
 databases and resolves their expected schema version.

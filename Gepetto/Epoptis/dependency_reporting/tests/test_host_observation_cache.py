@@ -1,24 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Host Observation Cache Contract Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.Epoptis.DependencyReporting.Tests"
-# FilePath: "Gepetto/Epoptis/dependency_reporting/tests/test_host_observation_cache.py"
-# Layer: "Validation"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "The cache three offline suites depend on is a cache and not a fake: every namespace that binds run_argv by value is patched, the first call per key is really taken, later ones replay it unchanged, a different key is taken separately, and a replayed scan cannot be edited by its previous caller."
-# DocID: "9c2e7a15b8d34f60a1e3f7c02d5b6849"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.Epoptis.DependencyReporting.Probes"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """The cache is load-bearing, so its claims are assertions now.
 
 `test_adapters`, `test_declarations` and `test_liveness_and_output` install

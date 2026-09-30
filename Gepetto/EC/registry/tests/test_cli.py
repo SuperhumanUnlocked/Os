@@ -1,21 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S0 Registry CLI Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Registry"
-# FilePath: "Gepetto/EC/registry/tests/test_cli.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Unit tests for cli.py: list, show, add-instance, update-instance, delete-instance, export, import."
-# DocID: "d4e5f6a7b8c9012345678901234def04"
-# Visibility: "Visible"
-# Calls: ["Gepetto.EC.Registry"]
-# DependsOn: ["pip:pytest"]
-# ---
 """
 Unit tests for S0 Registry CLI (cli.py).
 

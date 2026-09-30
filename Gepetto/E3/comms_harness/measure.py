@@ -1,31 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "E3 Comms Harness Measure"
-# DocType: "Code"
-# CodeType: "CLI"
-# System: "Gepetto"
-# Component: "Gepetto.E3.CommsHarness.Measure"
-# FilePath: "Gepetto/E3/comms_harness/measure.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Byte accounting over a captured segments JSON by one frozen serialization
-#   method, verified against the baseline anchors on every run. Gates
-#   Gepetto-controlled content against its channel budget -- a governed
-#   per-tool growth formula on both channels since R6; reports FastMCP
-#   framework structure and the real tools/list total as non-gating
-#   observations. A mismatched anchor stops the run; the method never moves to
-#   fit a figure.
-# DocID: "gepetto-e3-commsharness-measure-v1"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.E3.CommsHarness.Capture"
-# DependsOn: []
-# ---
-
 """Byte measurement for the BL-123 communication budget.
 
 The frozen method (concept section 2.5, identical to `schema_fingerprint()` in

@@ -1,29 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Bootstrap Campaign Lock Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Bootstrap.Tests.Lock"
-# FilePath: "Gepetto/EC/bootstrap/tests/test_lock.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Unit tests for the campaign lock (L1): acquire/release lifecycle, stale
-#   detection after a crash, refusal against a live foreign holder, malformed
-#   and unverifiable holders as UNKNOWN_LOCK_OWNER without reclaim, and the
-#   rule that release never removes a lock that is no longer ours.
-# DocID: "ec-bootstrap-test-lock-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.Bootstrap.Lock"
-# DependsOn:
-#   - "pip:pytest"
-#   - "pip:psutil"
-# ---
-
 from __future__ import annotations
 
 import ctypes

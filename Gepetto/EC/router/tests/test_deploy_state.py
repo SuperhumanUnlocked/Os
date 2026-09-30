@@ -1,30 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Profile Deploy State Tests"
-# DocType: "Code"
-# CodeType: "Tests"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Router.Tests"
-# FilePath: "Gepetto/EC/router/tests/test_deploy_state.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   The full state x reason matrix of derive_deploy_state,
-#   the total inventory reader driven entirely through an injected transport,
-#   one agent read per device, and the fence that /api/profiles is unchanged.
-#   No HTTP, no agent, no device.
-# DocID: "router-tests-deploy-state-001"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn:
-#   - "pip:pytest"
-#   - "pip:pytest-asyncio"
-#   - "pip:httpx2"
-# ---
-
 """Deploy state: derived from four facts, and never guessed.
 
 Nothing here opens a socket. The reader is exercised ONLY through an injected

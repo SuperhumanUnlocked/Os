@@ -1,25 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "MCP Adapter Delete Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.Tests"
-# FilePath: "Gepetto/EC/file_service/tests/test_mcp_delete.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Delete tool tests: pending flow, file-not-found, directory rejection,
-#   path traversal, zone deny, approved execution, rejection, hash capture.
-# Version: "0.1.0"
-# DocID: "c8d9e0f1a2b3456789012345678901c3"
-# Visibility: "Visible"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 from unittest.mock import Mock, patch
 
 # target_pre_hash is bare 64 lowercase hex since BL-084 AP-1 M0 unified the

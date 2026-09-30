@@ -1,29 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Access Service HTTP Adapter"
-# DocType: "Code"
-# CodeType: "Service"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.HttpAdapter"
-# FilePath: "Gepetto/EC/file_service/adapters/http_adapter.py"
-# Layer: "Presentation"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   HTTP adapter for Spark-based LLM access to filesystem.
-#   IP allowlist + client-ID binding, all writes pending.
-# Version: "1.0.0"
-# DocID: "c3d4e5f6a78901234567890abcdef456"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.FileService.AccessService"
-# DependsOn:
-#   - "pip:fastapi"
-#   - "pip:uvicorn"
-# ---
-
 """
 HTTP adapter for Spark-based LLM filesystem access. Separate process,
 shared config, own AccessService instance.

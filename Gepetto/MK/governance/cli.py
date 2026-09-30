@@ -1,29 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "MK Governance CLI"
-# DocType: "Code"
-# CodeType: "CLI"
-# System: "Gepetto"
-# Component: "Gepetto.MK.Governance.Cli"
-# FilePath: "Gepetto/MK/governance/cli.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Operator CLI for MK/governance.db. Subcommands: client list/show
-#   (read, via MKStore) and client set-name/set-approval/set-limits/
-#   set-authz/clear (write, via GovernanceTooling).
-# DocID: "bca6510a0a0000000000000000000000"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.MK.Governance.Store"
-#   - "Gepetto.MK.Governance.Tooling"
-#   - "Gepetto.MK.Governance.Models"
-# DependsOn: []
-# ---
-
 """MK Governance CLI — ``python -m Gepetto.MK.governance <group> <command> ...``.
 
 Design decisions (mirrored from ``persistence/cli.py`` unless noted):

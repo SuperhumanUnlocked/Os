@@ -1,23 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "E3 Assessment Measurement Records"
-# DocType: "Code"
-# CodeType: "Contract"
-# System: "Gepetto"
-# Component: "Gepetto.E3.AssessmentMeasurementRecords"
-# FilePath: "Gepetto/E3/assessment/records.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Immutable task evaluation, measurement, calibration, and qualification evidence."
-# DocID: "bl052-assessment-measurement-records-v1"
-# Visibility: "Visible"
-# Calls: ["Gepetto.E3.AssessmentContracts"]
-# DependsOn: []
-# ---
-
 """Immutable Gepetto-owned evaluation, measurement, calibration, and qualification records."""
 
 from __future__ import annotations

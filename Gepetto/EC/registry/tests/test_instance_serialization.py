@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Registry Instance Serialization Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Registry.Tests"
-# FilePath: "Gepetto/EC/registry/tests/test_instance_serialization.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Drift guard: _instance_to_dict + InstanceWriteModel must stay complete vs the store column SSOT."
-# DocID: "b1c2d3e4f5a6789012345678901bcd10"
-# Visibility: "Visible"
-# Calls: ["Gepetto.EC.Registry"]
-# DependsOn: ["Gepetto.EC.Registry"]
-# ---
 """
 Drift guard for registry backup serialization.
 

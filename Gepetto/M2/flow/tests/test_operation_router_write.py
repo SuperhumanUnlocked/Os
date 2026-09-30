@@ -1,28 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Operation Router route_write Tests"
-# DocType: "Code"
-# CodeType: "Tests"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Flow.OperationRouter.Tests.Write"
-# FilePath: "Gepetto/M2/flow/tests/test_operation_router_write.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Stabilizing"
-# Status: "Active"
-# Summary: >
-#   Behavioral tests for OperationRouter.route_write.
-#   Covers write/append/delete + edit via auto-approve + pending
-#   workflow.
-# DocID: "bl058-op-router-write-tests-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.M2.Flow.OperationRouter"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 from __future__ import annotations
 
 from pathlib import Path

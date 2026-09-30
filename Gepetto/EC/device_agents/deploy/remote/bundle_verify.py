@@ -1,28 +1,7 @@
 """
----
-Header_Standard: "V1.4"
-Title: "On-Device Bundle Verifier"
-DocType: "Code"
-CodeType: "Tooling"
-System: "Gepetto"
-Component: "Gepetto.EC.DeviceAgents"
-FilePath: "Gepetto/EC/device_agents/deploy/remote/bundle_verify.py"
-Layer: "Infrastructure"
-C4_Level: "Component"
-Owner: "Mirko Kubin"
-Maturity: "3 - Review"
-Status: "Active"
-Summary: >
-  On-target verifier: sha256 check of a bundle (or a single part) against its
-  manifest with optional exact membership, minimal-SemVer min-agent gate against
-  the incoming or the INSTALLED agent, uv-version gate read from a dependency
-  policy, health polling, and the profiles-only activation probes
-  (wait-info-bundle, resolve-check). Stdlib only.
-DocID: "da-bundle-verify-001"
-Visibility: "Visible"
-Calls: []
-DependsOn: []
----
+On-target bundle verifier: manifest sha256 and membership checks, min-agent and
+uv-version gates, health polling and the profiles-only activation probes,
+stdlib only.
 
 WHY stdlib-only (deliberate duality with deploy/manifests.py): this runs on the
 target BEFORE any venv exists, so it cannot import pydantic/packaging. It

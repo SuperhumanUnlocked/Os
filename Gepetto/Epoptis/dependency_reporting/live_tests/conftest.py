@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Live Test Marker And Shared Fixtures"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.Epoptis.DependencyReporting.LiveTests.Conftest"
-# FilePath: "Gepetto/Epoptis/dependency_reporting/live_tests/conftest.py"
-# Layer: "Test"
-# Owner: "Mirko Kubin"
-# Status: "Active"
-# Summary: >
-#   Registers the `live` marker for this package and re-exports the offline
-#   package's manifest fixtures, so moving the live tests out cost them no
-#   fixtures and duplicated no fixture code.
-# DocID: "bl138-apx3fix-epoptis-live-conftest"
-# Visibility: "Visible"
-# ---
-
 """Fixtures for the live tests, borrowed rather than copied.
 
 BL-138 AP-X-3-FIX (F138-11) moved these tests out of `../tests/`. They kept

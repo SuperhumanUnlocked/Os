@@ -1,30 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "BL-077 AP-6 list_directory entry cap"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.Tests.Bl077Ap6ListCap"
-# FilePath: "Gepetto/EC/file_service/tests/test_bl077_ap6_list_cap.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Stabilizing"
-# Status: "Active"
-# Summary: >
-#   Tests for the BL-077 AP-6 list_directory entry cap: max_lines governs
-#   (one directory entry = one line), 0 stays unlimited, total_items remains the
-#   true total while returned_items reports delivery, an entry_limit reduction
-#   event records the difference (BL-128), and the cap falls on the combined
-#   sorted stream so files and
-#   directories shrink together rather than one being emptied.
-# DocID: "bl077-ap6-test-listcap-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.FileService.FileOps"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """list_directory gains an entry cap through the existing ClientLimits."""
 
 import shutil

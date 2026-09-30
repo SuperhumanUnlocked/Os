@@ -1,31 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "AP-4 Smoke Polish"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Bootstrap.Tests.SmokePolish"
-# FilePath: "Gepetto/EC/bootstrap/tests/test_smoke_polish.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   The concept-v1.4 operational amendments as revised: a
-#   terminally-failed plan is answered without taking the lock, the Workbench UI
-#   opens on a successful START even when nothing was newly started, the observe phase
-#   probes only ports that can use the answer and does so concurrently, each
-#   pre-spawn phase announces itself and is timed into the campaign record, and
-#   the report is the single exit-code authority.
-# DocID: "ec-bootstrap-test-smoke-polish-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.Bootstrap.Campaign"
-#   - "Gepetto.EC.Bootstrap.Main"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """Evidence for the v1.4 operational amendments.
 
 Each class answers one smoke finding:

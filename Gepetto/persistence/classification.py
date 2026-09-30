@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "DB Classification Manifest + Enforcement"
-# DocType: "Code"
-# CodeType: "Library"
-# System: "Gepetto"
-# Component: "Gepetto.Persistence"
-# FilePath: "Gepetto/persistence/classification.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Owner classification-manifest contract + enforcement engine; vocabulary lives in MK policy, persistence only enforces."
-# DocID: "a1b2c3d4e5f67890123456789abc000a"
-# Visibility: "Visible"
-# Calls: ["Gepetto.Persistence"]
-# DependsOn: ["Gepetto.Persistence"]
-# ---
 """
 DB classification manifest contract + enforcement.
 

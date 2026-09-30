@@ -1,30 +1,4 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S5 Structural Tool-Result Truncation Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.WorkerBee.Tests.StructuralTruncation"
-# FilePath: "Gepetto/EC/workerbee/tests/test_structural_truncation.py"
-# Layer: "Execution"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   AP-4t regression guards. Pins the 30B-B1 failure shut: an oversized tool
-#   body is cut structurally, never as a serialized string, so the envelope
-#   stays parseable, the tool's completeness metadata survives, and the model
-#   receives raw_truncated / original_chars / delivered_chars plus a notice
-#   rendered from them.
-# DocID: "wb-test-structural-truncation-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.WorkerBee.ToolResultProjection"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
-"""Structural truncation of tool results (BL-123 AP-4t).
+"""Structural truncation of tool results.
 
 The defect these tests close, from the AP-2 baseline: a 26 401-char
 `access_tree` body was cut at 12 000 chars of *serialized JSON*. Because every

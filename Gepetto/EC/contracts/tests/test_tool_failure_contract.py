@@ -1,29 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Tool-Failure Contract Tests"
-# DocType: "Test"
-# CodeType: "Tests"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Contracts.Tests.ToolFailureContract"
-# FilePath: "Gepetto/EC/contracts/tests/test_tool_failure_contract.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Stabilizing"
-# Status: "Active"
-# Summary: >
-#   Behaviour of the denied-reason map helpers (reason_key,
-#   failure_class_for_denied_reason): prefix normalization, mapped lookup,
-#   and unmapped/identity -> None. The former membership-bridge test retired
-#   (map values are FailureClass members by construction).
-# DocID: "bl076-tool-failure-contract-tests-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.Contracts.ToolFailureContract"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """Contract tests: denied-reason map helpers + canonical remediation projection."""
 
 from __future__ import annotations

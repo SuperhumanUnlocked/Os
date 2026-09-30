@@ -1,31 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "MK Governance CLI Unit Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.MK.Governance.Tests"
-# FilePath: "Gepetto/MK/governance/tests/test_cli.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Unit tests for the MK Governance CLI. Covers list/show output,
-#   every write subcommand, mutex validation on set-name, tooling-error
-#   surfacing, argparse errors, and the --db-path / --actor mechanics.
-# DocID: "bca6510a0c0000000000000000000000"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.MK.Governance.Cli"
-#   - "Gepetto.MK.Governance.Store"
-#   - "Gepetto.MK.Governance.Tooling"
-#   - "Gepetto.Persistence"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """Unit tests for ``Gepetto.MK.governance.cli``.
 
 Same fixture / class-grouping style as ``test_store.py`` and

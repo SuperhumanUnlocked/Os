@@ -1,21 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Environment Guard Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.E3.DevTools.Tests.EnvGuard"
-# FilePath: "Gepetto/E3/devtools/tests/test_env_guard.py"
-# Layer: "Test"
-# Owner: "Mirko Kubin"
-# Status: "Active"
-# Summary: >
-#   Fingerprint stability and tamper detection against synthetic dependency
-#   worlds under tmp_path. No real .venv is created, synced, or read.
-# DocID: "devtools-tests-env-guard-001"
-# Visibility: "Visible"
-# ---
-
 """Fingerprint stability and tamper detection on synthetic worlds."""
 
 import json

@@ -1,29 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S5 Semantic Loop Control Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.WorkerBee.Tests.LoopControl"
-# FilePath: "Gepetto/EC/workerbee/tests/test_loop_control.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Beta"
-# Status: "Active"
-# Summary: >
-#   Unit tests for semantic loop control (AP-4): policy parsing/validation
-#   (strict load, completeness vs canonical_terminal_scope), the three budgets,
-#   success-resilience of same_failure_class (BL-060 core), partial reset of
-#   same_call_signature, task-terminal immediate stop, and the real-yaml guard.
-# DocID: "wb-test-loopcontrol-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.WorkerBee.LoopControl"
-# DependsOn:
-#   - "pip:pytest"
-#   - "pip:pyyaml"
-# ---
-
 """Tests for the semantic loop controller."""
 
 from pathlib import Path

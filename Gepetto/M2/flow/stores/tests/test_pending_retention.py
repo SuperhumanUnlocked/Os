@@ -1,27 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "pending_writes Retention Tests"
-# DocType: "Test"
-# CodeType: "Tests"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Flow.Stores.SQLitePendingStore.Tests"
-# FilePath: "Gepetto/M2/flow/stores/tests/test_pending_retention.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Tests for the ruled pending_writes retention (PL ruling 2026-08-24,
-#   BL-133 AP-4.5): terminal rows are hard-deleted past the window, PENDING
-#   rows are never age-deleted at any age, and the sweep is hooked into
-#   list_active() after the expire trigger.
-# DocID: "d1e2f3a4b5c6789012345678901234ac"
-# Visibility: "Visible"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """Retention tests for ``SQLitePendingStore.purge_terminal_older_than``.
 
 The ruling, restated so a failure here is readable without the WO:

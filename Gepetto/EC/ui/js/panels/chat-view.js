@@ -1,26 +1,3 @@
-/*
----
-Header_Standard: "V1.4"
-Title: "Chat View"
-DocType: "Code"
-CodeType: "Component"
-System: "Gepetto"
-Component: "Gepetto.UI.ChatView"
-FilePath: "Gepetto/EC/ui/js/panels/chat-view.js"
-Layer: "Presentation"
-C4_Level: "Component"
-Owner: "Mirko Kubin"
-Maturity: "4 - Mature"
-Status: "Active"
-Summary: "Unified chat view. Single view for all runtimes (vLLM, TRT-LLM, Ollama). All execution through M2 /execute (AD-3.2). Messages passthrough with history sanitization."
-DocID: "d4e5f6a7b8c9012304050607080910c1"
-Visibility: "Visible"
-Calls:
-  - "Gepetto.UI.ChatViewRenderer"
-  - "Gepetto.UI.ChatViewWorker"
-DependsOn: []
----
-*/
 // ARCHITECTURE:
 // - ChatView is the single unified view (replaces ChatHeavyView + ChatOllamaView)
 // - All execution through M2 /execute (AD-3.2)

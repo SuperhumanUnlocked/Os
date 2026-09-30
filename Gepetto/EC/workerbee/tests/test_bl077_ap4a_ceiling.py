@@ -1,33 +1,4 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S5 BL-077 AP-4a Ceiling Resolution Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.WorkerBee.Tests.Bl077Ap4aCeiling"
-# FilePath: "Gepetto/EC/workerbee/tests/test_bl077_ap4a_ceiling.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Stabilizing"
-# Status: "Active"
-# Summary: >
-#   Tests for BL-077 AP-4a ceiling resolution: derived provenance (QUALIFIED /
-#   DECLARED), D3 trust-only validation, the clamp of a governed budget onto a
-#   lower runtime ceiling, corridor rungs and the deliberately empty override
-#   table, ContextBudgetParams defaults, and the ceiling reaching the per-turn
-#   context_budget_events record. QUALIFIED and the clamp are unreachable on
-#   today's data (runtime_context_ceiling is None on every row), so their tests
-#   are validated by mutation -- see the AP-4a report.
-# DocID: "s5-test-bl077-ap4a-ceiling-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.WorkerBee.ResultEnvelope"
-#   - "Gepetto.EC.WorkerBee.WorkerLoop"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
-"""Ceiling resolution and its derived provenance (BL-077 AP-4a)."""
+"""Ceiling resolution and its derived provenance."""
 
 from unittest.mock import patch
 

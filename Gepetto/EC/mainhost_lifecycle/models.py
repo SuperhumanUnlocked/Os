@@ -1,26 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "MainHost Lifecycle Models"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.EC.MainHostLifecycle.Models"
-# FilePath: "Gepetto/EC/mainhost_lifecycle/models.py"
-# Layer: "Execution"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   BL-143-compatible physical presence plus a separate MainHost ownership
-#   axis, derived lifecycle state, and the STATUS-visible projection. CONFLICT
-#   is never a presence value. Incarnation identity is present iff ALIVE.
-# DocID: "ec-mainhost-lifecycle-models-001"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
-
 """Typed MainHost lifecycle observation and state.
 
 Presence values and the identity invariant are the BL-143 physical contract

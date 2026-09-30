@@ -1,24 +1,6 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Access Service Session Store Interface"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Identity.Stores.SessionStore"
-# FilePath: "Gepetto/M2/identity/stores/session_store.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Abstract interface for session storage. Enables future replacement of
-#   in-memory store with persistent storage without changing business logic.
-# DocID: "acc1000001e5f6789012345678901234567890ab"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
+"""Abstract session storage interface, so the store backend can change without
+changing business logic.
+"""
 
 from abc import ABC, abstractmethod
 from datetime import datetime

@@ -1,27 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "M2 Caller Gate"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.M2.CallerGate"
-# FilePath: "Gepetto/M2/caller_gate.py"
-# Layer: "Domain"
-# Owner: "Mirko Kubin"
-# Maturity: "1 - Emerging"
-# Status: "Active"
-# Summary: >
-#   Fail-closed rail authentication for M2's UI execution/result endpoints
-#   (S1 discipline, mirrored M2-locally). The claimed client_slot IS the
-#   governance client identifier (Variante A): it must exist, be active, and
-#   carry an active ip_allowlist binding containing the effective request
-#   origin. M2 enforces; MK/governance.db stays the sole truth (read-only handle,
-#   no writes, no second policy authority). Any non-RESOLVED outcome is a typed
-#   403 GateError. Separate from correlation_contract (two files, two concerns).
-# DocID: "m2-caller-gate-001"
-# Visibility: "Visible"
-# ---
-
 """M2 caller gate — effective-origin derivation + roster-validated slot claim."""
 
 from __future__ import annotations

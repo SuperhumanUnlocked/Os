@@ -1,25 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Profile Trigger Contracts"
-# DocType: "Code"
-# CodeType: "Library"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Profiles"
-# FilePath: "Gepetto/EC/profiles/contracts.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Vocabulary of the post-commit trigger seam: what a committed Registry
-#   write announces (ProfileChange), what a reconciliation answers
-#   (ProfileSyncResult), and the hook shape that carries one to the other.
-# DocID: "0c1d2e3f4a5b678901234567890cdefa"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
 """Contracts for the BL-050 trigger seam.
 
 Deliberately dependency-free: no Registry import, no `persistence` import,

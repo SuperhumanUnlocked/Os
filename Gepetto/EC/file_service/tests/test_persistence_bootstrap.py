@@ -1,31 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Persistence Bootstrap Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.Tests.PersistenceBootstrap"
-# FilePath: "Gepetto/EC/file_service/tests/test_persistence_bootstrap.py"
-# Layer: "Test"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   Verifies the bootstrap contract: AccessService consumes a
-#   migrated access.db prepared via the persistence framework
-#   (apply_access_migrations). The M² stores no longer create their
-#   schema in _init_db(); the schema must come from the migration
-#   baseline. This test locks in the new bootstrap pattern.
-# Version: "1.0.0"
-# DocID: "bl05xboot01e5f6789012345678901234567890ab"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.FileService.AccessService"
-#   - "Gepetto.EC.FileService.TestSupport"
-# DependsOn:
-#   - "pip:pytest"
-#   - "pip:pyyaml"
-# ---
-
 """
 Bootstrap Contract Tests
 

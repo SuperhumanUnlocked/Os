@@ -1,23 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "E3 Assessment Qualification Store"
-# DocType: "Code"
-# CodeType: "Store"
-# System: "Gepetto"
-# Component: "Gepetto.E3.AssessmentQualificationStore"
-# FilePath: "Gepetto/E3/assessment/qualification_store.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Sole truth for model qualification: append-only store, purge invariant, scratch GC, ledger view."
-# DocID: "bl134-assessment-qualification-store-v1"
-# Visibility: "Visible"
-# Calls: ["Gepetto.E3.AssessmentMeasurementRecords", "Gepetto.E3.AssessmentTaskInventory"]
-# DependsOn: []
-# ---
-
 """Append-only qualification store, purge invariant, scratch GC and ledger view.
 
 This module is the SOLE truth about which model is qualified at which tier.

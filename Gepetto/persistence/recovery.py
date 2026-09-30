@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Recovery Orchestrator"
-# DocType: "Code"
-# CodeType: "Library"
-# System: "Gepetto"
-# Component: "Gepetto.Persistence"
-# FilePath: "Gepetto/persistence/recovery.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Recovery decision tree + restore mechanics: maps a startup-integrity classification to a bounded, capability-gated, fail-closed restore action. Service-shaped (no print/argparse/exit-codes)."
-# DocID: "a1b2c3d4e5f67890123456789abc0010"
-# Visibility: "Visible"
-# Calls: ["Gepetto.Persistence"]
-# DependsOn: ["Gepetto.Persistence"]
-# ---
 """
 Recovery orchestration.
 

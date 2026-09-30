@@ -1,38 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S2 UI DTOs — Runtime Surface"
-# DocType: "Code"
-# CodeType: "Component"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Router.Dtos.Ui.Runtime"
-# FilePath: "Gepetto/EC/router/dtos/ui/runtime.py"
-# Layer: "Domain"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   UI-facing DTOs for the S2 runtime/lifecycle surface.
-#   RuntimeProfileDTO is the read-only per-profile projection used by
-#   `/router/api/profiles`, carrying both the lifecycle axis
-#   (runtime_status) and the BL-152 deploy axis (deploy_state +
-#   deploy_reason, composed from DeployReasonDTO).
-#   ClientRuntimeStatusDTO + ActiveProfileDTO compose the per-client
-#   read-only view used by `/router/api/clients/{slot_id}/status`.
-#   RuntimeStatusUiDTO is the response_model for `/router/api/heavy/status`.
-#   HeavyProfileResponse / HeavyProfilesResponse / HeavyLoadResponse /
-#   HeavyStopResponse / HeavyRefreshResponse / HeavyResolvePreviewResponse
-#   are response wrappers for `/router/api/heavy/*`.
-#   OllamaModelResponse / OllamaModelsResponse / OllamaDaemonStartResponse /
-#   OllamaDaemonStopResponse / OllamaDaemonStatusResponse cover
-#   `/router/api/ollama/*`.
-#   EngineInfo / ModelsResponse back `/router/api/models`.
-# Version: "0.1.0"
-# DocID: "dto-runtime-001"
-# Visibility: "Visible"
-# DependsOn:
-#   - "pip:pydantic"
-# ---
-
 """S2 UI DTOs covering the runtime/lifecycle surface."""
 
 from typing import List, Literal, Optional

@@ -1,32 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Profile Reconciler"
-# DocType: "Code"
-# CodeType: "Library"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Profiles"
-# FilePath: "Gepetto/EC/profiles/reconcile.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   The one idempotent reconciler: for each client in bindings u EC, generate
-#   the complete desired profile release from Registry rows and converge the
-#   device through the AP-4 deploy port. Fail-closed on a dev state root.
-# DocID: "5d3e4f5a6b7c890123456789012de5d3"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.Registry"
-#   - "Gepetto.EC.DeviceAgents"
-#   - "Gepetto.Persistence"
-# DependsOn:
-#   - "Gepetto.EC.Registry"
-#   - "Gepetto.EC.DeviceAgents"
-#   - "Gepetto.Persistence"
-# ---
-
 """One idempotent reconciler, called from three places.
 
 The post-commit Registry trigger, the productive startup campaign and an

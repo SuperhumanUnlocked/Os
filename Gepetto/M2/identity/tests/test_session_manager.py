@@ -1,25 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Session Manager Unit Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Identity.SessionManager.Tests"
-# FilePath: "Gepetto/M2/identity/tests/test_session_manager.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: "Unit tests for SessionManager: create, timeout, refresh, terminate, list"
-# DocID: "acc1100001e5f6789012345678901234567890ab"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.M2.Identity.SessionManager"
-#   - "Gepetto.M2.Identity.Stores.InMemoryStore"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 from datetime import datetime, timedelta, timezone
 
 import pytest

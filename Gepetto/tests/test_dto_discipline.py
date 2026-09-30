@@ -1,35 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "DTO Discipline Hook"
-# DocType: "Test"
-# CodeType: "Hook"
-# System: "Gepetto"
-# Component: "Gepetto.Tests.DtoDiscipline"
-# FilePath: "Gepetto/tests/test_dto_discipline.py"
-# Layer: "Test"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Review"
-# Status: "Active"
-# Summary: >
-#   AST-based discipline hook for UI-facing endpoints. For every entry in
-#   UI_STABLE_ENDPOINTS, verifies the FastAPI route declaration has a
-#   response_model keyword whose symbol resolves to an allowed dtos.ui
-#   module and matches the expected DTO name. Opt-in: endpoints not listed
-#   here are ignored. Class-B (health) and Class-C (multi-shape, MCP,
-#   chat-deferred) endpoints are intentionally absent.
-#
-#   AP-4 is stricter than the early concept pseudocode: response_model
-#   is REQUIRED, not "decorator response_model OR return annotation".
-#   FastAPI's OpenAPI schema and output serialization both hang off
-#   response_model; return annotation alone does not enforce the wire
-#   contract.
-# Version: "0.1.0"
-# DocID: "bl05y-ap4-dto-discipline-001"
-# Visibility: "Visible"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 from __future__ import annotations
 
 import ast

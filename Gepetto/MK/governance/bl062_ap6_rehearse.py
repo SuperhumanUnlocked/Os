@@ -1,29 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "BL-062 AP-6 Anchor-Cutover Rehearsal"
-# DocType: "Code"
-# CodeType: "Script"
-# System: "Gepetto"
-# Component: "Gepetto.MK.Governance.Bl062Ap6"
-# FilePath: "Gepetto/MK/governance/bl062_ap6_rehearse.py"
-# Layer: "Infrastructure"
-# Owner: "Mirko Kubin"
-# Maturity: "1 - Draft"
-# Status: "Active"
-# Summary: >
-#   BL-062 AP-6 rehearsal: apply the authored client_topology.local.json
-#   (externals -> process_anchor) to a TEMP COPY of the live governance.db and
-#   gate on: full roster intact (no client dropped/deactivated), internal_0/2
-#   keep every ip_allowlist binding, external_1/2 now single process_anchor, and
-#   the AP-4 resolver resolves each live scenario. Never writes the live DB.
-# DocID: "bca6510a140000000000000000000000"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.MK.Governance.TopologyApply"
-#   - "Gepetto.EC.FileService.IdentityResolver"
-# DependsOn: []
-# ---
-
 """Anchor-cutover rehearsal (temp copy; never writes the live DB).
 
 Proves the external ip_allowlist -> process_anchor cutover green on a byte-copy

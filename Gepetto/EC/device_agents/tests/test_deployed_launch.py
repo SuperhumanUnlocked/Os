@@ -1,23 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Deployed Launch-Context Test"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.DeviceAgents"
-# FilePath: "Gepetto/EC/device_agents/tests/test_deployed_launch.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Review"
-# Status: "Active"
-# Summary: "Reproduces the DEPLOYED import context (agent-root = sys.path[0], `uvicorn app.main:app`) in a clean subprocess: app.main imports, stdlib `platform` is not shadowed, and app.platform.linux resolves. This is the guard that would have caught F3."
-# DocID: "da-test-deployed-launch-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.DeviceAgents"
-# DependsOn:
-#   - "pip:pytest"
-# ---
 import os
 import shutil
 import subprocess

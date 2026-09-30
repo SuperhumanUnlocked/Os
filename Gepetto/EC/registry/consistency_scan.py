@@ -1,28 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Registry Cross-DB Reference Scan (C1)"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Registry.ConsistencyScan"
-# FilePath: "Gepetto/EC/registry/consistency_scan.py"
-# Layer: "Domain"
-# Owner: "Mirko Kubin"
-# Maturity: "1 - Draft"
-# Status: "Active"
-# Summary: >
-#   BL-079 C1 semantic check (owner EC/registry): full-table scan of
-#   runtime_instances.client_id against the governance client roster, accumulating
-#   every orphan (cross_db_orphan_reference). client_id IS NULL is a legitimate
-#   unbound instance, never a fault. Which side is candidate vs live/oracle is
-#   supplied by the context (governance export vs registry export).
-# DocID: "bca6510a1e0000000000000000000000"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.Persistence"
-# DependsOn: []
-# ---
-
 """C1 cross-DB reference scan (owner EC/registry).
 
 runtime_instances.client_id must resolve to a governance client. Accumulates all

@@ -1,25 +1,4 @@
 #!/usr/bin/env bash
-# ---
-# Header_Standard: "V1.4"
-# Title: "Activation Test Driver"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.DeviceAgents.Tests"
-# FilePath: "Gepetto/EC/device_agents/tests/device_sim/run_activation.sh"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Runs activate.sh against a fake device layout with a stub agent and recording stubs, then reports rc, output, symlink state and the systemctl/uv trace as JSON. Runs on Linux (WSL) so symlinks, flock and python3 behave as on the device."
-# DocID: "da-run-activation-001"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn:
-#   - "system:flock"
-# ---
-#
 # Usage: run_activation.sh <workdir> <activate.sh> <stub_agent.py>
 #
 # <workdir> must already contain:

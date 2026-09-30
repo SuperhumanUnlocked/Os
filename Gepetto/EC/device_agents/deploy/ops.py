@@ -1,30 +1,6 @@
-"""
----
-Header_Standard: "V1.4"
-Title: "Remote Deploy and Bootstrap Ops"
-DocType: "Code"
-CodeType: "Component"
-System: "Gepetto"
-Component: "Gepetto.EC.DeviceAgents"
-FilePath: "Gepetto/EC/device_agents/deploy/ops.py"
-Layer: "Infrastructure"
-C4_Level: "Component"
-Owner: "Mirko Kubin"
-Maturity: "3 - Review"
-Status: "Active"
-Summary: >
-  ssh/scp orchestration with finite, phase-classified remote legs.
-  deploy_profiles(): profiles-only push + activate, every leg bounded and every
-  failure mapped to a result class rather than a traceback.
-  deploy(): non-interactive push + run activate.sh,
-  mapping its exit codes to named statuses. bootstrap(): interactive (ssh -t)
-  one-time provisioning (dirs, identity.json, unit, first deploy). All I/O
-  goes through an injectable runner so tests mock it (zero real ssh).
-DocID: "da-ops-001"
-Visibility: "Visible"
-Calls: []
-DependsOn: []
----
+"""ssh/scp orchestration of deploy, profiles-only deploy and bootstrap with
+bounded, phase-classified legs; every failure maps to a result class and all
+I/O goes through an injectable runner.
 """
 
 import json

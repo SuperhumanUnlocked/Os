@@ -1,23 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "E3 Assessment Dimension Rollup"
-# DocType: "Code"
-# CodeType: "Contract"
-# System: "Gepetto"
-# Component: "Gepetto.E3.AssessmentDimensionRollup"
-# FilePath: "Gepetto/E3/assessment/rollup.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "One verdict, fixed metric keys and one line of reasoning per (dimension, output_mode)."
-# DocID: "bl134-assessment-dimension-rollup-v1"
-# Visibility: "Visible"
-# Calls: ["Gepetto.E3.AssessmentMeasurementRecords"]
-# DependsOn: []
-# ---
-
 """Roll a run's task outcomes up into one verdict per (dimension, output_mode).
 
 Pure values in, pure values out: no I/O, no store, no engine. The unit is the

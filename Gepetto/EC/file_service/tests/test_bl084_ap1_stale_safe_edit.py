@@ -1,32 +1,4 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Stale-Safe Range Edit + One-Read Edit Integrity Tests"
-# DocType: "Test"
-# CodeType: "Tests"
-# System: "Gepetto"
-# Component: "Gepetto.EC.FileService.Tests.StaleSafeEdit"
-# FilePath: "Gepetto/EC/file_service/tests/test_bl084_ap1_stale_safe_edit.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "1 - Emerging"
-# Status: "Active"
-# Summary: >
-#   BL-084 AP-1 WO-1-A: the one-read snapshot loader (sha + LF text + line
-#   model + newline convention), file_sha256 on the read results, edit_range's
-#   stale_base / invalid_range / mixed_newlines refusals, and byte-exact
-#   newline preservation across a full edit -> WriteExecutor -> disk round trip.
-# DocID: "bl084-ap1-stale-safe-edit-tests-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.FileService.FileOps"
-#   - "Gepetto.EC.FileService.WriteExecutor"
-#   - "Gepetto.EC.FileService.PathResolver"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
-"""BL-084 AP-1 (WO-1-A): stale-safe range edit + one-read edit integrity.
+"""Stale-safe range edit + one-read edit integrity.
 
 Every byte-level assertion here reads the file back with `read_bytes()`, never
 `read_text()`: the defect this AP closes is a newline TRANSLATION, and text-mode

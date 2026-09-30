@@ -1,28 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "M2 Worker Discovery Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.M2.Tests.WorkerDiscovery"
-# FilePath: "Gepetto/M2/tests/test_worker_discovery.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "3 - Stable"
-# Status: "Active"
-# Summary: >
-#   Unit tests for M2 GET /api/worker/models — Phase 3.1.
-#   Reads worker-governance fields directly from RuntimeInstance columns;
-#   no YAML, no app.state.worker_governance. Filters worker_capable=True
-#   AND runtime != 'ollama' (Ollama is never a worker target).
-# DocID: "m2-test-discovery-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.M2.Service"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 """GET /api/worker/models: filter worker_capable=True AND runtime != 'ollama'; worker_ready = S5 reachability."""
 
 import json

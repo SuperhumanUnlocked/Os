@@ -1,23 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "E3 Assessment Context Sweep Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.E3.AssessmentContextSweepTests"
-# FilePath: "Gepetto/E3/assessment/tests/test_context_sweep.py"
-# Layer: "Application"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Band logic, monotonicity findings, OOM handling, and ceiling-last ordering."
-# DocID: "bl134-assessment-context-sweep-tests-v1"
-# Visibility: "Visible"
-# Calls: ["Gepetto.E3.AssessmentContextSweep"]
-# DependsOn: ["pip:pytest"]
-# ---
-
 """Everything about a sweep that can be proven without a GPU — which is where a
 bug would later cost one.
 """

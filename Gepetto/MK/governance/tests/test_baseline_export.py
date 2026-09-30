@@ -1,22 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Governance Baseline Export Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.MK.Governance.Tests"
-# FilePath: "Gepetto/MK/governance/tests/test_baseline_export.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Verifies the governance classification manifest matches the live clients schema and exports only seedable-public columns (BL-054 AP-4)."
-# DocID: "b1c2d3e4f5a6789012345678901bcf11"
-# Visibility: "Visible"
-# Calls: ["Gepetto.MK.Governance", "Gepetto.Persistence"]
-# DependsOn: ["Gepetto.MK.Governance", "Gepetto.Persistence"]
-# ---
 """
 Tests for the governance baseline export.
 

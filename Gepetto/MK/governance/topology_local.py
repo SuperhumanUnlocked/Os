@@ -1,28 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "MK Governance Machine-Local Topology Loader"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.MK.Governance.TopologyLocal"
-# FilePath: "Gepetto/MK/governance/topology_local.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "1 - Draft"
-# Status: "Active"
-# Summary: >
-#   Parser for the machine-local client_topology.local.json (BL-062 AP-3.5b).
-#   Reads the per-machine active roster + bindings + workspace_root as a typed
-#   structure. Missing live file -> non-fatal template fallback (template_only
-#   marker); malformed -> fail-loud. Structural validation only -- NOT a value
-#   or kind gate (that is the writer / resolver). Applies nothing to the DB.
-# DocID: "bca6510a0e0000000000000000000000"
-# Visibility: "Visible"
-# Calls: []
-# DependsOn: []
-# ---
-
 """Machine-local client-topology loader.
 
 Parses ``client_topology.local.json`` -- the gitignored, per-machine active

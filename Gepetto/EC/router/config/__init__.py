@@ -1,28 +1,5 @@
-"""
----
-Header_Standard: "V1.4"
-Title: "Router Configuration Module"
-DocType: "Code"
-CodeType: "Module"
-System: "Gepetto"
-Component: "Gepetto.EC.Router.Config"
-FilePath: "Gepetto/EC/router/config/__init__.py"
-Layer: "Infrastructure"
-C4_Level: "Component"
-Owner: "Mirko Kubin"
-Maturity: "3 - Stable"
-Status: "Active"
-Summary: >
-  Configuration management for Router service. Router-owned router.yaml plus
-  Registry-based runtime loading and validation; MainHost topology comes from
-  typed Gepetto config. Spark transport: Agent2 HTTP (no SSH).
-DocID: "b2c3d4e5f67890abcdef1234567890a1"
-Visibility: "Visible"
-Calls: []
-DependsOn:
-  - "pip:pydantic"
-  - "pip:pyyaml"
----
+"""Router configuration: router.yaml plus Registry-based runtime loading and
+validation; MainHost topology comes from the typed Gepetto config.
 """
 
 from .loader import load_config

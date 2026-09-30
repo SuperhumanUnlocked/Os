@@ -1,29 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S5 Tool-Failure Decode Layer"
-# DocType: "Code"
-# CodeType: "Module"
-# System: "Gepetto"
-# Component: "Gepetto.EC.WorkerBee.ToolDecode"
-# FilePath: "Gepetto/EC/workerbee/tool_decode.py"
-# Layer: "Execution"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Beta"
-# Status: "Active"
-# Summary: >
-#   Anti-corruption decode layer: maps an S1 tool-failure wire response to a
-#   typed DecodedFailure (failure_class, outcome, terminal_scope, remediation).
-#   Pure decode; the pre-Epoptis audit side-effect is a separate call. The
-#   reason_map is the code-level base for the known S1 denied reasons; governed
-#   override/extension arrives via worker_policy.yaml (loop-policy transport).
-# DocID: "wb-tooldecode-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.Contracts.ToolFailureContract"
-# DependsOn: []
-# ---
-
 """
 Tool-Failure Decode Layer (Anti-Corruption)
 

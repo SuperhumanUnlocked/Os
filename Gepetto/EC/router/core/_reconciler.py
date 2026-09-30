@@ -1,29 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "Heavy Runtime State Reconciler"
-# DocType: "Code"
-# CodeType: "Component"
-# System: "Gepetto"
-# Component: "Gepetto.EC.Router.Core.Reconciler"
-# FilePath: "Gepetto/EC/router/core/_reconciler.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: >
-#   reconcile_heavy_scope: the single sanctioned Heavy reconciler. Observes an
-#   explicit row subset through an injected observer and converges every
-#   VERIFIED-absent row to OFF via RuntimeLifecycleStore. Uncertainty and
-#   liveness never write. Device-neutral: no config, no agent URL, no device
-#   vocabulary — the caller supplies both the subset and the observer.
-# DocID: "runtime-reconciler-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.Registry.RuntimeLifecycleStore.mark_dead_runtime_off"
-# DependsOn: []
-# ---
-
 """
 Heavy runtime state reconciliation — physical observation to persisted status.
 

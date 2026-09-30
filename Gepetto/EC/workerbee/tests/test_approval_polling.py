@@ -1,29 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "S5 Approval Polling Tests"
-# DocType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.EC.WorkerBee.Tests.ApprovalPolling"
-# FilePath: "Gepetto/EC/workerbee/tests/test_approval_polling.py"
-# Layer: "Test"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Beta"
-# Status: "Active"
-# Summary: >
-#   Unit tests for the approval pollers and the ApprovalDecision DTO: write-poll
-#   terminal outcomes + governance-status vocabulary, read-session terminal
-#   outcomes, the approved-session REISSUE decision (the poller never re-issues
-#   itself), and DTO constructor/validation. Transport is injected via the
-#   get_fn/sleep_fn seams -- no real network, no real sleep.
-# DocID: "wb-test-approvalpolling-001"
-# Visibility: "Visible"
-# Calls:
-#   - "Gepetto.EC.WorkerBee.ApprovalPolling"
-# DependsOn:
-#   - "pip:pytest"
-# ---
-
 from dataclasses import FrozenInstanceError
 from unittest.mock import MagicMock
 

@@ -1,23 +1,3 @@
-# ---
-# Header_Standard: "V1.4"
-# Title: "E3 Assessment Private Scorer Oracle Tests"
-# DocType: "Code"
-# CodeType: "Test"
-# System: "Gepetto"
-# Component: "Gepetto.E3.AssessmentScoringTests"
-# FilePath: "Gepetto/E3/assessment/tests/test_scoring.py"
-# Layer: "Infrastructure"
-# C4_Level: "Component"
-# Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Active"
-# Summary: "Per-scorer oracle tables for the six private V1 tasks, with the BL-134 AP-6 before/after verdicts recorded per case."
-# DocID: "bl134-ap6-assessment-scoring-tests-v1"
-# Visibility: "Visible"
-# Calls: ["Gepetto.E3.AssessmentScoring"]
-# DependsOn: ["pip:pytest"]
-# ---
-
 """Oracle tables for the six private scorers.
 
 One table per scorer, driven by that scorer's own `task.expected`, because the
