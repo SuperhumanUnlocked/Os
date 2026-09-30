@@ -1,5 +1,6 @@
 """
-One bounded, total read of a Device Agent's GET /profiles that never raises: faults resolve to AGENT_UNREACHABLE and a 404 to AGENT_TOO_OLD.
+One bounded, total read of a Device Agent's GET /profiles that never raises:
+faults resolve to AGENT_UNREACHABLE and a 404 to AGENT_TOO_OLD.
 
 The Router and the Device Agent are separate deployables, so the response
 contract is MIRRORED here rather than imported, exactly as `_observation.py`

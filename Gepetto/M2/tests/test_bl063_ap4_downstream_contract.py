@@ -1,4 +1,4 @@
-"""BL-063 AP-4 — S2-hop validation, response-mismatch logging, breach capture."""
+"""S2-hop validation, response-mismatch logging, breach capture."""
 
 import json
 from unittest.mock import patch

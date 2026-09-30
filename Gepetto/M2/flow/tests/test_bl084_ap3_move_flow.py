@@ -1,4 +1,4 @@
-"""BL-084 AP-3 (WO-3-B): Move through the M² dispatch and persistence path.
+"""Move through the M² dispatch and persistence path.
 
 The governance verdict, the fingerprints and the native primitive all belong
 to WO-3-A and are tested there. What is asserted here is the part 3-B owns:

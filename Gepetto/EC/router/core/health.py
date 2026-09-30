@@ -1,4 +1,6 @@
-"""Async backend health probes with timeout, one retry on connection errors and TTL caching, so /api/health answers from cache and never blocks the event loop."""
+"""Async backend health probes with timeout, one retry on connection errors and
+TTL caching, so /api/health answers from cache and never blocks the event loop.
+"""
 
 import asyncio
 import logging

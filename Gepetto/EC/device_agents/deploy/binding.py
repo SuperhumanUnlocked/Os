@@ -1,5 +1,7 @@
 """
-Loads the machine-local deployment binding from deployment_targets.yaml, applies documented defaults and reads the target-type manifest; errors name exactly what is missing.
+Loads the machine-local deployment binding from deployment_targets.yaml,
+applies documented defaults and reads the target-type manifest; errors name
+exactly what is missing.
 
 Runs on the MainHost only: `deploy/` drives a deployment, and the device bundle
 carries `app/` alone (`build.py`), so the state-root import below never has to

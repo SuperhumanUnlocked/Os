@@ -1,4 +1,4 @@
-"""The max_tokens cap no longer invents a ceiling (BL-077 AP-4a E)."""
+"""The max_tokens cap no longer invents a ceiling."""
 
 import inspect
 import json

@@ -528,7 +528,7 @@ class TestLiveRuntimeIsReAcquiredAcrossRestart:
             # NOT a new runtime_status_since. A runtime that never stopped was
             # not re-acquired, so the lifecycle writer is a documented no-op on
             # an already-RUNNING row and preserves the timestamp
-            # (store.py:601-602, pinned by
+            # (store.py:742-743, pinned by
             # test_runtime_lifecycle_store.py::test_already_running_is_a_noop_preserving_since).
             # See the WO-11 report: this contradicts M2 as literally written,
             # and the product invariant wins.
@@ -674,7 +674,7 @@ class TestPersistedTimesObservedMatrix:
             else:
                 # RUNNING -> RUNNING is a documented no-op that preserves the
                 # lifecycle timestamp: a runtime that never stopped was not
-                # re-acquired (store.py:601-602).
+                # re-acquired (store.py:742-743).
                 assert row.runtime_status_since == SEEDED_SINCE
         finally:
             store.close()

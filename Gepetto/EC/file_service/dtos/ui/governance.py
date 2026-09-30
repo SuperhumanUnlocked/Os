@@ -1,4 +1,6 @@
-"""UI-facing DTOs for the S1 governance surface: the Ops UI client projection and the workspace-root change preview."""
+"""UI-facing DTOs for the S1 governance surface: the Ops UI client projection
+and the workspace-root change preview.
+"""
 
 from typing import List, Literal, Optional
 

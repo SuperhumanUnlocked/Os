@@ -1,5 +1,6 @@
 """
-Whether a Heavy profile is on its device and at which revision: five closed states, derived by a pure function from caller-supplied observations.
+Whether a Heavy profile is on its device and at which revision: five closed
+states, derived by a pure function from caller-supplied observations.
 
 DERIVED, NEVER STORED. A deploy state is a statement about a device at an
 instant, and a stored one is a claim that outlives the fact it describes. Every

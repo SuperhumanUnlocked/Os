@@ -1,4 +1,4 @@
-"""The fragment and the cut are reported, never promoted (BL-130 AP-1)."""
+"""The fragment and the cut are reported, never promoted."""
 
 import ast
 import inspect

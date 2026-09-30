@@ -1,4 +1,7 @@
-"""Deploy-side release and profile manifest models, the split release identities, and pure validators for pairing, sha256 and the min-agent version; no side effects beyond reading paths."""
+"""Deploy-side release and profile manifest models, the split release
+identities, and pure validators for pairing, sha256 and the min-agent version;
+no side effects beyond reading paths.
+"""
 
 import hashlib
 from pathlib import Path

@@ -846,8 +846,9 @@ def validate_launch_fields(row: Any) -> list[FieldViolation]:
 # The union of this set and INTAKE_NOT_WRITABLE must be the complete
 # column list. That is asserted by a test against store._INSTANCE_COLUMNS
 # rather than by importing it: launch_schema is a leaf module (stdlib
-# imports only) and taking a dependency on the store to hold a classification would
-# invert the direction the rest of the package imports in. The test is the
+# imports only) and taking a dependency on the store to hold a
+# classification would invert the direction the rest of the package imports
+# in. The test is the
 # coupling, and it fails on an unclassified column.
 
 INTAKE_WRITABLE_COLUMNS: frozenset[str] = frozenset({

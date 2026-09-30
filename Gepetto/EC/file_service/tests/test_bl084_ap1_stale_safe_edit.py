@@ -1,4 +1,4 @@
-"""BL-084 AP-1 (WO-1-A): stale-safe range edit + one-read edit integrity.
+"""Stale-safe range edit + one-read edit integrity.
 
 Every byte-level assertion here reads the file back with `read_bytes()`, never
 `read_text()`: the defect this AP closes is a newline TRANSLATION, and text-mode

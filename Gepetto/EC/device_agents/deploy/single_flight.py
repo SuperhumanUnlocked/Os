@@ -1,5 +1,6 @@
 """
-Cross-process, non-blocking, OS-released single-flight over one target device's deploy sequence; a second caller is refused and performs no leg.
+Cross-process, non-blocking, OS-released single-flight over one target device's
+deploy sequence; a second caller is refused and performs no leg.
 
 Runs on the MainHost only, like the rest of `deploy/`.
 """

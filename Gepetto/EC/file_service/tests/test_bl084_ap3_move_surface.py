@@ -1,4 +1,4 @@
-"""BL-084 AP-3 (WO-3-B): the pre-approval operator surface for a Move.
+"""The pre-approval operator surface for a Move.
 
 Driven through the real app via `create_app`, because the claim being tested
 is about a JSON body an operator screen consumes, and a DTO constructed in

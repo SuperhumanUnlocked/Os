@@ -1,4 +1,6 @@
-"""CLI for the device-agent deploy pipeline: build a local bundle, deploy (non-interactive push and activate), or bootstrap a device interactively."""
+"""CLI for the device-agent deploy pipeline: build a local bundle, deploy
+(non-interactive push and activate), or bootstrap a device interactively.
+"""
 
 import argparse
 import json

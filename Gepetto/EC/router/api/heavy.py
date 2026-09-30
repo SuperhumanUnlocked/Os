@@ -1,4 +1,6 @@
-"""FastAPI routes for Heavy Slot runtime control: profile listing, status, load/stop and chat proxy."""
+"""FastAPI routes for Heavy Slot runtime control: profile listing, status,
+load/stop and chat proxy.
+"""
 
 import asyncio
 import logging

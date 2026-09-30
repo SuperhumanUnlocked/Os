@@ -1,4 +1,4 @@
-"""M2 governance-bundle input contract (BL-077 AP-3)."""
+"""M2 governance-bundle input contract."""
 
 import json
 

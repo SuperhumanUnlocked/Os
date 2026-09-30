@@ -1,4 +1,6 @@
-"""UI-facing DTOs for the S1 pending-request and session surfaces, mirroring the M2 endpoint responses mounted on S1; DTO ownership stays in S1."""
+"""UI-facing DTOs for the S1 pending-request and session surfaces, mirroring
+the M2 endpoint responses mounted on S1; DTO ownership stays in S1.
+"""
 
 from datetime import datetime
 from typing import Any, Dict, List, Literal, Optional

@@ -1,4 +1,4 @@
-"""Ceiling resolution and its derived provenance (BL-077 AP-4a)."""
+"""Ceiling resolution and its derived provenance."""
 
 from unittest.mock import patch
 

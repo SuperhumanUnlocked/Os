@@ -1,5 +1,3 @@
-"""FastAPI routes and models for the Router service."""
-
 from .clients import (
     router as clients_router,
 )

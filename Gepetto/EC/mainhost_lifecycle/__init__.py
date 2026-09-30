@@ -1,4 +1,4 @@
-"""MainHost lifecycle authority (BL-145).
+"""MainHost lifecycle authority.
 
 Managed scope is exactly the identities in `SERVICE_FACTS`. Typed state, the
 single mutation guard, controller decisions, Windows leaf control, and the

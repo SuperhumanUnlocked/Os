@@ -1,4 +1,6 @@
-"""Assembles the full and the profiles-only device-agent bundles from a generated profile release, deterministically and without remote I/O."""
+"""Assembles the full and the profiles-only device-agent bundles from a
+generated profile release, deterministically and without remote I/O.
+"""
 
 import datetime
 import shutil

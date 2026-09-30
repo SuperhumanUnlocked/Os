@@ -1,4 +1,6 @@
-"""Stateless Device Agent HTTP helpers extracted from RuntimeManager; every function receives agent_url and holds no class state."""
+"""Stateless Device Agent HTTP helpers extracted from RuntimeManager; every
+function receives agent_url and holds no class state.
+"""
 
 import asyncio
 import logging

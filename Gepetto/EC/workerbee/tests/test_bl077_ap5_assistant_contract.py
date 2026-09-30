@@ -1,4 +1,4 @@
-"""One shape for an assistant turn in the history (BL-077 AP-5)."""
+"""One shape for an assistant turn in the history."""
 
 import ast
 import copy

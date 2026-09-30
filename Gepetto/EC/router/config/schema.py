@@ -1,4 +1,6 @@
-"""Pydantic models for the router.yaml schema: backends, engines, runtime settings and CORS policy."""
+"""Pydantic models for the router.yaml schema: backends, engines, runtime
+settings and CORS policy.
+"""
 
 from typing import List, Optional
 

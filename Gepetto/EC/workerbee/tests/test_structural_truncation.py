@@ -1,4 +1,4 @@
-"""Structural truncation of tool results (BL-123 AP-4t).
+"""Structural truncation of tool results.
 
 The defect these tests close, from the AP-2 baseline: a 26 401-char
 `access_tree` body was cut at 12 000 chars of *serialized JSON*. Because every

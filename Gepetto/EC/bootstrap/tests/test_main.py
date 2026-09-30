@@ -1,4 +1,4 @@
-"""Evidence for `python -m Gepetto.EC.bootstrap` (BL-145 AP-4B).
+"""Evidence for `python -m Gepetto.EC.bootstrap`.
 
 Every case drives `main()` with injected `campaign` / `lifecycle` callables.
 The productive composition observes ports and mutates processes; these tests

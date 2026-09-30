@@ -1,4 +1,7 @@
-"""Runtime-launch profile routes: the profile listing with derived deploy state, its Registry-only change token, and whole-bundle redeploy for one client."""
+"""Runtime-launch profile routes: the profile listing with derived deploy
+state, its Registry-only change token, and whole-bundle redeploy for one
+client.
+"""
 
 from __future__ import annotations
 

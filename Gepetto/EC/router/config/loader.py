@@ -1,4 +1,6 @@
-"""Router-owned YAML loader; bind topology and CORS origin come from the typed Gepetto config, and retired ROUTER_* sources are rejected, not merged."""
+"""Router-owned YAML loader; bind topology and CORS origin come from the typed
+Gepetto config, and retired ROUTER_* sources are rejected, not merged.
+"""
 
 import logging
 import os

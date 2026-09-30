@@ -1,4 +1,4 @@
-"""Durable regression for the Inspect extension/discovery contract (BL-132 AP-5).
+"""Durable regression for the Inspect extension/discovery contract.
 
 What this protects
 ------------------

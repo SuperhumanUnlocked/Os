@@ -1,5 +1,6 @@
 """
-FastAPI application for the Router service: loads configuration Registry-first (fail-fast, no YAML fallback), registers routes and configures CORS.
+FastAPI application for the Router service: loads configuration Registry-first
+(fail-fast, no YAML fallback), registers routes and configures CORS.
 
 Run standalone: python -m Gepetto.EC.router.service
 Dependencies: FastAPI, uvicorn, pydantic, pyyaml, httpx2

@@ -1,4 +1,7 @@
-"""UI-facing response contract for POST /execute: a success union discriminated on kind, with worker diagnostics kept separate; S5's internal result type is never imported."""
+"""UI-facing response contract for POST /execute: a success union discriminated
+on kind, with worker diagnostics kept separate; S5's internal result type is
+never imported.
+"""
 
 from __future__ import annotations
 

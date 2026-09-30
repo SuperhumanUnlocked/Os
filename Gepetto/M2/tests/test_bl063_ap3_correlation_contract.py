@@ -1,4 +1,4 @@
-"""BL-063 AP-3 — hard execute/result correlation contract + validate units."""
+"""Hard execute/result correlation contract + validate units."""
 
 import sqlite3
 from types import SimpleNamespace

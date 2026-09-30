@@ -1,4 +1,6 @@
-"""Pydantic models for runtime configuration: Spark agent, Ollama runtime, Heavy Slot profiles and state machine types."""
+"""Pydantic models for runtime configuration: Spark agent, Ollama runtime,
+Heavy Slot profiles and state machine types.
+"""
 
 from enum import Enum
 from typing import Literal, Optional

@@ -1,4 +1,6 @@
-"""Storage layer for the M2 flow domain: the PendingStore contract and its SQLite implementation."""
+"""Storage layer for the M2 flow domain: the PendingStore contract and its
+SQLite implementation.
+"""
 
 from Gepetto.M2.flow.stores.pending_store import (
     ApprovalResult,

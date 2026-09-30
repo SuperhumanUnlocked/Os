@@ -1,4 +1,4 @@
-"""The pre-call context budget cascade (BL-077 AP-4b)."""
+"""The pre-call context budget cascade."""
 
 import ast
 import inspect

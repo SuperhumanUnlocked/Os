@@ -1,4 +1,4 @@
-"""BL-084 AP-1 (WO-1-B): dispatch, pending payload, catalog and projections.
+"""Dispatch, pending payload, catalog and projections.
 
 Byte-level assertions read files back with `read_bytes()`, never `read_text()`:
 the defect under test is newline TRANSLATION, and a text-mode read translates it

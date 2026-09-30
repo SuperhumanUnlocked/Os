@@ -1,4 +1,4 @@
-"""Dependency observation reporting (BL-121 AP-4b).
+"""Dependency observation reporting.
 
 Reports are append-only observations. Nothing in this package writes back into
 ``dependency_manifest.yaml``, and nothing in it decides that a dependency ought

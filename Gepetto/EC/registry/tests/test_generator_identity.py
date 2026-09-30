@@ -1,4 +1,4 @@
-"""Identity of a generated profile release (BL-050 AP-4).
+"""Identity of a generated profile release.
 
 The generator reports the id before anything reaches disk; the bundle builder
 recomputes it from the written directory. Both numbers must be the same one, or

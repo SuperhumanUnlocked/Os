@@ -570,11 +570,11 @@ deliberately different identities (`identity.py:76-80`).
 **Markers.** `DESELECTABLE_MARKERS = ("live", "process")` (`contracts.py:48`) — the only
 two a member may declare. They are registered **beside their tests**, not in the root
 `pytest.ini`, because the root config is a global test-infrastructure surface and every
-edit to it broadens to GLOBAL: `Gepetto/E3/tests/conftest.py:52`,
-`Gepetto/E3/devtools/tests/conftest.py:64`,
-`Gepetto/Epoptis/dependency_reporting/tests/conftest.py:45`. Registration only removes the
+edit to it broadens to GLOBAL: `Gepetto/E3/tests/conftest.py:32`,
+`Gepetto/E3/devtools/tests/conftest.py:44`,
+`Gepetto/Epoptis/dependency_reporting/tests/conftest.py:27`. Registration only removes the
 unknown-marker warning; `-m "not process"` selects against the marker either way
-(`Gepetto/E3/devtools/tests/conftest.py:55-62`).
+(`Gepetto/E3/devtools/tests/conftest.py:35-42`).
 
 **Pinned dev binaries, and the POSIX `sh` the hook tests need.** `tools/bin/manifest.toml`
 pins every dev binary by digest; `tools/fetch_dev_binaries.py` fetches and verifies them
@@ -664,7 +664,7 @@ group (`:16` ff.) carries `pytest>=9.0`, `pytest-asyncio>=1.0`, `pytest-xdist>=3
 `ruff>=0.16.1` among the pinned tooling. The Assessment world declares its own
 (`Gepetto/E3/assessment/pyproject.toml`, §5 *Dependency worlds*).
 `drill_harness` imports `psutil` defensively so it stays importable if the dev group ever
-drops it (`Gepetto/E3/tests/drill_harness.py:57-60`).
+drops it (`Gepetto/E3/tests/drill_harness.py:31-34`).
 
 ---
 
@@ -716,7 +716,7 @@ things: `unowned ⊆ inventory` (new undeclared debt) and `inventory ⊆ unowned
 the half that makes the ratchet monotone). Ownership is resolved with the gate's own
 matcher, `member_coverage.selector_matches_nodeid` (`member_coverage.py:237`), and
 collection is a real `--collect-only` over `execution._FULL_PYTEST_SCOPE`, not a parse
-(`test_ownership_ratchet.py:45-47`) — since BL-147 AP-1b two collections that partition
+(`test_ownership_ratchet.py:25-27`) — since BL-147 AP-1b two collections that partition
 the tree: the root interpreter with every world root ignored, and each world's own
 interpreter over its root; a missing world venv fails the ratchet rather than skipping. Live state (`ownership_inventory.json`, recorded
 2026-09-04, 6620 collected): **exempt 0, unregistered 11**, all under `Gepetto/Epoptis/`.
@@ -738,11 +738,11 @@ fail-closed snapshots, the receipt contract — are proved in
 **Mirror parity** — `Gepetto/E3/devtools/tests/test_mirror_parity.py::TestMirrorParity`
 asserts the three hand-maintained mirror lists agree with the collected
 `Gepetto/E3/quality` module set: `drill_harness.MIRRORED_MODULES`
-(`Gepetto/E3/tests/drill_harness.py:91`), `dev_lanes_harness._MIRRORED`
-(`Gepetto/E3/devtools/tests/dev_lanes_harness.py:121`), `test_lane_exec._MIRRORED`
-(`Gepetto/E3/devtools/tests/test_lane_exec.py:129`). Both halves are checked — parity, and
+(`Gepetto/E3/tests/drill_harness.py:65`), `dev_lanes_harness._MIRRORED`
+(`Gepetto/E3/devtools/tests/dev_lanes_harness.py:104`), `test_lane_exec._MIRRORED`
+(`Gepetto/E3/devtools/tests/test_lane_exec.py:103`). Both halves are checked — parity, and
 **closure**: every intra-`Gepetto` import of a mirrored module must itself be mirrored,
-measured by AST (`test_mirror_parity.py:118-144`). Closure is the half that matters; parity
+measured by AST (`test_mirror_parity.py:98-124`). Closure is the half that matters; parity
 alone passes a list that mirrors a module whose import is missing.
 
 **A WO that changes T3 planning runs `-m process` in its inner loop** (BL-138 AP-10
@@ -758,7 +758,7 @@ about 8 minutes — cheap against discovering a T3 planning defect at integratio
 **Drill harness** — `Gepetto/E3/tests/drill_harness.py` builds disposable git universes
 under `tmp_path`. Containment is structural: no builder changes cwd or environment, and
 every git call runs with `-C` plus a sanitized env whose global config is redirected into
-that same `tmp_path` (`drill_harness.py:27-38`). `mirror_lane_root` reads the live lane
+that same `tmp_path` (`drill_harness.py:1-12`). `mirror_lane_root` reads the live lane
 root and copies out only.
 
 ---

@@ -1,4 +1,4 @@
-"""BL-084 AP-3 (WO-3-A): governed Move on the S1/EC side.
+"""Governed Move on the S1/EC side.
 
 Every filesystem claim here is made against a real NTFS path rather than a
 mock. Move's whole difficulty is behaviour the filesystem decides -- that a

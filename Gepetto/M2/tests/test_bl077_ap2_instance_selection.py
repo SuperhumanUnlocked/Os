@@ -1,4 +1,4 @@
-"""Selection of the runtime_instances row /execute routes on (BL-077 AP-2)."""
+"""Selection of the runtime_instances row /execute routes on."""
 
 import json
 from types import SimpleNamespace

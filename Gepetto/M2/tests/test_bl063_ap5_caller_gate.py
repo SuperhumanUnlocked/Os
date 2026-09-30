@@ -1,4 +1,4 @@
-"""BL-063 AP-5 — M2 caller gate: resolution, typed 403s, gate-first ordering."""
+"""M2 caller gate: resolution, typed 403s, gate-first ordering."""
 
 import json
 from types import SimpleNamespace

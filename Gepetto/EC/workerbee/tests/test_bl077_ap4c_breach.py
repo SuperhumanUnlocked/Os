@@ -1,4 +1,4 @@
-"""Breach attribution for a 400 the guard did not prevent (BL-077 AP-4c)."""
+"""Breach attribution for a 400 the guard did not prevent."""
 
 import ast
 import inspect

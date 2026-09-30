@@ -1,4 +1,6 @@
-"""GET /api/clients/{slot_id}/status: per-client read-only runtime view for the runtime-launch UI; no trust, workspace or governance fields are read here."""
+"""GET /api/clients/{slot_id}/status: per-client read-only runtime view for the
+runtime-launch UI; no trust, workspace or governance fields are read here.
+"""
 
 from __future__ import annotations
 

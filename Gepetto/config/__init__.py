@@ -1,1 +1,0 @@
-"""Gepetto configuration package."""

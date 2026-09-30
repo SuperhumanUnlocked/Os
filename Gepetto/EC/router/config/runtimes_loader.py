@@ -1,4 +1,7 @@
-"""Runtime configuration loader from the Registry DB and runtime.json; a row that cannot be projected is refused and recorded, while an unreadable Registry still propagates."""
+"""Runtime configuration loader from the Registry DB and runtime.json; a row
+that cannot be projected is refused and recorded, while an unreadable Registry
+still propagates.
+"""
 
 import logging
 from dataclasses import dataclass

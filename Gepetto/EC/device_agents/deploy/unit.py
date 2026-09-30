@@ -1,4 +1,6 @@
-"""Renders the gepetto-device-agent systemd unit from its template and refuses to emit a unit with any unresolved placeholder."""
+"""Renders the gepetto-device-agent systemd unit from its template and refuses
+to emit a unit with any unresolved placeholder.
+"""
 
 from pathlib import Path
 

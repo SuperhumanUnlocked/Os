@@ -1,4 +1,6 @@
-"""Pydantic models for Router API responses: the /api/health schema and the standard error response."""
+"""Pydantic models for Router API responses: the /api/health schema and the
+standard error response.
+"""
 
 from typing import Any, Dict, Literal, Union
 

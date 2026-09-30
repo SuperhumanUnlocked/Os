@@ -1,4 +1,7 @@
-"""Heavy Slot lifecycle manager: state machine, concurrency control, health polling and warmup, single-active per client in the UI layer, with lifecycle operations delegated to the device agent over HTTP."""
+"""Heavy Slot lifecycle manager: state machine, concurrency control, health
+polling and warmup, single-active per client in the UI layer, with lifecycle
+operations delegated to the device agent over HTTP.
+"""
 
 import asyncio
 import logging

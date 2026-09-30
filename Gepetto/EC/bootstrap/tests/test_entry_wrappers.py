@@ -1,4 +1,4 @@
-"""Evidence for the stable entry wrappers (BL-085 AP-3).
+"""Evidence for the stable entry wrappers.
 
 **Why these tests are unmarked.** `catalog_bootstrap.py` states that the
 EC.Bootstrap member carries no marker deselection because the suite is pure

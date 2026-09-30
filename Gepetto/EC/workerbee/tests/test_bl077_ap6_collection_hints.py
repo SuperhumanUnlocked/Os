@@ -1,4 +1,4 @@
-"""The Worker projection registry and its event-driven guidance (BL-128 AP-3).
+"""The Worker projection registry and its event-driven guidance.
 
 Every body here is produced by a real ``FileOperations`` call on a tmp tree
 (BL-128 AP-6, AC10): a hand-built body can combine fields the producer never

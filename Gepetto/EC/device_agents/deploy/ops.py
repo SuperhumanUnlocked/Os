@@ -1,4 +1,7 @@
-"""ssh/scp orchestration of deploy, profiles-only deploy and bootstrap with bounded, phase-classified legs; every failure maps to a result class and all I/O goes through an injectable runner."""
+"""ssh/scp orchestration of deploy, profiles-only deploy and bootstrap with
+bounded, phase-classified legs; every failure maps to a result class and all
+I/O goes through an injectable runner.
+"""
 
 import json
 import os
