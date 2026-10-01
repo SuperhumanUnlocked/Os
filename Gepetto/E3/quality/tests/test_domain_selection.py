@@ -445,7 +445,9 @@ class TestExpectedShapes:
         assert not is_global(result) and result.requested_gate is GateLevel.T2
         assert not any(b.provider == "pytest_elevated" for b in result.batches)
         assert "e3.comms_harness_capture" in result.family_ids
-        assert len(result.family_ids) == 40  # design: 37
+        # design: 37; +1 BL-165 AP-1 mk.governance_authority via the
+        # MK/governance/tests/test_d0_preservation.py tests edge on mcp_adapter.py.
+        assert len(result.family_ids) == 41
 
     def test_dev_lanes_core_is_unchanged(self, catalog):
         result = plan(catalog, "tools/dev-lanes.core.ps1")
@@ -464,7 +466,10 @@ class TestExpectedShapes:
             deltas=moved((ROOT_LOCK, "pydantic"), (WORLD_LOCK, "pydantic")),
         )
         assert not is_global(result)
-        assert len(result.family_ids) == 74  # design: 68 + the 4 lock-file Families
+        # design: 68 + the 4 lock-file Families; +1 BL-165 AP-1
+        # mk.governance_authority: test_d0_preservation.py tests two pydantic
+        # importers (mcp_adapter.py, M2/service.py), each sufficient alone.
+        assert len(result.family_ids) == 75
 
 
 class TestTransitiveMovesThroughAMovedParent:

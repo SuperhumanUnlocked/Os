@@ -7,7 +7,13 @@
       "governance": true,
       "registry": true,
       "read_auto_approve": false,
-      "write_auto_approve": false
+      "write_auto_approve": false,
+      "grants": {
+        "file_access": {
+          "read": "session",
+          "write": "confirmation"
+        }
+      }
     },
     "internal_2": {
       "required": false,
@@ -15,7 +21,13 @@
       "governance": false,
       "registry": false,
       "read_auto_approve": false,
-      "write_auto_approve": false
+      "write_auto_approve": false,
+      "grants": {
+        "file_access": {
+          "read": "session",
+          "write": "confirmation"
+        }
+      }
     },
     "external_2": {
       "required": false,
@@ -23,7 +35,13 @@
       "governance": false,
       "registry": false,
       "read_auto_approve": false,
-      "write_auto_approve": false
+      "write_auto_approve": false,
+      "grants": {
+        "file_access": {
+          "read": "session",
+          "write": "confirmation"
+        }
+      }
     }
   }
 }

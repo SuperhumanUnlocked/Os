@@ -1896,6 +1896,7 @@
     "Gepetto/M2/tests/test_m2_execution_integration.py",
     "Gepetto/M2/tests/test_profiles_api.py",
     "Gepetto/M2/tests/test_worker_discovery.py",
+    "Gepetto/MK/governance/tests/test_d0_preservation.py",
     "Gepetto/MK/governance/tests/test_import_guard.py",
     "Gepetto/persistence/tests/test_recovery.py",
     "Gepetto/persistence/tests/test_state_root.py",
@@ -3330,6 +3331,7 @@
     "Gepetto/M2/tests/test_bl063_ap5_caller_gate.py",
     "Gepetto/M2/tests/test_bl063_lock_contracts.py",
     "Gepetto/M2/tests/test_bl103_ap3_capture_hooks.py",
+    "Gepetto/MK/governance/tests/test_d0_preservation.py",
     "Gepetto/MK/governance/tests/test_import_guard.py",
     "Gepetto/tests/test_dto_discipline.py"
    ]
@@ -3399,7 +3401,8 @@
     "Gepetto/EC/file_service/tests/test_package_surface.py",
     "Gepetto/EC/file_service/tests/test_schema_fingerprint.py",
     "Gepetto/EC/file_service/tests/test_workspace_root_per_client.py",
-    "Gepetto/EC/workerbee/tests/test_tool_schema.py"
+    "Gepetto/EC/workerbee/tests/test_tool_schema.py",
+    "Gepetto/MK/governance/tests/test_d0_preservation.py"
    ]
   },
   "Gepetto/EC/file_service/adapters/http_adapter.py": {
@@ -3423,7 +3426,8 @@
     "Gepetto/EC/file_service/tests/test_ops_authz.py",
     "Gepetto/EC/file_service/tests/test_ops_sessions_wire.py",
     "Gepetto/EC/file_service/tests/test_package_surface.py",
-    "Gepetto/EC/file_service/tests/test_workspace_root_per_client.py"
+    "Gepetto/EC/file_service/tests/test_workspace_root_per_client.py",
+    "Gepetto/MK/governance/tests/test_d0_preservation.py"
    ]
   },
   "Gepetto/EC/file_service/adapters/http_common.py": {
@@ -3514,7 +3518,8 @@
     "Gepetto/EC/file_service/tests/test_mcp_manifest_pilot.py",
     "Gepetto/EC/file_service/tests/test_mcp_writes.py",
     "Gepetto/EC/file_service/tests/test_package_surface.py",
-    "Gepetto/EC/file_service/tests/test_schema_fingerprint.py"
+    "Gepetto/EC/file_service/tests/test_schema_fingerprint.py",
+    "Gepetto/MK/governance/tests/test_d0_preservation.py"
    ]
   },
   "Gepetto/EC/file_service/bounds.py": {
@@ -3725,7 +3730,8 @@
     "Gepetto/M2/tests/test_bl063_ap4_downstream_contract.py",
     "Gepetto/M2/tests/test_bl063_ap5_caller_gate.py",
     "Gepetto/M2/tests/test_bl063_lock_contracts.py",
-    "Gepetto/M2/tests/test_bl103_ap3_capture_hooks.py"
+    "Gepetto/M2/tests/test_bl103_ap3_capture_hooks.py",
+    "Gepetto/MK/governance/tests/test_d0_preservation.py"
    ]
   },
   "Gepetto/EC/file_service/tests/__init__.py": {
@@ -5615,7 +5621,8 @@
     "Gepetto/EC/workerbee/tests/test_tool_result_projection.py",
     "Gepetto/EC/workerbee/tests/test_tool_schema.py",
     "Gepetto/EC/workerbee/tests/test_turn_degeneration.py",
-    "Gepetto/EC/workerbee/tests/test_worker_loop.py"
+    "Gepetto/EC/workerbee/tests/test_worker_loop.py",
+    "Gepetto/MK/governance/tests/test_d0_preservation.py"
    ]
   },
   "Gepetto/EC/workerbee/approval_polling.py": {
@@ -5626,7 +5633,8 @@
    "providers": [],
    "tests": [
     "Gepetto/EC/file_service/tests/test_health_workspace_root.py",
-    "Gepetto/EC/workerbee/tests/test_approval_polling.py"
+    "Gepetto/EC/workerbee/tests/test_approval_polling.py",
+    "Gepetto/MK/governance/tests/test_d0_preservation.py"
    ]
   },
   "Gepetto/EC/workerbee/http_adapter.py": {
@@ -5872,7 +5880,8 @@
    ],
    "providers": [],
    "tests": [
-    "Gepetto/EC/workerbee/tests/test_tool_executor.py"
+    "Gepetto/EC/workerbee/tests/test_tool_executor.py",
+    "Gepetto/MK/governance/tests/test_d0_preservation.py"
    ]
   },
   "Gepetto/EC/workerbee/tool_result_projection.py": {
@@ -5889,7 +5898,8 @@
     "Gepetto/EC/workerbee/tests/test_bl077_ap6_collection_hints.py",
     "Gepetto/EC/workerbee/tests/test_bl084_apx2_worker_parity.py",
     "Gepetto/EC/workerbee/tests/test_structural_truncation.py",
-    "Gepetto/EC/workerbee/tests/test_tool_result_projection.py"
+    "Gepetto/EC/workerbee/tests/test_tool_result_projection.py",
+    "Gepetto/MK/governance/tests/test_d0_preservation.py"
    ]
   },
   "Gepetto/EC/workerbee/tool_schema.py": {
@@ -5910,7 +5920,8 @@
     "Gepetto/EC/file_service/tests/test_bl084_ap3_move_channels.py",
     "Gepetto/EC/file_service/tests/test_mcp_manifest_pilot.py",
     "Gepetto/EC/workerbee/tests/test_bl084_apx2_worker_parity.py",
-    "Gepetto/EC/workerbee/tests/test_tool_schema.py"
+    "Gepetto/EC/workerbee/tests/test_tool_schema.py",
+    "Gepetto/MK/governance/tests/test_d0_preservation.py"
    ]
   },
   "Gepetto/EC/workerbee/turn_degeneration.py": {
@@ -6380,6 +6391,7 @@
     "Gepetto/M2/tests/test_profiles_api.py",
     "Gepetto/M2/tests/test_service_config.py",
     "Gepetto/M2/tests/test_worker_discovery.py",
+    "Gepetto/MK/governance/tests/test_d0_preservation.py",
     "Gepetto/MK/governance/tests/test_import_guard.py",
     "Gepetto/persistence/tests/test_sqlite_floor_and_wal.py",
     "Gepetto/tests/test_dto_discipline.py"
@@ -6941,7 +6953,8 @@
     "Gepetto/EC/workerbee/tests/test_bl077_ap3_profile_contract.py",
     "Gepetto/M2/tests/test_bl077_ap3_bundle_contract.py",
     "Gepetto/M2/tests/test_governance_bundle.py",
-    "Gepetto/M2/tests/test_profiles_api.py"
+    "Gepetto/M2/tests/test_profiles_api.py",
+    "Gepetto/MK/governance/tests/test_d0_preservation.py"
    ]
   },
   "Gepetto/M2/policy/governance_bundle.py": {
@@ -6977,7 +6990,8 @@
    "tests": [
     "Gepetto/E3/comms_harness/tests/test_comms_harness.py",
     "Gepetto/EC/workerbee/tests/integration/test_e2e.py",
-    "Gepetto/M2/tests/test_governance_bundle.py"
+    "Gepetto/M2/tests/test_governance_bundle.py",
+    "Gepetto/MK/governance/tests/test_d0_preservation.py"
    ]
   },
   "Gepetto/M2/service.py": {
@@ -7012,7 +7026,8 @@
     "Gepetto/M2/tests/test_m2_execution_integration.py",
     "Gepetto/M2/tests/test_profiles_api.py",
     "Gepetto/M2/tests/test_service_config.py",
-    "Gepetto/M2/tests/test_worker_discovery.py"
+    "Gepetto/M2/tests/test_worker_discovery.py",
+    "Gepetto/MK/governance/tests/test_d0_preservation.py"
    ]
   },
   "Gepetto/M2/tests/__init__.py": {
@@ -7190,8 +7205,10 @@
     "Gepetto/MK/governance/tests/test_capture_delta_apply.py",
     "Gepetto/MK/governance/tests/test_cli.py",
     "Gepetto/MK/governance/tests/test_consistency_checks.py",
+    "Gepetto/MK/governance/tests/test_d0_preservation.py",
     "Gepetto/MK/governance/tests/test_identity.py",
     "Gepetto/MK/governance/tests/test_import_guard.py",
+    "Gepetto/MK/governance/tests/test_migration_007_rehearsal.py",
     "Gepetto/MK/governance/tests/test_reconstruction_guard.py",
     "Gepetto/MK/governance/tests/test_reconstruction_sweep.py",
     "Gepetto/MK/governance/tests/test_replace_bindings.py",
@@ -7264,8 +7281,10 @@
     "Gepetto/MK/governance/tests/test_capture_delta_apply.py",
     "Gepetto/MK/governance/tests/test_cli.py",
     "Gepetto/MK/governance/tests/test_consistency_checks.py",
+    "Gepetto/MK/governance/tests/test_d0_preservation.py",
     "Gepetto/MK/governance/tests/test_identity.py",
     "Gepetto/MK/governance/tests/test_import_guard.py",
+    "Gepetto/MK/governance/tests/test_migration_007_rehearsal.py",
     "Gepetto/MK/governance/tests/test_reconstruction_guard.py",
     "Gepetto/MK/governance/tests/test_reconstruction_sweep.py",
     "Gepetto/MK/governance/tests/test_replace_bindings.py",
@@ -7299,6 +7318,7 @@
    "providers": [],
    "tests": [
     "Gepetto/MK/governance/tests/test_authz_manifest.py",
+    "Gepetto/MK/governance/tests/test_migration_007_rehearsal.py",
     "Gepetto/MK/governance/tests/test_reconstruction_sweep.py",
     "Gepetto/MK/governance/tests/test_topology_plan.py"
    ]
@@ -7354,6 +7374,7 @@
    "tests": [
     "Gepetto/EC/file_service/tests/test_identity_resolver.py",
     "Gepetto/MK/governance/tests/test_capture_delta_apply.py",
+    "Gepetto/MK/governance/tests/test_d0_preservation.py",
     "Gepetto/MK/governance/tests/test_identity.py",
     "Gepetto/MK/governance/tests/test_replace_bindings.py",
     "Gepetto/MK/governance/tests/test_tooling.py",
@@ -7408,7 +7429,9 @@
     "Gepetto/MK/governance/tests/test_authz_manifest.py",
     "Gepetto/MK/governance/tests/test_capture_delta_apply.py",
     "Gepetto/MK/governance/tests/test_cli.py",
+    "Gepetto/MK/governance/tests/test_d0_preservation.py",
     "Gepetto/MK/governance/tests/test_import_guard.py",
+    "Gepetto/MK/governance/tests/test_migration_007_rehearsal.py",
     "Gepetto/MK/governance/tests/test_reconstruction_guard.py",
     "Gepetto/MK/governance/tests/test_replace_bindings.py",
     "Gepetto/MK/governance/tests/test_store.py",
@@ -7445,6 +7468,8 @@
     "Gepetto/MK/governance/tests/test_baseline_export.py",
     "Gepetto/MK/governance/tests/test_capture_delta_apply.py",
     "Gepetto/MK/governance/tests/test_cli.py",
+    "Gepetto/MK/governance/tests/test_d0_preservation.py",
+    "Gepetto/MK/governance/tests/test_migration_007_rehearsal.py",
     "Gepetto/MK/governance/tests/test_replace_bindings.py",
     "Gepetto/MK/governance/tests/test_testing.py",
     "Gepetto/MK/governance/tests/test_tooling.py",
@@ -7456,7 +7481,10 @@
   "Gepetto/MK/governance/tests/__init__.py": {
    "production": [],
    "providers": [],
-   "tests": []
+   "tests": [
+    "Gepetto/MK/governance/tests/test_d0_preservation.py",
+    "Gepetto/MK/governance/tests/test_migration_007_rehearsal.py"
+   ]
   },
   "Gepetto/MK/governance/tests/test_authz_manifest.py": {
    "production": [],
@@ -7483,12 +7511,24 @@
    "providers": [],
    "tests": []
   },
+  "Gepetto/MK/governance/tests/test_d0_preservation.py": {
+   "production": [],
+   "providers": [],
+   "tests": [
+    "Gepetto/MK/governance/tests/test_migration_007_rehearsal.py"
+   ]
+  },
   "Gepetto/MK/governance/tests/test_identity.py": {
    "production": [],
    "providers": [],
    "tests": []
   },
   "Gepetto/MK/governance/tests/test_import_guard.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
+  "Gepetto/MK/governance/tests/test_migration_007_rehearsal.py": {
    "production": [],
    "providers": [],
    "tests": []
@@ -7564,7 +7604,9 @@
     "Gepetto/MK/governance/tests/test_authz_manifest.py",
     "Gepetto/MK/governance/tests/test_capture_delta_apply.py",
     "Gepetto/MK/governance/tests/test_cli.py",
+    "Gepetto/MK/governance/tests/test_d0_preservation.py",
     "Gepetto/MK/governance/tests/test_import_guard.py",
+    "Gepetto/MK/governance/tests/test_migration_007_rehearsal.py",
     "Gepetto/MK/governance/tests/test_replace_bindings.py",
     "Gepetto/MK/governance/tests/test_tooling.py",
     "Gepetto/MK/governance/tests/test_topology_apply.py"
@@ -8150,8 +8192,10 @@
     "Gepetto/MK/governance/tests/test_capture_delta_apply.py",
     "Gepetto/MK/governance/tests/test_cli.py",
     "Gepetto/MK/governance/tests/test_consistency_checks.py",
+    "Gepetto/MK/governance/tests/test_d0_preservation.py",
     "Gepetto/MK/governance/tests/test_identity.py",
     "Gepetto/MK/governance/tests/test_import_guard.py",
+    "Gepetto/MK/governance/tests/test_migration_007_rehearsal.py",
     "Gepetto/MK/governance/tests/test_persistence_integration.py",
     "Gepetto/MK/governance/tests/test_reconstruction_guard.py",
     "Gepetto/MK/governance/tests/test_reconstruction_sweep.py",
@@ -8448,7 +8492,9 @@
     "Gepetto/MK/governance/tests/test_baseline_export.py",
     "Gepetto/MK/governance/tests/test_cli.py",
     "Gepetto/MK/governance/tests/test_consistency_checks.py",
+    "Gepetto/MK/governance/tests/test_d0_preservation.py",
     "Gepetto/MK/governance/tests/test_import_guard.py",
+    "Gepetto/MK/governance/tests/test_migration_007_rehearsal.py",
     "Gepetto/MK/governance/tests/test_persistence_integration.py",
     "Gepetto/MK/governance/tests/test_reconstruction_sweep.py",
     "Gepetto/MK/governance/tests/test_store.py",
@@ -8553,6 +8599,7 @@
    ],
    "providers": [],
    "tests": [
+    "Gepetto/MK/governance/tests/test_migration_007_rehearsal.py",
     "Gepetto/persistence/tests/test_adopt.py",
     "Gepetto/persistence/tests/test_bootstrap.py"
    ]
@@ -8581,6 +8628,7 @@
    "providers": [],
    "tests": [
     "Gepetto/EC/bootstrap/tests/test_spawn.py",
+    "Gepetto/MK/governance/tests/test_migration_007_rehearsal.py",
     "Gepetto/MK/governance/tests/test_persistence_integration.py",
     "Gepetto/persistence/tests/test_baseline.py",
     "Gepetto/persistence/tests/test_boot_semantic_emission.py",
@@ -8606,6 +8654,8 @@
    "tests": [
     "Gepetto/MK/governance/tests/test_baseline_export.py",
     "Gepetto/MK/governance/tests/test_cli.py",
+    "Gepetto/MK/governance/tests/test_d0_preservation.py",
+    "Gepetto/MK/governance/tests/test_migration_007_rehearsal.py",
     "Gepetto/MK/governance/tests/test_persistence_integration.py",
     "Gepetto/MK/governance/tests/test_reconstruction_sweep.py",
     "Gepetto/MK/governance/tests/test_store.py",
@@ -8633,6 +8683,7 @@
     "Gepetto/EC/registry/tests/test_import_baseline.py",
     "Gepetto/EC/registry/tests/test_migration_012.py",
     "Gepetto/MK/governance/tests/test_baseline_export.py",
+    "Gepetto/MK/governance/tests/test_migration_007_rehearsal.py",
     "Gepetto/persistence/tests/test_baseline.py",
     "Gepetto/persistence/tests/test_boot_semantic_emission.py",
     "Gepetto/persistence/tests/test_classification.py",
@@ -8650,6 +8701,7 @@
    ],
    "providers": [],
    "tests": [
+    "Gepetto/MK/governance/tests/test_migration_007_rehearsal.py",
     "Gepetto/persistence/tests/test_boot_semantic_emission.py",
     "Gepetto/persistence/tests/test_recovery.py"
    ]
@@ -8667,6 +8719,7 @@
    "tests": [
     "Gepetto/EC/registry/tests/test_import_baseline.py",
     "Gepetto/MK/governance/tests/test_baseline_export.py",
+    "Gepetto/MK/governance/tests/test_migration_007_rehearsal.py",
     "Gepetto/persistence/tests/test_baseline.py",
     "Gepetto/persistence/tests/test_boot_semantic_emission.py",
     "Gepetto/persistence/tests/test_classification.py",
@@ -8697,6 +8750,8 @@
     "Gepetto/EC/registry/tests/test_migration_012.py",
     "Gepetto/M2/flow/tests/test_bl084_ap3_move_flow.py",
     "Gepetto/MK/governance/tests/test_cli.py",
+    "Gepetto/MK/governance/tests/test_d0_preservation.py",
+    "Gepetto/MK/governance/tests/test_migration_007_rehearsal.py",
     "Gepetto/MK/governance/tests/test_persistence_integration.py",
     "Gepetto/MK/governance/tests/test_store.py",
     "Gepetto/persistence/tests/test_adopt.py",
@@ -8747,6 +8802,8 @@
    ],
    "providers": [],
    "tests": [
+    "Gepetto/MK/governance/tests/test_d0_preservation.py",
+    "Gepetto/MK/governance/tests/test_migration_007_rehearsal.py",
     "Gepetto/persistence/tests/test_preflight.py",
     "Gepetto/persistence/tests/test_recovery.py",
     "Gepetto/persistence/tests/test_snapshot.py"
@@ -9284,7 +9341,8 @@
      "Gepetto/M2/tests/test_bl103_ap3_capture_hooks.py",
      "Gepetto/M2/tests/test_execution_router.py",
      "Gepetto/M2/tests/test_m2_execution_integration.py",
-     "Gepetto/M2/tests/test_worker_discovery.py"
+     "Gepetto/M2/tests/test_worker_discovery.py",
+     "Gepetto/MK/governance/tests/test_d0_preservation.py"
     ],
     "fastmcp-slim": [
      "Gepetto/E3/comms_harness/capture.py",
@@ -9642,8 +9700,10 @@
      "Gepetto/MK/governance/tests/test_capture_delta_apply.py",
      "Gepetto/MK/governance/tests/test_cli.py",
      "Gepetto/MK/governance/tests/test_consistency_checks.py",
+     "Gepetto/MK/governance/tests/test_d0_preservation.py",
      "Gepetto/MK/governance/tests/test_identity.py",
      "Gepetto/MK/governance/tests/test_import_guard.py",
+     "Gepetto/MK/governance/tests/test_migration_007_rehearsal.py",
      "Gepetto/MK/governance/tests/test_persistence_integration.py",
      "Gepetto/MK/governance/tests/test_replace_bindings.py",
      "Gepetto/MK/governance/tests/test_store.py",
