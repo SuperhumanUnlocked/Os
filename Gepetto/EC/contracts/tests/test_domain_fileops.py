@@ -257,11 +257,11 @@ def test_catalog_carries_no_retyped_constraint_literal() -> None:
     assert not literals & bound_values, f"re-typed bound literal(s): {literals & bound_values}"
 
 
-# Toolset scoping + manifest agreement
+# Cluster scoping + manifest agreement
 
 
-def test_toolset_agrees_with_the_manifest_namespace() -> None:
-    assert fileops.TOOLSET == capability_manifest.TOOLSET_FILE_ACCESS
+def test_cluster_agrees_with_the_manifest_namespace() -> None:
+    assert fileops.CLUSTER == capability_manifest.CLUSTER_FILE_ACCESS
 
 
 def test_manifest_bounds_keys_split_into_domain_and_safety_caps() -> None:

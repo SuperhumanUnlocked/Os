@@ -19,6 +19,11 @@ from Gepetto.EC.contracts.domains import fileops
 WORKER = "worker"
 MCP = "mcp"
 
+# Cluster value every current entry declares. The declared cluster vocabulary
+# is owned by capability_manifest (CLUSTER_FILE_ACCESS / declared_clusters()),
+# which validates each entry against it at import; the catalog stays a leaf.
+_FILE_ACCESS = "file_access"
+
 
 # --- facet payloads: constraint VALUES are imported, never re-typed ---------
 #
@@ -65,6 +70,11 @@ def _enum(name: str) -> dict[str, tuple[str, ...]]:
 
 # One entry per tool. Keys:
 #   channels            tuple of WORKER / MCP -- which channels expose the tool
+#   cluster             the capability cluster the tool belongs to; must be a
+#                       declared cluster (capability_manifest.declared_clusters)
+#   special             True for a meta tool that realizes no routable action
+#                       (access_poll); its manifest actions are empty. Neither
+#                       key enters any channel projection.
 #   http_endpoint       S1 endpoint (None for MCP-only meta tools)
 #   http_method         "POST" or None
 #   governance_fields   adapter-injected, never shown to the model
@@ -85,6 +95,8 @@ def _enum(name: str) -> dict[str, tuple[str, ...]]:
 _CATALOG: dict[str, dict[str, Any]] = {
     "access_list": {
         "channels": (WORKER, MCP),
+        "cluster": _FILE_ACCESS,
+        "special": False,
         "http_endpoint": "/access_list",
         "http_method": "POST",
         "governance_fields": ["client_id"],
@@ -98,6 +110,8 @@ _CATALOG: dict[str, dict[str, Any]] = {
     },
     "access_read": {
         "channels": (WORKER, MCP),
+        "cluster": _FILE_ACCESS,
+        "special": False,
         "http_endpoint": "/access_read",
         "http_method": "POST",
         "governance_fields": ["client_id"],
@@ -111,6 +125,8 @@ _CATALOG: dict[str, dict[str, Any]] = {
     },
     "access_read_preview": {
         "channels": (WORKER, MCP),
+        "cluster": _FILE_ACCESS,
+        "special": False,
         "http_endpoint": "/access_read_preview",
         "http_method": "POST",
         "governance_fields": ["client_id"],
@@ -125,6 +141,8 @@ _CATALOG: dict[str, dict[str, Any]] = {
     },
     "access_read_tail": {
         "channels": (WORKER, MCP),
+        "cluster": _FILE_ACCESS,
+        "special": False,
         "http_endpoint": "/access_read_tail",
         "http_method": "POST",
         "governance_fields": ["client_id"],
@@ -139,6 +157,8 @@ _CATALOG: dict[str, dict[str, Any]] = {
     },
     "access_read_range": {
         "channels": (WORKER, MCP),
+        "cluster": _FILE_ACCESS,
+        "special": False,
         "http_endpoint": "/access_read_range",
         "http_method": "POST",
         "governance_fields": ["client_id"],
@@ -154,6 +174,8 @@ _CATALOG: dict[str, dict[str, Any]] = {
     },
     "access_tree": {
         "channels": (WORKER, MCP),
+        "cluster": _FILE_ACCESS,
+        "special": False,
         "http_endpoint": "/access_tree",
         "http_method": "POST",
         "governance_fields": ["client_id"],
@@ -178,6 +200,8 @@ _CATALOG: dict[str, dict[str, Any]] = {
     },
     "access_search_content": {
         "channels": (WORKER, MCP),
+        "cluster": _FILE_ACCESS,
+        "special": False,
         "http_endpoint": "/access_search_content",
         "http_method": "POST",
         "governance_fields": ["client_id"],
@@ -201,6 +225,8 @@ _CATALOG: dict[str, dict[str, Any]] = {
     },
     "access_read_multi": {
         "channels": (WORKER, MCP),
+        "cluster": _FILE_ACCESS,
+        "special": False,
         "http_endpoint": "/access_read_multi",
         "http_method": "POST",
         "governance_fields": ["client_id"],
@@ -216,6 +242,8 @@ _CATALOG: dict[str, dict[str, Any]] = {
     },
     "access_find": {
         "channels": (WORKER, MCP),
+        "cluster": _FILE_ACCESS,
+        "special": False,
         "http_endpoint": "/access_find",
         "http_method": "POST",
         "governance_fields": ["client_id"],
@@ -232,6 +260,8 @@ _CATALOG: dict[str, dict[str, Any]] = {
     },
     "access_stat": {
         "channels": (WORKER, MCP),
+        "cluster": _FILE_ACCESS,
+        "special": False,
         "http_endpoint": "/access_stat",
         "http_method": "POST",
         "governance_fields": ["client_id"],
@@ -245,6 +275,8 @@ _CATALOG: dict[str, dict[str, Any]] = {
     },
     "access_write": {
         "channels": (WORKER, MCP),
+        "cluster": _FILE_ACCESS,
+        "special": False,
         "http_endpoint": "/access_write",
         "http_method": "POST",
         "governance_fields": ["client_id"],
@@ -259,6 +291,8 @@ _CATALOG: dict[str, dict[str, Any]] = {
     },
     "access_append": {
         "channels": (WORKER, MCP),
+        "cluster": _FILE_ACCESS,
+        "special": False,
         "http_endpoint": "/access_append",
         "http_method": "POST",
         "governance_fields": ["client_id"],
@@ -273,6 +307,8 @@ _CATALOG: dict[str, dict[str, Any]] = {
     },
     "access_edit": {
         "channels": (WORKER, MCP),
+        "cluster": _FILE_ACCESS,
+        "special": False,
         "http_endpoint": "/access_edit",
         "http_method": "POST",
         "governance_fields": ["client_id"],
@@ -303,6 +339,8 @@ _CATALOG: dict[str, dict[str, Any]] = {
         # an EC contract edit may not widen a governed surface on its own; the
         # ruling makes the grant, and worker_policy.yaml now lists the tool.
         "channels": (WORKER, MCP),
+        "cluster": _FILE_ACCESS,
+        "special": False,
         "http_endpoint": "/access_edit_range",
         "http_method": "POST",
         "governance_fields": ["client_id"],
@@ -360,6 +398,8 @@ _CATALOG: dict[str, dict[str, Any]] = {
         # registration seam now honours the channel declaration, so the entry
         # lives where every other tool's does.
         "channels": (WORKER, MCP),
+        "cluster": _FILE_ACCESS,
+        "special": False,
         "http_endpoint": "/access_move",
         "http_method": "POST",
         "governance_fields": ["client_id"],
@@ -391,6 +431,8 @@ _CATALOG: dict[str, dict[str, Any]] = {
     },
     "access_delete": {
         "channels": (WORKER, MCP),
+        "cluster": _FILE_ACCESS,
+        "special": False,
         "http_endpoint": "/access_delete",
         "http_method": "POST",
         "governance_fields": ["client_id"],
@@ -404,6 +446,8 @@ _CATALOG: dict[str, dict[str, Any]] = {
     },
     "access_poll": {
         "channels": (MCP,),
+        "cluster": _FILE_ACCESS,
+        "special": True,
         "http_endpoint": None,
         "http_method": None,
         # access_poll is the single MCP tool for the requester-own-

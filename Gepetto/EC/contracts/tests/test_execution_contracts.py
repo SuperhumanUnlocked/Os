@@ -1,0 +1,213 @@
+"""Execution contract: PreparedExecution / ExecutionResult invariants, the
+Executor protocol, and the dumb-container import guard for the three AP-2
+contract modules. Pure in-memory; no filesystem, no live state."""
+
+from __future__ import annotations
+
+import ast
+import dataclasses
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from Gepetto.EC.contracts import containment, execution, executor_registry
+from Gepetto.EC.contracts.containment import (
+    ContainmentEvidence,
+    ContainmentReason,
+    EndpointEvidence,
+    EndpointRole,
+    TargetKind,
+)
+from Gepetto.EC.contracts.domains import fileops
+from Gepetto.EC.contracts.execution import (
+    ExecutionResult,
+    Executor,
+    PreparedExecution,
+)
+
+# Built by joining parts on purpose: a dotted `Gepetto.<pkg>` literal would be
+# read by the consumer-map generator as an import of that package and give this
+# test false edges onto the very packages it guards against.
+FORBIDDEN_PREFIXES = tuple(
+    ".".join(("Gepetto",) + parts)
+    for parts in (("MK",), ("M2",), ("EC", "file_service"), ("EC", "workerbee"))
+)
+CONTRACT_MODULES = (containment, execution, executor_registry)
+
+
+@dataclasses.dataclass(frozen=True)
+class _Params:
+    path: str
+
+
+@dataclasses.dataclass
+class _MutableParams:
+    path: str
+
+
+def _evidence(contained: bool = True) -> ContainmentEvidence:
+    if contained:
+        endpoint = EndpointEvidence(
+            role=EndpointRole.TARGET, requested_path="a.txt", resolved_path="/r/a.txt",
+            relative_path="a.txt", target_kind=TargetKind.FILE,
+        )
+    else:
+        endpoint = EndpointEvidence(
+            role=EndpointRole.TARGET, requested_path="nope", reason=ContainmentReason.FILE_NOT_FOUND,
+        )
+    return ContainmentEvidence(client_root="/r", endpoints=(endpoint,))
+
+
+def _prepared(**overrides) -> PreparedExecution:
+    base = dict(
+        client_id="internal_2", action="read", cluster="file_access",
+        params=_Params("a.txt"), containment=_evidence(),
+    )
+    base.update(overrides)
+    return PreparedExecution(**base)
+
+
+# PreparedExecution
+
+
+def test_prepared_execution_holds_its_parts() -> None:
+    p = _prepared()
+    assert (p.client_id, p.action, p.cluster) == ("internal_2", "read", "file_access")
+    assert p.params == _Params("a.txt") and p.containment.contained
+
+
+@pytest.mark.parametrize("field", ["client_id", "action", "cluster"])
+@pytest.mark.parametrize("bad", ["", "  ", None])
+def test_prepared_execution_requires_text_fields(field, bad) -> None:
+    with pytest.raises(ValueError, match=field):
+        _prepared(**{field: bad})
+
+
+@pytest.mark.parametrize("params", [{"path": "a"}, _MutableParams("a"), _Params, "a.txt"])
+def test_params_must_be_a_frozen_dataclass_instance(params) -> None:
+    with pytest.raises(ValueError, match="params"):
+        _prepared(params=params)
+
+
+def test_uncontained_operation_is_never_prepared() -> None:
+    with pytest.raises(ValueError, match="file_not_found"):
+        _prepared(containment=_evidence(contained=False))
+
+
+def test_prepared_execution_is_frozen() -> None:
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        _prepared().action = "write"  # type: ignore[misc]
+
+
+# ExecutionResult
+
+
+def test_success_result() -> None:
+    r = ExecutionResult(outcome="success", payload={"content": "x"})
+    assert r.ok and r.failure is None and r.payload["content"] == "x"
+
+
+def test_payload_is_stored_read_only() -> None:
+    source = {"content": "x"}
+    r = ExecutionResult(outcome="success", payload=source)
+    source["content"] = "changed"
+    assert r.payload["content"] == "x"
+    with pytest.raises(TypeError):
+        r.payload["content"] = "y"  # type: ignore[index]
+
+
+def test_success_cannot_carry_a_failure() -> None:
+    with pytest.raises(ValueError, match="success"):
+        ExecutionResult(outcome="success", failure=fileops.STALE_BASE)
+
+
+def test_refusal_carries_exactly_its_declared_data_fields() -> None:
+    r = ExecutionResult(outcome="refused", failure=fileops.STALE_BASE)
+    assert not r.ok and r.payload is None
+    ok = ExecutionResult(outcome="refused", failure=fileops.INVALID_RANGE, payload={"line_count": 3})
+    assert ok.failure is fileops.INVALID_RANGE
+    with pytest.raises(ValueError, match="line_count"):
+        ExecutionResult(outcome="refused", failure=fileops.INVALID_RANGE)
+    with pytest.raises(ValueError, match="exactly"):
+        ExecutionResult(outcome="refused", failure=fileops.STALE_BASE, payload={"sha": "x"})
+
+
+def test_refusal_needs_a_typed_failure_reason() -> None:
+    with pytest.raises(ValueError, match="FailureReason"):
+        ExecutionResult(outcome="refused")
+    with pytest.raises(ValueError, match="FailureReason"):
+        ExecutionResult(outcome="refused", failure="stale_base")  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("outcome", ["denied", "error", "", "SUCCESS"])
+def test_unknown_outcome_is_refused(outcome) -> None:
+    with pytest.raises(ValueError, match="outcome"):
+        ExecutionResult(outcome=outcome)  # type: ignore[arg-type]
+
+
+# Executor protocol
+
+
+class _Dummy:
+    cluster = "file_access"
+    actions = frozenset({"read"})
+
+    def execute(self, prepared: PreparedExecution) -> ExecutionResult:
+        return ExecutionResult(outcome="success", payload={"action": prepared.action})
+
+
+def test_structural_executor_satisfies_the_protocol() -> None:
+    dummy = _Dummy()
+    assert isinstance(dummy, Executor)
+    assert dummy.execute(_prepared()).payload == {"action": "read"}
+
+
+def test_object_without_execute_is_not_an_executor() -> None:
+    class _NoExecute:
+        cluster = "file_access"
+        actions = frozenset({"read"})
+
+    assert not isinstance(_NoExecute(), Executor)
+
+
+# Dumb-container import guard (MUST 5)
+
+
+def _imported_names(module) -> set[str]:
+    tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+            names.add(node.module)
+    return names
+
+
+@pytest.mark.parametrize("module", CONTRACT_MODULES, ids=lambda m: m.__name__)
+def test_contract_module_imports_only_contracts_and_stdlib(module) -> None:
+    for name in _imported_names(module):
+        assert not name.startswith(FORBIDDEN_PREFIXES), (module.__name__, name)
+        if name.startswith("Gepetto"):
+            assert name.startswith("Gepetto.EC.contracts"), (module.__name__, name)
+
+
+def test_importing_the_contracts_loads_no_forbidden_package() -> None:
+    """Transitive check in a fresh interpreter: nothing the three modules pull
+    in reaches MK, M2, the file service or the worker."""
+    code = (
+        "import json, sys\n"
+        "import Gepetto.EC.contracts.containment, Gepetto.EC.contracts.execution, "
+        "Gepetto.EC.contracts.executor_registry\n"
+        f"bad = sorted(m for m in sys.modules if m.startswith({FORBIDDEN_PREFIXES!r}))\n"
+        "print(json.dumps(bad))\n"
+    )
+    repo_root = Path(__file__).resolve().parents[4]
+    done = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=True,
+        cwd=repo_root, env={**__import__("os").environ, "PYTHONPATH": str(repo_root)},
+    )
+    assert json.loads(done.stdout.strip().splitlines()[-1]) == []

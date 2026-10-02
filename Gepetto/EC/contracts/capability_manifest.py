@@ -1,7 +1,7 @@
 """Tool capability manifest -- one typed record per tool, built from the catalog.
 
 The record carries Axis-A declaration truth (catalog-sourced)
-plus the `toolset` namespace and `action` name(s) as STRINGS. The M2-side
+plus the `cluster` namespace and `action` name(s) as STRINGS. The M2-side
 classification (ActionCategory / params_type) is NOT imported here -- that would
 invert layering (contracts -> M2); cross-layer agreement lives in the tests.
 
@@ -17,9 +17,13 @@ from typing import Any
 
 from Gepetto.EC.contracts import facet_model, tool_catalog
 
-# Thin capability-group namespace. One value in Phase 1; projections/grants may
-# filter by it. No lifecycle machinery.
-TOOLSET_FILE_ACCESS = "file_access"
+# Capability clusters: the thin capability-group namespace every catalog entry
+# declares in its `cluster` key. One value today; projections/grants may filter
+# by it. No lifecycle machinery. _DECLARED_CLUSTERS is the closed vocabulary a
+# catalog entry is validated against at import (declared_clusters() reports the
+# clusters actually in use).
+CLUSTER_FILE_ACCESS = "file_access"
+_DECLARED_CLUSTERS: frozenset[str] = frozenset({CLUSTER_FILE_ACCESS})
 
 # The JSON-Schema profile a catalog param schema must stay inside is no longer
 # a keyword list here: it is the static, versioned facet meta-model in
@@ -29,17 +33,15 @@ TOOLSET_FILE_ACCESS = "file_access"
 # bump there, never a tolerated keyword here.
 
 # Leaf-side tool -> action-name derivation. Rule: strip the "access_" prefix;
-# the two exceptions below are the only non-1:1 tools. These action-name STRINGS
-# are agreed against M2 action_registry.REGISTRY in the tests --
-# never by importing M2 here.
+# the two exceptions are the only non-1:1 tools: the multi-action tool below,
+# and a catalog `special` tool (access_poll), which is realized as an MCP tool
+# but has no action_registry action -- its actions tuple is legitimately empty
+# ("action-names non-empty" means each NAME is non-blank, not that the tuple is
+# non-empty). These action-name STRINGS are agreed against M2
+# action_registry.REGISTRY in the tests -- never by importing M2 here.
 _MULTI_ACTION_TOOLS: dict[str, tuple[str, ...]] = {
     "access_edit": ("edit", "edit_dry_run"),
 }
-# Meta/poll capability: realized as an MCP tool but has no action_registry
-# action (its actions tuple is legitimately empty; do not treat empty as an
-# error -- "action-names non-empty" means each NAME is non-blank, not that the
-# tuple is non-empty).
-_META_TOOLS: frozenset[str] = frozenset({"access_poll"})
 
 # --- topology axes: declarative DATA, no execution change ---
 
@@ -216,8 +218,9 @@ class PollBinding:
 class ToolCapability:
     """One tool's joined Axis-A capability record.
 
-    Fields are catalog-sourced except `toolset` (the namespace) and `actions`
-    (leaf-derived name strings). `http_endpoint`/`http_method` are None for
+    Fields are catalog-sourced except `actions` (leaf-derived name strings).
+    `cluster` and `special` are catalog declarations that no channel projection
+    reads. `http_endpoint`/`http_method` are None for
     MCP-only meta tools (access_poll), which bind HTTP transport differently
     (catalog contract_name/http_bindings) -- tolerated, not required.
 
@@ -226,7 +229,10 @@ class ToolCapability:
     """
 
     name: str
-    toolset: str
+    cluster: str
+    # True for a meta tool that realizes no routable action (access_poll);
+    # _validate pins special <=> actions == ().
+    special: bool
     channels: tuple[str, ...]
     http_endpoint: str | None
     http_method: str | None
@@ -252,9 +258,9 @@ class ToolCapability:
     mcp_signature: tuple[McpParam, ...]
 
 
-def _actions_for_tool(name: str) -> tuple[str, ...]:
-    """Action-name string(s) for a tool. Empty tuple for meta/poll tools."""
-    if name in _META_TOOLS:
+def _actions_for_tool(name: str, spec: dict[str, Any]) -> tuple[str, ...]:
+    """Action-name string(s) for a tool. Empty tuple for catalog `special` tools."""
+    if spec["special"]:
         return ()
     if name in _MULTI_ACTION_TOOLS:
         return _MULTI_ACTION_TOOLS[name]
@@ -287,7 +293,7 @@ def _exposure_for(name: str, spec: dict[str, Any]) -> dict[str, str]:
 
     if tool_catalog.WORKER in channels:
         worker = EXPOSURE_TOOL
-    elif name in _META_TOOLS:
+    elif spec["special"]:
         worker = EXPOSURE_INTERNAL_LOOP
     else:
         worker = EXPOSURE_NOT_EXPOSED
@@ -336,13 +342,24 @@ def _validate(cap: ToolCapability) -> None:
     """Build-time record validation. Malformed -> ValueError (fails at import).
 
     Validates FORM only: JSON-Schema profile conformance, non-blank action
-    names, toolset present, exposure-kind totality + enum, non-blank
+    names, cluster declared, special <=> no actions, exposure-kind totality + enum, non-blank
     bounds_keys, well-formed poll_binding. Cross-layer facts -- bounds_keys
     resolve to real bounds.py attributes, exposure matches adapter/route
     reality -- are asserted in the tests (the leaf must not import file_service).
     """
-    if not cap.toolset:
-        raise ValueError(f"{cap.name}: toolset missing")
+    if not isinstance(cap.cluster, str) or not cap.cluster.strip():
+        raise ValueError(f"{cap.name}: cluster missing or not a string: {cap.cluster!r}")
+    if cap.cluster not in _DECLARED_CLUSTERS:
+        raise ValueError(
+            f"{cap.name}: cluster {cap.cluster!r} not in declared {sorted(_DECLARED_CLUSTERS)}"
+        )
+    if not isinstance(cap.special, bool):
+        raise ValueError(f"{cap.name}: special must be a bool, got {cap.special!r}")
+    if cap.special != (cap.actions == ()):
+        raise ValueError(
+            f"{cap.name}: special={cap.special} but actions={cap.actions!r} "
+            "(a special tool realizes no action; every other tool realizes one or more)"
+        )
     for action in cap.actions:
         if not action or not action.strip():
             raise ValueError(f"{cap.name}: blank action name in {cap.actions!r}")
@@ -408,7 +425,8 @@ def build_manifest() -> dict[str, ToolCapability]:
             _assert_schema_profile(schema, f"{name}.mcp_extra_params.{pname}")
         cap = ToolCapability(
             name=name,
-            toolset=TOOLSET_FILE_ACCESS,
+            cluster=spec["cluster"],
+            special=spec["special"],
             channels=tuple(spec["channels"]),
             http_endpoint=spec["http_endpoint"],
             http_method=spec["http_method"],
@@ -419,7 +437,7 @@ def build_manifest() -> dict[str, ToolCapability]:
             mcp_brevity_exempt=bool(spec.get("mcp_brevity_exempt", False)),
             parameters=spec["parameters"],
             required=tuple(spec["required"]),
-            actions=_actions_for_tool(name),
+            actions=_actions_for_tool(name, spec),
             exposure_kind=_exposure_for(name, spec),
             bounds_keys=_BOUNDS_KEYS.get(name, ()),
             poll_binding=_poll_binding_for(spec),
@@ -442,3 +460,12 @@ def write_tool_names() -> frozenset[str]:
     return frozenset(
         name for name, cap in MANIFEST.items() if cap.mcp_hint in ("write", "destructive")
     )
+
+
+def declared_clusters() -> tuple[str, ...]:
+    """The clusters the catalog's entries declare, sorted and unique.
+
+    Every value is a member of _DECLARED_CLUSTERS (_validate refuses any other
+    at import), so this is the in-use subset of the closed vocabulary.
+    """
+    return tuple(sorted({cap.cluster for cap in MANIFEST.values()}))

@@ -1583,6 +1583,8 @@
     "Gepetto/EC/bootstrap/probes.py",
     "Gepetto/EC/bootstrap/report.py",
     "Gepetto/EC/contracts/capability_manifest.py",
+    "Gepetto/EC/contracts/execution.py",
+    "Gepetto/EC/contracts/executor_registry.py",
     "Gepetto/EC/contracts/governance_diagnostics.py",
     "Gepetto/EC/contracts/tool_catalog.py",
     "Gepetto/EC/contracts/tool_failure_contract.py",
@@ -1715,8 +1717,11 @@
     "Gepetto/EC/contracts/tests/test_adapter_parity.py",
     "Gepetto/EC/contracts/tests/test_capability_manifest.py",
     "Gepetto/EC/contracts/tests/test_conformance_matrix.py",
+    "Gepetto/EC/contracts/tests/test_containment.py",
     "Gepetto/EC/contracts/tests/test_d10_canonical_text.py",
     "Gepetto/EC/contracts/tests/test_domain_fileops.py",
+    "Gepetto/EC/contracts/tests/test_execution_contracts.py",
+    "Gepetto/EC/contracts/tests/test_executor_registry.py",
     "Gepetto/EC/contracts/tests/test_facet_model.py",
     "Gepetto/EC/contracts/tests/test_governance_diagnostics.py",
     "Gepetto/EC/contracts/tests/test_runtime_alignment.py",
@@ -2305,6 +2310,8 @@
    "production": [
     "Gepetto/E3/comms_harness/capture.py",
     "Gepetto/EC/contracts/capability_manifest.py",
+    "Gepetto/EC/contracts/execution.py",
+    "Gepetto/EC/contracts/executor_registry.py",
     "Gepetto/EC/contracts/governance_diagnostics.py",
     "Gepetto/EC/contracts/tool_catalog.py",
     "Gepetto/EC/contracts/tool_failure_contract.py",
@@ -2334,8 +2341,11 @@
     "Gepetto/EC/contracts/tests/test_adapter_parity.py",
     "Gepetto/EC/contracts/tests/test_capability_manifest.py",
     "Gepetto/EC/contracts/tests/test_conformance_matrix.py",
+    "Gepetto/EC/contracts/tests/test_containment.py",
     "Gepetto/EC/contracts/tests/test_d10_canonical_text.py",
     "Gepetto/EC/contracts/tests/test_domain_fileops.py",
+    "Gepetto/EC/contracts/tests/test_execution_contracts.py",
+    "Gepetto/EC/contracts/tests/test_executor_registry.py",
     "Gepetto/EC/contracts/tests/test_facet_model.py",
     "Gepetto/EC/contracts/tests/test_governance_diagnostics.py",
     "Gepetto/EC/contracts/tests/test_runtime_alignment.py",
@@ -2382,8 +2392,19 @@
     "Gepetto/EC/workerbee/tests/test_tool_schema.py"
    ]
   },
+  "Gepetto/EC/contracts/containment.py": {
+   "production": [
+    "Gepetto/EC/contracts/execution.py"
+   ],
+   "providers": [],
+   "tests": [
+    "Gepetto/EC/contracts/tests/test_containment.py",
+    "Gepetto/EC/contracts/tests/test_execution_contracts.py"
+   ]
+  },
   "Gepetto/EC/contracts/domains/__init__.py": {
    "production": [
+    "Gepetto/EC/contracts/execution.py",
     "Gepetto/EC/contracts/tool_catalog.py",
     "Gepetto/EC/contracts/tool_failure_contract.py",
     "Gepetto/EC/file_service/access_service.py",
@@ -2399,7 +2420,9 @@
    "providers": [],
    "tests": [
     "Gepetto/EC/contracts/tests/test_conformance_matrix.py",
+    "Gepetto/EC/contracts/tests/test_containment.py",
     "Gepetto/EC/contracts/tests/test_domain_fileops.py",
+    "Gepetto/EC/contracts/tests/test_execution_contracts.py",
     "Gepetto/EC/contracts/tests/test_runtime_alignment.py",
     "Gepetto/EC/contracts/tests/test_tool_failure_contract.py",
     "Gepetto/EC/file_service/tests/test_bl084_ap1_dispatch_and_wire.py",
@@ -2414,6 +2437,7 @@
   },
   "Gepetto/EC/contracts/domains/fileops.py": {
    "production": [
+    "Gepetto/EC/contracts/execution.py",
     "Gepetto/EC/contracts/tool_catalog.py",
     "Gepetto/EC/contracts/tool_failure_contract.py",
     "Gepetto/EC/file_service/access_service.py",
@@ -2429,7 +2453,9 @@
    "providers": [],
    "tests": [
     "Gepetto/EC/contracts/tests/test_conformance_matrix.py",
+    "Gepetto/EC/contracts/tests/test_containment.py",
     "Gepetto/EC/contracts/tests/test_domain_fileops.py",
+    "Gepetto/EC/contracts/tests/test_execution_contracts.py",
     "Gepetto/EC/contracts/tests/test_runtime_alignment.py",
     "Gepetto/EC/contracts/tests/test_tool_failure_contract.py",
     "Gepetto/EC/file_service/tests/test_bl084_ap1_dispatch_and_wire.py",
@@ -2440,6 +2466,24 @@
     "Gepetto/EC/file_service/tests/test_bounds.py",
     "Gepetto/EC/file_service/tests/test_write_executor.py",
     "Gepetto/EC/workerbee/tests/test_bl084_apx2_worker_parity.py"
+   ]
+  },
+  "Gepetto/EC/contracts/execution.py": {
+   "production": [
+    "Gepetto/EC/contracts/executor_registry.py"
+   ],
+   "providers": [],
+   "tests": [
+    "Gepetto/EC/contracts/tests/test_execution_contracts.py",
+    "Gepetto/EC/contracts/tests/test_executor_registry.py"
+   ]
+  },
+  "Gepetto/EC/contracts/executor_registry.py": {
+   "production": [],
+   "providers": [],
+   "tests": [
+    "Gepetto/EC/contracts/tests/test_execution_contracts.py",
+    "Gepetto/EC/contracts/tests/test_executor_registry.py"
    ]
   },
   "Gepetto/EC/contracts/facet_model.py": {
@@ -2502,12 +2546,27 @@
    "providers": [],
    "tests": []
   },
+  "Gepetto/EC/contracts/tests/test_containment.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
   "Gepetto/EC/contracts/tests/test_d10_canonical_text.py": {
    "production": [],
    "providers": [],
    "tests": []
   },
   "Gepetto/EC/contracts/tests/test_domain_fileops.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
+  "Gepetto/EC/contracts/tests/test_execution_contracts.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
+  "Gepetto/EC/contracts/tests/test_executor_registry.py": {
    "production": [],
    "providers": [],
    "tests": []
@@ -2581,6 +2640,7 @@
    "providers": [],
    "tests": [
     "Gepetto/EC/contracts/tests/test_conformance_matrix.py",
+    "Gepetto/EC/contracts/tests/test_containment.py",
     "Gepetto/EC/contracts/tests/test_domain_fileops.py",
     "Gepetto/EC/contracts/tests/test_tool_failure_contract.py",
     "Gepetto/EC/file_service/tests/test_bl084_ap2_edit_result_shape.py",
@@ -7708,6 +7768,8 @@
     "Gepetto/EC/bootstrap/probes.py",
     "Gepetto/EC/bootstrap/report.py",
     "Gepetto/EC/contracts/capability_manifest.py",
+    "Gepetto/EC/contracts/execution.py",
+    "Gepetto/EC/contracts/executor_registry.py",
     "Gepetto/EC/contracts/governance_diagnostics.py",
     "Gepetto/EC/contracts/tool_catalog.py",
     "Gepetto/EC/contracts/tool_failure_contract.py",
@@ -7981,8 +8043,11 @@
     "Gepetto/EC/contracts/tests/test_adapter_parity.py",
     "Gepetto/EC/contracts/tests/test_capability_manifest.py",
     "Gepetto/EC/contracts/tests/test_conformance_matrix.py",
+    "Gepetto/EC/contracts/tests/test_containment.py",
     "Gepetto/EC/contracts/tests/test_d10_canonical_text.py",
     "Gepetto/EC/contracts/tests/test_domain_fileops.py",
+    "Gepetto/EC/contracts/tests/test_execution_contracts.py",
+    "Gepetto/EC/contracts/tests/test_executor_registry.py",
     "Gepetto/EC/contracts/tests/test_facet_model.py",
     "Gepetto/EC/contracts/tests/test_governance_diagnostics.py",
     "Gepetto/EC/contracts/tests/test_runtime_alignment.py",
@@ -9527,8 +9592,11 @@
      "Gepetto/EC/bootstrap/tests/test_terminal_launch.py",
      "Gepetto/EC/contracts/tests/test_capability_manifest.py",
      "Gepetto/EC/contracts/tests/test_conformance_matrix.py",
+     "Gepetto/EC/contracts/tests/test_containment.py",
      "Gepetto/EC/contracts/tests/test_d10_canonical_text.py",
      "Gepetto/EC/contracts/tests/test_domain_fileops.py",
+     "Gepetto/EC/contracts/tests/test_execution_contracts.py",
+     "Gepetto/EC/contracts/tests/test_executor_registry.py",
      "Gepetto/EC/contracts/tests/test_facet_model.py",
      "Gepetto/EC/contracts/tests/test_runtime_alignment.py",
      "Gepetto/EC/contracts/tests/test_tool_failure_contract.py",

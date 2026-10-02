@@ -8,12 +8,13 @@ import pytest
 
 from Gepetto.EC.contracts import facet_model
 from Gepetto.EC.contracts.capability_manifest import (
+    CLUSTER_FILE_ACCESS,
     MANIFEST,
-    TOOLSET_FILE_ACCESS,
     McpParam,
     PollBinding,
     ToolCapability,
     _validate,
+    declared_clusters,
     write_tool_names,
 )
 from Gepetto.EC.contracts.tool_catalog import catalog_tool_names
@@ -41,9 +42,22 @@ def test_manifest_covers_every_catalog_tool() -> None:
     assert set(MANIFEST) == set(catalog_tool_names())
 
 
-def test_all_records_carry_the_file_access_toolset() -> None:
+def test_all_records_carry_the_file_access_cluster() -> None:
     for cap in MANIFEST.values():
-        assert cap.toolset == TOOLSET_FILE_ACCESS
+        assert cap.cluster == CLUSTER_FILE_ACCESS
+
+
+def test_cluster_and_special_are_catalog_sourced() -> None:
+    from Gepetto.EC.contracts.tool_catalog import _CATALOG
+
+    for name, cap in MANIFEST.items():
+        assert cap.cluster == _CATALOG[name]["cluster"], name
+        assert cap.special is _CATALOG[name]["special"], name
+    assert [n for n, cap in MANIFEST.items() if cap.special] == ["access_poll"]
+
+
+def test_declared_clusters_is_sorted_unique_file_access() -> None:
+    assert declared_clusters() == ("file_access",)
 
 
 def test_fields_sourced_from_catalog() -> None:
@@ -121,7 +135,8 @@ def test_every_live_catalog_keyword_maps_to_a_facet_or_structure() -> None:
 def _cap(**overrides) -> ToolCapability:
     base = dict(
         name="access_read",
-        toolset=TOOLSET_FILE_ACCESS,
+        cluster=CLUSTER_FILE_ACCESS,
+        special=False,
         channels=("worker", "mcp"),
         http_endpoint="/access_read",
         http_method="POST",
@@ -180,15 +195,36 @@ def test_validate_rejects_blank_action_name() -> None:
         _validate(_cap(actions=("read", "")))
 
 
-def test_validate_rejects_missing_toolset() -> None:
-    with pytest.raises(ValueError):
-        _validate(_cap(toolset=""))
+@pytest.mark.parametrize("cluster", ["", "   ", None, 7])
+def test_validate_rejects_missing_or_non_string_cluster(cluster) -> None:
+    with pytest.raises(ValueError, match="cluster"):
+        _validate(_cap(cluster=cluster))
 
 
-def test_validate_accepts_empty_actions_for_meta_tool() -> None:
-    # An empty actions tuple is legitimate (access_poll); "action-names
-    # non-empty" means each NAME is non-blank, not that the tuple is non-empty.
-    _validate(_cap(actions=()))
+def test_validate_rejects_undeclared_cluster() -> None:
+    with pytest.raises(ValueError, match="not in declared"):
+        _validate(_cap(cluster="shell_access"))
+
+
+def test_validate_rejects_non_bool_special() -> None:
+    with pytest.raises(ValueError, match="special"):
+        _validate(_cap(special=1))
+
+
+def test_validate_accepts_empty_actions_for_special_tool() -> None:
+    # An empty actions tuple is legitimate for a special (meta) tool such as
+    # access_poll; "action-names non-empty" means each NAME is non-blank.
+    _validate(_cap(special=True, actions=()))
+
+
+def test_validate_rejects_empty_actions_on_a_non_special_tool() -> None:
+    with pytest.raises(ValueError, match="special=False"):
+        _validate(_cap(special=False, actions=()))
+
+
+def test_validate_rejects_actions_on_a_special_tool() -> None:
+    with pytest.raises(ValueError, match="special=True"):
+        _validate(_cap(special=True, actions=("read",)))
 
 
 def test_validate_rejects_incomplete_exposure_kind() -> None:
@@ -349,6 +385,35 @@ def test_manifest_and_registry_cover_same_actions() -> None:
     covered_actions = set().union(*(set(cap.actions) for cap in MANIFEST.values()))
     assert covered_actions == set(REGISTRY)
     assert MANIFEST["access_poll"].actions == ()
+
+
+_HINT_CATEGORY = {
+    "read_only": ActionCategory.READ,
+    "write": ActionCategory.WRITE,
+    "destructive": ActionCategory.WRITE,
+}
+
+
+def test_single_action_tools_hint_agrees_with_action_category() -> None:
+    """mcp_hint read_only <=> READ, write|destructive <=> WRITE for every
+    single-action tool -- the catalog's risk classifier and M2's routing
+    category cannot disagree about whether a tool mutates."""
+    single = {n: cap for n, cap in MANIFEST.items() if len(cap.actions) == 1}
+    assert single, "no single-action tools found"
+    for name, cap in single.items():
+        (action,) = cap.actions
+        assert REGISTRY[action].category is _HINT_CATEGORY[cap.mcp_hint], name
+
+
+def test_multi_action_and_special_tools_are_the_declared_exceptions() -> None:
+    edit = MANIFEST["access_edit"]
+    assert edit.actions == ("edit", "edit_dry_run")
+    assert REGISTRY["edit"].category is ActionCategory.WRITE
+    assert REGISTRY["edit_dry_run"].category is ActionCategory.READ
+    poll = MANIFEST["access_poll"]
+    assert poll.special is True and poll.actions == ()
+    exceptions = {n for n, cap in MANIFEST.items() if len(cap.actions) != 1}
+    assert exceptions == {"access_edit", "access_poll"}
 
 
 def test_manifest_parameters_match_registry_params() -> None:
