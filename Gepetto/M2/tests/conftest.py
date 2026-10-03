@@ -1,4 +1,5 @@
-"""Shared M2 test fixtures — permissive caller-gate bypass (marker opt-out)."""
+"""Shared M2 test fixtures — permissive caller-gate bypass and a fixed Worker
+projection (marker opt-outs)."""
 
 import pytest
 
@@ -7,6 +8,11 @@ def pytest_configure(config):
     config.addinivalue_line(
         "markers",
         "real_caller_gate: run against the real M2 caller gate (no permissive bypass)",
+    )
+    config.addinivalue_line(
+        "markers",
+        "real_worker_projection: resolve the Worker's tools from MK grants "
+        "(the test supplies the governance store)",
     )
 
 
@@ -19,6 +25,20 @@ def _bypass_caller_gate(request, monkeypatch):
         return
     from Gepetto.M2 import service
     monkeypatch.setattr(service, "_run_caller_gate", lambda *a, **k: None)
+
+
+@pytest.fixture(autouse=True)
+def _fixed_worker_projection(request, monkeypatch):
+    """BL-165 AP-4. The Worker's tools are read per task from the live MK
+    governance DB (`service._resolve_worker_tools`). A routing test must never
+    read the operator's governance.db, so unless it opts into the real
+    projection -- and then hands in its own store -- the resolver answers the
+    maximal Worker projection (every declared Worker tool), which is what the
+    retired allowlist granted."""
+    if request.node.get_closest_marker("real_worker_projection"):
+        return
+    from Gepetto.M2 import service
+    monkeypatch.setattr(service, "_resolve_worker_tools", service.worker_channel_tools)
 
 
 @pytest.fixture(scope="session")

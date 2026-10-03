@@ -72,11 +72,6 @@ _AUTHZ_FLAGS: frozenset[str] = frozenset({
 # ``clear_slot`` (the meaning of the retired auto-approve flags at 0/0).
 _DEFAULT_GRANTS_JSON = grants_to_json(DEFAULT_GRANTS)
 
-# internal_0 is the Bootstrap-Admin slot: its grants may be re-moded but never
-# revoked through the tooling (mirrors the authz manifest's refusal to strip
-# internal_0's protected flags).
-_BOOTSTRAP_SLOT = "internal_0"
-
 
 def _require_id(value: str, what: str) -> None:
     """Grant IDs are opaque but must be non-empty, unpadded strings."""
@@ -288,18 +283,14 @@ class GovernanceTooling:
 
         Returns ``True`` if a grant was removed, ``False`` if none existed (no
         write, no audit stamp). A cluster left without kinds is dropped, so an
-        absent cluster key always means "not granted". ``internal_0`` is
-        bootstrap-protected and refused with ``TopologyError``.
+        absent cluster key always means "not granted". Every client's grants are
+        revocable, ``internal_0`` included (BL-165 v1.2, PL R5): bootstrap
+        self-lockout protection lives on ``governance_authorized`` /
+        ``registry_authorized``, not on capability grants.
         """
         self._require_nonempty_actor(actor)
         _require_id(cluster, "cluster")
         _require_id(kind, "kind")
-        if client_id == _BOOTSTRAP_SLOT:
-            raise TopologyError(
-                f"{_BOOTSTRAP_SLOT} is the protected Bootstrap-Admin; its grants "
-                f"can be re-moded with set_grant but not revoked",
-                failure=IdentityFailure.BOOTSTRAP_PROTECTED,
-            )
         self._require_existing_client(client_id)
 
         def _revoke(grants: dict[str, dict[str, str]]) -> bool:

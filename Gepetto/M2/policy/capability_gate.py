@@ -6,8 +6,9 @@ for a technically invalid call):
   ``precheck(client_id, action, channel=...)``   identity + grant, no I/O on
       files: the two-path guard, ``unknown_action``, client viability
       (``unknown_client`` / ``unoccupied_slot`` / ``no_workspace_assigned``),
-      cluster from the catalog descriptors, kind from ``REGISTRY``, mode from
-      ``clients.grants[cluster][kind]`` (absent -> ``cluster_not_granted``).
+      cluster from the catalog descriptors, kind from the cluster's action ->
+      kind map (``action_kinds``), mode from ``clients.grants[cluster][kind]``
+      (absent -> ``cluster_not_granted``).
   ``authorize(target)``  the FINAL authorization point. Always re-reads the
       client: a grant revoked or a root moved since the precheck is a denial
       (AC2a). ``auto`` -> ``Permit``; ``session`` -> the session gate of today
@@ -16,6 +17,11 @@ for a technically invalid call):
       ``GatePending`` (the caller stages the pending record). Approvals and
       polls re-enter here with the originating action and the requester's
       identity (``PendingRef`` / ``SessionGrantRef`` / ``PollRef``).
+
+Beside the gate, ``CapabilityProjection`` (BL-165 D3, AP-4) answers what a
+client may SEE per channel -- ``resolve_capabilities(client_id, channel)`` from
+the live grants, with the same client viability as ``precheck``. It decides no
+call: callability stays with ``precheck`` / ``authorize``.
 
 Every reason token is today's wire text (D0, P10) plus ``cluster_not_granted``
 (OD3). ``approval_mode`` / ``approval_outcome`` are carried as the
@@ -136,25 +142,40 @@ def _action_index(descriptors: Mapping[str, CapabilityDescriptor]) -> dict[str, 
     return index
 
 
-def declared_kinds(descriptors: Mapping[str, CapabilityDescriptor]) -> dict[str, frozenset[str]]:
-    """cluster -> the action kinds its actions route with (``REGISTRY``)."""
-    kinds: dict[str, set[str]] = {}
+def registry_action_kinds(
+    descriptors: Mapping[str, CapabilityDescriptor],
+) -> dict[str, dict[str, str]]:
+    """``action_kinds[cluster] = {action: kind}`` for every declared cluster
+    (BL-165 D4 v1.2). An action of the M2 vocabulary takes the kind of its
+    ``action_registry.ActionCategory`` (``edit_dry_run`` -> ``read``); an
+    action outside ``REGISTRY`` has no kind here and so is never granted. A
+    cluster whose actions route elsewhere supplies its own map to the gate /
+    projection instead of this derivation."""
+    kinds: dict[str, dict[str, str]] = {}
     for desc in descriptors.values():
-        bucket = kinds.setdefault(desc.cluster, set())
-        for action in desc.actions:
+        bucket = kinds.setdefault(desc.cluster, {})
+        for action in sorted(desc.actions):
             spec = REGISTRY.get(action)
             if spec is not None:
-                bucket.add(spec.category.value)
-    return {cluster: frozenset(k) for cluster, k in kinds.items()}
+                bucket[action] = spec.category.value
+    return kinds
 
 
 def grant_declaration_issues(
-    clients: Iterable[Any], descriptors: Mapping[str, CapabilityDescriptor]
+    clients: Iterable[Any],
+    descriptors: Mapping[str, CapabilityDescriptor],
+    action_kinds: Optional[Mapping[str, Mapping[str, str]]] = None,
 ) -> list[str]:
     """AC7 startup check: every ``clients.grants`` cluster is declared and
-    every kind is one its actions route with. One line per offending entry;
-    modes are already validated by MK on read (unreadable -> ``{}``)."""
-    kinds = declared_kinds(descriptors)
+    every kind is one its actions route with (``action_kinds``, default
+    ``registry_action_kinds``). One line per offending entry; modes are
+    already validated by MK on read (unreadable -> ``{}``)."""
+    if action_kinds is None:
+        action_kinds = registry_action_kinds(descriptors)
+    kinds = {
+        cluster: frozenset(by_action.values())
+        for cluster, by_action in action_kinds.items()
+    }
     issues: list[str] = []
     for client in clients:
         for cluster, granted in sorted(client.grants.items()):
@@ -287,6 +308,7 @@ class CapabilityGate:
         *,
         session_request_store: "SQLiteSessionRequestStore",
         session_manager: Optional[SessionManager] = None,
+        action_kinds: Optional[Mapping[str, Mapping[str, str]]] = None,
     ) -> None:
         self._store = store
         self._session_store = session_store
@@ -295,10 +317,25 @@ class CapabilityGate:
         self._pending = pending_store
         self._descriptors = MappingProxyType(dict(descriptors))
         self._by_action = _action_index(self._descriptors)
+        # One action -> kind map for deciding and for projecting, so what a
+        # client sees and what it may call can never be read off two maps.
+        self._projection = CapabilityProjection(
+            store, self._descriptors, action_kinds=action_kinds
+        )
 
     @property
     def descriptors(self) -> Mapping[str, CapabilityDescriptor]:
         return self._descriptors
+
+    @property
+    def projection(self) -> "CapabilityProjection":
+        return self._projection
+
+    def resolve_capabilities(
+        self, client_id: str, channel: str
+    ) -> tuple[CapabilityDescriptor, ...]:
+        """The client's projection on ``channel`` (``CapabilityProjection``)."""
+        return self._projection.resolve_capabilities(client_id, channel)
 
     # -- precheck ----------------------------------------------------------
 
@@ -311,15 +348,17 @@ class CapabilityGate:
         refused before anything is read."""
         if action in TWO_PATH_ACTIONS and endpoints != 2:
             return GateDenial(GateReason.MOVE_REQUIRES_TWO_PATH_AUTHORIZATION, client_id)
-        spec = REGISTRY.get(action)
         desc = self._by_action.get(action)
-        if spec is None or desc is None:
+        kind = (
+            self._projection.action_kinds(desc.cluster).get(action)
+            if desc is not None else None
+        )
+        if kind is None:
             return GateDenial(GateReason.UNKNOWN_ACTION, client_id)
         client = self._store.get_client(client_id)
         denial = self._viability(client_id, client)
         if denial is not None:
             return denial
-        kind = spec.category.value
         mode = client.grants.get(desc.cluster, {}).get(kind)
         if mode not in _MODES:
             return GateDenial(GateReason.CLUSTER_NOT_GRANTED, client_id, client.client_type)
@@ -505,15 +544,95 @@ class CapabilityGate:
         with the action kinds its actions route with, and the grant modes --
         the same declarations ``precheck`` decides against, so an ops surface
         renders and validates exactly the grantable pairs."""
-        kinds = declared_kinds(self._descriptors)
+        projection = self._projection
         return {
-            "clusters": {cluster: tuple(sorted(kinds[cluster])) for cluster in sorted(kinds)},
+            "clusters": {
+                cluster: tuple(sorted(projection.declared_kinds(cluster)))
+                for cluster in projection.clusters()
+            },
             "modes": GRANT_MODES,
         }
 
     def grant_issues(self) -> list[str]:
         """AC7 over every client row (see ``grant_declaration_issues``)."""
-        return grant_declaration_issues(self._store.list_clients(), self._descriptors)
+        return grant_declaration_issues(
+            self._store.list_clients(), self._descriptors,
+            self._projection.kind_map(),
+        )
+
+
+class CapabilityProjection:
+    """What a client may SEE per channel (BL-165 D3) -- the one projection
+    input of every channel (MCP registration at spawn, the Worker bundle per
+    task).
+
+    A pure read over the MK store and the catalog descriptors: it re-reads the
+    client on every call (no cache) and decides no call -- a tool it projects
+    is still gated by ``precheck`` / ``authorize``, and one it omits is still
+    refused there (``cluster_not_granted``). Viability is the gate's own
+    (``CapabilityGate._viability``): an unknown, unoccupied or rootless client
+    projects nothing.
+
+    Projection rule (frozen, PL 2026-10-02): a tool is projected on a channel
+    it declares when at least one of its actions has a grant for that action's
+    kind; a ``special`` tool (no actions: ``access_poll``) when the client
+    holds any grant in the tool's cluster.
+    """
+
+    def __init__(
+        self,
+        store: "MKStore",
+        descriptors: Mapping[str, CapabilityDescriptor],
+        *,
+        action_kinds: Optional[Mapping[str, Mapping[str, str]]] = None,
+    ) -> None:
+        self._store = store
+        self._descriptors = MappingProxyType(dict(descriptors))
+        kinds = registry_action_kinds(self._descriptors) if action_kinds is None else action_kinds
+        self._kinds = MappingProxyType(
+            {cluster: MappingProxyType(dict(by_action)) for cluster, by_action in kinds.items()}
+        )
+
+    def kind_map(self) -> Mapping[str, Mapping[str, str]]:
+        """``action_kinds[cluster] = {action: kind}`` for every cluster."""
+        return self._kinds
+
+    def clusters(self) -> tuple[str, ...]:
+        """The declared clusters, sorted."""
+        return tuple(sorted(self._kinds))
+
+    def action_kinds(self, cluster: str) -> Mapping[str, str]:
+        """``{action: kind}`` of ``cluster`` (empty for an undeclared one)."""
+        return self._kinds.get(cluster, MappingProxyType({}))
+
+    def declared_kinds(self, cluster: str) -> frozenset[str]:
+        """The grantable kinds of ``cluster``: the value set of its map."""
+        return frozenset(self.action_kinds(cluster).values())
+
+    def resolve_capabilities(
+        self, client_id: str, channel: str
+    ) -> tuple[CapabilityDescriptor, ...]:
+        """The descriptors ``client_id`` may see on ``channel``, in catalog
+        order, from the client's grants as they are now."""
+        client = self._store.get_client(client_id)
+        if CapabilityGate._viability(client_id, client) is not None:
+            return ()
+        projected: list[CapabilityDescriptor] = []
+        for desc in self._descriptors.values():
+            if channel not in desc.channels:
+                continue
+            granted = client.grants.get(desc.cluster, {})
+            if desc.special:
+                visible = any(mode in _MODES for mode in granted.values())
+            else:
+                kinds = self.action_kinds(desc.cluster)
+                visible = any(
+                    granted.get(kinds[action]) in _MODES
+                    for action in desc.actions if action in kinds
+                )
+            if visible:
+                projected.append(desc)
+        return tuple(projected)
 
 
 def compose_capability_gate(

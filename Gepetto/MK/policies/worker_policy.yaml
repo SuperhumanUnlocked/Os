@@ -4,6 +4,9 @@
 # NOT monetary billing limits. S5 executes, MK owns thresholds.
 #
 # Changes require MK approval (Mirko). S5 reads via governance bundle.
+#
+# The Worker's tools are not listed here: they are its client's capability
+# grants in MK governance.db, projected per task (BL-165 AP-4).
 
 worker_policy:
 
@@ -89,26 +92,3 @@ worker_policy:
     turn_degeneration:
       max_identical_signature: 3
       max_empty_turns: 2
-
-  execution_bounds:
-    max_write_ops_per_task: 10
-
-  tool_permissions:
-    internal_2:
-      allowed_tools:
-        - access_list
-        - access_read_preview
-        - access_read_tail
-        - access_read_range
-        - access_tree
-        - access_search_content
-        - access_read_multi
-        - access_read
-        - access_stat
-        - access_find
-        - access_write
-        - access_append
-        - access_edit
-        - access_edit_range
-        - access_move
-        - access_delete

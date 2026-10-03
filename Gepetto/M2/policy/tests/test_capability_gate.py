@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from Gepetto.EC.contracts import tool_catalog
 from Gepetto.EC.contracts.capability_manifest import MANIFEST, declared_clusters
 from Gepetto.EC.file_service.test_support import apply_access_migrations
 from Gepetto.M2.flow.confirmation_hub import ConfirmationHub
@@ -21,6 +22,7 @@ from Gepetto.M2.identity.stores.sqlite_session_store import SQLiteSessionStore
 from Gepetto.M2.policy import capability_gate as cg
 from Gepetto.M2.policy.capability_gate import (
     CapabilityGate,
+    CapabilityProjection,
     GateDenial,
     GatePending,
     GateReason,
@@ -30,10 +32,11 @@ from Gepetto.M2.policy.capability_gate import (
     Precheck,
     SessionGrantRef,
     compose_capability_gate,
-    declared_kinds,
     descriptors_from_manifest,
     grant_declaration_issues,
+    registry_action_kinds,
 )
+from Gepetto.M2.policy.governance_bundle import WORKER_CHANNEL
 from Gepetto.MK.governance.store import MKStore
 from Gepetto.MK.governance.testing import SlotActivation, provision_test_governance_db
 from Gepetto.MK.governance.tooling import GovernanceTooling
@@ -327,7 +330,9 @@ def test_descriptors_mirror_the_manifest():
     assert descs["access_edit"].actions == {"edit", "edit_dry_run"}
     assert descs["access_read_multi"].actions == {"read_multi"}
     assert {d.cluster for d in descs.values()} == set(declared_clusters())
-    assert declared_kinds(descs) == {"file_access": frozenset({"read", "write"})}
+    projection = CapabilityProjection(None, descs)
+    assert projection.clusters() == ("file_access",)
+    assert projection.declared_kinds("file_access") == frozenset({"read", "write"})
 
 
 def test_startup_check_valid_and_invalid(env, caplog):
@@ -368,3 +373,150 @@ def test_startup_check_failure_is_one_warning_not_a_crash(env, caplog):
     assert isinstance(gate, CapabilityGate)
     assert [r.getMessage() for r in caplog.records if r.name == cg.__name__] == [
         "capability gate: grant declaration check unavailable: db gone"]
+
+
+# ---------------------------------------------------------------------------
+# BL-165 AP-4: action -> kind map (D4 v1.2) and channel projection (D3)
+# ---------------------------------------------------------------------------
+
+_READS = frozenset({
+    "access_list", "access_read", "access_stat", "access_read_preview",
+    "access_read_tail", "access_read_range", "access_search_content",
+    "access_read_multi", "access_find", "access_tree",
+})
+_WORKER_MAX = frozenset(tool_catalog.worker_tool_names())
+_MCP_MAX = frozenset(tool_catalog.mcp_tool_names())
+
+
+def _ids(env, client, channel):
+    return {d.capability_id for d in env["gate"].resolve_capabilities(client, channel)}
+
+
+def _regrant(env, client, grants):
+    """Replace ``client``'s file_access grants with ``grants`` ({kind: mode})."""
+    for kind in ("read", "write"):
+        env["tooling"].revoke_grant(client, "file_access", kind, actor="t")
+    for kind, mode in grants.items():
+        env["tooling"].set_grant(client, "file_access", kind, mode, actor="t")
+
+
+def test_file_access_kind_map_is_derived_from_action_categories():
+    """`action_kinds[file_access] = {action: kind}` from ActionCategory --
+    `edit_dry_run` routes as a read, the real `edit` as a write."""
+    kinds = registry_action_kinds(descriptors_from_manifest(MANIFEST))
+    assert set(kinds) == {"file_access"}
+    fa = kinds["file_access"]
+    assert fa["edit_dry_run"] == "read" and fa["edit"] == "write"
+    assert fa["move"] == "write" and fa["read_multi"] == "read"
+    assert set(fa.values()) == {"read", "write"}
+    projection = CapabilityProjection(None, descriptors_from_manifest(MANIFEST))
+    assert projection.action_kinds("file_access") == fa
+    assert projection.action_kinds("tests") == {}
+
+
+def test_channel_ids_are_the_catalog_channels():
+    """M2 restates the catalog's Worker channel id (no EC import in M2 policy)."""
+    assert WORKER_CHANNEL == tool_catalog.WORKER
+    assert len(_WORKER_MAX) == 16 and len(_MCP_MAX) == 17
+
+
+def test_full_grant_projects_the_whole_channel(env):
+    """H2: a client holding file_access read + write sees every declared tool
+    of the channel -- today's 16 Worker / 17 MCP tools."""
+    assert _ids(env, A, "worker") == _WORKER_MAX
+    assert _ids(env, A, "mcp") == _MCP_MAX
+    assert _ids(env, B, "mcp") == _MCP_MAX
+
+
+def test_projection_is_in_catalog_order(env):
+    ordered = [d.capability_id for d in env["gate"].resolve_capabilities(A, "mcp")]
+    assert ordered == [name for name in MANIFEST if name in _MCP_MAX]
+
+
+def test_read_only_grant_projects_reads_and_the_multi_action_edit(env):
+    """Frozen multi-action rule: a tool is projected when ANY of its actions is
+    granted -- `access_edit` stays visible on a read grant (its dry run is a
+    read); the call then checks the exact action."""
+    _regrant(env, A, {"read": "auto"})
+    assert _ids(env, A, "worker") == _READS | {"access_edit"}
+    assert _ids(env, A, "mcp") == _READS | {"access_edit", "access_poll"}
+    denied = env["gate"].precheck(A, "edit", channel="http")
+    assert denied.reason is GateReason.CLUSTER_NOT_GRANTED
+    assert isinstance(env["gate"].precheck(A, "edit_dry_run", channel="http"), Precheck)
+
+
+def test_write_only_grant(env):
+    _regrant(env, A, {"write": "confirmation"})
+    writes = _WORKER_MAX - _READS
+    assert _ids(env, A, "worker") == writes
+    assert _ids(env, A, "mcp") == writes | {"access_poll"}
+
+
+def test_no_grant_projects_nothing_not_even_the_poll(env):
+    """`access_poll` (special, no actions) is projected iff the client holds
+    some grant in its cluster -- with none, the projection is empty."""
+    _regrant(env, A, {})
+    assert _ids(env, A, "worker") == set()
+    assert _ids(env, A, "mcp") == set()
+
+
+@pytest.mark.parametrize("client", ["external_2", "internal_3", "nobody_9"])
+def test_non_viable_clients_project_nothing(env, client):
+    """Same viability as precheck: rootless, reserved and unknown slots."""
+    assert env["gate"].resolve_capabilities(client, "mcp") == ()
+    assert env["gate"].resolve_capabilities(client, "worker") == ()
+
+
+def test_projection_follows_grants_on_one_gate(env):
+    """AC2b at the source: no cache -- each call reads the grants as they are."""
+    assert "access_write" in _ids(env, A, "worker")
+    env["tooling"].revoke_grant(A, "file_access", "write", actor="t")
+    assert "access_write" not in _ids(env, A, "worker")
+    env["tooling"].set_grant(A, "file_access", "write", "auto", actor="t")
+    assert "access_write" in _ids(env, A, "worker")
+
+
+def test_undeclared_grants_widen_nothing(env):
+    """AC7: a grant naming an undeclared cluster or kind projects no tool."""
+    _regrant(env, A, {})
+    env["tooling"].set_grant(A, "tests", "run", "auto", actor="t")
+    env["tooling"].set_grant(A, "file_access", "delete", "auto", actor="t")
+    assert _ids(env, A, "worker") == set()
+    # the poll follows the cluster key, which an undeclared kind still creates
+    assert _ids(env, A, "mcp") <= {"access_poll"}
+
+
+@pytest.mark.parametrize("grants", [
+    {"read": "auto", "write": "confirmation"},
+    {"read": "session"},
+    {"write": "auto"},
+    {},
+])
+def test_client_projection_is_a_subset_of_the_channel_maximum(env, grants):
+    """PL R1 (H2 subset): whatever a client is granted, its projection stays
+    inside the maximal declared channel projection the budget pin measures.
+    (The byte half -- a subset never outgrows the measured block -- is pinned
+    beside the budget, `test_comms_harness`, since M2 may not import the
+    Worker's schema module.)"""
+    _regrant(env, A, grants)
+    assert _ids(env, A, "worker") <= _WORKER_MAX
+    assert _ids(env, A, "mcp") <= _MCP_MAX
+
+
+def test_the_kind_map_is_a_seam(env):
+    """D4 v1.2: a cluster whose actions are not M2 file actions supplies its own
+    `{action: kind}`; projection and kinds follow it without a gate change
+    (AP-5 proves the full second shape)."""
+    from dataclasses import replace
+
+    descs = dict(descriptors_from_manifest(MANIFEST))
+    descs["x_run"] = replace(
+        descs["access_list"], capability_id="x_run", cluster="tests",
+        actions=frozenset({"run"}), channels=frozenset({"worker"}),
+    )
+    kinds = {**registry_action_kinds(descriptors_from_manifest(MANIFEST)), "tests": {"run": "run"}}
+    projection = CapabilityProjection(MKStore(env["gov"]), descs, action_kinds=kinds)
+    assert projection.declared_kinds("tests") == frozenset({"run"})
+    assert "x_run" not in {d.capability_id for d in projection.resolve_capabilities(A, "worker")}
+    env["tooling"].set_grant(A, "tests", "run", "auto", actor="t")
+    assert "x_run" in {d.capability_id for d in projection.resolve_capabilities(A, "worker")}

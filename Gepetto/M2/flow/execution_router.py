@@ -28,6 +28,7 @@ MUST NOT (AD-3.8):
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -87,11 +88,16 @@ def decide_route(
     s0_instance: RuntimeInstance | None,
     worker_policy: dict,
     s5_online: bool,
+    worker_tools: Callable[[], Sequence[str]],
 ) -> RoutingDecision:
     """
     S0-based routing (decision tree D-1..D-7 in module docstring).
 
     Worker-governance fields read directly from RuntimeInstance columns.
+    ``worker_tools`` resolves the Worker client's tool projection from its
+    grants; it is called once, only when the route is S5, so every task sees
+    the grants as they are then (BL-165 AP-4, AC2b) and a chat route reads no
+    governance. A projection that cannot be read fails the bundle closed.
     """
     if s0_instance is None:
         return RoutingDecision(
@@ -128,10 +134,17 @@ def decide_route(
             bundle=None,
         )
 
-    bundle = assemble_governance_bundle(
-        s0_instance=s0_instance,
-        worker_policy=worker_policy,
-    )
+    try:
+        tools = worker_tools()
+    except Exception:
+        logger.exception("Worker capability projection unavailable")
+        bundle = None
+    else:
+        bundle = assemble_governance_bundle(
+            s0_instance=s0_instance,
+            worker_policy=worker_policy,
+            worker_tools=tools,
+        )
     if bundle is None:
         return RoutingDecision(
             target="error",

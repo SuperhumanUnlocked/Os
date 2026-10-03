@@ -57,7 +57,8 @@ POST /execute {message, runtime, model_id, ...}
 | `flow.ConfirmationHub` | S1 pending write queue lifecycle (create / approve / reject / cleanup); approve/reject/get return typed `OperationResult` |
 | `flow.OperationResult` | Frozen dataclass for Hub call results (`outcome`, `current_status`, `failure_class`, `reason`, `resolved_by`, `resolved_at`, `details`); shared vocabulary between Hub and HTTP/MCP adapters |
 | `policy.GovernanceBundle` | Assembles MK policy + RuntimeInstance fields into S5 `/run` request body |
-| `policy.WorkerPolicy` | Loads `worker_policy.yaml`, evaluates permissions and limits per client |
+| `policy.WorkerPolicy` | Evaluates the safety limits and loop policy of `worker_policy.yaml` |
+| `policy.CapabilityGate` / `CapabilityProjection` | The capability decision (`precheck`/`authorize`) and, beside it, the per-channel projection `resolve_capabilities(client, channel)` from MK grants (BL-165 AP-4); the Worker bundle's `permissions.allowed_tools` is `internal_2`'s Worker projection, resolved per task |
 | `identity.SessionManager` | External client session lifecycle (create, validate, expire) |
 | `identity.stores.*` | SQLite + in-memory backends for sessions and session requests |
 | `dtos.ui.*` | `UnifiedProfileDTO`, `WorkerModelDTO` — wire contract for `/api/profiles` and `/api/worker/models` |
@@ -70,7 +71,7 @@ POST /execute {message, runtime, model_id, ...}
 
 | File | Purpose |
 |------|---------|
-| `MK/policies/worker_policy.yaml` | Worker authorization, safety limits, stagnation thresholds, tool permissions |
+| `MK/policies/worker_policy.yaml` | Worker safety limits, loop policy (reason map, failure-class budgets, turn degeneration). The Worker's tools are its MK grants, not listed here |
 | `MK/policies/worker_instructions.yaml` | Approved worker instruction bundle (system prompt, codebase overview) — AD-3.10 |
 
 Both are read once in the lifespan through `strict_safe_load`, so a mapping

@@ -29,8 +29,13 @@ class GovernancePanel {
     // Bound handlers (leak prevention)
     this.boundPendingClick = null;
     this.boundSessionsClick = null;
-    this.boundClientToggle = null;
-    this.boundClientChangeRootClick = null;
+    this.boundGrantChange = null;
+    this.boundClientsClick = null;
+    this.boundClientsKeydown = null;
+
+    // Approved-session validity from GET /ops/clients (`session_ttl`), for the
+    // grant-mode explanation. Never a literal here: the backend owns it.
+    this._sessionTtl = null;
   }
 
   init() {
@@ -54,7 +59,8 @@ class GovernancePanel {
     this.boundPendingClick = this.handlePendingClick.bind(this);
     this.boundSessionsClick = this.handleSessionsClick.bind(this);
     this.boundGrantChange = this.handleGrantChange.bind(this);
-    this.boundClientChangeRootClick = this.handleClientChangeRootClick.bind(this);
+    this.boundClientsClick = this.handleClientsClick.bind(this);
+    this.boundClientsKeydown = this.handleClientsKeydown.bind(this);
     
     // Render structure
     await this.renderContent();
@@ -72,7 +78,8 @@ class GovernancePanel {
     const clientsContainer = document.getElementById('governance-clients-container');
     if (clientsContainer) {
       clientsContainer.addEventListener('change', this.boundGrantChange);
-      clientsContainer.addEventListener('click', this.boundClientChangeRootClick);
+      clientsContainer.addEventListener('click', this.boundClientsClick);
+      clientsContainer.addEventListener('keydown', this.boundClientsKeydown);
     }
     
     // Start polling (different frequencies)
@@ -106,18 +113,22 @@ class GovernancePanel {
     }
     const clientsContainer = document.getElementById('governance-clients-container');
     if (clientsContainer) {
-      if (this.boundClientToggle) {
+      if (this.boundGrantChange) {
         clientsContainer.removeEventListener('change', this.boundGrantChange);
       }
-      if (this.boundClientChangeRootClick) {
-        clientsContainer.removeEventListener('click', this.boundClientChangeRootClick);
+      if (this.boundClientsClick) {
+        clientsContainer.removeEventListener('click', this.boundClientsClick);
+      }
+      if (this.boundClientsKeydown) {
+        clientsContainer.removeEventListener('keydown', this.boundClientsKeydown);
       }
     }
-    
+
     this.boundPendingClick = null;
     this.boundSessionsClick = null;
-    this.boundClientToggle = null;
-    this.boundClientChangeRootClick = null;
+    this.boundGrantChange = null;
+    this.boundClientsClick = null;
+    this.boundClientsKeydown = null;
     
     // Stop polling
     if (this.pendingPollTimer) {
@@ -656,6 +667,11 @@ class GovernancePanel {
   }
 
   // ==================== CLIENT CAPABILITY GRANTS ====================
+  // Rendered in the Runtime tab's visual language (css/runtime-launch.css),
+  // with no styling of its own: one .runtime-card per client, one .param-group
+  // per declared cluster, one .param-row selector per kind, .param-info for
+  // the explanation, .resolving while a change is saving and .runtime-feedback
+  // for its outcome.
 
   // Display text per grant mode; '' is "not granted" (no grant row).
   static GRANT_MODE_LABELS = {
@@ -664,6 +680,19 @@ class GovernancePanel {
     session: 'Session',
     confirmation: 'Confirmation',
   };
+
+  /**
+   * The grant-mode explanation behind each cluster's ⓘ. `ttl` is the
+   * backend's `session_ttl` (the issuing SessionManager's validity); without
+   * one (an older backend) the Session clause states no validity rather than
+   * a guessed one.
+   */
+  static grantModeHelp(ttl) {
+    const session = ttl
+      ? `Session = an operator-approved session (valid ${ttl})`
+      : 'Session = an operator-approved session';
+    return `Auto = direct execution | ${session} | Confirmation = each request is approved. Changes apply to new operations only.`;
+  }
 
   async refreshClientSettings() {
     const container = document.getElementById('governance-clients-container');
@@ -676,8 +705,9 @@ class GovernancePanel {
       // per declared cluster, one mode selector per declared kind. Nothing is
       // hard-coded here, so a newly declared cluster renders without a change.
       const vocabulary = data.grant_vocabulary || { clusters: {}, modes: [] };
+      this._sessionTtl = data.session_ttl || null;
       // Cache client_id -> display_name for the pending-card render (same source
-      // as this settings table = single authority, no drift). Unfiltered so
+      // as these settings = single authority, no drift). Unfiltered so
       // hidden slots (e.g. external_2) still resolve to a name.
       this._clientNames = new Map(
         clients.filter(c => c.display_name).map(c => [c.client_id, c.display_name])
@@ -689,63 +719,17 @@ class GovernancePanel {
       // UI system client, external_2 ChatGPT placeholder) keep
       // working in the backend but never appear here.
       const visibleClients = clients.filter(c => c.is_bound && c.visible_in_ui);
-      
+
       if (visibleClients.length === 0) {
         container.innerHTML = '<p class="empty-text">No bound clients</p>';
         return;
       }
 
-      let html = `
-        <table class="governance-table">
-          <thead>
-            <tr>
-              <th>Client</th>
-              <th>Capability grants</th>
-              <th>Workspace Root</th>
-            </tr>
-          </thead>
-          <tbody>
+      container.innerHTML = `
+        <div class="runtime-cards">
+          ${visibleClients.map(client => this.renderClientCard(client, vocabulary)).join('')}
+        </div>
       `;
-
-      visibleClients.forEach(client => {
-        const displayName = client.display_name || client.client_id;
-        // Warn on an empty/null/whitespace workspace_root:
-        // the DB is the SoT; the UI must make a lost/unset root VISIBLE, never
-        // silently wrong. Keys on workspace_root emptiness ONLY — NOT is_bound,
-        // which derives from display_name (a different concept).
-        const wsRootEmpty = !client.workspace_root ||
-                            !String(client.workspace_root).trim();
-        const wsRoot = wsRootEmpty ? '(not set)' : client.workspace_root;
-        const wsRootWarning = wsRootEmpty
-          ? '<span class="el-badge el-badge-degraded" title="No workspace_root set - this client has no filesystem boundary; file access is denied until one is configured.">&#9888; No root</span>'
-          : '';
-
-        html += `
-          <tr>
-            <td>
-              <div class="client-name">${this.escapeHtml(displayName)}</div>
-              <div class="client-slot-id"><code>${this.escapeHtml(client.client_id)}</code></div>
-            </td>
-            <td class="grants-cell">
-              ${this.renderGrantGroups(client, vocabulary)}
-            </td>
-            <td class="workspace-root-cell">
-              <code class="workspace-root-value">${this.escapeHtml(wsRoot)}</code>
-              ${wsRootWarning}
-              <button class="btn-change-root"
-                      data-client-id="${this.escapeHtml(client.client_id)}"
-                      data-current-root="${this.escapeHtml(client.workspace_root || '')}">Change…</button>
-            </td>
-          </tr>
-        `;
-      });
-
-      html += `
-          </tbody>
-        </table>
-        <p class="settings-hint">Auto = direct execution &nbsp;|&nbsp; Session = an operator-approved session &nbsp;|&nbsp; Confirmation = each request is approved. Changes apply to new operations only.</p>
-      `;
-      container.innerHTML = html;
 
     } catch (e) {
       console.error('[GovernancePanel] Failed to load client settings:', e);
@@ -754,35 +738,120 @@ class GovernancePanel {
   }
 
   /**
-   * One group per declared cluster, one mode <select> per declared kind.
-   * The current mode comes from client.grants[cluster][kind]; absent = ''.
+   * One card per client, shaped like a Runtime-tab card: the root change
+   * button in the .runtime-buttons band over the header, identity and
+   * boundary in the body, then the cluster groups.
+   */
+  renderClientCard(client, vocabulary) {
+    const slot = client.client_id;
+    const displayName = client.display_name || slot;
+    // Warn on an empty/null/whitespace workspace_root:
+    // the DB is the SoT; the UI must make a lost/unset root VISIBLE, never
+    // silently wrong. Keys on workspace_root emptiness ONLY — NOT is_bound,
+    // which derives from display_name (a different concept).
+    const wsRootEmpty = !client.workspace_root ||
+                        !String(client.workspace_root).trim();
+    const wsRoot = wsRootEmpty ? '(not set)' : client.workspace_root;
+    const wsRootWarning = wsRootEmpty
+      ? '<div class="runtime-feedback feedback-warning">No workspace_root set — this client has no filesystem boundary; file access is denied until one is configured.</div>'
+      : '';
+
+    return `
+          <div class="runtime-card" data-slot="${this.escapeHtml(slot)}">
+            <div class="runtime-buttons">
+              <button class="btn-change-root"
+                      data-client-id="${this.escapeHtml(slot)}"
+                      data-current-root="${this.escapeHtml(client.workspace_root || '')}">Change root…</button>
+            </div>
+            <details class="runtime-card-details" open>
+              <summary class="runtime-header">
+                <span class="runtime-name">${this.escapeHtml(displayName)}</span>
+              </summary>
+              <div class="runtime-card-body">
+                <div class="runtime-profile">
+                  Slot: <span class="profile-value">${this.escapeHtml(slot)}</span>
+                  · Workspace root: <span class="profile-value">${this.escapeHtml(wsRoot)}</span>
+                </div>
+                ${wsRootWarning}
+                ${this.renderGrantGroups(client, vocabulary)}
+              </div>
+            </details>
+          </div>`;
+  }
+
+  /**
+   * One .param-group per declared cluster, one mode <select> per declared
+   * kind. The current mode comes from client.grants[cluster][kind]; absent =
+   * ''. Each group carries its own ⓘ and its own (hidden) explanation, so a
+   * second cluster never leaves the operator guessing what a note belongs to.
    */
   renderGrantGroups(client, vocabulary) {
     const grants = client.grants || {};
     const modes = ['', ...(vocabulary.modes || [])];
     const labels = GovernancePanel.GRANT_MODE_LABELS;
+    const slot = client.client_id;
+    const help = this.escapeHtml(GovernancePanel.grantModeHelp(this._sessionTtl));
     return Object.keys(vocabulary.clusters || {}).sort().map(cluster => {
-      const kinds = vocabulary.clusters[cluster] || [];
-      const selectors = kinds.map(kind => {
+      const helpId = `grant-help-${slot}-${cluster}`;
+      const rows = (vocabulary.clusters[cluster] || []).map(kind => {
         const current = (grants[cluster] || {})[kind] || '';
+        const selectId = `grant-${slot}-${cluster}-${kind}`;
         const options = modes.map(mode => `
-                    <option value="${this.escapeHtml(mode)}" ${mode === current ? 'selected' : ''}>${this.escapeHtml(labels[mode] || mode)}</option>`).join('');
+                      <option value="${this.escapeHtml(mode)}" ${mode === current ? 'selected' : ''}>${this.escapeHtml(labels[mode] || mode)}</option>`).join('');
         return `
-                <label class="grant-kind">
-                  <span class="grant-kind-name">${this.escapeHtml(kind)}</span>
-                  <select class="grant-mode"
-                          data-client-id="${this.escapeHtml(client.client_id)}"
-                          data-cluster="${this.escapeHtml(cluster)}"
-                          data-kind="${this.escapeHtml(kind)}"
-                          data-current="${this.escapeHtml(current)}">${options}
-                  </select>
-                </label>`;
+                  <div class="param-row">
+                    <label for="${this.escapeHtml(selectId)}">${this.escapeHtml(kind)}</label>
+                    <select id="${this.escapeHtml(selectId)}" class="grant-mode"
+                            data-client-id="${this.escapeHtml(slot)}"
+                            data-cluster="${this.escapeHtml(cluster)}"
+                            data-kind="${this.escapeHtml(kind)}"
+                            data-current="${this.escapeHtml(current)}">${options}
+                    </select>
+                  </div>`;
       }).join('');
       return `
-              <fieldset class="grant-group">
-                <legend class="grant-cluster"><code>${this.escapeHtml(cluster)}</code></legend>${selectors}
-              </fieldset>`;
+                <details class="param-group" open>
+                  <summary>${this.escapeHtml(cluster)} <span class="param-info grant-help-toggle" role="button" tabindex="0"
+                        aria-expanded="false" aria-controls="${this.escapeHtml(helpId)}"
+                        title="What do the modes mean?">ⓘ</span></summary>
+                  <div class="param-list">
+                    <div class="runtime-feedback feedback-info grant-help" id="${this.escapeHtml(helpId)}" hidden>${help}</div>${rows}
+                  </div>
+                </details>`;
     }).join('');
+  }
+
+  handleClientsClick(e) {
+    const toggle = e.target.closest('.grant-help-toggle');
+    if (toggle) {
+      // The ⓘ sits inside <summary>: without this the click would also fold
+      // the group it is explaining.
+      e.preventDefault();
+      this.toggleGrantHelp(toggle);
+      return;
+    }
+    const btn = e.target.closest('.btn-change-root');
+    if (!btn) return;
+    this.showWorkspaceRootChangeModal(btn.dataset.clientId, btn.dataset.currentRoot || null);
+  }
+
+  handleClientsKeydown(e) {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const toggle = e.target.closest('.grant-help-toggle');
+    if (!toggle) return;
+    e.preventDefault();
+    this.toggleGrantHelp(toggle);
+  }
+
+  toggleGrantHelp(toggle) {
+    const help = document.getElementById(toggle.getAttribute('aria-controls'));
+    if (!help) return;
+    const show = help.hidden;
+    help.hidden = !show;
+    toggle.setAttribute('aria-expanded', String(show));
+    // Opening the explanation of a folded group unfolds it, or nothing shows.
+    const group = toggle.closest('details');
+    if (show && group) group.open = true;
   }
 
   async handleGrantChange(e) {
@@ -794,12 +863,13 @@ class GovernancePanel {
     const mode = select.value;
     const labels = GovernancePanel.GRANT_MODE_LABELS;
 
+    this._setGrantSaving(select, true);
     try {
       const resp = mode === ''
         ? await this.accessClient.revokeClientGrant(clientId, cluster, kind)
         : await this.accessClient.setClientGrant(clientId, { cluster, kind, mode });
       select.dataset.current = mode;
-      let msg = `${clientId}: ${cluster}/${kind} → ${labels[mode] || mode}`;
+      let msg = `${cluster}/${kind} → ${labels[mode] || mode}`;
       // When a write grant becomes auto the backend reports how many of this
       // client's requests are still pending. Surface it so the operator knows
       // the new mode applies to NEW requests only — the change did not
@@ -808,23 +878,53 @@ class GovernancePanel {
       if (typeof remaining === 'number' && remaining > 0) {
         msg += ` — ${remaining} pending request${remaining === 1 ? '' : 's'} remain manual`;
       }
-      this.showToast(msg, 'success');
+      this.showGrantFeedback(select, 'info', msg);
     } catch (err) {
       console.error('[GovernancePanel] Grant update failed:', err);
+      // The selector shows what is in force, and that is still `previous`.
       select.value = previous;
-      this.showToast('Grant update failed: ' + err.message, 'error');
+      this.showGrantFeedback(select, 'error', `${cluster}/${kind} not changed: ${err.message}`);
+    } finally {
+      this._setGrantSaving(select, false);
     }
   }
 
-  // ==================== PER-CLIENT WORKSPACE ROOT ====================
-
-  handleClientChangeRootClick(e) {
-    const btn = e.target.closest('.btn-change-root');
-    if (!btn) return;
-    const slotId = btn.dataset.clientId;
-    const currentRoot = btn.dataset.currentRoot || null;
-    this.showWorkspaceRootChangeModal(slotId, currentRoot);
+  /**
+   * Saving state, as the Runtime tab shows a resolving parameter group: the
+   * selector is locked and its group spins until the change has answered.
+   * The spinner stays while ANY selector of the group is still saving.
+   */
+  _setGrantSaving(select, saving) {
+    select.disabled = saving;
+    const group = select.closest('.param-group');
+    if (!group) return;
+    const busy = saving || !!group.querySelector('select.grant-mode:disabled');
+    group.classList.toggle('resolving', busy);
   }
+
+  /**
+   * The outcome of a grant change, inline in that client's card — the
+   * Runtime tab's .runtime-feedback, placed under the identity line, one at a
+   * time, gone after 8 s.
+   */
+  showGrantFeedback(select, type, message) {
+    const body = select.closest('.runtime-card-body');
+    if (!body) return;
+    const existing = body.querySelector('.grant-feedback');
+    if (existing) existing.remove();
+
+    const feedback = document.createElement('div');
+    feedback.className = `runtime-feedback feedback-${type} grant-feedback`;
+    feedback.textContent = message;
+
+    const anchor = body.querySelector('.runtime-profile');
+    if (anchor) anchor.insertAdjacentElement('afterend', feedback);
+    else body.prepend(feedback);
+
+    setTimeout(() => feedback.remove(), 8000);
+  }
+
+  // ==================== PER-CLIENT WORKSPACE ROOT ====================
 
   showWorkspaceRootChangeModal(slotId, currentRoot) {
     const existing = document.getElementById('ws-root-modal');

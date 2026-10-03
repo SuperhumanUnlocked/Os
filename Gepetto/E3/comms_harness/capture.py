@@ -60,20 +60,21 @@ from fastmcp.tools import Tool
 from Gepetto.EC.contracts import tool_catalog
 from Gepetto.EC.contracts.tool_failure_contract import _REMEDIATION
 from Gepetto.EC.file_service.adapters.mcp_adapter import (
+    channel_tools,
     register_tools,
     tools_list_projection,
 )
 from Gepetto.EC.workerbee.tool_schema import format_openai_tools
-from Gepetto.M2.policy.worker_policy import evaluate_permissions
-from Gepetto.M2.service import load_worker_instructions, load_worker_policy
+from Gepetto.M2.service import load_worker_instructions
 
 # Repo root: Gepetto/E3/comms_harness/capture.py -> up four.
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 SEGMENTS_SCHEMA_VERSION = 1
 
-# The client slot whose whitelist the worker channel is measured against.
-# Matches the M2 default (`worker_policy.evaluate_permissions`).
+# The Worker's client slot: whose MK workspace root the worker segments are
+# captured with. It does not choose the tools -- the tools_block is the
+# maximal declared Worker projection, client-independent (BL-165 AP-4, PL R1).
 DEFAULT_CLIENT_ID = "internal_2"
 
 # Mirrors worker_loop.py:155 verbatim. The only model-facing literal in this
@@ -155,7 +156,7 @@ def build_mcp_server() -> list[Tool]:
     the only synchronous view FastMCP supports of its own registration -- and
     it is exactly what the projection functions consume.
     """
-    return register_tools(FastMCP("Gepetto Access Service"), _StubAdapter())
+    return register_tools(FastMCP("Gepetto Access Service"), _StubAdapter(), channel_tools())
 
 
 class _StubAdapter:
@@ -170,10 +171,7 @@ class _StubAdapter:
         return lambda *args, **kwargs: {}
 
 
-def worker_segments(
-    workspace_root: str,
-    client_id: str = DEFAULT_CLIENT_ID,
-) -> list[dict[str, Any]]:
+def worker_segments(workspace_root: str) -> list[dict[str, Any]]:
     """The four static worker segments, assembled as `worker_loop.py` assembles
     them.
 
@@ -185,8 +183,6 @@ def worker_segments(
     so the figure is reproducible without starting a service.
     """
     instructions = load_worker_instructions()
-    policy = load_worker_policy()
-    allowed = evaluate_permissions(policy, client_id=client_id).allowed_tools
 
     return [
         # worker_loop.py:148-150 -- messages[0], role "system".
@@ -196,12 +192,15 @@ def worker_segments(
             KIND_PROSE,
             instructions["system_prompt"],
         ),
-        # worker_loop.py:137-138 -- the `tools=` argument of the LLM call.
+        # worker_loop.py:137-138 -- the `tools=` argument of the LLM call, at
+        # its maximum: every tool the catalog declares for the Worker channel.
+        # A live task sends its client's grant projection, a subset of this
+        # (BL-165 AP-4, PL R1), so the budget bounds every client at once.
         _segment(
             CHANNEL_WORKER,
             "tools_block",
             KIND_JSON,
-            format_openai_tools(tool_names=allowed),
+            format_openai_tools(),
         ),
         # worker_loop.py:152-156 -- injected only when preflight returned a root.
         _segment(
@@ -421,7 +420,7 @@ def capture(
             "workspace_root": workspace_root,
             "workspace_root_source": workspace_root_source,
         },
-        "segments": worker_segments(workspace_root, client_id)
+        "segments": worker_segments(workspace_root)
         + mcp_segments()
         + catalog_segments(),
     }
@@ -449,7 +448,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--client-id",
         default=DEFAULT_CLIENT_ID,
-        help=f"policy slot whose tool whitelist to project (default: {DEFAULT_CLIENT_ID})",
+        help=f"slot whose MK workspace root is captured (default: {DEFAULT_CLIENT_ID})",
     )
     parser.add_argument(
         "--capture-date",

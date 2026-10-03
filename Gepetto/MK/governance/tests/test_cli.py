@@ -247,14 +247,17 @@ class TestClientGrants(_BootstrapCliBase):
         assert rc == 0
         assert "no grant tests.run on external_1; nothing revoked" in out
 
-    def test_revoke_internal_0_is_rejected(self, invoke, store):
-        rc, _, err = invoke([
+    def test_revoke_internal_0_grant(self, invoke, store):
+        """BL-165 v1.2 (PL R5): internal_0's grants are revocable like any
+        slot's; its bootstrap protection is its authority flags."""
+        rc, _, _ = invoke([
             "client", "revoke-grant", "internal_0",
             "--cluster", "file_access", "--kind", "read",
         ])
-        assert rc == 1
-        assert "Bootstrap-Admin" in err
-        assert "read" in store.get_client("internal_0").grants["file_access"]
+        assert rc == 0
+        client = store.get_client("internal_0")
+        assert "read" not in client.grants.get("file_access", {})
+        assert client.governance_authorized is True
 
     def test_list_renders_grants(self, invoke, tooling):
         tooling.revoke_grant("external_1", "file_access", "read", actor="op")

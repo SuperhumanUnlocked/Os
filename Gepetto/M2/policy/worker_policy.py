@@ -1,5 +1,8 @@
 """MK owns the policy files, M2 reads only (Prohibition #1).
-Default client is "internal_2" (Spark slot in MK governance)."""
+
+The Worker's tools are not read here: they are the client's capability
+projection from MK grants (``capability_gate.CapabilityProjection``,
+BL-165 AP-4)."""
 
 from __future__ import annotations
 
@@ -8,36 +11,16 @@ from typing import Any
 
 
 @dataclass(frozen=True)
-class WorkerPermissions:
-    allowed_tools: list[str]
-
-
-@dataclass(frozen=True)
 class WorkerLimits:
     max_turns: int
     max_single_tool_result_chars: int
-    max_write_ops_per_task: int = 10
-
-
-def evaluate_permissions(
-    worker_policy: dict[str, Any],
-    client_id: str = "internal_2",
-) -> WorkerPermissions:
-    tool_perms = worker_policy.get("tool_permissions", {})
-    client_perms = tool_perms.get(client_id, {})
-
-    return WorkerPermissions(
-        allowed_tools=client_perms.get("allowed_tools", []),
-    )
 
 
 def evaluate_limits(worker_policy: dict[str, Any]) -> WorkerLimits:
     safety = worker_policy.get("safety_limits", {})
-    bounds = worker_policy.get("execution_bounds", {})
     return WorkerLimits(
         max_turns=safety.get("max_turns", 15),
         max_single_tool_result_chars=safety.get("max_single_tool_result_chars", 12000),
-        max_write_ops_per_task=bounds.get("max_write_ops_per_task", 10),
     )
 
 

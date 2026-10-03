@@ -98,16 +98,38 @@ def test_edit_range_is_declared_on_every_channel():
     assert spec["mcp_hint"] == "destructive"
 
 
+def _worker_projection(grants: dict) -> set[str]:
+    """The Worker tools a client holding `grants` is projected (BL-165 AP-4):
+    the governed half of the worker surface is MK's grant, the other half the
+    catalog channel."""
+    from types import SimpleNamespace
+
+    from Gepetto.EC.contracts.capability_manifest import MANIFEST as _MANIFEST
+    from Gepetto.M2.policy.capability_gate import (
+        CapabilityProjection,
+        descriptors_from_manifest,
+    )
+
+    client = SimpleNamespace(
+        client_id="internal_2", client_type="internal", display_name="Spark",
+        workspace_root="/ws", grants=grants,
+    )
+    store = SimpleNamespace(get_client=lambda _cid: client)
+    projection = CapabilityProjection(store, descriptors_from_manifest(_MANIFEST))
+    return {d.capability_id for d in projection.resolve_capabilities("internal_2", "worker")}
+
+
 def test_the_worker_grant_is_the_policy_and_the_catalog_together():
     """The property AP-1 was protecting, kept: CANONICAL_TOOLS may not widen
-    without MK. It did widen -- and MK's own file is why, so the two halves are
-    asserted together rather than the catalog alone."""
-    from Gepetto.M2.service import load_worker_policy
-
+    without MK. The catalog half declares the tool for the Worker; the MK half
+    is now the client's grant (BL-165 AP-4) -- a write tool reaches the Worker
+    only through a write grant."""
     assert "access_edit_range" in CANONICAL_TOOLS
     assert len(CANONICAL_TOOLS) == 16
-    granted = load_worker_policy()["tool_permissions"]["internal_2"]["allowed_tools"]
-    assert "access_edit_range" in granted
+    assert "access_edit_range" in _worker_projection(
+        {"file_access": {"read": "auto", "write": "confirmation"}}
+    )
+    assert "access_edit_range" not in _worker_projection({"file_access": {"read": "auto"}})
 
 
 def test_base_sha256_length_is_declared_not_retyped():

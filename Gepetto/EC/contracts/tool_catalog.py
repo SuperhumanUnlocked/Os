@@ -335,9 +335,10 @@ _CATALOG: dict[str, dict[str, Any]] = {
     },
     "access_edit_range": {
         # WORKER granted at BL-084 AP-3 (PL R7). AP-1 withheld it because the
-        # worker tool grant is MK's (worker_policy.yaml tool_permissions) and
-        # an EC contract edit may not widen a governed surface on its own; the
-        # ruling makes the grant, and worker_policy.yaml now lists the tool.
+        # worker tool grant is MK's and an EC contract edit may not widen a
+        # governed surface on its own. Since BL-165 AP-4 MK's half is the
+        # client's `file_access` write grant (the Worker's tools are its grant
+        # projection), not a policy-file allowlist.
         "channels": (WORKER, MCP),
         "cluster": _FILE_ACCESS,
         "special": False,

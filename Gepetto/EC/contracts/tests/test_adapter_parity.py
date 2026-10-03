@@ -27,7 +27,7 @@ from Gepetto.EC.file_service.adapters.http_endpoints_ops_pending import (
 from Gepetto.EC.file_service.adapters.http_endpoints_ops_sessions import (
     router as ops_sessions_router,
 )
-from Gepetto.EC.file_service.adapters.mcp_adapter import register_tools
+from Gepetto.EC.file_service.adapters.mcp_adapter import channel_tools, register_tools
 from Gepetto.EC.workerbee.tool_schema import CANONICAL_TOOLS
 
 CATALOG: dict[str, dict[str, Any]] = tool_catalog._CATALOG
@@ -77,7 +77,7 @@ def _route_inventory(router) -> set[tuple[str, str]]:
 
 
 def _registered_mcp_tools() -> set[str]:
-    tools = register_tools(FastMCP("Gepetto Access Service"), _AdapterStub())
+    tools = register_tools(FastMCP("Gepetto Access Service"), _AdapterStub(), channel_tools())
     return {tool.name for tool in tools}
 
 

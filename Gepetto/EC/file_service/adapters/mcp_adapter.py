@@ -13,7 +13,7 @@ import logging
 import os
 import sys
 import time
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from pathlib import Path
 from typing import Annotated, Literal, Optional
 
@@ -257,7 +257,19 @@ class MCPAdapter:
                     f"{resolution.failure.value}"
                 )
 
-    
+    def projected_tools(self) -> tuple[str, ...]:
+        """This client's MCP projection, read from its grants now (BL-165 D3).
+
+        Taken once, at spawn: the server registers it for the process lifetime
+        and a grant change reaches the tool list at the next adapter start
+        (reconnect). A revocation in between is enforced at call time by the
+        gate (`cluster_not_granted`), whether or not the tool is listed.
+        """
+        return tuple(
+            cap.capability_id
+            for cap in self.router.gate.resolve_capabilities(self.client_id, MCP)
+        )
+
     # All governance via OperationRouter.route_read / route_write; the adapter
     # holds AccessService only for bootstrap.
 
@@ -1138,28 +1150,47 @@ def register_capability(mcp: FastMCP, cap, dispatch, meta: dict) -> Tool:
     return mcp.add_tool(Tool.from_function(_mcp_signature_tool_fn(cap, dispatch), **meta))
 
 
-def register_tools(mcp: FastMCP, adapter: MCPAdapter) -> list[Tool]:
-    """Register the MCP-channel access tools on a FastMCP server and return the
-    Tool handles. All tools register through the one manifest-driven seam
-    (_mcp_signature_tool_fn); text/annotations stay catalog-fed via
-    _catalog_meta.
+def channel_tools() -> tuple[str, ...]:
+    """Every tool the catalog declares for the MCP channel, in catalog order:
+    the maximal MCP projection. A client sees a subset of it
+    (`MCPAdapter.projected_tools`); the budget harness and the declaration
+    baselines measure all of it."""
+    return tuple(name for name, cap in MANIFEST.items() if MCP in cap.channels)
+
+
+def register_tools(
+    mcp: FastMCP, adapter: MCPAdapter, tool_names: Collection[str]
+) -> list[Tool]:
+    """Register `tool_names` -- MCP-channel access tools -- on a FastMCP server
+    and return the Tool handles, in catalog order. All tools register through
+    the one manifest-driven seam (_mcp_signature_tool_fn); text/annotations
+    stay catalog-fed via _catalog_meta.
+
+    Which tools is the caller's to say and has no default (BL-165 AP-4): the
+    server registers the client's projection at spawn
+    (`MCPAdapter.projected_tools`), the budget harness and the declaration
+    baselines the whole channel (`channel_tools`). A name the catalog does not
+    declare for MCP is refused rather than skipped -- registering it would
+    expose a tool on a channel nobody declared.
 
     The channel filter is load-bearing, not defensive (BL-084 AP-3 M1). Until
-    this AP the loop walked the whole manifest, so `channels` was a declaration
+    that AP the loop walked the whole manifest, so `channels` was a declaration
     nothing enforced and catalog membership WAS exposure: a tool declared for
     HTTP and the worker but not MCP was registered anyway, and one declared for
     no channel at all raised KeyError out of _DISPATCH instead of being left
-    alone. It never bit because every catalog entry happened to carry MCP --
-    which is exactly the kind of accident that holds until the first tool that
-    does not.
+    alone.
     """
+    wanted = set(tool_names)
+    undeclared = sorted(wanted - set(channel_tools()))
+    if undeclared:
+        raise ValueError(f"not declared for the MCP channel: {undeclared}")
     tools = [
         register_capability(
             mcp, cap, _make_dispatch(getattr(adapter, _DISPATCH[name])),
             _catalog_meta(name),
         )
         for name, cap in MANIFEST.items()
-        if MCP in cap.channels
+        if MCP in cap.channels and name in wanted
     ]
     apply_schema_policy(tools)
     # One line, at the point the projection is complete: which schema this
@@ -1194,7 +1225,12 @@ def main():
         sys.exit(1)
     
     mcp = FastMCP("Gepetto Access Service")
-    register_tools(mcp, adapter)
+    projected = adapter.projected_tools()
+    register_tools(mcp, adapter, projected)
+    _logger.info(
+        "MCP projection for %s: %d of %d channel tools",
+        client_id, len(projected), len(channel_tools()),
+    )
 
     mcp.run()
 

@@ -15,8 +15,10 @@ TS = "2026-08-12T12:00:00+00:00"
 
 WORKER_POLICY = {
     "safety_limits": {"max_turns": 15, "max_single_tool_result_chars": 12000},
-    "tool_permissions": {"internal_2": {"allowed_tools": ["access_list"]}},
 }
+
+# The Worker client's projection for the task (BL-165 AP-4: from MK grants).
+WORKER_TOOLS = ["access_list"]
 
 
 def _instance(
@@ -48,7 +50,7 @@ def _instance(
 
 
 def _bundle(instance) -> dict:
-    return assemble_governance_bundle(instance, WORKER_POLICY)
+    return assemble_governance_bundle(instance, WORKER_POLICY, WORKER_TOOLS)
 
 
 # ============================================================================
@@ -189,6 +191,6 @@ class TestLiveDataUnchanged:
 
     def test_non_profile_sections_untouched(self):
         bundle = _bundle(_instance())
-        assert bundle["permissions"]["allowed_tools"] == ["access_list"]
+        assert bundle["permissions"]["allowed_tools"] == WORKER_TOOLS
         assert bundle["limits"]["max_turns"] == 15
         assert "loop_policy" in bundle

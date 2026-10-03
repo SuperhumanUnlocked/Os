@@ -22,8 +22,10 @@ TS = "2026-08-12T12:00:00+00:00"
 
 WORKER_POLICY = {
     "safety_limits": {"max_turns": 15, "max_single_tool_result_chars": 12000},
-    "tool_permissions": {"internal_2": {"allowed_tools": ["access_list"]}},
 }
+
+# The Worker client's projection for the task (BL-165 AP-4: from MK grants).
+WORKER_TOOLS = ["access_list"]
 
 
 def _instance(
@@ -87,7 +89,7 @@ def _post_real_bundle(client, instance, mock_run):
     runs for real, which is the only way a silent drop can be detected.
     """
     mock_run.return_value = _mock_result()
-    bundle = assemble_governance_bundle(instance, WORKER_POLICY)
+    bundle = assemble_governance_bundle(instance, WORKER_POLICY, WORKER_TOOLS)
     resp = client.post("/run", json={
         "task": "read M2 and explain",
         "model_id": instance.model_id,
@@ -165,7 +167,7 @@ class TestFieldsReachTheLoop:
         assert resp.status_code == 200
         profile = mock_run.call_args.kwargs["request"].governance_bundle.profile
         # M2 sends `status`; no stage after the wire declares it.
-        assert assemble_governance_bundle(instance, WORKER_POLICY)["profile"]["status"]
+        assert assemble_governance_bundle(instance, WORKER_POLICY, WORKER_TOOLS)["profile"]["status"]
         assert not hasattr(profile, "status")
 
 
@@ -217,7 +219,7 @@ class TestMissingContextLimit:
 
     def _bundle_without_ceiling(self) -> dict:
         instance = _instance(worker_context_limit=None, context_ui_max=None)
-        bundle = assemble_governance_bundle(instance, WORKER_POLICY)
+        bundle = assemble_governance_bundle(instance, WORKER_POLICY, WORKER_TOOLS)
         assert "context_limit" not in bundle["profile"]  # premise
         return bundle
 

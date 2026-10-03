@@ -37,12 +37,12 @@ class _Spy:
 
 
 def _mcp_properties() -> dict[str, dict]:
-    tools = mcp_adapter.register_tools(FastMCP("conformance"), _Spy())
+    tools = mcp_adapter.register_tools(FastMCP("conformance"), _Spy(), mcp_adapter.channel_tools())
     return {t.name: t.parameters.get("properties", {}) for t in tools}
 
 
 def _mcp_required() -> dict[str, list]:
-    tools = mcp_adapter.register_tools(FastMCP("conformance"), _Spy())
+    tools = mcp_adapter.register_tools(FastMCP("conformance"), _Spy(), mcp_adapter.channel_tools())
     return {t.name: t.parameters.get("required", []) for t in tools}
 
 

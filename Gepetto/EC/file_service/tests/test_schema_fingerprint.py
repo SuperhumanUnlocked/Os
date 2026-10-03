@@ -20,7 +20,7 @@ class _Spy:
 
 def _built() -> list[Tool]:
     """The registered Tool handles -- what the projection functions consume."""
-    return mcp_adapter.register_tools(FastMCP("Gepetto Access Service"), _Spy())
+    return mcp_adapter.register_tools(FastMCP("Gepetto Access Service"), _Spy(), mcp_adapter.channel_tools())
 
 
 def _param_schema(tool: str, param: str) -> dict:

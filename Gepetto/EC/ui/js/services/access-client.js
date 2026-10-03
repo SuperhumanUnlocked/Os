@@ -279,10 +279,11 @@ class AccessClient extends GepettoApiClient {
   // Client Settings Endpoints — capability grants (BL-165)
 
   /**
-   * Get all governance slots and the grant vocabulary.
+   * Get all governance slots, the grant vocabulary and the approved-session validity.
    * @returns {Promise<object>} { status: "success",
    *   clients: [{client_id, display_name, grants: {cluster: {kind: mode}}, workspace_root, ...}],
-   *   grant_vocabulary: { clusters: {cluster: [kind, ...]}, modes: ["auto", "session", "confirmation"] } }
+   *   grant_vocabulary: { clusters: {cluster: [kind, ...]}, modes: ["auto", "session", "confirmation"] },
+   *   session_ttl: "4 hours" }
    */
   async getClientSettings() {
     const response = await this.request('GET', '/ops/clients');

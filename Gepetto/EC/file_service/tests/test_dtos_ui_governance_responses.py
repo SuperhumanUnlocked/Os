@@ -10,6 +10,8 @@ extra="forbid" applies to every wrapper and helper: domain-to-DTO drift
 return dict) raises rather than silently dropping or echoing.
 """
 
+from datetime import timedelta
+
 import pytest
 from pydantic import ValidationError
 
@@ -24,6 +26,7 @@ from Gepetto.EC.file_service.dtos.ui.governance import (
     WorkspaceRootChangePreviewResponse,
     WorkspaceRootChangeResponse,
     WorkspaceRootChangeResult,
+    session_ttl_text,
 )
 
 
@@ -46,6 +49,8 @@ def _vocabulary() -> GrantVocabularyDTO:
 
 
 _GRANTS = {"file_access": {"read": "session", "write": "auto"}}
+
+_TTL = "4 hours"
 
 
 def _result_payload() -> dict:
@@ -166,6 +171,7 @@ class TestGovernanceClientListResponse:
             status="success",
             clients=[_client_dto("external_1"), _client_dto("external_2")],
             grant_vocabulary=_vocabulary(),
+            session_ttl=_TTL,
         )
         assert resp.status == "success"
         assert len(resp.clients) == 2
@@ -176,18 +182,22 @@ class TestGovernanceClientListResponse:
 
     def test_empty_list_accepted(self):
         resp = GovernanceClientListResponse(
-            status="success", clients=[], grant_vocabulary=_vocabulary()
+            status="success", clients=[], grant_vocabulary=_vocabulary(),
+            session_ttl=_TTL,
         )
         assert resp.clients == []
 
     def test_grant_vocabulary_is_required(self):
         with pytest.raises(ValidationError):
-            GovernanceClientListResponse(status="success", clients=[])
+            GovernanceClientListResponse(
+                status="success", clients=[], session_ttl=_TTL
+            )
 
     def test_status_must_be_success(self):
         with pytest.raises(ValidationError):
             GovernanceClientListResponse(
-                status="error", clients=[], grant_vocabulary=_vocabulary()
+                status="error", clients=[], grant_vocabulary=_vocabulary(),
+                session_ttl=_TTL,
             )
 
     def test_is_bound_serialised_in_dump(self):
@@ -196,6 +206,7 @@ class TestGovernanceClientListResponse:
             status="success",
             clients=[_client_dto("external_1", bound=True), _client_dto("external_3", bound=False)],
             grant_vocabulary=_vocabulary(),
+            session_ttl=_TTL,
         )
         dumped = resp.model_dump()
         assert dumped["clients"][0]["is_bound"] is True
@@ -207,8 +218,46 @@ class TestGovernanceClientListResponse:
                 status="success",
                 clients=[],
                 grant_vocabulary=_vocabulary(),
+                session_ttl=_TTL,
                 rogue="drift",
             )
+
+    def test_session_ttl_is_required(self):
+        """The UI fills the grant-mode explanation from it; a response
+        without it is a contract break, not a degraded success."""
+        with pytest.raises(ValidationError):
+            GovernanceClientListResponse(
+                status="success", clients=[], grant_vocabulary=_vocabulary()
+            )
+
+    def test_session_ttl_serialised_in_dump(self):
+        resp = GovernanceClientListResponse(
+            status="success", clients=[], grant_vocabulary=_vocabulary(),
+            session_ttl=_TTL,
+        )
+        assert resp.model_dump()["session_ttl"] == "4 hours"
+
+
+class TestSessionTtlText:
+    """Human-readable session validity: whole minutes, largest unit first."""
+
+    @pytest.mark.parametrize(
+        ("minutes", "text"),
+        [
+            (240, "4 hours"),
+            (60, "1 hour"),
+            (90, "1 hour 30 minutes"),
+            (61, "1 hour 1 minute"),
+            (45, "45 minutes"),
+            (1, "1 minute"),
+            (0, "0 minutes"),
+        ],
+    )
+    def test_formatting(self, minutes, text):
+        assert session_ttl_text(timedelta(minutes=minutes)) == text
+
+    def test_partial_minute_truncates(self):
+        assert session_ttl_text(timedelta(minutes=90, seconds=59)) == "1 hour 30 minutes"
 
 
 class TestGovernanceGrantUpdateResponse:

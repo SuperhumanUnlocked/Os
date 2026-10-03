@@ -208,12 +208,17 @@ class TestRevokeGrant:
         assert tooling.revoke_grant("external_1", "file_access", "delete", actor="other") is False
         assert read_row("external_1") == before
 
-    def test_internal_0_is_bootstrap_protected(self, tooling, read_row):
+    def test_internal_0_grants_are_revocable(self, tooling, read_row):
+        """BL-165 v1.2 (PL R5): no blanket grant protection for the bootstrap
+        slot. Its self-lockout protection is its authority flags, which a
+        grant revoke never touches."""
         before = read_row("internal_0")
-        with pytest.raises(TopologyError) as exc:
-            tooling.revoke_grant("internal_0", "file_access", "read", actor="op")
-        assert exc.value.failure is IdentityFailure.BOOTSTRAP_PROTECTED
-        assert read_row("internal_0") == before
+        assert "read" in _grants(before).get("file_access", {})
+        assert tooling.revoke_grant("internal_0", "file_access", "read", actor="op") is True
+        after = read_row("internal_0")
+        assert "read" not in _grants(after).get("file_access", {})
+        assert after["governance_authorized"] == before["governance_authorized"] == 1
+        assert after["registry_authorized"] == before["registry_authorized"]
 
     def test_blank_ids_rejected(self, tooling):
         with pytest.raises(ValueError, match="must be a non-empty, unpadded"):

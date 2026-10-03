@@ -1,16 +1,26 @@
 """M2 assembles the bundle at routing time; S5 does NOT call back to M2 for
 governance data. Worker-governance fields (worker_status, default_max_tokens,
 default_temperature, worker_context_limit) read directly from RuntimeInstance
-columns; worker_policy provides permissions + limits."""
+columns; worker_policy provides limits + loop policy; the tools are the
+Worker client's capability projection, handed in per task (BL-165 AP-4)."""
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.EC.registry.store import RUNNING_STATUS
 
-from .worker_policy import evaluate_limits, evaluate_loop_policy, evaluate_permissions
+from .worker_policy import evaluate_limits, evaluate_loop_policy
+
+# The Worker's governance slot: the client S5 calls S1 as
+# (`workerbee/approval_polling.py` ACCESS_CLIENT_ID) and whose grants its tools
+# are projected from.
+WORKER_CLIENT_ID = "internal_2"
+# The catalog's Worker channel id (`EC.contracts.tool_catalog.WORKER`),
+# restated because M2 policy imports no EC module; a test pins the two equal.
+WORKER_CHANNEL = "worker"
 
 # Canonical runtime status comes from EC.registry.store, which owns the value
 # set and sits below both service and policy — policy cannot import upwards
@@ -45,12 +55,13 @@ def resolve_context_limit(s0_instance: RuntimeInstance) -> int | None:
 def assemble_governance_bundle(
     s0_instance: RuntimeInstance,
     worker_policy: dict[str, Any],
-    client_id: str = "internal_2",
+    worker_tools: Sequence[str],
 ) -> dict[str, Any] | None:
     """Returns a dict for the S5 /run body under the "governance_bundle" key.
     s0_instance carries worker-governance fields directly (YAML retired);
-    M2 reads only."""
-    permissions = evaluate_permissions(worker_policy, client_id)
+    M2 reads only. ``worker_tools`` is the Worker client's projection for this
+    task -- the ids of ``resolve_capabilities(WORKER_CLIENT_ID, WORKER_CHANNEL)``
+    -- and becomes ``permissions.allowed_tools`` verbatim."""
     limits = evaluate_limits(worker_policy)
     loop_policy = evaluate_loop_policy(worker_policy)
 
@@ -101,7 +112,7 @@ def assemble_governance_bundle(
     return {
         "profile": profile,
         "permissions": {
-            "allowed_tools": permissions.allowed_tools,
+            "allowed_tools": list(worker_tools),
         },
         "limits": {
             "max_turns": limits.max_turns,

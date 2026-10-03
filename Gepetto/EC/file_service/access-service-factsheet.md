@@ -86,7 +86,7 @@
 | `/ops/sessions/self/poll` | GET | **Worker-self** (worker_authorized, NOT Ops authz) | Worker polls its OWN read-session status; anchor server-derived (Anti-IDOR) |
 | `/ops/clients` | GET | Ops authz | List all 7 governance slots with their grants, plus the grant vocabulary (declared clusters/kinds, modes) |
 | `/ops/clients/{slot_id}/grants` | PUT | Ops authz | Set one grant `{cluster, kind, mode}` (400 on an undeclared pair or unknown mode) |
-| `/ops/clients/{slot_id}/grants/{cluster}/{kind}` | DELETE | Ops authz | Revoke one grant (idempotent; `internal_0` refused 409) |
+| `/ops/clients/{slot_id}/grants/{cluster}/{kind}` | DELETE | Ops authz | Revoke one grant (idempotent; every slot's grants are revocable, `internal_0` included) |
 | `/ops/clients/{slot_id}/workspace_root` | PUT | Ops authz | Change per-client workspace root |
 | `/ops/clients/{slot_id}/workspace_root/preview` | POST | Ops authz | Preview side-effects of a workspace-root change |
 

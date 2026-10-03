@@ -4,15 +4,15 @@
 (promoted from ``drafts/``): discovery finds 001..007, the expected
 governance version is 7, and a schema-6 install is ``needs_migration`` with
 exactly ``[7]`` pending. This module proves that, then rehearses the real
-migrations directory on scratch schema-6 copies:
+migrations directory on a scratch schema-6 copy: a schema-6 governance.db
+(the real ``migrations/`` applied up to 6 only) holding the D0 seed rows
+(``fixtures/d0_preservation.json`` ``meta.seed``) as recorded, inserted by SQL
+-- the tooling and the test fabric are schema 7 and cannot write a flag row.
 
-  * ``seed`` -- a schema-6 governance.db (the real ``migrations/`` applied up
-    to 6 only) holding the D0 seed rows (``fixtures/d0_preservation.json``
-    ``meta.seed``) as recorded, inserted by SQL -- the tooling and the test
-    fabric are schema 7 and cannot write a flag row; this is the schema-6
-    source fixture; always runs;
-  * ``live`` -- a ``VACUUM INTO`` snapshot of this worktree's live
-    governance.db (only ever read), skips where it is absent.
+The former ``live`` mode (a snapshot of this worktree's live governance.db) is
+retired (BL-165 F165-05, PL 2026-10-03): since the AP-3 cutover the live DB is
+at schema 7, so a rehearsal of 6 -> 7 on it can no longer run. The seed copy
+keeps the rehearsal; the live DB's own state is the D0/D1 replay's concern.
 
 Rehearsal: the real directory -> version 7, ``grants`` backfilled from the
 two flags, both flag columns gone. Drill (the cutover rollback): snapshot ->
@@ -33,8 +33,6 @@ import shutil
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
-
-import pytest
 
 from Gepetto.EC.contracts.capability_manifest import MANIFEST
 from Gepetto.M2.policy.capability_gate import (
@@ -127,16 +125,9 @@ def _seed_copy(dest: Path) -> Path:
     return db
 
 
-def _live_copy(dest: Path) -> Path:
-    if not d0.live_sources_present():
-        pytest.skip("live mode: governance.db absent in this worktree")
-    snap = snapshot_database(d0.live_sources().governance_db, dest / "src", tag="d0", keep=0)
-    return snap.rename(dest / "governance.db")
-
-
-def make_copy(mode: str, dest: Path) -> Path:
+def make_copy(dest: Path) -> Path:
     dest.mkdir(parents=True)
-    return _seed_copy(dest) if mode == "seed" else _live_copy(dest)
+    return _seed_copy(dest)
 
 
 # ---------------------------------------------------------------------------
@@ -199,7 +190,7 @@ def _flags_grants(db: Path) -> dict[str, dict]:
 def test_007_is_discovered_and_pending_on_a_schema_6_install(tmp_path):
     assert MIGRATION_007.is_file()
     assert not (SPEC.migrations_dir / "drafts").exists()
-    db = make_copy("seed", tmp_path / "copy")
+    db = make_copy(tmp_path / "copy")
     runner = MigrationRunner(db, SPEC.migrations_dir)
     assert [m.version for m in runner.discover_migrations()] == [1, 2, 3, 4, 5, 6, 7]
     assert [m.version for m in runner.pending_migrations()] == [7]
@@ -223,9 +214,8 @@ def _rehearse(source: Path, root: Path) -> tuple[Path, dict, list[int]]:
     return db, before, applied
 
 
-@pytest.mark.parametrize("mode", ["seed", "live"])
-def test_rehearsal_migrates_to_7_with_backfilled_grants(mode, tmp_path):
-    source = make_copy(mode, tmp_path / "source")
+def test_rehearsal_migrates_to_7_with_backfilled_grants(tmp_path):
+    source = make_copy(tmp_path / "source")
     runs = []
     for i in (1, 2):
         db, flag_rule, applied = _rehearse(source, tmp_path / f"run{i}")
@@ -253,9 +243,8 @@ def test_rehearsal_migrates_to_7_with_backfilled_grants(mode, tmp_path):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("mode", ["seed", "live"])
-def test_drill_snapshot_migrate_recover(mode, tmp_path):
-    db = make_copy(mode, tmp_path / "copy")
+def test_drill_snapshot_migrate_recover(tmp_path):
+    db = make_copy(tmp_path / "copy")
     pre = dump(db)
     assert verify_identity(db, expected_role=SPEC.db_role, expected_owner=SPEC.schema_owner).state \
         is IdentityState.OK
@@ -310,9 +299,8 @@ def test_drill_snapshot_migrate_recover(mode, tmp_path):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("mode", ["seed", "live"])
-def test_migrated_copy_reads_through_the_store(mode, tmp_path):
-    source = make_copy(mode, tmp_path / "source")
+def test_migrated_copy_reads_through_the_store(tmp_path):
+    source = make_copy(tmp_path / "source")
     db, flag_rule, _ = _rehearse(source, tmp_path / "run")
     clients = MKStore(db).list_clients()
     assert {c.client_id: {k: dict(v) for k, v in c.grants.items()} for c in clients} \

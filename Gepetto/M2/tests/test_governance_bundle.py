@@ -5,10 +5,8 @@ from Gepetto.EC.registry.store import RUNNING_STATUS
 from Gepetto.M2.policy.governance_bundle import assemble_governance_bundle
 from Gepetto.M2.policy.worker_policy import (
     WorkerLimits,
-    WorkerPermissions,
     evaluate_limits,
     evaluate_loop_policy,
-    evaluate_permissions,
 )
 
 
@@ -74,31 +72,14 @@ WORKER_POLICY = {
             "max_empty_turns": 2,
         },
     },
-    "tool_permissions": {
-        "internal_2": {
-            "allowed_tools": [
-                "access_list", "access_read_preview", "access_tree",
-                "access_search_content", "access_read_multi",
-            ],
-        },
-    },
 }
 
-
-class TestEvaluatePermissions:
-
-    def test_known_client(self):
-        p = evaluate_permissions(WORKER_POLICY, "internal_2")
-        assert isinstance(p, WorkerPermissions)
-        assert "access_list" in p.allowed_tools
-
-    def test_unknown_client_empty(self):
-        p = evaluate_permissions(WORKER_POLICY, "unknown_client")
-        assert p.allowed_tools == []
-
-    def test_empty_policy(self):
-        p = evaluate_permissions({}, "internal_2")
-        assert p.allowed_tools == []
+# The Worker client's projection for one task, as the M2 service resolves it
+# from MK grants (BL-165 AP-4); the bundle carries it verbatim.
+WORKER_TOOLS = [
+    "access_list", "access_read_preview", "access_tree",
+    "access_search_content", "access_read_multi",
+]
 
 
 class TestEvaluateLimits:
@@ -113,6 +94,12 @@ class TestEvaluateLimits:
         lim = evaluate_limits({})
         assert lim.max_turns == 15
         assert lim.max_single_tool_result_chars == 12000
+
+    def test_limits_are_the_safety_limits_only(self):
+        """BL-165 AP-4 (PL R2): the per-task write-op bound is retired from the
+        policy with its reader; the M2 limits are exactly the safety limits."""
+        lim = evaluate_limits(WORKER_POLICY)
+        assert set(vars(lim)) == {"max_turns", "max_single_tool_result_chars"}
 
 
 class TestEvaluateLoopPolicy:
@@ -137,7 +124,7 @@ class TestAssembleBundle:
 
     def test_worker_profile_bundle(self):
         """RuntimeInstance + worker_policy → complete bundle."""
-        bundle = assemble_governance_bundle(_ri_worker(), WORKER_POLICY)
+        bundle = assemble_governance_bundle(_ri_worker(), WORKER_POLICY, WORKER_TOOLS)
         assert bundle is not None
 
         # Profile — identity + governance fields from RuntimeInstance columns
@@ -149,8 +136,8 @@ class TestAssembleBundle:
         assert bundle["profile"]["temperature"] == 0
         assert bundle["profile"]["status"] == "recommended"
 
-        # Permissions
-        assert "access_list" in bundle["permissions"]["allowed_tools"]
+        # Permissions: the task's projection, verbatim and in order
+        assert bundle["permissions"] == {"allowed_tools": WORKER_TOOLS}
 
         # Limits
         assert bundle["limits"]["max_turns"] == 15
@@ -165,31 +152,31 @@ class TestAssembleBundle:
         The comparison is uppercase-only by contract (lowercase is forbidden on
         write), so the mismatch never raised; it just quietly inverted.
         """
-        bundle = assemble_governance_bundle(_ri_worker(), WORKER_POLICY)
+        bundle = assemble_governance_bundle(_ri_worker(), WORKER_POLICY, WORKER_TOOLS)
         assert bundle["profile"]["runtime_running"] is True
 
     def test_a_non_running_row_produces_runtime_running_false(self):
         """The other side, so the assertion above cannot pass by constant."""
         bundle = assemble_governance_bundle(
-            _ri_worker(runtime_status="OFF"), WORKER_POLICY
+            _ri_worker(runtime_status="OFF"), WORKER_POLICY, WORKER_TOOLS
         )
         assert bundle["profile"]["runtime_running"] is False
 
     def test_capabilities_are_semantic(self):
         """Capabilities should be semantic ['chat', 'worker'], not raw S0 keys."""
-        bundle = assemble_governance_bundle(_ri_worker(), WORKER_POLICY)
+        bundle = assemble_governance_bundle(_ri_worker(), WORKER_POLICY, WORKER_TOOLS)
         assert bundle["profile"]["capabilities"] == ["chat", "worker"]
 
     def test_chat_only_capabilities(self):
         """tools:false instance → capabilities = ['chat'] only."""
-        bundle = assemble_governance_bundle(_ri_chat(), WORKER_POLICY)
+        bundle = assemble_governance_bundle(_ri_chat(), WORKER_POLICY, WORKER_TOOLS)
         assert bundle["profile"]["capabilities"] == ["chat"]
 
     def test_invalid_registry_capabilities_fail_named_and_sanitized(self):
         secret = "synthetic-secret-invalid-json"
         with pytest.raises(RegistrySemanticError) as raised:
             assemble_governance_bundle(
-                _ri_worker(capabilities=secret), WORKER_POLICY
+                _ri_worker(capabilities=secret), WORKER_POLICY, WORKER_TOOLS
             )
         assert "REGISTRY_SEMANTIC_ERROR[capabilities]" in str(raised.value)
         assert secret not in str(raised.value)
@@ -198,7 +185,7 @@ class TestAssembleBundle:
         """worker_context_limit > context_ui_max → capped at context_ui_max."""
         bundle = assemble_governance_bundle(
             _ri_worker(worker_context_limit=65536, context_ui_max=32768),
-            WORKER_POLICY,
+            WORKER_POLICY, WORKER_TOOLS,
         )
         assert bundle["profile"]["context_limit"] == 32768
 
@@ -206,20 +193,20 @@ class TestAssembleBundle:
         """worker_context_limit < context_ui_max → worker wins."""
         bundle = assemble_governance_bundle(
             _ri_worker(worker_context_limit=16384, context_ui_max=32768),
-            WORKER_POLICY,
+            WORKER_POLICY, WORKER_TOOLS,
         )
         assert bundle["profile"]["context_limit"] == 16384
 
     def test_default_max_tokens(self):
         """default_max_tokens=None on RuntimeInstance → fallback 4096."""
         bundle = assemble_governance_bundle(
-            _ri_worker(default_max_tokens=None), WORKER_POLICY,
+            _ri_worker(default_max_tokens=None), WORKER_POLICY, WORKER_TOOLS,
         )
         assert bundle["profile"]["max_tokens"] == 4096
 
     def test_no_bootstrap_in_bundle(self):
         """governance_bundle must not contain bootstrap fields."""
-        bundle = assemble_governance_bundle(_ri_worker(), WORKER_POLICY)
+        bundle = assemble_governance_bundle(_ri_worker(), WORKER_POLICY, WORKER_TOOLS)
         assert "bootstrap" not in bundle
         assert "system_prompt" not in bundle
         assert set(bundle.keys()) == {"profile", "permissions", "limits", "loop_policy"}
@@ -227,7 +214,7 @@ class TestAssembleBundle:
     def test_loop_policy_in_bundle(self):
         """Governed loop policy is transported in the bundle, all three
         sections, with the governed reason_map override carried verbatim."""
-        bundle = assemble_governance_bundle(_ri_worker(), WORKER_POLICY)
+        bundle = assemble_governance_bundle(_ri_worker(), WORKER_POLICY, WORKER_TOOLS)
         lp = bundle["loop_policy"]
         assert lp["reason_map"] == {"path_escapes_root": "workspace_boundary_violation"}
         assert lp["failure_class_actions"]["workspace_boundary_violation"]["budget"] == 2
@@ -250,7 +237,7 @@ class TestRuntimeContextCeilingSource:
     def test_ceiling_comes_from_context_ui_max(self):
         bundle = assemble_governance_bundle(
             _ri_worker(context_ui_max=131072),
-            WORKER_POLICY,
+            WORKER_POLICY, WORKER_TOOLS,
         )
         assert bundle["profile"]["runtime_context_ceiling"] == 131072
 
@@ -259,7 +246,7 @@ class TestRuntimeContextCeilingSource:
         than inventing one."""
         bundle = assemble_governance_bundle(
             _ri_worker(context_ui_max=None),
-            WORKER_POLICY,
+            WORKER_POLICY, WORKER_TOOLS,
         )
         assert bundle["profile"]["runtime_context_ceiling"] is None
 
@@ -267,6 +254,6 @@ class TestRuntimeContextCeilingSource:
         """The RUNNING guard is unchanged by the source switch."""
         bundle = assemble_governance_bundle(
             _ri_worker(context_ui_max=131072, runtime_status="OFF"),
-            WORKER_POLICY,
+            WORKER_POLICY, WORKER_TOOLS,
         )
         assert bundle["profile"]["runtime_context_ceiling"] is None

@@ -59,6 +59,12 @@ def _get_mk_store() -> MKStore:
     return _mk_store
 
 
+def governance_store() -> MKStore:
+    """The M2 service's read-only MK store (uncached reads per call) -- also
+    the source of the per-task Worker capability projection (BL-165 AP-4)."""
+    return _get_mk_store()
+
+
 def test_transport(host: str = "127.0.0.1", xff: Optional[str] = None):
     """Minimal Request stand-in for direct-call tests: exposes .client.host and
     .headers.get('x-forwarded-for'). None is fail-closed by construction, so a

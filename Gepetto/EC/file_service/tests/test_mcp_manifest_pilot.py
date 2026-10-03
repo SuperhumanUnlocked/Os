@@ -20,6 +20,7 @@ from Gepetto.EC.file_service.adapters.mcp_adapter import (
     _catalog_meta,
     _mcp_signature_tool_fn,
     apply_schema_policy,
+    channel_tools,
     register_capability,
     register_tools,
 )
@@ -210,7 +211,7 @@ def _snapshot(tool):
 
 
 def _registered_tools():
-    tools = register_tools(FastMCP("Gepetto Access Service"), _SpyAdapter({}))
+    tools = register_tools(FastMCP("Gepetto Access Service"), _SpyAdapter({}), channel_tools())
     return {t.name: t for t in tools}
 
 
@@ -244,7 +245,7 @@ def test_access_read_behavioral_parity_success_and_error() -> None:
     # Success passthrough.
     ok = {"status": "success", "data": {"content": "hello"}}
     spy = _SpyAdapter(ok)
-    tools = register_tools(FastMCP("Gepetto Access Service"), spy)
+    tools = register_tools(FastMCP("Gepetto Access Service"), spy, channel_tools())
     read = {t.name: t for t in tools}["access_read"]
     assert read.fn(path="foo.txt") == ok
     assert spy.read_calls == ["foo.txt"]
@@ -252,7 +253,7 @@ def test_access_read_behavioral_parity_success_and_error() -> None:
     # Error passthrough (adapter error dict returned verbatim).
     err = {"status": "error", "failure_class": "ownership_violation"}
     spy2 = _SpyAdapter(err)
-    tools2 = register_tools(FastMCP("Gepetto Access Service"), spy2)
+    tools2 = register_tools(FastMCP("Gepetto Access Service"), spy2, channel_tools())
     read2 = {t.name: t for t in tools2}["access_read"]
     assert read2.fn(path="denied.txt") == err
     assert spy2.read_calls == ["denied.txt"]
@@ -263,7 +264,7 @@ def test_write_tool_dispatch_parity() -> None:
     # handle_write and returns its result verbatim.
     pending = {"status": "pending_confirmation", "meta": {"request_id": "req_x"}}
     spy = _SpyAdapter(pending)
-    tools = register_tools(FastMCP("Gepetto Access Service"), spy)
+    tools = register_tools(FastMCP("Gepetto Access Service"), spy, channel_tools())
     write = {t.name: t for t in tools}["access_write"]
     assert write.fn(path="out.txt", content="body") == pending
     assert spy.write_calls == [("out.txt", "body")]
@@ -276,7 +277,7 @@ class TestWriteApproveThroughSeam:
     the pending -> approve/execute cycle through the registered tool's fn."""
 
     def _registered(self, adapter):
-        tools = register_tools(FastMCP("Gepetto Access Service"), adapter)
+        tools = register_tools(FastMCP("Gepetto Access Service"), adapter, channel_tools())
         return {t.name: t for t in tools}
 
     @patch("time.sleep")
@@ -679,7 +680,7 @@ def test_handler_runs_on_the_caller_thread() -> None:
     tools = {
         t.name: t
         for t in register_tools(FastMCP("Gepetto Access Service"),
-                                _ThreadRecordingAdapter())
+                                _ThreadRecordingAdapter(), channel_tools())
     }
     caller = threading.get_ident()
     tools["access_read"].fn(path="x.txt")

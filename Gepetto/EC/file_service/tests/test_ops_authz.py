@@ -27,6 +27,7 @@ any of those slots may be used as caller without IP-binding noise.
 """
 
 import json
+from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Iterable
@@ -170,6 +171,15 @@ class TestOpsClientsGetAuthz:
             "clusters": {"file_access": ["read", "write"]},
             "modes": ["auto", "session", "confirmation"],
         }
+        # The approved-session validity the UI's grant-mode explanation
+        # states: SessionManager's default timeout (240 min) ...
+        assert body["session_ttl"] == "4 hours"
+        # ... read per request from the SessionManager that issues sessions,
+        # not a second copy of the number.
+        client.app.state.access_service.session_manager.timeout_delta = timedelta(minutes=90)
+        resp = client.get("/ops/clients", headers={"X-Access-Client-Id": "internal_0"})
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["session_ttl"] == "1 hour 30 minutes"
 
     def test_ops_clients_get_unauthorized(self, tmp_path):
         """governance_authorized=False -> 403 not_governance_authorized."""
@@ -272,14 +282,18 @@ class TestOpsClientsGrantAuthz:
         svc = client.app.state.access_service
         assert "read" in svc.mk_store.get_client("internal_2").grants["file_access"]
 
-    def test_revoke_bootstrap_slot_is_409(self, tmp_path):
-        """internal_0's grants can be re-moded but not revoked."""
+    def test_revoke_bootstrap_slot_grant(self, tmp_path):
+        """BL-165 v1.2 (PL R5): internal_0's grants are revocable like any
+        other slot's; its bootstrap protection is governance_authorized, which
+        the revoke leaves alone -- the same caller still administers."""
         client = _make_app(tmp_path, [_AUTHORIZED_ADMIN])
         resp = client.delete(
             "/ops/clients/internal_0/grants/file_access/read", headers=_ADMIN,
         )
-        assert resp.status_code == 409, resp.text
-        assert resp.json()["error"] == "grant_revoke_refused"
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["revoked"] is True
+        assert "read" not in _grants_of(client, "internal_0").get("file_access", {})
+        assert client.get("/ops/clients", headers=_ADMIN).status_code == 200
 
     def test_undeclared_cluster_is_400(self, tmp_path):
         client = _make_app(

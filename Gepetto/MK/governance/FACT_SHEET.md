@@ -101,7 +101,7 @@ Constraints:
 - `actor` is mandatory on every call. Empty or whitespace-only → `ValueError`.
 - `set_display_name(slot, None, ...)` clears the name; empty/whitespace string → `ValueError`.
 - `set_workspace_root(slot, None, ...)` clears the boundary; empty/whitespace string → `ValueError`.
-- `set_grant` / `revoke_grant`: `cluster` and `kind` are opaque non-empty, unpadded strings; `mode` must be a `GrantMode`; `revoke_grant` on `internal_0` → `TopologyError(BOOTSTRAP_PROTECTED)` (re-moding is allowed); a cluster left without kinds is dropped.
+- `set_grant` / `revoke_grant`: `cluster` and `kind` are opaque non-empty, unpadded strings; `mode` must be a `GrantMode`; every client's grants are revocable, `internal_0` included (BL-165 v1.2 — its bootstrap protection is `governance_authorized`/`registry_authorized`); a cluster left without kinds is dropped.
 - `create_client` and `clear_slot` write the R3 default grants `{"file_access":{"read":"session","write":"confirmation"}}` explicitly; a row written any other way keeps the column default `{}`.
 - `set_limits` requires at least one of three kwargs non-None; negative `max_lines`/`max_bytes` → `ValueError`.
 - `set_authz_flag` flag must be one of `worker_authorized`, `governance_authorized`, `registry_authorized`.

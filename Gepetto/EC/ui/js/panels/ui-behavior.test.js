@@ -2068,3 +2068,203 @@ test('BL152 AP7 the tab-visible listener is paired and gated', async () => {
   f.launch.deactivate();
   assert.equal(f.listeners.get('visibilitychange').size, 0);
 });
+
+// --- BL-165 AP-4: capability grants in the Runtime tab's visual language ---
+// One card per client, one group per declared cluster, one selector per kind,
+// an ⓘ per group that toggles the grant-mode explanation, and a selector that
+// shows what is in force after a failed change.
+
+const GRANT_HELP_4H = 'Auto = direct execution | Session = an operator-approved session (valid 4 hours) | Confirmation = each request is approved. Changes apply to new operations only.';
+
+function grantSettings(overrides = {}) {
+  return {
+    status: 'success',
+    clients: [
+      { client_id: 'external_1', display_name: 'Claude (MCP)', is_bound: true, visible_in_ui: true,
+        grants: { file_access: { read: 'auto', write: 'confirmation' }, net: { fetch: 'session' } },
+        workspace_root: 'D:\\Lab' },
+      { client_id: 'internal_0', display_name: 'Gepetto UI', is_bound: true, visible_in_ui: false,
+        grants: {}, workspace_root: 'D:\\Lab' },
+      { client_id: 'external_3', display_name: null, is_bound: false, visible_in_ui: true,
+        grants: {}, workspace_root: null },
+    ],
+    grant_vocabulary: { clusters: { file_access: ['read', 'write'], net: ['fetch'] },
+                        modes: ['auto', 'session', 'confirmation'] },
+    session_ttl: '4 hours',
+    ...overrides,
+  };
+}
+
+async function renderedGrantSettings(f, settings) {
+  const panel = govPanel(f);
+  const container = output();
+  f.elements.set('governance-clients-container', container);
+  panel.accessClient.getClientSettings = async () => settings;
+  await panel.refreshClientSettings();
+  return { panel, html: container.innerHTML };
+}
+
+function count(html, pattern) {
+  return (html.match(pattern) || []).length;
+}
+
+test('BL165 grant settings render one Runtime-style card per visible client and one group per declared cluster', async () => {
+  const f = fixture();
+  const { html } = await renderedGrantSettings(f, grantSettings());
+  // Only the bound AND visible client gets a card.
+  assert.equal(count(html, /class="runtime-card"/g), 1);
+  assert.match(html, /data-slot="external_1"/);
+  assert.doesNotMatch(html, /internal_0|external_3/);
+  // One group per declared cluster, in name order; one selector per kind.
+  assert.equal(count(html, /class="param-group"/g), 2);
+  assert.ok(html.indexOf('>file_access <') < html.indexOf('>net <'));
+  assert.equal(count(html, /class="param-row"/g), 3);
+  assert.equal(count(html, /<select [^>]*class="grant-mode"/g), 3);
+  // Each selector shows the mode in force; "not granted" is an option too.
+  assert.match(html, /data-cluster="file_access"\s+data-kind="write"\s+data-current="confirmation"/);
+  assert.match(html, /data-cluster="net"\s+data-kind="fetch"\s+data-current="session"/);
+  assert.equal(count(html, /<option value="" /g), 3);
+  // Workbench components only: no governance table, no footer hint.
+  assert.doesNotMatch(html, /governance-table|settings-hint|grant-group|el-badge/);
+  assert.match(html, /class="runtime-buttons"[\s\S]*class="btn-change-root"/);
+});
+
+test('BL165 every cluster group carries its own ⓘ and its own hidden explanation', async () => {
+  const f = fixture();
+  const { html } = await renderedGrantSettings(f, grantSettings());
+  assert.equal(count(html, /class="param-info grant-help-toggle"/g), 2);
+  for (const cluster of ['file_access', 'net']) {
+    const id = `grant-help-external_1-${cluster}`;
+    assert.match(html, new RegExp(`aria-controls="${id}"`));
+    assert.match(html, new RegExp(`id="${id}" hidden>`));
+  }
+  // The explanation lives only behind the ⓘ — one copy per group, none loose.
+  assert.equal(count(html, /Auto = direct execution/g), 2);
+});
+
+test('BL165 the explanation states the backend session_ttl verbatim', async () => {
+  const f = fixture();
+  assert.equal(vm.runInContext("GovernancePanel.grantModeHelp('4 hours')", f.context), GRANT_HELP_4H);
+  const { html } = await renderedGrantSettings(f, grantSettings({ session_ttl: '1 hour 30 minutes' }));
+  assert.match(html, /Session = an operator-approved session \(valid 1 hour 30 minutes\) \|/);
+  assert.doesNotMatch(html, /valid 4 hours/);
+});
+
+test('BL165 without a session_ttl the explanation states no validity rather than a guessed one', async () => {
+  const f = fixture();
+  const { html } = await renderedGrantSettings(f, grantSettings({ session_ttl: undefined }));
+  assert.match(html, /Session = an operator-approved session \| Confirmation/);
+  assert.doesNotMatch(html, /\(valid/);
+});
+
+function helpToggle(id) {
+  const attributes = new Map([['aria-controls', id], ['aria-expanded', 'false']]);
+  const group = { open: false };
+  return {
+    group,
+    getAttribute(name) { return attributes.get(name); },
+    setAttribute(name, value) { attributes.set(name, value); },
+    closest(selector) { return selector === 'details' ? group : (selector === '.grant-help-toggle' ? this : null); },
+  };
+}
+
+test('BL165 the ⓘ toggles its group explanation without folding the group', () => {
+  const f = fixture();
+  const panel = govPanel(f);
+  const help = output();
+  help.hidden = true;
+  f.elements.set('grant-help-external_1-file_access', help);
+  const toggle = helpToggle('grant-help-external_1-file_access');
+  let prevented = 0;
+  const click = { target: toggle, preventDefault() { prevented++; } };
+
+  panel.handleClientsClick(click);
+  assert.equal(help.hidden, false);
+  assert.equal(toggle.getAttribute('aria-expanded'), 'true');
+  assert.equal(toggle.group.open, true, 'opening the explanation unfolds a folded group');
+  assert.equal(prevented, 1, 'the summary click must not also fold the group');
+
+  panel.handleClientsClick(click);
+  assert.equal(help.hidden, true);
+  assert.equal(toggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(toggle.group.open, true, 'closing the explanation leaves the group as it is');
+
+  // Keyboard: Enter and Space toggle, other keys pass through.
+  const key = k => ({ key: k, target: toggle, preventDefault() { prevented++; } });
+  panel.handleClientsKeydown(key('Enter'));
+  assert.equal(help.hidden, false);
+  panel.handleClientsKeydown(key(' '));
+  assert.equal(help.hidden, true);
+  panel.handleClientsKeydown(key('Tab'));
+  assert.equal(help.hidden, true);
+  assert.equal(prevented, 4);
+});
+
+function grantSelect({ current, value }) {
+  const classes = new Set(['grant-mode']);
+  const group = output();
+  group.querySelector = () => null;  // no other selector of the group saving
+  const body = output();
+  const profile = output();
+  profile.insertAdjacentElement = (where, el) => { el.parentElement = body; body.children.push(el); };
+  body.querySelector = selector => (selector === '.runtime-profile' ? profile
+    : body.children.find(el => el.className.includes('grant-feedback')) || null);
+  const select = {
+    tagName: 'SELECT', value, disabled: false,
+    classList: { contains: name => classes.has(name) },
+    dataset: { clientId: 'external_1', cluster: 'file_access', kind: 'write', current },
+    closest(selector) { return selector === '.param-group' ? group : selector === '.runtime-card-body' ? body : null; },
+  };
+  return { select, group, body };
+}
+
+test('BL165 a failed grant change shows saving, then reverts the selector and says so in the card', async () => {
+  const f = fixture();
+  f.context.setTimeout = () => 0;  // the 8 s feedback expiry is not under test
+  const panel = govPanel(f);
+  const { select, group, body } = grantSelect({ current: 'confirmation', value: 'auto' });
+  const answer = deferred();
+  panel.accessClient.setClientGrant = () => answer.promise;
+
+  const changing = panel.handleGrantChange({ target: select });
+  assert.equal(select.disabled, true, 'locked while saving');
+  assert.equal(group.classList.contains('resolving'), true, 'the group spins while saving');
+
+  answer.reject(new Error('mode refused'));
+  await changing;
+  assert.equal(select.value, 'confirmation', 'the selector shows the mode still in force');
+  assert.equal(select.dataset.current, 'confirmation');
+  assert.equal(select.disabled, false);
+  assert.equal(group.classList.contains('resolving'), false);
+  const feedback = body.children.find(el => el.className.includes('grant-feedback'));
+  assert.equal(feedback.className, 'runtime-feedback feedback-error grant-feedback');
+  assert.match(feedback.textContent, /file_access\/write not changed: mode refused/);
+});
+
+test('BL165 a successful grant change commits the mode and replaces the card feedback', async () => {
+  const f = fixture();
+  f.context.setTimeout = () => 0;
+  const panel = govPanel(f);
+  const { select, group, body } = grantSelect({ current: 'confirmation', value: 'auto' });
+  panel.accessClient.setClientGrant = async () => ({ status: 'success', pending_remaining_manual: 2 });
+
+  await panel.handleGrantChange({ target: select });
+  assert.equal(select.value, 'auto');
+  assert.equal(select.dataset.current, 'auto');
+  assert.equal(select.disabled, false);
+  assert.equal(group.classList.contains('resolving'), false);
+  const feedback = body.children.filter(el => el.className.includes('grant-feedback'));
+  assert.equal(feedback.length, 1);
+  assert.equal(feedback[0].className, 'runtime-feedback feedback-info grant-feedback');
+  assert.equal(feedback[0].textContent, 'file_access/write → Auto — 2 pending requests remain manual');
+
+  // A revoke goes to the DELETE route and leaves exactly one notice behind.
+  select.value = '';
+  let revoked = null;
+  panel.accessClient.revokeClientGrant = async (...args) => { revoked = args; return { status: 'success' }; };
+  await panel.handleGrantChange({ target: select });
+  assert.deepEqual(revoked, ['external_1', 'file_access', 'write']);
+  assert.equal(select.dataset.current, '');
+  assert.equal(body.children.filter(el => el.className.includes('grant-feedback')).length, 1);
+  assert.match(body.children.find(el => el.className.includes('grant-feedback')).textContent, /→ Not granted$/);
+});

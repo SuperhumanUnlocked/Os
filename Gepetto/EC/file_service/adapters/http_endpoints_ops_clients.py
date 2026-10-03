@@ -25,6 +25,7 @@ from Gepetto.EC.file_service.dtos.ui.governance import (
     WorkspaceRootChangePreviewResponse,
     WorkspaceRootChangeResponse,
     WorkspaceRootChangeResult,
+    session_ttl_text,
 )
 from Gepetto.MK.governance.tooling import GovernanceTooling, TopologyError
 from Gepetto.persistence.db_registry import make_auto_snapshot_hook
@@ -139,7 +140,10 @@ async def get_client_settings(request: Request):
     """List all 7 governance slots — no filter (the caller is already
     governance-authorized). Empty/reserved slots are included so the UI
     can show them as adoptable placeholders. ``grant_vocabulary`` carries
-    the declared clusters/kinds and grant modes the UI renders from.
+    the declared clusters/kinds and grant modes the UI renders from;
+    ``session_ttl`` the validity of an approved session, read from the
+    AccessService's SessionManager -- the one instance that issues sessions
+    and that the capability gate checks them with.
     """
     client_id, error_resp = extract_and_validate_ops_client(request)
     if error_resp:
@@ -157,6 +161,7 @@ async def get_client_settings(request: Request):
             clusters={c: list(k) for c, k in vocabulary["clusters"].items()},
             modes=list(vocabulary["modes"]),
         ),
+        session_ttl=session_ttl_text(svc.session_manager.timeout_delta),
     )
 
 
@@ -234,9 +239,10 @@ async def revoke_client_grant(
     """Revoke one capability grant (the pair becomes "not granted").
 
     Idempotent: revoking an absent grant answers ``revoked: false`` without a
-    write. Endpoint-specific codes: 404 unknown slot, 409 unoccupied slot or
-    the bootstrap-protected slot (its grants can be re-moded, not revoked),
-    400 undeclared cluster/kind. Audited with the caller as actor.
+    write. Every slot's grants are revocable, ``internal_0`` included (BL-165
+    v1.2). Endpoint-specific codes: 404 unknown slot, 409 unoccupied slot (or
+    a slot that vanished under the write), 400 undeclared cluster/kind.
+    Audited with the caller as actor.
     """
     client_id, error_resp = extract_and_validate_ops_client(request)
     if error_resp:

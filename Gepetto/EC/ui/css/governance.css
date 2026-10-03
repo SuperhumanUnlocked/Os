@@ -647,30 +647,5 @@
   padding: 40px;
 }
 
-/* Client Approval Settings */
-.toggle-switch {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  cursor: pointer;
-}
-
-.toggle-switch input[type="checkbox"] {
-  width: 16px;
-  height: 16px;
-  cursor: pointer;
-  accent-color: #4ade80;
-}
-
-.toggle-label {
-  font-size: 12px;
-  color: #aaa;
-  min-width: 52px;
-}
-
-.settings-hint {
-  font-size: 11px;
-  color: #666;
-  margin-top: 8px;
-  font-style: italic;
-}
+/* Client Approval Settings: no rules of its own -- the cards, cluster groups,
+   selectors and notices are the Runtime tab's (runtime-launch.css). */

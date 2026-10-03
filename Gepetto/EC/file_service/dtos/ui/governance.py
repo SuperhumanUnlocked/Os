@@ -2,9 +2,27 @@
 and the workspace-root change preview.
 """
 
+from datetime import timedelta
 from typing import Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, computed_field
+
+
+def session_ttl_text(validity: timedelta) -> str:
+    """Human-readable session validity for ``GovernanceClientListResponse``.
+
+    Whole minutes, largest unit first: ``4 hours``, ``1 hour 30 minutes``,
+    ``45 minutes``. The value is whatever the caller passes -- the endpoint
+    hands in the issuing ``SessionManager.timeout_delta``, so the UI never
+    states a validity of its own.
+    """
+    hours, minutes = divmod(int(validity.total_seconds()) // 60, 60)
+    parts = []
+    if hours:
+        parts.append(f"{hours} hour{'' if hours == 1 else 's'}")
+    if minutes or not parts:
+        parts.append(f"{minutes} minute{'' if minutes == 1 else 's'}")
+    return " ".join(parts)
 
 
 class GovernanceClientDTO(BaseModel):
@@ -197,13 +215,19 @@ class WorkspaceRootChangeResult(BaseModel):
 
 class GovernanceClientListResponse(BaseModel):
     """Response shape for GET /ops/clients: every slot plus the grant
-    vocabulary the UI renders the per-cluster groups from."""
+    vocabulary the UI renders the per-cluster groups from.
+
+    ``session_ttl`` is how long an operator-approved session stays valid,
+    human-readable (``session_ttl_text``), read from the SessionManager that
+    issues the sessions. The UI interpolates it into the grant-mode
+    explanation and never states a validity of its own."""
 
     model_config = ConfigDict(extra="forbid")
 
     status: Literal["success"]
     clients: List[GovernanceClientDTO]
     grant_vocabulary: GrantVocabularyDTO
+    session_ttl: str
 
 
 class GovernanceGrantUpdateResponse(BaseModel):

@@ -77,6 +77,7 @@ from Gepetto.M2.flow.routed_results import (
 )
 from Gepetto.M2.policy.capability_gate import (
     SESSION_ANCHOR_PREFIX,
+    CapabilityDescriptor,
     CapabilityGate,
     GateDenial,
     GatePending,
@@ -86,6 +87,7 @@ from Gepetto.M2.policy.capability_gate import (
     Precheck,
     SessionGrantRef,
     compose_capability_gate,
+    descriptors_from_manifest,
 )
 
 # --- canonical edit-result shaping (BL-084 AP-2) ----------------------------
@@ -254,6 +256,13 @@ _TYPE_REASONS = frozenset({"file_not_found", "not_a_file", "path_not_found", "no
 _RACE_DENIALS = frozenset({
     _R_PATH_VALIDATION_ERROR, _R_FILE_NOT_FOUND, _R_NOT_A_DIRECTORY, _R_IS_DIRECTORY,
 })
+
+
+def catalog_descriptors() -> dict[str, CapabilityDescriptor]:
+    """M2's descriptor view of the EC catalog -- the same input `compose`
+    hands the gate -- for a projection composed outside an AccessService:
+    the M2 service's per-task Worker projection (BL-165 AP-4)."""
+    return descriptors_from_manifest(MANIFEST)
 
 
 class OperationRouter:

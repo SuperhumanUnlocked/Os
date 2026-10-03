@@ -1,8 +1,13 @@
 from unittest.mock import MagicMock, Mock, patch
 
 import pytest
+from fastmcp import FastMCP
 
-from Gepetto.EC.file_service.adapters.mcp_adapter import MCPAdapter
+from Gepetto.EC.file_service.adapters.mcp_adapter import (
+    MCPAdapter,
+    channel_tools,
+    register_tools,
+)
 from Gepetto.EC.file_service.test_support import seed_anchor_binding
 from Gepetto.EC.file_service.write_executor import TARGET_GONE_REASON_PREFIX
 from Gepetto.M2.flow.routed_results import (
@@ -64,6 +69,69 @@ class TestMCPAnchorResolution:
         # internal_2 over MCP: no anchor required (spawn-trust, external-only gate).
         adapter = self._build(temp_workspace, 'internal_2', None)
         assert adapter.client_id == 'internal_2'
+
+
+_MCP_READS = {
+    'access_list', 'access_read', 'access_stat', 'access_read_preview',
+    'access_read_tail', 'access_read_range', 'access_search_content',
+    'access_read_multi', 'access_find', 'access_tree',
+}
+
+
+class TestMCPProjectionAtSpawn:
+    """BL-165 AP-4 (D3, AC2b). The server registers the client's grant
+    projection once, at spawn: a reduced grant registers fewer tools; a grant
+    revoked after registration leaves the tool listed until the next spawn
+    (reconnect) and is refused at call time by the gate."""
+
+    @staticmethod
+    def _spawn(adapter):
+        """What `main()` does at process start: project, then register."""
+        tools = register_tools(FastMCP("Gepetto Access Service"), adapter,
+                               adapter.projected_tools())
+        return {t.name: t for t in tools}
+
+    def test_full_grant_registers_the_whole_channel(self, mcp_adapter):
+        assert mcp_adapter.projected_tools() == channel_tools()
+        assert set(self._spawn(mcp_adapter)) == set(channel_tools())
+
+    def test_spawn_with_a_reduced_grant_registers_fewer_tools(
+        self, mcp_adapter, temp_workspace,
+    ):
+        GovernanceTooling(temp_workspace['governance_db']).revoke_grant(
+            'external_1', 'file_access', 'write', actor='test')
+        registered = set(self._spawn(mcp_adapter))
+        assert registered == _MCP_READS | {'access_edit', 'access_poll'}
+        assert len(registered) < len(channel_tools())
+
+    def test_spawn_with_no_grant_registers_nothing(self, mcp_adapter, temp_workspace):
+        tooling = GovernanceTooling(temp_workspace['governance_db'])
+        for kind in ('read', 'write'):
+            tooling.revoke_grant('external_1', 'file_access', kind, actor='test')
+        assert self._spawn(mcp_adapter) == {}
+
+    def test_registration_refuses_an_undeclared_tool(self, mcp_adapter):
+        with pytest.raises(ValueError, match="not declared for the MCP channel"):
+            register_tools(FastMCP("x"), mcp_adapter, ['access_list', 'shell_exec'])
+
+    @patch('time.sleep')
+    def test_revoked_after_spawn_stays_listed_and_is_denied_at_call_time(
+        self, _sleep, mcp_adapter, temp_workspace,
+    ):
+        registered = self._spawn(mcp_adapter)
+        assert 'access_write' in registered
+        GovernanceTooling(temp_workspace['governance_db']).revoke_grant(
+            'external_1', 'file_access', 'write', actor='test')
+        # The listing is the spawn snapshot (refreshed at the next reconnect)...
+        assert 'access_write' in registered
+        # ...the call is decided now: denied, nothing written, no pending record.
+        result = registered['access_write'].fn(path='after_revoke.txt', content='x')
+        assert result['status'] == 'denied'
+        assert result['reason'] == 'cluster_not_granted'
+        assert not (temp_workspace['workspace'] / 'after_revoke.txt').exists()
+        assert mcp_adapter.confirmation_hub.get_pending_requests(client_id='external_1') == []
+        # The next spawn no longer lists it.
+        assert 'access_write' not in self._spawn(mcp_adapter)
 
 
 class TestMCPGovernanceInit:
