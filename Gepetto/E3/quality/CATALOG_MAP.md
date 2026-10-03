@@ -36,9 +36,9 @@ KEEP, or the reshaping ruled for the Family -- RECLASSIFY already applied, SPLIT
 and NARROW owed by AP-3. It is not a planner input.
 
 
-107 Families over 401 members and 14 owner boundaries.
+109 Families over 403 members and 14 owner boundaries.
 
-Catalog digest (map context): `sha256:21802b32e27a6ab75afacf8bbc66004a9305350fcd97040b5634cf47cbc0db00`
+Catalog digest (map context): `sha256:0437c2accda7e9f904eb0dde9a60a7e690ea90fa604f95bf80a14cf12610a5b8`
 
 
 ### E3 — boundary incomplete
@@ -165,6 +165,7 @@ Catalog digest (map context): `sha256:21802b32e27a6ab75afacf8bbc66004a9305350fcd
 | `m2.action_vocabulary` | product | — | KEEP | EXPLICIT | OWNER:M2 | 2 exact | M2 maintains one closed action vocabulary and classification for routable file operations. |
 | `m2.batch_preflight` | product | — | KEEP | INCOMPLETE | OWNER:M2 | 3 exact | M2 validates every batch item before dispatch and preserves whole-read batch constraints. |
 | `m2.caller_gate` | product | — | KEEP | EXPLICIT | OWNER:M2 | 2 exact | M2 UI execution and result endpoints fail closed unless effective origin and governed caller binding agree. |
+| `m2.capability_gate` | product | — | KEEP | EXPLICIT | OWNER:M2 | 2 exact | M2 decides every capability call once: identity and grant precheck, a final authorization that revalidates MK state, and approval/poll re-entry by requester. |
 | `m2.component_journey` | product | — | KEEP | INCOMPLETE | OWNER:M2 | 4 exact | The M2 execute component journey preserves routing, governance, response, and unavailable-state behavior. |
 | `m2.config_dynamic_endpoint` | product | — | KEEP | INCOMPLETE | OWNER:M2 | 3 exact | M2 configuration and dynamic endpoint resolution obey precedence, normalization, and deterministic selection. |
 | `m2.confirmation_lifecycle` | product | — | KEEP | EXPLICIT | OWNER:M2 | 3 exact | M2 confirmation requests transition deterministically through pending, execution, rejection, and expiry. |
@@ -206,6 +207,7 @@ Catalog digest (map context): `sha256:21802b32e27a6ab75afacf8bbc66004a9305350fcd
 | `cross.tool_catalog` | product | — | KEEP | INCOMPLETE | GLOBAL | 4 exact | S1 tool names and channel membership agree across canonical declarations and worker/MCP consumers. |
 | `cross.tool_failure_surface` | product | — | KEEP | INCOMPLETE | GLOBAL | `Gepetto/EC/contracts/tool_failure_contract.py` | The failure-contract module consumed outside the contracts package keeps the issue code, failure class, remediation and projection vocabulary its WorkerBee, M2 and S1 consumers read. |
 | `cross.worker_tool_surface` | product | — | KEEP | INCOMPLETE | GLOBAL | 4 exact | The WorkerBee modules consumed outside its boundary keep the tool-catalogue and result-projection contract their consumers read. |
+| `s1.file_action_executor` | product | — | KEEP | INCOMPLETE | OWNER:S1 | 2 exact | The file_access executor prepares containment facts with the access gate's tokens and order, and executes every served action through FileOperations / WriteExecutor. |
 | `s1.file_io_search_resource_bounds` | product | — | KEEP | INCOMPLETE | OWNER:S1 | 6 exact | S1 file operations and search enforce content, result, path, and resource bounds. |
 | `s1.http_projection` | product | — | KEEP | EXPLICIT | OWNER:S1 | 6 exact | S1 HTTP routes preserve file-operation request, response, and failure semantics. |
 | `s1.mcp_projection` | product | — | KEEP | INCOMPLETE | OWNER:S1 | 9 exact | S1 MCP tools preserve file-operation inputs, outputs, errors, and write dispatch. |

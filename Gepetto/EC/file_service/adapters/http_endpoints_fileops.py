@@ -558,12 +558,9 @@ async def access_read_multi(
     request: Request,
     router = Depends(get_operation_router)
 ):
-    """Read first N lines of multiple files — per-file routing via route_read.
-
-    The router has no batch route, so the adapter aggregates one
-    route_read("read_preview") per path into the per-file result shape.
-    Cost: a per-call client-limits lookup, negligible for the capped paths
-    list; a batch route is deferred.
+    """Read first N lines (or whole files) of multiple paths through the
+    router's batch route: one gate precheck for the batch, per-path
+    containment and execution; the adapter shapes each entry.
     """
     client_id, error = extract_client_id(request, req.client_id)
     if error:
@@ -588,10 +585,13 @@ async def access_read_multi(
             path=p, lines=req.lines
         )
 
-    results = []
-    for p in req.paths:
-        routed = router.route_read(client_id, action, params_fn(p))
-        results.append(routed_read_multi_entry_to_http(routed, p))
+    routed_list = router.route_read_multi(
+        client_id, action, [params_fn(p) for p in req.paths]
+    )
+    results = [
+        routed_read_multi_entry_to_http(routed, p)
+        for p, routed in zip(req.paths, routed_list)
+    ]
 
     total_success = sum(1 for r in results if r["status"] == "success")
 

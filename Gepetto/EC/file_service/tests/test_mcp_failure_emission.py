@@ -89,6 +89,9 @@ def test_mcp_emits_remediation_for_every_class() -> None:
         assert body["failure_class"] == fc.value
         assert body["issue_code"]
     assert set(suppressed) == set(D7_NONCOMPLIANT_CLASSES) == set()
+    # 28 after BL-165 WO-3-D1 (+capability_not_granted); 27 after WO-3-E1
+    # retired the limits-service transient (no producer: the gate's Permit
+    # carries the limits).
     assert len(suppressed) == 0 and len(emitted) == 27
 
 

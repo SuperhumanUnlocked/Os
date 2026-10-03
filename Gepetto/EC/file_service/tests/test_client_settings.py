@@ -2,7 +2,7 @@
 Tests for Client Settings & Approval Policy.
 
 Coverage:
-  #4  check_access() step 4 policy-driven (auto vs pending)
+  #4  capability-gate write policy (auto vs pending), BL-165 AP-3
   #5  Zone deny overrides auto-approve
   #8  Dual-Path Write Endpoints
   #8  Read Auto-Approve: Session Gate Bypass
@@ -11,15 +11,20 @@ Coverage:
 import shutil
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from Gepetto.EC.file_service.access_service import AccessService
+from Gepetto.EC.file_service.file_ops import EditOperation
 from Gepetto.EC.file_service.test_support import (
     TESTCLIENT_ADDR,
     apply_access_migrations,
     seed_ip_bindings,
 )
+from Gepetto.M2.flow.operation_params import EditDryRunParams
+from Gepetto.M2.flow.operation_router import OperationRouter
+from Gepetto.M2.policy.capability_gate import GateDenial
 from Gepetto.MK.governance.testing import SlotActivation, provision_test_governance_db
 from Gepetto.MK.governance.tooling import GovernanceTooling
 
@@ -55,20 +60,17 @@ def ws(tmp_path):
             SlotActivation(
                 slot="internal_2",
                 display_name="auto_client",
-                read_auto_approve=True,
-                write_auto_approve=True,
+                grants={"file_access": {"read": "auto", "write": "auto"}},
             ),
             SlotActivation(
                 slot="internal_3",
                 display_name="confirm_client",
-                read_auto_approve=True,
-                write_auto_approve=False,
+                grants={"file_access": {"read": "auto", "write": "confirmation"}},
             ),
             SlotActivation(
                 slot="external_1",
                 display_name="ext_client",
-                read_auto_approve=True,
-                write_auto_approve=False,
+                grants={"file_access": {"read": "auto", "write": "confirmation"}},
             ),
         ],
     )
@@ -100,59 +102,78 @@ def svc(ws):
 
 @pytest.fixture
 def gov_tooling(ws):
-    """Toggle approval flags at runtime against the test governance.db."""
+    """Change grants at runtime against the test governance.db."""
     return GovernanceTooling(ws["governance_db"])
 
 
+def _decide(svc: AccessService, client_id: str, action: str) -> SimpleNamespace:
+    """The capability gate's policy decision for ``action`` (precheck, then
+    authorize -- BL-165 AP-3): status (allow / pending_confirmation /
+    session_required / denied) and the reason token, read fresh from MK."""
+    gate = OperationRouter.compose(svc, channel="http").gate
+    decision = gate.precheck(client_id, action, channel="http")
+    if not isinstance(decision, GateDenial):
+        decision = gate.authorize(decision)
+    reason = decision.reason.value if decision.reason is not None else None
+    return SimpleNamespace(status=decision.status, reason=reason)
+
+
+def _route_dry_run(svc: AccessService, client_id: str, path: str):
+    """An edit dry-run through the router's four-step read route."""
+    router = OperationRouter.compose(svc, channel="http")
+    params = EditDryRunParams(path=path, edits=(EditOperation("hello", "bye"),))
+    return router.route_read(client_id, "edit_dry_run", params)
+
+
 # ============================================================================
-# #4 check_access() Step 4 Policy-Driven
+# #4 Capability-gate write policy
 # ============================================================================
 
 
 class TestCheckAccessStep4:
-    """Verify check_access returns allow vs pending based on client settings."""
+    """The gate answers allow vs pending from the client's write grant."""
 
     def test_auto_approve_write(self, svc):
-        """auto_client (internal_2) with write_auto_approve=True -> status allow."""
-        decision = svc.check_access("internal_2", "write", "test.txt")
+        """auto_client (internal_2) with an auto write grant -> status allow."""
+        decision = _decide(svc, "internal_2", "write")
         assert decision.status == "allow"
         assert decision.reason == "write_auto_approved"
 
     def test_pending_write(self, svc):
-        """confirm_client (internal_3) with write_auto_approve=False -> pending_confirmation."""
-        decision = svc.check_access("internal_3", "write", "test.txt")
+        """confirm_client (internal_3) with a confirmation write grant -> pending_confirmation."""
+        decision = _decide(svc, "internal_3", "write")
         assert decision.status == "pending_confirmation"
 
     def test_auto_approve_edit(self, svc):
-        decision = svc.check_access("internal_2", "edit", "test.txt")
+        decision = _decide(svc, "internal_2", "edit")
         assert decision.status == "allow"
 
     def test_auto_approve_delete(self, svc):
-        decision = svc.check_access("internal_2", "delete", "test.txt")
+        decision = _decide(svc, "internal_2", "delete")
         assert decision.status == "allow"
 
     def test_auto_approve_append(self, svc):
-        decision = svc.check_access("internal_2", "append", "test.txt")
+        decision = _decide(svc, "internal_2", "append")
         assert decision.status == "allow"
 
     def test_pending_edit(self, svc):
-        decision = svc.check_access("internal_3", "edit", "test.txt")
+        decision = _decide(svc, "internal_3", "edit")
         assert decision.status == "pending_confirmation"
 
     def test_pending_delete(self, svc):
-        decision = svc.check_access("internal_3", "delete", "test.txt")
+        decision = _decide(svc, "internal_3", "delete")
         assert decision.status == "pending_confirmation"
 
     def test_read_still_allowed(self, svc):
         """Read operations still go through normal path (allow)."""
-        decision = svc.check_access("internal_2", "read_preview", "test.txt")
+        decision = _decide(svc, "internal_2", "read_preview")
         assert decision.status == "allow"
 
     def test_runtime_toggle(self, svc, gov_tooling):
-        """Toggling setting at runtime affects next check_access call."""
-        assert svc.check_access("internal_3", "write", "test.txt").status == "pending_confirmation"
-        gov_tooling.set_approval("internal_3", write=True, actor="test")
-        assert svc.check_access("internal_3", "write", "test.txt").status == "allow"
+        """Changing the grant at runtime affects the next gate decision."""
+        assert _decide(svc, "internal_3", "write").status == "pending_confirmation"
+        gov_tooling.set_grant("internal_3", "file_access", "write", "auto", actor="test")
+        assert _decide(svc, "internal_3", "write").status == "allow"
 
 
 # ============================================================================
@@ -185,14 +206,12 @@ class TestDualPathWriteEndpoints:
                 SlotActivation(
                     slot="internal_2",
                     display_name="auto_client",
-                    read_auto_approve=True,
-                    write_auto_approve=True,
+                    grants={"file_access": {"read": "auto", "write": "auto"}},
                 ),
                 SlotActivation(
                     slot="internal_3",
                     display_name="confirm_client",
-                    read_auto_approve=True,
-                    write_auto_approve=False,
+                    grants={"file_access": {"read": "auto", "write": "confirmation"}},
                 ),
             ],
         )
@@ -330,7 +349,7 @@ class TestDualPathWriteEndpoints:
             },
             headers={"X-Access-Client-Id": "internal_2"},
         )
-        # check_access returns denied for non-existent file
+        # containment refuses a non-existent file
         assert resp.status_code in (400, 403)
 
     # --- /access_delete ---
@@ -368,7 +387,7 @@ class TestDualPathWriteEndpoints:
             json={"path": "ghost.txt"},
             headers={"X-Access-Client-Id": "internal_2"},
         )
-        # check_access denies non-existent files before delete_file runs
+        # containment refuses a non-existent file before delete_file runs
         assert resp.status_code in (403, 404)
 
     def test_delete_directory_returns_400(self):
@@ -378,7 +397,7 @@ class TestDualPathWriteEndpoints:
             json={"path": "somedir"},
             headers={"X-Access-Client-Id": "internal_2"},
         )
-        # check_access denies non-files; or delete_file raises IsADirectoryError
+        # containment refuses non-files; or delete_file raises IsADirectoryError
         assert resp.status_code in (400, 403)
 
 
@@ -388,115 +407,115 @@ class TestDualPathWriteEndpoints:
 
 
 class TestReadAutoApproveBypass:
-    """Verify read_auto_approve bypasses session gate uniformly across client_types."""
+    """Verify an auto read grant bypasses the session gate uniformly across client_types."""
 
     def test_external_read_auto_bypasses_session(self, svc):
-        """ext_client (external_1, external, read_auto_approve=True) reads without session."""
-        decision = svc.check_access("external_1", "read_preview", "test.txt")
+        """ext_client (external_1, external, read grant auto) reads without session."""
+        decision = _decide(svc, "external_1", "read_preview")
         assert decision.status == "allow"
 
     def test_external_list_auto_bypasses_session(self, svc):
         """ext_client (external_1) lists without session."""
-        decision = svc.check_access("external_1", "list", ".")
+        decision = _decide(svc, "external_1", "list")
         assert decision.status == "allow"
 
     def test_external_tree_auto_bypasses_session(self, svc):
-        decision = svc.check_access("external_1", "tree", ".")
+        decision = _decide(svc, "external_1", "tree")
         assert decision.status == "allow"
 
     def test_external_read_no_auto_requires_session(self, svc, gov_tooling):
-        """ext_client with read_auto_approve toggled off -> session_required."""
-        gov_tooling.set_approval("external_1", read=False, actor="test")
-        decision = svc.check_access("external_1", "read_preview", "test.txt")
+        """ext_client with its read grant switched to session -> session_required."""
+        gov_tooling.set_grant("external_1", "file_access", "read", "session", actor="test")
+        decision = _decide(svc, "external_1", "read_preview")
         assert decision.status == "session_required"
 
     def test_external_list_no_auto_requires_session(self, svc, gov_tooling):
-        gov_tooling.set_approval("external_1", read=False, actor="test")
-        decision = svc.check_access("external_1", "list", ".")
+        gov_tooling.set_grant("external_1", "file_access", "read", "session", actor="test")
+        decision = _decide(svc, "external_1", "list")
         assert decision.status == "session_required"
 
     def test_local_read_auto_true_allows(self, svc):
-        """local_remote (internal_2) with read_auto_approve=True -> reads allowed."""
-        decision = svc.check_access("internal_2", "read_preview", "test.txt")
+        """local_remote (internal_2) with read grant auto -> reads allowed."""
+        decision = _decide(svc, "internal_2", "read_preview")
         assert decision.status == "allow"
 
     def test_local_read_auto_false_requires_session(self, svc, gov_tooling):
-        """internal_2 with read_auto_approve=False -> session_required.
+        """internal_2 with read grant session -> session_required.
 
         Symmetry with external: client_type is no longer a read-policy axis.
         """
-        gov_tooling.set_approval("internal_2", read=False, actor="test")
-        decision = svc.check_access("internal_2", "read_preview", "test.txt")
+        gov_tooling.set_grant("internal_2", "file_access", "read", "session", actor="test")
+        decision = _decide(svc, "internal_2", "read_preview")
         assert decision.status == "session_required"
         assert decision.reason == "no_active_session_pending_approval"
 
     def test_local_list_auto_false_requires_session(self, svc, gov_tooling):
         """internal with read_auto=False -> list session_required."""
-        gov_tooling.set_approval("internal_3", read=False, actor="test")
-        decision = svc.check_access("internal_3", "list", ".")
+        gov_tooling.set_grant("internal_3", "file_access", "read", "session", actor="test")
+        decision = _decide(svc, "internal_3", "list")
         assert decision.status == "session_required"
         assert decision.reason == "no_active_session_pending_approval"
 
     def test_local_tree_auto_false_requires_session(self, svc, gov_tooling):
         """internal with read_auto=False -> tree session_required."""
-        gov_tooling.set_approval("internal_2", read=False, actor="test")
-        decision = svc.check_access("internal_2", "tree", ".")
+        gov_tooling.set_grant("internal_2", "file_access", "read", "session", actor="test")
+        decision = _decide(svc, "internal_2", "tree")
         assert decision.status == "session_required"
 
     def test_local_write_unaffected_by_read_setting(self, svc, gov_tooling):
         """Turning off read_auto does NOT affect write operations."""
-        gov_tooling.set_approval("internal_2", read=False, actor="test")
-        decision = svc.check_access("internal_2", "write", "test.txt")
+        gov_tooling.set_grant("internal_2", "file_access", "read", "session", actor="test")
+        decision = _decide(svc, "internal_2", "write")
         assert decision.status == "allow"  # write_auto is still True for internal_2
 
     def test_runtime_toggle_read_auto_external(self, svc, gov_tooling):
-        """Toggling read_auto_approve at runtime affects next read (external)."""
-        assert svc.check_access("external_1", "read_preview", "test.txt").status == "allow"
-        gov_tooling.set_approval("external_1", read=False, actor="test")
-        assert svc.check_access("external_1", "read_preview", "test.txt").status == "session_required"
-        gov_tooling.set_approval("external_1", read=True, actor="test")
-        assert svc.check_access("external_1", "read_preview", "test.txt").status == "allow"
+        """Switching the read grant mode at runtime affects the next read (external)."""
+        assert _decide(svc, "external_1", "read_preview").status == "allow"
+        gov_tooling.set_grant("external_1", "file_access", "read", "session", actor="test")
+        assert _decide(svc, "external_1", "read_preview").status == "session_required"
+        gov_tooling.set_grant("external_1", "file_access", "read", "auto", actor="test")
+        assert _decide(svc, "external_1", "read_preview").status == "allow"
 
     def test_runtime_toggle_read_auto_local(self, svc, gov_tooling):
-        """Toggling read_auto_approve at runtime affects next read (local).
+        """Switching the read grant mode at runtime affects the next read (local).
 
         Internal client toggles through session_required (symmetric to
         external).
         """
-        assert svc.check_access("internal_2", "read_preview", "test.txt").status == "allow"
-        gov_tooling.set_approval("internal_2", read=False, actor="test")
-        assert svc.check_access("internal_2", "read_preview", "test.txt").status == "session_required"
-        gov_tooling.set_approval("internal_2", read=True, actor="test")
-        assert svc.check_access("internal_2", "read_preview", "test.txt").status == "allow"
+        assert _decide(svc, "internal_2", "read_preview").status == "allow"
+        gov_tooling.set_grant("internal_2", "file_access", "read", "session", actor="test")
+        assert _decide(svc, "internal_2", "read_preview").status == "session_required"
+        gov_tooling.set_grant("internal_2", "file_access", "read", "auto", actor="test")
+        assert _decide(svc, "internal_2", "read_preview").status == "allow"
 
 
 class TestEditDryRunGovernance:
-    """check_access for edit_dry_run treats it as a read action.
+    """The gate treats edit_dry_run as a read action.
 
     edit_dry_run is state-less from the target's perspective, so its policy
-    follows read_auto_approve + session state — symmetric to read_preview.
+    follows the read grant mode + session state — symmetric to read_preview.
     """
 
     def test_edit_dry_run_read_auto_approve_true_allows(self, svc):
-        """read_auto_approve=True → allow without session."""
-        decision = svc.check_access("internal_2", "edit_dry_run", "test.txt")
+        """read grant auto → allow without session."""
+        decision = _decide(svc, "internal_2", "edit_dry_run")
         assert decision.status == "allow"
 
     def test_edit_dry_run_read_auto_approve_false_requires_session(self, svc, gov_tooling):
-        """read_auto_approve=False, no session → session_required."""
-        gov_tooling.set_approval("internal_2", read=False, actor="test")
-        decision = svc.check_access("internal_2", "edit_dry_run", "test.txt")
+        """read grant session, no session → session_required."""
+        gov_tooling.set_grant("internal_2", "file_access", "read", "session", actor="test")
+        decision = _decide(svc, "internal_2", "edit_dry_run")
         assert decision.status == "session_required"
         assert decision.reason == "no_active_session_pending_approval"
 
     def test_edit_dry_run_file_not_found_denied(self, svc):
         """Missing target → denied/file_not_found (Step 0.5 pre-check)."""
-        decision = svc.check_access("internal_2", "edit_dry_run", "does_not_exist.txt")
-        assert decision.status == "denied"
-        assert decision.reason == "file_not_found"
+        routed = _route_dry_run(svc, "internal_2", "does_not_exist.txt")
+        assert routed.outcome == "denied"
+        assert routed.reason == "file_not_found"
 
     def test_edit_dry_run_boundary_violation_denied(self, svc):
         """Path outside workspace → denied at boundary check."""
-        decision = svc.check_access("internal_2", "edit_dry_run", "../escape.txt")
-        assert decision.status == "denied"
-        assert "workspace_boundary_violation" in decision.reason
+        routed = _route_dry_run(svc, "internal_2", "../escape.txt")
+        assert routed.outcome == "denied"
+        assert "workspace_boundary_violation" in routed.reason

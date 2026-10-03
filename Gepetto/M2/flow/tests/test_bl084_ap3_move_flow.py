@@ -17,7 +17,12 @@ import pytest
 
 from Gepetto.EC.file_service.access_service import AccessService
 from Gepetto.EC.file_service.test_support import apply_access_migrations
-from Gepetto.M2.flow.operation_params import DeleteParams, MoveParams
+from Gepetto.M2.flow.operation_params import (
+    DeleteParams,
+    MoveParams,
+    ReadPreviewParams,
+    WriteContentParams,
+)
 from Gepetto.M2.flow.operation_router import OperationRouter
 from Gepetto.M2.flow.stores.pending_store import (
     PendingFingerprint,
@@ -29,6 +34,7 @@ from Gepetto.MK.governance.testing import (
     SlotActivation,
     provision_test_governance_db,
 )
+from Gepetto.MK.governance.tooling import GovernanceTooling
 from Gepetto.persistence.runner import MigrationRunner
 
 WINDOWS_ONLY = pytest.mark.skipif(
@@ -50,7 +56,9 @@ CONFIRM_CLIENT = "internal_3"
 
 @pytest.fixture
 def governed(tmp_path):
-    """Router + AccessService over a real governance db and a real access.db.
+    """Router + AccessService over a real governance db and a real access.db,
+    composed exactly as the adapters compose it (BL-165: the capability gate
+    over the service's stores, bound to the Hub).
 
     One auto-approving client and one that requires confirmation, both rooted
     at the same workspace — the two halves of the write gate, which Move is
@@ -70,26 +78,23 @@ def governed(tmp_path):
             SlotActivation(
                 slot=AUTO_CLIENT,
                 display_name="auto_client",
-                read_auto_approve=True,
-                write_auto_approve=True,
+                grants={"file_access": {"read": "auto", "write": "auto"}},
             ),
             SlotActivation(
                 slot=CONFIRM_CLIENT,
                 display_name="confirm_client",
-                read_auto_approve=True,
-                write_auto_approve=False,
+                grants={"file_access": {"read": "auto", "write": "confirmation"}},
             ),
         ],
     )
     service = AccessService(config_dir=str(config_dir), mk_db_path=governance_db)
-    router = OperationRouter(
-        service, service.file_ops, service.confirmation_hub, service.write_executor
-    )
+    router = OperationRouter.compose(service, channel="mcp")
     return {
         "router": router,
         "service": service,
         "hub": service.confirmation_hub,
         "workspace": workspace,
+        "governance_db": governance_db,
     }
 
 
@@ -102,11 +107,9 @@ def _move(router, client_id: str, source: str, destination: str, **kw):
 
 
 def _approve(governed, request_id: str, approver: str = AUTO_CLIENT):
-    return governed["hub"].approve_request(
-        request_id,
-        approved_by=approver,
-        current_client_root=str(governed["workspace"]),
-    )
+    # The requester's current root reaches the Hub's drift-gate from the
+    # capability gate's re-authorization (PendingRef), not from the caller.
+    return governed["hub"].approve_request(request_id, approved_by=approver)
 
 
 # ============================================================================
@@ -449,17 +452,33 @@ class TestApprovalAfterDrift:
 
     def test_a_workspace_root_change_still_rejects_before_any_of_this(self, governed):
         """The Hub's own drift-gate is unchanged and runs first: a Move whose
-        client root moved is rejected, not executed against a new workspace."""
+        client root moved is rejected, not executed against a new workspace.
+        The moved root is the one the gate reads fresh at approval."""
         ws = governed["workspace"]
         (ws / "a.txt").write_text("v1")
         pending = self._pending(governed)
-        result = governed["hub"].approve_request(
-            pending.request_id,
-            approved_by=AUTO_CLIENT,
-            current_client_root=str(ws / "elsewhere"),
+        (ws / "elsewhere").mkdir()
+        GovernanceTooling(governed["governance_db"]).set_workspace_root(
+            CONFIRM_CLIENT, str(ws / "elsewhere"), actor="test",
         )
+        result = _approve(governed, pending.request_id)
         assert result.outcome == "rejected"
         assert (ws / "a.txt").exists()
+
+    def test_a_revoked_write_grant_rejects_the_approval(self, governed):
+        """BL-165 D1: a pending request is approval of intent, not a durable
+        authorization -- approval re-enters the gate for the requester, and a
+        grant revoked meanwhile closes the request, nothing moves."""
+        ws = governed["workspace"]
+        (ws / "a.txt").write_text("v1")
+        pending = self._pending(governed)
+        GovernanceTooling(governed["governance_db"]).revoke_grant(
+            CONFIRM_CLIENT, "file_access", "write", actor="test",
+        )
+        result = _approve(governed, pending.request_id)
+        assert result.outcome == "rejected"
+        assert result.reason == "cluster_not_granted"
+        assert (ws / "a.txt").exists() and not (ws / "b.txt").exists()
 
 
 # ============================================================================
@@ -746,3 +765,210 @@ class TestPendingProjection:
         assert details["destination_path"] == "b.txt"
         assert details["destination_was_present"] is False
         assert "preview" in details and "preview_truncated" in details
+
+
+# ============================================================================
+# BL-165 AP-3: time-of-check / time-of-use (AC1 "authorize revalidates",
+# AC2a revocation after the request, AC8 no record on a refused call)
+# ============================================================================
+
+# perturbation -> the token the call answers when it lands between the
+# precheck and the authorize (the gate's fresh re-read decides).
+_BETWEEN_PHASES = {
+    "revoke": "cluster_not_granted",
+    "vacate": "unoccupied_slot",
+    "move_root": "rejected_workspace_change",
+}
+
+# perturbation -> the token an operator approval answers when it lands
+# between the request and the approval (the Hub's re-authorization; identity
+# loss is the drift-gate's "root unverifiable", a moved root its "changed").
+_BEFORE_APPROVAL = {
+    "revoke": "cluster_not_granted",
+    "vacate": "client_root_unverifiable",
+    "move_root": "client_root_changed",
+}
+
+
+@WINDOWS_ONLY
+class TestCapabilityTOCTOU:
+    """Each decision is re-made against MK at the moment it is used: a grant
+    revoked, a slot vacated or a root moved between precheck and authorize,
+    between request and approval, or between request and poll is a denial
+    with today's token -- nothing executes and no record is created."""
+
+    def _perturb(self, governed, kind: str, perturbation: str) -> None:
+        tooling = GovernanceTooling(governed["governance_db"])
+        if perturbation == "revoke":
+            tooling.revoke_grant(CONFIRM_CLIENT, "file_access", kind, actor="test")
+        elif perturbation == "vacate":
+            tooling.set_display_name(CONFIRM_CLIENT, None, actor="test")
+        else:
+            other = governed["workspace"] / "elsewhere"
+            other.mkdir(exist_ok=True)
+            tooling.set_workspace_root(CONFIRM_CLIENT, str(other), actor="test")
+
+    def _between_phases(self, governed, monkeypatch, kind: str, perturbation: str):
+        """Run the perturbation after `prepare` (contained against the
+        precheck's root) and before `authorize`."""
+        executor = governed["service"].executor_registry.get("write")
+        original = executor.prepare
+
+        def prepare_then_perturb(*args, **kwargs):
+            prepared = original(*args, **kwargs)
+            self._perturb(governed, kind, perturbation)
+            return prepared
+
+        monkeypatch.setattr(executor, "prepare", prepare_then_perturb)
+
+    def _records(self, governed):
+        return (
+            len(governed["hub"].get_pending_requests(client_id=CONFIRM_CLIENT)),
+            governed["service"].session_request_store.get(CONFIRM_CLIENT),
+        )
+
+    # -- precheck -> authorize ---------------------------------------------
+
+    @pytest.mark.parametrize("perturbation", sorted(_BETWEEN_PHASES))
+    def test_session_read_between_precheck_and_authorize(
+        self, governed, monkeypatch, perturbation
+    ):
+        GovernanceTooling(governed["governance_db"]).set_grant(
+            CONFIRM_CLIENT, "file_access", "read", "session", actor="test",
+        )
+        (governed["workspace"] / "a.txt").write_text("v1")
+        self._between_phases(governed, monkeypatch, "read", perturbation)
+        result = governed["router"].route_read(
+            CONFIRM_CLIENT, "read_preview", ReadPreviewParams(path="a.txt", lines=5),
+        )
+        assert (result.outcome, result.reason) == ("denied", _BETWEEN_PHASES[perturbation])
+        assert self._records(governed) == (0, None)  # no session request
+
+    @pytest.mark.parametrize("perturbation", sorted(_BETWEEN_PHASES))
+    def test_confirmation_write_between_precheck_and_authorize(
+        self, governed, monkeypatch, perturbation
+    ):
+        ws = governed["workspace"]
+        (ws / "a.txt").write_text("v1")
+        self._between_phases(governed, monkeypatch, "write", perturbation)
+        result = governed["router"].route_write(
+            CONFIRM_CLIENT, "write", WriteContentParams(path="a.txt", content="v2"),
+        )
+        assert (result.outcome, result.reason) == ("denied", _BETWEEN_PHASES[perturbation])
+        assert self._records(governed) == (0, None)  # no pending record
+        assert (ws / "a.txt").read_text() == "v1"
+
+    @pytest.mark.parametrize("perturbation", sorted(_BETWEEN_PHASES))
+    def test_move_between_precheck_and_authorize(self, governed, monkeypatch, perturbation):
+        ws = governed["workspace"]
+        (ws / "a.txt").write_text("v1")
+        self._between_phases(governed, monkeypatch, "write", perturbation)
+        result = _move(governed["router"], CONFIRM_CLIENT, "a.txt", "b.txt")
+        assert (result.outcome, result.reason) == ("denied", _BETWEEN_PHASES[perturbation])
+        assert self._records(governed) == (0, None)
+        assert (ws / "a.txt").exists() and not (ws / "b.txt").exists()
+
+    # -- request -> approval -------------------------------------------------
+
+    @pytest.mark.parametrize("perturbation", sorted(_BEFORE_APPROVAL))
+    def test_pending_write_is_not_executed_after_perturbation(self, governed, perturbation):
+        ws = governed["workspace"]
+        (ws / "a.txt").write_text("v1")
+        pending = governed["router"].route_write(
+            CONFIRM_CLIENT, "write", WriteContentParams(path="a.txt", content="v2"),
+        )
+        assert pending.outcome == "pending_confirmation"
+        self._perturb(governed, "write", perturbation)
+        result = _approve(governed, pending.request_id)
+        assert (result.outcome, result.reason) == ("rejected", _BEFORE_APPROVAL[perturbation])
+        assert (ws / "a.txt").read_text() == "v1"
+        assert governed["hub"].get_request(pending.request_id).current_status == "rejected"
+
+    @pytest.mark.parametrize("perturbation", sorted(_BEFORE_APPROVAL))
+    def test_pending_move_is_not_executed_after_perturbation(self, governed, perturbation):
+        ws = governed["workspace"]
+        (ws / "a.txt").write_text("v1")
+        pending = _move(governed["router"], CONFIRM_CLIENT, "a.txt", "b.txt")
+        assert pending.outcome == "pending_confirmation"
+        self._perturb(governed, "write", perturbation)
+        result = _approve(governed, pending.request_id)
+        assert (result.outcome, result.reason) == ("rejected", _BEFORE_APPROVAL[perturbation])
+        assert (ws / "a.txt").exists() and not (ws / "b.txt").exists()
+
+    def test_pending_write_whose_target_changed_is_refused(self, governed):
+        """Race between request and approval on the target itself: the
+        pre-hash taken at the request no longer matches -> integrity
+        failure, the external content survives, nothing is written."""
+        ws = governed["workspace"]
+        (ws / "a.txt").write_text("v1")
+        pending = governed["router"].route_write(
+            CONFIRM_CLIENT, "write", WriteContentParams(path="a.txt", content="v2"),
+        )
+        (ws / "a.txt").write_text("changed by someone else")
+        result = _approve(governed, pending.request_id)
+        assert (result.outcome, result.failure_class) == ("failed", "integrity")
+        assert "target file changed" in (result.reason or "").lower()
+        assert (ws / "a.txt").read_text() == "changed by someone else"
+
+    # -- request -> poll -----------------------------------------------------
+
+    @pytest.mark.parametrize("perturbation", ["revoke", "vacate"])
+    def test_poll_of_a_pending_write_after_perturbation(self, governed, perturbation):
+        (governed["workspace"] / "a.txt").write_text("v1")
+        pending = governed["router"].route_write(
+            CONFIRM_CLIENT, "write", WriteContentParams(path="a.txt", content="v2"),
+        )
+        self._perturb(governed, "write", perturbation)
+        poll = governed["router"].route_poll(CONFIRM_CLIENT, pending.request_id)
+        assert (poll.outcome, poll.reason) == ("denied", _BETWEEN_PHASES[perturbation])
+
+    def test_poll_of_a_pending_write_after_a_root_change(self, governed):
+        """A root change applied the operator's way rejects the client's
+        pending writes; the poll reports that terminal answer."""
+        ws = governed["workspace"]
+        (ws / "a.txt").write_text("v1")
+        pending = governed["router"].route_write(
+            CONFIRM_CLIENT, "write", WriteContentParams(path="a.txt", content="v2"),
+        )
+        (ws / "elsewhere").mkdir()
+        service = governed["service"]
+        service.apply_workspace_root_change_for_client(
+            service.mk_store.get_client(CONFIRM_CLIENT), str(ws / "elsewhere"),
+            actor="test", correlation_id=None,
+        )
+        poll = governed["router"].route_poll(CONFIRM_CLIENT, pending.request_id)
+        assert (poll.outcome, poll.reason) == ("rejected", "rejected_workspace_change")
+        assert (ws / "a.txt").read_text() == "v1"
+
+    @pytest.mark.parametrize("perturbation", ["revoke", "vacate"])
+    def test_poll_of_a_session_request_after_perturbation(self, governed, perturbation):
+        GovernanceTooling(governed["governance_db"]).set_grant(
+            CONFIRM_CLIENT, "file_access", "read", "session", actor="test",
+        )
+        (governed["workspace"] / "a.txt").write_text("v1")
+        first = governed["router"].route_read(
+            CONFIRM_CLIENT, "read_preview", ReadPreviewParams(path="a.txt", lines=5),
+        )
+        assert first.outcome == "session_required"
+        self._perturb(governed, "read", perturbation)
+        poll = governed["router"].route_poll(CONFIRM_CLIENT, f"session:{CONFIRM_CLIENT}")
+        assert (poll.outcome, poll.reason) == ("denied", _BETWEEN_PHASES[perturbation])
+
+    # -- AC8: refused calls create no record ---------------------------------
+
+    @pytest.mark.parametrize(
+        "path, token",
+        [("missing.txt", "file_not_found"), ("../outside.txt", "workspace_boundary_violation")],
+    )
+    def test_containment_refusal_creates_no_record(self, governed, path, token):
+        GovernanceTooling(governed["governance_db"]).set_grant(
+            CONFIRM_CLIENT, "file_access", "read", "session", actor="test",
+        )
+        read = governed["router"].route_read(
+            CONFIRM_CLIENT, "read_preview", ReadPreviewParams(path=path, lines=5),
+        )
+        delete = governed["router"].route_write(CONFIRM_CLIENT, "delete", DeleteParams(path=path))
+        for result in (read, delete):
+            assert result.outcome == "denied"
+            assert (result.reason or "").startswith(token)
+        assert self._records(governed) == (0, None)

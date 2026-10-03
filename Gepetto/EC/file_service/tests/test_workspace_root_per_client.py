@@ -3,7 +3,8 @@ Per-Client Workspace Root Tests.
 
 Test classes:
     TestStep0PerClientEnforcement (6):
-        check_access Step 0a/0b reasons + per-client boundary mechanics.
+        Identity (gate) + per-client containment (executor prepare) reasons,
+        through the router's four-step route.
     TestApplyWorkspaceRootChangeIdempotent (5):
         Service-layer idempotency + scoped invalidation + reject-reason.
     TestPreviewWorkspaceRootChange (4):
@@ -24,6 +25,7 @@ import re
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Iterable, Optional, Tuple
 
 import pytest
@@ -45,6 +47,8 @@ from Gepetto.EC.file_service.test_support import (
     apply_access_migrations,
     seed_ip_bindings,
 )
+from Gepetto.M2.flow.operation_params import ReadPreviewParams, WriteContentParams
+from Gepetto.M2.flow.operation_router import OperationRouter
 from Gepetto.M2.identity.stores.session_request_store import SessionRequest
 from Gepetto.M2.identity.stores.session_store import SessionData
 from Gepetto.MK.governance.testing import SlotActivation, provision_test_governance_db
@@ -122,9 +126,39 @@ _OCCUPIED_LOCAL_AUTHORIZED = SlotActivation(
 _OCCUPIED_EXTERNAL_AUTHORIZED = SlotActivation(
     slot="external_1",
     display_name="Claude",
-    read_auto_approve=True,
+    grants={"file_access": {"read": "auto"}},
     governance_authorized=True,
 )
+
+
+_DECISION_STATUS = {"success": "allow"}
+
+
+def _route(svc: AccessService, *, client_id: str, action: str, path: str) -> SimpleNamespace:
+    """Route one action through the four-step capability route (gate precheck
+    -> prepare -> gate authorize -> execute, BL-165 AP-3) and view the routed
+    result in decision terms: status (success -> allow), the wire reason and
+    the governance diagnostics (enum-typed again for the assertions)."""
+    router = OperationRouter.compose(svc, channel="http")
+    if action == "read_preview":
+        routed = router.route_read(client_id, action, ReadPreviewParams(path=path))
+    else:
+        routed = router.route_write(client_id, action, WriteContentParams(path=path, content="x"))
+    diag = routed.diagnostics or {}
+
+    def enum(cls, key):
+        value = diag.get(key)
+        return cls(value) if value is not None else None
+
+    return SimpleNamespace(
+        status=_DECISION_STATUS.get(routed.outcome, routed.outcome),
+        reason=routed.reason,
+        resolved_path=diag.get("resolved_path"),
+        client_workspace_root=diag.get("client_workspace_root"),
+        requested_path_kind=enum(RequestedPathKind, "requested_path_kind"),
+        approval_mode=enum(ApprovalMode, "approval_mode"),
+        approval_outcome=enum(ApprovalOutcome, "approval_outcome"),
+    )
 
 
 def _make_session(client_id: str, workspace_root_revision: int = 1) -> SessionData:
@@ -157,7 +191,7 @@ def _make_session_request(client_id: str) -> SessionRequest:
 # ============================================
 
 class TestStep0PerClientEnforcement:
-    """check_access Step 0a/0b: identity + per-client boundary."""
+    """Gate identity + per-client containment, routed (BL-165 AP-3)."""
 
     def test_null_workspace_root_denies_with_reason(self, tmp_path):
         """Bound slot with workspace_root IS NULL → denied/no_workspace_assigned."""
@@ -186,7 +220,8 @@ class TestStep0PerClientEnforcement:
         )
         svc: AccessService = app.state.access_service
 
-        decision = svc.check_access(
+        decision = _route(
+            svc,
             client_id="internal_2",
             action="read_preview",
             path="sample.txt",
@@ -197,7 +232,8 @@ class TestStep0PerClientEnforcement:
     def test_path_within_client_root_allows(self, tmp_path):
         """A path inside the per-client workspace_root passes Step 0b."""
         _, svc = _make_app(tmp_path, [_OCCUPIED_EXTERNAL_AUTHORIZED])
-        decision = svc.check_access(
+        decision = _route(
+            svc,
             client_id="external_1",
             action="read_preview",
             path="sample.txt",
@@ -214,7 +250,8 @@ class TestStep0PerClientEnforcement:
         _, svc = _make_app(tmp_path, [_OCCUPIED_EXTERNAL_AUTHORIZED])
         # Absolute path to tmp_path itself is one level above workspace.
         outside_abs = str(tmp_path.resolve())
-        decision = svc.check_access(
+        decision = _route(
+            svc,
             client_id="external_1",
             action="read_preview",
             path=outside_abs,
@@ -238,7 +275,8 @@ class TestStep0PerClientEnforcement:
         ws_drive = Path(tmp_path).drive.lower()
         other_drive = "e:" if ws_drive != "e:" else "f:"
         bogus = f"{other_drive}\\some\\path"
-        decision = svc.check_access(
+        decision = _route(
+            svc,
             client_id="external_1",
             action="read_preview",
             path=bogus,
@@ -250,7 +288,8 @@ class TestStep0PerClientEnforcement:
     def test_relative_traversal_denies(self, tmp_path):
         """A relative path with .. that escapes the root → denied."""
         _, svc = _make_app(tmp_path, [_OCCUPIED_EXTERNAL_AUTHORIZED])
-        decision = svc.check_access(
+        decision = _route(
+            svc,
             client_id="external_1",
             action="read_preview",
             path="../../etc/passwd",
@@ -290,7 +329,7 @@ class TestApplyWorkspaceRootChangeIdempotent:
         )
 
         result = svc.apply_workspace_root_change_for_client(
-            slot_id="external_1",
+            svc.mk_store.get_client("external_1"),
             new_root=str(workspace),
             actor="internal_0",
         )
@@ -339,7 +378,7 @@ class TestApplyWorkspaceRootChangeIdempotent:
         new_root = workspace.parent / "new_root"
         new_root.mkdir()
         result = svc.apply_workspace_root_change_for_client(
-            slot_id="external_1",
+            svc.mk_store.get_client("external_1"),
             new_root=str(new_root),
             actor="internal_0",
         )
@@ -377,7 +416,7 @@ class TestApplyWorkspaceRootChangeIdempotent:
         new_root = workspace.parent / "new_root"
         new_root.mkdir()
         svc.apply_workspace_root_change_for_client(
-            slot_id="external_1",
+            svc.mk_store.get_client("external_1"),
             new_root=str(new_root),
             actor="internal_0",
         )
@@ -407,7 +446,7 @@ class TestApplyWorkspaceRootChangeIdempotent:
         new_root = workspace.parent / "new_root_b"
         new_root.mkdir()
         svc.apply_workspace_root_change_for_client(
-            slot_id="external_1",
+            svc.mk_store.get_client("external_1"),
             new_root=str(new_root),
             actor="internal_0",
         )
@@ -441,7 +480,7 @@ class TestApplyWorkspaceRootChangeIdempotent:
         new_root = workspace.parent / "new_root_c"
         new_root.mkdir()
         svc.apply_workspace_root_change_for_client(
-            slot_id="external_1",
+            svc.mk_store.get_client("external_1"),
             new_root=str(new_root),
             actor="internal_0",
         )
@@ -478,7 +517,7 @@ class TestPreviewWorkspaceRootChange:
         )
 
         dto = svc.preview_workspace_root_change_for_client(
-            slot_id="external_1",
+            svc.mk_store.get_client("external_1"),
             proposed_root=str(workspace),
         )
         assert dto.current_root == str(workspace)
@@ -503,7 +542,7 @@ class TestPreviewWorkspaceRootChange:
         new_root = workspace.parent / "new_root_p1"
         new_root.mkdir()
         dto = svc.preview_workspace_root_change_for_client(
-            slot_id="external_1",
+            svc.mk_store.get_client("external_1"),
             proposed_root=str(new_root),
         )
         assert dto.would_invalidate_active_session is True
@@ -535,7 +574,7 @@ class TestPreviewWorkspaceRootChange:
         new_root = workspace.parent / "new_root_p2"
         new_root.mkdir()
         dto = svc.preview_workspace_root_change_for_client(
-            slot_id="external_1",
+            svc.mk_store.get_client("external_1"),
             proposed_root=str(new_root),
         )
         assert dto.would_invalidate_pending_writes is True
@@ -557,7 +596,7 @@ class TestPreviewWorkspaceRootChange:
         new_root = workspace.parent / "new_root_p3"
         new_root.mkdir()
         dto = svc.preview_workspace_root_change_for_client(
-            slot_id="external_1",
+            svc.mk_store.get_client("external_1"),
             proposed_root=str(new_root),
         )
         assert dto.would_invalidate_active_session is False
@@ -600,7 +639,8 @@ class TestCrossClientIsolation:
         )
 
         # Sanity: each client can read inside its own root.
-        own_decision = svc.check_access(
+        own_decision = _route(
+            svc,
             client_id="external_1",
             action="read_preview",
             path="sample.txt",
@@ -610,7 +650,8 @@ class TestCrossClientIsolation:
         )
 
         # Cross attempt: external_1 tries an absolute path into B.
-        cross_decision = svc.check_access(
+        cross_decision = _route(
+            svc,
             client_id="external_1",
             action="read_preview",
             path=str(workspace_b / "secret.txt"),
@@ -725,7 +766,7 @@ class TestEndpointsHttpContract:
     def test_get_clients_returns_governance_dto_shape(self, tmp_path):
         """GET /ops/clients projects rows through GovernanceClientDTO.
 
-        Pin-test: shape includes is_bound + workspace_root and excludes
+        Pin-test: shape includes grants + is_bound + workspace_root and excludes
         the legacy *_authorized + policy_role + runtime fields. Mirrors
         test_ops_authz.test_ops_clients_get_authorized.
         """
@@ -746,8 +787,7 @@ class TestEndpointsHttpContract:
             "client_id",
             "display_name",
             "client_type",
-            "read_auto_approve",
-            "write_auto_approve",
+            "grants",
             "workspace_root",
             "is_bound",
         ):
@@ -759,6 +799,12 @@ class TestEndpointsHttpContract:
             "max_lines",
         ):
             assert key not in first, f"Unexpected leakage: {key}"
+        # grants: {cluster: {kind: mode}} for every slot.
+        for row in body["clients"]:
+            assert all(
+                isinstance(kinds, dict) for kinds in row["grants"].values()
+            ), row
+        assert set(body["grant_vocabulary"]["clusters"]) == {"file_access"}
 
 
 # ============================================
@@ -788,7 +834,7 @@ class TestApplyWorkspaceRootPathValidation:
         bogus = workspace.parent / "definitely_does_not_exist_xyz"
         with pytest.raises(WorkspaceRootValidationError) as exc_info:
             svc.apply_workspace_root_change_for_client(
-                slot_id="external_1",
+                svc.mk_store.get_client("external_1"),
                 new_root=str(bogus),
                 actor="internal_0",
             )
@@ -808,7 +854,7 @@ class TestApplyWorkspaceRootPathValidation:
         a_file.write_text("not a directory")
         with pytest.raises(WorkspaceRootValidationError) as exc_info:
             svc.apply_workspace_root_change_for_client(
-                slot_id="external_1",
+                svc.mk_store.get_client("external_1"),
                 new_root=str(a_file),
                 actor="internal_0",
             )
@@ -826,7 +872,7 @@ class TestApplyWorkspaceRootPathValidation:
         new_root = workspace.parent / "valid_new_root"
         new_root.mkdir()
         result = svc.apply_workspace_root_change_for_client(
-            slot_id="external_1",
+            svc.mk_store.get_client("external_1"),
             new_root=str(new_root),
             actor="internal_0",
         )
@@ -849,7 +895,7 @@ class TestApplyWorkspaceRootPathValidation:
         bogus = workspace.parent / "nope"
         with pytest.raises(WorkspaceRootValidationError):
             svc.apply_workspace_root_change_for_client(
-                slot_id="external_1",
+                svc.mk_store.get_client("external_1"),
                 new_root=str(bogus),
                 actor="internal_0",
             )
@@ -876,7 +922,7 @@ class TestApplyWorkspaceRootPathValidation:
         bogus = workspace.parent / "nope"
         with pytest.raises(WorkspaceRootValidationError):
             svc.apply_workspace_root_change_for_client(
-                slot_id="external_1",
+                svc.mk_store.get_client("external_1"),
                 new_root=str(bogus),
                 actor="internal_0",
             )
@@ -900,7 +946,7 @@ class TestApplyWorkspaceRootPathValidation:
         transient = workspace.parent / "transient_root"
         transient.mkdir()
         svc.apply_workspace_root_change_for_client(
-            slot_id="external_1",
+            svc.mk_store.get_client("external_1"),
             new_root=str(transient),
             actor="internal_0",
         )
@@ -908,7 +954,7 @@ class TestApplyWorkspaceRootPathValidation:
         # Re-applying the SAME string must now fail validation.
         with pytest.raises(WorkspaceRootValidationError) as exc_info:
             svc.apply_workspace_root_change_for_client(
-                slot_id="external_1",
+                svc.mk_store.get_client("external_1"),
                 new_root=str(transient),
                 actor="internal_0",
             )
@@ -959,7 +1005,8 @@ class TestAccessDecisionDiagnostics:
             [_OCCUPIED_EXTERNAL_AUTHORIZED],
             workspace=workspace,
         )
-        decision = svc.check_access(
+        decision = _route(
+            svc,
             client_id="external_1",
             action="read_preview",
             path="does_not_exist.md",
@@ -983,7 +1030,8 @@ class TestAccessDecisionDiagnostics:
         outside = workspace.parent / "outside_root"
         outside.mkdir()
         (outside / "file.txt").write_text("x")
-        decision = svc.check_access(
+        decision = _route(
+            svc,
             client_id="external_1",
             action="read_preview",
             path=str(outside / "file.txt"),
@@ -1006,7 +1054,8 @@ class TestAccessDecisionDiagnostics:
             [_OCCUPIED_EXTERNAL_AUTHORIZED],
             workspace=workspace,
         )
-        decision = svc.check_access(
+        decision = _route(
+            svc,
             client_id="nonexistent_client",
             action="read_preview",
             path="any.md",
@@ -1022,8 +1071,8 @@ class TestAccessDecisionDiagnostics:
         (not only on errors). Claude needs to see WHERE its relative
         path resolved to even when the call succeeds.
 
-        _OCCUPIED_EXTERNAL_AUTHORIZED already sets read_auto_approve=True,
-        so check_access returns status='allow' for an existing file.
+        _OCCUPIED_EXTERNAL_AUTHORIZED already grants file_access/read=auto,
+        so the routed read succeeds for an existing file.
         """
         workspace = _make_workspace(tmp_path)
         _, svc = _make_app(
@@ -1034,7 +1083,8 @@ class TestAccessDecisionDiagnostics:
         # Create a file inside the workspace so existence + type checks pass.
         target = workspace / "hello.md"
         target.write_text("hello")
-        decision = svc.check_access(
+        decision = _route(
+            svc,
             client_id="external_1",
             action="read_preview",
             path="hello.md",
@@ -1067,16 +1117,17 @@ class TestApprovalModeOutcome:
     """
 
     def test_decision_mode_outcome_for_auto_read(self, tmp_path):
-        """Read with read_auto_approve=True -> auto + approved."""
+        """Read with an auto read grant -> auto + approved."""
         workspace = _make_workspace(tmp_path)
         _, svc = _make_app(
             tmp_path,
-            [_OCCUPIED_EXTERNAL_AUTHORIZED],  # read_auto_approve=True
+            [_OCCUPIED_EXTERNAL_AUTHORIZED],  # read grant: auto
             workspace=workspace,
         )
         target = workspace / "hello.md"
         target.write_text("hello")
-        decision = svc.check_access(
+        decision = _route(
+            svc,
             client_id="external_1",
             action="read_preview",
             path="hello.md",
@@ -1090,12 +1141,12 @@ class TestApprovalModeOutcome:
         session -> creates pending session_request and returns
         session_required with workflow + pending."""
         workspace = _make_workspace(tmp_path)
-        # External slot WITHOUT read_auto_approve: builds the pending
+        # External slot with a session read grant: builds the pending
         # session-request path.
         external_no_auto = SlotActivation(
             slot="external_1",
             display_name="Claude",
-            read_auto_approve=False,
+            grants={"file_access": {"read": "session"}},
             governance_authorized=True,
         )
         _, svc = _make_app(
@@ -1105,7 +1156,8 @@ class TestApprovalModeOutcome:
         )
         target = workspace / "hello.md"
         target.write_text("hello")
-        decision = svc.check_access(
+        decision = _route(
+            svc,
             client_id="external_1",
             action="read_preview",
             path="hello.md",
@@ -1126,7 +1178,7 @@ class TestApprovalModeOutcome:
         external_no_auto = SlotActivation(
             slot="external_1",
             display_name="Claude",
-            read_auto_approve=False,
+            grants={"file_access": {"read": "session"}},
             governance_authorized=True,
         )
         _, svc = _make_app(
@@ -1145,7 +1197,8 @@ class TestApprovalModeOutcome:
         svc.session_request_store.deny("external_1")
         target = workspace / "hello.md"
         target.write_text("hello")
-        decision = svc.check_access(
+        decision = _route(
+            svc,
             client_id="external_1",
             action="read_preview",
             path="hello.md",
@@ -1157,13 +1210,12 @@ class TestApprovalModeOutcome:
         assert decision.approval_outcome is ApprovalOutcome.DENIED
 
     def test_decision_mode_outcome_for_auto_write(self, tmp_path):
-        """Write with write_auto_approve=True -> auto + approved."""
+        """Write with an auto write grant -> auto + approved."""
         workspace = _make_workspace(tmp_path)
         external_auto_write = SlotActivation(
             slot="external_1",
             display_name="Claude",
-            read_auto_approve=True,
-            write_auto_approve=True,
+            grants={"file_access": {"read": "auto", "write": "auto"}},
             governance_authorized=True,
         )
         _, svc = _make_app(
@@ -1171,7 +1223,8 @@ class TestApprovalModeOutcome:
             [external_auto_write],
             workspace=workspace,
         )
-        decision = svc.check_access(
+        decision = _route(
+            svc,
             client_id="external_1",
             action="write",
             path="new_file.md",
@@ -1184,14 +1237,15 @@ class TestApprovalModeOutcome:
         """Write without auto-approve -> pending_confirmation with
         workflow + pending."""
         workspace = _make_workspace(tmp_path)
-        # _OCCUPIED_EXTERNAL_AUTHORIZED has write_auto_approve unset
-        # (default False), so writes go through ConfirmationHub.
+        # _OCCUPIED_EXTERNAL_AUTHORIZED keeps the default write grant
+        # (confirmation), so writes go through ConfirmationHub.
         _, svc = _make_app(
             tmp_path,
             [_OCCUPIED_EXTERNAL_AUTHORIZED],
             workspace=workspace,
         )
-        decision = svc.check_access(
+        decision = _route(
+            svc,
             client_id="external_1",
             action="write",
             path="new_file.md",
@@ -1211,7 +1265,8 @@ class TestApprovalModeOutcome:
         )
 
         # 1. Unknown client (identity-only)
-        d1 = svc.check_access(
+        d1 = _route(
+            svc,
             client_id="nonexistent_client",
             action="read_preview",
             path="hello.md",
@@ -1221,7 +1276,8 @@ class TestApprovalModeOutcome:
         assert d1.approval_outcome is ApprovalOutcome.DENIED
 
         # 2. File not found (resolver-stage)
-        d2 = svc.check_access(
+        d2 = _route(
+            svc,
             client_id="external_1",
             action="read_preview",
             path="does_not_exist.md",
@@ -1234,7 +1290,8 @@ class TestApprovalModeOutcome:
         outside = workspace.parent / "outside"
         outside.mkdir()
         (outside / "file.txt").write_text("x")
-        d3 = svc.check_access(
+        d3 = _route(
+            svc,
             client_id="external_1",
             action="read_preview",
             path=str(outside / "file.txt"),
@@ -1245,7 +1302,8 @@ class TestApprovalModeOutcome:
 
         # 4. Unoccupied slot (identity-only)
         # external_2 stays unoccupied (only external_1 is bound)
-        d4 = svc.check_access(
+        d4 = _route(
+            svc,
             client_id="external_2",
             action="read_preview",
             path="hello.md",
@@ -1288,7 +1346,8 @@ class TestGlobalRootAndConfigRetirement:
 
         # A path inside the per-client root is governed by that root, not
         # by the env var: the read is allowed.
-        inside = svc.check_access(
+        inside = _route(
+            svc,
             client_id="external_1",
             action="read_preview",
             path="sample.txt",
@@ -1297,7 +1356,8 @@ class TestGlobalRootAndConfigRetirement:
 
         # The fake env root is not a valid root: an absolute path under it
         # is rejected as a boundary violation despite the env var being set.
-        outside = svc.check_access(
+        outside = _route(
+            svc,
             client_id="external_1",
             action="read_preview",
             path=str(fake_root / "decoy.txt"),
@@ -1326,7 +1386,8 @@ class TestGlobalRootAndConfigRetirement:
         assert not hasattr(client.app.state, "config")
 
         # And it actually serves: a read inside the per-client root works.
-        decision = svc.check_access(
+        decision = _route(
+            svc,
             client_id="external_1",
             action="read_preview",
             path="sample.txt",

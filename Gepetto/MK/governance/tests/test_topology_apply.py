@@ -8,7 +8,10 @@ from pathlib import Path
 import pytest
 
 from Gepetto.MK.governance import cli as gov_cli
+from Gepetto.MK.governance.authz_manifest import SlotState
+from Gepetto.MK.governance.store import MKStore
 from Gepetto.MK.governance.testing import provision_test_governance_db
+from Gepetto.MK.governance.tooling import GovernanceTooling
 from Gepetto.MK.governance.topology_apply import (
     TEMPLATE_ONLY_MARKER,
     load_and_apply_topology,
@@ -250,6 +253,8 @@ class TestApplyTopologyCli:
     def test_check_shows_marker_on_missing_live(self, tmp_path, capsys):
         """--check is read-only and surfaces the template-only marker."""
         rc = gov_cli.main([
+            # --db-path keeps --check's grant-slot read off the live DB.
+            "--db-path", str(tmp_path / "absent.db"),
             "apply-topology", "--check",
             "--topology-path", str(tmp_path / "absent.json"),
         ])
@@ -281,3 +286,142 @@ class TestApplyTopologyCli:
         out, err = capsys.readouterr()
         assert rc == 1
         assert "error:" in err
+
+
+# ---------------------------------------------------------------------------
+# F165-01: manifest grants go only to slots absent/reserved BEFORE the run
+# ---------------------------------------------------------------------------
+
+_R3 = {"read": "session", "write": "confirmation"}
+
+# internal_0 occupied (seed), internal_2 made occupied below, external_1
+# reserved (named by THIS run's topology), internal_4 absent (created by it).
+_F165_MANIFEST = {"version": 1, "roles": {
+    cid: {"required": cid == "internal_0", "worker": False,
+          "governance": cid == "internal_0", "registry": cid == "internal_0",
+          "grants": {"file_access": dict(_R3)}}
+    for cid in ("internal_0", "internal_2", "external_1", "internal_4")
+}}
+
+
+def _grants(db_path: Path, client_id: str) -> dict:
+    with closing(sqlite3.connect(str(db_path))) as conn:
+        (text,) = conn.execute(
+            "SELECT grants FROM clients WHERE client_id = ?", (client_id,)
+        ).fetchone()
+    return json.loads(text)
+
+
+class TestGrantTargets:
+    @pytest.fixture
+    def setup(self, db_path, tmp_path):
+        t = GovernanceTooling(db_path)
+        t.set_display_name("internal_2", "Spark", actor="op")
+        for cid in ("internal_0", "internal_2", "external_1"):
+            t.set_grant(cid, "file_access", "read", "auto", actor="op")
+        topo = _write(tmp_path / "topo.json", _topology([
+            _INTERNAL_2,
+            {**_EXTERNAL_1, "display_name": "Claude"},
+            {"client_id": "internal_4", "client_kind": "internal",
+             "display_name": "Node4", "workspace_root": None,
+             "bindings": [{"binding_kind": "ip_allowlist",
+                           "binding_value": "10.0.0.4", "status": "active"}]},
+        ]))
+        manifest = _write(tmp_path / "manifest.json", _F165_MANIFEST)
+        return db_path, topo, manifest
+
+    def _apply(self, setup, **kw):
+        db, topo, manifest = setup
+        return load_and_apply_topology(
+            db_path=db, topology_path=topo, manifest_path=manifest, **kw
+        )
+
+    def test_classified_before_any_write(self, setup):
+        report = self._apply(setup)
+        assert {c: s.state for c, s in report.grant_slots.items()} == {
+            "internal_0": SlotState.OCCUPIED,
+            "internal_2": SlotState.OCCUPIED,
+            "external_1": SlotState.RESERVED,   # named by this run, still a target
+            "internal_4": SlotState.ABSENT,     # created by this run, still a target
+        }
+        assert report.grant_targets == {"external_1", "internal_4"}
+        assert report.grant_audit == []
+
+    def test_occupied_keeps_runtime_grants(self, setup):
+        db = setup[0]
+        self._apply(setup)
+        assert _grants(db, "internal_0")["file_access"]["read"] == "auto"
+        assert _grants(db, "internal_2")["file_access"]["read"] == "auto"
+
+    def test_reserved_receives(self, setup):
+        db = setup[0]
+        self._apply(setup)
+        assert _grants(db, "external_1") == {"file_access": _R3}
+        assert _dname(db, "external_1") == "Claude"
+
+    def test_absent_receives(self, setup):
+        db = setup[0]
+        self._apply(setup)
+        assert _grants(db, "internal_4") == {"file_access": _R3}
+
+    def test_reset_overwrites_occupied_with_one_audit_line_each(self, setup):
+        db = setup[0]
+        report = self._apply(setup, reset_grants=True, actor="opx")
+        assert report.grant_targets == set(_F165_MANIFEST["roles"])
+        for cid in _F165_MANIFEST["roles"]:
+            assert _grants(db, cid) == {"file_access": _R3}, cid
+        old = '{"file_access":{"read":"auto","write":"confirmation"}}'
+        new = '{"file_access":{"read":"session","write":"confirmation"}}'
+        assert report.grant_audit == [
+            f"grants reset: internal_0 {old} -> {new} (actor=opx)",
+            f"grants reset: internal_2 {old} -> {new} (actor=opx)",
+        ]
+
+    def test_reapply_without_reset_is_stable(self, setup):
+        db = setup[0]
+        self._apply(setup)
+        before = {c: _grants(db, c) for c in _F165_MANIFEST["roles"]}
+        GovernanceTooling(db).set_grant(
+            "external_1", "file_access", "write", "auto", actor="op")
+        report = self._apply(setup)
+        # external_1 and internal_4 are occupied now: nobody is a target.
+        assert report.grant_targets == frozenset()
+        assert _grants(db, "external_1")["file_access"]["write"] == "auto"
+        assert _grants(db, "internal_4") == before["internal_4"]
+
+    def test_cli_reset_prints_audit(self, setup, capsys):
+        db, topo, manifest = setup
+        rc = gov_cli.main([
+            "--db-path", str(db), "apply-topology", "--reset-grants",
+            "--topology-path", str(topo), "--manifest-path", str(manifest),
+        ])
+        out, _ = capsys.readouterr()
+        assert rc == 0
+        assert "grant targets: external_1, internal_0, internal_2, internal_4" in out
+        assert out.count("grants reset: ") == 2
+
+    @pytest.mark.parametrize("reset", [False, True])
+    def test_cli_check_classifies_and_writes_nothing(self, setup, capsys, reset):
+        db, topo, manifest = setup
+        before = [
+            (c.client_id, dict(c.grants["file_access"]))
+            for c in MKStore(db).list_clients()
+        ]
+        rc = gov_cli.main([
+            "--db-path", str(db), "apply-topology", "--check",
+            "--topology-path", str(topo), "--manifest-path", str(manifest),
+            *(["--reset-grants"] if reset else []),
+        ])
+        out, _ = capsys.readouterr()
+        assert rc == 0
+        occupied = "overwrite (--reset-grants)" if reset else "keep runtime grants"
+        assert f"grant slot: internal_0 occupied -> {occupied}" in out
+        assert f"grant slot: internal_2 occupied -> {occupied}" in out
+        assert "grant slot: external_1 reserved -> receive" in out
+        assert "grant slot: internal_4 absent -> receive" in out
+        assert "grant intent: external_1 file_access.read=session" in out
+        assert ("grant intent: internal_2 file_access.read=session" in out) is reset
+        assert [
+            (c.client_id, dict(c.grants["file_access"]))
+            for c in MKStore(db).list_clients()
+        ] == before

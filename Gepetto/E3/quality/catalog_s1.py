@@ -58,6 +58,7 @@ S1_FAMILY_IDS: tuple[str, ...] = (
     "s1.ui_dto_response_shape",
     "shared.tool_catalog_contract",
     "s1.package_surface",
+    "s1.file_action_executor",
 )
 
 
@@ -601,6 +602,23 @@ def s1_families() -> tuple[EvidenceFamily, ...]:
             ),
             EdgeQuality.INCOMPLETE,
             (_pytest_member("Gepetto/EC/file_service/tests/test_package_surface.py"),),
+            fallback="OWNER:S1",
+        ),
+        # BL-165 AP-3 WO-3-C: the EC execution seam for the file_access cluster.
+        # prepare reproduces the access gate's containment facts and tokens;
+        # execute runs every action through FileOperations / WriteExecutor.
+        # Membership only (PL ruling WO-3-C); the planner rules are untouched.
+        _family(
+            "s1.file_action_executor",
+            "The file_access executor prepares containment facts with the access gate's tokens "
+            "and order, and executes every served action through FileOperations / WriteExecutor.",
+            "S1",
+            (
+                "Gepetto/EC/file_service/file_action_executor.py",
+                "Gepetto/EC/file_service/tests/test_file_action_executor.py",
+            ),
+            EdgeQuality.INCOMPLETE,
+            (_pytest_member("Gepetto/EC/file_service/tests/test_file_action_executor.py"),),
             fallback="OWNER:S1",
         ),
     )

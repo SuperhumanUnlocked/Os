@@ -113,7 +113,7 @@ class TestGovernanceMigration:
             "client_id", "display_name", "client_type", "client_kind",
             "visible_in_ui",
             "max_lines", "max_bytes",
-            "read_auto_approve", "write_auto_approve",
+            "grants",  # Migration 007: replaces the two legacy approval columns
             "worker_authorized",
             "governance_authorized", "registry_authorized",
             "status",

@@ -528,7 +528,7 @@ def test_omitted_facet_is_declared_nowhere_and_emitted_nowhere(facet_name) -> No
 
 
 # ---------------------------------------------------------------------------
-# T2 -- failure emission joins the matrix (27 x 2)
+# T2 -- failure emission joins the matrix (28 x 2 since BL-165 AP-3)
 # ---------------------------------------------------------------------------
 
 

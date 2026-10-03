@@ -1,8 +1,10 @@
-"""Governance semantic checks (owner MK/governance): C2 + C3.
+"""Governance semantic checks (owner MK/governance): C2 + C3 + C4.
 
 C2: manifest required:true rows exist in the export candidate with declared
 authz flags. C3: candidate vs reconstruction-oracle roster diff + projection
-field drift (single-report rule). Pure over the context; no writes.
+field drift (single-report rule). C4 (startup only, BL-165 AC7): every live
+``clients.grants`` parses to the declared shape. Pure over the context; no
+writes.
 """
 from __future__ import annotations
 
@@ -21,6 +23,8 @@ from Gepetto.persistence.seed_validation import (
 )
 
 from .authz_manifest import _ROLE_TO_COLUMN, load_manifest
+from .models import GrantsParseError, parse_grants
+from .store import MKStore
 
 _CHECK = "C2"
 _OWNER = "MK/governance"
@@ -129,3 +133,54 @@ class ReconstructionDriftCheck:
                             actual=str(s_row.get(col)), expected_source=_ORACLE_SOURCE),
                     ))
         return faults
+
+
+# C4 reads the LIVE governance DB, not ``ctx.subject``: ``grants`` is
+# runtime-never-seed, so the seedable-public subject never carries it. The
+# startup binding (persistence ``cli._startup_semantic``) passes the live path
+# as ``ctx.counterparts["governance"]`` -- the existing db_role -> read-surface
+# map, no new context field.
+_GRANTS_COUNTERPART = "governance"
+_GRANTS_EXPECTED = "JSON {cluster: {kind: auto|session|confirmation}}"
+_GRANTS_SOURCE = "models.parse_grants"
+
+
+class GrantsShapeCheck:
+    """C4: every ``clients.grants`` of the live governance DB has the declared
+    shape (syntax only: IDs non-empty, modes in ``GrantMode``; cluster/kind
+    semantics belong to M2). One ``FIELD_DRIFT`` fault per unreadable row
+    (-> ``data_drift``, conditional boot, listed once per startup); a missing
+    column is one fault for the table. Unreadable grants are already treated
+    as "nothing granted" by ``MKStore`` -- this check only surfaces them."""
+
+    def check(self, ctx: SemanticValidationContext) -> Sequence[GateFault]:
+        db_path = ctx.counterparts.get(_GRANTS_COUNTERPART)
+        if db_path is None:
+            # Raising -> semantic_validation_unavailable (fail closed).
+            raise RuntimeError(
+                "GrantsShapeCheck needs ctx.counterparts['governance'] "
+                "(the live governance.db path)"
+            )
+        rows = MKStore(Path(db_path)).list_raw_grants()
+        if rows is None:
+            return [self._fault("*", "column absent")]
+        faults: list[GateFault] = []
+        for client_id, text in rows:
+            try:
+                parse_grants(text)
+            except GrantsParseError as e:
+                faults.append(self._fault(client_id, e.reason))
+        return faults
+
+    @staticmethod
+    def _fault(row_id: str, actual: str) -> GateFault:
+        return GateFault(
+            ExportGateFault.FIELD_DRIFT,
+            f"client {row_id!r} grants unreadable ({actual}); treated as "
+            f"not granted",
+            FaultDetail(
+                check="C4", owner=_OWNER, db="governance", table="clients",
+                row_id=row_id, field="grants", expected=_GRANTS_EXPECTED,
+                actual=actual, expected_source=_GRANTS_SOURCE,
+            ),
+        )

@@ -5,7 +5,11 @@ from __future__ import annotations
 
 import pytest
 
-from Gepetto.EC.contracts.execution import ExecutionResult, PreparedExecution
+from Gepetto.EC.contracts.execution import (
+    Confinement,
+    ExecutionResult,
+    PreparedExecution,
+)
 from Gepetto.EC.contracts.executor_registry import (
     ExecutorRegistrationError,
     ExecutorRegistry,
@@ -14,9 +18,14 @@ from Gepetto.EC.contracts.executor_registry import (
 
 
 class _Dummy:
+    confinement = Confinement(workspace_bound=True, timeout_s=None, kills_tree=False)
+
     def __init__(self, actions, cluster: str = "file_access") -> None:
         self.cluster = cluster
         self.actions = actions
+
+    def prepare(self, scope, params, *, action):  # pragma: no cover - shape only
+        raise NotImplementedError
 
     def execute(self, prepared: PreparedExecution) -> ExecutionResult:
         return ExecutionResult(outcome="success")

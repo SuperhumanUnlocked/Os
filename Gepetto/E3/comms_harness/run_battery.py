@@ -196,24 +196,30 @@ def check_s2_reachable(s2_base_url: str = S2_BASE_URL) -> dict[str, Any]:
     return resp.json()
 
 
-def check_write_auto_approve(client_id: str = DEFAULT_CLIENT_ID) -> None:
-    """B8/B9/B10 write. Without auto-approve each write blocks 45 s and then
-    aborts the whole task (APPROVAL_TIMEOUT is task-terminal, AP-2i) — the run
-    would produce twelve meaningless rows."""
+GOVERNANCE_DB = REPO_ROOT / "Gepetto" / "MK" / "governance" / "data" / "governance.db"
+
+
+def check_write_grant(
+    client_id: str = DEFAULT_CLIENT_ID, db: Path = GOVERNANCE_DB
+) -> None:
+    """B8/B9/B10 write. Unless ``grants["file_access"]["write"] == "auto"`` each
+    write blocks 45 s and then aborts the whole task (APPROVAL_TIMEOUT is
+    task-terminal, AP-2i) — the run would produce twelve meaningless rows."""
     from Gepetto.MK.governance.store import MKStore
 
-    db = REPO_ROOT / "Gepetto" / "MK" / "governance" / "data" / "governance.db"
     if not db.exists():
         raise PreconditionFailed(f"governance DB not found: {db}")
     client = MKStore(db).get_client(client_id)
     if client is None:
         raise PreconditionFailed(f"governance client '{client_id}' not found")
-    if not client.write_auto_approve:
+    mode = client.grants.get("file_access", {}).get("write")
+    if mode != "auto":
         raise PreconditionFailed(
-            f"'{client_id}' has write_auto_approve=0. Every write tool call "
-            "would block 45 s and then abort its task (task-terminal "
-            "APPROVAL_TIMEOUT), so B8/B9/B10 cannot succeed unattended. Set it "
-            "for the campaign window, then revert."
+            f"'{client_id}' has file_access.write={mode or 'not granted'}, not "
+            "auto. Every write tool call would block 45 s and then abort its "
+            "task (task-terminal APPROVAL_TIMEOUT), so B8/B9/B10 cannot succeed "
+            "unattended. Grant it for the campaign window (client set-grant "
+            "--cluster file_access --kind write --mode auto), then revert."
         )
 
 
@@ -404,7 +410,7 @@ def run_campaign(
 
     # --- 1. Preconditions -------------------------------------------------
     check_s2_reachable(s2_base_url)
-    check_write_auto_approve()
+    check_write_grant()
 
     root_str = governance_workspace_root(DEFAULT_CLIENT_ID)
     if root_str is None:

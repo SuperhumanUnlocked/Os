@@ -175,7 +175,7 @@ class MoveParams(WriteParams):
     point -- a Move authorized as a single-path write would be authorized
     against one of its two endpoints. The Router must therefore intercept this
     type before the `_HasPath` cast the other write shapes rely on, and
-    AccessService answers it through `check_move_access`, not `check_access`.
+    route it through the move route (both endpoints prepared as one operation).
 
     `dry_run` rides HERE for EditRangeParams' reason: the checks a dry run
     reports (both endpoints in the workspace, neither leaf a link, the

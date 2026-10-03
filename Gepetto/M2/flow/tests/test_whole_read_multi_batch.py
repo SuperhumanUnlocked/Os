@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 from Gepetto.EC.file_service import bounds
@@ -9,9 +10,17 @@ from Gepetto.M2.flow.routed_results import RoutedReadResult, batch_preflight_bod
 
 
 def _router(limits):
-    access = MagicMock()
-    access.get_client_limits.return_value = limits
-    return OperationRouter(access, MagicMock(), MagicMock(), MagicMock())
+    """The per-file cap comes from the client snapshot the capability gate's
+    identity check returns (BL-165: limits are the gate's, not a second
+    MK read)."""
+    gate = MagicMock()
+    gate.identity.return_value = SimpleNamespace(
+        max_lines=limits.max_lines, max_bytes=limits.max_bytes,
+    )
+    return OperationRouter(
+        gate=gate, executor_registry=MagicMock(), confirmation_hub=MagicMock(),
+        session_request_store=MagicMock(), channel="mcp",
+    )
 
 
 def _stat_result(size):
@@ -77,6 +86,19 @@ def test_missing_file_counts_zero():
     assert pre["files"][0]["size_bytes"] is None
     assert pre["files"][0]["counted_bytes"] == 0
     assert pre["requested_bytes_total"] == 0
+
+
+def test_identity_denial_sizes_against_the_default_cap():
+    """An unknown/unoccupied client is not a batch rejection: the pre-flight
+    sizes against the default per-file cap, the per-file reads deny."""
+    from Gepetto.M2.policy.capability_gate import GateDenial, GateReason
+
+    router = _router(ClientLimits(max_lines=0, max_bytes=0))
+    router.gate.identity.return_value = GateDenial(GateReason.UNKNOWN_CLIENT, "c1")
+    _wire_stat(router, {"a.txt": 100})
+    pre = router.preflight_whole_read_multi("c1", ["a.txt"])
+    assert pre["fits"] is True
+    assert pre["files"][0]["counted_bytes"] == min(100, bounds.DEFAULT_BYTE_CEILING)
 
 
 def test_no_allow_full_file_gate():

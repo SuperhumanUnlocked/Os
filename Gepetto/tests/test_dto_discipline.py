@@ -18,7 +18,7 @@ ALLOWED_DTO_PREFIXES = (
 
 
 # =============================================================================
-# Allowlist — 27 Class-A endpoints
+# Allowlist — 28 Class-A endpoints
 # =============================================================================
 #
 # Keys are namespaced "{service}.{module} {METHOD} {path}" to keep them
@@ -41,12 +41,19 @@ UI_STABLE_ENDPOINTS = {
         "function": "get_client_settings",
         "expected": "GovernanceClientListResponse",
     },
-    "EC.file_service PUT /ops/clients/{slot_id}": {
+    "EC.file_service PUT /ops/clients/{slot_id}/grants": {
         "method": "PUT",
-        "path": "/ops/clients/{slot_id}",
+        "path": "/ops/clients/{slot_id}/grants",
         "file": "Gepetto/EC/file_service/adapters/http_endpoints_ops_clients.py",
-        "function": "update_client_settings",
-        "expected": "GovernanceClientUpdateResponse",
+        "function": "set_client_grant",
+        "expected": "GovernanceGrantUpdateResponse",
+    },
+    "EC.file_service DELETE /ops/clients/{slot_id}/grants/{cluster}/{kind}": {
+        "method": "DELETE",
+        "path": "/ops/clients/{slot_id}/grants/{cluster}/{kind}",
+        "file": "Gepetto/EC/file_service/adapters/http_endpoints_ops_clients.py",
+        "function": "revoke_client_grant",
+        "expected": "GovernanceGrantRevokeResponse",
     },
     "EC.file_service PUT /ops/clients/{slot_id}/workspace_root": {
         "method": "PUT",
@@ -241,7 +248,10 @@ UI_STABLE_ENDPOINTS = {
 
 # 26 → 27 at BL-143 AP-3 WO-9a: POST /api/heavy/refresh joined the map once
 # `HeavyRefreshResponse` moved into `dtos/ui/runtime.py`.
-EXPECTED_CLASS_A_ENDPOINT_COUNT = 27
+# 27 → 28 at BL-165 AP-3 WO-3-E1: the flag PUT /ops/clients/{slot_id} became
+# PUT /ops/clients/{slot_id}/grants, and DELETE .../grants/{cluster}/{kind}
+# (grant revoke) joined.
+EXPECTED_CLASS_A_ENDPOINT_COUNT = 28
 
 
 # =============================================================================

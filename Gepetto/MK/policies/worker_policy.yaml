@@ -78,7 +78,6 @@ worker_policy:
       # transient family -- transient
       s1_unavailable:        {retry: {allowed: true, kind: backoff, max_attempts: 3, backoff_ms: 500}, budget: {kind: transient, n: 3}}
       hub_unavailable:       {retry: {allowed: true, kind: backoff, max_attempts: 3, backoff_ms: 500}, budget: {kind: transient, n: 3}}
-      limits_unavailable:    {retry: {allowed: true, kind: backoff, max_attempts: 3, backoff_ms: 500}, budget: {kind: transient, n: 3}}
       hash_unavailable:      {retry: {allowed: true, kind: backoff, max_attempts: 3, backoff_ms: 500}, budget: {kind: transient, n: 3}}
       tool_timeout:          {retry: {allowed: true, kind: backoff, max_attempts: 3, backoff_ms: 500}, budget: {kind: transient, n: 3}}
       # sentinel -- compat alarm (single corrective attempt, then stop)

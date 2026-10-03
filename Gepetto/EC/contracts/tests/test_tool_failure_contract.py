@@ -107,7 +107,6 @@ def test_issue_code_and_class_fallback_is_system_namespaced() -> None:
     unmapped _FC_ router constants land here by design."""
     assert issue_code_and_class("operation_failed") == ("system.operation_failed", "system")
     assert issue_code_and_class("action_param_mismatch") == ("system.action_param_mismatch", "system")
-    assert issue_code_and_class("access_decision_error") == ("system.access_decision_error", "system")
     assert issue_code_and_class("unexpected_pending_on_read") == ("system.unexpected_pending_on_read", "system")
     assert issue_code_and_class("totally_unknown_xyz") == ("system.totally_unknown_xyz", "system")
 
@@ -284,12 +283,15 @@ def test_the_split_is_seven_and_twenty() -> None:
     # rewrote all seven strings to comply, so the quarantine emptied and MCP now
     # emits remediation for every class -- the "restored MCP remediation
     # guidance" the concept names as an expected effect.
+    # 27 -> 28 at BL-165 AP-3 WO-3-D1: capability_not_granted (OD3).
+    # 28 -> 27 at WO-3-E1: the limits-service transient retired (no producer).
     assert len(suppressed) == 0 and len(emitted) == 27
     assert set(suppressed) == set(D7_NONCOMPLIANT_CLASSES)
 
 
 def test_worker_suppresses_nothing() -> None:
-    """The worker wire must not move: it already ships all 27 strings."""
+    """The worker wire must not move: it already ships every class's string
+    (28 since BL-165 AP-3 added capability_not_granted)."""
     assert failure_emission_policy(WORKER_PROJECTION).remediation_suppressed_classes == frozenset()
     for fc in FailureClass:
         assert remediation_for(WORKER_PROJECTION, fc.value) == canonical_remediation(
@@ -463,3 +465,20 @@ def test_edit_surface_reasons_did_not_enter_the_closed_taxonomy() -> None:
     class_values = {fc.value for fc in FailureClass}
     for reason in fileops.FAILURE_REASONS:
         assert reason.name not in class_values
+
+
+# BL-165 AP-3 (OD3): the capability gate's grant refusal
+
+
+def test_capability_not_granted_is_a_task_terminal_denial() -> None:
+    fc = FailureClass.CAPABILITY_NOT_GRANTED.value
+    assert fc == "capability_not_granted"
+    assert canonical_outcome(fc) == Outcome.DENIED.value
+    assert canonical_terminal_scope(fc) == TerminalScope.TASK.value
+    assert "Stop and report" in canonical_remediation(fc)
+    assert issue_code_and_class(fc) == ("access.capability_not_granted", "access")
+
+
+@pytest.mark.parametrize("reason", ["cluster_not_granted", "cluster_not_granted: file_access/write"])
+def test_cluster_not_granted_maps_to_capability_not_granted(reason) -> None:
+    assert failure_class_for_denied_reason(reason) == FailureClass.CAPABILITY_NOT_GRANTED.value

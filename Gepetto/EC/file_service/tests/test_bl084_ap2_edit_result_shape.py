@@ -121,7 +121,7 @@ class TestDiffCap:
         assert bounds.DEFAULT_BYTE_CEILING >= 32 * 1024 * 1024
 
     def test_no_limits_object_takes_the_ceiling_rather_than_no_cap(self):
-        """get_client_limits returns None for an unknown/unoccupied slot.
+        """No limits object (no Permit limits reached the shaping step).
         Fail-closed: absent budget means the ceiling, never 'uncapped'."""
         diff = "z" * 200
         shaped = shape_edit_result(_edit_result(diff), None)
@@ -325,8 +325,7 @@ class TestHttpEditResultShape:
             activate=[
                 SlotActivation(
                     slot="internal_0",
-                    read_auto_approve=True,
-                    write_auto_approve=True,
+                    grants={"file_access": {"read": "auto", "write": "auto"}},
                 ),
             ],
             filename="governance.db",

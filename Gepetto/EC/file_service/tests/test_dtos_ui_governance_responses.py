@@ -1,13 +1,13 @@
 """Tests for the S1 governance response wrapper DTOs.
 
-The four top-level wrappers are the DTO discipline-hook surface for
-the four /ops/clients/* endpoints. The two inner helpers
-(GovernanceClientUpdateEcho, WorkspaceRootChangeResult) are not in the
-hook allowlist but participate in the wrapper schemas.
+The five top-level wrappers are the DTO discipline-hook surface for
+the five /ops/clients/* endpoints. The inner helpers (GrantVocabularyDTO,
+GrantChangeEcho, WorkspaceRootChangeResult) are not in the hook allowlist
+but participate in the wrapper schemas.
 
-extra="forbid" applies to all six DTOs: domain-to-DTO drift (e.g. a
-new field appearing in apply_workspace_root_change_for_client's return
-dict) raises rather than silently dropping or echoing.
+extra="forbid" applies to every wrapper and helper: domain-to-DTO drift
+(e.g. a new field appearing in apply_workspace_root_change_for_client's
+return dict) raises rather than silently dropping or echoing.
 """
 
 import pytest
@@ -16,8 +16,10 @@ from pydantic import ValidationError
 from Gepetto.EC.file_service.dtos.ui.governance import (
     GovernanceClientDTO,
     GovernanceClientListResponse,
-    GovernanceClientUpdateEcho,
-    GovernanceClientUpdateResponse,
+    GovernanceGrantRevokeResponse,
+    GovernanceGrantUpdateResponse,
+    GrantChangeEcho,
+    GrantVocabularyDTO,
     WorkspaceRootChangePreviewDTO,
     WorkspaceRootChangePreviewResponse,
     WorkspaceRootChangeResponse,
@@ -31,10 +33,19 @@ def _client_dto(client_id: str = "external_1", bound: bool = True) -> Governance
         display_name="Claude (MCP)" if bound else None,
         client_type="external",
         visible_in_ui=True,
-        read_auto_approve=True,
-        write_auto_approve=False,
+        grants={"file_access": {"read": "auto", "write": "confirmation"}},
         workspace_root="D:\\Lab" if bound else None,
     )
+
+
+def _vocabulary() -> GrantVocabularyDTO:
+    return GrantVocabularyDTO(
+        clusters={"file_access": ["read", "write"]},
+        modes=["auto", "session", "confirmation"],
+    )
+
+
+_GRANTS = {"file_access": {"read": "session", "write": "auto"}}
 
 
 def _result_payload() -> dict:
@@ -63,29 +74,42 @@ def _preview_dto() -> WorkspaceRootChangePreviewDTO:
     )
 
 
-class TestGovernanceClientUpdateEcho:
-    """Inner echo DTO returned by PUT /ops/clients/{slot_id}; both fields default to None."""
+class TestGrantChangeEcho:
+    """Inner echo of one grant change; mode is None on a revoke."""
 
-    def test_construction_with_both_fields(self):
-        echo = GovernanceClientUpdateEcho(
-            read_auto_approve=True,
-            write_auto_approve=False,
-        )
-        assert echo.read_auto_approve is True
-        assert echo.write_auto_approve is False
+    def test_construction_with_mode(self):
+        echo = GrantChangeEcho(cluster="file_access", kind="write", mode="auto")
+        assert echo.model_dump() == {"cluster": "file_access", "kind": "write", "mode": "auto"}
 
-    def test_construction_empty_defaults_to_none(self):
-        """Both fields default to None; the endpoint enforces at-least-one upstream."""
-        echo = GovernanceClientUpdateEcho()
-        assert echo.read_auto_approve is None
-        assert echo.write_auto_approve is None
+    def test_mode_defaults_to_none(self):
+        """A revoke echoes the pair without a mode."""
+        echo = GrantChangeEcho(cluster="file_access", kind="read")
+        assert echo.mode is None
+
+    def test_pair_is_required(self):
+        with pytest.raises(ValidationError):
+            GrantChangeEcho(cluster="file_access")
 
     def test_extra_field_rejected(self):
         with pytest.raises(ValidationError):
-            GovernanceClientUpdateEcho(
-                read_auto_approve=True,
-                rogue_field="should_fail",
-            )
+            GrantChangeEcho(cluster="file_access", kind="read", rogue_field="should_fail")
+
+
+class TestGrantVocabularyDTO:
+    """What can be granted: declared clusters -> kinds, and the modes."""
+
+    def test_construction(self):
+        vocab = _vocabulary()
+        assert vocab.clusters == {"file_access": ["read", "write"]}
+        assert vocab.modes == ["auto", "session", "confirmation"]
+
+    def test_examples_validate(self):
+        for example in GrantVocabularyDTO.model_config["json_schema_extra"]["examples"]:
+            GrantVocabularyDTO.model_validate(example)
+
+    def test_extra_field_rejected(self):
+        with pytest.raises(ValidationError):
+            GrantVocabularyDTO(clusters={}, modes=[], rogue="drift")
 
 
 class TestWorkspaceRootChangeResult:
@@ -134,30 +158,44 @@ class TestWorkspaceRootChangeResult:
 
 
 class TestGovernanceClientListResponse:
-    """GET /ops/clients response wrapper. status='success', clients[] of GovernanceClientDTO."""
+    """GET /ops/clients response wrapper. status='success', clients[] of
+    GovernanceClientDTO, plus the grant vocabulary."""
 
     def test_construction_with_clients_list(self):
         resp = GovernanceClientListResponse(
             status="success",
             clients=[_client_dto("external_1"), _client_dto("external_2")],
+            grant_vocabulary=_vocabulary(),
         )
         assert resp.status == "success"
         assert len(resp.clients) == 2
         assert resp.clients[0].client_id == "external_1"
+        assert resp.clients[0].grants == {
+            "file_access": {"read": "auto", "write": "confirmation"}
+        }
 
     def test_empty_list_accepted(self):
-        resp = GovernanceClientListResponse(status="success", clients=[])
+        resp = GovernanceClientListResponse(
+            status="success", clients=[], grant_vocabulary=_vocabulary()
+        )
         assert resp.clients == []
+
+    def test_grant_vocabulary_is_required(self):
+        with pytest.raises(ValidationError):
+            GovernanceClientListResponse(status="success", clients=[])
 
     def test_status_must_be_success(self):
         with pytest.raises(ValidationError):
-            GovernanceClientListResponse(status="error", clients=[])
+            GovernanceClientListResponse(
+                status="error", clients=[], grant_vocabulary=_vocabulary()
+            )
 
     def test_is_bound_serialised_in_dump(self):
         """GovernanceClientDTO.is_bound (computed_field) propagates through the list response in model_dump()."""
         resp = GovernanceClientListResponse(
             status="success",
             clients=[_client_dto("external_1", bound=True), _client_dto("external_3", bound=False)],
+            grant_vocabulary=_vocabulary(),
         )
         dumped = resp.model_dump()
         assert dumped["clients"][0]["is_bound"] is True
@@ -168,47 +206,86 @@ class TestGovernanceClientListResponse:
             GovernanceClientListResponse(
                 status="success",
                 clients=[],
+                grant_vocabulary=_vocabulary(),
                 rogue="drift",
             )
 
 
-class TestGovernanceClientUpdateResponse:
-    """PUT /ops/clients/{slot_id} response wrapper. Carries the inner UpdateEcho."""
+class TestGovernanceGrantUpdateResponse:
+    """PUT /ops/clients/{slot_id}/grants response wrapper."""
 
-    def test_construction_with_echo(self):
-        resp = GovernanceClientUpdateResponse(
+    def test_construction_and_dump_shape(self):
+        resp = GovernanceGrantUpdateResponse(
             status="success",
             slot_id="internal_2",
-            updated=GovernanceClientUpdateEcho(
-                read_auto_approve=True,
-                write_auto_approve=True,
-            ),
+            updated=GrantChangeEcho(cluster="file_access", kind="write", mode="auto"),
+            grants=_GRANTS,
+            pending_remaining_manual=2,
         )
-        assert resp.slot_id == "internal_2"
-        assert resp.updated.read_auto_approve is True
-
-    def test_updated_dict_shape_in_dump(self):
-        """updated serializes as the {read_auto_approve, write_auto_approve} dict (HTTP body shape)."""
-        resp = GovernanceClientUpdateResponse(
-            status="success",
-            slot_id="internal_2",
-            updated=GovernanceClientUpdateEcho(
-                read_auto_approve=True,
-                write_auto_approve=True,
-            ),
-        )
-        dumped = resp.model_dump()
-        assert dumped["updated"] == {
-            "read_auto_approve": True,
-            "write_auto_approve": True,
+        assert resp.model_dump() == {
+            "status": "success",
+            "slot_id": "internal_2",
+            "updated": {"cluster": "file_access", "kind": "write", "mode": "auto"},
+            "grants": _GRANTS,
+            "pending_remaining_manual": 2,
         }
+
+    def test_pending_remaining_defaults_to_none(self):
+        resp = GovernanceGrantUpdateResponse(
+            status="success",
+            slot_id="internal_2",
+            updated=GrantChangeEcho(cluster="file_access", kind="read", mode="auto"),
+            grants=_GRANTS,
+        )
+        assert resp.pending_remaining_manual is None
 
     def test_extra_field_rejected(self):
         with pytest.raises(ValidationError):
-            GovernanceClientUpdateResponse(
+            GovernanceGrantUpdateResponse(
                 status="success",
                 slot_id="internal_2",
-                updated=GovernanceClientUpdateEcho(read_auto_approve=True),
+                updated=GrantChangeEcho(cluster="file_access", kind="read", mode="auto"),
+                grants=_GRANTS,
+                rogue="drift",
+            )
+
+
+class TestGovernanceGrantRevokeResponse:
+    """DELETE /ops/clients/{slot_id}/grants/{cluster}/{kind} response wrapper."""
+
+    def test_construction_and_dump_shape(self):
+        resp = GovernanceGrantRevokeResponse(
+            status="success",
+            slot_id="internal_2",
+            updated=GrantChangeEcho(cluster="file_access", kind="write"),
+            revoked=True,
+            grants={"file_access": {"read": "session"}},
+        )
+        assert resp.model_dump() == {
+            "status": "success",
+            "slot_id": "internal_2",
+            "updated": {"cluster": "file_access", "kind": "write", "mode": None},
+            "revoked": True,
+            "grants": {"file_access": {"read": "session"}},
+        }
+
+    def test_revoked_is_required(self):
+        with pytest.raises(ValidationError):
+            GovernanceGrantRevokeResponse(
+                status="success",
+                slot_id="internal_2",
+                updated=GrantChangeEcho(cluster="file_access", kind="write"),
+                grants={},
+            )
+
+    def test_extra_field_rejected(self):
+        with pytest.raises(ValidationError):
+            GovernanceGrantRevokeResponse(
+                status="success",
+                slot_id="internal_2",
+                updated=GrantChangeEcho(cluster="file_access", kind="write"),
+                revoked=False,
+                grants={},
                 rogue="drift",
             )
 

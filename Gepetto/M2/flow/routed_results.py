@@ -4,7 +4,7 @@ The OperationRouter returns one of three transport-neutral DTOs
 (RoutedReadResult / RoutedWriteResult / RoutedPollResult). This module
 holds those DTOs, the outcome literals they are annotated with, the
 module-private failure-class / reason vocabulary, and the two builders
-(_diagnostics_from_decision, _normalize_read_result) that shape upstream
+(governance_diagnostics, _normalize_read_result) that shape upstream
 output into the DTO surface. Split out of operation_router.py to separate
 the result contract from the dispatch engine.
 """
@@ -15,10 +15,15 @@ from dataclasses import dataclass, field
 from typing import Any, Literal, Optional
 
 from Gepetto.EC.contracts.governance_diagnostics import GovernanceWrapper
-from Gepetto.EC.file_service.access_service import AccessDecision
+from Gepetto.EC.contracts.governance_vocab import (
+    ApprovalMode,
+    ApprovalOutcome,
+    RequestedPathKind,
+)
+from Gepetto.EC.contracts.tool_failure_contract import FailureClass
 
 # Outcome literals (router-public). Distinct from OperationResult.outcome
-# (Hub state) and AccessDecision.status (policy decision). Deliberately three
+# (Hub state) and the capability gate's status (policy decision). Deliberately three
 # separate literals, not one union: Read excludes pending_confirmation
 # (confirmation is write-only), Write excludes session_required, and Poll is
 # the terminal union of both. Merging would forfeit per-operation type-safety.
@@ -52,14 +57,12 @@ entitlement token, not an operation cache)."""
 # against typo-drift across the test surface.
 _FC_ACTION_PARAM_MISMATCH = "action_param_mismatch"
 _FC_UNSUPPORTED_ACTION = "unsupported_action"
-_FC_S1_UNAVAILABLE = "s1_unavailable"
-"""External failure class for any AccessService decision-path failure,
-including in-process exceptions. Name reflects external-facing semantics,
-not transport state."""
+_FC_S1_UNAVAILABLE = FailureClass.S1_UNAVAILABLE.value
+"""External failure class for any decision-path failure (gate or containment),
+including in-process exceptions. The one definition is the FailureClass
+member; this alias only names it for the router."""
 _FC_UNEXPECTED_PENDING_ON_READ = "unexpected_pending_on_read"
 _FC_UNEXPECTED_SESSION_REQUIRED_ON_WRITE = "unexpected_session_required_on_write"
-_FC_ACCESS_DECISION_ERROR = "access_decision_error"
-_FC_LIMITS_UNAVAILABLE = "limits_unavailable"
 _FC_HASH_UNAVAILABLE = "hash_unavailable"
 _FC_HUB_UNAVAILABLE = "hub_unavailable"
 _FC_EDIT_VALIDATION_FAILED = "edit_validation_failed"
@@ -95,8 +98,8 @@ class RoutedReadResult:
       - diagnostics: governance/boundary explanation (resolved_path,
                      approval_mode, approval_outcome, ...)
       - meta:        flow control fields for adapter steering (e.g.
-                     session_required propagates the AccessDecision.meta
-                     payload here so the adapter can surface request
+                     session_required propagates the gate's session
+                     request payload here so the adapter can surface request
                      state to clients)
     """
     outcome: ReadOutcome
@@ -216,18 +219,31 @@ class RoutedPollResult:
         return out
 
 
-def _diagnostics_from_decision(decision: AccessDecision) -> dict[str, Any]:
-    """Build the adapter-consumable diagnostics dict from an AccessDecision.
-
-    Constructs the typed ``GovernanceWrapper`` from the decision
-    and serialises it — the wrapper's field list is the SSoT, replacing the
-    retired stringly-typed frozenset. This builder is the sole producer of the
-    diagnostic surface: the HTTP renderers (http_common.routed_*_to_http)
-    flatten routed.diagnostics verbatim, so the router code-path and the HTTP
-    path expose identical diagnostic fields. client_id is emitted only when
-    present (not None) — preserved by ``GovernanceWrapper.to_diagnostics``.
-    """
-    return GovernanceWrapper.from_decision(decision).to_diagnostics()
+def governance_diagnostics(
+    *,
+    client_id: Optional[str],
+    approval_mode: Optional[str],
+    approval_outcome: Optional[str],
+    resolved_path: Optional[str] = None,
+    client_workspace_root: Optional[str] = None,
+    requested_path_kind: Optional[str] = None,
+) -> dict[str, Any]:
+    """The diagnostics dict from primitive values (the capability gate carries
+    the governance_vocab string values; the containment step the paths). The
+    wire literals are the enum values, so the projection is byte-identical."""
+    return GovernanceWrapper(
+        resolved_path=resolved_path,
+        client_workspace_root=client_workspace_root,
+        requested_path_kind=(
+            RequestedPathKind(requested_path_kind)
+            if requested_path_kind is not None else None
+        ),
+        approval_mode=ApprovalMode(approval_mode) if approval_mode is not None else None,
+        approval_outcome=(
+            ApprovalOutcome(approval_outcome) if approval_outcome is not None else None
+        ),
+        client_id=client_id,
+    ).to_diagnostics()
 
 
 def batch_preflight_body(pre: dict[str, Any]) -> Optional[dict[str, Any]]:

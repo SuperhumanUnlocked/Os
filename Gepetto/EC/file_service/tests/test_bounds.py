@@ -49,8 +49,7 @@ def http_client():
             SlotActivation(
                 slot="internal_2",
                 display_name="Spark",
-                read_auto_approve=True,
-                write_auto_approve=False,
+                grants={"file_access": {"read": "auto", "write": "confirmation"}},
             ),
         ],
         filename="governance.db",

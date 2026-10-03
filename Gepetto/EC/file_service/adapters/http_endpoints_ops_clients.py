@@ -1,12 +1,13 @@
-"""HTTP router for /ops/clients/* — list slots, set per-slot auto-approve
-flags + workspace_root.
+"""HTTP router for /ops/clients/* — list slots, set/revoke per-slot capability
+grants (BL-165: ``{cluster: {kind: mode}}``) + workspace_root.
 
-Auth: extract_and_validate_ops_client. Source: MK/governance.db —
-mk_store (read), GovernanceTooling (write); legacy clients.yaml +
-access.db.client_settings not consulted.
+Auth: extract_and_validate_ops_client; slot identity through the capability
+gate (``operation_router.identity``). Source: MK/governance.db — mk_store
+(read), GovernanceTooling (write, audited with the caller as actor). What can
+be granted is the gate's declaration (``operation_router.grant_vocabulary``),
+so a request naming an undeclared cluster/kind or an unknown mode is a 400
+before any write.
 """
-
-from typing import Optional
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
@@ -17,26 +18,29 @@ from Gepetto.EC.file_service.adapters.http_common import extract_and_validate_op
 from Gepetto.EC.file_service.dtos.ui.governance import (
     GovernanceClientDTO,
     GovernanceClientListResponse,
-    GovernanceClientUpdateEcho,
-    GovernanceClientUpdateResponse,
+    GovernanceGrantRevokeResponse,
+    GovernanceGrantUpdateResponse,
+    GrantChangeEcho,
+    GrantVocabularyDTO,
     WorkspaceRootChangePreviewResponse,
     WorkspaceRootChangeResponse,
     WorkspaceRootChangeResult,
 )
-from Gepetto.MK.governance.tooling import GovernanceTooling
+from Gepetto.MK.governance.tooling import GovernanceTooling, TopologyError
 from Gepetto.persistence.db_registry import make_auto_snapshot_hook
 
 router = APIRouter(prefix="/ops/clients")
 
 
-class UpdateClientSettingsRequest(BaseModel):
-    """Request body for PUT /ops/clients/{slot_id}.
+class SetGrantRequest(BaseModel):
+    """Request body for PUT /ops/clients/{slot_id}/grants: one grant.
 
-    Both fields are optional; at least one must be present (enforced by
-    GovernanceTooling.set_approval, which rejects all-None).
+    ``cluster``/``kind`` must be a pair the capability gate declares and
+    ``mode`` one of its grant modes (validated by the endpoint, 400 otherwise).
     """
-    read_auto_approve: Optional[bool] = None
-    write_auto_approve: Optional[bool] = None
+    cluster: str
+    kind: str
+    mode: str
 
 
 class UpdateWorkspaceRootRequest(BaseModel):
@@ -48,12 +52,75 @@ class UpdateWorkspaceRootRequest(BaseModel):
     workspace_root: str
 
 
+def _occupied_slot(request: Request, slot_id: str):
+    """The slot's client snapshot through the capability gate's identity check
+    (BL-165): 404 for an unknown slot, 409 for an unoccupied one."""
+    target = request.app.state.operation_router.identity(slot_id)
+    if getattr(target, "status", None) != "denied":
+        return target, None
+    if target.reason.value == "unknown_client":
+        return None, JSONResponse(
+            status_code=404,
+            content={
+                "status": "error",
+                "error": f"Slot '{slot_id}' is not a valid governance slot",
+            },
+        )
+    return None, JSONResponse(
+        status_code=409,
+        content={
+            "status": "error",
+            "error": f"Slot '{slot_id}' is unoccupied (no display_name)",
+        },
+    )
+
+
+def _grant_error(error: str, message: str) -> JSONResponse:
+    return JSONResponse(
+        status_code=400,
+        content={"status": "error", "error": error, "message": message},
+    )
+
+
+def _undeclared_pair(vocabulary: dict, cluster: str, kind: str):
+    """400 unless ``cluster``/``kind`` is a pair the gate declares."""
+    clusters = vocabulary["clusters"]
+    if cluster not in clusters:
+        return _grant_error(
+            "undeclared_cluster",
+            f"cluster {cluster!r} is not declared (declared: {sorted(clusters)})",
+        )
+    if kind not in clusters[cluster]:
+        return _grant_error(
+            "undeclared_kind",
+            f"kind {kind!r} is not declared for cluster {cluster!r} "
+            f"(declared: {list(clusters[cluster])})",
+        )
+    return None
+
+
+def _tooling(svc) -> GovernanceTooling:
+    """The sole governance.db writer, with the auto-snapshot hook."""
+    return GovernanceTooling(
+        svc.mk_db_path,
+        snapshot_hook=make_auto_snapshot_hook("governance", svc.mk_db_path),
+    )
+
+
+def _current_grants(request: Request, slot_id: str) -> dict:
+    """The slot's grant map after a write, re-read through the gate's identity
+    (the slot was occupied a moment ago; a vanished slot reports no grants)."""
+    client = request.app.state.operation_router.identity(slot_id)
+    grants = getattr(client, "grants", None) or {}
+    return {cluster: dict(kinds) for cluster, kinds in grants.items()}
+
+
 def _client_to_dto(client) -> GovernanceClientDTO:
     """Project an MKStore.Client dataclass to the UI DTO.
 
     Returns the curated :class:`GovernanceClientDTO` shape: identity +
-    trust + boundary + computed ``is_bound``. Runtime/profile and the
-    legacy ``*_authorized`` fields are intentionally omitted — those
+    capability grants + boundary + computed ``is_bound``. Runtime/profile
+    and the legacy ``*_authorized`` fields are intentionally omitted — those
     belong to other domains and do not pass through this governance
     surface.
     """
@@ -62,8 +129,7 @@ def _client_to_dto(client) -> GovernanceClientDTO:
         display_name=client.display_name,
         client_type=client.client_type,
         visible_in_ui=client.visible_in_ui,
-        read_auto_approve=client.read_auto_approve,
-        write_auto_approve=client.write_auto_approve,
+        grants={cluster: dict(kinds) for cluster, kinds in client.grants.items()},
         workspace_root=client.workspace_root,
     )
 
@@ -72,7 +138,8 @@ def _client_to_dto(client) -> GovernanceClientDTO:
 async def get_client_settings(request: Request):
     """List all 7 governance slots — no filter (the caller is already
     governance-authorized). Empty/reserved slots are included so the UI
-    can show them as adoptable placeholders.
+    can show them as adoptable placeholders. ``grant_vocabulary`` carries
+    the declared clusters/kinds and grant modes the UI renders from.
     """
     client_id, error_resp = extract_and_validate_ops_client(request)
     if error_resp:
@@ -81,24 +148,31 @@ async def get_client_settings(request: Request):
     svc = request.app.state.access_service
     clients = [_client_to_dto(c) for c in svc.mk_store.list_clients()]
 
+    vocabulary = request.app.state.operation_router.grant_vocabulary()
+
     return GovernanceClientListResponse(
         status="success",
         clients=clients,
+        grant_vocabulary=GrantVocabularyDTO(
+            clusters={c: list(k) for c, k in vocabulary["clusters"].items()},
+            modes=list(vocabulary["modes"]),
+        ),
     )
 
 
-@router.put("/{slot_id}", response_model=GovernanceClientUpdateResponse)
-async def update_client_settings(
+@router.put("/{slot_id}/grants", response_model=GovernanceGrantUpdateResponse)
+async def set_client_grant(
     slot_id: str,
-    req: UpdateClientSettingsRequest,
-    request: Request
+    req: SetGrantRequest,
+    request: Request,
 ):
-    """Update read/write auto-approve flags for a governance slot.
+    """Set one capability grant ``{cluster, kind, mode}`` for a governance slot
+    (replacing that pair's mode; other grants untouched).
 
     Applies to new operations only. The audited actor is the caller
     (X-Access-Client-Id), not the modified slot. Endpoint-specific codes:
-    404 unknown slot, 409 unoccupied slot (display_name NULL), 400 all-None
-    payload. Shared auth codes via extract_and_validate_ops_client.
+    404 unknown slot, 409 unoccupied slot, 400 undeclared cluster/kind or an
+    unknown mode. Shared auth codes via extract_and_validate_ops_client.
     """
     client_id, error_resp = extract_and_validate_ops_client(request)
     if error_resp:
@@ -106,68 +180,93 @@ async def update_client_settings(
 
     svc = request.app.state.access_service
 
-    # precondition for set_approval
-    target = svc.mk_store.get_client(slot_id)
-    if target is None:
-        return JSONResponse(
-            status_code=404,
-            content={
-                "status": "error",
-                "error": f"Slot '{slot_id}' is not a valid governance slot"
-            }
-        )
-    if target.display_name is None:
-        return JSONResponse(
-            status_code=409,
-            content={
-                "status": "error",
-                "error": f"Slot '{slot_id}' is unoccupied (no display_name)"
-            }
+    target, error_resp = _occupied_slot(request, slot_id)
+    if error_resp:
+        return error_resp
+
+    vocabulary = request.app.state.operation_router.grant_vocabulary()
+    error_resp = _undeclared_pair(vocabulary, req.cluster, req.kind)
+    if error_resp:
+        return error_resp
+    if req.mode not in vocabulary["modes"]:
+        return _grant_error(
+            "invalid_grant_mode",
+            f"mode {req.mode!r} is not a grant mode (modes: {list(vocabulary['modes'])})",
         )
 
-    # Reject all-None payloads with a clear 400 (mirrors GovernanceTooling
-    # contract: ValueError on all-None becomes a 500 otherwise).
-    if req.read_auto_approve is None and req.write_auto_approve is None:
-        return JSONResponse(
-            status_code=400,
-            content={
-                "status": "error",
-                "error": "At least one of read_auto_approve or write_auto_approve must be provided"
-            }
+    try:
+        _tooling(svc).set_grant(
+            slot_id, req.cluster, req.kind, req.mode, actor=client_id
         )
+    except ValueError as e:
+        return _grant_error("invalid_grant", str(e))
 
-    # Apply update via the sole writer for governance.db.
-    tooling = GovernanceTooling(
-        svc.mk_db_path,
-        snapshot_hook=make_auto_snapshot_hook("governance", svc.mk_db_path),
-    )
-    tooling.set_approval(
-        slot_id,
-        read=req.read_auto_approve,
-        write=req.write_auto_approve,
-        actor=client_id,
-    )
-
-    # on a write->ON flip only, surface how many of this
-    # client's write requests are STILL pending (manual). The flip is a
-    # birth-gate change and deliberately does NOT touch these rows; this count
-    # closes the "feels inert" gap without any bulk-execute. In-domain read via
-    # the AccessService's own ConfirmationHub (status=='pending' only; approved
-    # rows are already executing). None on write-OFF / read-only changes.
+    # A write grant set to auto is a birth-gate change: this client's write
+    # requests that are STILL pending stay manual (never bulk-executed). The
+    # count closes the "feels inert" gap. In-domain read via the
+    # AccessService's own ConfirmationHub (status=='pending' only; approved
+    # rows are already executing). None for every other change.
     pending_remaining_manual = None
-    if req.write_auto_approve is True:
+    if req.kind == "write" and req.mode == "auto":
         pending_remaining_manual = len(
             svc.confirmation_hub.get_pending_requests(client_id=slot_id)
         )
 
-    return GovernanceClientUpdateResponse(
+    return GovernanceGrantUpdateResponse(
         status="success",
         slot_id=slot_id,
-        updated=GovernanceClientUpdateEcho(
-            read_auto_approve=req.read_auto_approve,
-            write_auto_approve=req.write_auto_approve,
-        ),
+        updated=GrantChangeEcho(cluster=req.cluster, kind=req.kind, mode=req.mode),
+        grants=_current_grants(request, slot_id),
         pending_remaining_manual=pending_remaining_manual,
+    )
+
+
+@router.delete(
+    "/{slot_id}/grants/{cluster}/{kind}",
+    response_model=GovernanceGrantRevokeResponse,
+)
+async def revoke_client_grant(
+    slot_id: str,
+    cluster: str,
+    kind: str,
+    request: Request,
+):
+    """Revoke one capability grant (the pair becomes "not granted").
+
+    Idempotent: revoking an absent grant answers ``revoked: false`` without a
+    write. Endpoint-specific codes: 404 unknown slot, 409 unoccupied slot or
+    the bootstrap-protected slot (its grants can be re-moded, not revoked),
+    400 undeclared cluster/kind. Audited with the caller as actor.
+    """
+    client_id, error_resp = extract_and_validate_ops_client(request)
+    if error_resp:
+        return error_resp
+
+    svc = request.app.state.access_service
+
+    target, error_resp = _occupied_slot(request, slot_id)
+    if error_resp:
+        return error_resp
+
+    vocabulary = request.app.state.operation_router.grant_vocabulary()
+    error_resp = _undeclared_pair(vocabulary, cluster, kind)
+    if error_resp:
+        return error_resp
+
+    try:
+        revoked = _tooling(svc).revoke_grant(slot_id, cluster, kind, actor=client_id)
+    except TopologyError as e:
+        return JSONResponse(
+            status_code=409,
+            content={"status": "error", "error": "grant_revoke_refused", "message": str(e)},
+        )
+
+    return GovernanceGrantRevokeResponse(
+        status="success",
+        slot_id=slot_id,
+        updated=GrantChangeEcho(cluster=cluster, kind=kind),
+        revoked=revoked,
+        grants=_current_grants(request, slot_id),
     )
 
 
@@ -194,23 +293,9 @@ async def update_workspace_root(
 
     svc = request.app.state.access_service
 
-    target = svc.mk_store.get_client(slot_id)
-    if target is None:
-        return JSONResponse(
-            status_code=404,
-            content={
-                "status": "error",
-                "error": f"Slot '{slot_id}' is not a valid governance slot",
-            },
-        )
-    if target.display_name is None:
-        return JSONResponse(
-            status_code=409,
-            content={
-                "status": "error",
-                "error": f"Slot '{slot_id}' is unoccupied (no display_name)",
-            },
-        )
+    target, error_resp = _occupied_slot(request, slot_id)
+    if error_resp:
+        return error_resp
 
     # explicit 400 here; else set_workspace_root raises ValueError -> 500
     if not req.workspace_root or not req.workspace_root.strip():
@@ -226,7 +311,7 @@ async def update_workspace_root(
     # Validation runs BEFORE any side-effect, so a 400 leaves state untouched.
     try:
         result = svc.apply_workspace_root_change_for_client(
-            slot_id,
+            target,
             req.workspace_root,
             actor=client_id,
             correlation_id=request.state.request_id,
@@ -268,23 +353,9 @@ async def preview_workspace_root(
 
     svc = request.app.state.access_service
 
-    target = svc.mk_store.get_client(slot_id)
-    if target is None:
-        return JSONResponse(
-            status_code=404,
-            content={
-                "status": "error",
-                "error": f"Slot '{slot_id}' is not a valid governance slot",
-            },
-        )
-    if target.display_name is None:
-        return JSONResponse(
-            status_code=409,
-            content={
-                "status": "error",
-                "error": f"Slot '{slot_id}' is unoccupied (no display_name)",
-            },
-        )
+    target, error_resp = _occupied_slot(request, slot_id)
+    if error_resp:
+        return error_resp
 
     if not req.workspace_root or not req.workspace_root.strip():
         return JSONResponse(
@@ -296,7 +367,7 @@ async def preview_workspace_root(
         )
 
     preview_dto = svc.preview_workspace_root_change_for_client(
-        slot_id,
+        target,
         req.workspace_root,
     )
 

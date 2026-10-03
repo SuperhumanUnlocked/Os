@@ -6,8 +6,6 @@
       "worker": false,
       "governance": true,
       "registry": true,
-      "read_auto_approve": false,
-      "write_auto_approve": false,
       "grants": {
         "file_access": {
           "read": "session",
@@ -20,8 +18,6 @@
       "worker": true,
       "governance": false,
       "registry": false,
-      "read_auto_approve": false,
-      "write_auto_approve": false,
       "grants": {
         "file_access": {
           "read": "session",
@@ -34,8 +30,6 @@
       "worker": false,
       "governance": false,
       "registry": false,
-      "read_auto_approve": false,
-      "write_auto_approve": false,
       "grants": {
         "file_access": {
           "read": "session",

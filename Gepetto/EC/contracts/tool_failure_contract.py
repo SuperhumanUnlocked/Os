@@ -65,6 +65,11 @@ class FailureClass(str, Enum):
     OWNERSHIP_VIOLATION = "ownership_violation"
     # Boundary -- outcome=denied, terminal_scope=call
     WORKSPACE_BOUNDARY_VIOLATION = "workspace_boundary_violation"
+    # Governance -- outcome=denied, terminal_scope=task (BL-165 OD3). The
+    # client holds no grant for the capability's cluster/kind
+    # (wire reason `cluster_not_granted`). No call shape can fix it; only a
+    # provisioning change can, so the task stops.
+    CAPABILITY_NOT_GRANTED = "capability_not_granted"
     # Not-found, in-root -- outcome=error
     FILE_NOT_FOUND = "file_not_found"
     # Directory-target sibling of FILE_NOT_FOUND: list/tree/search_content
@@ -102,7 +107,6 @@ class FailureClass(str, Enum):
     # Transient -- outcome=error, terminal_scope=none
     S1_UNAVAILABLE = "s1_unavailable"
     HUB_UNAVAILABLE = "hub_unavailable"
-    LIMITS_UNAVAILABLE = "limits_unavailable"
     HASH_UNAVAILABLE = "hash_unavailable"
     TOOL_TIMEOUT = "tool_timeout"
     # Approval-timeout -- outcome=error, terminal_scope=task. The operator did
@@ -124,13 +128,20 @@ _REJECTED_CLASSES: frozenset[str] = frozenset({
 })
 
 
+# Denied family: boundary and governance refusals.
+_DENIED_CLASSES: frozenset[str] = frozenset({
+    FailureClass.WORKSPACE_BOUNDARY_VIOLATION.value,
+    FailureClass.CAPABILITY_NOT_GRANTED.value,
+})
+
+
 def canonical_outcome(failure_class: str) -> str:
     """Single-source failure_class -> outcome projection. `denied` is reserved
     for boundary/governance refusals and `rejected` for operator/workspace-
     change refusals; every other class resolves to `error`."""
     if failure_class in _REJECTED_CLASSES:
         return Outcome.REJECTED.value
-    if failure_class == FailureClass.WORKSPACE_BOUNDARY_VIOLATION.value:
+    if failure_class in _DENIED_CLASSES:
         return Outcome.DENIED.value
     return Outcome.ERROR.value
 
@@ -138,7 +149,6 @@ def canonical_outcome(failure_class: str) -> str:
 _TRANSIENT_CLASSES: frozenset[str] = frozenset({
     FailureClass.S1_UNAVAILABLE.value,
     FailureClass.HUB_UNAVAILABLE.value,
-    FailureClass.LIMITS_UNAVAILABLE.value,
     FailureClass.HASH_UNAVAILABLE.value,
     FailureClass.TOOL_TIMEOUT.value,
 })
@@ -152,6 +162,12 @@ _TASK_TERMINAL_ERROR_CLASSES: frozenset[str] = frozenset({
     FailureClass.APPROVAL_TIMEOUT.value,
 })
 
+# Task-terminal *denials*: a governance refusal no retry or call change can
+# lift (BL-165 OD3). `denied` outcome, `task` scope.
+_TASK_TERMINAL_DENIED_CLASSES: frozenset[str] = frozenset({
+    FailureClass.CAPABILITY_NOT_GRANTED.value,
+})
+
 
 def canonical_terminal_scope(failure_class: str) -> str:
     """Single-source failure_class -> terminal_scope projection (section 3.5,
@@ -160,7 +176,11 @@ def canonical_terminal_scope(failure_class: str) -> str:
     strike-budget, never the scope itself. Reject classes and task-terminal
     errors (e.g. approval_timeout) end the task; transient classes end nothing;
     every other class ends the single call."""
-    if failure_class in _REJECTED_CLASSES or failure_class in _TASK_TERMINAL_ERROR_CLASSES:
+    if (
+        failure_class in _REJECTED_CLASSES
+        or failure_class in _TASK_TERMINAL_ERROR_CLASSES
+        or failure_class in _TASK_TERMINAL_DENIED_CLASSES
+    ):
         return TerminalScope.TASK.value
     if failure_class in _TRANSIENT_CLASSES:
         return TerminalScope.NONE.value
@@ -190,6 +210,10 @@ _REMEDIATION: dict[str, str] = {
     FailureClass.OWNERSHIP_VIOLATION.value:
         "This request belongs to a different session and cannot be acted on. "
         "Stop and report; do not retry.",
+    # Governance -- denied, terminal_scope=task.
+    FailureClass.CAPABILITY_NOT_GRANTED.value:
+        "This client is not granted this capability. Stop and report; "
+        "retrying or changing the call will not fix this.",
     # Boundary -- denied, terminal_scope=call.
     FailureClass.WORKSPACE_BOUNDARY_VIOLATION.value:
         "The path escapes the workspace root. Retry with a path inside the "
@@ -278,8 +302,6 @@ _REMEDIATION: dict[str, str] = {
         "The file service is temporarily unavailable; retry.",
     FailureClass.HUB_UNAVAILABLE.value:
         "The approval hub is temporarily unavailable; retry.",
-    FailureClass.LIMITS_UNAVAILABLE.value:
-        "The limits service is temporarily unavailable; retry.",
     FailureClass.HASH_UNAVAILABLE.value:
         "The hash service is temporarily unavailable; retry.",
     FailureClass.TOOL_TIMEOUT.value:
@@ -414,6 +436,8 @@ BASE_DENIED_REASON_FAILURE_CLASS_MAP: dict[str, str] = {
     "not_a_file": FailureClass.NOT_A_FILE.value,
     "path_not_found": FailureClass.PATH_NOT_FOUND.value,
     "session_request_recently_denied": FailureClass.SESSION_RECENTLY_DENIED.value,
+    # BL-165 OD3: the capability gate's grant refusal.
+    "cluster_not_granted": FailureClass.CAPABILITY_NOT_GRANTED.value,
 }
 
 
@@ -457,6 +481,7 @@ _ISSUE_TAXONOMY: dict[str, tuple[str, str]] = {
     FailureClass.REJECTED_WORKSPACE_CHANGE.value: ("access.workspace_changed", "access"),
     FailureClass.OWNERSHIP_VIOLATION.value: ("access.ownership_violation", "access"),
     FailureClass.WORKSPACE_BOUNDARY_VIOLATION.value: ("path.outside_workspace", "access"),
+    FailureClass.CAPABILITY_NOT_GRANTED.value: ("access.capability_not_granted", "access"),
     # Not-found.
     FailureClass.FILE_NOT_FOUND.value: ("file.not_found", "not_found"),
     FailureClass.PATH_NOT_FOUND.value: ("path.not_found", "not_found"),
@@ -477,7 +502,6 @@ _ISSUE_TAXONOMY: dict[str, tuple[str, str]] = {
     # Transient.
     FailureClass.S1_UNAVAILABLE.value: ("system.s1_unavailable", "transient"),
     FailureClass.HUB_UNAVAILABLE.value: ("system.hub_unavailable", "transient"),
-    FailureClass.LIMITS_UNAVAILABLE.value: ("system.limits_unavailable", "transient"),
     FailureClass.HASH_UNAVAILABLE.value: ("system.hash_unavailable", "transient"),
     FailureClass.TOOL_TIMEOUT.value: ("system.tool_timeout", "transient"),
     # Approval-timeout + sentinel.

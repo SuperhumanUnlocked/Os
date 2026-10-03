@@ -97,6 +97,7 @@ EXPECTED_M2_IDS = (
     "m2.worker_policy_actions",
     "m2.instance_selection",
     "m2.package_surface",
+    "m2.capability_gate",
 )
 
 
@@ -357,8 +358,9 @@ class TestM2Families:
         # member. Gap closure only -- the boundary is still `complete=False`.
         assert M2_FAMILY_IDS == EXPECTED_M2_IDS
         # Twenty-five since BL-138 AP-3d: `m2.package_surface` closes the mapping
-        # half of the boundary promotion.
-        assert len(M2_FAMILY_IDS) == len(set(M2_FAMILY_IDS)) == 25
+        # half of the boundary promotion. Twenty-six since BL-165 AP-3 WO-3-D1:
+        # `m2.capability_gate`.
+        assert len(M2_FAMILY_IDS) == len(set(M2_FAMILY_IDS)) == 26
         assert all(catalog.family(family_id).owner == "M2" for family_id in M2_FAMILY_IDS)
         assert_catalog_owners(catalog)
 

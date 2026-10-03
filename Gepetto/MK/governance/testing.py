@@ -23,13 +23,14 @@ import sqlite3
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, Optional
+from typing import Iterable, Mapping, Optional
 
 from Gepetto.persistence import connect_read, connect_write
 from Gepetto.persistence.runner import MigrationRunner
 from Gepetto.persistence.seed import apply_seeds
 
 from .identity import BindingKind, BindingSpec, ClientKind, parse_client_kind
+from .models import DEFAULT_GRANTS, grants_to_json
 from .tooling import GovernanceTooling
 
 # ---------------------------------------------------------------------------
@@ -59,8 +60,10 @@ class SlotActivation:
     Field -> setter:
         slot:                  target slot id (one of the 7 fixed ids).
         display_name:          ``set_display_name``.
-        read_auto_approve:     ``set_approval`` (read).
-        write_auto_approve:    ``set_approval`` (write).
+        grants:                ``set_grant`` once per ``{cluster: {kind: mode}}``
+                               entry, overlaid on the slot's current grants
+                               (created/seeded slots start at the R3 default;
+                               nothing is revoked).
         governance_authorized: ``set_authz_flag`` (needed for /ops/* fixtures).
         worker_authorized:     ``set_authz_flag``. The bootstrap-only path
                                (``provision_test_governance_db``) starts all
@@ -73,8 +76,7 @@ class SlotActivation:
 
     slot: str
     display_name: Optional[str] = None
-    read_auto_approve: Optional[bool] = None
-    write_auto_approve: Optional[bool] = None
+    grants: Optional[Mapping[str, Mapping[str, str]]] = None
     governance_authorized: Optional[bool] = None
     worker_authorized: Optional[bool] = None
     workspace_root: Optional[str] = None
@@ -91,8 +93,8 @@ def make_test_governance_db(
     """Build a fresh MK/governance.db under ``tmp_path`` ready for consumption.
 
     Applies every canonical ``migrations/`` migration and every ``seeds/``
-    seed, so the DB is functionally identical to a live ``migrate up`` +
-    ``seed`` for governance — only the target path differs. Seed 001 creates
+    seed, so the DB is functionally identical to a ``migrate up`` + ``seed``
+    for governance — only the target path differs. Seed 001 creates
     the ``internal_0`` bootstrap row; each :class:`SlotActivation` creates its
     client if absent, then sets its occupant fields.
 
@@ -131,7 +133,7 @@ def make_test_governance_db(
         ...         SlotActivation(
         ...             slot="internal_2",
         ...             display_name="Spark",
-        ...             read_auto_approve=True,
+        ...             grants={"file_access": {"read": "auto"}},
         ...         ),
         ...     ],
         ... )
@@ -318,7 +320,7 @@ def _seed_bootstrap_only(db_path: Path, *, actor: str = "seed") -> None:
     The values mirror the ``internal_0`` row in ``seeds/001_all_slots.sql``
     (Bootstrap-Admin: governance+registry authorized, worker NOT authorized
     -- admin interface, not a worker target; ``display_name`` ``'Gepetto_UI'``,
-    ``visible_in_ui=0``). An explicit single-row helper so the
+    ``visible_in_ui=0``, R3 default ``grants``). An explicit single-row helper so the
     seed-independence proof starts bootstrap-only and every subsequent
     ``create_client`` targets a missing client. Single-statement INSERT relies
     on ``connect_write`` autocommit (same contract as GovernanceTooling)."""
@@ -326,13 +328,13 @@ def _seed_bootstrap_only(db_path: Path, *, actor: str = "seed") -> None:
         conn.execute(
             "INSERT INTO clients ("
             "client_id, display_name, client_type, client_kind, visible_in_ui, "
-            "max_lines, max_bytes, read_auto_approve, write_auto_approve, "
+            "max_lines, max_bytes, grants, "
             "worker_authorized, governance_authorized, registry_authorized, "
             "status, description, created_at, updated_at, updated_by"
             ") VALUES ("
-            "'internal_0', 'Gepetto_UI', 'internal', 'internal', 0, 0, 0, 0, 0, "
+            "'internal_0', 'Gepetto_UI', 'internal', 'internal', 0, 0, 0, ?, "
             "0, 1, 1, 'active', NULL, datetime('now'), datetime('now'), ?)",
-            (actor,),
+            (grants_to_json(DEFAULT_GRANTS), actor),
         )
 
 
@@ -406,8 +408,8 @@ def _apply_activation(
 ) -> None:
     """Invoke the minimum GovernanceTooling setters for one activation.
 
-    Each non-None field fires one setter. Field order is fixed (display_name
-    -> approvals -> workspace_root) so a partial failure leaves a predictable
+    Each non-None field fires its setter(s). Field order is fixed (display_name
+    -> grants -> authz flags -> workspace_root) so a partial failure leaves a predictable
     intermediate state for test diagnostics.
 
     workspace_root resolution heuristic:
@@ -427,16 +429,12 @@ def _apply_activation(
             activation.display_name,
             actor=actor,
         )
-    if (
-        activation.read_auto_approve is not None
-        or activation.write_auto_approve is not None
-    ):
-        tooling.set_approval(
-            activation.slot,
-            read=activation.read_auto_approve,
-            write=activation.write_auto_approve,
-            actor=actor,
-        )
+    if activation.grants is not None:
+        for cluster, kinds in activation.grants.items():
+            for kind, mode in kinds.items():
+                tooling.set_grant(
+                    activation.slot, cluster, kind, mode, actor=actor
+                )
     if activation.governance_authorized is not None:
         tooling.set_authz_flag(
             activation.slot,
@@ -473,7 +471,7 @@ def _is_db_bound(db_path: Optional[Path], slot: str) -> bool:
     """Return True if ``slot`` already has ``display_name IS NOT NULL`` in DB.
 
     Detects seed-default bound slots (e.g. ``internal_0``) when a
-    :class:`SlotActivation` only toggles approvals without re-supplying a
+    :class:`SlotActivation` only sets grants without re-supplying a
     ``display_name``. Returns False on any error (missing DB/row, SQLite
     issue) so callers fall back to the activation-only check.
     """

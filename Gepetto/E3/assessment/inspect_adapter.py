@@ -492,8 +492,9 @@ class DisposableRepository:
         apply_access_migrations(self.root / "data/access.db")
         governance = provision_test_governance_db(
             self.root, default_workspace_root=self.workspace,
-            activate=[SlotActivation(slot="internal_2", display_name="AP2 disposable assessor", read_auto_approve=True,
-                                     write_auto_approve=True, worker_authorized=True)],
+            activate=[SlotActivation(slot="internal_2", display_name="AP2 disposable assessor",
+                                     grants={"file_access": {"read": "auto", "write": "auto"}},
+                                     worker_authorized=True)],
         )
         self.client = TestClient(create_app(self.root / "config", mk_db_path=governance),
                                  client=TESTCLIENT_ADDR)

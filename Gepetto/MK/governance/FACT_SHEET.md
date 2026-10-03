@@ -11,7 +11,7 @@
 
 ## Scope
 
-MK Governance owns `governance.db` — the runtime authority for the 7-slot client universe. Schema-level invariants (slot membership, client_type, visible_in_ui, authz flag set) live here. Per-client policy state (approvals, limits, workspace_root, display_name) is mutable.
+MK Governance owns `governance.db` — the runtime authority for the 7-slot client universe. Schema-level invariants (slot membership, client_type, visible_in_ui, authz flag set) live here. Per-client policy state (grants, limits, workspace_root, display_name) is mutable.
 
 External consumers:
 
@@ -54,8 +54,7 @@ Topology is **dynamic** (BL-062 AP-3): clients are validated by `identity.valida
 | `max_lines` | int \| None | output limit |
 | `max_bytes` | int \| None | output limit |
 | `allow_full_file` | bool | output limit |
-| `read_auto_approve` | bool | confirmation flag |
-| `write_auto_approve` | bool | confirmation flag |
+| `grants` | `Mapping[str, Mapping[str, str]]` | read-only view of `clients.grants` JSON `{cluster: {kind: mode}}`, mode ∈ `GrantMode` (`auto`/`session`/`confirmation`); `{}` = nothing granted; unreadable → `{}` + one `mk_grants_unreadable` warning (BL-165, schema 7) |
 | `worker_authorized` | bool | authz flag |
 | `governance_authorized` | bool | authz flag |
 | `registry_authorized` | bool | authz flag |
@@ -90,7 +89,8 @@ t = GovernanceTooling(db_path)
 
 t.set_display_name(slot, name_or_None, actor="op")
 t.set_workspace_root(slot, root_or_None, actor="op")
-t.set_approval(slot, read=bool|None, write=bool|None, actor="op")
+t.set_grant(slot, cluster, kind, mode, actor="op")      # mode: GrantMode | "auto"/"session"/"confirmation"
+t.revoke_grant(slot, cluster, kind, actor="op")         # -> bool (False = nothing to revoke)
 t.set_limits(slot, max_lines=int|None, max_bytes=int|None, allow_full_file=bool|None, actor="op")
 t.set_authz_flag(slot, flag_name, value, actor="op")
 t.clear_slot(slot, actor="op")
@@ -101,7 +101,8 @@ Constraints:
 - `actor` is mandatory on every call. Empty or whitespace-only → `ValueError`.
 - `set_display_name(slot, None, ...)` clears the name; empty/whitespace string → `ValueError`.
 - `set_workspace_root(slot, None, ...)` clears the boundary; empty/whitespace string → `ValueError`.
-- `set_approval` requires at least one of `read`/`write` non-None.
+- `set_grant` / `revoke_grant`: `cluster` and `kind` are opaque non-empty, unpadded strings; `mode` must be a `GrantMode`; `revoke_grant` on `internal_0` → `TopologyError(BOOTSTRAP_PROTECTED)` (re-moding is allowed); a cluster left without kinds is dropped.
+- `create_client` and `clear_slot` write the R3 default grants `{"file_access":{"read":"session","write":"confirmation"}}` explicitly; a row written any other way keeps the column default `{}`.
 - `set_limits` requires at least one of three kwargs non-None; negative `max_lines`/`max_bytes` → `ValueError`.
 - `set_authz_flag` flag must be one of `worker_authorized`, `governance_authorized`, `registry_authorized`.
 - `clear_slot` resets occupant data to seed defaults; preserves structural columns (`client_type`, `visible_in_ui`, authz flags). `internal_0` is rejected.
@@ -117,7 +118,8 @@ Single-statement UPDATEs use SQLite autocommit (via `connect_write`). No explici
 python -m Gepetto.MK.governance client list [--visible-only]
 python -m Gepetto.MK.governance client show <slot>
 python -m Gepetto.MK.governance client set-name     <slot> (<n>|--clear)  [--actor NAME]
-python -m Gepetto.MK.governance client set-approval <slot> [--read on|off] [--write on|off]  [--actor NAME]
+python -m Gepetto.MK.governance client set-grant    <slot> --cluster ID --kind KIND --mode auto|session|confirmation  [--actor NAME]
+python -m Gepetto.MK.governance client revoke-grant <slot> --cluster ID --kind KIND  [--actor NAME]
 python -m Gepetto.MK.governance client set-limits   <slot> [--max-lines N] [--max-bytes N] [--allow-full-file on|off]  [--actor NAME]
 python -m Gepetto.MK.governance client set-authz    <slot> <flag> <on|off>  [--actor NAME]
 python -m Gepetto.MK.governance client clear        <slot>  [--actor NAME]
@@ -156,6 +158,10 @@ These commands appear in `--help` but are not expected to be invoked again. Remo
 | `003_bl051_add_workspace_root.sql` | Add `workspace_root` column (all NULL) |
 | `004_bl051_drop_policy_role.sql` | Drop `policy_role` column (zone-policy retired) |
 | `005_bl05w_drop_active_profile_id.sql` | Drop `active_profile_id` column (static binding retired) |
+| `006_bl062_client_topology_and_bindings.sql` | `clients` rebuild (drop `ollama_authorized` + `allow_full_file`, add `client_kind`, 0/1 checks on the authz flags) and the new `client_bindings` table |
+| `007_client_grants.sql` | BL-165: add `clients.grants` (JSON `{cluster: {kind: mode}}`), backfill it from the two auto-approve flags (`read`: auto/session, `write`: auto/confirmation), drop the flags |
+
+Expected governance version: 7. A schema-6 install is `needs_migration` until the operator runs `python -m Gepetto.persistence migrate up --db governance` (cutover; snapshot first).
 
 Migrations are linear, no down-migrations. Runner is `Gepetto.persistence.runner.MigrationRunner` (see Persistence FS).
 
@@ -165,7 +171,7 @@ Seed: `seeds/001_all_slots.sql` creates all 7 slots with structural defaults plu
 
 ## Test Fabric
 
-`testing.make_test_governance_db(tmp_path, activate=[...], default_workspace_root=...)` builds an ephemeral `governance.db` for fixture use. Consumes the canonical `MigrationRunner` + `apply_seeds`; no parallel migration logic. Slot activation runs through the real `GovernanceTooling` setters.
+`testing.make_test_governance_db(tmp_path, activate=[...], default_workspace_root=...)` builds an ephemeral schema-7 `governance.db` for fixture use (the real `migrations/` directory). Consumes the canonical `MigrationRunner` + `apply_seeds`; no parallel migration logic. Slot activation runs through the real `GovernanceTooling` setters.
 
 `SlotActivation` dataclass packs the activation kwargs:
 
@@ -176,7 +182,8 @@ db = make_test_governance_db(
     tmp_path,
     activate=[
         SlotActivation(slot="external_1", display_name="Claude"),
-        SlotActivation(slot="internal_2", display_name="Spark", read_auto_approve=True),
+        SlotActivation(slot="internal_2", display_name="Spark",
+                       grants={"file_access": {"read": "auto"}}),
     ],
     default_workspace_root=tmp_path / "workspace",
 )

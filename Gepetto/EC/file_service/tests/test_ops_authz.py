@@ -7,10 +7,10 @@ FastAPI test client against a real AccessService backed by an ephemeral
 governance.db.
 
 Matrix:
-    1.  /ops/clients GET   authorized   -> 200 + all 7 slots
+    1.  /ops/clients GET   authorized   -> 200 + all slots + grant vocabulary
     2.  /ops/clients GET   unauthorized -> 403 (governance_authorized=0)
-    3.  /ops/clients PUT   authorized   -> 200 + set_approval applied
-    4.  /ops/clients PUT   unauthorized -> 403
+    3.  /ops/clients/{slot}/grants PUT/DELETE authorized   -> 200 + grant applied
+    4.  /ops/clients/{slot}/grants PUT/DELETE unauthorized -> 403
     5.  unoccupied_slot caller          -> 403 (Layer-3 negative case)
     6.  /ops/pending GET   unauthorized -> 403 (M2/flow router covered)
     7.  Actor!=Actor still enforced (rename regression)
@@ -150,7 +150,7 @@ class TestOpsClientsGetAuthz:
         # bootstrap-only base + provisioned internal_1/2/3 = 4
         # (the harness no longer seeds the 7-slot roster; no filter applied).
         assert len(body["clients"]) == 4
-        # GovernanceClientDTO contract: trust + boundary fields only.
+        # GovernanceClientDTO contract: identity + grants + boundary only.
         # Runtime fields, *_authorized fields and policy_role are excluded;
         # the computed `is_bound` plus per-client `workspace_root` are added.
         first = body["clients"][0]
@@ -158,14 +158,18 @@ class TestOpsClientsGetAuthz:
         assert "client_id" in first
         assert "display_name" in first
         assert "client_type" in first
-        assert "read_auto_approve" in first
-        assert "write_auto_approve" in first
+        assert "grants" in first
         assert "workspace_root" in first
         assert "is_bound" in first  # computed field surfaces in model_dump()
         # Absent (excluded by GovernanceClientDTO contract):
         assert "governance_authorized" not in first
         assert "policy_role" not in first
         assert "max_lines" not in first
+        # The grant vocabulary the UI renders the per-cluster groups from.
+        assert body["grant_vocabulary"] == {
+            "clusters": {"file_access": ["read", "write"]},
+            "modes": ["auto", "session", "confirmation"],
+        }
 
     def test_ops_clients_get_unauthorized(self, tmp_path):
         """governance_authorized=False -> 403 not_governance_authorized."""
@@ -179,55 +183,156 @@ class TestOpsClientsGetAuthz:
 
 
 # ============================================
-# Tests 3-4: /ops/clients PUT authz
+# Tests 3-4: /ops/clients/{slot}/grants authz + wiring
 # ============================================
 
-class TestOpsClientsPutAuthz:
-    """PUT /ops/clients/{slot_id} gate + set_approval wiring."""
+_ADMIN = {"X-Access-Client-Id": "internal_0"}
 
-    def test_ops_clients_put_authorized(self, tmp_path):
-        """Authorized caller -> 200 + set_approval persisted to MKStore."""
+
+def _grants_of(client, slot):
+    resp = client.get("/ops/clients", headers=_ADMIN)
+    return next(c for c in resp.json()["clients"] if c["client_id"] == slot)["grants"]
+
+
+class TestOpsClientsGrantAuthz:
+    """PUT/DELETE /ops/clients/{slot_id}/grants gate + set_grant/revoke_grant wiring."""
+
+    def test_set_grant_authorized(self, tmp_path):
+        """Authorized caller -> 200 + the grant persisted to MKStore."""
         client = _make_app(
             tmp_path,
             [_AUTHORIZED_ADMIN, _OCCUPIED_LOCAL_AUTHORIZED],
         )
         resp = client.put(
-            "/ops/clients/internal_2",
-            json={"read_auto_approve": True, "write_auto_approve": True},
-            headers={"X-Access-Client-Id": "internal_0"},
+            "/ops/clients/internal_2/grants",
+            json={"cluster": "file_access", "kind": "write", "mode": "auto"},
+            headers=_ADMIN,
         )
         assert resp.status_code == 200, resp.text
         body = resp.json()
         assert body["status"] == "success"
         assert body["slot_id"] == "internal_2"
         assert body["updated"] == {
-            "read_auto_approve": True,
-            "write_auto_approve": True,
+            "cluster": "file_access", "kind": "write", "mode": "auto",
+        }
+        assert body["grants"]["file_access"]["write"] == "auto"
+
+        # Verify persistence: GET must reflect the update; the other kind is
+        # untouched (R3 default read=session).
+        assert _grants_of(client, "internal_2") == {
+            "file_access": {"read": "session", "write": "auto"},
         }
 
-        # Verify persistence: GET must reflect the update
-        get_resp = client.get(
-            "/ops/clients",
-            headers={"X-Access-Client-Id": "internal_0"},
-        )
-        target = next(
-            c for c in get_resp.json()["clients"] if c["client_id"] == "internal_2"
-        )
-        assert target["read_auto_approve"] is True
-        assert target["write_auto_approve"] is True
-
-    def test_ops_clients_put_unauthorized(self, tmp_path):
+    def test_set_grant_unauthorized(self, tmp_path):
         """governance_authorized=False caller -> 403, no write occurs."""
         client = _make_app(tmp_path, [_OCCUPIED_LOCAL_UNAUTHORIZED])
         resp = client.put(
-            "/ops/clients/internal_2",
-            json={"read_auto_approve": True},
+            "/ops/clients/internal_2/grants",
+            json={"cluster": "file_access", "kind": "read", "mode": "auto"},
             headers={"X-Access-Client-Id": "internal_2"},
         )
         assert resp.status_code == 403, resp.text
         assert resp.json()["reason"] == "not_governance_authorized"
+        svc = client.app.state.access_service
+        assert svc.mk_store.get_client("internal_2").grants["file_access"]["read"] == "session"
 
-    # ---- pending-remaining feedback on write->ON flip ----
+    def test_revoke_grant_authorized(self, tmp_path):
+        """Revoke removes the pair; a second revoke answers revoked=false."""
+        client = _make_app(
+            tmp_path,
+            [_AUTHORIZED_ADMIN, _OCCUPIED_LOCAL_AUTHORIZED],
+        )
+        resp = client.delete(
+            "/ops/clients/internal_2/grants/file_access/write", headers=_ADMIN,
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["status"] == "success"
+        assert body["slot_id"] == "internal_2"
+        assert body["updated"] == {"cluster": "file_access", "kind": "write", "mode": None}
+        assert body["revoked"] is True
+        assert body["grants"] == {"file_access": {"read": "session"}}
+        assert _grants_of(client, "internal_2") == {"file_access": {"read": "session"}}
+
+        again = client.delete(
+            "/ops/clients/internal_2/grants/file_access/write", headers=_ADMIN,
+        )
+        assert again.status_code == 200, again.text
+        assert again.json()["revoked"] is False
+
+    def test_revoke_grant_unauthorized(self, tmp_path):
+        """governance_authorized=False caller -> 403, the grant stays."""
+        client = _make_app(tmp_path, [_OCCUPIED_LOCAL_UNAUTHORIZED])
+        resp = client.delete(
+            "/ops/clients/internal_2/grants/file_access/read",
+            headers={"X-Access-Client-Id": "internal_2"},
+        )
+        assert resp.status_code == 403, resp.text
+        assert resp.json()["reason"] == "not_governance_authorized"
+        svc = client.app.state.access_service
+        assert "read" in svc.mk_store.get_client("internal_2").grants["file_access"]
+
+    def test_revoke_bootstrap_slot_is_409(self, tmp_path):
+        """internal_0's grants can be re-moded but not revoked."""
+        client = _make_app(tmp_path, [_AUTHORIZED_ADMIN])
+        resp = client.delete(
+            "/ops/clients/internal_0/grants/file_access/read", headers=_ADMIN,
+        )
+        assert resp.status_code == 409, resp.text
+        assert resp.json()["error"] == "grant_revoke_refused"
+
+    def test_undeclared_cluster_is_400(self, tmp_path):
+        client = _make_app(
+            tmp_path, [_AUTHORIZED_ADMIN, _OCCUPIED_LOCAL_AUTHORIZED]
+        )
+        resp = client.put(
+            "/ops/clients/internal_2/grants",
+            json={"cluster": "shell_access", "kind": "read", "mode": "auto"},
+            headers=_ADMIN,
+        )
+        assert resp.status_code == 400, resp.text
+        assert resp.json()["error"] == "undeclared_cluster"
+        revoke = client.delete(
+            "/ops/clients/internal_2/grants/shell_access/read", headers=_ADMIN,
+        )
+        assert revoke.status_code == 400, revoke.text
+        assert revoke.json()["error"] == "undeclared_cluster"
+
+    def test_undeclared_kind_is_400(self, tmp_path):
+        client = _make_app(
+            tmp_path, [_AUTHORIZED_ADMIN, _OCCUPIED_LOCAL_AUTHORIZED]
+        )
+        resp = client.put(
+            "/ops/clients/internal_2/grants",
+            json={"cluster": "file_access", "kind": "execute", "mode": "auto"},
+            headers=_ADMIN,
+        )
+        assert resp.status_code == 400, resp.text
+        assert resp.json()["error"] == "undeclared_kind"
+
+    def test_invalid_mode_is_400_and_writes_nothing(self, tmp_path):
+        client = _make_app(
+            tmp_path, [_AUTHORIZED_ADMIN, _OCCUPIED_LOCAL_AUTHORIZED]
+        )
+        resp = client.put(
+            "/ops/clients/internal_2/grants",
+            json={"cluster": "file_access", "kind": "read", "mode": "always"},
+            headers=_ADMIN,
+        )
+        assert resp.status_code == 400, resp.text
+        assert resp.json()["error"] == "invalid_grant_mode"
+        assert _grants_of(client, "internal_2")["file_access"]["read"] == "session"
+
+    def test_unknown_and_unoccupied_slot(self, tmp_path):
+        """404 unknown slot, 409 unoccupied slot (identity through the gate)."""
+        client = _make_app(tmp_path, [_AUTHORIZED_ADMIN])
+        grant = {"cluster": "file_access", "kind": "read", "mode": "auto"}
+        unknown = client.put("/ops/clients/internal_9/grants", json=grant, headers=_ADMIN)
+        assert unknown.status_code == 404, unknown.text
+        unoccupied = client.put("/ops/clients/internal_3/grants", json=grant, headers=_ADMIN)
+        assert unoccupied.status_code == 409, unoccupied.text
+
+    # ---- pending-remaining feedback when a write grant becomes auto ----
 
     def _seed_pending(self, client, slot, path, action="write", content="x"):
         hub = client.app.state.access_service.confirmation_hub
@@ -237,8 +342,15 @@ class TestOpsClientsPutAuthz:
             client_root_at_request="/seed/root",
         )
 
-    def test_write_on_flip_reports_pending_remaining_and_does_not_touch(self, tmp_path):
-        """write->ON flip surfaces N still-pending writes AND leaves them pending."""
+    def _set(self, client, kind, mode, slot="internal_2"):
+        return client.put(
+            f"/ops/clients/{slot}/grants",
+            json={"cluster": "file_access", "kind": kind, "mode": mode},
+            headers=_ADMIN,
+        )
+
+    def test_write_to_auto_reports_pending_remaining_and_does_not_touch(self, tmp_path):
+        """write -> auto surfaces N still-pending writes AND leaves them pending."""
         client = _make_app(
             tmp_path, [_AUTHORIZED_ADMIN, _OCCUPIED_LOCAL_AUTHORIZED]
         )
@@ -246,33 +358,25 @@ class TestOpsClientsPutAuthz:
         r1 = self._seed_pending(client, "internal_2", "a.txt")
         r2 = self._seed_pending(client, "internal_2", "b.txt", action="delete")
 
-        resp = client.put(
-            "/ops/clients/internal_2",
-            json={"write_auto_approve": True},
-            headers={"X-Access-Client-Id": "internal_0"},
-        )
+        resp = self._set(client, "write", "auto")
         assert resp.status_code == 200, resp.text
         assert resp.json()["pending_remaining_manual"] == 2
 
-        # OA: the flip is a birth-gate change only; the pending rows are untouched.
+        # OA: the change is a birth-gate change only; the pending rows are untouched.
         assert hub.store.get(r1).status == "pending"
         assert hub.store.get(r2).status == "pending"
 
-    def test_write_on_flip_zero_pendings_reports_zero(self, tmp_path):
-        """write->ON with no queue reports 0 (present on write-ON regardless)."""
+    def test_write_to_auto_zero_pendings_reports_zero(self, tmp_path):
+        """write -> auto with no queue reports 0 (present regardless)."""
         client = _make_app(
             tmp_path, [_AUTHORIZED_ADMIN, _OCCUPIED_LOCAL_AUTHORIZED]
         )
-        resp = client.put(
-            "/ops/clients/internal_2",
-            json={"write_auto_approve": True},
-            headers={"X-Access-Client-Id": "internal_0"},
-        )
+        resp = self._set(client, "write", "auto")
         assert resp.status_code == 200, resp.text
         assert resp.json()["pending_remaining_manual"] == 0
 
     def test_pending_count_is_per_client(self, tmp_path):
-        """The count is scoped to the flipped slot, not the whole queue."""
+        """The count is scoped to the changed slot, not the whole queue."""
         client = _make_app(
             tmp_path, [_AUTHORIZED_ADMIN, _OCCUPIED_LOCAL_AUTHORIZED,
                        SlotActivation(slot="internal_3", display_name="Other")],
@@ -280,39 +384,27 @@ class TestOpsClientsPutAuthz:
         self._seed_pending(client, "internal_2", "a.txt")
         self._seed_pending(client, "internal_3", "other.txt")  # different client
 
-        resp = client.put(
-            "/ops/clients/internal_2",
-            json={"write_auto_approve": True},
-            headers={"X-Access-Client-Id": "internal_0"},
-        )
+        resp = self._set(client, "write", "auto")
         assert resp.status_code == 200, resp.text
         assert resp.json()["pending_remaining_manual"] == 1  # only internal_2's
 
-    def test_write_off_flip_omits_pending_remaining(self, tmp_path):
-        """write->OFF: no count (None), even with pendings queued."""
+    def test_write_to_confirmation_omits_pending_remaining(self, tmp_path):
+        """write -> confirmation: no count (None), even with pendings queued."""
         client = _make_app(
             tmp_path, [_AUTHORIZED_ADMIN, _OCCUPIED_LOCAL_AUTHORIZED]
         )
         self._seed_pending(client, "internal_2", "a.txt")
-        resp = client.put(
-            "/ops/clients/internal_2",
-            json={"write_auto_approve": False},
-            headers={"X-Access-Client-Id": "internal_0"},
-        )
+        resp = self._set(client, "write", "confirmation")
         assert resp.status_code == 200, resp.text
         assert resp.json().get("pending_remaining_manual") is None
 
-    def test_read_only_change_omits_pending_remaining(self, tmp_path):
-        """Read-only change: no write flip -> no count (None)."""
+    def test_read_change_omits_pending_remaining(self, tmp_path):
+        """A read grant change: no count (None)."""
         client = _make_app(
             tmp_path, [_AUTHORIZED_ADMIN, _OCCUPIED_LOCAL_AUTHORIZED]
         )
         self._seed_pending(client, "internal_2", "a.txt")
-        resp = client.put(
-            "/ops/clients/internal_2",
-            json={"read_auto_approve": True},
-            headers={"X-Access-Client-Id": "internal_0"},
-        )
+        resp = self._set(client, "read", "auto")
         assert resp.status_code == 200, resp.text
         assert resp.json().get("pending_remaining_manual") is None
 

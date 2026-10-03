@@ -279,8 +279,7 @@ class TestChannelParity:
             activate=[
                 SlotActivation(
                     slot="internal_0",
-                    read_auto_approve=True,
-                    write_auto_approve=True,
+                    grants={"file_access": {"read": "auto", "write": "auto"}},
                 ),
             ],
             filename="governance.db",

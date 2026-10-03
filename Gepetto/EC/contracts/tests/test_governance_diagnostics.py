@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
 from Gepetto.EC.contracts.governance_diagnostics import (
     AUDIT_DIAGNOSTIC_KEYS,
@@ -57,7 +58,6 @@ class TestDtoSerialisation:
     """from_decision / to_diagnostics round-trip and client_id conditional."""
 
     def _decision(self, **overrides):
-        from Gepetto.EC.file_service.access_service import AccessDecision
         base = dict(
             status="allow", client_id="internal_2", client_type="internal",
             action="read_preview", path="x.txt",
@@ -67,7 +67,7 @@ class TestDtoSerialisation:
             approval_outcome=ApprovalOutcome.APPROVED,
         )
         base.update(overrides)
-        return AccessDecision(**base)
+        return SimpleNamespace(**base)
 
     def test_to_diagnostics_carries_all_six_when_present(self):
         w = GovernanceWrapper.from_decision(self._decision())
@@ -150,37 +150,30 @@ class TestResolvedPathNotLeaked:
 class TestTruthAnchorInjection:
     """The REAL S1 injection builder emits exactly the wrapper keys.
 
-    Anchors on `_diagnostics_from_decision`, the router's "sole producer of the
-    diagnostic surface" (now built via GovernanceWrapper): it returns ONLY the
+    Anchors on `governance_diagnostics`, the router's sole producer of the
+    diagnostic surface (BL-165: built from the capability gate's values and
+    the containment step's paths via GovernanceWrapper): it returns ONLY the
     governance dict, so its key set IS the injected wrapper, cleanly isolated
-    and non-circular. Driven by a real AccessDecision.
+    and non-circular.
     """
 
     def test_injection_builder_emits_exactly_the_wrapper(self):
-        from Gepetto.EC.file_service.access_service import AccessDecision
-        from Gepetto.M2.flow.routed_results import _diagnostics_from_decision
+        from Gepetto.M2.flow.routed_results import governance_diagnostics
 
-        decision = AccessDecision(
-            status="allow",
+        injected = governance_diagnostics(
             client_id="internal_2",
-            client_type="internal",
-            action="read_preview",
-            path="x.txt",
+            approval_mode="auto",
+            approval_outcome="approved",
             resolved_path="/abs/root/x.txt",
             client_workspace_root="/abs/root",
-            requested_path_kind=RequestedPathKind.RELATIVE,
-            approval_mode=ApprovalMode.AUTO,
-            approval_outcome=ApprovalOutcome.APPROVED,
+            requested_path_kind="relative",
         )
-
-        injected = _diagnostics_from_decision(decision)
 
         assert set(injected) == set(GovernanceWrapper.field_names())
 
 
 def _ad(**overrides):
-    """A real AccessDecision for the boundary/round-trip tests."""
-    from Gepetto.EC.file_service.access_service import AccessDecision
+    """A decision-shaped object (GovernanceWrapper.from_decision is duck-typed)."""
     base = dict(
         status="allow", client_id="internal_2", client_type="internal",
         action="read_preview", path="x.txt",
@@ -190,7 +183,7 @@ def _ad(**overrides):
         approval_outcome=ApprovalOutcome.APPROVED,
     )
     base.update(overrides)
-    return AccessDecision(**base)
+    return SimpleNamespace(**base)
 
 
 class TestBl086ValueEnums:
@@ -212,12 +205,13 @@ class TestBl086ValueEnums:
         assert d["requested_path_kind"] == "relative"
 
     def test_serialization_round_trip_over_real_projection(self):
-        # REAL projection path (routed_results._diagnostics_from_decision ->
+        # REAL projection path (routed_results.governance_diagnostics ->
         # GovernanceWrapper.to_diagnostics), not a synthetic helper.
-        from Gepetto.M2.flow.routed_results import _diagnostics_from_decision
-        d = _diagnostics_from_decision(
-            _ad(status="denied", approval_mode=ApprovalMode.NONE,
-                approval_outcome=ApprovalOutcome.DENIED)
+        from Gepetto.M2.flow.routed_results import governance_diagnostics
+        d = governance_diagnostics(
+            client_id="internal_2", approval_mode="none",
+            approval_outcome="denied", resolved_path="/abs/root/x.txt",
+            client_workspace_root="/abs/root", requested_path_kind="relative",
         )
         assert d["approval_outcome"] == "denied"
         assert d["approval_mode"] == "none"

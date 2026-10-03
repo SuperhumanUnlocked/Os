@@ -11,14 +11,13 @@
         "client_type": "external",
         "display_name": "Claude",
         "governance_authorized": 0,
+        "grants": "{\"file_access\":{\"read\":\"auto\",\"write\":\"auto\"}}",
         "max_bytes": 0,
         "max_lines": 0,
-        "read_auto_approve": 1,
         "registry_authorized": 0,
         "status": "active",
         "visible_in_ui": 1,
-        "worker_authorized": 0,
-        "write_auto_approve": 1
+        "worker_authorized": 0
       },
       {
         "bindings": {
@@ -29,14 +28,13 @@
         "client_type": "external",
         "display_name": "ChatGPT",
         "governance_authorized": 0,
+        "grants": "{\"file_access\":{\"read\":\"auto\",\"write\":\"auto\"}}",
         "max_bytes": 0,
         "max_lines": 0,
-        "read_auto_approve": 1,
         "registry_authorized": 0,
         "status": "active",
         "visible_in_ui": 1,
-        "worker_authorized": 0,
-        "write_auto_approve": 1
+        "worker_authorized": 0
       },
       {
         "bindings": {
@@ -47,14 +45,13 @@
         "client_type": "internal",
         "display_name": "Gepetto_UI",
         "governance_authorized": 1,
+        "grants": "{\"file_access\":{\"read\":\"session\",\"write\":\"confirmation\"}}",
         "max_bytes": 0,
         "max_lines": 0,
-        "read_auto_approve": 0,
         "registry_authorized": 1,
         "status": "active",
         "visible_in_ui": 0,
-        "worker_authorized": 0,
-        "write_auto_approve": 0
+        "worker_authorized": 0
       },
       {
         "bindings": {
@@ -65,14 +62,13 @@
         "client_type": "internal",
         "display_name": "Spark",
         "governance_authorized": 0,
+        "grants": "{\"file_access\":{\"read\":\"auto\",\"write\":\"confirmation\"}}",
         "max_bytes": 0,
         "max_lines": 0,
-        "read_auto_approve": 1,
         "registry_authorized": 0,
         "status": "active",
         "visible_in_ui": 1,
-        "worker_authorized": 1,
-        "write_auto_approve": 0
+        "worker_authorized": 1
       }
     ],
     "governance_db_sha256": "e3667f4c03b1553f46143852d1b43fb6bf0c8548ad6bae8988f8107bde214882",
@@ -84,12 +80,12 @@
       "internal_0: workspace_root -> <case>/workspace",
       "internal_2: workspace_root -> <case>/workspace"
     ],
-    "input_identity": "4570d2e5d482a242574bdf732145d631238ccd5c7399b0a3713297ebd36902bc",
+    "input_identity": "279d02abcc02d3e6409bc6995a523e28f746297f2ebb2f353283e73d05879085",
     "input_identity_basis": "sha256 over the state the matrix depends on: clients (minus the rewritten ``workspace_root`` and housekeeping), active bindings, schema versions, and the transient approval state a case could hit (sessions, open session requests, open pending writes, recorded denials, root_revision). History rows (executed/rejected writes, approvals) are excluded: every row records deltas, so they cannot change an outcome.",
     "path_rule": "the case scratch root (any spelling, case-insensitive) -> <case>",
     "schema": {
       "access": 6,
-      "governance": 6
+      "governance": 7
     },
     "seed": {
       "client_bindings": [
@@ -139,17 +135,16 @@
           "description": "Claude via MCP (Anthropic)",
           "display_name": "Claude",
           "governance_authorized": 0,
+          "grants": "{\"file_access\":{\"read\":\"auto\",\"write\":\"auto\"}}",
           "max_bytes": 0,
           "max_lines": 0,
-          "read_auto_approve": 1,
           "registry_authorized": 0,
           "status": "active",
           "updated_at": "2026-09-16 13:13:35",
           "updated_by": "internal_0",
           "visible_in_ui": 1,
           "worker_authorized": 0,
-          "workspace_root": "d:\\",
-          "write_auto_approve": 1
+          "workspace_root": "d:\\"
         },
         {
           "client_id": "external_2",
@@ -159,17 +154,16 @@
           "description": null,
           "display_name": "ChatGPT",
           "governance_authorized": 0,
+          "grants": "{\"file_access\":{\"read\":\"auto\",\"write\":\"auto\"}}",
           "max_bytes": 0,
           "max_lines": 0,
-          "read_auto_approve": 1,
           "registry_authorized": 0,
           "status": "active",
           "updated_at": "2026-09-11 22:03:25",
           "updated_by": "internal_0",
           "visible_in_ui": 1,
           "worker_authorized": 0,
-          "workspace_root": "d:\\",
-          "write_auto_approve": 1
+          "workspace_root": "d:\\"
         },
         {
           "client_id": "internal_0",
@@ -179,17 +173,16 @@
           "description": "Gepetto Workbench UI (Admin)",
           "display_name": "Gepetto_UI",
           "governance_authorized": 1,
+          "grants": "{\"file_access\":{\"read\":\"session\",\"write\":\"confirmation\"}}",
           "max_bytes": 0,
           "max_lines": 0,
-          "read_auto_approve": 0,
           "registry_authorized": 1,
           "status": "active",
           "updated_at": "2026-08-06 19:46:15",
           "updated_by": "operator",
           "visible_in_ui": 0,
           "worker_authorized": 0,
-          "workspace_root": "D:\\Gepetto_Os",
-          "write_auto_approve": 0
+          "workspace_root": "D:\\Gepetto_Os"
         },
         {
           "client_id": "internal_2",
@@ -199,17 +192,16 @@
           "description": "Local LLMs on Spark via HTTP",
           "display_name": "Spark",
           "governance_authorized": 0,
+          "grants": "{\"file_access\":{\"read\":\"auto\",\"write\":\"confirmation\"}}",
           "max_bytes": 0,
           "max_lines": 0,
-          "read_auto_approve": 1,
           "registry_authorized": 0,
           "status": "active",
           "updated_at": "2026-08-24 22:15:27",
           "updated_by": "internal_0",
           "visible_in_ui": 1,
           "worker_authorized": 1,
-          "workspace_root": "d:\\",
-          "write_auto_approve": 0
+          "workspace_root": "d:\\"
         }
       ],
       "executed_requests_denied": [],

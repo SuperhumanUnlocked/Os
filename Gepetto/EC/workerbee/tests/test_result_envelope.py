@@ -450,6 +450,7 @@ def test_failure_class_closed_set():
         "rejected_workspace_change",
         "ownership_violation",
         "workspace_boundary_violation",
+        "capability_not_granted",  # BL-165 AP-3 (OD3)
         "file_not_found",
         "path_not_found",
         "path_validation_error",
@@ -466,7 +467,6 @@ def test_failure_class_closed_set():
         "write_integrity_error",
         "s1_unavailable",
         "hub_unavailable",
-        "limits_unavailable",
         "hash_unavailable",
         "tool_timeout",
         "approval_timeout",

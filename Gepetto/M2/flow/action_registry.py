@@ -53,15 +53,15 @@ class ActionSpec:
 #
 # edit_range is WRITE even when its params carry dry_run=True: unlike
 # edit_dry_run it must validate base_sha256 against the live file, so it is not
-# state-less with respect to the target. check_access keys write governance off
-# REGISTRY[action].category, so registering it here is what grants it the same
+# state-less with respect to the target. The capability gate keys write
+# governance off REGISTRY[action].category, so registering it here is what grants it the same
 # approval gate as edit -- there is no second place that classifies a verb.
 #
 # move is WRITE and is the one action whose params carry no single `path`. It is
 # registered here for that same reason: this is where a verb becomes governable
-# at all. Registration does not expose it -- generic check_access refuses `move`
-# outright and sends it to the two-path gate, the only place both endpoints are
-# authorized as one operation.
+# at all. Registration does not expose it -- the capability gate's generic
+# precheck refuses `move` outright; the router's move route prepares both
+# endpoints as one operation (FileActionExecutor) before the single authorize.
 REGISTRY: dict[str, ActionSpec] = {
     spec.name: spec
     for spec in (

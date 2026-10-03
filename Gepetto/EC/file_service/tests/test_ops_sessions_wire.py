@@ -63,21 +63,18 @@ def app_with_session_request(tmp_path):
         activate=[
             SlotActivation(
                 slot="internal_0",
-                read_auto_approve=True,
-                write_auto_approve=True,
+                grants={"file_access": {"read": "auto", "write": "auto"}},
             ),
             SlotActivation(
                 slot="internal_2",
                 display_name="Spark",
-                read_auto_approve=True,
-                write_auto_approve=False,
+                grants={"file_access": {"read": "auto", "write": "confirmation"}},
                 governance_authorized=True,
             ),
             SlotActivation(
                 slot="external_1",
                 display_name="Claude Desktop",
-                read_auto_approve=False,
-                write_auto_approve=False,
+                grants={"file_access": {"read": "session", "write": "confirmation"}},
             ),
         ],
         filename="governance_ops_sessions.db",

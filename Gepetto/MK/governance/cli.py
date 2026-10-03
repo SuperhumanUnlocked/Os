@@ -34,9 +34,15 @@ import sys
 from pathlib import Path
 from typing import Optional
 
-from Gepetto.MK.governance.authz_manifest import DEFAULT_MANIFEST_PATH
+from Gepetto.MK.governance.authz_manifest import (
+    DEFAULT_MANIFEST_PATH,
+    SlotState,
+    classify_grant_slots,
+    load_manifest,
+    select_grant_targets,
+)
 from Gepetto.MK.governance.identity import BindingKind, BindingSpec, ClientKind
-from Gepetto.MK.governance.models import Client
+from Gepetto.MK.governance.models import Client, GrantMode, Grants
 from Gepetto.MK.governance.store import MKStore
 from Gepetto.MK.governance.tooling import GovernanceTooling
 from Gepetto.MK.governance.topology_apply import (
@@ -110,19 +116,29 @@ def _format_authz_short(client: Client) -> str:
     return ",".join(flags) if flags else "-"
 
 
+def _format_grants(grants: Grants) -> str:
+    """Grants as ``cluster.kind=mode`` pairs, sorted, comma-joined; ``-`` when
+    nothing is granted. One rendering for ``list`` and ``show``."""
+    pairs = [
+        f"{cluster}.{kind}={mode}"
+        for cluster in sorted(grants)
+        for kind, mode in sorted(grants[cluster].items())
+    ]
+    return ",".join(pairs) if pairs else "-"
+
+
 def _format_list_line(client: Client) -> str:
     """One-line summary per slot, pipe-delimited.
 
-    read/write approvals share one segment (one concept) and live in
-    ``list`` so the common "are auto-approvals on?" needs no ``show``.
+    Grants live in ``list`` so the common "what may this client do, and
+    how?" needs no ``show``.
     """
     display = client.display_name if client.display_name else "(empty)"
     return (
         f"{client.client_id} | {client.client_type} "
         f"| status={client.status} "
         f"| visible={_format_bool(client.visible_in_ui)} "
-        f"| read={_format_bool(client.read_auto_approve)} "
-        f"write={_format_bool(client.write_auto_approve)} "
+        f"| grants={_format_grants(client.grants)} "
         f"| authz={_format_authz_short(client)} "
         f"| {display}"
     )
@@ -139,8 +155,7 @@ def _format_show_block(client: Client) -> str:
         f"visible_in_ui:          {_format_bool(client.visible_in_ui)}",
         f"max_lines:              {_format_none(client.max_lines)}",
         f"max_bytes:              {_format_none(client.max_bytes)}",
-        f"read_auto_approve:      {_format_bool(client.read_auto_approve)}",
-        f"write_auto_approve:     {_format_bool(client.write_auto_approve)}",
+        f"grants:                 {_format_grants(client.grants)}",
         f"worker_authorized:      {_format_bool(client.worker_authorized)}",
         f"governance_authorized:  {_format_bool(client.governance_authorized)}",
         f"registry_authorized:    {_format_bool(client.registry_authorized)}",
@@ -236,28 +251,25 @@ def cmd_client_set_name(
     return 0
 
 
-def cmd_client_set_approval(
+def cmd_client_set_grant(
     args: argparse.Namespace, tooling: GovernanceTooling
 ) -> int:
-    """Update ``read_auto_approve`` and/or ``write_auto_approve``.
-
-    Tooling is the sole validator (rejects all-``None``); CLI does not
-    pre-check.
-    """
-    tooling.set_approval(
-        args.slot,
-        read=_parse_on_off(args.read),
-        write=_parse_on_off(args.write),
-        actor=args.actor,
+    """Grant one cluster/kind with a mode (tooling validates IDs and mode)."""
+    tooling.set_grant(
+        args.slot, args.cluster, args.kind, args.mode, actor=args.actor
     )
-    # Static hint on a write->ON flip (no live count: MK has no access.db
-    # visibility -- a cross-domain read would violate ownership; the Governance
-    # panel shows the live per-client count).
-    if args.write == "on":
-        print(
-            "Auto-approve applies to new requests only; existing pendings "
-            "remain manual - check the Governance panel for counts."
-        )
+    return 0
+
+
+def cmd_client_revoke_grant(
+    args: argparse.Namespace, tooling: GovernanceTooling
+) -> int:
+    """Revoke one cluster/kind grant; a missing grant is reported, not an error
+    (``internal_0`` is refused by tooling)."""
+    if not tooling.revoke_grant(
+        args.slot, args.cluster, args.kind, actor=args.actor
+    ):
+        print(f"no grant {args.cluster}.{args.kind} on {args.slot}; nothing revoked")
     return 0
 
 
@@ -351,6 +363,34 @@ def cmd_inspect_schema(
     return 0
 
 
+def _print_grant_check(manifest: dict, db_path: Path, *, reset: bool) -> None:
+    """``--check`` view of F165-01: each manifest role's pre-run slot state,
+    whether it would receive the manifest grants, and the grant intents.
+    Read-only; a missing DB means every role is absent (a target)."""
+    if db_path.exists():
+        slots = classify_grant_slots(manifest, MKStore(db_path))
+        states = {cid: slot.state for cid, slot in slots.items()}
+    else:
+        print(f"governance.db absent at {db_path}: every manifest role is absent")
+        states = {cid: SlotState.ABSENT for cid in manifest["roles"]}
+    targets = select_grant_targets(states, reset=reset)
+    for cid, state in states.items():
+        if cid in targets:
+            verdict = (
+                "overwrite (--reset-grants)" if state is SlotState.OCCUPIED
+                else "receive"
+            )
+        else:
+            verdict = "keep runtime grants"
+        print(f"grant slot: {cid} {state.value} -> {verdict}")
+    for cid, role in manifest["roles"].items():
+        if cid not in targets:
+            continue
+        for cluster, kinds in role["grants"].items():
+            for kind, mode in kinds.items():
+                print(f"grant intent: {cid} {cluster}.{kind}={mode}")
+
+
 def cmd_apply_topology(args: argparse.Namespace, db_path: Path) -> int:
     """Provision governance.db from ``client_topology.local.json`` (stages 2+3).
 
@@ -358,7 +398,10 @@ def cmd_apply_topology(args: argparse.Namespace, db_path: Path) -> int:
     authz manifest (sole grant step); surfaces created/replaced clients,
     authz warnings, the ``LOCAL_TOPOLOGY_TEMPLATE_ONLY`` marker, and an
     ``internal_2``-missing warning before the registry-import step.
-    ``--check`` is read-only: marker + declared roster, applies nothing.
+    ``--check`` is read-only: marker + declared roster + the F165-01 grant
+    target classification and intents, applies nothing. ``--reset-grants``
+    re-provisions the manifest grants of every role, occupied ones included,
+    and prints one audit line per overwritten client.
     """
     topology_path = (
         Path(args.topology_path) if args.topology_path else DEFAULT_TOPOLOGY_PATH
@@ -378,6 +421,9 @@ def cmd_apply_topology(args: argparse.Namespace, db_path: Path) -> int:
             )
         clients = ", ".join(c.client_id for c in topo.clients) or "(none)"
         print(f"declared clients: {clients}")
+        _print_grant_check(
+            load_manifest(manifest_path), db_path, reset=args.reset_grants
+        )
         return 0
 
     report = load_and_apply_topology(
@@ -386,6 +432,7 @@ def cmd_apply_topology(args: argparse.Namespace, db_path: Path) -> int:
         manifest_path=manifest_path,
         actor=args.actor,
         snapshot_hook=make_auto_snapshot_hook("governance", db_path),
+        reset_grants=args.reset_grants,
     )
     print(f"topology source: {report.source_path}")
     if report.template_only:
@@ -404,6 +451,11 @@ def cmd_apply_topology(args: argparse.Namespace, db_path: Path) -> int:
         f"visibility set: "
         f"{', '.join(report.visibility_set) or '(none)'}"
     )
+    print(
+        f"grant targets: {', '.join(sorted(report.grant_targets)) or '(none)'}"
+    )
+    for line in report.grant_audit:
+        print(line)
     for w in report.authz_warnings:
         print(f"authz warning: {w}")
     if not report.internal_2_present:
@@ -538,29 +590,49 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     _add_actor_arg(p_set_name)
 
-    # --- client set-approval ---------------------------------------------
-    p_set_approval = client_subs.add_parser(
-        "set-approval",
-        help="Set read/write auto-approval flags.",
+    # --- client set-grant -------------------------------------------------
+    p_set_grant = client_subs.add_parser(
+        "set-grant",
+        help="Grant one cluster/action kind with a mode.",
         description=(
-            "Update read_auto_approve and/or write_auto_approve. At least "
-            "one of --read / --write must be given."
+            "Set clients.grants[CLUSTER][KIND] = MODE, replacing any existing "
+            "mode for that pair; other grants are untouched. Applies to new "
+            "operations only."
         ),
     )
-    p_set_approval.add_argument("slot", help="Slot ID.")
-    p_set_approval.add_argument(
-        "--read",
-        choices=["on", "off"],
-        default=None,
-        help="Set read_auto_approve.",
+    p_set_grant.add_argument("slot", help="Slot ID.")
+    p_set_grant.add_argument(
+        "--cluster", required=True, metavar="ID",
+        help="Capability cluster ID (e.g. file_access).",
     )
-    p_set_approval.add_argument(
-        "--write",
-        choices=["on", "off"],
-        default=None,
-        help="Set write_auto_approve.",
+    p_set_grant.add_argument(
+        "--kind", required=True, metavar="KIND",
+        help="Action kind within the cluster (e.g. read, write).",
     )
-    _add_actor_arg(p_set_approval)
+    p_set_grant.add_argument(
+        "--mode", required=True, choices=[m.value for m in GrantMode],
+        help="How the kind is authorized.",
+    )
+    _add_actor_arg(p_set_grant)
+
+    # --- client revoke-grant ----------------------------------------------
+    p_revoke_grant = client_subs.add_parser(
+        "revoke-grant",
+        help="Revoke one cluster/action-kind grant (internal_0 is protected).",
+        description=(
+            "Remove clients.grants[CLUSTER][KIND]; a cluster left without kinds "
+            "is dropped (absent = not granted). internal_0 is rejected by the "
+            "tooling layer."
+        ),
+    )
+    p_revoke_grant.add_argument("slot", help="Slot ID.")
+    p_revoke_grant.add_argument(
+        "--cluster", required=True, metavar="ID", help="Capability cluster ID.",
+    )
+    p_revoke_grant.add_argument(
+        "--kind", required=True, metavar="KIND", help="Action kind.",
+    )
+    _add_actor_arg(p_revoke_grant)
 
     # --- client set-visible ----------------------------------------------
     p_set_visible = client_subs.add_parser(
@@ -628,8 +700,9 @@ def _build_parser() -> argparse.ArgumentParser:
         "clear",
         help="Reset occupant data for a slot (internal_0 is protected).",
         description=(
-            "Reset display_name, approvals, limits, "
-            "description to seed defaults. Structural columns (type, "
+            "Reset display_name, grants, limits, "
+            "description to seed defaults (grants to file_access read=session, "
+            "write=confirmation). Structural columns (type, "
             "visible_in_ui, authz flags) are preserved. internal_0 is "
             "rejected by the tooling layer."
         ),
@@ -696,6 +769,13 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Path to authz_manifest.json (default: "
              "<module>/authz_manifest.json).",
     )
+    p_apply.add_argument(
+        "--reset-grants",
+        action="store_true",
+        help="Re-provision the manifest grants of EVERY role, overwriting "
+             "operator-granted grants of occupied clients (one audit line "
+             "each). Default: only absent/reserved slots receive them.",
+    )
     _add_actor_arg(p_apply)
 
     return parser
@@ -760,8 +840,10 @@ def main(
                 return cmd_client_deactivate(args, t)
             if args.command == "set-name":
                 return cmd_client_set_name(args, t)
-            if args.command == "set-approval":
-                return cmd_client_set_approval(args, t)
+            if args.command == "set-grant":
+                return cmd_client_set_grant(args, t)
+            if args.command == "revoke-grant":
+                return cmd_client_revoke_grant(args, t)
             if args.command == "set-visible":
                 return cmd_client_set_visible(args, t)
             if args.command == "set-limits":

@@ -14,7 +14,7 @@ from Gepetto.EC.router.dtos.ui.factory import (
     client_runtime_status_from_sources,
     runtime_instance_to_profile_dto,
 )
-from Gepetto.MK.governance.models import Client
+from Gepetto.MK.governance.models import DEFAULT_GRANTS, Client
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -241,8 +241,7 @@ def _make_client(
         visible_in_ui=True,
         max_lines=None,
         max_bytes=None,
-        read_auto_approve=False,
-        write_auto_approve=False,
+        grants=DEFAULT_GRANTS,
         worker_authorized=False,
         governance_authorized=False,
         registry_authorized=False,

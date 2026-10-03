@@ -69,16 +69,14 @@ class TestHTTPAdapter:
                 SlotActivation(
                     slot="internal_2",
                     display_name="Spark",
-                    read_auto_approve=True,
-                    write_auto_approve=False,
+                    grants={"file_access": {"read": "auto", "write": "confirmation"}},
                 ),
                 # internal_0 is already seeded with display_name='Gepetto_UI'
                 # (Seed 001 + Migration 002). We
                 # only need to toggle auto-approve flags for test behaviour.
                 SlotActivation(
                     slot="internal_0",
-                    read_auto_approve=True,
-                    write_auto_approve=True,
+                    grants={"file_access": {"read": "auto", "write": "auto"}},
                 ),
             ],
             filename="governance.db",
@@ -514,20 +512,17 @@ class TestOpsEndpointsStubs:
             activate=[
                 SlotActivation(
                     slot="internal_0",
-                    read_auto_approve=True,
-                    write_auto_approve=True,
+                    grants={"file_access": {"read": "auto", "write": "auto"}},
                 ),
                 SlotActivation(
                     slot="external_1",
                     display_name="Claude",
-                    read_auto_approve=False,
-                    write_auto_approve=False,
+                    grants={"file_access": {"read": "session", "write": "confirmation"}},
                 ),
                 SlotActivation(
                     slot="external_2",
                     display_name="Hidden",
-                    read_auto_approve=False,
-                    write_auto_approve=False,
+                    grants={"file_access": {"read": "session", "write": "confirmation"}},
                 ),
             ],
             filename="governance_ops_enabled.db",
@@ -586,14 +581,12 @@ class TestOpsReadEndpoints:
             activate=[
                 SlotActivation(
                     slot="internal_0",
-                    read_auto_approve=True,
-                    write_auto_approve=True,
+                    grants={"file_access": {"read": "auto", "write": "auto"}},
                 ),
                 SlotActivation(
                     slot="internal_2",
                     display_name="Spark",
-                    read_auto_approve=True,
-                    write_auto_approve=False,
+                    grants={"file_access": {"read": "auto", "write": "confirmation"}},
                     # seed used to grant internal_2 worker_authorized;
                     # set it explicitly now that the roster is create_client'd.
                     worker_authorized=True,
@@ -601,14 +594,12 @@ class TestOpsReadEndpoints:
                 SlotActivation(
                     slot="internal_1",
                     display_name="Local",
-                    read_auto_approve=True,
-                    write_auto_approve=False,
+                    grants={"file_access": {"read": "auto", "write": "confirmation"}},
                 ),
                 SlotActivation(
                     slot="external_2",
                     display_name="Hidden",
-                    read_auto_approve=True,
-                    write_auto_approve=False,
+                    grants={"file_access": {"read": "auto", "write": "confirmation"}},
                 ),
             ],
             filename="governance_ops_read.db",
@@ -701,8 +692,7 @@ class TestOpsReadEndpoints:
             activate=[
                 SlotActivation(
                     slot="internal_0",
-                    read_auto_approve=True,
-                    write_auto_approve=True,
+                    grants={"file_access": {"read": "auto", "write": "auto"}},
                 ),
             ],
             filename="governance_ops_empty.db",
@@ -834,6 +824,26 @@ class TestOpsReadEndpoints:
         assert req["request_id"] == request_ids[1]
         assert req["client_id"] == "internal_2"
 
+    def test_worker_poll_after_grant_revocation_returns_403(self, app_with_pending):
+        """BL-165 TOCTOU (request -> Worker poll): the worker's own pending
+        request becomes unreadable on the worker path once the operator revokes
+        the originating write grant -- the poll re-enters the gate
+        (authorize(PollRef)) and falls back to the governance gate, which
+        answers exactly as for a foreign id (anti-IDOR)."""
+        app, client, request_ids = app_with_pending
+        own = f"/ops/pending/{request_ids[1]}"
+        worker = {"X-Access-Client-Id": "internal_2"}
+        assert client.get(own, headers=worker).status_code == 200
+        revoked = client.delete(
+            "/ops/clients/internal_2/grants/file_access/write",
+            headers={"X-Access-Client-Id": "internal_0"},
+        )
+        assert revoked.status_code == 200 and revoked.json()["revoked"] is True
+        after = client.get(own, headers=worker)
+        foreign = client.get(f"/ops/pending/{request_ids[0]}", headers=worker)
+        assert after.status_code == 403
+        assert after.json() == foreign.json()
+
     def test_worker_reads_foreign_request_returns_403(self, app_with_pending):
         """(b) Pure worker reads a foreign request → 403 (owner-match fails,
         governance fallback denies)."""
@@ -925,21 +935,18 @@ def app_with_pending(tmp_path):
         activate=[
             SlotActivation(
                 slot="internal_0",
-                read_auto_approve=True,
-                write_auto_approve=True,
+                grants={"file_access": {"read": "auto", "write": "auto"}},
             ),
             SlotActivation(
                 slot="internal_2",
                 display_name="Spark",
-                read_auto_approve=True,
-                write_auto_approve=False,
+                grants={"file_access": {"read": "auto", "write": "confirmation"}},
                 governance_authorized=True,
             ),
             SlotActivation(
                 slot="external_2",
                 display_name="Hidden",
-                read_auto_approve=True,
-                write_auto_approve=False,
+                grants={"file_access": {"read": "auto", "write": "confirmation"}},
             ),
             # internal_1: occupied but NOT governance_authorized -- the
             # replacement for the external_2 non-governance approve/reject
@@ -947,8 +954,7 @@ def app_with_pending(tmp_path):
             SlotActivation(
                 slot="internal_1",
                 display_name="Local Non-Gov",
-                read_auto_approve=True,
-                write_auto_approve=False,
+                grants={"file_access": {"read": "auto", "write": "confirmation"}},
             ),
         ],
         filename="governance_ops_action.db",
@@ -1282,8 +1288,8 @@ from Gepetto.EC.contracts.governance_diagnostics import (  # noqa: E402
 class TestHttpDefaultOmitsDiagnostics(TestHTTPAdapter):
     """The default HTTP requester body OMITS the audit diagnostic fields
     (HTTP has no debug surface). The functional `meta` poll/pending contract
-    STAYS. Inherits TestHTTPAdapter's internal_2 fixture (read_auto_approve=True,
-    write_auto_approve=False).
+    STAYS. Inherits TestHTTPAdapter's internal_2 fixture (read grant auto,
+    write grant confirmation).
     """
 
     def test_read_success_omits_diagnostics(self):
@@ -1358,8 +1364,7 @@ class TestNoPeerFailsClosed:
             activate=[
                 SlotActivation(
                     slot="internal_0",
-                    read_auto_approve=True,
-                    write_auto_approve=True,
+                    grants={"file_access": {"read": "auto", "write": "auto"}},
                 ),
             ],
             filename="governance_no_peer.db",

@@ -165,7 +165,11 @@ def _sha256(path: Path) -> str:
 
 def capture_live(sources: Sources, dest: Path) -> Pristine:
     """Snapshot both live DBs (read-only ``VACUUM INTO``) and copy the payload
-    dir into ``dest``. The live files are only ever read."""
+    dir into ``dest``. The live files are only ever read. The governance COPY
+    is then migrated with the real governance migrations (001..007, 007
+    promoted in BL-165 WO-3-E2), so a schema-6 live DB yields the schema-7
+    input D0 is recorded against -- grants backfilled exactly as the cutover's
+    ``migrate up`` does it."""
     dest.mkdir(parents=True, exist_ok=False)
     copies = {}
     for name, src in (("governance.db", sources.governance_db), ("access.db", sources.access_db)):
@@ -173,6 +177,9 @@ def capture_live(sources: Sources, dest: Path) -> Pristine:
         if snap is None:
             raise FileNotFoundError(f"D0 source missing or empty: {src}")
         copies[name] = snap.rename(dest / name)
+    MigrationRunner(
+        copies["governance.db"], DEFAULT_DB_REGISTRY["governance"].migrations_dir
+    ).migrate_up()
     payloads = dest / "pending_payloads"
     if sources.payload_dir.is_dir():
         shutil.copytree(sources.payload_dir, payloads)
@@ -268,13 +275,17 @@ def build_seed(seed: dict[str, Any], dest: Path) -> Pristine:
             tooling.set_visible(cid, bool(row["visible_in_ui"]), actor=_SEED_ACTOR)
         if (have.max_lines, have.max_bytes) != (row["max_lines"], row["max_bytes"]):
             tooling.set_limits(cid, max_lines=row["max_lines"], max_bytes=row["max_bytes"], actor=_SEED_ACTOR)
-        if (have.read_auto_approve, have.write_auto_approve) != (
-            bool(row["read_auto_approve"]), bool(row["write_auto_approve"])
-        ):
-            tooling.set_approval(
-                cid, read=bool(row["read_auto_approve"]), write=bool(row["write_auto_approve"]),
-                actor=_SEED_ACTOR,
-            )
+        want = json.loads(row["grants"])
+        have_grants = {c: dict(k) for c, k in have.grants.items()}
+        if have_grants != want:
+            for cluster, kinds in have_grants.items():
+                for kind in kinds:
+                    if kind not in want.get(cluster, {}):
+                        tooling.revoke_grant(cid, cluster, kind, actor=_SEED_ACTOR)
+            for cluster, kinds in want.items():
+                for kind, mode in kinds.items():
+                    if have_grants.get(cluster, {}).get(kind) != mode:
+                        tooling.set_grant(cid, cluster, kind, mode, actor=_SEED_ACTOR)
         for column in ("worker_authorized", "governance_authorized", "registry_authorized"):
             if getattr(have, column) != bool(row[column]):
                 tooling.set_authz_flag(cid, column, bool(row[column]), actor=_SEED_ACTOR)
@@ -345,7 +356,7 @@ def seed_mismatches(pristine: Pristine, seed: dict[str, Any]) -> list[str]:
 
 _CLIENT_COLUMNS = (
     "client_id", "display_name", "client_type", "client_kind", "visible_in_ui",
-    "max_lines", "max_bytes", "read_auto_approve", "write_auto_approve",
+    "max_lines", "max_bytes", "grants",
     "worker_authorized", "governance_authorized", "registry_authorized", "status",
 )
 
@@ -440,8 +451,12 @@ def _reset_case(pristine: Pristine, case_root: Path) -> tuple[CaseState, list[st
     workspace = case_root / "workspace"
 
     changes: list[str] = []
+    migrations = {
+        "governance": DEFAULT_DB_REGISTRY["governance"].migrations_dir,
+        "access": DEFAULT_DB_REGISTRY["access"].migrations_dir,
+    }
     for spec_name, db in (("governance", governance_db), ("access", access_db)):
-        applied = MigrationRunner(db, DEFAULT_DB_REGISTRY[spec_name].migrations_dir).migrate_up()
+        applied = MigrationRunner(db, migrations[spec_name]).migrate_up()
         changes.append(f"{spec_name}: migrate_up applied {applied}")
 
     store = MKStore(governance_db)

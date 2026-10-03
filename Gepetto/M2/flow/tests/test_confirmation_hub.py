@@ -11,8 +11,11 @@ Tests:
 7. content=None (delete) infrastructure
 8. get_pending_requests shape + pending filter + client_id filter
 9. drift-gate: client_root_changed rejection, two
-   client_root_unverifiable triggers (empty current root, legacy NULL
+   client_root_unverifiable triggers (no current root, legacy NULL
    snapshot), and the current_client_root carrier in the executor event
+10. capability-gate re-entry (BL-165 D1): approval authorizes the requester
+   through the bound gate (PendingRef); its root feeds the drift-gate, a
+   denial closes the request; an unbound Hub approves nothing
 """
 
 import json
@@ -36,6 +39,12 @@ from Gepetto.M2.flow.confirmation_hub import (
     ConfirmationHub,
 )
 from Gepetto.M2.flow.stores.pending_store import ApprovalResult
+from Gepetto.M2.policy.capability_gate import (
+    GateDenial,
+    GateReason,
+    PendingRef,
+    Permit,
+)
 
 # Lexical stand-in roots for the drift-gate. The gate is a
 # normcase+normpath string compare with NO filesystem access, so these need
@@ -44,6 +53,33 @@ from Gepetto.M2.flow.stores.pending_store import ApprovalResult
 # client_root_changed mismatch test.
 CLIENT_ROOT = "/clients/test_client"
 OTHER_CLIENT_ROOT = "/clients/other_client"
+
+
+class _StubGate:
+    """The capability gate as the Hub sees it: ``authorize(PendingRef)``
+    answers a Permit carrying the requester's CURRENT root, or ``denial``."""
+
+    def __init__(self, root=CLIENT_ROOT, denial=None):
+        self.root = root
+        self.denial = denial
+        self.calls = []
+
+    def authorize(self, ref):
+        self.calls.append(ref)
+        if self.denial is not None:
+            return self.denial
+        return Permit(
+            client_id=ref.requester, client_type="external", action="write",
+            cluster="file_access", kind="write", mode="confirmation",
+            workspace_root=self.root, max_lines=0, max_bytes=0,
+            approval_mode="workflow",
+        )
+
+
+def _bind(hub, root=CLIENT_ROOT, denial=None):
+    gate = _StubGate(root, denial)
+    hub.bind_gate(gate)
+    return gate
 
 
 @pytest.fixture
@@ -79,11 +115,13 @@ def mock_write_executor():
 
 @pytest.fixture
 def confirmation_hub(temp_dir, mock_write_executor):
-    return ConfirmationHub(
+    hub = ConfirmationHub(
         db_file=temp_dir["db_file"],
         payload_dir=temp_dir["payload_dir"],
         write_executor=mock_write_executor,
     )
+    _bind(hub)
+    return hub
 
 
 # Test 1: create_request → store row + payload file created
@@ -141,7 +179,7 @@ def test_approve_request_success_executes_and_cleans(confirmation_hub, temp_dir,
     }
 
     result = confirmation_hub.approve_request(
-        request_id, approved_by="admin", current_client_root=CLIENT_ROOT
+        request_id, approved_by="admin"
     )
 
     assert result.outcome == "executed"
@@ -181,7 +219,7 @@ def test_approve_request_propagates_approved_by_to_result(
     }
 
     result = confirmation_hub.approve_request(
-        request_id, approved_by="internal_0", current_client_root=CLIENT_ROOT
+        request_id, approved_by="internal_0"
     )
 
     assert result.outcome == "executed"
@@ -205,7 +243,7 @@ def test_approve_request_payload_hash_mismatch_rejects(confirmation_hub, temp_di
     payload_file = temp_dir["payload_dir"] / f"{request_id}.txt"
     payload_file.write_text("Modified Content", encoding='utf-8')
 
-    result = confirmation_hub.approve_request(request_id, current_client_root=CLIENT_ROOT)
+    result = confirmation_hub.approve_request(request_id)
 
     assert result.outcome == "failed"
     assert result.failure_class == "integrity"
@@ -256,7 +294,7 @@ def test_approve_request_target_hash_mismatch_rejects_and_cleans(
         },
     }
 
-    result = confirmation_hub.approve_request(request_id, current_client_root=CLIENT_ROOT)
+    result = confirmation_hub.approve_request(request_id)
 
     assert result.outcome == "failed"
     assert result.failure_class == "integrity"
@@ -295,7 +333,7 @@ def test_approve_mixed_newlines_stores_domain_and_token(
     }
 
     result = confirmation_hub.approve_request(
-        request_id, current_client_root=CLIENT_ROOT
+        request_id
     )
 
     assert result.outcome == "failed"
@@ -530,7 +568,7 @@ def test_approve_request_content_none_skips_payload_hash(confirmation_hub, temp_
         client_root_at_request=CLIENT_ROOT,
     )
 
-    result = confirmation_hub.approve_request(request_id, current_client_root=CLIENT_ROOT)
+    result = confirmation_hub.approve_request(request_id)
     assert result.outcome == "executed"
     assert result.current_status == "executed"
     assert result.details["written_bytes"] == 9
@@ -571,7 +609,7 @@ def test_get_pending_requests_shape_and_pending_filter(confirmation_hub):
         assert "preview" in req
 
     request_id = pending[0]["request_id"]
-    confirmation_hub.approve_request(request_id, current_client_root=CLIENT_ROOT)
+    confirmation_hub.approve_request(request_id)
 
     pending_after = confirmation_hub.get_pending_requests()
     assert len(pending_after) == 1
@@ -646,7 +684,7 @@ def test_get_request_failed_reconstructs_failure_class(confirmation_hub, temp_di
     # Force a failed terminal state via payload tampering.
     payload_file = temp_dir["payload_dir"] / f"{request_id}.txt"
     payload_file.write_text("Tampered Content", encoding='utf-8')
-    approve_result = confirmation_hub.approve_request(request_id, current_client_root=CLIENT_ROOT)
+    approve_result = confirmation_hub.approve_request(request_id)
     assert approve_result.outcome == "failed"
     assert approve_result.failure_class == "integrity"
 
@@ -746,9 +784,9 @@ def test_approve_drift_changed_rejects(confirmation_hub, mock_write_executor):
         client_root_at_request=CLIENT_ROOT,
     )
 
-    result = confirmation_hub.approve_request(
-        request_id, current_client_root=OTHER_CLIENT_ROOT
-    )
+    # The requester's root moved since the request: the gate reads it fresh.
+    _bind(confirmation_hub, root=OTHER_CLIENT_ROOT)
+    result = confirmation_hub.approve_request(request_id)
 
     assert result.outcome == "rejected"
     assert result.reason == CLIENT_ROOT_CHANGED_REASON
@@ -765,11 +803,12 @@ def test_approve_drift_changed_rejects(confirmation_hub, mock_write_executor):
 def test_approve_unverifiable_missing_current_root_rejects(
     confirmation_hub, mock_write_executor
 ):
-    """No current root supplied at approval → unverifiable rejection.
+    """No current root at approval → unverifiable rejection.
 
-    With no current per-client root to compare against, the gate cannot
-    confirm the snapshot and rejects with client_root_unverifiable rather
-    than guessing. (HTTP-side None collapses to the same empty-string gate.)
+    With no current per-client root to compare against (the capability gate
+    refuses the requester as having no workspace), the Hub cannot confirm
+    the snapshot and rejects with client_root_unverifiable rather than
+    guessing.
     """
     request_id = confirmation_hub.create_request(
         client_id="test_client",
@@ -779,7 +818,9 @@ def test_approve_unverifiable_missing_current_root_rejects(
         client_root_at_request=CLIENT_ROOT,
     )
 
-    result = confirmation_hub.approve_request(request_id, current_client_root="")
+    _bind(confirmation_hub, denial=GateDenial(
+        GateReason.NO_WORKSPACE_ASSIGNED, "test_client", "external"))
+    result = confirmation_hub.approve_request(request_id)
 
     assert result.outcome == "rejected"
     assert result.reason == CLIENT_ROOT_UNVERIFIABLE_REASON
@@ -817,7 +858,7 @@ def test_approve_unverifiable_legacy_null_snapshot_rejects(
     finally:
         conn.close()
 
-    result = confirmation_hub.approve_request(request_id, current_client_root=CLIENT_ROOT)
+    result = confirmation_hub.approve_request(request_id)
 
     assert result.outcome == "rejected"
     assert result.reason == CLIENT_ROOT_UNVERIFIABLE_REASON
@@ -846,11 +887,103 @@ def test_approve_carries_current_client_root_to_executor_event(
         "bytes_written": 12,
     }
 
-    result = confirmation_hub.approve_request(request_id, current_client_root=CLIENT_ROOT)
+    result = confirmation_hub.approve_request(request_id)
 
     assert result.outcome == "executed"
     event = mock_write_executor.execute_from_event.call_args.args[0]
     assert event["current_client_root"] == CLIENT_ROOT
+
+
+# ============================================================================
+# capability-gate re-entry (BL-165 D1)
+# ============================================================================
+
+
+def _write_request(hub):
+    return hub.create_request(
+        client_id="test_client",
+        action="write",
+        path="test.txt",
+        content="Test Content",
+        client_root_at_request=CLIENT_ROOT,
+    )
+
+
+def test_approve_authorizes_the_requester_through_the_gate(
+    confirmation_hub, mock_write_executor
+):
+    """Approval re-enters the gate for the RECORD's requester and action
+    (PendingRef), never for the approving operator."""
+    gate = _bind(confirmation_hub)
+    request_id = _write_request(confirmation_hub)
+
+    result = confirmation_hub.approve_request(request_id, approved_by="internal_0")
+
+    assert result.outcome == "executed"
+    assert gate.calls == [PendingRef(request_id, "test_client")]
+
+
+@pytest.mark.parametrize("reason", [
+    GateReason.CLUSTER_NOT_GRANTED,
+    GateReason.OWNERSHIP_VIOLATION,
+])
+def test_approve_gate_denial_rejects_with_its_token(
+    confirmation_hub, mock_write_executor, reason
+):
+    """A grant revoked (or a record no longer the requester's) since the
+    request closes it as rejected with the gate's token; nothing executes."""
+    _bind(confirmation_hub, denial=GateDenial(reason, "test_client", "external"))
+    request_id = _write_request(confirmation_hub)
+
+    result = confirmation_hub.approve_request(request_id)
+
+    assert result.outcome == "rejected"
+    assert result.reason == reason.value
+    assert result.failure_class is None
+    assert not mock_write_executor.execute_from_event.called
+    assert confirmation_hub.store.get(request_id).status == "rejected"
+
+
+@pytest.mark.parametrize("reason", [
+    GateReason.UNKNOWN_CLIENT,
+    GateReason.UNOCCUPIED_SLOT,
+    GateReason.NO_WORKSPACE_ASSIGNED,
+])
+def test_approve_identity_denial_is_root_unverifiable(
+    confirmation_hub, mock_write_executor, reason
+):
+    """Owner gone / unoccupied / unbound: no current root can be read, which
+    is the drift-gate's own unverifiable answer (as before the gate)."""
+    _bind(confirmation_hub, denial=GateDenial(reason, "test_client"))
+    request_id = _write_request(confirmation_hub)
+
+    result = confirmation_hub.approve_request(request_id)
+
+    assert result.outcome == "rejected"
+    assert result.reason == CLIENT_ROOT_UNVERIFIABLE_REASON
+    assert not mock_write_executor.execute_from_event.called
+
+
+def test_unbound_hub_approves_nothing(temp_dir, mock_write_executor):
+    hub = ConfirmationHub(
+        db_file=temp_dir["db_file"],
+        payload_dir=temp_dir["payload_dir"],
+        write_executor=mock_write_executor,
+    )
+    request_id = _write_request(hub)
+
+    with pytest.raises(RuntimeError, match="no capability gate bound"):
+        hub.approve_request(request_id)
+
+    assert not mock_write_executor.execute_from_event.called
+    assert hub.store.get(request_id).status == "pending"
+
+
+def test_approve_unknown_request_needs_no_gate(confirmation_hub):
+    gate = _bind(confirmation_hub)
+    result = confirmation_hub.approve_request("req_does_not_exist")
+    assert result.outcome == "not_found"
+    assert gate.calls == []
 
 
 # ============================================================================
@@ -886,7 +1019,7 @@ def test_approve_executor_raises_lands_terminal_failed(
     )
     mock_write_executor.execute_from_event.side_effect = RuntimeError("executor blew up")
 
-    result = confirmation_hub.approve_request(request_id, current_client_root=CLIENT_ROOT)
+    result = confirmation_hub.approve_request(request_id)
 
     assert result.outcome == "failed"
     assert result.current_status == "failed"
@@ -926,7 +1059,7 @@ def test_approve_executor_prehash_oserror_lands_terminal_failed(
         "pre-hash read denied"
     )
 
-    result = confirmation_hub.approve_request(request_id, current_client_root=CLIENT_ROOT)
+    result = confirmation_hub.approve_request(request_id)
 
     assert result.outcome == "failed"
     assert result.current_status == "failed"
@@ -953,7 +1086,7 @@ def test_approve_stranded_row_is_readable_terminal_no_hang(
         client_root_at_request=CLIENT_ROOT,
     )
     mock_write_executor.execute_from_event.side_effect = RuntimeError("boom")
-    confirmation_hub.approve_request(request_id, current_client_root=CLIENT_ROOT)
+    confirmation_hub.approve_request(request_id)
 
     polled = confirmation_hub.get_request(request_id)
     assert polled.outcome == "failed"
@@ -995,7 +1128,7 @@ def test_no_db_transaction_spans_executor_call(
         content="content",
         client_root_at_request=CLIENT_ROOT,
     )
-    result = confirmation_hub.approve_request(request_id, current_client_root=CLIENT_ROOT)
+    result = confirmation_hub.approve_request(request_id)
 
     assert result.outcome == "executed"
     assert lock_acquired["ok"] is True, "a write lock was held across the executor call"
@@ -1035,6 +1168,7 @@ def test_d4_concurrent_edit_vs_delete_deterministic_terminals(temp_dir):
     )
 
     root = str(workspace_root)
+    _bind(hub, root=root)
     delete_id = hub.create_request(
         client_id="external_2", action="delete", path="shared.txt",
         content=None, client_root_at_request=root,
@@ -1046,13 +1180,13 @@ def test_d4_concurrent_edit_vs_delete_deterministic_terminals(temp_dir):
     )
 
     # Delete wins the race.
-    delete_result = hub.approve_request(delete_id, current_client_root=root)
+    delete_result = hub.approve_request(delete_id)
     assert delete_result.outcome == "executed"
     assert not target.exists()
 
     # Edit hits the vanished target: pre_hash present + absent -> target_gone,
     # no recreate. No crash/hang; deterministic terminal.
-    edit_result = hub.approve_request(edit_id, current_client_root=root)
+    edit_result = hub.approve_request(edit_id)
     assert edit_result.outcome == "failed"
     assert edit_result.failure_class == "integrity"
     assert edit_result.reason.startswith(TARGET_GONE_REASON_PREFIX)

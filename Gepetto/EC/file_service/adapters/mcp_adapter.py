@@ -220,9 +220,18 @@ class MCPAdapter:
 
         config_path = Path(__file__).parent.parent / "config"
         self.access_service = AccessService(config_path, mk_db_path=mk_db_path)
-        
-        self.client = self.access_service.mk_store.get_client(client_id)
-        if self.client is None or self.client.display_name is None:
+        self.file_ops = self.access_service.file_ops
+        self.confirmation_hub = self.access_service.confirmation_hub
+
+        # One static OperationRouter per process (like the HTTP adapter),
+        # composed over the capability gate (BL-165 AP-3); handler changes
+        # need a restart.
+        self.router = OperationRouter.compose(self.access_service, channel="mcp")
+
+        # Identity through the capability gate: an unknown or unoccupied slot
+        # refuses the process start.
+        self.client = self.router.identity(client_id)
+        if getattr(self.client, "status", None) == "denied":
             raise ValueError(f"Unknown or unoccupied client_id: {client_id}")
 
         self.client_type = self.client.client_type
@@ -247,20 +256,7 @@ class MCPAdapter:
                     f"identity resolution failed for {client_id!r}: "
                     f"{resolution.failure.value}"
                 )
-        
-        self.client_limits = self.access_service.get_client_limits(client_id)
-        
-        self.file_ops = self.access_service.file_ops
-        self.confirmation_hub = self.access_service.confirmation_hub
 
-        # One static OperationRouter per process (like the HTTP adapter);
-        # handler changes need a restart.
-        self.router = OperationRouter(
-            access_service=self.access_service,
-            file_ops=self.file_ops,
-            confirmation_hub=self.confirmation_hub,
-            write_executor=self.access_service.write_executor,
-        )
     
     # All governance via OperationRouter.route_read / route_write; the adapter
     # holds AccessService only for bootstrap.
@@ -715,10 +711,12 @@ class MCPAdapter:
         ln_low, ln_high = BOUNDS.LINES
         if lines < ln_low or lines > ln_high:
             return _bound_error("lines", lines, BOUNDS.LINES)
+        params_list = [ReadPreviewParams(path=p, lines=lines) for p in paths]
+        routed_list = self.router.route_read_multi(
+            self.client_id, "read_preview", params_list,
+        )
         results = []
-        for p in paths:
-            params = ReadPreviewParams(path=p, lines=lines)
-            routed = self.router.route_read(self.client_id, "read_preview", params)
+        for p, params, routed in zip(paths, params_list, routed_list):
             per_path = self._routed_read_to_mcp_response(
                 routed, "read_preview", params,
             )
@@ -742,10 +740,10 @@ class MCPAdapter:
         if rejection is not None:
             return rejection
 
+        params_list = [ReadFileParams(path=p) for p in paths]
+        routed_list = self.router.route_read_multi(self.client_id, "read", params_list)
         results = []
-        for p in paths:
-            params = ReadFileParams(path=p)
-            routed = self.router.route_read(self.client_id, "read", params)
+        for p, params, routed in zip(paths, params_list, routed_list):
             per_path = self._routed_read_to_mcp_response(routed, "read", params)
             per_path.setdefault("path", p)
             results.append(per_path)

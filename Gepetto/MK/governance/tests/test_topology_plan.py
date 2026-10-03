@@ -17,6 +17,7 @@ from Gepetto.MK.governance.topology_local import (
     TopologyClient,
 )
 from Gepetto.MK.governance.topology_plan import (
+    CapabilityGrantIntent,
     ClientProvision,
     GrantIntent,
     TopologyPlan,
@@ -58,27 +59,31 @@ _TOPOLOGY_CLIENTS = [
 # -> apply real topology+manifest) produces on the fixture above. REGENERATED
 # 2026-07-12 via the pre-capture procedure after AP-5x (description into topology;
 # only internal_2 declares one, the rest stay NULL) -- captured, never hand-edited.
+# BL-165 WO-3-B1: the two flag columns (0/0 on every row) became ``grants`` =
+# the R3 default on every row (seed, create_client and the manifest all write it);
+# re-verified against the real chain by test_apply_reproduces_golden_state.
 # This is the equivalence oracle: the real apply must reproduce it byte-for-byte.
+_DEFAULT_GRANTS = '{"file_access":{"read":"session","write":"confirmation"}}'
 _GOLDEN_CLIENTS = {
     "external_1": {"display_name": "Claude", "description": None, "client_kind": "external", "client_type": "external",
                    "worker_authorized": 0, "governance_authorized": 0, "registry_authorized": 0,
-                   "read_auto_approve": 0, "write_auto_approve": 0,
+                   "grants": _DEFAULT_GRANTS,
                    "workspace_root": None, "visible_in_ui": 1},
     "external_2": {"display_name": None, "description": None, "client_kind": "external", "client_type": "external",
                    "worker_authorized": 0, "governance_authorized": 0, "registry_authorized": 0,
-                   "read_auto_approve": 0, "write_auto_approve": 0,
+                   "grants": _DEFAULT_GRANTS,
                    "workspace_root": None, "visible_in_ui": 0},
     "internal_0": {"display_name": "Gepetto_UI", "description": None, "client_kind": "internal", "client_type": "internal",
                    "worker_authorized": 0, "governance_authorized": 1, "registry_authorized": 1,
-                   "read_auto_approve": 0, "write_auto_approve": 0,
+                   "grants": _DEFAULT_GRANTS,
                    "workspace_root": None, "visible_in_ui": 0},
     "internal_2": {"display_name": "Spark", "description": "Local LLMs on Spark via HTTP", "client_kind": "internal", "client_type": "internal",
                    "worker_authorized": 1, "governance_authorized": 0, "registry_authorized": 0,
-                   "read_auto_approve": 0, "write_auto_approve": 0,
+                   "grants": _DEFAULT_GRANTS,
                    "workspace_root": "D:\\Lab", "visible_in_ui": 1},
     "internal_4": {"display_name": "Node4", "description": None, "client_kind": "internal", "client_type": "internal",
                    "worker_authorized": 0, "governance_authorized": 0, "registry_authorized": 0,
-                   "read_auto_approve": 0, "write_auto_approve": 0,
+                   "grants": _DEFAULT_GRANTS,
                    "workspace_root": "D:\\W4", "visible_in_ui": 1},
 }
 _GOLDEN_BINDINGS = {
@@ -103,7 +108,7 @@ def _dump_state(db_path: Path):
         for r in conn.execute(
             "SELECT client_id, display_name, description, client_kind, client_type, "
             "worker_authorized, governance_authorized, registry_authorized, "
-            "read_auto_approve, write_auto_approve, workspace_root, visible_in_ui "
+            "grants, workspace_root, visible_in_ui "
             "FROM clients"
         ):
             d = dict(r)
@@ -168,8 +173,8 @@ class TestPlanExecuteEquivalence:
 class TestPlannerCoverage:
     def test_provision_fields_are_exactly_the_planned_write_surface(self):
         # Regression guard: if apply starts writing a new clients field, this set
-        # must grow with it (or apply and plan diverge). Approvals are NOT here --
-        # they are per-client grants carried in plan.grants, not per-provision.
+        # must grow with it (or apply and plan diverge). Grants are NOT here --
+        # they are per-client, carried in plan.grants / plan.capability_grants.
         assert {f.name for f in fields(ClientProvision)} == {
             "client_id", "client_kind", "bindings", "workspace_root",
             "visible_in_ui", "display_name", "description",
@@ -196,46 +201,45 @@ class TestPlannerCoverage:
 
     def test_grants_cover_every_column_the_manifest_sets(self):
         plan = build_topology_plan(_make_topology(), load_manifest(DEFAULT_MANIFEST_PATH))
-        # Shipped manifest (post AP-2): internal_0, internal_2, external_2, each
-        # carrying the 5 grant columns (3 authz + 2 approvals).
+        # Shipped manifest: internal_0, internal_2, external_2, each carrying the
+        # 3 authz role columns plus the file_access read/write grants.
         assert set(plan.grants) == {
             GrantIntent("internal_0", "worker_authorized", False),
             GrantIntent("internal_0", "governance_authorized", True),
             GrantIntent("internal_0", "registry_authorized", True),
-            GrantIntent("internal_0", "read_auto_approve", False),
-            GrantIntent("internal_0", "write_auto_approve", False),
             GrantIntent("internal_2", "worker_authorized", True),
             GrantIntent("internal_2", "governance_authorized", False),
             GrantIntent("internal_2", "registry_authorized", False),
-            GrantIntent("internal_2", "read_auto_approve", False),
-            GrantIntent("internal_2", "write_auto_approve", False),
             GrantIntent("external_2", "worker_authorized", False),
             GrantIntent("external_2", "governance_authorized", False),
             GrantIntent("external_2", "registry_authorized", False),
-            GrantIntent("external_2", "read_auto_approve", False),
-            GrantIntent("external_2", "write_auto_approve", False),
         }
+        assert plan.capability_grants == tuple(
+            CapabilityGrantIntent(cid, "file_access", kind, mode)
+            for cid in ("internal_0", "internal_2", "external_2")
+            for kind, mode in (("read", "session"), ("write", "confirmation"))
+        )
         for cid in ("internal_0", "internal_2", "external_2"):
             cols = {g.column for g in plan.grants if g.client_id == cid}
             assert cols == {
                 "worker_authorized", "governance_authorized", "registry_authorized",
-                "read_auto_approve", "write_auto_approve",
             }
 
     def test_bootstrap_protected_strip_is_excluded_from_grants(self):
         # A manifest that tries to strip internal_0 gov/registry: apply refuses
-        # those two, so the plan must not list them (worker + approvals stay).
+        # those two, so the plan must not list them (worker + grants stay).
         manifest = {"version": 1, "roles": {
             "internal_0": {"required": True, "worker": False,
                            "governance": False, "registry": False,
-                           "read_auto_approve": True, "write_auto_approve": False},
+                           "grants": {"file_access": {"read": "auto"}}},
         }}
         plan = build_topology_plan(_make_topology(), manifest)
         assert set(plan.grants) == {
             GrantIntent("internal_0", "worker_authorized", False),
-            GrantIntent("internal_0", "read_auto_approve", True),
-            GrantIntent("internal_0", "write_auto_approve", False),
         }
+        assert plan.capability_grants == (
+            CapabilityGrantIntent("internal_0", "file_access", "read", "auto"),
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -287,7 +291,8 @@ class TestLoaderIdentity:
         plan = build_topology_plan(_make_topology(), load_manifest(DEFAULT_MANIFEST_PATH))
         assert isinstance(plan, TopologyPlan)
         assert len(plan.clients) == 4
-        assert len(plan.grants) == 15   # 3 manifest clients x 5 grant columns
+        assert len(plan.grants) == 9   # 3 manifest clients x 3 authz role columns
+        assert len(plan.capability_grants) == 6   # 3 clients x file_access read/write
 
 
 # ---------------------------------------------------------------------------
@@ -336,9 +341,12 @@ class TestReconstructionOracle:
             assert client is not None, f"{prov.client_id} missing from oracle"
             # visibility: reconstructed verbatim except the seed-owned bootstrap.
             assert client.visible_in_ui is prov.visible_in_ui
-        # manifest grants reflected in the scratch DB: approvals revoked (AP-3
-        # posture), gov retained for the bootstrap admin.
-        assert store.get_client("external_2").read_auto_approve is False
+        # manifest grants reflected in the scratch DB: the R3 default (BL-079
+        # AP-3 revocation posture), gov retained for the bootstrap admin.
+        for intent in plan.capability_grants:
+            client = store.get_client(intent.client_id)
+            if client is not None:
+                assert client.grants[intent.cluster][intent.kind] == intent.mode
         assert store.get_client("internal_0").governance_authorized is True
 
     def test_oracle_writes_only_under_workdir(self, tmp_path):

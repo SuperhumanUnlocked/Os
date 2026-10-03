@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.EC.router.api import clients as clients_module
-from Gepetto.MK.governance.models import Client
+from Gepetto.MK.governance.models import DEFAULT_GRANTS, Client
 
 # Fakes
 
@@ -68,8 +68,7 @@ def _make_client(
         visible_in_ui=True,
         max_lines=None,
         max_bytes=None,
-        read_auto_approve=False,
-        write_auto_approve=False,
+        grants=DEFAULT_GRANTS,
         worker_authorized=False,
         governance_authorized=False,
         registry_authorized=False,

@@ -498,13 +498,16 @@ def _baseline_content_equal(new: dict, existing: dict | None) -> bool:
 
 def _startup_semantic(spec: DbSpec, db_registry: dict[str, DbSpec]):
     """Build the STARTUP semantic run for the governance leg: C1+C2+C3 over the
-    LIVE governance projection vs live registry + reconstruction oracle. Boot is
+    LIVE governance projection vs live registry + reconstruction oracle, plus C4
+    (grants shape) over the live governance DB itself, passed as the
+    ``governance`` counterpart because ``grants`` is outside the projection. Boot is
     quiescent (pre-service) -> no quiescence guard. A missing counterpart / failed
     oracle surfaces as a raising check -> semantic_validation_unavailable.
     Returns (checks, ctx, cleanup).
     """
     from Gepetto.EC.registry.consistency_scan import CrossDbReferenceCheck
     from Gepetto.MK.governance.consistency_checks import (
+        GrantsShapeCheck,
         ReconstructionDriftCheck,
         RequiredRowCheck,
     )
@@ -527,9 +530,16 @@ def _startup_semantic(spec: DbSpec, db_registry: dict[str, DbSpec]):
     ctx = SemanticValidationContext(
         operation=SemanticOperation.STARTUP, target_db="governance",
         subject=subject,
-        counterparts={"registry": db_registry["registry"].db_path}, oracle=oracle,
+        counterparts={
+            "registry": db_registry["registry"].db_path,
+            "governance": spec.db_path,
+        },
+        oracle=oracle,
     )
-    checks = [CrossDbReferenceCheck(), RequiredRowCheck(), ReconstructionDriftCheck()]
+    checks = [
+        CrossDbReferenceCheck(), RequiredRowCheck(), ReconstructionDriftCheck(),
+        GrantsShapeCheck(),
+    ]
     return checks, ctx, cleanup
 
 

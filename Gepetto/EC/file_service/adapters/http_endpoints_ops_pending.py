@@ -89,25 +89,18 @@ async def get_pending_detail(request: Request, request_id: str):
     check, so a foreign id and an unknown id are indistinguishable (no
     existence leak). Owner-match never uses a wire-supplied owner.
     """
-    # Single fetch up front: the persisted owner is needed for the worker
-    # self-read gate, and the request is needed to build the response on
-    # either grant path. Avoids a double hub lookup.
+    # Path 1 — Worker-Self-Read (own request only): ownership and the
+    # originating grant are the capability gate's (authorize(PollRef)); the
+    # record is read only after a grant path succeeded. On any failure we
+    # discard this error and defer to the governance fallback, which owns the
+    # surfaced denial (Anti-IDOR).
     hub = request.app.state.access_service.confirmation_hub
-    pending = hub.get_request(request_id)
-    owner_client_id = (
-        pending.details.get("client_id")
-        if pending.outcome != "not_found"
-        else None
-    )
-
-    # Path 1 — Worker-Self-Read (own request only). On any failure we discard
-    # this error and defer to the governance fallback, which owns the surfaced
-    # denial (Anti-IDOR).
     worker_client_id, worker_error = extract_and_validate_worker_self_read(
-        request, owner_client_id=owner_client_id
+        request, request_id
     )
     if worker_error is None:
         granted_via, actor = "worker_self_read", worker_client_id
+        pending = hub.get_request(request_id)
     else:
         # Path 2 — Governance fallback (full visibility).
         client_id, gov_error = extract_and_validate_ops_client(request)
@@ -117,6 +110,7 @@ async def get_pending_detail(request: Request, request_id: str):
                 extra={"request_id": request_id},
             )
             return gov_error
+        pending = hub.get_request(request_id)
         if pending.outcome == "not_found":
             return JSONResponse(
                 {"status": "error", "error": "NotFound", "message": "Request not found"},
@@ -196,19 +190,13 @@ async def approve_request(request: Request, request_id: str, response: Response)
     if error_resp:
         return error_resp
     
-    # Resolve the request-owner's CURRENT per-client root for the Hub
-    # drift-gate. Authoritative source is MK governance via access_service;
-    # the Hub stays governance-free and only string-compares. None (owner
-    # gone / no root) -> Hub rejects client_root_unverifiable.
-    svc = request.app.state.access_service
-    _owner = svc.mk_store.get_client(requesting_client_id)
-    current_client_root = _owner.workspace_root if _owner is not None else None
-
+    # BL-165: the Hub re-authorizes the requester through the capability gate
+    # (grant still held, slot still occupied) and takes the requester's
+    # current root for its drift-gate from that decision -- no MK read here.
     try:
         result = hub.approve_request(
             request_id,
             approved_by=client_id,
-            current_client_root=current_client_root,
         )
     except Exception as e:
         # True system error (DB, disk, OS) — not an OperationResult outcome

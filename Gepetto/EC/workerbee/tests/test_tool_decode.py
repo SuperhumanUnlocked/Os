@@ -29,6 +29,8 @@ from Gepetto.EC.workerbee.tool_decode import (
     ("workspace_root_invalid: root gone",
      "client_root_unverifiable", "rejected", "task"),
     ("outside_client_root", "workspace_boundary_violation", "denied", "call"),
+    # BL-165 AP-3 (OD3): the capability gate's grant refusal stops the task.
+    ("cluster_not_granted", "capability_not_granted", "denied", "task"),
 ])
 def test_decode_denied_reason_prefix(reason, exp_class, exp_outcome, exp_scope):
     decoded = decode_tool_failure(403, {"status": "denied", "reason": reason})

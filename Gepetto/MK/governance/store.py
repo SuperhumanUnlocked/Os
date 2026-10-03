@@ -6,6 +6,7 @@ boundary but must not share one instance's in-flight state.
 """
 from __future__ import annotations
 
+import logging
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -13,7 +14,16 @@ from typing import Optional
 
 from Gepetto.persistence import connect_read
 
-from .models import Client, ClientBinding
+from .models import (
+    EMPTY_GRANTS,
+    Client,
+    ClientBinding,
+    Grants,
+    GrantsParseError,
+    parse_grants,
+)
+
+logger = logging.getLogger(__name__)
 
 
 class MKStore:
@@ -120,9 +130,25 @@ class MKStore:
             ).fetchall()
         return [_row_to_binding(row) for row in rows]
 
+    def list_raw_grants(self) -> Optional[list[tuple[str, Optional[str]]]]:
+        """``(client_id, grants text)`` per client exactly as stored, sorted
+        by ``client_id``; ``None`` when ``clients.grants`` does not exist (a
+        pre-007 schema). Only the C4 shape check reads the raw text -- every
+        other reader uses the parsed :attr:`Client.grants`, which treats an
+        unreadable value as "nothing granted"."""
+        with closing(connect_read(self._db_path)) as conn:
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(clients)")}
+            if "grants" not in columns:
+                return None
+            rows = conn.execute(
+                "SELECT client_id, grants FROM clients ORDER BY client_id"
+            ).fetchall()
+        return [(row[0], row[1]) for row in rows]
+
 
 def _row_to_client(row: sqlite3.Row) -> Client:
     """Project a row to a frozen ``Client``. INTEGER 0/1 cols cast to bool;
+    ``grants`` parsed by ``_row_grants``;
     housekeeping cols (created_at/updated_at/updated_by) deliberately not
     mirrored — the read surface is current-state only.
     """
@@ -134,8 +160,7 @@ def _row_to_client(row: sqlite3.Row) -> Client:
         visible_in_ui=bool(row["visible_in_ui"]),
         max_lines=row["max_lines"],
         max_bytes=row["max_bytes"],
-        read_auto_approve=bool(row["read_auto_approve"]),
-        write_auto_approve=bool(row["write_auto_approve"]),
+        grants=_row_grants(row),
         worker_authorized=bool(row["worker_authorized"]),
         governance_authorized=bool(row["governance_authorized"]),
         registry_authorized=bool(row["registry_authorized"]),
@@ -143,6 +168,31 @@ def _row_to_client(row: sqlite3.Row) -> Client:
         description=row["description"],
         workspace_root=row["workspace_root"],
     )
+
+
+def _row_grants(row: sqlite3.Row) -> Grants:
+    """``clients.grants`` as a frozen view; never raises.
+
+    Unreadable grants (absent column, non-text, malformed JSON, wrong shape,
+    unknown mode) fail closed to "nothing granted" (AC7) and emit one
+    structured warning per read -- the row stays readable so identity checks
+    keep working.
+    """
+    client_id = row["client_id"]
+    if "grants" not in row.keys():
+        reason, detail = "grants_column_absent", "clients.grants column is missing"
+    else:
+        try:
+            return parse_grants(row["grants"])
+        except GrantsParseError as e:
+            reason, detail = e.reason, str(e)
+    logger.warning(
+        "MKStore: grants of %s unreadable (%s); treated as not granted",
+        client_id, reason,
+        extra={"event": "mk_grants_unreadable", "client_id": client_id,
+               "reason": reason, "detail": detail},
+    )
+    return EMPTY_GRANTS
 
 
 def _row_to_binding(row: sqlite3.Row) -> ClientBinding:

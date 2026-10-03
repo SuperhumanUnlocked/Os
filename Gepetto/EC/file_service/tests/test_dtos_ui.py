@@ -3,7 +3,7 @@
 Drift fails the test rather than silently breaking the UI contract.
 """
 
-from typing import get_type_hints
+from typing import Dict, get_type_hints
 
 import pytest
 from pydantic import ValidationError
@@ -29,8 +29,7 @@ class TestGovernanceClientDTO:
         "display_name",
         "client_type",
         "visible_in_ui",
-        "read_auto_approve",
-        "write_auto_approve",
+        "grants",
         "workspace_root",
     }
 
@@ -41,8 +40,7 @@ class TestGovernanceClientDTO:
         hints = get_type_hints(GovernanceClientDTO)
         assert hints["client_id"] is str
         assert hints["client_type"] is str
-        assert hints["read_auto_approve"] is bool
-        assert hints["write_auto_approve"] is bool
+        assert hints["grants"] == Dict[str, Dict[str, str]]
         # display_name and workspace_root are Optional[str]: None must be admissible.
         assert type(None) in hints["display_name"].__args__
         assert type(None) in hints["workspace_root"].__args__
@@ -53,8 +51,7 @@ class TestGovernanceClientDTO:
             display_name="Claude (MCP)",
             client_type="external",
             visible_in_ui=True,
-            read_auto_approve=True,
-            write_auto_approve=False,
+            grants={"file_access": {"read": "auto", "write": "confirmation"}},
             workspace_root="D:\\Lab",
         )
         assert dto.client_id == "external_1"
@@ -65,8 +62,7 @@ class TestGovernanceClientDTO:
             display_name="Claude (MCP)",
             client_type="external",
             visible_in_ui=True,
-            read_auto_approve=True,
-            write_auto_approve=False,
+            grants={"file_access": {"read": "auto", "write": "confirmation"}},
             workspace_root="D:\\Lab",
         )
         assert dto.is_bound is True
@@ -77,8 +73,7 @@ class TestGovernanceClientDTO:
             display_name=None,
             client_type="external",
             visible_in_ui=True,
-            read_auto_approve=False,
-            write_auto_approve=False,
+            grants={"file_access": {"read": "session", "write": "confirmation"}},
             workspace_root=None,
         )
         assert dto.is_bound is False
@@ -90,8 +85,7 @@ class TestGovernanceClientDTO:
             display_name="Claude (MCP)",
             client_type="external",
             visible_in_ui=True,
-            read_auto_approve=True,
-            write_auto_approve=False,
+            grants={"file_access": {"read": "auto", "write": "confirmation"}},
             workspace_root="D:\\Lab",
         )
         dumped = dto.model_dump()
@@ -108,8 +102,7 @@ class TestGovernanceClientDTO:
             display_name=None,
             client_type="external",
             visible_in_ui=True,
-            read_auto_approve=False,
-            write_auto_approve=False,
+            grants={"file_access": {"read": "session", "write": "confirmation"}},
             workspace_root=None,
         )
         json_str = dto.model_dump_json()
@@ -128,8 +121,7 @@ class TestGovernanceClientDTO:
             display_name="Gepetto UI",
             client_type="internal",
             visible_in_ui=False,
-            read_auto_approve=True,
-            write_auto_approve=False,
+            grants={"file_access": {"read": "auto", "write": "confirmation"}},
             workspace_root="D:\\Lab",
         )
         dumped = dto.model_dump()
@@ -158,8 +150,7 @@ class TestGovernanceClientDTO:
                 display_name=name,
                 client_type="external" if slot.startswith("external") else "internal",
                 visible_in_ui=visible,
-                read_auto_approve=False,
-                write_auto_approve=False,
+                grants={"file_access": {"read": "session", "write": "confirmation"}},
                 workspace_root=None,
             )
             assert dto.visible_in_ui is visible, slot

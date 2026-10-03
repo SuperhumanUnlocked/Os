@@ -23,8 +23,11 @@ from Gepetto.EC.contracts.containment import (
 )
 from Gepetto.EC.contracts.domains import fileops
 from Gepetto.EC.contracts.execution import (
+    Confinement,
     ExecutionResult,
+    ExecutionScope,
     Executor,
+    PreparationRefusal,
     PreparedExecution,
 )
 
@@ -154,6 +157,13 @@ def test_unknown_outcome_is_refused(outcome) -> None:
 class _Dummy:
     cluster = "file_access"
     actions = frozenset({"read"})
+    confinement = Confinement(workspace_bound=True, timeout_s=None, kills_tree=False)
+
+    def prepare(self, scope, params, *, action):
+        return PreparedExecution(
+            client_id=scope.client_id, action=action, cluster=self.cluster,
+            params=params, containment=_evidence(), scope=scope,
+        )
 
     def execute(self, prepared: PreparedExecution) -> ExecutionResult:
         return ExecutionResult(outcome="success", payload={"action": prepared.action})
@@ -171,6 +181,116 @@ def test_object_without_execute_is_not_an_executor() -> None:
         actions = frozenset({"read"})
 
     assert not isinstance(_NoExecute(), Executor)
+
+
+def test_an_ap2_shaped_executor_without_prepare_is_not_an_executor() -> None:
+    class _ExecuteOnly:
+        cluster = "file_access"
+        actions = frozenset({"read"})
+
+        def execute(self, prepared):  # pragma: no cover - shape only
+            return ExecutionResult(outcome="success")
+
+    assert not isinstance(_ExecuteOnly(), Executor)
+
+
+def test_two_phase_dummy_round_trip() -> None:
+    dummy = _Dummy()
+    prepared = dummy.prepare(_scope(), _Params("a.txt"), action="read")
+    assert prepared.scope == _scope()
+    assert dummy.execute(prepared).ok
+
+
+# ExecutionScope / Confinement / PreparationRefusal (AP-3 additions)
+
+
+def _scope(**overrides) -> ExecutionScope:
+    base = dict(client_id="internal_2", workspace_root="/r", max_lines=0,
+                max_bytes=0, channel="http")
+    base.update(overrides)
+    return ExecutionScope(**base)
+
+
+def test_scope_holds_primitives() -> None:
+    scope = _scope(max_lines=10, max_bytes=20)
+    assert (scope.max_lines, scope.max_bytes, scope.channel) == (10, 20, "http")
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        scope.client_id = "x"  # type: ignore[misc]
+
+
+@pytest.mark.parametrize("field,bad", [
+    ("client_id", ""), ("workspace_root", " "), ("channel", None),
+    ("max_lines", -1), ("max_bytes", 1.5), ("max_lines", True),
+])
+def test_scope_rejects_bad_fields(field, bad) -> None:
+    with pytest.raises(ValueError, match=field):
+        _scope(**{field: bad})
+
+
+def test_prepared_scope_must_match_the_client() -> None:
+    assert _prepared(scope=_scope()).scope.client_id == "internal_2"
+    assert _prepared(artifact=object()).artifact is not None
+    with pytest.raises(ValueError, match="scope.client_id"):
+        _prepared(scope=_scope(client_id="external_1"))
+    with pytest.raises(ValueError, match="ExecutionScope"):
+        _prepared(scope={"client_id": "internal_2"})
+
+
+def test_confinement_shapes() -> None:
+    Confinement(workspace_bound=True, timeout_s=None, kills_tree=False)
+    Confinement(workspace_bound=True, timeout_s=300, kills_tree=True)
+    for bad in (dict(workspace_bound=1, timeout_s=None, kills_tree=False),
+                dict(workspace_bound=True, timeout_s=0, kills_tree=False),
+                dict(workspace_bound=True, timeout_s=True, kills_tree=False),
+                dict(workspace_bound=True, timeout_s=None, kills_tree=True)):
+        with pytest.raises(ValueError):
+            Confinement(**bad)
+
+
+def _uncontained_evidence(reason=ContainmentReason.FILE_NOT_FOUND) -> ContainmentEvidence:
+    return ContainmentEvidence(client_root="/r", endpoints=(EndpointEvidence(
+        role=EndpointRole.TARGET, requested_path="nope", reason=reason),))
+
+
+def test_containment_refusal_names_the_refusing_endpoint() -> None:
+    refusal = PreparationRefusal(
+        evidence=_uncontained_evidence(), reason=ContainmentReason.FILE_NOT_FOUND,
+        role=EndpointRole.TARGET,
+    )
+    assert refusal.failure is None and refusal.payload is None
+    with pytest.raises(ValueError, match="role"):
+        PreparationRefusal(evidence=_uncontained_evidence(),
+                           reason=ContainmentReason.FILE_NOT_FOUND)
+    with pytest.raises(ValueError, match="role"):
+        PreparationRefusal(evidence=_uncontained_evidence(),
+                           reason=ContainmentReason.NOT_A_FILE, role=EndpointRole.TARGET)
+
+
+def test_root_refusal_matches_root_reason() -> None:
+    root = ContainmentEvidence(client_root="/r", endpoints=(),
+                               root_reason=ContainmentReason.WORKSPACE_ROOT_INVALID)
+    PreparationRefusal(evidence=root, reason=ContainmentReason.WORKSPACE_ROOT_INVALID,
+                       detail="root gone")
+    with pytest.raises(ValueError, match="root_reason"):
+        PreparationRefusal(evidence=_uncontained_evidence(),
+                           reason=ContainmentReason.WORKSPACE_ROOT_INVALID)
+
+
+def test_plan_refusal_carries_exact_data_fields() -> None:
+    refusal = PreparationRefusal(evidence=_evidence(), failure=fileops.DESTINATION_EXISTS)
+    assert refusal.reason is None
+    PreparationRefusal(evidence=_evidence(), failure=fileops.SYMLINK_ENDPOINT,
+                       payload={"endpoint": "source"})
+    with pytest.raises(ValueError, match="exactly"):
+        PreparationRefusal(evidence=_evidence(), failure=fileops.SYMLINK_ENDPOINT)
+    with pytest.raises(ValueError, match="contained"):
+        PreparationRefusal(evidence=_uncontained_evidence(), failure=fileops.DESTINATION_EXISTS)
+    with pytest.raises(ValueError, match="ContainmentReason or a FailureReason"):
+        PreparationRefusal(evidence=_evidence())
+    with pytest.raises(ValueError, match="no failure"):
+        PreparationRefusal(evidence=_uncontained_evidence(), role=EndpointRole.TARGET,
+                           reason=ContainmentReason.FILE_NOT_FOUND,
+                           failure=fileops.STALE_BASE)
 
 
 # Dumb-container import guard (MUST 5)

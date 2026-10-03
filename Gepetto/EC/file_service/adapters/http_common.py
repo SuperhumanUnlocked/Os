@@ -135,7 +135,6 @@ _ROUTED_ERROR_STATUS = {
     "edit_invalid": 422,
     "edit_validation_failed": 422,
     "s1_unavailable": 503,
-    "limits_unavailable": 503,
     "hub_unavailable": 503,
     "hash_unavailable": 503,
     "unsupported_action": 400,
@@ -317,17 +316,13 @@ def extract_and_validate_ops_client(request: Request) -> tuple[Optional[str], Op
     if error:
         return None, JSONResponse(error, status_code=403)
 
-    svc = request.app.state.access_service
-    client = svc.mk_store.get_client(client_id)
-    
-    if client is None:
+    # BL-165: identity through the capability gate (unknown_client /
+    # unoccupied_slot, today's tokens); the authz flag is read from the
+    # snapshot it returns.
+    client = request.app.state.operation_router.identity(client_id)
+    if getattr(client, "status", None) == "denied":
         return None, JSONResponse(
-            {"status": "denied", "reason": "unknown_client"},
-            status_code=403
-        )
-    if client.display_name is None:
-        return None, JSONResponse(
-            {"status": "denied", "reason": "unoccupied_slot"},
+            {"status": "denied", "reason": client.reason.value},
             status_code=403
         )
     if not client.governance_authorized:
@@ -341,15 +336,15 @@ def extract_and_validate_ops_client(request: Request) -> tuple[Optional[str], Op
 
 def extract_and_validate_worker_self_read(
     request: Request,
-    owner_client_id: Optional[str],
+    request_id: str,
 ) -> tuple[Optional[str], Optional['JSONResponse']]:
     """Header-only gate for the worker self-read on GET /ops/pending/{id}.
 
-    Layers: header → IP binding → MKStore.worker_authorized → owner-match.
-    Capability-based (any worker_authorized carrier, no hardcoded ids).
-    Owner-match is anti-spoof: owner_client_id is the server-persisted
-    request owner (hub.get_request(id).details['client_id']), never
-    wire-supplied; unknown id → None → fails. Anti-IDOR: the handler
+    Layers: header → IP binding → gate identity + worker_authorized →
+    ``authorize(PollRef)`` (BL-165: ownership against the persisted owner,
+    then the originating action's current grant -- the gate, not a hub read
+    here). Capability-based (any worker_authorized carrier, no hardcoded
+    ids); unknown and foreign ids are one denial. Anti-IDOR: the handler
     discards this error and falls back to the governance gate, so unknown
     and foreign ids return an identical denial.
     Returns (client_id, None) or (None, JSONResponse).
@@ -372,17 +367,13 @@ def extract_and_validate_worker_self_read(
     if error:
         return None, JSONResponse(error, status_code=403)
 
-    svc = request.app.state.access_service
-    client = svc.mk_store.get_client(client_id)
-
-    if client is None:
+    # BL-165: identity through the capability gate (unknown_client /
+    # unoccupied_slot, today's tokens); the authz flag is read from the
+    # snapshot it returns.
+    client = request.app.state.operation_router.identity(client_id)
+    if getattr(client, "status", None) == "denied":
         return None, JSONResponse(
-            {"status": "denied", "reason": "unknown_client"},
-            status_code=403
-        )
-    if client.display_name is None:
-        return None, JSONResponse(
-            {"status": "denied", "reason": "unoccupied_slot"},
+            {"status": "denied", "reason": client.reason.value},
             status_code=403
         )
     if not client.worker_authorized:
@@ -391,9 +382,17 @@ def extract_and_validate_worker_self_read(
             status_code=403
         )
 
-    if owner_client_id is None or owner_client_id != client_id:
+    decision = request.app.state.operation_router.authorize_poll(
+        client_id, request_id
+    )
+    if decision.status == "denied":
+        reason = (
+            "not_request_owner"
+            if decision.reason.value == "ownership_violation"
+            else decision.reason.value
+        )
         return None, JSONResponse(
-            {"status": "denied", "reason": "not_request_owner"},
+            {"status": "denied", "reason": reason},
             status_code=403
         )
 
@@ -431,16 +430,13 @@ def extract_and_validate_worker_self(
     if error:
         return None, JSONResponse(error, status_code=403)
 
-    svc = request.app.state.access_service
-    client = svc.mk_store.get_client(client_id)
-    if client is None:
+    # BL-165: identity through the capability gate (unknown_client /
+    # unoccupied_slot, today's tokens); the authz flag is read from the
+    # snapshot it returns.
+    client = request.app.state.operation_router.identity(client_id)
+    if getattr(client, "status", None) == "denied":
         return None, JSONResponse(
-            {"status": "denied", "reason": "unknown_client"},
-            status_code=403
-        )
-    if client.display_name is None:
-        return None, JSONResponse(
-            {"status": "denied", "reason": "unoccupied_slot"},
+            {"status": "denied", "reason": client.reason.value},
             status_code=403
         )
     if not client.worker_authorized:

@@ -84,6 +84,7 @@ EXPECTED_OWNERS = {
     "s1.ui_dto_response_shape": "S1",
     "shared.tool_catalog_contract": "S1",
     "s1.package_surface": "S1",
+    "s1.file_action_executor": "S1",
 }
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -347,8 +348,9 @@ class TestRelocation:
 class TestFrozenFamilies:
     def test_exact_family_set_uses_only_architecture_owners(self, catalog):
         # 13 -> 14 at BL-147 AP-2: `s1.package_surface`.
-        assert len(S1_FAMILY_IDS) == 14
-        assert len(set(S1_FAMILY_IDS)) == 14
+        # 14 -> 15 at BL-165 AP-3 WO-3-C: `s1.file_action_executor`.
+        assert len(S1_FAMILY_IDS) == 15
+        assert len(set(S1_FAMILY_IDS)) == 15
         assert {family_id: catalog.family(family_id).owner for family_id in S1_FAMILY_IDS} == (
             EXPECTED_OWNERS
         )
@@ -652,7 +654,9 @@ class TestS1CompletenessPartition:
             "m2.identity_binding",
         )
         s1_only = self._unowned(tuple(catalog.family(f) for f in boundary.blocking_family_ids))
-        # Census 6.2: exactly these five files, 102 nodes, owned by M2 alone.
+        # Census 6.2: exactly these five files, owned by M2 alone. 102 nodes;
+        # 109 since BL-165 AP-3 WO-3-E1 (test_ops_authz 29 -> 36: the grant
+        # set/revoke endpoint cases replace the two-flag PUT cases).
         assert {node.split("::", 1)[0] for node in s1_only} == {
             S1_PREFIX + "tests/test_client_settings.py",
             S1_PREFIX + "tests/test_denied_failure_class.py",
@@ -660,7 +664,7 @@ class TestS1CompletenessPartition:
             S1_PREFIX + "tests/test_ops_authz.py",
             S1_PREFIX + "tests/test_ops_sessions_wire.py",
         }
-        assert len(s1_only) == 102
+        assert len(s1_only) == 109
 
 
 class TestCatalogValidation:

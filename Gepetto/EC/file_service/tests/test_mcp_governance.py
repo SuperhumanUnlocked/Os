@@ -2,9 +2,7 @@ from unittest.mock import MagicMock, Mock, patch
 
 import pytest
 
-from Gepetto.EC.file_service.access_service import AccessDecision
 from Gepetto.EC.file_service.adapters.mcp_adapter import MCPAdapter
-from Gepetto.EC.file_service.file_ops import ClientLimits
 from Gepetto.EC.file_service.test_support import seed_anchor_binding
 from Gepetto.EC.file_service.write_executor import TARGET_GONE_REASON_PREFIX
 from Gepetto.M2.flow.routed_results import (
@@ -12,6 +10,8 @@ from Gepetto.M2.flow.routed_results import (
     RoutedReadResult,
     RoutedWriteResult,
 )
+from Gepetto.M2.policy import capability_gate as gate_module
+from Gepetto.M2.policy.capability_gate import GateDenial, GateReason
 from Gepetto.MK.governance.tooling import GovernanceTooling
 
 from .conftest import approve_session_request, create_session
@@ -72,20 +72,22 @@ class TestMCPGovernanceInit:
     def test_adapter_initialization(self, mcp_adapter):
         assert mcp_adapter.client_id == 'external_1'
         assert mcp_adapter.client_type == 'external'
-        assert isinstance(mcp_adapter.client_limits, ClientLimits)
+        assert not hasattr(mcp_adapter, 'client_limits')
+        assert mcp_adapter.client.client_id == 'external_1'
 
     def test_adapter_has_operation_router(self, mcp_adapter):
-        """Adapter constructs OperationRouter wired to
-        access_service, file_ops, and confirmation_hub."""
+        """Adapter composes OperationRouter over the capability gate, the
+        AccessService's executor registry and the shared Hub (BL-165 AP-3)."""
         from Gepetto.M2.flow.operation_router import OperationRouter
         assert isinstance(mcp_adapter.router, OperationRouter)
-        # Verify all three deps point at the adapter's component cache.
         # Router stores them under _-prefixed names per public-API
         # discipline; this test reaches in deliberately to guard the
         # wiring contract.
-        assert mcp_adapter.router._access_service is mcp_adapter.access_service
-        assert mcp_adapter.router._file_ops is mcp_adapter.file_ops
+        assert mcp_adapter.router._registry is mcp_adapter.access_service.executor_registry
         assert mcp_adapter.router._confirmation_hub is mcp_adapter.confirmation_hub
+        assert mcp_adapter.router._channel == "mcp"
+        # Approvals re-enter the same gate the router decides with.
+        assert mcp_adapter.confirmation_hub._gate is mcp_adapter.router.gate
 
 
 class TestMCPSessionEnforcement:
@@ -109,10 +111,10 @@ class TestMCPWriteAutoApprove:
     """MCP Write auto-approve respects client settings."""
 
     def test_write_auto_approved_executes_directly(self, mcp_adapter, temp_workspace):
-        """write_auto_approve=True → write executes directly, no pending request."""
+        """write grant auto → write executes directly, no pending request."""
         create_session(mcp_adapter)
-        GovernanceTooling(temp_workspace['governance_db']).set_approval(
-            "external_1", write=True, actor="test"
+        GovernanceTooling(temp_workspace['governance_db']).set_grant(
+            "external_1", "file_access", "write", "auto", actor="test"
         )
 
         result = mcp_adapter.handle_write("auto_write.txt", "Auto-approved content")
@@ -122,11 +124,11 @@ class TestMCPWriteAutoApprove:
         assert (temp_workspace['workspace'] / "auto_write.txt").read_text() == "Auto-approved content"
 
     def test_append_auto_approved_executes_directly(self, mcp_adapter, temp_workspace):
-        """write_auto_approve=True → append executes directly."""
+        """write grant auto → append executes directly."""
         create_session(mcp_adapter)
         (temp_workspace['workspace'] / "append_auto.txt").write_text("Original", encoding='utf-8')
-        GovernanceTooling(temp_workspace['governance_db']).set_approval(
-            "external_1", write=True, actor="test"
+        GovernanceTooling(temp_workspace['governance_db']).set_grant(
+            "external_1", "file_access", "write", "auto", actor="test"
         )
 
         result = mcp_adapter.handle_append("append_auto.txt", "\nAppended")
@@ -137,11 +139,11 @@ class TestMCPWriteAutoApprove:
         assert "Appended" in content
 
     def test_edit_auto_approved_executes_directly(self, mcp_adapter, temp_workspace):
-        """write_auto_approve=True → edit (dry_run=False) writes directly."""
+        """write grant auto → edit (dry_run=False) writes directly."""
         create_session(mcp_adapter)
         (temp_workspace['workspace'] / "edit_auto.txt").write_text("Old Value\n", encoding='utf-8')
-        GovernanceTooling(temp_workspace['governance_db']).set_approval(
-            "external_1", write=True, actor="test"
+        GovernanceTooling(temp_workspace['governance_db']).set_grant(
+            "external_1", "file_access", "write", "auto", actor="test"
         )
 
         result = mcp_adapter.handle_edit(
@@ -157,11 +159,11 @@ class TestMCPWriteAutoApprove:
         assert "Old Value" not in content
 
     def test_delete_auto_approved_executes_directly(self, mcp_adapter, temp_workspace):
-        """write_auto_approve=True → delete executes directly."""
+        """write grant auto → delete executes directly."""
         target = temp_workspace['workspace'] / "delete_auto.txt"
         target.write_text("Delete me", encoding='utf-8')
-        GovernanceTooling(temp_workspace['governance_db']).set_approval(
-            "external_1", write=True, actor="test"
+        GovernanceTooling(temp_workspace['governance_db']).set_grant(
+            "external_1", "file_access", "write", "auto", actor="test"
         )
 
         result = mcp_adapter.handle_delete("delete_auto.txt")
@@ -181,14 +183,9 @@ class TestMCPPolling:
     @patch('time.sleep')
     def test_no_polling_on_denied(self, mock_sleep, mcp_adapter):
         """T8: Denied read does NOT trigger polling (DR-1)"""
-        mcp_adapter.access_service.check_access = Mock(
-            return_value=AccessDecision(
-                status="denied",
-                client_id="external_1",
-                client_type="external",
-                action="read_preview",
-                path="test.txt",
-                reason="policy_deny"
+        mcp_adapter.router.gate.precheck = Mock(
+            return_value=GateDenial(
+                GateReason.CLUSTER_NOT_GRANTED, "external_1", "external"
             )
         )
 
@@ -624,7 +621,6 @@ class TestConsumerPollLoop:
         mcp_adapter.confirmation_hub.approve_request(
             request_id,
             approved_by="test_operator",
-            current_client_root=record.client_root_at_request,
         )
 
         # Step 4: consumer polls → success with executed payload.
@@ -644,15 +640,21 @@ class TestSessionRequestDenyGrace:
     """Grace-window enforcement after a session_request was denied.
     
     Regression coverage for F2: prior to the fix, a denied session request
-    was silently reset to pending on the next check_access poll, producing
-    a deny -> re-pend infinite loop. AccessService.check_access now respects
-    a SESSION_REQUEST_DENY_GRACE_SECONDS window during which it returns
+    was silently reset to pending on the next access poll, producing a
+    deny -> re-pend infinite loop. The capability gate's read authorization
+    respects a SESSION_REQUEST_DENY_GRACE_SECONDS window during which it returns
     denied/session_request_recently_denied; after the window the stale
     denied row is cleared and a fresh pending request is created.
     """
 
-    def test_check_access_denies_during_grace_window(self, mcp_adapter):
-        """Within the grace window after a denial, check_access returns
+    @staticmethod
+    def _authorize_read(mcp_adapter):
+        gate = mcp_adapter.router.gate
+        pre = gate.precheck("external_1", "read_preview", channel="mcp")
+        return gate.authorize(pre)
+
+    def test_read_denies_during_grace_window(self, mcp_adapter):
+        """Within the grace window after a denial, the gate returns
         denied with reason 'session_request_recently_denied' and does NOT
         create a new pending request.
         """
@@ -663,13 +665,11 @@ class TestSessionRequestDenyGrace:
         assert store.deny("external_1") is True
         assert store.count() == 0  # no pending
         
-        # check_access during grace window
-        decision = mcp_adapter.access_service.check_access(
-            "external_1", "read_preview", "test.txt"
-        )
-        
+        # read authorization during grace window
+        decision = self._authorize_read(mcp_adapter)
+
         assert decision.status == "denied"
-        assert decision.reason == "session_request_recently_denied"
+        assert decision.reason.value == "session_request_recently_denied"
         assert "denied_at" in decision.meta
         assert "grace_seconds" in decision.meta
         assert "retry_after_seconds" in decision.meta
@@ -677,12 +677,10 @@ class TestSessionRequestDenyGrace:
         # Crucially: NO new pending request was created
         assert store.count() == 0
 
-    def test_check_access_creates_new_pending_after_grace_expires(self, mcp_adapter):
+    def test_read_creates_new_pending_after_grace_expires(self, mcp_adapter):
         """Once the grace window has elapsed, the stale denied row is
         cleared and a fresh pending session_request is created.
         """
-        from Gepetto.EC.file_service import access_service as access_service_module
-        
         store = mcp_adapter.access_service.session_request_store
         
         # Establish a denied state
@@ -691,13 +689,11 @@ class TestSessionRequestDenyGrace:
         
         # Simulate elapsed grace by patching the grace constant to 0
         with patch.object(
-            access_service_module,
+            gate_module,
             "SESSION_REQUEST_DENY_GRACE_SECONDS",
             0
         ):
-            decision = mcp_adapter.access_service.check_access(
-                "external_1", "read_preview", "test.txt"
-            )
+            decision = self._authorize_read(mcp_adapter)
         
         # New pending request was created
         assert decision.status == "session_required"
@@ -708,8 +704,8 @@ class TestSessionRequestDenyGrace:
         assert pending is not None
         assert pending.status == "pending"
 
-    def test_check_access_unaffected_when_no_prior_denial(self, mcp_adapter):
-        """Regression: with no prior denial, check_access creates a pending
+    def test_read_unaffected_when_no_prior_denial(self, mcp_adapter):
+        """Regression: with no prior denial, the gate creates a pending
         session_request as before. The grace logic is invisible on the
         normal path.
         """
@@ -718,10 +714,8 @@ class TestSessionRequestDenyGrace:
         assert store.count() == 0
         assert store.get_latest_denial("external_1") is None
         
-        decision = mcp_adapter.access_service.check_access(
-            "external_1", "read_preview", "test.txt"
-        )
-        
+        decision = self._authorize_read(mcp_adapter)
+
         assert decision.status == "session_required"
         assert store.count() == 1
 
@@ -753,7 +747,7 @@ class TestMCPResponseDiagnostics:
         GEPETTO_MCP_DEBUG) keeps the file payload but omits all 6 audit
         diagnostic keys (approval_mode/outcome, client_id, resolver fields).
 
-        Uses internal_2 (read_auto_approve=True, write_auto_approve=False)
+        Uses internal_2 (read grant auto, write grant confirmation)
         per the canonical fixture in conftest.make_test_governance_db.
         """
         env_patch = {
@@ -1022,34 +1016,32 @@ class TestMCPWireMapping:
 class TestF3AccessServiceFailureSmoke:
     """F3 smoke for AccessService failure.
 
-    End-to-end integration: when the underlying AccessService.check_access
+    End-to-end integration: when the capability gate's precheck
     raises a generic exception (Service-Outage simulation), the routed
     read path must surface failure_class=s1_unavailable on the MCP wire
     and no file operation must be attempted.
 
     Complements test_build_error_response_surfaces_failure_class (which
     exercises the wire mapper with a synthetic RoutedReadResult) by
-    driving the full adapter -> router -> access_service path from
+    driving the full adapter -> router -> gate path from
     handle_read_preview down. The router converts the exception to an
     error RoutedReadResult with _FC_S1_UNAVAILABLE; the adapter's wire
     mapper renders it as the documented error response.
     """
 
-    def test_check_access_exception_surfaces_s1_unavailable(self, mcp_adapter):
-        """AccessService.check_access raises -> wire response carries
+    def test_gate_exception_surfaces_s1_unavailable(self, mcp_adapter):
+        """gate.precheck raises -> wire response carries
         status=error, failure_class=s1_unavailable, and no file_ops call
         leaks through."""
-        # Patch check_access on the live AccessService instance the
-        # adapter holds. The router has a reference to the same object,
-        # so the patched method is what the router will hit.
-        mcp_adapter.access_service.check_access = Mock(
+        # Patch precheck on the live gate the router holds.
+        mcp_adapter.router.gate.precheck = Mock(
             side_effect=RuntimeError("simulated S1 outage"),
         )
         # Guard against any file_ops leakage on the failure path.
         mcp_adapter.file_ops.read_preview = Mock(
             side_effect=AssertionError(
                 "file_ops.read_preview must not be called when "
-                "check_access fails"
+                "the gate fails"
             ),
         )
 
@@ -1060,8 +1052,8 @@ class TestF3AccessServiceFailureSmoke:
         # reason replaces the old MCP-only message rename.
         assert result["reason"] == "s1 unavailable"
         assert "message" not in result
-        # check_access was hit exactly once; file_ops was not hit at all.
-        assert mcp_adapter.access_service.check_access.call_count == 1
+        # the gate was hit exactly once; file_ops was not hit at all.
+        assert mcp_adapter.router.gate.precheck.call_count == 1
         mcp_adapter.file_ops.read_preview.assert_not_called()
 
     @pytest.mark.parametrize("handler_name,handler_args", [
@@ -1070,24 +1062,24 @@ class TestF3AccessServiceFailureSmoke:
         ("handle_delete", ("target.txt",)),
         ("handle_edit", ("target.txt", [{"old_text": "a", "new_text": "b"}])),
     ])
-    def test_check_access_exception_surfaces_s1_unavailable_on_writes(
+    def test_gate_exception_surfaces_s1_unavailable_on_writes(
         self, mcp_adapter, handler_name, handler_args,
     ):
         """F3 smoke (write side).
 
-        AccessService.check_access raises -> wire response carries
+        gate.precheck raises -> wire response carries
         status=error, failure_class=s1_unavailable; AND no file_ops
         mutation method is called; AND confirmation_hub.create_request
         is not called. Side-effect freedom is the second leg of the
         smoke per ChatGPT review: a pretty error wire with a chainsaw
         running behind it would still be a failure.
         """
-        mcp_adapter.access_service.check_access = Mock(
+        mcp_adapter.router.gate.precheck = Mock(
             side_effect=RuntimeError("simulated S1 outage"),
         )
         # Guard all four write-path file_ops methods. edit_file is the
         # router's pure validation/materialization step on the edit path;
-        # it must also not run when check_access fails.
+        # it must also not run when the gate fails.
         for method_name in (
             "write_file", "append_file", "delete_file", "edit_file",
         ):
@@ -1095,14 +1087,14 @@ class TestF3AccessServiceFailureSmoke:
                 mcp_adapter.file_ops, method_name,
                 Mock(side_effect=AssertionError(
                     f"file_ops.{method_name} must not be called when "
-                    f"check_access fails"
+                    f"the gate fails"
                 )),
             )
         # Guard the hub: a pending request must not be created either.
         mcp_adapter.confirmation_hub.create_request = Mock(
             side_effect=AssertionError(
                 "confirmation_hub.create_request must not be called "
-                "when check_access fails"
+                "when the gate fails"
             ),
         )
 
@@ -1113,7 +1105,7 @@ class TestF3AccessServiceFailureSmoke:
         assert result["failure_class"] == "s1_unavailable"
         assert result["reason"] == "s1_unavailable"
         assert "message" not in result
-        assert mcp_adapter.access_service.check_access.call_count == 1
+        assert mcp_adapter.router.gate.precheck.call_count == 1
         mcp_adapter.file_ops.write_file.assert_not_called()
         mcp_adapter.file_ops.append_file.assert_not_called()
         mcp_adapter.file_ops.delete_file.assert_not_called()
@@ -1158,20 +1150,18 @@ class TestMCPWriteUnifiedPath:
         create_session(mcp_adapter)
         content = "identical bytes\n"
 
-        # Pending path first (external_1 default write_auto_approve=False).
+        # Pending path first (external_1 default write grant: confirmation).
         pend = mcp_adapter.handle_write("eq_pending.txt", content)
         assert pend['status'] == 'pending_confirmation'
         request_id = pend['meta']['request_id']
-        record = mcp_adapter.confirmation_hub.store.get(request_id)
         mcp_adapter.confirmation_hub.approve_request(
             request_id,
             approved_by="test_operator",
-            current_client_root=record.client_root_at_request,
         )
 
         # Auto path: flip the same client to write auto-approve.
-        GovernanceTooling(temp_workspace['governance_db']).set_approval(
-            "external_1", write=True, actor="test",
+        GovernanceTooling(temp_workspace['governance_db']).set_grant(
+            "external_1", "file_access", "write", "auto", actor="test",
         )
         auto = mcp_adapter.handle_write("eq_auto.txt", content)
         assert auto['status'] == 'success'

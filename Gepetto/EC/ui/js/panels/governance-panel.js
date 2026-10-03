@@ -53,7 +53,7 @@ class GovernancePanel {
     // Bind handlers
     this.boundPendingClick = this.handlePendingClick.bind(this);
     this.boundSessionsClick = this.handleSessionsClick.bind(this);
-    this.boundClientToggle = this.handleClientToggle.bind(this);
+    this.boundGrantChange = this.handleGrantChange.bind(this);
     this.boundClientChangeRootClick = this.handleClientChangeRootClick.bind(this);
     
     // Render structure
@@ -71,7 +71,7 @@ class GovernancePanel {
     }
     const clientsContainer = document.getElementById('governance-clients-container');
     if (clientsContainer) {
-      clientsContainer.addEventListener('change', this.boundClientToggle);
+      clientsContainer.addEventListener('change', this.boundGrantChange);
       clientsContainer.addEventListener('click', this.boundClientChangeRootClick);
     }
     
@@ -107,7 +107,7 @@ class GovernancePanel {
     const clientsContainer = document.getElementById('governance-clients-container');
     if (clientsContainer) {
       if (this.boundClientToggle) {
-        clientsContainer.removeEventListener('change', this.boundClientToggle);
+        clientsContainer.removeEventListener('change', this.boundGrantChange);
       }
       if (this.boundClientChangeRootClick) {
         clientsContainer.removeEventListener('click', this.boundClientChangeRootClick);
@@ -655,15 +655,27 @@ class GovernancePanel {
     }
   }
 
-  // ==================== CLIENT APPROVAL SETTINGS ====================
+  // ==================== CLIENT CAPABILITY GRANTS ====================
+
+  // Display text per grant mode; '' is "not granted" (no grant row).
+  static GRANT_MODE_LABELS = {
+    '': 'Not granted',
+    auto: 'Auto',
+    session: 'Session',
+    confirmation: 'Confirmation',
+  };
 
   async refreshClientSettings() {
     const container = document.getElementById('governance-clients-container');
     if (!container) return;
-    
+
     try {
       const data = await this.accessClient.getClientSettings();
       const clients = data.clients || [];
+      // What can be granted comes from the backend's declarations: one group
+      // per declared cluster, one mode selector per declared kind. Nothing is
+      // hard-coded here, so a newly declared cluster renders without a change.
+      const vocabulary = data.grant_vocabulary || { clusters: {}, modes: [] };
       // Cache client_id -> display_name for the pending-card render (same source
       // as this settings table = single authority, no drift). Unfiltered so
       // hidden slots (e.g. external_2) still resolve to a name.
@@ -682,23 +694,20 @@ class GovernancePanel {
         container.innerHTML = '<p class="empty-text">No bound clients</p>';
         return;
       }
-      
+
       let html = `
         <table class="governance-table">
           <thead>
             <tr>
               <th>Client</th>
-              <th>Read</th>
-              <th>Write</th>
+              <th>Capability grants</th>
               <th>Workspace Root</th>
             </tr>
           </thead>
           <tbody>
       `;
-      
+
       visibleClients.forEach(client => {
-        const readChecked = client.read_auto_approve ? 'checked' : '';
-        const writeChecked = client.write_auto_approve ? 'checked' : '';
         const displayName = client.display_name || client.client_id;
         // Warn on an empty/null/whitespace workspace_root:
         // the DB is the SoT; the UI must make a lost/unset root VISIBLE, never
@@ -717,21 +726,8 @@ class GovernancePanel {
               <div class="client-name">${this.escapeHtml(displayName)}</div>
               <div class="client-slot-id"><code>${this.escapeHtml(client.client_id)}</code></div>
             </td>
-            <td>
-              <label class="toggle-switch">
-                <input type="checkbox" ${readChecked}
-                       data-client-id="${this.escapeHtml(client.client_id)}"
-                       data-field="read_auto_approve" />
-                <span class="toggle-label">${readChecked ? 'Auto' : 'Gate'}</span>
-              </label>
-            </td>
-            <td>
-              <label class="toggle-switch">
-                <input type="checkbox" ${writeChecked}
-                       data-client-id="${this.escapeHtml(client.client_id)}"
-                       data-field="write_auto_approve" />
-                <span class="toggle-label">${writeChecked ? 'Auto' : 'Approval'}</span>
-              </label>
+            <td class="grants-cell">
+              ${this.renderGrantGroups(client, vocabulary)}
             </td>
             <td class="workspace-root-cell">
               <code class="workspace-root-value">${this.escapeHtml(wsRoot)}</code>
@@ -743,64 +739,80 @@ class GovernancePanel {
           </tr>
         `;
       });
-      
+
       html += `
           </tbody>
         </table>
-        <p class="settings-hint">Auto = direct execution &nbsp;|&nbsp; Gate/Approval = requires confirmation. Changes apply to new operations only.</p>
+        <p class="settings-hint">Auto = direct execution &nbsp;|&nbsp; Session = an operator-approved session &nbsp;|&nbsp; Confirmation = each request is approved. Changes apply to new operations only.</p>
       `;
       container.innerHTML = html;
-      
+
     } catch (e) {
       console.error('[GovernancePanel] Failed to load client settings:', e);
       container.innerHTML = '<p class="error-text">Error loading client settings</p>';
     }
   }
 
-  async handleClientToggle(e) {
-    if (e.target.tagName !== 'INPUT' || e.target.type !== 'checkbox') return;
-    
-    const checkbox = e.target;
-    const clientId = checkbox.dataset.clientId;
-    const field = checkbox.dataset.field;
-    const newValue = checkbox.checked;
-    
-    // Update label text
-    const label = checkbox.nextElementSibling;
-    if (label) {
-      if (field === 'read_auto_approve') {
-        label.textContent = newValue ? 'Auto' : 'Gate';
-      } else {
-        label.textContent = newValue ? 'Auto' : 'Approval';
-      }
-    }
-    
+  /**
+   * One group per declared cluster, one mode <select> per declared kind.
+   * The current mode comes from client.grants[cluster][kind]; absent = ''.
+   */
+  renderGrantGroups(client, vocabulary) {
+    const grants = client.grants || {};
+    const modes = ['', ...(vocabulary.modes || [])];
+    const labels = GovernancePanel.GRANT_MODE_LABELS;
+    return Object.keys(vocabulary.clusters || {}).sort().map(cluster => {
+      const kinds = vocabulary.clusters[cluster] || [];
+      const selectors = kinds.map(kind => {
+        const current = (grants[cluster] || {})[kind] || '';
+        const options = modes.map(mode => `
+                    <option value="${this.escapeHtml(mode)}" ${mode === current ? 'selected' : ''}>${this.escapeHtml(labels[mode] || mode)}</option>`).join('');
+        return `
+                <label class="grant-kind">
+                  <span class="grant-kind-name">${this.escapeHtml(kind)}</span>
+                  <select class="grant-mode"
+                          data-client-id="${this.escapeHtml(client.client_id)}"
+                          data-cluster="${this.escapeHtml(cluster)}"
+                          data-kind="${this.escapeHtml(kind)}"
+                          data-current="${this.escapeHtml(current)}">${options}
+                  </select>
+                </label>`;
+      }).join('');
+      return `
+              <fieldset class="grant-group">
+                <legend class="grant-cluster"><code>${this.escapeHtml(cluster)}</code></legend>${selectors}
+              </fieldset>`;
+    }).join('');
+  }
+
+  async handleGrantChange(e) {
+    const select = e.target;
+    if (select.tagName !== 'SELECT' || !select.classList.contains('grant-mode')) return;
+
+    const { clientId, cluster, kind } = select.dataset;
+    const previous = select.dataset.current || '';
+    const mode = select.value;
+    const labels = GovernancePanel.GRANT_MODE_LABELS;
+
     try {
-      const resp = await this.accessClient.updateClientSettings(clientId, {
-        [field]: newValue
-      });
-      let msg = `${clientId}: ${field === 'read_auto_approve' ? 'Read' : 'Write'} → ${newValue ? 'Auto' : 'Requires approval'}`;
-      // On a write->Auto flip the backend reports how many
-      // of this client's requests are still pending. Surface it so the operator
-      // knows auto-approve applies to NEW requests only — the flip did not
-      // bulk-execute the queue. Field is present (and > 0) only on write-ON.
+      const resp = mode === ''
+        ? await this.accessClient.revokeClientGrant(clientId, cluster, kind)
+        : await this.accessClient.setClientGrant(clientId, { cluster, kind, mode });
+      select.dataset.current = mode;
+      let msg = `${clientId}: ${cluster}/${kind} → ${labels[mode] || mode}`;
+      // When a write grant becomes auto the backend reports how many of this
+      // client's requests are still pending. Surface it so the operator knows
+      // the new mode applies to NEW requests only — the change did not
+      // bulk-execute the queue. Present (and > 0) only in that case.
       const remaining = resp && resp.pending_remaining_manual;
       if (typeof remaining === 'number' && remaining > 0) {
         msg += ` — ${remaining} pending request${remaining === 1 ? '' : 's'} remain manual`;
       }
       this.showToast(msg, 'success');
-    } catch (e) {
-      console.error('[GovernancePanel] Client setting update failed:', e);
-      // Revert checkbox
-      checkbox.checked = !newValue;
-      if (label) {
-        if (field === 'read_auto_approve') {
-          label.textContent = !newValue ? 'Auto' : 'Gate';
-        } else {
-          label.textContent = !newValue ? 'Auto' : 'Approval';
-        }
-      }
-      this.showToast('Setting update failed: ' + e.message, 'error');
+    } catch (err) {
+      console.error('[GovernancePanel] Grant update failed:', err);
+      select.value = previous;
+      this.showToast('Grant update failed: ' + err.message, 'error');
     }
   }
 

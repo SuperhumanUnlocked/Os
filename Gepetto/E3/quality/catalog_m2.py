@@ -72,6 +72,9 @@ M2_FAMILY_IDS: tuple[str, ...] = (
     # BL-138 AP-3d. The mapping half of the boundary promotion: twelve package
     # surfaces the enumerated triggers above never named.
     "m2.package_surface",
+    # BL-165 AP-3 WO-3-D1: the capability gate (membership only, WO-3-C R3
+    # precedent).
+    "m2.capability_gate",
 )
 
 
@@ -727,6 +730,20 @@ def m2_families() -> tuple[EvidenceFamily, ...]:
             # surface as a surface rather than importing through it.
             ("Gepetto/M2/tests/test_dtos_ui_profiles.py::TestPublicImports",),
             EdgeQuality.INCOMPLETE,
+        ),
+        # BL-165 AP-3 WO-3-D1. The one M2 decision site for capability calls:
+        # identity + grant precheck, final authorization with revalidation,
+        # approval/poll re-entry, and the AC7 grant-declaration check.
+        _m2_family(
+            "m2.capability_gate",
+            "M2 decides every capability call once: identity and grant precheck, a final "
+            "authorization that revalidates MK state, and approval/poll re-entry by requester.",
+            (
+                "Gepetto/M2/policy/capability_gate.py",
+                "Gepetto/M2/policy/tests/test_capability_gate.py",
+            ),
+            ("Gepetto/M2/policy/tests/test_capability_gate.py",),
+            EdgeQuality.EXPLICIT,
         ),
     )
 

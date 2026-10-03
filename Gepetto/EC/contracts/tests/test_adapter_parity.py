@@ -34,7 +34,8 @@ CATALOG: dict[str, dict[str, Any]] = tool_catalog._CATALOG
 
 EXPECTED_OPS_HTTP_ROUTES = {
     ("GET", "/ops/clients"),
-    ("PUT", "/ops/clients/{slot_id}"),
+    ("PUT", "/ops/clients/{slot_id}/grants"),
+    ("DELETE", "/ops/clients/{slot_id}/grants/{cluster}/{kind}"),
     ("PUT", "/ops/clients/{slot_id}/workspace_root"),
     ("POST", "/ops/clients/{slot_id}/workspace_root/preview"),
     ("GET", "/ops/sessions/list"),

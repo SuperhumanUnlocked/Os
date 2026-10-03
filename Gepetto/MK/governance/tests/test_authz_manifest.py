@@ -47,13 +47,16 @@ def _authz(db_path: Path, client_id: str) -> tuple[int, int, int]:
     return row
 
 
-def _approvals(db_path: Path, client_id: str) -> tuple[int, int]:
+_DEFAULT = {"file_access": {"read": "session", "write": "confirmation"}}
+
+
+def _grants(db_path: Path, client_id: str) -> dict:
     with closing(sqlite3.connect(str(db_path))) as conn:
-        return conn.execute(
-            "SELECT read_auto_approve, write_auto_approve FROM clients "
-            "WHERE client_id = ?",
+        (text,) = conn.execute(
+            "SELECT grants FROM clients WHERE client_id = ?",
             (client_id,),
         ).fetchone()
+    return json.loads(text)
 
 
 def _write(tmp_path: Path, obj) -> Path:
@@ -101,6 +104,31 @@ class TestLoadManifest:
         with pytest.raises(ManifestError, match="registry"):
             load_manifest(_write(tmp_path, obj))
 
+    @pytest.mark.parametrize("grants,detail", [
+        (None, "must be a JSON object"),
+        ([], "must be a JSON object"),
+        ({"file_access": "auto"}, "must be a JSON object"),
+        ({"file_access": {"read": "workflow"}}, "invalid mode"),
+        ({"": {"read": "auto"}}, "invalid cluster id"),
+        ({"file_access": {"": "auto"}}, "invalid action kind"),
+        ({"file_access": {"read": 1}}, "invalid mode"),
+        ({"file_access": {"read": None}}, "invalid mode"),
+    ])
+    def test_role_invalid_grants_raises(self, tmp_path, grants, detail):
+        role = {"required": True, "worker": True, "governance": True,
+                "registry": True}
+        if grants is not None:
+            role["grants"] = grants
+        obj = {"version": 1, "roles": {"internal_0": role}}
+        with pytest.raises(ManifestError, match="invalid 'grants'") as exc:
+            load_manifest(_write(tmp_path, obj))
+        assert detail in str(exc.value)
+
+    def test_retired_flag_keys_are_not_read(self):
+        for role in load_manifest()["roles"].values():
+            assert "read_auto_approve" not in role
+            assert "write_auto_approve" not in role
+
 
 class TestApplyManifest:
     def test_applies_flags_to_existing_clients(self, db_path, store, tooling):
@@ -110,17 +138,23 @@ class TestApplyManifest:
                 "internal_2": {
                     "required": False, "worker": True,
                     "governance": True, "registry": True,
-                    "read_auto_approve": True, "write_auto_approve": False,
+                    "grants": {"file_access": {"read": "auto"},
+                               "tests": {"run": "confirmation"}},
                 },
             },
         }
         warnings = apply_authz_manifest(
-            manifest, store=store, tooling=tooling
+            manifest, store=store, tooling=tooling,
+            grant_targets=frozenset({"internal_2"}),
         )
         assert warnings == []
         assert _authz(db_path, "internal_2") == (1, 1, 1)
-        # Approval grants applied via the dedicated setter (BL-079 AP-2).
-        assert _approvals(db_path, "internal_2") == (1, 0)
+        # Capability grants applied entry by entry via set_grant: the named
+        # kinds are re-moded, unnamed ones (write) keep their current mode.
+        assert _grants(db_path, "internal_2") == {
+            "file_access": {"read": "auto", "write": "confirmation"},
+            "tests": {"run": "confirmation"},
+        }
 
     def test_shipped_manifest_applies(self, db_path, store, tooling):
         # external_2 (optional) is absent in this fixture -> skipped with a warning.
@@ -129,10 +163,32 @@ class TestApplyManifest:
         assert _authz(db_path, "internal_0") == (0, 1, 1)
         # internal_2: worker on, gov/reg off.
         assert _authz(db_path, "internal_2") == (1, 0, 0)
-        # Revocation posture (BL-079 AP-3): reconstruction revokes approvals to
-        # 0/0 for ALL clients, no exception -- rights are re-grantable via the UI.
-        assert _approvals(db_path, "internal_0") == (0, 0)
-        assert _approvals(db_path, "internal_2") == (0, 0)
+        # F165-01: internal_0 is occupied (seeded display_name) and keeps its
+        # grants; internal_2 is reserved here (no display_name) and receives the
+        # manifest's R3 default.
+        assert _grants(db_path, "internal_0") == _DEFAULT
+        assert _grants(db_path, "internal_2") == _DEFAULT
+
+    def test_grants_skip_non_targets_but_role_flags_still_apply(
+        self, db_path, store, tooling
+    ):
+        tooling.set_grant("internal_2", "file_access", "read", "auto", actor="op")
+        manifest = {"version": 1, "roles": {"internal_2": {
+            "required": False, "worker": True, "governance": False,
+            "registry": False, "grants": {"file_access": {"read": "session"}},
+        }}}
+        apply_authz_manifest(
+            manifest, store=store, tooling=tooling, grant_targets=frozenset()
+        )
+        assert _authz(db_path, "internal_2") == (1, 0, 0)
+        assert _grants(db_path, "internal_2")["file_access"]["read"] == "auto"
+
+    def test_load_and_apply_reset_overwrites_occupied(self, db_path, store, tooling):
+        tooling.set_grant("internal_0", "file_access", "write", "auto", actor="op")
+        load_and_apply(store=store, tooling=tooling)
+        assert _grants(db_path, "internal_0")["file_access"]["write"] == "auto"
+        load_and_apply(store=store, tooling=tooling, reset_grants=True)
+        assert _grants(db_path, "internal_0") == _DEFAULT
 
     def test_missing_required_client_is_fatal(self, store, tooling):
         manifest = {
@@ -145,7 +201,9 @@ class TestApplyManifest:
             },
         }
         with pytest.raises(ManifestError, match="required client"):
-            apply_authz_manifest(manifest, store=store, tooling=tooling)
+            apply_authz_manifest(
+                manifest, store=store, tooling=tooling, grant_targets=frozenset()
+            )
 
     def test_missing_optional_client_is_warning(self, store, tooling):
         manifest = {
@@ -158,7 +216,7 @@ class TestApplyManifest:
             },
         }
         warnings = apply_authz_manifest(
-            manifest, store=store, tooling=tooling
+            manifest, store=store, tooling=tooling, grant_targets=frozenset()
         )
         assert len(warnings) == 1
         assert "internal_9" in warnings[0]
@@ -171,12 +229,13 @@ class TestApplyManifest:
                 "internal_0": {
                     "required": True, "worker": False,
                     "governance": False, "registry": False,
-                    "read_auto_approve": True, "write_auto_approve": False,
+                    "grants": {"file_access": {"read": "auto"}},
                 },
             },
         }
         warnings = apply_authz_manifest(
-            manifest, store=store, tooling=tooling
+            manifest, store=store, tooling=tooling,
+            grant_targets=frozenset({"internal_0"}),
         )
         # gov + reg preserved despite the manifest asking to strip them.
         assert _authz(db_path, "internal_0")[1:] == (1, 1)
