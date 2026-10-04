@@ -1,14 +1,29 @@
-"""The E3 Assessment operator CLI: `qualify`, `publish`, `migrate`, `status`, `snapshot`.
+"""The E3 Assessment operator CLI: `qualify`, `publish`, `rule`, `handoff`, `migrate`, `status`, `snapshot`.
 
     python -m Gepetto.E3.assessment.assessment_db_cli qualify --subject SUBJECT.json \\
         --endpoint URL --scope EVIDENCE_SCOPE [--agent-url URL --workload NAME] \\
         [--api-key-env VAR] [--db PATH]
     python -m Gepetto.E3.assessment.assessment_db_cli publish --scope EVIDENCE_SCOPE [--db PATH]
+    python -m Gepetto.E3.assessment.assessment_db_cli rule --run RUN --by NAME --rationale TEXT [--db PATH]
+    python -m Gepetto.E3.assessment.assessment_db_cli handoff --ruling ID --placement FILE \\
+        --registry REGISTRY_DB [--db PATH] [--apply]
     python -m Gepetto.E3.assessment.assessment_db_cli status [--db PATH]
 
 `qualify` is THE current qualification path (BL-157 AP-2). It runs one Method-v2
 Fast Qualification, then publishes the terminated scope into the store. The V1
 entry, runner and stores are retired; their JSONL files are a frozen archive.
+
+`rule` records a named human adoption ruling on one recorded run. It refuses a
+run that is absent, was taken under another method plan, or did not end
+COMPLETE / PASS / QUALIFIED (`assessment_db.rule_on_run`). It writes nothing to
+EC.
+
+`handoff` carries one ruling to EC (`ec_handoff`). Without `--apply` it prints
+the planned action (CREATE / UPDATE / UNCHANGED) that EC's own `intake` decides
+on a scratch copy of `--registry`, and writes nothing. With `--apply` a CREATE
+goes through EC's `intake` on `--registry` and is recorded in the store;
+UNCHANGED writes nothing; UPDATE is refused until EC has a governed update path.
+`--registry` has no default, so the productive Registry is only ever named.
 
 This is the only module that knows the canonical database location. The store
 API (`assessment_db`) takes the path as a required argument, so nothing below
@@ -18,9 +33,9 @@ Exit codes:
 
 | Code | Meaning |
 |---|---|
-| 0 | ok. For `publish`/`qualify`: recorded or already recorded, whatever the qualification outcome (the outcome is in the JSON). |
-| 1 | refused: store not OK; migration, snapshot or publish failed. For `qualify`, a publish refusal keeps the scope, which can be retried with `publish`. |
-| 2 | usage: bad arguments, an unreadable or invalid Subject file, or a named API-key variable that is unset. |
+| 0 | ok. For `publish`/`qualify`: recorded or already recorded, whatever the qualification outcome (the outcome is in the JSON). For `rule`: the ruling is recorded. For `handoff`: planned, applied, or UNCHANGED. |
+| 1 | refused: store not OK; migration, snapshot or publish failed. For `qualify`, a publish refusal keeps the scope, which can be retried with `publish`. For `rule`: the run is absent, not current or not qualifying. For `handoff`: no ruling, projection or EC refusal, missing Registry, or an UPDATE with `--apply` (stderr names the `HandoffFailure`). |
+| 2 | usage: bad arguments, an unreadable or invalid Subject or placement file, a named API-key variable that is unset, or an empty `--by`/multi-line `--rationale`. |
 | 3 | `qualify` only: the run did not terminate (no summary), so nothing was published. |
 """
 from __future__ import annotations
@@ -29,10 +44,13 @@ import argparse
 import json
 import os
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 from . import assessment_db
 from .contracts import AssessmentSubject, ContractError
+from .ec_handoff import HandoffError, handoff
+from .method_v2 import plan_identity
 from .method_v2_publish import PublishError, publish_method_v2_run
 from .method_v2_runner import QualificationReadySubject, run_method_v2
 from .subject_probe import DeviceAgentTarget
@@ -127,6 +145,36 @@ def _publish(args) -> int:
     return EXIT_OK
 
 
+def _rule(args) -> int:
+    try:
+        ruling, outcome = assessment_db.rule_on_run(
+            args.db, args.run, ruled_by=args.by, rationale=args.rationale,
+            ruled_on=datetime.now(timezone.utc).isoformat(), method_plan_identity=plan_identity())
+    except ContractError as error:
+        raise _UsageError(str(error)) from error
+    print(json.dumps({"outcome": outcome.value, "run_identity": args.run} | ruling.to_dict(),
+                     indent=2, sort_keys=True))
+    return EXIT_OK
+
+
+def read_placement(path: Path) -> dict:
+    """The `handoff --placement` file: one JSON object (keys are checked by the projection)."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise _UsageError(f"cannot read placement file {path}: {error}") from error
+    if not isinstance(data, dict):
+        raise _UsageError(f"placement file {path} must hold one JSON object")
+    return data
+
+
+def _handoff(args) -> int:
+    result = handoff(args.db, args.ruling, read_placement(args.placement), registry=args.registry,
+                     apply=args.apply)
+    print(json.dumps(result.to_dict(), indent=2, sort_keys=True))
+    return EXIT_OK
+
+
 def _qualify(args) -> int:
     ready = read_subject_input(args.subject)
     if (args.agent_url is None) != (args.workload is None):
@@ -157,8 +205,16 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m Gepetto.E3.assessment.assessment_db_cli")
     parser.add_argument("--db", type=Path, default=CANONICAL_DB_PATH,
                         help=f"store path (default: {CANONICAL_DB_PATH})")
+    # `--db` is also accepted after the command, as the usage lines write it.
+    # SUPPRESS keeps an absent sub-level `--db` from overwriting the top level.
+    store = argparse.ArgumentParser(add_help=False)
+    store.add_argument("--db", type=Path, default=argparse.SUPPRESS, help="store path")
     commands = parser.add_subparsers(dest="command", required=True)
-    qualify = commands.add_parser("qualify", help="run one Method-v2 Fast Qualification and publish it")
+
+    def add(name: str, **kwargs) -> argparse.ArgumentParser:
+        return commands.add_parser(name, parents=[store], **kwargs)
+
+    qualify = add("qualify", help="run one Method-v2 Fast Qualification and publish it")
     qualify.add_argument("--subject", type=Path, required=True, help="Subject input file (JSON, no secrets)")
     qualify.add_argument("--endpoint", required=True, help="the Subject's OpenAI-compatible endpoint")
     qualify.add_argument("--scope", type=Path, required=True, help="a fresh evidence scope for this run")
@@ -166,12 +222,22 @@ def build_parser() -> argparse.ArgumentParser:
     qualify.add_argument("--workload", default=None, help="the Subject's workload name on that agent")
     qualify.add_argument("--api-key-env", default=None,
                          help="name of the environment variable holding the endpoint API key")
-    publish = commands.add_parser("publish", help="record one terminated Method-v2 evidence scope")
+    publish = add("publish", help="record one terminated Method-v2 evidence scope")
     publish.add_argument("--scope", type=Path, required=True,
                          help="the run's evidence scope (holds assessment_summary_v2.json)")
-    commands.add_parser("status", help="classify the store; integrity first, never writes")
-    commands.add_parser("migrate", help="create or advance the schema (snapshot first)")
-    snapshot = commands.add_parser("snapshot", help="verified VACUUM INTO copy of an OK store")
+    rule = add("rule", help="record a human adoption ruling on one qualifying run")
+    rule.add_argument("--run", required=True, help="the recorded run's run_identity")
+    rule.add_argument("--by", required=True, help="who rules (recorded verbatim)")
+    rule.add_argument("--rationale", required=True, help="one-line reason (recorded verbatim)")
+    hand = add("handoff", help="validate (and with --apply, create) one ruling's EC Registry profile")
+    hand.add_argument("--ruling", required=True, help="the recorded ruling's ruling_identity")
+    hand.add_argument("--placement", type=Path, required=True,
+                      help="placement file: JSON object with client_id and EC placement keys")
+    hand.add_argument("--registry", type=Path, required=True, help="the EC Registry database (no default)")
+    hand.add_argument("--apply", action="store_true", help="write through EC intake and record it")
+    add("status", help="classify the store; integrity first, never writes")
+    add("migrate", help="create or advance the schema (snapshot first)")
+    snapshot = add("snapshot", help="verified VACUUM INTO copy of an OK store")
     snapshot.add_argument("--dest", type=Path, default=None,
                           help="destination directory (default: <db dir>/snapshots)")
     return parser
@@ -179,14 +245,14 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    handler = {"qualify": _qualify, "publish": _publish, "status": _status,
-               "migrate": _migrate, "snapshot": _snapshot}[args.command]
+    handler = {"qualify": _qualify, "publish": _publish, "rule": _rule, "handoff": _handoff,
+               "status": _status, "migrate": _migrate, "snapshot": _snapshot}[args.command]
     try:
         return handler(args)
     except _UsageError as error:
         print(f"usage: {error}", file=sys.stderr)
         return EXIT_USAGE
-    except (assessment_db.AssessmentStoreError, PublishError) as error:
+    except (assessment_db.AssessmentStoreError, PublishError, HandoffError) as error:
         print(f"refused: {error}", file=sys.stderr)
         return EXIT_REFUSED
 

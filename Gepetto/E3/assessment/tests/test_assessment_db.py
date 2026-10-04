@@ -46,7 +46,7 @@ def snapshot():
 @pytest.fixture
 def store(tmp_path):
     path = tmp_path / "assessment.db"
-    assert db.migrate(path) == [1]
+    assert db.migrate(path) == [1, 2]
     return path
 
 
@@ -77,7 +77,9 @@ def counts(path):
 # --- path discipline ---------------------------------------------------------
 
 @pytest.mark.parametrize("entry", [db.status, db.migrate, db.snapshot, db.record_run,
-                                   db.record_adoption_ruling, db.read_run])
+                                   db.record_adoption_ruling, db.rule_on_run, db.read_run,
+                                   db.read_run_subject, db.read_ruling, db.record_handoff,
+                                   db.read_handoffs])
 def test_every_store_entry_takes_the_path_as_a_required_argument(entry):
     parameter = inspect.signature(entry).parameters["db_path"]
     assert parameter.default is inspect.Parameter.empty
@@ -108,10 +110,10 @@ def test_only_the_cli_names_the_canonical_path():
 def test_migrate_creates_a_wal_store_and_is_idempotent(tmp_path):
     path = tmp_path / "assessment.db"
     assert db.status(path).state is db.StoreState.DB_MISSING
-    assert db.migrate(path) == [1]
+    assert db.migrate(path) == [1, 2]
     assert db.migrate(path) == []
     current = db.status(path)
-    assert current.ok and current.current_version == current.expected_version == 1
+    assert current.ok and current.current_version == current.expected_version == 2
     with sqlite3.connect(path) as conn:
         assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
     assert counts(path) == dict.fromkeys(counts(path), 0)
@@ -129,7 +131,7 @@ def test_opening_fails_closed_on_corruption_and_on_a_newer_schema(tmp_path, snap
     newer = tmp_path / "newer.db"
     db.migrate(newer)
     with sqlite3.connect(newer) as conn:
-        conn.execute("INSERT INTO _schema_version VALUES (2, '2026-10-04T00:00:00+00:00', 'future')")
+        conn.execute("INSERT INTO _schema_version VALUES (3, '2026-10-04T00:00:00+00:00', 'future')")
     assert db.status(newer).state is db.StoreState.CODE_TOO_OLD
     with pytest.raises(db.AssessmentStoreError, match="code_too_old"):
         db.record_run(newer, run(snapshot))
@@ -264,6 +266,55 @@ def test_the_schema_itself_enforces_keys_and_uniqueness(store, snapshot):
             conn.execute("UPDATE qualification_runs SET subject_identity = ?", ("sha256:" + "f" * 64,))
 
 
+def rule(store, run_identity="method-v2-0001", plan=PLAN, rationale="pilot adoption"):
+    return db.rule_on_run(store, run_identity, ruled_by="operator", rationale=rationale,
+                          ruled_on="2026-10-04T14:00:00+00:00", method_plan_identity=plan)
+
+
+def test_a_ruling_is_created_only_for_a_current_qualifying_run(store, snapshot):
+    recorded = run(snapshot)
+    db.record_run(store, recorded)
+    created, outcome = rule(store)
+    assert outcome is db.RecordOutcome.RECORDED
+    assert created.subject_identity == recorded.subject.subject_identity
+    assert rule(store) == (created, db.RecordOutcome.ALREADY_RECORDED)
+    with pytest.raises(db.AssessmentStoreError, match="no recorded run"):
+        rule(store, run_identity="method-v2-9999")
+    with pytest.raises(db.AssessmentStoreError, match="not the current"):
+        rule(store, plan="sha256:" + "c" * 64, rationale="stale plan")
+    with pytest.raises(ContractError, match="single line"):
+        rule(store, rationale="two\nlines")
+    # Reuse across runs: the ruling is bound once, to the run it was made for.
+    db.record_run(store, run(snapshot, run_identity="method-v2-0002"))
+    with pytest.raises(db.AssessmentStoreError, match="already bound"):
+        db.record_adoption_ruling(store, created, run_identity="method-v2-0002",
+                                  qualification_identity=recorded.qualification_identity)
+    assert counts(store)["adoption_rulings"] == 1
+
+
+@pytest.mark.parametrize("outcome", [
+    dict(role_qualification="NOT_QUALIFIED"),
+    dict(termination_reason="STAGE_EXHAUSTED", termination_stage="external-anchors"),
+    dict(termination_reason="SUBJECT_EXHAUSTED", termination_stage="repository-maintenance"),
+    dict(workload_suitability="FAIL", role_qualification="NOT_QUALIFIED",
+         termination_reason="WORKLOAD_SUITABILITY_FAIL", termination_stage="required-context"),
+    dict(workload_suitability="INCOMPLETE", role_qualification="NOT_QUALIFIED",
+         termination_reason="BLOCKED/INCOMPLETE", termination_stage="cost-probe"),
+])
+def test_a_non_qualifying_run_is_refused_a_ruling(store, snapshot, outcome):
+    db.record_run(store, run(snapshot, **outcome))
+    with pytest.raises(db.AssessmentStoreError, match="does not qualify"):
+        rule(store)
+    assert counts(store)["adoption_rulings"] == 0
+
+
+def test_the_recorded_subject_of_a_run_is_read_back_verified(store, snapshot):
+    recorded = run(snapshot)
+    db.record_run(store, recorded)
+    assert db.read_run_subject(store, recorded.run_identity) == recorded.subject
+    assert db.read_run_subject(store, "absent") is None
+
+
 # --- provenance snapshot -------------------------------------------------------------
 
 def test_the_snapshot_is_deterministic_and_unknown_is_explicit(snapshot):
@@ -320,3 +371,27 @@ def test_the_cli_drives_the_lifecycle_on_an_explicit_path(tmp_path, capsys):
     corrupt.write_bytes(b"x" * 4096)
     assert cli.main(["--db", str(corrupt), "snapshot"]) == 1
     assert cli.build_parser().parse_args(["status"]).db == cli.CANONICAL_DB_PATH
+    assert cli.build_parser().parse_args(["status", "--db", "x.db"]).db == Path("x.db")
+
+
+def test_the_cli_rules_on_a_current_qualifying_run(tmp_path, snapshot, capsys):
+    from Gepetto.E3.assessment.method_v2 import plan_identity
+
+    path = tmp_path / "rule.db"
+    db.migrate(path)
+    db.record_run(path, run(snapshot, method_plan_identity=plan_identity()))
+    db.record_run(path, run(snapshot, run_identity="method-v2-0002", method_plan_identity=plan_identity(),
+                            role_qualification="NOT_QUALIFIED"))
+    command = ["rule", "--run", "method-v2-0001", "--by", "operator", "--rationale", "pilot", "--db", str(path)]
+    assert cli.main(command) == cli.EXIT_OK
+    printed = json.loads(capsys.readouterr().out)
+    assert (printed["outcome"], printed["run_identity"], printed["ruled_by"]) == ("recorded", "method-v2-0001",
+                                                                                 "operator")
+    assert AdoptionRuling.from_dict({k: v for k, v in printed.items() if k not in ("outcome", "run_identity")})
+    assert cli.main(["--db", str(path), "rule", "--run", "method-v2-0002", "--by", "op",
+                     "--rationale", "r"]) == cli.EXIT_REFUSED
+    assert cli.main(["--db", str(path), "rule", "--run", "absent", "--by", "op",
+                     "--rationale", "r"]) == cli.EXIT_REFUSED
+    assert cli.main(["--db", str(path), "rule", "--run", "method-v2-0001", "--by", " ",
+                     "--rationale", "r"]) == cli.EXIT_USAGE
+    assert counts(path)["adoption_rulings"] == 1

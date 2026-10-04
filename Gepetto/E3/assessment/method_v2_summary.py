@@ -1,12 +1,26 @@
-"""Assessment-only Method-v2 handoff; no Registry or baseline persistence."""
+"""Method-v2 summary files and the one Assessment -> EC intake projection.
+
+No Registry write and no baseline persistence happen here. The projection
+(`project_ec_intake`) turns a Subject plus operator placement input into the
+mapping EC `plan_intake` reads, or refuses with every classified cause at once.
+EC stays the authority on units, required fields and generatability: the
+projection only states, field by field, where each qualified fact goes, and
+refuses what has no lossless place there.
+"""
 from __future__ import annotations
 
 import json
+import math
 import os
+import re
 import tempfile
+from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import Path
+from types import MappingProxyType
+from typing import Any, Mapping
 
-from .contracts import AssessmentSubject, canonical_json
+from .contracts import AssessmentSubject, ContractError, canonical_json
 
 SUMMARY_NAME = "assessment_summary_v2.json"
 #: The run-start provenance snapshot payload, kept beside the summary as evidence
@@ -14,34 +28,308 @@ SUMMARY_NAME = "assessment_summary_v2.json"
 SNAPSHOT_NAME = "instrument_snapshot.json"
 
 
-def deployable_config(subject: AssessmentSubject) -> dict:
-    """Validate shared facts with EC's own pure validator, without writing EC.
+# ---------------------------------------------------------------------------
+# Field classes (BL-157 D6)
+# ---------------------------------------------------------------------------
 
-    Launch flags with no established Registry meaning remain Assessment-only.
-    An observed launch length is not a tested technical/UI ceiling.
+
+class FieldClass(StrEnum):
+    #: A tested fact that changes behaviour: mapped losslessly or refused.
+    QUALIFIED_BEHAVIOR = "QUALIFIED_BEHAVIOR"
+    #: Evidence only: stays in the Assessment store, never becomes an EC field.
+    ASSESSMENT_PROVENANCE = "ASSESSMENT_PROVENANCE"
+    #: Deployment placement: comes from operator input, never from the Subject.
+    EC_PLACEMENT = "EC_PLACEMENT"
+
+
+class RefusalCause(StrEnum):
+    UNREPRESENTABLE_QUANTIZATION = "UNREPRESENTABLE_QUANTIZATION"
+    UNREPRESENTABLE_PARSER = "UNREPRESENTABLE_PARSER"
+    UNREPRESENTABLE_LAUNCH_PARAMETER = "UNREPRESENTABLE_LAUNCH_PARAMETER"
+    CONFLICTING_LAUNCH_PARAMETER = "CONFLICTING_LAUNCH_PARAMETER"
+    CUSTOM_CHAT_TEMPLATE = "CUSTOM_CHAT_TEMPLATE"
+    UNSUPPORTED_SAMPLING = "UNSUPPORTED_SAMPLING"
+    MISSING_PLACEMENT = "MISSING_PLACEMENT"
+    INVALID_PLACEMENT = "INVALID_PLACEMENT"
+    #: EC's own typed write model refused a projected value.
+    EC_VALUE_REFUSED = "EC_VALUE_REFUSED"
+
+
+#: Every `AssessmentSubject` field, its class and its EC target. A test holds
+#: the keys equal to the contract's field list, so a new Subject field cannot
+#: exist without a classification.
+SUBJECT_FIELDS: Mapping[str, tuple[FieldClass, str]] = MappingProxyType({
+    "schema_version": (FieldClass.ASSESSMENT_PROVENANCE, "none: version of the Assessment record"),
+    "runtime_profile_id": (FieldClass.QUALIFIED_BEHAVIOR, "runtime_profile_id"),
+    "device": (FieldClass.QUALIFIED_BEHAVIOR, "device"),
+    "hardware_provenance": (FieldClass.ASSESSMENT_PROVENANCE, "none: which machine was observed"),
+    "model_artifact": (FieldClass.QUALIFIED_BEHAVIOR, "model_id"),
+    "model_revision": (FieldClass.QUALIFIED_BEHAVIOR, "model_revision"),
+    "quantization": (FieldClass.QUALIFIED_BEHAVIOR, "quantization (canonical token or null)"),
+    "runtime": (FieldClass.QUALIFIED_BEHAVIOR, "runtime"),
+    "runtime_version": (FieldClass.QUALIFIED_BEHAVIOR, "runtime_version"),
+    "container_identity": (FieldClass.QUALIFIED_BEHAVIOR, "container_image"),
+    "tool_parser": (FieldClass.QUALIFIED_BEHAVIOR, "tool_parser (one token; null -> 'none')"),
+    "reasoning_parser": (FieldClass.QUALIFIED_BEHAVIOR, "reasoning_parser (one token; null -> 'none')"),
+    "effective_launch_parameters": (FieldClass.QUALIFIED_BEHAVIOR, "per key: LAUNCH_PARAMETERS"),
+    "sampling_parameters": (FieldClass.QUALIFIED_BEHAVIOR, "default_temperature, default_max_tokens"),
+    "subject_identity": (FieldClass.ASSESSMENT_PROVENANCE, "none: no EC column holds an E3 identity"),
+})
+
+#: Launch keys with a named EC column. The context and KV-budget keys reach the
+#: command line through the emitter's start argv, filled from these columns, so
+#: they never also go into `cli_flags.runtime`. Projected exactly as qualified:
+#: the tested value becomes the default and both ceilings.
+_CONTEXT_KEY = {"vllm": "max_model_len", "tensorrt": "max_seq_len"}
+_KV_BUDGET_KEY = {"vllm": "gpu_memory_utilization", "tensorrt": "free_gpu_memory_fraction"}
+_CONTEXT_COLUMNS = ("context_ui_max", "context_max_technical")
+_KV_BUDGET_COLUMNS = ("kv_cache_budget_default", "kv_cache_budget_ui_max", "kv_cache_budget_max_technical")
+_COLUMN_KEYS = {"dtype": "dtype", "served_model_name": "served_model_name", "kv_cache_dtype": "kv_cache_dtype"}
+#: Launch keys restating a Subject field: they must agree with the column the
+#: Subject field projects to, and the emitter renders that column itself.
+_RESTATING_KEYS = {"quantization": "quantization", "tool_call_parser": "tool_parser",
+                   "reasoning_parser": "reasoning_parser", "revision": "model_revision", "model": "model_id"}
+#: Placement inside a Subject's launch record. Operator input decides it at
+#: adoption, so the tested value is not carried over.
+_PLACEMENT_KEYS = frozenset({"container_name", "host", "port"})
+
+#: The launch-key table for the FACT_SHEET and the tests: key -> (class, target).
+LAUNCH_PARAMETERS: Mapping[str, tuple[FieldClass, str]] = MappingProxyType({
+    **{key: (FieldClass.QUALIFIED_BEHAVIOR, f"{', '.join(_CONTEXT_COLUMNS)} ({runtime})")
+       for runtime, key in _CONTEXT_KEY.items()},
+    **{key: (FieldClass.QUALIFIED_BEHAVIOR, f"{', '.join(_KV_BUDGET_COLUMNS)} ({runtime})")
+       for runtime, key in _KV_BUDGET_KEY.items()},
+    **{key: (FieldClass.QUALIFIED_BEHAVIOR, column) for key, column in _COLUMN_KEYS.items()},
+    **{key: (FieldClass.QUALIFIED_BEHAVIOR, f"must equal {column}") for key, column in _RESTATING_KEYS.items()},
+    **{key: (FieldClass.EC_PLACEMENT, "operator placement input") for key in sorted(_PLACEMENT_KEYS)},
+    "chat_template": (FieldClass.QUALIFIED_BEHAVIOR, "refused: CUSTOM_CHAT_TEMPLATE (F152-11 held)"),
+    "*": (FieldClass.QUALIFIED_BEHAVIOR,
+          "cli_flags.runtime.<key>: scalar verbatim; object/array as one canonical JSON string"),
+})
+
+#: Request-time sampling the productive Worker sends (`call_llm`), each from
+#: its own Registry column. Both are required: a Subject that left one unset ran
+#: on the server's default, and the Worker would substitute its own.
+SAMPLING_COLUMNS: Mapping[str, str] = MappingProxyType({
+    "temperature": "default_temperature", "max_tokens": "default_max_tokens",
+})
+
+#: Operator placement input: closed keys, `client_id` required. Which of the
+#: others an emitter needs, and the script names it expects, is EC's answer
+#: (`check_generatable`), not restated here.
+PLACEMENT_KEYS = frozenset({
+    "client_id", "container_name", "port", "endpoint", "health_url", "start_script", "stop_script",
+})
+
+#: Every Registry column a projection can state. A column in this set that the
+#: payload omits means "absent" (NULL), which is what lets a handoff tell an
+#: unchanged profile from one whose projected facts drifted.
+PROJECTED_COLUMNS: frozenset[str] = frozenset({
+    "runtime_profile_id", "device", "model_id", "model_revision", "runtime", "runtime_version",
+    "container_image", "quantization", "tool_parser", "reasoning_parser", "cli_flags",
+    *_CONTEXT_COLUMNS, *_KV_BUDGET_COLUMNS, *_COLUMN_KEYS.values(), *SAMPLING_COLUMNS.values(),
+    *PLACEMENT_KEYS,
+})
+
+#: Closed translations of a structured runtime-native parser into its one EC
+#: token. GPT-OSS handles tools and reasoning in the runtime (Harmony); EC
+#: records exactly that as `runtime_native_harmony`.
+_NATIVE_PARSERS = {
+    (("implementation", "gpt-oss-harmony"), ("mode", "runtime_native")): "runtime_native_harmony",
+}
+#: `cli_flags.runtime` values are written unquoted into a bash serve line, so a
+#: plain string survives only when it is one shell word with no expansion. A
+#: structured launch fact (object or array, e.g. `speculative_config`) is one
+#: canonical JSON string instead (PL ruling E-1); quoting it on the command line
+#: is the generator's (AP-3B).
+_SHELL_WORD = re.compile(r"^[A-Za-z0-9._:/@+=,-]+$")
+_FLAG_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectionRefusal:
+    field: str
+    cause: RefusalCause
+    detail: str
+
+    def __str__(self) -> str:
+        return f"{self.field}: {self.cause.value} - {self.detail}"
+
+
+class ProjectionError(ContractError):
+    """The Subject has no lossless EC form; carries every refusal, not the first."""
+
+    def __init__(self, refusals: tuple[ProjectionRefusal, ...]) -> None:
+        self.refusals = refusals
+        super().__init__("EC projection refused: " + "; ".join(str(item) for item in refusals))
+
+
+def _plain(value: Any) -> Any:
+    return json.loads(canonical_json(value))
+
+
+def _is_number(value: Any) -> bool:
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def _parser(value: Any, *, field: str, tokens: frozenset[str], refusals: list) -> str | None:
+    if value is None:
+        return "none"  # the Subject's explicit absence: evidenced to run without one
+    if all(isinstance(item, str) for item in value.values()):
+        if set(value) == {"name"} and value["name"] in tokens:
+            return value["name"]
+        native = _NATIVE_PARSERS.get(tuple(sorted(value.items())))
+        if native is not None:
+            return native
+    refusals.append(ProjectionRefusal(field, RefusalCause.UNREPRESENTABLE_PARSER,
+                                      f"{value!r} is not one EC parser token; options belong in "
+                                      "effective_launch_parameters"))
+    return None
+
+
+def _launch(subject: dict, columns: dict, refusals: list) -> dict:
+    """Place every launch key. Returns `cli_flags.runtime`; fills `columns`."""
+    runtime: dict[str, Any] = {}
+    context_key, budget_key = _CONTEXT_KEY.get(subject["runtime"]), _KV_BUDGET_KEY.get(subject["runtime"])
+    restated = []
+    for key, value in sorted(subject["effective_launch_parameters"].items()):
+        field = f"effective_launch_parameters.{key}"
+        if key in _PLACEMENT_KEYS:
+            continue
+        if key == "chat_template":
+            refusals.append(ProjectionRefusal(field, RefusalCause.CUSTOM_CHAT_TEMPLATE,
+                                              "EC refuses a custom chat_template (F152-11 held)"))
+        elif key in (context_key, budget_key):
+            targets = _CONTEXT_COLUMNS if key == context_key else _KV_BUDGET_COLUMNS
+            columns.update(dict.fromkeys(targets, value))
+        elif key in _COLUMN_KEYS:
+            columns[_COLUMN_KEYS[key]] = value
+        elif key in _RESTATING_KEYS:
+            restated.append((field, _RESTATING_KEYS[key], value))
+        elif _FLAG_NAME.fullmatch(key) is None:
+            refusals.append(ProjectionRefusal(field, RefusalCause.UNREPRESENTABLE_LAUNCH_PARAMETER,
+                                              "a runtime flag name must be lower snake_case"))
+        elif value is True or (type(value) is not bool and _is_number(value)) or (
+                isinstance(value, str) and _SHELL_WORD.fullmatch(value)):
+            runtime[key] = value
+        elif isinstance(value, (dict, list)) and value:
+            runtime[key] = json.dumps(value, sort_keys=True, separators=(",", ":"))
+        else:
+            refusals.append(ProjectionRefusal(field, RefusalCause.UNREPRESENTABLE_LAUNCH_PARAMETER,
+                                              f"{value!r} has no lossless cli_flags.runtime form (true, a "
+                                              "number, one shell word, or a non-empty object/array)"))
+    for field, column, value in restated:
+        if columns.get(column) != value:
+            refusals.append(ProjectionRefusal(field, RefusalCause.CONFLICTING_LAUNCH_PARAMETER,
+                                              f"{value!r} disagrees with {column}={columns.get(column)!r}"))
+    return runtime
+
+
+def _sampling(sampling: dict, columns: dict, refusals: list) -> None:
+    for key in sorted(set(sampling) - set(SAMPLING_COLUMNS)):
+        refusals.append(ProjectionRefusal(f"sampling_parameters.{key}", RefusalCause.UNSUPPORTED_SAMPLING,
+                                          "the productive request path sends only temperature and max_tokens"))
+    for key, column in SAMPLING_COLUMNS.items():
+        value = sampling.get(key)
+        valid = (_is_number(value) if key == "temperature"
+                 else type(value) is int and value >= 1)
+        if valid:
+            columns[column] = value
+        else:
+            refusals.append(ProjectionRefusal(
+                f"sampling_parameters.{key}", RefusalCause.UNSUPPORTED_SAMPLING,
+                "not stated: the run used the server default, the Worker would substitute its own"
+                if value is None else f"{value!r} is not a valid {key}"))
+
+
+def _placement(placement: Any, refusals: list) -> dict:
+    if not isinstance(placement, Mapping) or placement.get("client_id") is None:
+        refusals.append(ProjectionRefusal("placement.client_id", RefusalCause.MISSING_PLACEMENT,
+                                          "operator placement input with a client_id is required"))
+        return {}
+    for key in sorted(set(placement) - PLACEMENT_KEYS):
+        refusals.append(ProjectionRefusal(f"placement.{key}", RefusalCause.INVALID_PLACEMENT,
+                                          f"not a placement key; allowed: {sorted(PLACEMENT_KEYS)}"))
+    return {key: value for key, value in placement.items() if key in PLACEMENT_KEYS and value is not None}
+
+
+def project_ec_intake(subject: AssessmentSubject, placement: Mapping[str, Any]) -> dict[str, Any]:
+    """The EC intake payload for one Subject at one placement, or `ProjectionError`.
+
+    Pure and deterministic: no store, no Registry, no clock, and the same
+    input always yields the same payload (`intake_payload_bytes`). `created_via`
+    and `now` are the intake caller's, never the payload's.
     """
-    from Gepetto.EC.registry.launch_schema import CANONICAL_QUANTIZATIONS
+    from Gepetto.EC.registry.launch_schema import CANONICAL_QUANTIZATIONS, PARSER_TOKENS
     from Gepetto.EC.registry.tooling import InstanceWriteModel
-    value = subject.to_dict()
-    shared = {key: value[key] for key in (
-        "runtime_profile_id", "runtime", "runtime_version", "device",
-        "model_revision",
-    )}
-    # Assessment descriptions have no implied Registry launch semantics.
+
+    if not isinstance(subject, AssessmentSubject):
+        raise ContractError("project_ec_intake requires an AssessmentSubject")
+    value = _plain(subject.to_dict())
+    refusals: list[ProjectionRefusal] = []
+    columns: dict[str, Any] = {
+        "runtime_profile_id": value["runtime_profile_id"], "device": value["device"],
+        "model_id": value["model_artifact"], "model_revision": value["model_revision"],
+        "runtime": value["runtime"], "runtime_version": value["runtime_version"],
+        "container_image": value["container_identity"],
+    }
     quantization = value["quantization"]
-    if quantization is None or quantization in CANONICAL_QUANTIZATIONS:
-        shared["quantization"] = quantization
-    for key in ("tool_parser", "reasoning_parser"):
-        parser = value[key]
-        if parser is None or "name" in parser:
-            shared[key] = None if parser is None else parser["name"]
-    # Only exactly named, established configuration semantics are projected.
-    known_launch = {"dtype", "chat_template", "served_model_name", "kv_cache_dtype", "cli_flags"}
-    launch = value["effective_launch_parameters"]
-    shared.update({key: launch[key] for key in known_launch & launch.keys()})
-    validated = InstanceWriteModel.model_validate(shared, strict=True)
-    return {"ec_shared": validated.model_dump(include=set(shared)),
-            "assessment_only": value}
+    if quantization is not None and quantization not in CANONICAL_QUANTIZATIONS:
+        refusals.append(ProjectionRefusal("quantization", RefusalCause.UNREPRESENTABLE_QUANTIZATION,
+                                          f"{quantization!r} is not a canonical EC token; allowed: "
+                                          f"{sorted(CANONICAL_QUANTIZATIONS)}"))
+    else:
+        columns["quantization"] = quantization
+    for field in ("tool_parser", "reasoning_parser"):
+        columns[field] = _parser(value[field], field=field, tokens=PARSER_TOKENS, refusals=refusals)
+    runtime_flags = _launch(value, columns, refusals)
+    _sampling(value["sampling_parameters"], columns, refusals)
+    columns.update(_placement(placement, refusals))
+    payload = {key: item for key, item in columns.items() if item is not None}
+    typed = dict(payload)
+    if runtime_flags:
+        payload["cli_flags"] = {"runtime": runtime_flags}
+        typed["cli_flags"] = json.dumps(payload["cli_flags"], sort_keys=True)
+    try:
+        InstanceWriteModel.model_validate(typed, strict=True)
+    except ValueError as error:  # pydantic's ValidationError, without importing pydantic
+        refusals.extend(ProjectionRefusal(".".join(map(str, item["loc"])), RefusalCause.EC_VALUE_REFUSED,
+                                          item["msg"]) for item in error.errors())
+    if refusals:
+        raise ProjectionError(tuple(refusals))
+    return payload
+
+
+def intake_payload_bytes(payload: Mapping[str, Any]) -> bytes:
+    """The canonical bytes of a projected payload: same input, same bytes."""
+    return canonical_json(payload)
+
+
+def ec_profile_revision(row: Mapping[str, Any]) -> str:
+    """EC's own `profile_revision` of a Registry row given as a mapping (an export row)."""
+    from types import SimpleNamespace
+
+    from Gepetto.EC.registry.launch_schema import (
+        GENERATOR_RELEVANT_PROFILE_FIELDS,
+        profile_revision,
+    )
+
+    return profile_revision(SimpleNamespace(**{name: row.get(name) for name in GENERATOR_RELEVANT_PROFILE_FIELDS}))
+
+
+def project_recorded_run(db_path: str | Path, run_identity: str, placement: Mapping[str, Any]) -> dict[str, Any]:
+    """`project_ec_intake` for the Subject of one recorded run. Reads the store only."""
+    from .assessment_db import AssessmentStoreError, read_run_subject
+
+    subject = read_run_subject(db_path, run_identity)
+    if subject is None:
+        raise AssessmentStoreError(f"no recorded run {run_identity!r}")
+    return project_ec_intake(subject, placement)
+
+
+# ---------------------------------------------------------------------------
+# Summary files
+# ---------------------------------------------------------------------------
 
 
 def atomic_json(path: Path, payload: dict) -> None:

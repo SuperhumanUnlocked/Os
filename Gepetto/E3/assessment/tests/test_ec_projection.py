@@ -1,0 +1,265 @@
+"""BL-157 AP-3A: the one lossless Assessment -> EC intake projection.
+
+EC is asked, never imitated: every accepted payload goes through the live
+`plan_intake` and `check_generatable`, and every EC-side mismatch is shown to be
+refused by EC itself before anything is written.
+"""
+import json
+import sqlite3
+
+import pytest
+
+from Gepetto.E3.assessment import assessment_db as db
+from Gepetto.E3.assessment import method_v2_summary as projection
+from Gepetto.E3.assessment.contracts import AssessmentSubject
+from Gepetto.E3.assessment.method_v2_summary import FieldClass, RefusalCause
+from Gepetto.EC.registry.generator import check_generatable, generate_client_release
+from Gepetto.EC.registry.intake import plan_intake
+
+NOW = "2026-10-04T12:00:00+00:00"
+
+SUBJECT = dict(
+    runtime_profile_id="vllm-qwen38-k0", device="spark",
+    hardware_provenance={"device_id": "spark-509a-d001"},
+    model_artifact="Qwen/Qwen3.8-35B-NVFP4", model_revision="16426c6eb87be9e27c14cc9fb318f9c7a5f8588c",
+    quantization="modelopt_nvfp4", runtime="vllm", runtime_version="26.09",
+    container_identity="nvcr.io/nvidia/vllm:26.09-py3",
+    tool_parser={"name": "qwen3_coder"}, reasoning_parser={"name": "qwen3"},
+    effective_launch_parameters={
+        "max_model_len": 262144, "gpu_memory_utilization": 0.85, "kv_cache_dtype": "auto",
+        "dtype": "bfloat16", "served_model_name": "qwen38", "max_num_seqs": 4,
+        "max_num_batched_tokens": 8192, "enable_chunked_prefill": True,
+        "enable_auto_tool_choice": True, "language_model_only": True,
+        "tool_call_parser": "qwen3_coder", "reasoning_parser": "qwen3",
+        "container_name": "vllm_assessment", "port": 8001, "host": "0.0.0.0",
+    },
+    sampling_parameters={"temperature": 0.0, "max_tokens": 4096},
+)
+PLACEMENT = {
+    "client_id": "internal_2", "container_name": "vllm_qwen38", "port": 8199,
+    "start_script": "vllm_qwen38_start.sh", "stop_script": "vllm_stop.sh",
+}
+
+
+def subject(**changes):
+    values = json.loads(json.dumps(SUBJECT))
+    launch = changes.pop("launch", {})
+    values["effective_launch_parameters"].update(launch)
+    values["effective_launch_parameters"] = {
+        key: value for key, value in values["effective_launch_parameters"].items() if value is not None}
+    return AssessmentSubject.create(**(values | changes))
+
+
+def refused(subject_value, placement=PLACEMENT):
+    with pytest.raises(projection.ProjectionError) as caught:
+        projection.project_ec_intake(subject_value, placement)
+    return {(item.field, item.cause) for item in caught.value.refusals}
+
+
+# --- the field table -------------------------------------------------------------------
+
+def test_every_subject_field_is_classified_exactly_once():
+    assert tuple(projection.SUBJECT_FIELDS) == AssessmentSubject._FIELDS
+    assert all(kind in FieldClass and target for kind, target in projection.SUBJECT_FIELDS.values())
+    provenance = {name for name, (kind, _) in projection.SUBJECT_FIELDS.items()
+                  if kind is FieldClass.ASSESSMENT_PROVENANCE}
+    assert provenance == {"schema_version", "subject_identity", "hardware_provenance"}
+    assert projection.LAUNCH_PARAMETERS["container_name"][0] is FieldClass.EC_PLACEMENT
+
+
+# --- lossless, deterministic, accepted by live EC -------------------------------------
+
+def test_every_behavioural_fact_maps_losslessly():
+    payload = projection.project_ec_intake(subject(), PLACEMENT)
+    launch = SUBJECT["effective_launch_parameters"]
+    assert payload == {
+        "runtime_profile_id": "vllm-qwen38-k0", "device": "spark",
+        "model_id": SUBJECT["model_artifact"], "model_revision": SUBJECT["model_revision"],
+        "runtime": "vllm", "runtime_version": "26.09", "container_image": SUBJECT["container_identity"],
+        "quantization": "modelopt_nvfp4", "tool_parser": "qwen3_coder", "reasoning_parser": "qwen3",
+        "dtype": "bfloat16", "served_model_name": "qwen38", "kv_cache_dtype": "auto",
+        "context_ui_max": 262144, "context_max_technical": 262144,
+        "kv_cache_budget_default": 0.85, "kv_cache_budget_ui_max": 0.85, "kv_cache_budget_max_technical": 0.85,
+        "default_temperature": 0.0, "default_max_tokens": 4096,
+        "cli_flags": {"runtime": {key: launch[key] for key in (
+            "enable_auto_tool_choice", "enable_chunked_prefill", "language_model_only",
+            "max_num_batched_tokens", "max_num_seqs")}},
+        **PLACEMENT,
+    }
+    # Placement is the operator's: the tested container name and port are not carried over.
+    assert payload["container_name"] != launch["container_name"]
+    assert "hardware_provenance" not in json.dumps(payload) and "sha256:" not in json.dumps(payload)
+
+
+def test_the_same_input_projects_to_byte_identical_payloads():
+    first = projection.intake_payload_bytes(projection.project_ec_intake(subject(), PLACEMENT))
+    reordered = dict(reversed(list(SUBJECT["effective_launch_parameters"].items())))
+    again = projection.intake_payload_bytes(projection.project_ec_intake(
+        subject(effective_launch_parameters=reordered), dict(reversed(list(PLACEMENT.items())))))
+    assert first == again
+
+
+def test_the_projection_passes_live_intake_and_generatability():
+    plan = plan_intake(projection.project_ec_intake(subject(), PLACEMENT), created_via="assessment", now=NOW)
+    assert plan.ok, plan.refusals
+    assert check_generatable(plan.candidate) == []
+
+
+def test_f134_22_language_model_only_reaches_the_generated_command(tmp_path):
+    plan = plan_intake(projection.project_ec_intake(subject(), PLACEMENT), created_via="assessment", now=NOW)
+    assert json.loads(plan.candidate.cli_flags)["runtime"]["language_model_only"] is True
+    release = generate_client_release([plan.candidate], tmp_path, client_id="internal_2", dry_run=True)
+    assert not release.refusals
+    assert not list(tmp_path.iterdir())
+    start = next(item.content for item in release.files if item.path == "vllm_qwen38_start.sh")
+    serve = start[start.index("vllm serve"):]
+    assert "--language-model-only" in serve
+    assert '--max-model-len "$MAX_CONTEXT"' in serve and "--tool-call-parser qwen3_coder" in serve
+    # A Subject tested without the flag projects without it: the flag is the Subject's, not a default.
+    without = projection.project_ec_intake(subject(launch={"language_model_only": None}), PLACEMENT)
+    assert "language_model_only" not in without["cli_flags"]["runtime"]
+
+
+def test_a_runtime_native_parser_and_an_absent_parser_have_exact_tokens():
+    payload = projection.project_ec_intake(subject(
+        tool_parser={"mode": "runtime_native", "implementation": "gpt-oss-harmony"}, reasoning_parser=None,
+        launch={"tool_call_parser": None, "reasoning_parser": None}), PLACEMENT)
+    assert (payload["tool_parser"], payload["reasoning_parser"]) == ("runtime_native_harmony", "none")
+
+
+def test_a_recorded_run_is_projected_from_the_store(tmp_path):
+    from Gepetto.E3.assessment import provenance_snapshot
+    from Gepetto.E3.assessment.tests.test_assessment_db import run
+
+    store = tmp_path / "assessment.db"
+    db.migrate(store)
+    recorded = run(provenance_snapshot.capture_instrument_snapshot(), subject=subject())
+    db.record_run(store, recorded)
+    assert projection.project_recorded_run(store, recorded.run_identity, PLACEMENT) == \
+        projection.project_ec_intake(subject(), PLACEMENT)
+    with pytest.raises(db.AssessmentStoreError, match="no recorded run"):
+        projection.project_recorded_run(store, "method-v2-absent", PLACEMENT)
+
+
+# --- classified refusals ------------------------------------------------------------
+
+@pytest.mark.parametrize("quantization", ["NVFP4", "modelopt MIXED_PRECISION", "ModelOpt_NVFP4"])
+def test_unrepresentable_quantization_is_refused(quantization):
+    assert refused(subject(quantization=quantization, launch={"quantization": None})) == {
+        ("quantization", RefusalCause.UNREPRESENTABLE_QUANTIZATION)}
+
+
+def test_a_custom_chat_template_is_refused():
+    assert refused(subject(launch={"chat_template": "/templates/custom.jinja"})) == {
+        ("effective_launch_parameters.chat_template", RefusalCause.CUSTOM_CHAT_TEMPLATE)}
+
+
+@pytest.mark.parametrize("sampling,fields", [
+    ({"temperature": 0.0, "max_tokens": 4096, "seed": 7}, {"sampling_parameters.seed"}),
+    ({"temperature": 0.2, "max_tokens": 4096, "top_p": 0.9, "top_k": 20},
+     {"sampling_parameters.top_p", "sampling_parameters.top_k"}),
+    ({"temperature": 0.0}, {"sampling_parameters.max_tokens"}),
+    ({"max_tokens": 4096}, {"sampling_parameters.temperature"}),
+    ({"temperature": True, "max_tokens": 0}, {"sampling_parameters.temperature", "sampling_parameters.max_tokens"}),
+])
+def test_unsupported_sampling_is_refused(sampling, fields):
+    assert refused(subject(sampling_parameters=sampling)) == {
+        (field, RefusalCause.UNSUPPORTED_SAMPLING) for field in fields}
+
+
+@pytest.mark.parametrize("placement", [None, {}, {"container_name": "x"}])
+def test_missing_placement_is_refused(placement):
+    assert refused(subject(), placement) == {("placement.client_id", RefusalCause.MISSING_PLACEMENT)}
+
+
+def test_unknown_placement_keys_are_refused():
+    assert refused(subject(), PLACEMENT | {"container_image": "other:tag"}) == {
+        ("placement.container_image", RefusalCause.INVALID_PLACEMENT)}
+
+
+@pytest.mark.parametrize("value", [
+    '{"method":"mtp"}', "two words", False, None, {}, []])
+def test_a_launch_value_without_a_lossless_flag_form_is_refused(value):
+    launch = SUBJECT["effective_launch_parameters"] | {"speculative_config": value}
+    assert refused(subject(effective_launch_parameters=launch)) == {
+        ("effective_launch_parameters.speculative_config", RefusalCause.UNREPRESENTABLE_LAUNCH_PARAMETER)}
+
+
+K3 = {"num_speculative_tokens": 3, "method": "mtp", "draft": {"tensor_parallel_size": 1}}
+
+
+def test_k3_a_structured_launch_fact_is_one_canonical_json_string():
+    """PL ruling E-1: scalar `cli_flags.runtime`, structured facts serialized once, canonically."""
+    payload = projection.project_ec_intake(subject(launch={"speculative_config": K3}), PLACEMENT)
+    flag = payload["cli_flags"]["runtime"]["speculative_config"]
+    assert flag == '{"draft":{"tensor_parallel_size":1},"method":"mtp","num_speculative_tokens":3}'
+    assert json.loads(flag) == K3
+    reordered = dict(reversed(list(K3.items())))
+    assert projection.project_ec_intake(subject(launch={"speculative_config": reordered}), PLACEMENT) == payload
+    plan = plan_intake(payload, created_via="assessment", now=NOW)
+    assert plan.ok, plan.refusals
+    assert check_generatable(plan.candidate) == []
+    assert json.loads(json.loads(plan.candidate.cli_flags)["runtime"]["speculative_config"]) == K3
+
+
+def test_a_launch_key_restating_a_subject_field_must_agree():
+    assert refused(subject(launch={"tool_call_parser": "hermes"})) == {
+        ("effective_launch_parameters.tool_call_parser", RefusalCause.CONFLICTING_LAUNCH_PARAMETER)}
+
+
+def test_a_parser_beyond_one_token_is_refused():
+    assert refused(subject(tool_parser={"name": "qwen3_coder", "plugin": "x.py"},
+                           launch={"tool_call_parser": None})) == {
+        ("tool_parser", RefusalCause.UNREPRESENTABLE_PARSER)}
+    assert refused(subject(reasoning_parser={"name": "invented"}, launch={"reasoning_parser": None})) == {
+        ("reasoning_parser", RefusalCause.UNREPRESENTABLE_PARSER)}
+
+
+def test_every_refusal_is_reported_at_once():
+    causes = {cause for _, cause in refused(subject(
+        quantization="NVFP4", sampling_parameters={"temperature": 0.0, "max_tokens": 1, "seed": 1},
+        launch={"chat_template": "x", "quantization": None}), None)}
+    assert causes == {RefusalCause.UNREPRESENTABLE_QUANTIZATION, RefusalCause.UNSUPPORTED_SAMPLING,
+                      RefusalCause.CUSTOM_CHAT_TEMPLATE, RefusalCause.MISSING_PLACEMENT}
+
+
+def test_ec_typed_validation_refuses_out_of_range_values():
+    assert refused(subject(launch={"gpu_memory_utilization": 85})) >= {
+        ("kv_cache_budget_default", RefusalCause.EC_VALUE_REFUSED)}
+
+
+# --- F134-24: EC refuses any remaining mismatch before write --------------------------
+
+@pytest.mark.parametrize("change,code", [
+    ({"container_name": None, "start_script": None}, "REQUIRED_FIELD_NULL"),
+    ({"start_script": "wrong_start.sh"}, "SCRIPT_NAME_MISMATCH"),
+    ({"stop_script": None}, "SCRIPT_NAME_NULL"),
+])
+def test_f134_24_ec_refuses_an_incomplete_placement_before_write(change, code):
+    placement = {key: value for key, value in (PLACEMENT | change).items() if value is not None}
+    plan = plan_intake(projection.project_ec_intake(subject(), placement), created_via="assessment", now=NOW)
+    assert plan.candidate is None and code in {item.code for item in plan.refusals}
+
+
+def test_f134_24_ec_refuses_a_projected_value_its_emitter_cannot_launch():
+    # Canonical, so the projection carries it; vLLM has no evidenced flag for it.
+    payload = projection.project_ec_intake(subject(quantization="compressed_tensors_nvfp4",
+                                                   launch={"quantization": None}), PLACEMENT)
+    plan = plan_intake(payload, created_via="assessment", now=NOW)
+    assert plan.candidate is None and {item.code for item in plan.refusals} == {"EMITTER_REFUSED"}
+
+
+def test_f134_24_the_live_intake_command_writes_nothing_on_a_temp_registry(tmp_path):
+    from Gepetto.EC.registry.cli import main as registry_cli
+    from Gepetto.EC.registry.test_support import apply_registry_migrations
+
+    registry = tmp_path / "registry.db"
+    apply_registry_migrations(registry)
+    before = registry.read_bytes()
+    payload = projection.project_ec_intake(subject(), {k: v for k, v in PLACEMENT.items() if k != "port"})
+    source = tmp_path / "intake.json"
+    source.write_text(json.dumps(payload), encoding="utf-8")
+    assert registry_cli(["--db", str(registry), "intake", str(source), "--created-via", "assessment"]) == 1
+    assert registry.read_bytes() == before
+    with sqlite3.connect(registry) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM runtime_instances").fetchone()[0] == 0

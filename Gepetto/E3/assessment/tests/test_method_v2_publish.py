@@ -74,7 +74,7 @@ def test_an_unobservable_subject_binds_every_fact_as_unknown_with_a_reason(tmp_p
     """Offline server and no named agent. The declared container identity is
     never promoted to an observation."""
     root, result = scope_of(tmp_path)
-    assert result["deployable_config"]["assessment_only"]["container_identity"]
+    assert result["subject"]["container_identity"]
     facts = json.loads((root / summary.SNAPSHOT_NAME).read_text())["subject"]
     assert {fact["status"] for fact in facts.values()} == {"UNKNOWN"}
     assert facts["runtime_version"]["reason"].startswith("probe failed: OSError: offline test")

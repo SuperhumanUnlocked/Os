@@ -143,7 +143,7 @@ def build_qualification_run(evidence_scope: str | Path, *, recorded_at: str) -> 
         raise _inconsistent(f"{CLAIM_NAME} names {run_id!r}, the summary {summary.get('run_id')!r}")
     try:
         snapshot = InstrumentSnapshot.from_payload(_read_json(snapshot_path))
-        subject = AssessmentSubject.from_dict(summary["deployable_config"]["assessment_only"])
+        subject = AssessmentSubject.from_dict(summary["subject"])
     except (ContractError, KeyError, TypeError) as error:
         raise _inconsistent(f"snapshot or Subject is malformed: {error}") from error
     if subject.subject_identity != summary.get("subject_identity"):

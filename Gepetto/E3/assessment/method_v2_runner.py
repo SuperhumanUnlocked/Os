@@ -32,7 +32,6 @@ from .method_v2_summary import (
     SNAPSHOT_NAME,
     SUMMARY_NAME,
     atomic_json,
-    deployable_config,
     read_summary,
 )
 from .provenance_snapshot import SUBJECT_FACTS, capture_instrument_snapshot
@@ -195,7 +194,6 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
     if not isinstance(subject, QualificationReadySubject):
         raise ContractError("entry requires a qualification-ready Subject")
     bound = subject.subject
-    config = deployable_config(bound)
     target = AssessmentExecutionTarget(endpoint, api_key)
     engine = engine if engine is not None else MethodExecutionEngine()
     if type(engine.safety_maximum_ms) is not int or engine.safety_maximum_ms <= 0:
@@ -226,7 +224,7 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
                "run_id": run_id, "subject_identity": bound.subject_identity,
                "runtime_profile_id": bound.runtime_profile_id, "method_plan_identity": plan_identity(),
                "endpoint": endpoint,
-               "subject_plan": None, "deployable_config": config,
+               "subject_plan": None, "subject": bound.to_dict(),
                "calibration": "N/A — already frozen" if subject.frozen_confirmation else "COMPLETE",
                "readiness_evidence": list(subject.readiness_evidence),
                "calibration_evidence": list(subject.calibration_evidence),

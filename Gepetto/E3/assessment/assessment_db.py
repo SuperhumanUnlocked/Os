@@ -64,6 +64,12 @@ DISPOSITIONS = OUTCOMES | {"SIGNAL", "NOT_QUALIFIED"}
 OBSERVATION_TERMINATIONS = frozenset({
     "INCOMPLETE_PROBE", "ENGINE_TIMEOUT", "DEADLINE_EXHAUSTED", "EXECUTION_ERROR",
 })
+# The one terminal outcome that qualifies a run for adoption. Every Method-v2
+# stage is `required`, so only COMPLETE ran them all; the single QUALIFICATION
+# task decides QUALIFIED, and COMPLETE implies the required-context gate PASS.
+QUALIFYING_OUTCOME = MappingProxyType({
+    "workload_suitability": "PASS", "role_qualification": "QUALIFIED", "termination_reason": "COMPLETE",
+})
 
 
 class AssessmentStoreError(RuntimeError):
@@ -489,6 +495,119 @@ def record_adoption_ruling(
                 conn.execute("ROLLBACK")
             raise
     return RecordOutcome.RECORDED
+
+
+def rule_on_run(
+    db_path: str | Path,
+    run_identity: str,
+    *,
+    ruled_by: str,
+    rationale: str,
+    ruled_on: str,
+    method_plan_identity: str,
+) -> tuple[AdoptionRuling, RecordOutcome]:
+    """Create and bind an `AdoptionRuling` for one current, qualifying recorded run.
+
+    Refused, before anything is written, when the run is absent, was taken
+    under another method plan than `method_plan_identity` (the caller's current
+    one), or did not end in `QUALIFYING_OUTCOME`. The Subject comes from the
+    run, so the ruling cannot name another. Binding is `record_adoption_ruling`.
+    """
+    run = read_run(db_path, run_identity)
+    if run is None:
+        raise AssessmentStoreError(f"no recorded run {run_identity!r} to rule on")
+    if run["method_plan_identity"] != _digest(method_plan_identity, field="method_plan_identity"):
+        raise AssessmentStoreError(
+            f"run {run_identity} was taken under method plan {run['method_plan_identity']}, "
+            f"not the current {method_plan_identity}"
+        )
+    outcome = {key: run[key] for key in QUALIFYING_OUTCOME}
+    if outcome != QUALIFYING_OUTCOME:
+        raise AssessmentStoreError(f"run {run_identity} does not qualify for adoption: {outcome}")
+    ruling = AdoptionRuling.create(subject_identity=run["subject_identity"], ruled_on=ruled_on,
+                                   ruled_by=ruled_by, rationale=rationale)
+    return ruling, record_adoption_ruling(db_path, ruling, run_identity=run_identity,
+                                          qualification_identity=run["qualification_identity"])
+
+
+HANDOFF_ACTIONS = frozenset({"CREATE", "UPDATE"})
+_HANDOFF_COLUMNS = "ruling_identity, runtime_profile_id, profile_revision, action, handed_off_at"
+
+
+def read_ruling(db_path: str | Path, ruling_identity: str) -> dict[str, Any] | None:
+    """One recorded ruling with the run it is bound to, as plain values, or `None`."""
+    path = _require_ok(_require_path(db_path)).db_path
+    with closing(connect_read(path)) as conn:
+        conn.row_factory = sqlite3.Row
+        row = conn.execute(
+            "SELECT ruling_identity, subject_identity, ruled_on, ruled_by, rationale, run_identity, "
+            "qualification_identity FROM adoption_rulings WHERE ruling_identity = ?", (ruling_identity,),
+        ).fetchone()
+    return None if row is None else dict(row)
+
+
+def record_handoff(
+    db_path: str | Path,
+    *,
+    ruling_identity: str,
+    runtime_profile_id: str,
+    profile_revision: str,
+    action: str,
+    handed_off_at: str,
+) -> RecordOutcome:
+    """Record that a ruling caused one EC Registry write. Identical re-recording is a no-op.
+
+    The ruling must be recorded (foreign key). Only a write is recorded: an
+    UNCHANGED handoff has nothing to trace.
+    """
+    row = (_digest(ruling_identity, field="ruling_identity"),
+           _text(runtime_profile_id, field="runtime_profile_id"),
+           profile_revision, _member(action, HANDOFF_ACTIONS, field="action"),
+           _iso_utc(handed_off_at, field="handed_off_at"))
+    if not isinstance(profile_revision, str) or re.fullmatch(r"[0-9a-f]{64}", profile_revision) is None:
+        raise ContractError("profile_revision must be EC's 64-hex profile revision")
+    with closing(_open_write(db_path)) as conn:
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            stored = conn.execute(
+                f"SELECT {_HANDOFF_COLUMNS} FROM ec_handoffs WHERE ruling_identity = ? "
+                "AND runtime_profile_id = ? AND profile_revision = ?", row[:3],
+            ).fetchone()
+            if stored is not None:
+                conn.execute("ROLLBACK")
+                return RecordOutcome.ALREADY_RECORDED
+            try:
+                conn.execute(f"INSERT INTO ec_handoffs ({_HANDOFF_COLUMNS}) VALUES (?, ?, ?, ?, ?)", row)
+            except sqlite3.IntegrityError as error:
+                raise AssessmentStoreError(f"handoff does not match a recorded ruling: {error}") from error
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+    return RecordOutcome.RECORDED
+
+
+def read_handoffs(db_path: str | Path, ruling_identity: str) -> list[dict[str, Any]]:
+    """Every recorded handoff of one ruling, oldest first. Read-only."""
+    path = _require_ok(_require_path(db_path)).db_path
+    with closing(connect_read(path)) as conn:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(f"SELECT {_HANDOFF_COLUMNS} FROM ec_handoffs WHERE ruling_identity = ? "
+                            "ORDER BY handed_off_at, profile_revision", (ruling_identity,)).fetchall()
+    return [dict(row) for row in rows]
+
+
+def read_run_subject(db_path: str | Path, run_identity: str) -> AssessmentSubject | None:
+    """The recorded Subject of one run, identity re-verified, or `None`. Read-only."""
+    path = _require_ok(_require_path(db_path)).db_path
+    with closing(connect_read(path)) as conn:
+        row = conn.execute(
+            "SELECT s.subject_json FROM qualification_runs r "
+            "JOIN subjects s ON s.subject_identity = r.subject_identity WHERE r.run_identity = ?",
+            (run_identity,),
+        ).fetchone()
+    return None if row is None else AssessmentSubject.from_dict(json.loads(row[0]))
 
 
 def read_run(db_path: str | Path, run_identity: str) -> dict[str, Any] | None:
