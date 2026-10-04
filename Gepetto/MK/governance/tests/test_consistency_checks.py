@@ -2,23 +2,29 @@ from __future__ import annotations
 
 import copy
 import json
+import sqlite3
+from contextlib import closing
 
 import pytest
 
 from Gepetto.MK.governance.consistency_checks import (
     _CLASSIFICATION_MANIFEST,
     _PROJECTION_CLASSES,
+    GrantsShapeCheck,
     ReconstructionDriftCheck,
     RequiredRowCheck,
 )
 from Gepetto.MK.governance.reconstruction_oracle import build_reconstruction_oracle
+from Gepetto.MK.governance.testing import provision_test_governance_db
 from Gepetto.persistence.baseline import project_curated
 from Gepetto.persistence.classification import load_manifest
+from Gepetto.persistence.runner import MigrationRunner
 from Gepetto.persistence.seed_validation import (
     ExportGateFault,
     SemanticOperation,
     SemanticValidationContext,
 )
+from Gepetto.persistence.startup_integrity import _run_semantic
 
 # Shipped manifest requires internal_0 (worker=0, gov=1, reg=1); internal_2 is
 # optional. A well-formed candidate internal_0 row (seedable-public projection).
@@ -146,8 +152,81 @@ class TestReconstructionDrift:
         assert [f.code for f in faults] == [ExportGateFault.ROSTER_MEMBER_UNEXPECTED]
 
     def test_projection_excludes_runtime_never_seed_columns(self, drift):
-        # approvals + audit triple are outside the projection -> cannot drift.
+        # grants + audit triple are outside the projection -> cannot drift.
         _, tables, _ = drift
         cols = set(tables["clients"]["columns"])
         assert cols.isdisjoint(
-            {"read_auto_approve", "write_auto_approve", "created_at", "updated_at", "updated_by"})
+            {"grants", "created_at", "updated_at", "updated_by"})
+
+
+# ---------------------------------------------------------------------------
+# C4 GrantsShapeCheck (BL-165 AC7): reads the live DB via counterparts
+# ---------------------------------------------------------------------------
+
+
+def _startup_ctx(db_path):
+    return SemanticValidationContext(
+        operation=SemanticOperation.STARTUP, target_db="governance",
+        subject={"tables": {}}, counterparts={"governance": db_path},
+    )
+
+
+def _set_grants(db_path, client_id, raw):
+    with closing(sqlite3.connect(db_path)) as conn:
+        conn.execute("UPDATE clients SET grants = ? WHERE client_id = ?", (raw, client_id))
+        conn.commit()
+
+
+class TestGrantsShapeCheck:
+    @pytest.fixture
+    def gov(self, tmp_path):
+        return provision_test_governance_db(tmp_path, clients=["external_1", "internal_2"])
+
+    def test_valid_grants_are_clean(self, gov):
+        _set_grants(gov, "external_1", "{}")
+        _set_grants(gov, "internal_2", '{"tests":{"run":"auto"}}')
+        assert GrantsShapeCheck().check(_startup_ctx(gov)) == []
+
+    @pytest.mark.parametrize("raw,reason", [
+        ("not json", "invalid_json"),
+        ("[]", "not_object"),
+        ('{"file_access":{"read":"workflow"}}', "invalid_mode"),
+        ('{"file_access":{"":"auto"}}', "invalid_kind"),
+    ])
+    def test_malformed_row_is_one_field_drift(self, gov, raw, reason):
+        _set_grants(gov, "internal_2", raw)
+        faults = GrantsShapeCheck().check(_startup_ctx(gov))
+        assert [f.code for f in faults] == [ExportGateFault.FIELD_DRIFT]
+        d = faults[0].structured
+        assert (d.check, d.table, d.row_id, d.field, d.actual) == (
+            "C4", "clients", "internal_2", "grants", reason)
+
+    def test_every_bad_row_is_listed_once(self, gov):
+        _set_grants(gov, "external_1", "x")
+        _set_grants(gov, "internal_2", "y")
+        faults = GrantsShapeCheck().check(_startup_ctx(gov))
+        assert sorted(f.structured.row_id for f in faults) == ["external_1", "internal_2"]
+
+    def test_missing_column_is_one_fault(self, tmp_path):
+        # A schema-6 DB (real migrations dir up to 006) has no grants column.
+        db = tmp_path / "gov6.db"
+        MigrationRunner(db, _CLASSIFICATION_MANIFEST.parent / "migrations").migrate_up(target=6)
+        faults = GrantsShapeCheck().check(_startup_ctx(db))
+        assert len(faults) == 1
+        assert (faults[0].structured.row_id, faults[0].structured.actual) == (
+            "*", "column absent")
+
+    def test_faults_surface_as_data_drift(self, gov):
+        _set_grants(gov, "internal_2", "nope")
+        cls, summary = _run_semantic([GrantsShapeCheck()], _startup_ctx(gov))
+        assert cls == "data_drift"
+
+    def test_missing_counterpart_is_unavailable(self, gov):
+        ctx = SemanticValidationContext(
+            operation=SemanticOperation.STARTUP, target_db="governance",
+            subject={"tables": {}},
+        )
+        with pytest.raises(RuntimeError, match="counterparts"):
+            GrantsShapeCheck().check(ctx)
+        cls, _ = _run_semantic([GrantsShapeCheck()], ctx)
+        assert cls == "semantic_validation_unavailable"

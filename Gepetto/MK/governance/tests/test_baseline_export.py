@@ -27,7 +27,7 @@ PUBLIC_COLS = {
     "max_lines", "max_bytes",
     "worker_authorized", "governance_authorized", "registry_authorized",
     "status", "description",
-}   # read/write_auto_approve reclassified runtime-never-seed (BL-079 AP-3)
+}   # grants (BL-165, replaced the BL-079 flags) is runtime-never-seed
 
 
 def _export(tmp_path) -> dict:
@@ -51,16 +51,15 @@ class TestGovernanceBaseline:
 
     def test_non_public_columns_stripped(self, tmp_path):
         # workspace_root is seedable-local; created_at/updated_at/updated_by are
-        # the audit triple; read/write_auto_approve are runtime-never-seed
-        # operational state (BL-079 AP-3). None may appear in a public export.
+        # the audit triple; grants is runtime-never-seed operational state
+        # (BL-165). None may appear in a public export.
         data = _export(tmp_path)
         for row in data["tables"]["clients"]["rows"]:
             assert "workspace_root" not in row
             assert "created_at" not in row
             assert "updated_at" not in row
             assert "updated_by" not in row
-            assert "read_auto_approve" not in row
-            assert "write_auto_approve" not in row
+            assert "grants" not in row
 
     def test_seeded_slots_exported(self, tmp_path):
         data = _export(tmp_path)

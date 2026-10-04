@@ -1,9 +1,9 @@
 # Persistence Framework — Fact Sheet
 
 **Component:** Gepetto.Persistence
-**Fact Sheet Version:** v1.0.1
-**Describes Code Version:** `c5764141`
-**Last Updated:** 2026-09-19
+**Fact Sheet Version:** v1.1.0
+**Describes Code Version:** BL-165 AP-7 (`restore`)
+**Last Updated:** 2026-10-04
 **Maintainer:** Mirko Kubin
 **Status:** Stable
 
@@ -85,6 +85,7 @@ python -m Gepetto.persistence <command> [options]
 | `snapshot --db <n>` | Take a restore-eligible curation snapshot beside the DB file. |
 | `export-baseline --db <n> [--force-min-row-shrink]` | Manifest-validated curated export through the structural + semantic gate. |
 | `recover --db <n>` | Snapshot-first recovery with the role's capability arms. |
+| `restore --db <n> --snapshot <path> [--allow-downgrade] [--dry-run] [--actor A]` | Operator rollback to a NAMED snapshot (any direction, healthy DB); see Restore below. Exit 0 success / dry run passed, 1 refused or failed. |
 | `preflight` | Boot gate over every registered DB. No `--db`; exit 3 on policy fallback. |
 | `resilience-policy-check [path]` | Validate the MK resilience policy. |
 
@@ -98,7 +99,43 @@ from Gepetto.persistence.bootstrap import check, BootstrapState
 from Gepetto.persistence.adopt import adopt
 from Gepetto.persistence.seed import apply_seeds
 from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY, expected_version
+from Gepetto.persistence.recovery import restore_from_snapshot, RestoreReport, RestoreRefused
 ```
+
+### Restore — operator rollback (`recovery.restore_from_snapshot`, BL-165 AP-7)
+
+`recover` restores only damaged DBs, and only from a snapshot at the code's expected version (it never rolls a healthy DB back; a newer DB is `schema_drift` → MIGRATE). `restore` is the explicit operator path:
+
+`restore_from_snapshot(db, snapshot, *, actor, registry, allow_downgrade=False, dry_run=False) -> RestoreReport`
+- `db` is a registry name, or the path of one of the registry's DBs. The CLI passes `DEFAULT_DB_REGISTRY`.
+
+**Gates.** All run before any write; a failure raises `RestoreRefused` and nothing is written:
+1. The DB is registered.
+2. The snapshot is a file and is not the live DB.
+3. The snapshot has the SQLite header.
+4. The snapshot passes `integrity_check`.
+5. The snapshot carries a readable schema version.
+6. The snapshot carries the DB's L0 identity (role/owner).
+7. The snapshot is not older than the live DB unless `allow_downgrade`. Upgrade and same version need no flag.
+8. No process holds the DB or its sidecars:
+   - Windows: an exclusive `CreateFileW` probe, which catches any open handle;
+   - elsewhere: `BEGIN EXCLUSIVE` without a timeout.
+
+The live version is read from a temporary copy of the DB and its `-wal`, so no gate (and no dry run) folds the live WAL into the file.
+
+**Writes**, in order:
+1. A verified `VACUUM INTO` snapshot of the live DB, tag `pre_restore`, in `snapshots/`.
+2. Fold and remove `-wal`/`-shm`; refuse if they cannot be removed.
+3. `_safe_replace`: raw `.pre-recover.<ts>` copy, staged copy revalidated, atomic replace, sidecars dropped, target re-verified.
+4. A final `integrity_check` and version read.
+
+It never migrates. A failed write step raises `RecoveryMechanicError`; the live state was saved first. `RestoreReport` carries:
+- the DB and snapshot;
+- `live_version` → `snapshot_version`, plus `downgrade`;
+- `validations` (passed gates, in order);
+- `sidecars_removed`;
+- `pre_restore_snapshot`, `preserved`, `final_version`;
+- `actor`, `dry_run`.
 
 ---
 

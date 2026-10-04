@@ -2,7 +2,8 @@
 
 ``build_topology_plan(topology, authz_manifest) -> TopologyPlan`` describes every
 governance.db row effect ``apply_topology`` produces: per-client provision rows
-(identity + active bindings + workspace_root) and the authz grant column-writes.
+(identity + active bindings + workspace_root), the authz role column-writes and
+the capability grant writes.
 DB rows ONLY -- filesystem effects (workspace dir creation) are not modelled;
 they stay in execute (concept ruling). ``visible_in_ui`` is not yet planned
 (AP-2 adds the declared topology field + its write).
@@ -25,7 +26,8 @@ from typing import Optional
 from .authz_manifest import (
     _BOOTSTRAP_CLIENT,
     _BOOTSTRAP_PROTECTED,
-    _GRANT_TO_COLUMN,
+    _GRANTS_KEY,
+    _ROLE_TO_COLUMN,
 )
 from .identity import BindingKind, BindingSpec, LifecycleStatus
 from .topology_local import ClientTopology, TopologyClient
@@ -66,12 +68,25 @@ class GrantIntent:
 
 
 @dataclass(frozen=True)
+class CapabilityGrantIntent:
+    """One ``clients.grants`` entry the manifest intends for a client (one
+    ``set_grant`` call): ``cluster``/``kind`` granted with ``mode``."""
+
+    client_id: str
+    cluster: str
+    kind: str
+    mode: str
+
+
+@dataclass(frozen=True)
 class TopologyPlan:
     """Everything apply_topology writes to governance.db, and nothing else:
-    per-client provision rows + the authz grant column-writes."""
+    per-client provision rows + the authz role column-writes + the capability
+    grant writes."""
 
     clients: tuple[ClientProvision, ...]
     grants: tuple[GrantIntent, ...]
+    capability_grants: tuple[CapabilityGrantIntent, ...]
 
 
 def _client_bindings(client: TopologyClient) -> tuple[BindingSpec, ...]:
@@ -100,7 +115,7 @@ def _grant_intents(authz_manifest: dict) -> tuple[GrantIntent, ...]:
     """
     grants: list[GrantIntent] = []
     for client_id, role in authz_manifest["roles"].items():
-        for grant_key, column in _GRANT_TO_COLUMN.items():
+        for grant_key, column in _ROLE_TO_COLUMN.items():
             value = bool(role[grant_key])
             if (
                 client_id == _BOOTSTRAP_CLIENT
@@ -110,6 +125,20 @@ def _grant_intents(authz_manifest: dict) -> tuple[GrantIntent, ...]:
                 continue
             grants.append(GrantIntent(client_id, column, value))
     return tuple(grants)
+
+
+def _capability_grant_intents(
+    authz_manifest: dict,
+) -> tuple[CapabilityGrantIntent, ...]:
+    """Project the manifest roles' ``grants`` to the ``set_grant`` calls apply
+    performs, in manifest order. None is bootstrap-protected (re-moding is
+    always allowed); the missing-client skip/fatal is runtime (execute)."""
+    return tuple(
+        CapabilityGrantIntent(client_id, cluster, kind, mode)
+        for client_id, role in authz_manifest["roles"].items()
+        for cluster, kinds in role[_GRANTS_KEY].items()
+        for kind, mode in kinds.items()
+    )
 
 
 def build_topology_plan(
@@ -133,4 +162,8 @@ def build_topology_plan(
         )
         for c in topology.clients
     )
-    return TopologyPlan(clients=clients, grants=_grant_intents(authz_manifest))
+    return TopologyPlan(
+        clients=clients,
+        grants=_grant_intents(authz_manifest),
+        capability_grants=_capability_grant_intents(authz_manifest),
+    )

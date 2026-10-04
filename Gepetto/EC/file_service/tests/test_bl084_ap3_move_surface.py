@@ -54,13 +54,12 @@ def surface(tmp_path):
         default_workspace_root=tmp_path,
         activate=[
             SlotActivation(
-                slot=OPS_CLIENT, read_auto_approve=True, write_auto_approve=True,
+                slot=OPS_CLIENT, grants={"file_access": {"read": "auto", "write": "auto"}},
             ),
             SlotActivation(
                 slot=REQUESTER,
                 display_name="Local",
-                read_auto_approve=True,
-                write_auto_approve=False,
+                grants={"file_access": {"read": "auto", "write": "confirmation"}},
             ),
         ],
         filename="governance_move_surface.db",

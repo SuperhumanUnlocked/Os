@@ -98,12 +98,12 @@ class TestDefaultWorkspaceRoot:
 
     def test_default_applied_to_seed_bound_slot_without_display_name_in_activation(self, tmp_path):
         """Heuristic β': internal_0 carries display_name='Gepetto_UI' from
-        Seed 001 + Migration 002. An activation that only toggles approvals
+        Seed 001 + Migration 002. An activation that only sets grants
         (no explicit display_name) must still trigger the default workspace
         root, because the slot IS bound at the DB level.
 
         Regression guard for fixture migration: many test
-        fixtures activate internal_0 only via approval flags and rely on
+        fixtures activate internal_0 only via grants and rely on
         this heuristic to receive a workspace boundary.
         """
         ws = tmp_path / "ws"
@@ -114,8 +114,7 @@ class TestDefaultWorkspaceRoot:
             activate=[
                 SlotActivation(
                     slot="internal_0",
-                    read_auto_approve=True,
-                    write_auto_approve=True,
+                    grants={"file_access": {"read": "auto", "write": "auto"}},
                 ),
             ],
         )

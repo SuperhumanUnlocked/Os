@@ -121,7 +121,7 @@ class TestDiffCap:
         assert bounds.DEFAULT_BYTE_CEILING >= 32 * 1024 * 1024
 
     def test_no_limits_object_takes_the_ceiling_rather_than_no_cap(self):
-        """get_client_limits returns None for an unknown/unoccupied slot.
+        """No limits object (no Permit limits reached the shaping step).
         Fail-closed: absent budget means the ceiling, never 'uncapped'."""
         diff = "z" * 200
         shaped = shape_edit_result(_edit_result(diff), None)
@@ -325,8 +325,7 @@ class TestHttpEditResultShape:
             activate=[
                 SlotActivation(
                     slot="internal_0",
-                    read_auto_approve=True,
-                    write_auto_approve=True,
+                    grants={"file_access": {"read": "auto", "write": "auto"}},
                 ),
             ],
             filename="governance.db",
@@ -397,14 +396,18 @@ class TestHttpEditResultShape:
         assert "content_after" not in mcp
         assert "content_after" not in http
 
-    def test_http_projects_remediation_for_invalid_range(self):
+    def test_http_carries_invalid_range_class_and_line_count(self):
+        """HTTP projects no remediation (MCP-only, register R14); it carries
+        the class, the line count and a 422 (F165-07)."""
         raw = b"one\ntwo\n"
         self._seed("r.txt", raw)
-        body = self.client.post("/access_edit_range", json={
+        resp = self.client.post("/access_edit_range", json={
             "client_id": "internal_0", "path": "r.txt", "start": 9, "end": 9,
             "replacement": "X", "base_sha256": _sha(raw),
-        }).json()
+        })
+        body = resp.json()
 
+        assert resp.status_code == 422, body
         assert body["failure_class"] == "invalid_range"
         assert body["line_count"] == 2
 

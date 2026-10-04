@@ -30,7 +30,7 @@ def _full_policy() -> dict:
     }
     transient = {
         FailureClass.S1_UNAVAILABLE.value, FailureClass.HUB_UNAVAILABLE.value,
-        FailureClass.LIMITS_UNAVAILABLE.value, FailureClass.HASH_UNAVAILABLE.value,
+        FailureClass.HASH_UNAVAILABLE.value,
         FailureClass.TOOL_TIMEOUT.value,
     }
     for fc in FailureClass:
@@ -176,6 +176,8 @@ def test_task_terminal_stops_immediately():
 @pytest.mark.parametrize("fc", [
     FailureClass.OPERATOR_REJECTED.value,
     FailureClass.OWNERSHIP_VIOLATION.value,
+    # BL-165 AP-3: a grant refusal ends the task, exempt from the table.
+    FailureClass.CAPABILITY_NOT_GRANTED.value,
 ])
 def test_reject_family_stops_immediately(fc):
     """Reject-family and ownership_violation are task-terminal: loop control
@@ -262,3 +264,12 @@ def test_invalid_tool_args_corrected_signature_not_capped():
     _fail(state, fc, signature="read_range(/f, wrong)")
     _fail(state, fc, signature="read_range(/f, wrong)")
     assert not _fail(state, fc, signature="read_range(/f, fixed)").should_abort
+
+
+def test_capability_not_granted_needs_no_policy_entry_and_stops_the_task():
+    """Task-scoped (BL-165 AP-3): the shipped worker_policy.yaml stays complete
+    without an entry, and the first refusal ends the task (retry none)."""
+    state = LoopControlState.from_policy(_full_policy())
+    d = _fail(state, FailureClass.CAPABILITY_NOT_GRANTED.value, signature="read(/x)")
+    assert d.should_abort
+    assert d.termination == Termination.TASK_TERMINAL_DENIAL.value

@@ -19,6 +19,7 @@ Exit-code contract (the startup PowerShell preflight keys on this):
 from __future__ import annotations
 
 import argparse
+import getpass
 import json
 import shutil
 import sqlite3
@@ -51,11 +52,14 @@ from Gepetto.persistence.identity import (
 from Gepetto.persistence.recovery import (
     RecoveryCapability,
     RecoveryContext,
+    RecoveryMechanicError,
     RecoveryResult,
+    RestoreRefused,
     SeedRestore,
     SeedRestoreOutcome,
     plan_recovery,
     recover_database,
+    restore_from_snapshot,
 )
 from Gepetto.persistence.resilience_policy import (
     ResiliencePolicy,
@@ -498,13 +502,16 @@ def _baseline_content_equal(new: dict, existing: dict | None) -> bool:
 
 def _startup_semantic(spec: DbSpec, db_registry: dict[str, DbSpec]):
     """Build the STARTUP semantic run for the governance leg: C1+C2+C3 over the
-    LIVE governance projection vs live registry + reconstruction oracle. Boot is
+    LIVE governance projection vs live registry + reconstruction oracle, plus C4
+    (grants shape) over the live governance DB itself, passed as the
+    ``governance`` counterpart because ``grants`` is outside the projection. Boot is
     quiescent (pre-service) -> no quiescence guard. A missing counterpart / failed
     oracle surfaces as a raising check -> semantic_validation_unavailable.
     Returns (checks, ctx, cleanup).
     """
     from Gepetto.EC.registry.consistency_scan import CrossDbReferenceCheck
     from Gepetto.MK.governance.consistency_checks import (
+        GrantsShapeCheck,
         ReconstructionDriftCheck,
         RequiredRowCheck,
     )
@@ -527,9 +534,16 @@ def _startup_semantic(spec: DbSpec, db_registry: dict[str, DbSpec]):
     ctx = SemanticValidationContext(
         operation=SemanticOperation.STARTUP, target_db="governance",
         subject=subject,
-        counterparts={"registry": db_registry["registry"].db_path}, oracle=oracle,
+        counterparts={
+            "registry": db_registry["registry"].db_path,
+            "governance": spec.db_path,
+        },
+        oracle=oracle,
     )
-    checks = [CrossDbReferenceCheck(), RequiredRowCheck(), ReconstructionDriftCheck()]
+    checks = [
+        CrossDbReferenceCheck(), RequiredRowCheck(), ReconstructionDriftCheck(),
+        GrantsShapeCheck(),
+    ]
     return checks, ctx, cleanup
 
 
@@ -980,6 +994,64 @@ def cmd_snapshot(args: argparse.Namespace, db_registry: dict[str, DbSpec]) -> in
 
 
 # ==========================================================================
+# Command: restore (operator rollback to a named snapshot)
+# ==========================================================================
+
+
+def _os_user() -> str:
+    try:
+        return getpass.getuser()
+    except (OSError, KeyError):
+        return "unknown"
+
+
+def cmd_restore(args: argparse.Namespace, db_registry: dict[str, DbSpec]) -> int:
+    """Put a named snapshot in place of one DB (``restore_from_snapshot``).
+
+    The operator rollback ``recover`` deliberately is not: any direction, a
+    healthy DB, an explicit snapshot. Every gate runs before any write; a
+    downgrade needs ``--allow-downgrade``; never migrates. ``--dry-run``
+    prints the validations and the plan and writes nothing. Exit 0 on success
+    (or a dry run whose gates all pass); 1 when refused or a write step failed.
+    """
+    actor = args.actor or f"operator:{_os_user()}"
+    try:
+        report = restore_from_snapshot(
+            args.db, args.snapshot, actor=actor, registry=db_registry,
+            allow_downgrade=args.allow_downgrade, dry_run=args.dry_run,
+        )
+    except RestoreRefused as e:
+        print(f"{args.db} | restore REFUSED | {e}", file=sys.stderr)
+        return 1
+    except RecoveryMechanicError as e:
+        print(f"{args.db} | restore FAILED | {e} (the live state was saved first)",
+              file=sys.stderr)
+        return 1
+
+    mode = "DRY-RUN" if report.dry_run else "restored"
+    print(
+        f"{report.db_name} | restore {mode} | v{report.live_version} -> "
+        f"v{report.snapshot_version}" + (" (downgrade)" if report.downgrade else "")
+        + f" | actor={report.actor}"
+    )
+    for check in report.validations:
+        print(f"  ok: {check}")
+    if report.sidecars_removed:
+        verb = "would remove" if report.dry_run else "removed"
+        print(f"  sidecars {verb}: {', '.join(report.sidecars_removed)}")
+    if report.dry_run:
+        print("  would: pre_restore snapshot -> fold+remove sidecars -> replace -> verify")
+        return 0
+    print(f"  source: {report.snapshot}")
+    if report.pre_restore_snapshot is not None:
+        print(f"  pre-restore snapshot: {report.pre_restore_snapshot}")
+    if report.preserved is not None:
+        print(f"  preserved live file: {report.preserved}")
+    print(f"  verified: integrity ok, schema v{report.final_version}")
+    return 0
+
+
+# ==========================================================================
 # Argparse
 # ==========================================================================
 
@@ -1229,6 +1301,37 @@ def _build_parser(db_registry: dict[str, DbSpec]) -> argparse.ArgumentParser:
         help="Which configured DB to snapshot.",
     )
 
+    # --- restore ----------------------------------------------------------
+    p_restore = subparsers.add_parser(
+        "restore",
+        help="Put a named snapshot in place of a DB (operator rollback).",
+        description=(
+            "Restore one database from an explicit snapshot file -- the "
+            "operator rollback (e.g. of a forward migration) that `recover` "
+            "does not do. Validates the snapshot (SQLite header, "
+            "integrity_check, schema version, the DB's role/owner identity), "
+            "refuses while any process holds the DB, takes a pre_restore "
+            "snapshot, removes the -wal/-shm sidecars, replaces atomically and "
+            "re-verifies. A snapshot older than the live DB needs "
+            "--allow-downgrade. Never migrates. Exit 0 on success, 1 when "
+            "refused or failed."
+        ),
+    )
+    p_restore.add_argument(
+        "--db", choices=db_choices, required=True, help="Which configured DB to restore.")
+    p_restore.add_argument(
+        "--snapshot", type=Path, required=True, metavar="PATH",
+        help="The snapshot file to restore (e.g. a pre_migration snapshot).")
+    p_restore.add_argument(
+        "--allow-downgrade", action="store_true",
+        help="Allow a snapshot whose schema version is older than the live DB.")
+    p_restore.add_argument(
+        "--dry-run", action="store_true",
+        help="Run every validation and print the plan; write nothing.")
+    p_restore.add_argument(
+        "--actor", default=None,
+        help="Who restores (logged; default operator:<user>).")
+
     # Dispatch binding: each leaf carries its handler as ``func``; main() calls
     # args.func(args, db_registry). migrate binds on the ``up`` LEAF, never on
     # the ``migrate`` group parent -- bare ``migrate`` must still fail via the
@@ -1245,6 +1348,7 @@ def _build_parser(db_registry: dict[str, DbSpec]) -> argparse.ArgumentParser:
     p_recover.set_defaults(func=cmd_recover)
     p_preflight.set_defaults(func=cmd_preflight)
     p_snapshot.set_defaults(func=cmd_snapshot)
+    p_restore.set_defaults(func=cmd_restore)
 
     return parser
 

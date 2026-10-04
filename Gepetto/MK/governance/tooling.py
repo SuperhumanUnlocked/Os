@@ -34,6 +34,13 @@ from .identity import (
     is_valid_binding_value,
     validate_client_id_format,
 )
+from .models import (
+    DEFAULT_GRANTS,
+    GrantMode,
+    GrantsParseError,
+    grants_to_json,
+    parse_grants,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +66,19 @@ _AUTHZ_FLAGS: frozenset[str] = frozenset({
     "governance_authorized",
     "registry_authorized",
 })
+
+
+# The R3 default every file-access slot is written with by ``create_client`` and
+# ``clear_slot`` (the meaning of the retired auto-approve flags at 0/0).
+_DEFAULT_GRANTS_JSON = grants_to_json(DEFAULT_GRANTS)
+
+
+def _require_id(value: str, what: str) -> None:
+    """Grant IDs are opaque but must be non-empty, unpadded strings."""
+    if not isinstance(value, str) or not value or value != value.strip():
+        raise ValueError(
+            f"{what} must be a non-empty, unpadded string, got {value!r}"
+        )
 
 
 def _is_loopback_binding_value(binding_value: str) -> bool:
@@ -193,16 +213,16 @@ class GovernanceTooling:
         """Set the per-client ``workspace_root`` for a slot. ``None`` clears it.
 
         ``None`` (NULL in DB) means "no active workspace boundary
-        assigned" — S1's ``check_access`` Step 0 rejects every access
-        attempt for a NULL boundary; NULL is the safe default, NOT
+        assigned" — the M2 capability gate's precheck denies every call
+        of such a client (``no_workspace_assigned``); NULL is the safe default, NOT
         "unrestricted access". Empty/whitespace-only strings are rejected
         with ``ValueError`` (ambiguous "unset"/"typo").
 
         Path-level semantics (existence, canonicalisation, symlink
         resolution, containment) are deliberately NOT enforced here; they
-        live in S1 ``AccessService.check_access`` Step 0, co-located with
-        the access check. This setter persists the operator string
-        unchanged.
+        live in EC containment (the file executor's prepare step), run
+        between the gate's precheck and authorize. This setter persists the
+        operator string unchanged.
         """
         self._require_nonempty_actor(actor)
         if root is not None and not root.strip():
@@ -220,46 +240,71 @@ class GovernanceTooling:
             operation="set_workspace_root",
         )
 
-    def set_approval(
+    def set_grant(
         self,
-        slot: str,
+        client_id: str,
+        cluster: str,
+        kind: str,
+        mode: GrantMode | str,
         *,
-        read: Optional[bool] = None,
-        write: Optional[bool] = None,
         actor: str,
     ) -> None:
-        """Update ``read_auto_approve`` / ``write_auto_approve`` flags.
+        """Grant ``cluster``/``kind`` to ``client_id`` with ``mode``, replacing any
+        existing mode for that pair; other grants are untouched.
 
-        Partial updates are supported — the CLI path typically sets
-        only one of the two (``--read on`` or ``--write on``). An
-        all-``None`` call is a caller bug (CLI argparse fault, empty
-        HTTP body, test typo) and raises ``ValueError``.
+        ``cluster`` and ``kind`` are opaque IDs (validated against the EC
+        declarations by the gate and the startup validation, not here); they
+        must be non-empty, unpadded strings. ``mode`` must be a ``GrantMode``
+        member or value -- anything else raises ``ValueError`` before any read.
+        Re-writing the current mode is idempotent but still stamps the audit
+        trail, like every other setter.
         """
         self._require_nonempty_actor(actor)
-        if read is None and write is None:
-            raise ValueError(
-                "set_approval requires at least one of read/write to be set"
-            )
-        self._require_existing_client(slot)
+        _require_id(cluster, "cluster")
+        _require_id(kind, "kind")
+        mode_value = GrantMode(mode).value
+        self._require_existing_client(client_id)
 
-        assignments: list[str] = []
-        params: list[object] = []
-        if read is not None:
-            assignments.append("read_auto_approve = ?")
-            params.append(1 if read else 0)
-        if write is not None:
-            assignments.append("write_auto_approve = ?")
-            params.append(1 if write else 0)
-        assignments.append("updated_at = datetime('now')")
-        assignments.append("updated_by = ?")
-        params.append(actor)
-        params.append(slot)
+        def _set(grants: dict[str, dict[str, str]]) -> bool:
+            grants.setdefault(cluster, {})[kind] = mode_value
+            return True
 
-        sql = (
-            f"UPDATE clients SET {', '.join(assignments)} "
-            f"WHERE client_id = ?"
+        self._update_grants(client_id, _set, actor=actor, operation="set_grant")
+
+    def revoke_grant(
+        self,
+        client_id: str,
+        cluster: str,
+        kind: str,
+        *,
+        actor: str,
+    ) -> bool:
+        """Remove the ``cluster``/``kind`` grant from ``client_id``.
+
+        Returns ``True`` if a grant was removed, ``False`` if none existed (no
+        write, no audit stamp). A cluster left without kinds is dropped, so an
+        absent cluster key always means "not granted". Every client's grants are
+        revocable, ``internal_0`` included (BL-165 v1.2, PL R5): bootstrap
+        self-lockout protection lives on ``governance_authorized`` /
+        ``registry_authorized``, not on capability grants.
+        """
+        self._require_nonempty_actor(actor)
+        _require_id(cluster, "cluster")
+        _require_id(kind, "kind")
+        self._require_existing_client(client_id)
+
+        def _revoke(grants: dict[str, dict[str, str]]) -> bool:
+            kinds = grants.get(cluster)
+            if kinds is None or kind not in kinds:
+                return False
+            del kinds[kind]
+            if not kinds:
+                del grants[cluster]
+            return True
+
+        return self._update_grants(
+            client_id, _revoke, actor=actor, operation="revoke_grant"
         )
-        self._execute_update(sql, tuple(params), slot=slot, operation="set_approval")
 
     def set_visible(self, slot: str, visible: bool, *, actor: str) -> None:
         """Set ``clients.visible_in_ui`` (Governance-tab surfacing lever).
@@ -369,16 +414,17 @@ class GovernanceTooling:
     def clear_slot(self, slot: str, *, actor: str) -> None:
         """Reset occupant data for a slot while preserving structure.
 
-        Occupant columns (display_name, approvals, limits, description,
-        workspace_root) reset to seed defaults; structural columns
+        Occupant columns (display_name, grants, limits, description,
+        workspace_root) reset to seed defaults -- grants to the R3 default,
+        written explicitly; structural columns
         (``client_type``, ``visible_in_ui``, the four authz flags) are
         untouched.
 
         ``workspace_root`` is occupant-boundary state — it must not
         survive a slot clear, otherwise a re-populated slot would
         silently inherit the previous occupant's filesystem root.
-        NULL is the safe default; S1's ``check_access`` Step 0
-        rejects access for slots without a boundary, so a cleared
+        NULL is the safe default; the M2 capability gate denies a
+        slot without a boundary (``no_workspace_assigned``), so a cleared
         slot is correctly inaccessible until re-configured via
         ``set_workspace_root``.
 
@@ -397,8 +443,7 @@ class GovernanceTooling:
         self._execute_update(
             "UPDATE clients SET "
             "display_name = NULL, "
-            "read_auto_approve = 0, "
-            "write_auto_approve = 0, "
+            "grants = ?, "
             "max_lines = 0, "
             "max_bytes = 0, "
             "description = NULL, "
@@ -406,7 +451,7 @@ class GovernanceTooling:
             "updated_at = datetime('now'), "
             "updated_by = ? "
             "WHERE client_id = ?",
-            (actor, slot),
+            (_DEFAULT_GRANTS_JSON, actor, slot),
             slot=slot,
         )
 
@@ -435,6 +480,10 @@ class GovernanceTooling:
              at least one active valid binding) -> ``check_atomic_create_invariant``,
              ``TopologyError.failure`` carries the ``IdentityFailure``.
           3. duplicate: ``client_id`` already exists.
+
+        The row is written with the R3 default grants (``file_access`` read
+        ``session`` / write ``confirmation``) explicitly, never the column
+        default ``{}``.
         """
         self._require_nonempty_actor(actor)
 
@@ -463,10 +512,12 @@ class GovernanceTooling:
                 conn.execute(
                     "INSERT INTO clients "
                     "(client_id, display_name, description, client_type, "
-                    "client_kind, status, created_at, updated_at, updated_by) "
-                    "VALUES (?, ?, ?, ?, ?, 'active', datetime('now'), "
+                    "client_kind, grants, status, created_at, updated_at, "
+                    "updated_by) "
+                    "VALUES (?, ?, ?, ?, ?, ?, 'active', datetime('now'), "
                     "datetime('now'), ?)",
-                    (client_id, display_name, description, kind, kind, actor),
+                    (client_id, display_name, description, kind, kind,
+                     _DEFAULT_GRANTS_JSON, actor),
                 )
                 for b in bindings:
                     conn.execute(
@@ -670,6 +721,56 @@ class GovernanceTooling:
                 f"unknown client {client_id!r}",
                 failure=IdentityFailure.UNKNOWN_CLIENT,
             )
+
+    def _update_grants(
+        self,
+        client_id: str,
+        mutate: Callable[[dict[str, dict[str, str]]], bool],
+        *,
+        actor: str,
+        operation: str,
+    ) -> bool:
+        """Read-modify-write of one client's ``grants`` under ``BEGIN IMMEDIATE``
+        (no lost update against a concurrent writer). ``mutate`` edits a plain
+        copy and returns whether to write. Unreadable stored grants are
+        replaced -- a write repairs them; the store already treats them as not
+        granted."""
+        with closing(connect_write(self._db_path)) as conn:
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                row = conn.execute(
+                    "SELECT grants FROM clients WHERE client_id = ?", (client_id,)
+                ).fetchone()
+                if row is None:
+                    raise RuntimeError(
+                        f"UPDATE matched zero rows for slot {client_id!r} — "
+                        f"governance.db may be missing seed rows"
+                    )
+                try:
+                    current = parse_grants(row[0])
+                except GrantsParseError as e:
+                    logger.warning(
+                        "GovernanceTooling: replacing unreadable grants of %s (%s)",
+                        client_id, e.reason,
+                    )
+                    current = {}
+                grants = {c: dict(k) for c, k in current.items()}
+                if not mutate(grants):
+                    conn.execute("ROLLBACK")
+                    return False
+                conn.execute(
+                    "UPDATE clients SET grants = ?, "
+                    "updated_at = datetime('now'), updated_by = ? "
+                    "WHERE client_id = ?",
+                    (grants_to_json(grants), actor, client_id),
+                )
+                conn.execute("COMMIT")
+            except Exception:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
+                raise
+        self._fire_snapshot_hook(operation)
+        return True
 
     def _execute_update(
         self,

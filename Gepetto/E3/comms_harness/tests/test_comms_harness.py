@@ -544,26 +544,37 @@ class TestCaptureMirrorsLiveCodePaths:
         monkeypatch.setattr(capture_mod, "_GOVERNANCE_DB", tmp_path / "nope.db")
         assert capture_mod.governance_workspace_root("internal_2") is None
 
-    def test_tools_block_uses_the_live_whitelist_not_a_hardcode(
+    def test_tools_block_is_the_maximal_declared_worker_projection(
         self, captured: dict
     ) -> None:
-        from Gepetto.M2.policy.worker_policy import evaluate_permissions
-        from Gepetto.M2.service import load_worker_policy
-
-        allowed = evaluate_permissions(
-            load_worker_policy(), client_id=capture_mod.DEFAULT_CLIENT_ID
-        ).allowed_tools
+        # BL-165 AP-4 (PL R1): the budget measures every tool the catalog
+        # declares for the Worker channel, client-independent. A live task
+        # sends its client's grant projection, a subset of this, so the block
+        # follows the catalog -- never a policy file or a live grant.
         tools = next(
             s for s in captured["segments"] if s["segment"] == "tools_block"
         )["content"]
-        # Membership comes from the policy whitelist; ORDER comes from the
-        # catalog, because format_openai_tools iterates the canonical dict and
-        # filters it. Both are the live projection's, neither is the harness's.
         names = [t["function"]["name"] for t in tools]
-        assert sorted(names) == sorted(allowed)
-        # 14 -> 16 at BL-084 AP-3: PL R7 granted access_edit_range and
-        # access_move, and the block follows the policy whitelist.
+        assert sorted(names) == capture_mod.tool_catalog.worker_tool_names()
+        # ORDER is the catalog's: format_openai_tools iterates the canonical dict.
+        assert names == [
+            name for name, spec in capture_mod.tool_catalog._CATALOG.items()
+            if capture_mod.tool_catalog.WORKER in spec["channels"]
+        ]
         assert len(names) == 16
+
+    def test_a_client_projection_never_outgrows_the_measured_block(self) -> None:
+        # PL R1 (H2 subset, byte half; the name half is test_capability_gate):
+        # a client's projection is a subset of the channel, and the block of
+        # any subset is no larger than the measured maximum -- so one pin
+        # bounds every client. Checked for each leave-one-out and each prefix.
+        names = capture_mod.tool_catalog.worker_tool_names()
+        maximum = measure_mod.json_bytes(capture_mod.format_openai_tools())
+        assert maximum == measure_mod.BASELINE_ANCHORS[(capture_mod.CHANNEL_WORKER, "tools_block")]
+        subsets = [names[:i] for i in range(len(names) + 1)]
+        subsets += [names[:i] + names[i + 1:] for i in range(len(names))]
+        for subset in subsets:
+            assert measure_mod.json_bytes(capture_mod.format_openai_tools(subset)) <= maximum
 
     def test_prose_segments_come_from_the_policy_loader(self, captured: dict) -> None:
         from Gepetto.M2.service import load_worker_instructions

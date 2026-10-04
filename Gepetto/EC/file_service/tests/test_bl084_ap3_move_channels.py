@@ -22,7 +22,11 @@ from Gepetto.EC.contracts.capability_manifest import MANIFEST
 from Gepetto.EC.contracts.domains import fileops as domain
 from Gepetto.EC.contracts.tool_failure_contract import canonical_remediation
 from Gepetto.EC.file_service.adapters.http_adapter import create_app
-from Gepetto.EC.file_service.adapters.mcp_adapter import _DISPATCH, register_tools
+from Gepetto.EC.file_service.adapters.mcp_adapter import (
+    channel_tools,
+    dispatch_plan,
+    register_tools,
+)
 from Gepetto.EC.file_service.test_support import (
     TESTCLIENT_ADDR,
     apply_access_migrations,
@@ -88,7 +92,7 @@ class TestRegistrationSeamHonoursChannels:
     def _registered(self) -> set[str]:
         return {
             t.name
-            for t in register_tools(FastMCP("parity"), self._Stub())
+            for t in register_tools(FastMCP("parity"), self._Stub(), channel_tools())
         }
 
     def test_registration_matches_the_declared_mcp_channel(self):
@@ -96,14 +100,14 @@ class TestRegistrationSeamHonoursChannels:
 
     def test_a_channel_limited_entry_is_skipped_not_raised(self, monkeypatch):
         """The exact shape that used to raise: an entry with no MCP channel and
-        no `_DISPATCH` handler. Before the filter it reached
-        `_DISPATCH[name]` and came out as KeyError -- so declaring a tool for
+        no MCP handler. Before the filter it reached
+        the (since retired) `_DISPATCH[name]` and came out as KeyError -- so declaring a tool for
         HTTP alone crashed the MCP server on startup.
         """
         spec = dict(tool_catalog._CATALOG["access_stat"])
         spec["channels"] = ()
         monkeypatch.setitem(tool_catalog._CATALOG, "http_only_probe", spec)
-        assert "http_only_probe" not in _DISPATCH
+        assert "http_only_probe" not in dispatch_plan()
 
         import Gepetto.EC.contracts.capability_manifest as manifest_module
         from Gepetto.EC.contracts.capability_manifest import build_manifest
@@ -120,12 +124,33 @@ class TestRegistrationSeamHonoursChannels:
     def test_every_registered_tool_still_has_a_handler(self):
         """The filter must not become a way to leave a served tool unwired."""
         for name in tool_catalog.mcp_tool_names():
-            assert name in _DISPATCH, name
+            assert name in dispatch_plan(), name
 
 
 # ============================================================================
 # M3 -- the Worker surface
 # ============================================================================
+
+
+def _worker_projection(grants: dict) -> set[str]:
+    """The Worker tools a client holding `grants` is projected (BL-165 AP-4):
+    the governed half of the worker surface is MK's grant, the other half the
+    catalog channel."""
+    from types import SimpleNamespace
+
+    from Gepetto.EC.contracts.capability_manifest import MANIFEST as _MANIFEST
+    from Gepetto.M2.policy.capability_gate import (
+        CapabilityProjection,
+        descriptors_from_manifest,
+    )
+
+    client = SimpleNamespace(
+        client_id="internal_2", client_type="internal", display_name="Spark",
+        workspace_root="/ws", grants=grants,
+    )
+    store = SimpleNamespace(get_client=lambda _cid: client)
+    projection = CapabilityProjection(store, descriptors_from_manifest(_MANIFEST))
+    return {d.capability_id for d in projection.resolve_capabilities("internal_2", "worker")}
 
 
 class TestWorkerSurface:
@@ -137,13 +162,13 @@ class TestWorkerSurface:
     @pytest.mark.parametrize("tool", BL084_VERBS)
     def test_mk_granted_it_in_its_own_file(self, tool):
         """The catalog cannot widen a governed surface on its own. Both halves
-        are asserted together, because either alone is a half-grant: a catalog
-        channel with no policy entry advertises a tool the worker may not call,
-        and a policy entry with no channel grants a tool it cannot see."""
-        from Gepetto.M2.service import load_worker_policy
-
-        granted = load_worker_policy()["tool_permissions"]["internal_2"]["allowed_tools"]
-        assert tool in granted
+        are asserted together, because either alone is a half-grant: the
+        catalog channel (above) and MK's grant -- since BL-165 AP-4 the
+        client's `file_access` write grant, not a policy-file allowlist."""
+        assert tool in _worker_projection(
+            {"file_access": {"read": "auto", "write": "confirmation"}}
+        )
+        assert tool not in _worker_projection({"file_access": {"read": "auto"}})
 
     @pytest.mark.parametrize("tool", BL084_VERBS)
     def test_it_counts_against_the_write_ops_budget(self, tool):
@@ -279,8 +304,7 @@ class TestChannelParity:
             activate=[
                 SlotActivation(
                     slot="internal_0",
-                    read_auto_approve=True,
-                    write_auto_approve=True,
+                    grants={"file_access": {"read": "auto", "write": "auto"}},
                 ),
             ],
             filename="governance.db",

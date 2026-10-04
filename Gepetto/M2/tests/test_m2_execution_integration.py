@@ -15,11 +15,6 @@ CANON = "11111111-1111-4111-8111-111111111111"
 
 WORKER_POLICY_INTEG = {
     "safety_limits": {"max_turns": 15, "max_single_tool_result_chars": 12000},
-    "tool_permissions": {
-        "internal_2": {
-            "allowed_tools": ["access_list", "access_tree"],
-        },
-    },
 }
 
 TS = "2026-03-22T12:00:00+00:00"

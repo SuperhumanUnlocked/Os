@@ -5,6 +5,7 @@ two files can be read side-by-side.
 """
 from __future__ import annotations
 
+import json
 import sqlite3
 from contextlib import closing
 from datetime import datetime
@@ -17,6 +18,7 @@ from Gepetto.MK.governance.identity import (
     ClientKind,
     IdentityFailure,
 )
+from Gepetto.MK.governance.models import GrantMode
 from Gepetto.MK.governance.store import MKStore
 from Gepetto.MK.governance.testing import provision_test_governance_db
 from Gepetto.MK.governance.tooling import (
@@ -57,6 +59,15 @@ def read_row(seeded_db_path):
             ).fetchone()
         return dict(row) if row is not None else None
     return _read
+
+
+# The R3 default (the retired flags at 0/0), as stored text and parsed.
+DEFAULT = {"file_access": {"read": "session", "write": "confirmation"}}
+DEFAULT_TEXT = '{"file_access":{"read":"session","write":"confirmation"}}'
+
+
+def _grants(row: dict) -> dict:
+    return json.loads(row["grants"])
 
 
 # ==========================================================================
@@ -118,42 +129,104 @@ class TestSetDisplayName:
 # ==========================================================================
 
 
-class TestSetApproval:
+class TestSetGrant:
 
-    @pytest.mark.parametrize(
-        "kwargs,expected_read,expected_write",
-        [
-            ({"read": True}, 1, 0),                 # partial: read only
-            ({"write": True}, 0, 1),                # partial: write only
-            ({"read": True, "write": True}, 1, 1),  # both on
-            ({"read": False, "write": False}, 0, 0),  # both off (idempotent vs. seed)
-        ],
-        ids=["read-only", "write-only", "both-on", "both-off"],
-    )
-    def test_happy_path(
-        self, tooling, read_row, kwargs, expected_read, expected_write
-    ):
-        tooling.set_approval("external_1", actor="operator", **kwargs)
+    def test_remodes_one_kind_and_keeps_the_rest(self, tooling, read_row):
+        tooling.set_grant("external_1", "file_access", "read", "auto", actor="operator")
         row = read_row("external_1")
-        assert row["read_auto_approve"] == expected_read
-        assert row["write_auto_approve"] == expected_write
+        assert _grants(row) == {"file_access": {"read": "auto", "write": "confirmation"}}
         assert row["updated_by"] == "operator"
 
-    def test_all_none_rejected(self, tooling):
-        with pytest.raises(ValueError, match="at least one of read/write"):
-            tooling.set_approval("external_1", actor="op")
+    def test_accepts_enum_member(self, tooling, read_row):
+        tooling.set_grant(
+            "external_1", "file_access", "write", GrantMode.AUTO, actor="op"
+        )
+        assert _grants(read_row("external_1"))["file_access"]["write"] == "auto"
+
+    def test_adds_new_cluster_and_kind(self, tooling, read_row):
+        tooling.set_grant("external_1", "tests", "run", "confirmation", actor="op")
+        assert _grants(read_row("external_1")) == {
+            **DEFAULT, "tests": {"run": "confirmation"},
+        }
+
+    def test_stored_text_is_canonical(self, tooling, read_row):
+        tooling.set_grant("external_1", "file_access", "read", "session", actor="op")
+        assert read_row("external_1")["grants"] == DEFAULT_TEXT
+
+    @pytest.mark.parametrize("mode", ["none", "workflow", "AUTO", "", "approve"])
+    def test_invalid_mode_rejected_before_write(self, tooling, read_row, mode):
+        before = read_row("external_1")
+        with pytest.raises(ValueError):
+            tooling.set_grant("external_1", "file_access", "read", mode, actor="op")
+        assert read_row("external_1") == before
+
+    @pytest.mark.parametrize("cluster,kind", [
+        ("", "read"), (" ", "read"), (" file_access", "read"),
+        ("file_access", ""), ("file_access", "read "), (None, "read"),
+    ])
+    def test_blank_or_padded_ids_rejected(self, tooling, cluster, kind):
+        with pytest.raises(ValueError, match="must be a non-empty, unpadded"):
+            tooling.set_grant("external_1", cluster, kind, "auto", actor="op")
 
     def test_invalid_slot_rejected(self, tooling):
         with pytest.raises(ValueError, match="invalid client_id format"):
-            tooling.set_approval("not_a_slot", read=True, actor="op")
+            tooling.set_grant("not_a_slot", "file_access", "read", "auto", actor="op")
 
-    def test_partial_update_preserves_other_field(self, tooling, read_row):
-        tooling.set_approval("external_1", read=True, write=True, actor="op")
-        # Now only toggle write off — read must stay at 1
-        tooling.set_approval("external_1", write=False, actor="op")
+    def test_unknown_slot_rejected(self, tooling):
+        with pytest.raises(TopologyError) as exc:
+            tooling.set_grant("external_9", "file_access", "read", "auto", actor="op")
+        assert exc.value.failure is IdentityFailure.UNKNOWN_CLIENT
+
+    def test_internal_0_may_be_remoded(self, tooling, read_row):
+        tooling.set_grant("internal_0", "file_access", "write", "auto", actor="op")
+        assert _grants(read_row("internal_0"))["file_access"]["write"] == "auto"
+
+    def test_unreadable_stored_grants_are_replaced(self, tooling, read_row, seeded_db_path):
+        with closing(sqlite3.connect(seeded_db_path)) as conn:
+            conn.execute("UPDATE clients SET grants = 'not json' WHERE client_id = 'external_1'")
+            conn.commit()
+        tooling.set_grant("external_1", "file_access", "read", "auto", actor="op")
+        assert _grants(read_row("external_1")) == {"file_access": {"read": "auto"}}
+
+
+class TestRevokeGrant:
+
+    def test_revokes_one_kind(self, tooling, read_row):
+        assert tooling.revoke_grant("external_1", "file_access", "write", actor="op") is True
         row = read_row("external_1")
-        assert row["read_auto_approve"] == 1
-        assert row["write_auto_approve"] == 0
+        assert _grants(row) == {"file_access": {"read": "session"}}
+        assert row["updated_by"] == "op"
+
+    def test_last_kind_drops_the_cluster(self, tooling, read_row):
+        tooling.revoke_grant("external_1", "file_access", "read", actor="op")
+        tooling.revoke_grant("external_1", "file_access", "write", actor="op")
+        assert read_row("external_1")["grants"] == "{}"
+
+    def test_absent_grant_is_a_noop_without_write(self, tooling, read_row):
+        before = read_row("external_1")
+        assert tooling.revoke_grant("external_1", "tests", "run", actor="other") is False
+        assert tooling.revoke_grant("external_1", "file_access", "delete", actor="other") is False
+        assert read_row("external_1") == before
+
+    def test_internal_0_grants_are_revocable(self, tooling, read_row):
+        """BL-165 v1.2 (PL R5): no blanket grant protection for the bootstrap
+        slot. Its self-lockout protection is its authority flags, which a
+        grant revoke never touches."""
+        before = read_row("internal_0")
+        assert "read" in _grants(before).get("file_access", {})
+        assert tooling.revoke_grant("internal_0", "file_access", "read", actor="op") is True
+        after = read_row("internal_0")
+        assert "read" not in _grants(after).get("file_access", {})
+        assert after["governance_authorized"] == before["governance_authorized"] == 1
+        assert after["registry_authorized"] == before["registry_authorized"]
+
+    def test_blank_ids_rejected(self, tooling):
+        with pytest.raises(ValueError, match="must be a non-empty, unpadded"):
+            tooling.revoke_grant("external_1", "file_access", "", actor="op")
+
+    def test_unknown_slot_rejected(self, tooling):
+        with pytest.raises(TopologyError):
+            tooling.revoke_grant("external_9", "file_access", "read", actor="op")
 
 
 # ==========================================================================
@@ -391,9 +464,8 @@ class TestClearSlot:
 
     def test_resets_all_occupant_columns(self, tooling, read_row):
         tooling.set_display_name("external_1", "Claude", actor="op")
-        tooling.set_approval(
-            "external_1", read=True, write=True, actor="op"
-        )
+        tooling.set_grant("external_1", "file_access", "read", "auto", actor="op")
+        tooling.set_grant("external_1", "tests", "run", "auto", actor="op")
         tooling.set_limits(
             "external_1",
             max_lines=500,
@@ -407,8 +479,8 @@ class TestClearSlot:
         row = read_row("external_1")
         # Occupant columns reset to seed defaults
         assert row["display_name"] is None
-        assert row["read_auto_approve"] == 0
-        assert row["write_auto_approve"] == 0
+        # (b) cleared slot: the R3 default, written explicitly -- not {}
+        assert row["grants"] == DEFAULT_TEXT
         assert row["max_lines"] == 0
         assert row["max_bytes"] == 0
         assert row["description"] is None
@@ -501,8 +573,16 @@ class TestActorValidation:
             id="set_display_name",
         ),
         pytest.param(
-            lambda t, a: t.set_approval("external_1", read=True, actor=a),
-            id="set_approval",
+            lambda t, a: t.set_grant(
+                "external_1", "file_access", "read", "auto", actor=a
+            ),
+            id="set_grant",
+        ),
+        pytest.param(
+            lambda t, a: t.revoke_grant(
+                "external_1", "file_access", "read", actor=a
+            ),
+            id="revoke_grant",
         ),
         pytest.param(
             lambda t, a: t.set_limits("external_1", max_lines=100, actor=a),
@@ -551,7 +631,7 @@ class TestProvenance:
     def test_updated_by_reflects_most_recent_actor(self, tooling, read_row):
         tooling.set_display_name("external_1", "Claude", actor="alice")
         assert read_row("external_1")["updated_by"] == "alice"
-        tooling.set_approval("external_1", read=True, actor="bob")
+        tooling.set_grant("external_1", "file_access", "read", "auto", actor="bob")
         assert read_row("external_1")["updated_by"] == "bob"
         tooling.clear_slot("external_1", actor="clearer")
         assert read_row("external_1")["updated_by"] == "clearer"
@@ -571,12 +651,12 @@ class TestRowcountIdempotent:
     """
 
     def test_same_value_update_does_not_raise(self, tooling, read_row):
-        # external_1 starts with read_auto_approve = 0 per seed
-        tooling.set_approval("external_1", read=False, actor="op1")
+        # external_1 starts at the R3 default (read = session)
+        tooling.set_grant("external_1", "file_access", "read", "session", actor="op1")
         # Second call with the same value — must succeed, provenance updates
-        tooling.set_approval("external_1", read=False, actor="op2")
+        tooling.set_grant("external_1", "file_access", "read", "session", actor="op2")
         row = read_row("external_1")
-        assert row["read_auto_approve"] == 0
+        assert row["grants"] == DEFAULT_TEXT
         assert row["updated_by"] == "op2"
 
     def test_same_authz_flag_set_twice(self, tooling, read_row):
@@ -594,20 +674,23 @@ class TestRowcountIdempotent:
 
 
 class TestGovernanceToolingSnapshotHook:
-    """Injection contract for the curation-snapshot hook: the four policy
-    setters fire the injected hook post-success; cosmetic (set_display_name)
+    """Injection contract for the curation-snapshot hook: the policy setters
+    fire the injected hook post-success (a no-op revoke does not); cosmetic (set_display_name)
     and clear_slot do not; a failing hook never blocks the governance write.
     """
 
     def test_policy_setters_fire_hook(self, seeded_db_path):
         events: list[str] = []
         t = GovernanceTooling(seeded_db_path, snapshot_hook=events.append)
-        t.set_approval("external_1", write=True, actor="op")
+        t.set_grant("external_1", "file_access", "write", "auto", actor="op")
+        t.revoke_grant("external_1", "file_access", "read", actor="op")
+        t.revoke_grant("external_1", "file_access", "read", actor="op")  # no-op
         t.set_limits("external_1", max_lines=100, actor="op")
         t.set_authz_flag("external_1", "worker_authorized", True, actor="op")
         t.set_workspace_root("external_1", "/tmp/ws", actor="op")
         assert events == [
-            "set_approval",
+            "set_grant",
+            "revoke_grant",
             "set_limits",
             "set_authz_flag",
             "set_workspace_root",
@@ -625,15 +708,15 @@ class TestGovernanceToolingSnapshotHook:
             raise RuntimeError("snapshot blew up")
 
         t = GovernanceTooling(seeded_db_path, snapshot_hook=boom)
-        t.set_approval("external_1", write=True, actor="op")
+        t.set_grant("external_1", "file_access", "write", "auto", actor="op")
         # The write committed despite the failing hook (best-effort).
-        assert read_row("external_1")["write_auto_approve"] == 1
+        assert _grants(read_row("external_1"))["file_access"]["write"] == "auto"
 
     def test_no_hook_is_a_clean_noop(self, seeded_db_path, read_row):
-        GovernanceTooling(seeded_db_path).set_approval(
-            "external_1", write=True, actor="op"
+        GovernanceTooling(seeded_db_path).set_grant(
+            "external_1", "file_access", "write", "auto", actor="op"
         )
-        assert read_row("external_1")["write_auto_approve"] == 1
+        assert _grants(read_row("external_1"))["file_access"]["write"] == "auto"
 
 
 # ==========================================================================
@@ -670,6 +753,8 @@ class TestCreateClient:
         assert row["status"] == "active"
         assert row["display_name"] == "New Local"
         assert row["updated_by"] == "op"
+        # (a) created slot: the R3 default, written explicitly -- not {}
+        assert row["grants"] == DEFAULT_TEXT
         assert _bindings_of(seeded_db_path, "internal_4") == {
             ("ip_allowlist", "127.0.0.1")
         }

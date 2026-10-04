@@ -1,9 +1,9 @@
 # MK Governance — Fact Sheet
 
 **Component:** Gepetto.MK.Governance
-**Fact Sheet Version:** v1.0.0
-**Describes Code Version:** v1.0.0
-**Last Updated:** 2026-05-11
+**Fact Sheet Version:** v1.1.0
+**Describes Code Version:** BL-165 (schema 7, grants; branch `80169568` + AP-6)
+**Last Updated:** 2026-10-04
 **Maintainer:** Mirko Kubin
 **Status:** Stable
 
@@ -11,7 +11,7 @@
 
 ## Scope
 
-MK Governance owns `governance.db` — the runtime authority for the 7-slot client universe. Schema-level invariants (slot membership, client_type, visible_in_ui, authz flag set) live here. Per-client policy state (approvals, limits, workspace_root, display_name) is mutable.
+MK Governance owns `governance.db` — the runtime authority for the 7-slot client universe. Schema-level invariants (slot membership, client_type, visible_in_ui, authz flag set) live here. Per-client policy state (grants, limits, workspace_root, display_name) is mutable.
 
 External consumers:
 
@@ -54,8 +54,7 @@ Topology is **dynamic** (BL-062 AP-3): clients are validated by `identity.valida
 | `max_lines` | int \| None | output limit |
 | `max_bytes` | int \| None | output limit |
 | `allow_full_file` | bool | output limit |
-| `read_auto_approve` | bool | confirmation flag |
-| `write_auto_approve` | bool | confirmation flag |
+| `grants` | `Mapping[str, Mapping[str, str]]` | read-only view of `clients.grants` JSON `{cluster: {kind: mode}}`, mode ∈ `GrantMode` (`auto`/`session`/`confirmation`); `{}` = nothing granted; unreadable → `{}` + one `mk_grants_unreadable` warning (BL-165, schema 7) |
 | `worker_authorized` | bool | authz flag |
 | `governance_authorized` | bool | authz flag |
 | `registry_authorized` | bool | authz flag |
@@ -90,7 +89,8 @@ t = GovernanceTooling(db_path)
 
 t.set_display_name(slot, name_or_None, actor="op")
 t.set_workspace_root(slot, root_or_None, actor="op")
-t.set_approval(slot, read=bool|None, write=bool|None, actor="op")
+t.set_grant(slot, cluster, kind, mode, actor="op")      # mode: GrantMode | "auto"/"session"/"confirmation"
+t.revoke_grant(slot, cluster, kind, actor="op")         # -> bool (False = nothing to revoke)
 t.set_limits(slot, max_lines=int|None, max_bytes=int|None, allow_full_file=bool|None, actor="op")
 t.set_authz_flag(slot, flag_name, value, actor="op")
 t.clear_slot(slot, actor="op")
@@ -101,7 +101,8 @@ Constraints:
 - `actor` is mandatory on every call. Empty or whitespace-only → `ValueError`.
 - `set_display_name(slot, None, ...)` clears the name; empty/whitespace string → `ValueError`.
 - `set_workspace_root(slot, None, ...)` clears the boundary; empty/whitespace string → `ValueError`.
-- `set_approval` requires at least one of `read`/`write` non-None.
+- `set_grant` / `revoke_grant`: `cluster` and `kind` are opaque non-empty, unpadded strings; `mode` must be a `GrantMode`; every client's grants are revocable, `internal_0` included (BL-165 v1.2 — its bootstrap protection is `governance_authorized`/`registry_authorized`); a cluster left without kinds is dropped.
+- `create_client` and `clear_slot` write the R3 default grants `{"file_access":{"read":"session","write":"confirmation"}}` explicitly; a row written any other way keeps the column default `{}`.
 - `set_limits` requires at least one of three kwargs non-None; negative `max_lines`/`max_bytes` → `ValueError`.
 - `set_authz_flag` flag must be one of `worker_authorized`, `governance_authorized`, `registry_authorized`.
 - `clear_slot` resets occupant data to seed defaults; preserves structural columns (`client_type`, `visible_in_ui`, authz flags). `internal_0` is rejected.
@@ -117,16 +118,32 @@ Single-statement UPDATEs use SQLite autocommit (via `connect_write`). No explici
 python -m Gepetto.MK.governance client list [--visible-only]
 python -m Gepetto.MK.governance client show <slot>
 python -m Gepetto.MK.governance client set-name     <slot> (<n>|--clear)  [--actor NAME]
-python -m Gepetto.MK.governance client set-approval <slot> [--read on|off] [--write on|off]  [--actor NAME]
+python -m Gepetto.MK.governance client set-grant    <slot> --cluster ID --kind KIND --mode auto|session|confirmation  [--actor NAME]
+python -m Gepetto.MK.governance client revoke-grant <slot> --cluster ID --kind KIND  [--actor NAME]
 python -m Gepetto.MK.governance client set-limits   <slot> [--max-lines N] [--max-bytes N] [--allow-full-file on|off]  [--actor NAME]
 python -m Gepetto.MK.governance client set-authz    <slot> <flag> <on|off>  [--actor NAME]
 python -m Gepetto.MK.governance client clear        <slot>  [--actor NAME]
 python -m Gepetto.MK.governance inspect-schema      [--table NAME]
+python -m Gepetto.MK.governance apply-topology      [--check] [--reset-grants] [--topology-path P] [--manifest-path P]
 ```
 
 `set-authz` accepts short flag names: `worker`, `governance`, `registry`. Mapped to DB column names internally.
 
 Global `--db-path PATH` override (default: `<module>/data/governance.db`).
+
+### Provisioning: `apply-topology` (stages 2+3 of the recovery chain)
+
+Applies `config/client_topology.local.json` (create missing clients, replace bindings, set `workspace_root`), then `authz_manifest.json` — the only grant step. `authz_manifest.json` is provisioning intent; `governance.db` is the runtime truth and the manifest is never read at runtime.
+
+Grant targets are classified **before any write** (F165-01, `topology_apply.apply_topology`):
+
+| Target state | Grants |
+|---|---|
+| absent (row created by this run) | manifest grants written |
+| reserved (`display_name IS NULL`) | manifest grants written |
+| occupied | **kept** — operator grants are never overwritten |
+
+`--reset-grants` re-provisions every manifest role, occupied ones included, and prints one audit line (old → new grants) per overwritten client. `--check` is read-only: template-only marker, declared roster, and the target classification with its intents.
 
 Exit codes: `0` success, `1` operational failure, `2` argparse or handler-level usage error.
 
@@ -147,7 +164,7 @@ These commands appear in `--help` but are not expected to be invoked again. Remo
 
 ## Schema Migrations
 
-`governance.db` ships with five migrations under `migrations/`:
+`governance.db` ships with seven migrations under `migrations/`:
 
 | File | Effect |
 |------|--------|
@@ -156,6 +173,10 @@ These commands appear in `--help` but are not expected to be invoked again. Remo
 | `003_bl051_add_workspace_root.sql` | Add `workspace_root` column (all NULL) |
 | `004_bl051_drop_policy_role.sql` | Drop `policy_role` column (zone-policy retired) |
 | `005_bl05w_drop_active_profile_id.sql` | Drop `active_profile_id` column (static binding retired) |
+| `006_bl062_client_topology_and_bindings.sql` | `clients` rebuild (drop `ollama_authorized` + `allow_full_file`, add `client_kind`, 0/1 checks on the authz flags) and the new `client_bindings` table |
+| `007_client_grants.sql` | BL-165: add `clients.grants` (JSON `{cluster: {kind: mode}}`), backfill it from the two auto-approve flags (`read`: auto/session, `write`: auto/confirmation), drop the flags |
+
+Expected governance version: 7. A schema-6 install is `needs_migration` until the operator runs `python -m Gepetto.persistence migrate up --db governance` (cutover; snapshot first).
 
 Migrations are linear, no down-migrations. Runner is `Gepetto.persistence.runner.MigrationRunner` (see Persistence FS).
 
@@ -165,7 +186,7 @@ Seed: `seeds/001_all_slots.sql` creates all 7 slots with structural defaults plu
 
 ## Test Fabric
 
-`testing.make_test_governance_db(tmp_path, activate=[...], default_workspace_root=...)` builds an ephemeral `governance.db` for fixture use. Consumes the canonical `MigrationRunner` + `apply_seeds`; no parallel migration logic. Slot activation runs through the real `GovernanceTooling` setters.
+`testing.make_test_governance_db(tmp_path, activate=[...], default_workspace_root=...)` builds an ephemeral schema-7 `governance.db` for fixture use (the real `migrations/` directory). Consumes the canonical `MigrationRunner` + `apply_seeds`; no parallel migration logic. Slot activation runs through the real `GovernanceTooling` setters.
 
 `SlotActivation` dataclass packs the activation kwargs:
 
@@ -176,7 +197,8 @@ db = make_test_governance_db(
     tmp_path,
     activate=[
         SlotActivation(slot="external_1", display_name="Claude"),
-        SlotActivation(slot="internal_2", display_name="Spark", read_auto_approve=True),
+        SlotActivation(slot="internal_2", display_name="Spark",
+                       grants={"file_access": {"read": "auto"}}),
     ],
     default_workspace_root=tmp_path / "workspace",
 )
@@ -196,14 +218,14 @@ db = make_test_governance_db(
 **Used By:**
 - `Gepetto/EC/file_service/` — S1 `/ops/clients` HTTP handler uses `GovernanceTooling`
 - `Gepetto/EC/router/` — Router consumers use `MKStore` for read paths
-- `Gepetto/M2/` — M² Governance Service composes MK reads/writes
+- `Gepetto/M2/` — M² Governance Service composes MK reads/writes; the capability gate (`M2/policy/capability_gate.py`, see `M2/policy/FACT_SHEET.md`) decides every governed call from `Client.grants`
 - Test fixtures across the repo use `testing.make_test_governance_db`
 
 ---
 
 ## Gotchas
 
-- **`workspace_root IS NULL`** means "no boundary assigned"; S1 `check_access` Step 0 rejects every access for clients with NULL boundary. NULL is the safe default, not "unrestricted".
+- **`workspace_root IS NULL`** means "no boundary assigned"; the M² capability gate's precheck denies every call of such a client `no_workspace_assigned` (`M2/policy/capability_gate.py`). NULL is the safe default, not "unrestricted".
 - **`clear_slot` resets `workspace_root` to NULL** — re-populated slots do not inherit prior occupant's filesystem root.
 - **`internal_0` is locked against `clear_slot`** — privileged identity must not end up in a half-empty state. Use individual setters for targeted changes.
 - **`migrate-from-yaml` and `pre-fill-workspace-root-bl051`** are operator-visible in `--help` but functionally retired. See "Deprecated Operator Subcommands" above.

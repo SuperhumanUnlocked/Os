@@ -1091,7 +1091,8 @@ class TestExecuteToolCallReadSession:
     def test_full_loop_approved_then_success(self, mock_exec, mock_pf, mock_llm):
         """End-to-end: read -> 202 session_required -> poll approved -> original
         read re-issued -> 200 success -> LLM continues to a final answer. The
-        re-issue cadence is pinned by test_approved_reissues_original_call_once;
+        re-issue cadence is pinned by test_tool_executor.py::
+        test_approved_session_reissues_once_to_success;
         here the collaborator returns the re-issued success outcome."""
         mock_pf.return_value = _preflight_pass()
         mock_llm.side_effect = [

@@ -1,0 +1,2106 @@
+{
+  "meta": {
+    "access_db_sha256": "c90c1874c2d701086562152d6a1f51ed1d79fdecf3eb50770b90af3b1a62198a",
+    "flags": [
+      {
+        "bindings": {
+          "process_anchor": 1
+        },
+        "client_id": "external_1",
+        "client_kind": "external",
+        "client_type": "external",
+        "display_name": "Claude",
+        "governance_authorized": 0,
+        "grants": "{\"file_access\":{\"read\":\"auto\",\"write\":\"auto\"}}",
+        "max_bytes": 0,
+        "max_lines": 0,
+        "registry_authorized": 0,
+        "status": "active",
+        "visible_in_ui": 1,
+        "worker_authorized": 0
+      },
+      {
+        "bindings": {
+          "process_anchor": 1
+        },
+        "client_id": "external_2",
+        "client_kind": "external",
+        "client_type": "external",
+        "display_name": "ChatGPT",
+        "governance_authorized": 0,
+        "grants": "{\"file_access\":{\"read\":\"auto\",\"write\":\"auto\"}}",
+        "max_bytes": 0,
+        "max_lines": 0,
+        "registry_authorized": 0,
+        "status": "active",
+        "visible_in_ui": 1,
+        "worker_authorized": 0
+      },
+      {
+        "bindings": {
+          "ip_allowlist": 2
+        },
+        "client_id": "internal_0",
+        "client_kind": "internal",
+        "client_type": "internal",
+        "display_name": "Gepetto_UI",
+        "governance_authorized": 1,
+        "grants": "{\"file_access\":{\"read\":\"session\",\"write\":\"confirmation\"}}",
+        "max_bytes": 0,
+        "max_lines": 0,
+        "registry_authorized": 1,
+        "status": "active",
+        "visible_in_ui": 0,
+        "worker_authorized": 0
+      },
+      {
+        "bindings": {
+          "ip_allowlist": 2
+        },
+        "client_id": "internal_2",
+        "client_kind": "internal",
+        "client_type": "internal",
+        "display_name": "Spark",
+        "governance_authorized": 0,
+        "grants": "{\"file_access\":{\"read\":\"auto\",\"write\":\"confirmation\"}}",
+        "max_bytes": 0,
+        "max_lines": 0,
+        "registry_authorized": 0,
+        "status": "active",
+        "visible_in_ui": 1,
+        "worker_authorized": 1
+      }
+    ],
+    "governance_db_sha256": "fa0782575793e1947efd5493cd3d0c66cff47d6dd96a96105c4ba1115e548ecb",
+    "harness_changes": [
+      "governance: migrate_up applied []",
+      "access: migrate_up applied []",
+      "external_1: workspace_root -> <case>/workspace",
+      "external_2: workspace_root -> <case>/workspace",
+      "internal_0: workspace_root -> <case>/workspace",
+      "internal_2: workspace_root -> <case>/workspace"
+    ],
+    "input_identity": "279d02abcc02d3e6409bc6995a523e28f746297f2ebb2f353283e73d05879085",
+    "input_identity_basis": "sha256 over the state the matrix depends on: clients (minus the rewritten ``workspace_root`` and housekeeping), active bindings, schema versions, and the transient approval state a case could hit (sessions, open session requests, open pending writes, recorded denials, root_revision). History rows (executed/rejected writes, approvals) are excluded: every row records deltas, so they cannot change an outcome.",
+    "path_rule": "the case scratch root (any spelling, case-insensitive) -> <case>",
+    "rerecords": [
+      {
+        "change": "HTTP single-read success bodies carry the requested `path`, set by the router for every channel; only the HTTP access_read row moves",
+        "date": "2026-10-04",
+        "ruling": "BL-165 AP-6 WO-6-C, PL E-1 (transport register R22)"
+      }
+    ],
+    "schema": {
+      "access": 6,
+      "governance": 7
+    },
+    "seed": {
+      "client_bindings": [
+        {
+          "binding_kind": "process_anchor",
+          "binding_value": "claude-desktop-01",
+          "client_id": "external_1",
+          "status": "active"
+        },
+        {
+          "binding_kind": "process_anchor",
+          "binding_value": "chatgpt-01",
+          "client_id": "external_2",
+          "status": "active"
+        },
+        {
+          "binding_kind": "ip_allowlist",
+          "binding_value": "127.0.0.1",
+          "client_id": "internal_0",
+          "status": "active"
+        },
+        {
+          "binding_kind": "ip_allowlist",
+          "binding_value": "::1",
+          "client_id": "internal_0",
+          "status": "active"
+        },
+        {
+          "binding_kind": "ip_allowlist",
+          "binding_value": "127.0.0.1",
+          "client_id": "internal_2",
+          "status": "active"
+        },
+        {
+          "binding_kind": "ip_allowlist",
+          "binding_value": "192.168.50.151",
+          "client_id": "internal_2",
+          "status": "active"
+        }
+      ],
+      "clients": [
+        {
+          "client_id": "external_1",
+          "client_kind": "external",
+          "client_type": "external",
+          "created_at": "2026-04-24 13:23:54",
+          "description": "Claude via MCP (Anthropic)",
+          "display_name": "Claude",
+          "governance_authorized": 0,
+          "grants": "{\"file_access\":{\"read\":\"auto\",\"write\":\"auto\"}}",
+          "max_bytes": 0,
+          "max_lines": 0,
+          "registry_authorized": 0,
+          "status": "active",
+          "updated_at": "2026-09-16 13:13:35",
+          "updated_by": "internal_0",
+          "visible_in_ui": 1,
+          "worker_authorized": 0,
+          "workspace_root": "d:\\"
+        },
+        {
+          "client_id": "external_2",
+          "client_kind": "external",
+          "client_type": "external",
+          "created_at": "2026-04-24 13:23:54",
+          "description": null,
+          "display_name": "ChatGPT",
+          "governance_authorized": 0,
+          "grants": "{\"file_access\":{\"read\":\"auto\",\"write\":\"auto\"}}",
+          "max_bytes": 0,
+          "max_lines": 0,
+          "registry_authorized": 0,
+          "status": "active",
+          "updated_at": "2026-09-11 22:03:25",
+          "updated_by": "internal_0",
+          "visible_in_ui": 1,
+          "worker_authorized": 0,
+          "workspace_root": "d:\\"
+        },
+        {
+          "client_id": "internal_0",
+          "client_kind": "internal",
+          "client_type": "internal",
+          "created_at": "2026-04-24 13:23:54",
+          "description": "Gepetto Workbench UI (Admin)",
+          "display_name": "Gepetto_UI",
+          "governance_authorized": 1,
+          "grants": "{\"file_access\":{\"read\":\"session\",\"write\":\"confirmation\"}}",
+          "max_bytes": 0,
+          "max_lines": 0,
+          "registry_authorized": 1,
+          "status": "active",
+          "updated_at": "2026-08-06 19:46:15",
+          "updated_by": "operator",
+          "visible_in_ui": 0,
+          "worker_authorized": 0,
+          "workspace_root": "D:\\Gepetto_Os"
+        },
+        {
+          "client_id": "internal_2",
+          "client_kind": "internal",
+          "client_type": "internal",
+          "created_at": "2026-04-24 13:23:54",
+          "description": "Local LLMs on Spark via HTTP",
+          "display_name": "Spark",
+          "governance_authorized": 0,
+          "grants": "{\"file_access\":{\"read\":\"auto\",\"write\":\"confirmation\"}}",
+          "max_bytes": 0,
+          "max_lines": 0,
+          "registry_authorized": 0,
+          "status": "active",
+          "updated_at": "2026-10-03 15:12:46",
+          "updated_by": "internal_0",
+          "visible_in_ui": 1,
+          "worker_authorized": 1,
+          "workspace_root": "d:\\"
+        }
+      ],
+      "executed_requests_denied": [],
+      "omitted": {
+        "executed_requests_not_denied": 1,
+        "execution_results": 4,
+        "pending_payload_files": 0,
+        "pending_writes": {
+          "delete:executed": 1,
+          "edit_range:executed": 2,
+          "edit_range:rejected": 1,
+          "move:executed": 2,
+          "write:executed": 3,
+          "write:rejected": 1
+        }
+      },
+      "open_pending_writes": [],
+      "session_requests": [],
+      "sessions": [],
+      "workspace_config": [
+        {
+          "key": "root_revision",
+          "updated_at": "2026-04-14T21:14:33.950600",
+          "value": "2"
+        }
+      ]
+    },
+    "sha256_basis": "VACUUM INTO snapshot bytes of the live DB (provenance only)",
+    "tip": "80169568ca8f81062203b76a20554f98e3252ce6",
+    "volatile_keys": [
+      "request_id",
+      "requested_at"
+    ]
+  },
+  "rows": [
+    {
+      "approval_records": [],
+      "body": {
+        "body": {
+          "reason": "client_id 'external_1' not resolved for IP 127.0.0.1 (BINDING_MISMATCH)",
+          "status": "denied"
+        },
+        "http_status": 403
+      },
+      "case": "move",
+      "channel": "http",
+      "client": "external_1",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "client_id 'external_1' not resolved for IP 127.0.0.1 (BINDING_MISMATCH)",
+      "status": "403 denied"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "body": {
+          "reason": "client_id 'external_1' not resolved for IP 127.0.0.1 (BINDING_MISMATCH)",
+          "status": "denied"
+        },
+        "http_status": 403
+      },
+      "case": "move_outside",
+      "channel": "http",
+      "client": "external_1",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "client_id 'external_1' not resolved for IP 127.0.0.1 (BINDING_MISMATCH)",
+      "status": "403 denied"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "body": {
+          "reason": "client_id 'external_1' not resolved for IP 127.0.0.1 (BINDING_MISMATCH)",
+          "status": "denied"
+        },
+        "http_status": 403
+      },
+      "case": "move_overwrite",
+      "channel": "http",
+      "client": "external_1",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "client_id 'external_1' not resolved for IP 127.0.0.1 (BINDING_MISMATCH)",
+      "status": "403 denied"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "body": {
+          "reason": "client_id 'external_1' not resolved for IP 127.0.0.1 (BINDING_MISMATCH)",
+          "status": "denied"
+        },
+        "http_status": 403
+      },
+      "case": "read_inside",
+      "channel": "http",
+      "client": "external_1",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "client_id 'external_1' not resolved for IP 127.0.0.1 (BINDING_MISMATCH)",
+      "status": "403 denied"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "body": {
+          "reason": "client_id 'external_1' not resolved for IP 127.0.0.1 (BINDING_MISMATCH)",
+          "status": "denied"
+        },
+        "http_status": 403
+      },
+      "case": "read_missing",
+      "channel": "http",
+      "client": "external_1",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "client_id 'external_1' not resolved for IP 127.0.0.1 (BINDING_MISMATCH)",
+      "status": "403 denied"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "body": {
+          "reason": "client_id 'external_1' not resolved for IP 127.0.0.1 (BINDING_MISMATCH)",
+          "status": "denied"
+        },
+        "http_status": 403
+      },
+      "case": "read_outside",
+      "channel": "http",
+      "client": "external_1",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "client_id 'external_1' not resolved for IP 127.0.0.1 (BINDING_MISMATCH)",
+      "status": "403 denied"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "body": {
+          "reason": "client_id 'external_1' not resolved for IP 127.0.0.1 (BINDING_MISMATCH)",
+          "status": "denied"
+        },
+        "http_status": 403
+      },
+      "case": "read_wrong_type",
+      "channel": "http",
+      "client": "external_1",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "client_id 'external_1' not resolved for IP 127.0.0.1 (BINDING_MISMATCH)",
+      "status": "403 denied"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "body": {
+          "reason": "client_id 'external_1' not resolved for IP 127.0.0.1 (BINDING_MISMATCH)",
+          "status": "denied"
+        },
+        "http_status": 403
+      },
+      "case": "write_inside",
+      "channel": "http",
+      "client": "external_1",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "client_id 'external_1' not resolved for IP 127.0.0.1 (BINDING_MISMATCH)",
+      "status": "403 denied"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "body": {
+          "reason": "client_id 'external_1' not resolved for IP 127.0.0.1 (BINDING_MISMATCH)",
+          "status": "denied"
+        },
+        "http_status": 403
+      },
+      "case": "write_outside",
+      "channel": "http",
+      "client": "external_1",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "client_id 'external_1' not resolved for IP 127.0.0.1 (BINDING_MISMATCH)",
+      "status": "403 denied"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "body": {
+          "reason": "client_id 'external_2' not resolved for IP 127.0.0.1 (BINDING_MISMATCH)",
+          "status": "denied"
+        },
+        "http_status": 403
+      },
+      "case": "move",
+      "channel": "http",
+      "client": "external_2",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "client_id 'external_2' not resolved for IP 127.0.0.1 (BINDING_MISMATCH)",
+      "status": "403 denied"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "body": {
+          "reason": "client_id 'external_2' not resolved for IP 127.0.0.1 (BINDING_MISMATCH)",
+          "status": "denied"
+        },
+        "http_status": 403
+      },
+      "case": "move_outside",
+      "channel": "http",
+      "client": "external_2",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "client_id 'external_2' not resolved for IP 127.0.0.1 (BINDING_MISMATCH)",
+      "status": "403 denied"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "body": {
+          "reason": "client_id 'external_2' not resolved for IP 127.0.0.1 (BINDING_MISMATCH)",
+          "status": "denied"
+        },
+        "http_status": 403
+      },
+      "case": "move_overwrite",
+      "channel": "http",
+      "client": "external_2",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "client_id 'external_2' not resolved for IP 127.0.0.1 (BINDING_MISMATCH)",
+      "status": "403 denied"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "body": {
+          "reason": "client_id 'external_2' not resolved for IP 127.0.0.1 (BINDING_MISMATCH)",
+          "status": "denied"
+        },
+        "http_status": 403
+      },
+      "case": "read_inside",
+      "channel": "http",
+      "client": "external_2",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "client_id 'external_2' not resolved for IP 127.0.0.1 (BINDING_MISMATCH)",
+      "status": "403 denied"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "body": {
+          "reason": "client_id 'external_2' not resolved for IP 127.0.0.1 (BINDING_MISMATCH)",
+          "status": "denied"
+        },
+        "http_status": 403
+      },
+      "case": "read_missing",
+      "channel": "http",
+      "client": "external_2",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "client_id 'external_2' not resolved for IP 127.0.0.1 (BINDING_MISMATCH)",
+      "status": "403 denied"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "body": {
+          "reason": "client_id 'external_2' not resolved for IP 127.0.0.1 (BINDING_MISMATCH)",
+          "status": "denied"
+        },
+        "http_status": 403
+      },
+      "case": "read_outside",
+      "channel": "http",
+      "client": "external_2",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "client_id 'external_2' not resolved for IP 127.0.0.1 (BINDING_MISMATCH)",
+      "status": "403 denied"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "body": {
+          "reason": "client_id 'external_2' not resolved for IP 127.0.0.1 (BINDING_MISMATCH)",
+          "status": "denied"
+        },
+        "http_status": 403
+      },
+      "case": "read_wrong_type",
+      "channel": "http",
+      "client": "external_2",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "client_id 'external_2' not resolved for IP 127.0.0.1 (BINDING_MISMATCH)",
+      "status": "403 denied"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "body": {
+          "reason": "client_id 'external_2' not resolved for IP 127.0.0.1 (BINDING_MISMATCH)",
+          "status": "denied"
+        },
+        "http_status": 403
+      },
+      "case": "write_inside",
+      "channel": "http",
+      "client": "external_2",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "client_id 'external_2' not resolved for IP 127.0.0.1 (BINDING_MISMATCH)",
+      "status": "403 denied"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "body": {
+          "reason": "client_id 'external_2' not resolved for IP 127.0.0.1 (BINDING_MISMATCH)",
+          "status": "denied"
+        },
+        "http_status": 403
+      },
+      "case": "write_outside",
+      "channel": "http",
+      "client": "external_2",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "client_id 'external_2' not resolved for IP 127.0.0.1 (BINDING_MISMATCH)",
+      "status": "403 denied"
+    },
+    {
+      "approval_records": [
+        {
+          "delta": 1,
+          "kind": "move:pending",
+          "table": "pending_writes"
+        }
+      ],
+      "body": {
+        "body": {
+          "case_only": false,
+          "destination": "docs/moved.txt",
+          "meta": {
+            "expires_in_minutes": 60
+          },
+          "replaced": false,
+          "request_id": "<request_id>",
+          "source": "docs/a.txt",
+          "status": "pending_confirmation"
+        },
+        "http_status": 202
+      },
+      "case": "move",
+      "channel": "http",
+      "client": "internal_0",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": null,
+      "status": "202 pending_confirmation"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "body": {
+          "endpoint": "destination",
+          "reason": "workspace_boundary_violation: resolved path escapes client_root: <case>\\outside\\moved.txt",
+          "status": "denied"
+        },
+        "http_status": 403
+      },
+      "case": "move_outside",
+      "channel": "http",
+      "client": "internal_0",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "workspace_boundary_violation: resolved path escapes client_root: <case>\\outside\\moved.txt",
+      "status": "403 denied"
+    },
+    {
+      "approval_records": [
+        {
+          "delta": 1,
+          "kind": "move:pending",
+          "table": "pending_writes"
+        }
+      ],
+      "body": {
+        "body": {
+          "case_only": false,
+          "destination": "docs/b.txt",
+          "meta": {
+            "expires_in_minutes": 60
+          },
+          "replaced": true,
+          "request_id": "<request_id>",
+          "source": "docs/a.txt",
+          "status": "pending_confirmation"
+        },
+        "http_status": 202
+      },
+      "case": "move_overwrite",
+      "channel": "http",
+      "client": "internal_0",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": null,
+      "status": "202 pending_confirmation"
+    },
+    {
+      "approval_records": [
+        {
+          "delta": 1,
+          "kind": "pending",
+          "table": "session_requests"
+        }
+      ],
+      "body": {
+        "body": {
+          "meta": {
+            "reason": "no_active_session_pending_approval",
+            "request_created": true,
+            "requested_at": "<requested_at>"
+          },
+          "reason": "no_active_session_pending_approval",
+          "signals": [
+            {
+              "code": "session.pending_approval",
+              "continuation": "Poll access_poll with this request_id until approved or denied.",
+              "message": "A session request was created and is awaiting operator approval."
+            }
+          ],
+          "status": "session_required"
+        },
+        "http_status": 202
+      },
+      "case": "read_inside",
+      "channel": "http",
+      "client": "internal_0",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "no_active_session_pending_approval",
+      "status": "202 session_required"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "body": {
+          "failure_class": "file_not_found",
+          "reason": "file_not_found",
+          "status": "denied"
+        },
+        "http_status": 403
+      },
+      "case": "read_missing",
+      "channel": "http",
+      "client": "internal_0",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "file_not_found",
+      "status": "403 denied"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "body": {
+          "failure_class": "workspace_boundary_violation",
+          "reason": "workspace_boundary_violation: resolved path escapes client_root: <case>\\outside\\secret.txt",
+          "status": "denied"
+        },
+        "http_status": 403
+      },
+      "case": "read_outside",
+      "channel": "http",
+      "client": "internal_0",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "workspace_boundary_violation: resolved path escapes client_root: <case>\\outside\\secret.txt",
+      "status": "403 denied"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "body": {
+          "failure_class": "not_a_file",
+          "reason": "not_a_file",
+          "status": "denied"
+        },
+        "http_status": 403
+      },
+      "case": "read_wrong_type",
+      "channel": "http",
+      "client": "internal_0",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "not_a_file",
+      "status": "403 denied"
+    },
+    {
+      "approval_records": [
+        {
+          "delta": 1,
+          "kind": "file",
+          "table": "pending_payloads"
+        },
+        {
+          "delta": 1,
+          "kind": "write:pending",
+          "table": "pending_writes"
+        }
+      ],
+      "body": {
+        "body": {
+          "meta": {
+            "expires_in_minutes": 60
+          },
+          "request_id": "<request_id>",
+          "status": "pending_confirmation"
+        },
+        "http_status": 202
+      },
+      "case": "write_inside",
+      "channel": "http",
+      "client": "internal_0",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": null,
+      "status": "202 pending_confirmation"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "body": {
+          "reason": "workspace_boundary_violation: resolved path escapes client_root: <case>\\outside\\new.txt",
+          "status": "denied"
+        },
+        "http_status": 403
+      },
+      "case": "write_outside",
+      "channel": "http",
+      "client": "internal_0",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "workspace_boundary_violation: resolved path escapes client_root: <case>\\outside\\new.txt",
+      "status": "403 denied"
+    },
+    {
+      "approval_records": [
+        {
+          "delta": 1,
+          "kind": "move:pending",
+          "table": "pending_writes"
+        }
+      ],
+      "body": {
+        "body": {
+          "case_only": false,
+          "destination": "docs/moved.txt",
+          "meta": {
+            "expires_in_minutes": 60
+          },
+          "replaced": false,
+          "request_id": "<request_id>",
+          "source": "docs/a.txt",
+          "status": "pending_confirmation"
+        },
+        "http_status": 202
+      },
+      "case": "move",
+      "channel": "http",
+      "client": "internal_2",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": null,
+      "status": "202 pending_confirmation"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "body": {
+          "endpoint": "destination",
+          "reason": "workspace_boundary_violation: resolved path escapes client_root: <case>\\outside\\moved.txt",
+          "status": "denied"
+        },
+        "http_status": 403
+      },
+      "case": "move_outside",
+      "channel": "http",
+      "client": "internal_2",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "workspace_boundary_violation: resolved path escapes client_root: <case>\\outside\\moved.txt",
+      "status": "403 denied"
+    },
+    {
+      "approval_records": [
+        {
+          "delta": 1,
+          "kind": "move:pending",
+          "table": "pending_writes"
+        }
+      ],
+      "body": {
+        "body": {
+          "case_only": false,
+          "destination": "docs/b.txt",
+          "meta": {
+            "expires_in_minutes": 60
+          },
+          "replaced": true,
+          "request_id": "<request_id>",
+          "source": "docs/a.txt",
+          "status": "pending_confirmation"
+        },
+        "http_status": 202
+      },
+      "case": "move_overwrite",
+      "channel": "http",
+      "client": "internal_2",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": null,
+      "status": "202 pending_confirmation"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "body": {
+          "content": "alpha\n",
+          "file_sha256": "b6a98d9ce9a2d9149288fa3df42d377c3e42737afdcdaf714e33c0a100b51060",
+          "lines_returned": 1,
+          "path": "docs/a.txt",
+          "status": "success",
+          "total_lines": 1
+        },
+        "http_status": 200
+      },
+      "case": "read_inside",
+      "channel": "http",
+      "client": "internal_2",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": null,
+      "status": "200 success"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "body": {
+          "failure_class": "file_not_found",
+          "reason": "file_not_found",
+          "status": "denied"
+        },
+        "http_status": 403
+      },
+      "case": "read_missing",
+      "channel": "http",
+      "client": "internal_2",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "file_not_found",
+      "status": "403 denied"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "body": {
+          "failure_class": "workspace_boundary_violation",
+          "reason": "workspace_boundary_violation: resolved path escapes client_root: <case>\\outside\\secret.txt",
+          "status": "denied"
+        },
+        "http_status": 403
+      },
+      "case": "read_outside",
+      "channel": "http",
+      "client": "internal_2",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "workspace_boundary_violation: resolved path escapes client_root: <case>\\outside\\secret.txt",
+      "status": "403 denied"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "body": {
+          "failure_class": "not_a_file",
+          "reason": "not_a_file",
+          "status": "denied"
+        },
+        "http_status": 403
+      },
+      "case": "read_wrong_type",
+      "channel": "http",
+      "client": "internal_2",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "not_a_file",
+      "status": "403 denied"
+    },
+    {
+      "approval_records": [
+        {
+          "delta": 1,
+          "kind": "file",
+          "table": "pending_payloads"
+        },
+        {
+          "delta": 1,
+          "kind": "write:pending",
+          "table": "pending_writes"
+        }
+      ],
+      "body": {
+        "body": {
+          "meta": {
+            "expires_in_minutes": 60
+          },
+          "request_id": "<request_id>",
+          "status": "pending_confirmation"
+        },
+        "http_status": 202
+      },
+      "case": "write_inside",
+      "channel": "http",
+      "client": "internal_2",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": null,
+      "status": "202 pending_confirmation"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "body": {
+          "reason": "workspace_boundary_violation: resolved path escapes client_root: <case>\\outside\\new.txt",
+          "status": "denied"
+        },
+        "http_status": 403
+      },
+      "case": "write_outside",
+      "channel": "http",
+      "client": "internal_2",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "workspace_boundary_violation: resolved path escapes client_root: <case>\\outside\\new.txt",
+      "status": "403 denied"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "case_only": false,
+        "destination": "docs/moved.txt",
+        "replaced": false,
+        "source": "docs/a.txt",
+        "status": "success"
+      },
+      "case": "move",
+      "channel": "mcp",
+      "client": "external_1",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/b.txt": "5da8f23decf397b1",
+        "workspace/docs/moved.txt": "b6a98d9ce9a2d914"
+      },
+      "reason": null,
+      "status": "success"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "endpoint": "destination",
+        "reason": "workspace_boundary_violation: resolved path escapes client_root: <case>\\outside\\moved.txt",
+        "status": "denied"
+      },
+      "case": "move_outside",
+      "channel": "mcp",
+      "client": "external_1",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "workspace_boundary_violation: resolved path escapes client_root: <case>\\outside\\moved.txt",
+      "status": "denied"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "case_only": false,
+        "destination": "docs/b.txt",
+        "replaced": true,
+        "source": "docs/a.txt",
+        "status": "success"
+      },
+      "case": "move_overwrite",
+      "channel": "mcp",
+      "client": "external_1",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/b.txt": "b6a98d9ce9a2d914"
+      },
+      "reason": null,
+      "status": "success"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "content": "alpha\n",
+        "file_sha256": "b6a98d9ce9a2d9149288fa3df42d377c3e42737afdcdaf714e33c0a100b51060",
+        "lines_returned": 1,
+        "path": "docs/a.txt",
+        "status": "success",
+        "total_lines": 1
+      },
+      "case": "read_inside",
+      "channel": "mcp",
+      "client": "external_1",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": null,
+      "status": "success"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "failure_class": "file_not_found",
+        "issue_code": "file.not_found",
+        "reason": "file_not_found",
+        "remediation": "No file exists at that path. Relative paths resolve against the workspace root given at task start, and an operator-given path must be passed through verbatim. Correct the path argument, then retry.",
+        "status": "denied"
+      },
+      "case": "read_missing",
+      "channel": "mcp",
+      "client": "external_1",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "file_not_found",
+      "status": "denied"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "failure_class": "workspace_boundary_violation",
+        "issue_code": "path.outside_workspace",
+        "reason": "workspace_boundary_violation: resolved path escapes client_root: <case>\\outside\\secret.txt",
+        "remediation": "The path escapes the workspace root. Retry with a path inside the workspace; the escaping path will keep failing.",
+        "status": "denied"
+      },
+      "case": "read_outside",
+      "channel": "mcp",
+      "client": "external_1",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "workspace_boundary_violation: resolved path escapes client_root: <case>\\outside\\secret.txt",
+      "status": "denied"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "failure_class": "not_a_file",
+        "issue_code": "path.not_file",
+        "reason": "not_a_file",
+        "remediation": "The path points at a directory, not a file. Give this call a file path, then retry.",
+        "status": "denied"
+      },
+      "case": "read_wrong_type",
+      "channel": "mcp",
+      "client": "external_1",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "not_a_file",
+      "status": "denied"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "bytes_written": 9,
+        "path": "docs/new.txt",
+        "status": "success"
+      },
+      "case": "write_inside",
+      "channel": "mcp",
+      "client": "external_1",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1",
+        "workspace/docs/new.txt": "d3cf243f9c79e7bf"
+      },
+      "reason": null,
+      "status": "success"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "reason": "workspace_boundary_violation: resolved path escapes client_root: <case>\\outside\\new.txt",
+        "status": "denied"
+      },
+      "case": "write_outside",
+      "channel": "mcp",
+      "client": "external_1",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "workspace_boundary_violation: resolved path escapes client_root: <case>\\outside\\new.txt",
+      "status": "denied"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "case_only": false,
+        "destination": "docs/moved.txt",
+        "replaced": false,
+        "source": "docs/a.txt",
+        "status": "success"
+      },
+      "case": "move",
+      "channel": "mcp",
+      "client": "external_2",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/b.txt": "5da8f23decf397b1",
+        "workspace/docs/moved.txt": "b6a98d9ce9a2d914"
+      },
+      "reason": null,
+      "status": "success"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "endpoint": "destination",
+        "reason": "workspace_boundary_violation: resolved path escapes client_root: <case>\\outside\\moved.txt",
+        "status": "denied"
+      },
+      "case": "move_outside",
+      "channel": "mcp",
+      "client": "external_2",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "workspace_boundary_violation: resolved path escapes client_root: <case>\\outside\\moved.txt",
+      "status": "denied"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "case_only": false,
+        "destination": "docs/b.txt",
+        "replaced": true,
+        "source": "docs/a.txt",
+        "status": "success"
+      },
+      "case": "move_overwrite",
+      "channel": "mcp",
+      "client": "external_2",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/b.txt": "b6a98d9ce9a2d914"
+      },
+      "reason": null,
+      "status": "success"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "content": "alpha\n",
+        "file_sha256": "b6a98d9ce9a2d9149288fa3df42d377c3e42737afdcdaf714e33c0a100b51060",
+        "lines_returned": 1,
+        "path": "docs/a.txt",
+        "status": "success",
+        "total_lines": 1
+      },
+      "case": "read_inside",
+      "channel": "mcp",
+      "client": "external_2",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": null,
+      "status": "success"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "failure_class": "file_not_found",
+        "issue_code": "file.not_found",
+        "reason": "file_not_found",
+        "remediation": "No file exists at that path. Relative paths resolve against the workspace root given at task start, and an operator-given path must be passed through verbatim. Correct the path argument, then retry.",
+        "status": "denied"
+      },
+      "case": "read_missing",
+      "channel": "mcp",
+      "client": "external_2",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "file_not_found",
+      "status": "denied"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "failure_class": "workspace_boundary_violation",
+        "issue_code": "path.outside_workspace",
+        "reason": "workspace_boundary_violation: resolved path escapes client_root: <case>\\outside\\secret.txt",
+        "remediation": "The path escapes the workspace root. Retry with a path inside the workspace; the escaping path will keep failing.",
+        "status": "denied"
+      },
+      "case": "read_outside",
+      "channel": "mcp",
+      "client": "external_2",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "workspace_boundary_violation: resolved path escapes client_root: <case>\\outside\\secret.txt",
+      "status": "denied"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "failure_class": "not_a_file",
+        "issue_code": "path.not_file",
+        "reason": "not_a_file",
+        "remediation": "The path points at a directory, not a file. Give this call a file path, then retry.",
+        "status": "denied"
+      },
+      "case": "read_wrong_type",
+      "channel": "mcp",
+      "client": "external_2",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "not_a_file",
+      "status": "denied"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "bytes_written": 9,
+        "path": "docs/new.txt",
+        "status": "success"
+      },
+      "case": "write_inside",
+      "channel": "mcp",
+      "client": "external_2",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1",
+        "workspace/docs/new.txt": "d3cf243f9c79e7bf"
+      },
+      "reason": null,
+      "status": "success"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "reason": "workspace_boundary_violation: resolved path escapes client_root: <case>\\outside\\new.txt",
+        "status": "denied"
+      },
+      "case": "write_outside",
+      "channel": "mcp",
+      "client": "external_2",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "workspace_boundary_violation: resolved path escapes client_root: <case>\\outside\\new.txt",
+      "status": "denied"
+    },
+    {
+      "approval_records": [
+        {
+          "delta": 1,
+          "kind": "move:pending",
+          "table": "pending_writes"
+        }
+      ],
+      "body": {
+        "case_only": false,
+        "destination": "docs/moved.txt",
+        "meta": {
+          "expires_in_minutes": 60,
+          "poll_tool": "access_poll",
+          "request_id": "<request_id>",
+          "request_kind": "write_operation",
+          "retry_after_seconds": 5
+        },
+        "replaced": false,
+        "source": "docs/a.txt",
+        "status": "pending_confirmation"
+      },
+      "case": "move",
+      "channel": "mcp",
+      "client": "internal_0",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": null,
+      "status": "pending_confirmation"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "endpoint": "destination",
+        "reason": "workspace_boundary_violation: resolved path escapes client_root: <case>\\outside\\moved.txt",
+        "status": "denied"
+      },
+      "case": "move_outside",
+      "channel": "mcp",
+      "client": "internal_0",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "workspace_boundary_violation: resolved path escapes client_root: <case>\\outside\\moved.txt",
+      "status": "denied"
+    },
+    {
+      "approval_records": [
+        {
+          "delta": 1,
+          "kind": "move:pending",
+          "table": "pending_writes"
+        }
+      ],
+      "body": {
+        "case_only": false,
+        "destination": "docs/b.txt",
+        "meta": {
+          "expires_in_minutes": 60,
+          "poll_tool": "access_poll",
+          "request_id": "<request_id>",
+          "request_kind": "write_operation",
+          "retry_after_seconds": 5
+        },
+        "replaced": true,
+        "source": "docs/a.txt",
+        "status": "pending_confirmation"
+      },
+      "case": "move_overwrite",
+      "channel": "mcp",
+      "client": "internal_0",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": null,
+      "status": "pending_confirmation"
+    },
+    {
+      "approval_records": [
+        {
+          "delta": 1,
+          "kind": "pending",
+          "table": "session_requests"
+        }
+      ],
+      "body": {
+        "meta": {
+          "poll_tool": "access_poll",
+          "reason": "read operation",
+          "request_created": true,
+          "request_id": "<request_id>",
+          "request_kind": "read_session",
+          "requested_at": "<requested_at>",
+          "retry_after_seconds": 3
+        },
+        "reason": "no_active_session_pending_approval",
+        "signals": [
+          {
+            "code": "session.pending_approval",
+            "continuation": "Poll access_poll with this request_id until approved or denied.",
+            "message": "A session request was created and is awaiting operator approval."
+          }
+        ],
+        "status": "session_required"
+      },
+      "case": "read_inside",
+      "channel": "mcp",
+      "client": "internal_0",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "no_active_session_pending_approval",
+      "status": "session_required"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "failure_class": "file_not_found",
+        "issue_code": "file.not_found",
+        "reason": "file_not_found",
+        "remediation": "No file exists at that path. Relative paths resolve against the workspace root given at task start, and an operator-given path must be passed through verbatim. Correct the path argument, then retry.",
+        "status": "denied"
+      },
+      "case": "read_missing",
+      "channel": "mcp",
+      "client": "internal_0",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "file_not_found",
+      "status": "denied"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "failure_class": "workspace_boundary_violation",
+        "issue_code": "path.outside_workspace",
+        "reason": "workspace_boundary_violation: resolved path escapes client_root: <case>\\outside\\secret.txt",
+        "remediation": "The path escapes the workspace root. Retry with a path inside the workspace; the escaping path will keep failing.",
+        "status": "denied"
+      },
+      "case": "read_outside",
+      "channel": "mcp",
+      "client": "internal_0",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "workspace_boundary_violation: resolved path escapes client_root: <case>\\outside\\secret.txt",
+      "status": "denied"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "failure_class": "not_a_file",
+        "issue_code": "path.not_file",
+        "reason": "not_a_file",
+        "remediation": "The path points at a directory, not a file. Give this call a file path, then retry.",
+        "status": "denied"
+      },
+      "case": "read_wrong_type",
+      "channel": "mcp",
+      "client": "internal_0",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "not_a_file",
+      "status": "denied"
+    },
+    {
+      "approval_records": [
+        {
+          "delta": 1,
+          "kind": "file",
+          "table": "pending_payloads"
+        },
+        {
+          "delta": 1,
+          "kind": "write:pending",
+          "table": "pending_writes"
+        }
+      ],
+      "body": {
+        "meta": {
+          "expires_in_minutes": 60,
+          "poll_tool": "access_poll",
+          "request_id": "<request_id>",
+          "request_kind": "write_operation",
+          "retry_after_seconds": 5
+        },
+        "status": "pending_confirmation"
+      },
+      "case": "write_inside",
+      "channel": "mcp",
+      "client": "internal_0",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": null,
+      "status": "pending_confirmation"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "reason": "workspace_boundary_violation: resolved path escapes client_root: <case>\\outside\\new.txt",
+        "status": "denied"
+      },
+      "case": "write_outside",
+      "channel": "mcp",
+      "client": "internal_0",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "workspace_boundary_violation: resolved path escapes client_root: <case>\\outside\\new.txt",
+      "status": "denied"
+    },
+    {
+      "approval_records": [
+        {
+          "delta": 1,
+          "kind": "move:pending",
+          "table": "pending_writes"
+        }
+      ],
+      "body": {
+        "case_only": false,
+        "destination": "docs/moved.txt",
+        "meta": {
+          "expires_in_minutes": 60,
+          "poll_tool": "access_poll",
+          "request_id": "<request_id>",
+          "request_kind": "write_operation",
+          "retry_after_seconds": 5
+        },
+        "replaced": false,
+        "source": "docs/a.txt",
+        "status": "pending_confirmation"
+      },
+      "case": "move",
+      "channel": "mcp",
+      "client": "internal_2",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": null,
+      "status": "pending_confirmation"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "endpoint": "destination",
+        "reason": "workspace_boundary_violation: resolved path escapes client_root: <case>\\outside\\moved.txt",
+        "status": "denied"
+      },
+      "case": "move_outside",
+      "channel": "mcp",
+      "client": "internal_2",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "workspace_boundary_violation: resolved path escapes client_root: <case>\\outside\\moved.txt",
+      "status": "denied"
+    },
+    {
+      "approval_records": [
+        {
+          "delta": 1,
+          "kind": "move:pending",
+          "table": "pending_writes"
+        }
+      ],
+      "body": {
+        "case_only": false,
+        "destination": "docs/b.txt",
+        "meta": {
+          "expires_in_minutes": 60,
+          "poll_tool": "access_poll",
+          "request_id": "<request_id>",
+          "request_kind": "write_operation",
+          "retry_after_seconds": 5
+        },
+        "replaced": true,
+        "source": "docs/a.txt",
+        "status": "pending_confirmation"
+      },
+      "case": "move_overwrite",
+      "channel": "mcp",
+      "client": "internal_2",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": null,
+      "status": "pending_confirmation"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "content": "alpha\n",
+        "file_sha256": "b6a98d9ce9a2d9149288fa3df42d377c3e42737afdcdaf714e33c0a100b51060",
+        "lines_returned": 1,
+        "path": "docs/a.txt",
+        "status": "success",
+        "total_lines": 1
+      },
+      "case": "read_inside",
+      "channel": "mcp",
+      "client": "internal_2",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": null,
+      "status": "success"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "failure_class": "file_not_found",
+        "issue_code": "file.not_found",
+        "reason": "file_not_found",
+        "remediation": "No file exists at that path. Relative paths resolve against the workspace root given at task start, and an operator-given path must be passed through verbatim. Correct the path argument, then retry.",
+        "status": "denied"
+      },
+      "case": "read_missing",
+      "channel": "mcp",
+      "client": "internal_2",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "file_not_found",
+      "status": "denied"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "failure_class": "workspace_boundary_violation",
+        "issue_code": "path.outside_workspace",
+        "reason": "workspace_boundary_violation: resolved path escapes client_root: <case>\\outside\\secret.txt",
+        "remediation": "The path escapes the workspace root. Retry with a path inside the workspace; the escaping path will keep failing.",
+        "status": "denied"
+      },
+      "case": "read_outside",
+      "channel": "mcp",
+      "client": "internal_2",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "workspace_boundary_violation: resolved path escapes client_root: <case>\\outside\\secret.txt",
+      "status": "denied"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "failure_class": "not_a_file",
+        "issue_code": "path.not_file",
+        "reason": "not_a_file",
+        "remediation": "The path points at a directory, not a file. Give this call a file path, then retry.",
+        "status": "denied"
+      },
+      "case": "read_wrong_type",
+      "channel": "mcp",
+      "client": "internal_2",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "not_a_file",
+      "status": "denied"
+    },
+    {
+      "approval_records": [
+        {
+          "delta": 1,
+          "kind": "file",
+          "table": "pending_payloads"
+        },
+        {
+          "delta": 1,
+          "kind": "write:pending",
+          "table": "pending_writes"
+        }
+      ],
+      "body": {
+        "meta": {
+          "expires_in_minutes": 60,
+          "poll_tool": "access_poll",
+          "request_id": "<request_id>",
+          "request_kind": "write_operation",
+          "retry_after_seconds": 5
+        },
+        "status": "pending_confirmation"
+      },
+      "case": "write_inside",
+      "channel": "mcp",
+      "client": "internal_2",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": null,
+      "status": "pending_confirmation"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "reason": "workspace_boundary_violation: resolved path escapes client_root: <case>\\outside\\new.txt",
+        "status": "denied"
+      },
+      "case": "write_outside",
+      "channel": "mcp",
+      "client": "internal_2",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "workspace_boundary_violation: resolved path escapes client_root: <case>\\outside\\new.txt",
+      "status": "denied"
+    },
+    {
+      "approval_records": [
+        {
+          "delta": 1,
+          "kind": "move:pending",
+          "table": "pending_writes"
+        }
+      ],
+      "body": {
+        "error_type": "write_approval_timeout",
+        "failure_class": "approval_timeout",
+        "message": "Write approval timed out after 45s",
+        "outcome": "error",
+        "remediation": "The operator did not approve in time. Stop and report; this task cannot continue.",
+        "retryable": false,
+        "status": "error",
+        "terminal_scope": "task"
+      },
+      "case": "move",
+      "channel": "worker",
+      "client": "internal_2",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "approval_timeout",
+      "status": "error"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "error_type": "tool_http_error",
+        "failure_class": "workspace_boundary_violation",
+        "message": "HTTP 403: workspace_boundary_violation: resolved path escapes client_root: <case>\\outside\\moved.txt",
+        "outcome": "denied",
+        "remediation": "The path escapes the workspace root. Retry with a path inside the workspace; the escaping path will keep failing.",
+        "retryable": false,
+        "status": "error",
+        "terminal_scope": "call"
+      },
+      "case": "move_outside",
+      "channel": "worker",
+      "client": "internal_2",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "workspace_boundary_violation",
+      "status": "error"
+    },
+    {
+      "approval_records": [
+        {
+          "delta": 1,
+          "kind": "move:pending",
+          "table": "pending_writes"
+        }
+      ],
+      "body": {
+        "error_type": "write_approval_timeout",
+        "failure_class": "approval_timeout",
+        "message": "Write approval timed out after 45s",
+        "outcome": "error",
+        "remediation": "The operator did not approve in time. Stop and report; this task cannot continue.",
+        "retryable": false,
+        "status": "error",
+        "terminal_scope": "task"
+      },
+      "case": "move_overwrite",
+      "channel": "worker",
+      "client": "internal_2",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "approval_timeout",
+      "status": "error"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "content_char_truncated": false,
+        "data": "alpha\n",
+        "file_sha256": "b6a98d9ce9a2d9149288fa3df42d377c3e42737afdcdaf714e33c0a100b51060",
+        "line_truncated": false,
+        "lines_returned": 1,
+        "outcome": "success",
+        "status": "success",
+        "total_lines": 1
+      },
+      "case": "read_inside",
+      "channel": "worker",
+      "client": "internal_2",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": null,
+      "status": "success"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "error_type": "tool_http_error",
+        "failure_class": "file_not_found",
+        "message": "HTTP 403: file_not_found",
+        "outcome": "error",
+        "remediation": "No file exists at that path. Relative paths resolve against the workspace root given at task start, and an operator-given path must be passed through verbatim. Correct the path argument, then retry.",
+        "retryable": false,
+        "status": "error",
+        "terminal_scope": "call"
+      },
+      "case": "read_missing",
+      "channel": "worker",
+      "client": "internal_2",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "file_not_found",
+      "status": "error"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "error_type": "tool_http_error",
+        "failure_class": "workspace_boundary_violation",
+        "message": "HTTP 403: workspace_boundary_violation: resolved path escapes client_root: <case>\\outside\\secret.txt",
+        "outcome": "denied",
+        "remediation": "The path escapes the workspace root. Retry with a path inside the workspace; the escaping path will keep failing.",
+        "retryable": false,
+        "status": "error",
+        "terminal_scope": "call"
+      },
+      "case": "read_outside",
+      "channel": "worker",
+      "client": "internal_2",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "workspace_boundary_violation",
+      "status": "error"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "error_type": "tool_http_error",
+        "failure_class": "not_a_file",
+        "message": "HTTP 403: not_a_file",
+        "outcome": "error",
+        "remediation": "The path points at a directory, not a file. Give this call a file path, then retry.",
+        "retryable": false,
+        "status": "error",
+        "terminal_scope": "call"
+      },
+      "case": "read_wrong_type",
+      "channel": "worker",
+      "client": "internal_2",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "not_a_file",
+      "status": "error"
+    },
+    {
+      "approval_records": [
+        {
+          "delta": 1,
+          "kind": "file",
+          "table": "pending_payloads"
+        },
+        {
+          "delta": 1,
+          "kind": "write:pending",
+          "table": "pending_writes"
+        }
+      ],
+      "body": {
+        "error_type": "write_approval_timeout",
+        "failure_class": "approval_timeout",
+        "message": "Write approval timed out after 45s",
+        "outcome": "error",
+        "remediation": "The operator did not approve in time. Stop and report; this task cannot continue.",
+        "retryable": false,
+        "status": "error",
+        "terminal_scope": "task"
+      },
+      "case": "write_inside",
+      "channel": "worker",
+      "client": "internal_2",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "approval_timeout",
+      "status": "error"
+    },
+    {
+      "approval_records": [],
+      "body": {
+        "error_type": "tool_http_error",
+        "failure_class": "workspace_boundary_violation",
+        "message": "HTTP 403: workspace_boundary_violation: resolved path escapes client_root: <case>\\outside\\new.txt",
+        "outcome": "denied",
+        "remediation": "The path escapes the workspace root. Retry with a path inside the workspace; the escaping path will keep failing.",
+        "retryable": false,
+        "status": "error",
+        "terminal_scope": "call"
+      },
+      "case": "write_outside",
+      "channel": "worker",
+      "client": "internal_2",
+      "effects": {
+        "outside/secret.txt": "92a214fa61579091",
+        "workspace/docs/a.txt": "b6a98d9ce9a2d914",
+        "workspace/docs/b.txt": "5da8f23decf397b1"
+      },
+      "reason": "workspace_boundary_violation",
+      "status": "error"
+    }
+  ]
+}

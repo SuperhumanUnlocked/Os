@@ -23,6 +23,7 @@ from Gepetto.M2.flow.stores.pending_store import (
 )
 from Gepetto.M2.flow.stores.sqlite_pending_store import SQLitePendingStore
 from Gepetto.M2.flow.validation_outcome import ValidationOutcome
+from Gepetto.M2.policy.capability_gate import PendingRef
 
 # Drift-gate reject reasons. Three reasons cover "the per-client workspace root
 # is not in a state where this pending write may execute"; they live in
@@ -42,6 +43,13 @@ CLIENT_ROOT_UNVERIFIABLE_REASON = "client_root_unverifiable"
 # declined via the UI, which IS the reason. A specific reason passed through the
 # request body wins over this default.
 OPERATOR_REJECT_REASON = "operator_rejected"
+
+# Gate refusals at approval time that mean "the owner's current root cannot be
+# read" -- answered with the drift-gate's own unverifiable token, exactly as
+# before the gate (owner gone / unoccupied / unbound -> no current root).
+_ROOT_UNREADABLE_DENIALS = frozenset({
+    "unknown_client", "unoccupied_slot", "no_workspace_assigned",
+})
 
 # failure_class for a post-approval executor RAISE (DD-2). A free string in
 # result_json, deliberately NOT added to the operation_result.FailureClass
@@ -109,10 +117,18 @@ class ConfirmationHub:
         self.timeout_minutes = timeout_minutes
         self._stale_approved_grace_seconds = stale_approved_grace_seconds
         self.write_executor = write_executor
+        # The capability gate approvals re-enter (BL-165 D1). Bound by the
+        # composition root (OperationRouter.compose); an unbound Hub executes
+        # nothing.
+        self._gate = None
 
         self.payload_dir.mkdir(parents=True, exist_ok=True)
 
         self.store = SQLitePendingStore(db_file)
+
+    def bind_gate(self, gate) -> None:
+        """Bind the capability gate every operator approval re-enters."""
+        self._gate = gate
 
     # Public API.
 
@@ -363,9 +379,14 @@ class ConfirmationHub:
             },
         )
 
-    def approve_request(self, request_id: str, approved_by: str = "admin", *, current_client_root: str) -> OperationResult:
+    def approve_request(self, request_id: str, approved_by: str = "admin") -> OperationResult:
         """
-        Approve and execute a pending request.
+        Approve and execute a pending request -- only after the capability gate
+        re-authorized the REQUESTER for the record's own action
+        (``gate.authorize(PendingRef)``, BL-165 D1: a pending request is
+        approval of intent, not a durable authorization). A gate refusal closes
+        the request as rejected and nothing executes; the requester's current
+        root for the drift-gate is the one the gate just read.
 
         Returns OperationResult. operation="approve". Outcomes:
           - "executed":     full success (approved + executed + marked_executed)
@@ -390,6 +411,21 @@ class ConfirmationHub:
                 outcome="not_found",
                 request_id=request_id,
             )
+        if self._gate is None:
+            raise RuntimeError("ConfirmationHub: no capability gate bound; approvals are refused")
+
+        decision = self._gate.authorize(PendingRef(request_id, record.client_id))
+        if decision.status == "denied":
+            reason = decision.reason.value
+            return self.reject_request(
+                request_id,
+                reason=(
+                    CLIENT_ROOT_UNVERIFIABLE_REASON
+                    if reason in _ROOT_UNREADABLE_DENIALS else reason
+                ),
+                rejected_by=approved_by,
+            )
+        current_client_root = decision.workspace_root
 
         # Drift-gate runs BEFORE store.approve so a boundary drift is a
         #     deterministic REJECTION (status 'rejected', not 'failed'): a

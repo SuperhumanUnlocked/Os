@@ -15,7 +15,8 @@ Responsibility boundary (the whole reason the module exists):
 - Target existence -> NOT here. Belongs to the operation (file_ops),
   per-operation (read must exist, write-new must not).
 - Request shape (absolute vs relative input) -> NOT here. Derivable from the
-  raw input by whoever holds it (check_access), not a product of resolution.
+  raw input by whoever holds it (the executor's prepare step), not a product
+  of resolution.
 - Leaf link status -> here, for Move endpoints only (`resolve_move_endpoint`).
   It has to sit here because resolution is what erases it: once the leaf is
   followed, a link and its target are indistinguishable.

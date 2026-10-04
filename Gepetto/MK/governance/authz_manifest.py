@@ -2,8 +2,9 @@
 
 The manifest (``authz_manifest.json``) is a git-tracked, durable record of the
 per-client *grants* — the three authz roles (``worker`` / ``governance`` /
-``registry``) plus the two auto-approval flags (``read_auto_approve`` /
-``write_auto_approve``, BL-079 AP-2). It is the reconstruction source a
+``registry``) plus the capability grants ``grants`` (``{cluster: {kind:
+mode}}``, BL-165 D2; replaces the BL-079 auto-approval flags). It is the
+reconstruction source a
 from-example / git-only rebuild otherwise lacks: seeds carry structure, this
 carries the grant matrix for the load-bearing slots.
 
@@ -22,12 +23,23 @@ Contract:
   * Provisioning / repair input only. This is NOT a runtime read surface — the
     access gate keeps reading the ``governance.db`` authz columns, never this
     file.
+  * Capability grants are provisioning intent, never runtime truth (F165-01,
+    PL ruling R4): they are written only to the caller's ``grant_targets`` --
+    by default the roles whose client is absent or reserved when the run
+    starts (``classify_grant_slots`` + ``select_grant_targets``). An occupied
+    client keeps its operator-granted runtime grants unless the operator asks
+    for an explicit reset.
 """
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping, Set
+from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
+from typing import Optional
 
+from .models import GrantsParseError, grants_to_json, parse_grants
 from .store import MKStore
 from .tooling import GovernanceTooling
 
@@ -45,20 +57,12 @@ _ROLE_TO_COLUMN: dict[str, str] = {
     "registry": "registry_authorized",
 }
 
-# Auto-approval grants (BL-079 AP-2): per-client GRANTS with no reconstruction
-# source otherwise (create_client defaults them to 0, the apply chain never set
-# them), so they belong in this durable grant document alongside the authz roles.
-# Written through the dedicated set_approval setter (NOT set_authz_flag, whose
-# whitelist is authz-only) and never bootstrap-protected. NOT UI data --
+# Capability grants (BL-165 D2): ``roles.<slot>.grants`` = ``{cluster: {kind:
+# mode}}``, the same shape as ``clients.grants``. Written entry by entry through
+# ``GovernanceTooling.set_grant`` (NOT set_authz_flag, whose whitelist is
+# authz-only); re-moding is never bootstrap-protected. NOT UI data --
 # visible_in_ui stays in the topology (concept ruling B).
-_APPROVAL_KEYS: tuple[str, ...] = ("read_auto_approve", "write_auto_approve")
-
-# Full per-client grant matrix (authz roles + approvals) -> columns. The plan
-# reads this to cover every column apply writes; load_manifest validates it.
-_GRANT_TO_COLUMN: dict[str, str] = {
-    **_ROLE_TO_COLUMN,
-    **{k: k for k in _APPROVAL_KEYS},
-}
+_GRANTS_KEY = "grants"
 
 # internal_0's protected flags: may never be stripped by the manifest.
 _BOOTSTRAP_PROTECTED = ("governance", "registry")
@@ -73,8 +77,10 @@ def load_manifest(path: Path = DEFAULT_MANIFEST_PATH) -> dict:
     """Load and structurally validate the authz manifest.
 
     Validates: top-level ``version`` (int) + ``roles`` (dict), and every role
-    carrying ``required`` (bool) plus the five grant booleans (``worker`` /
-    ``governance`` / ``registry`` / ``read_auto_approve`` / ``write_auto_approve``).
+    carrying ``required`` (bool), the three role booleans (``worker`` /
+    ``governance`` / ``registry``) and a ``grants`` object of the
+    ``clients.grants`` shape (``models.parse_grants`` rules: non-empty IDs,
+    ``GrantMode`` values).
     Raises ``ManifestError`` on any shape violation so a corrupt manifest fails
     loudly at load, not mid-apply.
     """
@@ -99,12 +105,70 @@ def load_manifest(path: Path = DEFAULT_MANIFEST_PATH) -> dict:
             raise ManifestError(
                 f"role for {client_id!r} missing boolean 'required'"
             )
-        for key in _GRANT_TO_COLUMN:
+        for key in _ROLE_TO_COLUMN:
             if not isinstance(role.get(key), bool):
                 raise ManifestError(
                     f"role for {client_id!r} missing boolean {key!r}"
                 )
+        try:
+            parse_grants(json.dumps(role.get(_GRANTS_KEY)))
+        except GrantsParseError as e:
+            raise ManifestError(
+                f"role for {client_id!r} has invalid {_GRANTS_KEY!r}: {e}"
+            ) from e
     return raw
+
+
+class SlotState(Enum):
+    """Occupancy of a manifest role's client at the start of a provisioning run."""
+
+    ABSENT = "absent"      # no clients row
+    RESERVED = "reserved"  # row with display_name NULL (unoccupied slot)
+    OCCUPIED = "occupied"  # row with a display_name
+
+
+@dataclass(frozen=True)
+class GrantSlot:
+    """One manifest role's client as found before any write: its state and, for
+    an existing row, its grants as canonical text (``None`` when absent)."""
+
+    client_id: str
+    state: SlotState
+    grants_text: Optional[str]
+
+
+def classify_grant_slots(manifest: dict, store: MKStore) -> dict[str, GrantSlot]:
+    """Classify every manifest role's client (read-only, manifest order).
+
+    Callers run this BEFORE any write of the provisioning run: a slot that the
+    run itself creates or names is still a target, because occupancy is decided
+    on the state the operator left behind.
+    """
+    slots: dict[str, GrantSlot] = {}
+    for client_id in manifest["roles"]:
+        client = store.get_client(client_id)
+        if client is None:
+            slots[client_id] = GrantSlot(client_id, SlotState.ABSENT, None)
+            continue
+        state = (
+            SlotState.RESERVED if client.display_name is None
+            else SlotState.OCCUPIED
+        )
+        slots[client_id] = GrantSlot(
+            client_id, state, grants_to_json(client.grants)
+        )
+    return slots
+
+
+def select_grant_targets(
+    states: Mapping[str, SlotState], *, reset: bool = False
+) -> frozenset[str]:
+    """The clients that receive the manifest grants: absent and reserved slots;
+    with ``reset`` every manifest role (the explicit re-provisioning)."""
+    return frozenset(
+        cid for cid, state in states.items()
+        if reset or state is not SlotState.OCCUPIED
+    )
 
 
 def apply_authz_manifest(
@@ -112,6 +176,7 @@ def apply_authz_manifest(
     *,
     store: MKStore,
     tooling: GovernanceTooling,
+    grant_targets: Set[str],
     actor: str = _APPLY_ACTOR,
 ) -> list[str]:
     """Apply the manifest's authz roles to already-existing clients.
@@ -120,11 +185,14 @@ def apply_authz_manifest(
     refused ``internal_0`` strips). Raises ``ManifestError`` on the first
     ``required`` client that is missing from ``governance.db``.
 
-    For each role, every one of the five grant flags is written through
-    ``GovernanceTooling.set_authz_flag`` (the sole grant-column writer), except a
-    strip of ``internal_0``'s ``governance`` / ``registry`` flags, which is
-    refused (bootstrap-protection) and recorded as a warning. Auto-approval flags
-    are not bootstrap-protected -- freely set for every client.
+    For each role, the three role flags are written through
+    ``GovernanceTooling.set_authz_flag``, except a strip of ``internal_0``'s
+    ``governance`` / ``registry`` flags, which is refused (bootstrap-protection)
+    and recorded as a warning. The role's ``grants`` are written only when
+    the client is in ``grant_targets`` (computed by the caller before any write;
+    this function never decides occupancy), through
+    ``GovernanceTooling.set_grant`` per entry (mode overwritten, other grants
+    untouched, nothing revoked).
     """
     warnings: list[str] = []
     roles: dict = manifest["roles"]
@@ -155,13 +223,13 @@ def apply_authz_manifest(
                 continue
             tooling.set_authz_flag(client_id, column, value, actor=actor)
 
-        # Auto-approval grants via the dedicated setter (not authz-flag domain).
-        tooling.set_approval(
-            client_id,
-            read=role["read_auto_approve"],
-            write=role["write_auto_approve"],
-            actor=actor,
-        )
+        # Capability grants via the dedicated setter (not authz-flag domain),
+        # targets only (F165-01).
+        if client_id not in grant_targets:
+            continue
+        for cluster, kinds in role[_GRANTS_KEY].items():
+            for kind, mode in kinds.items():
+                tooling.set_grant(client_id, cluster, kind, mode, actor=actor)
 
     return warnings
 
@@ -171,13 +239,20 @@ def load_and_apply(
     store: MKStore,
     tooling: GovernanceTooling,
     manifest_path: Path = DEFAULT_MANIFEST_PATH,
+    reset_grants: bool = False,
     actor: str = _APPLY_ACTOR,
 ) -> list[str]:
-    """Convenience: ``load_manifest`` then ``apply_authz_manifest``.
+    """Convenience: ``load_manifest``, classify the grant slots, then
+    ``apply_authz_manifest`` with the selected targets.
 
     Returns the applier's warnings.
     """
     manifest = load_manifest(manifest_path)
+    slots = classify_grant_slots(manifest, store)
+    targets = select_grant_targets(
+        {cid: slot.state for cid, slot in slots.items()}, reset=reset_grants
+    )
     return apply_authz_manifest(
-        manifest, store=store, tooling=tooling, actor=actor
+        manifest, store=store, tooling=tooling, grant_targets=targets,
+        actor=actor,
     )

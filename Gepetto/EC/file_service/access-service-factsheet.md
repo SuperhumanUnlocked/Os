@@ -1,9 +1,9 @@
 # Access Service - Fact Sheet
 
 **Component:** Gepetto.EC.FileService  
-**Fact Sheet Version:** v5.0.0
-**Describes Code Version:** `67014a7d`
-**Last Updated:** 2026-09-29
+**Fact Sheet Version:** v6.1.0
+**Describes Code Version:** BL-165 branch `80169568` + AP-6 (WO-6-B/6-C)
+**Last Updated:** 2026-10-04
 **Maintainer:** Mirko Kubin  
 **Status:** Production-Ready
 
@@ -37,7 +37,7 @@
 
 `context_lines` and `exclude_patterns` are MCP-only parameters; the Worker channel does not expose them.
 
-**Auth:** External clients with `read_auto_approve=false` require an active session for read operations; sessions are created by operator approval via `/ops/sessions/requests/approve`. Clients with `read_auto_approve=true` bypass the session gate. Write operations resolve per `write_auto_approve`: when True, the tool executes directly and returns `"success"`; when False, it creates a pending request and returns `"pending_confirmation"`.
+**Auth:** each tool call is authorized by the client's grant for the action's cluster/kind (see Decision Flow). A kind granted `session` requires an active session; sessions are created by operator approval via `/ops/sessions/requests/approve`. A kind granted `auto` executes directly and returns `"success"`; a kind granted `confirmation` creates a pending request and returns `"pending_confirmation"`; a kind not granted is denied `capability_not_granted`.
 
 ### HTTP Endpoints (Spark LLMs + UI)
 
@@ -64,11 +64,17 @@
 | `/access_move` | POST | `{source_path, destination_path, overwrite, dry_run}` | write body | IP+ClientID |
 | `/access_delete` | POST | `{path}` | write body | IP+ClientID |
 
-**Write body:** `success` → `{status: "success", ...data}`; `pending_confirmation` (HTTP 202) → `{status, request_id, ...data, meta}`; `denied` → 403 with `reason`. HTTP does not run the MCP fast-path poll; the client polls `/ops/pending`.
+**Write body:** `success` → `{status: "success", ...data}`; `pending_confirmation` (HTTP 202) → `{status, request_id, ...data, meta}`; `denied` → 403 with `reason`; `error` → `{status: "error", reason, failure_class}` (`reason` always present: the router's, else the class, else `operation_failed`). HTTP does not run the MCP fast-path poll; the client polls `/ops/pending`.
+
+**Error status (`http_common.refusal_http_status`, one table `REFUSAL_HTTP_STATUS` for file and generic capability routes):** `stale_base` / `mixed_newlines` 409, `invalid_range` / `edit_invalid` / `edit_validation_failed` 422, `s1_unavailable` / `hub_unavailable` / `hash_unavailable` 503, `unsupported_action` 400, anything else 500 (an unmapped failure is internal, never a silent 200). A request-model violation (e.g. `access_edit` with an empty `edits` list) is FastAPI 422 `{detail}`.
+
+**Channel differences** are declared, row by row, in `Gepetto/EC/contracts/transport_register.py` (R1–R34, each `CLOSED` / `INHERENT` / `DEBT` with its pinning test).
 
 **Header:** `X-Access-Client-Id: <client_id>` OR `X-Client-Id: <client_id>` (fallback)
 
-**Granular action mapping:** each endpoint passes its specific action (e.g. `list`, `read_preview`, `tree`, `search_content`, `write`, `edit`, `delete`) to `check_access()`. Read actions resolve against per-client `read_auto_approve`; write actions resolve against `write_auto_approve`.
+**Granular action mapping:** each endpoint routes its specific action (e.g. `list`, `read_preview`, `tree`, `search_content`, `write`, `edit`, `delete`) through the `OperationRouter`'s four steps (see Decision Flow).
+
+**Generated vs explicit (BL-165 AP-5):** on both adapters every tool is exactly once *generated* or *explicit*. Generated routes/handlers (14 per adapter) are built from the catalog manifest: HTTP `build_router()` adds one POST route per `http_endpoint` over its pinned request model (`STANDARD_REQUEST_MODELS`), MCP binds `handle_<action>`; both hand the validated arguments to `OperationRouter.route_capability`. Explicit handlers are adapter-local (`EXPLICIT_HANDLERS`, not the catalog `special` flag): MCP `access_edit`, `access_read_multi`, `access_poll`; HTTP `access_edit`, `access_read_multi` (poll is realized by the Ops GET bindings). Every MCP handler -- generated or explicit, wire or direct call -- validates its arguments through the tool's synthetic signature, so an out-of-bound direct call raises the same `ValidationError` FastMCP refuses a wire call with. The action's kind (`read` / `write`, from the M² `REGISTRY`) and its cluster (`file_access`, from the catalog manifest) select the client's grant `grants[cluster][kind]`, whose mode decides how it is authorized.
 
 #### Ops Endpoints (`/ops/*`)
 
@@ -84,8 +90,9 @@
 | `/ops/sessions/requests/approve` | POST | Ops authz | Approve session request → create session |
 | `/ops/sessions/requests/deny` | POST | Ops authz | Deny session request |
 | `/ops/sessions/self/poll` | GET | **Worker-self** (worker_authorized, NOT Ops authz) | Worker polls its OWN read-session status; anchor server-derived (Anti-IDOR) |
-| `/ops/clients` | GET | Ops authz | List all 7 governance slots |
-| `/ops/clients/{slot_id}` | PUT | Ops authz | Update read/write auto-approve flags |
+| `/ops/clients` | GET | Ops authz | List all 7 governance slots with their grants, plus the grant vocabulary (declared clusters/kinds, modes) |
+| `/ops/clients/{slot_id}/grants` | PUT | Ops authz | Set one grant `{cluster, kind, mode}` (400 on an undeclared pair or unknown mode) |
+| `/ops/clients/{slot_id}/grants/{cluster}/{kind}` | DELETE | Ops authz | Revoke one grant (idempotent; every slot's grants are revocable, `internal_0` included) |
 | `/ops/clients/{slot_id}/workspace_root` | PUT | Ops authz | Change per-client workspace root |
 | `/ops/clients/{slot_id}/workspace_root/preview` | POST | Ops authz | Preview side-effects of a workspace-root change |
 
@@ -103,16 +110,16 @@
 
 ## Read result contract
 
-Every read tool answers the same way on MCP and HTTP: the Router shapes one result, both adapters project it with `project_status_body` (`Gepetto/M2/flow/surface_projection.py`). Audit diagnostics are dropped unless `GEPETTO_MCP_DEBUG` is on for an MCP adapter.
+Every read tool answers the same way on MCP and HTTP: the Router shapes one result, both adapters project it with `project_status_body` (`Gepetto/M2/flow/surface_projection.py`). Audit diagnostics are dropped unless `GEPETTO_MCP_DEBUG` is on for an MCP adapter (the HTTP `access_edit` dry-run body included). The Router sets the requested `path` on every single-path read result that omits it (`operation_router._execute_read`), so neither adapter adds it.
 
 ### Per-tool result
 
 | Tool | Fields (besides `status`) | Reasons it can emit (tool stage) |
 |------|---------------------------|----------------------------------|
-| `access_read` | `content, lines_returned, total_lines, file_sha256` | `byte_limit` |
-| `access_read_preview` | `content, lines_returned, total_lines, file_sha256` (always `null`) | `line_window`, `byte_limit` |
-| `access_read_tail` | `content, lines_returned, total_lines, file_sha256` (always `null`) | `line_window`, `byte_limit` |
-| `access_read_range` | `content, lines_returned, total_lines, file_sha256` | `line_window`, `byte_limit` |
+| `access_read` | `content, lines_returned, total_lines, file_sha256, path` | `byte_limit` |
+| `access_read_preview` | `content, lines_returned, total_lines, file_sha256` (always `null`), `path` | `line_window`, `byte_limit` |
+| `access_read_tail` | `content, lines_returned, total_lines, file_sha256` (always `null`), `path` | `line_window`, `byte_limit` |
+| `access_read_range` | `content, lines_returned, total_lines, file_sha256, path` | `line_window`, `byte_limit` |
 | `access_read_multi` | `results[], total_requested, total_success`; each entry = `status`, `path` + the single-read body (`access_read_preview` body; with `full=true` the `access_read` body) or that path's failure body | none of its own; each entry carries its own `reduction` |
 | `access_list` | `path, files[{name, path, type, size}], directories[{name, path, type}], total_items, returned_items` | `entry_limit` |
 | `access_search_content` | `path, query, matches[{path, line_number, line_content, context_before, context_after}], match_count, files_searched, files_skipped, total_matches, total_matches_known` | `result_limit` |
@@ -184,7 +191,7 @@ Preview mode routes each path as `read_preview`. `full=true` runs a fail-fast ba
 ## State
 
 **DB:** SQLite `EC/file_service/data/access.db` (ACID, multi-process safe)  
-**Governance DB:** SQLite `MK/governance/data/governance.db` — single source of truth for client slots, identity, trust (read_auto_approve, write_auto_approve, workspace_root, governance_authorized, visible_in_ui).  
+**Governance DB:** SQLite `MK/governance/data/governance.db` — single source of truth for client slots, identity, capability grants (`grants`), workspace_root, governance_authorized, visible_in_ui.  
 **Sessions:** SQLite-backed in `access.db` (active sessions + workspace_root_revision)  
 **Session Requests:** SQLite-backed in `access.db` (pending approval requests from external clients)  
 **Pending Writes:** SQLite-backed in `access.db` (table `pending_writes`) + payload files (see below)  
@@ -198,7 +205,7 @@ Preview mode routes each path as `read_preview`. `full=true` runs a fail-fast ba
 - `pending_writes`: request_id, client_id, action, path, payload_hash, status (pending/approved/rejected/expired/executed/failed), resolved_at/by, result_json. State-machine integrity via SQL CHECK + transactional row-count.
 
 **SQLite Tables (governance.db) — owned by MK, read by S1:**
-- `clients`: slot_id, display_name, client_type, visible_in_ui, read_auto_approve, write_auto_approve, workspace_root, governance_authorized + identity columns. 7 fixed slots (`external_1..3`, `internal_0/2/3`).
+- `clients`: slot_id, display_name, client_type, visible_in_ui, grants (JSON `{cluster: {kind: mode}}`), workspace_root, governance_authorized + identity columns. 7 fixed slots (`external_1..3`, `internal_0/2/3`).
 - See MK Governance Fact Sheet for full schema and tooling (GovernanceTooling is the sole writer).
 
 ---
@@ -207,7 +214,7 @@ Preview mode routes each path as `read_preview`. `full=true` runs a fail-fast ba
 
 ### Clients (`MK/governance.db.clients`)
 
-Client slots are fixed (7 total) and live in `MK/governance/data/governance.db`. Per-slot configuration is mutable via `/ops/clients/{slot_id}` (PUT) for approval flags and `/ops/clients/{slot_id}/workspace_root` (PUT) for workspace root.
+Client slots are fixed (7 total) and live in `MK/governance/data/governance.db`. Per-slot configuration is mutable via `/ops/clients/{slot_id}/grants` (PUT / DELETE) for capability grants and `/ops/clients/{slot_id}/workspace_root` (PUT) for workspace root.
 
 | Slot ID | Type | Typical Use |
 |---------|------|-------------|
@@ -218,14 +225,13 @@ Client slots are fixed (7 total) and live in `MK/governance/data/governance.db`.
 | `internal_2` | `local_remote` | Spark LLMs (HTTP) |
 | `internal_3` | `local_remote` | Reserved (internal client) |
 
-Per-slot flags read from `governance.db.clients`:
-- `read_auto_approve` (bool) — if True, bypasses session gate for read operations
-- `write_auto_approve` (bool) — if True, write/append/edit/delete execute directly; otherwise pending_confirmation
+Per-slot governance read from `governance.db.clients`:
+- `grants` (`{cluster: {kind: mode}}`) — what the slot may do and how it is authorized. Mode `auto` = no approval step; `session` = an operator-approved read session; `confirmation` = each request is approved by an operator. An absent cluster/kind is "not granted" (`capability_not_granted`). Default for a new slot: `{"file_access": {"read": "session", "write": "confirmation"}}`
 - `workspace_root` (str, nullable) — per-client filesystem root; there is no global fallback root
 - `governance_authorized` (bool) — enables Ops endpoints (`/ops/*`) for this slot
 - `visible_in_ui` (bool) — controls visibility in Governance Panel
 
-Flags are mutated through `GovernanceTooling` (the sole writer for governance.db) — via the `/ops/clients/*` endpoints or the MK admin CLI. Changes apply to new operations only (INV-4).
+Grants and roots are mutated through `GovernanceTooling` (the sole writer for governance.db; `set_grant` / `revoke_grant`) — via the `/ops/clients/*` endpoints or the MK admin CLI. Changes apply to new operations only (INV-4).
 
 ### Configuration Sources
 
@@ -237,7 +243,7 @@ owner:
 |-------|-------|
 | Access host/port | typed `load_config().services.access`; source precedence remains base → local → registered ENV |
 | Client identity, auth, per-slot `workspace_root` | `governance.db` (`clients`, `client_bindings`) |
-| Session TTL (240 min) | `Gepetto.M2.identity.session_manager.SessionManager` default `timeout_minutes` |
+| Session TTL (240 min) | `Gepetto.M2.identity.session_manager.DEFAULT_SESSION_TIMEOUT_MINUTES` (the `SessionManager` `timeout_minutes` default) |
 | Confirmation timeout (60 min) | `Gepetto.M2.flow.confirmation_hub.DEFAULT_CONFIRMATION_TIMEOUT_MINUTES` |
 | Stale-approved grace (300 s) | `Gepetto.EC.file_service.pending_maintenance.DEFAULT_STALE_APPROVED_GRACE_SECONDS` |
 | Default traversal exclusions | `Gepetto.EC.contracts.domains.fileops.DEFAULT_EXCLUDED_DIRS` (Catalog default and all three walks derive from it) |
@@ -262,37 +268,23 @@ Ops routes (`/ops/*`) are mounted unconditionally. Authorization is enforced per
 ## Decision Flow
 
 ```
-Request → check_access(client_id, action, path)
-  ↓
-0. Per-client workspace_root resolution → NULL: denied (no_workspace_assigned)
-   Workspace boundary check → Outside root: denied
-  ↓
-0.5. Existence + Type check (BEFORE session gate!)
-     - read_preview/read_tail/read_range: require existing FILE
-     - list/tree: require existing DIRECTORY
-     - append: require existing FILE
-     - delete: require existing FILE
-     - edit: require existing FILE (+ dry_run bypasses write governance)
-     - If missing/wrong type: denied (NO session request created)
-  ↓
-1. Client exists? (governance.db.clients lookup via MKStore)
-   - Unknown slot_id: denied
-   - Unoccupied slot (display_name IS NULL): denied
-  ↓
-2. IF external + read operation → read_auto_approve check
-     - read_auto_approve=True: bypass session gate, continue
-     - read_auto_approve=False: session required?
-         - No session: session_required (creates session REQUEST in DB)
-         - Active session: refresh, continue
-  ↓
-3. IF write/append/edit/delete → write_auto_approve check
-     - write_auto_approve=True: allow (execute directly)
-     - write_auto_approve=False: pending_confirmation
-  ↓
-4. allow
+Request -> OperationRouter.route_capability(client_id, action, params, channel)
+           (file actions -> route_read / route_write; other actions -> generic route, auto grants only)
+  1. gate.precheck     M² CapabilityGate: identity, cluster/kind, grant mode
+  2. executor.prepare  EC FileActionExecutor: containment, existence/type
+  3. gate.authorize    M² CapabilityGate: session / confirmation / auto
+  4. executor.execute  EC FileActionExecutor (or the Hub stages a pending record)
 ```
 
-Decision flow uses a single governance source (governance.db via MKStore) for all per-client flags. There is no zone policy layer. Auto-approval is a binary per-slot decision; granularity per action is achieved through separate read/write flags.
+**1. Precheck (M² `CapabilityGate.precheck`).** The gate resolves the client from `governance.db` (unknown slot -> `unknown_client`, unoccupied slot -> `unoccupied_slot`, no root -> `no_workspace_assigned`), maps the action to its cluster (catalog manifest) and kind (`REGISTRY`), and looks up `grants[cluster][kind]`. No grant -> denied `capability_not_granted`. A two-path action (`move`) is only prechecked with both endpoints. Nothing is created or written in this step.
+
+**2. Prepare (EC `FileActionExecutor.prepare`).** The executor resolves the path(s) against the client's root from the precheck and checks containment, existence and type: outside the root -> `workspace_boundary_violation`, missing -> `file_not_found`, wrong type -> `is_directory` / `not_a_directory` / `not_a_file`; `move` checks both endpoints in one plan. A refusal here ends the request — in particular no session request is ever created for a path that would not be served (existence before the session gate).
+
+**3. Authorize (M² `CapabilityGate.authorize`).** The grant mode decides: `auto` -> a `Permit` (writes: `write_auto_approved`); `session` -> an active session is refreshed, otherwise a session request is created and the caller gets `session_required` (a recent operator denial answers `session_request_recently_denied`); `confirmation` -> `GatePending`. The Permit carries the client's current limits and root. The same gate re-enters for an operator approval (`PendingRef`), a read-session grant (`SessionGrantRef`) and every poll (`PollRef`, ownership first).
+
+**4. Execute (EC `FileActionExecutor.execute` / ConfirmationHub).** A `Permit` executes under its root and limits; `GatePending` stages the request in the ConfirmationHub (`pending_confirmation`, same record shape as before) and the operator's later approval re-authorizes through the gate before the `WriteExecutor` runs it, after the drift-gate compared the request's root with the gate's current one. `read_multi` runs one precheck and one authorize for the batch and steps 2/4 per path.
+
+There is a single decision path (the gate) and a single execution seam (the `file_access` executor registry, required at composition). `access_service.py` holds facts and orchestration only.
 
 ---
 
@@ -306,11 +298,12 @@ Decision flow uses a single governance source (governance.db via MKStore) for al
 
 ## Invariants
 
-- `check_access(client_id, action, path)` MUST be deterministic given the inputs and governance.db state
-- Session gate MUST apply only to external clients + read operations with `read_auto_approve=False`; MUST NOT affect write operations
-- Per-slot flags (`read_auto_approve`, `write_auto_approve`, `workspace_root`) are read from `governance.db.clients` on every `check_access`
-- Existence checks MUST occur BEFORE session gate (prevents spurious session requests)
-- Write/append/edit/delete with `write_auto_approve=False` MUST produce pending_confirmation; with `write_auto_approve=True` MUST execute directly
+- Every routed action MUST pass `gate.precheck` -> `prepare` -> `gate.authorize` -> `execute`; the decision MUST be deterministic given the inputs and governance.db/access.db state
+- The session gate MUST apply only to a kind granted in `session` mode; it MUST NOT affect a kind granted `auto` or `confirmation`
+- Per-slot grants and `workspace_root` are read from `governance.db.clients` on every request (precheck and again at authorize)
+- Containment/existence checks (prepare) MUST occur BEFORE authorize (prevents spurious session requests)
+- A write kind granted `confirmation` MUST produce pending_confirmation; granted `auto` MUST execute directly; not granted MUST be denied `capability_not_granted`
+- An operator approval, a read-session grant and a poll MUST re-enter the gate (`PendingRef` / `SessionGrantRef` / `PollRef`)
 - Workspace root change via `/ops/clients/{slot_id}/workspace_root` MUST scope side-effects to that slot only: increment root_revision, revoke that slot's session, reject that slot's pending writes, cancel that slot's pending session request
 - Per-client `workspace_root` has no global fallback; there is no service-wide root
 - `GovernanceTooling` MUST be the sole writer to `governance.db`; all other code (including S1) reads via `MKStore`
@@ -329,8 +322,9 @@ Decision flow uses a single governance source (governance.db via MKStore) for al
 
 ## Gotchas
 
-- **External reads gated by `read_auto_approve`** → If False, first request creates session REQUEST → governance-authorized operator approves via `/ops/sessions/requests/approve` → Session active
-- **Writes gated by `write_auto_approve`** → If False, write/append/edit/delete go through ConfirmationHub regardless of channel (MCP or HTTP)
+- **Reads granted in `session` mode** → first request creates a session REQUEST → governance-authorized operator approves via `/ops/sessions/requests/approve` (re-checked by the gate) → Session active
+- **Writes granted in `confirmation` mode** → write/append/edit/delete go through ConfirmationHub regardless of channel (MCP or HTTP); the approval re-authorizes through the gate, so a grant revoked meanwhile rejects the request (`capability_not_granted`)
+- **Not granted ≠ needs approval** → a missing grant is a denial (`capability_not_granted`), never a pending request
 - **Edit dry_run is free** → No confirmation needed, returns diff preview
 - **Delete is files only** → Directory delete = denied
 - **Per-slot `workspace_root` scoping** → Each slot has its own root; there is no global fallback root
@@ -366,22 +360,23 @@ Plan-bound gates and basetemp authority: master.md §6.
 
 ```
 Gepetto/EC/file_service/                # S1: File Operations
-├── access_service.py                   # Core + Gatekeeper (check_access)
+├── access_service.py                   # Composition: stores, Hub, FileOperations, WriteExecutor, file_access registry (facts only)
+├── file_action_executor.py             # FileActionExecutor: prepare (containment) + execute; registry builder
 ├── file_ops.py                         # File operations + limits + edit logic + reduction events
 ├── bounds.py                           # Catalog bounds re-export + process-boundary safety ceilings
 ├── write_executor.py                   # Write/append/edit/delete execution
 ├── adapters/
-│   ├── mcp_adapter.py                  # MCP stdio (FastMCP) — 17 tools
+│   ├── mcp_adapter.py                  # MCP stdio (FastMCP) — 17 tools (14 generated, 3 explicit)
 │   ├── http_adapter.py                 # FastAPI (port 8100) — app + middleware
-│   ├── http_common.py                  # Shared HTTP helpers (extract_client_id, decision_to_http, ops authz, routed → HTTP)
+│   ├── http_common.py                  # Shared HTTP helpers (extract_client_id, gate-backed identity/ops authz, routed → HTTP)
 │   ├── http_deps.py                    # FastAPI dependency injection
-│   ├── http_endpoints_fileops.py       # /access_* endpoints (16)
+│   ├── http_endpoints_fileops.py       # /access_* endpoints (16: 14 generated, 2 explicit)
 │   ├── http_endpoints_ops_pending.py   # /ops/pending/* (4 endpoints)
 │   ├── http_endpoints_ops_sessions.py  # /ops/sessions/* (6 endpoints, incl. worker-self /self/poll)
-│   └── http_endpoints_ops_clients.py   # /ops/clients/* (4 endpoints incl. workspace_root + preview)
+│   └── http_endpoints_ops_clients.py   # /ops/clients/* (5 endpoints: list, grant set/revoke, workspace_root + preview)
 ├── dtos/
 │   └── ui/
-│       ├── governance.py               # GovernanceClientDTO + 5 response wrappers for /ops/clients/*
+│       ├── governance.py               # GovernanceClientDTO + GrantVocabularyDTO + GrantChangeEcho + response wrappers for /ops/clients/*
 │       └── sessions.py                 # PendingRequestDTO + ActiveSessionDTO + 11 response wrappers for /ops/pending/* and /ops/sessions/*
 ├── config/
 │   └── claude_desktop_mcp.json.template

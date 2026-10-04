@@ -15,9 +15,10 @@ import asyncio
 import json
 import logging
 import sqlite3
+from collections.abc import Mapping
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Sequence, TypeVar
+from typing import Any, Sequence, TypeVar
 
 import httpx2
 import uvicorn
@@ -58,7 +59,9 @@ from Gepetto.M2.dtos.ui import (
     WorkerModelDTO,
 )
 from Gepetto.M2.dtos.ui.execute import transport_error_status
+from Gepetto.M2.flow.operation_router import catalog_descriptors
 from Gepetto.M2.flow.stores.sqlite_result_store import SQLiteResultStore
+from Gepetto.M2.policy.capability_gate import CapabilityProjection
 
 from .flow.execution_router import (
     check_s5_available,
@@ -68,7 +71,11 @@ from .flow.execution_router import (
     forward_to_s5,
     normalize_s2_response,
 )
-from .policy.governance_bundle import resolve_context_limit
+from .policy.governance_bundle import (
+    WORKER_CHANNEL,
+    WORKER_CLIENT_ID,
+    resolve_context_limit,
+)
 
 logging.basicConfig(
     level=logging.INFO,
@@ -92,7 +99,7 @@ MK_POLICIES_DIR = Path(__file__).parent.parent / "MK" / "policies"
 
 
 def load_worker_policy(policies_dir: Path | None = None) -> dict:
-    """Load worker_policy.yaml — safety limits, stagnation thresholds, tool permissions."""
+    """Load worker_policy.yaml — safety limits, stagnation thresholds, loop policy."""
     path = (policies_dir or MK_POLICIES_DIR) / "worker_policy.yaml"
     if not path.exists():
         logger.warning("worker_policy.yaml not found: %s", path)
@@ -100,6 +107,45 @@ def load_worker_policy(policies_dir: Path | None = None) -> dict:
     with open(path, encoding="utf-8") as f:
         raw = strict_safe_load(f)
     return raw.get("worker_policy", {})
+
+
+# The catalog side of the Worker projection: fixed for the process (the
+# catalog is code); the grant side is read per task.
+_CATALOG_DESCRIPTORS = catalog_descriptors()
+
+
+def _descriptors(manifest: Mapping[str, Any] | None) -> Mapping[str, Any]:
+    return _CATALOG_DESCRIPTORS if manifest is None else catalog_descriptors(manifest)
+
+
+def worker_channel_tools(manifest: Mapping[str, Any] | None = None) -> list[str]:
+    """Every tool the catalog declares for the Worker channel, in catalog
+    order: the maximal Worker projection a client's grants can reach.
+    ``manifest`` defaults to the production catalog."""
+    return [
+        cap_id for cap_id, desc in _descriptors(manifest).items()
+        if WORKER_CHANNEL in desc.channels
+    ]
+
+
+def _resolve_worker_tools(
+    manifest: Mapping[str, Any] | None = None,
+    *,
+    action_kinds: Mapping[str, Mapping[str, str]] | None = None,
+) -> list[str]:
+    """The Worker client's tool projection for THIS task (BL-165 AP-4, AC2b):
+    its grants read from MK now, through the service's uncached store -- so a
+    revoked grant leaves the next task's tools without a restart. Decides no
+    call; S1's gate still decides every tool call (`cluster_not_granted`).
+    ``manifest`` / ``action_kinds`` default to the production catalog and its
+    derived kind map (a test copy passes both)."""
+    projection = CapabilityProjection(
+        caller_gate.governance_store(), _descriptors(manifest), action_kinds=action_kinds,
+    )
+    return [
+        desc.capability_id
+        for desc in projection.resolve_capabilities(WORKER_CLIENT_ID, WORKER_CHANNEL)
+    ]
 
 
 def load_worker_instructions(policies_dir: Path | None = None) -> dict:
@@ -649,6 +695,7 @@ async def execute(
                 s0_instance=instance,
                 worker_policy=app.state.worker_policy,
                 s5_online=s5_online,
+                worker_tools=_resolve_worker_tools,
             )
 
             # Prepare S5 data (store still needed to resolve LLM endpoint)

@@ -44,8 +44,12 @@ OWNER_BOUNDARY_SHAPE: dict[str, tuple[int, bool]] = {
     # blocking AND peer Families (`test_s1_catalog.py::TestS1Completeness
     # Partition`). The count stays 18: `cross.capability_manifest` merged into
     # `shared.tool_catalog_contract`, `s1.package_surface` joined.
-    "S1": (18, True),
-    "M2": (34, True),
+    # 18 -> 19 at BL-165 AP-3 WO-3-C: `s1.file_action_executor` joined (PL
+    # ruling, membership only); `complete` untouched.
+    "S1": (19, True),
+    # 34 -> 35 at BL-165 AP-3 WO-3-D1: `m2.capability_gate`; `complete`
+    # untouched.
+    "M2": (35, True),
     # 27 -> 28 at BL-161 AP-1b for `dev.dev_binary_channel`. Growth of the
     # blocking set is the expected direction; `complete` is the half that may
     # not move, and it has not. 28 -> 27 at BL-147 AP-2: `dev.child_sequencing`

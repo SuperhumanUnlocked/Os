@@ -345,3 +345,38 @@ class TestSummaryExtraction:
         row = rb.summarize_task(TASK_B1, aborted, 200, "c", 46000)
         assert row["outcome"] == "approval_timeout"
         assert "45s" in row["worker_error"]
+
+
+class TestWriteGrantPrecondition:
+    """``check_write_grant``: B8/B9/B10 need file_access.write == auto."""
+
+    @pytest.fixture
+    def db(self, tmp_path):
+        from Gepetto.MK.governance.testing import (
+            SlotActivation,
+            provision_test_governance_db,
+        )
+        return provision_test_governance_db(tmp_path, activate=[
+            SlotActivation(slot="internal_2", display_name="Spark",
+                           grants={"file_access": {"write": "auto"}}),
+            SlotActivation(slot="external_1", display_name="Claude"),
+        ])
+
+    def test_auto_write_passes(self, db):
+        rb.check_write_grant("internal_2", db=db)
+
+    def test_default_confirmation_fails(self, db):
+        with pytest.raises(rb.PreconditionFailed, match="file_access.write=confirmation"):
+            rb.check_write_grant("external_1", db=db)
+
+    def test_revoked_write_fails(self, db):
+        from Gepetto.MK.governance.tooling import GovernanceTooling
+        GovernanceTooling(db).revoke_grant("internal_2", "file_access", "write", actor="t")
+        with pytest.raises(rb.PreconditionFailed, match="file_access.write=not granted"):
+            rb.check_write_grant("internal_2", db=db)
+
+    def test_unknown_client_and_missing_db_fail(self, db, tmp_path):
+        with pytest.raises(rb.PreconditionFailed, match="not found"):
+            rb.check_write_grant("internal_9", db=db)
+        with pytest.raises(rb.PreconditionFailed, match="governance DB not found"):
+            rb.check_write_grant("internal_2", db=tmp_path / "absent.db")

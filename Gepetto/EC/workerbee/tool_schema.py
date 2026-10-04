@@ -12,6 +12,7 @@ Rules:
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from Gepetto.EC.contracts.capability_manifest import write_tool_names
@@ -28,8 +29,8 @@ ALL_TOOL_NAMES: list[str] = sorted(CANONICAL_TOOLS.keys())
 #
 # Intersected with THIS channel's tools (BL-084 AP-1). mcp_hint is a property of
 # a tool, not of a channel, so write_tool_names() answers for every tool the
-# catalog declares -- including MCP-only ones like access_edit_range, which the
-# worker has no grant for and can never call. The only consumer is worker_loop's
+# catalog declares -- including tools outside the WORKER channel, which the
+# worker can never call. The only consumer is worker_loop's
 # per-task write-ops counter, which can only ever count tools in CANONICAL_TOOLS,
 # so a name outside it is unreachable surface rather than a budget. Restricting
 # here keeps mcp_hint the single source of WHAT is mutating while letting the
@@ -56,13 +57,19 @@ _PROJECTED_FACET_KEYWORDS: tuple[str, ...] = (
 )
 
 
-def format_openai_tools(tool_names: list[str] | None = None) -> list[dict[str, Any]]:
+def format_openai_tools(
+    tool_names: list[str] | None = None,
+    *,
+    tools: Mapping[str, dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
     """Convert canonical tools to OpenAI Function Calling format. tool_names
     filters to a subset (None = all); governance fields are excluded — only
-    LLM-visible params appear."""
-    source = CANONICAL_TOOLS
+    LLM-visible params appear. ``tools`` defaults to CANONICAL_TOOLS; a test
+    copy (``worker_canonical(catalog)``) is passed explicitly."""
+    table = CANONICAL_TOOLS if tools is None else tools
+    source = table
     if tool_names is not None:
-        source = {k: v for k, v in CANONICAL_TOOLS.items() if k in tool_names}
+        source = {k: v for k, v in table.items() if k in tool_names}
 
     result: list[dict[str, Any]] = []
     for name, defn in source.items():
@@ -95,10 +102,14 @@ def format_openai_tools(tool_names: list[str] | None = None) -> list[dict[str, A
     return result
 
 
-def get_http_endpoint(tool_name: str) -> tuple[str, str] | tuple[None, None]:
+def get_http_endpoint(
+    tool_name: str,
+    tools: Mapping[str, dict[str, Any]] | None = None,
+) -> tuple[str, str] | tuple[None, None]:
     """HTTP endpoint (path, method) for executing a tool against S1, e.g.
-    ("/access_list", "POST"), or (None, None) if the tool is unknown."""
-    defn = CANONICAL_TOOLS.get(tool_name)
+    ("/access_list", "POST"), or (None, None) if the tool is unknown.
+    ``tools`` defaults to CANONICAL_TOOLS."""
+    defn = (CANONICAL_TOOLS if tools is None else tools).get(tool_name)
     if defn is None:
         return None, None
     return defn["http_endpoint"], defn["http_method"]

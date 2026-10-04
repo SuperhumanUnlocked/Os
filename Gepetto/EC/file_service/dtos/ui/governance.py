@@ -2,9 +2,27 @@
 and the workspace-root change preview.
 """
 
-from typing import List, Literal, Optional
+from datetime import timedelta
+from typing import Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, computed_field
+
+
+def session_ttl_text(validity: timedelta) -> str:
+    """Human-readable session validity for ``GovernanceClientListResponse``.
+
+    Whole minutes, largest unit first: ``4 hours``, ``1 hour 30 minutes``,
+    ``45 minutes``. The value is whatever the caller passes -- the endpoint
+    hands in the issuing ``SessionManager.timeout_delta``, so the UI never
+    states a validity of its own.
+    """
+    hours, minutes = divmod(int(validity.total_seconds()) // 60, 60)
+    parts = []
+    if hours:
+        parts.append(f"{hours} hour{'' if hours == 1 else 's'}")
+    if minutes or not parts:
+        parts.append(f"{minutes} minute{'' if minutes == 1 else 's'}")
+    return " ".join(parts)
 
 
 class GovernanceClientDTO(BaseModel):
@@ -25,6 +43,11 @@ class GovernanceClientDTO(BaseModel):
     it is a system client (e.g. ``internal_0`` Gepetto UI) or a
     placeholder (e.g. ``external_2`` ChatGPT not yet activated). The UI
     filters with ``is_bound && visible_in_ui``.
+
+    ``grants`` is the client's capability grants (BL-165, concept D2):
+    ``{cluster: {kind: mode}}``, mode one of ``auto`` / ``session`` /
+    ``confirmation``. An absent cluster or kind means "not granted". What can
+    be granted at all is the list response's ``grant_vocabulary``.
     """
 
     model_config = ConfigDict(
@@ -36,8 +59,9 @@ class GovernanceClientDTO(BaseModel):
                     "client_type": "external",
                     "is_bound": True,
                     "visible_in_ui": True,
-                    "read_auto_approve": True,
-                    "write_auto_approve": False,
+                    "grants": {
+                        "file_access": {"read": "auto", "write": "confirmation"}
+                    },
                     "workspace_root": "D:\\Lab",
                 },
                 {
@@ -46,8 +70,9 @@ class GovernanceClientDTO(BaseModel):
                     "client_type": "external",
                     "is_bound": False,
                     "visible_in_ui": True,
-                    "read_auto_approve": False,
-                    "write_auto_approve": False,
+                    "grants": {
+                        "file_access": {"read": "session", "write": "confirmation"}
+                    },
                     "workspace_root": None,
                 },
             ]
@@ -58,8 +83,7 @@ class GovernanceClientDTO(BaseModel):
     display_name: Optional[str]
     client_type: str
     visible_in_ui: bool
-    read_auto_approve: bool
-    write_auto_approve: bool
+    grants: Dict[str, Dict[str, str]]
     workspace_root: Optional[str]
 
     @computed_field  # type: ignore[prop-decorator]
@@ -127,22 +151,41 @@ class WorkspaceRootChangePreviewDTO(BaseModel):
     affected_pending_request_ids: List[str]
 
 
-# All six DTOs use ``extra="forbid"`` to fail loud on Domain->DTO drift.
+# Every DTO below uses ``extra="forbid"`` to fail loud on Domain->DTO drift.
 
 
-class GovernanceClientUpdateEcho(BaseModel):
-    """Echo of the fields applied by PUT /ops/clients/{slot_id}.
+class GrantVocabularyDTO(BaseModel):
+    """What an operator can grant (concept D2/D5), from the capability gate's
+    declarations: every declared cluster with its action kinds, and the grant
+    modes in display order. The UI renders one group per cluster and one mode
+    selector per kind from this alone, so a newly declared cluster appears
+    without a UI change."""
 
-    Mirrors the request payload (`UpdateClientSettingsRequest`) — both
-    fields optional, both always present in the response (None when
-    not supplied). The endpoint enforces ``at least one not None``
-    via a 400 before reaching this echo.
-    """
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra={
+            "examples": [
+                {
+                    "clusters": {"file_access": ["read", "write"]},
+                    "modes": ["auto", "session", "confirmation"],
+                }
+            ]
+        },
+    )
+
+    clusters: Dict[str, List[str]]
+    modes: List[str]
+
+
+class GrantChangeEcho(BaseModel):
+    """Echo of one grant change: the pair, and the mode set (``None`` on a
+    revoke)."""
 
     model_config = ConfigDict(extra="forbid")
 
-    read_auto_approve: Optional[bool] = None
-    write_auto_approve: Optional[bool] = None
+    cluster: str
+    kind: str
+    mode: Optional[str] = None
 
 
 class WorkspaceRootChangeResult(BaseModel):
@@ -171,32 +214,56 @@ class WorkspaceRootChangeResult(BaseModel):
 
 
 class GovernanceClientListResponse(BaseModel):
-    """Response shape for GET /ops/clients."""
+    """Response shape for GET /ops/clients: every slot plus the grant
+    vocabulary the UI renders the per-cluster groups from.
+
+    ``session_ttl`` is how long an operator-approved session stays valid,
+    human-readable (``session_ttl_text``), read from the SessionManager that
+    issues the sessions. The UI interpolates it into the grant-mode
+    explanation and never states a validity of its own."""
 
     model_config = ConfigDict(extra="forbid")
 
     status: Literal["success"]
     clients: List[GovernanceClientDTO]
+    grant_vocabulary: GrantVocabularyDTO
+    session_ttl: str
 
 
-class GovernanceClientUpdateResponse(BaseModel):
-    """Response shape for PUT /ops/clients/{slot_id}.
+class GovernanceGrantUpdateResponse(BaseModel):
+    """Response shape for PUT /ops/clients/{slot_id}/grants (one grant set).
 
-    ``pending_remaining_manual``: the count of that
-    client's still-pending write requests at the moment of the flip. Populated
-    ONLY when the update flips ``write_auto_approve`` ON — it exists to close
-    the "feels inert" gap by telling the operator that flipping auto-approve on
-    did NOT bulk-execute the queued requests (they remain manual; auto-approve
-    applies to new requests only). ``None`` on write-OFF and read-only changes.
-    The flip itself never touches those pending rows (birth-gate only).
+    ``grants`` is the slot's full grant map after the change.
+    ``pending_remaining_manual``: the count of that client's still-pending
+    write requests when a ``write`` kind is set to ``auto``. A grant change is
+    a birth-gate change and never touches those rows (they stay manual; the
+    new mode applies to new requests only) -- the count tells the operator so.
+    ``None`` for every other change.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     status: Literal["success"]
     slot_id: str
-    updated: GovernanceClientUpdateEcho
+    updated: GrantChangeEcho
+    grants: Dict[str, Dict[str, str]]
     pending_remaining_manual: Optional[int] = None
+
+
+class GovernanceGrantRevokeResponse(BaseModel):
+    """Response shape for DELETE /ops/clients/{slot_id}/grants/{cluster}/{kind}.
+
+    ``revoked`` is ``False`` when the pair was not granted (idempotent: no
+    write, no audit stamp); ``grants`` is the slot's grant map afterwards.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal["success"]
+    slot_id: str
+    updated: GrantChangeEcho
+    revoked: bool
+    grants: Dict[str, Dict[str, str]]
 
 
 class WorkspaceRootChangeResponse(BaseModel):

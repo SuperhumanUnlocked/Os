@@ -120,7 +120,7 @@ class TestEnvOverride:
 
 # === BL-149 AP-3: MK policy files are read strictly ===
 
-def test_worker_policy_refuses_a_duplicate_tool_permission_block(tmp_path):
+def test_worker_policy_refuses_a_duplicate_policy_block(tmp_path):
     """Owner semantics: raise. M2 reads MK policy and validates none of it.
 
     Every consumer in `M2.policy.worker_policy` is a `.get()` with a code
@@ -130,22 +130,18 @@ def test_worker_policy_refuses_a_duplicate_tool_permission_block(tmp_path):
     """
     (tmp_path / "worker_policy.yaml").write_text(
         "worker_policy:\n"
-        "  tool_permissions:\n"
-        "    internal_2:\n"
-        "      allowed_tools: [access_read]\n"
-        "  tool_permissions:\n"
-        "    internal_2:\n"
-        "      allowed_tools: [access_read, access_delete]\n",
+        "  safety_limits:\n"
+        "    max_turns: 15\n"
+        "  safety_limits:\n"
+        "    max_turns: 99\n",
         encoding="utf-8",
     )
 
-    # The old behaviour: the wider allowlist wins, silently.
+    # The old behaviour: the wider limit wins, silently.
     silent = yaml.safe_load((tmp_path / "worker_policy.yaml").read_text(encoding="utf-8"))
-    assert silent["worker_policy"]["tool_permissions"]["internal_2"]["allowed_tools"] == [
-        "access_read", "access_delete",
-    ]
+    assert silent["worker_policy"]["safety_limits"]["max_turns"] == 99
 
-    with pytest.raises(ConstructorError, match="duplicate key 'tool_permissions'"):
+    with pytest.raises(ConstructorError, match="duplicate key 'safety_limits'"):
         load_worker_policy(policies_dir=tmp_path)
 
 

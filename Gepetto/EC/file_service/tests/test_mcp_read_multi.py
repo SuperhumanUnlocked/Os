@@ -1,5 +1,8 @@
 from unittest.mock import patch
 
+import pydantic
+import pytest
+
 from Gepetto.EC.file_service import bounds
 
 from .conftest import create_session
@@ -64,14 +67,15 @@ class TestMCPReadMulti:
     def test_read_multi_empty_list(self, mcp_adapter):
         """Empty paths list is rejected by the per-call paths bound (PATHS_LEN
         lower bound is 1), symmetric with the HTTP ReadMultiRequest min_length.
-        Rejection happens at the adapter boundary, before any routing.
+        Rejection happens at the adapter boundary, before any routing: the
+        argument validation refuses the call (BL-165 AP-5).
         """
         create_session(mcp_adapter)
 
-        result = mcp_adapter.handle_read_multi([])
+        with pytest.raises(pydantic.ValidationError) as excinfo:
+            mcp_adapter.handle_read_multi([])
 
-        assert result['status'] == 'error'
-        assert 'paths' in result['message']
+        assert any("paths" in err["loc"] for err in excinfo.value.errors())
 
     @patch('time.sleep')
     def test_read_multi_session_required(self, mock_sleep, mcp_adapter):

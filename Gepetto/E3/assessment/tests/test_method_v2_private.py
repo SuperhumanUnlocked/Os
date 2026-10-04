@@ -156,6 +156,15 @@ def retry_ids(events):
     assert result["status"] == "success", result
 
 
+def test_repository_provisions_auto_file_access(repo):
+    """The assessor slot gets file_access read+write auto (BL-165 grants)."""
+    from Gepetto.MK.governance.store import MKStore
+    client = MKStore(repo.root / "governance.db").get_client("internal_2")
+    assert {k: dict(v) for k, v in client.grants.items()} == {
+        "file_access": {"read": "auto", "write": "auto"}}
+    assert client.worker_authorized is True
+
+
 def test_real_file_tools_and_boundary(repo):
     from Gepetto.EC.workerbee.tool_schema import format_openai_tools
     task = repo.task

@@ -37,12 +37,12 @@ class _Spy:
 
 
 def _mcp_properties() -> dict[str, dict]:
-    tools = mcp_adapter.register_tools(FastMCP("conformance"), _Spy())
+    tools = mcp_adapter.register_tools(FastMCP("conformance"), _Spy(), mcp_adapter.channel_tools())
     return {t.name: t.parameters.get("properties", {}) for t in tools}
 
 
 def _mcp_required() -> dict[str, list]:
-    tools = mcp_adapter.register_tools(FastMCP("conformance"), _Spy())
+    tools = mcp_adapter.register_tools(FastMCP("conformance"), _Spy(), mcp_adapter.channel_tools())
     return {t.name: t.parameters.get("required", []) for t in tools}
 
 
@@ -302,12 +302,21 @@ def test_enforced_bound_is_one_object_from_contract_to_runtime(
     assert getattr(bounds, constraint)[1] is declared.maximum
 
 
+def _mcp_constraint(tool: str, param: str, keyword: str):
+    """The constraint object the MCP runtime validates with: since BL-165 AP-5
+    every MCP handler (direct or wire) validates through the synthetic
+    signature built from the manifest's mcp_signature, so the enforced value is
+    the manifest param's constraint, not an adapter-local copy."""
+    (mp,) = [p for p in mcp_adapter.MANIFEST[tool].mcp_signature if p.name == param]
+    return mp.constraints[keyword]
+
+
 def test_query_length_bound_is_one_object_to_both_runtimes() -> None:
     from Gepetto.EC.file_service.adapters import http_endpoints_fileops as http
 
     declared = fileops.constraint("QUERY_LEN").minimum
     assert _param_schema("access_search_content", "query")["minLength"] is declared
-    assert mcp_adapter._QUERY_MIN_LEN is declared
+    assert _mcp_constraint("access_search_content", "query", "minLength") is declared
     assert http._QUERY_MIN_LEN is declared
 
 
@@ -316,7 +325,7 @@ def test_enum_is_one_object_to_both_runtimes() -> None:
 
     declared = fileops.FIND_TYPE.values
     assert _param_schema("access_find", "type")["enum"] is declared
-    assert mcp_adapter._FIND_TYPE_VALUES is declared
+    assert _mcp_constraint("access_find", "type", "enum") is declared
     assert http.FIND_TYPE_VALUES is declared
 
 
@@ -346,7 +355,7 @@ def _rebuilt_mcp_properties() -> dict[str, dict]:
     mcp = FastMCP("varied")
     tools = [
         mcp_adapter.register_capability(
-            mcp, cap, lambda **kw: {}, mcp_adapter._catalog_meta(name)
+            mcp, cap, lambda **kw: {}, mcp_adapter._catalog_meta(cap)
         )
         for name, cap in manifest.items()
     ]
@@ -528,7 +537,8 @@ def test_omitted_facet_is_declared_nowhere_and_emitted_nowhere(facet_name) -> No
 
 
 # ---------------------------------------------------------------------------
-# T2 -- failure emission joins the matrix (27 x 2)
+# T2 -- failure emission joins the matrix (27 x 2; BL-165 AP-3 added
+# capability_not_granted and retired the limits-service transient)
 # ---------------------------------------------------------------------------
 
 

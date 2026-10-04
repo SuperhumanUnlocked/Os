@@ -83,12 +83,15 @@ def _ri_chat_only(**overrides) -> RuntimeInstance:
 
 WORKER_POLICY = {
     "safety_limits": {"max_turns": 15, "max_single_tool_result_chars": 12000},
-    "tool_permissions": {
-        "internal_2": {
-            "allowed_tools": ["access_list", "access_tree"],
-        },
-    },
 }
+
+# The Worker client's projection for one task (BL-165 AP-4: from MK grants).
+WORKER_TOOLS = ["access_list", "access_tree"]
+
+
+def _tools() -> list[str]:
+    return list(WORKER_TOOLS)
+
 
 WORKER_INSTRUCTIONS = {
     "version": "1.0.0",
@@ -121,18 +124,18 @@ def client():
 class TestDecideRouteWorker:
 
     def test_worker_capable_routes_to_s5(self):
-        decision = decide_route(_ri_worker(), WORKER_POLICY, s5_online=True)
+        decision = decide_route(_ri_worker(), WORKER_POLICY, s5_online=True, worker_tools=_tools)
         assert decision.target == "s5"
         assert decision.bundle is not None
 
     def test_bundle_has_profile_permissions_limits(self):
-        decision = decide_route(_ri_worker(), WORKER_POLICY, s5_online=True)
+        decision = decide_route(_ri_worker(), WORKER_POLICY, s5_online=True, worker_tools=_tools)
         assert "profile" in decision.bundle
         assert "permissions" in decision.bundle
         assert "limits" in decision.bundle
         assert decision.bundle["profile"]["model_id"] == "nvidia/Qwen3-8B-NVFP4"
         assert decision.bundle["profile"]["max_tokens"] == 4096
-        assert "access_list" in decision.bundle["permissions"]["allowed_tools"]
+        assert decision.bundle["permissions"]["allowed_tools"] == WORKER_TOOLS
         assert decision.bundle["limits"]["max_turns"] == 15
 
     def test_bundle_assembly_none_is_error(self):
@@ -142,10 +145,31 @@ class TestDecideRouteWorker:
             "Gepetto.M2.flow.execution_router.assemble_governance_bundle",
             return_value=None,
         ):
-            decision = decide_route(inst, WORKER_POLICY, s5_online=True)
+            decision = decide_route(inst, WORKER_POLICY, s5_online=True, worker_tools=_tools)
         assert decision.target == "error"
         assert inst.model_id in decision.reason
         assert decision.bundle is None
+
+    def test_unreadable_projection_fails_the_bundle_closed(self):
+        """BL-165 AP-4: no grants readable -> no tools invented, no worker run."""
+        def _unreadable():
+            raise OSError("governance.db unavailable")
+
+        inst = _ri_worker()
+        decision = decide_route(inst, WORKER_POLICY, s5_online=True, worker_tools=_unreadable)
+        assert decision.target == "error"
+        assert inst.model_id in decision.reason
+        assert decision.bundle is None
+
+    def test_chat_route_reads_no_projection(self):
+        """The projection is resolved for an S5 route only."""
+        def _must_not_run():
+            raise AssertionError("projection read on a chat route")
+
+        decision = decide_route(
+            _ri_chat_only(), WORKER_POLICY, s5_online=True, worker_tools=_must_not_run,
+        )
+        assert decision.target == "s2"
 
 
 # ============================================================================
@@ -158,25 +182,25 @@ class TestDecideRouteWorkerCapableFalse:
     def test_worker_capable_false_routes_to_s2(self):
         """worker_capable=False → chat path."""
         inst = _ri_worker(worker_capable=False)
-        decision = decide_route(inst, WORKER_POLICY, s5_online=False)
+        decision = decide_route(inst, WORKER_POLICY, s5_online=False, worker_tools=_tools)
         assert decision.target == "s2"
         assert "worker_capable=False" in decision.reason
 
     def test_paused_model_routes_to_s2(self):
         inst = _ri_worker(worker_status="paused")
-        decision = decide_route(inst, WORKER_POLICY, s5_online=False)
+        decision = decide_route(inst, WORKER_POLICY, s5_online=False, worker_tools=_tools)
         assert decision.target == "s2"
         assert "paused" in decision.reason
 
     def test_ollama_routes_to_s2(self):
         """Ollama → chat path, never worker."""
-        decision = decide_route(_ri_chat_only(), WORKER_POLICY, s5_online=True)
+        decision = decide_route(_ri_chat_only(), WORKER_POLICY, s5_online=True, worker_tools=_tools)
         assert decision.target == "s2"
         assert "Ollama" in decision.reason or "ollama" in decision.reason.lower()
 
     def test_no_running_instance_is_error(self):
         """No running instance → error (not silent S2 fallback)."""
-        decision = decide_route(None, WORKER_POLICY, s5_online=False)
+        decision = decide_route(None, WORKER_POLICY, s5_online=False, worker_tools=_tools)
         assert decision.target == "error"
         assert "no Heavy instance" in decision.reason
 
@@ -189,7 +213,7 @@ class TestDecideRouteWorkerCapableFalse:
 class TestDecideRouteS5Unavailable:
 
     def test_worker_s5_down_is_error(self):
-        decision = decide_route(_ri_worker(), WORKER_POLICY, s5_online=False)
+        decision = decide_route(_ri_worker(), WORKER_POLICY, s5_online=False, worker_tools=_tools)
         assert decision.target == "error"
         assert "worker_unavailable" in decision.reason
 
@@ -480,15 +504,15 @@ class TestGovernanceBundleContent:
 
     def test_bundle_capabilities_are_semantic(self):
         """Bundle capabilities should be ['chat', 'worker'], not raw S0 keys."""
-        decision = decide_route(_ri_worker(), WORKER_POLICY, s5_online=True)
+        decision = decide_route(_ri_worker(), WORKER_POLICY, s5_online=True, worker_tools=_tools)
         assert decision.bundle["profile"]["capabilities"] == ["chat", "worker"]
 
     def test_bundle_status_from_governance(self):
-        decision = decide_route(_ri_worker(), WORKER_POLICY, s5_online=True)
+        decision = decide_route(_ri_worker(), WORKER_POLICY, s5_online=True, worker_tools=_tools)
         assert decision.bundle["profile"]["status"] == "recommended"
 
     def test_bundle_model_display_name_from_runtime_instance(self):
-        decision = decide_route(_ri_worker(), WORKER_POLICY, s5_online=True)
+        decision = decide_route(_ri_worker(), WORKER_POLICY, s5_online=True, worker_tools=_tools)
         assert decision.bundle["profile"]["model_display_name"] == "Qwen3-8B-NVFP4"
 
 class TestForwardToS5Errors:
@@ -671,3 +695,93 @@ class TestWorkerInstructionsLoading:
 
 
 # worker-governance fields are columns on runtime_instances
+
+
+# ============================================================================
+# BL-165 AP-4 (AC2b): the Worker's tools are its grants, read per task
+# ============================================================================
+
+
+@pytest.mark.real_worker_projection
+class TestWorkerProjectionPerTask:
+    """The M2 service resolves the Worker client's tools from MK at every S5
+    route: a grant revoked between two tasks is missing from the next task's
+    bundle, with no restart and no cache in between."""
+
+    @pytest.fixture
+    def governance(self, tmp_path, monkeypatch):
+        from Gepetto.M2 import caller_gate
+        from Gepetto.M2.policy.governance_bundle import WORKER_CLIENT_ID
+        from Gepetto.MK.governance.store import MKStore
+        from Gepetto.MK.governance.testing import (
+            SlotActivation,
+            provision_test_governance_db,
+        )
+        from Gepetto.MK.governance.tooling import GovernanceTooling
+
+        gov = provision_test_governance_db(
+            tmp_path, default_workspace_root=tmp_path,
+            activate=[SlotActivation(
+                slot=WORKER_CLIENT_ID, display_name="Spark",
+                grants={"file_access": {"read": "auto", "write": "confirmation"}},
+            )],
+        )
+        monkeypatch.setattr(caller_gate, "_get_mk_store", lambda: MKStore(gov))
+        return GovernanceTooling(gov)
+
+    @staticmethod
+    def _bundle_tools():
+        from Gepetto.M2 import service
+        decision = decide_route(
+            _ri_worker(), WORKER_POLICY, s5_online=True,
+            worker_tools=service._resolve_worker_tools,
+        )
+        assert decision.target == "s5"
+        return decision.bundle["permissions"]["allowed_tools"]
+
+    def test_full_grant_is_the_whole_worker_channel(self, governance):
+        from Gepetto.M2 import service
+        assert self._bundle_tools() == service.worker_channel_tools()
+
+    def test_revoked_grant_leaves_the_next_task(self, governance):
+        first = self._bundle_tools()
+        assert "access_write" in first and "access_move" in first
+        governance.revoke_grant("internal_2", "file_access", "write", actor="t")
+        second = self._bundle_tools()
+        assert "access_write" not in second and "access_move" not in second
+        assert "access_read" in second
+        assert set(second) < set(first)
+        governance.set_grant("internal_2", "file_access", "write", "auto", actor="t")
+        assert self._bundle_tools() == first
+
+    def test_no_grant_runs_the_worker_with_no_tools(self, governance):
+        governance.revoke_grant("internal_2", "file_access", "read", actor="t")
+        governance.revoke_grant("internal_2", "file_access", "write", actor="t")
+        assert self._bundle_tools() == []
+
+    def test_an_injected_manifest_and_kind_map_reach_the_projection(self, governance):
+        """BL-165 AP-5 seam: a test manifest + kind map project a non-file
+        Worker tool only with its grant; the defaults stay production."""
+        from dataclasses import replace
+
+        from Gepetto.EC.contracts.capability_manifest import MANIFEST
+        from Gepetto.M2 import service
+        from Gepetto.M2.policy.capability_gate import (
+            descriptors_from_manifest,
+            registry_action_kinds,
+        )
+
+        manifest = {
+            **MANIFEST,
+            "x_run": replace(MANIFEST["access_list"], name="x_run", cluster="tests",
+                             actions=("run",), channels=("worker",)),
+        }
+        kinds = {
+            **registry_action_kinds(descriptors_from_manifest(MANIFEST)),
+            "tests": {"run": "run"},
+        }
+        assert "x_run" in service.worker_channel_tools(manifest)
+        assert "x_run" not in service._resolve_worker_tools(manifest, action_kinds=kinds)
+        governance.set_grant("internal_2", "tests", "run", "auto", actor="t")
+        assert "x_run" in service._resolve_worker_tools(manifest, action_kinds=kinds)
+        assert "x_run" not in service._resolve_worker_tools()

@@ -54,14 +54,12 @@ def temp_workspace(tmp_path):
             SlotActivation(
                 slot="external_1",
                 display_name="Claude",
-                read_auto_approve=False,
-                write_auto_approve=False,
+                grants={"file_access": {"read": "session", "write": "confirmation"}},
             ),
             SlotActivation(
                 slot="internal_2",
                 display_name="Spark",
-                read_auto_approve=True,
-                write_auto_approve=False,
+                grants={"file_access": {"read": "auto", "write": "confirmation"}},
             ),
         ],
     )

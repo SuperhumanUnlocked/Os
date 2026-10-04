@@ -98,16 +98,38 @@ def test_edit_range_is_declared_on_every_channel():
     assert spec["mcp_hint"] == "destructive"
 
 
+def _worker_projection(grants: dict) -> set[str]:
+    """The Worker tools a client holding `grants` is projected (BL-165 AP-4):
+    the governed half of the worker surface is MK's grant, the other half the
+    catalog channel."""
+    from types import SimpleNamespace
+
+    from Gepetto.EC.contracts.capability_manifest import MANIFEST as _MANIFEST
+    from Gepetto.M2.policy.capability_gate import (
+        CapabilityProjection,
+        descriptors_from_manifest,
+    )
+
+    client = SimpleNamespace(
+        client_id="internal_2", client_type="internal", display_name="Spark",
+        workspace_root="/ws", grants=grants,
+    )
+    store = SimpleNamespace(get_client=lambda _cid: client)
+    projection = CapabilityProjection(store, descriptors_from_manifest(_MANIFEST))
+    return {d.capability_id for d in projection.resolve_capabilities("internal_2", "worker")}
+
+
 def test_the_worker_grant_is_the_policy_and_the_catalog_together():
     """The property AP-1 was protecting, kept: CANONICAL_TOOLS may not widen
-    without MK. It did widen -- and MK's own file is why, so the two halves are
-    asserted together rather than the catalog alone."""
-    from Gepetto.M2.service import load_worker_policy
-
+    without MK. The catalog half declares the tool for the Worker; the MK half
+    is now the client's grant (BL-165 AP-4) -- a write tool reaches the Worker
+    only through a write grant."""
     assert "access_edit_range" in CANONICAL_TOOLS
     assert len(CANONICAL_TOOLS) == 16
-    granted = load_worker_policy()["tool_permissions"]["internal_2"]["allowed_tools"]
-    assert "access_edit_range" in granted
+    assert "access_edit_range" in _worker_projection(
+        {"file_access": {"read": "auto", "write": "confirmation"}}
+    )
+    assert "access_edit_range" not in _worker_projection({"file_access": {"read": "auto"}})
 
 
 def test_base_sha256_length_is_declared_not_retyped():
@@ -179,7 +201,6 @@ def test_pending_approval_of_a_crlf_edit_writes_the_materialized_bytes(
     approved = mcp_adapter.confirmation_hub.approve_request(
         result["meta"]["request_id"],
         approved_by="operator",
-        current_client_root=str(temp_workspace["workspace"]),
     )
     assert approved.outcome == "executed", approved
 
@@ -229,7 +250,6 @@ def test_pending_approval_refuses_a_target_that_moved(mcp_adapter, temp_workspac
     approved = mcp_adapter.confirmation_hub.approve_request(
         result["meta"]["request_id"],
         approved_by="operator",
-        current_client_root=str(temp_workspace["workspace"]),
     )
     assert approved.outcome == "failed", approved
     assert approved.failure_class == "integrity"
@@ -349,8 +369,7 @@ class TestHttpEditRangeParity:
             activate=[
                 SlotActivation(
                     slot="internal_0",
-                    read_auto_approve=True,
-                    write_auto_approve=True,
+                    grants={"file_access": {"read": "auto", "write": "auto"}},
                 ),
             ],
             filename="governance.db",
@@ -620,14 +639,12 @@ class _HttpAppend:
             activate=[
                 SlotActivation(
                     slot="internal_0",
-                    read_auto_approve=True,
-                    write_auto_approve=True,
+                    grants={"file_access": {"read": "auto", "write": "auto"}},
                 ),
                 SlotActivation(
                     slot="internal_2",
                     display_name="Spark",
-                    read_auto_approve=True,
-                    write_auto_approve=False,
+                    grants={"file_access": {"read": "auto", "write": "confirmation"}},
                     governance_authorized=True,
                 ),
             ],
@@ -753,8 +770,8 @@ class TestMcpAppendNewlines:
     @patch("time.sleep")
     def test_auto_mixed_target_is_typed(self, _sleep, mcp_adapter, temp_workspace):
         create_session(mcp_adapter)
-        GovernanceTooling(temp_workspace["governance_db"]).set_approval(
-            "external_1", write=True, actor="test"
+        GovernanceTooling(temp_workspace["governance_db"]).set_grant(
+            "external_1", "file_access", "write", "auto", actor="test"
         )
         target = temp_workspace["workspace"] / "m.txt"
         raw = b"alpha\r\nbeta\ngamma\n"
@@ -770,8 +787,8 @@ class TestMcpAppendNewlines:
     @patch("time.sleep")
     def test_auto_crlf_target_adopts_lf_caller(self, _sleep, mcp_adapter, temp_workspace):
         create_session(mcp_adapter)
-        GovernanceTooling(temp_workspace["governance_db"]).set_approval(
-            "external_1", write=True, actor="test"
+        GovernanceTooling(temp_workspace["governance_db"]).set_grant(
+            "external_1", "file_access", "write", "auto", actor="test"
         )
         target = temp_workspace["workspace"] / "a.txt"
         target.write_bytes(b"first\r\n")
@@ -796,11 +813,9 @@ class TestMcpAppendNewlines:
         request_id = created["meta"]["request_id"]
         assert target.read_bytes() == raw
 
-        record = mcp_adapter.confirmation_hub.store.get(request_id)
         approved = mcp_adapter.confirmation_hub.approve_request(
             request_id,
             approved_by="test_operator",
-            current_client_root=record.client_root_at_request,
         )
         assert approved.outcome == "failed"
         assert approved.failure_class == "domain"

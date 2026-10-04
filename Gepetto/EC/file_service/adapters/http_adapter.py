@@ -5,8 +5,9 @@ shared config, own AccessService instance.
 Security layers:
 1. IP allowlist (exact match, no CIDR)
 2. IP→client-id binding
-3. Per-client governance via MKStore (workspace_root + auto-approve)
-4. Write confirmation (pending unless write_auto_approve)
+3. Per-client governance: the M2 capability gate (identity, grants,
+   sessions) composed over MKStore via OperationRouter.compose
+4. Write confirmation (pending unless the client's write grant is auto)
 """
 
 import uuid
@@ -55,12 +56,11 @@ async def lifespan(app: FastAPI):
     # file_ops + confirmation_hub. The HTTP lifecycle is static: the router
     # is built once and never rebuilt (no runtime config reload).
     _svc = app.state.access_service
-    app.state.operation_router = OperationRouter(
-        access_service=_svc,
-        file_ops=_svc.file_ops,
-        confirmation_hub=_svc.confirmation_hub,
-        write_executor=_svc.write_executor,
-    )
+    # BL-165 AP-3: the AccessService holds the populated executor registry;
+    # OperationRouter.compose builds the capability gate over its stores and
+    # binds it to the Hub (one AC7 diagnostic).
+    app.state.executor_registry = _svc.executor_registry
+    app.state.operation_router = OperationRouter.compose(_svc, channel="http")
     
     host, port = _access_bind()
     print("Access Service HTTP Adapter starting...")
@@ -165,8 +165,8 @@ def _worker_self_workspace_root(request: Request) -> str | None:
     if error_resp is not None:
         return None
 
-    client = request.app.state.access_service.mk_store.get_client(client_id)
-    return client.workspace_root if client is not None else None
+    client = request.app.state.operation_router.identity(client_id)
+    return getattr(client, "workspace_root", None)
 
 
 @app.get("/health")
@@ -241,12 +241,8 @@ def create_app(
     # OperationRouter built synchronously alongside the
     # service (same static-lifecycle rationale as the lifespan path).
     _svc = new_app.state.access_service
-    new_app.state.operation_router = OperationRouter(
-        access_service=_svc,
-        file_ops=_svc.file_ops,
-        confirmation_hub=_svc.confirmation_hub,
-        write_executor=_svc.write_executor,
-    )
+    new_app.state.executor_registry = _svc.executor_registry
+    new_app.state.operation_router = OperationRouter.compose(_svc, channel="http")
     
     # Same middleware as global app (Layer 1 allowlist from governance.db, no cache).
     @new_app.middleware("http")

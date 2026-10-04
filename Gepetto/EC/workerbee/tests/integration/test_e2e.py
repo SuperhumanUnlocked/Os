@@ -28,7 +28,7 @@ class TestConfigIntegration:
     def test_worker_policy_yaml_loads(self):
         policy = load_worker_policy()
         assert "safety_limits" in policy
-        assert "tool_permissions" in policy
+        assert "loop_policy" in policy
         assert policy["safety_limits"]["max_turns"] == 15
 
 
@@ -61,7 +61,7 @@ class TestModuleImports:
         from Gepetto.M2.policy.governance_bundle import assemble_governance_bundle
 
     def test_m2_worker_policy(self):
-        from Gepetto.M2.policy.worker_policy import evaluate_permissions, evaluate_limits
+        from Gepetto.M2.policy.worker_policy import evaluate_limits, evaluate_loop_policy
 
 
 # Thin router boundary (AD-3.8)

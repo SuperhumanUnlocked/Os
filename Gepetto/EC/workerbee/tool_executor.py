@@ -26,7 +26,7 @@ from __future__ import annotations
 import json
 import logging
 import time
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 
 import httpx2
 
@@ -69,15 +69,17 @@ def execute_tool_call(
     post_fn: PostFn = httpx2.post,
     get_fn: GetFn = httpx2.get,
     sleep_fn: SleepFn = time.sleep,
+    tools: Mapping[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Execute a tool call against S1 Access Service, returning a result dict.
 
     allow_session_poll gates the read-session poll-and-repeat.
     The default True drives the normal path; the post-approval re-issue calls
     back with False so a second session_required cannot re-enter a poll window
-    (single-shot bound).
+    (single-shot bound). ``tools`` is the tool table the endpoint is looked
+    up in (default: the catalog's CANONICAL_TOOLS).
     """
-    endpoint, method = get_http_endpoint(tool_name)
+    endpoint, method = get_http_endpoint(tool_name, tools)
 
     if endpoint is None:
         return typed_error_result(
@@ -147,6 +149,7 @@ def execute_tool_call(
                         reason_map_override=reason_map_override,
                         allow_session_poll=False,
                         post_fn=post_fn, get_fn=get_fn, sleep_fn=sleep_fn,
+                        tools=tools,
                     )
                 # RETURN_RESULT always carries one (ApprovalDecision.__post_init__).
                 assert decision.result is not None

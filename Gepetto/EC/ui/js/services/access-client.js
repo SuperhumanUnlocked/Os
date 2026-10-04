@@ -276,11 +276,14 @@ class AccessClient extends GepettoApiClient {
     return await response.json();
   }
 
-  // Client Settings Endpoints (AD-3.15)
+  // Client Settings Endpoints — capability grants (BL-165)
 
   /**
-   * Get all client approval settings
-   * @returns {Promise<object>} { status: "success", clients: [{client_id, read_auto_approve, write_auto_approve, ...}] }
+   * Get all governance slots, the grant vocabulary and the approved-session validity.
+   * @returns {Promise<object>} { status: "success",
+   *   clients: [{client_id, display_name, grants: {cluster: {kind: mode}}, workspace_root, ...}],
+   *   grant_vocabulary: { clusters: {cluster: [kind, ...]}, modes: ["auto", "session", "confirmation"] },
+   *   session_ttl: "4 hours" }
    */
   async getClientSettings() {
     const response = await this.request('GET', '/ops/clients');
@@ -291,16 +294,32 @@ class AccessClient extends GepettoApiClient {
   }
 
   /**
-   * Update approval settings for a specific client
-   * @param {string} clientId - Target client ID
-   * @param {object} settings - { read_auto_approve: bool, write_auto_approve: bool }
-   * @returns {Promise<object>} { status: "success", client_id, updated: {...} }
+   * Set one capability grant for a slot (replaces that pair's mode).
+   * @param {string} slotId - Target client slot ID
+   * @param {object} grant - { cluster, kind, mode }
+   * @returns {Promise<object>} { status: "success", slot_id, updated: {cluster, kind, mode},
+   *   grants: {...}, pending_remaining_manual }
    */
-  async updateClientSettings(clientId, settings) {
-    const response = await this.request('PUT', `/ops/clients/${clientId}`, settings);
+  async setClientGrant(slotId, grant) {
+    const response = await this.request('PUT', `/ops/clients/${slotId}/grants`, grant);
     if (!response.ok) {
       const data = await response.json();
-      throw new Error(data.error || data.message || `HTTP ${response.status}`);
+      throw new Error(data.message || data.error || `HTTP ${response.status}`);
+    }
+    return await response.json();
+  }
+
+  /**
+   * Revoke one capability grant for a slot (the pair becomes "not granted").
+   * @returns {Promise<object>} { status: "success", slot_id, updated: {cluster, kind, mode: null},
+   *   revoked: bool, grants: {...} }
+   */
+  async revokeClientGrant(slotId, cluster, kind) {
+    const path = `/ops/clients/${slotId}/grants/${encodeURIComponent(cluster)}/${encodeURIComponent(kind)}`;
+    const response = await this.request('DELETE', path);
+    if (!response.ok) {
+      const data = await response.json();
+      throw new Error(data.message || data.error || `HTTP ${response.status}`);
     }
     return await response.json();
   }

@@ -4,7 +4,11 @@ Provisions governance.db from ``client_topology.local.json``:
 
   * client missing  -> ``create_client(id, kind, bindings)`` (authz-default-denied)
   * client exists   -> ``replace_active_client_bindings`` (+ ``set_workspace_root``)
-  * then the authz manifest is applied via ``set_authz_flag`` -- the ONLY grant step.
+  * then the authz manifest is applied via ``set_authz_flag`` / ``set_grant`` -- the
+    ONLY grant step. Capability grants go only to the manifest roles whose client
+    was absent or reserved BEFORE this run wrote anything (F165-01); an occupied
+    client keeps its runtime grants unless ``reset_grants`` re-provisions every
+    role explicitly, with one audit line per overwritten (occupied) client.
 
 **Stage ownership:** this step owns stage 2 (topology) + stage 3 (authz) of the
 four-stage recovery chain. Stage 1 (``seed``, persistence CLI) and stage 4 (registry
@@ -22,6 +26,7 @@ the runtime owner; the file restores the provision-time baseline only.
 """
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional
@@ -29,10 +34,15 @@ from typing import Callable, Optional
 from .authz_manifest import (
     _BOOTSTRAP_CLIENT,
     DEFAULT_MANIFEST_PATH,
+    GrantSlot,
+    SlotState,
     apply_authz_manifest,
+    classify_grant_slots,
     load_manifest,
+    select_grant_targets,
 )
 from .identity import ClientKind
+from .models import grants_to_json
 from .store import MKStore
 from .tooling import GovernanceTooling
 from .topology_local import (
@@ -43,6 +53,8 @@ from .topology_local import (
 from .topology_plan import build_topology_plan
 
 _APPLY_ACTOR = "apply_topology"
+
+logger = logging.getLogger(__name__)
 
 TEMPLATE_ONLY_MARKER = "LOCAL_TOPOLOGY_TEMPLATE_ONLY"
 
@@ -59,6 +71,12 @@ class TopologyApplyReport:
     visibility_set: list[str] = field(default_factory=list)
     authz_warnings: list[str] = field(default_factory=list)
     internal_2_present: bool = False
+    # F165-01: pre-run occupancy of every manifest role, the clients that
+    # received the manifest grants, and one audit line per occupied client a
+    # reset overwrote.
+    grant_slots: dict[str, GrantSlot] = field(default_factory=dict)
+    grant_targets: frozenset[str] = frozenset()
+    grant_audit: list[str] = field(default_factory=list)
 
 
 def apply_topology(
@@ -67,9 +85,15 @@ def apply_topology(
     store: MKStore,
     tooling: GovernanceTooling,
     manifest: dict,
+    reset_grants: bool = False,
     actor: str = _APPLY_ACTOR,
 ) -> TopologyApplyReport:
     """Apply the parsed topology + authz manifest to governance.db (stages 2+3).
+
+    Grant targets (F165-01) are classified FIRST, before any write: absent and
+    reserved slots receive the manifest grants, occupied ones keep theirs.
+    ``reset_grants`` makes every manifest role a target and records one audit
+    line (old -> new grants) per occupied client it overwrote.
 
     Plan -> execute: ``build_topology_plan`` computes the full DB-row effects
     (pure); this function executes them. Per declared client: create if absent
@@ -86,6 +110,13 @@ def apply_topology(
     report = TopologyApplyReport(
         source_path=topology.source_path,
         template_only=topology.template_only,
+    )
+
+    # F165-01: occupancy is read before this run creates or names anything.
+    report.grant_slots = classify_grant_slots(manifest, store)
+    report.grant_targets = select_grant_targets(
+        {cid: slot.state for cid, slot in report.grant_slots.items()},
+        reset=reset_grants,
     )
 
     for provision in plan.clients:
@@ -140,8 +171,21 @@ def apply_topology(
     # Stage 3: authz manifest -- the ONLY authz grant step (plan.grants mirrors
     # its effects; the write stays delegated to preserve missing-client semantics).
     report.authz_warnings = apply_authz_manifest(
-        manifest, store=store, tooling=tooling, actor=actor
+        manifest, store=store, tooling=tooling,
+        grant_targets=report.grant_targets, actor=actor,
     )
+    if reset_grants:
+        for cid, slot in report.grant_slots.items():
+            if slot.state is not SlotState.OCCUPIED:
+                continue
+            client = store.get_client(cid)
+            new = grants_to_json(client.grants) if client is not None else None
+            line = (
+                f"grants reset: {cid} {slot.grants_text} -> {new} "
+                f"(actor={actor})"
+            )
+            report.grant_audit.append(line)
+            logger.warning("apply_topology: %s", line)
 
     # Assert (do not run) the registry-FK precondition: internal_2 must exist
     # before stage 4 (registry baseline import) or its 16 FK rows fail.
@@ -156,6 +200,7 @@ def load_and_apply_topology(
     manifest_path: Path = DEFAULT_MANIFEST_PATH,
     actor: str = _APPLY_ACTOR,
     snapshot_hook: Optional[Callable[[str], None]] = None,
+    reset_grants: bool = False,
 ) -> TopologyApplyReport:
     """Load topology + manifest, build store/tooling from ``db_path``, apply.
 
@@ -169,5 +214,6 @@ def load_and_apply_topology(
     store = MKStore(db_path)
     tooling = GovernanceTooling(db_path, snapshot_hook=snapshot_hook)
     return apply_topology(
-        topology, store=store, tooling=tooling, manifest=manifest, actor=actor
+        topology, store=store, tooling=tooling, manifest=manifest,
+        reset_grants=reset_grants, actor=actor,
     )

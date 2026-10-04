@@ -5,22 +5,15 @@ Same fixture / class-grouping style as ``test_store.py`` and
 """
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
 
 from Gepetto.MK.governance import cli
 from Gepetto.MK.governance.store import MKStore
-from Gepetto.MK.governance.testing import provision_test_governance_db
+from Gepetto.MK.governance.testing import (
+    make_test_governance_db,
+    provision_test_governance_db,
+)
 from Gepetto.MK.governance.tooling import GovernanceTooling
-from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY, expected_version
-from Gepetto.persistence.runner import MigrationRunner
-from Gepetto.persistence.seed import apply_seeds
-
-# tests/ -> governance/
-_GOVERNANCE_DIR = Path(__file__).resolve().parent.parent
-_GOVERNANCE_SPEC = DEFAULT_DB_REGISTRY["governance"]
-
 
 # ==========================================================================
 # Fixtures
@@ -29,17 +22,8 @@ _GOVERNANCE_SPEC = DEFAULT_DB_REGISTRY["governance"]
 
 @pytest.fixture
 def seeded_db_path(tmp_path):
-    """Tmp-path DB with migration 001 + seed 001 applied."""
-    db_path = tmp_path / "governance.db"
-    MigrationRunner(db_path, _GOVERNANCE_DIR / "migrations").migrate_up()
-    apply_seeds(
-        db_path,
-        seeds_dir=_GOVERNANCE_DIR / "seeds",
-        expected_version=expected_version(_GOVERNANCE_SPEC),
-        force=False,
-        db_name="governance",
-    )
-    return db_path
+    """Tmp-path DB with every migration (schema 7, BL-165 R2) + seed 001."""
+    return make_test_governance_db(tmp_path)
 
 
 @pytest.fixture
@@ -143,6 +127,11 @@ class TestClientShow(_BootstrapCliBase):
         assert "display_name:           Gepetto_UI" in out
         assert "client_type:            internal" in out
         assert "governance_authorized:  1" in out
+        assert (
+            "grants:                 "
+            "file_access.read=session,file_access.write=confirmation"
+        ) in out
+        assert "auto_approve" not in out
 
     def test_show_unknown_slot_exits_1(self, invoke):
         rc, out, err = invoke(["client", "show", "not_a_slot"])
@@ -199,74 +188,93 @@ class TestClientSetName(_BootstrapCliBase):
 
 
 # ==========================================================================
-# TestClientSetApproval
+# TestClientGrants
 # ==========================================================================
 
 
-class TestClientSetApproval(_BootstrapCliBase):
+class TestClientGrants(_BootstrapCliBase):
 
-    def test_read_and_write_together(self, invoke, store):
-        rc, _, _ = invoke(
-            [
-                "client", "set-approval", "external_1",
-                "--read", "on", "--write", "off",
-            ]
-        )
-        assert rc == 0
-        client = store.get_client("external_1")
-        assert client.read_auto_approve is True
-        assert client.write_auto_approve is False
+    def test_set_grant(self, invoke, store):
+        rc, out, err = invoke([
+            "client", "set-grant", "external_1",
+            "--cluster", "file_access", "--kind", "read", "--mode", "auto",
+        ])
+        assert (rc, out, err) == (0, "", "")
+        assert dict(store.get_client("external_1").grants["file_access"]) == {
+            "read": "auto", "write": "confirmation",
+        }
 
-    def test_partial_update(self, invoke, store):
-        rc, _, _ = invoke(
-            ["client", "set-approval", "external_1", "--write", "on"]
-        )
-        assert rc == 0
-        client = store.get_client("external_1")
-        # read untouched, write toggled
-        assert client.write_auto_approve is True
+    def test_set_grant_mode_is_argparse_choice(self):
+        with pytest.raises(SystemExit) as exc:
+            cli.main([
+                "client", "set-grant", "external_1",
+                "--cluster", "file_access", "--kind", "read", "--mode", "workflow",
+            ])
+        assert exc.value.code == 2
 
-    def test_no_flags_is_tooling_error(self, invoke):
-        # All-None → ValueError from tooling → exit 1
-        rc, _, err = invoke(["client", "set-approval", "external_1"])
+    @pytest.mark.parametrize("missing", ["--cluster", "--kind", "--mode"])
+    def test_set_grant_requires_all_options(self, missing):
+        argv = {"--cluster": "file_access", "--kind": "read", "--mode": "auto"}
+        del argv[missing]
+        with pytest.raises(SystemExit) as exc:
+            cli.main(["client", "set-grant", "external_1",
+                      *[x for kv in argv.items() for x in kv]])
+        assert exc.value.code == 2
+
+    def test_set_grant_blank_id_is_tooling_error(self, invoke):
+        rc, _, err = invoke([
+            "client", "set-grant", "external_1",
+            "--cluster", " ", "--kind", "read", "--mode", "auto",
+        ])
         assert rc == 1
-        assert "at least one of read/write" in err
+        assert "cluster must be a non-empty, unpadded string" in err
 
-    def test_write_on_prints_static_manual_hint(self, invoke):
-        """--write on prints the birth-gate hint (no live count;
-        MK has no access.db visibility)."""
-        rc, out, _ = invoke(
-            ["client", "set-approval", "external_1", "--write", "on"]
-        )
+    def test_revoke_grant(self, invoke, store):
+        rc, out, _ = invoke([
+            "client", "revoke-grant", "external_1",
+            "--cluster", "file_access", "--kind", "write",
+        ])
+        assert (rc, out) == (0, "")
+        assert dict(store.get_client("external_1").grants) == {
+            "file_access": {"read": "session"},
+        }
+
+    def test_revoke_absent_grant_reports_and_succeeds(self, invoke):
+        rc, out, _ = invoke([
+            "client", "revoke-grant", "external_1",
+            "--cluster", "tests", "--kind", "run",
+        ])
         assert rc == 0
-        assert "existing pendings" in out
-        assert "remain manual" in out
-        assert "Governance panel" in out
+        assert "no grant tests.run on external_1; nothing revoked" in out
 
-    def test_write_off_prints_no_hint(self, invoke):
-        rc, out, _ = invoke(
-            ["client", "set-approval", "external_1", "--write", "off"]
-        )
+    def test_revoke_internal_0_grant(self, invoke, store):
+        """BL-165 v1.2 (PL R5): internal_0's grants are revocable like any
+        slot's; its bootstrap protection is its authority flags."""
+        rc, _, _ = invoke([
+            "client", "revoke-grant", "internal_0",
+            "--cluster", "file_access", "--kind", "read",
+        ])
         assert rc == 0
-        assert "remain manual" not in out
+        client = store.get_client("internal_0")
+        assert "read" not in client.grants.get("file_access", {})
+        assert client.governance_authorized is True
 
-    def test_read_only_change_prints_no_hint(self, invoke):
-        rc, out, _ = invoke(
-            ["client", "set-approval", "external_1", "--read", "on"]
-        )
+    def test_list_renders_grants(self, invoke, tooling):
+        tooling.revoke_grant("external_1", "file_access", "read", actor="op")
+        tooling.revoke_grant("external_1", "file_access", "write", actor="op")
+        rc, out, _ = invoke(["client", "list"])
         assert rc == 0
-        assert "remain manual" not in out
-
-    def test_actor_is_recorded(self, invoke, store):
-        invoke(
-            [
-                "client", "set-approval", "external_1",
-                "--read", "on", "--actor", "bob",
-            ]
+        lines = {line.split(" | ")[0]: line for line in out.splitlines()}
+        assert "| grants=- |" in lines["external_1"]
+        assert (
+            "| grants=file_access.read=session,file_access.write=confirmation |"
+            in lines["internal_2"]
         )
-        # We can't easily read updated_by via MKStore (not modelled), but
-        # the tooling write path was exercised; approval flag confirms it.
-        assert store.get_client("external_1").read_auto_approve is True
+
+    def test_set_approval_is_gone(self):
+        with pytest.raises(SystemExit) as exc:
+            cli.main(["client", "set-approval", "external_1", "--read", "on"])
+        assert exc.value.code == 2
 
 
 # ==========================================================================
@@ -385,15 +393,14 @@ class TestClientClear(_BootstrapCliBase):
 
     def test_clear_resets_occupant_data(self, invoke, store, tooling):
         tooling.set_display_name("external_1", "Claude", actor="seed")
-        tooling.set_approval(
-            "external_1", read=True, write=True, actor="seed"
-        )
+        tooling.set_grant("external_1", "file_access", "read", "auto", actor="seed")
         rc, _, _ = invoke(["client", "clear", "external_1"])
         assert rc == 0
         c = store.get_client("external_1")
         assert c.display_name is None
-        assert c.read_auto_approve is False
-        assert c.write_auto_approve is False
+        assert dict(c.grants["file_access"]) == {
+            "read": "session", "write": "confirmation",
+        }
 
     def test_clear_internal_0_is_rejected(self, invoke):
         rc, _, err = invoke(["client", "clear", "internal_0"])

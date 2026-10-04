@@ -7,7 +7,8 @@ M² store _init_db() methods were removed:
   1. apply_access_migrations(db_path) prepares the access.db schema
      against an empty file via the persistence MigrationRunner.
   2. AccessService starts cleanly against a freshly prepared DB.
-  3. Basic check_access() works end-to-end against the bootstrapped DB.
+  3. A basic routed read (capability gate + executor) works end-to-end
+     against the bootstrapped DB.
 
 This test is the canonical proof that fresh deployments and test
 fixtures share the same path: migrate first, then construct the
@@ -18,9 +19,10 @@ store constructors.
 import sqlite3
 from pathlib import Path
 
-
 from Gepetto.EC.file_service.access_service import AccessService
 from Gepetto.EC.file_service.test_support import apply_access_migrations
+from Gepetto.M2.flow.operation_params import ReadPreviewParams
+from Gepetto.M2.flow.operation_router import OperationRouter
 from Gepetto.MK.governance.testing import SlotActivation, provision_test_governance_db
 
 
@@ -98,8 +100,7 @@ def test_access_service_starts_against_freshly_bootstrapped_db(tmp_path):
             SlotActivation(
                 slot="external_1",
                 display_name="bootstrap_smoke_client",
-                read_auto_approve=True,
-                write_auto_approve=False,
+                grants={"file_access": {"read": "auto", "write": "confirmation"}},
             ),
         ],
     )
@@ -107,11 +108,10 @@ def test_access_service_starts_against_freshly_bootstrapped_db(tmp_path):
     # Must not raise.
     service = AccessService(config_dir=str(config_dir), mk_db_path=governance_db)
 
-    # Smoke: a basic check_access call works end-to-end. read_auto_approve=True
-    # on an existing file in the per-client workspace_root must return allow.
-    decision = service.check_access(
-        client_id="external_1",
-        action="read_preview",
-        path="sample.txt",
+    # Smoke: a basic routed read works end-to-end. An auto read grant on an
+    # existing file in the per-client workspace_root must succeed.
+    router = OperationRouter.compose(service, channel="http")
+    result = router.route_read(
+        "external_1", "read_preview", ReadPreviewParams(path="sample.txt")
     )
-    assert decision.status == "allow"
+    assert result.outcome == "success"

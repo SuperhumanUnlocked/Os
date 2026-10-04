@@ -199,8 +199,11 @@ class TestPreflightBoot:
             self._gov_spec(gov_db), DEFAULT_DB_REGISTRY)
         try:
             assert {type(c).__name__ for c in checks} == {
-                "CrossDbReferenceCheck", "RequiredRowCheck", "ReconstructionDriftCheck"}
+                "CrossDbReferenceCheck", "RequiredRowCheck", "ReconstructionDriftCheck",
+                "GrantsShapeCheck"}
             assert ctx.operation.value == "startup"
+            # C4 reads the live governance DB through the counterpart map.
+            assert ctx.counterparts["governance"] == gov_db
         finally:
             cleanup()
 

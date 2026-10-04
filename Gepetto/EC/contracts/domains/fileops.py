@@ -1,4 +1,4 @@
-"""Model-facing input constraints for the file_access ToolSet.
+"""Model-facing input constraints for the file_access cluster.
 
 What belongs here
 -----------------
@@ -52,10 +52,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-# The ToolSet these constraints scope to (matches
-# capability_manifest.TOOLSET_FILE_ACCESS; agreement is test-asserted, not
+# The cluster these constraints scope to (matches
+# capability_manifest.CLUSTER_FILE_ACCESS; agreement is test-asserted, not
 # imported -- this module stays a leaf).
-TOOLSET = "file_access"
+CLUSTER = "file_access"
 
 # What the min/max apply TO. Each maps to a different facet, because the
 # dialect spells each differently (minimum / minLength / minItems).
@@ -232,7 +232,7 @@ def constraint(name: str) -> InputConstraint:
         return CONSTRAINT_BY_NAME[name]
     except KeyError:
         raise ValueError(
-            f"unknown input constraint {name!r}; the {TOOLSET} domain declares "
+            f"unknown input constraint {name!r}; the {CLUSTER} domain declares "
             f"{list(CONSTRAINT_NAMES)}"
         ) from None
 
@@ -270,7 +270,7 @@ VALUE_SETS: tuple[ValueSet, ...] = (FIND_TYPE,)
 
 # --- entry-type vocabulary: the two roles, stated ---------------------------
 #
-# The file_access ToolSet uses one entry-type vocabulary in TWO roles, and the
+# The file_access cluster uses one entry-type vocabulary in TWO roles, and the
 # roles do NOT cover the same words:
 #
 #   INPUT (filter)  -- FIND_TYPE above. The closed enum access_find.type
@@ -334,7 +334,7 @@ def value_set(name: str) -> ValueSet:
         return VALUE_SET_BY_NAME[name]
     except KeyError:
         raise ValueError(
-            f"unknown value set {name!r}; the {TOOLSET} domain declares "
+            f"unknown value set {name!r}; the {CLUSTER} domain declares "
             f"{list(VALUE_SET_BY_NAME)}"
         ) from None
 
@@ -598,7 +598,7 @@ def failure_reason(name: str) -> FailureReason:
         return FAILURE_REASON_BY_NAME[name]
     except KeyError:
         raise ValueError(
-            f"unknown failure reason {name!r}; the {TOOLSET} domain declares "
+            f"unknown failure reason {name!r}; the {CLUSTER} domain declares "
             f"{list(FAILURE_REASON_NAMES)}"
         ) from None
 

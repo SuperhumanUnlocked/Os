@@ -15,8 +15,6 @@ READ_ISSUE_CASES = (
     ("error", "unsupported_action", "read_multi_deferred"),
     ("error", "s1_unavailable", None),
     ("error", "unexpected_pending_on_read", None),
-    ("error", "access_decision_error", None),
-    ("error", "limits_unavailable", None),
     ("error", "edit_validation_failed", "no unique match"),
     ("error", "edit_invalid", "binary file"),
     ("error", "operation_failed", None),

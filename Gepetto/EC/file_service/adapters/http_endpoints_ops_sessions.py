@@ -106,14 +106,30 @@ async def approve_session_request(req: dict, request: Request):
     target_client_id = body.target_client_id
 
     svc = request.app.state.access_service
+    not_found = JSONResponse(
+        {"status": "error", "error": "NotFound",
+         "message": f"Session request not found for client: {target_client_id}"},
+        status_code=404
+    )
+    if svc.session_request_store.get(target_client_id) is None:
+        return not_found
+
+    # BL-165: granting an existing read-session request re-enters the
+    # capability gate -- the requester must still be viable and hold a read
+    # grant. A missing request stays the 404 above (unchanged wire).
+    decision = request.app.state.operation_router.authorize_session_grant(
+        target_client_id
+    )
+    if decision.status == "denied":
+        return JSONResponse(
+            {"status": "denied", "reason": decision.reason.value},
+            status_code=403,
+        )
+
     session_req = svc.session_request_store.approve(target_client_id)
     
     if not session_req:
-        return JSONResponse(
-            {"status": "error", "error": "NotFound",
-             "message": f"Session request not found for client: {target_client_id}"},
-            status_code=404
-        )
+        return not_found
     
     current_revision = svc.session_store.get_current_root_revision()
     svc.session_manager.create_session(target_client_id, current_revision)

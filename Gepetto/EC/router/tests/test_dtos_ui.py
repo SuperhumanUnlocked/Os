@@ -315,8 +315,7 @@ class TestClientRuntimeStatusDTO:
         forbidden = {
             "worker_authorized",
             "can_start_runtime",
-            "read_auto_approve",
-            "write_auto_approve",
+            "grants",
             "governance_authorized",
             "approve_client_ids",
         }

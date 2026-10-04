@@ -20,17 +20,15 @@ import pytest
 
 from Gepetto.EC.contracts import tool_catalog
 from Gepetto.EC.contracts.domains import fileops as domain
+from Gepetto.EC.contracts.execution import PreparationRefusal, PreparedExecution
 from Gepetto.EC.contracts.tool_failure_contract import (
     _ISSUE_TAXONOMY,
     FailureClass,
     canonical_remediation,
     issue_code_and_class,
 )
-from Gepetto.EC.file_service.access_service import (
-    TWO_PATH_ACTION_REASON,
-    TWO_PATH_ACTIONS,
-    AccessService,
-)
+from Gepetto.EC.file_service.access_service import AccessService
+from Gepetto.EC.file_service.file_action_executor import make_scope
 from Gepetto.EC.file_service.file_ops import (
     MOVE_DISTINCT,
     FileOperations,
@@ -52,6 +50,14 @@ from Gepetto.EC.file_service.test_support import apply_access_migrations
 from Gepetto.EC.file_service.write_executor import WriteExecutor
 from Gepetto.M2.flow.action_registry import REGISTRY, ActionCategory
 from Gepetto.M2.flow.operation_params import MoveParams, WriteParams
+from Gepetto.M2.flow.operation_router import OperationRouter
+from Gepetto.M2.policy.capability_gate import (
+    TWO_PATH_ACTIONS,
+    GateDenial,
+    GatePending,
+    GateReason,
+    Permit,
+)
 from Gepetto.MK.governance.testing import (
     SlotActivation,
     provision_test_governance_db,
@@ -568,14 +574,12 @@ def governed(tmp_path):
             SlotActivation(
                 slot="internal_2",
                 display_name="auto_client",
-                read_auto_approve=True,
-                write_auto_approve=True,
+                grants={"file_access": {"read": "auto", "write": "auto"}},
             ),
             SlotActivation(
                 slot="internal_3",
                 display_name="confirm_client",
-                read_auto_approve=True,
-                write_auto_approve=False,
+                grants={"file_access": {"read": "auto", "write": "confirmation"}},
             ),
         ],
     )
@@ -585,55 +589,99 @@ def governed(tmp_path):
     return {"service": service, "workspace": workspace}
 
 
+_CHANNEL = "mcp"
+
+
+def _router(governed) -> OperationRouter:
+    if "router" not in governed:
+        governed["router"] = OperationRouter.compose(
+            governed["service"], channel=_CHANNEL
+        )
+    return governed["router"]
+
+
+def _prepare_move(governed, client_id, source, destination, overwrite=False):
+    """gate.precheck (two endpoints) -> executor.prepare: the first two of the
+    router's four steps, so the plan and the refusal are observable."""
+    gate = _router(governed).gate
+    pre = gate.precheck(client_id, "move", channel=_CHANNEL, endpoints=2)
+    assert not isinstance(pre, GateDenial), pre
+    scope = make_scope(client_id, pre.workspace_root, channel=_CHANNEL)
+    params = MoveParams(
+        source_path=source, destination_path=destination, overwrite=overwrite
+    )
+    prepared = governed["service"].executor_registry.get("move").prepare(
+        scope, params, action="move"
+    )
+    return pre, prepared
+
+
+def _route_move(governed, client_id, source, destination, **kw):
+    return _router(governed).route_write(
+        client_id,
+        "move",
+        MoveParams(source_path=source, destination_path=destination, **kw),
+    )
+
+
 class TestSinglePathGateRefusesMove:
     def test_move_is_a_declared_two_path_action(self):
         assert TWO_PATH_ACTIONS == {"move"}
 
-    def test_check_access_refuses_move_explicitly(self, governed):
+    def test_a_single_path_precheck_refuses_move_explicitly(self, governed):
         (governed["workspace"] / "a.txt").write_text("x")
-        decision = governed["service"].check_access("internal_2", "move", "a.txt")
+        decision = _router(governed).gate.precheck(
+            "internal_2", "move", channel=_CHANNEL
+        )
         assert decision.status == "denied"
-        assert decision.reason == TWO_PATH_ACTION_REASON
+        assert decision.reason.value == "move_requires_two_path_authorization"
 
     def test_the_refusal_is_not_the_unknown_action_fence(self, governed):
         """`move` IS a registered action -- it is refused for being two-path,
         not for being unknown. Conflating them would hide a real misrouting
         behind a vocabulary error."""
-        decision = governed["service"].check_access("internal_2", "move", "a.txt")
-        assert decision.reason != "unknown_action"
+        decision = _router(governed).gate.precheck(
+            "internal_2", "move", channel=_CHANNEL
+        )
+        assert decision.reason is not GateReason.UNKNOWN_ACTION
         assert "move" in REGISTRY
 
     def test_an_auto_approving_client_is_refused_just_the_same(self, governed):
         """The refusal is structural, not a permission outcome."""
         (governed["workspace"] / "a.txt").write_text("x")
-        decision = governed["service"].check_access("internal_2", "move", "a.txt")
+        decision = _router(governed).gate.precheck(
+            "internal_2", "move", channel=_CHANNEL
+        )
         assert decision.status == "denied"
 
 
 class TestTwoPathGate:
     def test_auto_approved_move_is_allowed_with_a_plan(self, governed):
         (governed["workspace"] / "a.txt").write_text("x")
-        decision = governed["service"].check_move_access(
-            "internal_2", "a.txt", "b.txt"
-        )
-        assert decision.status == "allow"
+        pre, prepared = _prepare_move(governed, "internal_2", "a.txt", "b.txt")
+        decision = _router(governed).gate.authorize(pre)
+        assert isinstance(decision, Permit)
         assert decision.action == "move"
-        assert decision.plan is not None
-        assert decision.plan.destination_was_present is False
+        assert isinstance(prepared, PreparedExecution)
+        assert prepared.artifact is not None
+        assert prepared.artifact.destination_was_present is False
 
     def test_confirming_client_gets_one_pending_operation(self, governed):
         (governed["workspace"] / "a.txt").write_text("x")
-        decision = governed["service"].check_move_access(
-            "internal_3", "a.txt", "b.txt"
-        )
+        pre, prepared = _prepare_move(governed, "internal_3", "a.txt", "b.txt")
+        decision = _router(governed).gate.authorize(pre)
+        assert isinstance(decision, GatePending)
         assert decision.status == "pending_confirmation"
-        assert decision.reason == "writes_require_confirmation"
-        assert decision.plan is not None
-        # Both endpoints travel with the pending decision: the operator screen
-        # has to show what it is approving, and an approval that reached the
-        # store carrying only one of them would not be one operation.
-        assert decision.resolved_source and decision.resolved_destination
-        assert decision.client_workspace_root
+        assert decision.reason.value == "writes_require_confirmation"
+        assert prepared.artifact is not None
+        # Both endpoints travel with the pending operation: the operator
+        # screen has to show what it is approving, and an approval that
+        # reached the store carrying only one of them would not be one
+        # operation.
+        routed = _route_move(governed, "internal_3", "a.txt", "b.txt")
+        assert routed.outcome == "pending_confirmation"
+        pending = governed["service"].confirmation_hub.get_request(routed.request_id)
+        assert pending.details["path"] and pending.details["destination_path"]
 
     def test_both_endpoints_are_authorized_against_one_client_lookup(
         self, governed, monkeypatch
@@ -642,141 +690,132 @@ class TestTwoPathGate:
         workspace-root change, authorize the two endpoints against two
         different workspaces."""
         (governed["workspace"] / "a.txt").write_text("x")
-        service = governed["service"]
+        router = _router(governed)
+        store = governed["service"].mk_store
         calls = []
-        original = service.mk_store.get_client
+        original = store.get_client
 
         def counting(client_id):
             calls.append(client_id)
             return original(client_id)
 
-        monkeypatch.setattr(service.mk_store, "get_client", counting)
-        decision = service.check_move_access("internal_2", "a.txt", "b.txt")
-        assert decision.status == "allow"
+        monkeypatch.setattr(store, "get_client", counting)
+        pre, prepared = _prepare_move(governed, "internal_2", "a.txt", "b.txt")
+        assert isinstance(prepared, PreparedExecution)
         assert calls == ["internal_2"]
+        assert router.gate.authorize(pre).status == "allow"
 
-    def test_the_decision_carries_no_single_path_field(self, governed):
-        """A two-path decision must not offer a `path` a consumer could read
+    def test_the_operation_carries_no_single_path_field(self, governed):
+        """A two-path operation must not offer a `path` a consumer could read
         as "the" target."""
         (governed["workspace"] / "a.txt").write_text("x")
-        decision = governed["service"].check_move_access(
-            "internal_2", "a.txt", "b.txt"
-        )
-        assert not hasattr(decision, "path")
-        assert decision.source_path == "a.txt"
-        assert decision.destination_path == "b.txt"
+        _, prepared = _prepare_move(governed, "internal_2", "a.txt", "b.txt")
+        assert not hasattr(prepared.params, "path")
+        assert prepared.params.source_path == "a.txt"
+        assert prepared.params.destination_path == "b.txt"
 
     def test_source_escaping_the_workspace_is_denied(self, governed):
-        decision = governed["service"].check_move_access(
-            "internal_2", "../outside.txt", "b.txt"
-        )
-        assert decision.status == "denied"
-        assert decision.reason.startswith("workspace_boundary_violation")
-        assert decision.details["endpoint"] == domain.ENDPOINT_SOURCE
+        routed = _route_move(governed, "internal_2", "../outside.txt", "b.txt")
+        assert routed.outcome == "denied"
+        assert routed.reason.startswith("workspace_boundary_violation")
+        assert routed.diagnostics["endpoint"] == domain.ENDPOINT_SOURCE
 
     def test_destination_escaping_the_workspace_is_denied(self, governed):
         (governed["workspace"] / "a.txt").write_text("x")
-        decision = governed["service"].check_move_access(
-            "internal_2", "a.txt", "../outside.txt"
-        )
-        assert decision.status == "denied"
-        assert decision.reason.startswith("workspace_boundary_violation")
-        assert decision.details["endpoint"] == domain.ENDPOINT_DESTINATION
+        routed = _route_move(governed, "internal_2", "a.txt", "../outside.txt")
+        assert routed.outcome == "denied"
+        assert routed.reason.startswith("workspace_boundary_violation")
+        assert routed.diagnostics["endpoint"] == domain.ENDPOINT_DESTINATION
 
     @WINDOWS_ONLY
     def test_a_link_leaf_endpoint_is_denied_by_its_own_token(self, governed):
         workspace = governed["workspace"]
         if not _make_junction(workspace / "link", workspace / "target"):
             pytest.skip("host would not create a junction")
-        decision = governed["service"].check_move_access(
-            "internal_2", "link", "moved"
-        )
-        assert decision.status == "denied"
-        assert decision.reason.startswith(domain.SYMLINK_ENDPOINT.name)
-        assert decision.details["endpoint"] == domain.ENDPOINT_SOURCE
+        routed = _route_move(governed, "internal_2", "link", "moved")
+        assert routed.outcome == "denied"
+        assert routed.reason.startswith(domain.SYMLINK_ENDPOINT.name)
+        assert routed.diagnostics["endpoint"] == domain.ENDPOINT_SOURCE
 
     def test_missing_source_is_denied(self, governed):
-        decision = governed["service"].check_move_access(
-            "internal_2", "gone.txt", "b.txt"
-        )
-        assert decision.status == "denied"
-        assert decision.reason == "file_not_found"
+        routed = _route_move(governed, "internal_2", "gone.txt", "b.txt")
+        assert routed.outcome == "denied"
+        assert routed.reason == "file_not_found"
 
     def test_directory_source_is_denied(self, governed):
         (governed["workspace"] / "sub").mkdir()
-        decision = governed["service"].check_move_access(
-            "internal_2", "sub", "b.txt"
-        )
-        assert decision.status == "denied"
-        assert decision.reason == "not_a_file"
+        routed = _route_move(governed, "internal_2", "sub", "b.txt")
+        assert routed.outcome == "denied"
+        assert routed.reason == "not_a_file"
 
     def test_directory_destination_is_denied_even_with_overwrite(self, governed):
         """Move never places a file INTO a directory implicitly, and no
         overwrite makes a directory the right kind of destination."""
         (governed["workspace"] / "a.txt").write_text("x")
         (governed["workspace"] / "sub").mkdir()
-        decision = governed["service"].check_move_access(
-            "internal_2", "a.txt", "sub", overwrite=True
-        )
-        assert decision.status == "denied"
-        assert decision.reason == "not_a_file"
-        assert decision.details["endpoint"] == domain.ENDPOINT_DESTINATION
+        routed = _route_move(governed, "internal_2", "a.txt", "sub", overwrite=True)
+        assert routed.outcome == "denied"
+        assert routed.reason == "not_a_file"
+        assert routed.diagnostics["endpoint"] == domain.ENDPOINT_DESTINATION
 
     def test_occupied_destination_is_denied_by_its_declared_token(self, governed):
         (governed["workspace"] / "a.txt").write_text("x")
         (governed["workspace"] / "b.txt").write_text("y")
-        decision = governed["service"].check_move_access(
-            "internal_2", "a.txt", "b.txt"
-        )
-        assert decision.status == "denied"
-        assert decision.reason == domain.DESTINATION_EXISTS.name
+        routed = _route_move(governed, "internal_2", "a.txt", "b.txt")
+        assert routed.outcome == "denied"
+        assert routed.reason == domain.DESTINATION_EXISTS.name
+        _, prepared = _prepare_move(governed, "internal_2", "a.txt", "b.txt")
+        assert isinstance(prepared, PreparationRefusal)
 
     def test_overwrite_authorizes_the_replacement(self, governed):
         (governed["workspace"] / "a.txt").write_text("x")
         (governed["workspace"] / "b.txt").write_text("y")
-        decision = governed["service"].check_move_access(
-            "internal_2", "a.txt", "b.txt", overwrite=True
+        _, prepared = _prepare_move(
+            governed, "internal_2", "a.txt", "b.txt", overwrite=True
         )
-        assert decision.status == "allow"
-        assert decision.plan.destination_was_present is True
-        assert decision.plan.destination_fingerprint is not None
+        assert isinstance(prepared, PreparedExecution)
+        assert prepared.artifact.destination_was_present is True
+        assert prepared.artifact.destination_fingerprint is not None
 
     @WINDOWS_ONLY
     def test_case_only_rename_is_authorized(self, governed):
         (governed["workspace"] / "notes.md").write_text("x")
-        decision = governed["service"].check_move_access(
-            "internal_2", "notes.md", "Notes.MD"
-        )
-        assert decision.status == "allow"
-        assert decision.plan.case_only is True
+        _, prepared = _prepare_move(governed, "internal_2", "notes.md", "Notes.MD")
+        assert isinstance(prepared, PreparedExecution)
+        assert prepared.artifact.case_only is True
 
     def test_an_empty_destination_leaf_is_denied(self, governed):
         (governed["workspace"] / "a.txt").write_text("x")
-        decision = governed["service"].check_move_access("internal_2", "a.txt", "")
-        assert decision.status == "denied"
-        assert decision.reason.startswith("invalid_path")
+        routed = _route_move(governed, "internal_2", "a.txt", "")
+        assert routed.outcome == "denied"
+        assert routed.reason.startswith("invalid_path")
 
-    def test_an_unknown_client_is_denied_by_the_shared_prefix(self, governed):
-        decision = governed["service"].check_move_access(
-            "internal_9", "a.txt", "b.txt"
-        )
-        assert decision.status == "denied"
-        assert decision.reason == "unknown_client"
+    def test_an_unknown_client_is_denied_by_the_gate(self, governed):
+        routed = _route_move(governed, "internal_9", "a.txt", "b.txt")
+        assert routed.outcome == "denied"
+        assert routed.reason == "unknown_client"
 
     def test_gate_and_executor_agree_end_to_end(self, governed, executor):
-        """The plan the gate produced is the plan the executor accepts."""
+        """The plan prepare produced is the plan the executor accepts."""
         workspace = governed["workspace"]
         (workspace / "a.txt").write_text("payload")
-        decision = governed["service"].check_move_access(
-            "internal_2", "a.txt", "b.txt"
-        )
+        pre, prepared = _prepare_move(governed, "internal_2", "a.txt", "b.txt")
+        decision = _router(governed).gate.authorize(pre)
+        assert isinstance(decision, Permit)
         result = executor.execute_move(
-            decision.source_path,
-            decision.destination_path,
-            decision.client_workspace_root,
-            decision.plan,
+            prepared.params.source_path,
+            prepared.params.destination_path,
+            decision.workspace_root,
+            prepared.artifact,
         )
         assert result["status"] == "success"
+        assert (workspace / "b.txt").read_text() == "payload"
+
+    def test_the_router_executes_an_auto_approved_move(self, governed):
+        workspace = governed["workspace"]
+        (workspace / "a.txt").write_text("payload")
+        routed = _route_move(governed, "internal_2", "a.txt", "b.txt")
+        assert routed.outcome == "success"
         assert (workspace / "b.txt").read_text() == "payload"
 
 

@@ -126,37 +126,47 @@ def operation_result_http_status(result: 'OperationResult') -> int:
 # Routed*Result → HTTP Renderers
 # ============================================
 
-# Failure-class → HTTP status. Shared by the read + write renderers; the
-# failure-class vocabulary is identical across route_read / route_write
-# (operation_router._FC_*). Anything not listed falls to 500 — a router
-# failure_class without a mapping is an internal error, never a silent
-# 200 OK.
-_ROUTED_ERROR_STATUS = {
+# Failure class / typed refusal -> HTTP status: the ONE table every renderer
+# reads (file routes and the generic capability route alike, F165-07). The
+# caller-correctable edit refusals answer as such -- a stale or mixed-newline
+# target is a conflict with the file's current state (409), an out-of-file
+# range is a bad request value (422). Anything not listed falls to 500: an
+# unmapped failure is an internal error, never a silent 200 OK.
+REFUSAL_HTTP_STATUS: dict[str, int] = {
     "edit_invalid": 422,
     "edit_validation_failed": 422,
+    "invalid_range": 422,
+    "stale_base": 409,
+    "mixed_newlines": 409,
     "s1_unavailable": 503,
-    "limits_unavailable": 503,
     "hub_unavailable": 503,
     "hash_unavailable": 503,
     "unsupported_action": 400,
 }
 
 
+def refusal_http_status(reason: Optional[str]) -> int:
+    """The HTTP status of a routed failure class or typed refusal token."""
+    if reason is None:
+        return 500
+    return REFUSAL_HTTP_STATUS.get(reason, 500)
+
+
 def _routed_error_to_http(routed, include_audit: bool = False) -> tuple[int, dict]:
     """Map a Routed*Result with outcome='error' to (status_code, body).
 
-    Used by routed_write_to_http (write-error path). Status from
-    _ROUTED_ERROR_STATUS (default 500). The body surfaces failure_class +
-    reason; diagnostics are audit surface — flattened only when
-    include_audit is True (HTTP requester body omits them by default).
-    edit_validation_failed carries per-edit details in
+    Used by the write and capability renderers. Status from
+    refusal_http_status (default 500). The body always carries a `reason`,
+    with the MCP default (the failure class, else operation_failed) when the
+    router gave none, plus failure_class; diagnostics are audit surface —
+    flattened only when include_audit is True (HTTP requester body omits
+    them by default). edit_validation_failed carries per-edit details in
     diagnostics['edit_details'] (set by the router), surfaced only under audit.
     """
     failure_class = routed.failure_class
-    status_code = _ROUTED_ERROR_STATUS.get(failure_class, 500)
+    status_code = refusal_http_status(failure_class)
     body: dict = {"status": "error"}
-    if routed.reason is not None:
-        body["reason"] = routed.reason
+    body["reason"] = routed.reason or failure_class or "operation_failed"
     if failure_class is not None:
         body["failure_class"] = failure_class
     body.update(filter_diagnostics(routed.diagnostics, include_audit))
@@ -184,8 +194,7 @@ def routed_read_to_http(routed: 'RoutedReadResult') -> tuple[int, dict]:
     if outcome == "session_required":
         return 202, body
     # outcome == "error"
-    status_code = _ROUTED_ERROR_STATUS.get(routed.failure_class, 500)
-    return status_code, body
+    return refusal_http_status(routed.failure_class), body
 
 
 def routed_read_multi_entry_to_http(routed: 'RoutedReadResult', path: str) -> dict:
@@ -236,6 +245,32 @@ def routed_write_to_http(
         return 403, body
     # outcome == "error"
     return _routed_error_to_http(routed, include_audit)
+
+
+def routed_capability_to_http(routed, include_audit: bool = False) -> tuple[int, dict]:
+    """Render a RoutedCapabilityResult (the generic, non-file route) to
+    (status_code, body).
+      - success → 200, the execution payload (+ diagnostics under audit)
+      - denied  → 403, reason verbatim
+      - error   → shared failure-class mapper, the same table as the file
+                  routes (an executor's typed refusal is keyed by its token;
+                  an unmapped one is 500); a carried refusal adds its
+                  payload fields
+    """
+    if routed.outcome == "success":
+        body: dict = {"status": "success", **routed.payload}
+        body.update(filter_diagnostics(routed.diagnostics, include_audit))
+        return 200, body
+    if routed.outcome == "denied":
+        body = {"status": "denied"}
+        if routed.reason is not None:
+            body["reason"] = routed.reason
+        body.update(filter_diagnostics(routed.diagnostics, include_audit))
+        return 403, body
+    status_code, body = _routed_error_to_http(routed, include_audit)
+    if routed.result is not None:
+        body.update(routed.payload)
+    return status_code, body
 
 
 # Poll error-outcome -> HTTP status for the worker poll surface. Default 500.
@@ -317,17 +352,13 @@ def extract_and_validate_ops_client(request: Request) -> tuple[Optional[str], Op
     if error:
         return None, JSONResponse(error, status_code=403)
 
-    svc = request.app.state.access_service
-    client = svc.mk_store.get_client(client_id)
-    
-    if client is None:
+    # BL-165: identity through the capability gate (unknown_client /
+    # unoccupied_slot, today's tokens); the authz flag is read from the
+    # snapshot it returns.
+    client = request.app.state.operation_router.identity(client_id)
+    if getattr(client, "status", None) == "denied":
         return None, JSONResponse(
-            {"status": "denied", "reason": "unknown_client"},
-            status_code=403
-        )
-    if client.display_name is None:
-        return None, JSONResponse(
-            {"status": "denied", "reason": "unoccupied_slot"},
+            {"status": "denied", "reason": client.reason.value},
             status_code=403
         )
     if not client.governance_authorized:
@@ -341,15 +372,15 @@ def extract_and_validate_ops_client(request: Request) -> tuple[Optional[str], Op
 
 def extract_and_validate_worker_self_read(
     request: Request,
-    owner_client_id: Optional[str],
+    request_id: str,
 ) -> tuple[Optional[str], Optional['JSONResponse']]:
     """Header-only gate for the worker self-read on GET /ops/pending/{id}.
 
-    Layers: header → IP binding → MKStore.worker_authorized → owner-match.
-    Capability-based (any worker_authorized carrier, no hardcoded ids).
-    Owner-match is anti-spoof: owner_client_id is the server-persisted
-    request owner (hub.get_request(id).details['client_id']), never
-    wire-supplied; unknown id → None → fails. Anti-IDOR: the handler
+    Layers: header → IP binding → gate identity + worker_authorized →
+    ``authorize(PollRef)`` (BL-165: ownership against the persisted owner,
+    then the originating action's current grant -- the gate, not a hub read
+    here). Capability-based (any worker_authorized carrier, no hardcoded
+    ids); unknown and foreign ids are one denial. Anti-IDOR: the handler
     discards this error and falls back to the governance gate, so unknown
     and foreign ids return an identical denial.
     Returns (client_id, None) or (None, JSONResponse).
@@ -372,17 +403,13 @@ def extract_and_validate_worker_self_read(
     if error:
         return None, JSONResponse(error, status_code=403)
 
-    svc = request.app.state.access_service
-    client = svc.mk_store.get_client(client_id)
-
-    if client is None:
+    # BL-165: identity through the capability gate (unknown_client /
+    # unoccupied_slot, today's tokens); the authz flag is read from the
+    # snapshot it returns.
+    client = request.app.state.operation_router.identity(client_id)
+    if getattr(client, "status", None) == "denied":
         return None, JSONResponse(
-            {"status": "denied", "reason": "unknown_client"},
-            status_code=403
-        )
-    if client.display_name is None:
-        return None, JSONResponse(
-            {"status": "denied", "reason": "unoccupied_slot"},
+            {"status": "denied", "reason": client.reason.value},
             status_code=403
         )
     if not client.worker_authorized:
@@ -391,9 +418,17 @@ def extract_and_validate_worker_self_read(
             status_code=403
         )
 
-    if owner_client_id is None or owner_client_id != client_id:
+    decision = request.app.state.operation_router.authorize_poll(
+        client_id, request_id
+    )
+    if decision.status == "denied":
+        reason = (
+            "not_request_owner"
+            if decision.reason.value == "ownership_violation"
+            else decision.reason.value
+        )
         return None, JSONResponse(
-            {"status": "denied", "reason": "not_request_owner"},
+            {"status": "denied", "reason": reason},
             status_code=403
         )
 
@@ -431,16 +466,13 @@ def extract_and_validate_worker_self(
     if error:
         return None, JSONResponse(error, status_code=403)
 
-    svc = request.app.state.access_service
-    client = svc.mk_store.get_client(client_id)
-    if client is None:
+    # BL-165: identity through the capability gate (unknown_client /
+    # unoccupied_slot, today's tokens); the authz flag is read from the
+    # snapshot it returns.
+    client = request.app.state.operation_router.identity(client_id)
+    if getattr(client, "status", None) == "denied":
         return None, JSONResponse(
-            {"status": "denied", "reason": "unknown_client"},
-            status_code=403
-        )
-    if client.display_name is None:
-        return None, JSONResponse(
-            {"status": "denied", "reason": "unoccupied_slot"},
+            {"status": "denied", "reason": client.reason.value},
             status_code=403
         )
     if not client.worker_authorized:

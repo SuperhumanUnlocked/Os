@@ -1,39 +1,26 @@
 from __future__ import annotations
 
+import logging
+import sqlite3
+from contextlib import closing
 from dataclasses import FrozenInstanceError, fields, is_dataclass
 from pathlib import Path
 
 import pytest
 
-from Gepetto.MK.governance.models import Client
+from Gepetto.MK.governance.models import DEFAULT_GRANTS, Client
 from Gepetto.MK.governance.store import MKStore
-from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY, expected_version
-from Gepetto.persistence.runner import MigrationRunner
-from Gepetto.persistence.seed import apply_seeds
+from Gepetto.MK.governance.testing import make_test_governance_db
 
 # the seed now creates ONLY the internal_0 bootstrap singleton. The
 # former 7-slot roster is reconstructed via create_client on the apply-topology
 # path, not from the seed.
 _SEED_SLOTS = frozenset({"internal_0"})
 
-# tests/ -> governance/
-_GOVERNANCE_DIR = Path(__file__).resolve().parent.parent
-_GOVERNANCE_SPEC = DEFAULT_DB_REGISTRY["governance"]
-
-
 @pytest.fixture
 def seeded_db_path(tmp_path):
-    """Tmp-path DB with migration 001 + seed 001 applied."""
-    db_path = tmp_path / "governance.db"
-    MigrationRunner(db_path, _GOVERNANCE_DIR / "migrations").migrate_up()
-    apply_seeds(
-        db_path,
-        seeds_dir=_GOVERNANCE_DIR / "seeds",
-        expected_version=expected_version(_GOVERNANCE_SPEC),
-        force=False,
-        db_name="governance",
-    )
-    return db_path
+    """Tmp-path DB with every migration (schema 7, BL-165 R2) + seed 001."""
+    return make_test_governance_db(tmp_path)
 
 
 @pytest.fixture
@@ -112,7 +99,6 @@ class TestGetClient:
         assert client is not None
         assert isinstance(client.governance_authorized, bool)
         assert isinstance(client.visible_in_ui, bool)
-        assert isinstance(client.read_auto_approve, bool)
         # Identity checks — not just truthy
         assert client.governance_authorized is True
         assert client.visible_in_ui is False
@@ -176,3 +162,89 @@ class TestClientProjection:
         listed = mkstore.list_clients()
         assert isinstance(single, Client)
         assert all(isinstance(c, Client) for c in listed)
+
+
+# ==========================================================================
+# Grants (BL-165 D2): strict parse, fail closed to "nothing granted"
+# ==========================================================================
+
+
+def _set_raw_grants(db_path: Path, client_id: str, value) -> None:
+    with closing(sqlite3.connect(db_path)) as conn:
+        conn.execute(
+            "UPDATE clients SET grants = ? WHERE client_id = ?", (value, client_id)
+        )
+        conn.commit()
+
+
+def _unreadable_events(caplog) -> list:
+    return [
+        r for r in caplog.records
+        if getattr(r, "event", None) == "mk_grants_unreadable"
+    ]
+
+
+class TestGrants:
+
+    def test_seeded_row_carries_the_r3_default(self, mkstore):
+        client = mkstore.get_client("internal_0")
+        assert client.grants == DEFAULT_GRANTS
+        assert dict(client.grants["file_access"]) == {
+            "read": "session", "write": "confirmation",
+        }
+
+    def test_grants_view_is_read_only(self, mkstore):
+        grants = mkstore.get_client("internal_0").grants
+        with pytest.raises(TypeError):
+            grants["tests"] = {}  # type: ignore[index]
+        with pytest.raises(TypeError):
+            grants["file_access"]["read"] = "auto"  # type: ignore[index]
+
+    def test_client_stays_hashable(self, mkstore):
+        client = mkstore.get_client("internal_0")
+        assert hash(client) == hash(mkstore.get_client("internal_0"))
+
+    def test_raw_inserted_row_is_not_granted(self, seeded_db_path, caplog):
+        """(c) a row written without the tooling keeps the column default
+        '{}' = nothing granted -- and that is valid, not a warning."""
+        with closing(sqlite3.connect(seeded_db_path)) as conn:
+            conn.execute(
+                "INSERT INTO clients (client_id, client_type, client_kind, "
+                "created_at, updated_at) VALUES ('external_5', 'external', "
+                "'external', datetime('now'), datetime('now'))"
+            )
+            conn.commit()
+        with caplog.at_level(logging.WARNING, logger="Gepetto.MK.governance.store"):
+            client = MKStore(seeded_db_path).get_client("external_5")
+        assert dict(client.grants) == {}
+        assert _unreadable_events(caplog) == []
+
+    @pytest.mark.parametrize("raw,reason", [
+        ("not json", "invalid_json"),
+        ("[]", "not_object"),
+        ('"file_access"', "not_object"),
+        ('{"file_access": "auto"}', "kinds_not_object"),
+        ('{"": {"read": "auto"}}', "invalid_cluster"),
+        ('{"file_access": {" read": "auto"}}', "invalid_kind"),
+        ('{"file_access": {"read": "workflow"}}', "invalid_mode"),
+        ('{"file_access": {"read": true}}', "invalid_mode"),
+        ("7", "not_object"),
+        (b"{}", "not_text"),  # a BLOB keeps its type under TEXT affinity
+    ])
+    def test_malformed_grants_fail_closed_with_one_warning(
+        self, seeded_db_path, caplog, raw, reason
+    ):
+        """(d) unreadable grants -> {} plus one structured warning; never raises."""
+        _set_raw_grants(seeded_db_path, "internal_0", raw)
+        with caplog.at_level(logging.WARNING, logger="Gepetto.MK.governance.store"):
+            client = MKStore(seeded_db_path).get_client("internal_0")
+        assert client is not None and client.display_name == "Gepetto_UI"
+        assert dict(client.grants) == {}
+        events = _unreadable_events(caplog)
+        assert len(events) == 1
+        assert events[0].client_id == "internal_0"
+        assert events[0].reason == reason
+
+    def test_list_clients_survives_a_malformed_row(self, seeded_db_path):
+        _set_raw_grants(seeded_db_path, "internal_0", "{")
+        assert [dict(c.grants) for c in MKStore(seeded_db_path).list_clients()] == [{}]
