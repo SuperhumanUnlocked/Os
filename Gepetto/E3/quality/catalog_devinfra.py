@@ -249,6 +249,7 @@ DECLARED_DOCUMENTATION = frozenset({
     "Gepetto/EC/workerbee/FACT_SHEET.md",
     "Gepetto/Epoptis/dependency_reporting/FACT_SHEET.md",
     "Gepetto/M2/FACT_SHEET.md",
+    "Gepetto/M2/policy/FACT_SHEET.md",
     "Gepetto/MK/governance/ANCHOR_RUNBOOK.md",
     "Gepetto/MK/governance/FACT_SHEET.md",
     "Gepetto/config/FACT_SHEET.md",
