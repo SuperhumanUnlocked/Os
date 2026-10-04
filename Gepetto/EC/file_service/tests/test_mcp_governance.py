@@ -481,14 +481,15 @@ class TestMCPPolling:
         (executed OperationResult payload merged with write diagnostics) —
         no Pending-Response, no consumer-poll handoff.
 
-        Router is mocked at both entry points: route_write returns the
+        Router is mocked at both entry points: route_capability (the
+        generated handlers' one entry, BL-165 AP-5) returns the
         pending RoutedWriteResult, then route_poll resolves to success on
         the first fast-path iteration. The Hub-executed payload comes from
         poll.data and is what the consumer would have gotten from the
         synchronous auto-approve path.
         """
         mcp_adapter.router = MagicMock()
-        mcp_adapter.router.route_write.return_value = RoutedWriteResult(
+        mcp_adapter.router.route_capability.return_value = RoutedWriteResult(
             outcome="pending_confirmation",
             request_id="req_fast_success",
             diagnostics={"resolved_path": "/abs/x.txt"},
@@ -532,7 +533,7 @@ class TestMCPPolling:
         runs to timeout (5 iterations × 1s = 5s elapsed under mock-sleep).
         """
         mcp_adapter.router = MagicMock()
-        mcp_adapter.router.route_write.return_value = RoutedWriteResult(
+        mcp_adapter.router.route_capability.return_value = RoutedWriteResult(
             outcome="pending_confirmation",
             request_id="req_stuck",
             diagnostics={"resolved_path": "/abs/y.txt"},
@@ -579,9 +580,9 @@ class TestMCPPolling:
         """
         mcp_adapter.router = MagicMock()
 
-        # Read-side: handle_read_preview → route_read returns
+        # Read-side: handle_read_preview → route_capability returns
         # session_required → _handle_session_required → _fast_path_poll.
-        mcp_adapter.router.route_read.return_value = RoutedReadResult(
+        mcp_adapter.router.route_capability.return_value = RoutedReadResult(
             outcome="session_required",
             diagnostics={"resolved_path": "/abs/r.txt"},
             meta={"request_created": True},
@@ -599,9 +600,9 @@ class TestMCPPolling:
         # Reset call counter for the write half.
         mcp_adapter.router.route_poll.reset_mock()
 
-        # Write-side: handle_write → route_write returns
+        # Write-side: handle_write → route_capability returns
         # pending_confirmation → _handle_pending_confirmation → _fast_path_poll.
-        mcp_adapter.router.route_write.return_value = RoutedWriteResult(
+        mcp_adapter.router.route_capability.return_value = RoutedWriteResult(
             outcome="pending_confirmation",
             request_id="req_sym",
             diagnostics={"resolved_path": "/abs/w.txt"},

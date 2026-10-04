@@ -758,3 +758,30 @@ class TestWorkerProjectionPerTask:
         governance.revoke_grant("internal_2", "file_access", "read", actor="t")
         governance.revoke_grant("internal_2", "file_access", "write", actor="t")
         assert self._bundle_tools() == []
+
+    def test_an_injected_manifest_and_kind_map_reach_the_projection(self, governance):
+        """BL-165 AP-5 seam: a test manifest + kind map project a non-file
+        Worker tool only with its grant; the defaults stay production."""
+        from dataclasses import replace
+
+        from Gepetto.EC.contracts.capability_manifest import MANIFEST
+        from Gepetto.M2 import service
+        from Gepetto.M2.policy.capability_gate import (
+            descriptors_from_manifest,
+            registry_action_kinds,
+        )
+
+        manifest = {
+            **MANIFEST,
+            "x_run": replace(MANIFEST["access_list"], name="x_run", cluster="tests",
+                             actions=("run",), channels=("worker",)),
+        }
+        kinds = {
+            **registry_action_kinds(descriptors_from_manifest(MANIFEST)),
+            "tests": {"run": "run"},
+        }
+        assert "x_run" in service.worker_channel_tools(manifest)
+        assert "x_run" not in service._resolve_worker_tools(manifest, action_kinds=kinds)
+        governance.set_grant("internal_2", "tests", "run", "auto", actor="t")
+        assert "x_run" in service._resolve_worker_tools(manifest, action_kinds=kinds)
+        assert "x_run" not in service._resolve_worker_tools()

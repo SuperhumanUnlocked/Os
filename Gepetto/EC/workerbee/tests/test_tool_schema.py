@@ -634,3 +634,38 @@ class TestToolSchemaEndpointContract:
             assert schema_type == expected, (
                 f"{name}.{param}: schema type {schema_type!r}, DTO expects {expected!r}"
             )
+
+
+def test_an_injected_tool_table_drives_endpoint_and_schema() -> None:
+    """BL-165 AP-5 seam: lookup and schema read an injected tool table
+    (a test catalog copy); the default stays CANONICAL_TOOLS."""
+    from Gepetto.EC.contracts import tool_catalog
+    from Gepetto.EC.workerbee.tool_executor import execute_tool_call
+    from Gepetto.EC.workerbee.tool_schema import get_http_endpoint
+
+    catalog = dict(tool_catalog._CATALOG)
+    catalog["probe_run"] = dict(catalog["access_stat"], http_endpoint="/probe_run")
+    tools = tool_catalog.worker_canonical(catalog)
+
+    assert get_http_endpoint("probe_run", tools) == ("/probe_run", "POST")
+    assert get_http_endpoint("probe_run") == (None, None)
+    names = [t["function"]["name"] for t in format_openai_tools(["probe_run"], tools=tools)]
+    assert names == ["probe_run"]
+
+    posted: list[str] = []
+
+    class _Resp:
+        status_code = 403
+        text = '{"status": "denied", "reason": "cluster_not_granted"}'
+
+        @staticmethod
+        def json():
+            return {"status": "denied", "reason": "cluster_not_granted"}
+
+    def _post(url, **_kwargs):
+        posted.append(url)
+        return _Resp()
+
+    execute_tool_call("probe_run", {"path": "x"}, "http://s1", "t", 1000,
+                      post_fn=_post, tools=tools)
+    assert posted == ["http://s1/probe_run"]

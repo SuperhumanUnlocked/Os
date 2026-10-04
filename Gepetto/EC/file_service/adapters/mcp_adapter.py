@@ -4,6 +4,14 @@ Read tools (list, read, preview, tail, range, multi, search, tree) and
 write tools (write, append, edit, delete — all require confirmation).
 External-client reads are session-gated; path validation and output
 limits (max_lines / max_bytes) apply throughout.
+
+Dispatch (BL-165 AP-5): every MCP-channel tool is exactly once either
+GENERATED -- a ``handle_<action>`` callable built from its manifest record
+that routes through ``OperationRouter.route_capability`` -- or EXPLICIT
+(``EXPLICIT_HANDLERS``), a hand-written handler for a tool whose adapter
+logic a standard route cannot carry. Both validate their arguments through
+the same synthetic signature FastMCP validates with, so a direct call answers
+exactly as a wire call would.
 """
 
 import hashlib
@@ -13,46 +21,32 @@ import logging
 import os
 import sys
 import time
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from pathlib import Path
-from typing import Annotated, Literal, Optional
+from typing import Annotated, Any, Literal, Optional
 
 # FastMCP -- the standalone framework, not the MCP SDK's bundled copy. The SDK
 # stays a transitive dependency of FastMCP; nothing here imports it directly.
 from fastmcp import FastMCP
 from fastmcp.tools import Tool
-from pydantic import Field, WithJsonSchema
+from pydantic import Field, TypeAdapter, WithJsonSchema
 
-# Tool text+hints from shared catalog (single source with worker schema).
-from Gepetto.EC.contracts import tool_catalog
 from Gepetto.EC.contracts import tool_failure_contract as _failure
 
 # Capability manifest: source for regenerated MCP param signatures.
 from Gepetto.EC.contracts.capability_manifest import MANIFEST
-from Gepetto.EC.contracts.domains import fileops
 from Gepetto.EC.contracts.domains import fileops as _fileops
 from Gepetto.EC.contracts.governance_vocab import ApprovalOutcome
-from Gepetto.EC.contracts.tool_catalog import MCP, mcp_docstring, mcp_hint
+from Gepetto.EC.contracts.tool_catalog import MCP
 from Gepetto.M2.flow.operation_params import (
-    DeleteParams,
     EditDryRunParams,
     EditParams,
-    EditRangeParams,
-    FindParams,
-    ListParams,
-    MoveParams,
     ReadFileParams,
-    ReadParams,
     ReadPreviewParams,
-    ReadRangeParams,
-    ReadTailParams,
-    SearchContentParams,
-    StatParams,
-    TreeParams,
-    WriteContentParams,
 )
 from Gepetto.M2.flow.operation_router import OperationRouter
 from Gepetto.M2.flow.routed_results import (
+    RoutedCapabilityResult,
     RoutedPollResult,
     RoutedReadResult,
     batch_preflight_body,
@@ -61,7 +55,6 @@ from Gepetto.M2.flow.surface_projection import filter_diagnostics, project_statu
 from Gepetto.M2.flow.wire_renderers import poll_to_wire, read_to_wire
 from Gepetto.MK.governance.identity import Outcome, ResolvedFrom
 
-from .. import bounds as BOUNDS
 from ..access_service import AccessService
 from ..file_ops import EditOperation
 from ..identity_resolver import resolve_identity
@@ -83,54 +76,6 @@ _DESTRUCTIVE_ANNOTATION = {
     "readOnlyHint": False, "destructiveHint": True,
     "idempotentHint": False, "openWorldHint": False,
 }
-
-
-# --- canonical declarations consumed by the handlers (BL-122 AP-5, C=P=R) ---
-#
-# Handler signature defaults are DEAD on the MCP path: register_tools builds a
-# synthetic signature from cap.mcp_signature, which carries the catalog default
-# and shadows these. They stay live for direct in-process calls (tests, the
-# operator surface), so they are sourced rather than deleted -- and sourcing
-# means the two can never disagree. Same for the bound/enum checks below: the
-# values are the objects the catalog declares, not local copies.
-_DEF_PREVIEW_LINES = tool_catalog.param_default("access_read_preview", "lines")
-_DEF_TAIL_LINES = tool_catalog.param_default("access_read_tail", "lines")
-_DEF_MULTI_LINES = tool_catalog.param_default("access_read_multi", "lines")
-_DEF_MULTI_FULL = tool_catalog.param_default("access_read_multi", "full")
-_DEF_SEARCH_PATH = tool_catalog.param_default("access_search_content", "path")
-_DEF_SEARCH_PATTERN = tool_catalog.param_default("access_search_content", "file_pattern")
-_DEF_SEARCH_MAX_RESULTS = tool_catalog.param_default("access_search_content", "max_results")
-_DEF_CONTEXT_LINES = tool_catalog.param_default("access_search_content", "context_lines")
-_DEF_FIND_PATH = tool_catalog.param_default("access_find", "path")
-_DEF_FIND_PATTERN = tool_catalog.param_default("access_find", "pattern")
-_DEF_FIND_TYPE = tool_catalog.param_default("access_find", "type")
-_DEF_FIND_MAX_RESULTS = tool_catalog.param_default("access_find", "max_results")
-_DEF_TREE_PATH = tool_catalog.param_default("access_tree", "path")
-_DEF_TREE_MAX_DEPTH = tool_catalog.param_default("access_tree", "max_depth")
-
-# Closed value set for access_find.type -- the same object the catalog emits
-# as the `enum` facet, so the wire declaration and this check cannot diverge.
-_FIND_TYPE_VALUES = fileops.FIND_TYPE.values
-_QUERY_MIN_LEN = fileops.constraint("QUERY_LEN").minimum
-
-
-def _bound_error(name: str, value: int, bounds: tuple[int, int]) -> dict:
-    low, high = bounds
-    return {
-        "status": "error",
-        "message": f"{name} must be between {low} and {high}; got {value}",
-    }
-
-
-def _len_bound_error(name: str, value: int, bounds: tuple[int, int | None]) -> dict:
-    low, high = bounds
-    # An open-ended constraint (QUERY_LEN has no ceiling) must not report a
-    # fabricated upper bound.
-    span = f"between {low} and {high}" if high is not None else f"at least {low}"
-    return {
-        "status": "error",
-        "message": f"{name} length must be {span}; got {value}",
-    }
 
 
 def _env_truthy(value: Optional[str]) -> bool:
@@ -179,13 +124,23 @@ def _declared_reason_token(reason) -> str | None:
     return token if token in _fileops.FAILURE_REASON_BY_NAME else None
 
 
-def _catalog_meta(name: str) -> dict:
-    """Registration kwargs for one tool: catalog text + the pinned settings."""
+def _catalog_meta(cap) -> dict:
+    """Registration kwargs for one tool: its manifest record's catalog text +
+    the pinned settings. Read from the record, not the catalog module, so a
+    test manifest registers exactly what it declares."""
     return {
-        "description": mcp_docstring(name),
-        "annotations": _annotations_for(mcp_hint(name)),
+        "description": cap.mcp_docstring,
+        "annotations": _annotations_for(cap.mcp_hint),
         **_REGISTRATION_SETTINGS,
     }
+
+
+def _requested_path(params: Any) -> Optional[str]:
+    """The single `path` a call named, from typed params or an argument
+    mapping (None for a call without one, e.g. a move)."""
+    if isinstance(params, Mapping):
+        return params.get("path")
+    return getattr(params, "path", None)
 
 
 class MCPAdapter:
@@ -371,15 +326,16 @@ class MCPAdapter:
         self,
         routed: RoutedReadResult,
         action: str,
-        params: ReadParams,
+        params: Any,
     ) -> dict:
         """Central mapper from RoutedReadResult to MCP-tool-response shape.
 
         Terminal outcomes (success/denied/error) go to build helpers.
         session_required triggers in-place fast-path polling (no recursion).
-        action+params let the fast-path re-route on approval without param
-        reconstruction, and let _build_success_response inject params.path
-        for FileOpResult reads (read_preview/read_tail/read_range).
+        action+params (typed params or the call's argument mapping) let the
+        fast-path re-route on approval without param reconstruction, and let
+        _build_success_response inject the requested path for FileOpResult
+        reads (read_preview/read_tail/read_range).
         """
         if routed.outcome == "success":
             return self._build_success_response(routed, params=params)
@@ -431,12 +387,9 @@ class MCPAdapter:
             response = {"status": "success"}
             response.update(routed.data or {})
             response.update(filter_diagnostics(routed.diagnostics, self._include_audit))
-        if (
-            params is not None
-            and "path" not in response
-            and hasattr(params, "path")
-        ):
-            response["path"] = params.path
+        path = _requested_path(params)
+        if path is not None and "path" not in response:
+            response["path"] = path
         return response
 
     def _build_error_response(self, routed) -> dict:
@@ -535,7 +488,7 @@ class MCPAdapter:
     def _handle_session_required(
         self,
         action: str,
-        params: ReadParams,
+        params: Any,
         original: RoutedReadResult,
     ) -> dict:
         """Read-side fast-path for session_required.
@@ -555,7 +508,7 @@ class MCPAdapter:
         if poll.outcome == "approved":
             # Transparent re-route: session now active, deliver content as if
             # it had been there from the start (skips a consumer round-trip).
-            routed = self.router.route_read(self.client_id, action, params)
+            routed = self.router.route_capability(self.client_id, action, params, MCP)
             return self._routed_read_to_mcp_response(routed, action, params)
         if poll.outcome == "denied":
             response = self._project_status(poll_to_wire(poll))
@@ -610,7 +563,7 @@ class MCPAdapter:
             meta["original_reason"] = original.reason
             response["meta"] = meta
 
-    # Consumer Poll Entry — access_poll tool implementation.
+    # Consumer Poll Entry — access_poll tool implementation (explicit).
 
     def handle_poll(self, request_id: str) -> dict:
         """Handle access_poll: thin wrapper over router.route_poll (the single
@@ -642,87 +595,46 @@ class MCPAdapter:
             response["meta"] = meta
 
         return response
-    
-    # Read Operations.
-    
-    def handle_list(self, path: str) -> dict:
-        params = ListParams(path=path)
-        routed = self.router.route_read(self.client_id, "list", params)
-        return self._routed_read_to_mcp_response(routed, "list", params)
 
-    def handle_read(self, path: str) -> dict:
-        params = ReadFileParams(path=path)
-        routed = self.router.route_read(self.client_id, "read", params)
-        return self._routed_read_to_mcp_response(routed, "read", params)
+    # Generated tools: one route, rendered by the routed result's shape.
 
-    def handle_stat(self, path: str) -> dict:
-        params = StatParams(path=path)
-        routed = self.router.route_read(self.client_id, "stat", params)
-        return self._routed_read_to_mcp_response(routed, "stat", params)
+    def _route_standard(self, action: str, arguments: Mapping[str, Any]) -> dict:
+        """Body of every GENERATED handler: the validated arguments go to
+        ``route_capability`` unchanged; the answer is rendered by its shape."""
+        routed = self.router.route_capability(self.client_id, action, arguments, MCP)
+        if isinstance(routed, RoutedReadResult):
+            return self._routed_read_to_mcp_response(routed, action, arguments)
+        if isinstance(routed, RoutedCapabilityResult):
+            return self._routed_capability_to_mcp_response(routed)
+        return self._routed_write_to_mcp_response(routed)
 
-    def handle_read_preview(self, path: str, lines: int = _DEF_PREVIEW_LINES) -> dict:
-        low, high = BOUNDS.LINES
-        if lines < low or lines > high:
-            return _bound_error("lines", lines, BOUNDS.LINES)
-        params = ReadPreviewParams(path=path, lines=lines)
-        routed = self.router.route_read(self.client_id, "read_preview", params)
-        return self._routed_read_to_mcp_response(routed, "read_preview", params)
+    def _routed_capability_to_mcp_response(self, routed: RoutedCapabilityResult) -> dict:
+        """A generic-route answer: the executor's payload on success, the
+        shared denied/error shapes otherwise (a typed refusal keeps its
+        payload fields)."""
+        if routed.outcome == "success":
+            response: dict = {"status": "success", **routed.payload}
+            response.update(filter_diagnostics(routed.diagnostics, self._include_audit))
+            return response
+        if routed.outcome == "denied":
+            return self._build_denied_response(routed)
+        response = self._build_error_response(routed)
+        response.update(routed.payload)
+        return response
 
-    def handle_read_tail(self, path: str, lines: int = _DEF_TAIL_LINES) -> dict:
-        low, high = BOUNDS.LINES
-        if lines < low or lines > high:
-            return _bound_error("lines", lines, BOUNDS.LINES)
-        params = ReadTailParams(path=path, lines=lines)
-        routed = self.router.route_read(self.client_id, "read_tail", params)
-        return self._routed_read_to_mcp_response(routed, "read_tail", params)
+    # Explicit handlers: adapter logic a standard route cannot carry.
 
-    def handle_read_range(self, path: str, start: int, end: int) -> dict:
-        params = ReadRangeParams(path=path, start=start, end=end)
-        routed = self.router.route_read(self.client_id, "read_range", params)
-        return self._routed_read_to_mcp_response(routed, "read_range", params)
-
-    def handle_search_content(self, query: str, path: str = _DEF_SEARCH_PATH,
-                              file_pattern: str = _DEF_SEARCH_PATTERN,
-                              max_results: int = _DEF_SEARCH_MAX_RESULTS,
-                              context_lines: int = _DEF_CONTEXT_LINES) -> dict:
-        # AP-5/T3: the min-length rule HTTP already enforced is contract truth
-        # (QUERY_LEN). Same failure_class as every other bound rejection, so
-        # the two transports answer an empty query identically.
-        if len(query) < _QUERY_MIN_LEN:
-            return _len_bound_error("query", len(query), (_QUERY_MIN_LEN, None))
-        mr_low, mr_high = BOUNDS.MAX_RESULTS
-        if max_results < mr_low or max_results > mr_high:
-            return _bound_error("max_results", max_results, BOUNDS.MAX_RESULTS)
-        cl_low, cl_high = BOUNDS.CONTEXT_LINES
-        if context_lines < cl_low or context_lines > cl_high:
-            return _bound_error("context_lines", context_lines, BOUNDS.CONTEXT_LINES)
-        params = SearchContentParams(
-            path=path,
-            query=query,
-            file_pattern=file_pattern,
-            max_results=max_results,
-            context_lines=context_lines,
-        )
-        routed = self.router.route_read(self.client_id, "search_content", params)
-        return self._routed_read_to_mcp_response(routed, "search_content", params)
-
-    def handle_read_multi(self, paths: list[str], lines: int = _DEF_MULTI_LINES,
-                          full: bool = _DEF_MULTI_FULL) -> dict:
+    def handle_read_multi(self, paths: list[str], lines: int, full: bool) -> dict:
         """Handle access_read_multi: aggregator over paths.
 
         Preview mode routes each as read_preview; full=True applies a fail-fast
         batch pre-flight (BATCH_BYTE_CEILING) then routes each whole-file read.
         Per-path governance/dispatch/wire-encoding live in the router+mapper;
         this method owns only aggregation (partial-failure, total counts).
+        Arguments arrive validated (bounds included) by the synthetic signature.
         """
-        pl_low, pl_high = BOUNDS.PATHS_LEN
-        if len(paths) < pl_low or len(paths) > pl_high:
-            return _len_bound_error("paths", len(paths), BOUNDS.PATHS_LEN)
         if full:
             return self._handle_read_multi_full(paths)
-        ln_low, ln_high = BOUNDS.LINES
-        if lines < ln_low or lines > ln_high:
-            return _bound_error("lines", lines, BOUNDS.LINES)
         params_list = [ReadPreviewParams(path=p, lines=lines) for p in paths]
         routed_list = self.router.route_read_multi(
             self.client_id, "read_preview", params_list,
@@ -767,61 +679,14 @@ class MCPAdapter:
             "total_success": sum(1 for r in results if r["status"] == "success"),
         }
 
-    def handle_find(self, path: str = _DEF_FIND_PATH, pattern: str = _DEF_FIND_PATTERN,
-                    type: str = _DEF_FIND_TYPE,
-                    max_results: int = _DEF_FIND_MAX_RESULTS) -> dict:
-        mr_low, mr_high = BOUNDS.MAX_RESULTS
-        if max_results < mr_low or max_results > mr_high:
-            return _bound_error("max_results", max_results, BOUNDS.MAX_RESULTS)
-        if type not in _FIND_TYPE_VALUES:
-            return {
-                "status": "error",
-                "message": f"type must be one of: {', '.join(_FIND_TYPE_VALUES)}",
-            }
-        params = FindParams(
-            path=path, pattern=pattern, type=type, max_results=max_results,
-        )
-        routed = self.router.route_read(self.client_id, "find", params)
-        return self._routed_read_to_mcp_response(routed, "find", params)
-
-    def handle_tree(self, path: str = _DEF_TREE_PATH,
-                     max_depth: int = _DEF_TREE_MAX_DEPTH,
-                     exclude_patterns: list[str] | None = None) -> dict:
-        md_low, md_high = BOUNDS.MAX_DEPTH
-        if max_depth < md_low or max_depth > md_high:
-            return _bound_error("max_depth", max_depth, BOUNDS.MAX_DEPTH)
-        # None = file_ops default excludes; [] = no excludes (distinction
-        # preserved downstream in TreeParams).
-        params = TreeParams(
-            path=path,
-            max_depth=max_depth,
-            exclude_patterns=(
-                tuple(exclude_patterns) if exclude_patterns is not None else None
-            ),
-        )
-        routed = self.router.route_read(self.client_id, "tree", params)
-        return self._routed_read_to_mcp_response(routed, "tree", params)
-    # Write Operations.
-    
-    def handle_write(self, path: str, content: str) -> dict:
-        params = WriteContentParams(path=path, content=content)
-        routed = self.router.route_write(self.client_id, "write", params)
-        return self._routed_write_to_mcp_response(routed)
-    
-    def handle_append(self, path: str, content: str) -> dict:
-        params = WriteContentParams(path=path, content=content)
-        routed = self.router.route_write(self.client_id, "append", params)
-        return self._routed_write_to_mcp_response(routed)
-    
-    # Edit Operations.
-    
-    def handle_edit(self, path: str, edits: list[dict], dry_run: bool = False) -> dict:
+    def handle_edit(self, path: str, edits: list[dict], dry_run: bool) -> dict:
         """Handle access_edit. dry_run=True routes via read_preview (preview+
         diff); dry_run=False uses write policy. Input validation runs before any
-        pending request is created."""
+        pending request is created: the signature validates `edits` as a list
+        of objects only, so the per-edit shape is checked here."""
         if not isinstance(edits, list) or len(edits) == 0:
             return {"status": "error", "message": "edits must be a non-empty list"}
-        
+
         operations = []
         for i, edit in enumerate(edits):
             if not isinstance(edit, dict):
@@ -831,7 +696,7 @@ class MCPAdapter:
             if not isinstance(edit["old_text"], str) or not isinstance(edit["new_text"], str):
                 return {"status": "error", "message": f"Edit {i}: old_text and new_text must be strings"}
             operations.append(EditOperation(edit["old_text"], edit["new_text"]))
-        
+
         if dry_run:
             # Dry-run is a stateless read (edit_dry_run via route_read): router
             # owns session-gate, diff materialization, and exception mapping.
@@ -850,67 +715,10 @@ class MCPAdapter:
                     response["edits_preview"] = response.pop("edits_applied")
             return response
 
-        else:
-            # Write flow: route_write action='edit'; router materializes
-            # content_after via file_ops.edit_file, then auto/pending.
-            params = EditParams(path=path, edits=tuple(operations))
-            routed = self.router.route_write(self.client_id, "edit", params)
-            return self._routed_write_to_mcp_response(routed)
-    
-    def handle_edit_range(
-        self,
-        path: str,
-        start: int,
-        end: int,
-        replacement: str,
-        base_sha256: str,
-        dry_run: bool = False,
-    ) -> dict:
-        """Handle access_edit_range (BL-084 AP-1).
-
-        Unlike access_edit, dry_run does NOT fork to a separate read action:
-        a range preview has to validate base_sha256 against the live file, so
-        it is the same governed write path returning before it mutates. The
-        router owns the base check, the typed refusals and the fork.
-        """
-        params = EditRangeParams(
-            path=path,
-            start=start,
-            end=end,
-            replacement=replacement,
-            base_sha256=base_sha256,
-            dry_run=dry_run,
-        )
-        routed = self.router.route_write(self.client_id, "edit_range", params)
-        return self._routed_write_to_mcp_response(routed)
-
-    def handle_move(
-        self,
-        source_path: str,
-        destination_path: str,
-        overwrite: bool = False,
-        dry_run: bool = False,
-    ) -> dict:
-        """Handle access_move (BL-084 AP-3).
-
-        Structurally identical to handle_edit_range and for the same reason:
-        dry_run does NOT fork to a read action, because a Move preview has to
-        answer against both live endpoints. The Router owns the two-path
-        authorization, the typed refusals and the auto/pending fork; this
-        builds the params and projects the result, and does nothing else.
-        """
-        params = MoveParams(
-            source_path=source_path,
-            destination_path=destination_path,
-            overwrite=overwrite,
-            dry_run=dry_run,
-        )
-        routed = self.router.route_write(self.client_id, "move", params)
-        return self._routed_write_to_mcp_response(routed)
-
-    def handle_delete(self, path: str) -> dict:
-        params = DeleteParams(path=path)
-        routed = self.router.route_write(self.client_id, "delete", params)
+        # Write flow: route_write action='edit'; router materializes
+        # content_after via file_ops.edit_file, then auto/pending.
+        params = EditParams(path=path, edits=tuple(operations))
+        routed = self.router.route_write(self.client_id, "edit", params)
         return self._routed_write_to_mcp_response(routed)
 
 
@@ -1074,27 +882,118 @@ def _mcp_signature_tool_fn(cap, dispatch) -> "callable":
     return _tool
 
 
-# tool name -> MCPAdapter handler method; the hand-maintained manifest<->handler
-# link. Guarded bidirectionally against the manifest in the tests.
-_DISPATCH: dict[str, str] = {
-    "access_list": "handle_list",
-    "access_read": "handle_read",
-    "access_stat": "handle_stat",
-    "access_read_preview": "handle_read_preview",
-    "access_read_tail": "handle_read_tail",
-    "access_read_range": "handle_read_range",
-    "access_search_content": "handle_search_content",
-    "access_read_multi": "handle_read_multi",
-    "access_find": "handle_find",
-    "access_tree": "handle_tree",
-    "access_write": "handle_write",
-    "access_append": "handle_append",
-    "access_edit": "handle_edit",
-    "access_edit_range": "handle_edit_range",
-    "access_move": "handle_move",
-    "access_delete": "handle_delete",
-    "access_poll": "handle_poll",
-}
+# --- dispatch: generated or explicit, derived from the manifest (BL-165 AP-5) --
+
+# MCP tools whose handler is written by hand, because the adapter itself does
+# what no standard route can: access_edit forks dry_run onto another action
+# and reshapes its answer, access_read_multi pre-flights and aggregates a
+# batch, access_poll is the consumer-poll protocol (catalog `special`, no
+# action). Adapter-local by ruling (PL E1): this is NOT the catalog's
+# `special` flag. Every other MCP-channel tool is generated.
+EXPLICIT_HANDLERS: frozenset[str] = frozenset(
+    {"access_edit", "access_read_multi", "access_poll"}
+)
+
+
+def channel_tools(manifest: Optional[Mapping[str, Any]] = None) -> tuple[str, ...]:
+    """Every tool the manifest (default: the production one) declares for
+    the MCP channel, in catalog order: the maximal MCP projection. A client
+    sees a subset of it (`MCPAdapter.projected_tools`); the budget harness
+    and the declaration baselines measure all of it."""
+    manifest = MANIFEST if manifest is None else manifest
+    return tuple(name for name, cap in manifest.items() if MCP in cap.channels)
+
+
+def dispatch_plan(manifest: Optional[Mapping[str, Any]] = None) -> dict[str, str]:
+    """Tool name -> MCPAdapter handler name for every MCP-channel tool.
+
+    Each tool is exactly once explicit or generated. An explicit tool binds
+    ``handle_<tool without access_>``; a generated one ``handle_<action>``
+    and must realize exactly one action. An EXPLICIT_HANDLERS id that is not
+    an MCP-channel tool of the manifest fails, as does a generated tool
+    without exactly one action.
+    """
+    manifest = MANIFEST if manifest is None else manifest
+    tools = channel_tools(manifest)
+    unknown = sorted(EXPLICIT_HANDLERS - set(tools))
+    if unknown:
+        raise ValueError(f"EXPLICIT_HANDLERS names no MCP-channel tool: {unknown}")
+    plan: dict[str, str] = {}
+    for name in tools:
+        if name in EXPLICIT_HANDLERS:
+            plan[name] = "handle_" + name.removeprefix("access_")
+            continue
+        actions = manifest[name].actions
+        if len(actions) != 1:
+            raise ValueError(
+                f"{name}: a generated handler realizes exactly one action, got {actions!r}"
+            )
+        plan[name] = "handle_" + actions[0]
+    return plan
+
+
+def handler_name(tool: str, manifest: Optional[Mapping[str, Any]] = None) -> str:
+    """The MCPAdapter handler that serves ``tool`` (see ``dispatch_plan``)."""
+    return dispatch_plan(manifest)[tool]
+
+
+def _validating(cap, name: str, impl: Callable[..., dict]) -> Callable[..., dict]:
+    """``impl`` behind the tool's synthetic signature: arguments (positional
+    in signature order, or keyword) are validated by the same pydantic call
+    model FastMCP builds for the wire, defaults applied, then handed to
+    ``impl(self, **validated)``. A bad argument raises pydantic's
+    ValidationError -- what FastMCP turns into the tool-call error."""
+    validator = TypeAdapter(_mcp_signature_tool_fn(cap, lambda **kwargs: kwargs))
+    names = [mp.name for mp in cap.mcp_signature]
+    tool_sig = inspect.signature(_mcp_signature_tool_fn(cap, lambda **kwargs: kwargs))
+
+    def handler(self, *args, **kwargs) -> dict:
+        if len(args) > len(names):
+            raise TypeError(f"{name}() takes {len(names)} positional arguments, got {len(args)}")
+        arguments = dict(zip(names, args))
+        repeated = sorted(arguments.keys() & kwargs.keys())
+        if repeated:
+            raise TypeError(f"{name}() got multiple values for {repeated}")
+        arguments.update(kwargs)
+        return impl(self, **validator.validate_python(arguments))
+
+    self_param = inspect.Parameter("self", inspect.Parameter.POSITIONAL_OR_KEYWORD)
+    handler.__name__ = name
+    handler.__qualname__ = f"MCPAdapter.{name}"
+    handler.__doc__ = impl.__doc__ or f"Generated handler for {cap.name}."
+    handler.__signature__ = tool_sig.replace(  # type: ignore[attr-defined]
+        parameters=[self_param, *tool_sig.parameters.values()]
+    )
+    handler.__wrapped_impl__ = impl  # type: ignore[attr-defined]
+    return handler
+
+
+def _standard_impl(cap) -> Callable[..., dict]:
+    """The body of a GENERATED handler: route the validated arguments."""
+    (action,) = cap.actions
+
+    def impl(self, **arguments) -> dict:
+        return self._route_standard(action, arguments)
+
+    impl.__doc__ = f"Generated handler for {cap.name}: route_capability({action!r})."
+    return impl
+
+
+def _handler_for(cap, tool: str, hname: str) -> Callable[..., dict]:
+    """The validating handler for one tool, unbound."""
+    if tool in EXPLICIT_HANDLERS:
+        written = MCPAdapter.__dict__[hname]
+        impl = getattr(written, "__wrapped_impl__", written)
+    else:
+        impl = _standard_impl(cap)
+    return _validating(cap, hname, impl)
+
+
+def _install_handlers(manifest: Mapping[str, Any]) -> None:
+    """Bind ``handle_*`` on MCPAdapter for every production MCP tool: the
+    public direct-call API, and what registration binds."""
+    for tool, hname in dispatch_plan(manifest).items():
+        setattr(MCPAdapter, hname, _handler_for(manifest[tool], tool, hname))
 
 
 def _make_dispatch(handler):
@@ -1150,47 +1049,67 @@ def register_capability(mcp: FastMCP, cap, dispatch, meta: dict) -> Tool:
     return mcp.add_tool(Tool.from_function(_mcp_signature_tool_fn(cap, dispatch), **meta))
 
 
-def channel_tools() -> tuple[str, ...]:
-    """Every tool the catalog declares for the MCP channel, in catalog order:
-    the maximal MCP projection. A client sees a subset of it
-    (`MCPAdapter.projected_tools`); the budget harness and the declaration
-    baselines measure all of it."""
-    return tuple(name for name, cap in MANIFEST.items() if MCP in cap.channels)
+def _bound_handler(adapter, tool: str, cap, hname: str) -> Callable[..., dict]:
+    """The handler registration binds for ``tool``: the adapter's own
+    ``handle_*`` attribute when it has one (MCPAdapter's installed handlers,
+    or a probe's stand-ins); for a tool an injected manifest adds, a
+    generated handler built from that manifest's record."""
+    handler = getattr(adapter, hname, None)
+    if handler is not None:
+        return handler
+    if tool in EXPLICIT_HANDLERS:
+        raise ValueError(f"{tool}: explicit handler {hname} missing on {adapter!r}")
+    return _validating(cap, hname, _standard_impl(cap)).__get__(adapter)
 
 
 def register_tools(
-    mcp: FastMCP, adapter: MCPAdapter, tool_names: Collection[str]
+    mcp: FastMCP,
+    adapter: MCPAdapter,
+    tool_names: Collection[str],
+    *,
+    manifest: Optional[Mapping[str, Any]] = None,
 ) -> list[Tool]:
-    """Register `tool_names` -- MCP-channel access tools -- on a FastMCP server
-    and return the Tool handles, in catalog order. All tools register through
-    the one manifest-driven seam (_mcp_signature_tool_fn); text/annotations
-    stay catalog-fed via _catalog_meta.
+    """Register `tool_names` -- MCP-channel tools of ``manifest`` (default:
+    the production manifest) -- on a FastMCP server and return the Tool
+    handles, in catalog order. All tools register through the one
+    manifest-driven seam (_mcp_signature_tool_fn); text/annotations come from
+    each tool's manifest record via _catalog_meta; the handler is the one
+    ``dispatch_plan`` names (generated or explicit).
 
     Which tools is the caller's to say and has no default (BL-165 AP-4): the
     server registers the client's projection at spawn
     (`MCPAdapter.projected_tools`), the budget harness and the declaration
-    baselines the whole channel (`channel_tools`). A name the catalog does not
-    declare for MCP is refused rather than skipped -- registering it would
-    expose a tool on a channel nobody declared.
+    baselines the whole channel (`channel_tools`). A name the manifest does
+    not declare for MCP is refused rather than skipped -- registering it would
+    expose a tool on a channel nobody declared. For a real MCPAdapter a
+    generated tool must also be served by its router's executor registry.
 
     The channel filter is load-bearing, not defensive (BL-084 AP-3 M1). Until
     that AP the loop walked the whole manifest, so `channels` was a declaration
     nothing enforced and catalog membership WAS exposure: a tool declared for
-    HTTP and the worker but not MCP was registered anyway, and one declared for
-    no channel at all raised KeyError out of _DISPATCH instead of being left
-    alone.
+    HTTP and the worker but not MCP was registered anyway.
     """
+    manifest = MANIFEST if manifest is None else manifest
+    plan = dispatch_plan(manifest)
     wanted = set(tool_names)
-    undeclared = sorted(wanted - set(channel_tools()))
+    undeclared = sorted(wanted - set(plan))
     if undeclared:
         raise ValueError(f"not declared for the MCP channel: {undeclared}")
+    if isinstance(adapter, MCPAdapter):
+        unserved = sorted(
+            name for name in wanted
+            if name not in EXPLICIT_HANDLERS
+            and not adapter.router.serves(manifest[name].actions[0])
+        )
+        if unserved:
+            raise ValueError(f"no executor serves the generated tool(s): {unserved}")
     tools = [
         register_capability(
-            mcp, cap, _make_dispatch(getattr(adapter, _DISPATCH[name])),
-            _catalog_meta(name),
+            mcp, cap, _make_dispatch(_bound_handler(adapter, name, cap, plan[name])),
+            _catalog_meta(cap),
         )
-        for name, cap in MANIFEST.items()
-        if MCP in cap.channels and name in wanted
+        for name, cap in manifest.items()
+        if name in plan and name in wanted
     ]
     apply_schema_policy(tools)
     # One line, at the point the projection is complete: which schema this
@@ -1201,6 +1120,9 @@ def register_tools(
         len(tools),
     )
     return tools
+
+
+_install_handlers(MANIFEST)
 
 
 def main():

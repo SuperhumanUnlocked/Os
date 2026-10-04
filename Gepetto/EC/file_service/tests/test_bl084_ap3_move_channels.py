@@ -23,8 +23,8 @@ from Gepetto.EC.contracts.domains import fileops as domain
 from Gepetto.EC.contracts.tool_failure_contract import canonical_remediation
 from Gepetto.EC.file_service.adapters.http_adapter import create_app
 from Gepetto.EC.file_service.adapters.mcp_adapter import (
-    _DISPATCH,
     channel_tools,
+    dispatch_plan,
     register_tools,
 )
 from Gepetto.EC.file_service.test_support import (
@@ -100,14 +100,14 @@ class TestRegistrationSeamHonoursChannels:
 
     def test_a_channel_limited_entry_is_skipped_not_raised(self, monkeypatch):
         """The exact shape that used to raise: an entry with no MCP channel and
-        no `_DISPATCH` handler. Before the filter it reached
-        `_DISPATCH[name]` and came out as KeyError -- so declaring a tool for
+        no MCP handler. Before the filter it reached
+        the (since retired) `_DISPATCH[name]` and came out as KeyError -- so declaring a tool for
         HTTP alone crashed the MCP server on startup.
         """
         spec = dict(tool_catalog._CATALOG["access_stat"])
         spec["channels"] = ()
         monkeypatch.setitem(tool_catalog._CATALOG, "http_only_probe", spec)
-        assert "http_only_probe" not in _DISPATCH
+        assert "http_only_probe" not in dispatch_plan()
 
         import Gepetto.EC.contracts.capability_manifest as manifest_module
         from Gepetto.EC.contracts.capability_manifest import build_manifest
@@ -124,7 +124,7 @@ class TestRegistrationSeamHonoursChannels:
     def test_every_registered_tool_still_has_a_handler(self):
         """The filter must not become a way to leave a served tool unwired."""
         for name in tool_catalog.mcp_tool_names():
-            assert name in _DISPATCH, name
+            assert name in dispatch_plan(), name
 
 
 # ============================================================================

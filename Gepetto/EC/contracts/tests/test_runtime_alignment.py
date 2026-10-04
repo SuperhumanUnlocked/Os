@@ -150,9 +150,18 @@ def test_m2_tree_default_now_matches_the_canonical_value() -> None:
 # --- enum + query length: one declaration, both transports ------------------
 
 
+def _mcp_constraint(tool: str, param: str, keyword: str):
+    """The constraint object the MCP runtime validates with: since BL-165 AP-5
+    every MCP handler (direct or wire) validates through the synthetic
+    signature built from the manifest's mcp_signature, so the enforced value is
+    the manifest param's constraint, not an adapter-local copy."""
+    (mp,) = [p for p in mcp_adapter.MANIFEST[tool].mcp_signature if p.name == param]
+    return mp.constraints[keyword]
+
+
 def test_find_type_enum_is_one_object_everywhere() -> None:
     canonical = fileops.FIND_TYPE.values
-    assert mcp_adapter._FIND_TYPE_VALUES is canonical
+    assert _mcp_constraint("access_find", "type", "enum") is canonical
     assert http_models.FIND_TYPE_VALUES is canonical
     assert tool_catalog._CATALOG["access_find"]["parameters"]["type"]["enum"] is canonical
     http_literal = http_models.FindRequest.model_fields["type"].annotation
@@ -161,7 +170,7 @@ def test_find_type_enum_is_one_object_everywhere() -> None:
 
 def test_query_min_len_is_one_object_everywhere() -> None:
     canonical = fileops.constraint("QUERY_LEN").minimum
-    assert mcp_adapter._QUERY_MIN_LEN is canonical
+    assert _mcp_constraint("access_search_content", "query", "minLength") is canonical
     assert http_models._QUERY_MIN_LEN is canonical
     schema = tool_catalog._CATALOG["access_search_content"]["parameters"]["query"]
     assert schema["minLength"] is canonical

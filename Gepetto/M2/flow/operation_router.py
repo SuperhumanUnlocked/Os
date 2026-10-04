@@ -1,10 +1,15 @@
 """Operation Router (BL-165 AP-3: the four-step capability route).
 
-Every routed file action: ``gate.precheck`` -> ``executor.prepare`` ->
+Every routed action: ``gate.precheck`` -> ``executor.prepare`` ->
 ``gate.authorize`` -> ``executor.execute`` (or the Hub stages a pending
 record, approved through the gate again). The router decides nothing itself:
-it renders the capability gate's and the file executor's typed results into
-the routed result shapes and tokens the adapters project.
+it renders the capability gate's and the executor's typed results into the
+routed result shapes and tokens the adapters project.
+
+``route_capability`` is the one entry the generated adapter callables use
+(BL-165 AP-5). An action of the file vocabulary (``action_registry``) takes
+its specialised file route; any other registered action takes the generic,
+module-neutral route over the ``Executor`` protocol.
 
 Contract: the Hub receives action='edit' verbatim; the WriteExecutor
 maps it to a write of the materialized content_after.
@@ -12,9 +17,10 @@ maps it to a write of the materialized content_after.
 
 from __future__ import annotations
 
-from dataclasses import replace
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Optional, Protocol, cast
+from typing import Any, Optional, Protocol, Union, cast
 
 from Gepetto.EC.contracts.capability_manifest import MANIFEST
 from Gepetto.EC.contracts.domains import fileops as _fileops
@@ -70,12 +76,14 @@ from Gepetto.M2.flow.routed_results import (
     _R_READ_MULTI_DEFERRED,
     _R_SESSION_REQUEST_DENIED,
     _R_UNKNOWN_ACTION,
+    RoutedCapabilityResult,
     RoutedPollResult,
     RoutedReadResult,
     RoutedWriteResult,
     governance_diagnostics,
 )
 from Gepetto.M2.policy.capability_gate import (
+    MODE_AUTO,
     SESSION_ANCHOR_PREFIX,
     CapabilityDescriptor,
     CapabilityGate,
@@ -258,11 +266,57 @@ _RACE_DENIALS = frozenset({
 })
 
 
-def catalog_descriptors() -> dict[str, CapabilityDescriptor]:
+def catalog_descriptors(
+    manifest: Optional[Mapping[str, Any]] = None,
+) -> dict[str, CapabilityDescriptor]:
     """M2's descriptor view of the EC catalog -- the same input `compose`
     hands the gate -- for a projection composed outside an AccessService:
-    the M2 service's per-task Worker projection (BL-165 AP-4)."""
-    return descriptors_from_manifest(MANIFEST)
+    the M2 service's per-task Worker projection (BL-165 AP-4). ``manifest``
+    defaults to the production one."""
+    return descriptors_from_manifest(MANIFEST if manifest is None else manifest)
+
+
+# Grant modes the generic route executes under (F165-06): an approval wait
+# (session / confirmation) has shape-specific state -- a read-session request,
+# a staged Hub record -- that only the file routes know how to hold.
+_GENERIC_MODES = frozenset({MODE_AUTO})
+
+RoutedResult = Union[RoutedReadResult, RoutedWriteResult, RoutedCapabilityResult]
+
+
+@dataclass(frozen=True)
+class _Steps:
+    """Steps 1-3 of the four-step route, unrendered.
+
+    Terminal fields, at most one set: ``fault`` (a gate or containment call
+    raised -> s1_unavailable), ``denial`` (step 1 refused), ``refusal`` (step 2
+    refused; no approval state exists, P9). Otherwise ``prepared`` holds the
+    contained execution and, once ``_decide`` ran, ``decision`` step 3's
+    Permit / GatePending / GateDenial.
+    """
+
+    fault: bool = False
+    pre: Optional[Precheck] = None
+    denial: Optional[GateDenial] = None
+    refusal: Any = None
+    prepared: Any = None
+    decision: Any = None
+
+
+def _file_params(params_type: type, params: Any) -> Any:
+    """Typed file params from an adapter's argument mapping (lists become the
+    tuples the frozen params carry). Typed params pass through; a mapping the
+    type does not accept is returned as is, so the file route answers it with
+    its own ``action_param_mismatch``."""
+    if not isinstance(params, Mapping):
+        return params
+    try:
+        return params_type(**{
+            name: tuple(value) if isinstance(value, list) else value
+            for name, value in params.items()
+        })
+    except TypeError:
+        return params
 
 
 class OperationRouter:
@@ -280,9 +334,14 @@ class OperationRouter:
 
     There is no other decision path: the router renders the gate's and the
     executor's typed results into today's routed result shapes and tokens.
-    Public API: ``route_read`` / ``route_write`` / ``route_poll`` /
-    ``route_read_multi`` / ``preflight_whole_read_multi`` plus the gate
-    re-entries the adapters need (``identity``, ``authorize_session_grant``,
+    Steps 1-3 are one primitive (``_contain`` / ``_decide``) shared by the
+    file routes and the generic route; Move and the read_multi batch keep
+    their own sequence (two-path precheck, one decision per batch).
+
+    Public API: ``route_capability`` (the generated adapters' entry) /
+    ``route_read`` / ``route_write`` / ``route_poll`` / ``route_read_multi``
+    / ``preflight_whole_read_multi`` plus ``serves`` and the gate re-entries
+    the adapters need (``identity``, ``authorize_session_grant``,
     ``authorize_poll``).
     """
 
@@ -302,20 +361,35 @@ class OperationRouter:
         self._confirmation_hub = confirmation_hub
         self._session_requests = session_request_store
         self._channel = channel
+        # The route each action takes through route_capability: the file
+        # vocabulary keeps its specialised routes; any other action falls to
+        # the generic one.
+        self._forms: dict[str, Callable[[str, str, Any], RoutedResult]] = {
+            action: self._route_file for action in REGISTRY
+        }
 
     @classmethod
-    def compose(cls, access_service: Any, *, channel: str) -> "OperationRouter":
+    def compose(
+        cls,
+        access_service: Any,
+        *,
+        channel: str,
+        manifest: Optional[Mapping[str, Any]] = None,
+        action_kinds: Optional[Mapping[str, Mapping[str, str]]] = None,
+    ) -> "OperationRouter":
         """The composition root's one call: build the capability gate over the
         AccessService's MK store and approval stores (one AC7 diagnostic),
         bind it to the Hub (approvals re-enter it), and hold the AccessService's
-        populated executor registry."""
+        populated executor registry. ``manifest`` / ``action_kinds`` default
+        to the production catalog and its derived kind map."""
         gate = compose_capability_gate(
             store=access_service.mk_store,
             session_store=access_service.session_store,
             session_request_store=access_service.session_request_store,
             pending_store=access_service.confirmation_hub.store,
-            manifest=MANIFEST,
+            manifest=MANIFEST if manifest is None else manifest,
             session_manager=access_service.session_manager,
+            action_kinds=action_kinds,
         )
         access_service.confirmation_hub.bind_gate(gate)
         return cls(
@@ -351,6 +425,10 @@ class OperationRouter:
 
     # -- shared steps -----------------------------------------------------
 
+    def serves(self, action: str) -> bool:
+        """Whether an executor is registered for ``action``."""
+        return action in self._registry.actions()
+
     def _executor(self, action: str) -> Any:
         return self._registry.get(action)
 
@@ -382,8 +460,10 @@ class OperationRouter:
             requested_path_kind=_path_kind(path),
         )
 
-    def _prepare(self, pre: Precheck, action: str, params: Any) -> Any:
-        scope = make_scope(pre.client_id, pre.workspace_root, channel=self._channel)
+    def _prepare(
+        self, pre: Precheck, action: str, params: Any, channel: Optional[str] = None
+    ) -> Any:
+        scope = make_scope(pre.client_id, pre.workspace_root, channel=channel or self._channel)
         return self._executor(action).prepare(scope, params, action=action)
 
     @staticmethod
@@ -398,17 +478,131 @@ class OperationRouter:
             requested_path_kind=_path_kind(path),
         )
 
-    def _with_limits(self, prepared: Any, decision: Any) -> Any:
+    def _with_limits(self, prepared: Any, decision: Any, channel: Optional[str] = None) -> Any:
         """The prepared execution under the limits the gate just read."""
         return replace(prepared, scope=make_scope(
             prepared.client_id, decision.workspace_root,
             max_lines=decision.max_lines, max_bytes=decision.max_bytes,
-            channel=self._channel,
+            channel=channel or self._channel,
         ))
 
     @staticmethod
     def _limits(decision: Any) -> ClientLimits:
         return ClientLimits(max_lines=decision.max_lines, max_bytes=decision.max_bytes)
+
+    def _contain(
+        self, client_id: str, action: str, params: Any, channel: Optional[str] = None
+    ) -> _Steps:
+        """Steps 1-2: precheck, then (only if allowed) containment. ``channel``
+        defaults to the router's composed one."""
+        channel = channel or self._channel
+        try:
+            pre = self._gate.precheck(client_id, action, channel=channel)
+            if isinstance(pre, GateDenial):
+                return _Steps(denial=pre)
+            prepared = self._prepare(pre, action, params, channel)
+        except Exception:
+            return _Steps(fault=True)
+        if isinstance(prepared, PreparationRefusal):
+            return _Steps(pre=pre, refusal=prepared)
+        return _Steps(pre=pre, prepared=prepared)
+
+    def _decide(self, steps: _Steps) -> _Steps:
+        """Step 3: the final authorization of a contained call."""
+        try:
+            decision = self._gate.authorize(steps.pre)
+        except Exception:
+            return _Steps(fault=True)
+        return replace(steps, decision=decision)
+
+    def _steps(self, client_id: str, action: str, params: Any) -> _Steps:
+        """Steps 1-3; step 3 runs only for a contained call."""
+        steps = self._contain(client_id, action, params)
+        return self._decide(steps) if steps.prepared is not None else steps
+
+    # -- the generated adapters' entry ------------------------------------
+
+    def route_capability(
+        self, client_id: str, action: str, params: Any, channel: str
+    ) -> RoutedResult:
+        """Route one capability call (BL-165 D4/E4).
+
+        ``params`` is the adapter's validated argument mapping (or typed
+        params); ``channel`` the caller's surface. A file action answers in
+        its file route's shape, under the router's composed channel exactly
+        as ``route_read`` / ``route_write`` do; any other action takes the
+        generic route -- precheck and scope stamped with ``channel`` -- and
+        answers a ``RoutedCapabilityResult``.
+        """
+        form = self._forms.get(action)
+        if form is not None:
+            return form(client_id, action, params)
+        return self._route_generic(client_id, action, params, channel)
+
+    def _route_file(self, client_id: str, action: str, params: Any) -> RoutedResult:
+        spec = REGISTRY[action]
+        typed = _file_params(spec.params_type, params)
+        if spec.category is ActionCategory.READ:
+            return self.route_read(client_id, action, typed)
+        return self.route_write(client_id, action, typed)
+
+    @staticmethod
+    def _generic_diag(pre: Precheck, approval_mode: str, approval_outcome: str) -> dict[str, Any]:
+        return governance_diagnostics(
+            client_id=pre.client_id,
+            approval_mode=approval_mode,
+            approval_outcome=approval_outcome,
+            client_workspace_root=pre.workspace_root,
+        )
+
+    def _route_generic(
+        self, client_id: str, action: str, params: Any, channel: str
+    ) -> RoutedCapabilityResult:
+        """The module-neutral four steps over the ``Executor`` protocol:
+        precheck -> prepare -> authorize -> execute, the ``ExecutionResult``
+        carried verbatim. Only an ``auto`` grant executes here (F165-06): any
+        other mode is refused before ``authorize`` could open an approval
+        wait this route has no state for."""
+        steps = self._contain(client_id, action, params, channel)
+        if steps.fault:
+            return RoutedCapabilityResult(outcome="error", failure_class=_FC_S1_UNAVAILABLE)
+        if steps.denial is not None:
+            return RoutedCapabilityResult(
+                outcome="denied", reason=steps.denial.reason.value,
+                diagnostics=self._denial_diag(steps.denial),
+            )
+        pre = cast(Precheck, steps.pre)
+        refused = self._generic_diag(pre, "none", "denied")
+        if steps.refusal is not None:
+            return RoutedCapabilityResult(
+                outcome="denied", reason=legacy_reason_text(steps.refusal), diagnostics=refused)
+        if pre.mode not in _GENERIC_MODES:
+            return RoutedCapabilityResult(
+                outcome="error", failure_class=_FC_UNSUPPORTED_ACTION, diagnostics=refused)
+        steps = self._decide(steps)
+        if steps.fault:
+            return RoutedCapabilityResult(outcome="error", failure_class=_FC_S1_UNAVAILABLE)
+        decision = steps.decision
+        diagnostics = self._generic_diag(pre, decision.approval_mode, decision.approval_outcome)
+        if isinstance(decision, GateDenial):
+            return RoutedCapabilityResult(
+                outcome="denied", reason=decision.reason.value, diagnostics=diagnostics)
+        if not isinstance(decision, Permit):
+            # The grant left `auto` between precheck and authorize.
+            return RoutedCapabilityResult(
+                outcome="error", failure_class=_FC_UNSUPPORTED_ACTION, diagnostics=diagnostics)
+        try:
+            result = self._executor(action).execute(
+                self._with_limits(steps.prepared, decision, channel))
+        except Exception:
+            return RoutedCapabilityResult(
+                outcome="error", failure_class=_FC_OPERATION_FAILED, diagnostics=diagnostics)
+        if result.ok:
+            return RoutedCapabilityResult(outcome="success", result=result, diagnostics=diagnostics)
+        return RoutedCapabilityResult(
+            outcome="error", result=result, failure_class=result.failure.name,
+            diagnostics=diagnostics,
+        )
 
     # -- reads ------------------------------------------------------------
 
@@ -437,22 +631,18 @@ class OperationRouter:
                 reason=_R_READ_MULTI_DEFERRED,
             )
 
-        # Steps 1-2, fail-closed on any exception.
-        try:
-            pre = self._gate.precheck(client_id, action, channel=self._channel)
-            if isinstance(pre, GateDenial):
-                return self._read_denied(pre.reason.value, self._denial_diag(pre))
-            prepared = self._prepare(pre, action, params)
-        except Exception:
+        # Steps 1-3, fail-closed on any exception.
+        steps = self._steps(client_id, action, params)
+        if steps.fault:
             return RoutedReadResult(outcome="error", failure_class=_FC_S1_UNAVAILABLE)
-        if isinstance(prepared, PreparationRefusal):
+        if steps.denial is not None:
+            return self._read_denied(steps.denial.reason.value, self._denial_diag(steps.denial))
+        pre = cast(Precheck, steps.pre)
+        if steps.refusal is not None:
             return self._read_denied(
-                legacy_reason_text(prepared), self._refusal_diag(pre, prepared, params.path))
-        try:
-            decision = self._gate.authorize(pre)
-        except Exception:
-            return RoutedReadResult(outcome="error", failure_class=_FC_S1_UNAVAILABLE)
-        return self._read_decided(pre, prepared, decision, action)
+                legacy_reason_text(steps.refusal),
+                self._refusal_diag(pre, steps.refusal, params.path))
+        return self._read_decided(pre, steps.prepared, steps.decision, action)
 
     @staticmethod
     def _read_denied(reason: str, diagnostics: dict[str, Any]) -> RoutedReadResult:
@@ -673,25 +863,21 @@ class OperationRouter:
         (denial / error) or ``(pre, prepared, decision, diagnostics)`` for a
         Permit or a pending confirmation. Write denials carry no failure_class
         (today's write surface)."""
-        try:
-            pre = self._gate.precheck(client_id, action, channel=self._channel)
-            if isinstance(pre, GateDenial):
-                return RoutedWriteResult(
-                    outcome="denied", reason=pre.reason.value,
-                    diagnostics=self._denial_diag(pre),
-                )
-            prepared = self._prepare(pre, action, params)
-        except Exception:
+        steps = self._steps(client_id, action, params)
+        if steps.fault:
             return RoutedWriteResult(outcome="error", failure_class=_FC_S1_UNAVAILABLE)
-        if isinstance(prepared, PreparationRefusal):
+        if steps.denial is not None:
             return RoutedWriteResult(
-                outcome="denied", reason=legacy_reason_text(prepared),
-                diagnostics=self._refusal_diag(pre, prepared, path),
+                outcome="denied", reason=steps.denial.reason.value,
+                diagnostics=self._denial_diag(steps.denial),
             )
-        try:
-            decision = self._gate.authorize(pre)
-        except Exception:
-            return RoutedWriteResult(outcome="error", failure_class=_FC_S1_UNAVAILABLE)
+        pre = cast(Precheck, steps.pre)
+        if steps.refusal is not None:
+            return RoutedWriteResult(
+                outcome="denied", reason=legacy_reason_text(steps.refusal),
+                diagnostics=self._refusal_diag(pre, steps.refusal, path),
+            )
+        prepared, decision = steps.prepared, steps.decision
         target = _endpoint(prepared.containment, "target")
         diagnostics = self._diag(pre, decision, resolved=target.resolved_path, path=path)
         if isinstance(decision, GateDenial):

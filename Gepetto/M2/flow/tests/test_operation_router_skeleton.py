@@ -184,14 +184,17 @@ def test_public_api_minimal() -> None:
     identity / authorize_session_grant / authorize_poll let identity gates,
     the session grant and the worker poll re-enter the gate without a second
     decision path. grant_vocabulary hands the ops grant surface the gate's
-    declared clusters/kinds and modes. ``compose`` (classmethod) and ``gate``
-    (property) are not plain callables and stay outside this set.
+    declared clusters/kinds and modes. route_capability is the generated
+    adapters' one entry and serves the registry lookup behind it (BL-165
+    AP-5). ``compose`` (classmethod) and ``gate`` (property) are not plain
+    callables and stay outside this set.
     """
     public = {
         name for name, value in opr.OperationRouter.__dict__.items()
         if callable(value) and not name.startswith("_")
     }
     assert public == {
+        "route_capability", "serves",
         "route_read", "route_write", "route_poll", "route_read_multi",
         "preflight_whole_read_multi",
         "identity", "authorize_session_grant", "authorize_poll",
@@ -199,3 +202,29 @@ def test_public_api_minimal() -> None:
     }, (
         f"public API drift: {public}"
     )
+
+
+
+def test_compose_takes_an_injected_manifest_and_kind_map() -> None:
+    """BL-165 AP-5 seam: compose(manifest=, action_kinds=) reach the gate;
+    the defaults stay the production catalog and its derived kind map."""
+    from dataclasses import replace
+
+    from Gepetto.EC.contracts.capability_manifest import MANIFEST
+
+    svc = Mock()
+    svc.mk_store.list_clients.return_value = []
+    manifest = {
+        **MANIFEST,
+        "x_run": replace(MANIFEST["access_list"], name="x_run", cluster="tests", actions=("run",)),
+    }
+    router = opr.OperationRouter.compose(
+        svc, channel="http", manifest=manifest, action_kinds={"tests": {"run": "run"}},
+    )
+    assert "x_run" in router.gate.descriptors
+    assert dict(router.gate.projection.action_kinds("tests")) == {"run": "run"}
+    svc.confirmation_hub.bind_gate.assert_called_once_with(router.gate)
+
+    default = opr.OperationRouter.compose(svc, channel="http")
+    assert set(default.gate.descriptors) == set(MANIFEST)
+    assert "tests" not in default.gate.projection.kind_map()

@@ -1,38 +1,41 @@
 """HTTP router for the /access_* FileOps endpoints — reads plus writes.
 Writes route through the confirmation path (auto-approve or pending).
+
+Routes (BL-165 AP-5): every manifest tool with an ``http_endpoint`` is
+exactly once GENERATED -- a POST route over its pinned request model that
+hands the validated body to ``OperationRouter.route_capability`` -- or
+EXPLICIT (``EXPLICIT_HANDLERS``), a hand-written route for a tool whose
+adapter logic a standard route cannot carry. ``build_router`` assembles both;
+the module ``router`` is the production assembly.
 """
 
-from typing import Literal, Optional
+from collections.abc import Callable, Mapping
+from typing import Any, Literal, Optional
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from Gepetto.EC.contracts.capability_manifest import MANIFEST
 from Gepetto.EC.contracts.domains import fileops as _FILEOPS
 from Gepetto.EC.contracts.tool_catalog import param_default as _DEF
 from Gepetto.M2.flow.operation_params import (
-    DeleteParams,
     EditDryRunParams,
     EditParams,
-    EditRangeParams,
-    FindParams,
-    ListParams,
-    MoveParams,
     ReadFileParams,
     ReadPreviewParams,
-    ReadRangeParams,
-    ReadTailParams,
-    SearchContentParams,
-    StatParams,
-    TreeParams,
-    WriteContentParams,
 )
-from Gepetto.M2.flow.routed_results import batch_preflight_body
+from Gepetto.M2.flow.routed_results import (
+    RoutedCapabilityResult,
+    RoutedReadResult,
+    batch_preflight_body,
+)
 
 from .. import bounds as BOUNDS
 from ..file_ops import EditOperation
 from .http_common import (
     extract_client_id,
+    routed_capability_to_http,
     routed_read_multi_entry_to_http,
     routed_read_to_http,
     routed_write_to_http,
@@ -49,11 +52,8 @@ FIND_TYPE_VALUES = _FILEOPS.FIND_TYPE.values
 _QUERY_MIN_LEN = _FILEOPS.constraint("QUERY_LEN").minimum
 _BASE_SHA256_LEN = _FILEOPS.constraint("BASE_SHA256_LEN").as_range
 
-# ============================================
-# Router Setup
-# ============================================
-
-router = APIRouter()
+# The channel name this adapter's OperationRouter is composed for.
+HTTP_CHANNEL = "http"
 
 
 # ============================================
@@ -199,31 +199,91 @@ class ReadMultiRequest(BaseModel):
     full: bool = _DEF("access_read_multi", "full")  # whole-file mode; ignores `lines`
 
 
+# The request model of each GENERATED route, by tool. Hand-written and pinned
+# (the model names and their 422 bodies are wire contract, BL-106 R9): only the
+# route around them is generated.
+STANDARD_REQUEST_MODELS: dict[str, type[BaseModel]] = {
+    "access_list": ListRequest,
+    "access_read": ReadFileRequest,
+    "access_read_preview": ReadRequest,
+    "access_read_tail": ReadRequest,
+    "access_read_range": ReadRangeRequest,
+    "access_tree": TreeRequest,
+    "access_search_content": SearchContentRequest,
+    "access_find": FindRequest,
+    "access_stat": StatRequest,
+    "access_write": WriteRequest,
+    "access_append": WriteRequest,
+    "access_edit_range": EditRangeRequest,
+    "access_move": MoveRequest,
+    "access_delete": DeleteRequest,
+}
+
+# HTTP tools whose route is written by hand (PL E1/E2): access_edit forks
+# dry_run onto another action and builds its own body, access_read_multi
+# pre-flights and aggregates a batch. Adapter-local, NOT the catalog's
+# `special` flag. access_poll -- explicit on MCP -- has no fileops route: its
+# HTTP realization is the two Ops GET bindings the catalog records.
+EXPLICIT_HANDLERS: frozenset[str] = frozenset({"access_edit", "access_read_multi"})
+
+
 # ============================================
-# Read Endpoints
+# Shared pieces
 # ============================================
 
-@router.post("/access_list")
-async def fs_list(
-    req: ListRequest,
-    request: Request,
-    router = Depends(get_operation_router)
-):
-    client_id, error = extract_client_id(request, req.client_id)
+def _caller(
+    request: Request, body_client_id: Optional[str]
+) -> tuple[Optional[str], Optional[JSONResponse]]:
+    """The one route preamble: the caller's client_id (header-first, body
+    fallback) resolved against its IP binding, or the refusal response
+    (403 identity denial / 400 missing id)."""
+    client_id, error = extract_client_id(request, body_client_id)
     if error:
         status_code = 403 if error["status"] == "denied" else 400
-        return JSONResponse(status_code=status_code, content=error)
+        return None, JSONResponse(status_code=status_code, content=error)
 
     error = validate_client_id_for_ip(request, client_id)
     if error:
-        return JSONResponse(status_code=403, content=error)
-
-    result = router.route_read(client_id, "list", ListParams(path=req.path))
-    status_code, body = routed_read_to_http(result)
-    return JSONResponse(status_code=status_code, content=body)
+        return None, JSONResponse(status_code=403, content=error)
+    return client_id, None
 
 
-@router.post("/access_edit")
+def _routed_to_http(routed: Any) -> tuple[int, dict]:
+    """Render a route_capability answer by its shape."""
+    if isinstance(routed, RoutedReadResult):
+        return routed_read_to_http(routed)
+    if isinstance(routed, RoutedCapabilityResult):
+        return routed_capability_to_http(routed)
+    return routed_write_to_http(routed)
+
+
+def _standard_route(tool: str, action: str, model: type[BaseModel]) -> Callable:
+    """A GENERATED route: preamble, then the validated body (governance
+    field dropped) to ``route_capability``, rendered by the answer's shape."""
+
+    async def endpoint(
+        req: model,  # type: ignore[valid-type]
+        request: Request,
+        router=Depends(get_operation_router),
+    ):
+        client_id, refusal = _caller(request, req.client_id)
+        if refusal is not None:
+            return refusal
+        routed = router.route_capability(
+            client_id, action, req.model_dump(exclude={"client_id"}), HTTP_CHANNEL,
+        )
+        status_code, body = _routed_to_http(routed)
+        return JSONResponse(status_code=status_code, content=body)
+
+    endpoint.__name__ = tool
+    endpoint.__qualname__ = tool
+    return endpoint
+
+
+# ============================================
+# Explicit routes
+# ============================================
+
 async def fs_edit(
     req: EditRequest,
     request: Request,
@@ -234,14 +294,9 @@ async def fs_edit(
     dry_run=True  → route_read('edit_dry_run'): read governance, preview only.
     dry_run=False → route_write('edit'): auto-approve 200 / pending 202.
     """
-    client_id, error = extract_client_id(request, req.client_id)
-    if error:
-        status_code = 403 if error["status"] == "denied" else 400
-        return JSONResponse(status_code=status_code, content=error)
-
-    error = validate_client_id_for_ip(request, client_id)
-    if error:
-        return JSONResponse(status_code=403, content=error)
+    client_id, refusal = _caller(request, req.client_id)
+    if refusal is not None:
+        return refusal
 
     operations = tuple(EditOperation(e.old_text, e.new_text) for e in req.edits)
 
@@ -275,284 +330,6 @@ async def fs_edit(
     return JSONResponse(status_code=status_code, content=body)
 
 
-@router.post("/access_edit_range")
-async def fs_edit_range(
-    req: EditRangeRequest,
-    request: Request,
-    router = Depends(get_operation_router)
-):
-    """Replace an inclusive 1-based line range — stale-safe (BL-084 AP-1).
-
-    Single path, unlike /access_edit: dry_run does NOT fork to a read action,
-    because a range preview must validate base_sha256 against the live file.
-    The router returns before mutating, so the same governed call answers both.
-
-    Body shaping is the shared renderer's, with no local rebuild: on success it
-    already carries diff + source_sha256 (and dry_run when previewing), and on
-    a typed refusal it carries failure_class plus the reason's own functional
-    fields -- invalid_range's `line_count` arrives as a top-level key, exactly
-    as it does on MCP, because both flow through filter_diagnostics.
-    """
-    client_id, error = extract_client_id(request, req.client_id)
-    if error:
-        status_code = 403 if error["status"] == "denied" else 400
-        return JSONResponse(status_code=status_code, content=error)
-
-    error = validate_client_id_for_ip(request, client_id)
-    if error:
-        return JSONResponse(status_code=403, content=error)
-
-    result = router.route_write(
-        client_id,
-        "edit_range",
-        EditRangeParams(
-            path=req.path,
-            start=req.start,
-            end=req.end,
-            replacement=req.replacement,
-            base_sha256=req.base_sha256,
-            dry_run=req.dry_run,
-        ),
-    )
-    status_code, body = routed_write_to_http(result)
-    return JSONResponse(status_code=status_code, content=body)
-
-
-@router.post("/access_move")
-async def fs_move(
-    req: MoveRequest,
-    request: Request,
-    router = Depends(get_operation_router)
-):
-    """Move or rename a file — one governed operation over two endpoints.
-
-    Parity with /access_edit_range, and for the same reasons: a single path
-    through the Router (dry_run does NOT fork to a read action, because a Move
-    preview has to answer against both live endpoints), and no local body
-    rebuild. The shared renderer carries the canonical success shape
-    {source, destination, replaced, case_only} and, on a typed refusal, the
-    reason's own failure_class plus its functional fields -- `endpoint` arrives
-    as a top-level key exactly as it does on MCP, because both flow through
-    filter_diagnostics.
-    """
-    client_id, error = extract_client_id(request, req.client_id)
-    if error:
-        status_code = 403 if error["status"] == "denied" else 400
-        return JSONResponse(status_code=status_code, content=error)
-
-    error = validate_client_id_for_ip(request, client_id)
-    if error:
-        return JSONResponse(status_code=403, content=error)
-
-    result = router.route_write(
-        client_id,
-        "move",
-        MoveParams(
-            source_path=req.source_path,
-            destination_path=req.destination_path,
-            overwrite=req.overwrite,
-            dry_run=req.dry_run,
-        ),
-    )
-    status_code, body = routed_write_to_http(result)
-    return JSONResponse(status_code=status_code, content=body)
-
-
-@router.post("/access_read_preview")
-async def fs_read_preview(
-    req: ReadRequest,
-    request: Request,
-    router = Depends(get_operation_router)
-):
-    client_id, error = extract_client_id(request, req.client_id)
-    if error:
-        status_code = 403 if error["status"] == "denied" else 400
-        return JSONResponse(status_code=status_code, content=error)
-
-    error = validate_client_id_for_ip(request, client_id)
-    if error:
-        return JSONResponse(status_code=403, content=error)
-
-    result = router.route_read(
-        client_id, "read_preview", ReadPreviewParams(path=req.path, lines=req.lines)
-    )
-    status_code, body = routed_read_to_http(result)
-    return JSONResponse(status_code=status_code, content=body)
-
-
-@router.post("/access_read_tail")
-async def fs_read_tail(
-    req: ReadRequest,
-    request: Request,
-    router = Depends(get_operation_router)
-):
-    client_id, error = extract_client_id(request, req.client_id)
-    if error:
-        status_code = 403 if error["status"] == "denied" else 400
-        return JSONResponse(status_code=status_code, content=error)
-
-    error = validate_client_id_for_ip(request, client_id)
-    if error:
-        return JSONResponse(status_code=403, content=error)
-
-    result = router.route_read(
-        client_id, "read_tail", ReadTailParams(path=req.path, lines=req.lines)
-    )
-    status_code, body = routed_read_to_http(result)
-    return JSONResponse(status_code=status_code, content=body)
-
-
-@router.post("/access_read_range")
-async def fs_read_range(
-    req: ReadRangeRequest,
-    request: Request,
-    router = Depends(get_operation_router)
-):
-    client_id, error = extract_client_id(request, req.client_id)
-    if error:
-        status_code = 403 if error["status"] == "denied" else 400
-        return JSONResponse(status_code=status_code, content=error)
-
-    error = validate_client_id_for_ip(request, client_id)
-    if error:
-        return JSONResponse(status_code=403, content=error)
-
-    result = router.route_read(
-        client_id, "read_range", ReadRangeParams(path=req.path, start=req.start, end=req.end)
-    )
-    status_code, body = routed_read_to_http(result)
-    return JSONResponse(status_code=status_code, content=body)
-
-
-@router.post("/access_read")
-async def fs_read(
-    req: ReadFileRequest,
-    request: Request,
-    router = Depends(get_operation_router)
-):
-    """Read entire file (all lines, byte-capped)."""
-    client_id, error = extract_client_id(request, req.client_id)
-    if error:
-        status_code = 403 if error["status"] == "denied" else 400
-        return JSONResponse(status_code=status_code, content=error)
-
-    error = validate_client_id_for_ip(request, client_id)
-    if error:
-        return JSONResponse(status_code=403, content=error)
-
-    result = router.route_read(client_id, "read", ReadFileParams(path=req.path))
-    status_code, body = routed_read_to_http(result)
-    return JSONResponse(status_code=status_code, content=body)
-
-
-@router.post("/access_stat")
-async def fs_stat(
-    req: StatRequest,
-    request: Request,
-    router = Depends(get_operation_router)
-):
-    client_id, error = extract_client_id(request, req.client_id)
-    if error:
-        status_code = 403 if error["status"] == "denied" else 400
-        return JSONResponse(status_code=status_code, content=error)
-
-    error = validate_client_id_for_ip(request, client_id)
-    if error:
-        return JSONResponse(status_code=403, content=error)
-
-    result = router.route_read(client_id, "stat", StatParams(path=req.path))
-    status_code, body = routed_read_to_http(result)
-    return JSONResponse(status_code=status_code, content=body)
-
-
-@router.post("/access_find")
-async def fs_find(
-    req: FindRequest,
-    request: Request,
-    router = Depends(get_operation_router)
-):
-    client_id, error = extract_client_id(request, req.client_id)
-    if error:
-        status_code = 403 if error["status"] == "denied" else 400
-        return JSONResponse(status_code=status_code, content=error)
-
-    error = validate_client_id_for_ip(request, client_id)
-    if error:
-        return JSONResponse(status_code=403, content=error)
-
-    result = router.route_read(
-        client_id,
-        "find",
-        FindParams(
-            path=req.path,
-            pattern=req.pattern,
-            type=req.type,
-            max_results=req.max_results,
-        ),
-    )
-    status_code, body = routed_read_to_http(result)
-    return JSONResponse(status_code=status_code, content=body)
-
-
-@router.post("/access_tree")
-async def access_tree(
-    req: TreeRequest,
-    request: Request,
-    router = Depends(get_operation_router)
-):
-    client_id, error = extract_client_id(request, req.client_id)
-    if error:
-        status_code = 403 if error["status"] == "denied" else 400
-        return JSONResponse(status_code=status_code, content=error)
-
-    error = validate_client_id_for_ip(request, client_id)
-    if error:
-        return JSONResponse(status_code=403, content=error)
-
-    result = router.route_read(
-        client_id,
-        "tree",
-        TreeParams(
-            path=req.path,
-            max_depth=req.max_depth,
-            exclude_patterns=tuple(req.exclude_patterns),
-        ),
-    )
-    status_code, body = routed_read_to_http(result)
-    return JSONResponse(status_code=status_code, content=body)
-
-
-@router.post("/access_search_content")
-async def access_search_content(
-    req: SearchContentRequest,
-    request: Request,
-    router = Depends(get_operation_router)
-):
-    client_id, error = extract_client_id(request, req.client_id)
-    if error:
-        status_code = 403 if error["status"] == "denied" else 400
-        return JSONResponse(status_code=status_code, content=error)
-
-    error = validate_client_id_for_ip(request, client_id)
-    if error:
-        return JSONResponse(status_code=403, content=error)
-
-    result = router.route_read(
-        client_id,
-        "search_content",
-        SearchContentParams(
-            path=req.path,
-            query=req.query,
-            file_pattern=req.file_pattern,
-            max_results=req.max_results,
-            context_lines=req.context_lines,
-        ),
-    )
-    status_code, body = routed_read_to_http(result)
-    return JSONResponse(status_code=status_code, content=body)
-
-
-@router.post("/access_read_multi")
 async def access_read_multi(
     req: ReadMultiRequest,
     request: Request,
@@ -562,23 +339,17 @@ async def access_read_multi(
     router's batch route: one gate precheck for the batch, per-path
     containment and execution; the adapter shapes each entry.
     """
-    client_id, error = extract_client_id(request, req.client_id)
-    if error:
-        status_code = 403 if error["status"] == "denied" else 400
-        return JSONResponse(status_code=status_code, content=error)
-
-    error = validate_client_id_for_ip(request, client_id)
-    if error:
-        return JSONResponse(status_code=403, content=error)
+    client_id, refusal = _caller(request, req.client_id)
+    if refusal is not None:
+        return refusal
 
     if req.full:
-        # Whole-file mode: fail-fast batch ceiling pre-flight before reading any byte.
+        # Whole-file mode: fail-fast batch ceiling pre-flight before reading
+        # any byte. The pre-flight only ever rejects on the batch ceiling.
         pre = router.preflight_whole_read_multi(client_id, req.paths)
         rejection = batch_preflight_body(pre)
         if rejection is not None:
-            # denied (gate) -> 403; batch ceiling -> 413 (payload too large).
-            code = 403 if rejection["status"] == "denied" else 413
-            return JSONResponse(status_code=code, content=rejection)
+            return JSONResponse(status_code=413, content=rejection)
         action, params_fn = "read", lambda p: ReadFileParams(path=p)
     else:
         action, params_fn = "read_preview", lambda p: ReadPreviewParams(
@@ -603,72 +374,51 @@ async def access_read_multi(
     }
 
 
+_EXPLICIT_ROUTES: dict[str, Callable] = {
+    "access_edit": fs_edit,
+    "access_read_multi": access_read_multi,
+}
+
+
 # ============================================
-# Write Endpoints
+# Router assembly
 # ============================================
 
-@router.post("/access_write")
-async def fs_write(
-    req: WriteRequest,
-    request: Request,
-    router = Depends(get_operation_router)
-):
-    """Write file (overwrite) — auto-approve 200 / pending 202 via route_write."""
-    client_id, error = extract_client_id(request, req.client_id)
-    if error:
-        status_code = 403 if error["status"] == "denied" else 400
-        return JSONResponse(status_code=status_code, content=error)
+def build_router(
+    manifest: Optional[Mapping[str, Any]] = None,
+    models: Optional[Mapping[str, type[BaseModel]]] = None,
+) -> APIRouter:
+    """The fileops APIRouter for ``manifest`` (default: production): one POST
+    route per tool with an ``http_endpoint``, in catalog order -- explicit
+    for EXPLICIT_HANDLERS, generated otherwise. ``models`` (default:
+    STANDARD_REQUEST_MODELS) names each generated route's request model.
 
-    error = validate_client_id_for_ip(request, client_id)
-    if error:
-        return JSONResponse(status_code=403, content=error)
+    Each tool is exactly once explicit or generated; an EXPLICIT_HANDLERS id
+    that is not an HTTP tool of the manifest fails, as does a generated tool
+    without exactly one action or without a request model.
+    """
+    manifest = MANIFEST if manifest is None else manifest
+    models = STANDARD_REQUEST_MODELS if models is None else models
+    tools = [name for name, cap in manifest.items() if cap.http_endpoint is not None]
+    unknown = sorted(EXPLICIT_HANDLERS - set(tools))
+    if unknown:
+        raise ValueError(f"EXPLICIT_HANDLERS names no HTTP tool: {unknown}")
 
-    result = router.route_write(
-        client_id, "write", WriteContentParams(path=req.path, content=req.content)
-    )
-    status_code, body = routed_write_to_http(result)
-    return JSONResponse(status_code=status_code, content=body)
-
-
-@router.post("/access_append")
-async def fs_append(
-    req: WriteRequest,
-    request: Request,
-    router = Depends(get_operation_router)
-):
-    """Append to file — auto-approve 200 / pending 202 via route_write."""
-    client_id, error = extract_client_id(request, req.client_id)
-    if error:
-        status_code = 403 if error["status"] == "denied" else 400
-        return JSONResponse(status_code=status_code, content=error)
-
-    error = validate_client_id_for_ip(request, client_id)
-    if error:
-        return JSONResponse(status_code=403, content=error)
-
-    result = router.route_write(
-        client_id, "append", WriteContentParams(path=req.path, content=req.content)
-    )
-    status_code, body = routed_write_to_http(result)
-    return JSONResponse(status_code=status_code, content=body)
+    built = APIRouter()
+    for name in tools:
+        cap = manifest[name]
+        if name in EXPLICIT_HANDLERS:
+            endpoint = _EXPLICIT_ROUTES[name]
+        else:
+            if len(cap.actions) != 1:
+                raise ValueError(
+                    f"{name}: a generated route realizes exactly one action, got {cap.actions!r}"
+                )
+            if name not in models:
+                raise ValueError(f"{name}: no request model for the generated route")
+            endpoint = _standard_route(name, cap.actions[0], models[name])
+        built.add_api_route(cap.http_endpoint, endpoint, methods=[cap.http_method])
+    return built
 
 
-@router.post("/access_delete")
-async def fs_delete(
-    req: DeleteRequest,
-    request: Request,
-    router = Depends(get_operation_router)
-):
-    """Delete file — auto-approve 200 / pending 202 via route_write. Directories not supported."""
-    client_id, error = extract_client_id(request, req.client_id)
-    if error:
-        status_code = 403 if error["status"] == "denied" else 400
-        return JSONResponse(status_code=status_code, content=error)
-
-    error = validate_client_id_for_ip(request, client_id)
-    if error:
-        return JSONResponse(status_code=403, content=error)
-
-    result = router.route_write(client_id, "delete", DeleteParams(path=req.path))
-    status_code, body = routed_write_to_http(result)
-    return JSONResponse(status_code=status_code, content=body)
+router = build_router()

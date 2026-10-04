@@ -15,9 +15,10 @@ import asyncio
 import json
 import logging
 import sqlite3
+from collections.abc import Mapping
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Sequence, TypeVar
+from typing import Any, Sequence, TypeVar
 
 import httpx2
 import uvicorn
@@ -113,21 +114,34 @@ def load_worker_policy(policies_dir: Path | None = None) -> dict:
 _CATALOG_DESCRIPTORS = catalog_descriptors()
 
 
-def worker_channel_tools() -> list[str]:
+def _descriptors(manifest: Mapping[str, Any] | None) -> Mapping[str, Any]:
+    return _CATALOG_DESCRIPTORS if manifest is None else catalog_descriptors(manifest)
+
+
+def worker_channel_tools(manifest: Mapping[str, Any] | None = None) -> list[str]:
     """Every tool the catalog declares for the Worker channel, in catalog
-    order: the maximal Worker projection a client's grants can reach."""
+    order: the maximal Worker projection a client's grants can reach.
+    ``manifest`` defaults to the production catalog."""
     return [
-        cap_id for cap_id, desc in _CATALOG_DESCRIPTORS.items()
+        cap_id for cap_id, desc in _descriptors(manifest).items()
         if WORKER_CHANNEL in desc.channels
     ]
 
 
-def _resolve_worker_tools() -> list[str]:
+def _resolve_worker_tools(
+    manifest: Mapping[str, Any] | None = None,
+    *,
+    action_kinds: Mapping[str, Mapping[str, str]] | None = None,
+) -> list[str]:
     """The Worker client's tool projection for THIS task (BL-165 AP-4, AC2b):
     its grants read from MK now, through the service's uncached store -- so a
     revoked grant leaves the next task's tools without a restart. Decides no
-    call; S1's gate still decides every tool call (`cluster_not_granted`)."""
-    projection = CapabilityProjection(caller_gate.governance_store(), _CATALOG_DESCRIPTORS)
+    call; S1's gate still decides every tool call (`cluster_not_granted`).
+    ``manifest`` / ``action_kinds`` default to the production catalog and its
+    derived kind map (a test copy passes both)."""
+    projection = CapabilityProjection(
+        caller_gate.governance_store(), _descriptors(manifest), action_kinds=action_kinds,
+    )
     return [
         desc.capability_id
         for desc in projection.resolve_capabilities(WORKER_CLIENT_ID, WORKER_CHANNEL)

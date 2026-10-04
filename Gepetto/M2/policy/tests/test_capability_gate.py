@@ -520,3 +520,31 @@ def test_the_kind_map_is_a_seam(env):
     assert "x_run" not in {d.capability_id for d in projection.resolve_capabilities(A, "worker")}
     env["tooling"].set_grant(A, "tests", "run", "auto", actor="t")
     assert "x_run" in {d.capability_id for d in projection.resolve_capabilities(A, "worker")}
+
+
+
+def test_compose_passes_an_injected_kind_map_through(env):
+    """BL-165 AP-5 seam: compose_capability_gate(action_kinds=) decides and
+    projects a non-file cluster from a test manifest; the default derives
+    file_access only."""
+    from dataclasses import replace
+
+    manifest = {
+        **MANIFEST,
+        "x_run": replace(MANIFEST["access_list"], name="x_run", cluster="tests",
+                         actions=("run",), channels=("worker",)),
+    }
+    kinds = {**registry_action_kinds(descriptors_from_manifest(MANIFEST)), "tests": {"run": "run"}}
+    stores = dict(store=MKStore(env["gov"]), session_store=env["sessions"],
+                  session_request_store=env["requests"], pending_store=env["hub"].store)
+    gate = compose_capability_gate(manifest=manifest, action_kinds=kinds, **stores)
+
+    assert gate.projection.declared_kinds("tests") == frozenset({"run"})
+    denied = gate.precheck(A, "run", channel="http")
+    assert isinstance(denied, GateDenial) and denied.reason is GateReason.CLUSTER_NOT_GRANTED
+    env["tooling"].set_grant(A, "tests", "run", "auto", actor="t")
+    pre = gate.precheck(A, "run", channel="http")
+    assert (pre.cluster, pre.kind, pre.mode) == ("tests", "run", "auto")
+
+    default = compose_capability_gate(manifest=MANIFEST, **stores)
+    assert "tests" not in default.projection.kind_map()

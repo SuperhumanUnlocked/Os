@@ -456,3 +456,31 @@ def test_write_tool_names_derivation() -> None:
     assert write_tool_names() == frozenset(
         name for name, cap in MANIFEST.items() if cap.mcp_hint in ("write", "destructive")
     )
+
+
+# --- test-copy seam (BL-165 AP-5): a fixture cluster never touches production
+
+
+def _probe_catalog() -> dict:
+    from Gepetto.EC.contracts import tool_catalog
+
+    catalog = dict(tool_catalog._CATALOG)
+    spec = dict(catalog["access_stat"])
+    spec.update(cluster="probe", actions=("run",), http_endpoint="/probe_run")
+    catalog["probe_run"] = spec
+    return catalog
+
+
+def test_a_test_copy_declares_its_own_cluster_and_actions() -> None:
+    from Gepetto.EC.contracts.capability_manifest import build_manifest
+
+    with pytest.raises(ValueError, match="probe"):
+        build_manifest(_probe_catalog())  # the closed production vocabulary
+    copy = build_manifest(_probe_catalog(), clusters=frozenset({CLUSTER_FILE_ACCESS, "probe"}))
+    assert copy["probe_run"].cluster == "probe"
+    assert copy["probe_run"].actions == ("run",)
+    assert declared_clusters(copy) == ("file_access", "probe")
+    # Production is untouched.
+    assert declared_clusters() == ("file_access",)
+    assert "probe_run" not in MANIFEST
+    assert build_manifest() == MANIFEST

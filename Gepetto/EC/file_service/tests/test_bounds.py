@@ -8,6 +8,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
+import pydantic
 import pytest
 from fastapi.testclient import TestClient
 
@@ -107,103 +108,88 @@ class TestBoundsConstants:
             assert not hasattr(fileops, name)
 
 
+def _assert_rejected(call, field):
+    """The call is refused by the MCP argument validation, naming ``field``.
+
+    Since BL-165 AP-5 every MCP handler validates through the synthetic
+    signature FastMCP validates with (the declared bounds ride on it), so a
+    direct call raises exactly the ValidationError a wire call is refused
+    with -- the handler-local `{status: 'error', message}` bound checks were
+    dead on the wire and are retired.
+    """
+    with pytest.raises(pydantic.ValidationError) as excinfo:
+        call()
+    assert any(field in err["loc"] for err in excinfo.value.errors()), excinfo.value
+
+
 class TestMCPBounds:
     """The MCP adapter rejects out-of-bound inputs at the boundary, before
     routing — so no session is required to observe the rejection. Reject,
-    do not clamp: the response is the structured error shape
-    {status: 'error', message: ...}.
+    do not clamp: the argument validation refuses the call.
     """
 
     # read_multi: paths length + lines
 
     def test_read_multi_paths_over_max(self, mcp_adapter):
         too_many = [f"f{i}.txt" for i in range(BOUNDS.PATHS_LEN[1] + 1)]
-        result = mcp_adapter.handle_read_multi(too_many)
-        assert result['status'] == 'error'
-        assert 'paths' in result['message']
+        _assert_rejected(lambda: mcp_adapter.handle_read_multi(too_many), 'paths')
 
     def test_read_multi_paths_under_min(self, mcp_adapter):
-        result = mcp_adapter.handle_read_multi([])
-        assert result['status'] == 'error'
-        assert 'paths' in result['message']
+        _assert_rejected(lambda: mcp_adapter.handle_read_multi([]), 'paths')
 
     def test_read_multi_lines_under_min(self, mcp_adapter):
-        result = mcp_adapter.handle_read_multi(["test.txt"], lines=0)
-        assert result['status'] == 'error'
-        assert 'lines' in result['message']
+        _assert_rejected(lambda: mcp_adapter.handle_read_multi(["test.txt"], lines=0), 'lines')
 
     def test_read_multi_lines_over_max(self, mcp_adapter):
-        result = mcp_adapter.handle_read_multi(
+        _assert_rejected(lambda: mcp_adapter.handle_read_multi(
             ["test.txt"], lines=BOUNDS.LINES[1] + 1
-        )
-        assert result['status'] == 'error'
-        assert 'lines' in result['message']
+        ), 'lines')
 
     # read_preview / read_tail: lines
 
     def test_read_preview_lines_under_min(self, mcp_adapter):
-        result = mcp_adapter.handle_read_preview("test.txt", lines=0)
-        assert result['status'] == 'error'
-        assert 'lines' in result['message']
+        _assert_rejected(lambda: mcp_adapter.handle_read_preview("test.txt", lines=0), 'lines')
 
     def test_read_preview_lines_over_max(self, mcp_adapter):
-        result = mcp_adapter.handle_read_preview(
+        _assert_rejected(lambda: mcp_adapter.handle_read_preview(
             "test.txt", lines=BOUNDS.LINES[1] + 1
-        )
-        assert result['status'] == 'error'
-        assert 'lines' in result['message']
+        ), 'lines')
 
     def test_read_tail_lines_under_min(self, mcp_adapter):
-        result = mcp_adapter.handle_read_tail("test.txt", lines=0)
-        assert result['status'] == 'error'
-        assert 'lines' in result['message']
+        _assert_rejected(lambda: mcp_adapter.handle_read_tail("test.txt", lines=0), 'lines')
 
     def test_read_tail_lines_over_max(self, mcp_adapter):
-        result = mcp_adapter.handle_read_tail(
+        _assert_rejected(lambda: mcp_adapter.handle_read_tail(
             "test.txt", lines=BOUNDS.LINES[1] + 1
-        )
-        assert result['status'] == 'error'
-        assert 'lines' in result['message']
+        ), 'lines')
 
     # tree: max_depth
 
     def test_tree_max_depth_under_min(self, mcp_adapter):
-        result = mcp_adapter.handle_tree(".", max_depth=BOUNDS.MAX_DEPTH[0] - 1)
-        assert result['status'] == 'error'
-        assert 'max_depth' in result['message']
+        _assert_rejected(lambda: mcp_adapter.handle_tree(".", max_depth=BOUNDS.MAX_DEPTH[0] - 1), 'max_depth')
 
     def test_tree_max_depth_over_max(self, mcp_adapter):
-        result = mcp_adapter.handle_tree(".", max_depth=BOUNDS.MAX_DEPTH[1] + 1)
-        assert result['status'] == 'error'
-        assert 'max_depth' in result['message']
+        _assert_rejected(lambda: mcp_adapter.handle_tree(".", max_depth=BOUNDS.MAX_DEPTH[1] + 1), 'max_depth')
 
     # search_content: max_results + context_lines
 
     def test_search_max_results_under_min(self, mcp_adapter):
-        result = mcp_adapter.handle_search_content("q", max_results=0)
-        assert result['status'] == 'error'
-        assert 'max_results' in result['message']
+        _assert_rejected(lambda: mcp_adapter.handle_search_content("q", max_results=0), 'max_results')
 
     def test_search_max_results_over_max(self, mcp_adapter):
-        result = mcp_adapter.handle_search_content(
+        _assert_rejected(lambda: mcp_adapter.handle_search_content(
             "q", max_results=BOUNDS.MAX_RESULTS[1] + 1
-        )
-        assert result['status'] == 'error'
-        assert 'max_results' in result['message']
+        ), 'max_results')
 
     def test_search_context_lines_under_min(self, mcp_adapter):
-        result = mcp_adapter.handle_search_content(
+        _assert_rejected(lambda: mcp_adapter.handle_search_content(
             "q", context_lines=BOUNDS.CONTEXT_LINES[0] - 1
-        )
-        assert result['status'] == 'error'
-        assert 'context_lines' in result['message']
+        ), 'context_lines')
 
     def test_search_context_lines_over_max(self, mcp_adapter):
-        result = mcp_adapter.handle_search_content(
+        _assert_rejected(lambda: mcp_adapter.handle_search_content(
             "q", context_lines=BOUNDS.CONTEXT_LINES[1] + 1
-        )
-        assert result['status'] == 'error'
-        assert 'context_lines' in result['message']
+        ), 'context_lines')
 
 
 class TestQueryMinLength:
@@ -213,14 +199,13 @@ class TestQueryMinLength:
     Before AP-5 only HTTP enforced it -- MCP accepted an empty query and ran a
     match-everything search. Each transport rejects in its own canonical
     bound-rejection shape (see the report: adapter-level bound rejections
-    carry no failure_class on either side, MCP answering in-band and HTTP with
-    a 422); what AP-5 guarantees is that both REJECT, from one declaration.
+    carry no failure_class on either side; MCP refuses at argument validation
+    (BL-165 AP-5) and HTTP answers 422); what AP-5 guarantees is that both
+    REJECT, from one declaration.
     """
 
     def test_mcp_rejects_empty_query(self, mcp_adapter):
-        result = mcp_adapter.handle_search_content("")
-        assert result["status"] == "error"
-        assert "query" in result["message"]
+        _assert_rejected(lambda: mcp_adapter.handle_search_content(""), "query")
 
     def test_mcp_accepts_the_minimum_length_query(self, mcp_adapter):
         result = mcp_adapter.handle_search_content("q")
@@ -235,7 +220,8 @@ class TestQueryMinLength:
 
     def test_both_transports_reject_the_same_input(self, mcp_adapter, http_client):
         """The point of T3: one declaration, no transport-specific hole."""
-        assert mcp_adapter.handle_search_content("")["status"] == "error"
+        with pytest.raises(pydantic.ValidationError):
+            mcp_adapter.handle_search_content("")
         resp = http_client.post(
             "/access_search_content",
             json={"client_id": "internal_2", "query": "", "path": "."},
@@ -352,56 +338,56 @@ class TestHTTPBounds:
 
 class TestBoundsParity:
     """Each bound is rejected by BOTH transports for the same out-of-bound
-    value: MCP returns the structured error, HTTP returns 422."""
+    value: MCP refuses the call at argument validation, HTTP returns 422."""
 
     def test_parity_lines_over_max(self, mcp_adapter, http_client):
         bad = BOUNDS.LINES[1] + 1
-        mcp = mcp_adapter.handle_read_preview("test.txt", lines=bad)
+        with pytest.raises(pydantic.ValidationError):
+            mcp_adapter.handle_read_preview("test.txt", lines=bad)
         http = http_client.post(
             "/access_read_preview",
             json={"client_id": CLIENT, "path": "test.txt", "lines": bad},
         )
-        assert mcp['status'] == 'error'
         assert http.status_code == 422
 
     def test_parity_max_depth_over_max(self, mcp_adapter, http_client):
         bad = BOUNDS.MAX_DEPTH[1] + 1
-        mcp = mcp_adapter.handle_tree(".", max_depth=bad)
+        with pytest.raises(pydantic.ValidationError):
+            mcp_adapter.handle_tree(".", max_depth=bad)
         http = http_client.post(
             "/access_tree",
             json={"client_id": CLIENT, "path": ".", "max_depth": bad},
         )
-        assert mcp['status'] == 'error'
         assert http.status_code == 422
 
     def test_parity_max_results_over_max(self, mcp_adapter, http_client):
         bad = BOUNDS.MAX_RESULTS[1] + 1
-        mcp = mcp_adapter.handle_search_content("q", max_results=bad)
+        with pytest.raises(pydantic.ValidationError):
+            mcp_adapter.handle_search_content("q", max_results=bad)
         http = http_client.post(
             "/access_search_content",
             json={"client_id": CLIENT, "query": "q", "path": ".",
                   "max_results": bad},
         )
-        assert mcp['status'] == 'error'
         assert http.status_code == 422
 
     def test_parity_context_lines_over_max(self, mcp_adapter, http_client):
         bad = BOUNDS.CONTEXT_LINES[1] + 1
-        mcp = mcp_adapter.handle_search_content("q", context_lines=bad)
+        with pytest.raises(pydantic.ValidationError):
+            mcp_adapter.handle_search_content("q", context_lines=bad)
         http = http_client.post(
             "/access_search_content",
             json={"client_id": CLIENT, "query": "q", "path": ".",
                   "context_lines": bad},
         )
-        assert mcp['status'] == 'error'
         assert http.status_code == 422
 
     def test_parity_paths_over_max(self, mcp_adapter, http_client):
         too_many = [f"f{i}.txt" for i in range(BOUNDS.PATHS_LEN[1] + 1)]
-        mcp = mcp_adapter.handle_read_multi(too_many)
+        with pytest.raises(pydantic.ValidationError):
+            mcp_adapter.handle_read_multi(too_many)
         http = http_client.post(
             "/access_read_multi",
             json={"client_id": CLIENT, "paths": too_many, "lines": 10},
         )
-        assert mcp['status'] == 'error'
         assert http.status_code == 422

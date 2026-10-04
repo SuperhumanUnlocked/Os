@@ -12,6 +12,7 @@ Rules:
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from Gepetto.EC.contracts.capability_manifest import write_tool_names
@@ -56,13 +57,19 @@ _PROJECTED_FACET_KEYWORDS: tuple[str, ...] = (
 )
 
 
-def format_openai_tools(tool_names: list[str] | None = None) -> list[dict[str, Any]]:
+def format_openai_tools(
+    tool_names: list[str] | None = None,
+    *,
+    tools: Mapping[str, dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
     """Convert canonical tools to OpenAI Function Calling format. tool_names
     filters to a subset (None = all); governance fields are excluded — only
-    LLM-visible params appear."""
-    source = CANONICAL_TOOLS
+    LLM-visible params appear. ``tools`` defaults to CANONICAL_TOOLS; a test
+    copy (``worker_canonical(catalog)``) is passed explicitly."""
+    table = CANONICAL_TOOLS if tools is None else tools
+    source = table
     if tool_names is not None:
-        source = {k: v for k, v in CANONICAL_TOOLS.items() if k in tool_names}
+        source = {k: v for k, v in table.items() if k in tool_names}
 
     result: list[dict[str, Any]] = []
     for name, defn in source.items():
@@ -95,10 +102,14 @@ def format_openai_tools(tool_names: list[str] | None = None) -> list[dict[str, A
     return result
 
 
-def get_http_endpoint(tool_name: str) -> tuple[str, str] | tuple[None, None]:
+def get_http_endpoint(
+    tool_name: str,
+    tools: Mapping[str, dict[str, Any]] | None = None,
+) -> tuple[str, str] | tuple[None, None]:
     """HTTP endpoint (path, method) for executing a tool against S1, e.g.
-    ("/access_list", "POST"), or (None, None) if the tool is unknown."""
-    defn = CANONICAL_TOOLS.get(tool_name)
+    ("/access_list", "POST"), or (None, None) if the tool is unknown.
+    ``tools`` defaults to CANONICAL_TOOLS."""
+    defn = (CANONICAL_TOOLS if tools is None else tools).get(tool_name)
     if defn is None:
         return None, None
     return defn["http_endpoint"], defn["http_method"]

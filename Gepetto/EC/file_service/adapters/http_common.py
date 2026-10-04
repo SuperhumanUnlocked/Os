@@ -237,6 +237,32 @@ def routed_write_to_http(
     return _routed_error_to_http(routed, include_audit)
 
 
+def routed_capability_to_http(routed, include_audit: bool = False) -> tuple[int, dict]:
+    """Render a RoutedCapabilityResult (the generic, non-file route) to
+    (status_code, body).
+      - success → 200, the execution payload (+ diagnostics under audit)
+      - denied  → 403, reason verbatim
+      - error   → shared failure-class mapper; an executor's typed refusal
+                  (the result is carried) is the request's fault, 422, with
+                  the refusal's payload fields
+    """
+    if routed.outcome == "success":
+        body: dict = {"status": "success", **routed.payload}
+        body.update(filter_diagnostics(routed.diagnostics, include_audit))
+        return 200, body
+    if routed.outcome == "denied":
+        body = {"status": "denied"}
+        if routed.reason is not None:
+            body["reason"] = routed.reason
+        body.update(filter_diagnostics(routed.diagnostics, include_audit))
+        return 403, body
+    status_code, body = _routed_error_to_http(routed, include_audit)
+    if routed.result is not None:
+        status_code = 422
+        body.update(routed.payload)
+    return status_code, body
+
+
 # Poll error-outcome -> HTTP status for the worker poll surface. Default 500.
 _POLL_ERROR_STATUS: dict[str, int] = {
     # Anti-IDOR: foreign owner and unknown anchor both collapse to

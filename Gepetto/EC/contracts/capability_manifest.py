@@ -12,6 +12,7 @@ AP-2; MCP store-driven param registration in AP-3.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -258,10 +259,16 @@ class ToolCapability:
     mcp_signature: tuple[McpParam, ...]
 
 
-def _actions_for_tool(name: str, spec: dict[str, Any]) -> tuple[str, ...]:
-    """Action-name string(s) for a tool. Empty tuple for catalog `special` tools."""
+def _actions_for_tool(name: str, spec: Mapping[str, Any]) -> tuple[str, ...]:
+    """Action-name string(s) for a tool. Empty tuple for catalog `special` tools.
+
+    A catalog entry outside the file vocabulary names its actions itself
+    (`actions`, e.g. a test copy's `run_tests` -> `run`); no production entry
+    does, so the derivation below is the production truth."""
     if spec["special"]:
         return ()
+    if "actions" in spec:
+        return tuple(spec["actions"])
     if name in _MULTI_ACTION_TOOLS:
         return _MULTI_ACTION_TOOLS[name]
     return (name.removeprefix("access_"),)
@@ -277,8 +284,8 @@ def _exposure_for(name: str, spec: dict[str, Any]) -> dict[str, str]:
       - worker: `tool` if the WORKER channel exposes it; else `internal-loop`
         for the poll meta capability (hidden worker blocking loops); else
         not-exposed.
-    Verified live: exactly the 14 access_* carry http_endpoint; only access_poll
-    falls through to http_bindings. exposure vs adapter/route reality is asserted
+    Every access_* tool but access_poll carries an http_endpoint; only
+    access_poll falls through to http_bindings. exposure vs adapter/route reality is asserted
     in the tests.
     """
     channels = spec["channels"]
@@ -338,7 +345,7 @@ def _assert_schema_profile(node: Any, ctx: str) -> None:
         _assert_schema_profile(items, f"{ctx}.items")
 
 
-def _validate(cap: ToolCapability) -> None:
+def _validate(cap: ToolCapability, clusters: frozenset[str] = _DECLARED_CLUSTERS) -> None:
     """Build-time record validation. Malformed -> ValueError (fails at import).
 
     Validates FORM only: JSON-Schema profile conformance, non-blank action
@@ -349,9 +356,9 @@ def _validate(cap: ToolCapability) -> None:
     """
     if not isinstance(cap.cluster, str) or not cap.cluster.strip():
         raise ValueError(f"{cap.name}: cluster missing or not a string: {cap.cluster!r}")
-    if cap.cluster not in _DECLARED_CLUSTERS:
+    if cap.cluster not in clusters:
         raise ValueError(
-            f"{cap.name}: cluster {cap.cluster!r} not in declared {sorted(_DECLARED_CLUSTERS)}"
+            f"{cap.name}: cluster {cap.cluster!r} not in declared {sorted(clusters)}"
         )
     if not isinstance(cap.special, bool):
         raise ValueError(f"{cap.name}: special must be a bool, got {cap.special!r}")
@@ -413,9 +420,21 @@ def _validate(cap: ToolCapability) -> None:
                 )
 
 
-def build_manifest() -> dict[str, ToolCapability]:
+def build_manifest(
+    catalog: Mapping[str, Mapping[str, Any]] | None = None,
+    *,
+    clusters: frozenset[str] | None = None,
+) -> dict[str, ToolCapability]:
+    """One validated ``ToolCapability`` per catalog entry, in catalog order.
+
+    ``catalog`` / ``clusters`` default to the production catalog and its
+    closed cluster vocabulary. A caller passes both only to build a test copy
+    (BL-165 AP-5: a fixture cluster is declared there, never here).
+    """
+    catalog = tool_catalog._CATALOG if catalog is None else catalog
+    clusters = _DECLARED_CLUSTERS if clusters is None else clusters
     manifest: dict[str, ToolCapability] = {}
-    for name, spec in tool_catalog._CATALOG.items():
+    for name, spec in catalog.items():
         # mcp_extra_params are NOT carried on ToolCapability (they are
         # MCP-signature source only), so _validate never sees them. Validate
         # them here against the same profile -- without this they would be the
@@ -443,7 +462,7 @@ def build_manifest() -> dict[str, ToolCapability]:
             poll_binding=_poll_binding_for(spec),
             mcp_signature=_mcp_signature_for(name, spec),
         )
-        _validate(cap)
+        _validate(cap, clusters)
         manifest[name] = cap
     return manifest
 
@@ -462,10 +481,14 @@ def write_tool_names() -> frozenset[str]:
     )
 
 
-def declared_clusters() -> tuple[str, ...]:
-    """The clusters the catalog's entries declare, sorted and unique.
+def declared_clusters(
+    manifest: Mapping[str, ToolCapability] | None = None,
+) -> tuple[str, ...]:
+    """The clusters a manifest's entries declare, sorted and unique.
 
-    Every value is a member of _DECLARED_CLUSTERS (_validate refuses any other
-    at import), so this is the in-use subset of the closed vocabulary.
+    For the production ``MANIFEST`` (the default) every value is a member of
+    _DECLARED_CLUSTERS (_validate refuses any other at import), so this is the
+    in-use subset of the closed vocabulary.
     """
-    return tuple(sorted({cap.cluster for cap in MANIFEST.values()}))
+    manifest = MANIFEST if manifest is None else manifest
+    return tuple(sorted({cap.cluster for cap in manifest.values()}))

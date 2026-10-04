@@ -186,3 +186,57 @@ def test_bounds_keys_resolve_to_real_bounds_constants() -> None:
     for name, cap in MANIFEST.items():
         for key in cap.bounds_keys:
             assert hasattr(bounds, key), f"{name}: bounds.{key} does not exist"
+
+
+# --- generated vs explicit (BL-165 AP-5, PL E1/E2) -------------------------
+#
+# Each adapter keeps its own EXPLICIT_HANDLERS set (not a catalog field); every
+# channel tool is exactly once generated or explicit, and an unknown explicit
+# id fails the assembly.
+
+
+def test_mcp_tools_are_exactly_once_generated_or_explicit() -> None:
+    from Gepetto.EC.file_service.adapters import mcp_adapter
+
+    channel = set(channel_tools())
+    explicit = mcp_adapter.EXPLICIT_HANDLERS
+    generated = set(mcp_adapter.dispatch_plan()) - explicit
+    assert explicit == {"access_edit", "access_read_multi", "access_poll"}
+    assert explicit <= channel
+    assert generated | explicit == channel and not generated & explicit
+    assert len(generated) == 14
+
+
+def test_http_tools_are_exactly_once_generated_or_explicit() -> None:
+    from Gepetto.EC.file_service.adapters import http_endpoints_fileops as http
+
+    tools = {name for name, cap in MANIFEST.items() if cap.http_endpoint is not None}
+    explicit = http.EXPLICIT_HANDLERS
+    generated = set(http.STANDARD_REQUEST_MODELS)
+    assert explicit == {"access_edit", "access_read_multi"}
+    assert generated | explicit == tools and not generated & explicit
+    assert len(generated) == 14
+    # The assembled router serves each exactly once, at the declared endpoint.
+    assert _route_inventory(http.build_router()) == _catalog_http_routes()
+    assert len(http.router.routes) == len(tools)
+
+
+def test_an_unknown_explicit_http_id_fails_the_assembly(monkeypatch) -> None:
+    import pytest
+
+    from Gepetto.EC.file_service.adapters import http_endpoints_fileops as http
+
+    monkeypatch.setattr(http, "EXPLICIT_HANDLERS", http.EXPLICIT_HANDLERS | {"access_nope"})
+    with pytest.raises(ValueError, match="access_nope"):
+        http.build_router()
+
+
+def test_a_generated_http_tool_without_a_model_fails_the_assembly() -> None:
+    import pytest
+
+    from Gepetto.EC.file_service.adapters import http_endpoints_fileops as http
+
+    models = dict(http.STANDARD_REQUEST_MODELS)
+    del models["access_stat"]
+    with pytest.raises(ValueError, match="access_stat"):
+        http.build_router(models=models)

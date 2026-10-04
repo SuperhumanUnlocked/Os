@@ -76,3 +76,16 @@ class TestMcpText:
             doc = mcp_docstring(name)
             assert "Args:" not in doc, name
             assert "Returns:" not in doc, name
+
+
+def test_worker_canonical_projects_an_injected_catalog_copy() -> None:
+    """BL-165 AP-5 seam: the Worker table of a test catalog copy; the default
+    stays the production projection."""
+    from Gepetto.EC.contracts import tool_catalog
+
+    catalog = dict(tool_catalog._CATALOG)
+    catalog["probe_run"] = dict(catalog["access_stat"], http_endpoint="/probe_run")
+    copy = tool_catalog.worker_canonical(catalog)
+    assert copy["probe_run"]["http_endpoint"] == "/probe_run"
+    assert "probe_run" not in tool_catalog.worker_canonical()
+    assert tool_catalog.worker_canonical() == CANONICAL_TOOLS

@@ -643,14 +643,18 @@ def compose_capability_gate(
     pending_store: "SQLitePendingStore",
     manifest: Mapping[str, Any],
     session_manager: Optional[SessionManager] = None,
+    action_kinds: Optional[Mapping[str, Mapping[str, str]]] = None,
 ) -> CapabilityGate:
     """Build the gate at a composition root and run the AC7 startup check
     once: undeclared clusters/kinds are listed in ONE non-fatal warning (they
     are already fail-closed, since a grant for an undeclared pair is never
-    looked up). A check that cannot run is itself one warning, never a crash."""
+    looked up). A check that cannot run is itself one warning, never a crash.
+    ``action_kinds`` defaults to ``registry_action_kinds`` over the manifest's
+    descriptors; a cluster whose actions route elsewhere passes its own map."""
     gate = CapabilityGate(
         store, session_store, pending_store, descriptors_from_manifest(manifest),
         session_request_store=session_request_store, session_manager=session_manager,
+        action_kinds=action_kinds,
     )
     try:
         issues = gate.grant_issues()

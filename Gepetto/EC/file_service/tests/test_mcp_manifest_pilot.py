@@ -15,12 +15,13 @@ from fastmcp import FastMCP
 from Gepetto.EC.contracts.capability_manifest import MANIFEST
 from Gepetto.EC.contracts.tool_catalog import _CATALOG as CATALOG
 from Gepetto.EC.file_service.adapters.mcp_adapter import (
-    _DISPATCH,
+    EXPLICIT_HANDLERS,
     MCPAdapter,
     _catalog_meta,
     _mcp_signature_tool_fn,
     apply_schema_policy,
     channel_tools,
+    dispatch_plan,
     register_capability,
     register_tools,
 )
@@ -350,20 +351,42 @@ def test_params_without_facets_stay_bare_annotations() -> None:
 
 
 # ============================================================================
-# _DISPATCH bidirectional guard (Grant-Gap discipline)
+# Dispatch partition guard (Grant-Gap discipline). BL-165 AP-5 replaced the
+# hand-maintained _DISPATCH literal with a plan derived from the manifest:
+# every MCP-channel tool is exactly once generated or explicit.
 # ============================================================================
 
 
 def test_dispatch_map_covers_every_manifest_tool() -> None:
-    # (a) every manifest tool has a _DISPATCH entry resolving to a real handler.
-    for name in MANIFEST:
-        assert name in _DISPATCH, f"{name}: missing from _DISPATCH"
-        assert hasattr(MCPAdapter, _DISPATCH[name]), f"{name}: handler {_DISPATCH[name]} missing"
+    """Node id kept: the E3 quality catalog (cross.tool_catalog,
+    cross.adapter_parity) selects it as the dispatch-coverage evidence."""
+    plan = dispatch_plan()
+    assert set(plan) == set(channel_tools())
+    for name, handler in plan.items():
+        assert callable(getattr(MCPAdapter, handler, None)), f"{name}: {handler} missing"
 
 
-def test_dispatch_map_has_no_orphan_entries() -> None:
-    # (b) no _DISPATCH entry without a corresponding manifest tool.
-    assert set(_DISPATCH) == set(MANIFEST)
+def test_generated_and_explicit_partition_the_channel() -> None:
+    plan = dispatch_plan()
+    generated = set(plan) - EXPLICIT_HANDLERS
+    assert EXPLICIT_HANDLERS == {"access_edit", "access_read_multi", "access_poll"}
+    assert generated | EXPLICIT_HANDLERS == set(channel_tools())
+    assert not generated & EXPLICIT_HANDLERS
+    assert len(generated) == 14
+    # A generated handler is named after the one action it routes.
+    for name in generated:
+        (action,) = MANIFEST[name].actions
+        assert plan[name] == f"handle_{action}"
+
+
+def test_an_explicit_id_outside_the_channel_fails(monkeypatch) -> None:
+    import Gepetto.EC.file_service.adapters.mcp_adapter as adapter_module
+
+    monkeypatch.setattr(
+        adapter_module, "EXPLICIT_HANDLERS", EXPLICIT_HANDLERS | {"access_nope"}
+    )
+    with pytest.raises(ValueError, match="access_nope"):
+        adapter_module.dispatch_plan()
 
 
 # ============================================================================
@@ -380,7 +403,7 @@ def _regenerated_tools():
     """
     mcp = FastMCP("Gepetto Access Service")
     tools = [
-        register_capability(mcp, cap, lambda **kw: {}, _catalog_meta(name))
+        register_capability(mcp, cap, lambda **kw: {}, _catalog_meta(cap))
         for name, cap in MANIFEST.items()
     ]
     apply_schema_policy(tools)
@@ -639,7 +662,7 @@ def test_registration_yields_exactly_seventeen_tools() -> None:
     """15 tools through 1 seam. A drop here means registration silently skipped."""
     tools = _registered_tools()
     assert len(tools) == 17, f"expected 17 registered tools, got {len(tools)}"
-    assert set(tools) == set(_DISPATCH), "registered set != dispatch map"
+    assert set(tools) == set(dispatch_plan()), "registered set != dispatch plan"
 
 
 def test_no_tool_declares_an_output_schema() -> None:

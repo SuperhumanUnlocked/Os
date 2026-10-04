@@ -219,6 +219,34 @@ class RoutedPollResult:
         return out
 
 
+CapabilityOutcome = Literal["success", "denied", "error"]
+"""Outcome of the generic capability route (``route_capability``). No
+pending state: that route admits ``auto`` grants only (F165-06); session and
+confirmation stay with the shape-specific routes."""
+
+
+@dataclass(frozen=True, slots=True)
+class RoutedCapabilityResult:
+    """Result of the generic, module-neutral capability route.
+
+    ``result`` is the executor's ``ExecutionResult`` verbatim (success or a
+    typed refusal) when the call executed, else None. A refused execution is
+    ``outcome='error'`` with the refusal's name as ``failure_class``.
+    ``diagnostics`` is the governance wrapper, as on the file routes.
+    """
+    outcome: CapabilityOutcome
+    result: Any = None
+    failure_class: Optional[str] = None
+    reason: Optional[str] = None
+    diagnostics: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def payload(self) -> dict[str, Any]:
+        """The execution payload as a plain dict (empty when none)."""
+        payload = getattr(self.result, "payload", None)
+        return dict(payload) if payload else {}
+
+
 def governance_diagnostics(
     *,
     client_id: Optional[str],

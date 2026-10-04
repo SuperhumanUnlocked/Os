@@ -564,7 +564,9 @@ def _run_mcp(state: CaseState, client_id: str, tool: str, args: dict) -> Any:
             )
         except ValueError as exc:
             return {"adapter_construction_refused": str(exc)}
-    handler = getattr(adapter, mcp_module._DISPATCH[tool])
+    # BL-165 AP-5: the handler the manifest-derived dispatch plan names (the
+    # retired _DISPATCH literal named the same methods).
+    handler = getattr(adapter, mcp_module.handler_name(tool))
     with patch.object(mcp_module, "time", SimpleNamespace(sleep=_no_sleep)):
         return handler(**args)
 

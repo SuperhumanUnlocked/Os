@@ -68,7 +68,9 @@
 
 **Header:** `X-Access-Client-Id: <client_id>` OR `X-Client-Id: <client_id>` (fallback)
 
-**Granular action mapping:** each endpoint routes its specific action (e.g. `list`, `read_preview`, `tree`, `search_content`, `write`, `edit`, `delete`) through the `OperationRouter`'s four steps (see Decision Flow). The action's kind (`read` / `write`, from the M² `REGISTRY`) and its cluster (`file_access`, from the catalog manifest) select the client's grant `grants[cluster][kind]`, whose mode decides how it is authorized.
+**Granular action mapping:** each endpoint routes its specific action (e.g. `list`, `read_preview`, `tree`, `search_content`, `write`, `edit`, `delete`) through the `OperationRouter`'s four steps (see Decision Flow).
+
+**Generated vs explicit (BL-165 AP-5):** on both adapters every tool is exactly once *generated* or *explicit*. Generated routes/handlers (14 per adapter) are built from the catalog manifest: HTTP `build_router()` adds one POST route per `http_endpoint` over its pinned request model (`STANDARD_REQUEST_MODELS`), MCP binds `handle_<action>`; both hand the validated arguments to `OperationRouter.route_capability`. Explicit handlers are adapter-local (`EXPLICIT_HANDLERS`, not the catalog `special` flag): MCP `access_edit`, `access_read_multi`, `access_poll`; HTTP `access_edit`, `access_read_multi` (poll is realized by the Ops GET bindings). Every MCP handler -- generated or explicit, wire or direct call -- validates its arguments through the tool's synthetic signature, so an out-of-bound direct call raises the same `ValidationError` FastMCP refuses a wire call with. The action's kind (`read` / `write`, from the M² `REGISTRY`) and its cluster (`file_access`, from the catalog manifest) select the client's grant `grants[cluster][kind]`, whose mode decides how it is authorized.
 
 #### Ops Endpoints (`/ops/*`)
 
@@ -262,7 +264,8 @@ Ops routes (`/ops/*`) are mounted unconditionally. Authorization is enforced per
 ## Decision Flow
 
 ```
-Request -> OperationRouter.route_*(client_id, action, params)
+Request -> OperationRouter.route_capability(client_id, action, params, channel)
+           (file actions -> route_read / route_write; other actions -> generic route, auto grants only)
   1. gate.precheck     M² CapabilityGate: identity, cluster/kind, grant mode
   2. executor.prepare  EC FileActionExecutor: containment, existence/type
   3. gate.authorize    M² CapabilityGate: session / confirmation / auto
@@ -359,11 +362,11 @@ Gepetto/EC/file_service/                # S1: File Operations
 ├── bounds.py                           # Catalog bounds re-export + process-boundary safety ceilings
 ├── write_executor.py                   # Write/append/edit/delete execution
 ├── adapters/
-│   ├── mcp_adapter.py                  # MCP stdio (FastMCP) — 17 tools
+│   ├── mcp_adapter.py                  # MCP stdio (FastMCP) — 17 tools (14 generated, 3 explicit)
 │   ├── http_adapter.py                 # FastAPI (port 8100) — app + middleware
 │   ├── http_common.py                  # Shared HTTP helpers (extract_client_id, gate-backed identity/ops authz, routed → HTTP)
 │   ├── http_deps.py                    # FastAPI dependency injection
-│   ├── http_endpoints_fileops.py       # /access_* endpoints (16)
+│   ├── http_endpoints_fileops.py       # /access_* endpoints (16: 14 generated, 2 explicit)
 │   ├── http_endpoints_ops_pending.py   # /ops/pending/* (4 endpoints)
 │   ├── http_endpoints_ops_sessions.py  # /ops/sessions/* (6 endpoints, incl. worker-self /self/poll)
 │   └── http_endpoints_ops_clients.py   # /ops/clients/* (5 endpoints: list, grant set/revoke, workspace_root + preview)

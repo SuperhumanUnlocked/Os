@@ -542,12 +542,15 @@ def param_constraint(tool: str, param: str, keyword: str) -> Any:
     return schema[keyword]
 
 
-def worker_canonical() -> dict[str, dict[str, Any]]:
+def worker_canonical(
+    catalog: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, dict[str, Any]]:
     """Project the catalog into the worker tool-schema shape: exactly the
     WORKER-channel tools, in the legacy CANONICAL_TOOLS dict shape the worker
-    tool-schema (and format_openai_tools / get_http_endpoint) expect."""
+    tool-schema (and format_openai_tools / get_http_endpoint) expect.
+    ``catalog`` defaults to this catalog; a test copy is passed explicitly."""
     out: dict[str, dict[str, Any]] = {}
-    for name, spec in _CATALOG.items():
+    for name, spec in (_CATALOG if catalog is None else catalog).items():
         if WORKER not in spec["channels"]:
             continue
         out[name] = {

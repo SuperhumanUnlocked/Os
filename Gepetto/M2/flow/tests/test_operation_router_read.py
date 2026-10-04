@@ -10,12 +10,28 @@ spec-mocked stand-in so each test drives the execution outcome.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, Mock
 
 import pytest
 
+from Gepetto.EC.contracts.containment import (
+    ContainmentEvidence,
+    ContainmentReason,
+    EndpointEvidence,
+    EndpointRole,
+    TargetKind,
+)
+from Gepetto.EC.contracts.domains.fileops import FailureReason
+from Gepetto.EC.contracts.execution import (
+    Confinement,
+    ExecutionResult,
+    PreparationRefusal,
+    PreparedExecution,
+)
+from Gepetto.EC.contracts.executor_registry import ExecutorRegistry
 from Gepetto.EC.contracts.tool_failure_contract import issue_code_and_class
 from Gepetto.EC.file_service.file_action_executor import build_file_access_registry
 from Gepetto.EC.file_service.file_ops import (
@@ -30,6 +46,7 @@ from Gepetto.EC.file_service.file_ops import (
 # OperationRouter comes from operation_router via op_router.
 from Gepetto.M2.flow import operation_params as opr
 from Gepetto.M2.flow import operation_router as op_router
+from Gepetto.M2.flow.routed_results import RoutedCapabilityResult
 from Gepetto.M2.flow.wire_renderers import read_to_wire
 from Gepetto.M2.policy.capability_gate import (
     GateDenial,
@@ -650,3 +667,191 @@ def test_route_read_multi_all_refused_never_authorizes(make_router) -> None:
     assert results[0].outcome == "denied"
     assert results[0].reason == "file_not_found"
     assert gate.authorize_calls == []
+
+
+# ---------------------------------------------------------------------------
+# route_capability (BL-165 AP-5): the generated adapters' one entry
+# ---------------------------------------------------------------------------
+
+
+def test_route_capability_takes_the_file_route_for_a_file_action(make_router) -> None:
+    """A file action answers in its file route's shape; the adapter's argument
+    mapping is typed by the action's params type."""
+    router, gate, _file_ops = make_router(file_ops_return={"data": "payload"})
+
+    result = router.route_capability("c1", "read_preview", {"path": FILE, "lines": 10}, "mcp")
+
+    assert result == router.route_read(
+        "c1", "read_preview", opr.ReadPreviewParams(path=FILE, lines=10))
+    assert gate.precheck_calls[0] == ("c1", "read_preview", "mcp")
+
+
+def test_route_capability_types_list_arguments_as_tuples(make_router) -> None:
+    """The frozen file params carry tuples; an adapter mapping carries lists."""
+    router, _gate, file_ops = make_router(file_ops_return={"tree": []})
+
+    result = router.route_capability(
+        "c1", "tree", {"path": DIR, "max_depth": 2, "exclude_patterns": ["x"]}, "mcp")
+
+    assert result.outcome == "success"
+    assert result == router.route_read(
+        "c1", "tree", opr.TreeParams(path=DIR, max_depth=2, exclude_patterns=("x",)))
+    assert file_ops.directory_tree.call_count == 2
+
+
+def test_route_capability_mapping_the_type_rejects_is_a_param_mismatch(make_router) -> None:
+    router, gate, _ = make_router()
+
+    result = router.route_capability("c1", "read", {"path": FILE, "bogus": 1}, "mcp")
+
+    assert (result.outcome, result.failure_class) == ("error", "action_param_mismatch")
+    assert gate.precheck_calls == []
+
+
+# -- the generic, module-neutral route --------------------------------------
+
+_PROBE_REFUSAL = FailureReason(name="probe_refused", data_fields=("why",), summary="probe")
+
+
+@dataclass(frozen=True)
+class _ProbeParams:
+    target: str
+
+
+class _ProbeExecutor:
+    """A non-file executor: cluster `probe`, action `run`."""
+
+    cluster = "probe"
+    actions = frozenset({"run"})
+    confinement = Confinement(workspace_bound=True, timeout_s=None, kills_tree=False)
+
+    def __init__(self, *, refuse: bool = False, fail: bool = False) -> None:
+        self.refuse, self.fail = refuse, fail
+        self.prepared: list = []
+        self.executed: list = []
+
+    def prepare(self, scope, params, *, action):
+        self.prepared.append((scope, dict(params)))
+        if self.refuse:
+            endpoint = EndpointEvidence(
+                role=EndpointRole.TARGET, requested_path=params["target"],
+                reason=ContainmentReason.FILE_NOT_FOUND)
+            evidence = ContainmentEvidence(client_root=scope.workspace_root, endpoints=(endpoint,))
+            return PreparationRefusal(
+                evidence=evidence, reason=ContainmentReason.FILE_NOT_FOUND,
+                role=EndpointRole.TARGET)
+        endpoint = EndpointEvidence(
+            role=EndpointRole.TARGET, requested_path=params["target"],
+            resolved_path=scope.workspace_root, relative_path=params["target"],
+            target_kind=TargetKind.FILE)
+        evidence = ContainmentEvidence(client_root=scope.workspace_root, endpoints=(endpoint,))
+        return PreparedExecution(
+            client_id=scope.client_id, action=action, cluster=self.cluster,
+            params=_ProbeParams(params["target"]), containment=evidence, scope=scope)
+
+    def execute(self, prepared):
+        self.executed.append(prepared)
+        if self.fail:
+            return ExecutionResult(outcome="refused", payload={"why": "no"}, failure=_PROBE_REFUSAL)
+        return ExecutionResult(outcome="success", payload={"ran": prepared.params.target})
+
+
+def _probe_router(workspace: Path, executor: _ProbeExecutor, *, mode: str = "auto"):
+    gate = _StubGate(str(workspace))
+    gate.precheck_result = Precheck(
+        client_id="c1", client_type="external", action="run", capability_id="probe_run",
+        cluster="probe", kind="run", mode=mode, workspace_root=str(workspace), channel="http",
+    )
+    registry = ExecutorRegistry()
+    registry.register(executor)
+    router = op_router.OperationRouter(
+        gate=gate, executor_registry=registry, confirmation_hub=Mock(),
+        session_request_store=Mock(), channel="http",
+    )
+    return router, gate
+
+
+def test_generic_route_runs_the_four_steps_and_carries_the_result(workspace) -> None:
+    executor = _ProbeExecutor()
+    router, gate = _probe_router(workspace, executor)
+
+    result = router.route_capability("c1", "run", {"target": "t"}, "http")
+
+    assert isinstance(result, RoutedCapabilityResult)
+    assert result.outcome == "success"
+    assert result.result.payload == {"ran": "t"}
+    assert result.payload == {"ran": "t"}
+    assert gate.precheck_calls == [("c1", "run", "http")]
+    assert len(gate.authorize_calls) == 1
+    assert executor.prepared[0][0].channel == "http"
+    assert executor.executed[0].scope.channel == "http"
+    assert router.serves("run") and not router.serves("read")
+
+
+def test_generic_route_precheck_denial_executes_nothing(workspace) -> None:
+    executor = _ProbeExecutor()
+    router, gate = _probe_router(workspace, executor)
+    gate.precheck_result = GateDenial(GateReason.CLUSTER_NOT_GRANTED, "c1")
+
+    result = router.route_capability("c1", "run", {"target": "t"}, "http")
+
+    assert (result.outcome, result.reason) == ("denied", "cluster_not_granted")
+    assert executor.prepared == [] and executor.executed == []
+    assert gate.authorize_calls == []
+
+
+def test_generic_route_containment_refusal_never_reaches_authorize(workspace) -> None:
+    """P9: a refused preparation creates no approval state."""
+    executor = _ProbeExecutor(refuse=True)
+    router, gate = _probe_router(workspace, executor)
+
+    result = router.route_capability("c1", "run", {"target": "t"}, "http")
+
+    assert (result.outcome, result.reason) == ("denied", "file_not_found")
+    assert gate.authorize_calls == [] and executor.executed == []
+
+
+@pytest.mark.parametrize("mode", ["session", "confirmation"])
+def test_generic_route_executes_auto_grants_only(workspace, mode) -> None:
+    """F165-06: an approval wait is shape-specific; the generic route refuses
+    it before authorize could open one."""
+    executor = _ProbeExecutor()
+    router, gate = _probe_router(workspace, executor, mode=mode)
+
+    result = router.route_capability("c1", "run", {"target": "t"}, "http")
+
+    assert (result.outcome, result.failure_class) == ("error", "unsupported_action")
+    assert gate.authorize_calls == [] and executor.executed == []
+
+
+def test_generic_route_authorize_denial_executes_nothing(workspace) -> None:
+    executor = _ProbeExecutor()
+    router, gate = _probe_router(workspace, executor)
+    gate.decision = GateDenial(GateReason.CLUSTER_NOT_GRANTED, "c1")
+
+    result = router.route_capability("c1", "run", {"target": "t"}, "http")
+
+    assert (result.outcome, result.reason) == ("denied", "cluster_not_granted")
+    assert executor.executed == []
+
+
+def test_generic_route_typed_refusal_is_carried_verbatim(workspace) -> None:
+    executor = _ProbeExecutor(fail=True)
+    router, _gate = _probe_router(workspace, executor)
+
+    result = router.route_capability("c1", "run", {"target": "t"}, "http")
+
+    assert (result.outcome, result.failure_class) == ("error", "probe_refused")
+    assert result.result.failure is _PROBE_REFUSAL
+    assert result.payload == {"why": "no"}
+
+
+def test_generic_route_gate_fault_fails_closed(workspace) -> None:
+    executor = _ProbeExecutor()
+    router, gate = _probe_router(workspace, executor)
+    gate.authorize_raises = RuntimeError("store down")
+
+    result = router.route_capability("c1", "run", {"target": "t"}, "http")
+
+    assert (result.outcome, result.failure_class) == ("error", "s1_unavailable")
+    assert executor.executed == []
