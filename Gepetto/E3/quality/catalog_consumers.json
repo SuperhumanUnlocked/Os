@@ -9159,7 +9159,6 @@
    ],
    "providers": [],
    "tests": [
-    "Gepetto/MK/governance/tests/test_d0_preservation.py",
     "Gepetto/MK/governance/tests/test_migration_007_rehearsal.py",
     "Gepetto/persistence/tests/test_preflight.py",
     "Gepetto/persistence/tests/test_recovery.py",

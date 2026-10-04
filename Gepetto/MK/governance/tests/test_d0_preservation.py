@@ -2,16 +2,15 @@
 HTTP and the Worker, committed in ``fixtures/d0_preservation.json``; a replay
 must reproduce it row for row.
 
-Two input modes replay the same matrix against the same 81 rows:
-  * ``seed`` (default, every worktree, never skips) -- fresh governance.db and
-    access.db built from ``meta.seed`` through the real provisioning helpers
-    and ``GovernanceTooling``; no live file is touched;
-  * ``live`` -- verified ``VACUUM INTO`` snapshots of this worktree's live
-    DBs (``DEFAULT_DB_REGISTRY`` paths, only ever read); skips where they are
-    absent and fails as input drift, before any row is compared, when their
-    behaviour-relevant projection no longer matches the recorded one.
+The input is the committed seed: fresh governance.db and access.db built
+from ``meta.seed`` through the real provisioning helpers and
+``GovernanceTooling`` -- every worktree, never skips, no live file touched.
+(A ``live`` mode replayed snapshots of the worktree's live DBs; it proved
+D1 == D0 at the AP-3 cutover and was retired by PL ruling in BL-165 WO-9:
+live operator state drifts, and a guard that reads it cannot be a stable
+gate. ``meta`` keeps the provenance of the last live recording.)
 
-Every case starts from a fresh copy of the mode's pristine set (both DBs + the
+Every case starts from a fresh copy of the pristine set (both DBs + the
 pending payload dir), so no case sees another case's approval records.
 Plumbing applied to each copy (recorded in ``meta.harness_changes``): both DBs
 migrated to the code's expected version (no-op at 6); every non-NULL
@@ -30,8 +29,8 @@ Volatile output (the scratch root in any spelling, request ids, request
 timestamps) is replaced by an explicit allowlist (``VOLATILE_KEYS`` + the path
 rule); everything else is kept byte-for-byte.
 
-Re-record: ``python -m Gepetto.MK.governance.tests.test_d0_preservation
---record --mode live|seed`` (``live`` also re-extracts ``meta.seed``).
+Re-record (rows only, from the committed ``meta.seed``):
+``python -m Gepetto.MK.governance.tests.test_d0_preservation --record``.
 """
 from __future__ import annotations
 
@@ -75,7 +74,6 @@ from Gepetto.MK.governance.tooling import GovernanceTooling
 from Gepetto.persistence import connect_read, connect_write
 from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY
 from Gepetto.persistence.runner import MigrationRunner
-from Gepetto.persistence.snapshot import snapshot_database
 
 FIXTURE_PATH = Path(__file__).resolve().parent / "fixtures" / "d0_preservation.json"
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -145,13 +143,6 @@ _HOUSEKEEPING_COLUMNS = ("created_at", "updated_at", "updated_by")
 
 
 @dataclass(frozen=True)
-class Sources:
-    governance_db: Path
-    access_db: Path
-    payload_dir: Path
-
-
-@dataclass(frozen=True)
 class Pristine:
     root: Path
     governance_db: Path
@@ -159,48 +150,8 @@ class Pristine:
     payload_dir: Path
 
 
-def live_sources() -> Sources:
-    """The live state the services read -- the registry's own paths."""
-    access_db = DEFAULT_DB_REGISTRY["access"].db_path
-    return Sources(
-        governance_db=DEFAULT_DB_REGISTRY["governance"].db_path,
-        access_db=access_db,
-        payload_dir=access_db.parent / "pending_payloads",
-    )
-
-
-def live_sources_present() -> bool:
-    sources = live_sources()
-    return sources.governance_db.is_file() and sources.access_db.is_file()
-
-
 def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def capture_live(sources: Sources, dest: Path) -> Pristine:
-    """Snapshot both live DBs (read-only ``VACUUM INTO``) and copy the payload
-    dir into ``dest``. The live files are only ever read. The governance COPY
-    is then migrated with the real governance migrations (001..007, 007
-    promoted in BL-165 WO-3-E2), so a schema-6 live DB yields the schema-7
-    input D0 is recorded against -- grants backfilled exactly as the cutover's
-    ``migrate up`` does it."""
-    dest.mkdir(parents=True, exist_ok=False)
-    copies = {}
-    for name, src in (("governance.db", sources.governance_db), ("access.db", sources.access_db)):
-        snap = snapshot_database(src, dest / "snap", tag="d0", keep=0)
-        if snap is None:
-            raise FileNotFoundError(f"D0 source missing or empty: {src}")
-        copies[name] = snap.rename(dest / name)
-    MigrationRunner(
-        copies["governance.db"], DEFAULT_DB_REGISTRY["governance"].migrations_dir
-    ).migrate_up()
-    payloads = dest / "pending_payloads"
-    if sources.payload_dir.is_dir():
-        shutil.copytree(sources.payload_dir, payloads)
-    else:
-        payloads.mkdir()
-    return Pristine(dest, copies["governance.db"], copies["access.db"], payloads)
 
 
 # ---------------------------------------------------------------------------
@@ -229,7 +180,8 @@ def extract_seed(pristine: Pristine) -> dict[str, Any]:
     seeded when non-empty and are empty at recording. Terminal history
     (``pending_writes`` executed/rejected, ``execution_results``) is never
     read by a D0 case and is omitted; its counts are kept for the record.
-    ``seed == live`` over all rows is the proof that the omission is inert."""
+    ``seed == live`` over all rows (live mode, until its retirement in
+    WO-9) was the proof that the omission is inert."""
     gov, acc = pristine.governance_db, pristine.access_db
     seed = {
         "clients": _dict_rows(gov, "SELECT * FROM clients ORDER BY client_id"),
@@ -374,26 +326,6 @@ _CLIENT_COLUMNS = (
     "max_lines", "max_bytes", "grants",
     "worker_authorized", "governance_authorized", "registry_authorized", "status",
 )
-
-
-def flags_table(governance_db: Path) -> list[dict[str, Any]]:
-    """Per-client flags/grants plus binding kinds (binding values omitted)."""
-    clients = _rows(
-        governance_db,
-        f"SELECT {', '.join(_CLIENT_COLUMNS)} FROM clients ORDER BY client_id",
-    )
-    kinds = _rows(
-        governance_db,
-        "SELECT client_id, binding_kind, COUNT(*) FROM client_bindings "
-        "WHERE status = 'active' GROUP BY client_id, binding_kind "
-        "ORDER BY client_id, binding_kind",
-    )
-    table = []
-    for row in clients:
-        entry = dict(zip(_CLIENT_COLUMNS, row))
-        entry["bindings"] = {k: n for cid, k, n in kinds if cid == entry["client_id"]}
-        table.append(entry)
-    return table
 
 
 def input_identity(pristine: Pristine) -> str:
@@ -758,35 +690,6 @@ def _write_fixture(fixture: dict) -> None:
     FIXTURE_PATH.write_text(render(fixture), encoding="utf-8", newline="\n")
 
 
-def record_live(scratch: Path) -> dict:
-    """Capture the live sources, re-extract ``meta.seed``, run, rewrite."""
-    pristine = capture_live(live_sources(), scratch / "pristine")
-    rows, changes = run(pristine, scratch / "cases")
-    fixture = {
-        "meta": {
-            "tip": git_tip(),
-            "governance_db_sha256": _sha256(pristine.governance_db),
-            "access_db_sha256": _sha256(pristine.access_db),
-            "sha256_basis": "VACUUM INTO snapshot bytes of the live DB (provenance only)",
-            "input_identity": input_identity(pristine),
-            "input_identity_basis": input_identity.__doc__.split("\n\n")[0].replace("\n", " "),
-            "schema": {
-                "governance": _rows(pristine.governance_db, "SELECT MAX(version) FROM _schema_version")[0][0],
-                "access": _rows(pristine.access_db, "SELECT MAX(version) FROM _schema_version")[0][0],
-            },
-            "flags": flags_table(pristine.governance_db),
-            "seed": extract_seed(pristine),
-            "harness_changes": changes,
-            "volatile_keys": sorted(VOLATILE_KEYS),
-            "path_rule": "the case scratch root (any spelling, case-insensitive) -> <case>",
-            "rerecords": list(RERECORDS),
-        },
-        "rows": rows,
-    }
-    _write_fixture(fixture)
-    return fixture
-
-
 def record_seed(scratch: Path) -> dict:
     """Rebuild from the committed ``meta.seed``, run, rewrite the rows only."""
     fixture = load_fixture()
@@ -836,13 +739,6 @@ def seed_runs(seed_pristine, tmp_path_factory):
     return [run(seed_pristine, tmp_path_factory.mktemp(f"d0-seed-run{i}")) for i in (1, 2)]
 
 
-@pytest.fixture(scope="module")
-def live_pristine(tmp_path_factory) -> Pristine:
-    if not live_sources_present():
-        pytest.skip("live mode: governance.db/access.db absent in this worktree")
-    return capture_live(live_sources(), tmp_path_factory.mktemp("d0-live") / "pristine")
-
-
 def test_fixture_rows_are_sorted_and_cover_the_matrix(committed):
     keys = [_row_key(r) for r in committed["rows"]]
     assert keys == sorted(keys)
@@ -890,29 +786,12 @@ def test_seed_replay_equals_d0(seed_runs, committed):
     _assert_rows_equal(rows, committed["rows"], "seed replay vs D0")
 
 
-def test_live_input_is_the_recorded_source_state(live_pristine, committed):
-    meta = committed["meta"]
-    assert input_identity(live_pristine) == meta["input_identity"], (
-        "D0 input drift: the live governance/access state no longer matches the state "
-        "D0 was recorded from (flags, bindings, schema or open approval state changed). "
-        f"Recorded flags: {json.dumps(meta['flags'], sort_keys=True)}; "
-        f"now: {json.dumps(flags_table(live_pristine.governance_db), sort_keys=True)}"
-    )
-
-
-def test_live_replay_equals_d0(live_pristine, committed, tmp_path_factory):
-    rows, changes = run(live_pristine, tmp_path_factory.mktemp("d0-live-run"))
-    assert changes == committed["meta"]["harness_changes"]
-    _assert_rows_equal(rows, committed["rows"], "live replay vs D0")
-
-
 def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m Gepetto.MK.governance.tests.test_d0_preservation")
     parser.add_argument("--record", action="store_true", required=True)
-    parser.add_argument("--mode", choices=("live", "seed"), default="seed")
-    args = parser.parse_args(argv)
+    parser.parse_args(argv)
     with tempfile.TemporaryDirectory(prefix="d0-record-") as tmp:
-        fixture = (record_live if args.mode == "live" else record_seed)(Path(tmp))
+        fixture = record_seed(Path(tmp))
     print(f"{FIXTURE_PATH}: {len(fixture['rows'])} rows, sha256={_sha256(FIXTURE_PATH)}")
     return 0
 
