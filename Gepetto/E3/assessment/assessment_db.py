@@ -1,0 +1,514 @@
+"""The Assessment store: durable record of qualification runs and adoption rulings.
+
+**The path is always the caller's.** Every entry here takes the DB path as a
+required argument and has no default. The canonical location is a constant of
+`assessment_db_cli` alone, so a test or library caller cannot reach the
+operator's database by omission.
+
+**Reuse of the persistence library.** The generic library supplies migrations,
+the bootstrap state, the WAL connection helpers and `VACUUM INTO` snapshots.
+The DB is deliberately NOT a `DEFAULT_DB_REGISTRY` member (PL ruling, BL-157):
+membership would make it an EC boot gate.
+
+**Opening fails closed.** Every write first requires that:
+- the integrity check passes;
+- the foreign-key check passes;
+- the schema is exactly the version this code ships.
+Otherwise it raises `AssessmentStoreError`.
+
+**Atomic writes.** A run is written in one short transaction: subject,
+snapshot, run and observations together. Re-recording the same run with the
+same content is a no-op and keeps the first `recorded_at`. The same
+`run_identity` with any other content is refused, because a recorded run is
+immutable.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import sqlite3
+from contextlib import closing
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from enum import StrEnum
+from pathlib import Path
+from types import MappingProxyType
+from typing import Any, Mapping
+
+from Gepetto.persistence import applied_schema_version, connect_read, connect_write
+from Gepetto.persistence.bootstrap import BootstrapState, check
+from Gepetto.persistence.runner import MigrationError, MigrationRunner
+from Gepetto.persistence.snapshot import SnapshotError, snapshot_database
+
+from .contracts import AssessmentSubject, ContractError, canonical_json
+from .provenance_snapshot import InstrumentSnapshot
+from .records import AdoptionRuling
+
+MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
+QUALIFICATION_DOMAIN = "assessment-db-qualification-v1"
+_DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
+_RUN_IDENTITY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+
+# Closed value sets of Method-v2 (method_v2_runner.py), defined once: the SQL
+# schema stores them as text and this module is its only writer.
+WORKLOAD_SUITABILITY = frozenset({"PASS", "FAIL", "INCOMPLETE"})
+ROLE_QUALIFICATION = frozenset({"QUALIFIED", "NOT_QUALIFIED"})
+TERMINATION_REASONS = frozenset({
+    "COMPLETE", "BLOCKED/INCOMPLETE", "SUBJECT_EXHAUSTED", "STAGE_EXHAUSTED",
+    "WORKLOAD_SUITABILITY_FAIL", "GATE_INCOMPLETE",
+})
+ROLES = frozenset({"DIAGNOSTIC", "GATE", "REGRESSION_SENTINEL", "QUALIFICATION", "ANCHOR"})
+OUTCOMES = frozenset({"PASS", "FAIL", "TIMEOUT", "UNAVAILABLE", "OBSERVATION", "COMPLETE"})
+DISPOSITIONS = OUTCOMES | {"SIGNAL", "NOT_QUALIFIED"}
+OBSERVATION_TERMINATIONS = frozenset({
+    "INCOMPLETE_PROBE", "ENGINE_TIMEOUT", "DEADLINE_EXHAUSTED", "EXECUTION_ERROR",
+})
+
+
+class AssessmentStoreError(RuntimeError):
+    """The store refused: no path, not openable, or a conflicting write."""
+
+
+class StoreState(StrEnum):
+    OK = "ok"
+    DB_MISSING = "db_missing"
+    DB_EMPTY = "db_empty"
+    NEEDS_ADOPTION = "needs_adoption"
+    NEEDS_MIGRATION = "needs_migration"
+    CODE_TOO_OLD = "code_too_old"
+    CORRUPT = "corrupt"
+
+
+class RecordOutcome(StrEnum):
+    RECORDED = "recorded"
+    ALREADY_RECORDED = "already_recorded"
+
+
+@dataclass(frozen=True, slots=True)
+class StoreStatus:
+    db_path: Path
+    state: StoreState
+    current_version: int | None
+    expected_version: int
+    detail: str
+
+    @property
+    def ok(self) -> bool:
+        return self.state is StoreState.OK
+
+
+def _identity(domain: str, payload: Any) -> str:
+    return "sha256:" + hashlib.sha256(domain.encode("ascii") + b"\0" + canonical_json(payload)).hexdigest()
+
+
+def _text(value: Any, *, field: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ContractError(f"{field} must be a non-empty string")
+    return value
+
+
+def _member(value: Any, allowed: frozenset[str], *, field: str) -> str:
+    if value not in allowed:
+        raise ContractError(f"{field} must be one of {sorted(allowed)}, not {value!r}")
+    return value
+
+
+def _digest(value: Any, *, field: str) -> str:
+    if not isinstance(value, str) or _DIGEST.fullmatch(value) is None:
+        raise ContractError(f"{field} must be a canonical sha256 digest")
+    return value
+
+
+def _json_or_none(value: Any, *, field: str) -> Mapping[str, Any] | None:
+    if value is None:
+        return None
+    if not isinstance(value, Mapping):
+        raise ContractError(f"{field} must be a JSON object or null")
+    return MappingProxyType(json.loads(canonical_json(value)))
+
+
+def _iso_utc(value: Any, *, field: str) -> str:
+    """Kept verbatim; naive or offset times are refused, never normalized."""
+    text = _text(value, field=field)
+    try:
+        moment = datetime.fromisoformat(text)
+    except ValueError as error:
+        raise ContractError(f"{field} must be an ISO-8601 timestamp") from error
+    if moment.tzinfo is None or moment.utcoffset() != timedelta(0):
+        raise ContractError(f"{field} must be an ISO-8601 UTC timestamp")
+    return text
+
+
+def _plain(value: Mapping[str, Any] | None) -> str | None:
+    return None if value is None else canonical_json(value).decode("utf-8")
+
+
+@dataclass(frozen=True, slots=True)
+class Observation:
+    """One instrument row of a run, in run order.
+
+    Metrics, evidence refs and the result identity are stored but are not part
+    of the qualification identity. They record how long a run took, where its
+    files lie, and which result file (itself bound to the run id and its clock)
+    the row was published from, not what was qualified.
+    """
+
+    instrument: str
+    task_id: str
+    task_identity: str
+    role: str
+    outcome: str
+    disposition: str
+    termination: str | None = None
+    result_identity: str | None = None
+    failure: Mapping[str, Any] | None = None
+    metrics: Mapping[str, Any] | None = None
+    evidence_refs: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        _text(self.instrument, field="observation.instrument")
+        _text(self.task_id, field="observation.task_id")
+        _digest(self.task_identity, field="observation.task_identity")
+        _member(self.role, ROLES, field="observation.role")
+        _member(self.outcome, OUTCOMES, field="observation.outcome")
+        _member(self.disposition, DISPOSITIONS, field="observation.disposition")
+        if self.termination is not None:
+            _member(self.termination, OBSERVATION_TERMINATIONS, field="observation.termination")
+        if self.result_identity is not None:
+            _digest(self.result_identity, field="observation.result_identity")
+        object.__setattr__(self, "failure", _json_or_none(self.failure, field="observation.failure"))
+        object.__setattr__(self, "metrics", _json_or_none(self.metrics, field="observation.metrics"))
+        if not isinstance(self.evidence_refs, tuple) or any(
+            not isinstance(ref, str) or not ref.strip() for ref in self.evidence_refs
+        ):
+            raise ContractError("observation.evidence_refs must be a tuple of non-empty strings")
+
+    def identity_payload(self) -> dict[str, Any]:
+        return {
+            "instrument": self.instrument, "task_id": self.task_id,
+            "task_identity": self.task_identity, "role": self.role,
+            "outcome": self.outcome, "disposition": self.disposition,
+            "termination": self.termination,
+            "failure": None if self.failure is None else dict(self.failure),
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class QualificationRun:
+    """A completed run, with its qualification identity derived, never supplied.
+
+    The identity covers:
+    - the subject identity;
+    - the method plan identity;
+    - the snapshot id;
+    - the ordered observations;
+    - the terminal outcome.
+
+    It excludes `recorded_at` and `origin_evidence_locator`. A repeated run
+    therefore gets a new `run_identity` but may share its qualification
+    identity.
+    """
+
+    run_identity: str
+    subject: AssessmentSubject
+    method_plan_identity: str
+    snapshot: InstrumentSnapshot
+    observations: tuple[Observation, ...]
+    workload_suitability: str
+    role_qualification: str
+    termination_reason: str
+    termination_stage: str | None
+    recorded_at: str
+    origin_evidence_locator: str
+    qualification_identity: str = field(init=False)
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.run_identity, str) or _RUN_IDENTITY.fullmatch(self.run_identity) is None:
+            raise ContractError("run_identity must be 1-128 characters of [A-Za-z0-9._:-]")
+        if not isinstance(self.subject, AssessmentSubject):
+            raise ContractError("run.subject must be an AssessmentSubject")
+        _digest(self.method_plan_identity, field="run.method_plan_identity")
+        if not isinstance(self.snapshot, InstrumentSnapshot):
+            raise ContractError("run.snapshot must be an InstrumentSnapshot")
+        if not isinstance(self.observations, tuple) or any(
+            not isinstance(item, Observation) for item in self.observations
+        ):
+            raise ContractError("run.observations must be a tuple of Observation")
+        _member(self.workload_suitability, WORKLOAD_SUITABILITY, field="run.workload_suitability")
+        _member(self.role_qualification, ROLE_QUALIFICATION, field="run.role_qualification")
+        _member(self.termination_reason, TERMINATION_REASONS, field="run.termination_reason")
+        if self.termination_stage is not None:
+            _text(self.termination_stage, field="run.termination_stage")
+        _iso_utc(self.recorded_at, field="run.recorded_at")
+        _text(self.origin_evidence_locator, field="run.origin_evidence_locator")
+        object.__setattr__(self, "qualification_identity", _identity(QUALIFICATION_DOMAIN, {
+            "subject_identity": self.subject.subject_identity,
+            "method_plan_identity": self.method_plan_identity,
+            "snapshot_id": self.snapshot.snapshot_id,
+            "observations": [item.identity_payload() for item in self.observations],
+            "terminal_outcome": {
+                "workload_suitability": self.workload_suitability,
+                "role_qualification": self.role_qualification,
+                "termination_reason": self.termination_reason,
+                "termination_stage": self.termination_stage,
+            },
+        }))
+
+    def _run_row(self) -> tuple:
+        return (
+            self.run_identity, self.qualification_identity, self.subject.subject_identity,
+            self.method_plan_identity, self.snapshot.snapshot_id, self.workload_suitability,
+            self.role_qualification, self.termination_reason, self.termination_stage,
+            self.recorded_at, self.origin_evidence_locator,
+        )
+
+    def _observation_rows(self) -> list[tuple]:
+        return [
+            (self.run_identity, ordinal, item.instrument, item.task_id, item.task_identity,
+             item.role, item.outcome, item.disposition, item.termination,
+             item.result_identity, _plain(item.failure), _plain(item.metrics),
+             canonical_json(list(item.evidence_refs)).decode("utf-8"))
+            for ordinal, item in enumerate(self.observations)
+        ]
+
+
+_RUN_COLUMNS = (
+    "run_identity, qualification_identity, subject_identity, method_plan_identity, "
+    "snapshot_id, workload_suitability, role_qualification, termination_reason, "
+    "termination_stage, recorded_at, origin_evidence_locator"
+)
+_OBSERVATION_COLUMNS = (
+    "run_identity, ordinal, instrument, task_id, task_identity, role, outcome, "
+    "disposition, termination, result_identity, failure_json, metrics_json, "
+    "evidence_refs_json"
+)
+# `recorded_at` is when the store first recorded the run, not run content, so
+# a retry with a later clock is still the same run (see `record_run`).
+_RECORDED_AT = _RUN_COLUMNS.split(", ").index("recorded_at")
+
+
+def _require_path(db_path: Any) -> Path:
+    if isinstance(db_path, Path):
+        return db_path
+    if isinstance(db_path, str) and db_path.strip():
+        return Path(db_path)
+    raise AssessmentStoreError("the assessment store requires an explicit database path")
+
+
+def expected_version() -> int:
+    migrations = MigrationRunner(Path("unused.db"), MIGRATIONS_DIR).discover_migrations()
+    if not migrations:
+        raise AssessmentStoreError(f"no migrations in {MIGRATIONS_DIR}")
+    return migrations[-1].version
+
+
+def status(db_path: str | Path) -> StoreStatus:
+    """Classify the DB without writing it. Corruption is checked before version.
+
+    WAL caveat: opening a WAL DB folds an un-checkpointed `-wal` into the main
+    file when the last connection closes. The logical content is unchanged.
+    """
+    path = _require_path(db_path)
+    expected = expected_version()
+    if not path.exists() or path.stat().st_size == 0:
+        state = StoreState.DB_MISSING if not path.exists() else StoreState.DB_EMPTY
+        return StoreStatus(path, state, None, expected, "run `migrate` to create it")
+    try:
+        with closing(connect_read(path)) as conn:
+            integrity = conn.execute("PRAGMA integrity_check").fetchall()
+            foreign = conn.execute("PRAGMA foreign_key_check").fetchall()
+    except sqlite3.DatabaseError as error:
+        return StoreStatus(path, StoreState.CORRUPT, None, expected, f"{type(error).__name__}: {error}")
+    if integrity != [("ok",)]:
+        detail = "; ".join(str(row[0]) for row in integrity[:5])
+        return StoreStatus(path, StoreState.CORRUPT, None, expected, f"integrity_check: {detail}")
+    if foreign:
+        return StoreStatus(path, StoreState.CORRUPT, None, expected,
+                           f"foreign_key_check: {len(foreign)} violation(s)")
+    result = check(path, expected_version=expected, db_name="assessment")
+    return StoreStatus(path, StoreState(result.state.value), result.current_version, expected,
+                       "" if result.state is BootstrapState.OK else result.reason)
+
+
+def migrate(db_path: str | Path) -> list[int]:
+    """Create or advance the schema. An existing DB is snapshotted first."""
+    path = _require_path(db_path)
+    current = status(path)
+    if current.state in (StoreState.CORRUPT, StoreState.CODE_TOO_OLD, StoreState.NEEDS_ADOPTION):
+        raise AssessmentStoreError(f"refusing to migrate {path}: {current.state.value} {current.detail}")
+
+    def _snapshot_before() -> None:
+        snapshot_database(path, path.parent / "snapshots", tag="pre_migration",
+                          schema_version=current.current_version)
+
+    try:
+        return MigrationRunner(path, MIGRATIONS_DIR, pre_migration_hook=_snapshot_before).migrate_up()
+    except (MigrationError, SnapshotError) as error:
+        raise AssessmentStoreError(f"migration of {path} failed: {error}") from error
+
+
+def snapshot(db_path: str | Path, *, dest_dir: str | Path | None = None) -> Path:
+    """A verified `VACUUM INTO` copy of an OK store, beside it unless directed."""
+    path = _require_path(db_path)
+    current = _require_ok(path)
+    destination = path.parent / "snapshots" if dest_dir is None else Path(dest_dir)
+    try:
+        produced = snapshot_database(path, destination, tag="manual",
+                                     schema_version=current.current_version)
+    except SnapshotError as error:
+        raise AssessmentStoreError(str(error)) from error
+    if produced is None:
+        raise AssessmentStoreError(f"nothing to snapshot at {path}")
+    return produced
+
+
+def _require_ok(path: Path) -> StoreStatus:
+    current = status(path)
+    if not current.ok:
+        raise AssessmentStoreError(
+            f"assessment store {path} is not usable: {current.state.value}"
+            + (f" ({current.detail})" if current.detail else "")
+        )
+    return current
+
+
+def _open_write(db_path: str | Path) -> sqlite3.Connection:
+    path = _require_path(db_path)
+    _require_ok(path)
+    conn = connect_write(path)
+    if applied_schema_version(conn) != expected_version():
+        conn.close()
+        raise AssessmentStoreError(f"assessment store {path} changed version while opening")
+    return conn
+
+
+def _insert_once(conn: sqlite3.Connection, table: str, key: str, identity: str, payload: str) -> None:
+    column = "subject_json" if table == "subjects" else "payload_json"
+    row = conn.execute(f"SELECT {column} FROM {table} WHERE {key} = ?", (identity,)).fetchone()
+    if row is None:
+        conn.execute(f"INSERT INTO {table} ({key}, {column}) VALUES (?, ?)", (identity, payload))
+    elif row[0] != payload:
+        raise AssessmentStoreError(f"{table} {identity} is stored with different content")
+
+
+def record_run(db_path: str | Path, run: QualificationRun) -> RecordOutcome:
+    """Write one completed run atomically; idempotent for identical content.
+
+    Identical means every column and every observation except `recorded_at`.
+    That column is when the store first took the run, so a retry keeps the
+    original time and returns `ALREADY_RECORDED`.
+    """
+    if not isinstance(run, QualificationRun):
+        raise ContractError("record_run requires a QualificationRun")
+    run_row, observation_rows = run._run_row(), run._observation_rows()
+    with closing(_open_write(db_path)) as conn:
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            stored = conn.execute(
+                f"SELECT {_RUN_COLUMNS} FROM qualification_runs WHERE run_identity = ?",
+                (run.run_identity,),
+            ).fetchone()
+            if stored is not None:
+                stored_observations = conn.execute(
+                    f"SELECT {_OBSERVATION_COLUMNS} FROM observations "
+                    "WHERE run_identity = ? ORDER BY ordinal", (run.run_identity,),
+                ).fetchall()
+                conn.execute("ROLLBACK")
+                same_run = all(
+                    a == b for index, (a, b) in enumerate(zip(stored, run_row, strict=True))
+                    if index != _RECORDED_AT
+                )
+                if same_run and stored_observations == observation_rows:
+                    return RecordOutcome.ALREADY_RECORDED
+                raise AssessmentStoreError(
+                    f"run {run.run_identity} is already recorded with different content; "
+                    "a recorded run is immutable"
+                )
+            _insert_once(conn, "subjects", "subject_identity", run.subject.subject_identity,
+                         canonical_json(run.subject.to_dict()).decode("utf-8"))
+            _insert_once(conn, "instrument_snapshots", "snapshot_id", run.snapshot.snapshot_id,
+                         run.snapshot.payload_json())
+            conn.execute(f"INSERT INTO qualification_runs ({_RUN_COLUMNS}) "
+                         f"VALUES ({', '.join('?' * len(run_row))})", run_row)
+            conn.executemany(f"INSERT INTO observations ({_OBSERVATION_COLUMNS}) "
+                             f"VALUES ({', '.join('?' * 13)})", observation_rows)
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+    return RecordOutcome.RECORDED
+
+
+def record_adoption_ruling(
+    db_path: str | Path,
+    ruling: AdoptionRuling,
+    *,
+    run_identity: str,
+    qualification_identity: str,
+) -> RecordOutcome:
+    """Bind an existing `AdoptionRuling` to the run it rules on.
+
+    SQLite refuses a run, qualification identity or subject that does not match
+    one recorded run (composite foreign key). Identical re-recording is a no-op.
+    A `ruling_identity` already bound elsewhere is refused.
+    """
+    if not isinstance(ruling, AdoptionRuling):
+        raise ContractError("record_adoption_ruling requires an AdoptionRuling")
+    row = (ruling.ruling_identity, ruling.subject_identity, ruling.ruled_on, ruling.ruled_by,
+           ruling.rationale, run_identity, _digest(qualification_identity, field="qualification_identity"))
+    with closing(_open_write(db_path)) as conn:
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            stored = conn.execute(
+                "SELECT ruling_identity, subject_identity, ruled_on, ruled_by, rationale, "
+                "run_identity, qualification_identity FROM adoption_rulings "
+                "WHERE ruling_identity = ?", (ruling.ruling_identity,),
+            ).fetchone()
+            if stored is not None:
+                conn.execute("ROLLBACK")
+                if stored == row:
+                    return RecordOutcome.ALREADY_RECORDED
+                raise AssessmentStoreError(
+                    f"ruling {ruling.ruling_identity} is already bound to another run"
+                )
+            try:
+                conn.execute(
+                    "INSERT INTO adoption_rulings (ruling_identity, subject_identity, ruled_on, "
+                    "ruled_by, rationale, run_identity, qualification_identity) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?)", row,
+                )
+            except sqlite3.IntegrityError as error:
+                raise AssessmentStoreError(
+                    f"ruling does not match a recorded run (run, qualification and subject): {error}"
+                ) from error
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+    return RecordOutcome.RECORDED
+
+
+def read_run(db_path: str | Path, run_identity: str) -> dict[str, Any] | None:
+    """The stored run as plain JSON values, or `None`. Read-only."""
+    path = _require_ok(_require_path(db_path)).db_path
+    with closing(connect_read(path)) as conn:
+        conn.row_factory = sqlite3.Row
+        run = conn.execute(f"SELECT {_RUN_COLUMNS} FROM qualification_runs WHERE run_identity = ?",
+                           (run_identity,)).fetchone()
+        if run is None:
+            return None
+        observations = conn.execute(f"SELECT {_OBSERVATION_COLUMNS} FROM observations "
+                                    "WHERE run_identity = ? ORDER BY ordinal", (run_identity,)).fetchall()
+    result = dict(run)
+    result["observations"] = [
+        {key: item[key] for key in item.keys() if key not in ("run_identity",)}
+        for item in observations
+    ]
+    for item in result["observations"]:
+        for column in ("failure_json", "metrics_json", "evidence_refs_json"):
+            raw = item.pop(column)
+            item[column.removesuffix("_json")] = None if raw is None else json.loads(raw)
+    return result

@@ -1,0 +1,195 @@
+"""The E3 Assessment operator CLI: `qualify`, `publish`, `migrate`, `status`, `snapshot`.
+
+    python -m Gepetto.E3.assessment.assessment_db_cli qualify --subject SUBJECT.json \\
+        --endpoint URL --scope EVIDENCE_SCOPE [--agent-url URL --workload NAME] \\
+        [--api-key-env VAR] [--db PATH]
+    python -m Gepetto.E3.assessment.assessment_db_cli publish --scope EVIDENCE_SCOPE [--db PATH]
+    python -m Gepetto.E3.assessment.assessment_db_cli status [--db PATH]
+
+`qualify` is THE current qualification path (BL-157 AP-2). It runs one Method-v2
+Fast Qualification, then publishes the terminated scope into the store. The V1
+entry, runner and stores are retired; their JSONL files are a frozen archive.
+
+This is the only module that knows the canonical database location. The store
+API (`assessment_db`) takes the path as a required argument, so nothing below
+this entry point can fall back to it. `--db` points every command elsewhere.
+
+Exit codes:
+
+| Code | Meaning |
+|---|---|
+| 0 | ok. For `publish`/`qualify`: recorded or already recorded, whatever the qualification outcome (the outcome is in the JSON). |
+| 1 | refused: store not OK; migration, snapshot or publish failed. For `qualify`, a publish refusal keeps the scope, which can be retried with `publish`. |
+| 2 | usage: bad arguments, an unreadable or invalid Subject file, or a named API-key variable that is unset. |
+| 3 | `qualify` only: the run did not terminate (no summary), so nothing was published. |
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+
+from . import assessment_db
+from .contracts import AssessmentSubject, ContractError
+from .method_v2_publish import PublishError, publish_method_v2_run
+from .method_v2_runner import QualificationReadySubject, run_method_v2
+from .subject_probe import DeviceAgentTarget
+
+#: The canonical store of a primary checkout. It lives under a `data/` directory,
+#: so the quality state bracket watches it and a gate that writes it is BLOCKED.
+CANONICAL_DB_PATH = Path(__file__).resolve().parent / "data" / "assessment.db"
+
+EXIT_OK, EXIT_REFUSED, EXIT_USAGE, EXIT_RUN_FAILED = 0, 1, 2, 3
+_SUBJECT_INPUT_FIELDS = frozenset({
+    "subject", "readiness_evidence", "frozen_confirmation", "calibration_completed",
+    "calibration_evidence",
+})
+
+
+class _UsageError(ValueError):
+    pass
+
+
+def read_subject_input(path: Path) -> QualificationReadySubject:
+    """The `qualify --subject` file: one JSON object, closed keys, no secrets.
+
+    `subject` holds the `AssessmentSubject` fields. Without `subject_identity`
+    they go through `create`; with it (and `schema_version`) through
+    `from_dict`, which verifies the identity. `readiness_evidence` is a
+    non-empty list of references. `frozen_confirmation`, `calibration_completed`
+    and `calibration_evidence` are as on `QualificationReadySubject`.
+    """
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise _UsageError(f"cannot read Subject file {path}: {error}") from error
+    if not isinstance(data, dict) or not {"subject", "readiness_evidence"} <= set(data) <= _SUBJECT_INPUT_FIELDS:
+        raise _UsageError(f"Subject file must be an object with keys {sorted(_SUBJECT_INPUT_FIELDS)}, "
+                          "requiring subject and readiness_evidence")
+    try:
+        values = data["subject"]
+        if not isinstance(values, dict):
+            raise ContractError("subject must be an object")
+        subject = (AssessmentSubject.from_dict(values) if "subject_identity" in values
+                   else AssessmentSubject.create(**values))
+        lists = {key: data.get(key, []) for key in ("readiness_evidence", "calibration_evidence")}
+        if any(not isinstance(value, list) for value in lists.values()):
+            raise ContractError("readiness_evidence and calibration_evidence must be lists")
+        return QualificationReadySubject(
+            subject=subject,
+            readiness_evidence=tuple(lists["readiness_evidence"]),
+            frozen_confirmation=data.get("frozen_confirmation", False),
+            calibration_completed=data.get("calibration_completed", False),
+            calibration_evidence=tuple(lists["calibration_evidence"]),
+        )
+    except (ContractError, TypeError) as error:
+        raise _UsageError(f"invalid Subject file {path}: {error}") from error
+
+
+def _status(args) -> int:
+    current = assessment_db.status(args.db)
+    print(json.dumps({
+        "db_path": str(current.db_path),
+        "state": current.state.value,
+        "current_version": current.current_version,
+        "expected_version": current.expected_version,
+        "detail": current.detail,
+    }, indent=2, sort_keys=True))
+    return EXIT_OK if current.ok else EXIT_REFUSED
+
+
+def _migrate(args) -> int:
+    applied = assessment_db.migrate(args.db)
+    print(f"applied {applied}" if applied else "up to date")
+    return _status(args)
+
+
+def _snapshot(args) -> int:
+    print(assessment_db.snapshot(args.db, dest_dir=args.dest))
+    return EXIT_OK
+
+
+def _print_publication(result, summary=None) -> None:
+    payload = {
+        "outcome": result.outcome.value,
+        "run_identity": result.run_identity,
+        "qualification_identity": result.qualification_identity,
+    }
+    if summary is not None:
+        payload |= {key: summary[key] for key in ("workload_suitability", "role_qualification", "termination")}
+    print(json.dumps(payload, indent=2, sort_keys=True))
+
+
+def _publish(args) -> int:
+    _print_publication(publish_method_v2_run(evidence_scope=args.scope, db_path=args.db))
+    return EXIT_OK
+
+
+def _qualify(args) -> int:
+    ready = read_subject_input(args.subject)
+    if (args.agent_url is None) != (args.workload is None):
+        raise _UsageError("--agent-url and --workload name the device agent together")
+    api_key = None
+    if args.api_key_env is not None:
+        api_key = os.environ.get(args.api_key_env)
+        if not api_key:
+            raise _UsageError(f"environment variable {args.api_key_env} is not set")
+    # Refuse before the run, not after an hour of it.
+    current = assessment_db.status(args.db)
+    if not current.ok:
+        raise assessment_db.AssessmentStoreError(
+            f"assessment store {current.db_path} is not usable: {current.state.value}"
+            + (f" ({current.detail})" if current.detail else ""))
+    agent = None if args.agent_url is None else DeviceAgentTarget(args.agent_url, args.workload)
+    try:
+        summary = run_method_v2(subject=ready, endpoint=args.endpoint, evidence_scope=args.scope,
+                                api_key=api_key, device_agent=agent)
+    except Exception as error:
+        print(f"run failed: {type(error).__name__}: {error}", file=sys.stderr)
+        return EXIT_RUN_FAILED
+    _print_publication(publish_method_v2_run(evidence_scope=args.scope, db_path=args.db), summary)
+    return EXIT_OK
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="python -m Gepetto.E3.assessment.assessment_db_cli")
+    parser.add_argument("--db", type=Path, default=CANONICAL_DB_PATH,
+                        help=f"store path (default: {CANONICAL_DB_PATH})")
+    commands = parser.add_subparsers(dest="command", required=True)
+    qualify = commands.add_parser("qualify", help="run one Method-v2 Fast Qualification and publish it")
+    qualify.add_argument("--subject", type=Path, required=True, help="Subject input file (JSON, no secrets)")
+    qualify.add_argument("--endpoint", required=True, help="the Subject's OpenAI-compatible endpoint")
+    qualify.add_argument("--scope", type=Path, required=True, help="a fresh evidence scope for this run")
+    qualify.add_argument("--agent-url", default=None, help="device agent base URL (with --workload)")
+    qualify.add_argument("--workload", default=None, help="the Subject's workload name on that agent")
+    qualify.add_argument("--api-key-env", default=None,
+                         help="name of the environment variable holding the endpoint API key")
+    publish = commands.add_parser("publish", help="record one terminated Method-v2 evidence scope")
+    publish.add_argument("--scope", type=Path, required=True,
+                         help="the run's evidence scope (holds assessment_summary_v2.json)")
+    commands.add_parser("status", help="classify the store; integrity first, never writes")
+    commands.add_parser("migrate", help="create or advance the schema (snapshot first)")
+    snapshot = commands.add_parser("snapshot", help="verified VACUUM INTO copy of an OK store")
+    snapshot.add_argument("--dest", type=Path, default=None,
+                          help="destination directory (default: <db dir>/snapshots)")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    handler = {"qualify": _qualify, "publish": _publish, "status": _status,
+               "migrate": _migrate, "snapshot": _snapshot}[args.command]
+    try:
+        return handler(args)
+    except _UsageError as error:
+        print(f"usage: {error}", file=sys.stderr)
+        return EXIT_USAGE
+    except (assessment_db.AssessmentStoreError, PublishError) as error:
+        print(f"refused: {error}", file=sys.stderr)
+        return EXIT_REFUSED
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

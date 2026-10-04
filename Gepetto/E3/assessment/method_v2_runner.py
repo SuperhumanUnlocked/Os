@@ -29,13 +29,16 @@ from .method_v2 import (
     subject_execution_plan,
 )
 from .method_v2_summary import (
+    SNAPSHOT_NAME,
     SUMMARY_NAME,
     atomic_json,
     deployable_config,
     read_summary,
 )
+from .provenance_snapshot import SUBJECT_FACTS, capture_instrument_snapshot
 from .records import EvaluationStatus, FailureOrigin
 from .scoring import evaluate_task, measure_result
+from .subject_probe import DeviceAgentTarget, probe_subject_facts
 
 
 @dataclass(frozen=True)
@@ -182,8 +185,13 @@ def _call(*, engine, subject, target, task, role, name, root, expires_at, clock)
 
 
 def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence_scope: str | Path,
-                  api_key: str | None = None, engine=None, clock=time.monotonic) -> dict:
-    """Execute exactly one fresh run and return its persisted machine handoff."""
+                  api_key: str | None = None, engine=None, clock=time.monotonic,
+                  device_agent: DeviceAgentTarget | None = None) -> dict:
+    """Execute exactly one fresh run and return its persisted machine handoff.
+
+    `device_agent` names where the Subject's container can be observed; without
+    it the run-start snapshot records the image id as UNKNOWN with that reason.
+    """
     if not isinstance(subject, QualificationReadySubject):
         raise ContractError("entry requires a qualification-ready Subject")
     bound = subject.subject
@@ -203,6 +211,16 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
         stream.write(run_id)
     if (root / SUMMARY_NAME).exists():
         raise ContractError("evidence scope already has an authoritative summary")
+    # Taken before the first engine call and kept as scope evidence, so a later
+    # publish binds the state the run ran under. The Subject probe is the only
+    # network step. A probe that fails is a reason, never an abort, and nothing
+    # it reads reaches an outcome.
+    try:
+        facts = probe_subject_facts(endpoint=endpoint, subject=bound, run_id=run_id,
+                                    device_agent=device_agent, api_key=api_key)
+    except Exception as error:
+        facts = {name: {"reason": f"probe failed: {type(error).__name__}: {error}"} for name in SUBJECT_FACTS}
+    atomic_json(root / SNAPSHOT_NAME, dict(capture_instrument_snapshot(observed_subject_facts=facts).payload))
     start = clock()
     summary = {"schema_version": 1, "schema": "assessment-summary-v2", "method": "method-v2",
                "run_id": run_id, "subject_identity": bound.subject_identity,

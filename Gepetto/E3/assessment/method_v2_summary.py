@@ -9,6 +9,9 @@ from pathlib import Path
 from .contracts import AssessmentSubject, canonical_json
 
 SUMMARY_NAME = "assessment_summary_v2.json"
+#: The run-start provenance snapshot payload, kept beside the summary as evidence
+#: so every publish of the scope binds the snapshot the run was taken under.
+SNAPSHOT_NAME = "instrument_snapshot.json"
 
 
 def deployable_config(subject: AssessmentSubject) -> dict:

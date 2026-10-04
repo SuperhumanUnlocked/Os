@@ -765,10 +765,12 @@ PERSISTENCE_CONSUMERS = {
         "Gepetto/MK/governance/tests/test_consistency_checks.py",
     ),
 }
-# The six production modules outside `Gepetto/persistence` that import its
+# The production modules outside `Gepetto/persistence` that import its
 # package surface. They are why `__init__.py` is a trigger although no test
-# names it: this is exactly the reach a bounded plan cannot see.
+# names it: this is exactly the reach a bounded plan cannot see. BL-157 AP-1
+# added the Assessment store, the seventh and the first in another uv world.
 PERSISTENCE_PACKAGE_IMPORTERS = (
+    "Gepetto/E3/assessment/assessment_db.py",
     "Gepetto/EC/registry/cli.py",
     "Gepetto/M2/flow/stores/sqlite_pending_store.py",
     "Gepetto/M2/flow/stores/sqlite_result_store.py",
@@ -956,8 +958,10 @@ class TestConsumedApiRestoresItsConsumers:
     def test_an_internal_persistence_module_stays_bounded(self, catalog):
         """The other half of the trade for the persistence library surface.
 
-        `snapshot.py` is one of seven modules nothing outside the package
-        imports, so it must not be dragged onto the full run. Its Family is
+        `snapshot.py` is one of the seven modules kept out of the library surface,
+        so it must not be dragged onto the full run. Its one outside importer
+        since BL-157 AP-1, `E3/assessment/assessment_db.py`, is reached by
+        consumer closure (`planned_with_additions`). Its Family is
         E3-owned and directory-scoped rather than a capability one, which is why
         it is asserted here instead of through `BOUNDED_INTERNALS`.
         """

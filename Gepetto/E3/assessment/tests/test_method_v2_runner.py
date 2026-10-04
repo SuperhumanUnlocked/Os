@@ -6,9 +6,19 @@ import pytest
 
 from Gepetto.E3.assessment import method_v2_runner as runner
 from Gepetto.E3.assessment import method_v2_summary as summary
+from Gepetto.E3.assessment import subject_probe
 from Gepetto.E3.assessment.contracts import AssessmentResult, ContractError
 from Gepetto.E3.assessment.execution import AssessmentExecutionError, ExecutionDeadline
 from Gepetto.E3.assessment.tests.test_metrics import subject
+
+
+@pytest.fixture(autouse=True)
+def offline_subject_probe(monkeypatch):
+    """No Subject server exists in tests: the run-start probe fails, as a reason."""
+    def offline(url, **kwargs):
+        raise OSError(f"offline test: {url}")
+
+    monkeypatch.setattr(subject_probe, "_get_json", offline)
 
 
 class Clock:

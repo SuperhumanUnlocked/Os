@@ -1,0 +1,190 @@
+"""Publish one terminated Method-v2 evidence scope into the Assessment store.
+
+The record is built **only** from what the run left in its scope, in this order:
+- `.method-v2-run`, the claim holding the run id;
+- `assessment_summary_v2.json`, the authoritative summary;
+- `instrument_snapshot.json`, the run-start provenance snapshot;
+- every `<task>/result.json` the summary references, read in summary order.
+
+Nothing is reconstructed from the runner's memory. The scope is only ever read:
+it stays as evidence, and the store becomes current truth through one
+`record_run` call.
+
+Fail closed. A missing, incomplete or inconsistent scope, or a store refusal,
+records nothing and raises `PublishError`, classified by `PublishFailure`.
+Publishing the same completed scope again returns `ALREADY_RECORDED`. Every
+terminal state that wrote a summary is publishable as written: no outcome is
+rewritten here.
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from enum import StrEnum
+from pathlib import Path
+from typing import Any
+
+from .assessment_db import (
+    AssessmentStoreError,
+    Observation,
+    QualificationRun,
+    RecordOutcome,
+    record_run,
+)
+from .contracts import AssessmentResult, AssessmentSubject, ContractError
+from .method_v2_summary import SNAPSHOT_NAME, SUMMARY_NAME
+from .provenance_snapshot import InstrumentSnapshot
+
+CLAIM_NAME = ".method-v2-run"
+SUMMARY_SCHEMA = "assessment-summary-v2"
+
+
+class PublishFailure(StrEnum):
+    #: The scope is not a terminated run: no claim, no summary or no snapshot.
+    SCOPE_INCOMPLETE = "scope_incomplete"
+    #: The files disagree with each other or with the closed store contract.
+    SCOPE_INCONSISTENT = "scope_inconsistent"
+    #: The store refused: not usable, or the run is recorded with other content.
+    STORE_REFUSED = "store_refused"
+
+
+class PublishError(RuntimeError):
+    def __init__(self, kind: PublishFailure, detail: str):
+        super().__init__(f"{kind.value}: {detail}")
+        self.kind = kind
+
+
+@dataclass(frozen=True, slots=True)
+class PublishResult:
+    outcome: RecordOutcome
+    run_identity: str
+    qualification_identity: str
+
+
+def _inconsistent(detail: str) -> PublishError:
+    return PublishError(PublishFailure.SCOPE_INCONSISTENT, detail)
+
+
+def _read_json(path: Path) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise _inconsistent(f"{path.name} is unreadable: {error}") from error
+
+
+def _required(root: Path, name: str) -> Path:
+    path = root / name
+    if not path.is_file():
+        raise PublishError(PublishFailure.SCOPE_INCOMPLETE, f"{name} is missing in {root}")
+    return path
+
+
+def _result(root: Path, ref: Any, row: dict, subject_identity: str) -> AssessmentResult:
+    if not isinstance(ref, str):
+        raise _inconsistent(f"evidence ref {ref!r} is not a path")
+    path = (root / ref).resolve()
+    if not path.is_relative_to(root) or not path.is_file():
+        raise _inconsistent(f"referenced result {ref} is missing or outside the scope")
+    try:
+        result = AssessmentResult.from_dict(_read_json(path))
+    except ContractError as error:
+        raise _inconsistent(f"{ref} is not an AssessmentResult: {error}") from error
+    if (result.subject_identity, result.task_identity, result.result_identity) != (
+        subject_identity, row.get("task_identity"), row.get("result_identity")
+    ):
+        raise _inconsistent(f"{ref} does not match its summary row (subject, task or result identity)")
+    return result
+
+
+def _observation(root: Path, row: Any, subject_identity: str) -> Observation:
+    if not isinstance(row, dict):
+        raise _inconsistent("an instrument row is not an object")
+    refs = row.get("evidence_refs")
+    if not isinstance(refs, list) or len(refs) > 1:
+        raise _inconsistent(f"instrument {row.get('instrument')!r} has malformed evidence refs")
+    if refs:
+        _result(root, refs[0], row, subject_identity)
+    elif row.get("result_identity") is not None:
+        raise _inconsistent(f"instrument {row.get('instrument')!r} names a result it does not reference")
+    failure = {}
+    if "error_type" in row:
+        failure["error_type"] = row["error_type"]
+    evaluation = row.get("evaluation")
+    if isinstance(evaluation, dict) and evaluation.get("failure_origin") is not None:
+        failure["failure_origin"] = evaluation["failure_origin"]
+    return Observation(
+        instrument=row.get("instrument"), task_id=row.get("task_id"),
+        task_identity=row.get("task_identity"), role=row.get("role"),
+        outcome=row.get("outcome"), disposition=row.get("disposition"),
+        termination=row.get("termination"), result_identity=row.get("result_identity"),
+        failure=failure or None, metrics=row.get("metrics"), evidence_refs=tuple(refs),
+    )
+
+
+def build_qualification_run(evidence_scope: str | Path, *, recorded_at: str) -> QualificationRun:
+    """The store record of one terminated scope. Reads only; raises `PublishError`."""
+    root = Path(evidence_scope).resolve()
+    if not root.is_dir():
+        raise PublishError(PublishFailure.SCOPE_INCOMPLETE, f"no evidence scope at {root}")
+    claim = _required(root, CLAIM_NAME)
+    summary_path = _required(root, SUMMARY_NAME)
+    snapshot_path = _required(root, SNAPSHOT_NAME)
+    summary = _read_json(summary_path)
+    if not isinstance(summary, dict) or (summary.get("schema"), summary.get("method"),
+                                         summary.get("schema_version")) != (SUMMARY_SCHEMA, "method-v2", 1):
+        raise _inconsistent(f"{SUMMARY_NAME} is not a Method-v2 {SUMMARY_SCHEMA} summary")
+    try:
+        run_id = claim.read_text(encoding="utf-8")
+    except OSError as error:
+        raise _inconsistent(f"{CLAIM_NAME} is unreadable: {error}") from error
+    if run_id != summary.get("run_id"):
+        raise _inconsistent(f"{CLAIM_NAME} names {run_id!r}, the summary {summary.get('run_id')!r}")
+    try:
+        snapshot = InstrumentSnapshot.from_payload(_read_json(snapshot_path))
+        subject = AssessmentSubject.from_dict(summary["deployable_config"]["assessment_only"])
+    except (ContractError, KeyError, TypeError) as error:
+        raise _inconsistent(f"snapshot or Subject is malformed: {error}") from error
+    if subject.subject_identity != summary.get("subject_identity"):
+        raise _inconsistent("the summary's Subject does not carry the summary's subject_identity")
+    rows = summary.get("instruments")
+    termination = summary.get("termination")
+    if not isinstance(rows, list) or not isinstance(termination, dict):
+        raise _inconsistent("summary instruments or termination is malformed")
+    try:
+        observations = tuple(_observation(root, row, subject.subject_identity) for row in rows)
+        if summary.get("evidence_refs") != [ref for item in observations for ref in item.evidence_refs]:
+            raise _inconsistent("summary evidence_refs differ from the instrument rows")
+        return QualificationRun(
+            run_identity=run_id, subject=subject,
+            method_plan_identity=summary.get("method_plan_identity"), snapshot=snapshot,
+            observations=observations,
+            workload_suitability=summary.get("workload_suitability"),
+            role_qualification=summary.get("role_qualification"),
+            termination_reason=termination.get("reason"), termination_stage=termination.get("stage"),
+            recorded_at=recorded_at, origin_evidence_locator=str(root),
+        )
+    except ContractError as error:
+        raise _inconsistent(str(error)) from error
+
+
+def publish_method_v2_run(
+    *,
+    evidence_scope: str | Path,
+    db_path: str | Path,
+    recorded_at: str | None = None,
+) -> PublishResult:
+    """Record one terminated scope once. Nothing is written unless all of it is.
+
+    `recorded_at` defaults to now (UTC). It is the store's first-record time,
+    not run content, so a retry keeps the original value.
+    """
+    if recorded_at is None:
+        recorded_at = datetime.now(timezone.utc).isoformat()
+    run = build_qualification_run(evidence_scope, recorded_at=recorded_at)
+    try:
+        outcome = record_run(db_path, run)
+    except (AssessmentStoreError, sqlite3.Error) as error:
+        raise PublishError(PublishFailure.STORE_REFUSED, str(error)) from error
+    return PublishResult(outcome, run.run_identity, run.qualification_identity)

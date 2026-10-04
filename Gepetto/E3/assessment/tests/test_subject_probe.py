@@ -1,0 +1,173 @@
+"""BL-157 AP-1 WO-1-C: Subject facts observed at run start, or UNKNOWN with a reason.
+
+Fake server and fake device agent only; a socket guard proves no test reaches the
+network.
+"""
+import json
+import socket
+from urllib.error import URLError
+
+import pytest
+
+from Gepetto.E3.assessment import assessment_db as db
+from Gepetto.E3.assessment import method_v2_publish as publish
+from Gepetto.E3.assessment import method_v2_runner as runner
+from Gepetto.E3.assessment import method_v2_summary as summary
+from Gepetto.E3.assessment import observation, subject_probe
+from Gepetto.E3.assessment import provenance_snapshot as provenance
+from Gepetto.E3.assessment.contracts import ContractError
+from Gepetto.E3.assessment.tests.test_assessment_db import (  # noqa: F401
+    canonical_store_untouched,
+)
+from Gepetto.E3.assessment.tests.test_method_v2_runner import Clock, Engine, ready
+from Gepetto.E3.assessment.tests.test_metrics import subject
+
+ENDPOINT = "http://spark:8000/v1"
+AGENT = subject_probe.DeviceAgentTarget("http://spark:8080", "vllm-qwen")
+IMAGE = "sha256:" + "9" * 64
+
+
+@pytest.fixture(autouse=True)
+def no_network(monkeypatch):
+    def refuse(*args, **kwargs):
+        raise AssertionError("network access attempted")
+
+    monkeypatch.setattr(socket.socket, "connect", refuse)
+    monkeypatch.setattr(socket, "create_connection", refuse)
+    monkeypatch.setattr(socket, "getaddrinfo", refuse)
+
+
+def server(version="0.11.0"):
+    calls = []
+
+    def get_json(url, **kwargs):
+        calls.append(url)
+        if isinstance(version, Exception):
+            raise version
+        return {"version": version} if version is not None else {"status": "ok"}
+    get_json.calls = calls
+    return get_json
+
+
+def agent(presence="ALIVE", image=IMAGE, error=None):
+    def reader(*, agent_url, workload_name, timeout):
+        if error is not None:
+            raise error
+        url = agent_url + observation.OBSERVATION_PATH.format(name=workload_name)
+        return url, {"workload_name": workload_name, "presence": presence, "instance_id": "c-1",
+                     "artifact_id": image, "observed_at": "2026-10-04T12:00:00+00:00"}
+    return reader
+
+
+def probe(**kwargs):
+    values = dict(endpoint=ENDPOINT, subject=subject(), run_id="method-v2-1", device_agent=AGENT,
+                  get_json=server(), observation_reader=agent())
+    return subject_probe.probe_subject_facts(**(values | kwargs))
+
+
+def test_the_version_endpoint_is_the_server_root():
+    assert subject_probe.version_url("http://spark:8000/v1") == "http://spark:8000/version"
+    assert subject_probe.version_url("https://h/x/v1/") == "https://h/version"
+    with pytest.raises(ValueError):
+        subject_probe.version_url("not a url")
+
+
+def test_observable_facts_are_observed_with_channel_and_declaration():
+    facts = probe()
+    declared = subject()
+    assert facts["runtime_version"] == {"value": "0.11.0", "source": "GET http://spark:8000/version",
+                                        "declared": declared.runtime_version}
+    assert facts["container_image_id"] == {
+        "value": IMAGE, "source": "GET http://spark:8080/runtime/workload/vllm-qwen/observation",
+        "declared": declared.container_identity}
+    for name in ("driver_version", "kernel"):
+        assert facts[name] == {"reason": subject_probe.NO_DEVICE_CHANNEL}
+
+
+@pytest.mark.parametrize("kwargs,fact,reason", [
+    ({"get_json": server(URLError("refused"))}, "runtime_version", "probe failed: URLError"),
+    ({"get_json": server(ValueError("bad json"))}, "runtime_version", "probe failed: ValueError: bad json"),
+    ({"get_json": server(None)}, "runtime_version", "answered without a version string"),
+    ({"device_agent": None}, "container_image_id", "no device agent and workload were named"),
+    ({"observation_reader": agent(presence="ABSENT")}, "container_image_id", "no ALIVE image identity"),
+    ({"observation_reader": agent(error=observation.AssessmentObservationError("HTTP 503"))},
+     "container_image_id", "probe failed: AssessmentObservationError: HTTP 503"),
+])
+def test_a_failed_probe_is_unknown_with_its_reason(kwargs, fact, reason):
+    result = probe(**kwargs)[fact]
+    assert set(result) == {"reason"} and reason in result["reason"]
+
+
+def test_declared_and_observed_are_both_recorded_and_compared_exactly():
+    mismatch = provenance.capture_instrument_snapshot(observed_subject_facts=probe()).payload["subject"]
+    image = mismatch["container_image_id"]
+    assert (image["status"], image["value"], image["equal_to_declared"]) == ("OBSERVED", IMAGE, False)
+    assert image["declared"] == subject().container_identity
+    match = provenance.capture_instrument_snapshot(observed_subject_facts=probe(
+        observation_reader=agent(image=subject().container_identity))).payload["subject"]
+    assert match["container_image_id"]["equal_to_declared"] is True
+    assert mismatch["driver_version"] == {"status": "UNKNOWN", "reason": subject_probe.NO_DEVICE_CHANNEL}
+
+
+@pytest.mark.parametrize("fact", [{"reason": ""}, {"value": 1}, {"value": 1, "source": "x", "extra": 2}])
+def test_the_snapshot_refuses_any_other_fact_shape(fact):
+    with pytest.raises(ContractError):
+        provenance.capture_instrument_snapshot(observed_subject_facts={"kernel": fact})
+
+
+def _run(tmp_path, monkeypatch, name, *, image=IMAGE, get_json=None, behavior=None):
+    monkeypatch.setattr(subject_probe, "_get_json", get_json or server())
+    monkeypatch.setattr(observation, "read_observation_payload", agent(image=image))
+    clock = Clock()
+    root = tmp_path / name
+    result = runner.run_method_v2(subject=ready(), endpoint=ENDPOINT, evidence_scope=root,
+                                  engine=Engine(clock, behavior), clock=clock, device_agent=AGENT)
+    return result, json.loads((root / summary.SNAPSHOT_NAME).read_text())
+
+
+def _outcomes(result):
+    return (result["workload_suitability"], result["role_qualification"], result["termination"],
+            [(row["instrument"], row["outcome"], row["disposition"]) for row in result["instruments"]])
+
+
+def test_the_run_binds_observed_facts_once_at_start(tmp_path, monkeypatch):
+    get_json = server()
+    result, snapshot = _run(tmp_path, monkeypatch, "a", get_json=get_json)
+    assert get_json.calls == ["http://spark:8000/version"]
+    assert snapshot["subject"]["runtime_version"]["status"] == "OBSERVED"
+    assert snapshot["subject"]["container_image_id"]["value"] == IMAGE
+    _, again = _run(tmp_path, monkeypatch, "b")
+    assert again == snapshot, "identical observations give an identical snapshot"
+    assert "2026-10-04T12:00:00" not in json.dumps(snapshot)
+
+
+def test_probe_results_never_change_the_qualification(tmp_path, monkeypatch):
+    observed, _ = _run(tmp_path, monkeypatch, "observed")
+    failed, facts = _run(tmp_path, monkeypatch, "failed", get_json=server(URLError("down")))
+    mismatched, _ = _run(tmp_path, monkeypatch, "mismatch", image="sha256:" + "0" * 64)
+    assert facts["subject"]["runtime_version"]["status"] == "UNKNOWN"
+    assert _outcomes(observed) == _outcomes(failed) == _outcomes(mismatched)
+    assert observed["method_plan_identity"] == failed["method_plan_identity"]
+
+
+def test_an_unexpected_probe_crash_is_a_reason_not_an_abort(tmp_path, monkeypatch):
+    def crash(**kwargs):
+        raise RuntimeError("probe bug")
+
+    monkeypatch.setattr(runner, "probe_subject_facts", crash)
+    clock = Clock()
+    result = runner.run_method_v2(subject=ready(), endpoint=ENDPOINT, evidence_scope=tmp_path,
+                                  engine=Engine(clock), clock=clock)
+    assert result["termination"]["reason"] == "COMPLETE"
+    facts = json.loads((tmp_path / summary.SNAPSHOT_NAME).read_text())["subject"]
+    assert {fact["reason"] for fact in facts.values()} == {"probe failed: RuntimeError: probe bug"}
+
+
+def test_observed_facts_publish_once_and_retry_is_already_recorded(tmp_path, monkeypatch):
+    result, snapshot = _run(tmp_path, monkeypatch, "scope")
+    store = tmp_path / "assessment.db"
+    db.migrate(store)
+    first = publish.publish_method_v2_run(evidence_scope=tmp_path / "scope", db_path=store)
+    again = publish.publish_method_v2_run(evidence_scope=tmp_path / "scope", db_path=store)
+    assert (first.outcome, again.outcome) == (db.RecordOutcome.RECORDED, db.RecordOutcome.ALREADY_RECORDED)
+    assert db.read_run(store, result["run_id"])["snapshot_id"] ==         provenance.InstrumentSnapshot.from_payload(snapshot).snapshot_id

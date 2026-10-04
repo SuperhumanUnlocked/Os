@@ -1,0 +1,322 @@
+"""BL-157 AP-1: the Assessment store, its identities and its provenance snapshot.
+
+Every test works on a `tmp_path` database. The module fixture proves the
+canonical store was not touched while the module ran.
+"""
+import ast
+import inspect
+import json
+import socket
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+from Gepetto.E3.assessment import assessment_db as db
+from Gepetto.E3.assessment import assessment_db_cli as cli
+from Gepetto.E3.assessment import provenance_snapshot as provenance
+from Gepetto.E3.assessment.contracts import ContractError
+from Gepetto.E3.assessment.records import AdoptionRuling
+from Gepetto.E3.assessment.tests.test_metrics import subject
+
+PACKAGE = Path(db.__file__).resolve().parent
+PLAN = "sha256:" + "a" * 64
+TASK = "sha256:" + "b" * 64
+
+
+def _canonical_state():
+    data = cli.CANONICAL_DB_PATH.parent
+    if not data.exists():
+        return None
+    return sorted((p.name, p.stat().st_size, p.stat().st_mtime_ns) for p in data.rglob("*") if p.is_file())
+
+
+@pytest.fixture(autouse=True, scope="module")
+def canonical_store_untouched():
+    before = _canonical_state()
+    yield
+    assert _canonical_state() == before
+
+
+@pytest.fixture(scope="module")
+def snapshot():
+    return provenance.capture_instrument_snapshot()
+
+
+@pytest.fixture
+def store(tmp_path):
+    path = tmp_path / "assessment.db"
+    assert db.migrate(path) == [1]
+    return path
+
+
+def observation(**overrides):
+    values = dict(instrument="governance-v2", task_id="t1", task_identity=TASK, role="GATE",
+                  outcome="PASS", disposition="PASS", metrics={"wall_seconds": 1.5},
+                  evidence_refs=("abc/result.json",))
+    return db.Observation(**(values | overrides))
+
+
+def run(snapshot, **overrides):
+    values = dict(
+        run_identity="method-v2-0001", subject=subject(), method_plan_identity=PLAN,
+        snapshot=snapshot, observations=(observation(), observation(task_id="t2", role="QUALIFICATION")),
+        workload_suitability="PASS", role_qualification="QUALIFIED", termination_reason="COMPLETE",
+        termination_stage=None, recorded_at="2026-10-04T12:00:00+00:00", origin_evidence_locator="scope/a",
+    )
+    return db.QualificationRun(**(values | overrides))
+
+
+def counts(path):
+    with sqlite3.connect(path) as conn:
+        return {table: conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+                for table in ("subjects", "instrument_snapshots", "qualification_runs",
+                              "observations", "adoption_rulings")}
+
+
+# --- path discipline ---------------------------------------------------------
+
+@pytest.mark.parametrize("entry", [db.status, db.migrate, db.snapshot, db.record_run,
+                                   db.record_adoption_ruling, db.read_run])
+def test_every_store_entry_takes_the_path_as_a_required_argument(entry):
+    parameter = inspect.signature(entry).parameters["db_path"]
+    assert parameter.default is inspect.Parameter.empty
+
+
+@pytest.mark.parametrize("missing", [None, "", "   "])
+def test_a_missing_path_is_refused(missing):
+    for entry in (db.status, db.migrate, db.snapshot):
+        with pytest.raises(db.AssessmentStoreError, match="explicit database path"):
+            entry(missing)
+
+
+def test_only_the_cli_names_the_canonical_path():
+    holders = []
+    for path in sorted(PACKAGE.glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        names = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
+        names |= {node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)}
+        literals = {node.value for node in ast.walk(tree) if isinstance(node, ast.Constant)}
+        if "CANONICAL_DB_PATH" in names or "assessment.db" in literals:
+            holders.append(path.name)
+    assert holders == ["assessment_db_cli.py"]
+    assert cli.CANONICAL_DB_PATH == PACKAGE / "data" / "assessment.db"
+
+
+# --- lifecycle -----------------------------------------------------------------
+
+def test_migrate_creates_a_wal_store_and_is_idempotent(tmp_path):
+    path = tmp_path / "assessment.db"
+    assert db.status(path).state is db.StoreState.DB_MISSING
+    assert db.migrate(path) == [1]
+    assert db.migrate(path) == []
+    current = db.status(path)
+    assert current.ok and current.current_version == current.expected_version == 1
+    with sqlite3.connect(path) as conn:
+        assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+    assert counts(path) == dict.fromkeys(counts(path), 0)
+
+
+def test_opening_fails_closed_on_corruption_and_on_a_newer_schema(tmp_path, snapshot):
+    corrupt = tmp_path / "corrupt.db"
+    corrupt.write_bytes(b"not a database" * 100)
+    assert db.status(corrupt).state is db.StoreState.CORRUPT
+    with pytest.raises(db.AssessmentStoreError, match="corrupt"):
+        db.record_run(corrupt, run(snapshot))
+    with pytest.raises(db.AssessmentStoreError, match="refusing to migrate"):
+        db.migrate(corrupt)
+
+    newer = tmp_path / "newer.db"
+    db.migrate(newer)
+    with sqlite3.connect(newer) as conn:
+        conn.execute("INSERT INTO _schema_version VALUES (2, '2026-10-04T00:00:00+00:00', 'future')")
+    assert db.status(newer).state is db.StoreState.CODE_TOO_OLD
+    with pytest.raises(db.AssessmentStoreError, match="code_too_old"):
+        db.record_run(newer, run(snapshot))
+
+    missing = tmp_path / "absent.db"
+    with pytest.raises(db.AssessmentStoreError, match="db_missing"):
+        db.record_run(missing, run(snapshot))
+    assert not missing.exists()
+
+
+def test_a_snapshot_is_a_verified_copy(store, tmp_path):
+    produced = db.snapshot(store, dest_dir=tmp_path / "copies")
+    assert produced.parent == tmp_path / "copies" and produced.name.endswith(".manual.snapshot.db")
+    assert counts(produced) == counts(store)
+
+
+# --- identity --------------------------------------------------------------------
+
+def test_qualification_identity_is_deterministic_and_ignores_time_paths_and_metrics(snapshot):
+    first = run(snapshot)
+    again = run(snapshot, run_identity="method-v2-0002", recorded_at="2026-10-05T08:00:00Z",
+                origin_evidence_locator="elsewhere",
+                observations=(observation(metrics={"wall_seconds": 99.0}, evidence_refs=("x/r.json",)),
+                              observation(task_id="t2", role="QUALIFICATION", metrics=None)))
+    assert first.qualification_identity == again.qualification_identity
+    assert first.qualification_identity == run(snapshot).qualification_identity
+
+
+@pytest.mark.parametrize("change", [
+    {"workload_suitability": "FAIL"},
+    {"role_qualification": "NOT_QUALIFIED"},
+    {"termination_reason": "STAGE_EXHAUSTED", "termination_stage": "governance-v2"},
+    {"method_plan_identity": "sha256:" + "c" * 64},
+    {"observations": (observation(task_id="t2", role="QUALIFICATION"), observation())},
+    {"observations": (observation(outcome="FAIL", disposition="FAIL"),)},
+    {"observations": (observation(termination="EXECUTION_ERROR", failure={"error_type": "OSError"},
+                                  outcome="UNAVAILABLE", disposition="UNAVAILABLE"),)},
+])
+def test_every_constitutive_fact_moves_the_identity(snapshot, change):
+    assert run(snapshot, **change).qualification_identity != run(snapshot).qualification_identity
+
+
+def test_the_snapshot_and_subject_move_the_identity(snapshot):
+    other = provenance.capture_instrument_snapshot(
+        observed_subject_facts={"runtime_version": {"value": "0.11", "source": "agent /version"}})
+    assert run(other).qualification_identity != run(snapshot).qualification_identity
+    values = {k: v for k, v in subject().to_dict().items() if k not in {"schema_version", "subject_identity"}}
+    moved = type(subject()).create(**(values | {"model_revision": "other"}))
+    assert run(snapshot, subject=moved).qualification_identity != run(snapshot).qualification_identity
+
+
+@pytest.mark.parametrize("bad", [
+    {"run_identity": ""}, {"run_identity": "has space"}, {"recorded_at": "2026-10-04T12:00:00"},
+    {"recorded_at": "2026-10-04T12:00:00+02:00"}, {"termination_reason": "DONE"},
+    {"workload_suitability": "MAYBE"}, {"method_plan_identity": "plan"},
+])
+def test_a_run_outside_the_closed_contract_is_refused(snapshot, bad):
+    with pytest.raises(ContractError):
+        run(snapshot, **bad)
+
+
+# --- writes ------------------------------------------------------------------------
+
+def test_recording_is_idempotent_and_conflicts_are_refused(store, snapshot):
+    assert db.record_run(store, run(snapshot)) is db.RecordOutcome.RECORDED
+    before = counts(store)
+    assert db.record_run(store, run(snapshot)) is db.RecordOutcome.ALREADY_RECORDED
+    assert counts(store) == before
+    # A later clock is a retry, not new content: the first recorded_at stays.
+    later = run(snapshot, recorded_at="2026-10-04T13:00:00+00:00")
+    assert db.record_run(store, later) is db.RecordOutcome.ALREADY_RECORDED
+    assert db.read_run(store, "method-v2-0001")["recorded_at"] == "2026-10-04T12:00:00+00:00"
+    with pytest.raises(db.AssessmentStoreError, match="immutable"):
+        db.record_run(store, run(snapshot, origin_evidence_locator="moved"))
+    with pytest.raises(db.AssessmentStoreError, match="immutable"):
+        db.record_run(store, run(snapshot, observations=(observation(metrics={"wall_seconds": 2.0}),
+                                                         observation(task_id="t2", role="QUALIFICATION"))))
+    assert counts(store) == before
+
+    repeat = run(snapshot, run_identity="method-v2-0002", recorded_at="2026-10-05T00:00:00+00:00")
+    assert db.record_run(store, repeat) is db.RecordOutcome.RECORDED
+    after = counts(store)
+    assert (after["qualification_runs"], after["subjects"], after["instrument_snapshots"]) == (2, 1, 1)
+    first, second = db.read_run(store, "method-v2-0001"), db.read_run(store, "method-v2-0002")
+    assert first["qualification_identity"] == second["qualification_identity"]
+    assert [item["ordinal"] for item in first["observations"]] == [0, 1]
+    assert first["observations"][0]["metrics"] == {"wall_seconds": 1.5}
+    assert db.read_run(store, "absent") is None
+
+
+def ruling(subject_identity, rationale="pilot adoption"):
+    return AdoptionRuling.create(subject_identity=subject_identity, ruled_on="2026-10-04T14:00:00+00:00",
+                                 ruled_by="operator", rationale=rationale)
+
+
+def test_a_ruling_binds_exactly_one_matching_run(store, snapshot):
+    recorded = run(snapshot)
+    db.record_run(store, recorded)
+    db.record_run(store, run(snapshot, run_identity="method-v2-0002"))
+    bound = ruling(recorded.subject.subject_identity)
+    bind = dict(run_identity=recorded.run_identity, qualification_identity=recorded.qualification_identity)
+    assert db.record_adoption_ruling(store, bound, **bind) is db.RecordOutcome.RECORDED
+    assert db.record_adoption_ruling(store, bound, **bind) is db.RecordOutcome.ALREADY_RECORDED
+    with pytest.raises(db.AssessmentStoreError, match="already bound"):
+        db.record_adoption_ruling(store, bound, run_identity="method-v2-0002",
+                                  qualification_identity=recorded.qualification_identity)
+
+    stranger = ruling("sha256:" + "d" * 64)
+    with pytest.raises(db.AssessmentStoreError, match="does not match a recorded run"):
+        db.record_adoption_ruling(store, stranger, **bind)
+    with pytest.raises(db.AssessmentStoreError, match="does not match a recorded run"):
+        db.record_adoption_ruling(store, ruling(recorded.subject.subject_identity, "other"),
+                                  run_identity=recorded.run_identity,
+                                  qualification_identity="sha256:" + "e" * 64)
+    with pytest.raises(db.AssessmentStoreError, match="does not match a recorded run"):
+        db.record_adoption_ruling(store, ruling(recorded.subject.subject_identity, "third"),
+                                  run_identity="method-v2-9999",
+                                  qualification_identity=recorded.qualification_identity)
+    assert counts(store)["adoption_rulings"] == 1
+
+
+def test_the_schema_itself_enforces_keys_and_uniqueness(store, snapshot):
+    db.record_run(store, run(snapshot))
+    with sqlite3.connect(store) as conn:
+        conn.execute("PRAGMA foreign_keys=ON")
+        with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"):
+            conn.execute("INSERT INTO observations VALUES ('ghost', 0, 'i', 't', ?, 'GATE', 'PASS', "
+                         "'PASS', NULL, NULL, NULL, NULL, '[]')", (TASK,))
+        with pytest.raises(sqlite3.IntegrityError, match="UNIQUE|PRIMARY"):
+            conn.execute("INSERT INTO observations SELECT * FROM observations WHERE ordinal = 0")
+        with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"):
+            conn.execute("UPDATE qualification_runs SET subject_identity = ?", ("sha256:" + "f" * 64,))
+
+
+# --- provenance snapshot -------------------------------------------------------------
+
+def test_the_snapshot_is_deterministic_and_unknown_is_explicit(snapshot):
+    again = provenance.capture_instrument_snapshot()
+    assert again.snapshot_id == snapshot.snapshot_id and again.payload == snapshot.payload
+    payload = json.loads(snapshot.payload_json())
+    assert payload["subject"] == {name: {"status": "UNKNOWN", "reason": "not observed for this run"}
+                                  for name in provenance.SUBJECT_FACTS}
+    method = payload["method"]
+    assert method["inventory"]["identity"].startswith("sha256:")
+    assert len(method["datasets"]) == 4
+    assert all(item["materialized_dataset_digest"].startswith("sha256:") for item in method["datasets"])
+    assert payload["assessment_world"]["uv_lock"]["status"] == "OBSERVED"
+    assert "recorded_at" not in snapshot.payload_json() and str(PACKAGE) not in snapshot.payload_json()
+
+
+def test_subject_facts_are_closed_and_must_name_a_source():
+    with pytest.raises(ContractError, match="unknown Subject facts"):
+        provenance.capture_instrument_snapshot(observed_subject_facts={"gpu": {"value": 1, "source": "x"}})
+    with pytest.raises(ContractError, match="source"):
+        provenance.capture_instrument_snapshot(observed_subject_facts={"kernel": {"value": "6.8", "source": ""}})
+
+
+def test_a_tree_without_git_records_the_revision_as_unknown(tmp_path):
+    payload = provenance.capture_instrument_snapshot(repository_root=tmp_path).payload
+    assert payload["repository"]["revision"]["status"] == "UNKNOWN"
+
+
+def test_capture_and_recording_need_no_network(monkeypatch, tmp_path):
+    def refuse(*args, **kwargs):
+        raise AssertionError("network access attempted")
+
+    monkeypatch.setattr(socket.socket, "connect", refuse)
+    monkeypatch.setattr(socket, "create_connection", refuse)
+    monkeypatch.setattr(socket, "getaddrinfo", refuse)
+    captured = provenance.capture_instrument_snapshot()
+    path = tmp_path / "offline.db"
+    db.migrate(path)
+    assert db.record_run(path, run(captured)) is db.RecordOutcome.RECORDED
+
+
+# --- CLI ---------------------------------------------------------------------------------
+
+def test_the_cli_drives_the_lifecycle_on_an_explicit_path(tmp_path, capsys):
+    path = tmp_path / "cli.db"
+    assert cli.main(["--db", str(path), "status"]) == 1
+    assert json.loads(capsys.readouterr().out)["state"] == "db_missing"
+    assert cli.main(["--db", str(path), "migrate"]) == 0
+    assert cli.main(["--db", str(path), "status"]) == 0
+    capsys.readouterr()
+    assert cli.main(["--db", str(path), "snapshot", "--dest", str(tmp_path / "snaps")]) == 0
+    assert Path(capsys.readouterr().out.strip()).parent == tmp_path / "snaps"
+    corrupt = tmp_path / "bad.db"
+    corrupt.write_bytes(b"x" * 4096)
+    assert cli.main(["--db", str(corrupt), "snapshot"]) == 1
+    assert cli.build_parser().parse_args(["status"]).db == cli.CANONICAL_DB_PATH

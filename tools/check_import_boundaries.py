@@ -33,7 +33,10 @@ import grimp  # noqa: E402
 # 110 -> 109 and E3->M2 2 -> 1 at BL-165 AP-4 WO-4-C (PL R2): the retired Worker allowlist reader
 # M2.policy.worker_policy.evaluate_permissions took E3.comms_harness.capture's import of that module
 # with it; the harness measures the maximal declared Worker projection instead (PL R1). No edge added.
-BASELINE = {"total": 109, "forbidden": 10, "cycles": 10,
+# 109 -> 113 at BL-157 AP-1 WO-1-B (PL ruling 2026-10-04, BL-157 E1): the Assessment store reuses the
+# generic persistence library -- E3.assessment.assessment_db -> persistence (package surface),
+# persistence.runner, persistence.bootstrap, persistence.snapshot (E3->SHARED, unpinned cell).
+BASELINE = {"total": 113, "forbidden": 10, "cycles": 10,
             "cells": {("EC", "MK"): 9, ("MK", "EC"): 1, ("E3", "M2"): 1,
                       ("EC", "M2"): 16, ("M2", "MK"): 1}}
 FORBIDDEN, DEV_AGENTS = (("MK", "EC"), ("EC", "MK")), "Gepetto.EC.device_agents"
