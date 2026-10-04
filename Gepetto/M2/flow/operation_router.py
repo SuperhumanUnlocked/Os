@@ -714,6 +714,10 @@ class OperationRouter:
             # paths produce (BL-084 AP-2).
             data = shape_edit_result(data, ClientLimits(
                 max_lines=prepared.scope.max_lines, max_bytes=prepared.scope.max_bytes))
+        # Every single-path read answers with the path it was asked for. The
+        # file reads (access_read / _preview / _tail / _range) omit it from
+        # their payload; it is set here, once, for every channel (register R22).
+        data.setdefault("path", prepared.params.path)
         return RoutedReadResult(outcome="success", data=data, diagnostics=diagnostics)
 
     def route_read_multi(

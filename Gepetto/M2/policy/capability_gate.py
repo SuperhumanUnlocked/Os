@@ -56,7 +56,8 @@ if TYPE_CHECKING:  # typing only -- excluded from the import-boundary graph
 
 logger = logging.getLogger(__name__)
 
-# Grace after a denied read-session request (access_service.py, same value).
+# Grace after a denied read-session request: a call inside it is answered
+# session_request_recently_denied instead of re-opening the request.
 SESSION_REQUEST_DENY_GRACE_SECONDS = 60
 
 # The MK grant modes (MK.governance.models.GrantMode values).

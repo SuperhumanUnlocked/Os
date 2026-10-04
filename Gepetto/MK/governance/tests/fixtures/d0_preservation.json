@@ -1,6 +1,6 @@
 {
   "meta": {
-    "access_db_sha256": "87005cf91fc77f1d128d0fbe52916c72ef2f71c3601281980f6e6aa6d51f88a3",
+    "access_db_sha256": "c90c1874c2d701086562152d6a1f51ed1d79fdecf3eb50770b90af3b1a62198a",
     "flags": [
       {
         "bindings": {
@@ -71,7 +71,7 @@
         "worker_authorized": 1
       }
     ],
-    "governance_db_sha256": "e3667f4c03b1553f46143852d1b43fb6bf0c8548ad6bae8988f8107bde214882",
+    "governance_db_sha256": "fa0782575793e1947efd5493cd3d0c66cff47d6dd96a96105c4ba1115e548ecb",
     "harness_changes": [
       "governance: migrate_up applied []",
       "access: migrate_up applied []",
@@ -83,6 +83,13 @@
     "input_identity": "279d02abcc02d3e6409bc6995a523e28f746297f2ebb2f353283e73d05879085",
     "input_identity_basis": "sha256 over the state the matrix depends on: clients (minus the rewritten ``workspace_root`` and housekeeping), active bindings, schema versions, and the transient approval state a case could hit (sessions, open session requests, open pending writes, recorded denials, root_revision). History rows (executed/rejected writes, approvals) are excluded: every row records deltas, so they cannot change an outcome.",
     "path_rule": "the case scratch root (any spelling, case-insensitive) -> <case>",
+    "rerecords": [
+      {
+        "change": "HTTP single-read success bodies carry the requested `path`, set by the router for every channel; only the HTTP access_read row moves",
+        "date": "2026-10-04",
+        "ruling": "BL-165 AP-6 WO-6-C, PL E-1 (transport register R22)"
+      }
+    ],
     "schema": {
       "access": 6,
       "governance": 7
@@ -197,7 +204,7 @@
           "max_lines": 0,
           "registry_authorized": 0,
           "status": "active",
-          "updated_at": "2026-08-24 22:15:27",
+          "updated_at": "2026-10-03 15:12:46",
           "updated_by": "internal_0",
           "visible_in_ui": 1,
           "worker_authorized": 1,
@@ -206,14 +213,15 @@
       ],
       "executed_requests_denied": [],
       "omitted": {
-        "executed_requests_not_denied": 0,
-        "execution_results": 1,
+        "executed_requests_not_denied": 1,
+        "execution_results": 4,
         "pending_payload_files": 0,
         "pending_writes": {
+          "delete:executed": 1,
           "edit_range:executed": 2,
           "edit_range:rejected": 1,
           "move:executed": 2,
-          "write:executed": 2,
+          "write:executed": 3,
           "write:rejected": 1
         }
       },
@@ -229,7 +237,7 @@
       ]
     },
     "sha256_basis": "VACUUM INTO snapshot bytes of the live DB (provenance only)",
-    "tip": "6816398c800a63e256b0de37e76ad6b7375cf602",
+    "tip": "80169568ca8f81062203b76a20554f98e3252ce6",
     "volatile_keys": [
       "request_id",
       "requested_at"
@@ -932,6 +940,7 @@
           "content": "alpha\n",
           "file_sha256": "b6a98d9ce9a2d9149288fa3df42d377c3e42737afdcdaf714e33c0a100b51060",
           "lines_returned": 1,
+          "path": "docs/a.txt",
           "status": "success",
           "total_lines": 1
         },

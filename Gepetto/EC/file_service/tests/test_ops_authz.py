@@ -26,6 +26,7 @@ is pinned to 127.0.0.1 -> [internal_0, internal_2, external_1] so that
 any of those slots may be used as caller without IP-binding noise.
 """
 
+import inspect
 import json
 from datetime import timedelta
 from pathlib import Path
@@ -40,6 +41,10 @@ from Gepetto.EC.file_service.test_support import (
     TESTCLIENT_ADDR,
     apply_access_migrations,
     seed_ip_bindings,
+)
+from Gepetto.M2.identity.session_manager import (
+    DEFAULT_SESSION_TIMEOUT_MINUTES,
+    SessionManager,
 )
 from Gepetto.MK.governance.testing import SlotActivation, provision_test_governance_db
 
@@ -172,7 +177,15 @@ class TestOpsClientsGetAuthz:
             "modes": ["auto", "session", "confirmation"],
         }
         # The approved-session validity the UI's grant-mode explanation
-        # states: SessionManager's default timeout (240 min) ...
+        # states: SessionManager's named default (F165-04) ...
+        assert DEFAULT_SESSION_TIMEOUT_MINUTES == 240
+        assert (
+            inspect.signature(SessionManager.__init__).parameters["timeout_minutes"].default
+            == DEFAULT_SESSION_TIMEOUT_MINUTES
+        )
+        assert client.app.state.access_service.session_manager.timeout_delta == timedelta(
+            minutes=DEFAULT_SESSION_TIMEOUT_MINUTES
+        )
         assert body["session_ttl"] == "4 hours"
         # ... read per request from the SessionManager that issues sessions,
         # not a second copy of the number.

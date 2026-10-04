@@ -124,6 +124,21 @@ _SEED_FILES = {
 # Nothing else is touched -- a new volatile field is a diff until it is listed.
 VOLATILE_KEYS = frozenset({"request_id", "requested_at"})
 
+# Deliberate re-records, oldest first, written into ``meta.rerecords``. A row
+# change that no entry here explains is drift, not a re-record.
+RERECORDS: tuple[dict[str, str], ...] = (
+    {
+        "date": "2026-10-04",
+        "ruling": "BL-165 AP-6 WO-6-C, PL E-1 (transport register R22)",
+        "change": "HTTP single-read success bodies carry the requested `path`, set by "
+                  "the router for every channel; only the HTTP access_read row moves",
+    },
+)
+
+# sha256 of the D0 rows before the R22 re-record (recorded in AP-1, unchanged
+# through 80169568), rendered as the fixture renders them.
+_PRE_R22_ROWS_SHA256 = "41228386c0c87b533016d0af3d6e01620d44ca70072d45c281195e66f307800d"
+
 # Housekeeping columns GovernanceTooling stamps itself (write-internal, never
 # read by the gate); a seeded row matches the recorded one on every other column.
 _HOUSEKEEPING_COLUMNS = ("created_at", "updated_at", "updated_by")
@@ -581,6 +596,16 @@ def _run_http(client: TestClient, client_id: str, tool: str, args: dict) -> Any:
     return {"http_status": resp.status_code, "body": body}
 
 
+def _in_process(send):
+    """A TestClient method as the Worker's transport seam. The executor passes
+    its network ``timeout``; an in-process call has none to apply (Starlette
+    deprecates the argument), so it is dropped here."""
+    def call(url, **kwargs):
+        kwargs.pop("timeout", None)
+        return send(url, **kwargs)
+    return call
+
+
 def _run_worker(client: TestClient, tool: str, args: dict) -> Any:
     policy = load_worker_policy()
     result = execute_tool_call(
@@ -590,8 +615,8 @@ def _run_worker(client: TestClient, tool: str, args: dict) -> Any:
         _TRACE_REF,
         evaluate_limits(policy).max_single_tool_result_chars,
         reason_map_override=evaluate_loop_policy(policy)["reason_map"],
-        post_fn=client.post,
-        get_fn=client.get,
+        post_fn=_in_process(client.post),
+        get_fn=_in_process(client.get),
         sleep_fn=_no_sleep,
     )
     return llm_tool_content(result)
@@ -754,6 +779,7 @@ def record_live(scratch: Path) -> dict:
             "harness_changes": changes,
             "volatile_keys": sorted(VOLATILE_KEYS),
             "path_rule": "the case scratch root (any spelling, case-insensitive) -> <case>",
+            "rerecords": list(RERECORDS),
         },
         "rows": rows,
     }
@@ -767,6 +793,7 @@ def record_seed(scratch: Path) -> dict:
     pristine = build_seed(fixture["meta"]["seed"], scratch / "pristine")
     rows, changes = run(pristine, scratch / "cases")
     fixture["meta"]["harness_changes"] = changes
+    fixture["meta"]["rerecords"] = list(RERECORDS)
     fixture["rows"] = rows
     _write_fixture(fixture)
     return fixture
@@ -822,6 +849,28 @@ def test_fixture_rows_are_sorted_and_cover_the_matrix(committed):
     assert keys == matrix()
     assert len(keys) == 2 * len(CLIENTS) * len(CASES) + len(WORKER_CLIENTS) * len(CASES)
     assert sorted(VOLATILE_KEYS) == committed["meta"]["volatile_keys"]
+
+
+def _rows_digest(rows: list[dict]) -> str:
+    text = json.dumps(rows, indent=2, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def test_the_r22_rerecord_added_only_the_http_read_path(committed):
+    """PL E-1 bound the re-record: only HTTP read rows may change, and only by
+    the requested `path`. Strip exactly that and the rows are the pre-R22 D0
+    byte for byte."""
+    assert committed["meta"]["rerecords"] == list(RERECORDS)
+    rows = json.loads(json.dumps(committed["rows"]))
+    touched = []
+    for row in rows:
+        body = row["body"].get("body") if row["channel"] == "http" else None
+        if row["case"].startswith("read") and isinstance(body, dict) and "path" in body:
+            assert body["path"] == CASES[row["case"]][1]["path"], _row_key(row)
+            del body["path"]
+            touched.append(_row_key(row))
+    assert touched == [("http", "internal_2", "read_inside")]
+    assert _rows_digest(rows) == _PRE_R22_ROWS_SHA256
 
 
 def test_seed_rebuilds_the_recorded_input(seed_pristine, committed):

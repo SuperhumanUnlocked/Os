@@ -35,6 +35,7 @@ from .. import bounds as BOUNDS
 from ..file_ops import EditOperation
 from .http_common import (
     extract_client_id,
+    filter_diagnostics,
     routed_capability_to_http,
     routed_read_multi_entry_to_http,
     routed_read_to_http,
@@ -116,7 +117,7 @@ class EditItem(BaseModel):
 class EditRequest(BaseModel):
     client_id: Optional[str] = None
     path: str
-    edits: list[EditItem]
+    edits: list[EditItem] = Field(min_length=1)  # an empty batch is a bad request (R11)
     dry_run: bool = False
 
 
@@ -315,11 +316,12 @@ async def fs_edit(
             # absent at the seam, so there is nothing for this body to hold
             # back, and re-listing the fields here would only recreate the
             # drift. `dry_run` goes first so a shaped key can never shadow it.
+            # Diagnostics pass the same audit filter as every HTTP body (R18).
             body = {
                 "status": "success",
                 "dry_run": True,
                 **(result.data or {}),
-                **(result.diagnostics or {}),
+                **filter_diagnostics(result.diagnostics, False),
             }
         return JSONResponse(status_code=status_code, content=body)
 

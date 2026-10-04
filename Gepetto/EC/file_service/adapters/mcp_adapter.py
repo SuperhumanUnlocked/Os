@@ -135,14 +135,6 @@ def _catalog_meta(cap) -> dict:
     }
 
 
-def _requested_path(params: Any) -> Optional[str]:
-    """The single `path` a call named, from typed params or an argument
-    mapping (None for a call without one, e.g. a move)."""
-    if isinstance(params, Mapping):
-        return params.get("path")
-    return getattr(params, "path", None)
-
-
 class MCPAdapter:
     """MCP adapter — coordinates FastMCP with the Access Service / OperationRouter."""
     
@@ -333,12 +325,10 @@ class MCPAdapter:
         Terminal outcomes (success/denied/error) go to build helpers.
         session_required triggers in-place fast-path polling (no recursion).
         action+params (typed params or the call's argument mapping) let the
-        fast-path re-route on approval without param reconstruction, and let
-        _build_success_response inject the requested path for FileOpResult
-        reads (read_preview/read_tail/read_range).
+        fast-path re-route on approval without param reconstruction.
         """
         if routed.outcome == "success":
-            return self._build_success_response(routed, params=params)
+            return self._build_success_response(routed)
         if routed.outcome == "denied":
             return self._build_denied_response(routed)
         if routed.outcome == "session_required":
@@ -371,25 +361,16 @@ class MCPAdapter:
             response, reason_token=_declared_reason_token(routed.reason)
         )
 
-    def _build_success_response(
-        self,
-        routed,
-        params=None,
-    ) -> dict:
+    def _build_success_response(self, routed) -> dict:
         """Success response, shared read/write. Merge order: status -> data ->
-        path-from-params (if missing) -> diagnostics (diagnostics win on
-        collision). path injection covers FileOpResult reads (read_preview/
-        read_tail/read_range) whose data omits path; no-op for writes.
+        diagnostics (diagnostics win on collision). A single read's `path`
+        is already in its data: the router sets it for every channel (R22).
         """
         if isinstance(routed, RoutedReadResult):
-            response: dict = self._project_status(read_to_wire(routed))
-        else:
-            response = {"status": "success"}
-            response.update(routed.data or {})
-            response.update(filter_diagnostics(routed.diagnostics, self._include_audit))
-        path = _requested_path(params)
-        if path is not None and "path" not in response:
-            response["path"] = path
+            return self._project_status(read_to_wire(routed))
+        response: dict = {"status": "success"}
+        response.update(routed.data or {})
+        response.update(filter_diagnostics(routed.diagnostics, self._include_audit))
         return response
 
     def _build_error_response(self, routed) -> dict:

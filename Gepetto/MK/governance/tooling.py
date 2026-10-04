@@ -213,16 +213,16 @@ class GovernanceTooling:
         """Set the per-client ``workspace_root`` for a slot. ``None`` clears it.
 
         ``None`` (NULL in DB) means "no active workspace boundary
-        assigned" — S1's ``check_access`` Step 0 rejects every access
-        attempt for a NULL boundary; NULL is the safe default, NOT
+        assigned" — the M2 capability gate's precheck denies every call
+        of such a client (``no_workspace_assigned``); NULL is the safe default, NOT
         "unrestricted access". Empty/whitespace-only strings are rejected
         with ``ValueError`` (ambiguous "unset"/"typo").
 
         Path-level semantics (existence, canonicalisation, symlink
         resolution, containment) are deliberately NOT enforced here; they
-        live in S1 ``AccessService.check_access`` Step 0, co-located with
-        the access check. This setter persists the operator string
-        unchanged.
+        live in EC containment (the file executor's prepare step), run
+        between the gate's precheck and authorize. This setter persists the
+        operator string unchanged.
         """
         self._require_nonempty_actor(actor)
         if root is not None and not root.strip():
@@ -423,8 +423,8 @@ class GovernanceTooling:
         ``workspace_root`` is occupant-boundary state — it must not
         survive a slot clear, otherwise a re-populated slot would
         silently inherit the previous occupant's filesystem root.
-        NULL is the safe default; S1's ``check_access`` Step 0
-        rejects access for slots without a boundary, so a cleared
+        NULL is the safe default; the M2 capability gate denies a
+        slot without a boundary (``no_workspace_assigned``), so a cleared
         slot is correctly inaccessible until re-configured via
         ``set_workspace_root``.
 

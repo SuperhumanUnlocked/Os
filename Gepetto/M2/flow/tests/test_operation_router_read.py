@@ -182,7 +182,8 @@ def test_route_read_success_dispatch(make_router, action, params, fileops_method
     result = router.route_read("c1", action, params)
 
     assert result.outcome == "success"
-    assert result.data == {"data": "payload"}
+    # The router answers with the requested path (register R22).
+    assert result.data == {"data": "payload", "path": params.path}
     assert gate.precheck_calls == [("c1", action, "mcp")]
     assert len(gate.authorize_calls) == 1
     getattr(file_ops, fileops_method).assert_called_once()
@@ -396,7 +397,7 @@ def test_route_read_fileopresult_normalized_to_dict(make_router) -> None:
     )
 
     assert result.outcome == "success"
-    assert result.data == {"content": "abc", "lines_returned": 1}
+    assert result.data == {"content": "abc", "lines_returned": 1, "path": FILE}
 
 
 def test_route_read_diagnostics_propagated(make_router) -> None:

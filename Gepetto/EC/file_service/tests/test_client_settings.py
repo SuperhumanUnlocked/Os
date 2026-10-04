@@ -496,12 +496,12 @@ class TestEditDryRunGovernance:
     follows the read grant mode + session state — symmetric to read_preview.
     """
 
-    def test_edit_dry_run_read_auto_approve_true_allows(self, svc):
+    def test_edit_dry_run_read_grant_auto_allows(self, svc):
         """read grant auto → allow without session."""
         decision = _decide(svc, "internal_2", "edit_dry_run")
         assert decision.status == "allow"
 
-    def test_edit_dry_run_read_auto_approve_false_requires_session(self, svc, gov_tooling):
+    def test_edit_dry_run_read_grant_session_requires_session(self, svc, gov_tooling):
         """read grant session, no session → session_required."""
         gov_tooling.set_grant("internal_2", "file_access", "read", "session", actor="test")
         decision = _decide(svc, "internal_2", "edit_dry_run")

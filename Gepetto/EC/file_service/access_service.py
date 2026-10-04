@@ -139,8 +139,10 @@ class AccessService:
         db_file = data_dir / "access.db"
         self.session_store = SQLiteSessionStore(db_file)
         self.session_request_store = SQLiteSessionRequestStore(db_file)
-        # Session TTL owner: SessionManager's own DEFAULT_SESSION_TIMEOUT_MINUTES
-        # (240). Not restated here — a second literal is how the two drift apart.
+        # Session TTL owner: M2/identity/session_manager.py
+        # DEFAULT_SESSION_TIMEOUT_MINUTES, the default of SessionManager's
+        # timeout_minutes. Not restated here — a second literal is how the two
+        # drift apart.
         self.session_manager = SessionManager(self.session_store)
         
         cleaned_exec = self.session_request_store.cleanup_old_executed(hours=24)

@@ -1,9 +1,9 @@
 # MK Governance — Fact Sheet
 
 **Component:** Gepetto.MK.Governance
-**Fact Sheet Version:** v1.0.0
-**Describes Code Version:** v1.0.0
-**Last Updated:** 2026-05-11
+**Fact Sheet Version:** v1.1.0
+**Describes Code Version:** BL-165 (schema 7, grants; branch `80169568` + AP-6)
+**Last Updated:** 2026-10-04
 **Maintainer:** Mirko Kubin
 **Status:** Stable
 
@@ -124,11 +124,26 @@ python -m Gepetto.MK.governance client set-limits   <slot> [--max-lines N] [--ma
 python -m Gepetto.MK.governance client set-authz    <slot> <flag> <on|off>  [--actor NAME]
 python -m Gepetto.MK.governance client clear        <slot>  [--actor NAME]
 python -m Gepetto.MK.governance inspect-schema      [--table NAME]
+python -m Gepetto.MK.governance apply-topology      [--check] [--reset-grants] [--topology-path P] [--manifest-path P]
 ```
 
 `set-authz` accepts short flag names: `worker`, `governance`, `registry`. Mapped to DB column names internally.
 
 Global `--db-path PATH` override (default: `<module>/data/governance.db`).
+
+### Provisioning: `apply-topology` (stages 2+3 of the recovery chain)
+
+Applies `config/client_topology.local.json` (create missing clients, replace bindings, set `workspace_root`), then `authz_manifest.json` — the only grant step. `authz_manifest.json` is provisioning intent; `governance.db` is the runtime truth and the manifest is never read at runtime.
+
+Grant targets are classified **before any write** (F165-01, `topology_apply.apply_topology`):
+
+| Target state | Grants |
+|---|---|
+| absent (row created by this run) | manifest grants written |
+| reserved (`display_name IS NULL`) | manifest grants written |
+| occupied | **kept** — operator grants are never overwritten |
+
+`--reset-grants` re-provisions every manifest role, occupied ones included, and prints one audit line (old → new grants) per overwritten client. `--check` is read-only: template-only marker, declared roster, and the target classification with its intents.
 
 Exit codes: `0` success, `1` operational failure, `2` argparse or handler-level usage error.
 
@@ -149,7 +164,7 @@ These commands appear in `--help` but are not expected to be invoked again. Remo
 
 ## Schema Migrations
 
-`governance.db` ships with five migrations under `migrations/`:
+`governance.db` ships with seven migrations under `migrations/`:
 
 | File | Effect |
 |------|--------|
@@ -203,14 +218,14 @@ db = make_test_governance_db(
 **Used By:**
 - `Gepetto/EC/file_service/` — S1 `/ops/clients` HTTP handler uses `GovernanceTooling`
 - `Gepetto/EC/router/` — Router consumers use `MKStore` for read paths
-- `Gepetto/M2/` — M² Governance Service composes MK reads/writes
+- `Gepetto/M2/` — M² Governance Service composes MK reads/writes; the capability gate (`M2/policy/capability_gate.py`, see `M2/policy/FACT_SHEET.md`) decides every governed call from `Client.grants`
 - Test fixtures across the repo use `testing.make_test_governance_db`
 
 ---
 
 ## Gotchas
 
-- **`workspace_root IS NULL`** means "no boundary assigned"; S1 `check_access` Step 0 rejects every access for clients with NULL boundary. NULL is the safe default, not "unrestricted".
+- **`workspace_root IS NULL`** means "no boundary assigned"; the M² capability gate's precheck denies every call of such a client `no_workspace_assigned` (`M2/policy/capability_gate.py`). NULL is the safe default, not "unrestricted".
 - **`clear_slot` resets `workspace_root` to NULL** — re-populated slots do not inherit prior occupant's filesystem root.
 - **`internal_0` is locked against `clear_slot`** — privileged identity must not end up in a half-empty state. Use individual setters for targeted changes.
 - **`migrate-from-yaml` and `pre-fill-workspace-root-bl051`** are operator-visible in `--help` but functionally retired. See "Deprecated Operator Subcommands" above.

@@ -396,14 +396,18 @@ class TestHttpEditResultShape:
         assert "content_after" not in mcp
         assert "content_after" not in http
 
-    def test_http_projects_remediation_for_invalid_range(self):
+    def test_http_carries_invalid_range_class_and_line_count(self):
+        """HTTP projects no remediation (MCP-only, register R14); it carries
+        the class, the line count and a 422 (F165-07)."""
         raw = b"one\ntwo\n"
         self._seed("r.txt", raw)
-        body = self.client.post("/access_edit_range", json={
+        resp = self.client.post("/access_edit_range", json={
             "client_id": "internal_0", "path": "r.txt", "start": 9, "end": 9,
             "replacement": "X", "base_sha256": _sha(raw),
-        }).json()
+        })
+        body = resp.json()
 
+        assert resp.status_code == 422, body
         assert body["failure_class"] == "invalid_range"
         assert body["line_count"] == 2
 

@@ -5,9 +5,9 @@ plus the `cluster` namespace and `action` name(s) as STRINGS. The M2-side
 classification (ActionCategory / params_type) is NOT imported here -- that would
 invert layering (contracts -> M2); cross-layer agreement lives in the tests.
 
-Phase-1 scope: the record + builder + build-time validation. The
-per-transport exposure-kind / bounds_key / poll_binding topology axes arrive in
-AP-2; MCP store-driven param registration in AP-3.
+Scope: the record, its builder and build-time validation, the per-transport
+topology axes (exposure kind, bounds keys, poll binding) and the MCP signature
+source the generated adapters register from.
 """
 
 from __future__ import annotations
@@ -255,7 +255,7 @@ class ToolCapability:
     poll_binding: PollBinding | None
     # ordered MCP-signature source (params + kind + defaults) sufficient
     # to regenerate the current MCP function signature byte-identically. The
-    # The registration seam consumes this; the worker projection does not.
+    # registration seam consumes this; the worker projection does not.
     mcp_signature: tuple[McpParam, ...]
 
 

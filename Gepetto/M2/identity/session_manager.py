@@ -24,14 +24,21 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 
+# How long an operator-approved read session stays valid unless the issuer
+# says otherwise. The one named owner of the value (F165-04): the governance
+# UI's `session_ttl` reads it back through `SessionManager.timeout_delta`.
+DEFAULT_SESSION_TIMEOUT_MINUTES = 240
+
 
 class SessionManager:
     """
     External clients (type=external) require active session for reads.
     Local clients (type=local_remote, admin) do not require sessions.
     """
-    
-    def __init__(self, store: SessionStore, timeout_minutes: int = 240):
+
+    def __init__(
+        self, store: SessionStore, timeout_minutes: int = DEFAULT_SESSION_TIMEOUT_MINUTES
+    ):
         self.store = store
         self.timeout_delta = timedelta(minutes=timeout_minutes)
     

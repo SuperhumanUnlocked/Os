@@ -221,8 +221,9 @@ class SQLiteSessionRequestStore:
         
         with self._connect() as conn:
             # NOTE: WHERE status != 'denied' protects denied requests from being
-            # silently re-pended by repeated check_access polling. The grace
-            # period and cleanup of denied rows is enforced in AccessService.
+            # silently re-pended by repeated session-gated calls. The deny grace
+            # period is enforced by the capability gate's authorize step
+            # (M2/policy/capability_gate.py).
             conn.execute("""
                 INSERT INTO session_requests 
                 (client_id, requested_at, source_ip, scopes, reason, status)

@@ -291,7 +291,8 @@ def test_the_split_is_seven_and_twenty() -> None:
 
 def test_worker_suppresses_nothing() -> None:
     """The worker wire must not move: it already ships every class's string
-    (28 since BL-165 AP-3 added capability_not_granted)."""
+    (27 since BL-165 AP-3: capability_not_granted added, the limits-service
+    transient retired)."""
     assert failure_emission_policy(WORKER_PROJECTION).remediation_suppressed_classes == frozenset()
     for fc in FailureClass:
         assert remediation_for(WORKER_PROJECTION, fc.value) == canonical_remediation(

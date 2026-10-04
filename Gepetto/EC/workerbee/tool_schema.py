@@ -29,8 +29,8 @@ ALL_TOOL_NAMES: list[str] = sorted(CANONICAL_TOOLS.keys())
 #
 # Intersected with THIS channel's tools (BL-084 AP-1). mcp_hint is a property of
 # a tool, not of a channel, so write_tool_names() answers for every tool the
-# catalog declares -- including MCP-only ones like access_edit_range, which the
-# worker has no grant for and can never call. The only consumer is worker_loop's
+# catalog declares -- including tools outside the WORKER channel, which the
+# worker can never call. The only consumer is worker_loop's
 # per-task write-ops counter, which can only ever count tools in CANONICAL_TOOLS,
 # so a name outside it is unreachable surface rather than a budget. Restricting
 # here keeps mcp_hint the single source of WHAT is mutating while letting the

@@ -1,9 +1,9 @@
 # Access Service - Fact Sheet
 
 **Component:** Gepetto.EC.FileService  
-**Fact Sheet Version:** v6.0.0
-**Describes Code Version:** `8c62eab0` + BL-165 AP-3 (capability gate, uncommitted)
-**Last Updated:** 2026-10-03
+**Fact Sheet Version:** v6.1.0
+**Describes Code Version:** BL-165 branch `80169568` + AP-6 (WO-6-B/6-C)
+**Last Updated:** 2026-10-04
 **Maintainer:** Mirko Kubin  
 **Status:** Production-Ready
 
@@ -64,7 +64,11 @@
 | `/access_move` | POST | `{source_path, destination_path, overwrite, dry_run}` | write body | IP+ClientID |
 | `/access_delete` | POST | `{path}` | write body | IP+ClientID |
 
-**Write body:** `success` → `{status: "success", ...data}`; `pending_confirmation` (HTTP 202) → `{status, request_id, ...data, meta}`; `denied` → 403 with `reason`. HTTP does not run the MCP fast-path poll; the client polls `/ops/pending`.
+**Write body:** `success` → `{status: "success", ...data}`; `pending_confirmation` (HTTP 202) → `{status, request_id, ...data, meta}`; `denied` → 403 with `reason`; `error` → `{status: "error", reason, failure_class}` (`reason` always present: the router's, else the class, else `operation_failed`). HTTP does not run the MCP fast-path poll; the client polls `/ops/pending`.
+
+**Error status (`http_common.refusal_http_status`, one table `REFUSAL_HTTP_STATUS` for file and generic capability routes):** `stale_base` / `mixed_newlines` 409, `invalid_range` / `edit_invalid` / `edit_validation_failed` 422, `s1_unavailable` / `hub_unavailable` / `hash_unavailable` 503, `unsupported_action` 400, anything else 500 (an unmapped failure is internal, never a silent 200). A request-model violation (e.g. `access_edit` with an empty `edits` list) is FastAPI 422 `{detail}`.
+
+**Channel differences** are declared, row by row, in `Gepetto/EC/contracts/transport_register.py` (R1–R34, each `CLOSED` / `INHERENT` / `DEBT` with its pinning test).
 
 **Header:** `X-Access-Client-Id: <client_id>` OR `X-Client-Id: <client_id>` (fallback)
 
@@ -106,16 +110,16 @@
 
 ## Read result contract
 
-Every read tool answers the same way on MCP and HTTP: the Router shapes one result, both adapters project it with `project_status_body` (`Gepetto/M2/flow/surface_projection.py`). Audit diagnostics are dropped unless `GEPETTO_MCP_DEBUG` is on for an MCP adapter.
+Every read tool answers the same way on MCP and HTTP: the Router shapes one result, both adapters project it with `project_status_body` (`Gepetto/M2/flow/surface_projection.py`). Audit diagnostics are dropped unless `GEPETTO_MCP_DEBUG` is on for an MCP adapter (the HTTP `access_edit` dry-run body included). The Router sets the requested `path` on every single-path read result that omits it (`operation_router._execute_read`), so neither adapter adds it.
 
 ### Per-tool result
 
 | Tool | Fields (besides `status`) | Reasons it can emit (tool stage) |
 |------|---------------------------|----------------------------------|
-| `access_read` | `content, lines_returned, total_lines, file_sha256` | `byte_limit` |
-| `access_read_preview` | `content, lines_returned, total_lines, file_sha256` (always `null`) | `line_window`, `byte_limit` |
-| `access_read_tail` | `content, lines_returned, total_lines, file_sha256` (always `null`) | `line_window`, `byte_limit` |
-| `access_read_range` | `content, lines_returned, total_lines, file_sha256` | `line_window`, `byte_limit` |
+| `access_read` | `content, lines_returned, total_lines, file_sha256, path` | `byte_limit` |
+| `access_read_preview` | `content, lines_returned, total_lines, file_sha256` (always `null`), `path` | `line_window`, `byte_limit` |
+| `access_read_tail` | `content, lines_returned, total_lines, file_sha256` (always `null`), `path` | `line_window`, `byte_limit` |
+| `access_read_range` | `content, lines_returned, total_lines, file_sha256, path` | `line_window`, `byte_limit` |
 | `access_read_multi` | `results[], total_requested, total_success`; each entry = `status`, `path` + the single-read body (`access_read_preview` body; with `full=true` the `access_read` body) or that path's failure body | none of its own; each entry carries its own `reduction` |
 | `access_list` | `path, files[{name, path, type, size}], directories[{name, path, type}], total_items, returned_items` | `entry_limit` |
 | `access_search_content` | `path, query, matches[{path, line_number, line_content, context_before, context_after}], match_count, files_searched, files_skipped, total_matches, total_matches_known` | `result_limit` |
@@ -239,7 +243,7 @@ owner:
 |-------|-------|
 | Access host/port | typed `load_config().services.access`; source precedence remains base → local → registered ENV |
 | Client identity, auth, per-slot `workspace_root` | `governance.db` (`clients`, `client_bindings`) |
-| Session TTL (240 min) | `Gepetto.M2.identity.session_manager.SessionManager` default `timeout_minutes` |
+| Session TTL (240 min) | `Gepetto.M2.identity.session_manager.DEFAULT_SESSION_TIMEOUT_MINUTES` (the `SessionManager` `timeout_minutes` default) |
 | Confirmation timeout (60 min) | `Gepetto.M2.flow.confirmation_hub.DEFAULT_CONFIRMATION_TIMEOUT_MINUTES` |
 | Stale-approved grace (300 s) | `Gepetto.EC.file_service.pending_maintenance.DEFAULT_STALE_APPROVED_GRACE_SECONDS` |
 | Default traversal exclusions | `Gepetto.EC.contracts.domains.fileops.DEFAULT_EXCLUDED_DIRS` (Catalog default and all three walks derive from it) |

@@ -1,9 +1,9 @@
 # S5 Worker Bee - Fact Sheet
 
 **Component:** Gepetto.EC.WorkerBee  
-**Fact Sheet Version:** v2.0.0
-**Describes Code Version:** `67014a7d`  
-**Last Updated:** 2026-09-29
+**Fact Sheet Version:** v2.1.0
+**Describes Code Version:** BL-165 branch `80169568` + AP-6  
+**Last Updated:** 2026-10-04
 **Maintainer:** Mirko Kubin  
 **Status:** Production-Ready
 
@@ -42,8 +42,7 @@
     },
     "limits": {
       "max_turns": 15,
-      "max_single_tool_result_chars": 12000,
-      "max_write_ops_per_task": 10
+      "max_single_tool_result_chars": 12000
     }
   },
   "bootstrap": {
@@ -55,6 +54,8 @@
 ```
 
 `llm_endpoint` from M² overrides default `vllm_base_url` (dynamic from Registry). `client_id` is NOT a request field — it is injected by S5 at S1 tool calls (governance, never exposed to LLM). Tool exposure is allowlist-only — `permissions.allowed_tools` fully determines the worker's tool surface (no deny axis); M² fills it per task with the Worker client's capability projection from MK grants (BL-165 AP-4), and S1's gate still decides every call.
+
+`limits.max_write_ops_per_task` is still accepted by the request model but M² does not send it: the per-task write cap is a Worker-local default of 10 (`http_adapter.LimitsModel`, `result_envelope.Limits`), enforced by the loop (register R13). An S1 error body's `failure_class` decides the decoded class whatever the HTTP status; the status only appears in the message prefix (`HTTP 409: …`).
 
 ---
 

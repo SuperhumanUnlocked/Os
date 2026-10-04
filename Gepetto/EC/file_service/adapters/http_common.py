@@ -126,14 +126,18 @@ def operation_result_http_status(result: 'OperationResult') -> int:
 # Routed*Result → HTTP Renderers
 # ============================================
 
-# Failure-class → HTTP status. Shared by the read + write renderers; the
-# failure-class vocabulary is identical across route_read / route_write
-# (operation_router._FC_*). Anything not listed falls to 500 — a router
-# failure_class without a mapping is an internal error, never a silent
-# 200 OK.
-_ROUTED_ERROR_STATUS = {
+# Failure class / typed refusal -> HTTP status: the ONE table every renderer
+# reads (file routes and the generic capability route alike, F165-07). The
+# caller-correctable edit refusals answer as such -- a stale or mixed-newline
+# target is a conflict with the file's current state (409), an out-of-file
+# range is a bad request value (422). Anything not listed falls to 500: an
+# unmapped failure is an internal error, never a silent 200 OK.
+REFUSAL_HTTP_STATUS: dict[str, int] = {
     "edit_invalid": 422,
     "edit_validation_failed": 422,
+    "invalid_range": 422,
+    "stale_base": 409,
+    "mixed_newlines": 409,
     "s1_unavailable": 503,
     "hub_unavailable": 503,
     "hash_unavailable": 503,
@@ -141,21 +145,28 @@ _ROUTED_ERROR_STATUS = {
 }
 
 
+def refusal_http_status(reason: Optional[str]) -> int:
+    """The HTTP status of a routed failure class or typed refusal token."""
+    if reason is None:
+        return 500
+    return REFUSAL_HTTP_STATUS.get(reason, 500)
+
+
 def _routed_error_to_http(routed, include_audit: bool = False) -> tuple[int, dict]:
     """Map a Routed*Result with outcome='error' to (status_code, body).
 
-    Used by routed_write_to_http (write-error path). Status from
-    _ROUTED_ERROR_STATUS (default 500). The body surfaces failure_class +
-    reason; diagnostics are audit surface — flattened only when
-    include_audit is True (HTTP requester body omits them by default).
-    edit_validation_failed carries per-edit details in
+    Used by the write and capability renderers. Status from
+    refusal_http_status (default 500). The body always carries a `reason`,
+    with the MCP default (the failure class, else operation_failed) when the
+    router gave none, plus failure_class; diagnostics are audit surface —
+    flattened only when include_audit is True (HTTP requester body omits
+    them by default). edit_validation_failed carries per-edit details in
     diagnostics['edit_details'] (set by the router), surfaced only under audit.
     """
     failure_class = routed.failure_class
-    status_code = _ROUTED_ERROR_STATUS.get(failure_class, 500)
+    status_code = refusal_http_status(failure_class)
     body: dict = {"status": "error"}
-    if routed.reason is not None:
-        body["reason"] = routed.reason
+    body["reason"] = routed.reason or failure_class or "operation_failed"
     if failure_class is not None:
         body["failure_class"] = failure_class
     body.update(filter_diagnostics(routed.diagnostics, include_audit))
@@ -183,8 +194,7 @@ def routed_read_to_http(routed: 'RoutedReadResult') -> tuple[int, dict]:
     if outcome == "session_required":
         return 202, body
     # outcome == "error"
-    status_code = _ROUTED_ERROR_STATUS.get(routed.failure_class, 500)
-    return status_code, body
+    return refusal_http_status(routed.failure_class), body
 
 
 def routed_read_multi_entry_to_http(routed: 'RoutedReadResult', path: str) -> dict:
@@ -242,9 +252,10 @@ def routed_capability_to_http(routed, include_audit: bool = False) -> tuple[int,
     (status_code, body).
       - success → 200, the execution payload (+ diagnostics under audit)
       - denied  → 403, reason verbatim
-      - error   → shared failure-class mapper; an executor's typed refusal
-                  (the result is carried) is the request's fault, 422, with
-                  the refusal's payload fields
+      - error   → shared failure-class mapper, the same table as the file
+                  routes (an executor's typed refusal is keyed by its token;
+                  an unmapped one is 500); a carried refusal adds its
+                  payload fields
     """
     if routed.outcome == "success":
         body: dict = {"status": "success", **routed.payload}
@@ -258,7 +269,6 @@ def routed_capability_to_http(routed, include_audit: bool = False) -> tuple[int,
         return 403, body
     status_code, body = _routed_error_to_http(routed, include_audit)
     if routed.result is not None:
-        status_code = 422
         body.update(routed.payload)
     return status_code, body
 

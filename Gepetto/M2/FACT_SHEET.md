@@ -1,9 +1,9 @@
 # M² Governance - Fact Sheet
 
 **Component:** Gepetto.M2  
-**Fact Sheet Version:** v1.0.1
-**Describes Code Version:** `c5764141`  
-**Last Updated:** 2026-09-19
+**Fact Sheet Version:** v1.1.0
+**Describes Code Version:** BL-165 branch `80169568` + AP-6  
+**Last Updated:** 2026-10-04
 **Maintainer:** Mirko Kubin  
 **Status:** Production-Ready
 
@@ -43,9 +43,9 @@ POST /execute {message, runtime, model_id, ...}
 
 | Domain | Path | Purpose |
 |--------|------|---------|
-| Flow | `flow/` | ExecutionRouter (routing decision + forwards), ConfirmationHub (S1 pending writes) |
+| Flow | `flow/` | OperationRouter (the four governed steps, `route_capability`), ExecutionRouter (routing decision + forwards), ConfirmationHub (S1 pending writes) |
 | Identity | `identity/` | SessionManager, session stores (SQLite + in-memory), SessionRequestStore |
-| Policy | `policy/` | WorkerPolicy evaluation, GovernanceBundle assembly |
+| Policy | `policy/` | CapabilityGate + CapabilityProjection (the permission decision, see `policy/FACT_SHEET.md`), WorkerPolicy evaluation, GovernanceBundle assembly |
 | Boundary | `boundary/` | Reserved (no current components) |
 
 ### Key Components
@@ -166,6 +166,7 @@ Gepetto/M2/
 │   ├── execution_router.py     # decide_route + forward_to_s5/s2/s2_ollama + normalize_s2_response
 │   ├── confirmation_hub.py     # S1 pending write queue (create/approve/reject lifecycle)
 │   ├── operation_result.py     # Hub call-result dataclass (outcome / current_status / failure_class / reason / ...)
+│   ├── operation_router.py     # the four governed steps; route_capability / route_read / route_write / route_poll
 │   └── tests/
 ├── identity/
 │   ├── session_manager.py      # Session lifecycle (create, validate, expire)
@@ -177,8 +178,10 @@ Gepetto/M2/
 │   │   └── in_memory_store.py
 │   └── tests/
 ├── policy/
-│   ├── worker_policy.py        # WorkerPolicy evaluation (permissions, limits)
+│   ├── capability_gate.py      # CapabilityGate (precheck/authorize), CapabilityProjection, action->kind map
+│   ├── worker_policy.py        # WorkerPolicy evaluation (safety limits, loop policy)
 │   ├── governance_bundle.py    # S5 /run bundle assembly (MK + RuntimeInstance)
+│   ├── FACT_SHEET.md           # gate, projection, route_capability
 │   └── tests/
 ├── clients/
 │   └── s2_profiles_client.py   # HTTP client to S2 for profile data
