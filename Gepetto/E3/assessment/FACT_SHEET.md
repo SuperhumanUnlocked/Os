@@ -17,7 +17,8 @@ Current operating truth for `Gepetto.E3.assessment`. Code wins on implementation
 | Private task/oracle semantics | `inventory.py` + `scoring.py` |
 | Standardized scorer authority | upstream Inspect/Inspect-Evals |
 | Productive profile / Registry | EC; Assessment validates shared semantics only |
-| Adoption/persistence chain | **Not implemented.** Owned by BL-157, against the Registry `intake` contract |
+| Current qualification path | `assessment_db_cli qualify` (§8a): Method-v2 run + publish into the Assessment store. The only one: the V1 path is retired (§10) |
+| Adoption/persistence chain | BL-157. Every terminated Method-v2 scope is published into the Assessment store (§8a). Not yet wired to Registry `intake` |
 
 Assessment recommends and measures; it never activates productive configuration.
 
@@ -160,15 +161,14 @@ The version literals are **identity-bearing**, so re-freezing the portfolio onto
 `inspect_evals` rehashes the V2 inventory identity; the private set does not move unless
 a private task changes.
 
-**The qualification store deliberately keeps the old identity.** Seven records across five
+**The V1 qualification archive deliberately keeps the old identity.** Seven records across four
 subjects in `baseline/qualification_store_v1.jsonl` still name the pre-0.21 V2 inventory
 `sha256:b0823548…` in `qualification.spec_fingerprints.inventory`, and they are left that
 way on purpose: the field records the inventory a measurement was taken **under**, so
-re-stamping it to match a later instrument would destroy the only thing it says. Nothing
-refuses them — `spec_fingerprints` is shape-validated and never compared against the live
-inventory — so they read as what they are, evidence from the 0.19 instrument. The
-resulting non-comparability is accepted (BL-161 D8). The V1 baseline store behaves the
-same way: all 36 records in `baseline/assessment_baseline_v1.jsonl` pin their own
+re-stamping it to match a later instrument would destroy the only thing it says. They read
+as what they are, evidence from the 0.19 instrument; the resulting non-comparability is
+accepted (BL-161 D8). Since BL-157 AP-2 no code reads either file (§10). The V1 baseline
+archive is the same: all 36 records in `baseline/assessment_baseline_v1.jsonl` pin their own
 `inventory_identity` (`sha256:5f635ac3…`). This is the general rule in §9 and §13 — identity
 moves, old evidence stays old — applied to the instrument catalog.
 
@@ -216,6 +216,9 @@ Exactly one authoritative file per completed Method-v2 run:
 
 Write is atomic. Human/stdout rendering is derived only.
 
+Beside it, written atomically at run start before the first engine call:
+`<evidence_scope>/instrument_snapshot.json`. This is the provenance snapshot payload (§8a), including the run-start Subject facts (§8b). Neither the summary shape nor the `run_method_v2` return value changes.
+
 Summary includes:
 
 - schema/method/run ids;
@@ -232,6 +235,136 @@ Summary includes:
 
 ---
 
+## 8a. Assessment store (BL-157 AP-1)
+
+**Purpose.** A durable SQLite record of completed qualification runs and of the adoption rulings bound to them. The scope summary stays as evidence; the store is current truth. The V1 JSONL stores (§10) are unchanged.
+
+### Paths
+
+| Item | Value |
+|---|---|
+| Canonical DB | `Gepetto/E3/assessment/data/assessment.db`, primary checkout only. Gitignored as a whole directory together with its `-wal`/`-shm`, `snapshots/` and recovery leftovers. |
+| Where the path is known | `assessment_db_cli.CANONICAL_DB_PATH` **only**. Every `assessment_db` entry takes `db_path` as a required argument with no default (pinned by `tests/test_assessment_db.py`). |
+| Schema | `migrations/NNN_*.sql`, tracked, applied by `Gepetto.persistence.runner.MigrationRunner` |
+
+**Not a managed persistence DB.** It is deliberately absent from `DEFAULT_DB_REGISTRY` (PL ruling): membership would make it an EC boot gate. It reuses the generic library directly:
+- `MigrationRunner`;
+- `persistence.bootstrap.check`;
+- `connect_read`/`connect_write` (WAL, FK on);
+- `persistence.snapshot.snapshot_database`.
+
+### Entry points
+
+| Entry | Contract |
+|---|---|
+| `python -m Gepetto.E3.assessment.assessment_db_cli {status,migrate,snapshot} [--db PATH]` | `status`: integrity, then foreign keys, then version; it never writes. Exit 0 only when OK. `migrate`: snapshots an existing DB first (`<db dir>/snapshots/*.pre_migration.snapshot.db`). `snapshot`: a verified `VACUUM INTO` copy. |
+| `python -m Gepetto.E3.assessment.assessment_db_cli qualify --subject FILE --endpoint URL --scope DIR [--agent-url URL --workload NAME] [--api-key-env VAR] [--db PATH]` | **The operator entry** (BL-157 AP-2). It reads the Subject file and refuses an unusable store **before** running. It then runs `run_method_v2` (the device agent is passed for the run-start probe, §8b) and publishes the terminated scope. Prints `{outcome, run_identity, qualification_identity, workload_suitability, role_qualification, termination}`. Exit codes: 0 recorded or already recorded (any qualification outcome); 1 refused (store or publish; the scope is kept for `publish`); 2 usage (arguments, Subject file, unset key variable); 3 the run did not terminate, so nothing is published. |
+| `python -m Gepetto.E3.assessment.assessment_db_cli publish --scope EVIDENCE_SCOPE [--db PATH]` | Publishes an already terminated scope, e.g. to retry after a `qualify` publish refusal. Prints `{outcome, run_identity, qualification_identity}`. Exit 0 for recorded or already recorded, 1 for any refusal (stderr names the `PublishFailure`). |
+| `method_v2_publish.publish_method_v2_run(*, evidence_scope, db_path, recorded_at=None)` | See "Publish path" below. |
+| `assessment_db.record_run(db_path, QualificationRun)` | Writes subject, instrument snapshot, run and ordered observations in one `BEGIN IMMEDIATE` transaction. Content identical **except `recorded_at`** returns `ALREADY_RECORDED` and keeps the first `recorded_at` (the store's first-record time). Same `run_identity` with any other content (including a moved `origin_evidence_locator`) raises: a recorded run is immutable, and no UPDATE or DELETE path exists. |
+| `assessment_db.record_adoption_ruling(db_path, AdoptionRuling, *, run_identity, qualification_identity)` | Binds the existing `records.AdoptionRuling`. A composite FK requires run, qualification identity and subject to match one recorded run. `ruling_identity` is the primary key. |
+| `assessment_db.read_run`, `status`, `migrate`, `snapshot` | as named |
+| `provenance_snapshot.capture_instrument_snapshot(*, observed_subject_facts=None)` | Local, deterministic, no network, no timestamps, no paths. Captures: the assessment world's pyproject/lock digests (CRLF-normalized), Inspect package versions, git HEAD plus clean/dirty, method plan, inventory and task identities, catalog dataset revisions and digests, and assessment-host facts. Subject `container_image_id`/`driver_version`/`kernel`/`runtime_version` are supplied by the caller in one of three shapes: `{value, source}` → OBSERVED; `{value, source, declared}` → OBSERVED plus `declared` and an exact `equal_to_declared`; `{reason}` → UNKNOWN with that reason. An omitted fact is UNKNOWN as "not observed for this run". For Method-v2 the caller is the run-start probe (§8b). |
+
+### `qualify --subject` file
+
+One JSON object with closed keys. It holds no secrets: the endpoint API key comes only from the environment variable named by `--api-key-env`.
+
+```json
+{
+  "subject": { "runtime_profile_id": "...", "device": "...", "hardware_provenance": {},
+               "model_artifact": "...", "model_revision": "...", "quantization": null,
+               "runtime": "vllm", "runtime_version": "...", "container_identity": "...",
+               "tool_parser": null, "reasoning_parser": null,
+               "effective_launch_parameters": {}, "sampling_parameters": {} },
+  "readiness_evidence": ["<reference>", "..."],
+  "frozen_confirmation": false,
+  "calibration_completed": true,
+  "calibration_evidence": ["<reference>"]
+}
+```
+
+| Key | Rule |
+|---|---|
+| `subject` | The `AssessmentSubject` fields. Without `subject_identity`, the Subject is created. With `schema_version` + `subject_identity`, the identity is verified (`from_dict`). |
+| `readiness_evidence` | Required, a non-empty list. |
+| `frozen_confirmation`, `calibration_completed`, `calibration_evidence` | As on `QualificationReadySubject`: a new candidate needs completed calibration with evidence. |
+
+Any other key is a usage error (exit 2).
+
+### Tables (schema 1)
+
+| Table | Content |
+|---|---|
+| `subjects` | `subject_identity` (PK) and canonical Subject JSON |
+| `instrument_snapshots` | `snapshot_id` (PK, the payload's content identity) and the payload, stored once |
+| `qualification_runs` | `run_identity` (PK); `qualification_identity`; subject and snapshot FKs; `method_plan_identity`; terminal outcome (`workload_suitability`, `role_qualification`, `termination_reason`/`_stage`); `recorded_at` (UTC); `origin_evidence_locator` |
+| `observations` | `(run_identity, ordinal)` (PK). Per instrument: task, role, outcome, disposition, termination, `result_identity` (NULL when no result was produced), failure, metrics, evidence refs |
+| `adoption_rulings` | the `AdoptionRuling` fields plus `run_identity` and `qualification_identity`, under the composite FK |
+
+### Publish path (BL-157 WO-1-B)
+
+A separate publisher (`method_v2_publish.py`), not the runner's tail. It reads only the terminated scope's own files and never writes them:
+1. `.method-v2-run` (the claim, holding the run id);
+2. `assessment_summary_v2.json`;
+3. `instrument_snapshot.json`;
+4. each referenced `<task>/result.json`, in summary order.
+
+It then makes one `record_run` call.
+
+| Field | Mapping |
+|---|---|
+| `run_identity` | the summary `run_id`, which must equal the claim |
+| Subject | `deployable_config.assessment_only`, whose identity must equal the summary `subject_identity` |
+| Terminal outcome | the summary's `workload_suitability`, `role_qualification` and `termination{reason, stage}`, verbatim |
+| Observations | the instrument rows in order. `failure` = `{error_type?, failure_origin?}`. `result_identity` is checked against the referenced result's subject, task and result identity. |
+| `origin_evidence_locator` | the resolved scope path |
+
+- **Every terminal state that wrote a summary is publishable as written:** COMPLETE, BLOCKED/INCOMPLETE, WORKLOAD_SUITABILITY_FAIL, GATE_INCOMPLETE, STAGE_/SUBJECT_EXHAUSTED.
+- **Subject facts.** These are bound at run start (§8b), never at publish time. `container_identity` in result provenance is still the declaration and is never promoted to an observation.
+- **Retry.** Publishing the same scope again returns `ALREADY_RECORDED`.
+- **`PublishError.kind`:**
+
+| Kind | When | Recorded |
+|---|---|---|
+| `scope_incomplete` | no scope, or no claim, summary or snapshot (a run that never terminated, or a pre-WO-1-B scope) | nothing |
+| `scope_inconsistent` | files disagree: claim vs summary, Subject identity, refs vs rows, missing or mismatching result; or a value outside the closed store contract | nothing |
+| `store_refused` | the store is not usable, or the run is already recorded with other content | nothing |
+
+### Failures (all fail closed)
+
+`AssessmentStoreError` is raised when:
+- there is no path;
+- the store is not OK: missing, empty, needs adoption, needs migration, code too old, or corrupt (integrity or FK check);
+- a run is re-recorded with different content;
+- a ruling is already bound elsewhere, or does not match a run.
+
+`ContractError` is raised when a value lies outside the closed Method-v2 sets in `assessment_db.py`.
+
+**State bracket.** The canonical DB lies under a `data/` directory, so the quality state bracket watches it, and any gate batch that writes it is BLOCKED (`state_drift`). Tests use `tmp_path` stores only.
+
+---
+
+## 8b. Run-start Subject facts (BL-157 WO-1-C)
+
+`subject_probe.probe_subject_facts` runs **once** per run. It runs inside `run_method_v2`, after the claim and before the first engine call, and its result goes into `instrument_snapshot.json`.
+
+There is no re-observation at the end. The V1 before/after `ProvenanceVerdict` is not reused here: an end reading that could not change any Method-v2 outcome would only be an unsigned verdict. Adoption consequences belong to AP-3A.
+
+| Fact | State | Channel / reason |
+|---|---|---|
+| `runtime_version` | OBSERVED when the server answers | The runtime server's own `GET <endpoint scheme://host:port>/version`, JSON `{"version": str}`; `source = "GET <url>"`, `declared` = Subject `runtime_version`. Reasons when UNKNOWN: `probe failed: <Error>: …` (unreachable, refused, bad JSON) or `GET <url> answered without a version string`. |
+| `container_image_id` | OBSERVED when the caller passes `run_method_v2(..., device_agent=DeviceAgentTarget(agent_url, workload_name))` and the agent reports ALIVE | Device Agent `GET /runtime/workload/{name}/observation`, `artifact_id` (the Docker image id), read through `observation.observe_container`; `source = "GET <agent route>"`, `declared` = Subject `container_identity`. Reasons when UNKNOWN: no agent/workload named, no ALIVE image identity, or `probe failed: …`. |
+| `driver_version` | always UNKNOWN | No existing device-agent or router API reports it: agent `/info`, `/health` and the workload observation carry no such field. |
+| `kernel` | always UNKNOWN | Same reason as `driver_version`. `assessment_host.kernel` is this host, not the Subject. |
+
+- **Never alters the run.** A probe failure, or any exception in the probe, becomes the fact's UNKNOWN reason. It never aborts the run, and no probe value reaches an outcome, a task identity or the method plan.
+- **Declared vs observed.** Both values are recorded, and `equal_to_declared` is exact string equality. The Docker image id differs from a tag or repo digest even for the same image, so `false` is a fact, not a verdict.
+- **Determinism.** No observation timestamp enters the snapshot. The source is the channel URL, so identical observations give an identical `snapshot_id`. A different observation moves `qualification_identity`, by design.
+- **Tests.** `tests/test_method_v2_runner.py` makes the server probe fail offline (autouse). `tests/test_subject_probe.py` uses a fake server and agent behind a socket guard.
+
+---
+
 ## 9. Identity invariants
 
 All identities are canonical SHA-256 domain-framed JSON.
@@ -242,35 +375,42 @@ All identities are canonical SHA-256 domain-framed JSON.
 | `task_identity` | task prompt/assets/expected/dimension/version changes |
 | `result_identity` | bound result observation/output/provenance/run changes |
 | Method plan identity | frozen Method-v2 plan constant/shape changes |
+| `snapshot_id` (`assessment-instrument-snapshot-v1`) | any provenance snapshot fact changes |
+| `qualification_identity` (`assessment-db-qualification-v1`) | Subject, plan, snapshot, ordered observations (excluding metrics and evidence refs) or terminal outcome change. Excludes `recorded_at` and paths, so a repeated run gets a new `run_identity` and may share it |
 
 Old evidence is never reinterpreted after task/plan identity movement.
 
 ---
 
-## 10. Legacy V1 surfaces still present
+## 10. V1 qualification path — retired (BL-157 AP-2)
 
-BL-151 did **not** delete V1 persistence/qualification infrastructure.
+Method-v2 + the Assessment store is the single current qualification path (§8a). The V1 path was retired by deletion (PL: delete/replace, never skip, comment, alias or shim).
 
-Retained legacy/current-adoption components include:
+### Deleted modules
 
-- `baseline_store.py` V1 task measurements;
-- `qualification_store.py` JSONL qualification truth + rendered `MODEL_LEDGER.md`;
-- `records.py`, rollup/draw/sweep/depth semantics;
-- legacy portfolio/repeat/draw/sweep/TTCR paths used by existing records and successor work.
+| Module | What it was |
+|---|---|
+| `operator_entry.py` | V1 operator entry (`--baseline`); replaced by `assessment_db_cli qualify` |
+| `runner.py` | V1 portfolio runner, candidate/draw reader, writer of the baseline JSONL (`replace_active_run`) |
+| `baseline_store.py` | V1 task-measurement JSONL store |
+| `qualification_store.py` | V1 qualification JSONL store and its CLI (`ledger`/`legacy`/`collect`) |
+| `rollup.py` | V1 portfolio/draw rollup into `DimensionOutcome` for the V1 record; its only consumers were the runner and the store |
 
-They are not the Method-v2 Fast Qualification contract. Retirement occurs only when their last consumer is removed. BL-152 owns persistence/adoption evolution.
+Removed from `records.py`:
+- `QualificationRecord` and its tier, readiness, test-depth, operator-input, sequential-TTCR and constitutive-field types and helpers;
+- `Verdict`, `DimensionOutcome`, `assessment_run_identity`.
 
-Store invariants retained:
+`records.py` keeps the Method-v2 values (`TaskEvaluation`, `MeasurementObservation`, `CalibrationObservation`, failure/status enums), `AdoptionRuling` (bound to runs by the store) and the context-sweep values.
 
-- active record = last valid record per `subject_identity` by file order;
-- revisions monotone with no gaps/backsteps;
-- writes atomic; reads fail closed;
-- `MODEL_LEDGER.md` is a rendered view, never truth;
-- Assessment never mutates Registry directly — held package-wide by
-  `tests/test_registry_write_boundary.py`, which scans every production module
-  of this package for an import of a Registry write surface or a call to one of
-  the Registry's own declared `RAW_WRITE_METHODS`. A source scan, because the
-  property is "no such code exists" and no behavioural test can establish that.
+### Retained, unconsumed
+
+`context_sweep.py` and its values are kept. They are the only procedure that measures a context ceiling, a capability Method-v2 does not replace (it gates one fixed context). No production code calls the sweep since the V1 record went; whether it is retired or placed (e.g. for adoption context limits) is a PM ruling, not a mechanical V1 cleanup.
+
+### Frozen archive
+
+`baseline/qualification_store_v1.jsonl` (7 records, **4** distinct subjects: ocicek ×3 revisions, unsloth ×2, NVIDIA ×1, ThinkingCap ×1) and `baseline/assessment_baseline_v1.jsonl` (36 records, 6 runs × 6 tasks) stay tracked and byte-identical. No code reads or writes them, and nothing was imported into the store. A leftover `baseline/MODEL_LEDGER.md` is a stale local render and stays gitignored.
+
+The package-wide rule still holds: Assessment never mutates the Registry directly. It is held by `tests/test_registry_write_boundary.py`, a source scan of every production module for a Registry write surface or one of the Registry's `RAW_WRITE_METHODS`.
 
 ---
 

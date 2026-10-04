@@ -440,13 +440,13 @@ def test_the_inventory_identities_are_the_wo12_values():
     literals plus `gpqa_diamond`'s `task_version` and parameter set -- so V2
     rehashes from `sha256:b0823548…` to the value below. The private set does not
     move: no private task changed. `qualification_store_v1.jsonl` holds seven
-    records across five subjects whose `qualification.spec_fingerprints.inventory`
+    records across four subjects whose `qualification.spec_fingerprints.inventory`
     still names `sha256:b0823548…`, and they were deliberately left that way: the
     field records the inventory a measurement was taken under, so re-stamping it
-    to match a later instrument would destroy the only thing it says. Nothing
-    refuses them -- `spec_fingerprints` is shape-validated and never compared
-    against the live inventory -- so they read as what they are, evidence from the
-    0.19 instrument. PL accepted that non-comparability as BL-161 D8.
+    to match a later instrument would destroy the only thing it says. They read
+    as what they are, evidence from the 0.19 instrument; PL accepted that
+    non-comparability as BL-161 D8. Since BL-157 AP-2 no code reads the file at
+    all: it is a byte-frozen V1 archive.
     """
     assert v2_task_inventory().inventory_identity == (
         "sha256:33c19302c9929bccfa39d243a4b2b3174e4c41082ef5c54d4c621ccbfc7bffe5"

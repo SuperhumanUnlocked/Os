@@ -1,0 +1,135 @@
+"""BL-157 AP-2: `qualify`, the single current qualification path (run + publish).
+
+The real `run_method_v2` runs with the fake engine of `test_method_v2_runner`.
+The Subject server probe is offline, and every store is a `tmp_path` database.
+"""
+import json
+
+import pytest
+
+from Gepetto.E3.assessment import assessment_db as db
+from Gepetto.E3.assessment import assessment_db_cli as cli
+from Gepetto.E3.assessment import method_v2_publish as publish
+from Gepetto.E3.assessment import method_v2_runner as runner
+from Gepetto.E3.assessment.tests.test_assessment_db import (  # noqa: F401
+    canonical_store_untouched,
+)
+from Gepetto.E3.assessment.tests.test_method_v2_runner import (  # noqa: F401
+    Clock,
+    Engine,
+    offline_subject_probe,
+)
+from Gepetto.E3.assessment.tests.test_metrics import subject
+
+SECRET = "sk-test-not-a-real-key"
+
+
+@pytest.fixture
+def store(tmp_path):
+    path = tmp_path / "assessment.db"
+    db.migrate(path)
+    return path
+
+
+@pytest.fixture
+def calls(monkeypatch):
+    """`run_method_v2` with the fake engine, recording what qualify passed."""
+    seen = []
+
+    def run(**kwargs):
+        seen.append(kwargs)
+        clock = Clock()
+        return runner.run_method_v2(**kwargs, engine=Engine(clock), clock=clock)
+
+    monkeypatch.setattr(cli, "run_method_v2", run)
+    return seen
+
+
+def subject_file(tmp_path, *, form="create", **extra):
+    values = subject().to_dict()
+    if form == "create":
+        values = {k: v for k, v in values.items() if k not in {"schema_version", "subject_identity"}}
+    data = {"subject": values, "readiness_evidence": ["readiness.json"], "frozen_confirmation": True} | extra
+    path = tmp_path / "subject.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return path
+
+
+def qualify(tmp_path, store, *extra, subject_path=None, scope="scope"):
+    return cli.main(["--db", str(store), "qualify", "--subject", str(subject_path or subject_file(tmp_path)),
+                     "--endpoint", "http://spark:8000/v1", "--scope", str(tmp_path / scope), *extra])
+
+
+@pytest.mark.parametrize("form", ["create", "from_dict"])
+def test_qualify_runs_method_v2_and_publishes_the_run(tmp_path, store, calls, capsys, form):
+    assert qualify(tmp_path, store, subject_path=subject_file(tmp_path, form=form)) == cli.EXIT_OK
+    out = json.loads(capsys.readouterr().out)
+    assert (out["outcome"], out["role_qualification"], out["workload_suitability"]) == (
+        "recorded", "QUALIFIED", "PASS")
+    stored = db.read_run(store, out["run_identity"])
+    assert stored["qualification_identity"] == out["qualification_identity"]
+    assert calls[0]["subject"].subject.subject_identity == subject().subject_identity
+    assert calls[0]["device_agent"] is None and calls[0]["api_key"] is None
+    assert cli.main(["--db", str(store), "publish", "--scope", str(tmp_path / "scope")]) == cli.EXIT_OK
+    assert json.loads(capsys.readouterr().out)["outcome"] == "already_recorded"
+
+
+def test_qualify_passes_the_device_agent_and_reads_the_key_only_from_the_environment(
+        tmp_path, store, calls, monkeypatch):
+    monkeypatch.setenv("SPARK_KEY", SECRET)
+    assert qualify(tmp_path, store, "--agent-url", "http://spark:8080", "--workload", "vllm-qwen",
+                   "--api-key-env", "SPARK_KEY") == cli.EXIT_OK
+    assert calls[0]["device_agent"] == runner.DeviceAgentTarget("http://spark:8080", "vllm-qwen")
+    assert calls[0]["api_key"] == SECRET
+    written = [p.read_bytes() for p in (tmp_path / "scope").rglob("*") if p.is_file()]
+    assert written and all(SECRET.encode() not in data for data in written)
+
+
+@pytest.mark.parametrize("damage", [
+    lambda path: path.write_text("{", encoding="utf-8"),
+    lambda path: path.write_text(json.dumps({"subject": {}}), encoding="utf-8"),
+    lambda path: path.write_text(json.dumps(json.loads(path.read_text()) | {"api_key": SECRET}),
+                                 encoding="utf-8"),
+    lambda path: path.write_text(json.dumps(json.loads(path.read_text()) | {"frozen_confirmation": False}),
+                                 encoding="utf-8"),
+])
+def test_an_invalid_subject_file_is_usage_and_runs_nothing(tmp_path, store, calls, damage):
+    path = subject_file(tmp_path)
+    damage(path)
+    assert qualify(tmp_path, store, subject_path=path) == cli.EXIT_USAGE
+    assert calls == [] and not (tmp_path / "scope").exists()
+
+
+@pytest.mark.parametrize("extra", [
+    ("--agent-url", "http://spark:8080"),
+    ("--workload", "vllm-qwen"),
+    ("--api-key-env", "GEPETTO_TEST_UNSET_KEY"),
+])
+def test_incomplete_operator_arguments_are_usage(tmp_path, store, calls, extra):
+    assert qualify(tmp_path, store, *extra) == cli.EXIT_USAGE
+    assert calls == []
+
+
+def test_an_unusable_store_is_refused_before_the_run(tmp_path, calls):
+    assert qualify(tmp_path, tmp_path / "unmigrated.db") == cli.EXIT_REFUSED
+    assert calls == [] and not (tmp_path / "unmigrated.db").exists()
+
+
+def test_a_run_that_does_not_terminate_publishes_nothing(tmp_path, store, calls, capsys):
+    assert qualify(tmp_path, store) == cli.EXIT_OK
+    capsys.readouterr()
+    assert qualify(tmp_path, store) == cli.EXIT_RUN_FAILED  # the scope already holds a run
+    assert "run failed" in capsys.readouterr().err
+    assert len(calls) == 2
+
+
+def test_a_publish_refusal_keeps_the_scope_for_a_retry(tmp_path, store, calls, monkeypatch, capsys):
+    def refuse(**kwargs):
+        raise publish.PublishError(publish.PublishFailure.STORE_REFUSED, "locked")
+
+    monkeypatch.setattr(cli, "publish_method_v2_run", refuse)
+    assert qualify(tmp_path, store) == cli.EXIT_REFUSED
+    assert "store_refused" in capsys.readouterr().err
+    monkeypatch.undo()
+    assert cli.main(["--db", str(store), "publish", "--scope", str(tmp_path / "scope")]) == cli.EXIT_OK
+    assert json.loads(capsys.readouterr().out)["outcome"] == "recorded"
