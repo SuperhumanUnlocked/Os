@@ -35,8 +35,9 @@ import logging
 import os
 import shutil
 import sqlite3
+import tempfile
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from enum import StrEnum
 from pathlib import Path
@@ -51,7 +52,11 @@ from Gepetto.persistence._db import (
 from Gepetto.persistence.identity import stamp_identity, verify_identity
 from Gepetto.persistence.resilience_policy import BootDecision, ResiliencePolicy
 from Gepetto.persistence.runner import MigrationRunner
-from Gepetto.persistence.snapshot import list_snapshots
+from Gepetto.persistence.snapshot import (
+    SnapshotError,
+    list_snapshots,
+    snapshot_database,
+)
 from Gepetto.persistence.startup_integrity import (
     IntegrityCategory,
     StartupIntegrityResult,
@@ -751,4 +756,266 @@ def recover_database(
     plan = plan_recovery(result, context.capability)
     return execute_recovery_plan(
         plan, context, policy, now=now, reset_breaker=reset_breaker,
+    )
+
+
+# ==========================================================================
+# Operator restore: one named snapshot, any direction (BL-165 AP-7, F165-02)
+# ==========================================================================
+#
+# ``recover_database`` restores only what the CODE expects (the exact-version
+# rule) and only for a damaged DB; it never rolls a healthy DB back. Rolling a
+# forward migration back means putting a NAMED older snapshot in place while
+# the DB is healthy -- an operator decision, so it is this explicit entry and
+# never part of the automat. It runs the same restore mechanic
+# (``_safe_replace``) after its own gates, and it never migrates.
+
+_SQLITE_HEADER = b"SQLite format 3\x00"
+_SIDECAR_SUFFIXES = ("-wal", "-shm")
+PRE_RESTORE_TAG = "pre_restore"
+
+
+class RestoreRefused(RuntimeError):
+    """A restore was refused before anything was written."""
+
+
+@dataclass(frozen=True)
+class RestoreReport:
+    """What ``restore_from_snapshot`` checked and did.
+
+    ``validations`` lists every gate that passed, in order. On a dry run
+    nothing was written: ``pre_restore_snapshot``, ``preserved`` and
+    ``final_version`` are ``None``, ``sidecars_removed`` lists the sidecars a
+    real run would remove.
+    """
+    db_name: str
+    db_path: Path
+    snapshot: Path
+    snapshot_version: int
+    live_version: int | None
+    downgrade: bool
+    dry_run: bool
+    actor: str
+    validations: tuple[str, ...]
+    sidecars_removed: tuple[str, ...]
+    pre_restore_snapshot: Path | None = None
+    preserved: Path | None = None
+    final_version: int | None = None
+
+
+def _resolve_spec(db: "str | Path", registry):
+    """The registry entry for a DB name, or for the path one names."""
+    if isinstance(db, str) and db in registry:
+        return registry[db]
+    wanted = Path(db).resolve()
+    for name in registry:
+        spec = registry[name]
+        if Path(spec.db_path).resolve() == wanted:
+            return spec
+    raise RestoreRefused(f"{db!r} is not a registered database")
+
+
+def _sidecars(db_path: Path) -> list[Path]:
+    return [
+        db_path.with_name(db_path.name + suffix)
+        for suffix in _SIDECAR_SUFFIXES
+        if db_path.with_name(db_path.name + suffix).exists()
+    ]
+
+
+def _held_by_a_process(path: Path) -> bool:
+    """Whether any process has ``path`` open (Windows) or holds an SQLite lock
+    on it (every platform).
+
+    Windows: an exclusive ``CreateFileW`` (share mode 0) fails with a sharing
+    violation while ANY handle is open -- an idle SQLite connection included.
+    It opens no SQLite connection, so it cannot fold a WAL into the file. The
+    caller holds no handle at probe time, so a violation is someone else.
+    Elsewhere: ``BEGIN EXCLUSIVE`` without a busy timeout fails while another
+    connection reads or writes; a POSIX process holding an idle connection
+    takes no lock and is not detected.
+    """
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        create = kernel32.CreateFileW
+        create.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                           wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD,
+                           wintypes.HANDLE]
+        create.restype = wintypes.HANDLE
+        generic_read, open_existing, sharing_violation = 0x80000000, 3, 32
+        handle = create(str(path), generic_read, 0, None, open_existing, 0, None)
+        if handle in (None, wintypes.HANDLE(-1).value):
+            return ctypes.get_last_error() == sharing_violation
+        kernel32.CloseHandle(handle)
+        return False
+    if path.name.endswith(_SIDECAR_SUFFIXES):
+        return False
+    try:
+        conn = sqlite3.connect(str(path), timeout=0, isolation_level=None)
+        try:
+            conn.execute("BEGIN EXCLUSIVE")
+            conn.execute("ROLLBACK")
+        finally:
+            conn.close()
+    except sqlite3.OperationalError:
+        return True
+    except sqlite3.DatabaseError:
+        return False  # not a database: no SQLite lock to hold
+    return False
+
+
+def _read_version(path: Path) -> tuple[list, int | None]:
+    with closing(connect_read(path)) as conn:
+        rows = conn.execute("PRAGMA integrity_check").fetchall()
+        return rows, applied_schema_version(conn)
+
+
+def _live_version(db_path: Path, scratch: Path) -> int | None:
+    """The live DB's schema version, read from a copy of the file and its
+    ``-wal``: opening the live file would fold and delete that WAL on close
+    -- a write, before the lock probe and on a dry run. ``None`` when the
+    copy does not read as a versioned database."""
+    scratch.mkdir()
+    copy = scratch / db_path.name
+    try:
+        shutil.copy2(db_path, copy)
+        wal = db_path.with_name(db_path.name + "-wal")
+        if wal.exists():
+            shutil.copy2(wal, copy.with_name(copy.name + "-wal"))
+        return _read_version(copy)[1]
+    except (OSError, sqlite3.DatabaseError):
+        return None
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+def restore_from_snapshot(
+    db: "str | Path",
+    snapshot_path: str | Path,
+    *,
+    actor: str,
+    registry,
+    allow_downgrade: bool = False,
+    dry_run: bool = False,
+    now: datetime | None = None,
+) -> RestoreReport:
+    """Put a named snapshot in place of a registered DB (operator rollback).
+
+    ``db`` is a name in ``registry`` (the ``db_registry`` mapping the caller
+    holds -- the CLI passes ``DEFAULT_DB_REGISTRY``) or the path of one of its
+    DBs. Gates, all before any write:
+    the snapshot is a file with the SQLite header, passes ``integrity_check``,
+    carries a readable schema version and the DB's L0 identity (role/owner);
+    it is not older than the live DB unless ``allow_downgrade``; no process
+    holds the DB or its sidecars. Then: a verified ``pre_restore`` snapshot of
+    the live DB, the ``-wal``/``-shm`` sidecars folded and removed (the WAL
+    of the old file must not replay into the restored one), ``_safe_replace``
+    (raw ``.pre-recover`` copy, staged copy revalidated, atomic replace,
+    sidecars dropped, target re-verified), and a final read of integrity and
+    version. Never migrates. Raises ``RestoreRefused`` when a gate fails
+    (nothing written) and ``RecoveryMechanicError`` when a write step fails
+    (the live state was saved first).
+    """
+    if not actor or not actor.strip():
+        raise RestoreRefused("an actor is required")
+    now = now or datetime.now(timezone.utc)
+    spec = _resolve_spec(db, registry)
+    db_path = Path(spec.db_path)
+    snapshot = Path(snapshot_path)
+    passed: list[str] = [f"registered database {spec.name!r} ({db_path})"]
+
+    # --- the snapshot ----------------------------------------------------
+    if not snapshot.is_file():
+        raise RestoreRefused(f"snapshot {snapshot} is not a file")
+    if snapshot.resolve() == db_path.resolve():
+        raise RestoreRefused("the snapshot is the live database itself")
+    with open(snapshot, "rb") as fh:
+        if fh.read(len(_SQLITE_HEADER)) != _SQLITE_HEADER:
+            raise RestoreRefused(f"snapshot {snapshot.name} has no SQLite header")
+    passed.append("snapshot SQLite header")
+    try:
+        rows, snap_version = _read_version(snapshot)
+    except sqlite3.DatabaseError as e:
+        raise RestoreRefused(f"snapshot {snapshot.name} is not readable: {e}") from e
+    if rows != [("ok",)]:
+        raise RestoreRefused(
+            f"snapshot integrity_check failed: {'; '.join(str(r[0]) for r in rows[:5])}")
+    passed.append("snapshot integrity_check ok")
+    if snap_version is None:
+        raise RestoreRefused(f"snapshot {snapshot.name} carries no schema version")
+    passed.append(f"snapshot schema version {snap_version}")
+    identity = verify_identity(
+        snapshot, expected_role=spec.db_role, expected_owner=spec.schema_owner)
+    if not identity.ok:
+        raise RestoreRefused(
+            f"snapshot is not a {spec.db_role}/{spec.schema_owner} database "
+            f"({identity.state.value}: {identity.reason})")
+    passed.append(f"snapshot identity {spec.db_role}/{spec.schema_owner}")
+
+    # --- the live DB -----------------------------------------------------
+    sidecars = _sidecars(db_path)  # before anything opens the DB
+    live_exists = db_path.exists() and db_path.stat().st_size > 0
+    live_version = None
+    if live_exists:
+        with tempfile.TemporaryDirectory(prefix="restore-probe-") as tmp:
+            live_version = _live_version(db_path, Path(tmp) / "live")
+    downgrade = live_version is not None and snap_version < live_version
+    if downgrade and not allow_downgrade:
+        raise RestoreRefused(
+            f"snapshot v{snap_version} is older than the live DB v{live_version}; "
+            "a downgrade needs allow_downgrade")
+    passed.append(
+        f"direction v{live_version} -> v{snap_version}"
+        + (" (downgrade allowed)" if downgrade else ""))
+
+    for path in [db_path, *sidecars]:
+        if path.exists() and _held_by_a_process(path):
+            raise RestoreRefused(f"{path.name} is held by a running process; stop it first")
+    passed.append("no process holds the database")
+
+    planned = RestoreReport(
+        db_name=spec.name, db_path=db_path, snapshot=snapshot,
+        snapshot_version=snap_version, live_version=live_version,
+        downgrade=downgrade, dry_run=True, actor=actor.strip(),
+        validations=tuple(passed), sidecars_removed=tuple(p.name for p in sidecars),
+    )
+    if dry_run:
+        return planned
+
+    # --- write: preserve, clear the sidecars, replace, verify ------------
+    pre_restore = None
+    if live_exists:
+        try:
+            pre_restore = snapshot_database(
+                db_path, db_path.parent / "snapshots",
+                tag=PRE_RESTORE_TAG, schema_version=live_version)
+        except SnapshotError as e:
+            raise RestoreRefused(
+                f"no pre-restore snapshot of the live DB ({e}); use `recover` "
+                "for a damaged database") from e
+    if not checkpoint_wal(db_path):
+        raise RestoreRefused("the live WAL could not be folded; a reader still holds it")
+    remove_wal_sidecars(db_path)
+    left = _sidecars(db_path)
+    if left:
+        raise RestoreRefused(f"sidecars could not be removed: {[p.name for p in left]}")
+
+    logger.warning(
+        "restore %s from %s (v%s -> v%s) by %s", spec.name, snapshot.name,
+        live_version, snap_version, actor.strip())
+    preserved = _safe_replace(
+        db_path, snapshot, corruption=False, expected_version=snap_version,
+        expected_role=spec.db_role, expected_owner=spec.schema_owner, now=now,
+    )
+    rows, final_version = _read_version(db_path)
+    if rows != [("ok",)] or final_version != snap_version:
+        raise RecoveryMechanicError(
+            f"restored DB failed its final check (integrity {rows[:1]}, "
+            f"version {final_version})")
+    return replace(
+        planned, dry_run=False, pre_restore_snapshot=pre_restore,
+        preserved=preserved, final_version=final_version,
     )

@@ -18,10 +18,10 @@ Rehearsal: the real directory -> version 7, ``grants`` backfilled from the
 two flags, both flag columns gone. Drill (the cutover rollback): snapshot ->
 migrate to 7 -> under the rolled-back code's expectation (version 6, source
 back at the pre-AP-3 commit) ``recover_database`` routes the newer schema to
-MIGRATE and does not restore -> roll back through the recovery module's own
-restore path (``scan_restore_candidates`` / ``first_valid`` /
-``_safe_replace``, exactly what ``recover_database`` runs for a restore
-class) -> ``recover_database`` again classifies the DB OK. The schema-6 side
+MIGRATE and does not restore -> roll back through the public operator entry
+``restore_from_snapshot(..., allow_downgrade=True)`` (the CLI's ``restore``;
+it runs ``_safe_replace``, the mechanic ``recover_database`` restores with)
+-> ``recover_database`` again classifies the DB OK. The schema-6 side
 is read through SQL (the ``Client`` model is schema 7); the migrated side is
 also read through ``MKStore``.
 """
@@ -31,7 +31,6 @@ import dataclasses
 import json
 import shutil
 from contextlib import closing
-from datetime import datetime, timezone
 from pathlib import Path
 
 from Gepetto.EC.contracts.capability_manifest import MANIFEST
@@ -58,10 +57,8 @@ from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY, expected_versio
 from Gepetto.persistence.identity import IdentityState, stamp_identity, verify_identity
 from Gepetto.persistence.recovery import (
     RecoveryAction,
-    _safe_replace,
-    first_valid,
     recover_database,
-    scan_restore_candidates,
+    restore_from_snapshot,
 )
 from Gepetto.persistence.resilience_policy import load_resilience_policy
 from Gepetto.persistence.runner import MigrationRunner
@@ -269,19 +266,15 @@ def test_drill_snapshot_migrate_recover(tmp_path):
     assert refused.action_taken is RecoveryAction.MIGRATE and not refused.success
     assert schema_version(db) == 7
 
-    # Roll back through the recovery module's restore path.
-    candidates = scan_restore_candidates(
-        context.snapshot_dir, db.stem, expected_version=context.expected_version,
-        expected_role=context.db_role, expected_owner=context.schema_owner,
+    # Roll back through the public operator entry (CLI `restore`).
+    report = restore_from_snapshot(
+        "governance", snap, actor="test:drill", registry={"governance": spec},
+        allow_downgrade=True,
     )
-    chosen = first_valid(candidates)
-    assert chosen is not None and chosen.path == snap
-    preserved = _safe_replace(
-        db, chosen.path, corruption=False, expected_version=context.expected_version,
-        expected_role=context.db_role, expected_owner=context.schema_owner,
-        now=datetime.now(timezone.utc),
-    )
-    assert preserved is not None and schema_version(preserved) == 7
+    assert (report.live_version, report.final_version, report.downgrade) == (7, 6, True)
+    assert report.preserved is not None and schema_version(report.preserved) == 7
+    assert report.pre_restore_snapshot is not None
+    assert schema_version(report.pre_restore_snapshot) == 7
 
     healthy = recover_database(context, policy)
     assert healthy.action_taken is RecoveryAction.NONE and healthy.success

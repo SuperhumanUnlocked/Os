@@ -8579,6 +8579,7 @@
     "Gepetto/persistence/tests/test_preflight.py",
     "Gepetto/persistence/tests/test_recovery.py",
     "Gepetto/persistence/tests/test_resilience_policy.py",
+    "Gepetto/persistence/tests/test_restore.py",
     "Gepetto/persistence/tests/test_runner.py",
     "Gepetto/persistence/tests/test_seed.py",
     "Gepetto/persistence/tests/test_seed_validation.py",
@@ -8863,6 +8864,7 @@
     "Gepetto/persistence/tests/test_preflight.py",
     "Gepetto/persistence/tests/test_recovery.py",
     "Gepetto/persistence/tests/test_resilience_policy.py",
+    "Gepetto/persistence/tests/test_restore.py",
     "Gepetto/persistence/tests/test_runner.py",
     "Gepetto/persistence/tests/test_seed.py",
     "Gepetto/persistence/tests/test_seed_validation.py",
@@ -8919,6 +8921,7 @@
    "tests": [
     "Gepetto/Epoptis/dependency_reporting/tests/test_runtime_context.py",
     "Gepetto/MK/governance/tests/test_import_guard.py",
+    "Gepetto/persistence/tests/test_restore.py",
     "Gepetto/persistence/tests/test_sqlite_floor_and_wal.py"
    ]
   },
@@ -8991,6 +8994,7 @@
     "Gepetto/persistence/tests/test_preflight.py",
     "Gepetto/persistence/tests/test_recovery.py",
     "Gepetto/persistence/tests/test_resilience_policy.py",
+    "Gepetto/persistence/tests/test_restore.py",
     "Gepetto/persistence/tests/test_semantic_export_gate.py",
     "Gepetto/persistence/tests/test_snapshot.py"
    ]
@@ -9017,6 +9021,7 @@
     "Gepetto/persistence/tests/test_db_registry_guard.py",
     "Gepetto/persistence/tests/test_preflight.py",
     "Gepetto/persistence/tests/test_recovery.py",
+    "Gepetto/persistence/tests/test_restore.py",
     "Gepetto/persistence/tests/test_semantic_export_gate.py",
     "Gepetto/persistence/tests/test_snapshot.py",
     "Gepetto/persistence/tests/test_state_root.py"
@@ -9042,6 +9047,7 @@
     "Gepetto/persistence/tests/test_identity.py",
     "Gepetto/persistence/tests/test_preflight.py",
     "Gepetto/persistence/tests/test_recovery.py",
+    "Gepetto/persistence/tests/test_restore.py",
     "Gepetto/persistence/tests/test_semantic_export_gate.py",
     "Gepetto/persistence/tests/test_snapshot.py",
     "Gepetto/persistence/tests/test_startup_integrity.py"
@@ -9055,7 +9061,8 @@
    "tests": [
     "Gepetto/MK/governance/tests/test_migration_007_rehearsal.py",
     "Gepetto/persistence/tests/test_boot_semantic_emission.py",
-    "Gepetto/persistence/tests/test_recovery.py"
+    "Gepetto/persistence/tests/test_recovery.py",
+    "Gepetto/persistence/tests/test_restore.py"
    ]
   },
   "Gepetto/persistence/resilience_policy.py": {
@@ -9109,6 +9116,7 @@
     "Gepetto/persistence/tests/test_cli.py",
     "Gepetto/persistence/tests/test_preflight.py",
     "Gepetto/persistence/tests/test_recovery.py",
+    "Gepetto/persistence/tests/test_restore.py",
     "Gepetto/persistence/tests/test_runner.py",
     "Gepetto/persistence/tests/test_seed.py",
     "Gepetto/persistence/tests/test_snapshot.py",
@@ -9155,6 +9163,7 @@
     "Gepetto/MK/governance/tests/test_migration_007_rehearsal.py",
     "Gepetto/persistence/tests/test_preflight.py",
     "Gepetto/persistence/tests/test_recovery.py",
+    "Gepetto/persistence/tests/test_restore.py",
     "Gepetto/persistence/tests/test_snapshot.py"
    ]
   },
@@ -9259,6 +9268,11 @@
    "tests": []
   },
   "Gepetto/persistence/tests/test_resilience_policy.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
+  "Gepetto/persistence/tests/test_restore.py": {
    "production": [],
    "providers": [],
    "tests": []
@@ -10100,6 +10114,7 @@
      "Gepetto/persistence/tests/test_preflight.py",
      "Gepetto/persistence/tests/test_recovery.py",
      "Gepetto/persistence/tests/test_resilience_policy.py",
+     "Gepetto/persistence/tests/test_restore.py",
      "Gepetto/persistence/tests/test_runner.py",
      "Gepetto/persistence/tests/test_seed.py",
      "Gepetto/persistence/tests/test_snapshot.py",
