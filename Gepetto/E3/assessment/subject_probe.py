@@ -7,7 +7,10 @@ or stays explicitly UNKNOWN with a concrete reason:
 |---|---|
 | `runtime_version` | The runtime server's own `GET <endpoint root>/version`, on the endpoint the run talks to anyway. |
 | `container_image_id` | The Device Agent's `GET /runtime/workload/{name}/observation`, field `artifact_id`, through `observation.observe_container`. Only when the caller names the agent and the workload. |
-| `driver_version`, `kernel` | None. No existing device-agent or router API returns them, and adding one is outside Assessment. |
+| `driver_version`, `kernel` | The same observation response, `host_facts.<fact>` (agent 1.0.12+). The agent's own unavailable reason becomes the UNKNOWN reason; an older agent sends no `host_facts` at all. |
+
+The three device facts come from ONE observation read: what the image was and
+what the host ran are then one instant's answer, not two.
 
 **A probe never aborts or alters a run.** Every failure becomes UNKNOWN with the
 failure as its reason.
@@ -27,14 +30,15 @@ from typing import Any, Callable, Mapping
 from urllib.parse import urlsplit, urlunsplit
 from urllib.request import Request, urlopen
 
+from . import observation
 from .contracts import AssessmentSubject
-from .observation import observe_container
 
 _TIMEOUT_SECONDS = 5.0
 _RESPONSE_LIMIT = 64 * 1024
-NO_DEVICE_CHANNEL = (
-    "no existing device-agent or router API reports it (agent /info, /health and "
-    "the workload observation carry no such field)"
+HOST_FACTS = ("driver_version", "kernel")
+NO_HOST_FACTS = (
+    "the device agent's workload observation carries no host_facts "
+    "(an agent older than 1.0.12)"
 )
 
 
@@ -82,22 +86,53 @@ def _runtime_version(endpoint: str, subject: AssessmentSubject, api_key: str | N
     return {"value": version, "source": f"GET {url}", "declared": subject.runtime_version}
 
 
-def _container_image(endpoint: str, subject: AssessmentSubject, run_id: str,
-                     device_agent: DeviceAgentTarget | None, observation_reader: Any) -> dict[str, Any]:
+def _host_fact(name: str, url: str, host: Any) -> dict[str, Any]:
+    """One `host_facts` entry: OBSERVED only with a value and no agent reason."""
+    if not isinstance(host, Mapping):
+        return {"reason": NO_HOST_FACTS}
+    fact = host.get(name)
+    if not isinstance(fact, Mapping):
+        return {"reason": f"the device agent's host_facts carry no {name}"}
+    value, reason = fact.get("value"), fact.get("unavailable_reason")
+    if isinstance(reason, str) and reason.strip():
+        return {"reason": f"the device agent could not read it: {reason}"}
+    if not isinstance(value, str) or not value.strip():
+        return {"reason": f"the device agent reported {name} without a value or a reason"}
+    return {"value": value, "source": f"GET {url} host_facts.{name}"}
+
+
+def _device_facts(endpoint: str, subject: AssessmentSubject, run_id: str,
+                  device_agent: DeviceAgentTarget | None, observation_reader: Any) -> dict[str, dict[str, Any]]:
+    names = ("container_image_id", *HOST_FACTS)
     if device_agent is None:
-        return {"reason": "no device agent and workload were named for this run"}
+        return {name: {"reason": "no device agent and workload were named for this run"} for name in names}
+    read: dict[str, Any] = {}
+
+    def capture(**kwargs: Any) -> Any:
+        reader = observation_reader or observation.read_observation_payload
+        read["url"], read["payload"] = reader(**kwargs)
+        return read["url"], read["payload"]
+
     try:
-        seen = observe_container(
+        seen = observation.observe_container(
             agent_url=device_agent.agent_url, workload_name=device_agent.workload_name,
-            target_endpoint=endpoint, run_binding=run_id, payload_reader=observation_reader,
+            target_endpoint=endpoint, run_binding=run_id, payload_reader=capture,
         )
     except Exception as error:
-        return _failed(error)
-    if seen is None:
-        return {"reason": f"the device agent reports no ALIVE image identity for workload "
-                          f"{device_agent.workload_name!r}"}
-    return {"value": seen.image_id, "source": f"GET {seen.source_route}",
-            "declared": subject.container_identity}
+        if "payload" not in read:
+            return {name: _failed(error) for name in names}
+        seen = error
+    facts = {name: _host_fact(name, read["url"], read["payload"].get("host_facts")) for name in HOST_FACTS}
+    if isinstance(seen, Exception):
+        facts["container_image_id"] = _failed(seen)
+    elif seen is None:
+        facts["container_image_id"] = {
+            "reason": f"the device agent reports no ALIVE image identity for workload "
+                      f"{device_agent.workload_name!r}"}
+    else:
+        facts["container_image_id"] = {"value": seen.image_id, "source": f"GET {seen.source_route}",
+                                       "declared": subject.container_identity}
+    return facts
 
 
 def probe_subject_facts(
@@ -113,7 +148,5 @@ def probe_subject_facts(
     """One reading per fact, in `provenance_snapshot._subject_facts` shapes."""
     return {
         "runtime_version": _runtime_version(endpoint, subject, api_key, get_json or _get_json),
-        "container_image_id": _container_image(endpoint, subject, run_id, device_agent, observation_reader),
-        "driver_version": {"reason": NO_DEVICE_CHANNEL},
-        "kernel": {"reason": NO_DEVICE_CHANNEL},
+        **_device_facts(endpoint, subject, run_id, device_agent, observation_reader),
     }

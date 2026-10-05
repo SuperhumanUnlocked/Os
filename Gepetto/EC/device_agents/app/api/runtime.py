@@ -14,7 +14,8 @@
 # Summary: >
 #   Local runtime executor endpoints: exec-script (profile scripts),
 #   container status (docker inspect), typed workload observation
-#   (BL-143 RuntimeObservation), Ollama lifecycle + discovery.
+#   (BL-143 RuntimeObservation, with host driver/kernel facts),
+#   Ollama lifecycle + discovery.
 #   Agent is NOT in the inference path — lifecycle/discovery only.
 # DocID: "da-runtime-001"
 # Visibility: "Visible"
@@ -58,7 +59,7 @@ from ..core.models import (
     OllamaStatusResponse,
     RuntimeObservation,
 )
-from ..platform.linux import container_inspector, service_manager
+from ..platform.linux import container_inspector, host_facts, service_manager
 
 logger = logging.getLogger("spark-agent.api.runtime")
 
@@ -162,9 +163,14 @@ async def observe_workload(name: str) -> RuntimeObservation:
     Always HTTP 200 — the adapter is total, and an inability to observe is
     reported inside the contract as INDETERMINATE rather than as an HTTP error,
     so the caller parses one shape instead of two.
+
+    The host facts (driver, kernel) ride along whatever the verdict: they
+    describe the host, not the workload. They were read once, at agent start;
+    this route reports that reading and never waits for one.
     """
     # IC-4: offloaded to a thread; the docker touchpoint stays behind the seam.
-    return await asyncio.to_thread(container_inspector.observe_container, name)
+    observation = await asyncio.to_thread(container_inspector.observe_container, name)
+    return observation.model_copy(update={"host_facts": host_facts.current_host_facts()})
 
 
 # --- Ollama endpoints ---

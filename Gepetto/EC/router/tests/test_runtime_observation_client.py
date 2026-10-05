@@ -9,6 +9,8 @@ from Gepetto.EC.router.core import _observation
 from Gepetto.EC.router.core._health import is_container_running
 from Gepetto.EC.router.core._observation import (
     OBSERVATION_PATH,
+    HostFact,
+    HostFacts,
     PhysicalEvidence,
     PresenceState,
     ReadinessState,
@@ -275,6 +277,47 @@ async def test_agent_1_0_8_payload_still_observes_alive():
     assert obs.artifact_id is None
 
 
+_HOST_FACTS = {
+    "driver_version": {"value": "580.95.05", "source": "nvidia-smi", "unavailable_reason": None},
+    "kernel": {"value": None, "source": "uname -r", "unavailable_reason": "uname failed"},
+}
+
+
+@pytest.mark.asyncio
+async def test_agent_1_0_12_payload_carries_the_host_facts():
+    payload = _payload("ALIVE", ID_A, artifact_id=ART_A) | {"host_facts": _HOST_FACTS}
+    with _agent_returns(payload):
+        obs = await observe_runtime(AGENT, NAME)
+
+    assert (obs.presence, obs.instance_id, obs.artifact_id) == (PresenceState.ALIVE, ID_A, ART_A)
+    assert obs.host_facts.model_dump() == _HOST_FACTS
+
+
+@pytest.mark.asyncio
+async def test_agent_1_0_11_payload_without_host_facts_still_observes_alive():
+    """An older agent omits host_facts; both read as unavailable and nothing
+    about the workload verdict moves."""
+    with _agent_returns(_payload("ALIVE", ID_A, artifact_id=ART_A)):
+        obs = await observe_runtime(AGENT, NAME)
+
+    assert (obs.presence, obs.instance_id, obs.artifact_id) == (PresenceState.ALIVE, ID_A, ART_A)
+    for fact in (obs.host_facts.driver_version, obs.host_facts.kernel):
+        assert (fact.value, fact.unavailable_reason) == (None, "no value was reported")
+
+
+@pytest.mark.asyncio
+async def test_a_host_fact_value_without_its_source_is_not_observed():
+    payload = _payload("ABSENT") | {"host_facts": {"kernel": {"value": "6.11"}}}
+    with _agent_returns(payload):
+        obs = await observe_runtime(AGENT, NAME)
+
+    assert obs.presence is PresenceState.ABSENT
+    assert obs.host_facts.kernel.value is None
+    assert obs.host_facts.kernel.unavailable_reason == (
+        "a value without its source is not an observation"
+    )
+
+
 @pytest.mark.asyncio
 async def test_agent_sending_a_blank_artifact_identity_is_indeterminate():
     """Omitting the field is an older agent; sending it empty is a claim the
@@ -341,9 +384,11 @@ def test_router_mirror_matches_the_agent_contract_shape():
     and enum values must not drift apart."""
     assert set(RuntimeObservation.model_fields) == {
         "workload_name", "instance_id", "artifact_id", "presence", "readiness",
-        "physical_evidence", "observed_at",
+        "physical_evidence", "host_facts", "observed_at",
     }
     assert set(PhysicalEvidence.model_fields) == {"facts", "diagnostic"}
+    assert set(HostFacts.model_fields) == {"driver_version", "kernel"}
+    assert set(HostFact.model_fields) == {"value", "source", "unavailable_reason"}
     assert {s.value for s in PresenceState} == {"ALIVE", "ABSENT", "INDETERMINATE"}
     assert {s.value for s in ReadinessState} == {"READY", "NOT_READY", "INDETERMINATE"}
 
@@ -440,6 +485,16 @@ def test_the_router_mirror_is_field_for_field_the_agent_contract():
         "PhysicalEvidence drifted: Agent "
         f"{sorted(agent_evidence)} vs Router {sorted(router_evidence)}"
     )
+
+    for mirror in (HostFacts, HostFact):
+        agent_model = getattr(agent, mirror.__name__)
+        assert {
+            name: _type_name(field.annotation)
+            for name, field in agent_model.model_fields.items()
+        } == {
+            name: _type_name(field.annotation)
+            for name, field in mirror.model_fields.items()
+        }, f"{mirror.__name__} drifted between the Agent and the Router mirror"
 
 
 @pytest.mark.parametrize("enum_name", ["PresenceState", "ReadinessState"])

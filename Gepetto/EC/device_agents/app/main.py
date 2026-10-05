@@ -44,6 +44,7 @@ from .core.agent_info import gather_info
 from .core.models import HealthResponse, InfoResponse
 from .core.spec_loader import get_specs_path, list_available_specs
 from .loop_guard import assert_loop_safe
+from .platform.linux import host_facts
 
 # Configure logging
 logging.basicConfig(
@@ -67,6 +68,9 @@ async def lifespan(app):
     logger.info(f"Specs directory: {get_specs_path()}")
     logger.info(f"Available specs: {specs}")
     assert_loop_safe(asyncio.get_running_loop())
+    # Driver and kernel change only with a reboot: read once, off the request
+    # path, so the workload observation never waits for nvidia-smi.
+    host_facts.start_reading()
     yield
     logger.info("Spark-Agent shutting down")
 

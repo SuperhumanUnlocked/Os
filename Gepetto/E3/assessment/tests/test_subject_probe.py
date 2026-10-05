@@ -25,6 +25,14 @@ from Gepetto.E3.assessment.tests.test_metrics import subject
 ENDPOINT = "http://spark:8000/v1"
 AGENT = subject_probe.DeviceAgentTarget("http://spark:8080", "vllm-qwen")
 IMAGE = "sha256:" + "9" * 64
+OBSERVATION_URL = "http://spark:8080/runtime/workload/vllm-qwen/observation"
+DRIVER = "580.95.05"
+KERNEL = "6.17.0-1014-nvidia"
+HOST = {
+    "driver_version": {"value": DRIVER, "source": "nvidia-smi", "unavailable_reason": None},
+    "kernel": {"value": KERNEL, "source": "uname -r", "unavailable_reason": None},
+}
+OLD_AGENT = object()  # an agent older than 1.0.12 sends no host_facts key at all
 
 
 @pytest.fixture(autouse=True)
@@ -49,13 +57,20 @@ def server(version="0.11.0"):
     return get_json
 
 
-def agent(presence="ALIVE", image=IMAGE, error=None):
+def agent(presence="ALIVE", image=IMAGE, error=None, host=HOST, observed_at="2026-10-04T12:00:00+00:00"):
+    calls = []
+
     def reader(*, agent_url, workload_name, timeout):
+        calls.append(workload_name)
         if error is not None:
             raise error
         url = agent_url + observation.OBSERVATION_PATH.format(name=workload_name)
-        return url, {"workload_name": workload_name, "presence": presence, "instance_id": "c-1",
-                     "artifact_id": image, "observed_at": "2026-10-04T12:00:00+00:00"}
+        payload = {"workload_name": workload_name, "presence": presence, "instance_id": "c-1",
+                   "artifact_id": image, "observed_at": observed_at}
+        if host is not OLD_AGENT:
+            payload["host_facts"] = host
+        return url, payload
+    reader.calls = calls
     return reader
 
 
@@ -78,10 +93,45 @@ def test_observable_facts_are_observed_with_channel_and_declaration():
     assert facts["runtime_version"] == {"value": "0.11.0", "source": "GET http://spark:8000/version",
                                         "declared": declared.runtime_version}
     assert facts["container_image_id"] == {
-        "value": IMAGE, "source": "GET http://spark:8080/runtime/workload/vllm-qwen/observation",
-        "declared": declared.container_identity}
-    for name in ("driver_version", "kernel"):
-        assert facts[name] == {"reason": subject_probe.NO_DEVICE_CHANNEL}
+        "value": IMAGE, "source": f"GET {OBSERVATION_URL}", "declared": declared.container_identity}
+    assert facts["driver_version"] == {"value": DRIVER, "source": f"GET {OBSERVATION_URL} host_facts.driver_version"}
+    assert facts["kernel"] == {"value": KERNEL, "source": f"GET {OBSERVATION_URL} host_facts.kernel"}
+
+
+def test_image_and_host_facts_come_from_one_observation_read():
+    reader = agent()
+    probe(observation_reader=reader)
+    assert reader.calls == ["vllm-qwen"]
+
+
+def test_host_facts_are_observed_whatever_the_workload_presence():
+    facts = probe(observation_reader=agent(presence="ABSENT"))
+    assert "no ALIVE image identity" in facts["container_image_id"]["reason"]
+    assert facts["kernel"]["value"] == KERNEL
+
+
+def test_an_unusable_observation_still_yields_its_host_facts():
+    facts = probe(observation_reader=agent(observed_at=""))
+    assert facts["container_image_id"]["reason"].startswith("probe failed: AssessmentObservationError")
+    assert facts["driver_version"]["value"] == DRIVER
+
+
+@pytest.mark.parametrize("host,fact,reason", [
+    (OLD_AGENT, "driver_version", subject_probe.NO_HOST_FACTS),
+    (OLD_AGENT, "kernel", subject_probe.NO_HOST_FACTS),
+    (HOST | {"driver_version": {"value": None, "source": "nvidia-smi",
+                                "unavailable_reason": "nvidia-smi exited 9: NVIDIA-SMI has failed"}},
+     "driver_version", "the device agent could not read it: nvidia-smi exited 9: NVIDIA-SMI has failed"),
+    (HOST | {"kernel": {"value": KERNEL, "source": "uname -r", "unavailable_reason": "stale"}},
+     "kernel", "the device agent could not read it: stale"),
+    (HOST | {"kernel": {"value": " ", "source": "uname -r", "unavailable_reason": None}},
+     "kernel", "reported kernel without a value or a reason"),
+    ({"driver_version": HOST["driver_version"]}, "kernel", "host_facts carry no kernel"),
+    ("garbage", "kernel", subject_probe.NO_HOST_FACTS),
+])
+def test_an_unavailable_host_fact_is_unknown_with_the_agents_reason(host, fact, reason):
+    result = probe(observation_reader=agent(host=host))[fact]
+    assert result == {"reason": reason} or (set(result) == {"reason"} and reason in result["reason"])
 
 
 @pytest.mark.parametrize("kwargs,fact,reason", [
@@ -89,9 +139,15 @@ def test_observable_facts_are_observed_with_channel_and_declaration():
     ({"get_json": server(ValueError("bad json"))}, "runtime_version", "probe failed: ValueError: bad json"),
     ({"get_json": server(None)}, "runtime_version", "answered without a version string"),
     ({"device_agent": None}, "container_image_id", "no device agent and workload were named"),
+    ({"device_agent": None}, "driver_version", "no device agent and workload were named"),
+    ({"device_agent": None}, "kernel", "no device agent and workload were named"),
     ({"observation_reader": agent(presence="ABSENT")}, "container_image_id", "no ALIVE image identity"),
     ({"observation_reader": agent(error=observation.AssessmentObservationError("HTTP 503"))},
      "container_image_id", "probe failed: AssessmentObservationError: HTTP 503"),
+    ({"observation_reader": agent(error=observation.AssessmentObservationError("HTTP 503"))},
+     "driver_version", "probe failed: AssessmentObservationError: HTTP 503"),
+    ({"observation_reader": agent(error=observation.AssessmentObservationError("HTTP 503"))},
+     "kernel", "probe failed: AssessmentObservationError: HTTP 503"),
 ])
 def test_a_failed_probe_is_unknown_with_its_reason(kwargs, fact, reason):
     result = probe(**kwargs)[fact]
@@ -106,7 +162,11 @@ def test_declared_and_observed_are_both_recorded_and_compared_exactly():
     match = provenance.capture_instrument_snapshot(observed_subject_facts=probe(
         observation_reader=agent(image=subject().container_identity))).payload["subject"]
     assert match["container_image_id"]["equal_to_declared"] is True
-    assert mismatch["driver_version"] == {"status": "UNKNOWN", "reason": subject_probe.NO_DEVICE_CHANNEL}
+    assert mismatch["driver_version"] == {
+        "status": "OBSERVED", "value": DRIVER, "source": f"GET {OBSERVATION_URL} host_facts.driver_version"}
+    old = provenance.capture_instrument_snapshot(observed_subject_facts=probe(
+        observation_reader=agent(host=OLD_AGENT))).payload["subject"]
+    assert old["kernel"] == {"status": "UNKNOWN", "reason": subject_probe.NO_HOST_FACTS}
 
 
 @pytest.mark.parametrize("fact", [{"reason": ""}, {"value": 1}, {"value": 1, "source": "x", "extra": 2}])
@@ -136,6 +196,8 @@ def test_the_run_binds_observed_facts_once_at_start(tmp_path, monkeypatch):
     assert get_json.calls == ["http://spark:8000/version"]
     assert snapshot["subject"]["runtime_version"]["status"] == "OBSERVED"
     assert snapshot["subject"]["container_image_id"]["value"] == IMAGE
+    assert (snapshot["subject"]["driver_version"]["value"], snapshot["subject"]["kernel"]["value"]) == (
+        DRIVER, KERNEL)
     _, again = _run(tmp_path, monkeypatch, "b")
     assert again == snapshot, "identical observations give an identical snapshot"
     assert "2026-10-04T12:00:00" not in json.dumps(snapshot)

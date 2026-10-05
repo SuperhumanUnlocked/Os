@@ -1641,6 +1641,7 @@
     "Gepetto/EC/device_agents/app/core/resolver.py",
     "Gepetto/EC/device_agents/app/main.py",
     "Gepetto/EC/device_agents/app/platform/linux/container_inspector.py",
+    "Gepetto/EC/device_agents/app/platform/linux/host_facts.py",
     "Gepetto/EC/device_agents/deploy/__init__.py",
     "Gepetto/EC/device_agents/deploy/__main__.py",
     "Gepetto/EC/device_agents/deploy/build.py",
@@ -2807,6 +2808,7 @@
     "Gepetto/EC/device_agents/app/core/resolver.py",
     "Gepetto/EC/device_agents/app/main.py",
     "Gepetto/EC/device_agents/app/platform/linux/container_inspector.py",
+    "Gepetto/EC/device_agents/app/platform/linux/host_facts.py",
     "Gepetto/EC/device_agents/deploy/__init__.py",
     "Gepetto/EC/device_agents/deploy/__main__.py",
     "Gepetto/EC/device_agents/deploy/build.py",
@@ -2866,6 +2868,7 @@
     "Gepetto/EC/device_agents/app/core/resolver.py",
     "Gepetto/EC/device_agents/app/main.py",
     "Gepetto/EC/device_agents/app/platform/linux/container_inspector.py",
+    "Gepetto/EC/device_agents/app/platform/linux/host_facts.py",
     "Gepetto/EC/device_agents/deploy/build.py",
     "Gepetto/EC/registry/generator/core.py"
    ],
@@ -2946,6 +2949,7 @@
     "Gepetto/EC/device_agents/app/core/resolver.py",
     "Gepetto/EC/device_agents/app/main.py",
     "Gepetto/EC/device_agents/app/platform/linux/container_inspector.py",
+    "Gepetto/EC/device_agents/app/platform/linux/host_facts.py",
     "Gepetto/EC/registry/generator/core.py"
    ],
    "providers": [
@@ -3001,6 +3005,7 @@
     "Gepetto/EC/device_agents/app/core/resolver.py",
     "Gepetto/EC/device_agents/app/main.py",
     "Gepetto/EC/device_agents/app/platform/linux/container_inspector.py",
+    "Gepetto/EC/device_agents/app/platform/linux/host_facts.py",
     "Gepetto/EC/registry/generator/core.py"
    ],
    "providers": [],
@@ -3083,7 +3088,8 @@
     "Gepetto/EC/device_agents/app/api/failure.py",
     "Gepetto/EC/device_agents/app/api/runtime.py",
     "Gepetto/EC/device_agents/app/core/classifier.py",
-    "Gepetto/EC/device_agents/app/core/resolver.py"
+    "Gepetto/EC/device_agents/app/core/resolver.py",
+    "Gepetto/EC/device_agents/app/main.py"
    ],
    "providers": [],
    "tests": [
@@ -3098,7 +3104,8 @@
     "Gepetto/EC/device_agents/app/api/failure.py",
     "Gepetto/EC/device_agents/app/api/runtime.py",
     "Gepetto/EC/device_agents/app/core/classifier.py",
-    "Gepetto/EC/device_agents/app/core/resolver.py"
+    "Gepetto/EC/device_agents/app/core/resolver.py",
+    "Gepetto/EC/device_agents/app/main.py"
    ],
    "providers": [],
    "tests": [
@@ -3121,6 +3128,16 @@
     "Gepetto/EC/device_agents/tests/test_runtime.py",
     "Gepetto/EC/device_agents/tests/test_runtime_observation.py",
     "Gepetto/EC/router/tests/test_restart_matrix.py"
+   ]
+  },
+  "Gepetto/EC/device_agents/app/platform/linux/host_facts.py": {
+   "production": [
+    "Gepetto/EC/device_agents/app/api/runtime.py",
+    "Gepetto/EC/device_agents/app/main.py"
+   ],
+   "providers": [],
+   "tests": [
+    "Gepetto/EC/device_agents/tests/test_runtime_observation.py"
    ]
   },
   "Gepetto/EC/device_agents/app/platform/linux/service_manager.py": {
@@ -8125,6 +8142,7 @@
     "Gepetto/EC/device_agents/app/core/resolver.py",
     "Gepetto/EC/device_agents/app/main.py",
     "Gepetto/EC/device_agents/app/platform/linux/container_inspector.py",
+    "Gepetto/EC/device_agents/app/platform/linux/host_facts.py",
     "Gepetto/EC/device_agents/deploy/__init__.py",
     "Gepetto/EC/device_agents/deploy/__main__.py",
     "Gepetto/EC/device_agents/deploy/binding.py",
@@ -10001,6 +10019,7 @@
      "Gepetto/EC/device_agents/tests/test_profile_inventory.py",
      "Gepetto/EC/device_agents/tests/test_qualified_launch.py",
      "Gepetto/EC/device_agents/tests/test_runtime.py",
+     "Gepetto/EC/device_agents/tests/test_runtime_observation.py",
      "Gepetto/EC/file_service/tests/conftest.py",
      "Gepetto/EC/file_service/tests/test_bl084_ap1_dispatch_and_wire.py",
      "Gepetto/EC/file_service/tests/test_bl084_ap1_stale_safe_edit.py",

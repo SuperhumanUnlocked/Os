@@ -18,7 +18,8 @@ Summary: >
   UiSchema (dynamic UI constraints), and HealthResponse.
   Also defines the BL-143 device-neutral physical runtime observation
   contract: PresenceState, ReadinessState, PhysicalEvidence and
-  RuntimeObservation (incarnation identity present iff ALIVE).
+  RuntimeObservation (incarnation identity present iff ALIVE), plus the
+  host-level HostFacts (driver, kernel) it carries since agent 1.0.12.
 DocID: "agent-models-2964-001"
 Visibility: "Visible"
 Calls: []
@@ -218,6 +219,66 @@ class PhysicalEvidence(BaseModel):
     )
 
 
+class HostFact(BaseModel):
+    """One host-level fact read on the device: a value together with the local
+    channel it was read from, or an explicit reason it could not be read.
+
+    Invariant (enforced below): a value counts only when it was SUPPLIED —
+    named in `model_fields_set`, not blank — together with its source and
+    without an unavailable reason. Anything else is unavailable, with a
+    reason, and carries no value: a defaulted field is never presented as
+    observed and a value is never guessed.
+    """
+
+    value: Optional[str] = Field(
+        default=None,
+        description="The fact as the device reported it; null whenever unavailable",
+    )
+    source: Optional[str] = Field(
+        default=None,
+        description="The device-local channel the value was read from",
+    )
+    unavailable_reason: Optional[str] = Field(
+        default=None,
+        description="Why there is no value; always set when value is null",
+    )
+
+    @model_validator(mode="after")
+    def _observed_or_unavailable(self) -> "HostFact":
+        supplied = {
+            name
+            for name in ("value", "source", "unavailable_reason")
+            if name in self.model_fields_set and (getattr(self, name) or "").strip()
+        }
+        if supplied >= {"value", "source"} and "unavailable_reason" not in supplied:
+            return self
+        if "unavailable_reason" not in supplied:
+            self.unavailable_reason = (
+                "a value without its source is not an observation"
+                if "value" in supplied
+                else "no value was reported"
+            )
+        self.value = None
+        return self
+
+
+class HostFacts(BaseModel):
+    """Facts about the host the workload runs on, not about the workload.
+
+    Both change only with a reboot, so the producer may read them once per
+    process. A producer that never supplies them leaves both unavailable.
+    """
+
+    driver_version: HostFact = Field(
+        default_factory=HostFact,
+        description="Accelerator (GPU) driver version",
+    )
+    kernel: HostFact = Field(
+        default_factory=HostFact,
+        description="Running kernel release",
+    )
+
+
 class RuntimeObservation(BaseModel):
     """GET /runtime/workload/{name}/observation response — one typed physical
     observation of one workload at one instant.
@@ -226,6 +287,9 @@ class RuntimeObservation(BaseModel):
     ALIVE. A claim of ALIVE that carries no identity is NOT a weaker ALIVE,
     it is INDETERMINATE: without identity the observer cannot tell one
     incarnation from its replacement, which is the whole point of the contract.
+
+    `host_facts` arrived with agent 1.0.12. It describes the host, not the
+    workload, so it is reported whatever the presence verdict is.
     """
 
     workload_name: str = Field(..., description="Name the observation was requested for")
@@ -259,6 +323,10 @@ class RuntimeObservation(BaseModel):
         description="Independent readiness axis; never derived from presence",
     )
     physical_evidence: PhysicalEvidence = Field(default_factory=PhysicalEvidence)
+    host_facts: HostFacts = Field(
+        default_factory=HostFacts,
+        description="Host-level facts (driver, kernel); each observed or unavailable with a reason",
+    )
     observed_at: str = Field(..., description="ISO-8601 UTC instant the probe returned")
 
     @model_validator(mode="after")
@@ -271,15 +339,22 @@ class RuntimeObservation(BaseModel):
         not silent. Both identities are named in one reason when both are
         missing, so the diagnostic says what is actually wrong rather than
         reporting the first failure and hiding the second.
+
+        F157-01: an identity counts only when it is in `model_fields_set` —
+        a defaulted field is never presented as observed. The Router mirror
+        uses the same set to tolerate an OLDER agent omitting `artifact_id`;
+        this side is the producer, so its own omission is never tolerated.
+        `host_facts` carries the same guard per fact (`HostFact`).
         """
         if self.presence is PresenceState.ALIVE:
             missing = [
                 label
-                for label, value in (
-                    ("incarnation identity", self.instance_id),
-                    ("artifact identity", self.artifact_id),
+                for label, name in (
+                    ("incarnation identity", "instance_id"),
+                    ("artifact identity", "artifact_id"),
                 )
-                if not (value or "").strip()
+                if name not in self.model_fields_set
+                or not (getattr(self, name) or "").strip()
             ]
             if missing:
                 self.presence = PresenceState.INDETERMINATE

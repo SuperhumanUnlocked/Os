@@ -363,13 +363,13 @@ There is no re-observation at the end. The V1 before/after `ProvenanceVerdict` i
 |---|---|---|
 | `runtime_version` | OBSERVED when the server answers | The runtime server's own `GET <endpoint scheme://host:port>/version`, JSON `{"version": str}`; `source = "GET <url>"`, `declared` = Subject `runtime_version`. Reasons when UNKNOWN: `probe failed: <Error>: …` (unreachable, refused, bad JSON) or `GET <url> answered without a version string`. |
 | `container_image_id` | OBSERVED when the caller passes `run_method_v2(..., device_agent=DeviceAgentTarget(agent_url, workload_name))` and the agent reports ALIVE | Device Agent `GET /runtime/workload/{name}/observation`, `artifact_id` (the Docker image id), read through `observation.observe_container`; `source = "GET <agent route>"`, `declared` = Subject `container_identity`. Reasons when UNKNOWN: no agent/workload named, no ALIVE image identity, or `probe failed: …`. |
-| `driver_version` | always UNKNOWN | No existing device-agent or router API reports it: agent `/info`, `/health` and the workload observation carry no such field. |
-| `kernel` | always UNKNOWN | Same reason as `driver_version`. `assessment_host.kernel` is this host, not the Subject. |
+| `driver_version` | OBSERVED when an agent ≥ 1.0.12 is named and read its GPU driver (BL-157 AP-3C) | The **same** observation response as `container_image_id` (one read), field `host_facts.driver_version`; the agent reads it once at start with `nvidia-smi --query-gpu=driver_version`. `source = "GET <agent route> host_facts.driver_version"`, no `declared`. Reported whatever the workload presence. Reasons when UNKNOWN: `the device agent could not read it: <agent reason>`, the observation carries no `host_facts` (agent older than 1.0.12), no agent/workload named, or `probe failed: …` when the read itself failed. |
+| `kernel` | as `driver_version` | Field `host_facts.kernel`, the agent host's running kernel release (`uname -r`), same rules. `assessment_host.kernel` is this host, not the Subject. |
 
 - **Never alters the run.** A probe failure, or any exception in the probe, becomes the fact's UNKNOWN reason. It never aborts the run, and no probe value reaches an outcome, a task identity or the method plan.
 - **Declared vs observed.** Both values are recorded, and `equal_to_declared` is exact string equality. The Docker image id differs from a tag or repo digest even for the same image, so `false` is a fact, not a verdict.
 - **Determinism.** No observation timestamp enters the snapshot. The source is the channel URL, so identical observations give an identical `snapshot_id`. A different observation moves `qualification_identity`, by design.
-- **Tests.** `tests/test_method_v2_runner.py` makes the server probe fail offline (autouse). `tests/test_subject_probe.py` uses a fake server and agent behind a socket guard.
+- **Tests.** `tests/test_method_v2_runner.py` makes the server probe fail offline (autouse). `tests/test_subject_probe.py` uses a fake server and agent behind a socket guard, including a pre-1.0.12 agent payload without `host_facts`.
 
 ---
 
