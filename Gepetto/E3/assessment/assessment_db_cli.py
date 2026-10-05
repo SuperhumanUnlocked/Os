@@ -19,10 +19,11 @@ COMPLETE / PASS / QUALIFIED (`assessment_db.rule_on_run`). It writes nothing to
 EC.
 
 `handoff` carries one ruling to EC (`ec_handoff`). Without `--apply` it prints
-the planned action (CREATE / UPDATE / UNCHANGED) that EC's own `intake` decides
-on a scratch copy of `--registry`, and writes nothing. With `--apply` a CREATE
-goes through EC's `intake` on `--registry` and is recorded in the store;
-UNCHANGED writes nothing; UPDATE is refused until EC has a governed update path.
+the planned action (CREATE / UPDATE / UNCHANGED) that EC's own `intake` and
+`intake-update` decide on a scratch copy of `--registry`, and writes nothing.
+With `--apply` a CREATE goes through EC's `intake`, an UPDATE through EC's
+`intake-update`, both on `--registry`, and is recorded in the store; UNCHANGED
+writes nothing.
 `--registry` has no default, so the productive Registry is only ever named.
 
 This is the only module that knows the canonical database location. The store
@@ -34,7 +35,7 @@ Exit codes:
 | Code | Meaning |
 |---|---|
 | 0 | ok. For `publish`/`qualify`: recorded or already recorded, whatever the qualification outcome (the outcome is in the JSON). For `rule`: the ruling is recorded. For `handoff`: planned, applied, or UNCHANGED. |
-| 1 | refused: store not OK; migration, snapshot or publish failed. For `qualify`, a publish refusal keeps the scope, which can be retried with `publish`. For `rule`: the run is absent, not current or not qualifying. For `handoff`: no ruling, projection or EC refusal, missing Registry, or an UPDATE with `--apply` (stderr names the `HandoffFailure`). |
+| 1 | refused: store not OK; migration, snapshot or publish failed. For `qualify`, a publish refusal keeps the scope, which can be retried with `publish`. For `rule`: the run is absent, not current or not qualifying. For `handoff`: no ruling, projection or EC refusal (including an identity change), or a missing Registry (stderr names the `HandoffFailure`). |
 | 2 | usage: bad arguments, an unreadable or invalid Subject or placement file, a named API-key variable that is unset, or an empty `--by`/multi-line `--rationale`. |
 | 3 | `qualify` only: the run did not terminate (no summary), so nothing was published. |
 """

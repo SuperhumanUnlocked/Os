@@ -124,17 +124,6 @@ class WarmupConfig(BaseModel):
     )
 
 
-class CapabilitiesConfig(BaseModel):
-    openai_chat: bool = Field(
-        ..., strict=True, description="Supports /v1/chat/completions"
-    )
-    openai_models: bool = Field(
-        ..., strict=True, description="Supports /v1/models"
-    )
-    tools: bool = Field(..., strict=True, description="Supports tool calling")
-    json_mode: bool = Field(..., strict=True, description="Supports JSON mode")
-
-
 class HealthConfig(BaseModel):
     backoff_sec: list[int] = Field(
         default_factory=lambda: [1, 1, 2, 3, 5, 8, 10, 10, 10, 10, 10, 10],
@@ -158,8 +147,18 @@ class ProfileConfig(BaseModel):
         description="Registry-owned max sequence length for truncation budget",
     )
     warmup: WarmupConfig = Field(..., description="Registry-owned warmup settings")
-    capabilities: CapabilitiesConfig = Field(
-        ..., description="Registry-owned capability flags"
+    # Worker eligibility has ONE source, the Registry's `worker_capable`
+    # column (BL-157 AP-3B, F152-15). The retired `capabilities` flags
+    # (`openai_chat`, `openai_models`, `json_mode`, and `tools`, which
+    # contradicted `worker_capable`) are no longer projected.
+    worker_capable: bool = Field(
+        ..., strict=True, description="Registry-owned worker eligibility"
+    )
+    # The qualified request-time temperature (Registry `default_temperature`).
+    # None when the row states none; heavy chat then keeps its own default.
+    default_temperature: Optional[float] = Field(
+        default=None, ge=0.0, le=2.0,
+        description="Registry-owned default sampling temperature",
     )
 
 
@@ -197,11 +196,31 @@ class HeavyLoadRequest(BaseModel):
     overrides: dict = Field(default_factory=dict, description="Parameter overrides (e.g., kv_cache_budget)")
 
 
+#: Heavy chat's own temperature, used only when the request sends none and
+#: the active profile states no `default_temperature`.
+HEAVY_CHAT_FALLBACK_TEMPERATURE = 0.7
+
+
 class HeavyChatRequest(BaseModel):
-    """Request model for POST /api/heavy/chat."""
+    """Request model for POST /api/heavy/chat.
+
+    `temperature` keeps its non-Optional API. Whether a caller SENT it is read
+    from `model_fields_set`, so an explicit value -- including 0.0 -- wins,
+    and an omitted one falls back to the profile (`effective_temperature`).
+    """
     messages: list[dict] = Field(..., description="Chat messages")
-    temperature: float = Field(default=0.7, description="Sampling temperature")
+    temperature: float = Field(
+        default=HEAVY_CHAT_FALLBACK_TEMPERATURE, description="Sampling temperature",
+    )
     max_tokens: int = Field(default=2048, description="Max tokens to generate")
+
+    def effective_temperature(self, profile_default: Optional[float]) -> float:
+        """Sent value > the profile's `default_temperature` > the fallback."""
+        if "temperature" in self.model_fields_set:
+            return self.temperature
+        if profile_default is not None:
+            return profile_default
+        return HEAVY_CHAT_FALLBACK_TEMPERATURE
 
 
 class HeavyChatResponse(BaseModel):

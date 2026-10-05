@@ -62,10 +62,7 @@ TESTS = Path(__file__).resolve().parent
 
 CLIENT = "internal_2"
 PROFILE = "vllm-bundle"
-CAPABILITIES = json.dumps({
-    "openai_chat": True, "openai_models": True,
-    "tools": False, "json_mode": False,
-})
+CAPABILITIES = json.dumps({})
 
 
 # =====================================================================

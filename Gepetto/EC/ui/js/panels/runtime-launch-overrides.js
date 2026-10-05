@@ -10,6 +10,11 @@
 //  - Exactly one PROCESS_START override: kv_cache_budget.
 //  - User input persists a local preference and triggers Device-Spec resolve.
 
+//: Deploy states in which the device holds no Spec for the row (F152-27):
+//: NOT_GENERATABLE (nothing could be generated) and NOT_DEPLOYED (generated,
+//: never shipped). STALE still has a Spec on the device, so it is previewed.
+const PREVIEW_WITHOUT_SPEC_STATES = ['NOT_GENERATABLE', 'NOT_DEPLOYED'];
+
 const CANONICAL_OVERRIDE_KEYS = ['kv_cache_budget'];
 
 const RuntimeLaunchOverrides = {
@@ -197,6 +202,16 @@ const RuntimeLaunchOverrides = {
       return;
     }
 
+    // F152-27. A row the device holds no Spec for cannot be previewed there:
+    // the Agent answers "Profile not found", which read as a contradiction
+    // directly above the listed row's own deploy badge. The deploy axis
+    // already says what is wrong and what to do, so the device is not asked.
+    if (this.isPreviewPointless(slot, runtimeId)) {
+      state.lastResolved = null;
+      this.updateResolvedUI(slot, runtimeId);
+      return;
+    }
+
     state.resolving = true;
     this.updateResolvingUI(slot, runtimeId, true);
 
@@ -227,6 +242,16 @@ const RuntimeLaunchOverrides = {
       state.resolving = false;
       this.updateResolvingUI(slot, runtimeId, false);
     }
+  },
+
+  /**
+   * Whether the device can hold no Spec for the selected profile, so a
+   * preview there could only answer "not found". PURE over the listing DTO.
+   */
+  isPreviewPointless(slot, runtimeId) {
+    if (runtimeId === 'ollama' || typeof this.getSelectedProfileDto !== 'function') return false;
+    const dto = this.getSelectedProfileDto(slot, runtimeId);
+    return Boolean(dto) && PREVIEW_WITHOUT_SPEC_STATES.includes(dto.deploy_state);
   },
 
   updateResolvingUI(slot, runtimeId, isResolving) {

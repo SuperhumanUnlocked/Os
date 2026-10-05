@@ -14,6 +14,7 @@ class _Profile:
     endpoint = "http://spark-509a.local:8001"
     model_name = "nvidia/Qwen3-32B-NVFP4"
     max_seq_len = 40960
+    default_temperature = None
 
 
 class _FakeRuntimeManager:
@@ -152,3 +153,43 @@ class TestNullContentIsNotAnUpstreamError:
             json={"messages": [{"role": "user", "content": "hi"}]},
         )
         assert resp.status_code == 502
+
+
+class TestTemperatureResolution:
+    """E-2: sent temperature > profile `default_temperature` > 0.7.
+
+    "Sent" is read from `model_fields_set`, so an explicit 0.0 is a choice and
+    not a missing value. Asserted on the body the Router actually sends to the
+    runtime, not on the request model.
+    """
+
+    def _sent_temperature(self, monkeypatch, *, profile_default, body_extra):
+        sent = {}
+
+        class _Capture(_FakeAsyncClient):
+            async def post(self, url, json=None):
+                sent.update(json)
+                return _FakeResponse(self._payload)
+
+        manager = _FakeRuntimeManager()
+        manager._profile.default_temperature = profile_default
+        heavy_module.set_runtime_manager(manager)
+        monkeypatch.setattr(heavy_module.httpx2, "AsyncClient",
+                            lambda **kwargs: _Capture(_upstream("ok", finish_reason="stop")))
+        app = FastAPI()
+        app.include_router(heavy_module.router)
+        resp = TestClient(app).post("/api/heavy/chat", json={
+            "messages": [{"role": "user", "content": "hi"}], "max_tokens": 16, **body_extra})
+        assert resp.status_code == 200, resp.text
+        return sent["temperature"]
+
+    @pytest.mark.parametrize("explicit", [0.0, 1.1])
+    def test_an_explicit_temperature_wins_even_zero(self, monkeypatch, explicit):
+        assert self._sent_temperature(
+            monkeypatch, profile_default=0.3, body_extra={"temperature": explicit}) == explicit
+
+    def test_an_omitted_temperature_takes_the_profile_default(self, monkeypatch):
+        assert self._sent_temperature(monkeypatch, profile_default=0.3, body_extra={}) == 0.3
+
+    def test_without_a_profile_default_the_fallback_is_0_7(self, monkeypatch):
+        assert self._sent_temperature(monkeypatch, profile_default=None, body_extra={}) == 0.7

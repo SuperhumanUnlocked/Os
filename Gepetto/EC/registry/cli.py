@@ -33,12 +33,16 @@ from pathlib import Path
 from typing import Any, Optional
 
 from Gepetto.EC.registry.intake import (
+    IDENTITY_COLUMNS,
     IntakeFileError,
     IntakeRefusal,
     INTAKE_CREATED_VIA,
+    container_name_refusals,
     load_intake_file,
     plan_intake,
+    plan_update,
 )
+from Gepetto.EC.registry.launch_schema import INTAKE_WRITABLE_COLUMNS, profile_revision
 from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.EC.registry.store import (
     NOT_STATE_ROOT_REGISTRY,
@@ -478,7 +482,12 @@ _UPDATE_FIELD_BY_ARG: dict[str, str] = {
 
 
 def cmd_update_instance(args: argparse.Namespace) -> int:
-    """Update one or more fields on an existing instance.
+    """Update one or more fields on an existing instance — admin corrections only.
+
+    A raw patch: typed write-model validation, but none of intake's unit,
+    ordering or generatability checks, and it cannot set an identity column or
+    clear one. Qualified data (an Assessment handoff) goes through
+    `intake-update`, which runs the same checks as `intake`.
 
     Field names map directly to RuntimeInstance attributes. Empty or
     omitted flags are not sent in the patch — only explicitly set
@@ -565,15 +574,18 @@ def cmd_intake(args: argparse.Namespace) -> int:
     with RegistryStore(args.db) as store:
         # Create-only. Checked here rather than left to the PK constraint
         # so it joins the same one-pass report as everything else, and so
-        # an operator who meant to edit is told to use update-instance
+        # an operator who meant to edit is told to use intake-update
         # instead of reading an IntegrityError.
         profile_id = payload.get("runtime_profile_id")
         if isinstance(profile_id, str) and store.get_instance(profile_id):
             refusals.append(IntakeRefusal(
                 "runtime_profile_id", "DUPLICATE_PROFILE_ID",
                 f"'{profile_id}' is already registered; intake creates, it "
-                "never overwrites — use update-instance",
+                "never overwrites — use intake-update",
             ))
+
+        if plan.candidate is not None:
+            refusals.extend(container_name_refusals(plan.candidate, store.list_instances()))
 
         if refusals or plan.candidate is None:
             _print_refusals(args.file, refusals)
@@ -597,6 +609,81 @@ def cmd_intake(args: argparse.Namespace) -> int:
             f"Intake: {plan.candidate.runtime_profile_id} "
             f"({plan.candidate.runtime}, created_via={args.created_via})"
         )
+        print(f"  profile_revision: {profile_revision(plan.candidate)}")
+        _print_sync(result)
+    return 0
+
+
+def cmd_intake_update(args: argparse.Namespace) -> int:
+    """Update an existing profile from a launch-parameter file, or write nothing.
+
+    The governed counterpart of `intake` for a row that already exists, and
+    the path for qualified data (`update-instance` stays an admin correction
+    tool and must not carry it). The file names the profile and states the
+    columns it changes: a value replaces, an explicit null clears, an omitted
+    key keeps. `plan_update` merges that onto the row and runs the SAME
+    checks a create does; an identity column with a different value
+    (`IDENTITY_COLUMNS`) is refused as `IDENTITY_CHANGE`. A container_name
+    already used by another profile is refused before the write.
+
+    Only the changed columns are written, in one statement. Nothing changed
+    is reported as UNCHANGED and writes nothing. Provenance (`created_via`,
+    `created_by`, `created_at`) is never touched; `last_updated` moves with
+    the write. Exit codes as `intake`: 1 refusal, 2 client FK.
+    """
+    try:
+        payload = load_intake_file(args.file)
+    except IntakeFileError as error:
+        print(f"Refusing intake: {error}", file=sys.stderr)
+        print("Nothing was written.", file=sys.stderr)
+        return 1
+
+    now = datetime.now(timezone.utc).isoformat()
+    profile_id = payload.get("runtime_profile_id")
+    with RegistryStore(args.db) as store:
+        existing = store.get_instance(profile_id) if isinstance(profile_id, str) else None
+        if existing is None:
+            _print_refusals(args.file, [IntakeRefusal(
+                "runtime_profile_id", "PROFILE_NOT_FOUND",
+                f"{profile_id!r} is not registered; intake-update changes an "
+                "existing profile — use intake to create one",
+            )])
+            return 1
+        plan = plan_update(existing, payload, now=now)
+        refusals = list(plan.refusals)
+        if plan.candidate is not None:
+            refusals.extend(container_name_refusals(plan.candidate, store.list_instances()))
+        if refusals or plan.candidate is None:
+            _print_refusals(args.file, refusals)
+            return 1
+
+        patch = {
+            column: getattr(plan.candidate, column)
+            for column in sorted(INTAKE_WRITABLE_COLUMNS - set(IDENTITY_COLUMNS))
+            if getattr(plan.candidate, column) != getattr(existing, column)
+        }
+        if not patch:
+            print(f"Unchanged: {profile_id} (nothing written)")
+            print(f"  profile_revision: {profile_revision(existing)}")
+            return 0
+        try:
+            tooling = _write_tooling(
+                store,
+                reconcile=not getattr(args, "no_reconcile", False),
+                allow_dev_root=getattr(args, "allow_dev_root", False),
+            )
+            result = tooling.update_instance(profile_id, **patch)
+        except ClientFKError as error:
+            print(f"Error: {error}", file=sys.stderr)
+            return 2
+        except Exception as error:  # noqa: BLE001 - reported, never swallowed
+            print(f"Error: {error}", file=sys.stderr)
+            return 1
+        if not result:
+            print(f"Error: {profile_id} vanished before the update", file=sys.stderr)
+            return 1
+        print(f"Updated (intake): {profile_id} ({', '.join(sorted(patch))})")
+        print(f"  profile_revision: {profile_revision(store.get_instance(profile_id))}")
         _print_sync(result)
     return 0
 
@@ -1211,8 +1298,10 @@ def build_parser() -> argparse.ArgumentParser:
     ai_p.add_argument("--created-by", dest="created_by", help="Operator identifier")
 
     # --- update-instance ---
-    up_p = subparsers.add_parser("update-instance",
-                                  help="Update fields on an existing instance")
+    up_p = subparsers.add_parser(
+        "update-instance",
+        help=("Admin correction of fields on an existing instance (raw patch; "
+              "qualified data goes through intake-update)"))
     up_p.add_argument("profile_id", help="runtime_profile_id to update")
     # All updatable fields as optional flags. None = not in patch.
     up_p.add_argument("--device")
@@ -1284,6 +1373,19 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
 
+    # --- intake-update ---
+    itu_p = subparsers.add_parser(
+        "intake-update",
+        help="Update an existing runtime instance from a validated launch-parameter file",
+    )
+    itu_p.add_argument(
+        "file", type=Path,
+        help=(
+            "JSON or YAML file holding ONE object: runtime_profile_id plus the "
+            "columns to change (null clears); checked like intake"
+        ),
+    )
+
     # --- delete-instance ---
     del_p = subparsers.add_parser("delete-instance",
                                    help="Delete an instance (auto pre-backup)")
@@ -1331,7 +1433,7 @@ def build_parser() -> argparse.ArgumentParser:
     # sanctioned generator-relevant write, rather than globally, because the
     # read-only commands would then advertise an opt-out from something they
     # never do.
-    for writer in (ai_p, itk_p, up_p, del_p, imp_p, imb_p, ing_p):
+    for writer in (ai_p, itk_p, itu_p, up_p, del_p, imp_p, imb_p, ing_p):
         writer.add_argument(
             "--no-reconcile", action="store_true",
             help=(
@@ -1386,6 +1488,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         "show": cmd_show,
         "add-instance": cmd_add_instance,
         "intake": cmd_intake,
+        "intake-update": cmd_intake_update,
         "update-instance": cmd_update_instance,
         "delete-instance": cmd_delete_instance,
         "export": cmd_export,

@@ -16,9 +16,7 @@ from Gepetto.EC.router.core.runtime_manager import RuntimeManager
 
 from ._inventory_seam import unreachable_reader
 
-_CAPABILITIES = json.dumps({
-    "openai_chat": True, "openai_models": True, "tools": True, "json_mode": True,
-})
+_CAPABILITIES = json.dumps({})
 
 ID_A = "3f2a" + "0" * 60
 ID_B = "9c71" + "1" * 60
@@ -104,8 +102,6 @@ def _real_store(tmp_path, *, status, profile_id="vllm-real", **row_kw):
         stop_script="vllm_stop.sh",
         # The projection reads context_ui_max since BL-050 AP-2.
         context_ui_max=32768,
-        # All four flags: CapabilitiesConfig requires every known one, so "{}"
-        # would fail projection before the contract under test is reached.
         capabilities=_CAPABILITIES,
         model_display_name="Test Model",
         runtime_status="OFF",

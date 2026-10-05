@@ -31,7 +31,7 @@ def _make_running_vllm() -> RuntimeInstance:
         registered_at=TS,
         client_id="internal_2",
         endpoint="http://127.0.0.1:8001",
-        capabilities=json.dumps({"openai_chat": True, "tools": True, "json_mode": True}),
+        capabilities=json.dumps({}),
         runtime_status="RUNNING",
         model_display_name="Qwen3-8B-NVFP4",
         worker_capable=True,

@@ -50,7 +50,10 @@ import yaml
 # now belongs to the package that owns the emitters.
 from Gepetto.EC.registry.generator import check_generatable
 from Gepetto.EC.registry.launch_schema import (
+    CONTAINER_NAME_COLLISION,
     INTAKE_NOT_WRITABLE,
+    INTAKE_WRITABLE_COLUMNS,
+    container_name_collisions,
     intake_writable,
     validate_launch_fields,
 )
@@ -269,10 +272,103 @@ def plan_intake(
     recording, and letting a file claim its own provenance would make the
     marker unfalsifiable.
     """
-    refusals: list[IntakeRefusal] = []
-    refusals.extend(_check_keys(payload))
+    return _decide(payload, payload, fixed={
+        **{key: now for key in _STAMPED_AT_INSERT},
+        "created_via": created_via,
+        "created_by": created_by,
+    })
 
-    normalised, shape_refusals = _serialize_json_columns(payload)
+
+# The columns that make a row the same logical profile. The primary key, and
+# the two facts the Registry already refuses to rewrite: `RegistryStore.
+# update_instance` forbids `model_id` (with the PK), and the manifest ingest
+# refuses a profile whose artefact or runtime family disagrees with the row
+# "rather than rewrite an identity". `device` joins them by PL ruling
+# (BL-157 AP-3B, O-1): the same model on another device is another qualified
+# deployment. A change to any of them is a different profile, which is a
+# CREATE under a new id, never an UPDATE. (`update-instance --device` stays
+# available as an admin correction; it is not a qualified-data path.)
+IDENTITY_COLUMNS: tuple[str, ...] = ("runtime_profile_id", "model_id", "runtime", "device")
+
+
+def plan_update(
+    existing: RuntimeInstance,
+    payload: dict[str, Any],
+    *,
+    now: str,
+) -> IntakePlan:
+    """Decide whether ``payload`` may update ``existing``, without a database.
+
+    The payload states the columns it changes: a value replaces the row's, an
+    explicit ``null`` clears it, an omitted key keeps it. The merged row is a
+    COMPLETE candidate, and it goes through exactly the checks a CREATE does
+    (``_decide``): admissible keys, units and ordering, and the emitter's own
+    generatability verdict. There is no second validator.
+
+    Refused before those checks are read: a payload that names an identity
+    column (``IDENTITY_COLUMNS``) with a different value. Columns intake may
+    not write keep the row's values, so lifecycle state and provenance
+    (``registered_at``, ``created_via``, ``created_by``, ``created_at``) are
+    untouched; only ``last_updated`` moves, to ``now``.
+    """
+    identity = [
+        IntakeRefusal(
+            column, "IDENTITY_CHANGE",
+            f"{payload[column]!r} != row {getattr(existing, column)!r}; a "
+            "different identity is a new profile, not an update",
+        )
+        for column in IDENTITY_COLUMNS
+        if column in payload and payload[column] != getattr(existing, column)
+    ]
+    merged = {
+        **{column: getattr(existing, column) for column in sorted(INTAKE_WRITABLE_COLUMNS)},
+        **payload,
+    }
+    fixed = {
+        column: getattr(existing, column)
+        for column in sorted(_COLUMNS) if not intake_writable(column)
+    } | {"last_updated": now}
+    return _decide(payload, merged, fixed=fixed, refusals=identity)
+
+
+def container_name_refusals(
+    candidate: RuntimeInstance, rows: Any,
+) -> list[IntakeRefusal]:
+    """The collision refusal for ``candidate`` against the Registry's ``rows``.
+
+    Set-level, so it needs the rows the command already holds; the rule
+    itself is ``launch_schema.container_name_collisions``, shared with the
+    tooling writers.
+    """
+    others = container_name_collisions(
+        candidate.runtime_profile_id, candidate.container_name, rows,
+    )
+    if not others:
+        return []
+    return [IntakeRefusal(
+        "container_name", CONTAINER_NAME_COLLISION,
+        f"{candidate.container_name!r} is already used by {list(others)}",
+    )]
+
+
+def _decide(
+    stated: dict[str, Any],
+    row: dict[str, Any],
+    *,
+    fixed: dict[str, Any],
+    refusals: list[IntakeRefusal] | tuple[IntakeRefusal, ...] = (),
+) -> IntakePlan:
+    """The one decision procedure for CREATE and UPDATE.
+
+    ``stated`` is what the caller wrote (its keys are checked for
+    admissibility); ``row`` is the complete candidate's writable columns;
+    ``fixed`` are the columns intake does not write (stamps, provenance,
+    lifecycle).
+    """
+    refusals = list(refusals)
+    refusals.extend(_check_keys(stated))
+
+    normalised, shape_refusals = _serialize_json_columns(row)
     refusals.extend(shape_refusals)
 
     refusals.extend(
@@ -290,9 +386,7 @@ def plan_intake(
             key: value for key, value in normalised.items()
             if value is not None and key in _COLUMNS and intake_writable(key)
         },
-        **{key: now for key in _STAMPED_AT_INSERT},
-        "created_via": created_via,
-        "created_by": created_by,
+        **fixed,
     })
 
     for refusal in check_generatable(candidate):

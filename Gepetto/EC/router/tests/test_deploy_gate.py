@@ -160,10 +160,7 @@ class TestTheDeviceReadingPathsCannotReachTheNetwork:
 
 PROFILE = "vllm-gate"
 CONTAINER = "vllm_gate"
-CAPABILITIES = json.dumps({
-    "openai_chat": True, "openai_models": True,
-    "tools": False, "json_mode": False,
-})
+CAPABILITIES = json.dumps({})
 
 
 def _store(tmp_path, *, profile_id=PROFILE, generatable_row=True, **over):

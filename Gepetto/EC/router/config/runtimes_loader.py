@@ -18,10 +18,9 @@ from Gepetto.config.models import (
     RuntimeConfig,
     RuntimeTargetConfig,
 )
-from Gepetto.EC.registry.models import RegistrySemanticError, RuntimeInstance
+from Gepetto.EC.registry.models import RuntimeInstance
 
 from .runtimes_schema import (
-    CapabilitiesConfig,
     HealthConfig,
     HeavyConfig,
     OllamaConfig,
@@ -285,19 +284,6 @@ def _instance_to_profile(
         )
 
     try:
-        raw = inst.capabilities_dict
-        known = {
-            key: flag
-            for key, flag in raw.items()
-            if key in CapabilitiesConfig.model_fields
-        }
-        caps = CapabilitiesConfig(**known)
-    except (RegistrySemanticError, ValidationError):
-        raise RegistryProfileProjectionError(
-            inst.runtime_profile_id, "capabilities"
-        ) from None
-
-    try:
         return ProfileConfig(
             id=inst.runtime_profile_id,
             runtime=inst.runtime,
@@ -314,7 +300,8 @@ def _instance_to_profile(
                 max_tokens=inst.warmup_max_tokens,
                 timeout_sec=inst.warmup_timeout_sec,
             ),
-            capabilities=caps,
+            worker_capable=inst.worker_capable,
+            default_temperature=inst.default_temperature,
         )
     except ValidationError as error:
         location = error.errors(include_url=False, include_context=False)[0].get(

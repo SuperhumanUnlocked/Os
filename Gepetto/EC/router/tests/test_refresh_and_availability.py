@@ -24,9 +24,7 @@ from Gepetto.EC.router.core._observation import (
 from Gepetto.EC.router.core.runtime_manager import RefreshOutcome, RuntimeManager
 
 _MANAGER = "Gepetto.EC.router.core.runtime_manager"
-_CAPABILITIES = json.dumps({
-    "openai_chat": True, "openai_models": True, "tools": True, "json_mode": True,
-})
+_CAPABILITIES = json.dumps({})
 ID_A = "3f2a" + "0" * 60
 ID_B = "9c71" + "1" * 60
 

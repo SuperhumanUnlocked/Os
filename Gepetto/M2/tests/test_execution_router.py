@@ -2,10 +2,10 @@
 Tests for S0-based Execution Router
 
 Testing coverage:
-  D-1  Routing based on S0 capabilities.tools
-  D-2  tools:true + MK governance → S5
-  D-3  tools:true + no MK governance → S2 (fail closed)
-  D-4  tools:false → S2, no running instance → error
+  D-1  Routing based on S0 worker_capable (the one source, F152-15)
+  D-2  worker_capable + MK governance → S5
+  D-3  worker_capable + no MK governance → S2 (fail closed)
+  D-4  not worker_capable → S2, no running instance → error
   AD-3.7  Worker unavailable = explicit error
   AD-3.8  Thin router: no S5 imports in M2 code
   AD-3.10 Bootstrap separate from governance
@@ -48,7 +48,7 @@ def _ri_worker(**overrides) -> RuntimeInstance:
         registered_at="2026-03-22T00:00:00Z",
         client_id="internal_2",
         endpoint="http://127.0.0.1:8001",
-        capabilities='{"openai_chat": true, "tools": true, "json_mode": true}',
+        capabilities='{}',
         runtime_status=RUNNING_STATUS,
         model_display_name="Qwen3-8B-NVFP4",
         worker_capable=True,
@@ -72,7 +72,7 @@ def _ri_chat_only(**overrides) -> RuntimeInstance:
         last_updated="2026-03-22T00:00:00Z",
         registered_at="2026-03-22T00:00:00Z",
         client_id="internal_2",
-        capabilities='{"openai_chat": true, "tools": false}',
+        capabilities='{}',
         runtime_status=RUNNING_STATUS,
         model_display_name="Qwen2.5-32B (Ollama)",
         worker_capable=False,

@@ -256,6 +256,12 @@ class RuntimeStatusStore {
    * arriving again on the next 2 s snapshot — the arrays can legitimately be
    * identical two changes running (a row adopted, removed, and adopted again).
    */
+  /** Whether the last background listing reload failed (F152-26 keeps the
+   *  notice up while it does). */
+  isProfileReloadFailing() {
+    return Boolean(this._profileReloadFailed);
+  }
+
   getProfileChange() {
     const change = this._profileChange;
     if (!change) return null;

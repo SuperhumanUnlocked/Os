@@ -51,6 +51,14 @@ QUANTIZATION_FLAG: dict[str, Optional[str]] = {
     "modelopt_nvfp4": "modelopt",
     "mxfp4": None,
     "fp8_checkpoint": None,
+    # Self-describing too: the checkpoint's config.json carries a
+    # compressed-tensors quantization_config and vLLM resolves it itself
+    # (`quantization=compressed-tensors` in the engine's own config line).
+    # Passing a --quantization is not merely redundant but fatal: a start with
+    # `--quantization modelopt` exited 1 on "Quantization method specified in
+    # the model config (compressed-tensors) does not match" (BL-134 CR2,
+    # four NVFP4 compressed-tensors builds on the Spark).
+    "compressed_tensors_nvfp4": None,
 }
 
 # Operator range for the sole overridable. No canonical column carries the

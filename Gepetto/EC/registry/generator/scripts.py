@@ -53,6 +53,13 @@ def runtime_flags(row: Any, *, kebab_case: bool, skip: frozenset[str] = frozense
     A true boolean is a bare flag. A false boolean RAISES: no evidenced
     launch of either family carries one, and the two plausible projections
     (omit it, or invent `--no-<flag>`) are not the same thing.
+
+    Every other value is ONE shell word, quoted with POSIX rules
+    (`shlex.quote`), because it lands unquoted-by-default in a bash serve
+    line. A plain token (`4`, `0.9`, `auto`) needs no quoting and renders
+    exactly as before; a value with spaces, quotes, `$`, backslashes or JSON
+    (e.g. a canonical `speculative_config`) reaches the runtime as the
+    single argv element the row states.
     """
     flags = json.loads(row.cli_flags or "{}").get("runtime", {})
     rendered: list[str] = []
@@ -70,7 +77,7 @@ def runtime_flags(row: Any, *, kebab_case: bool, skip: frozenset[str] = frozense
                 )
             rendered.append(f"--{spelling}")
         else:
-            rendered.append(f"--{spelling} {value}")
+            rendered.append(f"--{spelling} {shlex.quote(str(value))}")
     return rendered
 
 

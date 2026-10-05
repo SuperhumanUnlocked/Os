@@ -113,17 +113,84 @@ def test_the_same_ruling_and_placement_again_is_unchanged(store, snapshot, regis
     assert registry.read_bytes() == before and len(handoffs(store)) == 1
 
 
-def test_a_changed_qualified_fact_plans_update_and_apply_refuses_it(store, snapshot, registry):
-    ec_handoff.handoff(store, ruled(store, snapshot), PLACEMENT, registry=registry, apply=True, now=NOW)
+def ec_row(registry, profile_id="vllm-qwen38-k0"):
+    from Gepetto.EC.registry.store import RegistryStore
+
+    with RegistryStore(registry) as ec_store:
+        return ec_store.get_instance(profile_id)
+
+
+def test_a_changed_qualified_fact_is_updated_through_ec(store, snapshot, registry):
+    """BL-157 AP-3B: UPDATE goes through EC's governed `intake-update`."""
+    from Gepetto.EC.registry.launch_schema import profile_revision
+
+    created = ec_handoff.handoff(store, ruled(store, snapshot), PLACEMENT, registry=registry, apply=True, now=NOW)
+    before = ec_row(registry)
     retuned = ruled(store, snapshot, run_identity="method-v2-0002",
-                    sampling_parameters={"temperature": 0.2, "max_tokens": 4096})
+                    sampling_parameters={"temperature": 0.2, "max_tokens": 4096},
+                    launch={"max_num_seqs": None, "speculative_config": K3})
     planned = ec_handoff.plan_handoff(store, retuned, PLACEMENT, registry=registry)
-    assert (planned.action, planned.differing_columns) == (HandoffAction.UPDATE, ("default_temperature",))
+    assert (planned.action, planned.differing_columns) == (HandoffAction.UPDATE, ("cli_flags", "default_temperature"))
+    applied = ec_handoff.handoff(store, retuned, PLACEMENT, registry=registry, apply=True,
+                                 now="2026-10-05T00:00:00+00:00")
+    assert (applied.action, applied.applied, applied.recorded) == (
+        HandoffAction.UPDATE, True, db.RecordOutcome.RECORDED)
+    after = ec_row(registry)
+    assert after.default_temperature == 0.2
+    assert set(json.loads(after.cli_flags)["runtime"]) == {
+        "enable_auto_tool_choice", "enable_chunked_prefill", "language_model_only",
+        "max_num_batched_tokens", "speculative_config"}
+    assert (after.created_via, after.created_at, after.registered_at) == (
+        before.created_via, before.created_at, before.registered_at)
+    assert applied.profile_revision == planned.profile_revision == profile_revision(after)
+    assert applied.profile_revision != created.profile_revision
+    assert db.read_handoffs(store, retuned) == [{
+        "ruling_identity": retuned, "runtime_profile_id": "vllm-qwen38-k0",
+        "profile_revision": applied.profile_revision, "action": "UPDATE",
+        "handed_off_at": "2026-10-05T00:00:00+00:00"}]
+    # And the same ruling again is UNCHANGED: no write, no row.
+    again = ec_handoff.handoff(store, retuned, PLACEMENT, registry=registry, apply=True, now=NOW)
+    assert (again.action, again.applied) == (HandoffAction.UNCHANGED, False)
+    assert len(db.read_handoffs(store, retuned)) == 1
+
+
+def test_an_identity_change_is_refused_by_ec(store, snapshot, registry):
+    ec_handoff.handoff(store, ruled(store, snapshot), PLACEMENT, registry=registry, apply=True, now=NOW)
     before = registry.read_bytes()
+    other_model = ruled(store, snapshot, run_identity="method-v2-0002", model_artifact="Qwen/Other-Model")
     with pytest.raises(HandoffError) as caught:
-        ec_handoff.handoff(store, retuned, PLACEMENT, registry=registry, apply=True, now=NOW)
-    assert caught.value.kind is HandoffFailure.NO_GOVERNED_UPDATE
-    assert registry.read_bytes() == before and db.read_handoffs(store, retuned) == []
+        ec_handoff.handoff(store, other_model, PLACEMENT, registry=registry, apply=True, now=NOW)
+    assert caught.value.kind is HandoffFailure.EC_REFUSED and "IDENTITY_CHANGE" in str(caught.value)
+    assert registry.read_bytes() == before and db.read_handoffs(store, other_model) == []
+
+
+def test_an_update_ec_refuses_writes_nothing(store, snapshot, registry):
+    ruling = ruled(store, snapshot)
+    ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, apply=True, now=NOW)
+    before = registry.read_bytes()
+    renamed = PLACEMENT | {"container_name": "vllm_renamed"}  # start_script no longer matches
+    with pytest.raises(HandoffError) as caught:
+        ec_handoff.handoff(store, ruling, renamed, registry=registry, apply=True, now=NOW)
+    assert caught.value.kind is HandoffFailure.EC_REFUSED and "SCRIPT_NAME_MISMATCH" in str(caught.value)
+    assert registry.read_bytes() == before and len(handoffs(store)) == 1
+
+
+def test_an_omitted_placement_column_keeps_the_rows_value(store, snapshot, registry):
+    ruling = ruled(store, snapshot)
+    ec_handoff.handoff(store, ruling, PLACEMENT | {"endpoint": "http://spark:8199"}, registry=registry,
+                       apply=True, now=NOW)
+    again = ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, apply=True, now=NOW)
+    assert again.action is HandoffAction.UNCHANGED
+    assert ec_row(registry).endpoint == "http://spark:8199"
+
+
+def test_a_container_name_collision_is_refused_by_ec(store, snapshot, registry):
+    ec_handoff.handoff(store, ruled(store, snapshot), PLACEMENT, registry=registry, apply=True, now=NOW)
+    second = ruled(store, snapshot, run_identity="method-v2-0002", runtime_profile_id="vllm-qwen38-k3",
+                   model_artifact="Qwen/Other-Model")
+    with pytest.raises(HandoffError) as caught:
+        ec_handoff.handoff(store, second, PLACEMENT, registry=registry, apply=True, now=NOW)
+    assert caught.value.kind is HandoffFailure.EC_REFUSED and "CONTAINER_NAME_COLLISION" in str(caught.value)
 
 
 def test_a_changed_placement_is_an_update_too(store, snapshot, registry):

@@ -52,10 +52,7 @@ CORE = Path(__file__).resolve().parents[1] / "core"
 
 TS = "2026-09-07T00:00:00+00:00"
 CLIENT = "internal_2"
-CAPABILITIES = json.dumps({
-    "openai_chat": True, "openai_models": True,
-    "tools": False, "json_mode": False,
-})
+CAPABILITIES = json.dumps({})
 
 
 def _row(profile_id: str = "vllm-alpha", *, client_id: str = CLIENT, **over):

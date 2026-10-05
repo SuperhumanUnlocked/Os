@@ -4,8 +4,8 @@
 -- carried out. EC holds no E3 identity (PL ruling), so this table is the only
 -- place where "this Registry profile revision came from this ruling" is kept.
 -- An UNCHANGED handoff writes nothing to EC and therefore records nothing here.
--- `action` admits UPDATE ahead of EC's governed update path (AP-3B); today only
--- CREATE is applied.
+-- `action` is CREATE (EC `intake`) or UPDATE (EC `intake-update`, the governed
+-- update path added in BL-157 AP-3B).
 
 CREATE TABLE ec_handoffs (
     ruling_identity    TEXT NOT NULL REFERENCES adoption_rulings (ruling_identity),

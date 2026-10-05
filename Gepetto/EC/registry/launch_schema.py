@@ -939,3 +939,32 @@ def intake_writable(column: str) -> bool:
         "intake_writable", column,
         set(INTAKE_WRITABLE_COLUMNS) | set(INTAKE_NOT_WRITABLE),
     )
+
+
+# ======================================================================
+# container_name uniqueness
+# ======================================================================
+
+# Two rows naming the same container would generate two start scripts that
+# `docker rm -f` each other's container, and the derived script names
+# collide in a release. That is a property of a SET of rows, so it cannot be
+# a column constraint here; it is one rule, read by every write boundary
+# (intake create/update and the tooling writers) before anything is written.
+CONTAINER_NAME_COLLISION = "CONTAINER_NAME_COLLISION"
+
+
+def container_name_collisions(
+    runtime_profile_id: str, container_name: Optional[str], rows: Iterable[Any],
+) -> tuple[str, ...]:
+    """The OTHER profiles in ``rows`` that already use ``container_name``.
+
+    ``None`` (UNRECORDED) collides with nothing. The row itself is never its
+    own collision, so an update that keeps its name is not refused.
+    """
+    if container_name is None:
+        return ()
+    return tuple(sorted(
+        row.runtime_profile_id for row in rows
+        if row.runtime_profile_id != runtime_profile_id
+        and row.container_name == container_name
+    ))

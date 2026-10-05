@@ -588,33 +588,30 @@ test('PROFILE_COMPLETION_REQUIRED says the row is unfinished and nothing shipped
 // The Active profile line
 // ---------------------------------------------------------------------------
 
-test('the active profile line is name, runtime and build', () => {
-  const label = rendererContext.mixin.activeProfileLabel('vllm-a', {
-    model_display_name: 'Llama-3.1-70B', runtime: 'vllm',
-    runtime_version: '0.6.3', container_image: 'vllm/vllm-openai:v0.6.0',
-  });
-  // `runtime_version` WINS over the image tag. Two builds on one line reads as
-  // a disagreement even when they agree, and the Spec's own version is the one
-  // the Agent launches with.
-  assert.strictEqual(label, 'Llama-3.1-70B \u00b7 vllm \u00b7 0.6.3');
+test('the active profile line is display name and full container image', () => {
+  // F152-28, PL ruling: `Qwen3.6-27B-NVFP4 (nvidia) \u00b7 nvidia/vllm:26.07-py3`.
+  // The operator reads it to see whether a newer container exists, so the FULL
+  // reference is shown, and the runtime word is not repeated.
+  const mixin = rendererContext.mixin;
+  const dto = {
+    model_display_name: 'Qwen3.6-27B-NVFP4 (nvidia)', runtime: 'vllm',
+    runtime_version: '0.27.1+93523f72.dev', container_image: 'nvidia/vllm:26.07-py3',
+  };
+  assert.strictEqual(mixin.activeProfileLabel('vllm-qwen36', dto),
+    'Qwen3.6-27B-NVFP4 (nvidia) \u00b7 nvidia/vllm:26.07-py3');
+  // A registry port stays part of the reference -- it is never cut as a "tag".
+  assert.strictEqual(
+    mixin.activeProfileLabel('vllm-a', { model_display_name: 'A', container_image: 'registry.local:5000/vllm:v1' }),
+    'A \u00b7 registry.local:5000/vllm:v1');
 });
 
-test('the image tag is the fallback build, and only when there is one', () => {
+test('the runtime build moves to the tooltip', () => {
   const mixin = rendererContext.mixin;
-  assert.strictEqual(
-    mixin.activeProfileLabel('vllm-a', {
-      model_display_name: 'Qwen3-32B', runtime: 'vllm',
-      runtime_version: null, container_image: 'vllm/vllm-openai:v0.6.3',
-    }),
-    'Qwen3-32B \u00b7 vllm \u00b7 v0.6.3',
-  );
-  // A registry PORT is not a tag. `5000/vllm` as a build would be worse than
-  // no build at all.
-  assert.strictEqual(mixin.imageTag('registry.local:5000/vllm'), '');
-  assert.strictEqual(mixin.imageTag('vllm/vllm-openai'), '');
-  assert.strictEqual(mixin.imageTag('registry.local:5000/vllm:v1'), 'v1');
-  assert.strictEqual(mixin.imageTag(null), '');
-  assert.strictEqual(mixin.imageTag(''), '');
+  assert.strictEqual(mixin.activeProfileTitle({ runtime_version: '0.27.1+93523f72.dev' }),
+    'Runtime build: 0.27.1+93523f72.dev');
+  for (const dto of [null, undefined, {}, { runtime_version: null }, { runtime_version: '  ' }]) {
+    assert.strictEqual(mixin.activeProfileTitle(dto), '');
+  }
 });
 
 test('a never-completed row never renders a bare null or undefined', () => {
@@ -627,10 +624,10 @@ test('a never-completed row never renders a bare null or undefined', () => {
     model_display_name: null, runtime: 'vllm',
     runtime_version: null, container_image: null,
   });
-  assert.strictEqual(staged, 'vllm-staged \u00b7 vllm');
+  assert.strictEqual(staged, 'vllm-staged');
   for (const label of [
     staged,
-    mixin.activeProfileLabel('vllm-a', { runtime: null, runtime_version: undefined }),
+    mixin.activeProfileLabel('vllm-a', { runtime: null, runtime_version: undefined, container_image: undefined }),
     mixin.activeProfileLabel(null, null),
     mixin.activeProfileLabel(undefined, undefined),
     mixin.activeProfileLabel('vllm-a', null),

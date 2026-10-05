@@ -134,7 +134,7 @@ class TestInstanceAdd:
         assert result is None
 
     def test_add_with_all_new_phase1_fields(self, store, ts):
-        caps = json.dumps({"openai_chat": True, "tools": True})
+        caps = json.dumps({"example_flag": True})
         cli_flags = json.dumps({"--tensor-parallel-size": 1})
         quirks = json.dumps({"thinking_default": True})
         kv_allowed = json.dumps(["fp8_e5m2", "fp8_e4m3", "auto"])
@@ -290,10 +290,10 @@ class TestInstanceUpdate:
 
     def test_update_capabilities_json(self, store, ts):
         store.add_instance(_make_instance(ts=ts))
-        caps = json.dumps({"tools": True, "json_mode": True})
+        caps = json.dumps({"example_flag": True})
         store.update_instance("vllm-qwen32b-fp4", capabilities=caps)
         got = store.get_instance("vllm-qwen32b-fp4")
-        assert got.capabilities_dict["tools"] is True
+        assert got.capabilities_dict["example_flag"] is True
 
     def test_update_new_phase1_fields(self, store, ts):
         """Sedcard, KV-cache, worker governance, runtime extras are updatable."""
@@ -848,15 +848,15 @@ class TestRuntimeInstanceProperties:
         assert inst.capabilities_dict == {}
 
     def test_capabilities_dict_populated(self):
-        inst = _make_instance(capabilities='{"tools": true}')
-        assert inst.capabilities_dict == {"tools": True}
+        inst = _make_instance(capabilities='{"example_flag": true}')
+        assert inst.capabilities_dict == {"example_flag": True}
 
     @pytest.mark.parametrize(
         "raw",
         [
             "synthetic-secret-invalid-json",
             "[]",
-            '{"tools": "yes"}',
+            '{"example_flag": "yes"}',
         ],
     )
     def test_capabilities_dict_rejects_invalid_semantics_sanitized(self, raw):

@@ -308,7 +308,7 @@ Any other key is a usage error (exit 2).
 | `qualification_runs` | `run_identity` (PK); `qualification_identity`; subject and snapshot FKs; `method_plan_identity`; terminal outcome (`workload_suitability`, `role_qualification`, `termination_reason`/`_stage`); `recorded_at` (UTC); `origin_evidence_locator` |
 | `observations` | `(run_identity, ordinal)` (PK). Per instrument: task, role, outcome, disposition, termination, `result_identity` (NULL when no result was produced), failure, metrics, evidence refs |
 | `adoption_rulings` | the `AdoptionRuling` fields plus `run_identity` and `qualification_identity`, under the composite FK |
-| `ec_handoffs` (migration 002) | `ruling_identity` (FK → `adoption_rulings`), `runtime_profile_id`, EC `profile_revision` (64 hex), `action` (`CREATE`; `UPDATE` admitted for AP-3B), `handed_off_at` (UTC). PK `(ruling_identity, runtime_profile_id, profile_revision)`. No EC column holds an E³ identity, so this is the only trace. |
+| `ec_handoffs` (migration 002) | `ruling_identity` (FK → `adoption_rulings`), `runtime_profile_id`, EC `profile_revision` (64 hex), `action` (`CREATE` or `UPDATE`), `handed_off_at` (UTC). PK `(ruling_identity, runtime_profile_id, profile_revision)`. No EC column holds an E³ identity, so this is the only trace. |
 
 ### Publish path (BL-157 WO-1-B)
 
@@ -416,7 +416,7 @@ The ruling's Subject is the run's; `ruled_on` is now (UTC). A ruling binds once:
 | `chat_template` | QUALIFIED_BEHAVIOR | refused (F152-11 held) |
 | any other key | QUALIFIED_BEHAVIOR | `cli_flags.runtime.<key>`: a scalar verbatim (e.g. `language_model_only: true` → `--language-model-only`, F134-22); a non-empty object/array as ONE canonical JSON string, sorted keys and compact separators (PL ruling E-1, e.g. K3 `speculative_config`) |
 
-A runtime flag survives only as a lower snake_case key whose value is `true`, a finite number, one shell word (`[A-Za-z0-9._:/@+=,-]+`) or a non-empty object/array. Plain strings are limited because the emitter writes them unquoted into the bash serve line, and EC refuses `false`. A serialized structured fact is not yet shell-quoted by the generator; that is AP-3B.
+A runtime flag survives only as a lower snake_case key whose value is `true`, a finite number, one shell word (`[A-Za-z0-9._:/@+=,-]+`) or a non-empty object/array. EC refuses `false`. Since BL-157 AP-3B the generator shell-quotes every non-boolean value, so a serialized structured fact reaches the runtime as one argv element; the plain-string shell-word limit is kept as a projection rule (a value a Subject launched with is one word on its command line).
 
 **Placement input** (EC_PLACEMENT): one object with closed keys `client_id` (required), `container_name`, `port`, `endpoint`, `health_url`, `start_script`, `stop_script`. Which of these an emitter needs, and which script names it expects, is answered by `check_generatable` (e.g. `SCRIPT_NAME_NULL` names the expected file).
 
@@ -447,7 +447,7 @@ A runtime flag survives only as a lower snake_case key whose value is `true`, a 
 
 `handoff --ruling ID --placement FILE --registry REGISTRY_DB [--db PATH] [--apply]` (`ec_handoff.handoff`).
 
-**EC is reached only through its operator CLI.** `python -m Gepetto.EC.registry.cli` is run as a subprocess with the current interpreter: `intake --created-via assessment` to validate and create, `export` to read a row back. `ec_handoff` imports nothing from EC. The only EC function called in-process is `launch_schema.profile_revision`, through `method_v2_summary.ec_profile_revision`.
+**EC is reached only through its operator CLI.** `python -m Gepetto.EC.registry.cli` is run as a subprocess with the current interpreter: `intake --created-via assessment` to create, `intake-update` to update (EC's governed update path, BL-157 AP-3B), `export` to read a row back. `ec_handoff` imports nothing from EC. The only EC function called in-process is `launch_schema.profile_revision`, through `method_v2_summary.ec_profile_revision`.
 
 **`--registry` has no default.** No caller reaches the productive Registry by omission. Tests use temp Registries prepared by EC's own migrations. The productive apply is the post-merge release tail, with the state-root Registry named explicitly.
 
@@ -461,12 +461,14 @@ A runtime flag survives only as a lower snake_case key whose value is `true`, a 
 
 | EC on the copy | Action |
 |---|---|
-| accepted | `CREATE` |
-| refused only as `DUPLICATE_PROFILE_ID`; every column in `PROJECTED_COLUMNS` equals the existing row (`cli_flags` compared as JSON, an omitted column as NULL) | `UNCHANGED` |
-| refused only as `DUPLICATE_PROFILE_ID`; a projected column differs | `UPDATE` (`differing_columns` names them) |
-| any other refusal (units, required fields, script names, generatability, client FK) | refused, `ec_refused` |
+| `intake` accepted | `CREATE` |
+| `intake` refused only as `DUPLICATE_PROFILE_ID`; every compared column equals the existing row | `UNCHANGED` |
+| `intake` refused only as `DUPLICATE_PROFILE_ID`; a compared column differs; `intake-update --no-reconcile` on the copy accepted | `UPDATE` (`differing_columns` names them) |
+| any other refusal (units, required fields, script names, generatability, container_name collision, `IDENTITY_CHANGE`, client FK) | refused, `ec_refused` |
 
-`profile_revision` is EC's own digest. For CREATE it is taken from the row EC stored in the copy. For UNCHANGED it is the existing row's. For UPDATE it is the existing row overlaid with the projection.
+**Compared columns.** The handoff owns the behavioural columns (`OWNED_COLUMNS` = `PROJECTED_COLUMNS` less the placement keys): one the projection does not state counts as NULL and is cleared by an update (`update_payload` sends an explicit `null`). Placement columns are the operator's: compared and written only when the placement file states them, so an omitted `endpoint`/`health_url` keeps the row's per-host value. `cli_flags` is compared as JSON.
+
+`profile_revision` is EC's own digest of the row EC wrote into (or already held in) the copy.
 
 ### Apply
 
@@ -474,7 +476,7 @@ A runtime flag survives only as a lower snake_case key whose value is `true`, a 
 |---|---|
 | `CREATE` | EC `intake` on `--registry` (EC's reconcile hook converges a device only for the state-root Registry), `export` of the row, then one `ec_handoffs` row: ruling, profile id, the stored row's `profile_revision`, `CREATE`. The store is checked usable before EC writes. |
 | `UNCHANGED` | nothing: no EC write, no `ec_handoffs` row (idempotent re-run of the same ruling + placement) |
-| `UPDATE` | refused, `no_governed_update`. EC's `update-instance` is a raw patch: no `plan_intake`/unit/generatability check, no provenance, and it cannot set `model_id`/`runtime`/`served_model_name` or clear a column. The governed update path is AP-3B. |
+| `UPDATE` | EC `intake-update` on `--registry`: the same checks as `intake` on the complete merged row, identity (`runtime_profile_id`, `model_id`, `runtime`) refused if changed, provenance untouched, only changed columns written. Then one `ec_handoffs` row with `UPDATE` and the resulting `profile_revision`. EC's `update-instance` (a raw admin patch) is never used. |
 
 ### Refusals (`HandoffFailure`); nothing is written to EC or recorded
 
@@ -483,8 +485,7 @@ A runtime flag survives only as a lower snake_case key whose value is `true`, a 
 | `no_ruling` | no recorded ruling with that identity |
 | `projection_refused` | the Subject has no lossless EC form (§8c causes) |
 | `registry_missing` | `--registry` is not a file |
-| `ec_refused` | EC `intake` refused on the copy or on the target, or `export` failed |
-| `no_governed_update` | `--apply` on an `UPDATE` |
+| `ec_refused` | EC `intake`/`intake-update` refused on the copy or on the target (including `IDENTITY_CHANGE` and `CONTAINER_NAME_COLLISION`), or `export` failed |
 
 ---
 

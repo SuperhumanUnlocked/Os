@@ -25,9 +25,7 @@ from Gepetto.EC.router.core.runtime_manager import RuntimeManager
 from ._inventory_seam import deployed_reader, generatable
 
 _MANAGER = "Gepetto.EC.router.core.runtime_manager"
-_CAPABILITIES = json.dumps({
-    "openai_chat": True, "openai_models": True, "tools": True, "json_mode": True,
-})
+_CAPABILITIES = json.dumps({})
 ID_A = "3f2a" + "0" * 60
 PROFILE = "vllm-real"
 CONTAINER = "vllm_real"

@@ -404,7 +404,7 @@ const RuntimeLaunchRenderer = {
         ${profileSection}
         ${isOllama ? '' : this.renderDeployAxis(slot, runtimeId)}
         <div class="runtime-profile">
-          Active Profile: <span class="profile-value">${this.escapeHtml(activeLabel)}</span>
+          Active Profile: <span class="profile-value" title="${this.escapeHtml(this.activeProfileTitle(activeDto))}">${this.escapeHtml(activeLabel)}</span>
         </div>
         <div class="runtime-state-display">
           <span class="state-text"></span>
@@ -420,19 +420,19 @@ const RuntimeLaunchRenderer = {
   },
 
   /**
-   * The "Active profile" line: display name · runtime · build.
+   * The "Active profile" line: display name · full container image.
    *
    * PURE, and the ONE spelling of this line. The first paint used the display
    * name while the live repaint wrote the raw `profile_id`, so the same slot
    * said two different things depending on whether a snapshot had landed yet.
    * Both go through here now.
    *
-   * WHY THE BUILD BELONGS HERE. `runtime` alone says "vllm", which every
-   * profile of that family says; what distinguishes what is actually loaded is
-   * the VERSION, and until BL-152 AP-7 the DTO could not carry it. A staged
-   * row has neither, so the image tag is the fallback — it is the only other
-   * place the build is written down, and an operator reading `v0.6.3` off an
-   * image name is reading the same fact from the other end.
+   * WHY THE IMAGE (F152-28, PL ruling 2026-09-21). The operator reads this
+   * line to know whether a newer container exists to update to, and that is
+   * the full `container_image` reference (`nvidia/vllm:26.07-py3`), not the
+   * runtime's internal build. The runtime word is not repeated: it is already
+   * in the runtime selector and in the image name. The internal build moves
+   * to the tooltip (`activeProfileTitle`).
    *
    * NEVER A BARE `null` OR `undefined`. Every segment is admitted only as a
    * non-empty trimmed string, so a DTO whose `runtime_version` is null (a
@@ -450,35 +450,20 @@ const RuntimeLaunchRenderer = {
 
     const clean = (value) => (value === null || value === undefined ? '' : String(value).trim());
     const parts = [clean(dto.model_display_name) || id];
-
-    const runtime = clean(dto.runtime);
-    if (runtime) parts.push(runtime);
-
-    // `runtime_version` first: it is the Spec's own statement of the build.
-    // The image tag is the fallback, never both — two builds on one line reads
-    // as a disagreement even when they agree.
-    const build = clean(dto.runtime_version) || this.imageTag(dto.container_image);
-    if (build) parts.push(build);
-
+    const image = clean(dto.container_image);
+    if (image) parts.push(image);
     return parts.join(' · ');
   },
 
   /**
-   * The tag of a container image reference, or '' when it names none.
-   *
-   * `vllm/vllm-openai:v0.6.3` -> `v0.6.3`. A REGISTRY PORT IS NOT A TAG:
-   * `registry.local:5000/vllm` has a colon that belongs to the host, and
-   * printing `5000/vllm` as a build would be worse than printing nothing. The
-   * test is positional and needs no parsing of the reference — a colon with a
-   * slash after it is not a tag separator.
+   * The Active profile line's tooltip: the runtime's internal build, or ''.
+   * PURE. Never a bare `null` -- a never-completed row has no build.
    */
-  imageTag(image) {
-    const ref = image === null || image === undefined ? '' : String(image).trim();
-    if (!ref) return '';
-    const colon = ref.lastIndexOf(':');
-    if (colon === -1) return '';
-    if (ref.indexOf('/', colon) !== -1) return '';
-    return ref.slice(colon + 1);
+  activeProfileTitle(dto) {
+    const build = dto && dto.runtime_version !== null && dto.runtime_version !== undefined
+      ? String(dto.runtime_version).trim()
+      : '';
+    return build ? `Runtime build: ${build}` : '';
   },
 
   //: The bundle control's base purpose, always said first.
@@ -764,6 +749,27 @@ const RuntimeLaunchRenderer = {
     return parts.join(DEPLOY_PART_SEPARATOR) + action;
   },
 
+  /**
+   * The <option> markup for one profile <select>. PURE, and the ONE builder:
+   * the first paint (`renderProfileDropdown`) and every repaint
+   * (`updateProfileDropdowns`, F152-25) both call it, so a reloaded listing
+   * renders exactly the options a fresh page would.
+   */
+  profileOptionsHtml(profiles, selectedProfile, runtimeId) {
+    const isOllama = runtimeId === 'ollama';
+    return (profiles || []).map(p => {
+      const selected = p.id === selectedProfile ? 'selected' : '';
+      const labelText = isOllama
+        ? (p.display || p.id)
+        : (p.model_display_name || p.profile_id);
+      const badge = (!isOllama && p.worker_capable === true) ? ' \u{1F41D}' : '';
+      const titleAttr = (!isOllama && p.worker_capable === true)
+        ? ' title="Worker-capable profile"'
+        : '';
+      return `<option value="${p.id}" ${selected}${titleAttr}>${this.escapeHtml(labelText)}${badge}</option>`;
+    }).join('');
+  },
+
   renderProfileDropdown(slot, runtimeId) {
     const dropdownOllama = runtimeId === 'ollama';
     // Heavy profiles from the mirrored DTO cache; Ollama models from the store's
@@ -793,18 +799,7 @@ const RuntimeLaunchRenderer = {
       `;
     }
 
-    const options = filteredProfiles.map(p => {
-      const selected = p.id === selectedProfile ? 'selected' : '';
-      const isOllama = runtimeId === 'ollama';
-      const labelText = isOllama
-        ? (p.display || p.id)
-        : (p.model_display_name || p.profile_id);
-      const badge = (!isOllama && p.worker_capable === true) ? ' \u{1F41D}' : '';
-      const titleAttr = (!isOllama && p.worker_capable === true)
-        ? ' title="Worker-capable profile"'
-        : '';
-      return `<option value="${p.id}" ${selected}${titleAttr}>${this.escapeHtml(labelText)}${badge}</option>`;
-    }).join('');
+    const options = this.profileOptionsHtml(filteredProfiles, selectedProfile, runtimeId);
 
     return `
       <div class="profile-selector">

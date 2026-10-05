@@ -159,12 +159,7 @@ async def get_profiles():
             display=p.display,
             model_name=p.model_name,
             max_seq_len=p.max_seq_len,
-            capabilities={
-                "openai_chat": p.capabilities.openai_chat,
-                "openai_models": p.capabilities.openai_models,
-                "tools": p.capabilities.tools,
-                "json_mode": p.capabilities.json_mode
-            }
+            worker_capable=p.worker_capable,
         ))
     
     return HeavyProfilesResponse(profiles=profiles)
@@ -516,7 +511,9 @@ async def chat(request: HeavyChatRequest):
                 json={
                     "model": profile.model_name,
                     "messages": truncated_messages,
-                    "temperature": request.temperature,
+                    "temperature": request.effective_temperature(
+                        profile.default_temperature
+                    ),
                     "max_tokens": request.max_tokens
                 }
             )

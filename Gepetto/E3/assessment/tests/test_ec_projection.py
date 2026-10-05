@@ -241,12 +241,16 @@ def test_f134_24_ec_refuses_an_incomplete_placement_before_write(change, code):
     assert plan.candidate is None and code in {item.code for item in plan.refusals}
 
 
-def test_f134_24_ec_refuses_a_projected_value_its_emitter_cannot_launch():
-    # Canonical, so the projection carries it; vLLM has no evidenced flag for it.
+def test_compressed_tensors_nvfp4_is_generated_without_a_quantization_flag(tmp_path):
+    """BL-157 AP-3B: vLLM resolves a compressed-tensors checkpoint itself, so the
+    canonical token reaches EC and the serve line carries no --quantization."""
     payload = projection.project_ec_intake(subject(quantization="compressed_tensors_nvfp4",
                                                    launch={"quantization": None}), PLACEMENT)
     plan = plan_intake(payload, created_via="assessment", now=NOW)
-    assert plan.candidate is None and {item.code for item in plan.refusals} == {"EMITTER_REFUSED"}
+    assert plan.ok, plan.refusals
+    release = generate_client_release([plan.candidate], tmp_path, client_id="internal_2", dry_run=True)
+    start = next(item.content for item in release.files if item.path == "vllm_qwen38_start.sh")
+    assert "--quantization" not in start[start.index("vllm serve"):]
 
 
 def test_f134_24_the_live_intake_command_writes_nothing_on_a_temp_registry(tmp_path):

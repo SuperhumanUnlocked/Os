@@ -4718,6 +4718,7 @@
   "Gepetto/EC/registry/launch_schema.py": {
    "production": [
     "Gepetto/E3/assessment/method_v2_summary.py",
+    "Gepetto/EC/registry/cli.py",
     "Gepetto/EC/registry/generator/core.py",
     "Gepetto/EC/registry/generator/tensorrt.py",
     "Gepetto/EC/registry/generator/vllm.py",
@@ -5154,6 +5155,7 @@
     "Gepetto/E3/assessment/tests/test_method_v2_runner.py",
     "Gepetto/E3/assessment/tests/test_registry_write_boundary.py",
     "Gepetto/EC/registry/tests/test_instance_serialization.py",
+    "Gepetto/EC/registry/tests/test_intake.py",
     "Gepetto/EC/registry/tests/test_manifest_ingest.py",
     "Gepetto/EC/registry/tests/test_registry_write_surface_guard.py",
     "Gepetto/EC/registry/tests/test_tooling_backup.py",

@@ -41,9 +41,11 @@ from Gepetto.EC.profiles.contracts import (
 )
 from Gepetto.EC.registry.launch_schema import (
     CANONICAL_QUANTIZATIONS,
+    CONTAINER_NAME_COLLISION,
     GENERATOR_RELEVANT_PROFILE_FIELDS,
     CliFlagsShapeError,
     LaunchVocabularyError,
+    container_name_collisions,
     validate_cli_flags,
     validate_parser_token,
 )
@@ -556,6 +558,23 @@ class ClientFKError(ValueError):
     """Raised when client_id does not resolve to an active MK client."""
 
 
+class ContainerNameCollisionError(ValueError):
+    """Raised before a write that would give two profiles one container_name.
+
+    ``code`` is the classified cause (`CONTAINER_NAME_COLLISION`), the same
+    code intake reports, so a caller can tell this refusal from any other.
+    """
+
+    code = CONTAINER_NAME_COLLISION
+
+    def __init__(self, runtime_profile_id: str, container_name: str, others: tuple[str, ...]) -> None:
+        self.others = others
+        super().__init__(
+            f"{CONTAINER_NAME_COLLISION}: container_name {container_name!r} of "
+            f"'{runtime_profile_id}' is already used by {list(others)}"
+        )
+
+
 @dataclass(frozen=True)
 class WriteResult:
     """Outcome of one sanctioned RegistryTooling write: EC half + sync half.
@@ -773,6 +792,16 @@ class RegistryTooling:
     # CRUD — validated wrappers
     # ------------------------------------------------------------------
 
+    def _refuse_container_name_collision(
+        self, runtime_profile_id: str, container_name: Optional[str],
+    ) -> None:
+        """F152-23: one container per name, refused before the write."""
+        others = container_name_collisions(
+            runtime_profile_id, container_name, self._store.list_instances(),
+        )
+        if others:
+            raise ContainerNameCollisionError(runtime_profile_id, container_name, others)
+
     def add_instance(self, inst: RuntimeInstance) -> WriteResult:
         """Validate + insert a runtime instance.
 
@@ -787,6 +816,7 @@ class RegistryTooling:
         payload = _instance_to_dict(inst)
         InstanceWriteModel.model_validate(payload)
         self._validate_client_fk(inst.client_id)
+        self._refuse_container_name_collision(inst.runtime_profile_id, inst.container_name)
         self._store.add_instance(inst)
         logger.info("RegistryTooling: added instance '%s'", inst.runtime_profile_id)
         self._fire_snapshot_hook("add_instance")
@@ -849,6 +879,8 @@ class RegistryTooling:
         # FK validation when client_id is being changed
         if "client_id" in fields:
             self._validate_client_fk(fields["client_id"])
+        if "container_name" in fields:
+            self._refuse_container_name_collision(runtime_profile_id, fields["container_name"])
 
         ok = self._store.update_instance(runtime_profile_id, **fields)
         logger.info(
@@ -1006,6 +1038,21 @@ class RegistryTooling:
         for inst in instances:
             InstanceWriteModel.model_validate(_instance_to_dict(inst))
             self._validate_client_fk(inst.client_id)
+
+        # F152-23 for the bulk paths (`import`, `import-baseline`): the batch
+        # is checked against itself, and against the rows that stay when the
+        # table is not cleared first -- before the backup, the clear or any
+        # insert, so a colliding snapshot changes nothing.
+        survivors = [] if clear_first else [
+            row for row in self._store.list_instances()
+            if row.runtime_profile_id not in {i.runtime_profile_id for i in instances}
+        ]
+        for inst in instances:
+            others = container_name_collisions(
+                inst.runtime_profile_id, inst.container_name, [*instances, *survivors],
+            )
+            if others:
+                raise ContainerNameCollisionError(inst.runtime_profile_id, inst.container_name, others)
 
         # Read the outgoing clients before the clear removes the evidence:
         # a row dropped by the import owes its client a release without it,

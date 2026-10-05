@@ -56,9 +56,7 @@ CLOSED_AGENT_URL = "http://127.0.0.1:1"
 # sentinel rather than by whether the clock ticked between two fast writes.
 SEEDED_SINCE = "2020-01-01T00:00:00+00:00"
 
-_CAPABILITIES = json.dumps({
-    "openai_chat": True, "openai_models": True, "tools": True, "json_mode": True,
-})
+_CAPABILITIES = json.dumps({})
 
 # A warmup body the real `_health.warmup` accepts: it succeeds iff
 # content / reasoning_content / reasoning is not None (_health.py:186-190).

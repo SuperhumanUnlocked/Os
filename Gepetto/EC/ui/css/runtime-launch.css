@@ -517,8 +517,11 @@
   margin: 0.25rem 0;
 }
 
-/* Feedback Messages */
-.runtime-feedback {
+/* Feedback Messages. .runtime-notice is the sticky profile-change notice
+   (F152-26): same chrome, a different class so button feedback never
+   replaces it. */
+.runtime-feedback,
+.runtime-notice {
   padding: 0.5rem 0.75rem;
   margin: 0.5rem 0;
   border-radius: 4px;

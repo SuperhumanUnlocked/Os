@@ -104,15 +104,6 @@ def _add_instance(store, pid, model_id, runtime="vllm", **kw):
     kw.setdefault("client_id", "internal_2")
     if runtime != "ollama":
         kw.setdefault("context_ui_max", 32768)
-        kw.setdefault(
-            "capabilities",
-            json.dumps({
-                "openai_chat": True,
-                "openai_models": True,
-                "tools": False,
-                "json_mode": False,
-            }),
-        )
     # The projection reads context_ui_max, and since BL-050 AP-X that is the
     # only context column on the row: `max_seq_len` was dropped in migration
     # 011. The helper used to seed it and mirror it into context_ui_max; now
@@ -141,10 +132,7 @@ def _seed(store):
                   start_script="vllm_qwen32b_start.sh",
                   stop_script="vllm_stop.sh",
                   context_ui_max=32768,
-                  capabilities=(
-                      '{"openai_chat": true, "openai_models": true, '
-                      '"tools": true, "json_mode": false}'
-                  ),
+                  worker_capable=True,
                   warmup_prompt="Hello",
                   warmup_max_tokens=16,
                   warmup_timeout_sec=45,
@@ -371,65 +359,35 @@ class TestHeavyProfileFields:
 # Capabilities Parsing
 # =====================================================================
 
-class TestCapabilitiesParsing:
-    """Capabilities JSON → CapabilitiesConfig."""
+class TestWorkerEligibilityAndTemperatureProjection:
+    """F152-15 + E-2: worker eligibility and the qualified temperature come
+    from their own Registry columns; the retired `capabilities` flags are not
+    projected (and a stale or malformed `capabilities` value cannot refuse a
+    row any more)."""
 
-    def test_tools_enabled(self, store):
-        _seed(store)
+    @pytest.mark.parametrize("flag", [True, False])
+    def test_worker_capable_is_projected_from_its_column(self, store, flag):
+        _add_instance(store, "vllm-test", "test/model", runtime="vllm", worker_capable=flag)
         cfg = load_from_registry(store, RUNTIME_JSON)
-        p = _find_profile(cfg, "vllm-qwen32b-fp4")
-        assert p.capabilities.openai_chat is True
-        assert p.capabilities.tools is True
+        assert _find_profile(cfg, "vllm-test").worker_capable is flag
 
-    def test_missing_known_capabilities_are_not_defaulted(self, store):
-        _add_instance(
-            store, "vllm-test", "test/model",
-            runtime="vllm", capabilities="{}",
-        )
-        failure = _projection_failure(store, "vllm-test")
-        assert (
-            "REGISTRY_PROFILE_PROJECTION_ERROR[vllm-test.capabilities]"
-            in str(failure)
-        )
+    @pytest.mark.parametrize("temperature", [0.0, 0.2, None])
+    def test_default_temperature_is_projected(self, store, temperature):
+        _add_instance(store, "vllm-test", "test/model", runtime="vllm",
+                      default_temperature=temperature)
+        cfg = load_from_registry(store, RUNTIME_JSON)
+        assert _find_profile(cfg, "vllm-test").default_temperature == temperature
 
-    def test_invalid_capabilities_json(self, store):
-        """Malformed JSON raises a named sanitized projection failure."""
-        secret = "synthetic-secret-invalid-json"
-        _add_instance(store, "vllm-test", "test/model",
-                      runtime="vllm", container_name="c", start_script="s.sh",
-                      stop_script="stop.sh", capabilities=secret)
-        failure = _projection_failure(store, "vllm-test")
-        assert "REGISTRY_PROFILE_PROJECTION_ERROR[vllm-test.capabilities]" in str(
-            failure
-        )
-        assert secret not in str(failure)
-
-    def test_invalid_known_capability_type_is_explicit(self, store):
-        _add_instance(
-            store, "vllm-test", "test/model", runtime="vllm",
-            capabilities=json.dumps({
-                "openai_chat": True,
-                "openai_models": True,
-                "tools": "yes",
-                "json_mode": False,
-            }),
-        )
-        failure = _projection_failure(store, "vllm-test")
-        assert (
-            "REGISTRY_PROFILE_PROJECTION_ERROR[vllm-test.capabilities]"
-            in str(failure)
-        )
-
-    def test_non_object_capabilities_are_explicit(self, store):
-        _add_instance(
-            store, "vllm-test", "test/model",
-            runtime="vllm", capabilities="[]",
-        )
-        failure = _projection_failure(store, "vllm-test")
-        assert (
-            "REGISTRY_PROFILE_PROJECTION_ERROR[vllm-test.capabilities]"
-            in str(failure)
-        )
+    @pytest.mark.parametrize("capabilities", [
+        "{}", "[]", "not json",
+        json.dumps({"tools": "yes"}),
+    ])
+    def test_the_capabilities_column_is_not_read(self, store, capabilities):
+        _add_instance(store, "vllm-test", "test/model", runtime="vllm",
+                      capabilities=capabilities)
+        cfg = load_from_registry(store, RUNTIME_JSON)
+        profile = _find_profile(cfg, "vllm-test")
+        assert not hasattr(profile, "capabilities")
 
 
 # =====================================================================

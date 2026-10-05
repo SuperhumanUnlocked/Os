@@ -6,7 +6,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from Gepetto.EC.router.config.runtimes_schema import (
-    CapabilitiesConfig,
     ProfileConfig,
     WarmupConfig,
 )
@@ -27,9 +26,7 @@ def _profile(max_seq_len=32768):
         stop_script="vllm_stop.sh",
         max_seq_len=max_seq_len,
         warmup=WarmupConfig(prompt="Hi", max_tokens=8, timeout_sec=30),
-        capabilities=CapabilitiesConfig(
-            openai_chat=True, openai_models=True, tools=True, json_mode=True
-        ),
+        worker_capable=True,
     )
 
 
