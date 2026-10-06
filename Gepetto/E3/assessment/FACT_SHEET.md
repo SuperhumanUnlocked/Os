@@ -414,7 +414,7 @@ The ruling's Subject is the run's; `ruled_on` is now (UTC). A ruling binds once:
 | `dtype`, `served_model_name`, `kv_cache_dtype` | QUALIFIED_BEHAVIOR | same-named column |
 | `quantization`, `tool_call_parser`, `reasoning_parser`, `revision`, `model` | QUALIFIED_BEHAVIOR | restate a Subject field: must equal its column; not emitted twice |
 | `container_name`, `host`, `port` | EC_PLACEMENT | ignored; operator placement decides |
-| `chat_template` | QUALIFIED_BEHAVIOR | refused (F152-11 held) |
+| `chat_template` | QUALIFIED_BEHAVIOR | `chat_template` column (BL-157 AP-4-pre, F152-11 opened): only an absolute path **inside** the digest-pinned `container_identity`, not under a placement `container.mounts` target, decided by EC's own `launch_schema.chat_template_violations`; the vLLM emitter renders `--chat-template <path>` and the revision digests it when stated. Anything else is refused (`CUSTOM_CHAT_TEMPLATE`, detail = the EC code). First consumer: Llama-4-Scout NVIDIA NVFP4 (`/opt/vllm/vllm-src/examples/tool_chat_template_llama4_pythonic.jinja` in vLLM 26.09) |
 | any other key | QUALIFIED_BEHAVIOR | `cli_flags.runtime.<key>`: a scalar verbatim (e.g. `language_model_only: true` → `--language-model-only`, F134-22); a non-empty object/array as ONE canonical JSON string, sorted keys and compact separators (PL ruling E-1, e.g. K3 `speculative_config`), **only** for `STRUCTURED_LAUNCH_PARAMETERS` = `compilation_config`, `limit_mm_per_prompt`, `speculative_config`. An object/array under any other key is refused (`UNKNOWN_STRUCTURED_LAUNCH_PARAMETER`, BL-157 AP-4-pre): rendered as `--<key> '<json>'` it would be a serve flag the Subject never launched with (WO-4-A G2, `--container-env '{…}'`) |
 
 A runtime flag survives only as a lower snake_case key whose value is `true`, a finite number, one shell word (`[A-Za-z0-9._:/@+=,-]+`) or a non-empty object/array. EC refuses `false`. Since BL-157 AP-3B the generator shell-quotes every non-boolean value, so a serialized structured fact reaches the runtime as one argv element; the plain-string shell-word limit is kept as a projection rule (a value a Subject launched with is one word on its command line).
@@ -430,7 +430,7 @@ A runtime flag survives only as a lower snake_case key whose value is `true`, a 
 | `UNREPRESENTABLE_LAUNCH_PARAMETER` | a launch value with no lossless `cli_flags.runtime` form: an empty object/list, `false`, null, a plain string with spaces/quotes/braces, a non-snake_case key |
 | `UNKNOWN_STRUCTURED_LAUNCH_PARAMETER` | an object/array launch value under a key outside `STRUCTURED_LAUNCH_PARAMETERS` |
 | `CONFLICTING_LAUNCH_PARAMETER` | a launch key restating a Subject field disagrees with it |
-| `CUSTOM_CHAT_TEMPLATE` | the Subject launched with a `chat_template` |
+| `CUSTOM_CHAT_TEMPLATE` | the Subject's `chat_template` is not a governed in-image file: relative or host path (`CHAT_TEMPLATE_NOT_IN_IMAGE`), under a mount target (`CHAT_TEMPLATE_MOUNTED`, BL-167 scope), or the image is not digest-pinned (`CHAT_TEMPLATE_IMAGE_NOT_PINNED`) |
 | `UNSUPPORTED_SAMPLING` | a sampling key other than `temperature`/`max_tokens`, or either of those missing or invalid |
 | `MISSING_PLACEMENT` | no placement object, or no `client_id` |
 | `INVALID_PLACEMENT` | a placement key outside the closed set, or a `container` section that is not a non-empty object |
@@ -449,7 +449,7 @@ A runtime flag survives only as a lower snake_case key whose value is `true`, a 
 
 `handoff --ruling ID --placement FILE --registry REGISTRY_DB --governance GOVERNANCE_DB [--db PATH] [--apply]` (`ec_handoff.handoff`).
 
-**EC is reached only through its operator CLI.** `python -m Gepetto.EC.registry.cli --db <registry> --governance-db <governance>` is run as a subprocess with the current interpreter: `intake --created-via assessment` to create, `intake-update` to update (EC's governed update path, BL-157 AP-3B), `export` to read rows. `ec_handoff` imports nothing from EC. The only EC function called in-process is `launch_schema.profile_revision`, through `method_v2_summary.ec_profile_revision`.
+**EC is reached only through its operator CLI.** `python -m Gepetto.EC.registry.cli --db <registry> --governance-db <governance>` is run as a subprocess with the current interpreter: `intake --created-via assessment` to create, `intake-update` to update (EC's governed update path, BL-157 AP-3B), `export` to read rows. `ec_handoff` imports nothing from EC. The only EC function the handoff calls in-process is `launch_schema.profile_revision`, through `method_v2_summary.ec_profile_revision`, over the required and the stated optional digest fields (`chat_template`, BL-157 AP-4-pre), so the recorded revision equals EC's.
 
 **`--registry` and `--governance` have no default.** No caller reaches a productive database by omission. `--governance` is the MK `governance.db` EC checks the client foreign key against (EC CLI `--governance-db`; without it EC reads the governance DbSpec path). Tests use temp Registries prepared by EC's own migrations and a byte copy of the lane's governance.db. The productive apply is the post-merge release tail, with both state databases named explicitly.
 

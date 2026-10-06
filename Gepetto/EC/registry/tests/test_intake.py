@@ -341,7 +341,7 @@ class TestRefusalMatrix:
         assert "prt" in err and "UNKNOWN_KEY" in err
 
     @pytest.mark.parametrize("column", [
-        "runtime_status", "created_via", "last_updated", "chat_template",
+        "runtime_status", "created_via", "last_updated",
     ])
     def test_a_non_writable_key_refuses_with_its_reason(
         self, db_path, tmp_path, column, capsys,
@@ -924,3 +924,73 @@ class TestContainerNameCollision:
         assert main(["--db", str(db_path), "import", "--source", str(source)]) == 1
         assert _fingerprint(db_path) == before
         assert "CONTAINER_NAME_COLLISION" in capsys.readouterr().err
+
+
+# =====================================================================
+# chat_template: an in-image file of a digest-pinned image (BL-157 AP-4-pre)
+# =====================================================================
+
+PINNED = "nvcr.io/nvidia/vllm@sha256:" + "5" * 64
+IN_IMAGE = "/opt/vllm/vllm-src/examples/tool_chat_template_llama4_pythonic.jinja"
+HF_MOUNT = {"mounts": {"hf_cache": "/home/gepetto/trtllm/hf-cache:/root/.cache/huggingface"}}
+
+
+class TestChatTemplateIntake:
+    """F152-11 opened for its first qualified consumer: intake admits the
+    template only as a path inside a digest-pinned image, the vLLM emitter
+    renders it, and the revision digests it when stated."""
+
+    def _refuses_with(self, db_path, tmp_path, capsys, code, **changes):
+        before = _fingerprint(db_path)
+        assert _intake(db_path, _write(tmp_path, _vllm_payload(**changes))) != 0
+        assert _fingerprint(db_path) == before
+        err = capsys.readouterr().err
+        assert "chat_template" in err and code in err
+
+    def test_an_in_image_template_of_a_pinned_image_becomes_a_flag(self, db_path, tmp_path):
+        from Gepetto.EC.registry.generator.vllm import build_spec, build_start_script
+
+        payload = _vllm_payload(container_image=PINNED, chat_template=IN_IMAGE,
+                                cli_flags={"container": HF_MOUNT, "runtime": {"enable_auto_tool_choice": True}})
+        assert _intake(db_path, _write(tmp_path, payload)) == 0
+        row = _row(db_path)
+        assert row.chat_template == IN_IMAGE
+        serve = build_start_script(row)[build_start_script(row).index("vllm serve"):]
+        assert f"--chat-template {IN_IMAGE}" in serve
+        assert f"--chat-template={IN_IMAGE}" in build_spec(row)["qualified"]["fixed_flags"]
+
+    @pytest.mark.parametrize("template", [
+        "templates/llama4.jinja", r"C:\templates\llama4.jinja", "/opt/../etc/llama4.jinja",
+        "/opt/with space.jinja",
+    ])
+    def test_a_relative_or_host_shaped_path_is_not_in_the_image(self, db_path, tmp_path, capsys, template):
+        self._refuses_with(db_path, tmp_path, capsys, "CHAT_TEMPLATE_NOT_IN_IMAGE",
+                           container_image=PINNED, chat_template=template)
+
+    def test_a_template_under_a_mount_target_is_a_host_file(self, db_path, tmp_path, capsys):
+        self._refuses_with(db_path, tmp_path, capsys, "CHAT_TEMPLATE_MOUNTED",
+                           container_image=PINNED,
+                           chat_template="/root/.cache/huggingface/templates/llama4.jinja",
+                           cli_flags={"container": HF_MOUNT})
+
+    def test_an_unpinned_image_cannot_identify_its_template(self, db_path, tmp_path, capsys):
+        self._refuses_with(db_path, tmp_path, capsys, "CHAT_TEMPLATE_IMAGE_NOT_PINNED",
+                           chat_template=IN_IMAGE)
+
+    def test_intake_update_applies_the_same_rule(self, db_path, tmp_path, capsys):
+        assert _intake(db_path, _write(tmp_path, _vllm_payload())) == 0
+        before = _fingerprint(db_path)
+        update = tmp_path / "update.json"
+        update.write_text(json.dumps({"runtime_profile_id": "vllm-intake", "chat_template": IN_IMAGE}),
+                          encoding="utf-8")
+        assert _intake_update(db_path, str(update)) != 0
+        assert _fingerprint(db_path) == before
+        assert "CHAT_TEMPLATE_IMAGE_NOT_PINNED" in capsys.readouterr().err
+
+    def test_a_tensorrt_row_refuses_a_template_it_would_not_render(self, db_path, tmp_path, capsys):
+        before = _fingerprint(db_path)
+        payload = _trt_payload(container_image="nvcr.io/nvidia/tensorrt-llm/release@sha256:" + "6" * 64,
+                               chat_template=IN_IMAGE)
+        assert _intake(db_path, _write(tmp_path, payload)) != 0
+        assert _fingerprint(db_path) == before
+        assert "EMITTER_REFUSED" in capsys.readouterr().err

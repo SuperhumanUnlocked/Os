@@ -154,6 +154,39 @@ def test_a_custom_chat_template_is_refused():
         ("effective_launch_parameters.chat_template", RefusalCause.CUSTOM_CHAT_TEMPLATE)}
 
 
+PINNED_IMAGE = "nvcr.io/nvidia/vllm@sha256:557747337846eecf34486866f3d992383c6f8af869fdb0e365b5093fcaee02c2"
+IN_IMAGE_TEMPLATE = "/opt/vllm/vllm-src/examples/tool_chat_template_llama4_pythonic.jinja"
+
+
+def test_an_in_image_template_of_a_pinned_image_is_projected_and_generated(tmp_path):
+    """BL-157 AP-4-pre: F152-11's first qualified consumer. EC's own rule decides,
+    and the generated serve line carries the template path."""
+    payload = projection.project_ec_intake(subject(container_identity=PINNED_IMAGE,
+                                                   launch={"chat_template": IN_IMAGE_TEMPLATE}), PLACEMENT)
+    assert payload["chat_template"] == IN_IMAGE_TEMPLATE
+    assert "chat_template" in projection.PROJECTED_COLUMNS
+    plan = plan_intake(payload, created_via="assessment", now=NOW)
+    assert plan.ok, plan.refusals
+    release = generate_client_release([plan.candidate], tmp_path, client_id="internal_2", dry_run=True)
+    start = next(item.content for item in release.files if item.path == "vllm_qwen38_start.sh")
+    assert f"--chat-template {IN_IMAGE_TEMPLATE}" in start[start.index("vllm serve"):]
+
+
+@pytest.mark.parametrize("image,template,placement_extra,code", [
+    (PINNED_IMAGE, "templates/llama4.jinja", {}, "CHAT_TEMPLATE_NOT_IN_IMAGE"),
+    ("nvcr.io/nvidia/vllm:26.09-py3", IN_IMAGE_TEMPLATE, {}, "CHAT_TEMPLATE_IMAGE_NOT_PINNED"),
+    (PINNED_IMAGE, "/templates/llama4.jinja",
+     {"container": {"mounts": {"tpl": "/srv/templates:/templates:ro"}}}, "CHAT_TEMPLATE_MOUNTED"),
+])
+def test_a_host_or_unpinned_template_is_still_refused(image, template, placement_extra, code):
+    with pytest.raises(projection.ProjectionError) as caught:
+        projection.project_ec_intake(subject(container_identity=image, launch={"chat_template": template}),
+                                     PLACEMENT | placement_extra)
+    assert [(item.field, item.cause) for item in caught.value.refusals] == [
+        ("effective_launch_parameters.chat_template", RefusalCause.CUSTOM_CHAT_TEMPLATE)]
+    assert code in caught.value.refusals[0].detail
+
+
 @pytest.mark.parametrize("sampling,fields", [
     ({"temperature": 0.0, "max_tokens": 4096, "seed": 7}, {"sampling_parameters.seed"}),
     ({"temperature": 0.2, "max_tokens": 4096, "top_p": 0.9, "top_k": 20},

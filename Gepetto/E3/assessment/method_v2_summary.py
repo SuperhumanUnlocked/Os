@@ -87,7 +87,8 @@ _CONTEXT_KEY = {"vllm": "max_model_len", "tensorrt": "max_seq_len"}
 _KV_BUDGET_KEY = {"vllm": "gpu_memory_utilization", "tensorrt": "free_gpu_memory_fraction"}
 _CONTEXT_COLUMNS = ("context_ui_max", "context_max_technical")
 _KV_BUDGET_COLUMNS = ("kv_cache_budget_default", "kv_cache_budget_ui_max", "kv_cache_budget_max_technical")
-_COLUMN_KEYS = {"dtype": "dtype", "served_model_name": "served_model_name", "kv_cache_dtype": "kv_cache_dtype"}
+_COLUMN_KEYS = {"dtype": "dtype", "served_model_name": "served_model_name", "kv_cache_dtype": "kv_cache_dtype",
+                "chat_template": "chat_template"}
 #: Launch keys restating a Subject field: they must agree with the column the
 #: Subject field projects to, and the emitter renders that column itself.
 _RESTATING_KEYS = {"quantization": "quantization", "tool_call_parser": "tool_parser",
@@ -110,7 +111,9 @@ LAUNCH_PARAMETERS: Mapping[str, tuple[FieldClass, str]] = MappingProxyType({
     **{key: (FieldClass.QUALIFIED_BEHAVIOR, column) for key, column in _COLUMN_KEYS.items()},
     **{key: (FieldClass.QUALIFIED_BEHAVIOR, f"must equal {column}") for key, column in _RESTATING_KEYS.items()},
     **{key: (FieldClass.EC_PLACEMENT, "operator placement input") for key in sorted(_PLACEMENT_KEYS)},
-    "chat_template": (FieldClass.QUALIFIED_BEHAVIOR, "refused: CUSTOM_CHAT_TEMPLATE (F152-11 held)"),
+    "chat_template": (FieldClass.QUALIFIED_BEHAVIOR,
+                      "chat_template: an in-image path of a digest-pinned image (EC chat_template_violations); "
+                      "else refused: CUSTOM_CHAT_TEMPLATE"),
     "*": (FieldClass.QUALIFIED_BEHAVIOR,
           "cli_flags.runtime.<key>: scalar verbatim; object/array as one canonical JSON string only for "
           "STRUCTURED_LAUNCH_PARAMETERS, else refused"),
@@ -211,10 +214,7 @@ def _launch(subject: dict, columns: dict, refusals: list) -> dict:
         field = f"effective_launch_parameters.{key}"
         if key in _PLACEMENT_KEYS:
             continue
-        if key == "chat_template":
-            refusals.append(ProjectionRefusal(field, RefusalCause.CUSTOM_CHAT_TEMPLATE,
-                                              "EC refuses a custom chat_template (F152-11 held)"))
-        elif key in (context_key, budget_key):
+        if key in (context_key, budget_key):
             targets = _CONTEXT_COLUMNS if key == context_key else _KV_BUDGET_COLUMNS
             columns.update(dict.fromkeys(targets, value))
         elif key in _COLUMN_KEYS:
@@ -287,7 +287,11 @@ def project_ec_intake(subject: AssessmentSubject, placement: Mapping[str, Any]) 
     input always yields the same payload (`intake_payload_bytes`). `created_via`
     and `now` are the intake caller's, never the payload's.
     """
-    from Gepetto.EC.registry.launch_schema import CANONICAL_QUANTIZATIONS, PARSER_TOKENS
+    from Gepetto.EC.registry.launch_schema import (
+        CANONICAL_QUANTIZATIONS,
+        PARSER_TOKENS,
+        chat_template_violations,
+    )
     from Gepetto.EC.registry.tooling import InstanceWriteModel
 
     if not isinstance(subject, AssessmentSubject):
@@ -313,6 +317,15 @@ def project_ec_intake(subject: AssessmentSubject, placement: Mapping[str, Any]) 
     _sampling(value["sampling_parameters"], columns, refusals)
     placed, container = _placement(placement, refusals)
     columns.update(placed)
+    # F152-11 opened (BL-157 AP-4-pre): EC's own rule, on the image and the
+    # placement's mounts -- an in-image template of a digest-pinned image, or
+    # a refusal. A host or mounted template stays refused (BL-167).
+    for violation in chat_template_violations({
+            "chat_template": columns.get("chat_template"), "container_image": columns["container_image"],
+            "cli_flags": {"container": container} if container else None}):
+        refusals.append(ProjectionRefusal("effective_launch_parameters.chat_template",
+                                          RefusalCause.CUSTOM_CHAT_TEMPLATE,
+                                          f"{violation.code}: {violation.detail}"))
     payload = {key: item for key, item in columns.items() if item is not None}
     typed = dict(payload)
     cli_flags = {key: section for key, section in (("runtime", runtime_flags), ("container", container))
@@ -341,10 +354,12 @@ def ec_profile_revision(row: Mapping[str, Any]) -> str:
 
     from Gepetto.EC.registry.launch_schema import (
         GENERATOR_RELEVANT_PROFILE_FIELDS,
+        OPTIONAL_GENERATOR_RELEVANT_FIELDS,
         profile_revision,
     )
 
-    return profile_revision(SimpleNamespace(**{name: row.get(name) for name in GENERATOR_RELEVANT_PROFILE_FIELDS}))
+    fields = GENERATOR_RELEVANT_PROFILE_FIELDS | OPTIONAL_GENERATOR_RELEVANT_FIELDS
+    return profile_revision(SimpleNamespace(**{name: row.get(name) for name in fields}))
 
 
 def project_recorded_run(db_path: str | Path, run_identity: str, placement: Mapping[str, Any]) -> dict[str, Any]:

@@ -38,7 +38,7 @@ from Gepetto.EC.registry.generator.scripts import (
     script_header,
     stop_script,
 )
-from Gepetto.EC.registry.launch_schema import profile_revision
+from Gepetto.EC.registry.launch_schema import chat_template_violations, profile_revision
 from Gepetto.EC.registry.spec_generator import _derive_filename, _spec_to_yaml
 
 # Canonical quantization token -> the value vLLM's --quantization expects.
@@ -125,6 +125,8 @@ def _fixed_flags(row: Any) -> list[str]:
         flags.append(f"--tool-call-parser={row.tool_parser}")
     if row.reasoning_parser and row.reasoning_parser != _NO_PARSER:
         flags.append(f"--reasoning-parser={row.reasoning_parser}")
+    if row.chat_template:
+        flags.append(f"--chat-template={row.chat_template}")
     flags.extend(_runtime_flags(row))
     return flags
 
@@ -136,6 +138,12 @@ def build_spec(row: Any) -> dict[str, Any]:
             f"quantization '{row.quantization}' has no evidenced vLLM flag "
             f"projection; known: {sorted(QUANTIZATION_FLAG)}"
         )
+    # An in-image template of a digest-pinned image, or nothing: the same
+    # rule intake applies, so a row written past intake (e.g. by the manifest
+    # ingest) cannot reach a command line with a host or relative path.
+    refused = chat_template_violations(row)
+    if refused:
+        raise GenerationError("; ".join(str(item) for item in refused))
     return {
         "schema_version": SPEC_SCHEMA_VERSION,
         "profile": {
@@ -203,6 +211,10 @@ def build_start_script(row: Any) -> str:
         serve.append(f"--tool-call-parser {row.tool_parser}")
     if row.reasoning_parser and row.reasoning_parser != _NO_PARSER:
         serve.append(f"--reasoning-parser {row.reasoning_parser}")
+    # BL-157 AP-4-pre (F152-11): a file inside the pinned image; the path is
+    # one shell word by construction (`CHAT_TEMPLATE_PATH`).
+    if row.chat_template:
+        serve.append(f"--chat-template {row.chat_template}")
     serve.extend(_runtime_flags(row))
 
     lines: list[str] = []

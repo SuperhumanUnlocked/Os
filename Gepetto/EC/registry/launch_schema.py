@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Iterable, Optional
@@ -274,15 +275,12 @@ def canonical_runtime_family(value: str | None) -> str | None:
 #      and DROPPED in migration 011. Listed here
 #     as history: this set is why it could be dropped at all -- nothing
 #     read it, so nothing digested it, so removing it moves no revision.
-#   * chat_template -- REMOVED at BL-050 AP-5 WO-5-B0 M4. It is a real
-#     launch fact and the column stays (dormant), but no emitter reads it:
-#     neither family projects a --chat-template, so two rows differing only
-#     in chat_template generate byte-identical artefacts. Digesting it made
-#     the revision answer "was the row touched?" where it is defined to
-#     answer "would the generated artefacts differ?" -- the first operator
-#     to fill the column would have invalidated every bundle on every device
-#     while changing nothing that launches. Re-add it here in the same
-#     change that teaches an emitter to project it, never before.
+#   * chat_template -- REMOVED at BL-050 AP-5 WO-5-B0 M4 while no emitter
+#     read it. Since BL-157 AP-4-pre the vLLM emitter projects it
+#     (--chat-template), and it is digested again -- but as an OPTIONAL
+#     field (OPTIONAL_GENERATOR_RELEVANT_FIELDS below), only when the row
+#     states one. A row without a template generates exactly the bytes it
+#     generated under v3, so its digest must not move either.
 #   * capabilities, worker_capable, worker_status, default_max_tokens,
 #     default_temperature, worker_context_limit, worker_context_ui_value
 #       -- Router/worker governance, not launch input.
@@ -336,6 +334,17 @@ GENERATOR_RELEVANT_PROFILE_FIELDS: frozenset[str] = frozenset({
 #   v2 -> v3: chat_template removed.
 REVISION_SCHEMA_TAG = "bl050.ap2.v3"
 
+# Generator-relevant facts that are digested ONLY WHEN STATED (BL-157
+# AP-4-pre, F152-11 opened for its first qualified consumer). The revision
+# answers "would the generated artefacts differ?": a NULL here emits no flag,
+# so a row without the fact generates the same bytes as before and keeps its
+# v3 digest; a stated value emits a flag and moves the digest. That is why
+# the schema tag does not move -- no row's v3 document changes meaning.
+# Kept out of GENERATOR_RELEVANT_PROFILE_FIELDS on purpose: that set also
+# drives the manifest ingest's resolution worklist and FIELD_UNITS, where a
+# NULL template is not a gap -- it is the stock template.
+OPTIONAL_GENERATOR_RELEVANT_FIELDS: frozenset[str] = frozenset({"chat_template"})
+
 
 def profile_revision(instance: Any) -> str:
     """Deterministic digest over exactly the generator-relevant fields.
@@ -360,6 +369,11 @@ def profile_revision(instance: Any) -> str:
         name: getattr(instance, name)
         for name in GENERATOR_RELEVANT_PROFILE_FIELDS
     }
+    payload.update({
+        name: getattr(instance, name)
+        for name in OPTIONAL_GENERATOR_RELEVANT_FIELDS
+        if getattr(instance, name, None) is not None
+    })
     document = {"schema": REVISION_SCHEMA_TAG, "fields": payload}
     encoded = json.dumps(
         document,
@@ -782,6 +796,74 @@ def _check_value(name: str, value: Any, spec: FieldUnit) -> list[FieldViolation]
     return []
 
 
+# ======================================================================
+# chat_template: a file inside the pinned image (F152-11, BL-157 AP-4-pre)
+# ======================================================================
+
+# The governed form of a chat template is a path INSIDE the container image,
+# and its identity is the image's: only a digest-pinned image makes the
+# path name one fixed file. A host file mounted into the container is a
+# second artefact with no identity here (BL-167 scope), so a template under
+# any `cli_flags.container.mounts` target is refused, as is a relative or
+# host-shaped path. The path becomes one argv word, so it is restricted to
+# characters that need no quoting.
+CHAT_TEMPLATE_PATH = re.compile(r"^/(?:[A-Za-z0-9._+-]+/)*[A-Za-z0-9._+-]+$")
+IMAGE_DIGEST_PIN = re.compile(r"@sha256:[0-9a-f]{64}$")
+CHAT_TEMPLATE_NOT_IN_IMAGE = "CHAT_TEMPLATE_NOT_IN_IMAGE"
+CHAT_TEMPLATE_MOUNTED = "CHAT_TEMPLATE_MOUNTED"
+CHAT_TEMPLATE_IMAGE_NOT_PINNED = "CHAT_TEMPLATE_IMAGE_NOT_PINNED"
+
+
+def _mount_targets(row: Any) -> list[str]:
+    mounts = resolve_field(row, "cli_flags.container.mounts")
+    if not isinstance(mounts, Mapping):
+        return []
+    targets = []
+    for spec in mounts.values():
+        parts = str(spec).split(":")
+        if len(parts) >= 2 and parts[1].startswith("/"):
+            targets.append(parts[1].rstrip("/") or "/")
+    return targets
+
+
+def chat_template_violations(row: Any) -> list[FieldViolation]:
+    """Why ``row``'s stated chat_template is not a governed in-image file.
+
+    Empty when the row states none (the stock template) or when the value is
+    an absolute in-image path, outside every mount target, of a
+    digest-pinned ``container_image``. Shared by intake (through
+    ``validate_launch_fields``), the vLLM emitter and the Assessment
+    projection, so there is one rule.
+    """
+    value = resolve_field(row, "chat_template")
+    if value is None:
+        return []
+    if (not isinstance(value, str) or not CHAT_TEMPLATE_PATH.fullmatch(value)
+            or ".." in value.split("/")):
+        return [FieldViolation(
+            "chat_template", CHAT_TEMPLATE_NOT_IN_IMAGE,
+            f"{value!r} is not an absolute path inside the container image "
+            "(e.g. /opt/vllm/vllm-src/examples/<template>.jinja)",
+        )]
+    violations = []
+    for target in _mount_targets(row):
+        if value == target or value.startswith(target.rstrip("/") + "/"):
+            violations.append(FieldViolation(
+                "chat_template", CHAT_TEMPLATE_MOUNTED,
+                f"{value!r} lies under the mount target {target!r}: a mounted "
+                "template is a host file, not part of the image (BL-167)",
+            ))
+            break
+    image = resolve_field(row, "container_image")
+    if not isinstance(image, str) or not IMAGE_DIGEST_PIN.search(image):
+        violations.append(FieldViolation(
+            "chat_template", CHAT_TEMPLATE_IMAGE_NOT_PINNED,
+            f"container_image {image!r} is not digest-pinned (<repo>@sha256:<64 hex>); "
+            "an in-image template is identified only by the image digest",
+        ))
+    return violations
+
+
 def validate_launch_fields(row: Any) -> list[FieldViolation]:
     """Check every PRESENT launch field of ``row`` against FIELD_UNITS.
 
@@ -829,6 +911,7 @@ def validate_launch_fields(row: Any) -> list[FieldViolation]:
                 lower, "ORDER_VIOLATION",
                 f"{lower}={low_value!r} exceeds {upper}={high_value!r}",
             ))
+    violations.extend(chat_template_violations(row))
     return violations
 
 
@@ -867,6 +950,9 @@ INTAKE_WRITABLE_COLUMNS: frozenset[str] = frozenset({
     # Canonical launch schema
     "model_revision", "dtype", "tool_parser", "reasoning_parser",
     "served_model_name",
+    # In-image template path (F152-11 opened, BL-157 AP-4-pre); admitted
+    # only through `chat_template_violations`.
+    "chat_template",
     # Context + kv-cache: the bounds and the operator default. Their
     # *_ui_value / *_ui_min siblings are retired and are NOT here.
     "context_max_technical", "context_ui_max",
@@ -911,15 +997,11 @@ INTAKE_NOT_WRITABLE: dict[str, str] = {
     # this module has not classified — which is the right answer for a
     # column that no longer exists.
     #
-    # DORMANT, and not the same thing as retired. `chat_template` is a real
-    # launch fact with a live writer (`manifest_ingest.py`); what it lacks is
-    # a READER. No emitter projects it and it is
-    # outside the revision digest, so a value written here would change
-    # nothing that launches while looking like it had. It survived AP-6's
-    # drop for exactly that reason (PL disposition 2026-09-20, F152-11):
-    # a column waiting for its reader is not a column nobody wants. Open it
-    # in the same change that teaches an emitter to read it, never before.
-    "chat_template": "dormant: no emitter reads it and no revision digests it",
+    # `chat_template` stood here as DORMANT (F152-11, PL 2026-09-20) until
+    # its first qualified consumer: since BL-157 AP-4-pre it is writable,
+    # the vLLM emitter reads it and the revision digests it when stated,
+    # all in one change, and `chat_template_violations` admits only an
+    # in-image path of a digest-pinned image.
 }
 
 
