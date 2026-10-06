@@ -419,7 +419,7 @@ The ruling's Subject is the run's; `ruled_on` is now (UTC). A ruling binds once:
 
 A runtime flag survives only as a lower snake_case key whose value is `true`, a finite number, one shell word (`[A-Za-z0-9._:/@+=,-]+`) or a non-empty object/array. EC refuses `false`. Since BL-157 AP-3B the generator shell-quotes every non-boolean value, so a serialized structured fact reaches the runtime as one argv element; the plain-string shell-word limit is kept as a projection rule (a value a Subject launched with is one word on its command line).
 
-**Placement input** (EC_PLACEMENT): one object with closed keys `client_id` (required), `container_name`, `port`, `endpoint`, `health_url`, `start_script`, `stop_script` (`PLACEMENT_KEYS`, all Registry columns) and `container` (`PLACEMENT_CONTAINER`, not a column). `container` is the `cli_flags.container` namespace (`mounts`, `env`, `env_names`), for example the HF-cache mount a generated start script needs. It is placement-owned: the Subject never states it, it is projected beside `cli_flags.runtime`, and EC validates its shape (a secret env name or an unknown key is `EC_VALUE_REFUSED`; a non-object or empty one is `INVALID_PLACEMENT`). Which placement values an emitter needs, and which script names it expects, is answered by `check_generatable` (e.g. `SCRIPT_NAME_NULL` names the expected file).
+**Placement input** (EC_PLACEMENT): one object with closed keys `client_id` (required), `container_name`, `port`, `endpoint`, `health_url`, `start_script`, `stop_script` (`PLACEMENT_KEYS`, all Registry columns), `container` (`PLACEMENT_CONTAINER`, not a column) and the optional `display_name_suffix` (`PLACEMENT_DISPLAY_SUFFIX`, §8d Display name). `container` is the `cli_flags.container` namespace (`mounts`, `env`, `env_names`), for example the HF-cache mount a generated start script needs. It is placement-owned: the Subject never states it, it is projected beside `cli_flags.runtime`, and EC validates its shape (a secret env name or an unknown key is `EC_VALUE_REFUSED`; a non-object or empty one is `INVALID_PLACEMENT`). Which placement values an emitter needs, and which script names it expects, is answered by `check_generatable` (e.g. `SCRIPT_NAME_NULL` names the expected file).
 
 **Refusal causes** (`RefusalCause`):
 
@@ -489,6 +489,18 @@ So an UPDATE placement needs only `client_id`; the HF-cache mount and the script
 
 A new row has nothing to inherit. The placement must state every placement value EC's generator requires (`container_name`, `port`, `start_script`, `stop_script` for vLLM) and should carry `container` (e.g. the HF-cache mount) so the generated start script is complete. A missing generator-required value is refused before any write as `placement_incomplete`; EC's own refusal text names the field and, for script names, the expected file.
 
+### Display name (F157-12, PL ruling 2026-10-06)
+
+The Router requires `model_display_name` (`ProfileConfig.display`) and drops a row without it, so a CREATE writes one. It is **derived, never typed**: `method_v2_summary.derived_display_name(model_artifact, suffix)` → `<name> (<publisher>)` from `publisher/name`, the format of the newest productive row (`Qwen3.6-27B-NVFP4 (nvidia)`); e.g. `Llama-4-Scout-17B-16E-Instruct-NVFP4 (nvidia)`. An artifact that is not `publisher/name` gives its last path segment and no publisher.
+- **Suffix, only for a collision:** placement key `display_name_suffix` (one token `[A-Za-z0-9._+-]`, ≤ 32 chars; else `INVALID_PLACEMENT`) → `<name> <suffix> (<publisher>)`, e.g. two configurations of one model (`… K3 (Mia-AiLab)` / `… K0 (Mia-AiLab)`).
+- **Always derived (PL ruling 2026-10-06):** CREATE writes it and **UPDATE re-derives and overwrites** it: `model_display_name` is an owned column (`PROJECTED_COLUMNS`). Productive rows are not touched now; on their next handoff UPDATE six legacy names gain the publisher (`gpt-oss-120b` → `gpt-oss-120b (openai)`, `Qwen3-32B-NVFP4` → `Qwen3-32B-NVFP4 (nvidia)`, …); `Qwen3.6-27B-NVFP4 (nvidia)` is unchanged.
+- **Collision:** a derived name already used by a different profile in the Registry copy is refused before any write, on CREATE and UPDATE: `display_name_collision`, naming the profile(s) and the suffix remedy. Known case: `trt-gptoss120b` and `vllm-gptoss120b` both derive `gpt-oss-120b (openai)`, so the second of them to be updated needs a `display_name_suffix`.
+
+### Worker badge (PL ruling 2026-10-06)
+
+`worker_capable` is the ruled run's verdict, never typed and never a placement input: `project_ec_intake(..., role_qualification=...)` sets it from the run's `role_qualification` (Method-v2's single QUALIFICATION role, decided by `v2-repository-maintenance`): `QUALIFIED` → `true`, `NOT_QUALIFIED` → `false`, never `true`. `project_recorded_run` passes the recorded run's value, so the handoff states it on **CREATE and UPDATE** (`QUALIFICATION_COLUMNS`, written whenever stated). An UPDATE therefore restores it over a hand-edited row; there is no override path for qualified data. A ruling exists only for a `QUALIFYING_OUTCOME` run, so every handed-off profile is Worker-capable. A pure projection without a run states no `worker_capable`.
+- Not a launch fact: not in `profile_revision`, no generated byte changes.
+
 ### Apply
 
 | Action | `--apply` does |
@@ -505,6 +517,7 @@ A new row has nothing to inherit. The placement must state every placement value
 | `projection_refused` | the Subject has no lossless EC form (§8c causes) |
 | `registry_missing` / `governance_missing` | `--registry` / `--governance` is not a file |
 | `placement_incomplete` | CREATE: the placement leaves out a placement value EC's generator requires |
+| `display_name_collision` | CREATE: the derived display name is already another profile's (state `display_name_suffix`) |
 | `ec_refused` | EC `intake`/`intake-update` refused on the copy or on the target (including `IDENTITY_CHANGE`, `SCRIPT_NAME_MISMATCH` and `CONTAINER_NAME_COLLISION`), or `export` failed |
 
 ### Productive max_tokens path (BL-157 AP-4-pre finding, no M2 change)

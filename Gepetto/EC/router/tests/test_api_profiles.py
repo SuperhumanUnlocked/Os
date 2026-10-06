@@ -219,6 +219,7 @@ def test_get_projects_only_productive_profile_and_status_facts():
         "model_display_name": "Qwen3 8B",
         "container_image": "nvcr.io/nvidia/vllm:26.07-py3",
         "runtime_version": "0.11.0",
+        "runtime_release": "vLLM 26.07-py3",
         "worker_capable": True,
         "kv_cache_budget_ui_max": 0.85,
         "runtime_status": "RUNNING",

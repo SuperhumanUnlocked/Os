@@ -35,7 +35,7 @@
 
 | Endpoint | Method | Purpose | Response |
 |----------|--------|---------|----------|
-| `/api/profiles` | GET | Read-only productive profile/status projection **+ derived deploy state** | `RuntimeProfileDTO[]`; 503 no store or no manager |
+| `/api/profiles` | GET | Read-only productive profile/status projection **+ derived deploy state** | `RuntimeProfileDTO[]`; 503 no store or no manager. `container_image`/`runtime_version` verbatim (F152-21); since BL-157 AP-4-pre also `runtime_release: str`, derived by EC (`RuntimeInstance.runtime_release`) from the stored image reference only: `repo:tag` or `repo:tag@sha256:…` → `<family> <tag>` (`vLLM 26.07-py3`, `TRT-LLM 1.3.0rc25.dev2026081200`, other repos named as themselves), a bare digest → `release unknown (<repo>@sha256:<12 hex>)`, none → `release unknown` |
 | `/api/profiles/token` | GET | Opaque change token for that listing — **one Registry read, no device call** | `ProfilesTokenResponse`; 503 no store (a manager is neither used nor required) |
 | `/api/clients/{slot_id}/status` | GET | Per-slot active profile/status projection | `ClientRuntimeStatusDTO` |
 | `/api/profiles/deploy` | POST | Redeploy ONE client's **whole** profile bundle (D6) | `ClientDeployResponse`; 409 operation in progress, 503 no store/manager |

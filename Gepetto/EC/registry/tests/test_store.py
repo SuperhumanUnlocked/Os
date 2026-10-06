@@ -904,6 +904,16 @@ class TestRuntimeInstanceProperties:
         assert "spark" in inst.profile_display
         assert "vllm" in inst.profile_display
 
+    def test_runtime_release_is_derived_from_the_stored_reference_only(self):
+        """BL-157 AP-4-pre: the release a reference states; a bare digest is
+        stated as unknown, never matched against a list of known digests."""
+        pinned = "nvcr.io/nvidia/vllm@sha256:" + "5" * 64
+        assert _make_instance(container_image="nvcr.io/nvidia/vllm:26.07-py3").runtime_release == "vLLM 26.07-py3"
+        assert _make_instance(container_image="nvcr.io/nvidia/vllm:26.09-py3@sha256:" + "5" * 64) \
+            .runtime_release == "vLLM 26.09-py3"
+        assert _make_instance(container_image=pinned).runtime_release.startswith("release unknown (")
+        assert _make_instance(container_image=None).runtime_release == "release unknown"
+
 
 # =====================================================================
 # 8. Dead-runtime reconciliation (BL-143)

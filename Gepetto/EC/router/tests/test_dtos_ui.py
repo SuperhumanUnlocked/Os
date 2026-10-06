@@ -86,6 +86,8 @@ class TestRuntimeProfileDTO:
         # BL-152 AP-7 (F152-21): which runtime build this profile is on.
         "container_image",
         "runtime_version",
+        # BL-157 AP-4-pre: the release, derived by EC from container_image.
+        "runtime_release",
         "worker_capable",
         "kv_cache_budget_ui_max",
         "runtime_status",
@@ -199,6 +201,7 @@ class TestRuntimeProfileDTO:
             model_display_name="Qwen3 8B",
             container_image="nvcr.io/nvidia/vllm:26.07-py3",
             runtime_version="0.11.0",
+            runtime_release="vLLM 26.07-py3",
             worker_capable=True,
             kv_cache_budget_ui_max=0.85,
             runtime_status="RUNNING",

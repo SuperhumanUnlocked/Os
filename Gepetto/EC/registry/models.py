@@ -11,6 +11,48 @@ import json
 from dataclasses import dataclass
 from typing import Any, Optional
 
+#: Image repositories whose runtime family has a short operator name. Any
+#: other repository is shown as itself (a local build such as `bl052/vllm`
+#: must not read like the upstream release it was built from).
+_RUNTIME_FAMILY_BY_REPOSITORY = (
+    ("nvcr.io/nvidia/tensorrt-llm/release", "TRT-LLM"),
+    ("nvcr.io/nvidia/vllm", "vLLM"),
+    ("vllm/vllm-openai", "vLLM (upstream)"),
+)
+RELEASE_UNKNOWN = "release unknown"
+
+
+def runtime_release(container_image: Optional[str]) -> str:
+    """The runtime release a Registry image reference states, or why not.
+
+    Derived ONLY from the stored reference, never from a table of known
+    digests or a typed label (BL-157 AP-4-pre):
+
+    - `repo:tag` -> `<family> <tag>` (the tag is what docker resolves);
+    - `repo:tag@sha256:...` -> `<family> <tag>`; the digest stays the binding
+      launch identity, the tag is the release it was pinned from;
+    - `repo@sha256:...` -> `release unknown (<repo>@sha256:<12 hex>)`: a bare
+      digest names an image but no release, and none is guessed;
+    - nothing stored -> `release unknown`.
+
+    The tag is shown verbatim (`26.09-py3`, `1.3.0rc25.dev2026081200`):
+    two builds that differ only in a suffix are two images an operator must
+    be able to tell apart before deleting one.
+    """
+    reference = (container_image or "").strip()
+    if not reference:
+        return RELEASE_UNKNOWN
+    name, _, digest = reference.partition("@")
+    repository, tag = name, ""
+    if ":" in name.rsplit("/", 1)[-1]:
+        repository, _, tag = name.rpartition(":")
+    family = next((label for repo, label in _RUNTIME_FAMILY_BY_REPOSITORY if repository == repo), repository)
+    if tag:
+        return f"{family} {tag}"
+    if digest:
+        return f"{RELEASE_UNKNOWN} ({repository}@{digest[:19]})"
+    return f"{RELEASE_UNKNOWN} ({repository}, no tag)"
+
 
 class RegistrySemanticError(ValueError):
     """Named sanitized failure for invalid Registry-owned semantic fields."""
@@ -170,6 +212,11 @@ class RuntimeInstance:
     def kv_cache_dtype_allowed_list(self) -> list[str]:
         """Parse kv_cache_dtype_allowed JSON array to list. Empty string → []."""
         return json.loads(self.kv_cache_dtype_allowed) if self.kv_cache_dtype_allowed else []
+
+    @property
+    def runtime_release(self) -> str:
+        """The release the stored `container_image` states (`runtime_release`)."""
+        return runtime_release(self.container_image)
 
     @property
     def profile_display(self) -> str:

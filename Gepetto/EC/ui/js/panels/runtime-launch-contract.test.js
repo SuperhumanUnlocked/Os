@@ -739,3 +739,38 @@ test('user-select: none in EC/ui is confined to click-to-toggle summaries', () =
   assert.deepStrictEqual(offenders, [],
     'user-select: none on something that is not a toggle summary');
 });
+
+// --- BL-157 AP-4-pre: runtime release per profile ----------------------------
+
+test('BL157 the active profile line shows the derived release; the image moves to the tooltip', () => {
+  const mixin = rendererContext.mixin;
+  const tagged = {
+    model_display_name: 'gpt-oss-120b', container_image: 'nvcr.io/nvidia/vllm:26.07-py3',
+    runtime_version: '26.07', runtime_release: 'vLLM 26.07-py3',
+  };
+  assert.strictEqual(mixin.activeProfileLabel('vllm-gptoss120b', tagged), 'gpt-oss-120b \u00b7 vLLM 26.07-py3');
+  assert.strictEqual(mixin.activeProfileTitle(tagged),
+    'Image: nvcr.io/nvidia/vllm:26.07-py3 \u00b7 Runtime build: 26.07');
+  const pinned = {
+    model_display_name: 'Llama-4-Scout-17B-16E-Instruct-NVFP4 (nvidia)',
+    container_image: 'nvcr.io/nvidia/vllm@sha256:' + '5'.repeat(64),
+    runtime_release: 'release unknown (nvcr.io/nvidia/vllm@sha256:555555555555)',
+  };
+  assert.strictEqual(mixin.activeProfileLabel('vllm-llama4-scout-nvfp4', pinned),
+    'Llama-4-Scout-17B-16E-Instruct-NVFP4 (nvidia) \u00b7 release unknown (nvcr.io/nvidia/vllm@sha256:555555555555)');
+});
+
+test('BL157 every heavy start-list option names its release; Ollama options stay as they were', () => {
+  const mixin = rendererContext.mixin;
+  mixin.escapeHtml = String;
+  const html = mixin.profileOptionsHtml([
+    { id: 'a', profile_id: 'a', model_display_name: 'A (nvidia)', runtime_release: 'vLLM 26.09-py3' },
+    { id: 'b', profile_id: 'b', model_display_name: 'B', runtime_release: 'release unknown' },
+    { id: 'c', profile_id: 'c', model_display_name: 'C' },
+  ], 'a', 'vllm');
+  assert.ok(html.includes('>A (nvidia) \u00b7 vLLM 26.09-py3<'), html);
+  assert.ok(html.includes('>B \u00b7 release unknown<'), html);
+  assert.ok(html.includes('>C<'), 'an older Router without the key: no release is invented');
+  const ollama = mixin.profileOptionsHtml([{ id: 'q', display: 'qwen2.5:32b', runtime_release: 'x' }], 'q', 'ollama');
+  assert.ok(ollama.includes('>qwen2.5:32b<'), ollama);
+});

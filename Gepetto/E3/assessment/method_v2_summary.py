@@ -137,7 +137,28 @@ PLACEMENT_KEYS = frozenset({
 #: needs. Placement-owned: the Subject never states it, the projection never
 #: derives it, EC validates its shape.
 PLACEMENT_CONTAINER = "container"
-PLACEMENT_INPUT_KEYS = PLACEMENT_KEYS | {PLACEMENT_CONTAINER}
+#: Optional, only for two profiles of one model in different configurations
+#: (e.g. MTP K3 / K0), whose derived display names would otherwise collide.
+PLACEMENT_DISPLAY_SUFFIX = "display_name_suffix"
+PLACEMENT_INPUT_KEYS = PLACEMENT_KEYS | {PLACEMENT_CONTAINER, PLACEMENT_DISPLAY_SUFFIX}
+_DISPLAY_SUFFIX = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,31}$")
+_HF_REPO = re.compile(r"^([^/\s]+)/([^/\s]+)$")
+
+
+def derived_display_name(model_artifact: str, suffix: str | None = None) -> str:
+    """The profile display name, DERIVED, never typed (PL ruling 2026-10-06).
+
+    `publisher/name` -> `name (publisher)`, the format of the newest
+    productive row (`Qwen3.6-27B-NVFP4 (nvidia)`); a suffix goes after the
+    name: `name suffix (publisher)`. An artifact that is not `publisher/name`
+    (e.g. a local path) gives its last path segment and no publisher.
+    """
+    match = _HF_REPO.fullmatch(model_artifact.strip())
+    name, publisher = (match.group(2), match.group(1)) if match else (
+        model_artifact.strip().rstrip("/").rsplit("/", 1)[-1], None)
+    if suffix:
+        name = f"{name} {suffix}"
+    return f"{name} ({publisher})" if publisher else name
 
 #: Every Registry column a projection can state. A column in this set that the
 #: payload omits means "absent" (NULL), which is what lets a handoff tell an
@@ -145,9 +166,15 @@ PLACEMENT_INPUT_KEYS = PLACEMENT_KEYS | {PLACEMENT_CONTAINER}
 PROJECTED_COLUMNS: frozenset[str] = frozenset({
     "runtime_profile_id", "device", "model_id", "model_revision", "runtime", "runtime_version",
     "container_image", "quantization", "tool_parser", "reasoning_parser", "cli_flags",
+    # PL ruling 2026-10-06: ALWAYS derived, so an UPDATE re-derives and overwrites it.
+    "model_display_name",
     *_CONTEXT_COLUMNS, *_KV_BUDGET_COLUMNS, *_COLUMN_KEYS.values(), *SAMPLING_COLUMNS.values(),
     *PLACEMENT_KEYS,
 })
+#: Columns derived from the RUN's qualification, not from the Subject (PL ruling
+#: 2026-10-06): stated only when the caller passes the run's `role_qualification`
+#: (the handoff always does), and then written on CREATE and UPDATE alike.
+QUALIFICATION_COLUMNS: frozenset[str] = frozenset({"worker_capable"})
 
 #: Closed translations of a structured runtime-native parser into its one EC
 #: token. GPT-OSS handles tools and reasoning in the runtime (Harmony); EC
@@ -271,6 +298,10 @@ def _placement(placement: Any, refusals: list) -> tuple[dict, dict | None]:
     for key in sorted(set(placement) - PLACEMENT_INPUT_KEYS):
         refusals.append(ProjectionRefusal(f"placement.{key}", RefusalCause.INVALID_PLACEMENT,
                                           f"not a placement key; allowed: {sorted(PLACEMENT_INPUT_KEYS)}"))
+    suffix = placement.get(PLACEMENT_DISPLAY_SUFFIX)
+    if suffix is not None and (not isinstance(suffix, str) or not _DISPLAY_SUFFIX.fullmatch(suffix)):
+        refusals.append(ProjectionRefusal(f"placement.{PLACEMENT_DISPLAY_SUFFIX}", RefusalCause.INVALID_PLACEMENT,
+                                          "one short token [A-Za-z0-9._+-], at most 32 characters"))
     container = placement.get(PLACEMENT_CONTAINER)
     if container is not None and (not isinstance(container, Mapping) or not container):
         refusals.append(ProjectionRefusal(f"placement.{PLACEMENT_CONTAINER}", RefusalCause.INVALID_PLACEMENT,
@@ -280,7 +311,8 @@ def _placement(placement: Any, refusals: list) -> tuple[dict, dict | None]:
     return columns, (_plain(container) if container is not None else None)
 
 
-def project_ec_intake(subject: AssessmentSubject, placement: Mapping[str, Any]) -> dict[str, Any]:
+def project_ec_intake(subject: AssessmentSubject, placement: Mapping[str, Any], *,
+                      role_qualification: str | None = None) -> dict[str, Any]:
     """The EC intake payload for one Subject at one placement, or `ProjectionError`.
 
     Pure and deterministic: no store, no Registry, no clock, and the same
@@ -317,6 +349,17 @@ def project_ec_intake(subject: AssessmentSubject, placement: Mapping[str, Any]) 
     _sampling(value["sampling_parameters"], columns, refusals)
     placed, container = _placement(placement, refusals)
     columns.update(placed)
+    # Derived, never typed (F157-12, PL 2026-10-06): CREATE and UPDATE write it.
+    suffix = placement.get(PLACEMENT_DISPLAY_SUFFIX) if isinstance(placement, Mapping) else None
+    columns["model_display_name"] = derived_display_name(
+        value["model_artifact"], suffix if isinstance(suffix, str) else None)
+    # The Worker badge is the run's verdict, never typed (PL 2026-10-06): the
+    # Method-v2 QUALIFICATION role (`v2-repository-maintenance`) QUALIFIED ->
+    # true; NOT_QUALIFIED -> false, never true.
+    if role_qualification is not None:
+        if role_qualification not in ("QUALIFIED", "NOT_QUALIFIED"):
+            raise ContractError(f"unknown role_qualification {role_qualification!r}")
+        columns["worker_capable"] = role_qualification == "QUALIFIED"
     # F152-11 opened (BL-157 AP-4-pre): EC's own rule, on the image and the
     # placement's mounts -- an in-image template of a digest-pinned image, or
     # a refusal. A host or mounted template stays refused (BL-167).
@@ -369,7 +412,10 @@ def project_recorded_run(db_path: str | Path, run_identity: str, placement: Mapp
     subject = read_run_subject(db_path, run_identity)
     if subject is None:
         raise AssessmentStoreError(f"no recorded run {run_identity!r}")
-    return project_ec_intake(subject, placement)
+    from .assessment_db import read_run
+
+    run = read_run(db_path, run_identity)
+    return project_ec_intake(subject, placement, role_qualification=run["role_qualification"] if run else None)
 
 
 # ---------------------------------------------------------------------------

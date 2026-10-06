@@ -72,6 +72,7 @@ class TestFullMapping:
             "model_display_name": "Qwen3 8B",
             "container_image": "nvcr.io/nvidia/vllm:26.07-py3",
             "runtime_version": "0.11.0",
+            "runtime_release": "vLLM 26.07-py3",
             "worker_capable": True,
             "kv_cache_budget_ui_max": 0.95,
             "runtime_status": "RUNNING",
@@ -97,7 +98,7 @@ class TestFullMapping:
         assert set(runtime_instance_to_profile_dto(inst).model_dump()) == {
             "profile_id", "client_id", "runtime", "model_id",
             "model_display_name", "container_image", "runtime_version",
-            "worker_capable", "kv_cache_budget_ui_max", "runtime_status",
+            "runtime_release", "worker_capable", "kv_cache_budget_ui_max", "runtime_status",
             "runtime_status_since", "deploy_state", "deploy_reason",
         }
 
@@ -378,3 +379,24 @@ class TestClientRuntimeStatusMapping:
         )
 
         assert len(dto.active_profiles) == 2
+
+
+class TestRuntimeRelease:
+    """BL-157 AP-4-pre: the release per profile, derived by EC from the stored
+    image reference alone; a digest without a tag is stated as unknown."""
+
+    CASES = [
+        ("nvcr.io/nvidia/vllm:26.07-py3", "vLLM 26.07-py3"),
+        ("nvcr.io/nvidia/tensorrt-llm/release:1.3.0rc25.dev2026081200", "TRT-LLM 1.3.0rc25.dev2026081200"),
+        ("bl052/vllm:26.07-xgrammar0.2.1", "bl052/vllm 26.07-xgrammar0.2.1"),
+        ("nvcr.io/nvidia/vllm:26.09-py3@sha256:" + "5" * 64, "vLLM 26.09-py3"),
+        ("nvcr.io/nvidia/vllm@sha256:" + "5" * 64, "release unknown (nvcr.io/nvidia/vllm@sha256:555555555555)"),
+        ("registry.local:5000/vllm", "release unknown (registry.local:5000/vllm, no tag)"),
+        (None, "release unknown"),
+    ]
+
+    def test_the_listing_carries_the_derived_release(self):
+        for image, release in self.CASES:
+            dto = runtime_instance_to_profile_dto(_make_instance(container_image=image))
+            assert dto.runtime_release == release, image
+            assert dto.container_image == image, "the stored reference stays verbatim"

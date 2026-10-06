@@ -448,6 +448,18 @@ never-completed row drops the segment and never prints the word `null`.** An id
 with no DTO behind it renders as the id; only a genuinely absent profile renders
 `n/a`.
 
+**Since BL-157 AP-4-pre the line shows the runtime RELEASE**, not the raw
+image: **display name · `runtime_release`** (`gpt-oss-120b · vLLM 26.07-py3`;
+a bare-digest row reads `… · release unknown (nvcr.io/nvidia/vllm@sha256:557747337846)`).
+`runtime_release` is derived by EC/Router from the stored `container_image` and
+always sent as a string; the UI never derives or guesses one. The full image
+moves into the tooltip: `Image: <container_image> · Runtime build: <runtime_version>`.
+An older Router that sends no `runtime_release` key gets the F152-28 line
+(display · full image) unchanged. The heavy **start-list options**
+(`profileOptionsHtml`) read `display name · release` too, so an operator can
+see which image release each profile depends on before deleting an image;
+Ollama options are unchanged.
+
 ##### The stale tab (MUST 7, F152-17)
 
 `EC/ui` is static files served straight out of the worktree, so an edit is live

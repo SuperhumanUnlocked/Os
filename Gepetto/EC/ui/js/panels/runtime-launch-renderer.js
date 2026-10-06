@@ -450,8 +450,15 @@ const RuntimeLaunchRenderer = {
 
     const clean = (value) => (value === null || value === undefined ? '' : String(value).trim());
     const parts = [clean(dto.model_display_name) || id];
+    // BL-157 AP-4-pre: the RELEASE the Router derives from the stored image
+    // (`runtime_release`, e.g. "vLLM 26.09-py3", or "release unknown (...)"
+    // for a bare digest). An older Router sends no such key; the line then
+    // falls back to the full image reference it showed before (F152-28), so
+    // it never guesses a release. The full reference stays in the tooltip.
+    const release = clean(dto.runtime_release);
     const image = clean(dto.container_image);
-    if (image) parts.push(image);
+    if (release) parts.push(release);
+    else if (image) parts.push(image);
     return parts.join(' · ');
   },
 
@@ -460,10 +467,13 @@ const RuntimeLaunchRenderer = {
    * PURE. Never a bare `null` -- a never-completed row has no build.
    */
   activeProfileTitle(dto) {
-    const build = dto && dto.runtime_version !== null && dto.runtime_version !== undefined
-      ? String(dto.runtime_version).trim()
-      : '';
-    return build ? `Runtime build: ${build}` : '';
+    const clean = (value) => (value === null || value === undefined ? '' : String(value).trim());
+    const build = dto ? clean(dto.runtime_version) : '';
+    // The full image reference joins the tooltip once the line shows the
+    // release (BL-157 AP-4-pre): the digest is what docker actually runs.
+    const image = dto && clean(dto.runtime_release) ? clean(dto.container_image) : '';
+    return [image ? `Image: ${image}` : '', build ? `Runtime build: ${build}` : '']
+      .filter(Boolean).join(' · ');
   },
 
   //: The bundle control's base purpose, always said first.
@@ -759,9 +769,12 @@ const RuntimeLaunchRenderer = {
     const isOllama = runtimeId === 'ollama';
     return (profiles || []).map(p => {
       const selected = p.id === selectedProfile ? 'selected' : '';
+      // Heavy rows say which runtime release they run on (BL-157 AP-4-pre), so
+      // an image still in use is recognisable before anyone deletes it.
+      const release = (!isOllama && typeof p.runtime_release === 'string') ? p.runtime_release.trim() : '';
       const labelText = isOllama
         ? (p.display || p.id)
-        : (p.model_display_name || p.profile_id);
+        : (p.model_display_name || p.profile_id) + (release ? ` · ${release}` : '');
       const badge = (!isOllama && p.worker_capable === true) ? ' \u{1F41D}' : '';
       const titleAttr = (!isOllama && p.worker_capable === true)
         ? ' title="Worker-capable profile"'

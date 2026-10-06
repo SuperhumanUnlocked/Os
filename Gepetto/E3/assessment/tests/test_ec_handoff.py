@@ -382,3 +382,49 @@ def test_assessment_reaches_ec_only_through_its_cli():
     assert not any(name.split(".")[:2] == ["Gepetto", "EC"] for name in imported)
     assert ec_handoff.EC_REGISTRY_CLI.split(".") == ["Gepetto", "EC", "registry", "cli"]
     assert projection.PROJECTED_COLUMNS >= projection.PLACEMENT_KEYS
+
+
+# --- F157-12: derived display name ---------------------------------------------------
+
+def test_create_and_update_always_write_the_derived_display_name(store, snapshot, registry, governance):
+    """PL 2026-10-06: always derived; an UPDATE re-derives and overwrites."""
+    ec_handoff.handoff(store, ruled(store, snapshot), PLACEMENT | {"display_name_suffix": "K0"},
+                       registry=registry, governance=governance, apply=True, now=NOW)
+    assert ec_row(registry).model_display_name == "Qwen3.8-35B-NVFP4 K0 (Qwen)"
+    retuned = ruled(store, snapshot, run_identity="method-v2-0002", launch={"max_num_seqs": None})
+    applied = ec_handoff.handoff(store, retuned, {"client_id": "internal_2"}, registry=registry,
+                                 governance=governance, apply=True, now=NOW)
+    assert applied.action is HandoffAction.UPDATE and "model_display_name" in applied.differing_columns
+    assert ec_row(registry).model_display_name == "Qwen3.8-35B-NVFP4 (Qwen)"
+
+
+def test_the_worker_badge_follows_the_ruled_run_on_create_and_update(store, snapshot, registry, governance):
+    """PL 2026-10-06: a ruling exists only for a QUALIFIED run (`rule_on_run`),
+    so the handoff sets `worker_capable` true on CREATE, and an UPDATE restores
+    it over a row that says otherwise -- there is no manual override path."""
+    ruling = ruled(store, snapshot)
+    ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, governance=governance, apply=True, now=NOW)
+    assert ec_row(registry).worker_capable is True
+    with sqlite3.connect(registry) as conn:  # an operator's hand edit of the temp Registry
+        conn.execute("UPDATE runtime_instances SET worker_capable = 0 WHERE runtime_profile_id = 'vllm-qwen38-k0'")
+    assert ec_row(registry).worker_capable is False
+    planned = ec_handoff.plan_handoff(store, ruling, PLACEMENT, registry=registry, governance=governance)
+    assert (planned.action, planned.differing_columns) == (HandoffAction.UPDATE, ("worker_capable",))
+    ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, governance=governance, apply=True, now=NOW)
+    assert ec_row(registry).worker_capable is True
+
+
+def test_a_colliding_derived_name_is_refused_before_any_write(store, snapshot, registry, governance):
+    ec_handoff.handoff(store, ruled(store, snapshot), PLACEMENT, registry=registry, governance=governance,
+                       apply=True, now=NOW)
+    before = registry.read_bytes()
+    other = PLACEMENT | {"container_name": "vllm_qwen38_k3", "start_script": "vllm_qwen38_k3_start.sh"}
+    k3 = ruled(store, snapshot, run_identity="method-v2-0002", runtime_profile_id="vllm-qwen38-k3")
+    with pytest.raises(HandoffError) as caught:
+        ec_handoff.handoff(store, k3, other, registry=registry, governance=governance, apply=True, now=NOW)
+    assert caught.value.kind is HandoffFailure.DISPLAY_NAME_COLLISION and "vllm-qwen38-k0" in str(caught.value)
+    assert registry.read_bytes() == before and len(handoffs(store)) == 1
+    created = ec_handoff.handoff(store, k3, other | {"display_name_suffix": "K3"}, registry=registry,
+                                 governance=governance, apply=True, now=NOW)
+    assert created.action is HandoffAction.CREATE
+    assert ec_row(registry, "vllm-qwen38-k3").model_display_name == "Qwen3.8-35B-NVFP4 K3 (Qwen)"

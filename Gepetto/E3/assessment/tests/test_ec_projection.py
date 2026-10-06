@@ -11,7 +11,7 @@ import pytest
 
 from Gepetto.E3.assessment import assessment_db as db
 from Gepetto.E3.assessment import method_v2_summary as projection
-from Gepetto.E3.assessment.contracts import AssessmentSubject
+from Gepetto.E3.assessment.contracts import AssessmentSubject, ContractError
 from Gepetto.E3.assessment.method_v2_summary import FieldClass, RefusalCause
 from Gepetto.EC.registry.generator import check_generatable, generate_client_release
 from Gepetto.EC.registry.intake import plan_intake
@@ -81,6 +81,7 @@ def test_every_behavioural_fact_maps_losslessly():
         "context_ui_max": 262144, "context_max_technical": 262144,
         "kv_cache_budget_default": 0.85, "kv_cache_budget_ui_max": 0.85, "kv_cache_budget_max_technical": 0.85,
         "default_temperature": 0.0, "default_max_tokens": 4096,
+        "model_display_name": "Qwen3.8-35B-NVFP4 (Qwen)",
         "cli_flags": {"runtime": {key: launch[key] for key in (
             "enable_auto_tool_choice", "enable_chunked_prefill", "language_model_only",
             "max_num_batched_tokens", "max_num_seqs")}},
@@ -135,8 +136,9 @@ def test_a_recorded_run_is_projected_from_the_store(tmp_path):
     db.migrate(store)
     recorded = run(provenance_snapshot.capture_instrument_snapshot(), subject=subject())
     db.record_run(store, recorded)
+    # The recorded run adds its own verdict: the Worker badge (PL 2026-10-06).
     assert projection.project_recorded_run(store, recorded.run_identity, PLACEMENT) == \
-        projection.project_ec_intake(subject(), PLACEMENT)
+        projection.project_ec_intake(subject(), PLACEMENT, role_qualification=recorded.role_qualification)
     with pytest.raises(db.AssessmentStoreError, match="no recorded run"):
         projection.project_recorded_run(store, "method-v2-absent", PLACEMENT)
 
@@ -185,6 +187,40 @@ def test_a_host_or_unpinned_template_is_still_refused(image, template, placement
     assert [(item.field, item.cause) for item in caught.value.refusals] == [
         ("effective_launch_parameters.chat_template", RefusalCause.CUSTOM_CHAT_TEMPLATE)]
     assert code in caught.value.refusals[0].detail
+
+
+@pytest.mark.parametrize("artifact,suffix,name", [
+    # The newest productive row's own format (`Qwen3.6-27B-NVFP4 (nvidia)`).
+    ("nvidia/Qwen3.6-27B-NVFP4", None, "Qwen3.6-27B-NVFP4 (nvidia)"),
+    ("nvidia/Llama-4-Scout-17B-16E-Instruct-NVFP4", None, "Llama-4-Scout-17B-16E-Instruct-NVFP4 (nvidia)"),
+    ("RedHatAI/Llama-4-Scout-17B-16E-Instruct-NVFP4", None, "Llama-4-Scout-17B-16E-Instruct-NVFP4 (RedHatAI)"),
+    ("Mia-AiLab/Qwen3.8-Flash-Next-NVFP4", "K3", "Qwen3.8-Flash-Next-NVFP4 K3 (Mia-AiLab)"),
+    ("/model", None, "model"),
+])
+def test_the_display_name_is_derived_from_the_artifact(artifact, suffix, name):
+    """F157-12 / PL 2026-10-06: derived, never typed; not a launch fact."""
+    assert projection.derived_display_name(artifact, suffix) == name
+    placement = PLACEMENT | ({"display_name_suffix": suffix} if suffix else {})
+    payload = projection.project_ec_intake(subject(model_artifact=artifact, launch={"model": None}), placement)
+    assert payload["model_display_name"] == name
+    assert "model_display_name" in projection.PROJECTED_COLUMNS, "owned: an UPDATE re-derives it (PL 2026-10-06)"
+
+
+@pytest.mark.parametrize("role,badge", [("QUALIFIED", True), ("NOT_QUALIFIED", False), (None, None)])
+def test_the_worker_badge_is_the_runs_qualification(role, badge):
+    """PL 2026-10-06: `worker_capable` is derived from the run, never typed;
+    NOT_QUALIFIED never sets it; without a run (pure projection) it is not stated."""
+    payload = projection.project_ec_intake(subject(), PLACEMENT, role_qualification=role)
+    assert payload.get("worker_capable") is badge
+    assert projection.QUALIFICATION_COLUMNS == {"worker_capable"}
+    with pytest.raises(ContractError):
+        projection.project_ec_intake(subject(), PLACEMENT, role_qualification="WORKER")
+
+
+@pytest.mark.parametrize("suffix", ["", "two words", "x" * 33, 3])
+def test_an_unusable_display_suffix_is_refused(suffix):
+    assert refused(subject(), PLACEMENT | {"display_name_suffix": suffix}) == {
+        ("placement.display_name_suffix", RefusalCause.INVALID_PLACEMENT)}
 
 
 @pytest.mark.parametrize("sampling,fields", [

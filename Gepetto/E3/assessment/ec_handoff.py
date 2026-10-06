@@ -66,6 +66,7 @@ from .contracts import canonical_json
 from .method_v2_summary import (
     PLACEMENT_KEYS,
     PROJECTED_COLUMNS,
+    QUALIFICATION_COLUMNS,
     ProjectionError,
     ec_profile_revision,
     project_recorded_run,
@@ -96,6 +97,7 @@ class HandoffFailure(StrEnum):
     REGISTRY_MISSING = "registry_missing"
     GOVERNANCE_MISSING = "governance_missing"
     PLACEMENT_INCOMPLETE = "placement_incomplete"
+    DISPLAY_NAME_COLLISION = "display_name_collision"
     EC_REFUSED = "ec_refused"
 
 
@@ -198,7 +200,8 @@ def update_payload(payload: Mapping[str, Any], existing: Mapping[str, Any]) -> d
     """
     update = {column: payload.get(column) for column in OWNED_COLUMNS}
     update["cli_flags"] = merged_cli_flags(existing.get("cli_flags"), payload.get("cli_flags"))
-    update.update({column: payload[column] for column in PLACEMENT_KEYS if column in payload})
+    update.update({column: payload[column] for column in PLACEMENT_KEYS | QUALIFICATION_COLUMNS
+                   if column in payload})
     return update
 
 
@@ -253,8 +256,18 @@ def plan_projection(
         directory = Path(scratch)
         registry_copy = _copy_db(registry, directory / "registry")
         governance_copy = _copy_db(governance, directory / "governance")
-        existing = next((row for row in _rows(registry_copy, governance_copy, python=python)
-                         if row["runtime_profile_id"] == profile_id), None)
+        rows = _rows(registry_copy, governance_copy, python=python)
+        existing = next((row for row in rows if row["runtime_profile_id"] == profile_id), None)
+        # F157-12: the derived display name must name ONE profile (CREATE and
+        # UPDATE re-derive it), or the Router/UI lists two an operator cannot
+        # tell apart.
+        name = payload.get("model_display_name")
+        taken = sorted(row["runtime_profile_id"] for row in rows
+                       if name and row["runtime_profile_id"] != profile_id and row.get("model_display_name") == name)
+        if taken:
+            raise HandoffError(HandoffFailure.DISPLAY_NAME_COLLISION,
+                               f"derived display name {name!r} is already used by {taken}; state a "
+                               "placement display_name_suffix (same model, different configuration)")
         if existing is None:
             request, differing = dict(payload), ()
             done = _ec(registry_copy, governance_copy, "intake", str(_write(directory, "intake.json", request)),
