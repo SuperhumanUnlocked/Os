@@ -33,6 +33,7 @@ ChatPanel (lifecycle owner, storage)
 - History-Sanitization: only `{role, content}` stored — no telemetry
 - UI-Truncation: 50 msgs / 100k chars (ChatView), 200 msg cap (ChatPanel storage)
 - Unified storage key: `gepetto.chat.unified`
+- **Max-tokens dropdown** (`#chat-max-tokens`, BL-157 AP-4-pre): "Profile default" (empty value, selected on render), 2k, 4k, 8k, 16k. `ChatView._selectedMaxTokens()` is the one reader: "Profile default" and a hidden dropdown (shown only for worker-ready models) state **no** `max_tokens`, and `M2Client.execute` then omits the key. M2/S2 resolve request value > profile `default_max_tokens` > path fallback (M2 and Router FACT_SHEETs). An explicit, visible choice is sent as before. Before this, the default sent 4096 even when the dropdown was hidden.
 
 ### RuntimeLaunch — Mixin Architecture
 

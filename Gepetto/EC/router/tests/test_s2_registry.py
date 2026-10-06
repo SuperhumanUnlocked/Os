@@ -378,6 +378,14 @@ class TestWorkerEligibilityAndTemperatureProjection:
         cfg = load_from_registry(store, RUNTIME_JSON)
         assert _find_profile(cfg, "vllm-test").default_temperature == temperature
 
+    @pytest.mark.parametrize("max_tokens", [8192, None])
+    def test_default_max_tokens_is_projected(self, store, max_tokens):
+        """BL-157 AP-4-pre: heavy chat resolves an omitted max_tokens from it."""
+        _add_instance(store, "vllm-test", "test/model", runtime="vllm",
+                      default_max_tokens=max_tokens)
+        cfg = load_from_registry(store, RUNTIME_JSON)
+        assert _find_profile(cfg, "vllm-test").default_max_tokens == max_tokens
+
     @pytest.mark.parametrize("capabilities", [
         "{}", "[]", "not json",
         json.dumps({"tools": "yes"}),

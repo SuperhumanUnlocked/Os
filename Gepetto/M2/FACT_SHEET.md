@@ -86,6 +86,12 @@ Worker-governance fields (`worker_status`, `default_max_tokens`, `default_temper
 
 Worker eligibility has ONE source, `worker_capable` (BL-157 AP-3B, F152-15): routing and the governance bundle's semantic `capabilities` (`["chat", "worker"]` / `["chat"]`) both read it; the retired `capabilities.tools` flag is not read anywhere. `forward_to_s2` sends no `temperature`, so S2 applies the active profile's qualified `default_temperature` (E-2); the Ollama forward keeps its explicit `0.7`.
 
+**`max_tokens` resolution (BL-157 AP-4-pre), same rule on both Registry paths: request value > profile `default_max_tokens` > path fallback.**
+- **Heavy chat (S2):** `forward_to_s2` sends `max_tokens` only when the request states one (no hardcoded 2048 any more); omitted, S2 resolves the profile's `default_max_tokens`, then its own 2048 (`EC/router` FACT_SHEET, `/api/heavy/chat`).
+- **Worker (S5):** the governance bundle carries `default_max_tokens` (`or 4096`, `policy/governance_bundle.py`); a request value replaces it, capped at `context_limit` (BL-077 AP-4a, `service.py`); an omitted one leaves the profile value. The Worker's own context-fit cut (`EC/workerbee` `result_envelope`) then applies to that resolved value, unchanged.
+- **Ollama:** no Registry row, no profile value; `forward_to_s2_ollama` keeps `max_tokens or 2048` (reported, not changed).
+- The UI's "Profile default" dropdown entry sends no `max_tokens` (`EC/ui` FACT_SHEET).
+
 `runtime_context_ceiling` is a derived launch-conformance projection:
 M² emits the Registry-owned ceiling `context_ui_max` only when that same row is
 `RUNNING`. The legacy `max_seq_len` column is retained for backup round-trip and

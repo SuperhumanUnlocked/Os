@@ -36,9 +36,10 @@ const ChatViewRenderer = {
           <div class="chat-input-row">
             <textarea id="chat-input" class="chat-input" placeholder="Start a runtime first..." rows="3" disabled aria-label="Chat message input"></textarea>
             <div class="chat-input-controls">
-              <select id="chat-max-tokens" class="max-tokens-select" title="Max output tokens per request">
+              <select id="chat-max-tokens" class="max-tokens-select" title="Max output tokens per request (Profile default: the model profile's qualified value)">
+                <option value="" selected>Profile default</option>
                 <option value="2048">2k</option>
-                <option value="4096" selected>4k</option>
+                <option value="4096">4k</option>
                 <option value="8192">8k</option>
                 <option value="16384">16k</option>
               </select>

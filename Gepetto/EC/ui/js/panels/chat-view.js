@@ -579,8 +579,7 @@ class ChatView {
     try {
       // Unified execution via M2 (AD-3.2)
       // runtime is mandatory: UI is the single source of truth for runtime selection.
-      const maxTokensEl = document.getElementById('chat-max-tokens');
-      const maxTokens = maxTokensEl ? parseInt(maxTokensEl.value) : null;
+      const maxTokens = this._selectedMaxTokens();
       const history = this.truncateHistory();
       const runtime = this.lastStatus?.active_runtime;
       const response = await this.m2Client.execute(message, modelId, {
@@ -637,6 +636,21 @@ class ChatView {
     // 'chat', no render class mapped). Telemetry stays ephemeral.
     this.panel.addMessage('assistant', content, correlationId, kind || 'chat');
     this.appendMessageBubble('assistant', content, { telemetry });
+  }
+
+  /**
+   * The output budget this request states, or null to state none.
+   * "Profile default" (empty value) states none: M2/S2 then apply the active
+   * profile's qualified default_max_tokens (BL-157 AP-4-pre). A hidden
+   * dropdown (non-worker models) states none either: a value the operator
+   * cannot see must not bind the request.
+   * @returns {number|null}
+   */
+  _selectedMaxTokens() {
+    const el = document.getElementById('chat-max-tokens');
+    if (!el || el.style?.display === 'none' || !el.value) return null;
+    const value = parseInt(el.value, 10);
+    return Number.isFinite(value) && value > 0 ? value : null;
   }
 
   // History Management

@@ -160,6 +160,12 @@ class ProfileConfig(BaseModel):
         default=None, ge=0.0, le=2.0,
         description="Registry-owned default sampling temperature",
     )
+    # The qualified output budget (Registry `default_max_tokens`). None when
+    # the row states none; heavy chat then keeps its own default (BL-157 AP-4-pre).
+    default_max_tokens: Optional[int] = Field(
+        default=None, ge=1,
+        description="Registry-owned default max_tokens per request",
+    )
 
 
 class HeavyConfig(BaseModel):
@@ -199,20 +205,34 @@ class HeavyLoadRequest(BaseModel):
 #: Heavy chat's own temperature, used only when the request sends none and
 #: the active profile states no `default_temperature`.
 HEAVY_CHAT_FALLBACK_TEMPERATURE = 0.7
+#: Heavy chat's own output budget, used only when the request sends none and
+#: the active profile states no `default_max_tokens`.
+HEAVY_CHAT_FALLBACK_MAX_TOKENS = 2048
 
 
 class HeavyChatRequest(BaseModel):
     """Request model for POST /api/heavy/chat.
 
-    `temperature` keeps its non-Optional API. Whether a caller SENT it is read
-    from `model_fields_set`, so an explicit value -- including 0.0 -- wins,
-    and an omitted one falls back to the profile (`effective_temperature`).
+    `temperature` and `max_tokens` keep their non-Optional API. Whether a
+    caller SENT one is read from `model_fields_set`, so an explicit value --
+    including 0.0 -- wins, and an omitted one falls back to the profile
+    (`effective_temperature`, `effective_max_tokens`).
     """
     messages: list[dict] = Field(..., description="Chat messages")
     temperature: float = Field(
         default=HEAVY_CHAT_FALLBACK_TEMPERATURE, description="Sampling temperature",
     )
-    max_tokens: int = Field(default=2048, description="Max tokens to generate")
+    max_tokens: int = Field(
+        default=HEAVY_CHAT_FALLBACK_MAX_TOKENS, description="Max tokens to generate",
+    )
+
+    def effective_max_tokens(self, profile_default: Optional[int]) -> int:
+        """Sent value > the profile's `default_max_tokens` > the fallback."""
+        if "max_tokens" in self.model_fields_set:
+            return self.max_tokens
+        if profile_default is not None:
+            return profile_default
+        return HEAVY_CHAT_FALLBACK_MAX_TOKENS
 
     def effective_temperature(self, profile_default: Optional[float]) -> float:
         """Sent value > the profile's `default_temperature` > the fallback."""

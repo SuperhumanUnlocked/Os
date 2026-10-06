@@ -302,6 +302,7 @@ def _instance_to_profile(
             ),
             worker_capable=inst.worker_capable,
             default_temperature=inst.default_temperature,
+            default_max_tokens=inst.default_max_tokens,
         )
     except ValidationError as error:
         location = error.errors(include_url=False, include_context=False)[0].get(

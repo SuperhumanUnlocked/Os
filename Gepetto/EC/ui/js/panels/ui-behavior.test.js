@@ -2399,3 +2399,45 @@ test('F152-27 a row the device holds no Spec for is not previewed there', async 
   await f.launch.executeResolvePreview('internal_2', 'vllm');
   assert.deepEqual(asked, ['vllm-probe']);
 });
+
+// --- BL-157 AP-4-pre: "Profile default" states no max_tokens ---------------
+// The backend then applies the active profile's qualified default_max_tokens
+// (heavy chat: S2 `effective_max_tokens`; worker: the governance bundle).
+
+test('BL157 the max-tokens dropdown opens on "Profile default", which has no value', () => {
+  const f = fixture();
+  const markup = f.view.render();
+  const select = markup.slice(markup.indexOf('<select id="chat-max-tokens"'), markup.indexOf('</select>'));
+  const options = [...select.matchAll(/<option value="([^"]*)"( selected)?>([^<]*)<\/option>/g)]
+    .map(([, value, selected, label]) => ({ value, selected: Boolean(selected), label }));
+  assert.deepEqual(options.map(o => o.value), ['', '2048', '4096', '8192', '16384']);
+  assert.deepEqual(options.filter(o => o.selected), [{ value: '', selected: true, label: 'Profile default' }]);
+});
+
+test('BL157 only a visible explicit choice states max_tokens', () => {
+  const f = fixture();
+  const select = { value: '', style: {} };
+  f.elements.set('chat-max-tokens', select);
+  assert.equal(f.view._selectedMaxTokens(), null, 'Profile default states none');
+  select.value = '8192';
+  assert.equal(f.view._selectedMaxTokens(), 8192, 'an explicit choice behaves as before');
+  select.style.display = 'none';
+  assert.equal(f.view._selectedMaxTokens(), null, 'a hidden dropdown states none');
+  f.elements.delete('chat-max-tokens');
+  assert.equal(f.view._selectedMaxTokens(), null);
+});
+
+test('BL157 M2Client sends no max_tokens for Profile default and the value for a choice', async () => {
+  const context = vm.createContext({ window: {} });
+  vm.runInContext('class GepettoApiClient { constructor() {} }', context);
+  const filename = path.join(__dirname, '..', 'services', 'm2-client.js');
+  vm.runInContext(fs.readFileSync(filename, 'utf8') + '\nthis.M2Client = M2Client;', context, { filename });
+  const client = vm.runInContext('new M2Client()', context);
+  const bodies = [];
+  client.request = async (method, route, body) => { bodies.push(body); return { status: 200, data: {} }; };
+  client._generateCorrelationId = () => 'corr';
+  await client.execute('hi', 'model-a', { runtime: 'vllm', maxTokens: null }).catch(() => {});
+  await client.execute('hi', 'model-a', { runtime: 'vllm', maxTokens: 16384 }).catch(() => {});
+  assert.equal('max_tokens' in bodies[0], false);
+  assert.equal(bodies[1].max_tokens, 16384);
+});

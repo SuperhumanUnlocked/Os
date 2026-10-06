@@ -353,6 +353,24 @@ class TestExecuteEndpoint:
 
     @patch("Gepetto.M2.service.forward_to_s5")
     @patch("Gepetto.M2.service.decide_route")
+    def test_an_omitted_max_tokens_keeps_the_profile_default(self, mock_decide, mock_fwd, client):
+        """BL-157 AP-4-pre: the Worker rule is unchanged. The bundle carries the
+        profile's `default_max_tokens` (8192) and a request without max_tokens
+        leaves it as it is."""
+        mock_decide.return_value = decide_route(
+            _ri_worker(default_max_tokens=8192), WORKER_POLICY, s5_online=True, worker_tools=_tools)
+        assert mock_decide.return_value.bundle["profile"]["max_tokens"] == 8192
+        mock_fwd.return_value = {"termination": "final_answer"}
+
+        resp = client.post("/execute", json={
+            "message": "test", "runtime": "vllm", "model_id": "nvidia/Qwen3-8B-NVFP4",
+            "correlation_id": CANON,
+        })
+        assert resp.status_code == 200
+        assert mock_fwd.call_args.kwargs.get("bundle")["profile"]["max_tokens"] == 8192
+
+    @patch("Gepetto.M2.service.forward_to_s5")
+    @patch("Gepetto.M2.service.decide_route")
     def test_max_tokens_override_accepted(self, mock_decide, mock_fwd, client):
         """UI max_tokens within range is passed through."""
         mock_decide.return_value = RoutingDecision(

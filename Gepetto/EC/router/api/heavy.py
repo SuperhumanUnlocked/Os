@@ -497,11 +497,14 @@ async def chat(request: HeavyChatRequest):
         )
     
     effective_max_seq = manager.get_effective_max_seq_len() or profile.max_seq_len
-    logger.debug(f"Truncation budget: effective_max_seq={effective_max_seq}, max_tokens={request.max_tokens}")
+    # Sent value > profile `default_max_tokens` > fallback, resolved once: the
+    # context-fit budget below and the runtime call use the same number.
+    max_tokens = request.effective_max_tokens(profile.default_max_tokens)
+    logger.debug(f"Truncation budget: effective_max_seq={effective_max_seq}, max_tokens={max_tokens}")
     truncated_messages, dropped_count = _truncate_messages(
         messages=request.messages,
         max_seq_len=effective_max_seq,
-        max_tokens=request.max_tokens,
+        max_tokens=max_tokens,
     )
     
     try:
@@ -514,7 +517,7 @@ async def chat(request: HeavyChatRequest):
                     "temperature": request.effective_temperature(
                         profile.default_temperature
                     ),
-                    "max_tokens": request.max_tokens
+                    "max_tokens": max_tokens
                 }
             )
         

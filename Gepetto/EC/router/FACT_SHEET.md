@@ -29,7 +29,7 @@
 | `/api/heavy/stop` | POST | Stop the canonical target | `HeavyStopResponse{ok, was_running, was_cancelled, reason}`; 409 when no target resolves |
 | `/api/heavy/refresh` | POST | Operator re-reconciliation | `HeavyRefreshResponse{control_state, readiness, attached_profile_id, instance_id, diagnostics}`; 409 when busy |
 | `/api/heavy/resolve-preview` | POST | Preview parameter resolution | `HeavyResolvePreviewResponse` (ok/agent_down/agent_error via `status`, all 200; `effective_launch`/`ui_schema` opaque pass-through) |
-| `/api/heavy/chat` | POST | Chat with Heavy runtime | `{"content", "model", "tokens", "context_trimmed", "messages_dropped"}`. Temperature sent upstream (E-2, `HeavyChatRequest.effective_temperature`): an explicitly sent `temperature` wins, including `0.0` (detected via `model_fields_set`); omitted → the active profile's `default_temperature`; `0.7` only when the profile states none |
+| `/api/heavy/chat` | POST | Chat with Heavy runtime | `{"content", "model", "tokens", "context_trimmed", "messages_dropped"}`. Temperature sent upstream (E-2, `HeavyChatRequest.effective_temperature`): an explicitly sent `temperature` wins, including `0.0` (detected via `model_fields_set`); omitted → the active profile's `default_temperature`; `0.7` only when the profile states none. `max_tokens` follows the same rule (BL-157 AP-4-pre, `HeavyChatRequest.effective_max_tokens`): sent value wins (`model_fields_set`) → the active profile's `default_max_tokens` (`ProfileConfig.default_max_tokens`) → `2048` (`HEAVY_CHAT_FALLBACK_MAX_TOKENS`) only when the profile states none. The resolved value is computed once and used both for the context-fit truncation budget (`max_seq_len − max_tokens − 256`) and in the runtime call |
 
 ### RuntimeLaunch projection endpoints
 
@@ -285,7 +285,7 @@ Heavy profiles and Ollama models come from S0 Registry DB
 `RegistryStore`. Registry owns the Heavy context ceiling (`context_ui_max`,
 projected as `ProfileConfig.max_seq_len`), worker eligibility
 (`worker_capable`, the one source since BL-157 AP-3B / F152-15), the qualified
-`default_temperature`, and warmup values. Router validates those facts and
+`default_temperature` and `default_max_tokens`, and warmup values. Router validates those facts and
 projects them directly: a missing/invalid sequence length or warmup raises
 sanitized `RegistryProfileProjectionError`. The `capabilities` JSON column is
 not projected any more: its flags (`openai_chat`, `openai_models`,
@@ -619,7 +619,7 @@ context; Registry Heavy port/path/health facts remain unchanged.
 - **ProfileConfig:** strict projection model; the Registry-owned context
   ceiling (`context_ui_max` -> `ProfileConfig.max_seq_len`),
   `WarmupConfig` and `worker_capable` are required; `default_temperature`
-  is optional (E-2)
+  (E-2) and `default_max_tokens` (BL-157 AP-4-pre, `ge=1`) are optional
 - **Alive-Guard:** `_health.is_container_running` (`/runtime/container/{name}/running`) aborts a health poll early when the container exited. Boolean compatibility probe, NOT a reconciliation observer: no incarnation identity, so a workload recreated between two polls reads as one uninterrupted run. Kept and structurally confined — one caller inside `_health.py` (`health_poll`), and no other `core/` module may address the boolean endpoint in code
 - **Physical Runtime Observation (BL-143):** `core/_observation.observe_runtime(agent_url, workload_name)` → `RuntimeObservation` from Agent `GET /runtime/workload/{name}/observation`. Typed, device-neutral: `presence` · `instance_id` (present **iff** `ALIVE`, exact-comparison, differs after a recreate) · `artifact_id` (content-addressed identity of what the incarnation was created from, present **iff** `ALIVE`; survives a recreate, changes on a rebuild; **`None` from an agent older than 1.0.9**, and that omission leaves presence untouched — an older agent is not a broken one, whereas an `artifact_id` sent blank still demotes to `INDETERMINATE`) · `readiness` · `physical_evidence` · `observed_at`. TOTAL — every failure (transport, timeout, HTTP, non-JSON, schema, wrong workload) yields `INDETERMINATE` with a diagnostic, never `ABSENT`, and no exception escapes. MIRRORED from the Device Agent (separate deployables); the two change in lockstep
 - **Context Truncation:** Drops oldest messages (keeps system + last) to fit `max_seq_len`
