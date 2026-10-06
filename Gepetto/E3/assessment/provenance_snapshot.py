@@ -12,8 +12,8 @@ network:
 The same host state gives the same payload, so the snapshot carries no
 timestamps and no paths, and its identity is a content address.
 
-The served Subject's runtime, container, driver and kernel live on the device,
-not here. They enter only as facts a caller observed and names a source for
+The served Subject's runtime, container, driver, kernel and checkpoint sampling
+defaults live on the device or at the checkpoint's pinned revision, not here. They enter only as facts a caller observed and names a source for
 (Method-v2: `subject_probe`, at run start).
 Anything not supplied is recorded as explicitly UNKNOWN. It is never inferred,
 neither from the Subject's declaration nor from this host, which is a different
@@ -41,7 +41,8 @@ _REPOSITORY_ROOT = _PACKAGE_ROOT.parents[2]
 _ENGINE_PACKAGES = ("inspect-ai", "inspect-evals")
 #: The Subject-side facts a run can bind. Closed: an unnamed fact is refused
 #: rather than stored, so the snapshot shape only changes through this list.
-SUBJECT_FACTS = ("container_image_id", "driver_version", "kernel", "runtime_version")
+SUBJECT_FACTS = ("checkpoint_sampling_defaults", "container_image_id", "driver_version", "kernel",
+                 "runtime_version")
 _GIT_TIMEOUT_SECONDS = 10
 
 

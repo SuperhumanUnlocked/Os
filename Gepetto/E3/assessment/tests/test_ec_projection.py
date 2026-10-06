@@ -185,6 +185,48 @@ def test_a_launch_value_without_a_lossless_flag_form_is_refused(value):
         ("effective_launch_parameters.speculative_config", RefusalCause.UNREPRESENTABLE_LAUNCH_PARAMETER)}
 
 
+@pytest.mark.parametrize("key,value", [
+    ("container_env", {"VLLM_PLE_CPU_OFFLOAD": "1"}),   # WO-4-A G2: was rendered `--container-env '{...}'`
+    ("cudagraph_capture_sizes", [4, 8]),
+    ("hf_overrides", {"rope_scaling": None}),
+])
+def test_an_object_under_an_unknown_launch_key_is_refused(key, value):
+    """BL-157 AP-4-pre: no silent mis-projection of an object into a serve flag."""
+    assert refused(subject(launch={key: value})) == {
+        (f"effective_launch_parameters.{key}", RefusalCause.UNKNOWN_STRUCTURED_LAUNCH_PARAMETER)}
+
+
+def test_a_known_structured_flag_is_projected_as_canonical_json():
+    compilation = {"mode": 0, "cudagraph_mode": "FULL_DECODE_ONLY", "cudagraph_capture_sizes": [4]}
+    payload = projection.project_ec_intake(subject(launch={"compilation_config": compilation}), PLACEMENT)
+    assert json.loads(payload["cli_flags"]["runtime"]["compilation_config"]) == compilation
+    assert projection.STRUCTURED_LAUNCH_PARAMETERS == {"compilation_config", "limit_mm_per_prompt",
+                                                       "speculative_config"}
+
+
+MOUNT = {"mounts": {"hf_cache": "/home/gepetto/trtllm/hf-cache:/root/.cache/huggingface"}}
+
+
+def test_a_placement_container_section_becomes_cli_flags_container():
+    """Placement-owned `cli_flags.container` (MUST 2): EC validates it and keeps it beside the runtime flags."""
+    payload = projection.project_ec_intake(subject(), PLACEMENT | {"container": MOUNT})
+    assert payload["cli_flags"]["container"] == MOUNT and "runtime" in payload["cli_flags"]
+    plan = plan_intake(payload, created_via="assessment", now=NOW)
+    assert plan.ok, plan.refusals
+    assert json.loads(plan.candidate.cli_flags)["container"] == MOUNT
+    assert "container" not in projection.PROJECTED_COLUMNS
+
+
+@pytest.mark.parametrize("container,cause", [
+    ({}, RefusalCause.INVALID_PLACEMENT),
+    ("/hf:/root", RefusalCause.INVALID_PLACEMENT),
+    ({"env": {"HF_TOKEN": "x"}}, RefusalCause.EC_VALUE_REFUSED),
+    ({"volumes": {}}, RefusalCause.EC_VALUE_REFUSED),
+])
+def test_an_unusable_container_section_is_refused(container, cause):
+    assert cause in {found for _, found in refused(subject(), PLACEMENT | {"container": container})}
+
+
 K3 = {"num_speculative_tokens": 3, "method": "mtp", "draft": {"tensor_parallel_size": 1}}
 
 

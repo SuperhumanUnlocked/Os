@@ -15,7 +15,7 @@ from Gepetto.E3.assessment import method_v2_runner as runner
 from Gepetto.E3.assessment import method_v2_summary as summary
 from Gepetto.E3.assessment import observation, subject_probe
 from Gepetto.E3.assessment import provenance_snapshot as provenance
-from Gepetto.E3.assessment.contracts import ContractError
+from Gepetto.E3.assessment.contracts import AssessmentSubject, ContractError
 from Gepetto.E3.assessment.tests.test_assessment_db import (  # noqa: F401
     canonical_store_untouched,
 )
@@ -167,6 +167,68 @@ def test_declared_and_observed_are_both_recorded_and_compared_exactly():
     old = provenance.capture_instrument_snapshot(observed_subject_facts=probe(
         observation_reader=agent(host=OLD_AGENT))).payload["subject"]
     assert old["kernel"] == {"status": "UNKNOWN", "reason": subject_probe.NO_HOST_FACTS}
+
+
+SCOUT_REVISION = "be2c265beafff7c269c9f0e279272eb29ccdcf6a"
+SCOUT_CONFIG_URL = ("https://huggingface.co/RedHatAI/Llama-4-Scout-17B-16E-Instruct-NVFP4/resolve/"
+                    f"{SCOUT_REVISION}/generation_config.json")
+SCOUT_GENERATION_CONFIG = {"bos_token_id": 200000, "do_sample": True, "eos_token_id": [200001, 200007, 200008],
+                           "pad_token_id": 200018, "temperature": 0.6, "top_p": 0.9}
+
+
+def pinned(**launch):
+    return AssessmentSubject.create(
+        runtime_profile_id="vllm-scout", device="spark", hardware_provenance={},
+        model_artifact="RedHatAI/Llama-4-Scout-17B-16E-Instruct-NVFP4", model_revision=SCOUT_REVISION,
+        quantization="compressed_tensors_nvfp4", runtime="vllm", runtime_version="0.29.0+5013de39.dev",
+        container_identity="nvcr.io/nvidia/vllm@sha256:" + "5" * 64, tool_parser={"name": "llama4_pythonic"},
+        reasoning_parser=None, effective_launch_parameters=launch,
+        sampling_parameters={"temperature": 0.6, "max_tokens": 8192})
+
+
+def checkpoint(answer):
+    calls = []
+
+    def get_json(url, **kwargs):
+        calls.append(url)
+        if url == SCOUT_CONFIG_URL:
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        return {"version": "0.29.0+5013de39.dev"}
+    get_json.calls = calls
+    return get_json
+
+
+def test_checkpoint_sampling_defaults_are_observed_at_the_pinned_revision():
+    """BL-157 AP-4-pre MUST 7: what vLLM applies for unsent sampling keys, with its source."""
+    get_json = checkpoint(SCOUT_GENERATION_CONFIG)
+    fact = probe(subject=pinned(), get_json=get_json)["checkpoint_sampling_defaults"]
+    assert fact == {"value": {"temperature": 0.6, "top_p": 0.9}, "source": f"GET {SCOUT_CONFIG_URL}"}
+    assert SCOUT_CONFIG_URL in get_json.calls
+    snapshot = provenance.capture_instrument_snapshot(observed_subject_facts=probe(
+        subject=pinned(), get_json=checkpoint(SCOUT_GENERATION_CONFIG))).payload["subject"]
+    assert snapshot["checkpoint_sampling_defaults"] == {
+        "status": "OBSERVED", "value": {"temperature": 0.6, "top_p": 0.9}, "source": f"GET {SCOUT_CONFIG_URL}"}
+
+
+def test_a_checkpoint_without_generation_config_is_an_empty_observation():
+    from urllib.error import HTTPError
+
+    missing = HTTPError(SCOUT_CONFIG_URL, 404, "Not Found", None, None)
+    fact = probe(subject=pinned(), get_json=checkpoint(missing))["checkpoint_sampling_defaults"]
+    assert fact["value"] == {} and "404" in fact["source"]
+
+
+@pytest.mark.parametrize("kwargs,reason", [
+    ({"subject": pinned(generation_config="vllm")}, "generation_config='vllm'"),
+    ({}, "is not a pinned Hugging Face reference"),
+    ({"subject": pinned(), "get_json": checkpoint(URLError("offline"))}, "probe failed: URLError"),
+    ({"subject": pinned(), "get_json": checkpoint(["not", "an", "object"])}, "answered with no JSON object"),
+])
+def test_unobservable_checkpoint_defaults_are_unknown_with_a_reason(kwargs, reason):
+    fact = probe(**kwargs)["checkpoint_sampling_defaults"]
+    assert set(fact) == {"reason"} and reason in fact["reason"]
 
 
 @pytest.mark.parametrize("fact", [{"reason": ""}, {"value": 1}, {"value": 1, "source": "x", "extra": 2}])

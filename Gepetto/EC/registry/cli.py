@@ -155,7 +155,7 @@ def _reconcile_hook_for(store: RegistryStore, *, allow_dev_root: bool):
 
 def _write_tooling(
     store: RegistryStore, *, reconcile: bool = True,
-    allow_dev_root: bool = False,
+    allow_dev_root: bool = False, governance_db: Optional[Path] = None,
 ) -> RegistryTooling:
     """The productive Registry write composition.
 
@@ -174,6 +174,12 @@ def _write_tooling(
     is left to propagate to the command's error handler. A productive write
     composition that cannot check its foreign key is broken, not degraded;
     the exception names the bootstrap command that fixes it.
+
+    ``governance_db`` (`--governance-db`) replaces that path for one command.
+    It exists so a caller validating a write against a COPY of the Registry
+    can check the client foreign key against a copy of governance.db too:
+    without it the copy's write still read the live MK database, and a read
+    of a WAL database can fold its `-wal` (BL-157 AP-4-pre, F3).
 
     The reconcile hook is wired here too, beside the
     snapshot hook and with the opposite failure contract: a snapshot failure
@@ -196,7 +202,10 @@ def _write_tooling(
     return RegistryTooling(
         store,
         snapshot_hook=make_auto_snapshot_hook("registry", store.db_path),
-        mk_store=MKStore(DEFAULT_DB_REGISTRY["governance"].db_path),
+        mk_store=MKStore(
+            governance_db if governance_db is not None
+            else DEFAULT_DB_REGISTRY["governance"].db_path
+        ),
         reconcile_hook=(
             _reconcile_hook_for(store, allow_dev_root=allow_dev_root)
             if reconcile else None
@@ -425,6 +434,7 @@ def cmd_add_instance(args: argparse.Namespace) -> int:
                 store,
                 reconcile=not getattr(args, "no_reconcile", False),
                 allow_dev_root=getattr(args, "allow_dev_root", False),
+                governance_db=getattr(args, "governance_db", None),
             )
             result = tooling.add_instance(inst)
             print(f"Added instance: {inst.runtime_profile_id}")
@@ -508,6 +518,7 @@ def cmd_update_instance(args: argparse.Namespace) -> int:
                 store,
                 reconcile=not getattr(args, "no_reconcile", False),
                 allow_dev_root=getattr(args, "allow_dev_root", False),
+                governance_db=getattr(args, "governance_db", None),
             )
             result = tooling.update_instance(args.profile_id, **fields)
             if not result:
@@ -596,6 +607,7 @@ def cmd_intake(args: argparse.Namespace) -> int:
                 store,
                 reconcile=not getattr(args, "no_reconcile", False),
                 allow_dev_root=getattr(args, "allow_dev_root", False),
+                governance_db=getattr(args, "governance_db", None),
             )
             result = tooling.add_instance(plan.candidate)
         except ClientFKError as error:
@@ -671,6 +683,7 @@ def cmd_intake_update(args: argparse.Namespace) -> int:
                 store,
                 reconcile=not getattr(args, "no_reconcile", False),
                 allow_dev_root=getattr(args, "allow_dev_root", False),
+                governance_db=getattr(args, "governance_db", None),
             )
             result = tooling.update_instance(profile_id, **patch)
         except ClientFKError as error:
@@ -696,6 +709,7 @@ def cmd_delete_instance(args: argparse.Namespace) -> int:
                 store,
                 reconcile=not getattr(args, "no_reconcile", False),
                 allow_dev_root=getattr(args, "allow_dev_root", False),
+                governance_db=getattr(args, "governance_db", None),
             )
             result = tooling.delete_instance(args.profile_id)
             if not result:
@@ -822,6 +836,7 @@ def cmd_import(args: argparse.Namespace) -> int:
                 store,
                 reconcile=not getattr(args, "no_reconcile", False),
                 allow_dev_root=getattr(args, "allow_dev_root", False),
+                governance_db=getattr(args, "governance_db", None),
             )
             result = tooling.import_instances(instances, clear_first=True)
             print(
@@ -1066,6 +1081,7 @@ def cmd_ingest_manifest(args: argparse.Namespace) -> int:
                 store,
                 reconcile=not getattr(args, "no_reconcile", False),
                 allow_dev_root=getattr(args, "allow_dev_root", False),
+                governance_db=getattr(args, "governance_db", None),
             )
             report = ingest_launch_manifest(
                 tooling, Path(args.manifest),
@@ -1242,6 +1258,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--db", type=Path, default=None,
         help="Custom DB path (default: standard location)",
+    )
+    parser.add_argument(
+        "--governance-db", type=Path, default=None,
+        help="MK governance.db the client foreign key is checked against "
+             "(default: the governance DbSpec path)",
     )
     parser.add_argument(
         "-v", "--verbose", action="store_true",

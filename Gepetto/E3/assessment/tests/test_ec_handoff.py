@@ -6,6 +6,7 @@ reach the productive Registry by leaving it out.
 """
 import json
 import sqlite3
+from pathlib import Path
 
 import pytest
 
@@ -36,6 +37,14 @@ def registry(tmp_path):
 
 
 @pytest.fixture
+def governance(tmp_path):
+    """A byte copy of the lane's MK governance.db: EC checks the client against
+    it, and no test opens the live file (BL-157 AP-4-pre, F3)."""
+    live = ec_handoff._REPO_ROOT / "Gepetto" / "MK" / "governance" / "data" / "governance.db"
+    return ec_handoff._copy_db(live, tmp_path / "governance")
+
+
+@pytest.fixture
 def store(tmp_path):
     path = tmp_path / "assessment.db"
     db.migrate(path)
@@ -63,19 +72,19 @@ def handoffs(store):
 
 # --- CREATE ---------------------------------------------------------------------------
 
-def test_a_plan_decides_create_and_writes_nothing(store, snapshot, registry):
+def test_a_plan_decides_create_and_writes_nothing(store, snapshot, registry, governance):
     ruling = ruled(store, snapshot)
     before = registry.read_bytes()
-    result = ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry)
+    result = ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, governance=governance)
     assert (result.action, result.applied, result.recorded) == (HandoffAction.CREATE, False, None)
     assert result.runtime_profile_id == "vllm-qwen38-k0" and len(result.profile_revision) == 64
     assert registry.read_bytes() == before and rows(registry) == [] and handoffs(store) == []
 
 
-def test_apply_creates_through_ec_intake_and_records_the_revision(store, snapshot, registry):
+def test_apply_creates_through_ec_intake_and_records_the_revision(store, snapshot, registry, governance):
     ruling = ruled(store, snapshot)
-    planned = ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry)
-    applied = ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, apply=True, now=NOW)
+    planned = ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, governance=governance)
+    applied = ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, governance=governance, apply=True, now=NOW)
     assert (applied.action, applied.applied, applied.recorded) == (
         HandoffAction.CREATE, True, db.RecordOutcome.RECORDED)
     assert rows(registry) == [("vllm-qwen38-k0", "assessment")]
@@ -90,9 +99,9 @@ def test_apply_creates_through_ec_intake_and_records_the_revision(store, snapsho
         "profile_revision": applied.profile_revision, "action": "CREATE", "handed_off_at": NOW}]
 
 
-def test_k3_a_structured_launch_fact_is_handed_off(store, snapshot, registry):
+def test_k3_a_structured_launch_fact_is_handed_off(store, snapshot, registry, governance):
     ruling = ruled(store, snapshot, launch={"speculative_config": K3})
-    applied = ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, apply=True, now=NOW)
+    applied = ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, governance=governance, apply=True, now=NOW)
     assert applied.action is HandoffAction.CREATE
     from Gepetto.EC.registry.store import RegistryStore
     with RegistryStore(registry) as ec_store:
@@ -102,11 +111,11 @@ def test_k3_a_structured_launch_fact_is_handed_off(store, snapshot, registry):
 
 # --- UNCHANGED / UPDATE -----------------------------------------------------------------
 
-def test_the_same_ruling_and_placement_again_is_unchanged(store, snapshot, registry):
+def test_the_same_ruling_and_placement_again_is_unchanged(store, snapshot, registry, governance):
     ruling = ruled(store, snapshot)
-    created = ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, apply=True, now=NOW)
+    created = ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, governance=governance, apply=True, now=NOW)
     before = registry.read_bytes()
-    again = ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, apply=True,
+    again = ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, governance=governance, apply=True,
                                now="2026-10-05T00:00:00+00:00")
     assert (again.action, again.applied, again.recorded) == (HandoffAction.UNCHANGED, False, None)
     assert again.profile_revision == created.profile_revision
@@ -120,18 +129,18 @@ def ec_row(registry, profile_id="vllm-qwen38-k0"):
         return ec_store.get_instance(profile_id)
 
 
-def test_a_changed_qualified_fact_is_updated_through_ec(store, snapshot, registry):
+def test_a_changed_qualified_fact_is_updated_through_ec(store, snapshot, registry, governance):
     """BL-157 AP-3B: UPDATE goes through EC's governed `intake-update`."""
     from Gepetto.EC.registry.launch_schema import profile_revision
 
-    created = ec_handoff.handoff(store, ruled(store, snapshot), PLACEMENT, registry=registry, apply=True, now=NOW)
+    created = ec_handoff.handoff(store, ruled(store, snapshot), PLACEMENT, registry=registry, governance=governance, apply=True, now=NOW)
     before = ec_row(registry)
     retuned = ruled(store, snapshot, run_identity="method-v2-0002",
                     sampling_parameters={"temperature": 0.2, "max_tokens": 4096},
                     launch={"max_num_seqs": None, "speculative_config": K3})
-    planned = ec_handoff.plan_handoff(store, retuned, PLACEMENT, registry=registry)
+    planned = ec_handoff.plan_handoff(store, retuned, PLACEMENT, registry=registry, governance=governance)
     assert (planned.action, planned.differing_columns) == (HandoffAction.UPDATE, ("cli_flags", "default_temperature"))
-    applied = ec_handoff.handoff(store, retuned, PLACEMENT, registry=registry, apply=True,
+    applied = ec_handoff.handoff(store, retuned, PLACEMENT, registry=registry, governance=governance, apply=True,
                                  now="2026-10-05T00:00:00+00:00")
     assert (applied.action, applied.applied, applied.recorded) == (
         HandoffAction.UPDATE, True, db.RecordOutcome.RECORDED)
@@ -149,89 +158,95 @@ def test_a_changed_qualified_fact_is_updated_through_ec(store, snapshot, registr
         "profile_revision": applied.profile_revision, "action": "UPDATE",
         "handed_off_at": "2026-10-05T00:00:00+00:00"}]
     # And the same ruling again is UNCHANGED: no write, no row.
-    again = ec_handoff.handoff(store, retuned, PLACEMENT, registry=registry, apply=True, now=NOW)
+    again = ec_handoff.handoff(store, retuned, PLACEMENT, registry=registry, governance=governance, apply=True, now=NOW)
     assert (again.action, again.applied) == (HandoffAction.UNCHANGED, False)
     assert len(db.read_handoffs(store, retuned)) == 1
 
 
-def test_an_identity_change_is_refused_by_ec(store, snapshot, registry):
-    ec_handoff.handoff(store, ruled(store, snapshot), PLACEMENT, registry=registry, apply=True, now=NOW)
+def test_an_identity_change_is_refused_by_ec(store, snapshot, registry, governance):
+    ec_handoff.handoff(store, ruled(store, snapshot), PLACEMENT, registry=registry, governance=governance, apply=True, now=NOW)
     before = registry.read_bytes()
     other_model = ruled(store, snapshot, run_identity="method-v2-0002", model_artifact="Qwen/Other-Model")
     with pytest.raises(HandoffError) as caught:
-        ec_handoff.handoff(store, other_model, PLACEMENT, registry=registry, apply=True, now=NOW)
+        ec_handoff.handoff(store, other_model, PLACEMENT, registry=registry, governance=governance, apply=True, now=NOW)
     assert caught.value.kind is HandoffFailure.EC_REFUSED and "IDENTITY_CHANGE" in str(caught.value)
     assert registry.read_bytes() == before and db.read_handoffs(store, other_model) == []
 
 
-def test_an_update_ec_refuses_writes_nothing(store, snapshot, registry):
+def test_an_update_ec_refuses_writes_nothing(store, snapshot, registry, governance):
     ruling = ruled(store, snapshot)
-    ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, apply=True, now=NOW)
+    ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, governance=governance, apply=True, now=NOW)
     before = registry.read_bytes()
     renamed = PLACEMENT | {"container_name": "vllm_renamed"}  # start_script no longer matches
     with pytest.raises(HandoffError) as caught:
-        ec_handoff.handoff(store, ruling, renamed, registry=registry, apply=True, now=NOW)
+        ec_handoff.handoff(store, ruling, renamed, registry=registry, governance=governance, apply=True, now=NOW)
     assert caught.value.kind is HandoffFailure.EC_REFUSED and "SCRIPT_NAME_MISMATCH" in str(caught.value)
     assert registry.read_bytes() == before and len(handoffs(store)) == 1
 
 
-def test_an_omitted_placement_column_keeps_the_rows_value(store, snapshot, registry):
+def test_an_omitted_placement_column_keeps_the_rows_value(store, snapshot, registry, governance):
     ruling = ruled(store, snapshot)
-    ec_handoff.handoff(store, ruling, PLACEMENT | {"endpoint": "http://spark:8199"}, registry=registry,
+    ec_handoff.handoff(store, ruling, PLACEMENT | {"endpoint": "http://spark:8199"}, registry=registry, governance=governance,
                        apply=True, now=NOW)
-    again = ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, apply=True, now=NOW)
+    again = ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, governance=governance, apply=True, now=NOW)
     assert again.action is HandoffAction.UNCHANGED
     assert ec_row(registry).endpoint == "http://spark:8199"
 
 
-def test_a_container_name_collision_is_refused_by_ec(store, snapshot, registry):
-    ec_handoff.handoff(store, ruled(store, snapshot), PLACEMENT, registry=registry, apply=True, now=NOW)
+def test_a_container_name_collision_is_refused_by_ec(store, snapshot, registry, governance):
+    ec_handoff.handoff(store, ruled(store, snapshot), PLACEMENT, registry=registry, governance=governance, apply=True, now=NOW)
     second = ruled(store, snapshot, run_identity="method-v2-0002", runtime_profile_id="vllm-qwen38-k3",
                    model_artifact="Qwen/Other-Model")
     with pytest.raises(HandoffError) as caught:
-        ec_handoff.handoff(store, second, PLACEMENT, registry=registry, apply=True, now=NOW)
+        ec_handoff.handoff(store, second, PLACEMENT, registry=registry, governance=governance, apply=True, now=NOW)
     assert caught.value.kind is HandoffFailure.EC_REFUSED and "CONTAINER_NAME_COLLISION" in str(caught.value)
 
 
-def test_a_changed_placement_is_an_update_too(store, snapshot, registry):
+def test_a_changed_placement_is_an_update_too(store, snapshot, registry, governance):
     ruling = ruled(store, snapshot)
-    ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, apply=True, now=NOW)
-    planned = ec_handoff.plan_handoff(store, ruling, PLACEMENT | {"port": 8200}, registry=registry)
+    ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, governance=governance, apply=True, now=NOW)
+    planned = ec_handoff.plan_handoff(store, ruling, PLACEMENT | {"port": 8200}, registry=registry, governance=governance)
     assert (planned.action, planned.differing_columns) == (HandoffAction.UPDATE, ("port",))
 
 
 # --- refusals: nothing written, nothing recorded -----------------------------------------
 
-def test_an_unknown_ruling_is_refused(store, registry):
+def test_an_unknown_ruling_is_refused(store, registry, governance):
     with pytest.raises(HandoffError) as caught:
-        ec_handoff.handoff(store, "sha256:" + "0" * 64, PLACEMENT, registry=registry, apply=True)
+        ec_handoff.handoff(store, "sha256:" + "0" * 64, PLACEMENT, registry=registry, governance=governance, apply=True)
     assert caught.value.kind is HandoffFailure.NO_RULING
 
 
-def test_a_projection_refusal_is_refused_before_ec(store, snapshot, registry):
+def test_a_projection_refusal_is_refused_before_ec(store, snapshot, registry, governance):
     ruling = ruled(store, snapshot, launch={"chat_template": "/custom.jinja"})
     with pytest.raises(HandoffError) as caught:
-        ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, apply=True)
+        ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, governance=governance, apply=True)
     assert caught.value.kind is HandoffFailure.PROJECTION_REFUSED and "CUSTOM_CHAT_TEMPLATE" in str(caught.value)
     assert rows(registry) == [] and handoffs(store) == []
 
 
-@pytest.mark.parametrize("placement,code", [
-    ({k: v for k, v in PLACEMENT.items() if k != "port"}, "REQUIRED_FIELD_NULL"),
-    (PLACEMENT | {"start_script": "wrong_start.sh"}, "SCRIPT_NAME_MISMATCH"),
+@pytest.mark.parametrize("placement,code,kind", [
+    # CREATE has nothing to inherit: a placement value the generator needs and the file
+    # leaves out is the operator's gap, named as such (MUST 2).
+    ({k: v for k, v in PLACEMENT.items() if k != "port"}, "REQUIRED_FIELD_NULL", "placement_incomplete"),
+    ({k: v for k, v in PLACEMENT.items() if k not in ("start_script", "stop_script")}, "SCRIPT_NAME_NULL",
+     "placement_incomplete"),
+    (PLACEMENT | {"start_script": "wrong_start.sh"}, "SCRIPT_NAME_MISMATCH", "ec_refused"),
 ])
-def test_an_ec_refusal_is_refused_and_nothing_is_recorded(store, snapshot, registry, placement, code):
+def test_an_ec_refusal_is_refused_and_nothing_is_recorded(store, snapshot, registry, governance, placement, code,
+                                                          kind):
     ruling = ruled(store, snapshot)
     before = registry.read_bytes()
     with pytest.raises(HandoffError) as caught:
-        ec_handoff.handoff(store, ruling, placement, registry=registry, apply=True)
-    assert caught.value.kind is HandoffFailure.EC_REFUSED and code in str(caught.value)
+        ec_handoff.handoff(store, ruling, placement, registry=registry, governance=governance, apply=True)
+    assert caught.value.kind.value == kind and code in str(caught.value)
     assert registry.read_bytes() == before and handoffs(store) == []
 
 
-def test_a_missing_registry_is_refused(store, snapshot, tmp_path):
+def test_a_missing_registry_is_refused(store, snapshot, tmp_path, governance):
     with pytest.raises(HandoffError) as caught:
-        ec_handoff.handoff(store, ruled(store, snapshot), PLACEMENT, registry=tmp_path / "absent.db")
+        ec_handoff.handoff(store, ruled(store, snapshot), PLACEMENT, registry=tmp_path / "absent.db",
+                           governance=governance)
     assert caught.value.kind is HandoffFailure.REGISTRY_MISSING
     assert not (tmp_path / "absent.db").exists()
 
@@ -244,12 +259,12 @@ def test_a_handoff_row_needs_a_recorded_ruling(store):
 
 # --- the operator command --------------------------------------------------------------
 
-def test_the_cli_plans_applies_and_is_idempotent(store, snapshot, registry, tmp_path, capsys):
+def test_the_cli_plans_applies_and_is_idempotent(store, snapshot, registry, governance, tmp_path, capsys):
     ruling = ruled(store, snapshot)
     placement = tmp_path / "placement.json"
     placement.write_text(json.dumps(PLACEMENT), encoding="utf-8")
     command = ["handoff", "--ruling", ruling, "--placement", str(placement), "--registry", str(registry),
-               "--db", str(store)]
+               "--governance", str(governance), "--db", str(store)]
     assert cli.main(command) == cli.EXIT_OK
     assert json.loads(capsys.readouterr().out)["action"] == "CREATE" and rows(registry) == []
     assert cli.main([*command, "--apply"]) == cli.EXIT_OK
@@ -264,6 +279,96 @@ def test_the_cli_plans_applies_and_is_idempotent(store, snapshot, registry, tmp_
 def test_the_registry_is_always_named():
     with pytest.raises(SystemExit):
         cli.build_parser().parse_args(["handoff", "--ruling", "r", "--placement", "p.json"])
+    with pytest.raises(SystemExit):
+        cli.build_parser().parse_args(["handoff", "--ruling", "r", "--placement", "p.json", "--registry", "r.db"])
+
+
+# --- BL-157 AP-4-pre: ownership merge, CREATE explicitness, isolation ------------------
+
+MOUNT = {"mounts": {"hf_cache": "/home/gepetto/trtllm/hf-cache:/root/.cache/huggingface"}}
+
+
+def test_an_update_inherits_placement_and_container_and_drops_stale_runtime_flags(
+        store, snapshot, registry, governance):
+    """MUST 1: base = the row; `cli_flags.runtime` is the Subject's alone; the
+    container section and every unstated placement column are inherited."""
+    ec_handoff.handoff(store, ruled(store, snapshot), PLACEMENT | {"container": MOUNT}, registry=registry,
+                       governance=governance, apply=True, now=NOW)
+    before = ec_row(registry)
+    assert json.loads(before.cli_flags)["container"] == MOUNT
+    retuned = ruled(store, snapshot, run_identity="method-v2-0002", launch={"max_num_seqs": None})
+    planned = ec_handoff.plan_handoff(store, retuned, {"client_id": "internal_2"}, registry=registry,
+                                      governance=governance)
+    assert (planned.action, planned.differing_columns) == (HandoffAction.UPDATE, ("cli_flags",))
+    applied = ec_handoff.handoff(store, retuned, {"client_id": "internal_2"}, registry=registry,
+                                 governance=governance, apply=True, now=NOW)
+    assert applied.differing_columns == ("cli_flags",)
+    after = ec_row(registry)
+    flags = json.loads(after.cli_flags)
+    assert flags["container"] == MOUNT and "max_num_seqs" not in flags["runtime"]
+    assert (after.container_name, after.port, after.start_script, after.stop_script) == (
+        before.container_name, before.port, before.start_script, before.stop_script)
+
+
+def test_a_placement_container_replaces_the_rows_on_update(store, snapshot, registry, governance):
+    ruling = ruled(store, snapshot)
+    ec_handoff.handoff(store, ruling, PLACEMENT | {"container": MOUNT}, registry=registry,
+                       governance=governance, apply=True, now=NOW)
+    moved = {"mounts": {"hf_cache": "/data/hf:/root/.cache/huggingface"}}
+    applied = ec_handoff.handoff(store, ruling, {"client_id": "internal_2", "container": moved},
+                                 registry=registry, governance=governance, apply=True, now=NOW)
+    assert (applied.action, applied.differing_columns) == (HandoffAction.UPDATE, ("cli_flags",))
+    assert json.loads(ec_row(registry).cli_flags)["container"] == moved
+
+
+def test_a_create_carries_its_container_section(store, snapshot, registry, governance):
+    """MUST 2: the generated start script needs the HF-cache mount; only placement can state it."""
+    applied = ec_handoff.handoff(store, ruled(store, snapshot), PLACEMENT | {"container": MOUNT},
+                                 registry=registry, governance=governance, apply=True, now=NOW)
+    assert applied.action is HandoffAction.CREATE
+    assert json.loads(ec_row(registry).cli_flags)["container"] == MOUNT
+
+
+def test_a_create_with_only_a_client_is_placement_incomplete(store, snapshot, registry, governance):
+    with pytest.raises(HandoffError) as caught:
+        ec_handoff.handoff(store, ruled(store, snapshot), {"client_id": "internal_2"}, registry=registry,
+                           governance=governance)
+    assert caught.value.kind is HandoffFailure.PLACEMENT_INCOMPLETE
+    assert "container_name" in str(caught.value) and rows(registry) == []
+
+
+def _digests(*paths):
+    import hashlib
+
+    return {str(path) + suffix: hashlib.sha256(path.with_name(path.name + suffix).read_bytes()).hexdigest()
+            for path in paths for suffix in ("", "-wal", "-shm") if path.with_name(path.name + suffix).exists()}
+
+
+def test_the_plan_opens_no_live_database(store, snapshot, registry, governance, monkeypatch):
+    """MUST 4: the dry path reads byte copies only; every EC call names a scratch
+    Registry and a scratch governance database, and the live files are unchanged."""
+    ruling = ruled(store, snapshot)
+    ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, governance=governance, apply=True, now=NOW)
+    seen = []
+    real = ec_handoff._ec
+
+    def recording(registry_path, governance_path, *args, python):
+        seen.append((registry_path, governance_path, args[0]))
+        return real(registry_path, governance_path, *args, python=python)
+
+    monkeypatch.setattr(ec_handoff, "_ec", recording)
+    reads = []
+    real_read = db.read_ruling
+    monkeypatch.setattr(db, "read_ruling", lambda path, ruling_id: reads.append(path) or real_read(path, ruling_id))
+    retuned = ruled(store, snapshot, run_identity="method-v2-0002", launch={"max_num_seqs": None})
+    before = _digests(store, registry, governance)
+    planned = ec_handoff.plan_handoff(store, retuned, PLACEMENT, registry=registry, governance=governance)
+    assert planned.action is HandoffAction.UPDATE
+    assert _digests(store, registry, governance) == before
+    live = {registry.resolve(), governance.resolve(), store.resolve()}
+    assert seen and all(Path(r).resolve() not in live and Path(g).resolve() not in live for r, g, _ in seen)
+    assert {command for _, _, command in seen} == {"export", "intake-update"}
+    assert reads and all(Path(path).resolve() != store.resolve() for path in reads)
 
 
 def test_assessment_reaches_ec_only_through_its_cli():

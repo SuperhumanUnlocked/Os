@@ -6,34 +6,45 @@ through its operator CLI, run as a subprocess: `intake` to create,
 `intake-update` to update, `export` to read a row back. Nothing here imports an
 EC write surface.
 
-**Plan (no `--apply`).** The ruling's run is projected (`project_recorded_run`).
-EC then decides on a scratch COPY of the target Registry, writing only the copy:
+**Plan (no `--apply`), isolated.** The plan touches no live database. The
+Assessment store, the target Registry and the MK governance database are copied
+as bytes (with `-wal`/`-shm`) into a scratch directory. The ruling and its run's
+Subject are read from the store copy and projected (`project_recorded_run`). EC
+then decides on the Registry copy, checking the client foreign key against the
+governance copy (`--governance-db`). Bytes are copied, never opened: opening a
+WAL database can fold its `-wal`, which is a write.
 
-| EC on the copy | Action |
+| Registry copy | Action |
 |---|---|
-| `intake` accepted | CREATE |
-| `intake` refused only as `DUPLICATE_PROFILE_ID`, every owned column equal | UNCHANGED |
-| `intake` refused only as `DUPLICATE_PROFILE_ID`, an owned column differs, `intake-update` accepted | UPDATE |
-| any other refusal (including `IDENTITY_CHANGE` on the update) | refused (`EC_REFUSED`) |
+| no row with the profile id; `intake` accepted | CREATE |
+| no row; `intake` refused only for placement columns it needs (`REQUIRED_FIELD_NULL` / `SCRIPT_NAME_NULL` on a placement key) | refused, `placement_incomplete` |
+| row present; the ownership merge (below) equals the row | UNCHANGED |
+| row present; a merged column differs; `intake-update` accepted | UPDATE |
+| any other refusal (including `IDENTITY_CHANGE`) | refused, `ec_refused` |
 
-Both EC commands run every check EC owns: keys, units and ordering, the
-emitter's generatability verdict, the container_name collision rule, and for
-an update the identity rule. `profile_revision` is read from the row EC wrote
-into the copy.
+**Ownership merge (UPDATE).** The base is the existing row.
+- The behavioural columns (`OWNED_COLUMNS`) are the qualified Subject's. One the
+  projection does not state is NULL and is cleared.
+- `cli_flags.runtime` is derived completely from the Subject: a stale runtime
+  flag is removed, and the namespace is removed when the Subject states none.
+- Every other `cli_flags` namespace (`container`: mounts, env, env_names) and
+  every placement column (`container_name`, `port`, the script names,
+  `endpoint`, `health_url`, `client_id`) is the row's, unless the placement file
+  states it. So an UPDATE placement needs only `client_id`.
 
-**Owned columns.** The projection owns every behavioural column it can state
-(`PROJECTED_COLUMNS` less the placement keys): one it does not state is NULL
-and is cleared by an update. Placement columns are the operator's: they are
-compared and written only when the placement file states them, so an omitted
-`endpoint` keeps the row's per-host value.
+**CREATE explicitness.** A new row has nothing to inherit. Its placement must
+state every placement value EC's generator requires (`container_name`, `port`,
+`start_script`, `stop_script`) and may carry a `container` section (for example
+the HF-cache mount), or EC refuses before any write.
 
-**Apply.** CREATE runs `intake`, UPDATE runs `intake-update`, both against the
-target Registry; the Assessment store then records `ruling_identity`,
-`runtime_profile_id`, the resulting `profile_revision` and the action.
-UNCHANGED writes and records nothing.
+**Apply.** CREATE runs `intake`, UPDATE runs `intake-update` with the merged
+file, both against the target Registry and the named governance database. The
+Assessment store then records `ruling_identity`, `runtime_profile_id`, the
+resulting `profile_revision` and the action. UNCHANGED writes and records
+nothing.
 
-The Registry path is always explicit. There is no default, so no caller reaches
-the productive Registry by omission.
+The Registry and governance paths are always explicit. There is no default, so
+no caller reaches a productive database by omission.
 """
 from __future__ import annotations
 
@@ -64,9 +75,13 @@ from .method_v2_summary import (
 EC_REGISTRY_CLI = "Gepetto.EC.registry.cli"
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 #: `IntakeRefusal.__str__`: "<field>: <CODE> — <detail>", indented by the CLI.
-_REFUSAL_LINE = re.compile(r"^\s+(?:\S+: )?([A-Z][A-Z0-9_]+) — ", re.MULTILINE)
+_REFUSAL_LINE = re.compile(r"^\s+(?:(\S+): )?([A-Z][A-Z0-9_]+) — ", re.MULTILINE)
 #: The behavioural columns a handoff owns outright (absent means NULL).
 OWNED_COLUMNS: frozenset[str] = PROJECTED_COLUMNS - PLACEMENT_KEYS
+#: The `cli_flags` namespace the qualified Subject owns; every other namespace is placement's.
+SUBJECT_FLAGS = "runtime"
+#: EC codes that, on a placement column, mean "the placement did not state it".
+_PLACEMENT_GAP_CODES = frozenset({"REQUIRED_FIELD_NULL", "SCRIPT_NAME_NULL"})
 
 
 class HandoffAction(StrEnum):
@@ -79,6 +94,8 @@ class HandoffFailure(StrEnum):
     NO_RULING = "no_ruling"
     PROJECTION_REFUSED = "projection_refused"
     REGISTRY_MISSING = "registry_missing"
+    GOVERNANCE_MISSING = "governance_missing"
+    PLACEMENT_INCOMPLETE = "placement_incomplete"
     EC_REFUSED = "ec_refused"
 
 
@@ -99,6 +116,7 @@ class HandoffResult:
     profile_revision: str
     applied: bool
     recorded: assessment_db.RecordOutcome | None = None
+    differing_columns: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -106,56 +124,90 @@ class HandoffResult:
             "run_identity": self.run_identity, "runtime_profile_id": self.runtime_profile_id,
             "profile_revision": self.profile_revision, "applied": self.applied,
             "recorded": None if self.recorded is None else self.recorded.value,
+            "differing_columns": list(self.differing_columns),
         }
 
 
-def _ec(registry: Path, *args: str, python: str) -> subprocess.CompletedProcess:
+def _copy_db(source: Path, directory: Path) -> Path:
+    """Copy a SQLite database and its sidecars as bytes; never open the source."""
+    directory.mkdir(parents=True, exist_ok=True)
+    copy = directory / source.name
+    for suffix in ("", "-wal", "-shm"):
+        sidecar = source.with_name(source.name + suffix)
+        if sidecar.exists():
+            shutil.copyfile(sidecar, copy.with_name(copy.name + suffix))
+    return copy
+
+
+def _ec(registry: Path, governance: Path, *args: str, python: str) -> subprocess.CompletedProcess:
     environment = dict(os.environ)
     environment["PYTHONPATH"] = os.pathsep.join(
         [str(_REPO_ROOT), *filter(None, [environment.get("PYTHONPATH")])])
     environment["PYTHONIOENCODING"] = "utf-8"
-    return subprocess.run([python, "-m", EC_REGISTRY_CLI, "--db", str(registry), *args],
+    return subprocess.run([python, "-m", EC_REGISTRY_CLI, "--db", str(registry),
+                           "--governance-db", str(governance), *args],
                           capture_output=True, text=True, encoding="utf-8", env=environment,
                           cwd=_REPO_ROOT, check=False)
 
 
-def _refused(done: subprocess.CompletedProcess) -> HandoffError:
-    return HandoffError(HandoffFailure.EC_REFUSED,
-                        (done.stderr or done.stdout).strip() or f"EC exit {done.returncode}")
+def _refused(done: subprocess.CompletedProcess, *, creating: bool = False) -> HandoffError:
+    detail = (done.stderr or done.stdout).strip() or f"EC exit {done.returncode}"
+    found = _REFUSAL_LINE.findall(done.stderr or "")
+    if creating and found and all(field in PLACEMENT_KEYS and code in _PLACEMENT_GAP_CODES
+                                  for field, code in found):
+        return HandoffError(HandoffFailure.PLACEMENT_INCOMPLETE,
+                            "a CREATE placement must state every placement value EC's generator "
+                            f"requires: {detail}")
+    return HandoffError(HandoffFailure.EC_REFUSED, detail)
 
 
-def _export_row(registry: Path, profile_id: str, *, python: str) -> dict[str, Any]:
-    done = _ec(registry, "export", python=python)
+def _rows(registry: Path, governance: Path, *, python: str) -> list[dict[str, Any]]:
+    done = _ec(registry, governance, "export", python=python)
     if done.returncode != 0:
         raise HandoffError(HandoffFailure.EC_REFUSED, f"EC export failed: {done.stderr.strip()}")
-    rows = json.loads(done.stdout)["instances"]
-    row = next((row for row in rows if row["runtime_profile_id"] == profile_id), None)
+    return json.loads(done.stdout)["instances"]
+
+
+def _export_row(registry: Path, governance: Path, profile_id: str, *, python: str) -> dict[str, Any]:
+    row = next((row for row in _rows(registry, governance, python=python)
+                if row["runtime_profile_id"] == profile_id), None)
     if row is None:
         raise HandoffError(HandoffFailure.EC_REFUSED, f"EC did not return a row for {profile_id}")
     return row
 
 
-def _cli_flags(value: Any) -> Any:
-    return json.loads(value) if isinstance(value, str) else (value or {})
+def _cli_flags(value: Any) -> dict[str, Any]:
+    return json.loads(value) if isinstance(value, str) else dict(value or {})
 
 
-def _compared(payload: Mapping[str, Any]) -> list[str]:
-    """Owned columns, plus the placement columns the placement states."""
-    return sorted(OWNED_COLUMNS | (PLACEMENT_KEYS & set(payload)))
+def merged_cli_flags(existing: Any, stated: Any) -> dict[str, Any] | None:
+    """`cli_flags` by ownership: the row's namespaces, `runtime` replaced by the
+    Subject's (dropped when it states none), any namespace the placement states
+    replaced by it. None when nothing is left."""
+    merged = {name: section for name, section in _cli_flags(existing).items() if name != SUBJECT_FLAGS}
+    merged.update(_cli_flags(stated))
+    return merged or None
 
 
-def _differs(existing: Mapping[str, Any], payload: Mapping[str, Any]) -> list[str]:
+def update_payload(payload: Mapping[str, Any], existing: Mapping[str, Any]) -> dict[str, Any]:
+    """The `intake-update` file: the ownership merge of the projection onto `existing`.
+
+    Every owned column is stated (an explicit null clears a stale value);
+    placement columns only when the placement states them, so the rest is
+    inherited from the row.
+    """
+    update = {column: payload.get(column) for column in OWNED_COLUMNS}
+    update["cli_flags"] = merged_cli_flags(existing.get("cli_flags"), payload.get("cli_flags"))
+    update.update({column: payload[column] for column in PLACEMENT_KEYS if column in payload})
+    return update
+
+
+def _differs(existing: Mapping[str, Any], update: Mapping[str, Any]) -> list[str]:
     def same(column: str) -> bool:
         if column == "cli_flags":
-            return _cli_flags(existing.get(column)) == _cli_flags(payload.get(column))
-        return existing.get(column) == payload.get(column)
-    return [column for column in _compared(payload) if not same(column)]
-
-
-def update_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
-    """The `intake-update` file: the projection, with an explicit null for every
-    owned column it does not state (so a stale value is cleared, not kept)."""
-    return {**{column: None for column in OWNED_COLUMNS}, **payload}
+            return _cli_flags(existing.get(column)) == _cli_flags(update.get(column))
+        return existing.get(column) == update.get(column)
+    return sorted(column for column in update if not same(column))
 
 
 def _write(directory: Path, name: str, payload: Mapping[str, Any]) -> Path:
@@ -171,6 +223,56 @@ class HandoffPlan:
     action: HandoffAction
     profile_revision: str
     differing_columns: tuple[str, ...]
+    #: What `--apply` hands EC: the projection (CREATE) or the merged update (UPDATE).
+    request: Mapping[str, Any]
+
+
+def _require(path: str | Path, kind: HandoffFailure, what: str) -> Path:
+    path = Path(path)
+    if not path.is_file():
+        raise HandoffError(kind, f"no {what} database at {path}")
+    return path
+
+
+def plan_projection(
+    payload: Mapping[str, Any],
+    *,
+    registry: str | Path,
+    governance: str | Path,
+    python: str = sys.executable,
+) -> tuple[HandoffAction, str, tuple[str, ...], dict[str, Any]]:
+    """EC's decision on one projected payload, made on byte copies only.
+
+    Returns `(action, profile_revision, differing_columns, request)`. Neither
+    `registry` nor `governance` is opened: both are copied first.
+    """
+    registry = _require(registry, HandoffFailure.REGISTRY_MISSING, "Registry")
+    governance = _require(governance, HandoffFailure.GOVERNANCE_MISSING, "governance")
+    profile_id = payload["runtime_profile_id"]
+    with tempfile.TemporaryDirectory(prefix="gepetto-handoff-") as scratch:
+        directory = Path(scratch)
+        registry_copy = _copy_db(registry, directory / "registry")
+        governance_copy = _copy_db(governance, directory / "governance")
+        existing = next((row for row in _rows(registry_copy, governance_copy, python=python)
+                         if row["runtime_profile_id"] == profile_id), None)
+        if existing is None:
+            request, differing = dict(payload), ()
+            done = _ec(registry_copy, governance_copy, "intake", str(_write(directory, "intake.json", request)),
+                       "--created-via", "assessment", "--no-reconcile", python=python)
+            if done.returncode != 0:
+                raise _refused(done, creating=True)
+            action = HandoffAction.CREATE
+        else:
+            request = update_payload(payload, existing)
+            differing = tuple(_differs(existing, request))
+            action = HandoffAction.UPDATE if differing else HandoffAction.UNCHANGED
+            if differing:
+                done = _ec(registry_copy, governance_copy, "intake-update",
+                           str(_write(directory, "update.json", request)), "--no-reconcile", python=python)
+                if done.returncode != 0:
+                    raise _refused(done)
+        revision = ec_profile_revision(_export_row(registry_copy, governance_copy, profile_id, python=python))
+    return action, revision, differing, request
 
 
 def plan_handoff(
@@ -179,46 +281,22 @@ def plan_handoff(
     placement: Mapping[str, Any],
     *,
     registry: str | Path,
+    governance: str | Path,
     python: str = sys.executable,
 ) -> HandoffPlan:
-    """Decide CREATE / UPDATE / UNCHANGED with EC's own checks. Writes nothing real."""
-    ruling = assessment_db.read_ruling(db_path, ruling_identity)
-    if ruling is None:
-        raise HandoffError(HandoffFailure.NO_RULING, f"no recorded ruling {ruling_identity!r}")
-    try:
-        payload = project_recorded_run(db_path, ruling["run_identity"], placement)
-    except ProjectionError as error:
-        raise HandoffError(HandoffFailure.PROJECTION_REFUSED, str(error)) from error
-    registry = Path(registry)
-    if not registry.is_file():
-        raise HandoffError(HandoffFailure.REGISTRY_MISSING, f"no Registry database at {registry}")
-    profile_id = payload["runtime_profile_id"]
-    with tempfile.TemporaryDirectory(prefix="gepetto-handoff-") as scratch:
-        directory = Path(scratch)
-        copy = directory / registry.name
-        # Bytes, never a SQLite connection: opening the target would fold its WAL.
-        for suffix in ("", "-wal", "-shm"):
-            source = registry.with_name(registry.name + suffix)
-            if source.exists():
-                shutil.copyfile(source, copy.with_name(copy.name + suffix))
-        done = _ec(copy, "intake", str(_write(directory, "intake.json", payload)),
-                   "--created-via", "assessment", "--no-reconcile", python=python)
-        differing: list[str] = []
-        if done.returncode == 0:
-            action = HandoffAction.CREATE
-        elif set(_REFUSAL_LINE.findall(done.stderr)) == {"DUPLICATE_PROFILE_ID"}:
-            differing = _differs(_export_row(copy, profile_id, python=python), payload)
-            action = HandoffAction.UPDATE if differing else HandoffAction.UNCHANGED
-            if differing:
-                done = _ec(copy, "intake-update",
-                           str(_write(directory, "update.json", update_payload(payload))),
-                           "--no-reconcile", python=python)
-                if done.returncode != 0:
-                    raise _refused(done)
-        else:
-            raise _refused(done)
-        revision = ec_profile_revision(_export_row(copy, profile_id, python=python))
-    return HandoffPlan(ruling, payload, action, revision, tuple(differing))
+    """Decide CREATE / UPDATE / UNCHANGED with EC's own checks. Opens no live database."""
+    with tempfile.TemporaryDirectory(prefix="gepetto-handoff-store-") as scratch:
+        store = _copy_db(Path(db_path), Path(scratch))
+        ruling = assessment_db.read_ruling(store, ruling_identity)
+        if ruling is None:
+            raise HandoffError(HandoffFailure.NO_RULING, f"no recorded ruling {ruling_identity!r}")
+        try:
+            payload = project_recorded_run(store, ruling["run_identity"], placement)
+        except ProjectionError as error:
+            raise HandoffError(HandoffFailure.PROJECTION_REFUSED, str(error)) from error
+    action, revision, differing, request = plan_projection(
+        payload, registry=registry, governance=governance, python=python)
+    return HandoffPlan(ruling, payload, action, revision, differing, request)
 
 
 def handoff(
@@ -227,34 +305,36 @@ def handoff(
     placement: Mapping[str, Any],
     *,
     registry: str | Path,
+    governance: str | Path,
     apply: bool = False,
     now: str | None = None,
     python: str = sys.executable,
 ) -> HandoffResult:
     """Plan, and with `apply` carry out, one ruling's handoff to EC."""
-    plan = plan_handoff(db_path, ruling_identity, placement, registry=registry, python=python)
+    plan = plan_handoff(db_path, ruling_identity, placement, registry=registry, governance=governance,
+                        python=python)
     result = dict(action=plan.action, ruling_identity=ruling_identity,
                   run_identity=plan.ruling["run_identity"],
                   runtime_profile_id=plan.payload["runtime_profile_id"],
-                  profile_revision=plan.profile_revision)
+                  profile_revision=plan.profile_revision, differing_columns=plan.differing_columns)
     if not apply or plan.action is HandoffAction.UNCHANGED:
         return HandoffResult(**result, applied=False)
     # Refuse before EC writes, not after: a write the store then cannot record is untraced.
     current = assessment_db.status(db_path)
     if not current.ok:
         raise assessment_db.AssessmentStoreError(f"assessment store {current.db_path} is not usable")
-    registry = Path(registry)
+    registry, governance = Path(registry), Path(governance)
     with tempfile.TemporaryDirectory(prefix="gepetto-handoff-") as scratch:
         directory = Path(scratch)
         if plan.action is HandoffAction.CREATE:
-            done = _ec(registry, "intake", str(_write(directory, "intake.json", plan.payload)),
+            done = _ec(registry, governance, "intake", str(_write(directory, "intake.json", plan.request)),
                        "--created-via", "assessment", python=python)
         else:
-            done = _ec(registry, "intake-update",
-                       str(_write(directory, "update.json", update_payload(plan.payload))), python=python)
+            done = _ec(registry, governance, "intake-update",
+                       str(_write(directory, "update.json", plan.request)), python=python)
     if done.returncode != 0:
-        raise _refused(done)
-    row = _export_row(registry, plan.payload["runtime_profile_id"], python=python)
+        raise _refused(done, creating=plan.action is HandoffAction.CREATE)
+    row = _export_row(registry, governance, plan.payload["runtime_profile_id"], python=python)
     revision = ec_profile_revision(row)
     recorded = assessment_db.record_handoff(
         db_path, ruling_identity=ruling_identity, runtime_profile_id=row["runtime_profile_id"],

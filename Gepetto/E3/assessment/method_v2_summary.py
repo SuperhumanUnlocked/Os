@@ -46,6 +46,9 @@ class RefusalCause(StrEnum):
     UNREPRESENTABLE_QUANTIZATION = "UNREPRESENTABLE_QUANTIZATION"
     UNREPRESENTABLE_PARSER = "UNREPRESENTABLE_PARSER"
     UNREPRESENTABLE_LAUNCH_PARAMETER = "UNREPRESENTABLE_LAUNCH_PARAMETER"
+    #: An object/array launch value under a key that is not a known structured
+    #: runtime flag: it would otherwise become a serve flag nobody launched with.
+    UNKNOWN_STRUCTURED_LAUNCH_PARAMETER = "UNKNOWN_STRUCTURED_LAUNCH_PARAMETER"
     CONFLICTING_LAUNCH_PARAMETER = "CONFLICTING_LAUNCH_PARAMETER"
     CUSTOM_CHAT_TEMPLATE = "CUSTOM_CHAT_TEMPLATE"
     UNSUPPORTED_SAMPLING = "UNSUPPORTED_SAMPLING"
@@ -92,6 +95,11 @@ _RESTATING_KEYS = {"quantization": "quantization", "tool_call_parser": "tool_par
 #: Placement inside a Subject's launch record. Operator input decides it at
 #: adoption, so the tested value is not carried over.
 _PLACEMENT_KEYS = frozenset({"container_name", "host", "port"})
+#: The runtime flags whose value IS a JSON object or array, passed as one
+#: canonical JSON argument (PL ruling E-1). Any other object/array launch value
+#: is refused: rendered as `--<key> '<json>'` it would be a serve flag the
+#: Subject never launched with (WO-4-A G2, e.g. a container environment block).
+STRUCTURED_LAUNCH_PARAMETERS = frozenset({"compilation_config", "limit_mm_per_prompt", "speculative_config"})
 
 #: The launch-key table for the FACT_SHEET and the tests: key -> (class, target).
 LAUNCH_PARAMETERS: Mapping[str, tuple[FieldClass, str]] = MappingProxyType({
@@ -104,7 +112,8 @@ LAUNCH_PARAMETERS: Mapping[str, tuple[FieldClass, str]] = MappingProxyType({
     **{key: (FieldClass.EC_PLACEMENT, "operator placement input") for key in sorted(_PLACEMENT_KEYS)},
     "chat_template": (FieldClass.QUALIFIED_BEHAVIOR, "refused: CUSTOM_CHAT_TEMPLATE (F152-11 held)"),
     "*": (FieldClass.QUALIFIED_BEHAVIOR,
-          "cli_flags.runtime.<key>: scalar verbatim; object/array as one canonical JSON string"),
+          "cli_flags.runtime.<key>: scalar verbatim; object/array as one canonical JSON string only for "
+          "STRUCTURED_LAUNCH_PARAMETERS, else refused"),
 })
 
 #: Request-time sampling the productive Worker sends (`call_llm`), each from
@@ -120,6 +129,12 @@ SAMPLING_COLUMNS: Mapping[str, str] = MappingProxyType({
 PLACEMENT_KEYS = frozenset({
     "client_id", "container_name", "port", "endpoint", "health_url", "start_script", "stop_script",
 })
+#: The placement file's one non-column key: the `cli_flags.container` namespace
+#: (mounts, env, env_names), e.g. the HF-cache mount a generated start script
+#: needs. Placement-owned: the Subject never states it, the projection never
+#: derives it, EC validates its shape.
+PLACEMENT_CONTAINER = "container"
+PLACEMENT_INPUT_KEYS = PLACEMENT_KEYS | {PLACEMENT_CONTAINER}
 
 #: Every Registry column a projection can state. A column in this set that the
 #: payload omits means "absent" (NULL), which is what lets a handoff tell an
@@ -212,6 +227,11 @@ def _launch(subject: dict, columns: dict, refusals: list) -> dict:
         elif value is True or (type(value) is not bool and _is_number(value)) or (
                 isinstance(value, str) and _SHELL_WORD.fullmatch(value)):
             runtime[key] = value
+        elif isinstance(value, (dict, list)) and key not in STRUCTURED_LAUNCH_PARAMETERS:
+            refusals.append(ProjectionRefusal(field, RefusalCause.UNKNOWN_STRUCTURED_LAUNCH_PARAMETER,
+                                              f"not a known structured runtime flag "
+                                              f"({sorted(STRUCTURED_LAUNCH_PARAMETERS)}); an object here has "
+                                              "no serve-flag meaning"))
         elif isinstance(value, (dict, list)) and value:
             runtime[key] = json.dumps(value, sort_keys=True, separators=(",", ":"))
         else:
@@ -242,15 +262,22 @@ def _sampling(sampling: dict, columns: dict, refusals: list) -> None:
                 if value is None else f"{value!r} is not a valid {key}"))
 
 
-def _placement(placement: Any, refusals: list) -> dict:
+def _placement(placement: Any, refusals: list) -> tuple[dict, dict | None]:
+    """Placement columns, and the `cli_flags.container` section when stated."""
     if not isinstance(placement, Mapping) or placement.get("client_id") is None:
         refusals.append(ProjectionRefusal("placement.client_id", RefusalCause.MISSING_PLACEMENT,
                                           "operator placement input with a client_id is required"))
-        return {}
-    for key in sorted(set(placement) - PLACEMENT_KEYS):
+        return {}, None
+    for key in sorted(set(placement) - PLACEMENT_INPUT_KEYS):
         refusals.append(ProjectionRefusal(f"placement.{key}", RefusalCause.INVALID_PLACEMENT,
-                                          f"not a placement key; allowed: {sorted(PLACEMENT_KEYS)}"))
-    return {key: value for key, value in placement.items() if key in PLACEMENT_KEYS and value is not None}
+                                          f"not a placement key; allowed: {sorted(PLACEMENT_INPUT_KEYS)}"))
+    container = placement.get(PLACEMENT_CONTAINER)
+    if container is not None and (not isinstance(container, Mapping) or not container):
+        refusals.append(ProjectionRefusal(f"placement.{PLACEMENT_CONTAINER}", RefusalCause.INVALID_PLACEMENT,
+                                          "must be a non-empty object (mounts, env, env_names)"))
+        container = None
+    columns = {key: value for key, value in placement.items() if key in PLACEMENT_KEYS and value is not None}
+    return columns, (_plain(container) if container is not None else None)
 
 
 def project_ec_intake(subject: AssessmentSubject, placement: Mapping[str, Any]) -> dict[str, Any]:
@@ -284,12 +311,15 @@ def project_ec_intake(subject: AssessmentSubject, placement: Mapping[str, Any]) 
         columns[field] = _parser(value[field], field=field, tokens=PARSER_TOKENS, refusals=refusals)
     runtime_flags = _launch(value, columns, refusals)
     _sampling(value["sampling_parameters"], columns, refusals)
-    columns.update(_placement(placement, refusals))
+    placed, container = _placement(placement, refusals)
+    columns.update(placed)
     payload = {key: item for key, item in columns.items() if item is not None}
     typed = dict(payload)
-    if runtime_flags:
-        payload["cli_flags"] = {"runtime": runtime_flags}
-        typed["cli_flags"] = json.dumps(payload["cli_flags"], sort_keys=True)
+    cli_flags = {key: section for key, section in (("runtime", runtime_flags), ("container", container))
+                 if section}
+    if cli_flags:
+        payload["cli_flags"] = cli_flags
+        typed["cli_flags"] = json.dumps(cli_flags, sort_keys=True)
     try:
         InstanceWriteModel.model_validate(typed, strict=True)
     except ValueError as error:  # pydantic's ValidationError, without importing pydantic

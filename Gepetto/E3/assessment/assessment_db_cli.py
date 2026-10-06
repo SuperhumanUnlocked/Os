@@ -6,7 +6,7 @@
     python -m Gepetto.E3.assessment.assessment_db_cli publish --scope EVIDENCE_SCOPE [--db PATH]
     python -m Gepetto.E3.assessment.assessment_db_cli rule --run RUN --by NAME --rationale TEXT [--db PATH]
     python -m Gepetto.E3.assessment.assessment_db_cli handoff --ruling ID --placement FILE \\
-        --registry REGISTRY_DB [--db PATH] [--apply]
+        --registry REGISTRY_DB --governance GOVERNANCE_DB [--db PATH] [--apply]
     python -m Gepetto.E3.assessment.assessment_db_cli status [--db PATH]
 
 `qualify` is THE current qualification path (BL-157 AP-2). It runs one Method-v2
@@ -20,11 +20,13 @@ EC.
 
 `handoff` carries one ruling to EC (`ec_handoff`). Without `--apply` it prints
 the planned action (CREATE / UPDATE / UNCHANGED) that EC's own `intake` and
-`intake-update` decide on a scratch copy of `--registry`, and writes nothing.
+`intake-update` decide on scratch copies of `--registry`, `--governance` and the
+store, and writes nothing.
 With `--apply` a CREATE goes through EC's `intake`, an UPDATE through EC's
 `intake-update`, both on `--registry`, and is recorded in the store; UNCHANGED
 writes nothing.
-`--registry` has no default, so the productive Registry is only ever named.
+`--registry` and `--governance` have no default, so a productive database is
+only ever named.
 
 This is the only module that knows the canonical database location. The store
 API (`assessment_db`) takes the path as a required argument, so nothing below
@@ -171,7 +173,7 @@ def read_placement(path: Path) -> dict:
 
 def _handoff(args) -> int:
     result = handoff(args.db, args.ruling, read_placement(args.placement), registry=args.registry,
-                     apply=args.apply)
+                     governance=args.governance, apply=args.apply)
     print(json.dumps(result.to_dict(), indent=2, sort_keys=True))
     return EXIT_OK
 
@@ -235,6 +237,8 @@ def build_parser() -> argparse.ArgumentParser:
     hand.add_argument("--placement", type=Path, required=True,
                       help="placement file: JSON object with client_id and EC placement keys")
     hand.add_argument("--registry", type=Path, required=True, help="the EC Registry database (no default)")
+    hand.add_argument("--governance", type=Path, required=True,
+                      help="the MK governance database EC checks the client against (no default)")
     hand.add_argument("--apply", action="store_true", help="write through EC intake and record it")
     add("status", help="classify the store; integrity first, never writes")
     add("migrate", help="create or advance the schema (snapshot first)")

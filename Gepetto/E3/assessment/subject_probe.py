@@ -8,6 +8,7 @@ or stays explicitly UNKNOWN with a concrete reason:
 | `runtime_version` | The runtime server's own `GET <endpoint root>/version`, on the endpoint the run talks to anyway. |
 | `container_image_id` | The Device Agent's `GET /runtime/workload/{name}/observation`, field `artifact_id`, through `observation.observe_container`. Only when the caller names the agent and the workload. |
 | `driver_version`, `kernel` | The same observation response, `host_facts.<fact>` (agent 1.0.12+). The agent's own unavailable reason becomes the UNKNOWN reason; an older agent sends no `host_facts` at all. |
+| `checkpoint_sampling_defaults` | The checkpoint's own `generation_config.json` at the Subject's pinned `model_artifact@model_revision` on Hugging Face. vLLM's default `--generation-config auto` applies these keys as server-side defaults for every sampling parameter a request does not send (e.g. Scout `top_p` 0.9). A revision is a commit, so these are the bytes the runtime cached. Not a Subject key, never projected. |
 
 The three device facts come from ONE observation read: what the image was and
 what the host ran are then one instant's answer, not two.
@@ -25,9 +26,11 @@ observations give identical facts.
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping
-from urllib.parse import urlsplit, urlunsplit
+from urllib.error import HTTPError
+from urllib.parse import quote, urlsplit, urlunsplit
 from urllib.request import Request, urlopen
 
 from . import observation
@@ -40,6 +43,12 @@ NO_HOST_FACTS = (
     "the device agent's workload observation carries no host_facts "
     "(an agent older than 1.0.12)"
 )
+#: The `generation_config.json` keys vLLM (`ModelConfig.get_diff_sampling_param`,
+#: v0.29) turns into server-side sampling defaults under `--generation-config auto`.
+CHECKPOINT_SAMPLING_KEYS = ("max_new_tokens", "min_p", "repetition_penalty", "temperature", "top_k", "top_p")
+CHECKPOINT_CONFIG_URL = "https://huggingface.co/{repo}/resolve/{revision}/generation_config.json"
+_HF_REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$")
+_PINNED_REVISION = re.compile(r"^[0-9a-f]{40}$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,6 +93,30 @@ def _runtime_version(endpoint: str, subject: AssessmentSubject, api_key: str | N
     if not isinstance(version, str) or not version.strip():
         return {"reason": f"GET {url} answered without a version string"}
     return {"value": version, "source": f"GET {url}", "declared": subject.runtime_version}
+
+
+def _checkpoint_sampling(subject: AssessmentSubject, get_json: Callable[..., Any]) -> dict[str, Any]:
+    """The checkpoint's sampling defaults the runtime applies, read at the pinned revision."""
+    configured = subject.effective_launch_parameters.get("generation_config", "auto")
+    if configured != "auto":
+        return {"reason": f"the Subject launches with generation_config={configured!r}, so the runtime "
+                          "does not apply the checkpoint's defaults"}
+    repo, revision = subject.model_artifact, subject.model_revision
+    if not _HF_REPO.fullmatch(repo) or not _PINNED_REVISION.fullmatch(revision):
+        return {"reason": f"{repo}@{revision} is not a pinned Hugging Face reference (repo id + 40-hex commit)"}
+    url = CHECKPOINT_CONFIG_URL.format(repo=quote(repo), revision=revision)
+    try:
+        payload = get_json(url)
+    except HTTPError as error:
+        if error.code == 404:
+            return {"value": {}, "source": f"GET {url} (404: the checkpoint has no generation_config.json)"}
+        return _failed(error)
+    except Exception as error:
+        return _failed(error)
+    if not isinstance(payload, Mapping):
+        return {"reason": f"GET {url} answered with no JSON object"}
+    return {"value": {key: payload[key] for key in CHECKPOINT_SAMPLING_KEYS if key in payload},
+            "source": f"GET {url}"}
 
 
 def _host_fact(name: str, url: str, host: Any) -> dict[str, Any]:
@@ -146,7 +179,9 @@ def probe_subject_facts(
     observation_reader: Any = None,
 ) -> dict[str, dict[str, Any]]:
     """One reading per fact, in `provenance_snapshot._subject_facts` shapes."""
+    get_json = get_json or _get_json
     return {
-        "runtime_version": _runtime_version(endpoint, subject, api_key, get_json or _get_json),
+        "runtime_version": _runtime_version(endpoint, subject, api_key, get_json),
+        "checkpoint_sampling_defaults": _checkpoint_sampling(subject, get_json),
         **_device_facts(endpoint, subject, run_id, device_agent, observation_reader),
     }

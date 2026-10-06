@@ -267,7 +267,7 @@ The summary carries no EC projection: placement is operator input at adoption, s
 | `assessment_db.record_run(db_path, QualificationRun)` | Writes subject, instrument snapshot, run and ordered observations in one `BEGIN IMMEDIATE` transaction. Content identical **except `recorded_at`** returns `ALREADY_RECORDED` and keeps the first `recorded_at` (the store's first-record time). Same `run_identity` with any other content (including a moved `origin_evidence_locator`) raises: a recorded run is immutable, and no UPDATE or DELETE path exists. |
 | `assessment_db.record_adoption_ruling(db_path, AdoptionRuling, *, run_identity, qualification_identity)` | Binds the existing `records.AdoptionRuling`. A composite FK requires run, qualification identity and subject to match one recorded run. `ruling_identity` is the primary key. |
 | `assessment_db.rule_on_run(db_path, run_identity, *, ruled_by, rationale, ruled_on, method_plan_identity)` | Creates the ruling from the run's own Subject and binds it with `record_adoption_ruling`. Refuses before writing: absent run; run under another method plan; terminal outcome other than `QUALIFYING_OUTCOME`. |
-| `python -m Gepetto.E3.assessment.assessment_db_cli handoff --ruling ID --placement FILE --registry REGISTRY_DB [--db PATH] [--apply]` | Carries one ruling to EC (§8d). Prints `{action, applied, recorded, ruling_identity, run_identity, runtime_profile_id, profile_revision}`. Exit 0 planned / applied / UNCHANGED; 1 refused (stderr names the `HandoffFailure`); 2 usage (placement file unreadable or not one object). |
+| `python -m Gepetto.E3.assessment.assessment_db_cli handoff --ruling ID --placement FILE --registry REGISTRY_DB --governance GOVERNANCE_DB [--db PATH] [--apply]` | Carries one ruling to EC (§8d). Prints `{action, applied, recorded, ruling_identity, run_identity, runtime_profile_id, profile_revision, differing_columns}`. Exit 0 planned / applied / UNCHANGED; 1 refused (stderr names the `HandoffFailure`); 2 usage (placement file unreadable or not one object). |
 | `assessment_db.read_ruling`, `record_handoff`, `read_handoffs` | A ruling with its run; one `ec_handoffs` row per handoff-caused Registry write (identical re-recording is `ALREADY_RECORDED`; the ruling must exist). |
 | `assessment_db.read_run_subject(db_path, run_identity)` | The recorded `AssessmentSubject` (identity re-verified by `from_dict`), or `None`. Read-only. |
 | `assessment_db.read_run`, `status`, `migrate`, `snapshot` | as named |
@@ -365,6 +365,7 @@ There is no re-observation at the end. The V1 before/after `ProvenanceVerdict` i
 | `container_image_id` | OBSERVED when the caller passes `run_method_v2(..., device_agent=DeviceAgentTarget(agent_url, workload_name))` and the agent reports ALIVE | Device Agent `GET /runtime/workload/{name}/observation`, `artifact_id` (the Docker image id), read through `observation.observe_container`; `source = "GET <agent route>"`, `declared` = Subject `container_identity`. Reasons when UNKNOWN: no agent/workload named, no ALIVE image identity, or `probe failed: …`. |
 | `driver_version` | OBSERVED when an agent ≥ 1.0.12 is named and read its GPU driver (BL-157 AP-3C) | The **same** observation response as `container_image_id` (one read), field `host_facts.driver_version`; the agent reads it once at start with `nvidia-smi --query-gpu=driver_version`. `source = "GET <agent route> host_facts.driver_version"`, no `declared`. Reported whatever the workload presence. Reasons when UNKNOWN: `the device agent could not read it: <agent reason>`, the observation carries no `host_facts` (agent older than 1.0.12), no agent/workload named, or `probe failed: …` when the read itself failed. |
 | `kernel` | as `driver_version` | Field `host_facts.kernel`, the agent host's running kernel release (`uname -r`), same rules. `assessment_host.kernel` is this host, not the Subject. |
+| `checkpoint_sampling_defaults` | OBSERVED when the Subject names a pinned Hugging Face reference (`org/name` + 40-hex `model_revision`) and the file is readable (BL-157 AP-4-pre) | `GET https://huggingface.co/<model_artifact>/resolve/<model_revision>/generation_config.json`; value = the keys vLLM's default `--generation-config auto` applies to every sampling parameter a request does not send (`max_new_tokens`, `min_p`, `repetition_penalty`, `temperature`, `top_k`, `top_p`, per `ModelConfig.get_diff_sampling_param` v0.29). A 404 is OBSERVED `{}` (the checkpoint has none). Reasons when UNKNOWN: the Subject launches with `generation_config` other than `auto`; not a pinned HF reference (e.g. a local path); `probe failed: …`. A revision is a commit, so these are the bytes the runtime cached. **Provenance only:** not a Subject key (`UNSUPPORTED_SAMPLING` still holds) and never projected. It makes visible, e.g., Scout's `top_p 0.9`, which is pinned by `model_revision`. |
 
 - **Never alters the run.** A probe failure, or any exception in the probe, becomes the fact's UNKNOWN reason. It never aborts the run, and no probe value reaches an outcome, a task identity or the method plan.
 - **Declared vs observed.** Both values are recorded, and `equal_to_declared` is exact string equality. The Docker image id differs from a tag or repo digest even for the same image, so `false` is a fact, not a verdict.
@@ -414,11 +415,11 @@ The ruling's Subject is the run's; `ruled_on` is now (UTC). A ruling binds once:
 | `quantization`, `tool_call_parser`, `reasoning_parser`, `revision`, `model` | QUALIFIED_BEHAVIOR | restate a Subject field: must equal its column; not emitted twice |
 | `container_name`, `host`, `port` | EC_PLACEMENT | ignored; operator placement decides |
 | `chat_template` | QUALIFIED_BEHAVIOR | refused (F152-11 held) |
-| any other key | QUALIFIED_BEHAVIOR | `cli_flags.runtime.<key>`: a scalar verbatim (e.g. `language_model_only: true` → `--language-model-only`, F134-22); a non-empty object/array as ONE canonical JSON string, sorted keys and compact separators (PL ruling E-1, e.g. K3 `speculative_config`) |
+| any other key | QUALIFIED_BEHAVIOR | `cli_flags.runtime.<key>`: a scalar verbatim (e.g. `language_model_only: true` → `--language-model-only`, F134-22); a non-empty object/array as ONE canonical JSON string, sorted keys and compact separators (PL ruling E-1, e.g. K3 `speculative_config`), **only** for `STRUCTURED_LAUNCH_PARAMETERS` = `compilation_config`, `limit_mm_per_prompt`, `speculative_config`. An object/array under any other key is refused (`UNKNOWN_STRUCTURED_LAUNCH_PARAMETER`, BL-157 AP-4-pre): rendered as `--<key> '<json>'` it would be a serve flag the Subject never launched with (WO-4-A G2, `--container-env '{…}'`) |
 
 A runtime flag survives only as a lower snake_case key whose value is `true`, a finite number, one shell word (`[A-Za-z0-9._:/@+=,-]+`) or a non-empty object/array. EC refuses `false`. Since BL-157 AP-3B the generator shell-quotes every non-boolean value, so a serialized structured fact reaches the runtime as one argv element; the plain-string shell-word limit is kept as a projection rule (a value a Subject launched with is one word on its command line).
 
-**Placement input** (EC_PLACEMENT): one object with closed keys `client_id` (required), `container_name`, `port`, `endpoint`, `health_url`, `start_script`, `stop_script`. Which of these an emitter needs, and which script names it expects, is answered by `check_generatable` (e.g. `SCRIPT_NAME_NULL` names the expected file).
+**Placement input** (EC_PLACEMENT): one object with closed keys `client_id` (required), `container_name`, `port`, `endpoint`, `health_url`, `start_script`, `stop_script` (`PLACEMENT_KEYS`, all Registry columns) and `container` (`PLACEMENT_CONTAINER`, not a column). `container` is the `cli_flags.container` namespace (`mounts`, `env`, `env_names`), for example the HF-cache mount a generated start script needs. It is placement-owned: the Subject never states it, it is projected beside `cli_flags.runtime`, and EC validates its shape (a secret env name or an unknown key is `EC_VALUE_REFUSED`; a non-object or empty one is `INVALID_PLACEMENT`). Which placement values an emitter needs, and which script names it expects, is answered by `check_generatable` (e.g. `SCRIPT_NAME_NULL` names the expected file).
 
 **Refusal causes** (`RefusalCause`):
 
@@ -427,11 +428,12 @@ A runtime flag survives only as a lower snake_case key whose value is `true`, a 
 | `UNREPRESENTABLE_QUANTIZATION` | quantization is not a canonical EC token (descriptive strings, wrong case) |
 | `UNREPRESENTABLE_PARSER` | a parser object that is not exactly one EC token (extra options, unknown name) |
 | `UNREPRESENTABLE_LAUNCH_PARAMETER` | a launch value with no lossless `cli_flags.runtime` form: an empty object/list, `false`, null, a plain string with spaces/quotes/braces, a non-snake_case key |
+| `UNKNOWN_STRUCTURED_LAUNCH_PARAMETER` | an object/array launch value under a key outside `STRUCTURED_LAUNCH_PARAMETERS` |
 | `CONFLICTING_LAUNCH_PARAMETER` | a launch key restating a Subject field disagrees with it |
 | `CUSTOM_CHAT_TEMPLATE` | the Subject launched with a `chat_template` |
 | `UNSUPPORTED_SAMPLING` | a sampling key other than `temperature`/`max_tokens`, or either of those missing or invalid |
 | `MISSING_PLACEMENT` | no placement object, or no `client_id` |
-| `INVALID_PLACEMENT` | a placement key outside the closed set |
+| `INVALID_PLACEMENT` | a placement key outside the closed set, or a `container` section that is not a non-empty object |
 | `EC_VALUE_REFUSED` | EC's typed write model refuses a projected value (e.g. a KV budget of 85 instead of 0.85) |
 
 ### E1 sampling evidence (2026-10-04)
@@ -443,40 +445,57 @@ A runtime flag survives only as a lower snake_case key whose value is `true`, a 
 
 ---
 
-## 8d. Handoff to EC (BL-157 AP-3A)
+## 8d. Handoff to EC (BL-157 AP-3A, ownership merge and isolation AP-4-pre)
 
-`handoff --ruling ID --placement FILE --registry REGISTRY_DB [--db PATH] [--apply]` (`ec_handoff.handoff`).
+`handoff --ruling ID --placement FILE --registry REGISTRY_DB --governance GOVERNANCE_DB [--db PATH] [--apply]` (`ec_handoff.handoff`).
 
-**EC is reached only through its operator CLI.** `python -m Gepetto.EC.registry.cli` is run as a subprocess with the current interpreter: `intake --created-via assessment` to create, `intake-update` to update (EC's governed update path, BL-157 AP-3B), `export` to read a row back. `ec_handoff` imports nothing from EC. The only EC function called in-process is `launch_schema.profile_revision`, through `method_v2_summary.ec_profile_revision`.
+**EC is reached only through its operator CLI.** `python -m Gepetto.EC.registry.cli --db <registry> --governance-db <governance>` is run as a subprocess with the current interpreter: `intake --created-via assessment` to create, `intake-update` to update (EC's governed update path, BL-157 AP-3B), `export` to read rows. `ec_handoff` imports nothing from EC. The only EC function called in-process is `launch_schema.profile_revision`, through `method_v2_summary.ec_profile_revision`.
 
-**`--registry` has no default.** No caller reaches the productive Registry by omission. Tests use temp Registries prepared by EC's own migrations. The productive apply is the post-merge release tail, with the state-root Registry named explicitly.
+**`--registry` and `--governance` have no default.** No caller reaches a productive database by omission. `--governance` is the MK `governance.db` EC checks the client foreign key against (EC CLI `--governance-db`; without it EC reads the governance DbSpec path). Tests use temp Registries prepared by EC's own migrations and a byte copy of the lane's governance.db. The productive apply is the post-merge release tail, with both state databases named explicitly.
 
-**Placement file.** One JSON object, keys as in §8c (`client_id` required).
+**Placement file.** One JSON object, keys as in §8c (`client_id` required, `container` optional).
 
-### Plan (always, also before `--apply`)
+### Plan (always, also before `--apply`): isolated
 
-1. The ruling is read and its run's Subject is projected (§8c).
-2. The target Registry is copied as bytes (with `-wal`/`-shm`) into a scratch directory. Bytes are copied, not opened, so the target's WAL is never folded.
-3. EC `intake --no-reconcile` runs on the copy. EC's answer decides the action:
+The plan opens no live database. The Assessment store, the target Registry and the governance database are copied **as bytes** (with `-wal`/`-shm`) into a scratch directory; opening a WAL database can fold its `-wal`, which is a write (F3). Then:
 
-| EC on the copy | Action |
+1. The ruling is read from the store copy and its run's Subject is projected (§8c).
+2. The Registry copy is exported. The presence of a row with the projected `runtime_profile_id` decides the class:
+
+| Registry copy | Action |
 |---|---|
-| `intake` accepted | `CREATE` |
-| `intake` refused only as `DUPLICATE_PROFILE_ID`; every compared column equals the existing row | `UNCHANGED` |
-| `intake` refused only as `DUPLICATE_PROFILE_ID`; a compared column differs; `intake-update --no-reconcile` on the copy accepted | `UPDATE` (`differing_columns` names them) |
-| any other refusal (units, required fields, script names, generatability, container_name collision, `IDENTITY_CHANGE`, client FK) | refused, `ec_refused` |
-
-**Compared columns.** The handoff owns the behavioural columns (`OWNED_COLUMNS` = `PROJECTED_COLUMNS` less the placement keys): one the projection does not state counts as NULL and is cleared by an update (`update_payload` sends an explicit `null`). Placement columns are the operator's: compared and written only when the placement file states them, so an omitted `endpoint`/`health_url` keeps the row's per-host value. `cli_flags` is compared as JSON.
+| no row; EC `intake --no-reconcile` on the copy accepted | `CREATE` |
+| no row; `intake` refused only with `REQUIRED_FIELD_NULL` / `SCRIPT_NAME_NULL` on placement columns | refused, `placement_incomplete` |
+| row present; the ownership merge equals the row | `UNCHANGED` |
+| row present; a merged column differs; `intake-update --no-reconcile` on the copy accepted | `UPDATE` (`differing_columns` names them) |
+| any other refusal (units, required fields, script mismatch, generatability, container_name collision, `IDENTITY_CHANGE`, client FK) | refused, `ec_refused` |
 
 `profile_revision` is EC's own digest of the row EC wrote into (or already held in) the copy.
+
+### Ownership merge (UPDATE)
+
+The base is the existing row (`update_payload(payload, row)`):
+
+| Value | Owner | On UPDATE |
+|---|---|---|
+| behavioural columns (`OWNED_COLUMNS` = `PROJECTED_COLUMNS` less `PLACEMENT_KEYS`) | the qualified Subject | always stated; one the projection does not state is sent as explicit `null` and cleared |
+| `cli_flags.runtime` | the qualified Subject | derived completely from the Subject: a stale runtime flag is removed; the namespace is removed when the Subject states none |
+| `cli_flags.container` (mounts, env, env_names) | placement | inherited from the row unless the placement states `container`, which replaces it |
+| `client_id`, `container_name`, `port`, `start_script`, `stop_script`, `endpoint`, `health_url` | placement | inherited from the row unless the placement states them (EC's `intake-update`: an omitted key keeps) |
+
+So an UPDATE placement needs only `client_id`; the HF-cache mount and the script names survive. `cli_flags` is compared as JSON.
+
+### CREATE explicitness
+
+A new row has nothing to inherit. The placement must state every placement value EC's generator requires (`container_name`, `port`, `start_script`, `stop_script` for vLLM) and should carry `container` (e.g. the HF-cache mount) so the generated start script is complete. A missing generator-required value is refused before any write as `placement_incomplete`; EC's own refusal text names the field and, for script names, the expected file.
 
 ### Apply
 
 | Action | `--apply` does |
 |---|---|
-| `CREATE` | EC `intake` on `--registry` (EC's reconcile hook converges a device only for the state-root Registry), `export` of the row, then one `ec_handoffs` row: ruling, profile id, the stored row's `profile_revision`, `CREATE`. The store is checked usable before EC writes. |
+| `CREATE` | EC `intake` on `--registry` with `--governance-db <governance>` (EC's reconcile hook converges a device only for the state-root Registry), `export` of the row, then one `ec_handoffs` row: ruling, profile id, the stored row's `profile_revision`, `CREATE`. The store is checked usable before EC writes. |
 | `UNCHANGED` | nothing: no EC write, no `ec_handoffs` row (idempotent re-run of the same ruling + placement) |
-| `UPDATE` | EC `intake-update` on `--registry`: the same checks as `intake` on the complete merged row, identity (`runtime_profile_id`, `model_id`, `runtime`) refused if changed, provenance untouched, only changed columns written. Then one `ec_handoffs` row with `UPDATE` and the resulting `profile_revision`. EC's `update-instance` (a raw admin patch) is never used. |
+| `UPDATE` | EC `intake-update` on `--registry` with the merged file: the same checks as `intake` on the complete merged row, identity (`runtime_profile_id`, `model_id`, `runtime`, `device`) refused if changed, provenance untouched, only changed columns written. Then one `ec_handoffs` row with `UPDATE` and the resulting `profile_revision`. EC's `update-instance` (a raw admin patch) is never used. |
 
 ### Refusals (`HandoffFailure`); nothing is written to EC or recorded
 
@@ -484,8 +503,13 @@ A runtime flag survives only as a lower snake_case key whose value is `true`, a 
 |---|---|
 | `no_ruling` | no recorded ruling with that identity |
 | `projection_refused` | the Subject has no lossless EC form (§8c causes) |
-| `registry_missing` | `--registry` is not a file |
-| `ec_refused` | EC `intake`/`intake-update` refused on the copy or on the target (including `IDENTITY_CHANGE` and `CONTAINER_NAME_COLLISION`), or `export` failed |
+| `registry_missing` / `governance_missing` | `--registry` / `--governance` is not a file |
+| `placement_incomplete` | CREATE: the placement leaves out a placement value EC's generator requires |
+| `ec_refused` | EC `intake`/`intake-update` refused on the copy or on the target (including `IDENTITY_CHANGE`, `SCRIPT_NAME_MISMATCH` and `CONTAINER_NAME_COLLISION`), or `export` failed |
+
+### Productive max_tokens path (BL-157 AP-4-pre finding, no M2 change)
+
+`default_max_tokens` reaches requests only on the Worker path, and only when the request sends none (`M2/policy/governance_bundle.py:85`; a request value replaces it, capped at `context_limit`, `M2/service.py:711-716`). The chat UI always sends its dropdown value (default 4096, `EC/ui/js/panels/chat-view.js:582-583`, `chat-view-renderer.js:39-44`). Heavy chat never reads the profile value: M2 sends `max_tokens or 2048` (`M2/flow/execution_router.py:316`) and the Router's `HeavyChatRequest.max_tokens` defaults to 2048 (`EC/router/config/runtimes_schema.py:215`). Escalated in the BL-157 AP-4-pre report.
 
 ---
 
