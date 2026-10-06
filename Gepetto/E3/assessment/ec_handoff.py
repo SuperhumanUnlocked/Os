@@ -262,11 +262,15 @@ def plan_projection(
         # UPDATE re-derive it), or the Router/UI lists two an operator cannot
         # tell apart.
         name = payload.get("model_display_name")
+        # R3 (PL 2026-10-06): judged within the runtime family only. The UI
+        # groups profiles by runtime and shows the release, so `vllm` and
+        # `tensorrt` profiles of one model may share a name.
         taken = sorted(row["runtime_profile_id"] for row in rows
-                       if name and row["runtime_profile_id"] != profile_id and row.get("model_display_name") == name)
+                       if name and row["runtime_profile_id"] != profile_id
+                       and row.get("runtime") == payload.get("runtime") and row.get("model_display_name") == name)
         if taken:
             raise HandoffError(HandoffFailure.DISPLAY_NAME_COLLISION,
-                               f"derived display name {name!r} is already used by {taken}; state a "
+                               f"derived display name {name!r} is already used by {payload.get('runtime')} profile(s) {taken}; state a "
                                "placement display_name_suffix (same model, different configuration)")
         if existing is None:
             request, differing = dict(payload), ()

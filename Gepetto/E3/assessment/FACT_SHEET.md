@@ -419,7 +419,7 @@ The ruling's Subject is the run's; `ruled_on` is now (UTC). A ruling binds once:
 
 A runtime flag survives only as a lower snake_case key whose value is `true`, a finite number, one shell word (`[A-Za-z0-9._:/@+=,-]+`) or a non-empty object/array. EC refuses `false`. Since BL-157 AP-3B the generator shell-quotes every non-boolean value, so a serialized structured fact reaches the runtime as one argv element; the plain-string shell-word limit is kept as a projection rule (a value a Subject launched with is one word on its command line).
 
-**Placement input** (EC_PLACEMENT): one object with closed keys `client_id` (required), `container_name`, `port`, `endpoint`, `health_url`, `start_script`, `stop_script` (`PLACEMENT_KEYS`, all Registry columns), `container` (`PLACEMENT_CONTAINER`, not a column) and the optional `display_name_suffix` (`PLACEMENT_DISPLAY_SUFFIX`, §8d Display name). `container` is the `cli_flags.container` namespace (`mounts`, `env`, `env_names`), for example the HF-cache mount a generated start script needs. It is placement-owned: the Subject never states it, it is projected beside `cli_flags.runtime`, and EC validates its shape (a secret env name or an unknown key is `EC_VALUE_REFUSED`; a non-object or empty one is `INVALID_PLACEMENT`). Which placement values an emitter needs, and which script names it expects, is answered by `check_generatable` (e.g. `SCRIPT_NAME_NULL` names the expected file).
+**Placement input** (EC_PLACEMENT): one object with closed keys `client_id` (required), `container_name`, `port`, `endpoint`, `health_url`, `start_script`, `stop_script` (`PLACEMENT_KEYS`, all Registry columns), `container` (`PLACEMENT_CONTAINER`, not a column) the optional `display_name_suffix` (`PLACEMENT_DISPLAY_SUFFIX`, §8d Display name) and the optional `image_tag` (`PLACEMENT_IMAGE_TAG`, §8d Image reference). `container` is the `cli_flags.container` namespace (`mounts`, `env`, `env_names`), for example the HF-cache mount a generated start script needs. It is placement-owned: the Subject never states it, it is projected beside `cli_flags.runtime`, and EC validates its shape (a secret env name or an unknown key is `EC_VALUE_REFUSED`; a non-object or empty one is `INVALID_PLACEMENT`). Which placement values an emitter needs, and which script names it expects, is answered by `check_generatable` (e.g. `SCRIPT_NAME_NULL` names the expected file).
 
 **Refusal causes** (`RefusalCause`):
 
@@ -434,6 +434,7 @@ A runtime flag survives only as a lower snake_case key whose value is `true`, a 
 | `UNSUPPORTED_SAMPLING` | a sampling key other than `temperature`/`max_tokens`, or either of those missing or invalid |
 | `MISSING_PLACEMENT` | no placement object, or no `client_id` |
 | `INVALID_PLACEMENT` | a placement key outside the closed set, or a `container` section that is not a non-empty object |
+| `IMAGE_TAG_NOT_COMPOSABLE` | `image_tag` stated but the Subject's `container_identity` is not exactly `<repo>@sha256:<64 hex>` (a tag reference, or already tagged), or the tag is not a docker tag |
 | `EC_VALUE_REFUSED` | EC's typed write model refuses a projected value (e.g. a KV budget of 85 instead of 0.85) |
 
 ### E1 sampling evidence (2026-10-04)
@@ -494,7 +495,20 @@ A new row has nothing to inherit. The placement must state every placement value
 The Router requires `model_display_name` (`ProfileConfig.display`) and drops a row without it, so a CREATE writes one. It is **derived, never typed**: `method_v2_summary.derived_display_name(model_artifact, suffix)` → `<name> (<publisher>)` from `publisher/name`, the format of the newest productive row (`Qwen3.6-27B-NVFP4 (nvidia)`); e.g. `Llama-4-Scout-17B-16E-Instruct-NVFP4 (nvidia)`. An artifact that is not `publisher/name` gives its last path segment and no publisher.
 - **Suffix, only for a collision:** placement key `display_name_suffix` (one token `[A-Za-z0-9._+-]`, ≤ 32 chars; else `INVALID_PLACEMENT`) → `<name> <suffix> (<publisher>)`, e.g. two configurations of one model (`… K3 (Mia-AiLab)` / `… K0 (Mia-AiLab)`).
 - **Always derived (PL ruling 2026-10-06):** CREATE writes it and **UPDATE re-derives and overwrites** it: `model_display_name` is an owned column (`PROJECTED_COLUMNS`). Productive rows are not touched now; on their next handoff UPDATE six legacy names gain the publisher (`gpt-oss-120b` → `gpt-oss-120b (openai)`, `Qwen3-32B-NVFP4` → `Qwen3-32B-NVFP4 (nvidia)`, …); `Qwen3.6-27B-NVFP4 (nvidia)` is unchanged.
-- **Collision:** a derived name already used by a different profile in the Registry copy is refused before any write, on CREATE and UPDATE: `display_name_collision`, naming the profile(s) and the suffix remedy. Known case: `trt-gptoss120b` and `vllm-gptoss120b` both derive `gpt-oss-120b (openai)`, so the second of them to be updated needs a `display_name_suffix`.
+- **Collision, within one runtime family only (R3, PL 2026-10-06):** a derived name already used by a different profile **of the same `runtime`** in the Registry copy is refused before any write, on CREATE and UPDATE: `display_name_collision`, naming the profile(s) and the suffix remedy. Across runtimes equal names are accepted: the UI groups profiles by runtime and shows the release, and no consumer keys on the name (IST WO-4-pre-E). So `trt-gptoss120b` and `vllm-gptoss120b` may both be `gpt-oss-120b (openai)`; the suffix remains for same-model, same-runtime configurations (K3/K0).
+
+### Image reference: `<repo>:<tag>@<digest>` (R1, BL-157 AP-4-pre)
+
+A digest-pinned Subject (`container_identity` = `<repo>@sha256:<64 hex>`) names an image but no release. The placement may state `image_tag`; the projection then writes `container_image` = `<repo>:<tag>@<digest>` (`compose_tagged_image`), which must reduce back to the Subject's `container_identity` byte for byte, else `IMAGE_TAG_NOT_COMPOSABLE`. The Subject, its identity and every recorded run stay digest-only; the digest stays binding (docker's reference grammar is `name [":" tag] ["@" digest]`, and moby's reference store keeps only the digest when both are present, so `docker run` / `docker image inspect` resolve exactly the pinned image). EC renders the reference verbatim (Spec `profile.image`, run manifest, `IMAGE=`); the device agent passes it verbatim to `docker image inspect` (resolve step 8.5) and parses nothing; EC derives the release `vLLM 26.09-py3` from it.
+
+**Release-tail truth check (before `handoff --apply`):** the tag is the release the digest was observed under, and docker does not re-check it at launch. On the device, before applying:
+
+```bash
+docker image inspect nvcr.io/nvidia/vllm:26.09-py3 --format '{{index .RepoDigests 0}}'
+# must print exactly: nvcr.io/nvidia/vllm@sha256:557747337846eecf34486866f3d992383c6f8af869fdb0e365b5093fcaee02c2
+```
+
+A different digest (the tag was moved or re-pulled) means the placement's `image_tag` is no longer true: do not apply; drop the tag (the release then reads `release unknown`) or re-qualify.
 
 ### Worker badge (PL ruling 2026-10-06)
 

@@ -994,3 +994,17 @@ class TestChatTemplateIntake:
         assert _intake(db_path, _write(tmp_path, payload)) != 0
         assert _fingerprint(db_path) == before
         assert "EMITTER_REFUSED" in capsys.readouterr().err
+
+    def test_a_tag_at_digest_reference_is_accepted_and_rendered_verbatim(self, db_path, tmp_path):
+        """BL-157 AP-4-pre R1: `<repo>:<tag>@<digest>` is a docker reference
+        (`name [":" tag] ["@" digest]`). Intake, the chat_template pin and both
+        generated artefacts carry it verbatim; nothing parses it."""
+        from Gepetto.EC.registry.generator.vllm import build_spec, build_start_script
+
+        tagged = "nvcr.io/nvidia/vllm:26.09-py3@sha256:" + "5" * 64
+        payload = _vllm_payload(container_image=tagged, chat_template=IN_IMAGE)
+        assert _intake(db_path, _write(tmp_path, payload)) == 0
+        row = _row(db_path)
+        assert row.container_image == tagged and row.runtime_release == "vLLM 26.09-py3"
+        assert f'IMAGE="{tagged}"' in build_start_script(row)
+        assert build_spec(row)["profile"]["image"] == tagged

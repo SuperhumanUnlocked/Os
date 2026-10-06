@@ -54,6 +54,10 @@ class RefusalCause(StrEnum):
     UNSUPPORTED_SAMPLING = "UNSUPPORTED_SAMPLING"
     MISSING_PLACEMENT = "MISSING_PLACEMENT"
     INVALID_PLACEMENT = "INVALID_PLACEMENT"
+    #: The placement's `image_tag` cannot be composed onto the Subject's image:
+    #: the identity is not exactly `<repo>@sha256:<64 hex>`, or the tag is not
+    #: a docker tag (BL-157 AP-4-pre R1).
+    IMAGE_TAG_NOT_COMPOSABLE = "IMAGE_TAG_NOT_COMPOSABLE"
     #: EC's own typed write model refused a projected value.
     EC_VALUE_REFUSED = "EC_VALUE_REFUSED"
 
@@ -140,7 +144,34 @@ PLACEMENT_CONTAINER = "container"
 #: Optional, only for two profiles of one model in different configurations
 #: (e.g. MTP K3 / K0), whose derived display names would otherwise collide.
 PLACEMENT_DISPLAY_SUFFIX = "display_name_suffix"
-PLACEMENT_INPUT_KEYS = PLACEMENT_KEYS | {PLACEMENT_CONTAINER, PLACEMENT_DISPLAY_SUFFIX}
+#: Optional release tag of a digest-pinned Subject image (R1): the handoff then
+#: writes `<repo>:<tag>@<digest>`. The digest stays the binding identity (docker
+#: resolves the digest; the tag names the release the operator verified it
+#: against, see Assessment FACT_SHEET §8d "Release-tail truth check").
+PLACEMENT_IMAGE_TAG = "image_tag"
+PLACEMENT_INPUT_KEYS = PLACEMENT_KEYS | {PLACEMENT_CONTAINER, PLACEMENT_DISPLAY_SUFFIX, PLACEMENT_IMAGE_TAG}
+#: docker's tag grammar (distribution/reference): `[\w][\w.-]{0,127}`.
+_IMAGE_TAG = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$")
+_DIGEST_ONLY_IMAGE = re.compile(r"^(?P<repo>[^@\s]+)@(?P<digest>sha256:[0-9a-f]{64})$")
+
+
+def compose_tagged_image(container_identity: str, tag: str) -> str:
+    """`<repo>@<digest>` + tag -> `<repo>:<tag>@<digest>`, or `ContractError`.
+
+    The Subject's identity must be EXACTLY a digest-only reference whose last
+    path component carries no tag, and stripping the tag from the result must
+    give that identity back byte for byte: the digest stays binding.
+    """
+    match = _DIGEST_ONLY_IMAGE.fullmatch(container_identity)
+    if match is None or ":" in match.group("repo").rsplit("/", 1)[-1]:
+        raise ContractError(f"container_identity {container_identity!r} is not exactly <repo>@sha256:<64 hex>")
+    if not isinstance(tag, str) or not _IMAGE_TAG.fullmatch(tag):
+        raise ContractError(f"image_tag {tag!r} is not a docker tag ([A-Za-z0-9_][A-Za-z0-9_.-]{{0,127}})")
+    composed = f"{match.group('repo')}:{tag}@{match.group('digest')}"
+    repo_tag, _, digest = composed.partition("@")
+    if f"{repo_tag.rpartition(':')[0]}@{digest}" != container_identity:
+        raise ContractError(f"{composed!r} does not reduce to the Subject's {container_identity!r}")
+    return composed
 _DISPLAY_SUFFIX = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,31}$")
 _HF_REPO = re.compile(r"^([^/\s]+)/([^/\s]+)$")
 
@@ -349,6 +380,13 @@ def project_ec_intake(subject: AssessmentSubject, placement: Mapping[str, Any], 
     _sampling(value["sampling_parameters"], columns, refusals)
     placed, container = _placement(placement, refusals)
     columns.update(placed)
+    image_tag = placement.get(PLACEMENT_IMAGE_TAG) if isinstance(placement, Mapping) else None
+    if image_tag is not None:
+        try:
+            columns["container_image"] = compose_tagged_image(value["container_identity"], image_tag)
+        except ContractError as error:
+            refusals.append(ProjectionRefusal(f"placement.{PLACEMENT_IMAGE_TAG}",
+                                              RefusalCause.IMAGE_TAG_NOT_COMPOSABLE, str(error)))
     # Derived, never typed (F157-12, PL 2026-10-06): CREATE and UPDATE write it.
     suffix = placement.get(PLACEMENT_DISPLAY_SUFFIX) if isinstance(placement, Mapping) else None
     columns["model_display_name"] = derived_display_name(

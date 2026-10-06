@@ -206,6 +206,39 @@ def test_the_display_name_is_derived_from_the_artifact(artifact, suffix, name):
     assert "model_display_name" in projection.PROJECTED_COLUMNS, "owned: an UPDATE re-derives it (PL 2026-10-06)"
 
 
+DIGEST = "sha256:557747337846eecf34486866f3d992383c6f8af869fdb0e365b5093fcaee02c2"
+
+
+def test_an_image_tag_is_composed_onto_the_digest_and_reaches_the_script(tmp_path):
+    """R1 (BL-157 AP-4-pre): `<repo>:<tag>@<digest>`; the Subject (and its
+    identity) keeps the digest-only reference, the digest stays binding."""
+    pinned = subject(container_identity=f"nvcr.io/nvidia/vllm@{DIGEST}",
+                     launch={"chat_template": IN_IMAGE_TEMPLATE})
+    payload = projection.project_ec_intake(pinned, PLACEMENT | {"image_tag": "26.09-py3"})
+    assert payload["container_image"] == f"nvcr.io/nvidia/vllm:26.09-py3@{DIGEST}"
+    assert pinned.container_identity == f"nvcr.io/nvidia/vllm@{DIGEST}"
+    plan = plan_intake(payload, created_via="assessment", now=NOW)
+    assert plan.ok, plan.refusals            # incl. the chat_template digest-pin rule
+    assert plan.candidate.runtime_release == "vLLM 26.09-py3"
+    release = generate_client_release([plan.candidate], tmp_path, client_id="internal_2", dry_run=True)
+    start = next(item.content for item in release.files if item.path == "vllm_qwen38_start.sh")
+    assert f'IMAGE="nvcr.io/nvidia/vllm:26.09-py3@{DIGEST}"' in start and '"$IMAGE"' in start
+    spec = next(item.content for item in release.files if item.path.endswith(".yaml"))
+    assert f"image: nvcr.io/nvidia/vllm:26.09-py3@{DIGEST}" in spec
+
+
+@pytest.mark.parametrize("identity,tag", [
+    ("nvcr.io/nvidia/vllm:26.09-py3", "26.09-py3"),                  # a tag reference, no digest
+    (f"nvcr.io/nvidia/vllm:26.08-py3@{DIGEST}", "26.09-py3"),         # already tagged
+    (f"nvcr.io/nvidia/vllm@{DIGEST}", "26.09 py3"),                   # not a docker tag
+    (f"nvcr.io/nvidia/vllm@{DIGEST}", ".hidden"),
+    (f"nvcr.io/nvidia/vllm@{DIGEST}", "x" * 129),
+])
+def test_an_image_tag_that_cannot_be_composed_is_refused(identity, tag):
+    assert refused(subject(container_identity=identity), PLACEMENT | {"image_tag": tag}) == {
+        ("placement.image_tag", RefusalCause.IMAGE_TAG_NOT_COMPOSABLE)}
+
+
 @pytest.mark.parametrize("role,badge", [("QUALIFIED", True), ("NOT_QUALIFIED", False), (None, None)])
 def test_the_worker_badge_is_the_runs_qualification(role, badge):
     """PL 2026-10-06: `worker_capable` is derived from the run, never typed;

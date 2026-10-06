@@ -428,3 +428,18 @@ def test_a_colliding_derived_name_is_refused_before_any_write(store, snapshot, r
                                  governance=governance, apply=True, now=NOW)
     assert created.action is HandoffAction.CREATE
     assert ec_row(registry, "vllm-qwen38-k3").model_display_name == "Qwen3.8-35B-NVFP4 K3 (Qwen)"
+
+
+def test_equal_names_are_accepted_across_runtime_families(store, snapshot, registry, governance):
+    """R3 (PL 2026-10-06): the collision is judged within one runtime family. The
+    UI groups by runtime and shows the release, so a tensorrt row of the same
+    model may carry the same derived name."""
+    ec_handoff.handoff(store, ruled(store, snapshot), PLACEMENT, registry=registry, governance=governance,
+                       apply=True, now=NOW)
+    with sqlite3.connect(registry) as conn:  # the same-named row becomes another runtime family
+        conn.execute("UPDATE runtime_instances SET runtime = 'tensorrt' WHERE runtime_profile_id = 'vllm-qwen38-k0'")
+    other = PLACEMENT | {"container_name": "vllm_qwen38_k3", "start_script": "vllm_qwen38_k3_start.sh"}
+    k3 = ruled(store, snapshot, run_identity="method-v2-0002", runtime_profile_id="vllm-qwen38-k3")
+    created = ec_handoff.handoff(store, k3, other, registry=registry, governance=governance, apply=True, now=NOW)
+    assert created.action is HandoffAction.CREATE
+    assert ec_row(registry, "vllm-qwen38-k3").model_display_name == ec_row(registry).model_display_name
