@@ -1897,9 +1897,10 @@ test('BL152 AP7 both paints of the Active profile line say the same thing', () =
     control_state: 'CONTROLLED', readiness: 'READY',
   });
 
-  const expected = 'Llama-3.1-70B \u00b7 vllm \u00b7 0.6.3';
+  const expected = 'Llama-3.1-70B \u00b7 vllm/vllm-openai:v0.6.0';
   const body = f.launch.renderRuntimeBody('internal_2', 'vllm');
   assert.match(body, new RegExp(expected.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  assert.match(body, /title="Runtime build: 0\.6\.3"/);
 
   const accordion = f.elements.get('rtl-accordion-internal_2');
   const value = output();
@@ -1908,6 +1909,7 @@ test('BL152 AP7 both paints of the Active profile line say the same thing', () =
   accordion.selectors.set('.runtime-lamp', output());
   f.launch.updateLamps();
   assert.equal(value.textContent, expected);
+  assert.equal(value.title, 'Runtime build: 0.6.3');
 });
 
 test('BL152 AP7 a never-completed row shows no null anywhere on the card', () => {
@@ -2267,4 +2269,175 @@ test('BL165 a successful grant change commits the mode and replaces the card fee
   assert.equal(select.dataset.current, '');
   assert.equal(body.children.filter(el => el.className.includes('grant-feedback')).length, 1);
   assert.match(body.children.find(el => el.className.includes('grant-feedback')).textContent, /→ Not granted$/);
+});
+
+// --- BL-157 AP-3B: F152-25 / -26 / -27 ---------------------------------------
+
+function selectSink() {
+  const select = output();
+  select.dataset = {};
+  select.value = '';
+  return select;
+}
+
+test('F152-25 a reloaded listing rebuilds the heavy dropdown without a page reload', () => {
+  const f = operatorFixture();
+  f.launch.overrideState = { internal_2: { vllm: { lastResolved: 'old' } } };
+  const previews = [];
+  f.launch.executeResolvePreview = (slot, rt) => previews.push(`${slot}/${rt}`);
+  const select = selectSink();
+  f.elements.set('profile-select-internal_2-vllm', select);
+
+  f.launch.updateProfileDropdowns();
+  assert.match(select.innerHTML, /value="undefined"|vllm-a|Llama-3\.1-70B/);
+  assert.doesNotMatch(select.innerHTML, /Qwen3-32B/);
+
+  // The change token moved: a row was adopted. Same select element, new options.
+  f.launch.profiles = [
+    ...f.launch.profiles,
+    { id: 'vllm-c', profile_id: 'vllm-c', client_id: 'internal_2', runtime: 'vllm', model_display_name: 'Qwen3-32B' },
+  ];
+  f.launch.updateProfileDropdowns();
+  assert.match(select.innerHTML, /Qwen3-32B/);
+  assert.deepEqual(previews, [], 'the selection did not move, so no new preview');
+
+  // The selected row was deleted: it leaves the dropdown and the selection moves.
+  f.launch.profiles = f.launch.profiles.filter(p => p.profile_id !== 'vllm-a');
+  f.launch.updateProfileDropdowns();
+  assert.doesNotMatch(select.innerHTML, /Llama-3\.1-70B/);
+  assert.equal(f.launch.selectedProfiles.internal_2.vllm, 'vllm-c');
+  assert.equal(select.value, 'vllm-c');
+  assert.deepEqual(previews, ['internal_2/vllm']);
+
+  // An unchanged listing never rewrites the (possibly open) select.
+  select.innerHTML = 'SENTINEL';
+  f.launch.updateProfileDropdowns();
+  assert.equal(select.innerHTML, 'SENTINEL');
+});
+
+test('F152-25 the last row leaving shows the empty placeholder, disabled', () => {
+  const f = operatorFixture();
+  const select = selectSink();
+  f.elements.set('profile-select-internal_2-vllm', select);
+  f.launch.profiles = [];
+  f.launch.updateProfileDropdowns();
+  assert.match(select.innerHTML, /No profiles available/);
+  assert.equal(select.disabled, true);
+  assert.equal(f.launch.selectedProfiles.internal_2.vllm, null);
+});
+
+test('F152-26 the profile-change notice stays while the imbalance persists', () => {
+  const f = operatorFixture();
+  const accordion = f.elements.get('rtl-accordion-internal_2');
+  const notice = output();
+  notice.className = 'runtime-notice';
+  notice.dataset = { shownAt: '0' };
+  accordion.appendChild(notice);
+  const mismatch = { profile_id: 'vllm-a', client_id: 'internal_2', runtime: 'vllm',
+    deploy_state: 'NOT_DEPLOYED', deploy_reason: { code: 'BUNDLE_NOT_DEPLOYED' } };
+  const settled = { profile_id: 'vllm-a', client_id: 'internal_2', runtime: 'vllm',
+    deploy_state: 'DEPLOYED', deploy_reason: { code: 'REVISION_MATCHES' } };
+
+  // Never cleared before ordinary feedback would have been.
+  f.launch.profiles = [settled];
+  assert.equal(f.launch.stickyNoticeShouldClear('internal_2', 1000, 1000 + 7999), false);
+
+  // Imbalance persists -> it stays, however long ago it appeared.
+  f.launch.profiles = [mismatch];
+  assert.equal(f.launch.profileImbalance('internal_2'), true);
+  f.launch.updateStickyNotices();
+  assert.ok(accordion.children.includes(notice), 'the notice was dropped while the mismatch remains');
+
+  // A failing background reload is an imbalance too.
+  f.launch.profiles = [settled];
+  f.store.isProfileReloadFailing = () => true;
+  f.launch.updateStickyNotices();
+  assert.ok(accordion.children.includes(notice));
+
+  // Balanced again -> it goes on the next repaint.
+  f.store.isProfileReloadFailing = () => false;
+  assert.equal(f.launch.profileImbalance('internal_2'), false);
+  f.launch.updateStickyNotices();
+  assert.ok(!accordion.children.includes(notice), 'the notice outlived its imbalance');
+});
+
+test('F152-26 the announcement is posted as a sticky notice', () => {
+  const f = operatorFixture();
+  const options = [];
+  f.launch.showFeedback = (slot, rt, level, text, title, opts) => options.push(opts);
+  f.store.getProfileChange = () => ({
+    seq: 3, reloadFailed: false,
+    adopted: [{ profile_id: 'vllm-c', name: 'Qwen3-32B', client_id: 'internal_2' }],
+    removed: [], deployChanged: [],
+  });
+  f.launch._announceProfileChange();
+  // The options object is built inside the vm realm: compare its JSON.
+  assert.equal(JSON.stringify(options), JSON.stringify([{ sticky: true }]));
+});
+
+test('F152-27 a row the device holds no Spec for is not previewed there', async () => {
+  const f = fixture();
+  f.launch.selectedProfiles = { internal_2: { vllm: 'vllm-probe' } };
+  f.launch.overrideState = { internal_2: { vllm: { lastResolved: 'old' } } };
+  const asked = [];
+  f.launch.heavyClient = { resolvePreview: async (id) => { asked.push(id); return { status: 'ok' }; } };
+  const said = [];
+  f.launch.showFeedback = (...args) => said.push(args);
+  f.launch.updateResolvedUI = () => {};
+  f.launch.updateResolvingUI = () => {};
+  f.launch.getApiOverrides = () => ({});
+  for (const state of ['NOT_GENERATABLE', 'NOT_DEPLOYED']) {
+    f.launch.profiles = [{ profile_id: 'vllm-probe', client_id: 'internal_2', runtime: 'vllm', deploy_state: state }];
+    await f.launch.executeResolvePreview('internal_2', 'vllm');
+    assert.equal(f.launch.overrideState.internal_2.vllm.lastResolved, null);
+  }
+  assert.deepEqual(asked, [], 'the device was asked for a Spec it cannot hold');
+  assert.deepEqual(said, [], 'a "Profile not found" style message was shown');
+
+  // A row whose Spec is on the device (even a stale one) is still previewed.
+  f.launch.profiles = [{ profile_id: 'vllm-probe', client_id: 'internal_2', runtime: 'vllm', deploy_state: 'STALE' }];
+  await f.launch.executeResolvePreview('internal_2', 'vllm');
+  assert.deepEqual(asked, ['vllm-probe']);
+});
+
+// --- BL-157 AP-4-pre: "Profile default" states no max_tokens ---------------
+// The backend then applies the active profile's qualified default_max_tokens
+// (heavy chat: S2 `effective_max_tokens`; worker: the governance bundle).
+
+test('BL157 the max-tokens dropdown opens on "Profile default", which has no value', () => {
+  const f = fixture();
+  const markup = f.view.render();
+  const select = markup.slice(markup.indexOf('<select id="chat-max-tokens"'), markup.indexOf('</select>'));
+  const options = [...select.matchAll(/<option value="([^"]*)"( selected)?>([^<]*)<\/option>/g)]
+    .map(([, value, selected, label]) => ({ value, selected: Boolean(selected), label }));
+  assert.deepEqual(options.map(o => o.value), ['', '2048', '4096', '8192', '16384']);
+  assert.deepEqual(options.filter(o => o.selected), [{ value: '', selected: true, label: 'Profile default' }]);
+});
+
+test('BL157 only a visible explicit choice states max_tokens', () => {
+  const f = fixture();
+  const select = { value: '', style: {} };
+  f.elements.set('chat-max-tokens', select);
+  assert.equal(f.view._selectedMaxTokens(), null, 'Profile default states none');
+  select.value = '8192';
+  assert.equal(f.view._selectedMaxTokens(), 8192, 'an explicit choice behaves as before');
+  select.style.display = 'none';
+  assert.equal(f.view._selectedMaxTokens(), null, 'a hidden dropdown states none');
+  f.elements.delete('chat-max-tokens');
+  assert.equal(f.view._selectedMaxTokens(), null);
+});
+
+test('BL157 M2Client sends no max_tokens for Profile default and the value for a choice', async () => {
+  const context = vm.createContext({ window: {} });
+  vm.runInContext('class GepettoApiClient { constructor() {} }', context);
+  const filename = path.join(__dirname, '..', 'services', 'm2-client.js');
+  vm.runInContext(fs.readFileSync(filename, 'utf8') + '\nthis.M2Client = M2Client;', context, { filename });
+  const client = vm.runInContext('new M2Client()', context);
+  const bodies = [];
+  client.request = async (method, route, body) => { bodies.push(body); return { status: 200, data: {} }; };
+  client._generateCorrelationId = () => 'corr';
+  await client.execute('hi', 'model-a', { runtime: 'vllm', maxTokens: null }).catch(() => {});
+  await client.execute('hi', 'model-a', { runtime: 'vllm', maxTokens: 16384 }).catch(() => {});
+  assert.equal('max_tokens' in bodies[0], false);
+  assert.equal(bodies[1].max_tokens, 16384);
 });

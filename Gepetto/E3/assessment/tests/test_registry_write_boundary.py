@@ -99,9 +99,10 @@ def test_the_scan_sees_the_package_it_claims_to_cover():
     modules = {path.name for path in _production_modules()}
     assert len(modules) >= 5, sorted(modules)
     assert "records.py" in modules
-    assert "qualification_store.py" in modules
-    # The retired bridge, gone rather than merely unreferenced.
+    assert "assessment_db.py" in modules
+    # The retired bridge and V1 store, gone rather than merely unreferenced.
     assert "ec_bridge.py" not in modules
+    assert "qualification_store.py" not in modules
     # And no test module leaked into the production scan: a test may import a
     # write surface to assert something about it, which would read as an
     # offender if the filter ever stopped working.

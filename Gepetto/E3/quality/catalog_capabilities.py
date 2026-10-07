@@ -259,6 +259,10 @@ def capability_families() -> tuple[EvidenceFamily, ...]:
             # Consumers inside the prefix are already covered by the root oracle.
             wiring=(
                 "Gepetto/E3/assessment/tests/test_method_v2_runner.py::test_canonical_or_null_quantization_projects_unchanged",
+                # BL-157 AP-3A: the Assessment->EC projection proves itself against
+                # live intake, generatability and the generated command, so an
+                # intake or generator change must re-run it.
+                "Gepetto/E3/assessment/tests/test_ec_projection.py",
                 "Gepetto/EC/profiles/tests/test_cli.py",
                 "Gepetto/EC/profiles/tests/test_provisioning.py",
                 "Gepetto/EC/profiles/tests/test_reconcile.py",

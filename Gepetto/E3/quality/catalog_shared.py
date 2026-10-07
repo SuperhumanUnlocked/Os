@@ -661,10 +661,13 @@ def cross_domain_families() -> tuple[EvidenceFamily, ...]:
             # exactly the reach a bounded plan cannot see and the reason this
             # Family exists rather than a member list.
             #
-            # The seven modules nothing outside the package imports -- `adopt`,
+            # Seven modules are deliberately absent and stay bounded T1: `adopt`,
             # `bootstrap`, `recovery`, `snapshot`, `snapshot_producer`,
-            # `startup_integrity`, `__main__` -- are deliberately absent and stay
-            # bounded T1.
+            # `startup_integrity`, `__main__`. Five of them have no importer
+            # outside the package. `bootstrap` and `snapshot` have exactly one
+            # since BL-157 AP-1, the Assessment store `E3/assessment/assessment_db.py`.
+            # Consumer closure adds its directory-owned assessment Family, so
+            # neither needs this library surface.
             (
                 "Gepetto/persistence/__init__.py",
                 "Gepetto/persistence/baseline.py",

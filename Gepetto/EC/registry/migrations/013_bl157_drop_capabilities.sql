@@ -1,0 +1,74 @@
+-- ============================================================
+-- S0 Registry: BL-157 AP-5 — drop the dead `capabilities` column
+-- ============================================================
+-- Closes F157-05.
+--
+-- Background:
+--   `capabilities` was a JSON object of four boolean flags (openai_chat,
+--   openai_models, json_mode, tools). BL-157 AP-3B (F152-15) made
+--   `worker_capable` the ONE worker-eligibility fact: M2 routing and the
+--   governance bundle's semantic capabilities read it alone, the Router's
+--   profile projection stopped carrying the dict, and the seeds were reset
+--   to '{}'. From then on nothing decided anything from this column: no
+--   reader in EC, M2, MK or the Assessment Center. A retained column with no
+--   reader is a worse contract than an absent one (the reasoning of 011 and
+--   012): `tools: true` looks like a worker grant and grants nothing.
+--
+-- WHAT IS LOST, stated rather than implied:
+--   Census 2026-10-06 on a byte copy of the productive database (schema 12,
+--   7 rows):
+--     openai_chat    true on every row          -- a constant
+--     openai_models  true on every row          -- a constant
+--     tools          equals worker_capable on all 7 rows -- a duplicate of
+--                    the fact that replaced it
+--     json_mode      true on vllm-nemotron-nano30b and vllm-qwen32b-fp4,
+--                    false on the other five
+--   json_mode is the only per-profile value that exists nowhere else. It was
+--   retired with the other three by F152-15 and no code reads it; it is
+--   dropped without export, as 012 dropped kv_cache_budget_ui_value. The
+--   pre_migration snapshot keeps it recoverable as part of the whole file.
+--
+-- DROP COLUMN mechanics:
+--   Native ALTER TABLE ... DROP COLUMN, as 010/011/012 (SQLite >= 3.35;
+--   this workspace runs 3.53).
+--
+-- Column count:
+--   runtime_instances before 013: 55 columns
+--   runtime_instances after  013: 54 columns
+--
+-- Pre-conditions verified 2026-10-06 against a byte copy of the productive
+-- database (7 rows, schema 12):
+--   * `capabilities` is not the PRIMARY KEY (runtime_profile_id is) and not
+--     UNIQUE: the only unique index is sqlite_autoindex_runtime_instances_1
+--   * no CHECK constraint names it; the table's two CHECKs constrain
+--     worker_status and created_via
+--   * the five named indices on runtime_instances -- idx_ri_model_id,
+--     idx_ri_device, idx_ri_runtime, idx_ri_client_id, idx_ri_worker_capable
+--     -- do not name it
+--   * the database contains NO view and NO trigger
+--   * it is a plain TEXT column with DEFAULT '{}', not generated
+--
+-- Idempotence / refusal, as 011 and 012:
+--   The runner applies a migration exactly once, recorded in _schema_version;
+--   re-running migrate_up() reports "no pending migrations". Applied by hand a
+--   second time SQLite refuses with "no such column", which is the correct
+--   answer for a file pointed at the wrong database.
+--
+-- Recovery:
+--   The migrate CLI takes a verified pre_migration snapshot before the first
+--   apply and aborts if the snapshot fails. A pre-013 JSON export is not
+--   importable afterwards (PL: old JSON backups need not stay importable);
+--   `import` and `import-baseline` refuse it by name through
+--   cli._RETIRED_COLUMNS, naming this migration and the snapshot.
+--
+-- Migration runner contract:
+--   The Gepetto persistence MigrationRunner owns transactions and FK
+--   pragmas. This file therefore contains plain DDL only -- no
+--   BEGIN/COMMIT/ROLLBACK, no PRAGMA foreign_keys, no CREATE TRIGGER.
+--   See Gepetto/persistence/runner.py docstring "Migration format
+--   restrictions".
+--
+-- Concept reference: BL-157 AP-5, WO-5-A (F157-05).
+-- ============================================================
+
+ALTER TABLE runtime_instances DROP COLUMN capabilities;

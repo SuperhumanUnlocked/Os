@@ -82,6 +82,8 @@ def runtime_instance_to_profile_dto(
         # tidied it would be showing them something else.
         container_image=inst.container_image,
         runtime_version=inst.runtime_version,
+        # Derived, by EC, from the stored image reference (BL-157 AP-4-pre).
+        runtime_release=inst.runtime_release,
 
         worker_capable=inst.worker_capable,
         # Passed through as-is, `None` included. The DTO is nullable here since

@@ -13,16 +13,19 @@ Current operating truth for `Gepetto.E3.assessment`. Code wins on implementation
 | Subject + task/result identities | Assessment contracts |
 | Method-v2 plan/roles/budgets | `method_v2.py` |
 | Method-v2 execution | `method_v2_runner.py` + `execution.py` |
-| Canonical run handoff | `method_v2_summary.py` |
+| Canonical run handoff | `method_v2_summary.py` (summary files + the one EC intake projection, §8c) |
 | Private task/oracle semantics | `inventory.py` + `scoring.py` |
 | Standardized scorer authority | upstream Inspect/Inspect-Evals |
-| Productive profile / Registry | EC; Assessment validates shared semantics only |
-| Adoption/persistence chain | **Not implemented.** Owned by BL-157, against the Registry `intake` contract |
+| Productive profile / Registry | EC. Assessment projects a qualified Subject to an intake payload; EC `plan_intake`/`check_generatable` decide |
+| Current qualification path | `assessment_db_cli qualify` (§8a): Method-v2 run + publish into the Assessment store. The only one: the V1 path is retired (§10) |
+| Adoption/persistence chain | BL-157. Every terminated Method-v2 scope is published into the Assessment store (§8a); `rule` records an adoption ruling, the projection maps the run to an intake payload, and `handoff` carries the ruling to EC through EC's own `intake` (§8c, §8d) |
 
 Assessment recommends and measures; it never activates productive configuration.
 
-**There is no Assessment -> EC transfer today, and that is a decision rather
-than an omission** (BL-152 AP-5). `ec_bridge.py` claimed to be one and could
+**Assessment still holds no Registry write code.** BL-157 AP-3A added the
+projection (§8c) and the `handoff` command (§8d), which reaches EC only by
+running EC's operator CLI (`intake`, `export`) as a subprocess. The history
+(BL-152 AP-5): `ec_bridge.py` claimed to be one and could
 not have been: its single output rendered `--container-image` and
 `--model-revision`, flags the Registry CLI never had, so argparse rejected the
 command before any write; it had zero production callers, read the BL-134
@@ -160,15 +163,14 @@ The version literals are **identity-bearing**, so re-freezing the portfolio onto
 `inspect_evals` rehashes the V2 inventory identity; the private set does not move unless
 a private task changes.
 
-**The qualification store deliberately keeps the old identity.** Seven records across five
+**The V1 qualification archive deliberately keeps the old identity.** Seven records across four
 subjects in `baseline/qualification_store_v1.jsonl` still name the pre-0.21 V2 inventory
 `sha256:b0823548…` in `qualification.spec_fingerprints.inventory`, and they are left that
 way on purpose: the field records the inventory a measurement was taken **under**, so
-re-stamping it to match a later instrument would destroy the only thing it says. Nothing
-refuses them — `spec_fingerprints` is shape-validated and never compared against the live
-inventory — so they read as what they are, evidence from the 0.19 instrument. The
-resulting non-comparability is accepted (BL-161 D8). The V1 baseline store behaves the
-same way: all 36 records in `baseline/assessment_baseline_v1.jsonl` pin their own
+re-stamping it to match a later instrument would destroy the only thing it says. They read
+as what they are, evidence from the 0.19 instrument; the resulting non-comparability is
+accepted (BL-161 D8). Since BL-157 AP-2 no code reads either file (§10). The V1 baseline
+archive is the same: all 36 records in `baseline/assessment_baseline_v1.jsonl` pin their own
 `inventory_identity` (`sha256:5f635ac3…`). This is the general rule in §9 and §13 — identity
 moves, old evidence stays old — applied to the instrument catalog.
 
@@ -216,19 +218,325 @@ Exactly one authoritative file per completed Method-v2 run:
 
 Write is atomic. Human/stdout rendering is derived only.
 
+Beside it, written atomically at run start before the first engine call:
+`<evidence_scope>/instrument_snapshot.json`. This is the provenance snapshot payload (§8a), including the run-start Subject facts (§8b). Neither the summary shape nor the `run_method_v2` return value changes.
+
 Summary includes:
 
 - schema/method/run ids;
 - Subject + runtime-profile identity;
 - Method-plan identity;
 - readiness/calibration state;
-- deployable config projection;
+- the Subject (`subject`, `AssessmentSubject.to_dict()`), which the publisher reads;
 - Cost Probe + Subject plan/budgets;
 - ordered instruments, roles, outcomes, metrics, termination;
 - workload suitability + role qualification;
 - evidence references.
 
-`deployable_config()` validates established shared semantics with EC's typed Registry model. Unknown/descriptive launch semantics remain `assessment_only`. BL-152 decided the persistence/adoption mapping by NOT building one here: see §1.
+The summary carries no EC projection: placement is operator input at adoption, so the projection is made from the recorded run (§8c). BL-157 AP-3A retired `deployable_config()` and the summary's `deployable_config` key; a scope written before that has no `subject` key and is refused by the publisher as `scope_inconsistent`.
+
+---
+
+## 8a. Assessment store (BL-157 AP-1)
+
+**Purpose.** A durable SQLite record of completed qualification runs and of the adoption rulings bound to them. The scope summary stays as evidence; the store is current truth. The V1 JSONL stores (§10) are unchanged.
+
+### Paths
+
+| Item | Value |
+|---|---|
+| Canonical DB | `Gepetto/E3/assessment/data/assessment.db`, primary checkout only. Gitignored as a whole directory together with its `-wal`/`-shm`, `snapshots/` and recovery leftovers. |
+| Where the path is known | `assessment_db_cli.CANONICAL_DB_PATH` **only**. Every `assessment_db` entry takes `db_path` as a required argument with no default (pinned by `tests/test_assessment_db.py`). |
+| Schema | `migrations/NNN_*.sql`, tracked, applied by `Gepetto.persistence.runner.MigrationRunner` |
+
+**Not a managed persistence DB.** It is deliberately absent from `DEFAULT_DB_REGISTRY` (PL ruling): membership would make it an EC boot gate. It reuses the generic library directly:
+- `MigrationRunner`;
+- `persistence.bootstrap.check`;
+- `connect_read`/`connect_write` (WAL, FK on);
+- `persistence.snapshot.snapshot_database`.
+
+### Entry points
+
+| Entry | Contract |
+|---|---|
+| `python -m Gepetto.E3.assessment.assessment_db_cli {status,migrate,snapshot} [--db PATH]` | `status`: integrity, then foreign keys, then version; it never writes. Exit 0 only when OK. `migrate`: snapshots an existing DB first (`<db dir>/snapshots/*.pre_migration.snapshot.db`). `snapshot`: a verified `VACUUM INTO` copy. |
+| `python -m Gepetto.E3.assessment.assessment_db_cli qualify --subject FILE --endpoint URL --scope DIR [--agent-url URL --workload NAME] [--api-key-env VAR] [--db PATH]` | **The operator entry** (BL-157 AP-2). It reads the Subject file and refuses an unusable store **before** running. It then runs `run_method_v2` (the device agent is passed for the run-start probe, §8b) and publishes the terminated scope. Prints `{outcome, run_identity, qualification_identity, workload_suitability, role_qualification, termination}`. Exit codes: 0 recorded or already recorded (any qualification outcome); 1 refused (store or publish; the scope is kept for `publish`); 2 usage (arguments, Subject file, unset key variable); 3 the run did not terminate, so nothing is published. |
+| `python -m Gepetto.E3.assessment.assessment_db_cli rule --run RUN --by NAME --rationale TEXT [--db PATH]` | Records an `AdoptionRuling` for one recorded run (§8c). Prints `{outcome, run_identity, <ruling fields>}`. Exit 0 recorded; 1 refused (store not OK; run absent, not current or not qualifying); 2 usage (empty `--by`, multi-line `--rationale`). `--db` is accepted before or after the command, for every command. |
+| `python -m Gepetto.E3.assessment.assessment_db_cli publish --scope EVIDENCE_SCOPE [--db PATH]` | Publishes an already terminated scope, e.g. to retry after a `qualify` publish refusal. Prints `{outcome, run_identity, qualification_identity}`. Exit 0 for recorded or already recorded, 1 for any refusal (stderr names the `PublishFailure`). |
+| `method_v2_publish.publish_method_v2_run(*, evidence_scope, db_path, recorded_at=None)` | See "Publish path" below. |
+| `assessment_db.record_run(db_path, QualificationRun)` | Writes subject, instrument snapshot, run and ordered observations in one `BEGIN IMMEDIATE` transaction. Content identical **except `recorded_at`** returns `ALREADY_RECORDED` and keeps the first `recorded_at` (the store's first-record time). Same `run_identity` with any other content (including a moved `origin_evidence_locator`) raises: a recorded run is immutable, and no UPDATE or DELETE path exists. |
+| `assessment_db.record_adoption_ruling(db_path, AdoptionRuling, *, run_identity, qualification_identity)` | Binds the existing `records.AdoptionRuling`. A composite FK requires run, qualification identity and subject to match one recorded run. `ruling_identity` is the primary key. |
+| `assessment_db.rule_on_run(db_path, run_identity, *, ruled_by, rationale, ruled_on, method_plan_identity)` | Creates the ruling from the run's own Subject and binds it with `record_adoption_ruling`. Refuses before writing: absent run; run under another method plan; terminal outcome other than `QUALIFYING_OUTCOME`. |
+| `python -m Gepetto.E3.assessment.assessment_db_cli handoff --ruling ID --placement FILE --registry REGISTRY_DB --governance GOVERNANCE_DB [--db PATH] [--apply]` | Carries one ruling to EC (§8d). Prints `{action, applied, recorded, ruling_identity, run_identity, runtime_profile_id, profile_revision, differing_columns}`. Exit 0 planned / applied / UNCHANGED; 1 refused (stderr names the `HandoffFailure`); 2 usage (placement file unreadable or not one object). |
+| `assessment_db.read_ruling`, `record_handoff`, `read_handoffs` | A ruling with its run; one `ec_handoffs` row per handoff-caused Registry write (identical re-recording is `ALREADY_RECORDED`; the ruling must exist). |
+| `assessment_db.read_run_subject(db_path, run_identity)` | The recorded `AssessmentSubject` (identity re-verified by `from_dict`), or `None`. Read-only. |
+| `assessment_db.read_run`, `status`, `migrate`, `snapshot` | as named |
+| `provenance_snapshot.capture_instrument_snapshot(*, observed_subject_facts=None)` | Local, deterministic, no network, no timestamps, no paths. Captures: the assessment world's pyproject/lock digests (CRLF-normalized), Inspect package versions, git HEAD plus clean/dirty, method plan, inventory and task identities, catalog dataset revisions and digests, and assessment-host facts. Subject `container_image_id`/`driver_version`/`kernel`/`runtime_version` are supplied by the caller in one of three shapes: `{value, source}` → OBSERVED; `{value, source, declared}` → OBSERVED plus `declared` and an exact `equal_to_declared`; `{reason}` → UNKNOWN with that reason. An omitted fact is UNKNOWN as "not observed for this run". For Method-v2 the caller is the run-start probe (§8b). |
+
+### `qualify --subject` file
+
+One JSON object with closed keys. It holds no secrets: the endpoint API key comes only from the environment variable named by `--api-key-env`.
+
+```json
+{
+  "subject": { "runtime_profile_id": "...", "device": "...", "hardware_provenance": {},
+               "model_artifact": "...", "model_revision": "...", "quantization": null,
+               "runtime": "vllm", "runtime_version": "...", "container_identity": "...",
+               "tool_parser": null, "reasoning_parser": null,
+               "effective_launch_parameters": {}, "sampling_parameters": {} },
+  "readiness_evidence": ["<reference>", "..."],
+  "frozen_confirmation": false,
+  "calibration_completed": true,
+  "calibration_evidence": ["<reference>"]
+}
+```
+
+| Key | Rule |
+|---|---|
+| `subject` | The `AssessmentSubject` fields. Without `subject_identity`, the Subject is created. With `schema_version` + `subject_identity`, the identity is verified (`from_dict`). |
+| `readiness_evidence` | Required, a non-empty list. |
+| `frozen_confirmation`, `calibration_completed`, `calibration_evidence` | As on `QualificationReadySubject`: a new candidate needs completed calibration with evidence. |
+
+Any other key is a usage error (exit 2).
+
+### Tables (schema 2)
+
+| Table | Content |
+|---|---|
+| `subjects` | `subject_identity` (PK) and canonical Subject JSON |
+| `instrument_snapshots` | `snapshot_id` (PK, the payload's content identity) and the payload, stored once |
+| `qualification_runs` | `run_identity` (PK); `qualification_identity`; subject and snapshot FKs; `method_plan_identity`; terminal outcome (`workload_suitability`, `role_qualification`, `termination_reason`/`_stage`); `recorded_at` (UTC); `origin_evidence_locator` |
+| `observations` | `(run_identity, ordinal)` (PK). Per instrument: task, role, outcome, disposition, termination, `result_identity` (NULL when no result was produced), failure, metrics, evidence refs |
+| `adoption_rulings` | the `AdoptionRuling` fields plus `run_identity` and `qualification_identity`, under the composite FK |
+| `ec_handoffs` (migration 002) | `ruling_identity` (FK → `adoption_rulings`), `runtime_profile_id`, EC `profile_revision` (64 hex), `action` (`CREATE` or `UPDATE`), `handed_off_at` (UTC). PK `(ruling_identity, runtime_profile_id, profile_revision)`. No EC column holds an E³ identity, so this is the only trace. |
+
+### Publish path (BL-157 WO-1-B)
+
+A separate publisher (`method_v2_publish.py`), not the runner's tail. It reads only the terminated scope's own files and never writes them:
+1. `.method-v2-run` (the claim, holding the run id);
+2. `assessment_summary_v2.json`;
+3. `instrument_snapshot.json`;
+4. each referenced `<task>/result.json`, in summary order.
+
+It then makes one `record_run` call.
+
+| Field | Mapping |
+|---|---|
+| `run_identity` | the summary `run_id`, which must equal the claim |
+| Subject | the summary's `subject`, whose identity must equal the summary `subject_identity` |
+| Terminal outcome | the summary's `workload_suitability`, `role_qualification` and `termination{reason, stage}`, verbatim |
+| Observations | the instrument rows in order. `failure` = `{error_type?, failure_origin?}`. `result_identity` is checked against the referenced result's subject, task and result identity. |
+| `origin_evidence_locator` | the resolved scope path |
+
+- **Every terminal state that wrote a summary is publishable as written:** COMPLETE, BLOCKED/INCOMPLETE, WORKLOAD_SUITABILITY_FAIL, GATE_INCOMPLETE, STAGE_/SUBJECT_EXHAUSTED.
+- **Subject facts.** These are bound at run start (§8b), never at publish time. `container_identity` in result provenance is still the declaration and is never promoted to an observation.
+- **Retry.** Publishing the same scope again returns `ALREADY_RECORDED`.
+- **`PublishError.kind`:**
+
+| Kind | When | Recorded |
+|---|---|---|
+| `scope_incomplete` | no scope, or no claim, summary or snapshot (a run that never terminated, or a pre-WO-1-B scope) | nothing |
+| `scope_inconsistent` | files disagree: claim vs summary, Subject identity, refs vs rows, missing or mismatching result; or a value outside the closed store contract | nothing |
+| `store_refused` | the store is not usable, or the run is already recorded with other content | nothing |
+
+### Failures (all fail closed)
+
+`AssessmentStoreError` is raised when:
+- there is no path;
+- the store is not OK: missing, empty, needs adoption, needs migration, code too old, or corrupt (integrity or FK check);
+- a run is re-recorded with different content;
+- a ruling is already bound elsewhere, or does not match a run.
+
+`ContractError` is raised when a value lies outside the closed Method-v2 sets in `assessment_db.py`.
+
+**State bracket.** The canonical DB lies under a `data/` directory, so the quality state bracket watches it, and any gate batch that writes it is BLOCKED (`state_drift`). Tests use `tmp_path` stores only.
+
+---
+
+## 8b. Run-start Subject facts (BL-157 WO-1-C)
+
+`subject_probe.probe_subject_facts` runs **once** per run. It runs inside `run_method_v2`, after the claim and before the first engine call, and its result goes into `instrument_snapshot.json`.
+
+There is no re-observation at the end. The V1 before/after `ProvenanceVerdict` is not reused here: an end reading that could not change any Method-v2 outcome would only be an unsigned verdict. Adoption consequences belong to AP-3A.
+
+| Fact | State | Channel / reason |
+|---|---|---|
+| `runtime_version` | OBSERVED when the server answers | The runtime server's own `GET <endpoint scheme://host:port>/version`, JSON `{"version": str}`; `source = "GET <url>"`, `declared` = Subject `runtime_version`. Reasons when UNKNOWN: `probe failed: <Error>: …` (unreachable, refused, bad JSON) or `GET <url> answered without a version string`. |
+| `container_image_id` | OBSERVED when the caller passes `run_method_v2(..., device_agent=DeviceAgentTarget(agent_url, workload_name))` and the agent reports ALIVE | Device Agent `GET /runtime/workload/{name}/observation`, `artifact_id` (the Docker image id), read through `observation.observe_container`; `source = "GET <agent route>"`, `declared` = Subject `container_identity`. Reasons when UNKNOWN: no agent/workload named, no ALIVE image identity, or `probe failed: …`. |
+| `driver_version` | OBSERVED when an agent ≥ 1.0.12 is named and read its GPU driver (BL-157 AP-3C) | The **same** observation response as `container_image_id` (one read), field `host_facts.driver_version`; the agent reads it once at start with `nvidia-smi --query-gpu=driver_version`. `source = "GET <agent route> host_facts.driver_version"`, no `declared`. Reported whatever the workload presence. Reasons when UNKNOWN: `the device agent could not read it: <agent reason>`, the observation carries no `host_facts` (agent older than 1.0.12), no agent/workload named, or `probe failed: …` when the read itself failed. |
+| `kernel` | as `driver_version` | Field `host_facts.kernel`, the agent host's running kernel release (`uname -r`), same rules. `assessment_host.kernel` is this host, not the Subject. |
+| `checkpoint_sampling_defaults` | OBSERVED when the Subject names a pinned Hugging Face reference (`org/name` + 40-hex `model_revision`) and the file is readable (BL-157 AP-4-pre) | `GET https://huggingface.co/<model_artifact>/resolve/<model_revision>/generation_config.json`; value = the keys vLLM's default `--generation-config auto` applies to every sampling parameter a request does not send (`max_new_tokens`, `min_p`, `repetition_penalty`, `temperature`, `top_k`, `top_p`, per `ModelConfig.get_diff_sampling_param` v0.29). A 404 is OBSERVED `{}` (the checkpoint has none). Reasons when UNKNOWN: the Subject launches with `generation_config` other than `auto`; not a pinned HF reference (e.g. a local path); `probe failed: …`. A revision is a commit, so these are the bytes the runtime cached. **Provenance only:** not a Subject key (`UNSUPPORTED_SAMPLING` still holds) and never projected. It makes visible, e.g., Scout's `top_p 0.9`, which is pinned by `model_revision`. |
+
+- **Never alters the run.** A probe failure, or any exception in the probe, becomes the fact's UNKNOWN reason. It never aborts the run, and no probe value reaches an outcome, a task identity or the method plan.
+- **Declared vs observed.** Both values are recorded, and `equal_to_declared` is exact string equality. The Docker image id differs from a tag or repo digest even for the same image, so `false` is a fact, not a verdict.
+- **Determinism.** No observation timestamp enters the snapshot. The source is the channel URL, so identical observations give an identical `snapshot_id`. A different observation moves `qualification_identity`, by design.
+- **Tests.** `tests/test_method_v2_runner.py` makes the server probe fail offline (autouse). `tests/test_subject_probe.py` uses a fake server and agent behind a socket guard, including a pre-1.0.12 agent payload without `host_facts`.
+
+---
+
+## 8c. Adoption ruling and the EC projection (BL-157 AP-3A)
+
+### Ruling
+
+`rule --run RUN --by NAME --rationale TEXT` (§8a) rules on a **current, qualifying** recorded run:
+
+| Check | Rule |
+|---|---|
+| present | the run is recorded in the store |
+| current | its `method_plan_identity` equals `method_v2.plan_identity()` of the running code |
+| qualifying | `QUALIFYING_OUTCOME`: `workload_suitability=PASS`, `role_qualification=QUALIFIED`, `termination_reason=COMPLETE`. Every Method-v2 stage is `required`, so only COMPLETE ran them all; the single QUALIFICATION task decides QUALIFIED. STAGE_/SUBJECT_EXHAUSTED with QUALIFIED does **not** qualify. |
+
+The ruling's Subject is the run's; `ruled_on` is now (UTC). A ruling binds once: the same `ruling_identity` on another run is refused by the store. Several rulings on one run are allowed (append-only history).
+
+### Projection
+
+`method_v2_summary.project_ec_intake(subject, placement)` returns the mapping EC `plan_intake` reads (`cli_flags` as an object), or raises `ProjectionError` carrying **every** `ProjectionRefusal(field, cause, detail)`. `project_recorded_run(db_path, run_identity, placement)` does the same for a recorded run's Subject. Pure: no store write, no Registry, no clock. `intake_payload_bytes` gives canonical bytes, identical for identical input. `created_via` and `now` belong to the intake caller. EC's typed write model (`InstanceWriteModel`, strict) checks the projected values; units, required fields and generatability stay EC's (`plan_intake`, `check_generatable`) and are never restated here.
+
+**Subject fields** (`SUBJECT_FIELDS`, held equal to the contract's field list by a test):
+
+| Subject field | Class | EC target |
+|---|---|---|
+| `schema_version`, `subject_identity`, `hardware_provenance` | ASSESSMENT_PROVENANCE | none (no EC column holds an E³ identity) |
+| `runtime_profile_id`, `device`, `runtime`, `runtime_version`, `model_revision` | QUALIFIED_BEHAVIOR | same-named column |
+| `model_artifact` | QUALIFIED_BEHAVIOR | `model_id` |
+| `container_identity` | QUALIFIED_BEHAVIOR | `container_image` |
+| `quantization` | QUALIFIED_BEHAVIOR | `quantization`: canonical token or null, else refused |
+| `tool_parser`, `reasoning_parser` | QUALIFIED_BEHAVIOR | one token: `{"name": t}` → `t`; null (explicit absence) → `none`; `{"mode":"runtime_native","implementation":"gpt-oss-harmony"}` → `runtime_native_harmony`; else refused |
+| `effective_launch_parameters` | QUALIFIED_BEHAVIOR | per key, below |
+| `sampling_parameters` | QUALIFIED_BEHAVIOR | `temperature` → `default_temperature`, `max_tokens` → `default_max_tokens`; both required, nothing else allowed |
+
+**Launch keys** (`LAUNCH_PARAMETERS`):
+
+| Key | Class | EC target |
+|---|---|---|
+| `max_model_len` (vllm), `max_seq_len` (tensorrt) | QUALIFIED_BEHAVIOR | `context_ui_max` = `context_max_technical` = tested value |
+| `gpu_memory_utilization` (vllm), `free_gpu_memory_fraction` (tensorrt) | QUALIFIED_BEHAVIOR | `kv_cache_budget_default` = `_ui_max` = `_max_technical` = tested value |
+| `dtype`, `served_model_name`, `kv_cache_dtype` | QUALIFIED_BEHAVIOR | same-named column |
+| `quantization`, `tool_call_parser`, `reasoning_parser`, `revision`, `model` | QUALIFIED_BEHAVIOR | restate a Subject field: must equal its column; not emitted twice |
+| `container_name`, `host`, `port` | EC_PLACEMENT | ignored; operator placement decides |
+| `chat_template` | QUALIFIED_BEHAVIOR | `chat_template` column (BL-157 AP-4-pre, F152-11 opened): only an absolute path **inside** the digest-pinned `container_identity`, not under a placement `container.mounts` target, decided by EC's own `launch_schema.chat_template_violations`; the vLLM emitter renders `--chat-template <path>` and the revision digests it when stated. Anything else is refused (`CUSTOM_CHAT_TEMPLATE`, detail = the EC code). First consumer: Llama-4-Scout NVIDIA NVFP4 (`/opt/vllm/vllm-src/examples/tool_chat_template_llama4_pythonic.jinja` in vLLM 26.09) |
+| any other key | QUALIFIED_BEHAVIOR | `cli_flags.runtime.<key>`: a scalar verbatim (e.g. `language_model_only: true` → `--language-model-only`, F134-22); a non-empty object/array as ONE canonical JSON string, sorted keys and compact separators (PL ruling E-1, e.g. K3 `speculative_config`), **only** for `STRUCTURED_LAUNCH_PARAMETERS` = `compilation_config`, `limit_mm_per_prompt`, `speculative_config`. An object/array under any other key is refused (`UNKNOWN_STRUCTURED_LAUNCH_PARAMETER`, BL-157 AP-4-pre): rendered as `--<key> '<json>'` it would be a serve flag the Subject never launched with (WO-4-A G2, `--container-env '{…}'`) |
+
+A runtime flag survives only as a lower snake_case key whose value is `true`, a finite number, one shell word (`[A-Za-z0-9._:/@+=,-]+`) or a non-empty object/array. EC refuses `false`. Since BL-157 AP-3B the generator shell-quotes every non-boolean value, so a serialized structured fact reaches the runtime as one argv element; the plain-string shell-word limit is kept as a projection rule (a value a Subject launched with is one word on its command line).
+
+**Placement input** (EC_PLACEMENT): one object with closed keys `client_id` (required), `container_name`, `port`, `endpoint`, `health_url`, `start_script`, `stop_script` (`PLACEMENT_KEYS`, all Registry columns), `container` (`PLACEMENT_CONTAINER`, not a column) the optional `display_name_suffix` (`PLACEMENT_DISPLAY_SUFFIX`, §8d Display name) and the optional `image_tag` (`PLACEMENT_IMAGE_TAG`, §8d Image reference). `container` is the `cli_flags.container` namespace (`mounts`, `env`, `env_names`), for example the HF-cache mount a generated start script needs. It is placement-owned: the Subject never states it, it is projected beside `cli_flags.runtime`, and EC validates its shape (a secret env name or an unknown key is `EC_VALUE_REFUSED`; a non-object or empty one is `INVALID_PLACEMENT`). Which placement values an emitter needs, and which script names it expects, is answered by `check_generatable` (e.g. `SCRIPT_NAME_NULL` names the expected file).
+
+**Refusal causes** (`RefusalCause`):
+
+| Cause | When |
+|---|---|
+| `UNREPRESENTABLE_QUANTIZATION` | quantization is not a canonical EC token (descriptive strings, wrong case) |
+| `UNREPRESENTABLE_PARSER` | a parser object that is not exactly one EC token (extra options, unknown name) |
+| `UNREPRESENTABLE_LAUNCH_PARAMETER` | a launch value with no lossless `cli_flags.runtime` form: an empty object/list, `false`, null, a plain string with spaces/quotes/braces, a non-snake_case key |
+| `UNKNOWN_STRUCTURED_LAUNCH_PARAMETER` | an object/array launch value under a key outside `STRUCTURED_LAUNCH_PARAMETERS` |
+| `CONFLICTING_LAUNCH_PARAMETER` | a launch key restating a Subject field disagrees with it |
+| `CUSTOM_CHAT_TEMPLATE` | the Subject's `chat_template` is not a governed in-image file: relative or host path (`CHAT_TEMPLATE_NOT_IN_IMAGE`), under a mount target (`CHAT_TEMPLATE_MOUNTED`, BL-167 scope), or the image is not digest-pinned (`CHAT_TEMPLATE_IMAGE_NOT_PINNED`) |
+| `UNSUPPORTED_SAMPLING` | a sampling key other than `temperature`/`max_tokens`, or either of those missing or invalid |
+| `MISSING_PLACEMENT` | no placement object, or no `client_id` |
+| `INVALID_PLACEMENT` | a placement key outside the closed set, or a `container` section that is not a non-empty object |
+| `IMAGE_TAG_NOT_COMPOSABLE` | `image_tag` stated but the Subject's `container_identity` is not exactly `<repo>@sha256:<64 hex>` (a tag reference, or already tagged), or the tag is not a docker tag |
+| `EC_VALUE_REFUSED` | EC's typed write model refuses a projected value (e.g. a KV budget of 85 instead of 0.85) |
+
+### E1 sampling evidence (2026-10-04)
+
+- **Method-v2.** It sends the Subject's whole `sampling_parameters` as Inspect `GenerateConfig` (`inspect_adapter._generate_config`; `catalog_engine` likewise) and binds all of it into `subject_identity`. Only `max_connections`/`timeout` are refused there, and the contract does not close the key set. The catalog engine adds `seed=spec.seed` per task; that seed is engine-owned and outside `subject_identity`.
+- **Recorded Subjects.** `temperature` + `max_tokens` throughout, plus `seed: 7` in the BL-052 V1 evidence (retired path). No Method-v2 run is recorded in a canonical store yet.
+- **Productive path.** The Worker (`EC/workerbee/llm_client.call_llm`) sends exactly `temperature` and `max_tokens`, taken from `default_temperature`/`default_max_tokens` via the M2 governance bundle. The S2 heavy-chat forward (`M2/flow/execution_router.forward_to_s2`) sends a fixed `temperature: 0.7`.
+- **Consequence.** Any other sampling key refuses the projection (`UNSUPPORTED_SAMPLING`), and so does a missing `temperature` or `max_tokens`.
+
+---
+
+## 8d. Handoff to EC (BL-157 AP-3A, ownership merge and isolation AP-4-pre)
+
+`handoff --ruling ID --placement FILE --registry REGISTRY_DB --governance GOVERNANCE_DB [--db PATH] [--apply]` (`ec_handoff.handoff`).
+
+**EC is reached only through its operator CLI.** `python -m Gepetto.EC.registry.cli --db <registry> --governance-db <governance>` is run as a subprocess with the current interpreter: `intake --created-via assessment` to create, `intake-update` to update (EC's governed update path, BL-157 AP-3B), `export` to read rows. `ec_handoff` imports nothing from EC. The only EC function the handoff calls in-process is `launch_schema.profile_revision`, through `method_v2_summary.ec_profile_revision`, over the required and the stated optional digest fields (`chat_template`, BL-157 AP-4-pre), so the recorded revision equals EC's.
+
+**`--registry` and `--governance` have no default.** No caller reaches a productive database by omission. `--governance` is the MK `governance.db` EC checks the client foreign key against (EC CLI `--governance-db`; without it EC reads the governance DbSpec path). Tests use temp Registries prepared by EC's own migrations and a byte copy of the lane's governance.db. The productive apply is the post-merge release tail, with both state databases named explicitly.
+
+**Placement file.** One JSON object, keys as in §8c (`client_id` required, `container` optional).
+
+### Plan (always, also before `--apply`): isolated
+
+The plan opens no live database. The Assessment store, the target Registry and the governance database are copied **as bytes** (with `-wal`/`-shm`) into a scratch directory; opening a WAL database can fold its `-wal`, which is a write (F3). Then:
+
+1. The ruling is read from the store copy and its run's Subject is projected (§8c).
+2. The Registry copy is exported. The presence of a row with the projected `runtime_profile_id` decides the class:
+
+| Registry copy | Action |
+|---|---|
+| no row; EC `intake --no-reconcile` on the copy accepted | `CREATE` |
+| no row; `intake` refused only with `REQUIRED_FIELD_NULL` / `SCRIPT_NAME_NULL` on placement columns | refused, `placement_incomplete` |
+| row present; the ownership merge equals the row | `UNCHANGED` |
+| row present; a merged column differs; `intake-update --no-reconcile` on the copy accepted | `UPDATE` (`differing_columns` names them) |
+| any other refusal (units, required fields, script mismatch, generatability, container_name collision, `IDENTITY_CHANGE`, client FK) | refused, `ec_refused` |
+
+`profile_revision` is EC's own digest of the row EC wrote into (or already held in) the copy.
+
+### Ownership merge (UPDATE)
+
+The base is the existing row (`update_payload(payload, row)`):
+
+| Value | Owner | On UPDATE |
+|---|---|---|
+| behavioural columns (`OWNED_COLUMNS` = `PROJECTED_COLUMNS` less `PLACEMENT_KEYS`) | the qualified Subject | always stated; one the projection does not state is sent as explicit `null` and cleared |
+| `cli_flags.runtime` | the qualified Subject | derived completely from the Subject: a stale runtime flag is removed; the namespace is removed when the Subject states none |
+| `cli_flags.container` (mounts, env, env_names) | placement | inherited from the row unless the placement states `container`, which replaces it |
+| `client_id`, `container_name`, `port`, `start_script`, `stop_script`, `endpoint`, `health_url` | placement | inherited from the row unless the placement states them (EC's `intake-update`: an omitted key keeps) |
+
+So an UPDATE placement needs only `client_id`; the HF-cache mount and the script names survive. `cli_flags` is compared as JSON.
+
+### CREATE explicitness
+
+A new row has nothing to inherit. The placement must state every placement value EC's generator requires (`container_name`, `port`, `start_script`, `stop_script` for vLLM) and should carry `container` (e.g. the HF-cache mount) so the generated start script is complete. A missing generator-required value is refused before any write as `placement_incomplete`; EC's own refusal text names the field and, for script names, the expected file.
+
+### Display name (F157-12, PL ruling 2026-10-06)
+
+The Router requires `model_display_name` (`ProfileConfig.display`) and drops a row without it, so a CREATE writes one. It is **derived, never typed**: `method_v2_summary.derived_display_name(model_artifact, suffix)` → `<name> (<publisher>)` from `publisher/name`, the format of the newest productive row (`Qwen3.6-27B-NVFP4 (nvidia)`); e.g. `Llama-4-Scout-17B-16E-Instruct-NVFP4 (nvidia)`. An artifact that is not `publisher/name` gives its last path segment and no publisher.
+- **Suffix, only for a collision:** placement key `display_name_suffix` (one token `[A-Za-z0-9._+-]`, ≤ 32 chars; else `INVALID_PLACEMENT`) → `<name> <suffix> (<publisher>)`, e.g. two configurations of one model (`… K3 (Mia-AiLab)` / `… K0 (Mia-AiLab)`).
+- **Always derived (PL ruling 2026-10-06):** CREATE writes it and **UPDATE re-derives and overwrites** it: `model_display_name` is an owned column (`PROJECTED_COLUMNS`). Productive rows are not touched now; on their next handoff UPDATE six legacy names gain the publisher (`gpt-oss-120b` → `gpt-oss-120b (openai)`, `Qwen3-32B-NVFP4` → `Qwen3-32B-NVFP4 (nvidia)`, …); `Qwen3.6-27B-NVFP4 (nvidia)` is unchanged.
+- **Collision, within one runtime family only (R3, PL 2026-10-06):** a derived name already used by a different profile **of the same `runtime`** in the Registry copy is refused before any write, on CREATE and UPDATE: `display_name_collision`, naming the profile(s) and the suffix remedy. Across runtimes equal names are accepted: the UI groups profiles by runtime and shows the release, and no consumer keys on the name (IST WO-4-pre-E). So `trt-gptoss120b` and `vllm-gptoss120b` may both be `gpt-oss-120b (openai)`; the suffix remains for same-model, same-runtime configurations (K3/K0).
+
+### Image reference: `<repo>:<tag>@<digest>` (R1, BL-157 AP-4-pre)
+
+A digest-pinned Subject (`container_identity` = `<repo>@sha256:<64 hex>`) names an image but no release. The placement may state `image_tag`; the projection then writes `container_image` = `<repo>:<tag>@<digest>` (`compose_tagged_image`), which must reduce back to the Subject's `container_identity` byte for byte, else `IMAGE_TAG_NOT_COMPOSABLE`. The Subject, its identity and every recorded run stay digest-only; the digest stays binding (docker's reference grammar is `name [":" tag] ["@" digest]`, and moby's reference store keeps only the digest when both are present, so `docker run` / `docker image inspect` resolve exactly the pinned image). EC renders the reference verbatim (Spec `profile.image`, run manifest, `IMAGE=`); the device agent passes it verbatim to `docker image inspect` (resolve step 8.5) and parses nothing; EC derives the release `vLLM 26.09-py3` from it.
+
+**Release-tail truth check (before `handoff --apply`):** the tag is the release the digest was observed under, and docker does not re-check it at launch. On the device, before applying:
+
+```bash
+docker image inspect nvcr.io/nvidia/vllm:26.09-py3 --format '{{index .RepoDigests 0}}'
+# must print exactly: nvcr.io/nvidia/vllm@sha256:557747337846eecf34486866f3d992383c6f8af869fdb0e365b5093fcaee02c2
+```
+
+A different digest (the tag was moved or re-pulled) means the placement's `image_tag` is no longer true: do not apply; drop the tag (the release then reads `release unknown`) or re-qualify.
+
+### Worker badge (PL ruling 2026-10-06)
+
+`worker_capable` is the ruled run's verdict, never typed and never a placement input: `project_ec_intake(..., role_qualification=...)` sets it from the run's `role_qualification` (Method-v2's single QUALIFICATION role, decided by `v2-repository-maintenance`): `QUALIFIED` → `true`, `NOT_QUALIFIED` → `false`, never `true`. `project_recorded_run` passes the recorded run's value, so the handoff states it on **CREATE and UPDATE** (`QUALIFICATION_COLUMNS`, written whenever stated). An UPDATE therefore restores it over a hand-edited row; there is no override path for qualified data. A ruling exists only for a `QUALIFYING_OUTCOME` run, so every handed-off profile is Worker-capable. A pure projection without a run states no `worker_capable`.
+- Not a launch fact: not in `profile_revision`, no generated byte changes.
+
+### Apply
+
+| Action | `--apply` does |
+|---|---|
+| `CREATE` | EC `intake` on `--registry` with `--governance-db <governance>` (EC's reconcile hook converges a device only for the state-root Registry), `export` of the row, then one `ec_handoffs` row: ruling, profile id, the stored row's `profile_revision`, `CREATE`. The store is checked usable before EC writes. |
+| `UNCHANGED` | nothing: no EC write, no `ec_handoffs` row (idempotent re-run of the same ruling + placement) |
+| `UPDATE` | EC `intake-update` on `--registry` with the merged file: the same checks as `intake` on the complete merged row, identity (`runtime_profile_id`, `model_id`, `runtime`, `device`) refused if changed, provenance untouched, only changed columns written. Then one `ec_handoffs` row with `UPDATE` and the resulting `profile_revision`. EC's `update-instance` (a raw admin patch) is never used. |
+
+### Refusals (`HandoffFailure`); nothing is written to EC or recorded
+
+| Kind | When |
+|---|---|
+| `no_ruling` | no recorded ruling with that identity |
+| `projection_refused` | the Subject has no lossless EC form (§8c causes) |
+| `registry_missing` / `governance_missing` | `--registry` / `--governance` is not a file |
+| `placement_incomplete` | CREATE: the placement leaves out a placement value EC's generator requires |
+| `display_name_collision` | CREATE: the derived display name is already another profile's (state `display_name_suffix`) |
+| `ec_refused` | EC `intake`/`intake-update` refused on the copy or on the target (including `IDENTITY_CHANGE`, `SCRIPT_NAME_MISMATCH` and `CONTAINER_NAME_COLLISION`), or `export` failed |
+
+### Productive max_tokens path (BL-157 AP-4-pre finding, no M2 change)
+
+`default_max_tokens` reaches requests only on the Worker path, and only when the request sends none (`M2/policy/governance_bundle.py:85`; a request value replaces it, capped at `context_limit`, `M2/service.py:711-716`). The chat UI always sends its dropdown value (default 4096, `EC/ui/js/panels/chat-view.js:582-583`, `chat-view-renderer.js:39-44`). Heavy chat never reads the profile value: M2 sends `max_tokens or 2048` (`M2/flow/execution_router.py:316`) and the Router's `HeavyChatRequest.max_tokens` defaults to 2048 (`EC/router/config/runtimes_schema.py:215`). Escalated in the BL-157 AP-4-pre report.
 
 ---
 
@@ -242,35 +550,42 @@ All identities are canonical SHA-256 domain-framed JSON.
 | `task_identity` | task prompt/assets/expected/dimension/version changes |
 | `result_identity` | bound result observation/output/provenance/run changes |
 | Method plan identity | frozen Method-v2 plan constant/shape changes |
+| `snapshot_id` (`assessment-instrument-snapshot-v1`) | any provenance snapshot fact changes |
+| `qualification_identity` (`assessment-db-qualification-v1`) | Subject, plan, snapshot, ordered observations (excluding metrics and evidence refs) or terminal outcome change. Excludes `recorded_at` and paths, so a repeated run gets a new `run_identity` and may share it |
 
 Old evidence is never reinterpreted after task/plan identity movement.
 
 ---
 
-## 10. Legacy V1 surfaces still present
+## 10. V1 qualification path — retired (BL-157 AP-2)
 
-BL-151 did **not** delete V1 persistence/qualification infrastructure.
+Method-v2 + the Assessment store is the single current qualification path (§8a). The V1 path was retired by deletion (PL: delete/replace, never skip, comment, alias or shim).
 
-Retained legacy/current-adoption components include:
+### Deleted modules
 
-- `baseline_store.py` V1 task measurements;
-- `qualification_store.py` JSONL qualification truth + rendered `MODEL_LEDGER.md`;
-- `records.py`, rollup/draw/sweep/depth semantics;
-- legacy portfolio/repeat/draw/sweep/TTCR paths used by existing records and successor work.
+| Module | What it was |
+|---|---|
+| `operator_entry.py` | V1 operator entry (`--baseline`); replaced by `assessment_db_cli qualify` |
+| `runner.py` | V1 portfolio runner, candidate/draw reader, writer of the baseline JSONL (`replace_active_run`) |
+| `baseline_store.py` | V1 task-measurement JSONL store |
+| `qualification_store.py` | V1 qualification JSONL store and its CLI (`ledger`/`legacy`/`collect`) |
+| `rollup.py` | V1 portfolio/draw rollup into `DimensionOutcome` for the V1 record; its only consumers were the runner and the store |
 
-They are not the Method-v2 Fast Qualification contract. Retirement occurs only when their last consumer is removed. BL-152 owns persistence/adoption evolution.
+Removed from `records.py`:
+- `QualificationRecord` and its tier, readiness, test-depth, operator-input, sequential-TTCR and constitutive-field types and helpers;
+- `Verdict`, `DimensionOutcome`, `assessment_run_identity`.
 
-Store invariants retained:
+`records.py` keeps the Method-v2 values (`TaskEvaluation`, `MeasurementObservation`, `CalibrationObservation`, failure/status enums), `AdoptionRuling` (bound to runs by the store) and the context-sweep values.
 
-- active record = last valid record per `subject_identity` by file order;
-- revisions monotone with no gaps/backsteps;
-- writes atomic; reads fail closed;
-- `MODEL_LEDGER.md` is a rendered view, never truth;
-- Assessment never mutates Registry directly — held package-wide by
-  `tests/test_registry_write_boundary.py`, which scans every production module
-  of this package for an import of a Registry write surface or a call to one of
-  the Registry's own declared `RAW_WRITE_METHODS`. A source scan, because the
-  property is "no such code exists" and no behavioural test can establish that.
+### Retained, unconsumed
+
+`context_sweep.py` and its values are kept. They are the only procedure that measures a context ceiling, a capability Method-v2 does not replace (it gates one fixed context). No production code calls the sweep since the V1 record went; whether it is retired or placed (e.g. for adoption context limits) is a PM ruling, not a mechanical V1 cleanup.
+
+### Frozen archive
+
+`baseline/qualification_store_v1.jsonl` (7 records, **4** distinct subjects: ocicek ×3 revisions, unsloth ×2, NVIDIA ×1, ThinkingCap ×1) and `baseline/assessment_baseline_v1.jsonl` (36 records, 6 runs × 6 tasks) stay tracked and byte-identical. No code reads or writes them, and nothing was imported into the store. A leftover `baseline/MODEL_LEDGER.md` is a stale local render and stays gitignored.
+
+The package-wide rule still holds: Assessment never mutates the Registry directly. It is held by `tests/test_registry_write_boundary.py`, a source scan of every production module for a Registry write surface or one of the Registry's `RAW_WRITE_METHODS`.
 
 ---
 

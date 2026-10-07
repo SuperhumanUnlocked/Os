@@ -92,11 +92,28 @@ def db_at_011(tmp_path):
 
 
 @pytest.fixture
+def db_at_012(tmp_path):
+    """The schema immediately after this migration and nothing later.
+
+    Pinned so the counts below stay a claim about 012: 013 dropped
+    `capabilities` (BL-157 AP-5) and the head of the chain moved on. What the
+    current schema holds is test_migration_013's subject.
+    """
+    db = tmp_path / "registry_012_only.db"
+    MigrationRunner(db, _MIGRATIONS_DIR).migrate_up(target=12)
+    return db
+
+
+@pytest.fixture
 def migrated_db(tmp_path):
     """Every migration applied — the current schema."""
     db = tmp_path / "registry_012.db"
     MigrationRunner(db, _MIGRATIONS_DIR).migrate_up()
     return db
+
+
+def _head_version() -> int:
+    return MigrationRunner(Path("unused.db"), _MIGRATIONS_DIR).discover_migrations()[-1].version
 
 
 def _columns(db_path) -> set[str]:
@@ -123,15 +140,16 @@ class TestTheColumnsAreGone:
     def test_it_is_gone_after_012(self, migrated_db, column):
         assert column not in _columns(migrated_db)
 
-    def test_column_count_is_fifty_five(self, migrated_db):
-        assert len(_columns(migrated_db)) == 55
+    def test_column_count_is_fifty_five(self, db_at_012):
+        """55 is what 012 leaves behind, measured at 012."""
+        assert len(_columns(db_at_012)) == 55
 
-    def test_exactly_five_columns_were_removed(self, db_at_011, migrated_db):
+    def test_exactly_five_columns_were_removed(self, db_at_011, db_at_012):
         """Stated as a difference rather than two counts, so a migration that
         dropped a sixth column somewhere else in the file would fail here and
-        not merely shift a number."""
-        assert _columns(db_at_011) - _columns(migrated_db) == set(_RETIRED)
-        assert _columns(migrated_db) - _columns(db_at_011) == set()
+        not merely shift a number. Measured 011 -> 012, not to the head."""
+        assert _columns(db_at_011) - _columns(db_at_012) == set(_RETIRED)
+        assert _columns(db_at_012) - _columns(db_at_011) == set()
 
     def test_no_index_or_view_referenced_them(self, migrated_db):
         """The precondition the native DROP COLUMN needed. Asserted after the
@@ -291,8 +309,9 @@ class TestEverySurfaceAgrees:
 
     def test_the_seed_declares_the_new_schema_version(self):
         """The seed is refused outright on a version mismatch, so a seed left
-        at 11 would take the restore path down with it."""
-        assert _seed_doc()["schema_version"] == 12
+        at 11 would take the restore path down with it. It follows the head
+        of the chain (13 since BL-157 AP-5), not this migration."""
+        assert _seed_doc()["schema_version"] == _head_version()
 
 
 # =====================================================================
@@ -389,7 +408,7 @@ class TestTheProductionShapedDatabase:
     def test_the_column_count_goes_sixty_to_fifty_five(self, tmp_path):
         db = _production_shaped_db(tmp_path)
         assert len(_columns(db)) == 60
-        MigrationRunner(db, _MIGRATIONS_DIR).migrate_up()
+        MigrationRunner(db, _MIGRATIONS_DIR).migrate_up(target=12)
         assert len(_columns(db)) == 55
 
     def test_no_profile_revision_moves(self, tmp_path):
@@ -543,7 +562,9 @@ class TestThePreDropBackupIsRefused:
         baseline = {
             "db_role": "registry",
             "schema_owner": "EC",
-            "schema_version": 12,
+            # The head version: the guard in front refuses anything else,
+            # and this test is about what lies behind it.
+            "schema_version": _head_version(),
             "tables": {
                 "runtime_instances": {
                     # All public, all still columns: the envelope guard has

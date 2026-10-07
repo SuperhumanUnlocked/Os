@@ -2,10 +2,10 @@
 Tests for S0-based Execution Router
 
 Testing coverage:
-  D-1  Routing based on S0 capabilities.tools
-  D-2  tools:true + MK governance → S5
-  D-3  tools:true + no MK governance → S2 (fail closed)
-  D-4  tools:false → S2, no running instance → error
+  D-1  Routing based on S0 worker_capable (the one source, F152-15)
+  D-2  worker_capable + MK governance → S5
+  D-3  worker_capable + no MK governance → S2 (fail closed)
+  D-4  not worker_capable → S2, no running instance → error
   AD-3.7  Worker unavailable = explicit error
   AD-3.8  Thin router: no S5 imports in M2 code
   AD-3.10 Bootstrap separate from governance
@@ -48,7 +48,6 @@ def _ri_worker(**overrides) -> RuntimeInstance:
         registered_at="2026-03-22T00:00:00Z",
         client_id="internal_2",
         endpoint="http://127.0.0.1:8001",
-        capabilities='{"openai_chat": true, "tools": true, "json_mode": true}',
         runtime_status=RUNNING_STATUS,
         model_display_name="Qwen3-8B-NVFP4",
         worker_capable=True,
@@ -72,7 +71,6 @@ def _ri_chat_only(**overrides) -> RuntimeInstance:
         last_updated="2026-03-22T00:00:00Z",
         registered_at="2026-03-22T00:00:00Z",
         client_id="internal_2",
-        capabilities='{"openai_chat": true, "tools": false}',
         runtime_status=RUNNING_STATUS,
         model_display_name="Qwen2.5-32B (Ollama)",
         worker_capable=False,
@@ -350,6 +348,24 @@ class TestExecuteEndpoint:
         call_kwargs = mock_fwd.call_args
         bundle = call_kwargs.kwargs.get("bundle")
         assert bundle["profile"]["max_tokens"] == 32768  # capped at context_limit
+
+    @patch("Gepetto.M2.service.forward_to_s5")
+    @patch("Gepetto.M2.service.decide_route")
+    def test_an_omitted_max_tokens_keeps_the_profile_default(self, mock_decide, mock_fwd, client):
+        """BL-157 AP-4-pre: the Worker rule is unchanged. The bundle carries the
+        profile's `default_max_tokens` (8192) and a request without max_tokens
+        leaves it as it is."""
+        mock_decide.return_value = decide_route(
+            _ri_worker(default_max_tokens=8192), WORKER_POLICY, s5_online=True, worker_tools=_tools)
+        assert mock_decide.return_value.bundle["profile"]["max_tokens"] == 8192
+        mock_fwd.return_value = {"termination": "final_answer"}
+
+        resp = client.post("/execute", json={
+            "message": "test", "runtime": "vllm", "model_id": "nvidia/Qwen3-8B-NVFP4",
+            "correlation_id": CANON,
+        })
+        assert resp.status_code == 200
+        assert mock_fwd.call_args.kwargs.get("bundle")["profile"]["max_tokens"] == 8192
 
     @patch("Gepetto.M2.service.forward_to_s5")
     @patch("Gepetto.M2.service.decide_route")

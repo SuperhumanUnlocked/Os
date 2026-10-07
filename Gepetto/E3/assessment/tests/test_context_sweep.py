@@ -419,9 +419,8 @@ def test_an_oom_at_the_lowest_band_is_still_only_a_band_result(tmp_path):
 
 
 def test_a_sweep_never_produces_a_readiness_verdict(tmp_path):
-    """RUNTIME_INELIGIBLE is a CR2 verdict and is never derived from a sweep."""
-    from Gepetto.E3.assessment.records import RejectionCause
-
+    """RUNTIME_INELIGIBLE was a CR2 verdict of the retired V1 record (BL-157 AP-2)
+    and is never derived from a sweep."""
     observation = sweep(
         tmp_path,
         ladder(("b0", 0), ("b1", 5)),
@@ -432,7 +431,7 @@ def test_a_sweep_never_produces_a_readiness_verdict(tmp_path):
     )
     exported = observation.to_dict()
     # No verdict value anywhere, and no field that could hold one.
-    assert RejectionCause.RUNTIME_INELIGIBLE.value not in json.dumps(exported)
+    assert "runtime_ineligible" not in json.dumps(exported)
     for forbidden in ("tier", "rejection_cause", "readiness", "verdict"):
         assert forbidden not in exported
         assert all(forbidden not in band for band in exported["bands"])

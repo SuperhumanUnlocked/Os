@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import ast
 import asyncio
-import json
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
@@ -160,10 +159,6 @@ class TestTheDeviceReadingPathsCannotReachTheNetwork:
 
 PROFILE = "vllm-gate"
 CONTAINER = "vllm_gate"
-CAPABILITIES = json.dumps({
-    "openai_chat": True, "openai_models": True,
-    "tools": False, "json_mode": False,
-})
 
 
 def _store(tmp_path, *, profile_id=PROFILE, generatable_row=True, **over):
@@ -178,7 +173,7 @@ def _store(tmp_path, *, profile_id=PROFILE, generatable_row=True, **over):
         health_url="http://127.0.0.1:8001/health",
         container_name=CONTAINER, start_script=f"{CONTAINER}_start.sh",
         stop_script="vllm_stop.sh", context_ui_max=32768,
-        capabilities=CAPABILITIES, model_display_name="Test",
+        model_display_name="Test",
         warmup_timeout_sec=1, runtime_status="OFF",
     )
     if generatable_row:
@@ -357,7 +352,6 @@ class TestTheInTaskGate:
             health_url="http://127.0.0.1:8103/health",
             start_script="trt_qwen30b_start.sh",
             stop_script="trt_stop.sh",
-            capabilities=CAPABILITIES,
             model_display_name="Qwen3 30B",
             warmup_timeout_sec=1,
             runtime_status="OFF",

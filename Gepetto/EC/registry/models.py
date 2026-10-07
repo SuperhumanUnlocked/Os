@@ -1,6 +1,6 @@
 """
 S0 Registry Data Models — the unified RuntimeInstance dataclass for the
-runtime_instances table (55 columns).
+runtime_instances table (54 columns).
 
 Lifecycle states (canonical): OFF, LOADING, RUNNING, ERROR.
 Lowercase values are forbidden.
@@ -11,12 +11,47 @@ import json
 from dataclasses import dataclass
 from typing import Any, Optional
 
+#: Image repositories whose runtime family has a short operator name. Any
+#: other repository is shown as itself (a local build such as `bl052/vllm`
+#: must not read like the upstream release it was built from).
+_RUNTIME_FAMILY_BY_REPOSITORY = (
+    ("nvcr.io/nvidia/tensorrt-llm/release", "TRT-LLM"),
+    ("nvcr.io/nvidia/vllm", "vLLM"),
+    ("vllm/vllm-openai", "vLLM (upstream)"),
+)
+RELEASE_UNKNOWN = "release unknown"
 
-class RegistrySemanticError(ValueError):
-    """Named sanitized failure for invalid Registry-owned semantic fields."""
 
-    def __init__(self, field: str, reason: str) -> None:
-        super().__init__(f"REGISTRY_SEMANTIC_ERROR[{field}]: {reason}")
+def runtime_release(container_image: Optional[str]) -> str:
+    """The runtime release a Registry image reference states, or why not.
+
+    Derived ONLY from the stored reference, never from a table of known
+    digests or a typed label (BL-157 AP-4-pre):
+
+    - `repo:tag` -> `<family> <tag>` (the tag is what docker resolves);
+    - `repo:tag@sha256:...` -> `<family> <tag>`; the digest stays the binding
+      launch identity, the tag is the release it was pinned from;
+    - `repo@sha256:...` -> `release unknown (<repo>@sha256:<12 hex>)`: a bare
+      digest names an image but no release, and none is guessed;
+    - nothing stored -> `release unknown`.
+
+    The tag is shown verbatim (`26.09-py3`, `1.3.0rc25.dev2026081200`):
+    two builds that differ only in a suffix are two images an operator must
+    be able to tell apart before deleting one.
+    """
+    reference = (container_image or "").strip()
+    if not reference:
+        return RELEASE_UNKNOWN
+    name, _, digest = reference.partition("@")
+    repository, tag = name, ""
+    if ":" in name.rsplit("/", 1)[-1]:
+        repository, _, tag = name.rpartition(":")
+    family = next((label for repo, label in _RUNTIME_FAMILY_BY_REPOSITORY if repository == repo), repository)
+    if tag:
+        return f"{family} {tag}"
+    if digest:
+        return f"{RELEASE_UNKNOWN} ({repository}@{digest[:19]})"
+    return f"{RELEASE_UNKNOWN} ({repository}, no tag)"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -27,7 +62,7 @@ class RuntimeInstance:
     happen at the SQL layer (see RegistryStore.update_status), the dataclass
     is a read-only snapshot of DB state.
 
-    Field count matches runtime_instances live schema (55 columns);
+    Field count matches runtime_instances live schema (54 columns);
     asserted against store._INSTANCE_COLUMNS by the intake writability test.
     """
 
@@ -62,8 +97,10 @@ class RuntimeInstance:
     # migration 011 once it had no reader left. Downstream
     # DTOs that still carry the NAME -- Router ProfileConfig.max_seq_len,
     # M2 UnifiedProfileDTO.max_seq_len -- are fed from context_ui_max and
-    # are UI contracts, not this table's.
-    capabilities: str = "{}"                # JSON string
+    # are UI contracts, not this table's. `capabilities` (a JSON object of
+    # four boolean flags) stood here until migration 013 dropped it
+    # (BL-157 AP-5, F157-05): `worker_capable` is the one worker-eligibility
+    # fact since F152-15, and nothing read the flags any more.
     worker_capable: bool = False
 
     # --- Canonical launch schema (migration 010) ----------------------
@@ -137,26 +174,6 @@ class RuntimeInstance:
     created_at: Optional[str] = None
 
     @property
-    def capabilities_dict(self) -> dict[str, Any]:
-        """Return Registry-owned capability flags as a validated mapping."""
-        if not self.capabilities:
-            return {}
-        try:
-            value = json.loads(self.capabilities)
-        except (json.JSONDecodeError, TypeError):
-            raise RegistrySemanticError(
-                "capabilities", "must be a JSON object of boolean flags"
-            ) from None
-        if not isinstance(value, dict) or any(
-            not isinstance(key, str) or not isinstance(flag, bool)
-            for key, flag in value.items()
-        ):
-            raise RegistrySemanticError(
-                "capabilities", "must be a JSON object of boolean flags"
-            )
-        return value
-
-    @property
     def cli_flags_dict(self) -> dict[str, Any]:
         """Parse cli_flags JSON to dict. Empty string treated as {}."""
         return json.loads(self.cli_flags) if self.cli_flags else {}
@@ -170,6 +187,11 @@ class RuntimeInstance:
     def kv_cache_dtype_allowed_list(self) -> list[str]:
         """Parse kv_cache_dtype_allowed JSON array to list. Empty string → []."""
         return json.loads(self.kv_cache_dtype_allowed) if self.kv_cache_dtype_allowed else []
+
+    @property
+    def runtime_release(self) -> str:
+        """The release the stored `container_image` states (`runtime_release`)."""
+        return runtime_release(self.container_image)
 
     @property
     def profile_display(self) -> str:

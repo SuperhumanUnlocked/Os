@@ -647,7 +647,7 @@ class TestEdgeCases:
             main(["--db", str(store.db_path), "bogus-command"])
 
     def test_export_then_import_preserves_all_fields(self, store, tmp_path):
-        """Round-trip preserves the new schema fields (sedcard, capabilities)."""
+        """Round-trip preserves the new schema fields (sedcard, worker flags)."""
         rich_inst = _make_instance(
             runtime_profile_id="rich1",
             model_family="Qwen3",

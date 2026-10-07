@@ -195,6 +195,29 @@ class TestProductiveCompositionWiresIt:
         # From the governance DbSpec, not a hand-built repo-relative path.
         assert seen == [cli_mod.DEFAULT_DB_REGISTRY["governance"].db_path]
 
+    def test_an_injected_governance_db_is_the_only_one_opened(self, tmp_path, monkeypatch):
+        """BL-157 AP-4-pre (F3): `--governance-db` replaces the DbSpec path for
+        the command, so a write validated on a Registry COPY checks its client
+        against a governance copy and never reads the live MK database."""
+        seen: list = []
+
+        def fake_mk(path):
+            seen.append(path)
+            return _MK(_ACTIVE)
+
+        monkeypatch.setattr(cli_mod, "MKStore", fake_mk)
+        db = tmp_path / "registry.db"
+        apply_registry_migrations(db)
+        copy = tmp_path / "governance-copy.db"
+        args = cli_mod.build_parser().parse_args([
+            "--db", str(db), "--governance-db", str(copy),
+            "add-instance", "vllm-test-0", "model-0", "vllm",
+            "--device", "spark", "--client-id", _ACTIVE.client_id,
+        ])
+        assert cli_mod.cmd_add_instance(args) == 0
+        assert seen == [copy]
+        assert cli_mod.build_parser().parse_args(["list"]).governance_db is None
+
     def test_add_instance_command_reports_an_fk_refusal_as_exit_2(
         self, tmp_path, monkeypatch, capsys
     ):

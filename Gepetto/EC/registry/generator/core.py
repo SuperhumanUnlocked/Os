@@ -29,6 +29,7 @@ All-or-nothing write:
 from __future__ import annotations
 
 import logging
+import shutil
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -483,6 +484,55 @@ def _specs_dir(path: Path):
         spec_loader.SPECS_DIR = original
 
 
+#: The one message a run without a docker CLI logs (F157-07). Module-level so
+#: a test can assert the exact text an operator reads.
+DOCKER_CLI_UNAVAILABLE = (
+    "generator: docker CLI %r is not available on this host; the resolver's "
+    "local image-digest lookup (capability filter) is skipped for every Spec "
+    "in this run. Generated profiles do not depend on it."
+)
+
+
+@contextmanager
+def _local_image_probe():
+    """Run the Agent resolver with or without its local docker image lookup.
+
+    ``resolve`` asks ``DockerInspector.image_identity`` for the local digest of
+    each Spec's image (Step 8.5, the capability filter). On a host without a
+    docker CLI -- the MainHost, where docker lives inside WSL -- every image
+    then logged "docker command could not be executed" and "Cannot resolve
+    digest ... (not pulled?)": one CLI fact reported as N image facts, and the
+    second message wrong about its cause.
+
+    The CLI is probed ONCE here. Absent, the run logs ``DOCKER_CLI_UNAVAILABLE``
+    once and the resolver gets an inspector that answers "no digest" without
+    shelling out -- the answer it already reached, minus the misleading
+    per-image noise. Present, nothing is swapped, and an image that is not
+    pulled is still reported per image by the inspector itself, which is the
+    right granularity for that fact. Swapped the same way ``_specs_dir`` swaps
+    the loader's directory: the real resolver runs, not a copy of it.
+    """
+    from Gepetto.EC.device_agents.app.core import resolver
+
+    inspector_cls = resolver.DockerInspector
+    docker_bin = inspector_cls().docker_bin
+    if shutil.which(docker_bin) is not None:
+        yield True
+        return
+
+    logger.warning(DOCKER_CLI_UNAVAILABLE, docker_bin)
+
+    class _NoDockerCli(inspector_cls):
+        def image_identity(self, image_tag: str) -> Optional[str]:
+            return None
+
+    resolver.DockerInspector = _NoDockerCli
+    try:
+        yield False
+    finally:
+        resolver.DockerInspector = inspector_cls
+
+
 def verify_specs(out_dir: Path) -> list[SpecVerification]:
     """Validate every generated Spec against the REAL Device-Agent contract.
 
@@ -502,37 +552,38 @@ def verify_specs(out_dir: Path) -> list[SpecVerification]:
 
     out_dir = Path(out_dir)
     results: list[SpecVerification] = []
-    for path in sorted(out_dir.glob("*.yaml")):
-        if path.name.endswith(NON_SPEC_YAML_SUFFIXES):
-            continue
-        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
-        profile_id = ((raw or {}).get("profile") or {}).get("id", path.stem)
-        try:
-            _validate_spec(raw, profile_id)
-        except Exception as error:  # noqa: BLE001 - reported, never swallowed
+    with _local_image_probe():
+        for path in sorted(out_dir.glob("*.yaml")):
+            if path.name.endswith(NON_SPEC_YAML_SUFFIXES):
+                continue
+            raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+            profile_id = ((raw or {}).get("profile") or {}).get("id", path.stem)
+            try:
+                _validate_spec(raw, profile_id)
+            except Exception as error:  # noqa: BLE001 - reported, never swallowed
+                results.append(SpecVerification(
+                    filename=path.name, profile_id=profile_id, valid=False,
+                    error=f"{type(error).__name__}: {error}",
+                ))
+                continue
+
+            with _specs_dir(out_dir):
+                response = resolve(ResolveRequest(profile_id=profile_id, overrides={}))
+
+            if not response.validated or response.effective_launch is None:
+                detail = "; ".join(
+                    f"{e.code}[{e.field}]: {e.message}" for e in response.errors
+                ) or "resolver returned no effective launch"
+                results.append(SpecVerification(
+                    filename=path.name, profile_id=profile_id, valid=False,
+                    error=f"resolver rejected: {detail}",
+                ))
+                continue
+
+            exec_block = response.effective_launch.exec
             results.append(SpecVerification(
-                filename=path.name, profile_id=profile_id, valid=False,
-                error=f"{type(error).__name__}: {error}",
+                filename=path.name, profile_id=profile_id, valid=True,
+                argv=tuple(exec_block.argv),
+                script_name=exec_block.script_name,
             ))
-            continue
-
-        with _specs_dir(out_dir):
-            response = resolve(ResolveRequest(profile_id=profile_id, overrides={}))
-
-        if not response.validated or response.effective_launch is None:
-            detail = "; ".join(
-                f"{e.code}[{e.field}]: {e.message}" for e in response.errors
-            ) or "resolver returned no effective launch"
-            results.append(SpecVerification(
-                filename=path.name, profile_id=profile_id, valid=False,
-                error=f"resolver rejected: {detail}",
-            ))
-            continue
-
-        exec_block = response.effective_launch.exec
-        results.append(SpecVerification(
-            filename=path.name, profile_id=profile_id, valid=True,
-            argv=tuple(exec_block.argv),
-            script_name=exec_block.script_name,
-        ))
     return results

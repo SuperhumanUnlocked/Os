@@ -36,9 +36,9 @@ KEEP, or the reshaping ruled for the Family -- RECLASSIFY already applied, SPLIT
 and NARROW owed by AP-3. It is not a planner input.
 
 
-109 Families over 403 members and 14 owner boundaries.
+109 Families over 404 members and 14 owner boundaries.
 
-Catalog digest (map context): `sha256:0437c2accda7e9f904eb0dde9a60a7e690ea90fa604f95bf80a14cf12610a5b8`
+Catalog digest (map context): `sha256:323a6ad0e8b6436e21b05caaf12325ef52b593725bc814befcb90b2098eef964`
 
 
 ### E3 — boundary incomplete

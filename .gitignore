@@ -156,6 +156,10 @@ Gepetto/MK/governance/data/*.db-*
 # BL-062 AP-3.5: machine-local topology (values); paired *.template.json stays tracked
 Gepetto/MK/governance/config/client_topology.local.json
 
+# Assessment store (BL-157 AP-1): the canonical assessment.db, its WAL
+# sidecars, snapshots, recovery breaker and preserved copies -- all live state.
+Gepetto/E3/assessment/data/
+
 # Access Service / File Service (Phase 2.20: EC/file_service)
 Gepetto/EC/file_service/data/
 Gepetto/EC/file_service/config/claude_desktop_mcp.json
@@ -191,10 +195,11 @@ tools/bin/*.zip
 tools/bin/posix_sh/
 
 # ============================================
-# BL-134 AP-7/2: the model ledger is a RENDERED VIEW, never truth.
+# BL-157 AP-2: the V1 qualification files are a FROZEN ARCHIVE.
 # ============================================
-# `baseline/qualification_store_v1.jsonl` is the sole truth and IS tracked.
-# MODEL_LEDGER.md is regenerated whole from it by
-# `python -m Gepetto.E3.assessment.qualification_store ledger`, so committing it
-# would create a second copy that can disagree with the store and win a review.
+# `baseline/qualification_store_v1.jsonl` and `baseline/assessment_baseline_v1.jsonl`
+# stay tracked and byte-identical; no code reads them. Current truth is the
+# Assessment store (`data/assessment.db`, see the block above). The V1 ledger
+# renderer is retired; a MODEL_LEDGER.md left over from it is a stale local view
+# and stays ignored so it can never be committed as if it were truth.
 Gepetto/E3/assessment/baseline/MODEL_LEDGER.md

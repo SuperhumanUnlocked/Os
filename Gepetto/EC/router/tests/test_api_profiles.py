@@ -11,7 +11,6 @@ property of the package rather than a habit of this module.
 
 from __future__ import annotations
 
-import json
 from typing import List
 from unittest.mock import MagicMock
 
@@ -36,10 +35,6 @@ from Gepetto.EC.router.core.runtime_manager import RuntimeManager
 from ._inventory_seam import generatable
 
 AGENT = "http://agent.invalid:8000"
-CAPABILITIES = json.dumps({
-    "openai_chat": True, "openai_models": True,
-    "tools": False, "json_mode": False,
-})
 
 
 class _FakeStore:
@@ -82,7 +77,6 @@ def _make_instance(**overrides) -> RuntimeInstance:
         "start_script": "vllm_qwen3_start.sh",
         "stop_script": "vllm_stop.sh",
         "context_ui_max": 32768,
-        "capabilities": CAPABILITIES,
         "warmup_timeout_sec": 1,
         # The read-only operator ceiling this API is partly about. Pinned to
         # 0.85 rather than the seam's 0.95 because the projection assertions
@@ -222,6 +216,7 @@ def test_get_projects_only_productive_profile_and_status_facts():
         "model_display_name": "Qwen3 8B",
         "container_image": "nvcr.io/nvidia/vllm:26.07-py3",
         "runtime_version": "0.11.0",
+        "runtime_release": "vLLM 26.07-py3",
         "worker_capable": True,
         "kv_cache_budget_ui_max": 0.85,
         "runtime_status": "RUNNING",
@@ -436,15 +431,17 @@ class TestStateAndReasonOnTheWire:
     def test_not_generatable_when_the_row_generates_but_will_not_project(self):
         """The other half of AC4: unprojectable is also NOT_GENERATABLE.
 
-        `capabilities` is a column the emitter never reads and the Router
-        cannot project without — so this row passes `check_generatable` and
-        still cannot become a `ProfileConfig`. It stays listed, carrying the
-        PROJECTION's own error code beside the reason, which is the half of
-        AC4 a generator refusal would otherwise hide.
+        A `context_ui_max` of 0 is present, so the emitter's required-field
+        check passes and `check_generatable` agrees, but the Router refuses to
+        project a context ceiling below 1 -- so this row still cannot become a
+        `ProfileConfig`. It stays listed, carrying the PROJECTION's own error
+        code beside the reason, which is the half of AC4 a generator refusal
+        would otherwise hide. (Until BL-157 AP-3B this used a malformed
+        `capabilities` value; that column is no longer projected, F152-15.)
         """
         row = self._one(
             reader=lambda i: _CountingReader(_reported()),
-            capabilities="not-json",
+            context_ui_max=0,
         )
         assert row["profile_id"] == self.PID
         assert row["deploy_state"] == DeployState.NOT_GENERATABLE.value
@@ -452,7 +449,7 @@ class TestStateAndReasonOnTheWire:
             row["deploy_reason"]["code"]
             == DeployReason.PROFILE_NOT_PROJECTABLE.value
         )
-        assert row["deploy_reason"]["field"] == "capabilities"
+        assert row["deploy_reason"]["field"] == "context_ui_max"
         assert (
             row["deploy_reason"]["source_code"]
             == "REGISTRY_PROFILE_PROJECTION_ERROR"
@@ -553,7 +550,7 @@ class TestTheTwoProfileListsStaySeparate:
     def test_a_row_the_manager_refuses_to_project_is_still_listed(self):
         good = _make_instance(runtime_profile_id="vllm-good")
         bad = _make_instance(
-            runtime_profile_id="vllm-bad", capabilities="not-json",
+            runtime_profile_id="vllm-bad", context_ui_max=0,
         )
         store, manager = _wire([good, bad], _CountingReader(_reported()))
 

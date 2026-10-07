@@ -6,9 +6,19 @@ import pytest
 
 from Gepetto.E3.assessment import method_v2_runner as runner
 from Gepetto.E3.assessment import method_v2_summary as summary
+from Gepetto.E3.assessment import subject_probe
 from Gepetto.E3.assessment.contracts import AssessmentResult, ContractError
 from Gepetto.E3.assessment.execution import AssessmentExecutionError, ExecutionDeadline
 from Gepetto.E3.assessment.tests.test_metrics import subject
+
+
+@pytest.fixture(autouse=True)
+def offline_subject_probe(monkeypatch):
+    """No Subject server exists in tests: the run-start probe fails, as a reason."""
+    def offline(url, **kwargs):
+        raise OSError(f"offline test: {url}")
+
+    monkeypatch.setattr(subject_probe, "_get_json", offline)
 
 
 class Clock:
@@ -246,71 +256,28 @@ def test_summary_replace_failure_is_atomic(tmp_path, monkeypatch):
     assert not list(tmp_path.glob("*.tmp"))
 
 
-def test_shared_config_semantics_and_unknown_assessment_only():
-    data = subject().to_dict()
-    data.pop("subject_identity")
-    data.pop("schema_version")
-    from Gepetto.E3.assessment.contracts import AssessmentSubject
-    data["tool_parser"] = {"name": "invented"}
-    with pytest.raises(ValueError):
-        summary.deployable_config(AssessmentSubject.create(**data))
-    data["tool_parser"] = None
-    data["effective_launch_parameters"] = {"unknown": 7, "max_model_len": 40960}
-    config = summary.deployable_config(AssessmentSubject.create(**data))
-    assert "context_max_technical" not in config["ec_shared"]
-    assert config["assessment_only"]["effective_launch_parameters"]["unknown"] == 7
-
-
-@pytest.mark.parametrize("quantization", [
-    "nvfp4-pack-quantized (compressed-tensors)",
-    "mixed-precision (compressed-tensors): NVFP4 MLP, FP8 attention + lm_head",
-    "modelopt MIXED_PRECISION + compressed-tensors; kv_cache_quant_algo FP8",
-    "MODELopt_nvfp4", " modelopt_nvfp4 ", "NVFP4", "unknown scheme",
-])
-def test_descriptive_quantization_stays_assessment_only(quantization):
-    from Gepetto.E3.assessment.contracts import AssessmentSubject
-
-    data = subject().to_dict()
-    values = {key: value for key, value in data.items() if key not in {"schema_version", "subject_identity"}}
-    values["quantization"] = quantization
-    frozen = AssessmentSubject.create(**values)
-    original = frozen.to_dict()
-    projected = summary.deployable_config(frozen)
-    assert "quantization" not in projected["ec_shared"]
-    assert projected["assessment_only"] == original
-    assert frozen.to_dict() == original
-
-
 @pytest.mark.parametrize("quantization", [None, "mxfp4", "modelopt_fp4", "modelopt_nvfp4",
                                           "fp8_checkpoint", "compressed_tensors_nvfp4"])
 def test_canonical_or_null_quantization_projects_unchanged(quantization):
+    """The EC projection keeps a canonical (or absent) quantization verbatim.
+
+    Exercises both Registry surfaces the projection consumes: the launch
+    vocabulary decides canonical, EC's typed write model accepts the payload.
+    Full projection coverage is `test_ec_projection.py`.
+    """
     from Gepetto.E3.assessment.contracts import AssessmentSubject
     from Gepetto.EC.registry.tooling import InstanceWriteModel
 
     values = subject().to_dict()
     values.pop("schema_version")
     values.pop("subject_identity")
-    values["quantization"] = quantization
+    values.update(quantization=quantization, sampling_parameters={"temperature": 0.0, "max_tokens": 64})
     frozen = AssessmentSubject.create(**values)
     original = frozen.to_dict()
-    projected = summary.deployable_config(frozen)
-    assert "quantization" in projected["ec_shared"]
-    assert projected["ec_shared"]["quantization"] == quantization
-    InstanceWriteModel.model_validate(projected["ec_shared"], strict=True)
-    assert projected["assessment_only"] == original == frozen.to_dict()
-
-
-def test_descriptive_quantization_does_not_bypass_other_shared_validation():
-    from Gepetto.E3.assessment.contracts import AssessmentSubject
-
-    values = subject().to_dict()
-    values.pop("schema_version")
-    values.pop("subject_identity")
-    values.update(quantization="descriptive only", tool_parser={"name": "invented"})
-    frozen = AssessmentSubject.create(**values)
-    original = frozen.to_dict()
-    with pytest.raises(ValueError, match="tool_parser"):
-        summary.deployable_config(frozen)
+    projected = summary.project_ec_intake(frozen, {"client_id": "spark"})
+    assert projected.get("quantization") == quantization
+    assert ("quantization" in projected) is (quantization is not None)
+    InstanceWriteModel.model_validate(projected, strict=True)
     assert frozen.to_dict() == original
 
 

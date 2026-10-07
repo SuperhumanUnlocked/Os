@@ -22,11 +22,13 @@ import pytest
 import yaml
 
 import Gepetto.EC.registry.generator.vllm  # noqa: F401 - registers the emitter
+from Gepetto.EC.device_agents.app.core import resolver as agent_resolver
 from Gepetto.EC.registry.generator import (
     GenerationError,
     generate_client_release,
     verify_specs,
 )
+from Gepetto.EC.registry.generator.core import DOCKER_CLI_UNAVAILABLE
 from Gepetto.EC.registry.generator.vllm import QUANTIZATION_FLAG, build_start_script
 from Gepetto.EC.registry.models import RuntimeInstance
 
@@ -193,8 +195,10 @@ class TestRefusal:
         assert result.refusals[0].code == "EMITTER_REFUSED"
 
     def test_unknown_quantization_token_refuses(self, tmp_path):
+        """A token outside the lookup still refuses. Intake never lets a
+        non-canonical token reach a row, so this guards the emitter alone."""
         result = generate_client_release(
-            [_row(quantization="compressed_tensors_nvfp4")], tmp_path,
+            [_row(quantization="invented_quantization")], tmp_path,
         )
         assert not result.ok
         assert "no evidenced vLLM flag projection" in result.refusals[0].detail
@@ -286,7 +290,7 @@ class TestStartScript:
         modelopt_fp4 projects to itself. No rule derives one from the other."""
         assert expected in build_start_script(_row(quantization=token))
 
-    @pytest.mark.parametrize("token", ["mxfp4", "fp8_checkpoint"])
+    @pytest.mark.parametrize("token", ["mxfp4", "fp8_checkpoint", "compressed_tensors_nvfp4"])
     def test_self_describing_quantization_emits_no_flag(self, token):
         assert "--quantization" not in build_start_script(_row(quantization=token))
 
@@ -479,3 +483,124 @@ class TestVerifySpecs:
         checks = verify_specs(tmp_path)
         assert len(checks) == 2
         assert all(c.valid for c in checks), [c.error for c in checks]
+
+
+class TestRuntimeFlagArgvRoundtrip:
+    """BL-157 AP-3B: every non-boolean `cli_flags.runtime` value reaches the
+    runtime as exactly the one argv element the row states.
+
+    Proven by EXECUTING the generated serve line's argument expansion, not by
+    comparing strings: `vllm` is replaced by a shell function that prints each
+    argument it receives, NUL-separated, and the received argv is compared with
+    the row. Stdin, raw bytes, for the reasons in the shell-validity test above.
+    """
+
+    VALUES = {
+        "spaced": "two words",
+        "quoted": "it's \"quoted\"",
+        "dollar": "$HOME `id` $(id)",
+        "backslash": r"C:\path\to\x \n",
+        "speculative_config": '{"draft":{"tensor_parallel_size":1},"method":"mtp","num_speculative_tokens":3}',
+        "glob": "*.json ?",
+        "number": 4,
+        "fraction": 0.9,
+    }
+
+    @pytest.mark.skipif(shutil.which("bash") is None, reason="bash unavailable")
+    def test_the_executed_argv_equals_the_row(self):
+        flags = json.dumps({"runtime": {**self.VALUES, "enable_auto_tool_choice": True}})
+        script = build_start_script(_row(cli_flags=flags))
+        serve = script[script.index("vllm serve"):].split("\n\n", 1)[0]
+        probe = (
+            "set -e\n"
+            "vllm() { for a in \"$@\"; do printf '%s\\0' \"$a\"; done; }\n"
+            "KV_CACHE_BUDGET=0.85 MAX_CONTEXT=40960 KV_CACHE_DTYPE=fp8\n"
+            f"{serve}\n"
+        )
+        proc = subprocess.run([shutil.which("bash")], input=probe.encode("utf-8"), capture_output=True)
+        assert proc.returncode == 0, proc.stderr.decode()
+        argv = proc.stdout.decode("utf-8").split("\0")[:-1]
+        assert argv[0] == "serve"
+        for name, value in self.VALUES.items():
+            flag = "--" + name.replace("_", "-")
+            assert argv[argv.index(flag) + 1] == str(value), flag
+        # A true boolean stays a bare flag: the next element is another flag.
+        position = argv.index("--enable-auto-tool-choice")
+        assert position == len(argv) - 1 or argv[position + 1].startswith("--")
+        assert json.loads(argv[argv.index("--speculative-config") + 1])["num_speculative_tokens"] == 3
+
+    def test_a_plain_token_renders_unquoted_as_before(self):
+        flags = json.dumps({"runtime": {"max_num_seqs": 4, "load_format": "auto", "gpu_util": 0.9}})
+        script = build_start_script(_row(cli_flags=flags))
+        assert "--max-num-seqs 4" in script and "--load-format auto" in script and "--gpu-util 0.9" in script
+
+
+# =====================================================================
+# F157-07: "no docker CLI" is one run fact, "image not pulled" an image fact
+# =====================================================================
+
+class TestDockerCliAvailability:
+
+    def _two_spec_release(self, tmp_path) -> Path:
+        generate_client_release([
+            _row(),
+            _row(runtime_profile_id="vllm-other", container_name="vllm_other",
+                 container_image="bl052/vllm:26.08-other", port=8102,
+                 served_model_name="bl052-other"),
+        ], tmp_path)
+        return tmp_path
+
+    def _messages(self, caplog) -> list[str]:
+        return [record.getMessage() for record in caplog.records]
+
+    def test_no_docker_cli_is_reported_once_per_run_not_per_image(
+        self, tmp_path, monkeypatch, caplog,
+    ):
+        """The MainHost case: docker lives in WSL, not on the Windows PATH."""
+        out = self._two_spec_release(tmp_path)
+        monkeypatch.setattr(shutil, "which", lambda name, *a, **k: None)
+        original = agent_resolver.DockerInspector
+
+        with caplog.at_level("DEBUG"):
+            checks = verify_specs(out)
+
+        assert [c.valid for c in checks] == [True, True]
+        messages = self._messages(caplog)
+        assert messages.count(DOCKER_CLI_UNAVAILABLE % "docker") == 1
+        assert not [m for m in messages if "could not be executed" in m]
+        assert not [m for m in messages if "Cannot resolve digest" in m]
+        assert agent_resolver.DockerInspector is original, "the swap is scoped to the run"
+
+    def test_an_image_not_present_locally_is_still_reported_per_image(
+        self, tmp_path, monkeypatch, caplog,
+    ):
+        """With a docker CLI the probe swaps nothing: an image docker does not
+        have is the inspector's own per-image answer, and stays so."""
+        out = self._two_spec_release(tmp_path)
+        monkeypatch.setattr(shutil, "which", lambda name, *a, **k: "/usr/bin/" + name)
+        issued: list[list[str]] = []
+
+        def runner(cmd, **kwargs):
+            issued.append(cmd)
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="No such image")
+
+        real = agent_resolver.DockerInspector
+
+        class _ImageAbsent(real):
+            def __init__(self, *args, **kwargs):
+                kwargs.setdefault("runner", runner)
+                super().__init__(*args, **kwargs)
+
+        monkeypatch.setattr(agent_resolver, "DockerInspector", _ImageAbsent)
+
+        with caplog.at_level("DEBUG"):
+            checks = verify_specs(out)
+
+        assert [c.valid for c in checks] == [True, True]
+        messages = self._messages(caplog)
+        assert not [m for m in messages if "is not available on this host" in m]
+        not_pulled = sorted(m for m in messages if "Cannot resolve digest" in m)
+        assert len(not_pulled) == 2
+        assert "bl052/vllm:26.07-xgrammar0.2.1" in not_pulled[0] + not_pulled[1]
+        assert "bl052/vllm:26.08-other" in not_pulled[0] + not_pulled[1]
+        assert issued, "non-vacuity: docker was really asked"

@@ -40,6 +40,11 @@ logger = logging.getLogger(__name__)
 # Safety margin in tokens — reserved for framing overhead, special tokens, etc.
 _TRUNCATION_SAFETY_MARGIN = 256
 
+# resolve-preview degraded code for the Agent's "no Spec for this profile"
+# answer (F157-06). Distinct from AGENT_ERROR, which stays every other Agent
+# HTTP error.
+AGENT_SPEC_NOT_FOUND = "AGENT_SPEC_NOT_FOUND"
+
 
 def _estimate_tokens(content) -> int:
     """
@@ -159,12 +164,7 @@ async def get_profiles():
             display=p.display,
             model_name=p.model_name,
             max_seq_len=p.max_seq_len,
-            capabilities={
-                "openai_chat": p.capabilities.openai_chat,
-                "openai_models": p.capabilities.openai_models,
-                "tools": p.capabilities.tools,
-                "json_mode": p.capabilities.json_mode
-            }
+            worker_capable=p.worker_capable,
         ))
     
     return HeavyProfilesResponse(profiles=profiles)
@@ -452,6 +452,12 @@ async def resolve_preview(request: HeavyLoadRequest):
     - error: connection error message
     
     UI should show "degraded" state when agent_down=true.
+
+    Degraded error codes (`errors[0].code`):
+    - AGENT_DOWN: the Agent could not be reached
+    - AGENT_SPEC_NOT_FOUND: the Agent answered that the device holds no Spec
+      for this profile (F157-06)
+    - AGENT_ERROR: any other Agent HTTP error
     """
     manager = _get_manager()
     
@@ -465,6 +471,13 @@ async def resolve_preview(request: HeavyLoadRequest):
     elif result.agent_down:
         return HeavyResolvePreviewResponse.degraded(
             status="agent_down", code="AGENT_DOWN", message=result.error,
+        )
+    elif result.spec_missing:
+        # F157-06: the Agent answered, and its answer is "no Spec here" --
+        # a deploy-state fact, not an Agent fault. Same `agent_error` status
+        # (the UI renders the message, not the code), its own code.
+        return HeavyResolvePreviewResponse.degraded(
+            status="agent_error", code=AGENT_SPEC_NOT_FOUND, message=result.error,
         )
     else:
         return HeavyResolvePreviewResponse.degraded(
@@ -502,11 +515,14 @@ async def chat(request: HeavyChatRequest):
         )
     
     effective_max_seq = manager.get_effective_max_seq_len() or profile.max_seq_len
-    logger.debug(f"Truncation budget: effective_max_seq={effective_max_seq}, max_tokens={request.max_tokens}")
+    # Sent value > profile `default_max_tokens` > fallback, resolved once: the
+    # context-fit budget below and the runtime call use the same number.
+    max_tokens = request.effective_max_tokens(profile.default_max_tokens)
+    logger.debug(f"Truncation budget: effective_max_seq={effective_max_seq}, max_tokens={max_tokens}")
     truncated_messages, dropped_count = _truncate_messages(
         messages=request.messages,
         max_seq_len=effective_max_seq,
-        max_tokens=request.max_tokens,
+        max_tokens=max_tokens,
     )
     
     try:
@@ -516,8 +532,10 @@ async def chat(request: HeavyChatRequest):
                 json={
                     "model": profile.model_name,
                     "messages": truncated_messages,
-                    "temperature": request.temperature,
-                    "max_tokens": request.max_tokens
+                    "temperature": request.effective_temperature(
+                        profile.default_temperature
+                    ),
+                    "max_tokens": max_tokens
                 }
             )
         

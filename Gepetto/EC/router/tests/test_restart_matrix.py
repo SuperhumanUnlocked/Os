@@ -56,9 +56,6 @@ CLOSED_AGENT_URL = "http://127.0.0.1:1"
 # sentinel rather than by whether the clock ticked between two fast writes.
 SEEDED_SINCE = "2020-01-01T00:00:00+00:00"
 
-_CAPABILITIES = json.dumps({
-    "openai_chat": True, "openai_models": True, "tools": True, "json_mode": True,
-})
 
 # A warmup body the real `_health.warmup` accepts: it succeeds iff
 # content / reasoning_content / reasoning is not None (_health.py:186-190).
@@ -382,7 +379,6 @@ def _registry(tmp_path: Path, base_url: str, rows) -> RegistryStore:
             start_script="vllm_start.sh",
             stop_script="vllm_stop.sh",
             context_ui_max=32768,
-            capabilities=_CAPABILITIES,
             model_display_name="Restart Test",
             warmup_prompt="Hi",
             warmup_max_tokens=8,

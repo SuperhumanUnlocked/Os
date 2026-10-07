@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import ast
 import asyncio
-import json
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
@@ -27,9 +26,6 @@ from Gepetto.EC.router.core.runtime_manager import RuntimeManager
 from ._inventory_seam import deployed_reader, generatable
 
 _MANAGER = "Gepetto.EC.router.core.runtime_manager"
-_CAPABILITIES = json.dumps({
-    "openai_chat": True, "openai_models": True, "tools": True, "json_mode": True,
-})
 ID_A = "3f2a" + "0" * 60
 ID_B = "9c71" + "1" * 60
 PROFILE = "vllm-real"
@@ -89,7 +85,7 @@ def _store(tmp_path, rows=((PROFILE, "OFF", {}),)):
             endpoint="http://127.0.0.1:8001",
             health_url="http://127.0.0.1:8001/health",
             context_ui_max=32768,
-            capabilities=_CAPABILITIES, model_display_name="Test",
+            model_display_name="Test",
             warmup_timeout_sec=1, runtime_status="OFF",
             # Complete enough for the vLLM emitter. The row
             # used to carry only what the START path reads, which meant

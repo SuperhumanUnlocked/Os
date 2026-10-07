@@ -1,6 +1,5 @@
 """GET /api/worker/models: filter worker_capable=True AND runtime != 'ollama'; worker_ready = S5 reachability."""
 
-import json
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -33,7 +32,6 @@ def _ri(
         registered_at=TS,
         client_id=client_id,
         endpoint="http://127.0.0.1:8001" if runtime != "ollama" else None,
-        capabilities=json.dumps({"openai_chat": True, "tools": worker_capable}),
         worker_capable=worker_capable,
         worker_status=worker_status,
         default_max_tokens=default_max_tokens,

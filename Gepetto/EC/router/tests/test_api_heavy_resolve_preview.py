@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+import asyncio
+from types import SimpleNamespace
+
+import httpx2
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from Gepetto.EC.router.api import heavy as heavy_module
+from Gepetto.EC.router.core import _agent_helpers
 from Gepetto.EC.router.core._agent_helpers import AgentResolveResult
 from Gepetto.EC.router.dtos.ui import HeavyResolvePreviewResponse
 
@@ -122,3 +127,75 @@ class TestResolvePreviewContract:
         assert body["validated"] is False
         assert body["errors"][0]["code"] == "AGENT_ERROR"
         assert body["errors"][0]["message"] == "Agent HTTP 500"
+
+    def test_spec_missing_has_its_own_code(self):
+        """F157-06: the Agent's "no Spec" answer is classified, not AGENT_ERROR."""
+        resp = _post(AgentResolveResult(
+            ok=False, spec_missing=True,
+            error="Device holds no Spec for profile: vllm-qwen3-8b-fp4",
+        ))
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["status"] == "agent_error"
+        assert body["agent_down"] is False
+        assert body["validated"] is False
+        assert body["errors"] == [{
+            "code": "AGENT_SPEC_NOT_FOUND",
+            "message": "Device holds no Spec for profile: vllm-qwen3-8b-fp4",
+        }]
+        assert heavy_module.AGENT_SPEC_NOT_FOUND == "AGENT_SPEC_NOT_FOUND"
+
+
+# =====================================================================
+# The Agent's HTTP answer -> AgentResolveResult (F157-06)
+# =====================================================================
+
+def _resolve_against(monkeypatch, status: int, body) -> AgentResolveResult:
+    """Run the real `resolve_via_agent` against a scripted Agent answer.
+
+    Only `_agent_helpers`' own view of httpx2 is swapped, for this call, so
+    the rest of the Router keeps the shipped client.
+    """
+    def handler(request):
+        assert request.url.path == "/resolve"
+        return httpx2.Response(status, json=body)
+
+    def client(*args, **kwargs):
+        return httpx2.AsyncClient(*args, transport=httpx2.MockTransport(handler), **kwargs)
+
+    monkeypatch.setattr(_agent_helpers, "httpx2", SimpleNamespace(
+        AsyncClient=client, RequestError=httpx2.RequestError,
+    ))
+    return asyncio.run(_agent_helpers.resolve_via_agent(
+        "http://agent.invalid", "vllm-qwen3-8b-fp4", {},
+    ))
+
+
+class TestAgentAnswerClassification:
+
+    def test_the_agents_no_spec_answer_is_spec_missing(self, monkeypatch):
+        result = _resolve_against(
+            monkeypatch, 404, {"detail": "Profile not found: vllm-qwen3-8b-fp4"},
+        )
+        assert result.ok is False
+        assert result.spec_missing is True
+        assert result.agent_down is False
+        assert "vllm-qwen3-8b-fp4" in result.error
+
+    def test_a_404_without_that_answer_stays_a_generic_agent_error(self, monkeypatch):
+        """An Agent with no /resolve route answers 404 "Not Found": that is not
+        a missing Spec, and calling it one would send the operator to deploy."""
+        result = _resolve_against(monkeypatch, 404, {"detail": "Not Found"})
+        assert (result.ok, result.spec_missing, result.agent_down) == (False, False, False)
+        assert result.error == "Agent error: HTTP 404"
+
+    def test_a_500_stays_a_generic_agent_error(self, monkeypatch):
+        result = _resolve_against(monkeypatch, 500, {"detail": "Internal agent error"})
+        assert (result.ok, result.spec_missing, result.agent_down) == (False, False, False)
+        assert result.error == "Agent error: HTTP 500"
+
+    def test_an_ok_answer_is_unchanged(self, monkeypatch):
+        result = _resolve_against(monkeypatch, 200, {"validated": True})
+        assert result.ok is True
+        assert result.spec_missing is False
+        assert result.payload == {"validated": True}

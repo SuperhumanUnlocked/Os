@@ -70,10 +70,11 @@ def assemble_governance_bundle(
     # (context_limit has no default), which is the intended fail-closed edge.
     effective_context = resolve_context_limit(s0_instance)
 
-    # Semantic capabilities for consumers (not raw S0 dict keys)
-    caps = s0_instance.capabilities_dict
+    # Semantic capabilities for consumers. Worker eligibility has ONE source,
+    # the `worker_capable` column that routing already reads (F152-15); the
+    # retired `capabilities.tools` flag could contradict it.
     semantic_caps = ["chat"]
-    if caps.get("tools"):
+    if s0_instance.worker_capable:
         semantic_caps.append("worker")
 
     profile: dict[str, Any] = {

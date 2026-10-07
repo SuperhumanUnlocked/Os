@@ -31,6 +31,8 @@ class RuntimeClient extends GepettoApiClient {
    * @returns {Promise<Array<object>>} Array of RuntimeProfileDTO. Each
    *   item carries (verified against Gepetto/EC/router/dtos/ui/runtime.py):
    *     profile_id, client_id, runtime, model_id, model_display_name,
+   *     container_image, runtime_version, runtime_release (BL-157 AP-4-pre:
+   *     the release derived from container_image, or "release unknown ..."),
    *     worker_capable, kv_cache_budget_ui_max, runtime_status,
    *     runtime_status_since — and, since BL-152 AP-4, the DEPLOY axis:
    *     deploy_state (NOT_GENERATABLE | UNVERIFIED | NOT_DEPLOYED | STALE |

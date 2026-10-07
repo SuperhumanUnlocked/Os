@@ -6,7 +6,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from Gepetto.EC.router.config.runtimes_schema import (
-    CapabilitiesConfig,
     ProfileConfig,
     WarmupConfig,
 )
@@ -27,9 +26,7 @@ def _profile(max_seq_len=32768):
         stop_script="vllm_stop.sh",
         max_seq_len=max_seq_len,
         warmup=WarmupConfig(prompt="Hi", max_tokens=8, timeout_sec=30),
-        capabilities=CapabilitiesConfig(
-            openai_chat=True, openai_models=True, tools=True, json_mode=True
-        ),
+        worker_capable=True,
     )
 
 
@@ -97,6 +94,37 @@ async def test_agent_unavailable_never_returns_legacy_launch():
         "AGENT_RESOLVE_UNAVAILABLE: qualified launch could not be resolved"
     )
     assert "secret" not in manager.get_status()["last_error"]
+
+
+@pytest.mark.asyncio
+async def test_agent_spec_missing_aborts_with_its_own_code():
+    """F157-06: the device holding no Spec is named as such, not as a rejection."""
+    manager = _manager()
+    with patch(
+        "Gepetto.EC.router.core.runtime_manager._resolve_via_agent",
+        new=AsyncMock(return_value=AgentResolveResult(
+            ok=False, spec_missing=True, error="secret",
+        )),
+    ):
+        result = await manager._resolve_phase(_profile(), {})
+    assert result is manager._ABORT
+    assert manager.get_status()["last_error"] == (
+        "AGENT_RESOLVE_SPEC_NOT_FOUND: device holds no Spec for this profile"
+    )
+
+
+@pytest.mark.asyncio
+async def test_other_agent_errors_still_abort_as_rejected():
+    manager = _manager()
+    with patch(
+        "Gepetto.EC.router.core.runtime_manager._resolve_via_agent",
+        new=AsyncMock(return_value=AgentResolveResult(ok=False, error="Agent error: HTTP 500")),
+    ):
+        result = await manager._resolve_phase(_profile(), {})
+    assert result is manager._ABORT
+    assert manager.get_status()["last_error"] == (
+        "AGENT_RESOLVE_FAILED: qualified launch was rejected"
+    )
 
 
 @pytest.mark.asyncio

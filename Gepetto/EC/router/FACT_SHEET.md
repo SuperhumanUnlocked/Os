@@ -23,19 +23,19 @@
 
 | Endpoint | Method | Purpose | Response |
 |----------|--------|---------|----------|
-| `/api/heavy/profiles` | GET | List Heavy profiles (live from Registry) | `{"profiles": [{"id", "runtime", "display", "model_name", "max_seq_len", "capabilities"}]}` |
+| `/api/heavy/profiles` | GET | List Heavy profiles (live from Registry) | `{"profiles": [{"id", "runtime", "display", "model_name", "max_seq_len", "worker_capable"}]}` (BL-157 AP-3B: the retired `capabilities` dict is gone, F152-15) |
 | `/api/heavy/status` | GET | Lifecycle + control snapshot | `RuntimeStatusUiDTO` — 15 required fields, see Reconciliation |
 | `/api/heavy/load` | POST | Start profile (async, 202) | `HeavyLoadResponse`; 400 unknown profile, 409 refused. A **deploy** refusal's 409 `detail` is an object (see Deploy gate); the three older refusals keep their plain-string details |
 | `/api/heavy/stop` | POST | Stop the canonical target | `HeavyStopResponse{ok, was_running, was_cancelled, reason}`; 409 when no target resolves |
 | `/api/heavy/refresh` | POST | Operator re-reconciliation | `HeavyRefreshResponse{control_state, readiness, attached_profile_id, instance_id, diagnostics}`; 409 when busy |
-| `/api/heavy/resolve-preview` | POST | Preview parameter resolution | `HeavyResolvePreviewResponse` (ok/agent_down/agent_error via `status`, all 200; `effective_launch`/`ui_schema` opaque pass-through) |
-| `/api/heavy/chat` | POST | Chat with Heavy runtime | `{"content", "model", "tokens", "context_trimmed", "messages_dropped"}` |
+| `/api/heavy/resolve-preview` | POST | Preview parameter resolution | `HeavyResolvePreviewResponse` (ok/agent_down/agent_error via `status`, all 200; `effective_launch`/`ui_schema` opaque pass-through). Degraded `errors[0].code`: `AGENT_DOWN` (unreachable), `AGENT_SPEC_NOT_FOUND` (status `agent_error`; the Agent's own 404 `Profile not found` answer — the device holds no Spec for the profile, a deploy-state fact; BL-157 AP-5, F157-06), `AGENT_ERROR` (every other Agent HTTP error, incl. a 404 without that answer). A start (`_resolve_phase`) maps the same answer to `last_error` `AGENT_RESOLVE_SPEC_NOT_FOUND: …` instead of `AGENT_RESOLVE_FAILED` |
+| `/api/heavy/chat` | POST | Chat with Heavy runtime | `{"content", "model", "tokens", "context_trimmed", "messages_dropped"}`. Temperature sent upstream (E-2, `HeavyChatRequest.effective_temperature`): an explicitly sent `temperature` wins, including `0.0` (detected via `model_fields_set`); omitted → the active profile's `default_temperature`; `0.7` only when the profile states none. `max_tokens` follows the same rule (BL-157 AP-4-pre, `HeavyChatRequest.effective_max_tokens`): sent value wins (`model_fields_set`) → the active profile's `default_max_tokens` (`ProfileConfig.default_max_tokens`) → `2048` (`HEAVY_CHAT_FALLBACK_MAX_TOKENS`) only when the profile states none. The resolved value is computed once and used both for the context-fit truncation budget (`max_seq_len − max_tokens − 256`) and in the runtime call |
 
 ### RuntimeLaunch projection endpoints
 
 | Endpoint | Method | Purpose | Response |
 |----------|--------|---------|----------|
-| `/api/profiles` | GET | Read-only productive profile/status projection **+ derived deploy state** | `RuntimeProfileDTO[]`; 503 no store or no manager |
+| `/api/profiles` | GET | Read-only productive profile/status projection **+ derived deploy state** | `RuntimeProfileDTO[]`; 503 no store or no manager. `container_image`/`runtime_version` verbatim (F152-21); since BL-157 AP-4-pre also `runtime_release: str`, derived by EC (`RuntimeInstance.runtime_release`) from the stored image reference only: `repo:tag` or `repo:tag@sha256:…` → `<family> <tag>` (`vLLM 26.07-py3`, `TRT-LLM 1.3.0rc25.dev2026081200`, other repos named as themselves), a bare digest → `release unknown (<repo>@sha256:<12 hex>)`, none → `release unknown` |
 | `/api/profiles/token` | GET | Opaque change token for that listing — **one Registry read, no device call** | `ProfilesTokenResponse`; 503 no store (a manager is neither used nor required) |
 | `/api/clients/{slot_id}/status` | GET | Per-slot active profile/status projection | `ClientRuntimeStatusDTO` |
 | `/api/profiles/deploy` | POST | Redeploy ONE client's **whole** profile bundle (D6) | `ClientDeployResponse`; 409 operation in progress, 503 no store/manager |
@@ -97,7 +97,7 @@ Both are the enums themselves, not a restatement of their spellings, and both
 are **required of the producer with no default** — the same discipline the
 control axis on `RuntimeStatusUiDTO` follows. `source_code` / `field` are the
 producing layer's own code and the column it names (`REQUIRED_FIELD_NULL` /
-`dtype`, `REGISTRY_PROFILE_PROJECTION_ERROR` / `capabilities`); they are `null`
+`dtype`, `REGISTRY_PROFILE_PROJECTION_ERROR` / `context_ui_max`); they are `null`
 where the reason alone is the whole answer, unlike the internal `DeployVerdict`
 which spells that `""`.
 
@@ -283,11 +283,16 @@ nobody wrote.
 Heavy profiles and Ollama models come from S0 Registry DB
 (`EC/registry/data/registry.db`). RuntimeManager reads per-request via a fresh
 `RegistryStore`. Registry owns the Heavy context ceiling (`context_ui_max`,
-projected as `ProfileConfig.max_seq_len`), all four known capability
-flags, and warmup values. Router validates those facts and projects them
-directly: missing/invalid sequence length or capability data raises sanitized
-`RegistryProfileProjectionError`. Router supplies no `8192`, capability, or
-warmup fallback. Ordinary status write-back stays fire-and-forget; BL-143
+projected as `ProfileConfig.max_seq_len`), worker eligibility
+(`worker_capable`, the one source since BL-157 AP-3B / F152-15), the qualified
+`default_temperature` and `default_max_tokens`, and warmup values. Router validates those facts and
+projects them directly: a missing/invalid sequence length or warmup raises
+sanitized `RegistryProfileProjectionError`. The `capabilities` JSON column was
+not projected after F152-15 and was dropped in Registry migration 013 (BL-157
+AP-5, F157-05): its flags (`openai_chat`, `openai_models`,
+`json_mode`, and `tools`, which contradicted `worker_capable`) had no
+production reader and were retired; `CapabilitiesConfig` is deleted. Router
+supplies no `8192` or warmup fallback. Ordinary status write-back stays fire-and-forget; BL-143
 reconciliation writes do NOT — an attach commits and is checked before memory
 is published.
 
@@ -614,7 +619,8 @@ context; Registry Heavy port/path/health facts remain unchanged.
 - **Heavy Slot:** Exclusive GPU slot — only one vLLM/TRT container at a time
 - **ProfileConfig:** strict projection model; the Registry-owned context
   ceiling (`context_ui_max` -> `ProfileConfig.max_seq_len`),
-  `WarmupConfig`, and all known `CapabilitiesConfig` flags are required
+  `WarmupConfig` and `worker_capable` are required; `default_temperature`
+  (E-2) and `default_max_tokens` (BL-157 AP-4-pre, `ge=1`) are optional
 - **Alive-Guard:** `_health.is_container_running` (`/runtime/container/{name}/running`) aborts a health poll early when the container exited. Boolean compatibility probe, NOT a reconciliation observer: no incarnation identity, so a workload recreated between two polls reads as one uninterrupted run. Kept and structurally confined — one caller inside `_health.py` (`health_poll`), and no other `core/` module may address the boolean endpoint in code
 - **Physical Runtime Observation (BL-143):** `core/_observation.observe_runtime(agent_url, workload_name)` → `RuntimeObservation` from Agent `GET /runtime/workload/{name}/observation`. Typed, device-neutral: `presence` · `instance_id` (present **iff** `ALIVE`, exact-comparison, differs after a recreate) · `artifact_id` (content-addressed identity of what the incarnation was created from, present **iff** `ALIVE`; survives a recreate, changes on a rebuild; **`None` from an agent older than 1.0.9**, and that omission leaves presence untouched — an older agent is not a broken one, whereas an `artifact_id` sent blank still demotes to `INDETERMINATE`) · `readiness` · `physical_evidence` · `observed_at`. TOTAL — every failure (transport, timeout, HTTP, non-JSON, schema, wrong workload) yields `INDETERMINATE` with a diagnostic, never `ABSENT`, and no exception escapes. MIRRORED from the Device Agent (separate deployables); the two change in lockstep
 - **Context Truncation:** Drops oldest messages (keeps system + last) to fit `max_seq_len`
@@ -632,7 +638,7 @@ context; Registry Heavy port/path/health facts remain unchanged.
 - Max 1 Heavy profile active at a time (exclusive slot, S0-enforced)
 - Profile list MUST reflect current Registry state (no stale cache)
 - Registry-owned profile facts MUST fail projection when missing or invalid;
-  Router MUST NOT substitute the context ceiling, capabilities, or warmup values
+  Router MUST NOT substitute the context ceiling or warmup values
 - Agent2 MUST be sole execution adapter (no SSH, AD-3.18)
 - Ollama lifecycle endpoints MUST NOT update S0 status (thin proxy only)
 - Status write-back to S0 MUST be fire-and-forget

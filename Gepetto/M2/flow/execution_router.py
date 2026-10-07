@@ -306,13 +306,17 @@ async def forward_to_s2(
     Async via httpx2.AsyncClient (IC-12). The `messages` parameter carries
     optional conversation history. Payload must match HeavyChatRequest
     (messages: list[dict], not message: str).
+
+    No `temperature` is sent: S2 then applies the active profile's qualified
+    `default_temperature` (E-2). A value sent here would win over it.
+    `max_tokens` follows the same rule (BL-157 AP-4-pre): sent only when the
+    request stated one; omitted, S2 applies the profile's `default_max_tokens`
+    and only then its own fallback.
     """
     chat_messages = messages if messages else [{"role": "user", "content": message}]
-    payload = {
-        "messages": chat_messages,
-        "temperature": 0.7,
-        "max_tokens": max_tokens or 2048,
-    }
+    payload: dict[str, Any] = {"messages": chat_messages}
+    if max_tokens is not None:
+        payload["max_tokens"] = max_tokens
 
     try:
         async with httpx2.AsyncClient(timeout=S2_FORWARD_TIMEOUT) as client:

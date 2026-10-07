@@ -173,7 +173,9 @@ def test_the_agent_may_run_ahead_of_the_profile_floor():
     to make an unusable `docker` a result rather than an exception inside
     `DockerInspector._run`: no endpoint contract changed and nothing a profile
     bundle must carry changed, so the floor was considered and stayed at 1.0.8
-    again. The real invariant is the ORDERING: a profile bundle must accept an agent at or above its floor and
+    again. 1.0.12 added the host driver/kernel facts to the runtime
+    observation — again nothing a profile bundle produces or consumes — so the
+    floor stayed at 1.0.8 a fourth time. The real invariant is the ORDERING: a profile bundle must accept an agent at or above its floor and
     refuse one below it, which is what actually keeps an older bundle running on
     a newer agent.
 
@@ -188,7 +190,7 @@ def test_the_agent_may_run_ahead_of_the_profile_floor():
         check_min_agent_version,
     )
 
-    assert __version__ == "1.0.11"
+    assert __version__ == "1.0.12"
     assert DEFAULT_MIN_AGENT_VERSION == "1.0.8"
     assert __version__ != DEFAULT_MIN_AGENT_VERSION
 

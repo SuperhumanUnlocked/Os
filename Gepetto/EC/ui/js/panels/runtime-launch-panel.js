@@ -240,7 +240,9 @@ class RuntimeLaunchPanel {
 
     for (const item of this.profileChangeMessages(change, this._clientSlots)) {
       const rt = store.getEffectiveRuntime(item.slot);
-      this.showFeedback(item.slot, rt, item.level, item.text);
+      // Sticky (F152-26): it arrives when nobody is looking, so it stays as
+      // long as the imbalance it reports persists (`updateStickyNotices`).
+      this.showFeedback(item.slot, rt, item.level, item.text, '', { sticky: true });
     }
   }
 
@@ -1096,8 +1098,15 @@ class RuntimeLaunchPanel {
     }
   }
 
+  /** How long an ordinary feedback line stays, and the minimum for a sticky
+   *  notice (F152-26). */
+  get FEEDBACK_LIFETIME_MS() {
+    return 8000;
+  }
+
   /**
-   * One inline message on a slot's card.
+   * One inline message on a slot's card. `sticky` (F152-26) makes it a notice
+   * that stays until `updateStickyNotices` finds its imbalance gone.
    *
    * `title` is the RAW machine vocabulary behind the
    * sentence — the enum values, the leg status, the aggregate. The sentence is
@@ -1106,7 +1115,7 @@ class RuntimeLaunchPanel {
    * sentence served neither: it made the line unreadable AND still left them
    * with a sentence to strip before pasting.
    */
-  showFeedback(slot, runtimeId, type, message, title = '') {
+  showFeedback(slot, runtimeId, type, message, title = '', { sticky = false } = {}) {
     console.log(`[RuntimeLaunchPanel] Feedback (${slot}/${runtimeId}): ${type} - ${message}`);
 
     const accordion = document.getElementById(`rtl-accordion-${slot}`);
@@ -1118,13 +1127,18 @@ class RuntimeLaunchPanel {
       if (store) store.setAccordionOpen(slot, true);
     }
 
-    const existing = accordion.querySelector('.runtime-feedback');
+    // A sticky notice and a button's feedback are different classes, so the
+    // feedback of the next Start or Refresh never deletes the notice of an
+    // imbalance that is still there (F152-26).
+    const kind = sticky ? 'runtime-notice' : 'runtime-feedback';
+    const existing = accordion.querySelector(`.${kind}`);
     if (existing) existing.remove();
 
     const feedback = document.createElement('div');
-    feedback.className = `runtime-feedback feedback-${type}`;
+    feedback.className = `${kind} feedback-${type}`;
     feedback.textContent = message;
     if (title) feedback.title = title;
+    if (sticky) feedback.dataset.shownAt = String(Date.now());
 
     const profileSelector = accordion.querySelector('.profile-selector');
     if (profileSelector) {
@@ -1135,9 +1149,46 @@ class RuntimeLaunchPanel {
       else accordion.appendChild(feedback);
     }
 
+    if (sticky) return;
     setTimeout(() => {
       if (feedback.parentNode) feedback.remove();
-    }, 8000);
+    }, this.FEEDBACK_LIFETIME_MS);
+  }
+
+  /**
+   * Whether this client's profiles are still out of balance: the bundle
+   * signal is anything but `neutral` (a row not positively DEPLOYED), or the
+   * last background listing reload failed. PURE over the panel's lane.
+   */
+  profileImbalance(slot) {
+    const store = this._getStore();
+    if (store && typeof store.isProfileReloadFailing === 'function' && store.isProfileReloadFailing()) {
+      return true;
+    }
+    return this.classifyBundleSignal(slot).state !== 'neutral';
+  }
+
+  /**
+   * F152-26 (PL ruling 2026-09-21: "so lange stehen, wie dieses
+   * Ungleichgewicht weiter besteht"). A sticky notice stays at least as long
+   * as ordinary feedback, and after that for as long as the imbalance
+   * persists. PURE.
+   */
+  stickyNoticeShouldClear(slot, shownAt, now) {
+    if (now - shownAt < this.FEEDBACK_LIFETIME_MS) return false;
+    return !this.profileImbalance(slot);
+  }
+
+  /** Re-evaluate every sticky notice on each repaint (every snapshot). */
+  updateStickyNotices() {
+    for (const { slot_id: slot } of this._clientSlots) {
+      const accordion = document.getElementById(`rtl-accordion-${slot}`);
+      const notice = accordion ? accordion.querySelector('.runtime-notice') : null;
+      if (!notice || !notice.dataset) continue;
+      if (this.stickyNoticeShouldClear(slot, Number(notice.dataset.shownAt) || 0, Date.now())) {
+        notice.remove();
+      }
+    }
   }
 
   // === UI Updates ===
@@ -1292,12 +1343,68 @@ class RuntimeLaunchPanel {
     this.showBuildNotice();
     this.updateLamps();
     this.updateStateDisplay();
+    // Before the deploy axis and the buttons: both read `selectedProfiles`,
+    // which a reload that dropped the selected row has just moved.
+    this.updateProfileDropdowns();
     this.updateDeployAxis();
     this.updateButtonStates();
     this.updateAccordionTitles();
     this.updateCardNotices();
     this.updateOllamaDropdown();
+    this.updateStickyNotices();
     this.renewPreviewsOnRecovery();
+  }
+
+  /**
+   * Rebuild every heavy profile <select> from the current lane (F152-25).
+   *
+   * `renderContent` builds the options only at activate / runtime switch, so
+   * a listing reload -- the change token moving, or Refresh -- reached
+   * `this.profiles` but never the dropdown: an adopted row was not
+   * selectable and a deleted one stayed selectable until a hard reload.
+   * Guarded by a signature like `updateOllamaDropdown`, so an unchanged
+   * (possibly open) select is never rewritten. A selected row that left the
+   * listing is replaced the way `_initProfileSelections` chooses one, and the
+   * new selection gets its own preview.
+   */
+  updateProfileDropdowns() {
+    const store = this._getStore();
+    for (const { slot_id: slot } of this._clientSlots) {
+      for (const rt of ['vllm', 'tensorrt']) {
+        const select = document.getElementById(`profile-select-${slot}-${rt}`);
+        if (!select || !select.dataset) continue;
+        const rows = (this.profiles || []).filter(p => p.runtime === rt && p.client_id === slot);
+        const ids = rows.map(p => p.profile_id || p.id);
+        const current = this.selectedProfiles[slot]?.[rt] || null;
+        let chosen = current && ids.includes(current) ? current : null;
+        if (!chosen && ids.length) {
+          const ls = store ? store.getLastSuccess(slot, rt) : null;
+          chosen = ls && ls.profileId && ids.includes(ls.profileId) ? ls.profileId : ids[0];
+        }
+
+        const html = rows.length
+          ? this.profileOptionsHtml(rows, chosen, rt)
+          : '<option value="">No profiles available</option>';
+        const signature = `${chosen || ''}|${html}`;
+        if (select.dataset.profileSig !== signature) {
+          select.innerHTML = html;
+          if (!rows.length) select.disabled = true;
+          if (chosen) select.value = chosen;
+          select.dataset.profileSig = signature;
+        }
+
+        if (chosen !== current) {
+          if (!this.selectedProfiles[slot]) this.selectedProfiles[slot] = {};
+          this.selectedProfiles[slot][rt] = chosen;
+          if (store && chosen) store.setSelectedProfile(slot, rt, chosen);
+          const overrides = this.overrideState?.[slot]?.[rt];
+          if (overrides && chosen) {
+            overrides.lastResolved = null;
+            this.executeResolvePreview(slot, rt);
+          }
+        }
+      }
+    }
   }
 
   /**
@@ -1433,6 +1540,7 @@ class RuntimeLaunchPanel {
           : null;
         const badge = dto?.worker_capable ? ' \u{1F41D}' : '';
         profile.textContent = this.activeProfileLabel(state.profile, dto) + badge;
+        profile.title = this.activeProfileTitle(dto);
       }
     }
   }

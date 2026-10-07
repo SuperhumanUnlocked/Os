@@ -22,7 +22,7 @@ import sqlite3
 
 import pytest
 
-from Gepetto.EC.registry.models import RegistrySemanticError, RuntimeInstance
+from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.EC.registry.store import (
     ALIVE_ATTACH_RECONCILE_PATH,
     DEAD_RUNTIME_RECONCILE_PATH,
@@ -134,7 +134,6 @@ class TestInstanceAdd:
         assert result is None
 
     def test_add_with_all_new_phase1_fields(self, store, ts):
-        caps = json.dumps({"openai_chat": True, "tools": True})
         cli_flags = json.dumps({"--tensor-parallel-size": 1})
         quirks = json.dumps({"thinking_default": True})
         kv_allowed = json.dumps(["fp8_e5m2", "fp8_e4m3", "auto"])
@@ -149,7 +148,6 @@ class TestInstanceAdd:
             port=8001,
             start_script="vllm_qwen32b_start.sh",
             stop_script="vllm_stop.sh",
-            capabilities=caps,
             worker_capable=True,
             tool_parser="hermes",
             reasoning_parser="qwen3",
@@ -288,12 +286,11 @@ class TestInstanceUpdate:
         assert ok is True
         assert store.get_instance("vllm-qwen32b-fp4").endpoint == "http://new:9001"
 
-    def test_update_capabilities_json(self, store, ts):
+    def test_update_refuses_the_dropped_capabilities_column(self, store, ts):
+        """Migration 013 dropped `capabilities`; it is no updatable field."""
         store.add_instance(_make_instance(ts=ts))
-        caps = json.dumps({"tools": True, "json_mode": True})
-        store.update_instance("vllm-qwen32b-fp4", capabilities=caps)
-        got = store.get_instance("vllm-qwen32b-fp4")
-        assert got.capabilities_dict["tools"] is True
+        with pytest.raises(ValueError):
+            store.update_instance("vllm-qwen32b-fp4", capabilities="{}")
 
     def test_update_new_phase1_fields(self, store, ts):
         """Sedcard, KV-cache, worker governance, runtime extras are updatable."""
@@ -731,11 +728,6 @@ class TestModelIdFormats:
 
 class TestEdgeCases:
 
-    def test_capabilities_default_empty_dict(self, store, ts):
-        store.add_instance(_make_instance(ts=ts))
-        got = store.get_instance("vllm-qwen32b-fp4")
-        assert got.capabilities_dict == {}
-
     def test_warmup_defaults(self, store, ts):
         inst = RuntimeInstance(
             runtime_profile_id="test-default",
@@ -843,32 +835,6 @@ class TestConcurrency:
 
 class TestRuntimeInstanceProperties:
 
-    def test_capabilities_dict_empty(self):
-        inst = _make_instance(capabilities="{}")
-        assert inst.capabilities_dict == {}
-
-    def test_capabilities_dict_populated(self):
-        inst = _make_instance(capabilities='{"tools": true}')
-        assert inst.capabilities_dict == {"tools": True}
-
-    @pytest.mark.parametrize(
-        "raw",
-        [
-            "synthetic-secret-invalid-json",
-            "[]",
-            '{"tools": "yes"}',
-        ],
-    )
-    def test_capabilities_dict_rejects_invalid_semantics_sanitized(self, raw):
-        inst = _make_instance(capabilities=raw)
-        with pytest.raises(RegistrySemanticError) as raised:
-            _ = inst.capabilities_dict
-        assert str(raised.value) == (
-            "REGISTRY_SEMANTIC_ERROR[capabilities]: "
-            "must be a JSON object of boolean flags"
-        )
-        assert raw not in str(raised.value)
-
     def test_cli_flags_dict_default_empty(self):
         inst = _make_instance()
         assert inst.cli_flags_dict == {}
@@ -903,6 +869,16 @@ class TestRuntimeInstanceProperties:
         assert "vllm-qwen32b-fp4" in inst.profile_display
         assert "spark" in inst.profile_display
         assert "vllm" in inst.profile_display
+
+    def test_runtime_release_is_derived_from_the_stored_reference_only(self):
+        """BL-157 AP-4-pre: the release a reference states; a bare digest is
+        stated as unknown, never matched against a list of known digests."""
+        pinned = "nvcr.io/nvidia/vllm@sha256:" + "5" * 64
+        assert _make_instance(container_image="nvcr.io/nvidia/vllm:26.07-py3").runtime_release == "vLLM 26.07-py3"
+        assert _make_instance(container_image="nvcr.io/nvidia/vllm:26.09-py3@sha256:" + "5" * 64) \
+            .runtime_release == "vLLM 26.09-py3"
+        assert _make_instance(container_image=pinned).runtime_release.startswith("release unknown (")
+        assert _make_instance(container_image=None).runtime_release == "release unknown"
 
 
 # =====================================================================

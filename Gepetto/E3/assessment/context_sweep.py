@@ -302,9 +302,9 @@ def run_context_sweep(
     be written by hand.
 
     It is NOT the producer of `context_max_technical`. That value is the bound
-    runtime's own `max_model_len` and is
-    carried explicitly on the `QualificationRecord`; the sweep never supplies it,
-    in any unit. What the sweep measures is where behaviour stops holding, which
+    runtime's own `max_model_len`, carried by whoever records the runtime (the
+    V1 record that held it was retired in BL-157 AP-2); the sweep never supplies
+    it, in any unit. What the sweep measures is where behaviour stops holding, which
     is at or below the technical ceiling and never above it.
     """
     if not isinstance(subject, AssessmentSubject):

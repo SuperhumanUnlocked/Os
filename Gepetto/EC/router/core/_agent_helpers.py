@@ -19,12 +19,32 @@ class AgentResolveResult:
     States:
     - ok=True, payload={...} → Agent answered, check payload["validated"]
     - ok=False, agent_down=True → Network/timeout error
-    - ok=False, error="..." → HTTP error (404, 500, etc.)
+    - ok=False, spec_missing=True → the Agent answered that it holds no Spec
+      for the profile (its own 404 SPEC_NOT_FOUND answer, F157-06)
+    - ok=False, error="..." → any other HTTP error (404 without that answer,
+      500, etc.)
     """
     ok: bool
     agent_down: bool = False
+    spec_missing: bool = False
     payload: dict | None = None
     error: str | None = None
+
+
+#: The Agent's /resolve 404 body for a profile it holds no Spec for:
+#: `{"detail": "Profile not found: <id>"}` (device_agents `app/api/resolve.py`,
+#: from the resolver's SPEC_NOT_FOUND error). A 404 without it -- an Agent
+#: that has no /resolve route at all answers `{"detail": "Not Found"}` -- is
+#: NOT a missing Spec and stays a generic Agent error.
+_AGENT_NO_SPEC_PREFIX = "Profile not found"
+
+
+def _is_no_spec_answer(response) -> bool:
+    try:
+        detail = response.json().get("detail")
+    except Exception:  # noqa: BLE001 - an unreadable body is simply not the answer
+        return False
+    return isinstance(detail, str) and detail.startswith(_AGENT_NO_SPEC_PREFIX)
 
 
 async def agent_post(
@@ -86,10 +106,11 @@ async def resolve_via_agent(
                 },
             )
 
-            if response.status_code == 404:
+            if response.status_code == 404 and _is_no_spec_answer(response):
                 return AgentResolveResult(
                     ok=False,
-                    error=f"Profile not found: {profile_id}",
+                    spec_missing=True,
+                    error=f"Device holds no Spec for profile: {profile_id}",
                 )
 
             if response.status_code >= 400:

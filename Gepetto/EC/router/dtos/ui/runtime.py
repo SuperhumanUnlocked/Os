@@ -103,6 +103,7 @@ class RuntimeProfileDTO(BaseModel):
                     "model_display_name": "Qwen3 8B",
                     "container_image": "nvcr.io/nvidia/vllm:26.07-py3",
                     "runtime_version": "0.11.0",
+                    "runtime_release": "vLLM 26.07-py3",
                     "worker_capable": True,
                     "kv_cache_budget_ui_max": 0.85,
                     "runtime_status": "RUNNING",
@@ -124,6 +125,7 @@ class RuntimeProfileDTO(BaseModel):
                         "nvcr.io/nvidia/tensorrt-llm/release:1.3.0rc25"
                     ),
                     "runtime_version": "1.3.0rc25",
+                    "runtime_release": "TRT-LLM 1.3.0rc25",
                     "worker_capable": False,
                     "kv_cache_budget_ui_max": 0.25,
                     "runtime_status": "OFF",
@@ -153,6 +155,7 @@ class RuntimeProfileDTO(BaseModel):
                     "model_display_name": None,
                     "container_image": None,
                     "runtime_version": None,
+                    "runtime_release": "release unknown",
                     "worker_capable": False,
                     "kv_cache_budget_ui_max": None,
                     "runtime_status": "OFF",
@@ -193,6 +196,16 @@ class RuntimeProfileDTO(BaseModel):
     # empty, which is exactly what the operator needs to see.
     container_image: Optional[str]
     runtime_version: Optional[str]
+
+    # --- Which runtime RELEASE (BL-157 AP-4-pre) -----------------------------
+    # The operator's question "which image release is this profile on" (so an
+    # image still in use is not deleted), derived by EC from the stored
+    # `container_image` alone (`registry.models.runtime_release`): the tag of
+    # `repo:tag` or `repo:tag@sha256:...`, with a short family name for known
+    # repositories, else the repository itself. A digest without a tag is
+    # stated as `release unknown (...)`, never guessed. Always a string;
+    # `container_image` above stays verbatim.
+    runtime_release: str
 
     # Worker capability flag (whether this profile can serve worker traffic)
     worker_capable: bool
@@ -462,7 +475,7 @@ class HeavyProfileResponse(BaseModel):
     display: str
     model_name: str = Field(..., description="Canonical model ID (e.g. nvidia/Qwen3-8B-FP4). Join key for cross-service profile matching.")
     max_seq_len: int = Field(..., description="Max sequence length (context window) from runtime config.")
-    capabilities: dict
+    worker_capable: bool = Field(..., description="Registry worker eligibility (the one source; F152-15).")
 
 
 class HeavyProfilesResponse(BaseModel):

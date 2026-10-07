@@ -341,7 +341,7 @@ class TestRefusalMatrix:
         assert "prt" in err and "UNKNOWN_KEY" in err
 
     @pytest.mark.parametrize("column", [
-        "runtime_status", "created_via", "last_updated", "chat_template",
+        "runtime_status", "created_via", "last_updated",
     ])
     def test_a_non_writable_key_refuses_with_its_reason(
         self, db_path, tmp_path, column, capsys,
@@ -392,7 +392,7 @@ class TestRefusalMatrix:
         assert _intake(db_path, _write(second, _vllm_payload())) != 0
         assert _fingerprint(db_path) == before
         err = capsys.readouterr().err
-        assert "DUPLICATE_PROFILE_ID" in err and "update-instance" in err
+        assert "DUPLICATE_PROFILE_ID" in err and "intake-update" in err
 
     def test_a_missing_identity_column_refuses(self, db_path, tmp_path, capsys):
         payload = _vllm_payload()
@@ -733,3 +733,278 @@ class TestPlanIntakeIsStoreFree:
         assert [(r.field, r.code) for r in plan.refusals] == [
             ("created_via", "NOT_WRITABLE"),
         ]
+
+
+# =====================================================================
+# Governed update (BL-157 AP-3B): intake-update
+# =====================================================================
+
+def _intake_update(db_path, source, *extra) -> int:
+    return main(["--db", str(db_path), "intake-update", str(source), *extra])
+
+
+def _row(db_path, profile_id="vllm-intake"):
+    with RegistryStore(db_path) as store:
+        return store.get_instance(profile_id)
+
+
+class TestGovernedUpdate:
+    """An existing row + a stated change -> a complete candidate -> the SAME
+    checks as a create -> one write, or nothing."""
+
+    @pytest.fixture
+    def created(self, db_path, tmp_path):
+        assert _intake(db_path, _write(tmp_path, _vllm_payload())) == 0
+        return _row(db_path)
+
+    def _update(self, db_path, tmp_path, change, name="update.yaml"):
+        return _intake_update(db_path, _write(tmp_path, {"runtime_profile_id": "vllm-intake", **change}, name))
+
+    def test_a_change_is_written_and_provenance_is_untouched(self, db_path, tmp_path, created, capsys):
+        from Gepetto.EC.registry.launch_schema import profile_revision
+
+        capsys.readouterr()
+        assert self._update(db_path, tmp_path, {
+            "default_temperature": 0.2, "context_ui_max": 32768, "quantization": None,
+            "cli_flags": {"runtime": {"speculative_config": '{"method":"mtp","n":3}'}},
+        }) == 0
+        after = _row(db_path)
+        assert (after.default_temperature, after.context_ui_max, after.quantization) == (0.2, 32768, None)
+        assert json.loads(after.cli_flags) == {"runtime": {"speculative_config": '{"method":"mtp","n":3}'}}
+        assert (after.created_via, after.created_by, after.created_at, after.registered_at) == (
+            created.created_via, created.created_by, created.created_at, created.registered_at)
+        assert after.last_updated != created.last_updated
+        out = capsys.readouterr().out
+        assert "Updated (intake): vllm-intake" in out
+        assert f"profile_revision: {profile_revision(after)}" in out
+        assert profile_revision(after) != profile_revision(created)
+
+    def test_the_same_values_are_unchanged_and_write_nothing(self, db_path, tmp_path, created, capsys):
+        before = _fingerprint(db_path)
+        capsys.readouterr()
+        assert self._update(db_path, tmp_path, {"default_temperature": None, "port": 8199}) == 0
+        assert _fingerprint(db_path) == before
+        assert "Unchanged: vllm-intake" in capsys.readouterr().out
+
+    @pytest.mark.parametrize("change", [
+        {"model_id": "nvidia/Other"},
+        {"runtime": "tensorrt"},
+        {"device": "proart"},
+    ])
+    def test_an_identity_change_is_refused(self, db_path, tmp_path, created, capsys, change):
+        before = _fingerprint(db_path)
+        assert self._update(db_path, tmp_path, change) == 1
+        assert _fingerprint(db_path) == before
+        assert "IDENTITY_CHANGE" in capsys.readouterr().err
+
+    @pytest.mark.parametrize("change,code", [
+        ({"kv_cache_budget_default": 85}, "OUT_OF_RANGE"),
+        ({"context_ui_max": 50000}, "ORDER_VIOLATION"),
+        ({"quantization": "NVFP4"}, "NOT_CANONICAL"),
+        ({"container_name": "vllm_renamed"}, "SCRIPT_NAME_MISMATCH"),
+        ({"dtype": None}, "REQUIRED_FIELD_NULL"),
+        ({"created_via": "migration"}, "NOT_WRITABLE"),
+    ])
+    def test_the_create_checks_refuse_an_update(self, db_path, tmp_path, created, capsys, change, code):
+        before = _fingerprint(db_path)
+        assert self._update(db_path, tmp_path, change) == 1
+        assert _fingerprint(db_path) == before
+        assert code in capsys.readouterr().err
+
+    def test_an_absent_profile_is_refused(self, db_path, tmp_path, capsys):
+        assert self._update(db_path, tmp_path, {"default_temperature": 0.2}) == 1
+        assert "PROFILE_NOT_FOUND" in capsys.readouterr().err
+
+    def test_plan_update_keeps_what_intake_may_not_write(self):
+        existing = plan_intake(_vllm_payload(), created_via="assessment", now=TS).candidate
+        from Gepetto.EC.registry.intake import plan_update
+
+        plan = plan_update(existing, {"runtime_profile_id": "vllm-intake", "default_max_tokens": 2048},
+                           now="2026-10-05T00:00:00+00:00")
+        assert plan.ok, plan.refusals
+        assert plan.candidate.default_max_tokens == 2048
+        assert (plan.candidate.created_via, plan.candidate.registered_at, plan.candidate.runtime_status) == (
+            "assessment", TS, existing.runtime_status)
+        assert plan.candidate.last_updated == "2026-10-05T00:00:00+00:00"
+
+
+# =====================================================================
+# container_name collision (F152-23)
+# =====================================================================
+
+class TestContainerNameCollision:
+    """Two profiles, one container: refused before any write, classified."""
+
+    def test_a_create_reusing_a_container_name_is_refused(self, db_path, tmp_path, capsys):
+        assert _intake(db_path, _write(tmp_path, _vllm_payload())) == 0
+        before = _fingerprint(db_path)
+        other = tmp_path / "other"
+        other.mkdir()
+        assert _intake(db_path, _write(other, _vllm_payload(
+            runtime_profile_id="vllm-other", model_id="nvidia/Other"))) == 1
+        assert _fingerprint(db_path) == before
+        assert "CONTAINER_NAME_COLLISION" in capsys.readouterr().err
+
+    def test_an_update_taking_another_profiles_container_name_is_refused(self, db_path, tmp_path, capsys):
+        assert _intake(db_path, _write(tmp_path, _vllm_payload())) == 0
+        other = tmp_path / "other"
+        other.mkdir()
+        assert _intake(db_path, _write(other, _vllm_payload(
+            runtime_profile_id="vllm-other", model_id="nvidia/Other", container_name="vllm_other"))) == 0
+        before = _fingerprint(db_path)
+        capsys.readouterr()
+        assert _intake_update(db_path, _write(other, {
+            "runtime_profile_id": "vllm-other", "container_name": "vllm_intake",
+            "start_script": "vllm_intake_start.sh"}, "update.yaml")) == 1
+        assert _fingerprint(db_path) == before
+        assert "CONTAINER_NAME_COLLISION" in capsys.readouterr().err
+
+    def test_the_tooling_writers_refuse_it_too(self, db_path):
+        from Gepetto.EC.registry.tooling import (
+            ContainerNameCollisionError,
+            RegistryTooling,
+        )
+
+        first = plan_intake(_vllm_payload(), created_via="assessment", now=TS).candidate
+        second = plan_intake(_vllm_payload(runtime_profile_id="vllm-other", model_id="nvidia/Other",
+                                           container_name="vllm_other"),
+                             created_via="assessment", now=TS).candidate
+        with RegistryStore(db_path) as store:
+            tooling = RegistryTooling(store)
+            tooling.add_instance(first)
+            clash = plan_intake(_vllm_payload(runtime_profile_id="vllm-clash", model_id="nvidia/Clash"),
+                                created_via="assessment", now=TS).candidate
+            with pytest.raises(ContainerNameCollisionError) as caught:
+                tooling.add_instance(clash)
+            assert caught.value.code == "CONTAINER_NAME_COLLISION"
+            tooling.add_instance(second)
+            with pytest.raises(ContainerNameCollisionError):
+                tooling.update_instance("vllm-other", container_name="vllm_intake")
+            # Keeping one's own name is not a collision.
+            assert tooling.update_instance("vllm-intake", container_name="vllm_intake")
+            assert store.count_instances() == 2
+
+    @pytest.mark.parametrize("clear_first", [True, False])
+    def test_a_bulk_import_with_a_collision_writes_nothing(self, db_path, clear_first):
+        """O-3: `import` and `import-baseline` both go through
+        `import_instances`, which refuses before the backup, clear or insert.
+        (`container_name` is seedable-local, so a baseline file cannot carry
+        one; the shared batch check is the guard for both paths.)"""
+        from Gepetto.EC.registry.tooling import (
+            ContainerNameCollisionError,
+            RegistryTooling,
+        )
+
+        first = plan_intake(_vllm_payload(), created_via="assessment", now=TS).candidate
+        clash = plan_intake(_vllm_payload(runtime_profile_id="vllm-clash", model_id="nvidia/Clash"),
+                            created_via="assessment", now=TS).candidate
+        keep = plan_intake(_vllm_payload(runtime_profile_id="vllm-keep", model_id="nvidia/Keep",
+                                         container_name="vllm_keep"), created_via="assessment", now=TS).candidate
+        with RegistryStore(db_path) as store:
+            RegistryTooling(store).add_instance(keep)
+        before = _fingerprint(db_path)
+        with RegistryStore(db_path) as store:
+            with pytest.raises(ContainerNameCollisionError) as caught:
+                RegistryTooling(store).import_instances([first, clash], clear_first=clear_first)
+        assert caught.value.code == "CONTAINER_NAME_COLLISION"
+        assert _fingerprint(db_path) == before
+        assert not (db_path.parent / "backups").exists() or not list(
+            (db_path.parent / "backups").glob("*pre_import*"))
+
+    def test_the_import_command_refuses_a_colliding_snapshot(self, db_path, tmp_path, capsys):
+        first = plan_intake(_vllm_payload(), created_via="assessment", now=TS).candidate
+        clash = plan_intake(_vllm_payload(runtime_profile_id="vllm-clash", model_id="nvidia/Clash"),
+                            created_via="assessment", now=TS).candidate
+        from Gepetto.EC.registry.tooling import _instance_to_dict
+
+        source = tmp_path / "snapshot.json"
+        source.write_text(json.dumps({"instances": [_instance_to_dict(first), _instance_to_dict(clash)]}),
+                          encoding="utf-8")
+        before = _fingerprint(db_path)
+        assert main(["--db", str(db_path), "import", "--source", str(source)]) == 1
+        assert _fingerprint(db_path) == before
+        assert "CONTAINER_NAME_COLLISION" in capsys.readouterr().err
+
+
+# =====================================================================
+# chat_template: an in-image file of a digest-pinned image (BL-157 AP-4-pre)
+# =====================================================================
+
+PINNED = "nvcr.io/nvidia/vllm@sha256:" + "5" * 64
+IN_IMAGE = "/opt/vllm/vllm-src/examples/tool_chat_template_llama4_pythonic.jinja"
+HF_MOUNT = {"mounts": {"hf_cache": "/home/gepetto/trtllm/hf-cache:/root/.cache/huggingface"}}
+
+
+class TestChatTemplateIntake:
+    """F152-11 opened for its first qualified consumer: intake admits the
+    template only as a path inside a digest-pinned image, the vLLM emitter
+    renders it, and the revision digests it when stated."""
+
+    def _refuses_with(self, db_path, tmp_path, capsys, code, **changes):
+        before = _fingerprint(db_path)
+        assert _intake(db_path, _write(tmp_path, _vllm_payload(**changes))) != 0
+        assert _fingerprint(db_path) == before
+        err = capsys.readouterr().err
+        assert "chat_template" in err and code in err
+
+    def test_an_in_image_template_of_a_pinned_image_becomes_a_flag(self, db_path, tmp_path):
+        from Gepetto.EC.registry.generator.vllm import build_spec, build_start_script
+
+        payload = _vllm_payload(container_image=PINNED, chat_template=IN_IMAGE,
+                                cli_flags={"container": HF_MOUNT, "runtime": {"enable_auto_tool_choice": True}})
+        assert _intake(db_path, _write(tmp_path, payload)) == 0
+        row = _row(db_path)
+        assert row.chat_template == IN_IMAGE
+        serve = build_start_script(row)[build_start_script(row).index("vllm serve"):]
+        assert f"--chat-template {IN_IMAGE}" in serve
+        assert f"--chat-template={IN_IMAGE}" in build_spec(row)["qualified"]["fixed_flags"]
+
+    @pytest.mark.parametrize("template", [
+        "templates/llama4.jinja", r"C:\templates\llama4.jinja", "/opt/../etc/llama4.jinja",
+        "/opt/with space.jinja",
+    ])
+    def test_a_relative_or_host_shaped_path_is_not_in_the_image(self, db_path, tmp_path, capsys, template):
+        self._refuses_with(db_path, tmp_path, capsys, "CHAT_TEMPLATE_NOT_IN_IMAGE",
+                           container_image=PINNED, chat_template=template)
+
+    def test_a_template_under_a_mount_target_is_a_host_file(self, db_path, tmp_path, capsys):
+        self._refuses_with(db_path, tmp_path, capsys, "CHAT_TEMPLATE_MOUNTED",
+                           container_image=PINNED,
+                           chat_template="/root/.cache/huggingface/templates/llama4.jinja",
+                           cli_flags={"container": HF_MOUNT})
+
+    def test_an_unpinned_image_cannot_identify_its_template(self, db_path, tmp_path, capsys):
+        self._refuses_with(db_path, tmp_path, capsys, "CHAT_TEMPLATE_IMAGE_NOT_PINNED",
+                           chat_template=IN_IMAGE)
+
+    def test_intake_update_applies_the_same_rule(self, db_path, tmp_path, capsys):
+        assert _intake(db_path, _write(tmp_path, _vllm_payload())) == 0
+        before = _fingerprint(db_path)
+        update = tmp_path / "update.json"
+        update.write_text(json.dumps({"runtime_profile_id": "vllm-intake", "chat_template": IN_IMAGE}),
+                          encoding="utf-8")
+        assert _intake_update(db_path, str(update)) != 0
+        assert _fingerprint(db_path) == before
+        assert "CHAT_TEMPLATE_IMAGE_NOT_PINNED" in capsys.readouterr().err
+
+    def test_a_tensorrt_row_refuses_a_template_it_would_not_render(self, db_path, tmp_path, capsys):
+        before = _fingerprint(db_path)
+        payload = _trt_payload(container_image="nvcr.io/nvidia/tensorrt-llm/release@sha256:" + "6" * 64,
+                               chat_template=IN_IMAGE)
+        assert _intake(db_path, _write(tmp_path, payload)) != 0
+        assert _fingerprint(db_path) == before
+        assert "EMITTER_REFUSED" in capsys.readouterr().err
+
+    def test_a_tag_at_digest_reference_is_accepted_and_rendered_verbatim(self, db_path, tmp_path):
+        """BL-157 AP-4-pre R1: `<repo>:<tag>@<digest>` is a docker reference
+        (`name [":" tag] ["@" digest]`). Intake, the chat_template pin and both
+        generated artefacts carry it verbatim; nothing parses it."""
+        from Gepetto.EC.registry.generator.vllm import build_spec, build_start_script
+
+        tagged = "nvcr.io/nvidia/vllm:26.09-py3@sha256:" + "5" * 64
+        payload = _vllm_payload(container_image=tagged, chat_template=IN_IMAGE)
+        assert _intake(db_path, _write(tmp_path, payload)) == 0
+        row = _row(db_path)
+        assert row.container_image == tagged and row.runtime_release == "vLLM 26.09-py3"
+        assert f'IMAGE="{tagged}"' in build_start_script(row)
+        assert build_spec(row)["profile"]["image"] == tagged

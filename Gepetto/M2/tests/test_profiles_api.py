@@ -5,7 +5,6 @@ Profiles built from Registry columns with semantic capabilities; Ollama rows
 filtered out (served live by caller, not via DB).
 """
 
-import json
 from unittest.mock import MagicMock
 
 import pytest
@@ -31,7 +30,6 @@ def _ri(
     """`client_id` defaults to `internal_2` (Spark slot) since Migration 005
     enforces NOT NULL on the column.
     """
-    caps = {"openai_chat": True, "tools": worker_capable, "json_mode": worker_capable}
     return RuntimeInstance(
         runtime_profile_id=runtime_profile_id,
         model_id=model_id,
@@ -41,7 +39,6 @@ def _ri(
         registered_at="2026-03-22T00:00:00Z",
         client_id=client_id,
         endpoint="http://127.0.0.1:8001" if runtime != "ollama" else None,
-        capabilities=json.dumps(caps),
         runtime_status=runtime_status,
         model_display_name=model_display_name or model_id,
         worker_capable=worker_capable,

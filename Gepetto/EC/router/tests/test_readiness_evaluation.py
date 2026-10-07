@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import ast
 import asyncio
-import json
 import time
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -25,9 +24,6 @@ from Gepetto.EC.router.core._reconciler import ReconcileAction, RowReconcileResu
 from Gepetto.EC.router.core.runtime_manager import RuntimeManager
 
 _MANAGER = "Gepetto.EC.router.core.runtime_manager"
-_CAPABILITIES = json.dumps({
-    "openai_chat": True, "openai_models": True, "tools": True, "json_mode": True,
-})
 ID_A = "3f2a" + "0" * 60
 
 
@@ -71,7 +67,7 @@ def _real_store(tmp_path, *, status="RUNNING", profile_id="vllm-real", **row_kw)
         endpoint="http://127.0.0.1:8001",
         health_url="http://127.0.0.1:8001/health",
         container_name="vllm_real", start_script="s.sh", stop_script="x.sh",
-        context_ui_max=32768, capabilities=_CAPABILITIES,
+        context_ui_max=32768,
         model_display_name="Test Model", warmup_timeout_sec=2,
         runtime_status="OFF",
     )

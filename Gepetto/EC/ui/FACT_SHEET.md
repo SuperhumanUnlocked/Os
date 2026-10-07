@@ -33,6 +33,7 @@ ChatPanel (lifecycle owner, storage)
 - History-Sanitization: only `{role, content}` stored — no telemetry
 - UI-Truncation: 50 msgs / 100k chars (ChatView), 200 msg cap (ChatPanel storage)
 - Unified storage key: `gepetto.chat.unified`
+- **Max-tokens dropdown** (`#chat-max-tokens`, BL-157 AP-4-pre): "Profile default" (empty value, selected on render), 2k, 4k, 8k, 16k. `ChatView._selectedMaxTokens()` is the one reader: "Profile default" and a hidden dropdown (shown only for worker-ready models) state **no** `max_tokens`, and `M2Client.execute` then omits the key. M2/S2 resolve request value > profile `default_max_tokens` > path fallback (M2 and Router FACT_SHEETs). An explicit, visible choice is sent as before. Before this, the default sent 4096 even when the dropdown was hidden.
 
 ### RuntimeLaunch — Mixin Architecture
 
@@ -305,6 +306,39 @@ naming a client with no rendered card is still reported, appended to the first
 card with its client id spelled out. Names, never ids — the id is not what the
 dropdown calls the profile.
 
+##### The announcement stays while the imbalance does (F152-26)
+
+The change announcement is a **sticky notice** (`showFeedback(..., { sticky: true })`,
+class `runtime-notice`), not an 8 s feedback line: it arrives when nobody is
+looking. A Start/Refresh line (`runtime-feedback`) never replaces it.
+`updateStickyNotices` runs on every repaint and removes it only when
+`stickyNoticeShouldClear` holds: at least `FEEDBACK_LIFETIME_MS` (8 s) have
+passed AND `profileImbalance(slot)` is false — the client's bundle signal is
+`neutral` (every row positively DEPLOYED) and the last background listing
+reload did not fail (`store.isProfileReloadFailing()`). PL ruling: "so lange
+stehen, wie dieses Ungleichgewicht weiter besteht".
+
+##### The profile dropdown follows the listing (F152-25)
+
+`renderContent` builds the selects only at activate / runtime switch, so a
+reload reached `this.profiles` but not the dropdown — an adopted row was not
+selectable and a deleted one stayed selectable until a hard reload (Refresh did
+not help either). `updateProfileDropdowns` (from `updateUI`, before the deploy
+axis and the buttons) rebuilds every heavy select from the current lane through
+the same `profileOptionsHtml` the first paint uses, guarded by a signature so an
+unchanged select is never rewritten. A selected row that left the listing is
+replaced like `_initProfileSelections` chooses (lastSuccess, else first) and
+previewed; the last row leaving shows "No profiles available", disabled.
+
+##### No device preview for a row the device cannot hold (F152-27)
+
+"Profile not found: <id>" came from the Agent's `/resolve` (404, no Spec),
+mapped by the Router into the preview's degraded message, and it sat directly
+above the listed row's own NOT_GENERATABLE badge. `executeResolvePreview` now
+skips the device for `NOT_GENERATABLE` and `NOT_DEPLOYED` rows
+(`isPreviewPointless`, `PREVIEW_WITHOUT_SPEC_STATES`): the deploy axis already
+says what is wrong and what to do. `STALE` still has a Spec and is previewed.
+
 ##### A failed listing reload is never silent (F152-22)
 
 `reloadProfiles()` answers `false` when the fetch did not replace the lane.
@@ -401,18 +435,30 @@ outcome".
 
 ##### The Active profile line (MUST 4, F152-21)
 
-`activeProfileLabel(profileId, dto)` — **display name · runtime · build** —
-and it is now the *one* spelling. The first paint used the display name while
-the live repaint in `updateLamps` wrote the raw `profile_id`, so the same slot
-said two different things depending on whether a snapshot had landed yet.
+`activeProfileLabel(profileId, dto)` — **display name · full `container_image`**
+(F152-28, PL ruling: `Qwen3.6-27B-NVFP4 (nvidia) · nvidia/vllm:26.07-py3`) —
+and it is the *one* spelling: the first paint and the live repaint in
+`updateLamps` both use it. The operator reads it to know whether a newer
+container exists, so the full image reference is shown and the runtime word is
+not repeated (it is in the runtime selector and the image name). The runtime's
+internal build moves to the tooltip, `activeProfileTitle(dto)` →
+`Runtime build: <runtime_version>`. `imageTag` is gone. Both DTO fields are
+nullable, so every segment is admitted only as a non-empty trimmed string — **a
+never-completed row drops the segment and never prints the word `null`.** An id
+with no DTO behind it renders as the id; only a genuinely absent profile renders
+`n/a`.
 
-The build is `runtime_version`, falling back to the **tag** of
-`container_image` (`imageTag`, which refuses a registry port: a colon with a
-slash after it is not a tag separator). Both DTO fields arrived in WO-7-A and
-both are nullable, so every segment is admitted only as a non-empty trimmed
-string — **a never-completed row drops the segment and never prints the word
-`null`.** An id with no DTO behind it renders as the id; only a genuinely
-absent profile renders `n/a`.
+**Since BL-157 AP-4-pre the line shows the runtime RELEASE**, not the raw
+image: **display name · `runtime_release`** (`gpt-oss-120b · vLLM 26.07-py3`;
+a bare-digest row reads `… · release unknown (nvcr.io/nvidia/vllm@sha256:557747337846)`).
+`runtime_release` is derived by EC/Router from the stored `container_image` and
+always sent as a string; the UI never derives or guesses one. The full image
+moves into the tooltip: `Image: <container_image> · Runtime build: <runtime_version>`.
+An older Router that sends no `runtime_release` key gets the F152-28 line
+(display · full image) unchanged. The heavy **start-list options**
+(`profileOptionsHtml`) read `display name · release` too, so an operator can
+see which image release each profile depends on before deleting an image;
+Ollama options are unchanged.
 
 ##### The stale tab (MUST 7, F152-17)
 

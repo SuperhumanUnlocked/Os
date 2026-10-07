@@ -1,6 +1,4 @@
-import pytest
-
-from Gepetto.EC.registry.models import RegistrySemanticError, RuntimeInstance
+from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.EC.registry.store import RUNNING_STATUS
 from Gepetto.M2.policy.governance_bundle import assemble_governance_bundle
 from Gepetto.M2.policy.worker_policy import (
@@ -21,7 +19,6 @@ def _ri_worker(**overrides) -> RuntimeInstance:
         registered_at="2026-03-22T00:00:00Z",
         client_id="internal_2",
         endpoint="http://127.0.0.1:8001",
-        capabilities='{"openai_chat": true, "tools": true, "json_mode": true}',
         runtime_status=RUNNING_STATUS,
         model_display_name="Qwen3-8B-NVFP4",
         worker_capable=True,
@@ -45,7 +42,6 @@ def _ri_chat(**overrides) -> RuntimeInstance:
         last_updated="2026-03-22T00:00:00Z",
         registered_at="2026-03-22T00:00:00Z",
         client_id="internal_2",
-        capabilities='{"openai_chat": true, "tools": false}',
         runtime_status=RUNNING_STATUS,
         model_display_name="Qwen2.5-32B (Ollama)",
         worker_capable=False,
@@ -172,14 +168,16 @@ class TestAssembleBundle:
         bundle = assemble_governance_bundle(_ri_chat(), WORKER_POLICY, WORKER_TOOLS)
         assert bundle["profile"]["capabilities"] == ["chat"]
 
-    def test_invalid_registry_capabilities_fail_named_and_sanitized(self):
-        secret = "synthetic-secret-invalid-json"
-        with pytest.raises(RegistrySemanticError) as raised:
-            assemble_governance_bundle(
-                _ri_worker(capabilities=secret), WORKER_POLICY, WORKER_TOOLS
-            )
-        assert "REGISTRY_SEMANTIC_ERROR[capabilities]" in str(raised.value)
-        assert secret not in str(raised.value)
+    def test_worker_capability_comes_from_worker_capable_alone(self):
+        """F152-15: one source. The retired `capabilities.tools` flag could
+        neither grant nor deny it, and since migration 013 (F157-05) the
+        Registry row has no such column at all."""
+        assert not hasattr(_ri_worker(), "capabilities")
+        worker = assemble_governance_bundle(_ri_worker(), WORKER_POLICY, WORKER_TOOLS)
+        assert worker["profile"]["capabilities"] == ["chat", "worker"]
+        chat = assemble_governance_bundle(
+            _ri_worker(worker_capable=False), WORKER_POLICY, WORKER_TOOLS)
+        assert chat["profile"]["capabilities"] == ["chat"]
 
     def test_context_limit_capped_by_container(self):
         """worker_context_limit > context_ui_max → capped at context_ui_max."""

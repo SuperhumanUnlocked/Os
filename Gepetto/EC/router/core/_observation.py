@@ -53,6 +53,46 @@ class PhysicalEvidence(BaseModel):
     diagnostic: Optional[str] = None
 
 
+class HostFact(BaseModel):
+    """One host-level fact: a value with the device-local channel it was read
+    from, or an explicit reason it could not be read.
+
+    Same guard as the Agent side: a value counts only when it was SUPPLIED —
+    named in `model_fields_set`, not blank — with its source and without an
+    unavailable reason. Anything else is unavailable and carries no value.
+    """
+
+    value: Optional[str] = None
+    source: Optional[str] = None
+    unavailable_reason: Optional[str] = None
+
+    @model_validator(mode="after")
+    def _observed_or_unavailable(self) -> "HostFact":
+        supplied = {
+            name
+            for name in ("value", "source", "unavailable_reason")
+            if name in self.model_fields_set and (getattr(self, name) or "").strip()
+        }
+        if supplied >= {"value", "source"} and "unavailable_reason" not in supplied:
+            return self
+        if "unavailable_reason" not in supplied:
+            self.unavailable_reason = (
+                "a value without its source is not an observation"
+                if "value" in supplied
+                else "no value was reported"
+            )
+        self.value = None
+        return self
+
+
+class HostFacts(BaseModel):
+    """Facts about the host, not the workload (driver, kernel). The Router
+    parses them and decides nothing on them."""
+
+    driver_version: HostFact = Field(default_factory=HostFact)
+    kernel: HostFact = Field(default_factory=HostFact)
+
+
 class RuntimeObservation(BaseModel):
     """One typed physical observation of one workload at one instant.
 
@@ -61,6 +101,9 @@ class RuntimeObservation(BaseModel):
     `artifact_id` is absent from an agent older than 1.0.9, which validates to
     None here and demotes nothing: an older agent is not a broken agent, and the
     Router must keep working against one.
+
+    `host_facts` is absent from an agent older than 1.0.12; it then defaults to
+    both facts unavailable, which touches neither presence nor identity.
     """
 
     workload_name: str
@@ -85,6 +128,7 @@ class RuntimeObservation(BaseModel):
     presence: PresenceState
     readiness: ReadinessState = ReadinessState.INDETERMINATE
     physical_evidence: PhysicalEvidence = Field(default_factory=PhysicalEvidence)
+    host_facts: HostFacts = Field(default_factory=HostFacts)
     observed_at: str
 
     @model_validator(mode="after")
