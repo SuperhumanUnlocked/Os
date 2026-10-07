@@ -6,7 +6,6 @@ empty-registry no-crash, and fire-and-forget status write-back (never raises).
 """
 
 import ast
-import json
 import logging
 from dataclasses import replace
 from pathlib import Path
@@ -361,9 +360,8 @@ class TestHeavyProfileFields:
 
 class TestWorkerEligibilityAndTemperatureProjection:
     """F152-15 + E-2: worker eligibility and the qualified temperature come
-    from their own Registry columns; the retired `capabilities` flags are not
-    projected (and a stale or malformed `capabilities` value cannot refuse a
-    row any more)."""
+    from their own Registry columns; the retired `capabilities` flags were
+    never projected after F152-15, and migration 013 dropped the column."""
 
     @pytest.mark.parametrize("flag", [True, False])
     def test_worker_capable_is_projected_from_its_column(self, store, flag):
@@ -386,16 +384,14 @@ class TestWorkerEligibilityAndTemperatureProjection:
         cfg = load_from_registry(store, RUNTIME_JSON)
         assert _find_profile(cfg, "vllm-test").default_max_tokens == max_tokens
 
-    @pytest.mark.parametrize("capabilities", [
-        "{}", "[]", "not json",
-        json.dumps({"tools": "yes"}),
-    ])
-    def test_the_capabilities_column_is_not_read(self, store, capabilities):
-        _add_instance(store, "vllm-test", "test/model", runtime="vllm",
-                      capabilities=capabilities)
+    def test_the_capabilities_column_is_not_read(self, store):
+        """Migration 013 dropped the column (BL-157 AP-5, F157-05): neither the
+        Registry row nor the Router projection carries it any more."""
+        _add_instance(store, "vllm-test", "test/model", runtime="vllm")
         cfg = load_from_registry(store, RUNTIME_JSON)
         profile = _find_profile(cfg, "vllm-test")
         assert not hasattr(profile, "capabilities")
+        assert not hasattr(store.get_instance("vllm-test"), "capabilities")
 
 
 # =====================================================================

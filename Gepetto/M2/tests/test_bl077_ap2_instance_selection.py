@@ -1,6 +1,5 @@
 """Selection of the runtime_instances row /execute routes on."""
 
-import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -224,7 +223,6 @@ def _worker_row(profile_id: str, runtime: str, status: str) -> RuntimeInstance:
         registered_at=TS,
         client_id="internal_2",
         endpoint="http://127.0.0.1:8001",
-        capabilities=json.dumps({}),
         runtime_status=status,
         model_display_name=f"Qwen3-8B-NVFP4 ({runtime})",
         worker_capable=True,

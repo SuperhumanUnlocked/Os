@@ -365,7 +365,7 @@ class TestPurity:
         before = {
             name: getattr(row, name)
             for name in ("cli_flags", "quirks", "kv_cache_dtype_allowed",
-                         "capabilities", "port", "container_name")
+                         "port", "container_name")
         }
         check_generatable(row)
         assert {name: getattr(row, name) for name in before} == before

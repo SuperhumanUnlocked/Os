@@ -197,7 +197,7 @@ def _auto_export(
 def _instance_to_dict(inst: RuntimeInstance) -> dict[str, Any]:
     """Render a RuntimeInstance to a JSON-serializable dict.
 
-    Preserves all 55 columns. Used by auto-backup and CLI export.
+    Preserves all 54 columns. Used by auto-backup and CLI export.
     """
     return {
         # Identity
@@ -221,7 +221,6 @@ def _instance_to_dict(inst: RuntimeInstance) -> dict[str, Any]:
         "start_script": inst.start_script,
         "stop_script": inst.stop_script,
         # Capabilities
-        "capabilities": inst.capabilities,
         "worker_capable": inst.worker_capable,
         # Canonical launch schema (migration 010)
         "model_revision": inst.model_revision,
@@ -331,7 +330,6 @@ class InstanceWriteModel(BaseModel):
     stop_script: Optional[str] = None
 
     # --- Capabilities -------------------------------------------------
-    capabilities: Optional[str] = None
     worker_capable: Optional[bool] = None
 
     # --- Canonical launch schema (migration 010) ----------------------
@@ -452,7 +450,7 @@ class InstanceWriteModel(BaseModel):
     # JSON-string structural validators
     # ------------------------------------------------------------------
 
-    @field_validator("capabilities", "cli_flags", "quirks")
+    @field_validator("cli_flags", "quirks")
     @classmethod
     def _check_json_object(cls, v: Optional[str]) -> Optional[str]:
         if v is None:

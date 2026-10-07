@@ -1635,6 +1635,12 @@ class RuntimeManager:
             self._set_error("AGENT_RESOLVE_UNAVAILABLE: qualified launch could not be resolved")
             return self._ABORT
 
+        if result.spec_missing:
+            # F157-06: not a rejection of the launch -- the device has no Spec
+            # for this profile, which the deploy axis owns.
+            self._set_error("AGENT_RESOLVE_SPEC_NOT_FOUND: device holds no Spec for this profile")
+            return self._ABORT
+
         if not result.ok:
             self._set_error("AGENT_RESOLVE_FAILED: qualified launch was rejected")
             return self._ABORT

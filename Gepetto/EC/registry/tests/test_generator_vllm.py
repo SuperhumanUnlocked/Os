@@ -22,11 +22,13 @@ import pytest
 import yaml
 
 import Gepetto.EC.registry.generator.vllm  # noqa: F401 - registers the emitter
+from Gepetto.EC.device_agents.app.core import resolver as agent_resolver
 from Gepetto.EC.registry.generator import (
     GenerationError,
     generate_client_release,
     verify_specs,
 )
+from Gepetto.EC.registry.generator.core import DOCKER_CLI_UNAVAILABLE
 from Gepetto.EC.registry.generator.vllm import QUANTIZATION_FLAG, build_start_script
 from Gepetto.EC.registry.models import RuntimeInstance
 
@@ -531,3 +533,74 @@ class TestRuntimeFlagArgvRoundtrip:
         flags = json.dumps({"runtime": {"max_num_seqs": 4, "load_format": "auto", "gpu_util": 0.9}})
         script = build_start_script(_row(cli_flags=flags))
         assert "--max-num-seqs 4" in script and "--load-format auto" in script and "--gpu-util 0.9" in script
+
+
+# =====================================================================
+# F157-07: "no docker CLI" is one run fact, "image not pulled" an image fact
+# =====================================================================
+
+class TestDockerCliAvailability:
+
+    def _two_spec_release(self, tmp_path) -> Path:
+        generate_client_release([
+            _row(),
+            _row(runtime_profile_id="vllm-other", container_name="vllm_other",
+                 container_image="bl052/vllm:26.08-other", port=8102,
+                 served_model_name="bl052-other"),
+        ], tmp_path)
+        return tmp_path
+
+    def _messages(self, caplog) -> list[str]:
+        return [record.getMessage() for record in caplog.records]
+
+    def test_no_docker_cli_is_reported_once_per_run_not_per_image(
+        self, tmp_path, monkeypatch, caplog,
+    ):
+        """The MainHost case: docker lives in WSL, not on the Windows PATH."""
+        out = self._two_spec_release(tmp_path)
+        monkeypatch.setattr(shutil, "which", lambda name, *a, **k: None)
+        original = agent_resolver.DockerInspector
+
+        with caplog.at_level("DEBUG"):
+            checks = verify_specs(out)
+
+        assert [c.valid for c in checks] == [True, True]
+        messages = self._messages(caplog)
+        assert messages.count(DOCKER_CLI_UNAVAILABLE % "docker") == 1
+        assert not [m for m in messages if "could not be executed" in m]
+        assert not [m for m in messages if "Cannot resolve digest" in m]
+        assert agent_resolver.DockerInspector is original, "the swap is scoped to the run"
+
+    def test_an_image_not_present_locally_is_still_reported_per_image(
+        self, tmp_path, monkeypatch, caplog,
+    ):
+        """With a docker CLI the probe swaps nothing: an image docker does not
+        have is the inspector's own per-image answer, and stays so."""
+        out = self._two_spec_release(tmp_path)
+        monkeypatch.setattr(shutil, "which", lambda name, *a, **k: "/usr/bin/" + name)
+        issued: list[list[str]] = []
+
+        def runner(cmd, **kwargs):
+            issued.append(cmd)
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="No such image")
+
+        real = agent_resolver.DockerInspector
+
+        class _ImageAbsent(real):
+            def __init__(self, *args, **kwargs):
+                kwargs.setdefault("runner", runner)
+                super().__init__(*args, **kwargs)
+
+        monkeypatch.setattr(agent_resolver, "DockerInspector", _ImageAbsent)
+
+        with caplog.at_level("DEBUG"):
+            checks = verify_specs(out)
+
+        assert [c.valid for c in checks] == [True, True]
+        messages = self._messages(caplog)
+        assert not [m for m in messages if "is not available on this host" in m]
+        not_pulled = sorted(m for m in messages if "Cannot resolve digest" in m)
+        assert len(not_pulled) == 2
+        assert "bl052/vllm:26.07-xgrammar0.2.1" in not_pulled[0] + not_pulled[1]
+        assert "bl052/vllm:26.08-other" in not_pulled[0] + not_pulled[1]
+        assert issued, "non-vacuity: docker was really asked"

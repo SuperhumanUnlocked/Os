@@ -281,9 +281,11 @@ def canonical_runtime_family(value: str | None) -> str | None:
 #     field (OPTIONAL_GENERATOR_RELEVANT_FIELDS below), only when the row
 #     states one. A row without a template generates exactly the bytes it
 #     generated under v3, so its digest must not move either.
-#   * capabilities, worker_capable, worker_status, default_max_tokens,
+#   * worker_capable, worker_status, default_max_tokens,
 #     default_temperature, worker_context_limit, worker_context_ui_value
-#       -- Router/worker governance, not launch input.
+#       -- Router/worker governance, not launch input. `capabilities` stood
+#     here too until migration 013 dropped it (BL-157 AP-5, F157-05); it was
+#     never digested, so dropping it moves no profile_revision.
 #   * client_id -- provider binding.
 #   * endpoint, health_url -- projections of port for the Router; the
 #     launch itself is parameterised by port.
@@ -945,8 +947,8 @@ INTAKE_WRITABLE_COLUMNS: frozenset[str] = frozenset({
     "endpoint", "health_url", "port",
     # Lifecycle scripts
     "start_script", "stop_script",
-    # Capabilities
-    "capabilities", "worker_capable",
+    # Capabilities (`capabilities` itself dropped in migration 013)
+    "worker_capable",
     # Canonical launch schema
     "model_revision", "dtype", "tool_parser", "reasoning_parser",
     "served_model_name",

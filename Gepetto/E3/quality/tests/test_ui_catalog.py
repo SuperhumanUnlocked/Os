@@ -81,6 +81,14 @@ CONSUMERS = {
         "Gepetto/EC/router/tests/test_client_deploy.py",
         "Gepetto/EC/router/tests/test_deploy_state.py",
         )},
+    # BL-157 AP-5 (WO-5-A). Both match on the prose token `EC/ui`: the
+    # assessment sheet cites `EC/ui/js/panels/chat-view.js:582-583` as the
+    # evidence for the chat dropdown's max_tokens default, and the M2 sheet
+    # points the reader at the `EC/ui` FACT_SHEET. Neither reads UI bytes.
+    **{path: ("NOT_MATERIAL", "Prose citation of UI source as evidence; documentation, not UI consumption.") for path in (
+        "Gepetto/E3/assessment/FACT_SHEET.md",
+        "Gepetto/M2/FACT_SHEET.md",
+        )},
 }
 
 

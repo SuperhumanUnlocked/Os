@@ -22,7 +22,7 @@ import sqlite3
 
 import pytest
 
-from Gepetto.EC.registry.models import RegistrySemanticError, RuntimeInstance
+from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.EC.registry.store import (
     ALIVE_ATTACH_RECONCILE_PATH,
     DEAD_RUNTIME_RECONCILE_PATH,
@@ -134,7 +134,6 @@ class TestInstanceAdd:
         assert result is None
 
     def test_add_with_all_new_phase1_fields(self, store, ts):
-        caps = json.dumps({"example_flag": True})
         cli_flags = json.dumps({"--tensor-parallel-size": 1})
         quirks = json.dumps({"thinking_default": True})
         kv_allowed = json.dumps(["fp8_e5m2", "fp8_e4m3", "auto"])
@@ -149,7 +148,6 @@ class TestInstanceAdd:
             port=8001,
             start_script="vllm_qwen32b_start.sh",
             stop_script="vllm_stop.sh",
-            capabilities=caps,
             worker_capable=True,
             tool_parser="hermes",
             reasoning_parser="qwen3",
@@ -288,12 +286,11 @@ class TestInstanceUpdate:
         assert ok is True
         assert store.get_instance("vllm-qwen32b-fp4").endpoint == "http://new:9001"
 
-    def test_update_capabilities_json(self, store, ts):
+    def test_update_refuses_the_dropped_capabilities_column(self, store, ts):
+        """Migration 013 dropped `capabilities`; it is no updatable field."""
         store.add_instance(_make_instance(ts=ts))
-        caps = json.dumps({"example_flag": True})
-        store.update_instance("vllm-qwen32b-fp4", capabilities=caps)
-        got = store.get_instance("vllm-qwen32b-fp4")
-        assert got.capabilities_dict["example_flag"] is True
+        with pytest.raises(ValueError):
+            store.update_instance("vllm-qwen32b-fp4", capabilities="{}")
 
     def test_update_new_phase1_fields(self, store, ts):
         """Sedcard, KV-cache, worker governance, runtime extras are updatable."""
@@ -731,11 +728,6 @@ class TestModelIdFormats:
 
 class TestEdgeCases:
 
-    def test_capabilities_default_empty_dict(self, store, ts):
-        store.add_instance(_make_instance(ts=ts))
-        got = store.get_instance("vllm-qwen32b-fp4")
-        assert got.capabilities_dict == {}
-
     def test_warmup_defaults(self, store, ts):
         inst = RuntimeInstance(
             runtime_profile_id="test-default",
@@ -842,32 +834,6 @@ class TestConcurrency:
 # =====================================================================
 
 class TestRuntimeInstanceProperties:
-
-    def test_capabilities_dict_empty(self):
-        inst = _make_instance(capabilities="{}")
-        assert inst.capabilities_dict == {}
-
-    def test_capabilities_dict_populated(self):
-        inst = _make_instance(capabilities='{"example_flag": true}')
-        assert inst.capabilities_dict == {"example_flag": True}
-
-    @pytest.mark.parametrize(
-        "raw",
-        [
-            "synthetic-secret-invalid-json",
-            "[]",
-            '{"example_flag": "yes"}',
-        ],
-    )
-    def test_capabilities_dict_rejects_invalid_semantics_sanitized(self, raw):
-        inst = _make_instance(capabilities=raw)
-        with pytest.raises(RegistrySemanticError) as raised:
-            _ = inst.capabilities_dict
-        assert str(raised.value) == (
-            "REGISTRY_SEMANTIC_ERROR[capabilities]: "
-            "must be a JSON object of boolean flags"
-        )
-        assert raw not in str(raised.value)
 
     def test_cli_flags_dict_default_empty(self):
         inst = _make_instance()

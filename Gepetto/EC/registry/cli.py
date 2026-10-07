@@ -320,7 +320,6 @@ def _format_show(store: RegistryStore, profile_id: str) -> str:
     lines.append(line("Worker capable:", inst.worker_capable))
     lines.append(line("Tool parser:", inst.tool_parser))
     lines.append(line("Reasoning parser:", inst.reasoning_parser))
-    lines.append(line("Capabilities:", inst.capabilities))
     lines.append("")
     lines.append("  -- KV-cache & Context --")
     lines.append(line("Context max tech:", inst.context_max_technical))
@@ -763,6 +762,7 @@ _RETIRED_COLUMNS: dict[str, int] = {
     "kv_cache_budget_ui_value": 12,
     "kv_cache_budget_ui_min": 12,
     "kv_cache_dtype_ui_value": 12,
+    "capabilities": 13,
 }
 
 

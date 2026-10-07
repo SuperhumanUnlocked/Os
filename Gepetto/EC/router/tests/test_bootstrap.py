@@ -385,7 +385,6 @@ def _real_store(tmp_path, *, status: str, profile_id: str = "vllm-real"):
         client_id="internal_2",
         endpoint="http://127.0.0.1:8001",
         container_name="vllm_real",
-        capabilities="{}",
         runtime_status="OFF",
     ))
     for step in {

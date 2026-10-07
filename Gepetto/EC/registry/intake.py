@@ -71,7 +71,7 @@ INTAKE_CREATED_VIA: tuple[str, ...] = ("assessment", "admin_bootstrap")
 # a JSON string inside YAML would put quoting mistakes between them and a
 # correct row.
 JSON_OBJECT_COLUMNS: frozenset[str] = frozenset({
-    "capabilities", "cli_flags", "quirks",
+    "cli_flags", "quirks",
 })
 JSON_ARRAY_COLUMNS: frozenset[str] = frozenset({
     "kv_cache_dtype_allowed", "strengths",

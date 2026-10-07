@@ -25,7 +25,6 @@ def _ri_heavy(**overrides) -> RuntimeInstance:
         registered_at="2026-04-07T00:00:00Z",
         client_id="internal_2",
         endpoint="http://127.0.0.1:8001",
-        capabilities='{}',
         runtime_status="RUNNING",
         model_display_name="Qwen3-8B-NVFP4",
         worker_capable=True,

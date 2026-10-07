@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import ast
 import asyncio
-import json
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
@@ -24,7 +23,6 @@ from Gepetto.EC.router.core._observation import (
 from Gepetto.EC.router.core.runtime_manager import RefreshOutcome, RuntimeManager
 
 _MANAGER = "Gepetto.EC.router.core.runtime_manager"
-_CAPABILITIES = json.dumps({})
 ID_A = "3f2a" + "0" * 60
 ID_B = "9c71" + "1" * 60
 
@@ -62,7 +60,6 @@ def _store(tmp_path, rows):
             health_url="http://127.0.0.1:8001/health",
             container_name=f"ctr_{profile_id}", start_script="s.sh",
             stop_script="x.sh", context_ui_max=32768,
-            capabilities=_CAPABILITIES,
             model_display_name="Test", warmup_timeout_sec=1,
             runtime_status="OFF",
         )

@@ -28,7 +28,7 @@
 | `/api/heavy/load` | POST | Start profile (async, 202) | `HeavyLoadResponse`; 400 unknown profile, 409 refused. A **deploy** refusal's 409 `detail` is an object (see Deploy gate); the three older refusals keep their plain-string details |
 | `/api/heavy/stop` | POST | Stop the canonical target | `HeavyStopResponse{ok, was_running, was_cancelled, reason}`; 409 when no target resolves |
 | `/api/heavy/refresh` | POST | Operator re-reconciliation | `HeavyRefreshResponse{control_state, readiness, attached_profile_id, instance_id, diagnostics}`; 409 when busy |
-| `/api/heavy/resolve-preview` | POST | Preview parameter resolution | `HeavyResolvePreviewResponse` (ok/agent_down/agent_error via `status`, all 200; `effective_launch`/`ui_schema` opaque pass-through) |
+| `/api/heavy/resolve-preview` | POST | Preview parameter resolution | `HeavyResolvePreviewResponse` (ok/agent_down/agent_error via `status`, all 200; `effective_launch`/`ui_schema` opaque pass-through). Degraded `errors[0].code`: `AGENT_DOWN` (unreachable), `AGENT_SPEC_NOT_FOUND` (status `agent_error`; the Agent's own 404 `Profile not found` answer — the device holds no Spec for the profile, a deploy-state fact; BL-157 AP-5, F157-06), `AGENT_ERROR` (every other Agent HTTP error, incl. a 404 without that answer). A start (`_resolve_phase`) maps the same answer to `last_error` `AGENT_RESOLVE_SPEC_NOT_FOUND: …` instead of `AGENT_RESOLVE_FAILED` |
 | `/api/heavy/chat` | POST | Chat with Heavy runtime | `{"content", "model", "tokens", "context_trimmed", "messages_dropped"}`. Temperature sent upstream (E-2, `HeavyChatRequest.effective_temperature`): an explicitly sent `temperature` wins, including `0.0` (detected via `model_fields_set`); omitted → the active profile's `default_temperature`; `0.7` only when the profile states none. `max_tokens` follows the same rule (BL-157 AP-4-pre, `HeavyChatRequest.effective_max_tokens`): sent value wins (`model_fields_set`) → the active profile's `default_max_tokens` (`ProfileConfig.default_max_tokens`) → `2048` (`HEAVY_CHAT_FALLBACK_MAX_TOKENS`) only when the profile states none. The resolved value is computed once and used both for the context-fit truncation budget (`max_seq_len − max_tokens − 256`) and in the runtime call |
 
 ### RuntimeLaunch projection endpoints
@@ -287,8 +287,9 @@ projected as `ProfileConfig.max_seq_len`), worker eligibility
 (`worker_capable`, the one source since BL-157 AP-3B / F152-15), the qualified
 `default_temperature` and `default_max_tokens`, and warmup values. Router validates those facts and
 projects them directly: a missing/invalid sequence length or warmup raises
-sanitized `RegistryProfileProjectionError`. The `capabilities` JSON column is
-not projected any more: its flags (`openai_chat`, `openai_models`,
+sanitized `RegistryProfileProjectionError`. The `capabilities` JSON column was
+not projected after F152-15 and was dropped in Registry migration 013 (BL-157
+AP-5, F157-05): its flags (`openai_chat`, `openai_models`,
 `json_mode`, and `tools`, which contradicted `worker_capable`) had no
 production reader and were retired; `CapabilitiesConfig` is deleted. Router
 supplies no `8192` or warmup fallback. Ordinary status write-back stays fire-and-forget; BL-143

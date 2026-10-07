@@ -1,6 +1,6 @@
 """
 S0 Registry Data Models — the unified RuntimeInstance dataclass for the
-runtime_instances table (55 columns).
+runtime_instances table (54 columns).
 
 Lifecycle states (canonical): OFF, LOADING, RUNNING, ERROR.
 Lowercase values are forbidden.
@@ -54,13 +54,6 @@ def runtime_release(container_image: Optional[str]) -> str:
     return f"{RELEASE_UNKNOWN} ({repository}, no tag)"
 
 
-class RegistrySemanticError(ValueError):
-    """Named sanitized failure for invalid Registry-owned semantic fields."""
-
-    def __init__(self, field: str, reason: str) -> None:
-        super().__init__(f"REGISTRY_SEMANTIC_ERROR[{field}]: {reason}")
-
-
 @dataclass(frozen=True, kw_only=True)
 class RuntimeInstance:
     """Single source of truth for a runtime profile row.
@@ -69,7 +62,7 @@ class RuntimeInstance:
     happen at the SQL layer (see RegistryStore.update_status), the dataclass
     is a read-only snapshot of DB state.
 
-    Field count matches runtime_instances live schema (55 columns);
+    Field count matches runtime_instances live schema (54 columns);
     asserted against store._INSTANCE_COLUMNS by the intake writability test.
     """
 
@@ -104,8 +97,10 @@ class RuntimeInstance:
     # migration 011 once it had no reader left. Downstream
     # DTOs that still carry the NAME -- Router ProfileConfig.max_seq_len,
     # M2 UnifiedProfileDTO.max_seq_len -- are fed from context_ui_max and
-    # are UI contracts, not this table's.
-    capabilities: str = "{}"                # JSON string
+    # are UI contracts, not this table's. `capabilities` (a JSON object of
+    # four boolean flags) stood here until migration 013 dropped it
+    # (BL-157 AP-5, F157-05): `worker_capable` is the one worker-eligibility
+    # fact since F152-15, and nothing read the flags any more.
     worker_capable: bool = False
 
     # --- Canonical launch schema (migration 010) ----------------------
@@ -177,26 +172,6 @@ class RuntimeInstance:
     created_via: str = "migration"          # assessment|admin_bootstrap|admin_hotfix|migration
     created_by: Optional[str] = None
     created_at: Optional[str] = None
-
-    @property
-    def capabilities_dict(self) -> dict[str, Any]:
-        """Return Registry-owned capability flags as a validated mapping."""
-        if not self.capabilities:
-            return {}
-        try:
-            value = json.loads(self.capabilities)
-        except (json.JSONDecodeError, TypeError):
-            raise RegistrySemanticError(
-                "capabilities", "must be a JSON object of boolean flags"
-            ) from None
-        if not isinstance(value, dict) or any(
-            not isinstance(key, str) or not isinstance(flag, bool)
-            for key, flag in value.items()
-        ):
-            raise RegistrySemanticError(
-                "capabilities", "must be a JSON object of boolean flags"
-            )
-        return value
 
     @property
     def cli_flags_dict(self) -> dict[str, Any]:

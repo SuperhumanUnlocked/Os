@@ -40,6 +40,11 @@ logger = logging.getLogger(__name__)
 # Safety margin in tokens — reserved for framing overhead, special tokens, etc.
 _TRUNCATION_SAFETY_MARGIN = 256
 
+# resolve-preview degraded code for the Agent's "no Spec for this profile"
+# answer (F157-06). Distinct from AGENT_ERROR, which stays every other Agent
+# HTTP error.
+AGENT_SPEC_NOT_FOUND = "AGENT_SPEC_NOT_FOUND"
+
 
 def _estimate_tokens(content) -> int:
     """
@@ -447,6 +452,12 @@ async def resolve_preview(request: HeavyLoadRequest):
     - error: connection error message
     
     UI should show "degraded" state when agent_down=true.
+
+    Degraded error codes (`errors[0].code`):
+    - AGENT_DOWN: the Agent could not be reached
+    - AGENT_SPEC_NOT_FOUND: the Agent answered that the device holds no Spec
+      for this profile (F157-06)
+    - AGENT_ERROR: any other Agent HTTP error
     """
     manager = _get_manager()
     
@@ -460,6 +471,13 @@ async def resolve_preview(request: HeavyLoadRequest):
     elif result.agent_down:
         return HeavyResolvePreviewResponse.degraded(
             status="agent_down", code="AGENT_DOWN", message=result.error,
+        )
+    elif result.spec_missing:
+        # F157-06: the Agent answered, and its answer is "no Spec here" --
+        # a deploy-state fact, not an Agent fault. Same `agent_error` status
+        # (the UI renders the message, not the code), its own code.
+        return HeavyResolvePreviewResponse.degraded(
+            status="agent_error", code=AGENT_SPEC_NOT_FOUND, message=result.error,
         )
     else:
         return HeavyResolvePreviewResponse.degraded(

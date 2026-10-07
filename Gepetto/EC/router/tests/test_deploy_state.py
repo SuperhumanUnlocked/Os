@@ -52,7 +52,6 @@ CORE = Path(__file__).resolve().parents[1] / "core"
 
 TS = "2026-09-07T00:00:00+00:00"
 CLIENT = "internal_2"
-CAPABILITIES = json.dumps({})
 
 
 def _row(profile_id: str = "vllm-alpha", *, client_id: str = CLIENT, **over):
@@ -90,7 +89,6 @@ def _row(profile_id: str = "vllm-alpha", *, client_id: str = CLIENT, **over):
         served_model_name=profile_id,
         model_display_name=profile_id,
         worker_status="supported",
-        capabilities=CAPABILITIES,
     )
     fields.update(over)
     return RuntimeInstance(**fields)

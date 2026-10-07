@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import ast
 import asyncio
-import json
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
@@ -25,7 +24,6 @@ from Gepetto.EC.router.core.runtime_manager import RuntimeManager
 from ._inventory_seam import deployed_reader, generatable
 
 _MANAGER = "Gepetto.EC.router.core.runtime_manager"
-_CAPABILITIES = json.dumps({})
 ID_A = "3f2a" + "0" * 60
 PROFILE = "vllm-real"
 CONTAINER = "vllm_real"
@@ -69,7 +67,7 @@ def _store(tmp_path, rows):
             health_url="http://127.0.0.1:8001/health",
             container_name=CONTAINER,
             start_script=f"{CONTAINER}_start.sh", stop_script="vllm_stop.sh",
-            context_ui_max=32768, capabilities=_CAPABILITIES,
+            context_ui_max=32768,
             model_display_name="Test", runtime_status="OFF",
             # Generatable, so the BL-152 AP-3B-2b deploy gate lets the load
             # this suite needs in flight actually get in flight.

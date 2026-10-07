@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from unittest.mock import MagicMock
 
 import pytest
@@ -15,8 +14,6 @@ from Gepetto.EC.router.core._reconciler import ReconcileAction, RowReconcileResu
 from Gepetto.EC.router.core.runtime_manager import RuntimeManager
 
 from ._inventory_seam import unreachable_reader
-
-_CAPABILITIES = json.dumps({})
 
 ID_A = "3f2a" + "0" * 60
 ID_B = "9c71" + "1" * 60
@@ -102,7 +99,6 @@ def _real_store(tmp_path, *, status, profile_id="vllm-real", **row_kw):
         stop_script="vllm_stop.sh",
         # The projection reads context_ui_max since BL-050 AP-2.
         context_ui_max=32768,
-        capabilities=_CAPABILITIES,
         model_display_name="Test Model",
         runtime_status="OFF",
     )
@@ -546,7 +542,7 @@ class TestAttachAgainstRealStore:
             device="spark", last_updated="2026-09-01T00:00:00Z",
             registered_at="2026-09-01T00:00:00Z", client_id="internal_2",
             endpoint="http://127.0.0.1:8002", container_name="broken_ctr",
-            context_ui_max=None, capabilities=_CAPABILITIES, runtime_status="OFF",
+            context_ui_max=None, runtime_status="OFF",
         ))
         m = _manager(RuntimeLifecycleStore(store), registry_store=store,
                      config=_real_config())

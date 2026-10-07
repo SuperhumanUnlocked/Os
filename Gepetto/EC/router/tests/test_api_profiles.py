@@ -11,7 +11,6 @@ property of the package rather than a habit of this module.
 
 from __future__ import annotations
 
-import json
 from typing import List
 from unittest.mock import MagicMock
 
@@ -36,7 +35,6 @@ from Gepetto.EC.router.core.runtime_manager import RuntimeManager
 from ._inventory_seam import generatable
 
 AGENT = "http://agent.invalid:8000"
-CAPABILITIES = json.dumps({})
 
 
 class _FakeStore:
@@ -79,7 +77,6 @@ def _make_instance(**overrides) -> RuntimeInstance:
         "start_script": "vllm_qwen3_start.sh",
         "stop_script": "vllm_stop.sh",
         "context_ui_max": 32768,
-        "capabilities": CAPABILITIES,
         "warmup_timeout_sec": 1,
         # The read-only operator ceiling this API is partly about. Pinned to
         # 0.85 rather than the seam's 0.95 because the projection assertions

@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import ast
 import asyncio
-import json
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -62,7 +61,6 @@ TESTS = Path(__file__).resolve().parent
 
 CLIENT = "internal_2"
 PROFILE = "vllm-bundle"
-CAPABILITIES = json.dumps({})
 
 
 # =====================================================================
@@ -237,7 +235,7 @@ def store(tmp_path, monkeypatch):
         container_name="vllm_bundle",
         start_script="vllm_bundle_start.sh",
         stop_script="vllm_stop.sh", context_ui_max=32768,
-        capabilities=CAPABILITIES, model_display_name="Test",
+        model_display_name="Test",
         **generatable(served_model_name=PROFILE),
     ))
     monkeypatch.setattr(
