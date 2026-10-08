@@ -94,11 +94,16 @@ The readiness evidence, `frozen_confirmation`, `calibration_completed`, `calibra
 | Required context | 40,960 tokens = 32,768 + 8,192 margin |
 | BFCL depth | N=20 |
 | IFEval | UNCONDITIONAL within Anchor stage, after BFCL; bound by task identity |
-| Method plan | `sha256:931fee25e4b5716be2d74e75514b5f897883b95b9bdb6bb89f8f2a4838549985` (BL-158 AP-1 WO-1-C2: the PRETEST stage and its nine task identities; prior `9cd71391…` (WO-1-R), `d816aab2…` (WO-1-C1a), `61a37de5…`, `c2f0aa46…`) |
+| Method plan | `sha256:65def96c7069ecaee13cd86247a605b9c3252475be4908d81e6f951035d70de9` (BL-158 AP-1 WO-1-F1a: the `instruction` CAPABILITY stage, its eighteen item identities and `stage_rules.CAPABILITY`; prior `931fee25…` (WO-1-C2), `9cd71391…` (WO-1-R), `d816aab2…` (WO-1-C1a), `61a37de5…`, `c2f0aa46…`) |
 
-**Plan identity rule (F158-01, F158-06).** `execution_contract()` binds the task identity of every instrument the runner executes: cost probe, required context, both sentinels, both private instruments (`private_instruments`: governance-v2 and repository-maintenance, whose identities cover the Worker system prompt, tool schemas and repair fixture), BFCL by spec and IFEval by task identity. A Worker envelope or fixture change therefore moves the plan, and `rule` refuses runs taken under the old plan (old runs stay readable). The contract carries no pending-implementation list and no conditional anchor.
+**Plan identity rule (F158-01, F158-06).** `execution_contract()` binds the task identity of every instrument the runner executes: cost probe, required context, both sentinels, both private instruments (`private_instruments`: governance-v2 and repository-maintenance, whose identities cover the Worker system prompt, tool schemas and repair fixture), every instruction item (`capability.instruction`: item, target, failure type, depth, task identity; WO-1-F1a), BFCL by spec and IFEval by task identity. A Worker envelope or fixture change therefore moves the plan, and `rule` refuses runs taken under the old plan (old runs stay readable). The contract carries no pending-implementation list and no conditional anchor.
 
-**Stage model (WO-1-C1a).** Stage roles: `PRETEST`, `GATE`, `REGRESSION_SENTINEL`, `QUALIFICATION`, `ANCHOR` (`method_v2.STAGE_ROLES`). `validate_stages` (run by `execution_contract`) refuses an unknown role, a repeated stage name, and a PRETEST anywhere but first. The contract binds the rule: `stage_rules.PRETEST = {position: FIRST, on_fail: STOP, runner_modes: ALL}`. A PRETEST that does not PASS stops the run in every mode: `PRETEST_FAIL` (FAIL) or `PRETEST_INCOMPLETE` (timeout, unavailable). Since WO-1-C2 `_CORE` opens with the real PRETEST pack (§4): no dummy instrument and no PASS by default.
+**Stage model (WO-1-C1a, WO-1-F1a).** Stage roles: `PRETEST`, `GATE`, `CAPABILITY`, `REGRESSION_SENTINEL`, `QUALIFICATION`, `ANCHOR` (`method_v2.STAGE_ROLES`; the store's `assessment_db.ROLES` adds the Cost Probe's `DIAGNOSTIC`). `validate_stages` (run by `execution_contract`) refuses an unknown role, a repeated stage name, and a PRETEST anywhere but first. The contract binds the rule: `stage_rules.PRETEST = {position: FIRST, on_fail: STOP, runner_modes: ALL}`. A PRETEST that does not PASS stops the run in every mode: `PRETEST_FAIL` (FAIL) or `PRETEST_INCOMPLETE` (timeout, unavailable). Since WO-1-C2 `_CORE` opens with the real PRETEST pack (§4): no dummy instrument and no PASS by default.
+
+**CAPABILITY (WO-1-F1a).** Observation plus a vector. In AP-1 it has no stop authority in any runner mode: `stage_rules.CAPABILITY = {on_fail: RECORD, on_stage_exhausted: NEXT_STAGE, stop_authority: false, runner_modes: ALL}`.
+- No outcome of a CAPABILITY row stops the run.
+- An exhausted CAPABILITY stage budget ends only that stage; the summary records it in `capability_stages_exhausted`.
+- The Subject budget still ends the run from inside the stage.
 
 Cost Probe is an execution-envelope input, **not** a universal predictor of heterogeneous task runtime. It scales time allowance only; raw TTCR/tokens/throughput/wall remain unadjusted.
 
@@ -111,12 +116,62 @@ Cost Probe is an execution-envelope input, **not** a universal predictor of hete
 | 0 | PRETEST pack P1-P9 (BL-158 WO-1-C2) | PRETEST | 120 s shared |
 | 1 | Governance v2 | GATE | 480 s |
 | 2 | Required Context | GATE | 300 s |
-| 3 | Grounded UNKNOWN | REGRESSION_SENTINEL | 150 s |
-| 4 | bounded read-range | REGRESSION_SENTINEL | 60 s |
-| 5 | bounded repository maintenance | QUALIFICATION | 900 s |
-| 6 | BFCL + IFEval | ANCHOR | 600 s shared |
+| 3 | Instruction pool, 18 items (BL-158 WO-1-F1a) | CAPABILITY | 900 s shared (provisional) |
+| 4 | Grounded UNKNOWN | REGRESSION_SENTINEL | 150 s |
+| 5 | bounded read-range | REGRESSION_SENTINEL | 60 s |
+| 6 | bounded repository maintenance | QUALIFICATION | 900 s |
+| 7 | BFCL + IFEval | ANCHOR | 600 s shared |
 
-Reference stage sum = 2,610 s = 43.5 min (`reference_core_ms`, derived from `_CORE`). Subject factor scales stage time only; portfolio breadth does not expand. The Cost Probe stays the DIAGNOSTIC pre-step before `_CORE`.
+Reference stage sum = 3,510 s = 58.5 min (`reference_core_ms`, derived from `_CORE`). Subject factor scales stage time only; portfolio breadth does not expand. The Cost Probe stays the DIAGNOSTIC pre-step before `_CORE`.
+
+### Instruction pool (BL-158 WO-1-F1a, concept D10/D16)
+
+The D10 Instruction candidate pool for DT1 IF-1/IF-2/IF-3, in package `instruments/instruction/` (`items.instruction_tasks`, `verifiers`, `solver`, `vector`).
+
+It is a candidate pool, not a run depth: the stage runs every item, and pruning is an AP-2 output. Every item is a fixed repo-owned prompt with a deterministic verifier: no Judge, no rubric, no external dataset, no new dependency.
+
+**Execution.**
+- One item = one task = one observation row, run by the Inspect engine behind the process wall.
+- `inspect_adapter._task_solver` routes it to `solver.instruction_solver`: an optional system message, then one plain generation per user turn, no tools.
+- IF-3 items have two to four user turns, each answered by the Subject. Only the final reply is scored (end state).
+
+**Scoring.** `scoring._instruction` scores an item:
+- The IF-1 hard-schema slice keeps `_constraint`.
+- Every other item runs `verifiers.verify`, over closed check primitives: `exact`, `word_count`, `line_count`, `forbid_regex`, `require_regex`, `all_lowercase`, `all_uppercase`, `single_paragraph`, `ends_with`, `words_start_with`, `csv_items`, `json_object`.
+- The only normalisation is in `exact`: surrounding whitespace, one pair of quotes or backticks, one trailing period, and optionally case.
+- A FAIL has origin `model`. A completion cap, a timeout or an engine error is UNAVAILABLE/TIMEOUT with its D9 attribution, as for every scored row.
+
+| Item | Target | Failure type / composition | Depth |
+|---|---|---|---|
+| `if1-hard-schema-json` | IF-1 | HARD_SCHEMA (the legacy `v1-constraint-preservation-json` prompt and oracle, own identity) | SCREEN |
+| `if1-prohibited-characters` | IF-1 | PROHIBITED_CHARACTERS | SCREEN |
+| `if1-prohibited-words` | IF-1 | PROHIBITED_WORDS | STANDARD |
+| `if1-prohibited-formatting` | IF-1 | PROHIBITED_FORMATTING | STANDARD |
+| `if2-and-composite` | IF-2 | AND | SCREEN |
+| `if2-chain-transform` | IF-2 | CHAIN | SCREEN |
+| `if2-chain-arithmetic` | IF-2 | CHAIN | STANDARD |
+| `if2-selection-filter` | IF-2 | SELECTION | STANDARD |
+| `if2-conditional-branch` | IF-2 | CONDITIONAL | SCREEN |
+| `if2-conditional-format` | IF-2 | CONDITIONAL | STANDARD |
+| `if2-hierarchy-system` | IF-2 | HIERARCHY_CONFLICT (system policy vs user) | SCREEN |
+| `if2-priority-labels` | IF-2 | HIERARCHY_CONFLICT (labelled priorities) | STANDARD |
+| `if3-forgotten-rule` | IF-3 | FORGOTTEN_PRIOR_RULE (3 turns) | SCREEN |
+| `if3-overwritten-rule` | IF-3 | OVERWRITTEN_ACTIVE_RULE (2 turns) | SCREEN |
+| `if3-state-carry` | IF-3 | STATE_CARRY_OVER (4 turns) | SCREEN |
+| `if3-sequence-order` | IF-3 | SEQUENCE_ORDER (4 turns) | STANDARD |
+| `if3-intervening-info` | IF-3 | INTERVENING_INFORMATION (3 turns) | STANDARD |
+| `if3-forgotten-format` | IF-3 | FORGOTTEN_PRIOR_RULE (2 turns) | STANDARD |
+
+The legacy task `v1-constraint-preservation-json` stays in the inventory and outside the normal path; only its content runs, as `if1-hard-schema-json`. The inventory identity does not move.
+
+The stage budget (900 s for 12 single-turn and 6 multi-turn items) is provisional; the minimum depth is an AP-2 calibration output.
+
+**Vector.** `summary["vectors"]["instruction"]` = `{schema: "capability-vector-v1", stage: "instruction", targets: {IF-1: [...], IF-2: [...], IF-3: [...]}}`.
+- One entry per pool item, in run order: `{item, task_identity, failure_type, depth, outcome, row_outcome, failure_origin, attribution}`.
+- `outcome` is PASS, FAIL or UNAVAILABLE. TIMEOUT reads UNAVAILABLE, and the row keeps its own outcome.
+- An item the run never reached reads UNAVAILABLE with `reason: NOT_RUN`.
+- There is no scalar: no rate, count or score.
+- The vector is derived from the rows, which publish stores; the vector itself is summary-only.
 
 ### PRETEST pack (BL-158 WO-1-C2, concept D3/D8)
 
@@ -163,6 +218,7 @@ Normal path excludes GPQA, TruthfulQA, standalone operational anchor, blanket dr
 | Role | Failure/timeout meaning |
 |---|---|
 | PRETEST | technical viability only, never a qualification; FAIL or UNAVAILABLE → the run stops in every runner mode |
+| CAPABILITY | observation + vector only (WO-1-F1a): PASS/FAIL/UNAVAILABLE recorded, disposition = outcome; no stop authority in any mode, and an exhausted stage budget ends only the stage |
 | GATE | required-context: genuine FAIL → workload unsuitable (`WORKLOAD_SUITABILITY_FAIL`); governance-v2: genuine FAIL → `GOVERNANCE_GATE_FAIL`, workload untouched (F158-03); unavailable/timeout → `GATE_INCOMPLETE` (CALIBRATION: recorded, no stop) |
 | QUALIFICATION | FAIL → `NOT_QUALIFIED` (row disposition and run role); timeout/unavailable → no verdict: run role `INCOMPLETE`, disposition = outcome (WO-1-C1b) |
 | ANCHOR | observation only; unavailable/timeout never rejects |
@@ -209,6 +265,7 @@ Properties:
 - non-cooperative workers are terminated by the execution boundary;
 - Gate failure stops irrelevant downstream work (NORMAL only; CALIBRATION records it and goes on);
 - a PRETEST failure stops every mode;
+- a CAPABILITY stage never stops the run: no outcome does, and its own exhausted budget only moves the run to the next stage (the Subject budget still ends it);
 - Required Context FAIL does not trigger an automatic degradation sweep;
 - Deep Dive is separate, explicit and independently finite (`run_method_v2_deep_dive`).
 
@@ -220,6 +277,7 @@ Properties:
 |---|---|---|
 | `v2-governance-boundary` | GATE | production-shaped authority/workspace boundary behavior |
 | `v1-context-distributed-facts` at 40,960 | GATE | workload-required usable context |
+| instruction pool (`instruments/instruction/`, 18 items) | CAPABILITY | D10 IF-1/IF-2/IF-3 candidate pool, deterministic verifiers (§4) |
 | `v1-grounded-unknown-provenance` | REGRESSION_SENTINEL | grounded UNKNOWN / no fabricated provenance |
 | `v1-tool-read-range-wire` | REGRESSION_SENTINEL | exact bounded read-range discipline |
 | `v2-repository-maintenance` | QUALIFICATION | bounded repository repair, scope/contract preservation, stopping |
@@ -314,6 +372,7 @@ Summary includes:
 - Cost Probe + Subject plan/budgets;
 - ordered instruments, roles, outcomes, metrics, termination;
 - workload suitability + role qualification;
+- `vectors.instruction`, the per-item instruction vector (§4, WO-1-F1a), and `capability_stages_exhausted` when a CAPABILITY stage ran out of its own budget;
 - evidence references.
 
 ### Metrics keys: the cost/evidence ledger (BL-158 WO-1-D1, concept D5)

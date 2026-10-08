@@ -590,6 +590,21 @@ _METHOD_V2_SCORERS = {
 }
 
 
+def _instruction(task: AssessmentTask, semantic: Mapping[str, Any]) -> tuple[bool, dict[str, Any], FailureOrigin]:
+    """An Instruction CAPABILITY item (WO-1-F1a): its oracle names the verifier.
+
+    The IF-1 hard-schema slice keeps the legacy JSON task's own scorer; every
+    other item runs the package's deterministic check primitives.
+    """
+    from .instruments.instruction.verifiers import LEGACY_JSON_VERIFIER, verify
+
+    expected = _oracle(task)
+    if expected.get("verifier") == LEGACY_JSON_VERIFIER:
+        return _constraint(task, semantic)
+    passed, checks = verify(expected, _text(semantic))
+    return passed, checks, FailureOrigin.MODEL
+
+
 _SCORERS: dict[str, Callable[[AssessmentTask, Mapping[str, Any]], tuple[bool, dict[str, Any], FailureOrigin]]] = {
     "v1-constraint-preservation-json": _constraint,
     "v1-grounded-unknown-provenance": _grounding,
@@ -611,6 +626,8 @@ def evaluate_task(*, task: AssessmentTask, result: AssessmentResult) -> TaskEval
 
         return evaluate_pretest(task, result)
     scorer = _SCORERS.get(task.task_id) or _METHOD_V2_SCORERS.get(task.task_id)
+    if scorer is None and "instruction_item" in task.assets:
+        scorer = _instruction
     if scorer is None:
         raise AssessmentEvaluationError(f"no deterministic V1 scorer for {task.task_id}")
     semantic = _semantic(result)

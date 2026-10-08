@@ -12,6 +12,9 @@ from fractions import Fraction
 
 from .contracts import AssessmentTask, ContractError, canonical_json
 
+# The Instruction CAPABILITY pool (WO-1-F1a); the plan binds its tasks.
+from .instruments.instruction.items import instruction_tasks
+
 # The PRETEST pack lives in its own instrument package (WO-1-C2b); the plan binds its tasks.
 from .instruments.pretest.checks import pretest_tasks
 from .inventory import (
@@ -39,21 +42,26 @@ _CORE = (
     ("pretest", "PRETEST", 120000),
     ("governance-v2", "GATE", 480000),
     ("required-context", "GATE", 300000),
+    # BL-158 WO-1-F1a: the D10 Instruction candidate pool; observation only.
+    ("instruction", "CAPABILITY", 900000),
     ("grounded-unknown-provenance", "REGRESSION_SENTINEL", 150000),
     ("tool-read-range-wire", "REGRESSION_SENTINEL", 60000),
     ("repository-maintenance", "QUALIFICATION", 900000),
     ("external-anchors", "ANCHOR", 600000),
 )
+# WO-1-F1a re-admitted the legacy JSON task's content as the IF-1 hard-schema
+# item of the instruction stage (own identity); the legacy task identity stays unrun.
 _EXCLUDED = (
-    "constraint-preservation-json", "gpqa", "truthfulqa",
+    "gpqa", "truthfulqa",
     "standalone-operational-correctness", "blanket-private-draws", "dedicated-gpqa-ttcr",
 )
 _CONTEXT_IDENTITY = "sha256:a8fc7bd5877e874fe075444715dc2c741759d2027106979b467511b09314ac1b"
 
 #: Admissible stage roles. PRETEST, when a plan has one, is the first stage and
-#: a technical FAIL there stops the run in every runner mode. `_CORE` carries
-#: no PRETEST yet: there is no dummy instrument and no PASS by default.
-STAGE_ROLES = ("PRETEST", "GATE", "REGRESSION_SENTINEL", "QUALIFICATION", "ANCHOR")
+#: a technical FAIL there stops the run in every runner mode. CAPABILITY
+#: (WO-1-F1a) observes and feeds a vector; in AP-1 it has no stop authority in
+#: any runner mode: neither an outcome nor its own stage budget ends the run.
+STAGE_ROLES = ("PRETEST", "GATE", "CAPABILITY", "REGRESSION_SENTINEL", "QUALIFICATION", "ANCHOR")
 
 
 class RunnerMode(StrEnum):
@@ -199,13 +207,18 @@ def execution_contract() -> dict:
             "deadline_action": "abort; discard incomplete evidence; BLOCKED/INCOMPLETE",
         },
         "stages": [{"instrument": name, "role": role, "required": True, "reference_budget_ms": budget} for name, role, budget in _CORE],
-        "stage_rules": {"PRETEST": {"position": "FIRST", "on_fail": "STOP", "runner_modes": "ALL"}},
+        "stage_rules": {"PRETEST": {"position": "FIRST", "on_fail": "STOP", "runner_modes": "ALL"},
+                        "CAPABILITY": {"on_fail": "RECORD", "on_stage_exhausted": "NEXT_STAGE",
+                                       "stop_authority": False, "runner_modes": "ALL"}},
         "required_context": {"base_tokens": METHOD_V2_CONTEXT_BASE_TOKENS, "margin_tokens": METHOD_V2_CONTEXT_MARGIN_TOKENS,
                              "target_tokens": METHOD_V2_CONTEXT_TARGET_TOKENS, "task_identity": required_context_task().task_identity,
                              "samples": 1, "unequivocal_fail": "WORKLOAD_SUITABILITY_FAIL", "search_downward": False},
         "sentinels": [{"task_identity": task.task_identity, "samples": 1} for task in sentinels],
         "pretest": [{"check": task.assets["check"], "task_identity": task.task_identity,
                      "time_limit_seconds": task.assets["time_limit_seconds"]} for task in pretest_tasks()],
+        "capability": {"instruction": [
+            {"item": task.task_id, **task.assets["instruction_item"], "task_identity": task.task_identity}
+            for task in instruction_tasks()]},
         "private_instruments": [
             {"instrument": "governance-v2", "role": governance.assets["primary_role"],
              "task_identity": governance.task_identity},
@@ -230,7 +243,7 @@ def plan_identity() -> str:
 
 
 def subject_time_budgets(probe_cost_ms: int, *, completed: bool, elapsed_ms: int) -> dict[str, int]:
-    """Only six time ceilings change; the contract and its task depths stay fixed."""
+    """Only the stage time ceilings change; the contract and its task depths stay fixed."""
     factor = subject_cost_factor(probe_cost_ms, completed=completed, elapsed_ms=elapsed_ms)
     return {name: (budget * factor.numerator + factor.denominator - 1) // factor.denominator for name, _role, budget in _CORE}
 

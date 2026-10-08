@@ -455,6 +455,10 @@ def _task_solver(task: AssessmentTask, deadline: ExecutionDeadline | None = None
                  oracle: OracleRuntime | None = None) -> Any:
     if task.assets.get("tool_mode") in {"governance_v2", "maintenance_v2"}:
         return _method_v2_solver(task, deadline, oracle)
+    if "instruction_item" in task.assets:
+        # WO-1-F1a: optional system message, then one plain generation per user turn.
+        from .instruments.instruction.solver import instruction_solver
+        return instruction_solver(task.inputs.get("system"), list(task.inputs["turns"]))
     tools = _project_tools(task)
     if not tools:
         return generate()

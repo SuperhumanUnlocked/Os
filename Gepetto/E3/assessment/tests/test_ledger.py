@@ -58,7 +58,7 @@ def recorded(tmp_path, store, behavior=None, name="scope"):
 def test_every_row_kind_carries_every_cost_key(tmp_path, store):
     result = recorded(tmp_path, store, {"v1-tool-read-range-wire": (1, "error")})
     roles = {row["role"] for row in result["instruments"]}
-    assert roles == {"DIAGNOSTIC", "PRETEST", "GATE", "REGRESSION_SENTINEL", "QUALIFICATION", "ANCHOR"}
+    assert roles == {"DIAGNOSTIC", "PRETEST", "GATE", "CAPABILITY", "REGRESSION_SENTINEL", "QUALIFICATION", "ANCHOR"}
     stored = db.read_run(store, result["run_id"])["observations"]
     for row, item in zip(result["instruments"], stored, strict=True):
         assert set(item["metrics"]) == set(runner.METRIC_KEYS), row["instrument"]
@@ -138,11 +138,13 @@ def test_the_ledger_projects_a_recorded_run_and_writes_nothing(tmp_path, store):
     assert [row["instrument"] for row in view["rows"]] == [row["instrument"] for row in result["instruments"]]
     assert view["rows"][1]["role"] == "PRETEST" and view["rows"][1]["attribution"] == "GEPETTO"
     footer = view["footer"]
-    assert footer["observations"] == len(result["instruments"]) == 17
+    # WO-1-F1a: + 18 instruction CAPABILITY rows; the fake engine's "Done" fails all but
+    # `if1-prohibited-characters` (one word, no comma, no digit).
+    assert footer["observations"] == len(result["instruments"]) == 35
     assert footer["totals"]["observed_wall_ms"]["sum"] == sum(r["observed_wall_ms"] for r in result["instruments"])
-    assert footer["totals"]["input_tokens"] == {"sum": 12 * 17, "missing": 0}
-    assert footer["totals"]["reasoning_tokens"] == {"sum": None, "missing": 17}
-    assert footer["outcomes"] == {"COMPLETE": 1, "OBSERVATION": 2, "PASS": 14}
+    assert footer["totals"]["input_tokens"] == {"sum": 12 * 35, "missing": 0}
+    assert footer["totals"]["reasoning_tokens"] == {"sum": None, "missing": 35}
+    assert footer["outcomes"] == {"COMPLETE": 1, "FAIL": 17, "OBSERVATION": 2, "PASS": 15}
     text = ledger.render(view)
     assert text.splitlines()[2].split()[:6] == ["instrument", "task", "role", "outcome", "disposition", "D9"]
     assert "pretest-p8-performance" in text

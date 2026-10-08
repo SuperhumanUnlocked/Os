@@ -17,6 +17,7 @@ from .execution import (
     ExecutionDeadline,
     MethodExecutionEngine,
 )
+from .instruments.instruction.vector import instruction_vector
 from .inventory import (
     catalog_portfolio_entries,
     method_v2_private_tasks,
@@ -27,6 +28,7 @@ from .method_v2 import (
     RunnerMode,
     cost_probe_task,
     execution_contract,
+    instruction_tasks,
     intent_refusal,
     plan_identity,
     pretest_tasks,
@@ -89,7 +91,7 @@ def _instruments():
     spec.pop("schema_version")
     bfcl = catalog_assessment_task(CatalogTaskSpec(**spec), dimension=catalog["inspect_evals/bfcl"].dimension)
     return (
-        pretest_tasks(), (governance,), (required_context_task(),),
+        pretest_tasks(), (governance,), (required_context_task(),), instruction_tasks(),
         (private["v1-grounded-unknown-provenance"],), (private["v1-tool-read-range-wire"],),
         (maintenance,), (bfcl, catalog["inspect_evals/ifeval"]),
     )
@@ -273,6 +275,24 @@ def _call(*, engine, subject, target, task, role, name, root, expires_at, clock,
     return row
 
 
+#: The CAPABILITY stage whose rows form the summary's `instruction` vector (WO-1-F1a).
+_INSTRUCTION_STAGE = "instruction"
+
+
+def _stage_exhausted(summary: dict, *, role: str, name: str, now: float, subject_end: float) -> None:
+    """Record why stage `name` ended on its budget.
+
+    A CAPABILITY stage has no stop authority (WO-1-F1a): its own exhausted
+    budget only ends the stage (`capability_stages_exhausted`), and the run
+    goes on to the next one. Any other stage, and the Subject budget from any
+    stage, sets the budget termination that ends the run.
+    """
+    if role == "CAPABILITY" and now < subject_end:
+        summary.setdefault("capability_stages_exhausted", []).append(name)
+        return
+    summary["termination"] = {"reason": "SUBJECT_EXHAUSTED" if now >= subject_end else "STAGE_EXHAUSTED", "stage": name}
+
+
 #: The workload gate. Only its verdict sets `workload_suitability` (F158-03).
 _WORKLOAD_GATE = "required-context"
 #: The termination of a genuine FAIL, per GATE stage. Governance-v2 is a policy
@@ -390,7 +410,7 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
             stage_end = min(subject_end, clock() + plan["time_budgets_ms"][name] / 1000)
             for task in tasks:
                 if clock() >= stage_end:
-                    summary["termination"] = {"reason": "SUBJECT_EXHAUSTED" if clock() >= subject_end else "STAGE_EXHAUSTED", "stage": name}
+                    _stage_exhausted(summary, role=role, name=name, now=clock(), subject_end=subject_end)
                     break
                 # The oracle judges only the repair task; a foreign Inspect makes it unavailable.
                 refusal = (OracleVersionMismatch(oracle_mismatch)
@@ -417,7 +437,7 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
                         summary["role_qualification"] = {"PASS": "QUALIFIED", "FAIL": "NOT_QUALIFIED"}.get(
                             row["outcome"], "INCOMPLETE")
                 if clock() >= stage_end:
-                    summary["termination"] = {"reason": "SUBJECT_EXHAUSTED" if clock() >= subject_end else "STAGE_EXHAUSTED", "stage": name}
+                    _stage_exhausted(summary, role=role, name=name, now=clock(), subject_end=subject_end)
                     break
             if summary["termination"]["reason"] != "COMPLETE":
                 break
@@ -427,6 +447,9 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
                 summary["termination"] = {"reason": "CALIBRATION_COMPLETE", "stage": None}
         summary["subject_observed_wall_ms"] = _milliseconds(subject_start, clock)
     summary["observed_wall_ms"] = _milliseconds(start, clock)
+    # Per-item observation, no scalar; an item the run never reached reads NOT_RUN.
+    summary["vectors"] = {_INSTRUCTION_STAGE: instruction_vector(
+        instruction_tasks(), summary["instruments"], stage=_INSTRUCTION_STAGE)}
     summary["evidence_refs"] = [ref for row in summary["instruments"] for ref in row["evidence_refs"]]
     atomic_json(root / SUMMARY_NAME, summary)
     return read_summary(root)

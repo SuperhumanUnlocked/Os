@@ -13,12 +13,13 @@ def test_ruled_order_roles_and_shared_anchor_budget():
     assert [(s["instrument"], s["role"], s["reference_budget_ms"]) for s in plan["stages"]] == [
         ("pretest", "PRETEST", 120000),   # BL-158 WO-1-C2: the PRETEST pack, first
         ("governance-v2", "GATE", 480000), ("required-context", "GATE", 300000),
+        ("instruction", "CAPABILITY", 900000),  # BL-158 WO-1-F1a: after the GATEs
         ("grounded-unknown-provenance", "REGRESSION_SENTINEL", 150000),
         ("tool-read-range-wire", "REGRESSION_SENTINEL", 60000),
         ("repository-maintenance", "QUALIFICATION", 900000),
         ("external-anchors", "ANCHOR", 600000),
     ]
-    assert sum(s["reference_budget_ms"] for s in plan["stages"]) == plan["reference_core_ms"] == 2610000
+    assert sum(s["reference_budget_ms"] for s in plan["stages"]) == plan["reference_core_ms"] == 3510000
     # F158-06: the runner schedules IFEval in every run; the contract says so and binds it.
     assert plan["anchors"]["ifeval"]["schedule"] == "UNCONDITIONAL"
     assert "pending_task_implementations" not in plan
@@ -132,7 +133,10 @@ def test_pretest_is_admissible_only_as_the_first_stage(monkeypatch):
     assert method._CORE[0] == ("pretest", "PRETEST", 120000)
     assert [role for _name, role, _budget in method._CORE].count("PRETEST") == 1
     assert method.execution_contract()["stage_rules"] == {
-        "PRETEST": {"position": "FIRST", "on_fail": "STOP", "runner_modes": "ALL"}}
+        "PRETEST": {"position": "FIRST", "on_fail": "STOP", "runner_modes": "ALL"},
+        # WO-1-F1a: CAPABILITY records; neither an outcome nor its budget stops the run.
+        "CAPABILITY": {"on_fail": "RECORD", "on_stage_exhausted": "NEXT_STAGE",
+                       "stop_authority": False, "runner_modes": "ALL"}}
     method.validate_stages(method._CORE)
     for stages in (
         (method._CORE[1], method._CORE[0], *method._CORE[2:]),                 # not first
@@ -184,7 +188,7 @@ def test_subject_plan_binds_actual_time_budgets_and_preserves_reference_factor()
         assert measured["subject_factor"] == {"numerator": factor.numerator, "denominator": factor.denominator}
         assert measured["time_budgets_ms"] == other["time_budgets_ms"]
         assert measured["probe_cost_ms"] == fresh
-    assert method.plan_identity() == "sha256:931fee25e4b5716be2d74e75514b5f897883b95b9bdb6bb89f8f2a4838549985"
+    assert method.plan_identity() == "sha256:65def96c7069ecaee13cd86247a605b9c3252475be4908d81e6f951035d70de9"
 
 
 def test_cost_probe_is_a_separate_roundtrippable_fixed_instrument():

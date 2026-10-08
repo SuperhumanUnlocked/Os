@@ -39,6 +39,8 @@ class Clock:
 
 #: The PRETEST pack's task ids, in run order (BL-158 WO-1-C2).
 PRETEST_IDS = [task.task_id for task in runner.pretest_tasks()]
+#: The instruction CAPABILITY pool's task ids, in run order (BL-158 WO-1-F1a).
+INSTRUCTION_IDS = [task.task_id for task in runner.instruction_tasks()]
 
 
 def reply(content, finish="stop", **extra):
@@ -140,16 +142,17 @@ def run(tmp_path, behavior=None, safety=None):
 def test_full_order_identity_budgets_and_one_authoritative_summary(tmp_path):
     result, engine = run(tmp_path)
     assert [c[0] for c in engine.calls] == ["method-v2-cost-probe", *PRETEST_IDS, "v2-governance-boundary",
-        "v1-context-distributed-facts", "v1-grounded-unknown-provenance", "v1-tool-read-range-wire",
-        "v2-repository-maintenance", "inspect_evals/bfcl", "inspect_evals/ifeval"]
-    # The nine PRETEST checks share their 120 s stage; each fake check takes 1 s.
+        "v1-context-distributed-facts", *INSTRUCTION_IDS, "v1-grounded-unknown-provenance",
+        "v1-tool-read-range-wire", "v2-repository-maintenance", "inspect_evals/bfcl", "inspect_evals/ifeval"]
+    # The nine PRETEST checks share their 120 s stage, the eighteen instruction
+    # items their 900 s stage; each fake call takes 1 s.
     assert [c[1] for c in engine.calls] == pytest.approx(
-        [60, *range(120, 111, -1), 480, 300, 150, 60, 900, 600, 599])
-    assert engine.calls[15][2].inputs["catalog_spec"]["limit"] == 20
+        [60, *range(120, 111, -1), 480, 300, *range(900, 882, -1), 150, 60, 900, 600, 599])
+    assert engine.calls[33][2].inputs["catalog_spec"]["limit"] == 20
     assert engine.calls[11][2].assets["method_v2_context"]["target_tokens"] == 40960
     assert [row["role"] for row in result["instruments"][1:10]] == ["PRETEST"] * 9
-    assert result["method_plan_identity"] == "sha256:931fee25e4b5716be2d74e75514b5f897883b95b9bdb6bb89f8f2a4838549985"
-    assert result["subject_budget_ms"] == 2610000
+    assert result["method_plan_identity"] == "sha256:65def96c7069ecaee13cd86247a605b9c3252475be4908d81e6f951035d70de9"
+    assert result["subject_budget_ms"] == 3510000
     assert result["termination"]["reason"] == "COMPLETE"
     assert result["role_qualification"] == "QUALIFIED"
     assert result["workload_suitability"] == "PASS"
@@ -235,7 +238,7 @@ def test_subject_exhaustion_stops_before_next_engine_call(tmp_path, monkeypatch)
     tasks = runner._instruments()
     def instruments():
         yield from tasks[:2]   # PRETEST, governance
-        clock.now += 2610
+        clock.now += 3510
         yield from tasks[2:]
     monkeypatch.setattr(runner, "_instruments", instruments)
     result = runner.run_method_v2(subject=ready(), endpoint="http://endpoint", evidence_scope=tmp_path, assessment_intent="NEW", engine=engine, clock=clock)
@@ -246,7 +249,7 @@ def test_subject_exhaustion_stops_before_next_engine_call(tmp_path, monkeypatch)
 def test_scaled_budgets_and_raw_metrics(tmp_path):
     result, engine = run(tmp_path, {"method-v2-cost-probe": (48.44, "pass")})
     assert result["subject_plan"]["subject_factor"] == {"numerator": 2, "denominator": 1}
-    assert result["subject_budget_ms"] == 5220000
+    assert result["subject_budget_ms"] == 7020000
     assert engine.calls[1][1] == pytest.approx(240)    # the PRETEST stage scales like any other
     assert engine.calls[10][1] == pytest.approx(960)
     metrics = result["instruments"][10]["metrics"]
@@ -298,13 +301,13 @@ def test_subject_deadline_is_minimum_when_stage_has_more_budget(tmp_path, monkey
         for index, group in enumerate(tasks):
             if index == 2:
                 # Delay between stages, outside either individual stage window.
-                clock.now += 2321
+                clock.now += 3221
             yield group
     monkeypatch.setattr(runner, "_instruments", instruments)
     result = runner.run_method_v2(subject=ready(), endpoint="http://endpoint", evidence_scope=tmp_path, assessment_intent="NEW", engine=engine, clock=clock)
-    # 2610 s Subject budget - 9 s PRETEST - 1 s governance - 2321 s delay < the 300 s stage.
+    # 3510 s Subject budget - 9 s PRETEST - 1 s governance - 3221 s delay < the 300 s stage.
     assert engine.calls[11][1] == pytest.approx(279)
-    assert result["subject_budget_ms"] == 2610000
+    assert result["subject_budget_ms"] == 3510000
 
 
 def test_calibration_precondition():
@@ -430,7 +433,7 @@ def test_a_passing_pretest_is_the_first_stage_and_the_run_goes_on(tmp_path, monk
 
 
 ALL_CALLS = ["method-v2-cost-probe", *PRETEST_IDS, "v2-governance-boundary", "v1-context-distributed-facts",
-             "v1-grounded-unknown-provenance", "v1-tool-read-range-wire", "v2-repository-maintenance",
+             *INSTRUCTION_IDS, "v1-grounded-unknown-provenance", "v1-tool-read-range-wire", "v2-repository-maintenance",
              "inspect_evals/bfcl", "inspect_evals/ifeval"]
 
 
