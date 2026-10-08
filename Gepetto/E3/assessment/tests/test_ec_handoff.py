@@ -217,6 +217,24 @@ def test_an_unknown_ruling_is_refused(store, registry, governance):
     assert caught.value.kind is HandoffFailure.NO_RULING
 
 
+def test_a_calibration_run_never_becomes_handoff_eligible(store, snapshot, registry, governance):
+    """BL-158 AP-1 MUST 3: a CALIBRATION run ends INCOMPLETE / CALIBRATION_COMPLETE.
+    The one path to a ruling (`rule_on_run`, QUALIFYING_OUTCOME) refuses it, so no
+    ruling exists that `handoff` could carry: nothing reaches EC or the store."""
+    db.record_run(store, run(snapshot, subject=subject(), method_plan_identity=plan_identity(),
+                             role_qualification="INCOMPLETE", termination_reason="CALIBRATION_COMPLETE"))
+    before = registry.read_bytes()
+    with pytest.raises(db.AssessmentStoreError, match="does not qualify"):
+        db.rule_on_run(store, "method-v2-0001", ruled_by="operator", rationale="calibration",
+                       ruled_on="2026-10-08T12:00:00+00:00", method_plan_identity=plan_identity())
+    with sqlite3.connect(store) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM adoption_rulings").fetchone()[0] == 0
+    with pytest.raises(HandoffError) as caught:
+        ec_handoff.handoff(store, "sha256:" + "0" * 64, PLACEMENT, registry=registry, governance=governance, apply=True)
+    assert caught.value.kind is HandoffFailure.NO_RULING
+    assert registry.read_bytes() == before and rows(registry) == [] and handoffs(store) == []
+
+
 def test_a_projection_refusal_is_refused_before_ec(store, snapshot, registry, governance):
     ruling = ruled(store, snapshot, launch={"chat_template": "/custom.jinja"})
     with pytest.raises(HandoffError) as caught:

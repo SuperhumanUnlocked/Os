@@ -21,6 +21,11 @@ otherwise: the summary's `assessment_intent`, `role_suitability_class` and
 `method_revision`, and each instrument row's `judge` and `attribution`. Their
 closed sets are the store's (`assessment_db`); a value outside them is
 `SCOPE_INCONSISTENT`.
+
+Run conditions (runner mode, readiness and calibration evidence, BL-158
+F158-13) are recorded through the snapshot, whose `snapshot_id` the
+qualification identity binds; the summary must restate them exactly
+(`_check_run_conditions`).
 """
 from __future__ import annotations
 
@@ -41,7 +46,7 @@ from .assessment_db import (
 )
 from .contracts import AssessmentResult, AssessmentSubject, ContractError
 from .method_v2_summary import SNAPSHOT_NAME, SUMMARY_NAME
-from .provenance_snapshot import InstrumentSnapshot
+from .provenance_snapshot import InstrumentSnapshot, run_conditions
 
 CLAIM_NAME = ".method-v2-run"
 SUMMARY_SCHEMA = "assessment-summary-v2"
@@ -130,6 +135,29 @@ def _observation(root: Path, row: Any, subject_identity: str) -> Observation:
     )
 
 
+def _check_run_conditions(summary: dict, conditions: Any) -> None:
+    """The summary restates the snapshot's run conditions; neither may drift.
+
+    A scope from before BL-158 has neither, and is a NORMAL run. A CALIBRATION
+    run can never carry a role verdict or end COMPLETE.
+    """
+    if conditions is None:
+        if "runner_mode" in summary:
+            raise _inconsistent("the summary names a runner mode its snapshot does not bind")
+        return
+    try:
+        conditions = run_conditions(conditions)
+    except ContractError as error:
+        raise _inconsistent(f"snapshot run conditions are malformed: {error}") from error
+    stated = {key: summary.get(key) for key in conditions}
+    if stated != conditions:
+        raise _inconsistent(f"summary run conditions {stated} differ from the snapshot's {conditions}")
+    if conditions["runner_mode"] == "CALIBRATION" and (
+            summary.get("role_qualification") != "INCOMPLETE"
+            or (summary.get("termination") or {}).get("reason") == "COMPLETE"):
+        raise _inconsistent("a CALIBRATION run carries a role verdict or a COMPLETE termination")
+
+
 def build_qualification_run(evidence_scope: str | Path, *, recorded_at: str) -> QualificationRun:
     """The store record of one terminated scope. Reads only; raises `PublishError`."""
     root = Path(evidence_scope).resolve()
@@ -155,6 +183,7 @@ def build_qualification_run(evidence_scope: str | Path, *, recorded_at: str) -> 
         raise _inconsistent(f"snapshot or Subject is malformed: {error}") from error
     if subject.subject_identity != summary.get("subject_identity"):
         raise _inconsistent("the summary's Subject does not carry the summary's subject_identity")
+    _check_run_conditions(summary, snapshot.payload.get("run_conditions"))
     rows = summary.get("instruments")
     termination = summary.get("termination")
     if not isinstance(rows, list) or not isinstance(termination, dict):

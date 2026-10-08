@@ -1,7 +1,8 @@
 """The E3 Assessment operator CLI: `qualify`, `publish`, `rule`, `handoff`, `migrate`, `status`, `snapshot`.
 
     python -m Gepetto.E3.assessment.assessment_db_cli qualify --subject SUBJECT.json \\
-        --endpoint URL --scope EVIDENCE_SCOPE [--agent-url URL --workload NAME] \\
+        --endpoint URL --scope EVIDENCE_SCOPE --intent NEW|UPDATE \\
+        [--runner-mode NORMAL|CALIBRATION] [--agent-url URL --workload NAME] \\
         [--api-key-env VAR] [--db PATH]
     python -m Gepetto.E3.assessment.assessment_db_cli publish --scope EVIDENCE_SCOPE [--db PATH]
     python -m Gepetto.E3.assessment.assessment_db_cli rule --run RUN --by NAME --rationale TEXT [--db PATH]
@@ -12,6 +13,11 @@
 `qualify` is THE current qualification path (BL-157 AP-2). It runs one Method-v2
 Fast Qualification, then publishes the terminated scope into the store. The V1
 entry, runner and stores are retired; their JSONL files are a frozen archive.
+`--intent` is required and recorded with the run. UPDATE is refused before
+anything runs (`UPDATE_NOT_ENABLED_BEFORE_METHOD_FREEZE`, exit 2) until the
+method is frozen. `--runner-mode CALIBRATION` runs every stage after PRETEST to
+the end without a role verdict (`method_v2.RunnerMode`); such a run is never
+rulable.
 
 `rule` records a named human adoption ruling on one recorded run. It refuses a
 run that is absent, was taken under another method plan, or did not end
@@ -38,7 +44,7 @@ Exit codes:
 |---|---|
 | 0 | ok. For `publish`/`qualify`: recorded or already recorded, whatever the qualification outcome (the outcome is in the JSON). For `rule`: the ruling is recorded. For `handoff`: planned, applied, or UNCHANGED. |
 | 1 | refused: store not OK; migration, snapshot or publish failed. For `qualify`, a publish refusal keeps the scope, which can be retried with `publish`. For `rule`: the run is absent, not current or not qualifying. For `handoff`: no ruling, projection or EC refusal (including an identity change), or a missing Registry (stderr names the `HandoffFailure`). |
-| 2 | usage: bad arguments, an unreadable or invalid Subject or placement file, a named API-key variable that is unset, or an empty `--by`/multi-line `--rationale`. |
+| 2 | usage: bad arguments, an unreadable or invalid Subject or placement file, a named API-key variable that is unset, an empty `--by`/multi-line `--rationale`, or a refused `--intent` (stderr names the `IntentRefusal`; nothing ran or was published). |
 | 3 | `qualify` only: the run did not terminate (no summary), so nothing was published. |
 """
 from __future__ import annotations
@@ -53,7 +59,7 @@ from pathlib import Path
 from . import assessment_db
 from .contracts import AssessmentSubject, ContractError
 from .ec_handoff import HandoffError, handoff
-from .method_v2 import plan_identity
+from .method_v2 import RunnerMode, intent_refusal, plan_identity
 from .method_v2_publish import PublishError, publish_method_v2_run
 from .method_v2_runner import QualificationReadySubject, run_method_v2
 from .subject_probe import DeviceAgentTarget
@@ -139,7 +145,8 @@ def _print_publication(result, summary=None) -> None:
         "qualification_identity": result.qualification_identity,
     }
     if summary is not None:
-        payload |= {key: summary[key] for key in ("workload_suitability", "role_qualification", "termination")}
+        payload |= {key: summary[key] for key in ("assessment_intent", "runner_mode", "workload_suitability",
+                                                  "role_qualification", "termination")}
     print(json.dumps(payload, indent=2, sort_keys=True))
 
 
@@ -179,6 +186,10 @@ def _handoff(args) -> int:
 
 
 def _qualify(args) -> int:
+    # The intent is checked first: a refused intent reads, runs and publishes nothing.
+    refusal = intent_refusal(args.intent)
+    if refusal is not None:
+        raise _UsageError(f"{refusal.value}: --intent {args.intent} is not enabled before the method freeze")
     ready = read_subject_input(args.subject)
     if (args.agent_url is None) != (args.workload is None):
         raise _UsageError("--agent-url and --workload name the device agent together")
@@ -196,6 +207,7 @@ def _qualify(args) -> int:
     agent = None if args.agent_url is None else DeviceAgentTarget(args.agent_url, args.workload)
     try:
         summary = run_method_v2(subject=ready, endpoint=args.endpoint, evidence_scope=args.scope,
+                                assessment_intent=args.intent, runner_mode=RunnerMode(args.runner_mode),
                                 api_key=api_key, device_agent=agent)
     except Exception as error:
         print(f"run failed: {type(error).__name__}: {error}", file=sys.stderr)
@@ -221,6 +233,10 @@ def build_parser() -> argparse.ArgumentParser:
     qualify.add_argument("--subject", type=Path, required=True, help="Subject input file (JSON, no secrets)")
     qualify.add_argument("--endpoint", required=True, help="the Subject's OpenAI-compatible endpoint")
     qualify.add_argument("--scope", type=Path, required=True, help="a fresh evidence scope for this run")
+    qualify.add_argument("--intent", required=True, choices=[item.value for item in assessment_db.AssessmentIntent],
+                         help="NEW (first assessment of a Subject) or UPDATE (refused until the method freeze)")
+    qualify.add_argument("--runner-mode", default=RunnerMode.NORMAL.value, choices=[mode.value for mode in RunnerMode],
+                         help="NORMAL (default) or CALIBRATION (all stages, no role verdict, never rulable)")
     qualify.add_argument("--agent-url", default=None, help="device agent base URL (with --workload)")
     qualify.add_argument("--workload", default=None, help="the Subject's workload name on that agent")
     qualify.add_argument("--api-key-env", default=None,

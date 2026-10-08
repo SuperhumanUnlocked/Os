@@ -29,7 +29,7 @@ FIRST = "2026-10-04T12:00:00+00:00"
 def scope_of(tmp_path, behavior=None, name="scope"):
     root = tmp_path / name
     clock = Clock()
-    result = runner.run_method_v2(subject=ready(), endpoint="http://endpoint/v1", evidence_scope=root,
+    result = runner.run_method_v2(subject=ready(), endpoint="http://endpoint/v1", evidence_scope=root, assessment_intent="NEW",
                                   engine=Engine(clock, behavior), clock=clock)
     return root, result
 
@@ -71,12 +71,14 @@ def test_a_completed_run_is_published_verbatim_from_its_scope(tmp_path, store):
 
 
 def test_schema_3_fields_are_null_unless_the_scope_states_them(tmp_path, store):
-    """BL-158 AP-1. Today's runner states none of them, so they are NULL; a scope
-    that states them has them carried verbatim, and they bind the identity."""
+    """BL-158 AP-1. The runner states the operator's intent (WO-1-C1a) and none of
+    the others, so they are NULL; a scope that states them has them carried
+    verbatim, and they bind the identity."""
     root, result = scope_of(tmp_path)
     plain = publish.publish_method_v2_run(evidence_scope=root, db_path=store, recorded_at=FIRST)
     stored = db.read_run(store, result["run_id"])
-    assert (stored["assessment_intent"], stored["role_suitability_class"], stored["method_revision"]) == (None,) * 3
+    assert (stored["assessment_intent"], stored["role_suitability_class"], stored["method_revision"]) == (
+        "NEW", None, None)
     assert {(o["judge"], o["attribution"]) for o in stored["observations"]} == {(None, None)}
 
     stated, stated_result = scope_of(tmp_path, name="stated")
@@ -94,6 +96,45 @@ def test_schema_3_fields_are_null_unless_the_scope_states_them(tmp_path, store):
     assert (record["observations"][1]["judge"], record["observations"][1]["attribution"]) == (
         {"provider": "p"}, {"attribution": "MODEL"})
     assert carried.qualification_identity != plain.qualification_identity
+
+
+def test_run_conditions_reach_the_store_bound_by_the_snapshot(tmp_path, store):
+    """F158-13: readiness evidence, calibration facts and the runner mode are
+    recorded through the run-start snapshot, which the qualification identity
+    binds; the summary restates them exactly."""
+    root, result = scope_of(tmp_path)
+    published = publish.publish_method_v2_run(evidence_scope=root, db_path=store, recorded_at=FIRST)
+    stored = db.read_run(store, result["run_id"])
+    with sqlite3.connect(store) as conn:
+        payload = json.loads(conn.execute("SELECT payload_json FROM instrument_snapshots WHERE snapshot_id = ?",
+                                          (stored["snapshot_id"],)).fetchone()[0])
+    assert payload["run_conditions"] == {"runner_mode": "NORMAL", "readiness_evidence": ["readiness.json"],
+                                         "frozen_confirmation": True, "calibration_completed": False,
+                                         "calibration_evidence": []}
+    other_root = tmp_path / "other"
+    clock = Clock()
+    other = runner.run_method_v2(subject=runner.QualificationReadySubject(
+        ready().subject, ("readiness-other.json",), frozen_confirmation=True),
+        endpoint="http://endpoint/v1", evidence_scope=other_root, assessment_intent="NEW",
+        engine=Engine(clock), clock=clock)
+    moved = publish.publish_method_v2_run(evidence_scope=other_root, db_path=store, recorded_at=FIRST)
+    assert db.read_run(store, other["run_id"])["snapshot_id"] != stored["snapshot_id"]
+    assert moved.qualification_identity != published.qualification_identity
+
+
+def _rewrite_snapshot(change):
+    def apply(root):
+        data = json.loads((root / summary.SNAPSHOT_NAME).read_text(encoding="utf-8"))
+        change(data)
+        (root / summary.SNAPSHOT_NAME).write_text(json.dumps(data), encoding="utf-8")
+    return apply
+
+
+def test_a_pre_bl158_scope_without_run_conditions_still_publishes(tmp_path, store):
+    root, result = scope_of(tmp_path)
+    _rewrite_snapshot(lambda s: s.pop("run_conditions"))(root)
+    _rewrite_summary(lambda s: s.pop("runner_mode"))(root)
+    assert publish.publish_method_v2_run(evidence_scope=root, db_path=store).outcome is db.RecordOutcome.RECORDED
 
 
 def test_an_unobservable_subject_binds_every_fact_as_unknown_with_a_reason(tmp_path):
@@ -178,6 +219,15 @@ def _first_result(root):
      publish.PublishFailure.SCOPE_INCONSISTENT),
     (_rewrite_summary(lambda s: s["instruments"][0].update(judge="model-x")),
      publish.PublishFailure.SCOPE_INCONSISTENT),
+    # BL-158 AP-1 F158-13: the summary restates the snapshot's run conditions exactly.
+    (_rewrite_summary(lambda s: s.update(runner_mode="CALIBRATION")), publish.PublishFailure.SCOPE_INCONSISTENT),
+    (_rewrite_summary(lambda s: s.update(readiness_evidence=["forged.json"])),
+     publish.PublishFailure.SCOPE_INCONSISTENT),
+    (_rewrite_summary(lambda s: s.update(frozen_confirmation=False)), publish.PublishFailure.SCOPE_INCONSISTENT),
+    (lambda root: _rewrite_snapshot(lambda s: s.pop("run_conditions"))(root),
+     publish.PublishFailure.SCOPE_INCONSISTENT),
+    (lambda root: _rewrite_snapshot(lambda s: s["run_conditions"].update(runner_mode="DRY_RUN"))(root),
+     publish.PublishFailure.SCOPE_INCONSISTENT),
     (_rewrite_summary(lambda s: s.update(schema="assessment-summary-v1")), publish.PublishFailure.SCOPE_INCONSISTENT),
 ])
 def test_a_damaged_scope_records_nothing(tmp_path, store, damage, kind):
@@ -229,3 +279,19 @@ def test_the_cli_publishes_an_explicit_scope(tmp_path, store, capsys):
     assert json.loads(capsys.readouterr().out)["outcome"] == "already_recorded"
     assert cli.main(["--db", str(store), "publish", "--scope", str(tmp_path / "absent")]) == 1
     assert "scope_incomplete" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("forge", [
+    lambda s: s.update(role_qualification="QUALIFIED"),
+    lambda s: s.update(termination={"reason": "COMPLETE", "stage": None}),
+])
+def test_a_calibration_scope_with_a_verdict_records_nothing(tmp_path, store, forge):
+    root = tmp_path / "calibration"
+    clock = Clock()
+    runner.run_method_v2(subject=ready(), endpoint="http://endpoint/v1", evidence_scope=root,
+                         assessment_intent="NEW", runner_mode="CALIBRATION", engine=Engine(clock), clock=clock)
+    _rewrite_summary(forge)(root)
+    with pytest.raises(publish.PublishError) as raised:
+        publish.publish_method_v2_run(evidence_scope=root, db_path=store)
+    assert raised.value.kind is publish.PublishFailure.SCOPE_INCONSISTENT
+    assert runs(store) == 0

@@ -350,6 +350,11 @@ def test_a_ruling_is_created_only_for_a_current_qualifying_run(store, snapshot):
          termination_reason="BLOCKED/INCOMPLETE", termination_stage="cost-probe"),
     # BL-158 AP-1: a QUALIFICATION stage without a verdict is recordable, never qualifying.
     dict(role_qualification="INCOMPLETE"),
+    # WO-1-C1a: a CALIBRATION run and a stopped PRETEST are recordable, never qualifying.
+    dict(role_qualification="INCOMPLETE", termination_reason="CALIBRATION_COMPLETE"),
+    dict(workload_suitability="INCOMPLETE", termination_reason="PRETEST_FAIL", termination_stage="pretest",
+         observations=(observation(role="PRETEST", outcome="FAIL", disposition="FAIL"),)),
+    dict(workload_suitability="INCOMPLETE", termination_reason="PRETEST_INCOMPLETE", termination_stage="pretest"),
 ])
 def test_a_non_qualifying_run_is_refused_a_ruling(store, snapshot, outcome):
     db.record_run(store, run(snapshot, **outcome))

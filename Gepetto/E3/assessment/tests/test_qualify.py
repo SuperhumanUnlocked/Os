@@ -4,6 +4,7 @@ The real `run_method_v2` runs with the fake engine of `test_method_v2_runner`.
 The Subject server probe is offline, and every store is a `tmp_path` database.
 """
 import json
+import sqlite3
 
 import pytest
 
@@ -55,9 +56,10 @@ def subject_file(tmp_path, *, form="create", **extra):
     return path
 
 
-def qualify(tmp_path, store, *extra, subject_path=None, scope="scope"):
+def qualify(tmp_path, store, *extra, subject_path=None, scope="scope", intent="NEW"):
     return cli.main(["--db", str(store), "qualify", "--subject", str(subject_path or subject_file(tmp_path)),
-                     "--endpoint", "http://spark:8000/v1", "--scope", str(tmp_path / scope), *extra])
+                     "--endpoint", "http://spark:8000/v1", "--scope", str(tmp_path / scope), "--intent", intent,
+                     *extra])
 
 
 @pytest.mark.parametrize("form", ["create", "from_dict"])
@@ -133,3 +135,51 @@ def test_a_publish_refusal_keeps_the_scope_for_a_retry(tmp_path, store, calls, m
     monkeypatch.undo()
     assert cli.main(["--db", str(store), "publish", "--scope", str(tmp_path / "scope")]) == cli.EXIT_OK
     assert json.loads(capsys.readouterr().out)["outcome"] == "recorded"
+
+
+# --- BL-158 AP-1 (WO-1-C1a): --intent and --runner-mode ------------------------------
+
+def test_the_intent_is_required_and_new_is_recorded(tmp_path, store, calls, capsys):
+    args = ["--db", str(store), "qualify", "--subject", str(subject_file(tmp_path)),
+            "--endpoint", "http://spark:8000/v1", "--scope", str(tmp_path / "scope")]
+    with pytest.raises(SystemExit) as missing:
+        cli.main(args)
+    assert missing.value.code == cli.EXIT_USAGE and calls == []
+    with pytest.raises(SystemExit):
+        cli.main([*args, "--intent", "CREATE"])
+    assert cli.main([*args, "--intent", "NEW"]) == cli.EXIT_OK
+    out = json.loads(capsys.readouterr().out)
+    assert (out["assessment_intent"], out["runner_mode"]) == ("NEW", "NORMAL")
+    assert (calls[0]["assessment_intent"], calls[0]["runner_mode"]) == ("NEW", runner.RunnerMode.NORMAL)
+    assert db.read_run(store, out["run_identity"])["assessment_intent"] == "NEW"
+
+
+@pytest.mark.parametrize("mode", [[], ["--runner-mode", "CALIBRATION"]])
+def test_update_is_refused_before_anything_runs(tmp_path, store, calls, capsys, mode):
+    assert qualify(tmp_path, store, *mode, intent="UPDATE") == cli.EXIT_USAGE
+    assert "UPDATE_NOT_ENABLED_BEFORE_METHOD_FREEZE" in capsys.readouterr().err
+    assert calls == [] and not (tmp_path / "scope").exists()
+    with sqlite3.connect(store) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM qualification_runs").fetchone()[0] == 0
+
+
+def test_a_calibration_run_is_published_and_never_rulable(tmp_path, store, calls, capsys):
+    """MUST 3: the existing INCOMPLETE / QUALIFYING_OUTCOME path refuses it; no
+    second mechanism. Even a run whose every stage passed is not rulable."""
+    assert qualify(tmp_path, store, "--runner-mode", "CALIBRATION") == cli.EXIT_OK
+    out = json.loads(capsys.readouterr().out)
+    assert (out["runner_mode"], out["role_qualification"], out["workload_suitability"], out["termination"]) == (
+        "CALIBRATION", "INCOMPLETE", "PASS", {"reason": "CALIBRATION_COMPLETE", "stage": None})
+    stored = db.read_run(store, out["run_identity"])
+    with sqlite3.connect(store) as conn:
+        payload = json.loads(conn.execute("SELECT payload_json FROM instrument_snapshots WHERE snapshot_id = ?",
+                                          (stored["snapshot_id"],)).fetchone()[0])
+    assert payload["run_conditions"]["runner_mode"] == "CALIBRATION"
+    assert cli.main(["--db", str(store), "rule", "--run", out["run_identity"], "--by", "operator",
+                     "--rationale", "calibration"]) == cli.EXIT_REFUSED
+    assert "does not qualify" in capsys.readouterr().err
+    with pytest.raises(db.AssessmentStoreError, match="does not qualify"):
+        db.rule_on_run(store, out["run_identity"], ruled_by="operator", rationale="calibration",
+                       ruled_on="2026-10-08T12:00:00+00:00", method_plan_identity=stored["method_plan_identity"])
+    with sqlite3.connect(store) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM adoption_rulings").fetchone()[0] == 0

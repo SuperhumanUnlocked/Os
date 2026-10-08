@@ -22,8 +22,10 @@ from .inventory import (
 )
 from .method_v2 import (
     METHOD_V2_COST_PROBE_CEILING_MS,
+    RunnerMode,
     cost_probe_task,
     execution_contract,
+    intent_refusal,
     plan_identity,
     required_context_task,
     subject_execution_plan,
@@ -183,16 +185,36 @@ def _call(*, engine, subject, target, task, role, name, root, expires_at, clock)
     return row
 
 
+def _calibration_suitability(rows: list[dict], gate_count: int) -> str:
+    """CALIBRATION's workload verdict, as observed: any GATE FAIL is FAIL; every
+    GATE run and PASS is PASS; anything else (not reached, unavailable) INCOMPLETE."""
+    outcomes = [row["outcome"] for row in rows if row["role"] == "GATE"]
+    if "FAIL" in outcomes:
+        return "FAIL"
+    return "PASS" if len(outcomes) == gate_count and set(outcomes) <= {"PASS"} else "INCOMPLETE"
+
+
 def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence_scope: str | Path,
+                  assessment_intent: str, runner_mode: RunnerMode = RunnerMode.NORMAL,
                   api_key: str | None = None, engine=None, clock=time.monotonic,
                   device_agent: DeviceAgentTarget | None = None) -> dict:
     """Execute exactly one fresh run and return its persisted machine handoff.
 
+    `assessment_intent` is the operator's (`assessment_db.AssessmentIntent`);
+    an intent this method does not run is refused before anything executes.
+    `runner_mode` is NORMAL or CALIBRATION (`method_v2.RunnerMode`).
     `device_agent` names where the Subject's container can be observed; without
     it the run-start snapshot records the image id as UNKNOWN with that reason.
     """
     if not isinstance(subject, QualificationReadySubject):
         raise ContractError("entry requires a qualification-ready Subject")
+    refusal = intent_refusal(assessment_intent)
+    if refusal is not None:
+        raise ContractError(f"{refusal.value}: intent {assessment_intent!r} does not run under this method")
+    if runner_mode not in tuple(RunnerMode):
+        raise ContractError(f"unknown runner mode {runner_mode!r}")
+    runner_mode = RunnerMode(runner_mode)
+    calibrating = runner_mode is RunnerMode.CALIBRATION
     bound = subject.subject
     target = AssessmentExecutionTarget(endpoint, api_key)
     engine = engine if engine is not None else MethodExecutionEngine()
@@ -218,17 +240,27 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
                                     device_agent=device_agent, api_key=api_key)
     except Exception as error:
         facts = {name: {"reason": f"probe failed: {type(error).__name__}: {error}"} for name in SUBJECT_FACTS}
-    atomic_json(root / SNAPSHOT_NAME, dict(capture_instrument_snapshot(observed_subject_facts=facts).payload))
+    conditions = {"runner_mode": runner_mode.value, "readiness_evidence": list(subject.readiness_evidence),
+                  "frozen_confirmation": subject.frozen_confirmation,
+                  "calibration_completed": subject.calibration_completed,
+                  "calibration_evidence": list(subject.calibration_evidence)}
+    atomic_json(root / SNAPSHOT_NAME, dict(capture_instrument_snapshot(
+        observed_subject_facts=facts, conditions=conditions).payload))
     start = clock()
     summary = {"schema_version": 1, "schema": "assessment-summary-v2", "method": "method-v2",
                "run_id": run_id, "subject_identity": bound.subject_identity,
                "runtime_profile_id": bound.runtime_profile_id, "method_plan_identity": plan_identity(),
+               "assessment_intent": assessment_intent, "runner_mode": runner_mode.value,
                "endpoint": endpoint,
                "subject_plan": None, "subject": bound.to_dict(),
                "calibration": "N/A — already frozen" if subject.frozen_confirmation else "COMPLETE",
                "readiness_evidence": list(subject.readiness_evidence),
+               "frozen_confirmation": subject.frozen_confirmation,
+               "calibration_completed": subject.calibration_completed,
                "calibration_evidence": list(subject.calibration_evidence),
-               "instruments": [], "workload_suitability": "INCOMPLETE", "role_qualification": "NOT_QUALIFIED",
+               "instruments": [], "workload_suitability": "INCOMPLETE",
+               # CALIBRATION is never a role verdict: it stays INCOMPLETE whatever runs.
+               "role_qualification": "INCOMPLETE" if calibrating else "NOT_QUALIFIED",
                "termination": {"reason": "BLOCKED/INCOMPLETE", "stage": "cost-probe"},
                "subject_budget_ms": None, "evidence_scope": str(root)}
     probe = _call(engine=engine, subject=bound, target=target, task=cost_probe_task(), role="DIAGNOSTIC",
@@ -253,19 +285,30 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
                 row = _call(engine=engine, subject=bound, target=target, task=task, role=role, name=name,
                             root=root, expires_at=stage_end, clock=clock)
                 summary["instruments"].append(row)
-                if role == "GATE" and row["outcome"] != "PASS":
-                    summary["workload_suitability"] = "FAIL" if row["outcome"] == "FAIL" else "INCOMPLETE"
-                    summary["termination"] = {"reason": "WORKLOAD_SUITABILITY_FAIL" if row["outcome"] == "FAIL" else "GATE_INCOMPLETE", "stage": name}
+                # A technical PRETEST failure stops every mode.
+                if role == "PRETEST" and row["outcome"] != "PASS":
+                    summary["termination"] = {"reason": "PRETEST_FAIL" if row["outcome"] == "FAIL" else "PRETEST_INCOMPLETE", "stage": name}
                     break
-                if name == "required-context":
-                    summary["workload_suitability"] = "PASS"
-                if role == "QUALIFICATION":
-                    summary["role_qualification"] = "QUALIFIED" if row["outcome"] == "PASS" else "NOT_QUALIFIED"
+                if not calibrating:
+                    if role == "GATE" and row["outcome"] != "PASS":
+                        summary["workload_suitability"] = "FAIL" if row["outcome"] == "FAIL" else "INCOMPLETE"
+                        summary["termination"] = {"reason": "WORKLOAD_SUITABILITY_FAIL" if row["outcome"] == "FAIL" else "GATE_INCOMPLETE", "stage": name}
+                        break
+                    if name == "required-context":
+                        summary["workload_suitability"] = "PASS"
+                    if role == "QUALIFICATION":
+                        summary["role_qualification"] = "QUALIFIED" if row["outcome"] == "PASS" else "NOT_QUALIFIED"
                 if clock() >= stage_end:
                     summary["termination"] = {"reason": "SUBJECT_EXHAUSTED" if clock() >= subject_end else "STAGE_EXHAUSTED", "stage": name}
                     break
             if summary["termination"]["reason"] != "COMPLETE":
                 break
+        if calibrating:
+            gates = sum(len(tasks) for stage, tasks in zip(contract["stages"], instruments, strict=True)
+                        if stage["role"] == "GATE")
+            summary["workload_suitability"] = _calibration_suitability(summary["instruments"], gates)
+            if summary["termination"]["reason"] == "COMPLETE":
+                summary["termination"] = {"reason": "CALIBRATION_COMPLETE", "stage": None}
         summary["subject_observed_wall_ms"] = _milliseconds(subject_start, clock)
     summary["observed_wall_ms"] = _milliseconds(start, clock)
     summary["evidence_refs"] = [ref for row in summary["instruments"] for ref in row["evidence_refs"]]

@@ -7,6 +7,7 @@ Governance-v2 and repository-maintenance are separate private instruments.
 from __future__ import annotations
 
 import hashlib
+from enum import StrEnum
 from fractions import Fraction
 
 from .contracts import AssessmentTask, ContractError, canonical_json
@@ -43,6 +44,55 @@ _EXCLUDED = (
     "standalone-operational-correctness", "blanket-private-draws", "dedicated-gpqa-ttcr",
 )
 _CONTEXT_IDENTITY = "sha256:a8fc7bd5877e874fe075444715dc2c741759d2027106979b467511b09314ac1b"
+
+#: Admissible stage roles. PRETEST, when a plan has one, is the first stage and
+#: a technical FAIL there stops the run in every runner mode. `_CORE` carries
+#: no PRETEST yet: there is no dummy instrument and no PASS by default.
+STAGE_ROLES = ("PRETEST", "GATE", "REGRESSION_SENTINEL", "QUALIFICATION", "ANCHOR")
+
+
+class RunnerMode(StrEnum):
+    """How the runner treats outcomes. An execution mode, never an intent.
+
+    NORMAL is the qualification run: a failed GATE stops it, the QUALIFICATION
+    stage decides the role. CALIBRATION runs every stage after PRETEST to the
+    end and records GATE/QUALIFICATION outcomes without stopping; only budget
+    exits, the Cost Probe and a PRETEST failure stop it. Its role is always
+    INCOMPLETE, so no CALIBRATION run is ever rulable.
+    """
+
+    NORMAL = "NORMAL"
+    CALIBRATION = "CALIBRATION"
+
+
+class IntentRefusal(StrEnum):
+    UPDATE_NOT_ENABLED_BEFORE_METHOD_FREEZE = "UPDATE_NOT_ENABLED_BEFORE_METHOD_FREEZE"
+
+
+#: The `assessment_db.AssessmentIntent` values this method runs. UPDATE needs a
+#: frozen method and a baseline (AP-5) and is refused before anything executes.
+_INTENT_REFUSALS = {"UPDATE": IntentRefusal.UPDATE_NOT_ENABLED_BEFORE_METHOD_FREEZE}
+ENABLED_INTENTS = frozenset({"NEW"})
+
+
+def intent_refusal(intent: str) -> IntentRefusal | None:
+    """Why `intent` may not run under this method, or `None` when it may."""
+    if intent in ENABLED_INTENTS:
+        return None
+    if intent in _INTENT_REFUSALS:
+        return _INTENT_REFUSALS[intent]
+    raise ContractError(f"unknown assessment intent {intent!r}")
+
+
+def validate_stages(stages) -> None:
+    """Every role admissible; PRETEST at most once and only as the first stage."""
+    roles = [role for _name, role, _budget in stages]
+    if any(role not in STAGE_ROLES for role in roles):
+        raise ContractError(f"stage roles must be among {list(STAGE_ROLES)}: {roles}")
+    if "PRETEST" in roles[1:]:
+        raise ContractError("PRETEST may only be the first stage")
+    if len({name for name, _role, _budget in stages}) != len(stages):
+        raise ContractError("stage names must be unique")
 
 
 def _private_task(task_id: str) -> AssessmentTask:
@@ -122,6 +172,7 @@ def execution_contract() -> dict:
     """
     if METHOD_V2_REFERENCE_PROBE_COST_MS <= 0:
         raise ContractError("reference Cost Probe is not frozen")
+    validate_stages(_CORE)
     catalog = {entry.task.task_id: entry.task for entry in catalog_portfolio_entries()}
     spec = dict(catalog["inspect_evals/bfcl"].to_dict()["inputs"]["catalog_spec"])
     spec["limit"] = METHOD_V2_BFCL_DEPTH
@@ -143,6 +194,7 @@ def execution_contract() -> dict:
             "deadline_action": "abort; discard incomplete evidence; BLOCKED/INCOMPLETE",
         },
         "stages": [{"instrument": name, "role": role, "required": True, "reference_budget_ms": budget} for name, role, budget in _CORE],
+        "stage_rules": {"PRETEST": {"position": "FIRST", "on_fail": "STOP", "runner_modes": "ALL"}},
         "required_context": {"base_tokens": METHOD_V2_CONTEXT_BASE_TOKENS, "margin_tokens": METHOD_V2_CONTEXT_MARGIN_TOKENS,
                              "target_tokens": METHOD_V2_CONTEXT_TARGET_TOKENS, "task_identity": required_context_task().task_identity,
                              "samples": 1, "unequivocal_fail": "WORKLOAD_SUITABILITY_FAIL", "search_downward": False},

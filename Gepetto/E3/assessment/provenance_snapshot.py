@@ -18,6 +18,12 @@ defaults live on the device or at the checkpoint's pinned revision, not here. Th
 Anything not supplied is recorded as explicitly UNKNOWN. It is never inferred,
 neither from the Subject's declaration nor from this host, which is a different
 machine.
+
+A run also binds the conditions it was started under (`RUN_CONDITIONS`, BL-158
+F158-13): the runner mode and the caller-owned readiness and calibration
+evidence. They have no store column, and the snapshot is the run-start record
+that `qualification_identity` already binds. A snapshot taken without them
+(any non-run caller, and every run before BL-158) has no `run_conditions` key.
 """
 from __future__ import annotations
 
@@ -43,6 +49,9 @@ _ENGINE_PACKAGES = ("inspect-ai", "inspect-evals")
 #: rather than stored, so the snapshot shape only changes through this list.
 SUBJECT_FACTS = ("checkpoint_sampling_defaults", "container_image_id", "driver_version", "kernel",
                  "runtime_version")
+#: The run-start conditions a run binds. Closed and all required when given.
+RUN_CONDITIONS = ("calibration_completed", "calibration_evidence", "frozen_confirmation",
+                  "readiness_evidence", "runner_mode")
 _GIT_TIMEOUT_SECONDS = 10
 
 
@@ -179,17 +188,49 @@ def _subject_facts(supplied: Mapping[str, Any] | None) -> dict[str, Any]:
     return facts
 
 
+def _references(value: Any, *, field: str, required: bool) -> list[str]:
+    if not isinstance(value, (list, tuple)) or any(not isinstance(ref, str) or not ref.strip() for ref in value):
+        raise ContractError(f"run condition {field} must be a list of non-empty references")
+    if required and not value:
+        raise ContractError(f"run condition {field} must not be empty")
+    return list(value)
+
+
+def run_conditions(supplied: Mapping[str, Any]) -> dict[str, Any]:
+    """The closed, checked `run_conditions` section of a run's snapshot."""
+    from .method_v2 import RunnerMode
+
+    if not isinstance(supplied, Mapping) or set(supplied) != set(RUN_CONDITIONS):
+        raise ContractError(f"run conditions must be exactly {list(RUN_CONDITIONS)}")
+    if supplied["runner_mode"] not in {mode.value for mode in RunnerMode}:
+        raise ContractError(f"unknown runner mode {supplied['runner_mode']!r}")
+    for flag in ("frozen_confirmation", "calibration_completed"):
+        if type(supplied[flag]) is not bool:
+            raise ContractError(f"run condition {flag} must be a boolean")
+    return {
+        "calibration_completed": supplied["calibration_completed"],
+        "calibration_evidence": _references(supplied["calibration_evidence"], field="calibration_evidence",
+                                            required=False),
+        "frozen_confirmation": supplied["frozen_confirmation"],
+        "readiness_evidence": _references(supplied["readiness_evidence"], field="readiness_evidence",
+                                          required=True),
+        "runner_mode": str(supplied["runner_mode"]),
+    }
+
+
 def capture_instrument_snapshot(
     *,
     observed_subject_facts: Mapping[str, Any] | None = None,
     repository_root: Path = _REPOSITORY_ROOT,
+    conditions: Mapping[str, Any] | None = None,
 ) -> InstrumentSnapshot:
     """Read the local provenance facts. No network, no timestamps, no writes.
 
     `observed_subject_facts` maps names from `SUBJECT_FACTS` to the shapes of
     `_subject_facts`, as the caller observed them for the run (see
     `subject_probe.probe_subject_facts`). Observing them is the caller's network
-    step; this function reads none.
+    step; this function reads none. `conditions` are the run's `RUN_CONDITIONS`;
+    without them the payload has no `run_conditions` section.
     """
     payload = {
         "schema": SNAPSHOT_SCHEMA,
@@ -209,4 +250,6 @@ def capture_instrument_snapshot(
         },
         "subject": _subject_facts(observed_subject_facts),
     }
+    if conditions is not None:
+        payload["run_conditions"] = run_conditions(conditions)
     return InstrumentSnapshot.from_payload(payload)

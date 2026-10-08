@@ -242,7 +242,7 @@ def _run(tmp_path, monkeypatch, name, *, image=IMAGE, get_json=None, behavior=No
     monkeypatch.setattr(observation, "read_observation_payload", agent(image=image))
     clock = Clock()
     root = tmp_path / name
-    result = runner.run_method_v2(subject=ready(), endpoint=ENDPOINT, evidence_scope=root,
+    result = runner.run_method_v2(subject=ready(), endpoint=ENDPOINT, evidence_scope=root, assessment_intent="NEW",
                                   engine=Engine(clock, behavior), clock=clock, device_agent=AGENT)
     return result, json.loads((root / summary.SNAPSHOT_NAME).read_text())
 
@@ -280,7 +280,7 @@ def test_an_unexpected_probe_crash_is_a_reason_not_an_abort(tmp_path, monkeypatc
 
     monkeypatch.setattr(runner, "probe_subject_facts", crash)
     clock = Clock()
-    result = runner.run_method_v2(subject=ready(), endpoint=ENDPOINT, evidence_scope=tmp_path,
+    result = runner.run_method_v2(subject=ready(), endpoint=ENDPOINT, evidence_scope=tmp_path, assessment_intent="NEW",
                                   engine=Engine(clock), clock=clock)
     assert result["termination"]["reason"] == "COMPLETE"
     facts = json.loads((tmp_path / summary.SNAPSHOT_NAME).read_text())["subject"]

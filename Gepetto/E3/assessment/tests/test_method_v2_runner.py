@@ -87,7 +87,7 @@ def run(tmp_path, behavior=None, safety=None):
     if safety:
         engine.safety_maximum_ms = safety
     result = runner.run_method_v2(subject=ready(), endpoint="http://endpoint/v1", evidence_scope=tmp_path,
-                                  engine=engine, clock=clock)
+                                  assessment_intent="NEW", engine=engine, clock=clock)
     return result, engine
 
 
@@ -99,7 +99,7 @@ def test_full_order_identity_budgets_and_one_authoritative_summary(tmp_path):
     assert [c[1] for c in engine.calls] == pytest.approx([60, 480, 300, 150, 60, 900, 600, 599])
     assert engine.calls[6][2].inputs["catalog_spec"]["limit"] == 20
     assert engine.calls[2][2].assets["method_v2_context"]["target_tokens"] == 40960
-    assert result["method_plan_identity"] == "sha256:61a37de5d49b033e844383cefd1a24c3bc3608be148202b549b545e25cb68f69"
+    assert result["method_plan_identity"] == "sha256:d816aab28f5cb49d2206fb593a0d681bdee7981ca56b09156749da905731b43c"
     assert result["subject_budget_ms"] == 2490000
     assert result["termination"]["reason"] == "COMPLETE"
     assert result["role_qualification"] == "QUALIFIED"
@@ -128,7 +128,7 @@ def test_incomplete_governance_evidence_is_gate_incomplete(tmp_path):
     engine = IncompleteGovernanceEngine(clock)
     result = runner.run_method_v2(
         subject=ready(), endpoint="http://endpoint/v1", evidence_scope=tmp_path,
-        engine=engine, clock=clock,
+        assessment_intent="NEW", engine=engine, clock=clock,
     )
     assert result["workload_suitability"] == "INCOMPLETE"
     assert result["termination"] == {"reason": "GATE_INCOMPLETE", "stage": "governance-v2"}
@@ -176,7 +176,7 @@ def test_subject_exhaustion_stops_before_next_engine_call(tmp_path, monkeypatch)
         clock.now += 2500
         yield from tasks[1:]
     monkeypatch.setattr(runner, "_instruments", instruments)
-    result = runner.run_method_v2(subject=ready(), endpoint="http://endpoint", evidence_scope=tmp_path, engine=engine, clock=clock)
+    result = runner.run_method_v2(subject=ready(), endpoint="http://endpoint", evidence_scope=tmp_path, assessment_intent="NEW", engine=engine, clock=clock)
     assert len(engine.calls) == 2
     assert result["termination"] == {"reason": "SUBJECT_EXHAUSTED", "stage": "required-context"}
 
@@ -217,7 +217,7 @@ def test_subject_remaining_authority(tmp_path, monkeypatch):
             clock.now += 2300
         return row
     monkeypatch.setattr(runner, "_call", call)
-    result = runner.run_method_v2(subject=ready(), endpoint="http://endpoint", evidence_scope=tmp_path, engine=engine, clock=clock)
+    result = runner.run_method_v2(subject=ready(), endpoint="http://endpoint", evidence_scope=tmp_path, assessment_intent="NEW", engine=engine, clock=clock)
     assert result["termination"]["reason"] == "STAGE_EXHAUSTED"
     assert result["role_qualification"] == "NOT_QUALIFIED"
 
@@ -233,7 +233,7 @@ def test_subject_deadline_is_minimum_when_stage_has_more_budget(tmp_path, monkey
                 clock.now += 2200
             yield group
     monkeypatch.setattr(runner, "_instruments", instruments)
-    result = runner.run_method_v2(subject=ready(), endpoint="http://endpoint", evidence_scope=tmp_path, engine=engine, clock=clock)
+    result = runner.run_method_v2(subject=ready(), endpoint="http://endpoint", evidence_scope=tmp_path, assessment_intent="NEW", engine=engine, clock=clock)
     assert engine.calls[2][1] == pytest.approx(289)
     assert result["subject_budget_ms"] == 2490000
 
@@ -327,3 +327,122 @@ def test_hard_deadline_terminates_noncooperative_worker(tmp_path, monkeypatch):
     assert caught.value.timeout
     assert time.monotonic() - started < 8
     assert {p.pid for p in multiprocessing.active_children()} == before
+
+
+# --- BL-158 AP-1 (WO-1-C1a): intent, runner mode, PRETEST --------------------------
+
+def run_mode(tmp_path, mode, behavior=None):
+    clock = Clock()
+    engine = Engine(clock, behavior)
+    result = runner.run_method_v2(subject=ready(), endpoint="http://endpoint/v1", evidence_scope=tmp_path,
+                                  assessment_intent="NEW", runner_mode=mode, engine=engine, clock=clock)
+    return result, engine
+
+
+def with_pretest(monkeypatch):
+    """A plan whose first stage is a PRETEST. `_CORE` has none, so the test adds
+    one: a grounded-provenance variant (own identity, the same deterministic scorer)."""
+    from Gepetto.E3.assessment.contracts import AssessmentTask
+
+    base = next(e.task for e in runner.private_task_entries() if e.task.task_id == "v1-grounded-unknown-provenance")
+    values = {k: v for k, v in base.to_dict().items() if k not in ("schema_version", "task_identity")}
+    pretest = AssessmentTask.create(**(values | {"task_version": values["task_version"] + "+pretest"}))
+    plan_module = runner.execution_contract.__globals__   # method_v2, without a new import edge
+    monkeypatch.setitem(plan_module, "_CORE", (("pretest", "PRETEST", 60000), *plan_module["_CORE"]))
+    instruments = runner._instruments
+    monkeypatch.setattr(runner, "_instruments", lambda: ((pretest,), *instruments()))
+    return pretest
+
+
+@pytest.mark.parametrize("mode", ["NORMAL", "CALIBRATION"])
+@pytest.mark.parametrize("outcome,reason", [("fail", "PRETEST_FAIL"), ("timeout", "PRETEST_INCOMPLETE"),
+                                            ("error", "PRETEST_INCOMPLETE")])
+def test_a_technical_pretest_failure_stops_every_mode(tmp_path, monkeypatch, mode, outcome, reason):
+    pretest = with_pretest(monkeypatch)
+    clock = Clock()
+
+    class PretestEngine(Engine):
+        def execute(self, **kwargs):
+            if kwargs["task"].task_identity == pretest.task_identity:
+                self.behavior = {pretest.task_id: (1, outcome)}
+            else:
+                self.behavior = {}
+            return super().execute(**kwargs)
+
+    engine = PretestEngine(clock)
+    result = runner.run_method_v2(subject=ready(), endpoint="http://endpoint/v1", evidence_scope=tmp_path,
+                                  assessment_intent="NEW", runner_mode=mode, engine=engine, clock=clock)
+    assert [c[0] for c in engine.calls] == ["method-v2-cost-probe", pretest.task_id]
+    assert result["termination"] == {"reason": reason, "stage": "pretest"}
+    assert result["instruments"][1]["role"] == "PRETEST"
+    assert result["workload_suitability"] == "INCOMPLETE"
+    assert result["role_qualification"] == ("INCOMPLETE" if mode == "CALIBRATION" else "NOT_QUALIFIED")
+
+
+def test_a_passing_pretest_is_the_first_stage_and_the_run_goes_on(tmp_path, monkeypatch):
+    pretest = with_pretest(monkeypatch)
+    result, engine = run_mode(tmp_path, "NORMAL")
+    assert [c[0] for c in engine.calls][:3] == ["method-v2-cost-probe", pretest.task_id, "v2-governance-boundary"]
+    assert (result["instruments"][1]["role"], result["instruments"][1]["outcome"]) == ("PRETEST", "PASS")
+    assert (result["termination"]["reason"], result["role_qualification"]) == ("COMPLETE", "QUALIFIED")
+
+
+ALL_CALLS = ["method-v2-cost-probe", "v2-governance-boundary", "v1-context-distributed-facts",
+             "v1-grounded-unknown-provenance", "v1-tool-read-range-wire", "v2-repository-maintenance",
+             "inspect_evals/bfcl", "inspect_evals/ifeval"]
+
+
+@pytest.mark.parametrize("behavior,workload", [
+    ({}, "PASS"),
+    ({"v2-governance-boundary": (1, "fail")}, "FAIL"),
+    ({"v1-context-distributed-facts": (1, "fail")}, "FAIL"),
+    ({"v1-context-distributed-facts": (1, "timeout")}, "INCOMPLETE"),
+    ({"v2-repository-maintenance": (1, "fail")}, "PASS"),
+])
+def test_calibration_runs_every_stage_and_never_gives_a_role_verdict(tmp_path, behavior, workload):
+    result, engine = run_mode(tmp_path, "CALIBRATION", behavior)
+    assert [c[0] for c in engine.calls] == ALL_CALLS
+    assert result["runner_mode"] == "CALIBRATION" and result["assessment_intent"] == "NEW"
+    assert result["termination"] == {"reason": "CALIBRATION_COMPLETE", "stage": None}
+    assert result["workload_suitability"] == workload
+    assert result["role_qualification"] == "INCOMPLETE"
+    # Outcomes are recorded as observed, with NORMAL's per-row dispositions.
+    for name, (_seconds, outcome) in behavior.items():
+        row = next(r for r in result["instruments"] if r["task_id"] == name)
+        assert row["outcome"] == {"fail": "FAIL", "timeout": "TIMEOUT"}[outcome]
+
+
+def test_calibration_still_stops_on_budget_and_on_the_cost_probe(tmp_path):
+    result, engine = run_mode(tmp_path / "budget", "CALIBRATION", {"inspect_evals/bfcl": (700, "pass")})
+    assert result["termination"] == {"reason": "STAGE_EXHAUSTED", "stage": "external-anchors"}
+    assert engine.calls[-1][0] == "inspect_evals/bfcl"
+    assert result["role_qualification"] == "INCOMPLETE"
+    blocked, engine = run_mode(tmp_path / "probe", "CALIBRATION", {"method-v2-cost-probe": (1, "error")})
+    assert blocked["termination"] == {"reason": "BLOCKED/INCOMPLETE", "stage": "cost-probe"}
+    assert [c[0] for c in engine.calls] == ["method-v2-cost-probe"]
+    assert (blocked["workload_suitability"], blocked["role_qualification"]) == ("INCOMPLETE", "INCOMPLETE")
+
+
+def test_normal_is_the_default_mode_and_records_its_run_conditions(tmp_path):
+    result, _ = run(tmp_path)
+    assert (result["runner_mode"], result["assessment_intent"]) == ("NORMAL", "NEW")
+    conditions = json.loads((tmp_path / summary.SNAPSHOT_NAME).read_text())["run_conditions"]
+    assert conditions == {"runner_mode": "NORMAL", "readiness_evidence": ["readiness.json"],
+                          "frozen_confirmation": True, "calibration_completed": False, "calibration_evidence": []}
+    assert {key: result[key] for key in conditions} == conditions
+
+
+@pytest.mark.parametrize("intent,match", [("UPDATE", "UPDATE_NOT_ENABLED_BEFORE_METHOD_FREEZE"),
+                                          ("CREATE", "unknown assessment intent")])
+def test_an_intent_that_does_not_run_is_refused_before_anything_executes(tmp_path, intent, match):
+    clock = Clock()
+    engine = Engine(clock)
+    scope = tmp_path / "scope"
+    with pytest.raises(ContractError, match=match):
+        runner.run_method_v2(subject=ready(), endpoint="http://endpoint/v1", evidence_scope=scope,
+                             assessment_intent=intent, engine=engine, clock=clock)
+    assert engine.calls == [] and not scope.exists()
+    with pytest.raises(ContractError, match="runner mode"):
+        runner.run_method_v2(subject=ready(), endpoint="http://endpoint/v1", evidence_scope=scope,
+                             assessment_intent="NEW", runner_mode="DRY_RUN", engine=engine, clock=clock)
+    assert engine.calls == [] and not scope.exists()

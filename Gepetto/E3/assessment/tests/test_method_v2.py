@@ -123,6 +123,37 @@ def test_identity_binds_every_private_instrument(monkeypatch, which):
     assert method.plan_identity() == before
 
 
+def test_pretest_is_admissible_only_as_the_first_stage(monkeypatch):
+    """BL-158 AP-1 (WO-1-C1a): the stage model admits PRETEST, first or nowhere,
+    and the contract binds its stop rule. `_CORE` has none yet: no dummy, no PASS."""
+    assert "PRETEST" in method.STAGE_ROLES
+    assert all(role != "PRETEST" for _name, role, _budget in method._CORE)
+    assert method.execution_contract()["stage_rules"] == {
+        "PRETEST": {"position": "FIRST", "on_fail": "STOP", "runner_modes": "ALL"}}
+    method.validate_stages((("pretest", "PRETEST", 1000), *method._CORE))
+    for stages in (
+        (method._CORE[0], ("pretest", "PRETEST", 1000), *method._CORE[1:]),   # not first
+        (("pretest", "PRETEST", 1000), ("again", "PRETEST", 1000), *method._CORE),  # twice
+        (("warmup", "WARMUP", 1000), *method._CORE),                           # not a role
+        (method._CORE[0], *method._CORE),                                      # repeated name
+    ):
+        with pytest.raises(ContractError):
+            method.validate_stages(stages)
+    with monkeypatch.context() as patch:
+        patch.setattr(method, "_CORE", (method._CORE[0], ("pretest", "PRETEST", 1000), *method._CORE[1:]))
+        with pytest.raises(ContractError, match="PRETEST may only be the first stage"):
+            method.execution_contract()
+
+
+def test_only_the_new_intent_runs_before_the_method_freeze():
+    assert method.intent_refusal("NEW") is None
+    assert method.intent_refusal("UPDATE") is method.IntentRefusal.UPDATE_NOT_ENABLED_BEFORE_METHOD_FREEZE
+    assert method.IntentRefusal.UPDATE_NOT_ENABLED_BEFORE_METHOD_FREEZE == "UPDATE_NOT_ENABLED_BEFORE_METHOD_FREEZE"
+    with pytest.raises(ContractError, match="unknown assessment intent"):
+        method.intent_refusal("CALIBRATION")   # a runner mode is never an intent
+    assert {mode.value for mode in method.RunnerMode} == {"NORMAL", "CALIBRATION"}
+
+
 def test_reference_probe_must_be_frozen_before_any_plan_is_admitted(monkeypatch):
     monkeypatch.setattr(method, "METHOD_V2_REFERENCE_PROBE_COST_MS", 0)
     with pytest.raises(ContractError, match="not frozen"):
@@ -150,7 +181,7 @@ def test_subject_plan_binds_actual_time_budgets_and_preserves_reference_factor()
         assert measured["subject_factor"] == {"numerator": factor.numerator, "denominator": factor.denominator}
         assert measured["time_budgets_ms"] == other["time_budgets_ms"]
         assert measured["probe_cost_ms"] == fresh
-    assert method.plan_identity() == "sha256:61a37de5d49b033e844383cefd1a24c3bc3608be148202b549b545e25cb68f69"
+    assert method.plan_identity() == "sha256:d816aab28f5cb49d2206fb593a0d681bdee7981ca56b09156749da905731b43c"
 
 
 def test_cost_probe_is_a_separate_roundtrippable_fixed_instrument():

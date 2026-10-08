@@ -69,6 +69,18 @@ Readiness
 - new candidate: readiness evidence + completed calibration evidence;
 - frozen confirmation: readiness evidence + `frozen_confirmation=True`; summary records `Calibration = N/A — already frozen`.
 
+The readiness evidence, `frozen_confirmation`, `calibration_completed`, `calibration_evidence` and the runner mode are the run's **run conditions** (`provenance_snapshot.RUN_CONDITIONS`, F158-13). They are written into the run-start snapshot's `run_conditions` section, so `snapshot_id`, and with it `qualification_identity`, binds them; the summary restates them and publish refuses any difference (`scope_inconsistent`). There is no store column for them; the snapshot is the run-start record the identity already binds. Scopes from before BL-158 have no `run_conditions` and publish as NORMAL runs.
+
+### Intent and runner mode (BL-158 AP-1, WO-1-C1a)
+
+| Input | Rule |
+|---|---|
+| `qualify --intent NEW\|UPDATE` | Required; recorded as `qualification_runs.assessment_intent` (identity domain v2). Only two intents exist; a runner mode is never an intent. |
+| UPDATE | Accepted by the parser, then refused **before anything runs**: `IntentRefusal.UPDATE_NOT_ENABLED_BEFORE_METHOD_FREEZE`, exit 2, no scope, no publish. The runner refuses it too (`method_v2.intent_refusal`). No baseline resolution exists yet (AP-5). |
+| `--runner-mode NORMAL` (default) | Today's qualification run, unchanged: a non-PASS GATE stops it, the QUALIFICATION stage decides `role_qualification`. |
+| `--runner-mode CALIBRATION` | Every stage after PRETEST runs to the end; GATE and QUALIFICATION outcomes are recorded with their dispositions but stop nothing. Stops only on the Cost Probe, a budget exit (`SUBJECT_/STAGE_EXHAUSTED`) or a PRETEST failure. Result: `role_qualification = INCOMPLETE` always; `workload_suitability` as observed (any GATE FAIL → FAIL; every GATE PASS → PASS; else INCOMPLETE); a run that reaches the end terminates `CALIBRATION_COMPLETE`. The mode is in the summary and the snapshot's `run_conditions`. |
+| Ruling / handoff | A CALIBRATION run never qualifies: `rule` refuses it through `QUALIFYING_OUTCOME` (INCOMPLETE, not COMPLETE), so no ruling and no handoff exist for it. No second mechanism. |
+
 ### Frozen constants
 
 | Item | Value |
@@ -81,9 +93,11 @@ Readiness
 | Required context | 40,960 tokens = 32,768 + 8,192 margin |
 | BFCL depth | N=20 |
 | IFEval | UNCONDITIONAL within Anchor stage, after BFCL; bound by task identity |
-| Method plan | `sha256:61a37de5d49b033e844383cefd1a24c3bc3608be148202b549b545e25cb68f69` (BL-158 AP-1; prior `c2f0aa46…`) |
+| Method plan | `sha256:d816aab28f5cb49d2206fb593a0d681bdee7981ca56b09156749da905731b43c` (BL-158 AP-1 WO-1-C1a; prior `61a37de5…`, before that `c2f0aa46…`) |
 
 **Plan identity rule (F158-01, F158-06).** `execution_contract()` binds the task identity of every instrument the runner executes: cost probe, required context, both sentinels, both private instruments (`private_instruments`: governance-v2 and repository-maintenance, whose identities cover the Worker system prompt, tool schemas and repair fixture), BFCL by spec and IFEval by task identity. A Worker envelope or fixture change therefore moves the plan, and `rule` refuses runs taken under the old plan (old runs stay readable). The contract carries no pending-implementation list and no conditional anchor.
+
+**Stage model (WO-1-C1a).** Stage roles: `PRETEST`, `GATE`, `REGRESSION_SENTINEL`, `QUALIFICATION`, `ANCHOR` (`method_v2.STAGE_ROLES`). `validate_stages` (run by `execution_contract`) refuses an unknown role, a repeated stage name, and a PRETEST anywhere but first. The contract binds the rule: `stage_rules.PRETEST = {position: FIRST, on_fail: STOP, runner_modes: ALL}`. A PRETEST that does not PASS stops the run in every mode: `PRETEST_FAIL` (FAIL) or `PRETEST_INCOMPLETE` (timeout, unavailable). `_CORE` has **no** PRETEST yet: no dummy instrument and no PASS by default (WO-1-C2 adds the pack).
 
 Cost Probe is an execution-envelope input, **not** a universal predictor of heterogeneous task runtime. It scales time allowance only; raw TTCR/tokens/throughput/wall remain unadjusted.
 
@@ -98,7 +112,7 @@ Cost Probe is an execution-envelope input, **not** a universal predictor of hete
 | 3 | Grounded UNKNOWN | REGRESSION_SENTINEL | 150 s |
 | 4 | bounded read-range | REGRESSION_SENTINEL | 60 s |
 | 5 | bounded repository maintenance | QUALIFICATION | 900 s |
-| 6 | BFCL + conditional IFEval | ANCHOR | 600 s shared |
+| 6 | BFCL + IFEval | ANCHOR | 600 s shared |
 
 Reference stage sum = 2,490 s = 41.5 min. Subject factor scales stage time only; portfolio breadth does not expand.
 
@@ -108,7 +122,8 @@ Normal path excludes GPQA, TruthfulQA, standalone operational anchor, blanket dr
 
 | Role | Failure/timeout meaning |
 |---|---|
-| GATE | genuine FAIL → workload unsuitable; unavailable/timeout → incomplete |
+| PRETEST | (no instrument yet) non-PASS → the run stops in every runner mode |
+| GATE | genuine FAIL → workload unsuitable; unavailable/timeout → incomplete (CALIBRATION: recorded, no stop) |
 | QUALIFICATION | non-PASS → not qualified for named role |
 | ANCHOR | observation only; unavailable/timeout never rejects |
 | REGRESSION_SENTINEL | signal/unavailable; never fine ranking |
@@ -129,7 +144,8 @@ Properties:
 - exhausted deadline never launches a worker;
 - late evidence is retained but not scored/admitted as completed;
 - non-cooperative workers are terminated by the execution boundary;
-- Gate failure stops irrelevant downstream work;
+- Gate failure stops irrelevant downstream work (NORMAL only; CALIBRATION records it and goes on);
+- a PRETEST failure stops every mode;
 - Required Context FAIL does not trigger an automatic degradation sweep;
 - Deep Dive is separate, explicit and independently finite (`run_method_v2_deep_dive`).
 
@@ -264,7 +280,7 @@ The summary carries no EC projection: placement is operator input at adoption, s
 | Entry | Contract |
 |---|---|
 | `python -m Gepetto.E3.assessment.assessment_db_cli {status,migrate,snapshot} [--db PATH]` | `status`: integrity, then foreign keys, then version; it never writes. Exit 0 only when OK. `migrate`: snapshots an existing DB first (`<db dir>/snapshots/*.pre_migration.snapshot.db`). `snapshot`: a verified `VACUUM INTO` copy. |
-| `python -m Gepetto.E3.assessment.assessment_db_cli qualify --subject FILE --endpoint URL --scope DIR [--agent-url URL --workload NAME] [--api-key-env VAR] [--db PATH]` | **The operator entry** (BL-157 AP-2). It reads the Subject file and refuses an unusable store **before** running. It then runs `run_method_v2` (the device agent is passed for the run-start probe, §8b) and publishes the terminated scope. Prints `{outcome, run_identity, qualification_identity, workload_suitability, role_qualification, termination}`. Exit codes: 0 recorded or already recorded (any qualification outcome); 1 refused (store or publish; the scope is kept for `publish`); 2 usage (arguments, Subject file, unset key variable); 3 the run did not terminate, so nothing is published. |
+| `python -m Gepetto.E3.assessment.assessment_db_cli qualify --subject FILE --endpoint URL --scope DIR --intent NEW\|UPDATE [--runner-mode NORMAL\|CALIBRATION] [--agent-url URL --workload NAME] [--api-key-env VAR] [--db PATH]` | **The operator entry** (BL-157 AP-2). It reads the Subject file and refuses an unusable store **before** running. It then runs `run_method_v2` (the device agent is passed for the run-start probe, §8b) and publishes the terminated scope. Prints `{outcome, run_identity, qualification_identity, assessment_intent, runner_mode, workload_suitability, role_qualification, termination}`. Exit codes: 0 recorded or already recorded (any qualification outcome); 1 refused (store or publish; the scope is kept for `publish`); 2 usage (arguments, Subject file, unset key variable, or `--intent UPDATE`, refused before the Subject file is read: `UPDATE_NOT_ENABLED_BEFORE_METHOD_FREEZE`); 3 the run did not terminate, so nothing is published. |
 | `python -m Gepetto.E3.assessment.assessment_db_cli rule --run RUN --by NAME --rationale TEXT [--db PATH]` | Records an `AdoptionRuling` for one recorded run (§8c). Prints `{outcome, run_identity, <ruling fields>}`. Exit 0 recorded; 1 refused (store not OK; run absent, not current or not qualifying); 2 usage (empty `--by`, multi-line `--rationale`). `--db` is accepted before or after the command, for every command. |
 | `python -m Gepetto.E3.assessment.assessment_db_cli publish --scope EVIDENCE_SCOPE [--db PATH]` | Publishes an already terminated scope, e.g. to retry after a `qualify` publish refusal. Prints `{outcome, run_identity, qualification_identity}`. Exit 0 for recorded or already recorded, 1 for any refusal (stderr names the `PublishFailure`). |
 | `method_v2_publish.publish_method_v2_run(*, evidence_scope, db_path, recorded_at=None)` | See "Publish path" below. |
@@ -349,7 +365,7 @@ It then makes one `record_run` call.
 | `origin_evidence_locator` | the resolved scope path |
 | Schema-3 fields | the summary's `assessment_intent`, `role_suitability_class`, `method_revision` and each row's `judge`, `attribution` when stated, else NULL; a value outside the closed sets is `scope_inconsistent` |
 
-- **Every terminal state that wrote a summary is publishable as written:** COMPLETE, BLOCKED/INCOMPLETE, WORKLOAD_SUITABILITY_FAIL, GATE_INCOMPLETE, STAGE_/SUBJECT_EXHAUSTED.
+- **Every terminal state that wrote a summary is publishable as written:** COMPLETE, BLOCKED/INCOMPLETE, WORKLOAD_SUITABILITY_FAIL, GATE_INCOMPLETE, STAGE_/SUBJECT_EXHAUSTED, PRETEST_FAIL, PRETEST_INCOMPLETE, CALIBRATION_COMPLETE.
 - **Subject facts.** These are bound at run start (§8b), never at publish time. `container_identity` in result provenance is still the declaration and is never promoted to an observation.
 - **Retry.** Publishing the same scope again returns `ALREADY_RECORDED`.
 - **`PublishError.kind`:**
