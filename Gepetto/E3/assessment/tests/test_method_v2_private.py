@@ -11,7 +11,11 @@ import pytest
 
 from Gepetto.E3.assessment.contracts import AssessmentResult
 from Gepetto.E3.assessment.inspect_adapter import (
+    AssessmentExecutionTarget,
     DisposableRepository,
+    ExecutionDeadline,
+    PretestExecutionEngine,
+    PretestTransportError,
     _project_tools,
     _semantic_evidence,
     run_repository_oracle,
@@ -23,7 +27,11 @@ from Gepetto.E3.assessment.inventory import (
     private_task_entries,
     repository_fixture_files,
 )
-from Gepetto.E3.assessment.method_v2 import plan_identity
+from Gepetto.E3.assessment.method_v2 import (
+    execution_contract,
+    plan_identity,
+    pretest_tasks,
+)
 from Gepetto.E3.assessment.scoring import attribute_observation, evaluate_task
 from Gepetto.E3.assessment.tests.test_metrics import subject
 
@@ -59,7 +67,7 @@ def test_identity_and_frozen_plan():
         "sha256:9e656ee8f5e354f3fa31ce7953204e7372f3621e886fa8257bc32b8813950d69",
         "sha256:a73ee260af58e52e74246bb3318fd99604a05a8f8b498a930ca2cbd146603d79",
     )
-    assert plan_identity() == "sha256:9cd7139111e80002ef3d39187d5af4f6444e66b65885fd98cef91a702180e3c6"
+    assert plan_identity() == "sha256:931fee25e4b5716be2d74e75514b5f897883b95b9bdb6bb89f8f2a4838549985"
     assert len(repository_fixture_files()) == 7
     assert "selection.py" not in first[1].inputs["prompt"]
     assert all(t.task_id.startswith("v1-") for t in (e.task for e in private_task_entries()))
@@ -442,3 +450,244 @@ def test_the_attribution_table():
     probe = attribute_observation(stage="cost-probe", role="DIAGNOSTIC", outcome="COMPLETE", task=sentinel,
                                   result=semantic_result(sentinel, stop_reason="tool_calls"))
     assert probe["attribution"] == "MODEL"
+
+
+# --- BL-158 AP-1 (WO-1-C2): the PRETEST pack through an offline fake server --------
+
+
+# `AssessmentExecutionTarget` and `ExecutionDeadline` come through `inspect_adapter`,
+# which this module already imported: the PRETEST tests add no import edge.
+ENDPOINT = "http://runtime:8000/v1"
+
+
+def pretest_subject(**changes):
+    values = {k: v for k, v in subject().to_dict().items() if k not in {"schema_version", "subject_identity"}}
+    return type(subject()).create(**(values | {"tool_parser": {"name": "hermes"}} | changes))
+
+
+def completion(content, finish="stop", **message):
+    return 200, {"choices": [{"message": {"role": "assistant", "content": content, **message},
+                              "finish_reason": finish}],
+                 "usage": {"prompt_tokens": 20, "completion_tokens": 10, "total_tokens": 30}}
+
+
+class FakeRuntime:
+    """An OpenAI-compatible runtime that answers each PRETEST request like a healthy
+    vLLM. `faults` replaces one answer: {route: callable(body) -> (status, payload)}."""
+
+    def __init__(self, **faults):
+        self.faults = faults
+        self.seen = []
+
+    def route(self, method, path, body):
+        if path == "/version":
+            return "version"
+        if path == "/v1/models":
+            return "models"
+        if not isinstance(body.get("messages"), list):
+            return "invalid"
+        if body.get("stream"):
+            return "stream"
+        if any(m.get("role") == "tool" for m in body["messages"]):
+            return "tool_result"
+        if body.get("tools"):
+            return "tool_call"
+        if any(m.get("role") == "system" for m in body["messages"]):
+            return "system"
+        if body.get("stop"):
+            return "stop"
+        if body.get("max_tokens") == 8:
+            return "cap"
+        text = body["messages"][-1]["content"]
+        if "MAPLE-4471" in text:
+            return "context"
+        if "17 * 23" in text:
+            return "reasoning"
+        return "plain"
+
+    def answer(self, route, body):
+        if route in self.faults:
+            return self.faults[route](body)
+        return {
+            "version": lambda b: (200, {"version": "0.11.0"}),
+            "models": lambda b: (200, {"data": [{"id": "model", "max_model_len": 32768}]}),
+            "invalid": lambda b: (400, {"error": {"message": "messages must be a list", "type": "BadRequestError"}}),
+            "tool_call": lambda b: completion(None, "tool_calls", tool_calls=[
+                {"id": "call-1", "type": "function",
+                 "function": {"name": "lookup_order_status", "arguments": '{"order_id": "A-1729"}'}}]),
+            "tool_result": lambda b: completion("Order A-1729 has shipped."),
+            "system": lambda b: completion("ORCHID-7 " + ("Blue." if len(b["messages"]) == 2 else "Apple.")),
+            "stop": lambda b: completion("ALPHA\n"),
+            "cap": lambda b: completion("one, two, three", "length"),
+            "context": lambda b: completion("MAPLE-4471"),
+            "reasoning": lambda b: completion("391"),
+            "plain": lambda b: completion("A lighthouse stands by the sea."),
+        }[route](body)
+
+    def __call__(self, method, url, *, headers, body, timeout, stream):
+        from urllib.parse import urlsplit
+
+        assert timeout > 0
+        route = self.route(method, urlsplit(url).path, body or {})
+        self.seen.append((route, headers.get("Authorization"), body))
+        if route == "stream" and "stream" not in self.faults:
+            events = [{"choices": [{"delta": {"content": word + " "}, "finish_reason": None}]}
+                      for word in ("A", "quiet", "lighthouse")]
+            events.append({"choices": [{"delta": {}, "finish_reason": "stop"}]})
+            events.append({"choices": [], "usage": {"prompt_tokens": 20, "completion_tokens": 3, "total_tokens": 23}})
+            lines = [b"data: " + json.dumps(e).encode() + b"\n\n" for e in events] + [b"data: [DONE]\n\n"]
+            return 200, lines
+        status, payload = self.answer(route, body or {})
+        raw = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
+        return status, [raw]
+
+
+def pretest(check, runtime=None, subject_value=None, *, deadline=None, api_key=None):
+    task = next(t for t in pretest_tasks() if t.assets["check"] == check)
+    runtime = runtime or FakeRuntime()
+    result = PretestExecutionEngine(transport=runtime).execute(
+        subject=subject_value or pretest_subject(), task=task,
+        target=AssessmentExecutionTarget(ENDPOINT, api_key), evidence_dir=None, deadline=deadline)
+    evaluation = evaluate_task(task=task, result=result)
+    origin = evaluation.failure_origin
+    outcome = ("PASS" if evaluation.status.value == "pass" else
+               "UNAVAILABLE" if origin is not None and origin.value in ("transport_runtime", "harness",
+                                                                        "completion_cap") else "FAIL")
+    verdict = attribute_observation(stage="pretest", role="PRETEST", outcome=outcome, task=task,
+                                    result=result, evaluation=evaluation)
+    return outcome, evaluation, verdict, result
+
+
+def test_the_pretest_pack_is_fixed_private_and_bound_by_the_plan():
+    tasks = pretest_tasks()
+    assert [t.assets["check"] for t in tasks] == [f"P{i}" for i in range(1, 10)]
+    assert tasks == pretest_tasks()   # deterministic identities
+    assert sum(t.assets["time_limit_seconds"] for t in tasks) <= 120
+    assert execution_contract()["pretest"] == [
+        {"check": t.assets["check"], "task_identity": t.task_identity,
+         "time_limit_seconds": t.assets["time_limit_seconds"]} for t in tasks]
+    assert all(t.assets["engine"] == "pretest" and "catalog_spec" not in t.inputs for t in tasks)
+
+
+@pytest.mark.parametrize("check", [f"P{i}" for i in range(1, 10)])
+def test_every_check_passes_on_a_healthy_runtime(check):
+    outcome, evaluation, verdict, result = pretest(check)
+    assert outcome == "PASS", evaluation.diagnostics
+    assert verdict["basis"]["rule"] == "pretest_pass"
+    assert verdict["attribution"] == ("GEPETTO" if check in ("P1", "P9") else "COUPLED")
+    assert result.observation["semantic_evidence"]["pretest"]["check"] == check
+
+
+def test_the_performance_check_harvests_ttft_tokens_and_throughput():
+    _outcome, evaluation, _verdict, result = pretest("P8")
+    facts = result.observation["semantic_evidence"]["pretest"]["facts"]
+    assert facts["streamed"] is True and facts["ttft_seconds"] is not None and facts["output_tokens"] == 3
+    assert facts["tokens_per_second"] is not None
+    semantic = result.observation["semantic_evidence"]
+    assert semantic["usage"]["output_tokens"] == 3 and semantic["timing"]["total_seconds"] is not None
+    assert evaluation.diagnostics["observations"] == ()
+
+
+def test_the_key_is_sent_and_the_declared_sampling_reaches_the_runtime():
+    runtime = FakeRuntime()
+    pretest("P2", runtime, api_key="sk-pretest")
+    assert {auth for _route, auth, _body in runtime.seen} == {"Bearer sk-pretest"}
+    body = runtime.seen[-1][2]
+    assert (body["model"], body["temperature"]) == ("model", 0.0)
+
+
+def fault(status, payload):
+    return lambda body: (status, payload)
+
+
+@pytest.mark.parametrize("check,faults,subject_changes,code,origin,attribution", [
+    ("P1", {"models": fault(200, {"data": [{"id": "other"}]})}, {}, "SERVED_MODEL_MISMATCH",
+     "runtime_config", "GEPETTO"),
+    ("P2", {"plain": lambda b: completion("")}, {}, "EMPTY_CONTENT_AT_STOP", "model", "INDETERMINATE"),
+    ("P3", {"system": lambda b: completion("Blue.")}, {}, "SYSTEM_INSTRUCTION_NOT_HONOURED", "model",
+     "INDETERMINATE"),
+    ("P4", {"reasoning": lambda b: completion("<think>17*23</think>391")}, {}, "REASONING_LEAKED",
+     "runtime_config", "GEPETTO"),
+    ("P4", {"reasoning": lambda b: completion("391", reasoning_content="17*23 is 391")}, {},
+     "UNDECLARED_REASONING_FIELD", "runtime_config", "GEPETTO"),
+    ("P5", {}, {"tool_parser": None}, "TOOL_PARSER_UNDECLARED", "runtime_config", "GEPETTO"),
+    ("P5", {"tool_call": lambda b: completion('<tool_call>{"name": "lookup_order_status"}</tool_call>')}, {},
+     "TOOL_CALL_UNPARSED", "runtime_config", "GEPETTO"),
+    ("P5", {"tool_call": lambda b: completion(None, "tool_calls", tool_calls=[
+        {"id": "c", "type": "function", "function": {"name": "lookup_order_status",
+                                                      "arguments": '{"order_id": "B-1"}'}}])}, {},
+     "TOOL_CALL_WRONG", "model", "MODEL"),
+    ("P6", {"cap": lambda b: completion("one", "stop")}, {}, "CAP_NOT_ENFORCED", "runtime_config", "GEPETTO"),
+    ("P6", {"stop": lambda b: completion("ALPHA\nBRAVO\n")}, {}, "STOP_NOT_HONOURED", "runtime_config", "GEPETTO"),
+    ("P7", {"context": fault(400, {"error": {"message": "maximum context length is 4096 tokens"}})}, {},
+     "CONTEXT_REJECTED", "runtime_config", "GEPETTO"),
+    ("P9", {"invalid": lambda b: completion("ok")}, {}, "PROTOCOL_ACCEPTED_INVALID_REQUEST", "runtime_config",
+     "GEPETTO"),
+    ("P9", {"invalid": fault(400, b"bad request")}, {}, "PROTOCOL_ERROR_NOT_JSON", "runtime_config", "GEPETTO"),
+])
+def test_a_misbehaving_runtime_fails_its_check_with_a_typed_observation(check, faults, subject_changes, code,
+                                                                       origin, attribution):
+    outcome, evaluation, verdict, _result = pretest(check, FakeRuntime(**faults), pretest_subject(**subject_changes))
+    assert outcome == "FAIL"
+    assert code in evaluation.diagnostics["observations"]
+    assert (evaluation.failure_origin.value, verdict["attribution"]) == (origin, attribution)
+
+
+@pytest.mark.parametrize("check,faults,note", [
+    ("P1", {"version": fault(404, {"detail": "Not Found"})}, "VERSION_ENDPOINT_ABSENT"),
+    ("P4", {}, None),
+    ("P6", {"cap": lambda b: completion("", "length")}, "EMPTY_COMPLETION_UNDER_CAP"),   # F161-t
+    ("P8", {"stream": lambda b: completion("A quiet lighthouse.")}, "TTFT_UNAVAILABLE"),
+])
+def test_typed_observations_ride_along_on_a_pass(check, faults, note):
+    subject_value = pretest_subject(reasoning_parser={"name": "qwen3"}) if check == "P4" else None
+    outcome, evaluation, _verdict, _result = pretest(check, FakeRuntime(**faults), subject_value)
+    assert outcome == "PASS"
+    expected = note or "REASONING_NOT_EXERCISED"   # P4: parser declared, nothing to separate
+    assert expected in evaluation.diagnostics["observations"]
+
+
+@pytest.mark.parametrize("answer,code", [
+    (fault(500, {"error": "internal"}), "RUNTIME_5XX"),
+    (fault(503, {"error": {"message": "CUDA out of memory. Tried to allocate 2 GiB"}}), "RUNTIME_OOM"),
+    (fault(200, b"<html>not json</html>"), "PROTOCOL_INVALID_JSON"),
+])
+def test_a_broken_runtime_is_unavailable_and_never_the_model(answer, code):
+    """P9's rule for every check: 5xx, OOM and protocol breakage are the runtime's."""
+    outcome, evaluation, verdict, result = pretest("P2", FakeRuntime(plain=answer))
+    assert outcome == "UNAVAILABLE"
+    assert evaluation.failure_origin.value == "transport_runtime"
+    assert evaluation.diagnostics["observations"] == (code,)
+    assert verdict["attribution"] == "GEPETTO"
+    assert result.observation["semantic_evidence"]["failure"]["origin"] == "transport_runtime"
+
+
+def test_an_unreachable_runtime_and_an_exhausted_deadline_are_typed():
+    def unreachable(*args, **kwargs):
+        raise PretestTransportError("UNREACHABLE", "connection refused")
+
+    outcome, evaluation, verdict, _ = pretest("P1", unreachable)
+    assert (outcome, evaluation.diagnostics["observations"], verdict["attribution"]) == (
+        "UNAVAILABLE", ("UNREACHABLE",), "GEPETTO")
+
+    class Late:
+        now = 0.0
+
+        def __call__(self):
+            return self.now
+
+    clock = Late()
+    deadline = ExecutionDeadline(1.0, clock)
+    task = next(t for t in pretest_tasks() if t.assets["check"] == "P2")
+
+    def slow(*args, **kwargs):
+        clock.now += 5   # the first exchange eats the whole check budget
+        return 200, [json.dumps({"data": [{"id": "model"}]}).encode()]
+
+    result = PretestExecutionEngine(transport=slow, clock=clock).execute(
+        subject=pretest_subject(), task=task, target=AssessmentExecutionTarget(ENDPOINT), evidence_dir=None,
+        deadline=deadline)
+    evaluation = evaluate_task(task=task, result=result)
+    assert evaluation.diagnostics["timeout"] is True and evaluation.diagnostics["observations"] == ("TIMEOUT",)
+    assert attribute_observation(stage="pretest", role="PRETEST", outcome="TIMEOUT", task=task, result=result,
+                                 evaluation=evaluation)["attribution"] == "INDETERMINATE"

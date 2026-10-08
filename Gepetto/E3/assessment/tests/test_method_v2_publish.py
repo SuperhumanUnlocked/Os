@@ -81,7 +81,10 @@ def test_schema_3_fields_are_null_unless_the_scope_states_them(tmp_path, store):
         "NEW", None, None)
     assert {o["judge"] for o in stored["observations"]} == {None}
     # WO-1-C1b: the runner attributes every row; a scope-stated attribution still wins.
-    assert all(o["attribution"]["attribution"] == "MODEL" for o in stored["observations"])
+    # PRETEST rows (WO-1-C2) are owned by the runtime (P1, P9) or by runtime and model together.
+    assert all(o["attribution"]["attribution"] == "MODEL" for o in stored["observations"] if o["role"] != "PRETEST")
+    assert {(o["instrument"], o["attribution"]["basis"]["rule"]) for o in stored["observations"]
+            if o["role"] == "PRETEST"} == {("pretest", "pretest_pass")}
 
     stated, stated_result = scope_of(tmp_path, name="stated")
 

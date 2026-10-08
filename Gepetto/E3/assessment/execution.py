@@ -158,6 +158,10 @@ def _method_worker(connection, payload):
             spec = dict(task.inputs["catalog_spec"])
             spec.pop("schema_version")
             engine = CatalogExecutionEngine([CatalogTaskSpec(**spec)])
+        elif task.assets.get("engine") == "pretest":
+            # BL-158 WO-1-C2: protocol-level checks, same wall and deadline.
+            from .inspect_adapter import PretestExecutionEngine
+            engine = PretestExecutionEngine()
         else:
             engine = InspectExecutionEngine()
         deadline.remaining_seconds()

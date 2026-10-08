@@ -11,13 +11,14 @@ from Gepetto.E3.assessment.contracts import AssessmentTask, ContractError
 def test_ruled_order_roles_and_shared_anchor_budget():
     plan = method.execution_contract()
     assert [(s["instrument"], s["role"], s["reference_budget_ms"]) for s in plan["stages"]] == [
+        ("pretest", "PRETEST", 120000),   # BL-158 WO-1-C2: the PRETEST pack, first
         ("governance-v2", "GATE", 480000), ("required-context", "GATE", 300000),
         ("grounded-unknown-provenance", "REGRESSION_SENTINEL", 150000),
         ("tool-read-range-wire", "REGRESSION_SENTINEL", 60000),
         ("repository-maintenance", "QUALIFICATION", 900000),
         ("external-anchors", "ANCHOR", 600000),
     ]
-    assert sum(s["reference_budget_ms"] for s in plan["stages"]) == 2490000
+    assert sum(s["reference_budget_ms"] for s in plan["stages"]) == plan["reference_core_ms"] == 2610000
     # F158-06: the runner schedules IFEval in every run; the contract says so and binds it.
     assert plan["anchors"]["ifeval"]["schedule"] == "UNCONDITIONAL"
     assert "pending_task_implementations" not in plan
@@ -125,22 +126,24 @@ def test_identity_binds_every_private_instrument(monkeypatch, which):
 
 def test_pretest_is_admissible_only_as_the_first_stage(monkeypatch):
     """BL-158 AP-1 (WO-1-C1a): the stage model admits PRETEST, first or nowhere,
-    and the contract binds its stop rule. `_CORE` has none yet: no dummy, no PASS."""
+    and the contract binds its stop rule. Since WO-1-C2 `_CORE` opens with the
+    real PRETEST pack (no dummy, no PASS by default)."""
     assert "PRETEST" in method.STAGE_ROLES
-    assert all(role != "PRETEST" for _name, role, _budget in method._CORE)
+    assert method._CORE[0] == ("pretest", "PRETEST", 120000)
+    assert [role for _name, role, _budget in method._CORE].count("PRETEST") == 1
     assert method.execution_contract()["stage_rules"] == {
         "PRETEST": {"position": "FIRST", "on_fail": "STOP", "runner_modes": "ALL"}}
-    method.validate_stages((("pretest", "PRETEST", 1000), *method._CORE))
+    method.validate_stages(method._CORE)
     for stages in (
-        (method._CORE[0], ("pretest", "PRETEST", 1000), *method._CORE[1:]),   # not first
-        (("pretest", "PRETEST", 1000), ("again", "PRETEST", 1000), *method._CORE),  # twice
+        (method._CORE[1], method._CORE[0], *method._CORE[2:]),                 # not first
+        (method._CORE[0], ("again", "PRETEST", 1000), *method._CORE[1:]),      # twice
         (("warmup", "WARMUP", 1000), *method._CORE),                           # not a role
-        (method._CORE[0], *method._CORE),                                      # repeated name
+        (*method._CORE, method._CORE[1]),                                      # repeated name
     ):
         with pytest.raises(ContractError):
             method.validate_stages(stages)
     with monkeypatch.context() as patch:
-        patch.setattr(method, "_CORE", (method._CORE[0], ("pretest", "PRETEST", 1000), *method._CORE[1:]))
+        patch.setattr(method, "_CORE", (method._CORE[1], method._CORE[0], *method._CORE[2:]))
         with pytest.raises(ContractError, match="PRETEST may only be the first stage"):
             method.execution_contract()
 
@@ -181,7 +184,7 @@ def test_subject_plan_binds_actual_time_budgets_and_preserves_reference_factor()
         assert measured["subject_factor"] == {"numerator": factor.numerator, "denominator": factor.denominator}
         assert measured["time_budgets_ms"] == other["time_budgets_ms"]
         assert measured["probe_cost_ms"] == fresh
-    assert method.plan_identity() == "sha256:9cd7139111e80002ef3d39187d5af4f6444e66b65885fd98cef91a702180e3c6"
+    assert method.plan_identity() == "sha256:931fee25e4b5716be2d74e75514b5f897883b95b9bdb6bb89f8f2a4838549985"
 
 
 def test_cost_probe_is_a_separate_roundtrippable_fixed_instrument():

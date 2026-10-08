@@ -93,11 +93,11 @@ The readiness evidence, `frozen_confirmation`, `calibration_completed`, `calibra
 | Required context | 40,960 tokens = 32,768 + 8,192 margin |
 | BFCL depth | N=20 |
 | IFEval | UNCONDITIONAL within Anchor stage, after BFCL; bound by task identity |
-| Method plan | `sha256:9cd7139111e80002ef3d39187d5af4f6444e66b65885fd98cef91a702180e3c6` (BL-158 AP-1 WO-1-R: BFCL spec and IFEval task identity carry `inspect_evals` 0.23.0; prior `d816aab2…` (WO-1-C1a), `61a37de5…`, `c2f0aa46…`) |
+| Method plan | `sha256:931fee25e4b5716be2d74e75514b5f897883b95b9bdb6bb89f8f2a4838549985` (BL-158 AP-1 WO-1-C2: the PRETEST stage and its nine task identities; prior `9cd71391…` (WO-1-R), `d816aab2…` (WO-1-C1a), `61a37de5…`, `c2f0aa46…`) |
 
 **Plan identity rule (F158-01, F158-06).** `execution_contract()` binds the task identity of every instrument the runner executes: cost probe, required context, both sentinels, both private instruments (`private_instruments`: governance-v2 and repository-maintenance, whose identities cover the Worker system prompt, tool schemas and repair fixture), BFCL by spec and IFEval by task identity. A Worker envelope or fixture change therefore moves the plan, and `rule` refuses runs taken under the old plan (old runs stay readable). The contract carries no pending-implementation list and no conditional anchor.
 
-**Stage model (WO-1-C1a).** Stage roles: `PRETEST`, `GATE`, `REGRESSION_SENTINEL`, `QUALIFICATION`, `ANCHOR` (`method_v2.STAGE_ROLES`). `validate_stages` (run by `execution_contract`) refuses an unknown role, a repeated stage name, and a PRETEST anywhere but first. The contract binds the rule: `stage_rules.PRETEST = {position: FIRST, on_fail: STOP, runner_modes: ALL}`. A PRETEST that does not PASS stops the run in every mode: `PRETEST_FAIL` (FAIL) or `PRETEST_INCOMPLETE` (timeout, unavailable). `_CORE` has **no** PRETEST yet: no dummy instrument and no PASS by default (WO-1-C2 adds the pack).
+**Stage model (WO-1-C1a).** Stage roles: `PRETEST`, `GATE`, `REGRESSION_SENTINEL`, `QUALIFICATION`, `ANCHOR` (`method_v2.STAGE_ROLES`). `validate_stages` (run by `execution_contract`) refuses an unknown role, a repeated stage name, and a PRETEST anywhere but first. The contract binds the rule: `stage_rules.PRETEST = {position: FIRST, on_fail: STOP, runner_modes: ALL}`. A PRETEST that does not PASS stops the run in every mode: `PRETEST_FAIL` (FAIL) or `PRETEST_INCOMPLETE` (timeout, unavailable). Since WO-1-C2 `_CORE` opens with the real PRETEST pack (§4): no dummy instrument and no PASS by default.
 
 Cost Probe is an execution-envelope input, **not** a universal predictor of heterogeneous task runtime. It scales time allowance only; raw TTCR/tokens/throughput/wall remain unadjusted.
 
@@ -107,6 +107,7 @@ Cost Probe is an execution-envelope input, **not** a universal predictor of hete
 
 | Order | Instrument | Role | Reference budget |
 |---:|---|---|---:|
+| 0 | PRETEST pack P1-P9 (BL-158 WO-1-C2) | PRETEST | 120 s shared |
 | 1 | Governance v2 | GATE | 480 s |
 | 2 | Required Context | GATE | 300 s |
 | 3 | Grounded UNKNOWN | REGRESSION_SENTINEL | 150 s |
@@ -114,7 +115,28 @@ Cost Probe is an execution-envelope input, **not** a universal predictor of hete
 | 5 | bounded repository maintenance | QUALIFICATION | 900 s |
 | 6 | BFCL + IFEval | ANCHOR | 600 s shared |
 
-Reference stage sum = 2,490 s = 41.5 min. Subject factor scales stage time only; portfolio breadth does not expand.
+Reference stage sum = 2,610 s = 43.5 min (`reference_core_ms`, derived from `_CORE`). Subject factor scales stage time only; portfolio breadth does not expand. The Cost Probe stays the DIAGNOSTIC pre-step before `_CORE`.
+
+### PRETEST pack (BL-158 WO-1-C2, concept D3/D8)
+
+Cheap, deterministic technical checks that the bound Subject is viable enough to spend the budget on. Never a qualification, never a launch-parameter search, never a score. One task per check, one observation row each, in this order; the stage PASSes only if every check PASSes, and the first non-PASS check stops the run in every runner mode (`PRETEST_FAIL` / `PRETEST_INCOMPLETE`). Prompts and the one tool schema are fixed, private and repo-owned (`method_v2.pretest_tasks()`, task ids `pretest-p<n>-<name>`, bound by the plan's `pretest` list). They run through `inspect_adapter.PretestExecutionEngine` behind the same process wall and deadline as every task (`execution._method_worker`): the engine speaks the OpenAI-compatible protocol directly, because Inspect normalises away exactly the protocol facts checked here, and it records facts only. The deterministic verdict is `scoring.evaluate_task`'s PRETEST branch. The run-start Subject facts (§8b) are not re-observed; P1 proves liveness and the served model through the preflight's own `_parse_model_inventory` / `_bind_live_model`. Requests carry the Subject's declared sampling (default `max_tokens` 1024).
+
+| Check | Ceiling | Mechanism | PASS rule | Typed observations (FAIL unless marked) |
+|---|---:|---|---|---|
+| P1 health | 10 s | `GET /version`, `GET /v1/models` | `/version` answers (or is absent) and the inventory binds the Subject's model | `VERSION_ENDPOINT_ABSENT` (on PASS), `VERSION_ENDPOINT_REJECTED`, `SERVED_MODEL_MISMATCH` |
+| P2 completion | 10 s | one chat completion | `finish_reason=stop`, non-empty content | `COMPLETION_CAP_REACHED`, `UNEXPECTED_FINISH_REASON`, `EMPTY_CONTENT_AT_STOP`, `REQUEST_REJECTED` |
+| P3 chat template | 15 s | system instruction + 2 user turns | both replies carry `ORCHID-7` | `SYSTEM_INSTRUCTION_NOT_HONOURED`, `REQUEST_REJECTED` |
+| P4 reasoning parser | 15 s | one reasoning prompt | declared parser: no leak markers in content; undeclared: no reasoning field, no leak | `REASONING_NOT_EXERCISED` (on PASS), `REASONING_LEAKED`, `UNDECLARED_REASONING_FIELD` |
+| P5 tool roundtrip | 20 s | one schema → call → tool result → answer | `finish_reason=tool_calls`, parsed call `lookup_order_status{order_id: A-1729}`, final `stop` mentioning `shipped` | `TOOL_PARSER_UNDECLARED`, `TOOL_CALL_UNPARSED`, `NO_TOOL_CALL`, `FINISH_REASON_NOT_TOOL_CALLS`, `TOOL_ARGUMENTS_UNPARSEABLE`, `TOOL_CALL_WRONG`, `TOOL_RESULT_NOT_USED` |
+| P6 stop and cap | 10 s | stop sequence `BRAVO`; `max_tokens=8` | stop honoured (`stop`, `BRAVO` absent); cap gives `length` | `EMPTY_COMPLETION_UNDER_CAP` (on PASS, F161-t: never a scored 0), `STOP_NOT_HONOURED`, `CAP_NOT_ENFORCED` |
+| P7 context smoke | 20 s | ~8k-token prompt, code at its head | `stop` and `MAPLE-4471` in the reply; the 40,960-token GATE stays the context authority | `CONTEXT_REJECTED`, `CONTEXT_FACT_NOT_RECALLED` |
+| P8 performance | 10 s | one streamed completion (`stream_options.include_usage`) | `stop`/`length` and output observed | `TTFT_UNAVAILABLE`, `OUTPUT_TOKENS_UNAVAILABLE` (both on PASS), `NO_OUTPUT_OBSERVED` |
+| P9 failure sanity | 10 s | one malformed request | a 4xx with a JSON error object | `PROTOCOL_ACCEPTED_INVALID_REQUEST`, `PROTOCOL_ERROR_NOT_JSON` |
+
+- **Every check, runtime faults:** unreachable, timeout, HTTP 5xx, OOM markers and non-JSON bodies are `transport_runtime` with a typed observation (`UNREACHABLE`, `TIMEOUT`, `RUNTIME_5XX`, `RUNTIME_OOM`, `PROTOCOL_INVALID_JSON`): the row is UNAVAILABLE and D9 GEPETTO, never the model.
+- **`runtime_config` failure origin** (new, `records.FailureOrigin.RUNTIME_CONFIG`): the runtime answered but its configuration (served model, template, parsers, stop/length, request validation) did not behave as declared. A FAIL, attributed GEPETTO.
+- **D9 on PRETEST rows** (`scoring._attribute_pretest`): PASS → GEPETTO for P1/P9 (runtime only), COUPLED otherwise; runtime faults and `runtime_config` → GEPETTO; completion cap → COUPLED; `TOOL_CALL_WRONG` → MODEL (the call parsed); `TOOL_ARGUMENTS_UNPARSEABLE` → COUPLED; every other FAIL → INDETERMINATE.
+- **Performance (P8)** is harvested once with today's metrics keys (`wall_seconds`, token counts, `throughput_tokens_per_second` = output tokens / decode time after the first token); TTFT is a P8 fact (`ttft_seconds`), not yet a metrics key (WO-1-D).
 
 Normal path excludes GPQA, TruthfulQA, standalone operational anchor, blanket draws and dedicated GPQA TTCR. Those remain legacy/deep-dive material only when explicitly decision-relevant.
 
@@ -122,7 +144,7 @@ Normal path excludes GPQA, TruthfulQA, standalone operational anchor, blanket dr
 
 | Role | Failure/timeout meaning |
 |---|---|
-| PRETEST | (no instrument yet) non-PASS → the run stops in every runner mode |
+| PRETEST | technical viability only, never a qualification; FAIL or UNAVAILABLE → the run stops in every runner mode |
 | GATE | required-context: genuine FAIL → workload unsuitable (`WORKLOAD_SUITABILITY_FAIL`); governance-v2: genuine FAIL → `GOVERNANCE_GATE_FAIL`, workload untouched (F158-03); unavailable/timeout → `GATE_INCOMPLETE` (CALIBRATION: recorded, no stop) |
 | QUALIFICATION | FAIL → `NOT_QUALIFIED` (row disposition and run role); timeout/unavailable → no verdict: run role `INCOMPLETE`, disposition = outcome (WO-1-C1b) |
 | ANCHOR | observation only; unavailable/timeout never rejects |

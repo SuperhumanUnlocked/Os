@@ -31,6 +31,11 @@ class FailureOrigin(StrEnum):
     COMPLETION_CAP = "completion_cap"
     TRANSPORT_RUNTIME = "transport_runtime"
     HARNESS = "harness"
+    #: BL-158 WO-1-C2 (PRETEST): the served runtime answered, but its
+    #: configuration -- served model, chat template, parsers, stop/length
+    #: handling, request validation -- did not behave as the Subject declares.
+    #: A FAIL, never a model inability: D9 attributes it to GEPETTO.
+    RUNTIME_CONFIG = "runtime_config"
 
 
 class CalibrationOutcome(StrEnum):

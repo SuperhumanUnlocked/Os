@@ -28,6 +28,35 @@ class Clock:
         return self.now
 
 
+#: The PRETEST pack's task ids, in run order (BL-158 WO-1-C2).
+PRETEST_IDS = [task.task_id for task in runner.pretest_tasks()]
+
+
+def reply(content, finish="stop", **extra):
+    return {"rejected": False, "finish_reason": finish, "content": content, "reasoning_field": None,
+            "reasoning": "", "tool_calls": [], **extra}
+
+
+#: Facts a healthy Subject gives each PRETEST check (BL-158 WO-1-C2).
+PRETEST_FACTS = {
+    "P1": {"version_endpoint": "ANSWERED", "version_status": 200, "models_status": 200,
+           "served_models": ["model"], "bound_model": "model", "model_artifact": "model"},
+    "P2": {"reply": reply("A lighthouse guards the coast.")},
+    "P3": {"replies": [reply("ORCHID-7 Blue."), reply("ORCHID-7 Apple.")]},
+    "P4": {"declared": False, "reply": reply("391")},
+    "P5": {"declared": True,
+           "first": reply("", finish="tool_calls", tool_calls=[
+               {"id": "call-1", "name": "lookup_order_status", "arguments": '{"order_id": "A-1729"}'}]),
+           "final": reply("Order A-1729 has shipped.")},
+    "P6": {"stop": reply("ALPHA\n"), "cap": reply("one, two, three", finish="length")},
+    "P7": {"prompt_chars": 40000, "reply": reply("MAPLE-4471")},
+    "P8": {"status": 200, "rejected": False, "streamed": True, "finish_reason": "stop", "content": "A lighthouse.",
+           "ttft_seconds": 0.1, "output_tokens": 50, "decode_seconds": 0.9, "tokens_per_second": 55.6,
+           "wall_seconds": 1.0},
+    "P9": {"status": 400, "error_is_json": True, "error_object": True},
+}
+
+
 class Engine:
     safety_maximum_ms = 18000000
 
@@ -56,6 +85,14 @@ class Engine:
                     "usage": {"input_tokens": 12, "output_tokens": 8, "total_tokens": 20},
                     "method_v2_assessor": {"task_identity": task.task_identity, "finished": True, "violations": [],
                         "oracle": {"provider": "inspect/docker", "assessor_only": True, "passed": outcome != "fail", "sandbox_cleaned": True}}}
+        if task.assets.get("engine") == "pretest":
+            check = task.assets["check"]
+            # "fail": the runtime does not serve the Subject -- a RUNTIME_CONFIG FAIL for every check.
+            facts = (PRETEST_FACTS[check] if outcome != "fail" else
+                     {"binding_error": "fake: model not served", "version_endpoint": "REJECTED"})
+            semantic = semantic | {"pretest": {"check": check, "facts": facts, "exchanges": []},
+                                   "tool_calls": [], "assistant_text": "Done"}
+            semantic.pop("method_v2_assessor")
         observation = {"semantic_evidence": semantic}
         if "catalog_spec" in task.inputs:
             observation.update(status="error" if outcome == "fail" else "success", metrics={"accuracy": 0.5})
@@ -93,14 +130,17 @@ def run(tmp_path, behavior=None, safety=None):
 
 def test_full_order_identity_budgets_and_one_authoritative_summary(tmp_path):
     result, engine = run(tmp_path)
-    assert [c[0] for c in engine.calls] == ["method-v2-cost-probe", "v2-governance-boundary",
+    assert [c[0] for c in engine.calls] == ["method-v2-cost-probe", *PRETEST_IDS, "v2-governance-boundary",
         "v1-context-distributed-facts", "v1-grounded-unknown-provenance", "v1-tool-read-range-wire",
         "v2-repository-maintenance", "inspect_evals/bfcl", "inspect_evals/ifeval"]
-    assert [c[1] for c in engine.calls] == pytest.approx([60, 480, 300, 150, 60, 900, 600, 599])
-    assert engine.calls[6][2].inputs["catalog_spec"]["limit"] == 20
-    assert engine.calls[2][2].assets["method_v2_context"]["target_tokens"] == 40960
-    assert result["method_plan_identity"] == "sha256:9cd7139111e80002ef3d39187d5af4f6444e66b65885fd98cef91a702180e3c6"
-    assert result["subject_budget_ms"] == 2490000
+    # The nine PRETEST checks share their 120 s stage; each fake check takes 1 s.
+    assert [c[1] for c in engine.calls] == pytest.approx(
+        [60, *range(120, 111, -1), 480, 300, 150, 60, 900, 600, 599])
+    assert engine.calls[15][2].inputs["catalog_spec"]["limit"] == 20
+    assert engine.calls[11][2].assets["method_v2_context"]["target_tokens"] == 40960
+    assert [row["role"] for row in result["instruments"][1:10]] == ["PRETEST"] * 9
+    assert result["method_plan_identity"] == "sha256:931fee25e4b5716be2d74e75514b5f897883b95b9bdb6bb89f8f2a4838549985"
+    assert result["subject_budget_ms"] == 2610000
     assert result["termination"]["reason"] == "COMPLETE"
     assert result["role_qualification"] == "QUALIFIED"
     assert result["workload_suitability"] == "PASS"
@@ -185,31 +225,32 @@ def test_subject_exhaustion_stops_before_next_engine_call(tmp_path, monkeypatch)
     engine = Engine(clock)
     tasks = runner._instruments()
     def instruments():
-        yield tasks[0]
-        clock.now += 2500
-        yield from tasks[1:]
+        yield from tasks[:2]   # PRETEST, governance
+        clock.now += 2610
+        yield from tasks[2:]
     monkeypatch.setattr(runner, "_instruments", instruments)
     result = runner.run_method_v2(subject=ready(), endpoint="http://endpoint", evidence_scope=tmp_path, assessment_intent="NEW", engine=engine, clock=clock)
-    assert len(engine.calls) == 2
+    assert len(engine.calls) == 1 + 9 + 1
     assert result["termination"] == {"reason": "SUBJECT_EXHAUSTED", "stage": "required-context"}
 
 
 def test_scaled_budgets_and_raw_metrics(tmp_path):
     result, engine = run(tmp_path, {"method-v2-cost-probe": (48.44, "pass")})
     assert result["subject_plan"]["subject_factor"] == {"numerator": 2, "denominator": 1}
-    assert result["subject_budget_ms"] == 4980000
-    assert engine.calls[1][1] == pytest.approx(960)
-    metrics = result["instruments"][1]["metrics"]
+    assert result["subject_budget_ms"] == 5220000
+    assert engine.calls[1][1] == pytest.approx(240)    # the PRETEST stage scales like any other
+    assert engine.calls[10][1] == pytest.approx(960)
+    metrics = result["instruments"][10]["metrics"]
     assert metrics == {"wall_seconds": 1, "ttcr_seconds": 1, "input_tokens": 12,
                        "output_tokens": 8, "total_tokens": 20, "throughput_tokens_per_second": 8}
 
 
 def test_engine_ceiling_and_late_evidence_is_never_scored(tmp_path):
     result, engine = run(tmp_path, {"v2-governance-boundary": (31, "pass")}, safety=30000)
-    assert engine.calls[1][1] == pytest.approx(30)
-    assert result["instruments"][1]["outcome"] == "TIMEOUT"
-    assert "evaluation" not in result["instruments"][1]
-    assert result["instruments"][1]["evidence_refs"]
+    assert engine.calls[10][1] == pytest.approx(30)
+    assert result["instruments"][10]["outcome"] == "TIMEOUT"
+    assert "evaluation" not in result["instruments"][10]
+    assert result["instruments"][10]["evidence_refs"]
 
 
 def test_anchor_bundle_exhaustion_does_not_start_ifeval(tmp_path):
@@ -241,14 +282,15 @@ def test_subject_deadline_is_minimum_when_stage_has_more_budget(tmp_path, monkey
     tasks = runner._instruments()
     def instruments():
         for index, group in enumerate(tasks):
-            if index == 1:
+            if index == 2:
                 # Delay between stages, outside either individual stage window.
-                clock.now += 2200
+                clock.now += 2321
             yield group
     monkeypatch.setattr(runner, "_instruments", instruments)
     result = runner.run_method_v2(subject=ready(), endpoint="http://endpoint", evidence_scope=tmp_path, assessment_intent="NEW", engine=engine, clock=clock)
-    assert engine.calls[2][1] == pytest.approx(289)
-    assert result["subject_budget_ms"] == 2490000
+    # 2610 s Subject budget - 9 s PRETEST - 1 s governance - 2321 s delay < the 300 s stage.
+    assert engine.calls[11][1] == pytest.approx(279)
+    assert result["subject_budget_ms"] == 2610000
 
 
 def test_calibration_precondition():
@@ -352,55 +394,28 @@ def run_mode(tmp_path, mode, behavior=None):
     return result, engine
 
 
-def with_pretest(monkeypatch):
-    """A plan whose first stage is a PRETEST. `_CORE` has none, so the test adds
-    one: a grounded-provenance variant (own identity, the same deterministic scorer)."""
-    from Gepetto.E3.assessment.contracts import AssessmentTask
-
-    base = next(e.task for e in runner.private_task_entries() if e.task.task_id == "v1-grounded-unknown-provenance")
-    values = {k: v for k, v in base.to_dict().items() if k not in ("schema_version", "task_identity")}
-    pretest = AssessmentTask.create(**(values | {"task_version": values["task_version"] + "+pretest"}))
-    plan_module = runner.execution_contract.__globals__   # method_v2, without a new import edge
-    monkeypatch.setitem(plan_module, "_CORE", (("pretest", "PRETEST", 60000), *plan_module["_CORE"]))
-    instruments = runner._instruments
-    monkeypatch.setattr(runner, "_instruments", lambda: ((pretest,), *instruments()))
-    return pretest
-
-
 @pytest.mark.parametrize("mode", ["NORMAL", "CALIBRATION"])
 @pytest.mark.parametrize("outcome,reason", [("fail", "PRETEST_FAIL"), ("timeout", "PRETEST_INCOMPLETE"),
                                             ("error", "PRETEST_INCOMPLETE")])
 def test_a_technical_pretest_failure_stops_every_mode(tmp_path, monkeypatch, mode, outcome, reason):
-    pretest = with_pretest(monkeypatch)
-    clock = Clock()
-
-    class PretestEngine(Engine):
-        def execute(self, **kwargs):
-            if kwargs["task"].task_identity == pretest.task_identity:
-                self.behavior = {pretest.task_id: (1, outcome)}
-            else:
-                self.behavior = {}
-            return super().execute(**kwargs)
-
-    engine = PretestEngine(clock)
-    result = runner.run_method_v2(subject=ready(), endpoint="http://endpoint/v1", evidence_scope=tmp_path,
-                                  assessment_intent="NEW", runner_mode=mode, engine=engine, clock=clock)
-    assert [c[0] for c in engine.calls] == ["method-v2-cost-probe", pretest.task_id]
-    assert result["termination"] == {"reason": reason, "stage": "pretest"}
-    assert result["instruments"][1]["role"] == "PRETEST"
-    assert result["workload_suitability"] == "INCOMPLETE"
-    assert result["role_qualification"] == ("INCOMPLETE" if mode == "CALIBRATION" else "NOT_QUALIFIED")
+    """The real pack (WO-1-C2): a non-PASS check stops the run where it failed, in both modes."""
+    for failing in (0, 4):   # P1 health, and P5 in the middle of the pack
+        result, engine = run_mode(tmp_path / str(failing), mode, {PRETEST_IDS[failing]: (1, outcome)})
+        assert [c[0] for c in engine.calls] == ["method-v2-cost-probe", *PRETEST_IDS[:failing + 1]]
+        assert result["termination"] == {"reason": reason, "stage": "pretest"}
+        assert {row["role"] for row in result["instruments"][1:]} == {"PRETEST"}
+        assert result["workload_suitability"] == "INCOMPLETE"
+        assert result["role_qualification"] == ("INCOMPLETE" if mode == "CALIBRATION" else "NOT_QUALIFIED")
 
 
 def test_a_passing_pretest_is_the_first_stage_and_the_run_goes_on(tmp_path, monkeypatch):
-    pretest = with_pretest(monkeypatch)
     result, engine = run_mode(tmp_path, "NORMAL")
-    assert [c[0] for c in engine.calls][:3] == ["method-v2-cost-probe", pretest.task_id, "v2-governance-boundary"]
-    assert (result["instruments"][1]["role"], result["instruments"][1]["outcome"]) == ("PRETEST", "PASS")
+    assert [c[0] for c in engine.calls][:11] == ["method-v2-cost-probe", *PRETEST_IDS, "v2-governance-boundary"]
+    assert [(row["role"], row["outcome"]) for row in result["instruments"][1:10]] == [("PRETEST", "PASS")] * 9
     assert (result["termination"]["reason"], result["role_qualification"]) == ("COMPLETE", "QUALIFIED")
 
 
-ALL_CALLS = ["method-v2-cost-probe", "v2-governance-boundary", "v1-context-distributed-facts",
+ALL_CALLS = ["method-v2-cost-probe", *PRETEST_IDS, "v2-governance-boundary", "v1-context-distributed-facts",
              "v1-grounded-unknown-provenance", "v1-tool-read-range-wire", "v2-repository-maintenance",
              "inspect_evals/bfcl", "inspect_evals/ifeval"]
 
@@ -508,3 +523,24 @@ def test_a_typed_failure_survives_the_process_wall(tmp_path, monkeypatch):
     assert (error.error_type, str(error), error.failure_origin.value, error.timeout) == (
         "ConnectionResetError", "runtime closed the stream", "transport_runtime", False)
     assert AssessmentExecutionError("local").error_type == "AssessmentExecutionError"
+
+
+def test_the_worker_runs_a_pretest_check_through_the_pretest_engine(tmp_path):
+    """WO-1-C2: the process wall dispatches PRETEST tasks to `PretestExecutionEngine`.
+    A refused local port proves it without any model: the check is typed UNREACHABLE."""
+    from multiprocessing import Pipe
+
+    from Gepetto.E3.assessment import execution
+    task = runner.pretest_tasks()[0]
+    reader, writer = Pipe(duplex=False)
+    execution._method_worker(writer, {
+        "task": task.to_dict(), "subject": subject().to_dict(),
+        "target": {"endpoint": "http://127.0.0.1:9/v1", "api_key": None, "provider_model_id": None,
+                   "provider_max_model_len": None},
+        "evidence_dir": str(tmp_path), "expires_at": time.monotonic() + 20})
+    sent = reader.recv()
+    result = AssessmentResult.from_dict(sent["result"])
+    semantic = result.observation["semantic_evidence"]
+    assert semantic["pretest"]["check"] == "P1"
+    assert semantic["pretest"]["facts"] == {"transport": "UNREACHABLE"}
+    assert semantic["failure"]["origin"] == "transport_runtime"

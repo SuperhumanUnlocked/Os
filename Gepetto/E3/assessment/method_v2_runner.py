@@ -27,6 +27,7 @@ from .method_v2 import (
     execution_contract,
     intent_refusal,
     plan_identity,
+    pretest_tasks,
     required_context_task,
     subject_execution_plan,
 )
@@ -80,7 +81,7 @@ def _instruments():
     spec.pop("schema_version")
     bfcl = catalog_assessment_task(CatalogTaskSpec(**spec), dimension=catalog["inspect_evals/bfcl"].dimension)
     return (
-        (governance,), (required_context_task(),),
+        pretest_tasks(), (governance,), (required_context_task(),),
         (private["v1-grounded-unknown-provenance"],), (private["v1-tool-read-range-wire"],),
         (maintenance,), (bfcl, catalog["inspect_evals/ifeval"]),
     )
