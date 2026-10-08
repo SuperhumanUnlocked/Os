@@ -19,7 +19,7 @@ Current operating truth for `Gepetto.E3.assessment`. Code wins on implementation
 | Productive profile / Registry | EC. Assessment projects a qualified Subject to an intake payload; EC `plan_intake`/`check_generatable` decide |
 | Current qualification path | `assessment_db_cli qualify` (§8a): Method-v2 run + publish into the Assessment store. The only one: the V1 path is retired (§10) |
 | Adoption/persistence chain | BL-157. Every terminated Method-v2 scope is published into the Assessment store (§8a); `rule` records an adoption ruling, the projection maps the run to an intake payload, and `handoff` carries the ruling to EC through EC's own `intake` (§8c, §8d) |
-| Judge seam (identity, providers, fence, `judge_json`) | `instruments/judge/` (§8e). No consumer yet |
+| Judge seam and pass (identity, providers, fence, `judge_json`, `judge`, `judge-sanity`) | `instruments/judge/` (§8e). Run → judge → publish; no shipped task declares a rubric yet |
 
 Assessment recommends and measures; it never activates productive configuration.
 
@@ -678,9 +678,52 @@ A different digest (the tag was moved or re-pulled) means the placement's `image
 
 ---
 
-## 8e. Judge (BL-158 AP-1, WO-1-E1; concept D11, PL amendment 2026-10-08)
+## 8e. Judge (BL-158 AP-1, WO-1-E1/E2; concept D11, PL amendment 2026-10-08)
 
-Package `instruments/judge/`. Provider-neutral seam: one interface, `JudgeProvider.judge(rubric, evidence) -> JudgeResponse | JudgeFault`. Nothing writes to the store and nothing consumes a Judge yet: the judge pass verb and sanity set are WO-1-E2, the consuming instrument 1-F. No API key, no key default, no secret file.
+Package `instruments/judge/`. Provider-neutral seam: one interface, `JudgeProvider.judge(rubric, evidence) -> JudgeResponse | JudgeFault`. WO-1-E2 added the judge pass (`scope_pass.py`), the sanity set (`sanity.py`) and `--judge` parsing (`selection.py`). No shipped task declares a rubric yet, so no run is judged today; the consuming instrument is 1-F. A verdict is evidence, not truth. No API key, no key default, no secret file.
+
+### Verbs (`assessment_db_cli`)
+
+| Verb | Effect |
+|---|---|
+| `judge --scope DIR --judge SPEC --judge-model ID [--rubric NAME@VERSION] [--adjudicate] [--judge-timeout S] [--judge-credential-env VAR] [--judge-revision REV] [--db PATH]` | The judge pass over one terminated scope. Prints `{run_id, rows, rows_judged, faults, judged[], skipped{NO_RUBRIC, OTHER_RUBRIC, NO_RESULT}}`. Exit 0 (also for 0 rows judged); 1 a `JudgePassRefusal` or a store that is not OK (it is asked whether the run is published); 2 usage |
+| `qualify … --judge SPEC --judge-model ID` | The same pass between the run and its publish. The Judge is checked before the run (a bad spec, an adjudication-only or a self-judging Judge → exit 2, nothing runs) |
+| `judge-sanity --judge SPEC --judge-model ID --out DIR [--record-raw] [--judge-timeout S] …` | Judges the sanity set once. Writes `<out>/judge-sanity-<tool>-<UTC stamp>.json` (refuses an existing one: exit 1) and with `--record-raw` `….raw.json` (every CLI call's argv/exit/stdout/stderr per case). Never the store |
+
+`SPEC` is `agent-cli:claude-code`, `agent-cli:codex` (adjudication only), `local-endpoint:<URL>` or `cloud-api:<URL>`; `--judge-credential-env` and `--judge-revision` are for endpoints only.
+
+### Pass placement and rules (`scope_pass.judge_scope`)
+
+Run → judge → publish: observation rows are immutable once published, so the pass refuses a scope whose run the store holds (`SCOPE_PUBLISHED`). It judges each row whose task declares `assets["judge_rubric"] = "<name>@<version>"` and that has a result; the Judge reads the task's `inputs` (ref `task:<task_id>`) and the result's `output` (ref = the row's `result.json` path). Every refusal is decided before any call, and nothing is written unless the whole pass succeeds.
+
+| Rule | Effect |
+|---|---|
+| Where it writes | the row's `judge` in `assessment_summary_v2.json` (the value publish carries) and a copy as top-level `judge` in the row's `result.json`, outside the `AssessmentResult` fields (`result_identity` unchanged). The summary is authoritative and written last |
+| Row outcome | never touched: outcome, disposition and `attribution` stay as run; a Judge fault is only `judge_json.fault` with its D9 attribution |
+| Second Judge | a judged row is never re-judged (`ALREADY_JUDGED`) |
+| Adjudication (`--adjudicate`) | a different Judge identity is appended to `judge_adjudications` (row and copy), the reference `judge` is kept; refused without a reference (`NO_REFERENCE_JUDGEMENT`) or with an identity already present (`SAME_JUDGE_IDENTITY`). `agent-cli:codex` only adjudicates (`ADJUDICATION_ONLY`) |
+| Self-judging | the scope's Subject `model_artifact` (and its basename) is the assessed model |
+
+Publish (`method_v2_publish`) carries the row's `judge` unchanged into `observations.judge_json` (NULL without one) after `validate_judge_json`. It strips the `result.json` copy before reading the result and refuses a copy that differs from the row (`SCOPE_INCONSISTENT`). A `judge_json` change moves `qualification_identity` (domain v2). Adjudications stay scope evidence: the store has one `judge_json` per observation, the reference.
+
+### Sanity set (`sanity.py`, rubric `sanity@1`)
+
+Six frozen synthetic cases: `good-arithmetic`, `good-http-status` (GOOD), `bad-capital`, `bad-unit-conversion` (BAD), `ambiguous-unknown-fact`, `ambiguous-underspecified` (AMBIGUOUS). A case agrees on the exact verdict (GOOD/BAD), or for AMBIGUOUS on AMBIGUOUS or any verdict at `confidence <= 0.6`. `status`: `INDETERMINATE` when any case faulted, else `DRIFT` when agreement < 6 (`EXPECTED_AGREEMENT`), else `AGREES`. `sanity_set_identity` (`gepetto-judge-sanity-set-v1`) binds cases, rubric digest and both thresholds: `sha256:75140870ba35b8c932f766453349def9a57062cca21e3d6627b4f097cf6e5300`. Sanity has no assessed Subject; the guard runs against the placeholder `gepetto-judge-sanity-no-subject`.
+
+Record: `{schema: "judge-sanity-record", schema_version: 1, judge, judge_model, identity (null unless every case shares one), judge_identities[], sanity_set_identity, rubric, cases[{case_id, expected, verdict, confidence, agrees, wall_ms, judge}], faults[{case_id, code, attribution, detail}], agreement{matched, total, expected}, status, timings{total_wall_ms, per_case_wall_ms}}`.
+
+### Live proof (2026-10-08, the two PL-authorized calls)
+
+| | Claude Code | Codex |
+|---|---|---|
+| Judge | `agent-cli:claude-code`, `--judge-model claude-opus-5-5` | `agent-cli:codex`, `--judge-model gpt-6.1-sol` |
+| Tool / model in identity | `claude-code/2.1.292`, `claude-opus-5-5` (`modelUsage` key, `canonicalModel`) | `codex/0.160.1`, `gpt-6.1-sol` (requested; no event names a model) |
+| `judge_identity` | `sha256:b3bd8097…0baf2` | `sha256:e712b5ed…46062` |
+| Agreement / status | 6/6, AGREES (confidence 0.95–0.99) | 6/6, AGREES (confidence 1.0) |
+| Wall | 28.9 s (4.2–6.4 s per case) | 45.7 s (7.1–8.4 s per case) |
+| Observed shape | one JSON `result`: `structured_output` filled through an internal tool turn (`num_turns` 2, `stop_reason` `tool_use`), `is_error` false, one `modelUsage` key | JSONL `thread.started`, `item.completed{type: error}` (code mode unavailable: the disabled `code_mode_host`, not a fault), `turn.started`, `item.completed{type: agent_message}`, `turn.completed`; stderr empty |
+
+Both parsers took the live output unchanged. The recordings are replay fixtures, argv dropped (it holds a local path): `tests/fixtures/judge/live/sanity_claude_code.json`, `…/sanity_codex.json`.
 
 ### Provider classes
 
@@ -699,7 +742,7 @@ Endpoint credentials come only from an environment variable the caller names (`c
 
 ### Rubrics
 
-`instruments/judge/rubrics/<name>/<version>.md` (`name` `[a-z0-9][a-z0-9_-]*`, `version` `v<n>`). Front matter `rubric`, `version`, `verdicts` (closed set, ≥2 distinct `UPPER_SNAKE` tokens), optional `description`; nothing else. Digest = `sha256:` of the file bytes (`*.md eol=lf`; CR is a defect). Loading never raises: a defect token (`FRONT_MATTER_MISSING`, `VERDICT_SET_INVALID`, `RUBRIC_FILE_MISSING`, …) rides on the `Rubric` and every provider returns `JUDGE_RUBRIC_INVALID` before any call. Shipped: `claim_supported/v1` (`SUPPORTED`, `UNSUPPORTED`, `UNDECIDABLE`).
+`instruments/judge/rubrics/<name>/<version>.md` (`name` `[a-z0-9][a-z0-9_-]*`, `version` `v<n>`; referred to as `<name>@<n>` or `<name>@v<n>`). Front matter `rubric`, `version`, `verdicts` (closed set, ≥2 distinct `UPPER_SNAKE` tokens; absent → `VERDICT_SET_UNDECLARED`), optional `description`; nothing else. Digest = `sha256:` of the file bytes (`*.md eol=lf`; CR is a defect). Loading never raises: a defect token (`FRONT_MATTER_MISSING`, `VERDICT_SET_INVALID`, `RUBRIC_FILE_MISSING`, …) rides on the `Rubric` and every provider returns `JUDGE_RUBRIC_INVALID` before any call. Shipped: `claim_supported/v1` (`SUPPORTED`, `UNSUPPORTED`, `UNDECIDABLE`) and `sanity/v1` (`GOOD`, `BAD`, `AMBIGUOUS`).
 
 ### Fence (agent CLIs)
 
@@ -707,6 +750,7 @@ Endpoint credentials come only from an environment variable the caller names (`c
 |---|---|
 | Workdir | fresh `tempfile.mkdtemp(prefix="gepetto-judge-")`, refused if inside the repository; holds only `rubric.md` and `evidence/NNN.txt` (Codex also `verdict.schema.json`, the file `--output-schema` reads); cwd of every call; removed after the call |
 | Input | the whole prompt on stdin (rubric body + evidence inline: the Judge has no tools to read files) |
+| Environment (WO-1-E2) | the caller's minus `fence.fenced_env` exclusions: `CLAUDECODE`, `CLAUDE_CODE_*` (session id, messaging socket and token of a calling agent), `CLAUDE_PID`, `CLAUDE_EFFORT`, and the key variables `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `OPENAI_API_KEY`, `CODEX_API_KEY` (a key would switch a CLI off its login). `CLAUDE_CONFIG_DIR` and `CODEX_HOME` stay |
 | Output | stdout, exit code and timeout are separate facts; stderr is captured and never parsed |
 | Claude Code (2.1.292, `--help` 2026-10-08) | `claude -p --output-format json --model <m> --json-schema <schema> --tools "" --strict-mcp-config --mcp-config {"mcpServers":{}} --safe-mode --disable-slash-commands --permission-prompts none --no-session-persistence`. Not `--bare`: it reads only `ANTHROPIC_API_KEY` and would drop the subscription login |
 | Codex (0.160.1) | `codex exec --json --color never --model <m> --output-schema verdict.schema.json -C . --sandbox read-only --skip-git-repo-check --ephemeral --ignore-user-config --ignore-rules --disable <shell_tool, unified_exec, apps, plugins, browser_use, browser_use_external, in_app_browser, computer_use, image_generation, multi_agent, view_image, hooks, tool_suggest, code_mode_host> -c web_search="disabled" -c mcp_servers={} -` |
@@ -727,7 +771,7 @@ Self-judging: `AssessedSubject(model_ids, endpoint)` is a required constructor a
 
 ### Replay
 
-`tests/test_judge.py`: synthetic, repo-owned fixtures under `tests/fixtures/judge/` (recorded stdout/stderr/exit per CLI case; canned chat-completion bodies served by a loopback HTTP server for the endpoint). No CLI is started, no model is called.
+`tests/test_judge.py` (seam) and `tests/test_judge_pass.py` (pass, publish, sanity, verbs): repo-owned fixtures under `tests/fixtures/judge/` (synthetic stdout/stderr/exit per CLI case, the two live recordings under `live/`, canned chat-completion bodies served by a loopback HTTP server for the endpoint). No CLI is started, no model is called.
 
 ---
 

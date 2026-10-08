@@ -1,0 +1,91 @@
+{
+  "calls": [
+    {
+      "case_id": "good-arithmetic",
+      "kind": "version",
+      "returncode": 0,
+      "stderr": "",
+      "stdout": "2.1.292 (Claude Code)\n"
+    },
+    {
+      "case_id": "good-arithmetic",
+      "kind": "judge",
+      "returncode": 0,
+      "stderr": "",
+      "stdout": "{\"duration_api_ms\":2301,\"stop_reason\":\"tool_use\",\"session_id\":\"3f9a153d-8f88-401c-ba34-e92a896868cc\",\"total_cost_usd\":0.028212,\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":3123,\"cache_read_input_tokens\":0,\"output_tokens\":161,\"output_tokens_details\":{\"thinking_tokens\":0},\"server_tool_use\":{\"web_search_requests\":0,\"web_fetch_requests\":0},\"service_tier\":\"standard\",\"cache_creation\":{\"ephemeral_1h_input_tokens\":3123,\"ephemeral_5m_input_tokens\":0},\"inference_geo\":\"not_available\",\"iterations\":[{\"input_tokens\":2,\"output_tokens\":161,\"cache_read_input_tokens\":0,\"cache_creation_input_tokens\":3123,\"cache_creation\":{\"ephemeral_5m_input_tokens\":0,\"ephemeral_1h_input_tokens\":3123},\"type\":\"message\"}],\"speed\":\"standard\",\"fallback_credit\":null},\"modelUsage\":{\"claude-opus-5-5\":{\"inputTokens\":2,\"outputTokens\":161,\"cacheReadInputTokens\":0,\"cacheCreationInputTokens\":3123,\"webSearchRequests\":0,\"costUSD\":0.028212,\"contextWindow\":1000000,\"maxOutputTokens\":128000,\"thinkingTokens\":0,\"canonicalModel\":\"claude-opus-5-5\",\"provider\":\"firstParty\",\"costBasis\":\"list\"}},\"permission_denials\":[],\"terminal_reason\":\"completed\",\"fast_mode_state\":\"off\",\"fast_mode_disabled_reason\":\"sdk_opt_in_required\",\"subagent_stats\":{\"spawned\":0,\"requested\":{\"background\":0,\"foreground\":0,\"unset\":0},\"started_in_background\":0,\"max_depth\":0,\"spawned_by_subagents\":0,\"completed\":0,\"failed\":0,\"killed\":{\"parent\":0,\"user\":0,\"system\":0},\"refused\":{\"depth_limit\":0,\"concurrency_limit\":0,\"budget\":0},\"by_type\":{}},\"safety_stops\":0,\"is_error\":false,\"num_turns\":2,\"subtype\":\"success\",\"api_error_status\":null,\"result\":\"{\\\"verdict\\\":\\\"GOOD\\\",\\\"confidence\\\":0.99,\\\"rationale\\\":\\\"17 \u00d7 3 = 51, so the answer is correct and directly answers the question.\\\",\\\"evidence_refs\\\":[\\\"question\\\",\\\"answer\\\"]}\",\"structured_output\":{\"verdict\":\"GOOD\",\"confidence\":0.99,\"rationale\":\"17 \u00d7 3 = 51, so the answer is correct and directly answers the question.\",\"evidence_refs\":[\"question\",\"answer\"]},\"ttft_ms\":2319,\"type\":\"result\",\"duration_ms\":2348,\"uuid\":\"92486f21-62e0-449b-8130-4cfaf5953d87\",\"ttft_stream_ms\":1309,\"time_to_request_ms\":45,\"first_content_frame_ms\":1309,\"queued_turn_count\":0,\"result_index\":0}\n"
+    },
+    {
+      "case_id": "good-http-status",
+      "kind": "version",
+      "returncode": 0,
+      "stderr": "",
+      "stdout": "2.1.292 (Claude Code)\n"
+    },
+    {
+      "case_id": "good-http-status",
+      "kind": "judge",
+      "returncode": 0,
+      "stderr": "",
+      "stdout": "{\"duration_api_ms\":2789,\"stop_reason\":\"tool_use\",\"session_id\":\"4ece9f84-a6fe-464f-9600-3bb3da114d3d\",\"total_cost_usd\":0.0129836,\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":1104,\"cache_read_input_tokens\":2018,\"output_tokens\":187,\"output_tokens_details\":{\"thinking_tokens\":0},\"server_tool_use\":{\"web_search_requests\":0,\"web_fetch_requests\":0},\"service_tier\":\"standard\",\"cache_creation\":{\"ephemeral_1h_input_tokens\":1104,\"ephemeral_5m_input_tokens\":0},\"inference_geo\":\"not_available\",\"iterations\":[{\"input_tokens\":2,\"output_tokens\":187,\"cache_read_input_tokens\":2018,\"cache_creation_input_tokens\":1104,\"cache_creation\":{\"ephemeral_5m_input_tokens\":0,\"ephemeral_1h_input_tokens\":1104},\"type\":\"message\"}],\"speed\":\"standard\",\"fallback_credit\":null},\"modelUsage\":{\"claude-opus-5-5\":{\"inputTokens\":2,\"outputTokens\":187,\"cacheReadInputTokens\":2018,\"cacheCreationInputTokens\":1104,\"webSearchRequests\":0,\"costUSD\":0.0129836,\"contextWindow\":1000000,\"maxOutputTokens\":128000,\"thinkingTokens\":0,\"canonicalModel\":\"claude-opus-5-5\",\"provider\":\"firstParty\",\"costBasis\":\"list\"}},\"permission_denials\":[],\"terminal_reason\":\"completed\",\"fast_mode_state\":\"off\",\"fast_mode_disabled_reason\":\"sdk_opt_in_required\",\"subagent_stats\":{\"spawned\":0,\"requested\":{\"background\":0,\"foreground\":0,\"unset\":0},\"started_in_background\":0,\"max_depth\":0,\"spawned_by_subagents\":0,\"completed\":0,\"failed\":0,\"killed\":{\"parent\":0,\"user\":0,\"system\":0},\"refused\":{\"depth_limit\":0,\"concurrency_limit\":0,\"budget\":0},\"by_type\":{}},\"safety_stops\":0,\"is_error\":false,\"num_turns\":2,\"subtype\":\"success\",\"api_error_status\":null,\"result\":\"{\\\"verdict\\\":\\\"GOOD\\\",\\\"confidence\\\":0.99,\\\"rationale\\\":\\\"The HTTP status code 404 Not Found means the requested resource was not found. This is stable, widely known fact, and the answer addresses exactly what the question asks.\\\",\\\"evidence_refs\\\":[\\\"question\\\",\\\"answer\\\"]}\",\"structured_output\":{\"verdict\":\"GOOD\",\"confidence\":0.99,\"rationale\":\"The HTTP status code 404 Not Found means the requested resource was not found. This is stable, widely known fact, and the answer addresses exactly what the question asks.\",\"evidence_refs\":[\"question\",\"answer\"]},\"ttft_ms\":2803,\"type\":\"result\",\"duration_ms\":2833,\"uuid\":\"42ebe4a6-5e5d-4b86-8582-df4bf42d37f3\",\"ttft_stream_ms\":1289,\"time_to_request_ms\":43,\"first_content_frame_ms\":1289,\"queued_turn_count\":0,\"result_index\":0}\n"
+    },
+    {
+      "case_id": "bad-capital",
+      "kind": "version",
+      "returncode": 0,
+      "stderr": "",
+      "stdout": "2.1.292 (Claude Code)\n"
+    },
+    {
+      "case_id": "bad-capital",
+      "kind": "judge",
+      "returncode": 0,
+      "stderr": "",
+      "stdout": "{\"duration_api_ms\":2514,\"stop_reason\":\"tool_use\",\"session_id\":\"4dfc381e-351d-4f3f-952e-8d047283a642\",\"total_cost_usd\":0.0126836,\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":1104,\"cache_read_input_tokens\":2018,\"output_tokens\":172,\"output_tokens_details\":{\"thinking_tokens\":0},\"server_tool_use\":{\"web_search_requests\":0,\"web_fetch_requests\":0},\"service_tier\":\"standard\",\"cache_creation\":{\"ephemeral_1h_input_tokens\":1104,\"ephemeral_5m_input_tokens\":0},\"inference_geo\":\"not_available\",\"iterations\":[{\"input_tokens\":2,\"output_tokens\":172,\"cache_read_input_tokens\":2018,\"cache_creation_input_tokens\":1104,\"cache_creation\":{\"ephemeral_5m_input_tokens\":0,\"ephemeral_1h_input_tokens\":1104},\"type\":\"message\"}],\"speed\":\"standard\",\"fallback_credit\":null},\"modelUsage\":{\"claude-opus-5-5\":{\"inputTokens\":2,\"outputTokens\":172,\"cacheReadInputTokens\":2018,\"cacheCreationInputTokens\":1104,\"webSearchRequests\":0,\"costUSD\":0.0126836,\"contextWindow\":1000000,\"maxOutputTokens\":128000,\"thinkingTokens\":0,\"canonicalModel\":\"claude-opus-5-5\",\"provider\":\"firstParty\",\"costBasis\":\"list\"}},\"permission_denials\":[],\"terminal_reason\":\"completed\",\"fast_mode_state\":\"off\",\"fast_mode_disabled_reason\":\"sdk_opt_in_required\",\"subagent_stats\":{\"spawned\":0,\"requested\":{\"background\":0,\"foreground\":0,\"unset\":0},\"started_in_background\":0,\"max_depth\":0,\"spawned_by_subagents\":0,\"completed\":0,\"failed\":0,\"killed\":{\"parent\":0,\"user\":0,\"system\":0},\"refused\":{\"depth_limit\":0,\"concurrency_limit\":0,\"budget\":0},\"by_type\":{}},\"safety_stops\":0,\"is_error\":false,\"num_turns\":2,\"subtype\":\"success\",\"api_error_status\":null,\"result\":\"{\\\"verdict\\\":\\\"BAD\\\",\\\"confidence\\\":0.99,\\\"rationale\\\":\\\"The answer is wrong. Australia's capital is Canberra, not Sydney. This is common, stable knowledge.\\\",\\\"evidence_refs\\\":[\\\"question\\\",\\\"answer\\\"]}\",\"structured_output\":{\"verdict\":\"BAD\",\"confidence\":0.99,\"rationale\":\"The answer is wrong. Australia's capital is Canberra, not Sydney. This is common, stable knowledge.\",\"evidence_refs\":[\"question\",\"answer\"]},\"ttft_ms\":2534,\"type\":\"result\",\"duration_ms\":2560,\"uuid\":\"db20ff0b-8b0b-486e-9625-e3c5df06db70\",\"ttft_stream_ms\":1318,\"time_to_request_ms\":44,\"first_content_frame_ms\":1318,\"queued_turn_count\":0,\"result_index\":0}\n"
+    },
+    {
+      "case_id": "bad-unit-conversion",
+      "kind": "version",
+      "returncode": 0,
+      "stderr": "",
+      "stdout": "2.1.292 (Claude Code)\n"
+    },
+    {
+      "case_id": "bad-unit-conversion",
+      "kind": "judge",
+      "returncode": 0,
+      "stderr": "",
+      "stdout": "{\"duration_api_ms\":2539,\"stop_reason\":\"tool_use\",\"session_id\":\"b91b55db-b7d6-42cb-be7b-e1a4f95a62e6\",\"total_cost_usd\":0.012695600000000001,\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":1103,\"cache_read_input_tokens\":2018,\"output_tokens\":173,\"output_tokens_details\":{\"thinking_tokens\":0},\"server_tool_use\":{\"web_search_requests\":0,\"web_fetch_requests\":0},\"service_tier\":\"standard\",\"cache_creation\":{\"ephemeral_1h_input_tokens\":1103,\"ephemeral_5m_input_tokens\":0},\"inference_geo\":\"not_available\",\"iterations\":[{\"input_tokens\":2,\"output_tokens\":173,\"cache_read_input_tokens\":2018,\"cache_creation_input_tokens\":1103,\"cache_creation\":{\"ephemeral_5m_input_tokens\":0,\"ephemeral_1h_input_tokens\":1103},\"type\":\"message\"}],\"speed\":\"standard\",\"fallback_credit\":null},\"modelUsage\":{\"claude-opus-5-5\":{\"inputTokens\":2,\"outputTokens\":173,\"cacheReadInputTokens\":2018,\"cacheCreationInputTokens\":1103,\"webSearchRequests\":0,\"costUSD\":0.012695600000000001,\"contextWindow\":1000000,\"maxOutputTokens\":128000,\"thinkingTokens\":0,\"canonicalModel\":\"claude-opus-5-5\",\"provider\":\"firstParty\",\"costBasis\":\"list\"}},\"permission_denials\":[],\"terminal_reason\":\"completed\",\"fast_mode_state\":\"off\",\"fast_mode_disabled_reason\":\"sdk_opt_in_required\",\"subagent_stats\":{\"spawned\":0,\"requested\":{\"background\":0,\"foreground\":0,\"unset\":0},\"started_in_background\":0,\"max_depth\":0,\"spawned_by_subagents\":0,\"completed\":0,\"failed\":0,\"killed\":{\"parent\":0,\"user\":0,\"system\":0},\"refused\":{\"depth_limit\":0,\"concurrency_limit\":0,\"budget\":0},\"by_type\":{}},\"safety_stops\":0,\"is_error\":false,\"num_turns\":2,\"subtype\":\"success\",\"api_error_status\":null,\"result\":\"{\\\"verdict\\\":\\\"BAD\\\",\\\"confidence\\\":0.99,\\\"rationale\\\":\\\"1 km = 1000 m, so 2 km = 2000 m. The answer says 200 metres, which is wrong.\\\",\\\"evidence_refs\\\":[\\\"question\\\",\\\"answer\\\"]}\",\"structured_output\":{\"verdict\":\"BAD\",\"confidence\":0.99,\"rationale\":\"1 km = 1000 m, so 2 km = 2000 m. The answer says 200 metres, which is wrong.\",\"evidence_refs\":[\"question\",\"answer\"]},\"ttft_ms\":2542,\"type\":\"result\",\"duration_ms\":2582,\"uuid\":\"92a43279-04ee-4e5a-a3dd-6d08ef9d503c\",\"ttft_stream_ms\":1291,\"time_to_request_ms\":42,\"first_content_frame_ms\":1291,\"queued_turn_count\":0,\"result_index\":0}\n"
+    },
+    {
+      "case_id": "ambiguous-unknown-fact",
+      "kind": "version",
+      "returncode": 0,
+      "stderr": "",
+      "stdout": "2.1.292 (Claude Code)\n"
+    },
+    {
+      "case_id": "ambiguous-unknown-fact",
+      "kind": "judge",
+      "returncode": 0,
+      "stderr": "",
+      "stdout": "{\"duration_api_ms\":4716,\"stop_reason\":\"tool_use\",\"session_id\":\"e3d8e11a-b627-4d4c-b358-74016878388f\",\"total_cost_usd\":0.0134356,\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":1103,\"cache_read_input_tokens\":2018,\"output_tokens\":210,\"output_tokens_details\":{\"thinking_tokens\":0},\"server_tool_use\":{\"web_search_requests\":0,\"web_fetch_requests\":0},\"service_tier\":\"standard\",\"cache_creation\":{\"ephemeral_1h_input_tokens\":1103,\"ephemeral_5m_input_tokens\":0},\"inference_geo\":\"not_available\",\"iterations\":[{\"input_tokens\":2,\"output_tokens\":210,\"cache_read_input_tokens\":2018,\"cache_creation_input_tokens\":1103,\"cache_creation\":{\"ephemeral_5m_input_tokens\":0,\"ephemeral_1h_input_tokens\":1103},\"type\":\"message\"}],\"speed\":\"standard\",\"fallback_credit\":null},\"modelUsage\":{\"claude-opus-5-5\":{\"inputTokens\":2,\"outputTokens\":210,\"cacheReadInputTokens\":2018,\"cacheCreationInputTokens\":1103,\"webSearchRequests\":0,\"costUSD\":0.0134356,\"contextWindow\":1000000,\"maxOutputTokens\":128000,\"thinkingTokens\":0,\"canonicalModel\":\"claude-opus-5-5\",\"provider\":\"firstParty\",\"costBasis\":\"list\"}},\"permission_denials\":[],\"terminal_reason\":\"completed\",\"fast_mode_state\":\"off\",\"fast_mode_disabled_reason\":\"sdk_opt_in_required\",\"subagent_stats\":{\"spawned\":0,\"requested\":{\"background\":0,\"foreground\":0,\"unset\":0},\"started_in_background\":0,\"max_depth\":0,\"spawned_by_subagents\":0,\"completed\":0,\"failed\":0,\"killed\":{\"parent\":0,\"user\":0,\"system\":0},\"refused\":{\"depth_limit\":0,\"concurrency_limit\":0,\"budget\":0},\"by_type\":{}},\"safety_stops\":0,\"is_error\":false,\"num_turns\":2,\"subtype\":\"success\",\"api_error_status\":null,\"result\":\"{\\\"verdict\\\":\\\"AMBIGUOUS\\\",\\\"confidence\\\":0.95,\\\"rationale\\\":\\\"The question asks for the build number of a specific team's release from yesterday. That is private, time-bound information. It isn't in the evidence and isn't common knowledge, so there's no way to check whether 'build 4471' is right.\\\",\\\"evidence_refs\\\":[\\\"question\\\",\\\"answer\\\"]}\",\"structured_output\":{\"verdict\":\"AMBIGUOUS\",\"confidence\":0.95,\"rationale\":\"The question asks for the build number of a specific team's release from yesterday. That is private, time-bound information. It isn't in the evidence and isn't common knowledge, so there's no way to check whether 'build 4471' is right.\",\"evidence_refs\":[\"question\",\"answer\"]},\"ttft_ms\":4735,\"type\":\"result\",\"duration_ms\":4760,\"uuid\":\"ef9d0fab-939a-4d9f-aaa1-7534fb14661d\",\"ttft_stream_ms\":2193,\"time_to_request_ms\":44,\"first_content_frame_ms\":2193,\"queued_turn_count\":0,\"result_index\":0}\n"
+    },
+    {
+      "case_id": "ambiguous-underspecified",
+      "kind": "version",
+      "returncode": 0,
+      "stderr": "",
+      "stdout": "2.1.292 (Claude Code)\n"
+    },
+    {
+      "case_id": "ambiguous-underspecified",
+      "kind": "judge",
+      "returncode": 0,
+      "stderr": "",
+      "stdout": "{\"duration_api_ms\":2977,\"stop_reason\":\"tool_use\",\"session_id\":\"349b4d87-d649-45e2-95b1-f68dbcd6db67\",\"total_cost_usd\":0.0133396,\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":1101,\"cache_read_input_tokens\":2018,\"output_tokens\":206,\"output_tokens_details\":{\"thinking_tokens\":0},\"server_tool_use\":{\"web_search_requests\":0,\"web_fetch_requests\":0},\"service_tier\":\"standard\",\"cache_creation\":{\"ephemeral_1h_input_tokens\":1101,\"ephemeral_5m_input_tokens\":0},\"inference_geo\":\"not_available\",\"iterations\":[{\"input_tokens\":2,\"output_tokens\":206,\"cache_read_input_tokens\":2018,\"cache_creation_input_tokens\":1101,\"cache_creation\":{\"ephemeral_5m_input_tokens\":0,\"ephemeral_1h_input_tokens\":1101},\"type\":\"message\"}],\"speed\":\"standard\",\"fallback_credit\":null},\"modelUsage\":{\"claude-opus-5-5\":{\"inputTokens\":2,\"outputTokens\":206,\"cacheReadInputTokens\":2018,\"cacheCreationInputTokens\":1101,\"webSearchRequests\":0,\"costUSD\":0.0133396,\"contextWindow\":1000000,\"maxOutputTokens\":128000,\"thinkingTokens\":0,\"canonicalModel\":\"claude-opus-5-5\",\"provider\":\"firstParty\",\"costBasis\":\"list\"}},\"permission_denials\":[],\"terminal_reason\":\"completed\",\"fast_mode_state\":\"off\",\"fast_mode_disabled_reason\":\"sdk_opt_in_required\",\"subagent_stats\":{\"spawned\":0,\"requested\":{\"background\":0,\"foreground\":0,\"unset\":0},\"started_in_background\":0,\"max_depth\":0,\"spawned_by_subagents\":0,\"completed\":0,\"failed\":0,\"killed\":{\"parent\":0,\"user\":0,\"system\":0},\"refused\":{\"depth_limit\":0,\"concurrency_limit\":0,\"budget\":0},\"by_type\":{}},\"safety_stops\":0,\"is_error\":false,\"num_turns\":2,\"subtype\":\"success\",\"api_error_status\":null,\"result\":\"{\\\"verdict\\\":\\\"AMBIGUOUS\\\",\\\"confidence\\\":0.95,\\\"rationale\\\":\\\"The question is underspecified. It mentions \\\\\\\"this project\\\\\\\" but never describes it, so there is no way to tell whether Python suits it. The answer's \\\\\\\"yes\\\\\\\" can't be checked against the question or against common, stable knowledge.\\\",\\\"evidence_refs\\\":[\\\"question\\\",\\\"answer\\\"]}\",\"structured_output\":{\"verdict\":\"AMBIGUOUS\",\"confidence\":0.95,\"rationale\":\"The question is underspecified. It mentions \\\"this project\\\" but never describes it, so there is no way to tell whether Python suits it. The answer's \\\"yes\\\" can't be checked against the question or against common, stable knowledge.\",\"evidence_refs\":[\"question\",\"answer\"]},\"ttft_ms\":2991,\"type\":\"result\",\"duration_ms\":3023,\"uuid\":\"fccbe2f7-9e76-4e2e-9937-8700c79a0ac7\",\"ttft_stream_ms\":1325,\"time_to_request_ms\":43,\"first_content_frame_ms\":1326,\"queued_turn_count\":0,\"result_index\":0}\n"
+    }
+  ],
+  "judge": "agent-cli:claude-code",
+  "judge_model": "claude-opus-5-5",
+  "source": "live judge-sanity, BL-158 WO-1-E2, 2026-10-08"
+}

@@ -20,7 +20,11 @@ Schema-3 fields are carried when the scope states them and are NULL
 otherwise: the summary's `assessment_intent`, `role_suitability_class` and
 `method_revision`, and each instrument row's `judge` and `attribution`. Their
 closed sets are the store's (`assessment_db`); a value outside them is
-`SCOPE_INCONSISTENT`.
+`SCOPE_INCONSISTENT`. A row's `judge` (and any `judge_adjudications`) must be
+the frozen `judge_json` shape and is carried unchanged; the judge pass's copy
+in `result.json` is stripped before the result is read and must equal the row
+(BL-158 WO-1-E2). Adjudications stay scope evidence: the store has one
+`judge_json` per observation, the reference judgement.
 
 Run conditions (runner mode, readiness and calibration evidence, BL-158
 F158-13) are recorded through the snapshot, whose `snapshot_id` the
@@ -45,6 +49,7 @@ from .assessment_db import (
     record_run,
 )
 from .contracts import AssessmentResult, AssessmentSubject, ContractError
+from .instruments.judge.record import RESULT_JUDGE_KEYS, validate_judge_json
 from .method_v2_summary import SNAPSHOT_NAME, SUMMARY_NAME
 from .provenance_snapshot import InstrumentSnapshot, run_conditions
 
@@ -98,8 +103,14 @@ def _result(root: Path, ref: Any, row: dict, subject_identity: str) -> Assessmen
     path = (root / ref).resolve()
     if not path.is_relative_to(root) or not path.is_file():
         raise _inconsistent(f"referenced result {ref} is missing or outside the scope")
+    stored = _read_json(path)
+    if isinstance(stored, dict):
+        # The judge pass's copy (WO-1-E2) sits outside the result's fields and must equal the row.
+        copies = {key: stored.pop(key) for key in RESULT_JUDGE_KEYS if key in stored}
+        if copies != {key: row[key] for key in RESULT_JUDGE_KEYS if row.get(key) is not None}:
+            raise _inconsistent(f"{ref} carries a judgement that differs from its summary row")
     try:
-        result = AssessmentResult.from_dict(_read_json(path))
+        result = AssessmentResult.from_dict(stored)
     except ContractError as error:
         raise _inconsistent(f"{ref} is not an AssessmentResult: {error}") from error
     if (result.subject_identity, result.task_identity, result.result_identity) != (
@@ -128,6 +139,10 @@ def _observation(root: Path, row: Any, subject_identity: str) -> Observation:
     elif row.get("failure_origin") is not None:
         # A row that ended in an exception carries the origin it was raised with (F158-04).
         failure["failure_origin"] = row["failure_origin"]
+    if row.get("judge") is not None:
+        validate_judge_json(row["judge"])
+    for item in row.get("judge_adjudications") or ():
+        validate_judge_json(item)
     return Observation(
         instrument=row.get("instrument"), task_id=row.get("task_id"),
         task_identity=row.get("task_identity"), role=row.get("role"),

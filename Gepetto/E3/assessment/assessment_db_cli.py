@@ -1,14 +1,20 @@
-"""The E3 Assessment operator CLI: `qualify`, `publish`, `rule`, `handoff`, `ledger`, `migrate`, `status`, `snapshot`.
+"""The E3 Assessment operator CLI: `qualify`, `judge`, `publish`, `rule`, `handoff`, `ledger`, `judge-sanity`,
+`migrate`, `status`, `snapshot`.
 
     python -m Gepetto.E3.assessment.assessment_db_cli qualify --subject SUBJECT.json \\
         --endpoint URL --scope EVIDENCE_SCOPE --intent NEW|UPDATE \\
         [--runner-mode NORMAL|CALIBRATION] [--agent-url URL --workload NAME] \\
-        [--api-key-env VAR] [--db PATH]
+        [--api-key-env VAR] [--judge SPEC --judge-model ID] [--db PATH]
+    python -m Gepetto.E3.assessment.assessment_db_cli judge --scope EVIDENCE_SCOPE --judge SPEC \\
+        --judge-model ID [--rubric NAME@VERSION] [--adjudicate] [--judge-timeout S] \\
+        [--judge-credential-env VAR] [--judge-revision REV] [--db PATH]
     python -m Gepetto.E3.assessment.assessment_db_cli publish --scope EVIDENCE_SCOPE [--db PATH]
     python -m Gepetto.E3.assessment.assessment_db_cli rule --run RUN --by NAME --rationale TEXT [--db PATH]
     python -m Gepetto.E3.assessment.assessment_db_cli handoff --ruling ID --placement FILE \\
         --registry REGISTRY_DB --governance GOVERNANCE_DB [--db PATH] [--apply]
     python -m Gepetto.E3.assessment.assessment_db_cli ledger (--run RUN | --subject SUBJECT) [--json] [--db PATH]
+    python -m Gepetto.E3.assessment.assessment_db_cli judge-sanity --judge SPEC --judge-model ID --out DIR \\
+        [--record-raw] [--judge-timeout S] [--judge-credential-env VAR] [--judge-revision REV]
     python -m Gepetto.E3.assessment.assessment_db_cli status [--db PATH]
 
 `qualify` is THE current qualification path (BL-157 AP-2). It runs one Method-v2
@@ -19,6 +25,19 @@ anything runs (`UPDATE_NOT_ENABLED_BEFORE_METHOD_FREEZE`, exit 2) until the
 method is frozen. `--runner-mode CALIBRATION` runs every stage after PRETEST to
 the end without a role verdict (`method_v2.RunnerMode`); such a run is never
 rulable.
+
+`judge` is the judge pass (BL-158 WO-1-E2, `instruments/judge/scope_pass.py`): run ->
+judge -> publish. It judges every row of one terminated, unpublished scope whose
+task declares a rubric and writes `judge_json` into the summary row and the
+row's `result.json`. It refuses a scope the store already holds and a second
+Judge unless `--adjudicate`. `--judge` is `agent-cli:claude-code`,
+`agent-cli:codex` (adjudication only), `local-endpoint:URL` or `cloud-api:URL`.
+`qualify --judge ... --judge-model ...` runs the same pass between its run and
+its publish.
+
+`judge-sanity` judges the six frozen sanity cases once and writes the record
+(and with `--record-raw` every CLI call's stdout/stderr/exit) to `--out` only,
+never to the store (`instruments/judge/sanity.py`).
 
 `rule` records a named human adoption ruling on one recorded run. It refuses a
 run that is absent, was taken under another method plan, or did not end
@@ -48,8 +67,8 @@ Exit codes:
 | Code | Meaning |
 |---|---|
 | 0 | ok. For `publish`/`qualify`: recorded or already recorded, whatever the qualification outcome (the outcome is in the JSON). For `rule`: the ruling is recorded. For `handoff`: planned, applied, or UNCHANGED. |
-| 1 | refused: store not OK; migration, snapshot or publish failed. For `ledger`: no recorded run (or no run of that Subject). For `qualify`, a publish refusal keeps the scope, which can be retried with `publish`. For `rule`: the run is absent, not current or not qualifying. For `handoff`: no ruling, projection or EC refusal (including an identity change), or a missing Registry (stderr names the `HandoffFailure`). |
-| 2 | usage: bad arguments, an endpoint or agent URL with userinfo, an invalid `GEPETTO_ASSESSMENT_ORACLE_*` value, an unreadable or invalid Subject or placement file, a named API-key variable that is unset, an empty `--by`/multi-line `--rationale`, or a refused `--intent` (stderr names the `IntentRefusal`; nothing ran or was published). |
+| 1 | refused: store not OK; migration, snapshot or publish failed. For `judge`: the scope is incomplete, inconsistent or published, a row is already judged without `--adjudicate`, or an adjudication has no reference judgement or repeats its Judge (stderr names the `JudgePassRefusal`). For `judge-sanity`: the record already exists. For `ledger`: no recorded run (or no run of that Subject). For `qualify`, a publish refusal keeps the scope, which can be retried with `publish`. For `rule`: the run is absent, not current or not qualifying. For `handoff`: no ruling, projection or EC refusal (including an identity change), or a missing Registry (stderr names the `HandoffFailure`). |
+| 2 | usage: a bad `--judge`/`--judge-model`/`--rubric`, a self-judging Judge, an adjudication-only Judge without `--adjudicate`, bad arguments, an endpoint or agent URL with userinfo, an invalid `GEPETTO_ASSESSMENT_ORACLE_*` value, an unreadable or invalid Subject or placement file, a named API-key variable that is unset, an empty `--by`/multi-line `--rationale`, or a refused `--intent` (stderr names the `IntentRefusal`; nothing ran or was published). |
 | 3 | `qualify` only: the run did not terminate (no summary), so nothing was published. |
 """
 from __future__ import annotations
@@ -64,6 +83,14 @@ from pathlib import Path
 from . import assessment_db
 from .contracts import AssessmentSubject, ContractError
 from .ec_handoff import HandoffError, handoff
+from .instruments.judge.outcome import JudgeError
+from .instruments.judge.scope_pass import (
+    JudgePassError,
+    JudgePassRefusal,
+    assessed_subject,
+    judge_scope,
+)
+from .instruments.judge.selection import JudgeSpec, parse_judge_spec
 from .method_v2 import RunnerMode, intent_refusal, plan_identity
 from .method_v2_publish import PublishError, publish_method_v2_run
 from .method_v2_runner import QualificationReadySubject, refuse_userinfo, run_method_v2
@@ -172,6 +199,60 @@ def _print_publication(result, summary=None) -> None:
     print(json.dumps(payload, indent=2, sort_keys=True))
 
 
+def _judge_spec(args) -> JudgeSpec | None:
+    if args.judge is None and args.judge_model is None:
+        return None
+    try:
+        return parse_judge_spec(args.judge, args.judge_model, timeout=args.judge_timeout,
+                                credential_env=args.judge_credential_env, revision=args.judge_revision)
+    except JudgeError as error:
+        raise _UsageError(str(error)) from error
+
+
+def _plan_tasks() -> dict:
+    """Every task a Method-v2 run executes, by identity: where a rubric is declared."""
+    from .method_v2 import cost_probe_task
+    from .method_v2_runner import _instruments
+
+    tasks = [task for group in _instruments() for task in group] + [cost_probe_task()]
+    return {task.task_identity: task for task in tasks}
+
+
+def _run_judge_pass(args, spec: JudgeSpec, *, adjudicate: bool = False, rubric: str | None = None) -> dict:
+    try:
+        return judge_scope(args.scope, spec, tasks=_plan_tasks(), adjudicate=adjudicate, rubric=rubric,
+                           published=lambda run_id: assessment_db.read_run(args.db, run_id) is not None).to_dict()
+    except JudgePassError as error:
+        if error.kind is JudgePassRefusal.ADJUDICATION_ONLY:
+            raise _UsageError(str(error)) from error
+        raise
+    except (JudgeError, ValueError) as error:
+        raise _UsageError(str(error)) from error
+
+
+def _judge(args) -> int:
+    print(json.dumps(_run_judge_pass(args, _judge_spec(args), adjudicate=args.adjudicate, rubric=args.rubric),
+                     indent=2, sort_keys=True))
+    return EXIT_OK
+
+
+def _judge_sanity(args) -> int:
+    from .instruments.judge.sanity import run_sanity
+
+    try:
+        path, record = run_sanity(_judge_spec(args), args.out, record_raw=args.record_raw)
+    except JudgeError as error:
+        raise _UsageError(str(error)) from error
+    except FileExistsError as error:
+        print(f"refused: {error}", file=sys.stderr)
+        return EXIT_REFUSED
+    print(json.dumps({"record": str(path), "status": record["status"], "agreement": record["agreement"],
+                      "judge_identities": record["judge_identities"],
+                      "cases": {item["case_id"]: [item["expected"], item["verdict"], item["confidence"]]
+                                for item in record["cases"]}}, indent=2, sort_keys=True))
+    return EXIT_OK
+
+
 def _publish(args) -> int:
     _print_publication(publish_method_v2_run(evidence_scope=args.scope, db_path=args.db))
     return EXIT_OK
@@ -225,6 +306,15 @@ def _qualify(args) -> int:
     except OracleConfigError as error:
         raise _UsageError(str(error)) from error
     ready = read_subject_input(args.subject)
+    # The Judge is checked before the run: a bad spec or a self-judging Judge runs nothing.
+    judge = _judge_spec(args)
+    if judge is not None:
+        if judge.adjudication_only:
+            raise _UsageError(f"{judge.spec} may only adjudicate; qualify takes the reference Judge")
+        try:
+            assessed_subject({"subject": ready.subject.to_dict()}).refuse(model=judge.model)
+        except JudgeError as error:
+            raise _UsageError(str(error)) from error
     if (args.agent_url is None) != (args.workload is None):
         raise _UsageError("--agent-url and --workload name the device agent together")
     api_key = None
@@ -246,6 +336,9 @@ def _qualify(args) -> int:
     except Exception as error:
         print(f"run failed: {type(error).__name__}: {error}", file=sys.stderr)
         return EXIT_RUN_FAILED
+    if judge is not None:
+        # run -> judge -> publish: a judged row must be judged before its row is immutable.
+        print(json.dumps({"judge_pass": _run_judge_pass(args, judge)}, indent=2, sort_keys=True))
     _print_publication(publish_method_v2_run(evidence_scope=args.scope, db_path=args.db), summary)
     return EXIT_OK
 
@@ -275,6 +368,28 @@ def build_parser() -> argparse.ArgumentParser:
     qualify.add_argument("--workload", default=None, help="the Subject's workload name on that agent")
     qualify.add_argument("--api-key-env", default=None,
                          help="name of the environment variable holding the endpoint API key")
+    def judge_options(command: argparse.ArgumentParser, *, required: bool) -> None:
+        command.add_argument("--judge", required=required, default=None,
+                             help="agent-cli:claude-code | agent-cli:codex | local-endpoint:URL | cloud-api:URL")
+        command.add_argument("--judge-model", required=required, default=None, help="the judge model, explicit")
+        command.add_argument("--judge-timeout", type=float, default=None, help="seconds per Judge call")
+        command.add_argument("--judge-credential-env", default=None,
+                             help="endpoint judges only: name of the variable holding the key (no default)")
+        command.add_argument("--judge-revision", default="UNSPECIFIED",
+                             help="endpoint judges only: the judge Subject's identity or revision")
+
+    judge_options(qualify, required=False)
+    judge = add("judge", help="judge one terminated, unpublished evidence scope (before publish)")
+    judge.add_argument("--scope", type=Path, required=True, help="the run's evidence scope")
+    judge_options(judge, required=True)
+    judge.add_argument("--rubric", default=None, help="only rows declaring this rubric (NAME@VERSION)")
+    judge.add_argument("--adjudicate", action="store_true",
+                       help="add a second, different Judge's verdict beside the reference one")
+    sanity = add("judge-sanity", help="judge the frozen sanity set once; record to --out, never the store")
+    judge_options(sanity, required=True)
+    sanity.add_argument("--out", type=Path, required=True, help="directory for the sanity record")
+    sanity.add_argument("--record-raw", action="store_true",
+                        help="also write every CLI call's stdout/stderr/exit beside the record")
     publish = add("publish", help="record one terminated Method-v2 evidence scope")
     publish.add_argument("--scope", type=Path, required=True,
                          help="the run's evidence scope (holds assessment_summary_v2.json)")
@@ -305,14 +420,14 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    handler = {"qualify": _qualify, "publish": _publish, "rule": _rule, "handoff": _handoff,
+    handler = {"qualify": _qualify, "judge": _judge, "judge-sanity": _judge_sanity, "publish": _publish, "rule": _rule, "handoff": _handoff,
                "ledger": _ledger, "status": _status, "migrate": _migrate, "snapshot": _snapshot}[args.command]
     try:
         return handler(args)
     except _UsageError as error:
         print(f"usage: {error}", file=sys.stderr)
         return EXIT_USAGE
-    except (assessment_db.AssessmentStoreError, PublishError, HandoffError) as error:
+    except (assessment_db.AssessmentStoreError, PublishError, HandoffError, JudgePassError) as error:
         print(f"refused: {error}", file=sys.stderr)
         return EXIT_REFUSED
 

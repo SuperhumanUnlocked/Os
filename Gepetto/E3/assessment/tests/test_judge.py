@@ -67,15 +67,16 @@ class Replay:
     """The fake `subprocess.run`: one recorded case, every call's fence observed."""
 
     def __init__(self, case, *, timeout=False, missing=False):
-        self.case = json.loads((FIXTURES / f"{case}.json").read_text(encoding="utf-8")) if case else None
+        self.case = case if isinstance(case, dict) or case is None else json.loads(
+            (FIXTURES / f"{case}.json").read_text(encoding="utf-8"))
         self.timeout = timeout
         self.missing = missing
         self.calls = []
 
-    def __call__(self, argv, *, cwd, input, capture_output, timeout, check):
+    def __call__(self, argv, *, cwd, input, capture_output, timeout, check, env):
         workdir = Path(cwd)
         self.calls.append({
-            "argv": argv, "cwd": workdir, "stdin": input, "capture_output": capture_output,
+            "argv": argv, "cwd": workdir, "stdin": input, "capture_output": capture_output, "env": env,
             "files": sorted(p.relative_to(workdir).as_posix() for p in workdir.rglob("*") if p.is_file()),
         })
         if self.missing:

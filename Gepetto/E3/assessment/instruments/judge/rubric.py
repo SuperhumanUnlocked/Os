@@ -71,6 +71,8 @@ def _defect(content: bytes, name: str, version: str) -> tuple[tuple[str, ...], s
         meta = yaml.safe_load(head)
     except yaml.YAMLError:
         return (), "", "FRONT_MATTER_NOT_YAML"
+    if isinstance(meta, dict) and "verdicts" not in meta:
+        return (), "", "VERDICT_SET_UNDECLARED"
     if not isinstance(meta, dict) or not _REQUIRED <= set(meta) or not set(meta) <= _KEYS:
         return (), "", "FRONT_MATTER_KEYS"
     if meta["rubric"] != name or meta["version"] != version:
@@ -87,6 +89,15 @@ def _defect(content: bytes, name: str, version: str) -> tuple[tuple[str, ...], s
 def parse_rubric(name: str, version: str, content: bytes) -> Rubric:
     verdicts, body, defect = _defect(content, name, version)
     return Rubric(name, version, content_digest(content), verdicts, body, defect)
+
+
+def split_ref(ref: str) -> tuple[str, str]:
+    """`name@1` or `name@v1` -> `(name, "v1")`; ValueError on anything else."""
+    name, separator, version = ref.partition("@") if isinstance(ref, str) else ("", "", "")
+    version = version if version.startswith("v") else f"v{version}"
+    if not separator or not _NAME.fullmatch(name) or not _VERSION.fullmatch(version):
+        raise ValueError(f"rubric ref {ref!r} is not <name>@<version>")
+    return name, version
 
 
 def load_rubric(name: str, version: str, root: Path = RUBRICS_ROOT) -> Rubric:

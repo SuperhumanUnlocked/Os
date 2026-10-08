@@ -20,6 +20,9 @@ from .identity import JudgeSubject
 from .outcome import FAULT_ATTRIBUTION, JudgeFault, JudgeResponse
 
 JUDGE_JSON_KEYS = ("identity", "verdict", "confidence", "rationale", "evidence_refs", "raw_ref")
+#: The summary-row keys the judge pass writes and copies into `result.json` (WO-1-E2):
+#: the reference judgement and the adjudications.
+RESULT_JUDGE_KEYS = ("judge", "judge_adjudications")
 
 
 def judge_json(outcome: JudgeResponse | JudgeFault) -> dict[str, Any]:

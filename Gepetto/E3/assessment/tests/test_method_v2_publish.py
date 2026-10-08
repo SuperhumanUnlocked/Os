@@ -13,6 +13,9 @@ from Gepetto.E3.assessment import assessment_db_cli as cli
 from Gepetto.E3.assessment import method_v2_publish as publish
 from Gepetto.E3.assessment import method_v2_runner as runner
 from Gepetto.E3.assessment import method_v2_summary as summary
+from Gepetto.E3.assessment.instruments.judge.identity import JudgeSubject
+from Gepetto.E3.assessment.instruments.judge.outcome import JudgeResponse
+from Gepetto.E3.assessment.instruments.judge.record import judge_json
 from Gepetto.E3.assessment.tests.test_assessment_db import (
     canonical_store_untouched,  # noqa: F401
 )
@@ -24,6 +27,11 @@ from Gepetto.E3.assessment.tests.test_method_v2_runner import (  # noqa: F401
 )
 
 FIRST = "2026-10-04T12:00:00+00:00"
+#: A frozen-shape `judge_json` (BL-158 WO-1-E2: publish refuses any other shape).
+JUDGE = judge_json(JudgeResponse(
+    JudgeSubject("AGENT_CLI", "claude-code/2.1.292", "claude-opus-5-5", "UNSPECIFIED", "sha256:" + "a" * 64,
+                 {"temperature": "UNSPECIFIED"}, "judge-prompt-v1:claim_supported/v1"),
+    "SUPPORTED", 0.9, "replayed", (), "sha256:" + "b" * 64))
 
 
 def scope_of(tmp_path, behavior=None, name="scope"):
@@ -91,15 +99,19 @@ def test_schema_3_fields_are_null_unless_the_scope_states_them(tmp_path, store):
     def state(data):
         data.update(assessment_intent="NEW", role_suitability_class="APPROVAL_GATED_WORKER",
                     method_revision="method-v2")
-        data["instruments"][1].update(judge={"provider": "p"}, attribution={"attribution": "MODEL"})
+        data["instruments"][1].update(judge=JUDGE, attribution={"attribution": "MODEL"})
 
     _rewrite_summary(state)(stated)
+    # The judge pass also writes its copy into the row's result.json (WO-1-E2); publish requires it to agree.
+    copy_path = stated / summary.read_summary(stated)["instruments"][1]["evidence_refs"][0]
+    copy_path.write_text(json.dumps(json.loads(copy_path.read_text(encoding="utf-8")) | {"judge": JUDGE}),
+                         encoding="utf-8")
     carried = publish.publish_method_v2_run(evidence_scope=stated, db_path=store, recorded_at=FIRST)
     record = db.read_run(store, stated_result["run_id"])
     assert (record["assessment_intent"], record["role_suitability_class"], record["method_revision"]) == (
         "NEW", "APPROVAL_GATED_WORKER", "method-v2")
     assert (record["observations"][1]["judge"], record["observations"][1]["attribution"]) == (
-        {"provider": "p"}, {"attribution": "MODEL"})
+        JUDGE, {"attribution": "MODEL"})
     assert carried.qualification_identity != plain.qualification_identity
 
 
