@@ -229,16 +229,41 @@ def oracle_runtime_fact(supplied: Mapping[str, Any]) -> dict[str, Any]:
 
     `value` is `{interpreter, python_version, inspect_ai_version}`;
     `equal_to_declared` compares the probed interpreter with the configured path.
+    Either shape may carry `sandbox_image_digest` (BL-158 WO-1-F3a-1): the
+    sandbox image the oracle's daemon holds, `{value: {image_id, repo_digests},
+    source, declared}` or `{reason}`; `equal_to_declared` is whether the pinned
+    image is among its repo digests.
     """
     keys = set(supplied) if isinstance(supplied, Mapping) else None
+    image = None
+    if keys is not None and "sandbox_image_digest" in keys:
+        image = _sandbox_image_fact(supplied["sandbox_image_digest"])
+        keys = keys - {"sandbox_image_digest"}
+    extra = {} if image is None else {"sandbox_image_digest": image}
     if keys == {"reason"} and isinstance(supplied["reason"], str) and supplied["reason"].strip():
-        return unknown(supplied["reason"])
+        return unknown(supplied["reason"]) | extra
     value = supplied.get("value") if keys == {"value", "source", "declared"} else None
     if not isinstance(value, Mapping) or set(value) != {"interpreter", "python_version", "inspect_ai_version"}:
         raise ContractError("oracle_runtime must be {value: {interpreter, python_version, inspect_ai_version}, "
                             "source, declared} or {reason}")
     fact = observed(dict(value), source=supplied["source"])
-    return fact | {"declared": supplied["declared"], "equal_to_declared": value["interpreter"] == supplied["declared"]}
+    return fact | {"declared": supplied["declared"],
+                   "equal_to_declared": value["interpreter"] == supplied["declared"]} | extra
+
+
+def _sandbox_image_fact(supplied: Any) -> dict[str, Any]:
+    keys = set(supplied) if isinstance(supplied, Mapping) else None
+    if keys == {"reason"} and isinstance(supplied["reason"], str) and supplied["reason"].strip():
+        return unknown(supplied["reason"])
+    value = supplied.get("value") if keys == {"value", "source", "declared"} else None
+    if (not isinstance(value, Mapping) or set(value) != {"image_id", "repo_digests"}
+            or not isinstance(value["repo_digests"], list) or not isinstance(supplied["declared"], str)):
+        raise ContractError("oracle_runtime.sandbox_image_digest must be {value: {image_id, repo_digests}, "
+                            "source, declared} or {reason}")
+    fact = observed({"image_id": value["image_id"], "repo_digests": list(value["repo_digests"])},
+                    source=supplied["source"])
+    return fact | {"declared": supplied["declared"],
+                   "equal_to_declared": supplied["declared"] in value["repo_digests"]}
 
 
 def capture_instrument_snapshot(

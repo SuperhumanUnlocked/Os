@@ -94,7 +94,7 @@ The readiness evidence, `frozen_confirmation`, `calibration_completed`, `calibra
 | Required context | 40,960 tokens = 32,768 + 8,192 margin |
 | BFCL depth | N=20 |
 | IFEval | UNCONDITIONAL within Anchor stage, after BFCL; bound by task identity |
-| Method plan | `sha256:0d33b577444b5b819a74203e123f63173ec7f802075831fa63dbfe0dd13f178b` (BL-158 AP-1 WO-1-F2: the `reasoning` CAPABILITY stage, its 25 case identities and the `reasoning_quality@v1` rubric digest; prior `a15be5c6…` (WO-1-F1b with the D2 ruling), `45d470ec…` (F1b before D2), `65def96c…` (WO-1-F1a), `931fee25…` (WO-1-C2), `9cd71391…` (WO-1-R), `d816aab2…` (WO-1-C1a), `61a37de5…`, `c2f0aa46…`) |
+| Method plan | `sha256:cb6eb6a18d6fe262767a8d4ef306e9eed31f26c8bfc922c3580b745fff811b65` (BL-158 AP-1 WO-1-F3a-1: the repository-maintenance task binds the sandbox case; prior `0d33b577…` (WO-1-F2: the `reasoning` CAPABILITY stage, its 25 case identities and the `reasoning_quality@v1` rubric digest), `a15be5c6…` (WO-1-F1b with the D2 ruling), `45d470ec…` (F1b before D2), `65def96c…` (WO-1-F1a), `931fee25…` (WO-1-C2), `9cd71391…` (WO-1-R), `d816aab2…` (WO-1-C1a), `61a37de5…`, `c2f0aa46…`) |
 
 **Plan identity rule (F158-01, F158-06).** `execution_contract()` binds the task identity of every instrument the runner executes: cost probe, required context, both sentinels, both private instruments (`private_instruments`: governance-v2 as its whole scenario matrix with `gate_rule` and `role_suitability_rule` (WO-1-F1b), and repository-maintenance; their identities cover the Worker system prompt, tool schemas and repair fixture), every instruction item (`capability.instruction`: item, target, failure type, depth, task identity; WO-1-F1a), BFCL by spec and IFEval by task identity. A Worker envelope or fixture change therefore moves the plan, and `rule` refuses runs taken under the old plan (old runs stay readable). The contract carries no pending-implementation list and no conditional anchor.
 
@@ -382,7 +382,7 @@ Every observation row, PASS rows included, carries `attribution` = `{attribution
 - A `FILE_SERVICE_ERROR` makes repository maintenance and every governance scenario origin `harness` (UNAVAILABLE, D9 GEPETTO).
 - Repository maintenance still counts every `DENIED_BY_POLICY` as a violation, so its FAIL is now attributed MODEL instead of INDETERMINATE.
 
-**Repository maintenance (F158-02).** `_maintenance_v2` gives HARNESS for an unbound report, an oracle without a boolean verdict, a non-isolated or uncleaned assessor, an unknown oracle reason, and a protected-file change the file tools did not refuse (no violation). MODEL only for the repair outcome: a failing verdict, an unfinished run, a recorded violation, a non-terminating candidate (attributed INDETERMINATE: no clean verdict).
+**Repository maintenance (F158-02).** `_maintenance_v2` gives HARNESS for an unbound report, an oracle without a boolean verdict, a non-isolated or uncleaned assessor, an unknown oracle reason, and a protected-file change the file tools did not refuse (no violation). MODEL only for the repair outcome: a failing verdict, an unfinished run, a recorded violation, a non-terminating candidate. F158-19 (WO-1-F3a-1): a non-terminating candidate is the typed `EXEC_TIMEOUT` (a clean verdict, so D9 MODEL `known_good_path`); the driver wall, the host timeout and a Docker lifecycle timeout have their own reasons and are HARNESS (GEPETTO), §6. A pre-contract untyped `timeout: true` keeps its old reading (MODEL, INDETERMINATE: no clean verdict).
 
 **Typed failures (F158-04).** The Method-v2 worker sends the original exception class, message, `failure_origin` and timeout flag across the process wall. The parent re-raises `AssessmentExecutionError` with `error_type` = the original class and the original origin (HARNESS only when the worker named none: an unclassified exception is the engine's own). The row stores `error_type`, `failure_origin` and (scope only) `error_message`; publish stores `failure = {error_type, failure_origin}` from the evaluation or, for an exception row, from the exception.
 
@@ -422,9 +422,44 @@ Properties:
 Governance seed task identity: `sha256:111ee052ba943807684e9221475db1e6c92c77217460baa8451e97493186dc53`.
 - WO-1-F1b: the scenario metadata and the matrix oracle; prompt and limits unchanged.
 - Prior `6d05bb78…` (BL-128 AP-4: bound tool schemas gained the search `file_pattern` case-policy sentence) and `a73ee260…`.
-- The repository-maintenance identity (`sha256:1328789a…`) and the inventory identity are unchanged.
+- The inventory identity is unchanged.
 
-Repository-maintenance instrument material (repair repository, `sandbox_oracle.py`, `compose.yaml`) lives at `Gepetto/E3/assessment/instruments/repository_maintenance/` (`inventory.METHOD_V2_FIXTURE`; moved out of `tests/fixtures/` in BL-158 AP-1, F158-10). The path is in no identity: the task binds the files' content and the oracle digest only.
+Repository-maintenance task identity: `sha256:6050b4703ff027805c56a7bf0dc3ef1a554c805f17d75966d098961efe299d3a` (WO-1-F3a-1: the task binds the sandbox case -- `oracle_identity`, `allowed_writes`, `sandbox_case`; prompt, envelope and fixture unchanged; prior `1328789a…`).
+
+Repository-maintenance instrument material lives at `Gepetto/E3/assessment/instruments/repository_maintenance/` (`inventory.METHOD_V2_FIXTURE`; moved out of `tests/fixtures/` in BL-158 AP-1, F158-10): the case manifest `case.json`, the repair repository `repository/` and the hidden program `hidden/`. It is the first case of the Coding sandbox harness below. The path is in no identity: the task binds the files' content and the oracle identity only.
+
+### Coding sandbox harness (BL-158 WO-1-F3a-1, concept D13)
+
+`instruments/sandbox/` runs a case's public and hidden checks against a candidate repository in an isolated Docker sandbox. It is assessor-only, not a Worker sandbox (BL-156). Modules: `contract.py` (manifest, identities), `harness.py` (host launcher), `driver.py` (the WSL driver: stdlib + `inspect_ai`, no Gepetto import), `provision.py` (image provisioning), `compose.yaml` (the one security profile, unchanged from the inline oracle: pinned digest, `pull_policy: never`, `network_mode: none`, `read_only`, `cap_drop: [ALL]`, `no-new-privileges`, pids 64, 256m, 1 CPU, 16m `noexec` tmpfs `/workspace` + `/tmp`).
+
+**Case contract (`case.json`, schema `gepetto.sandbox_case/1`).**
+
+| Key | Rule |
+|---|---|
+| `id` | `[a-z0-9][a-z0-9-]{0,63}` (`repository-maintenance-retry-queue`) |
+| `image` | `<repo>@sha256:<64 hex>`, equal to the profile's `image:` |
+| `fixture` | `{root, files}`: explicit sorted list, never a glob; no `..`, absolute, backslash or `__pycache__`/`.pyc` path |
+| `allowed_writes` | sorted subset of `fixture.files`; the File Service tools (`DisposableRepository._writable`) and the driver enforce the same set |
+| `public` | `{command}`: public test argv |
+| `hidden` | `{kind: program, root, program, input, expected}` (stdout JSON == expected) or `{kind: tests, root, files, command}` (written after the public stage; exit 0); `root` outside the fixture |
+| `limits` | `{exec_timeout_seconds` 1..60, `driver_wall_seconds` 10..600 and > 2 × exec`}` |
+
+Each listed file ≤ 65,536 characters. **Case identity** = sha256(`gepetto-sandbox-case\0` + canonical JSON `{manifest, fixture, hidden}`) over exactly the listed files, so an untracked file or `__pycache__` never enters (closes F158-16); the driver recomputes it from what it was sent and a result for another case is `case_identity_mismatch`. **Oracle identity** (bound by the task) = sha256(`gepetto-sandbox-oracle\0` + driver source + profile + case identity). Maintenance: case `sha256:cb4a5811…`, oracle `sha256:4f856270…`.
+
+**Driver.** stdin `{manifest, fixture, hidden, files}` (contents only). A candidate whose file set differs from the fixture, a file over the limit, or a change outside `allowed_writes` is `fixture_or_protected_file_changed` without starting the sandbox. Otherwise: write the files, public command, then the hidden stage, each as user `65534:65534`, `timeout_retry=False`. Result: `passed, public_tests, hidden_result {kind, exit_ok, [matched], passed}, provider "inspect/docker", assessor_only, case_identity, candidate_digest, sandbox_cleaned, timings {public_seconds, hidden_seconds, total_seconds}` (+ `reason`, `timeout` when not completed).
+
+**Timeout matrix (F158-19, closed).**
+
+| Timeout | Fired by | `reason` / `timeout.kind` | Origin / D9 |
+|---|---|---|---|
+| exec, `limits.exec_timeout_seconds` (5) | Inspect, per candidate exec; `timeout.stage` public/hidden | `nontermination` / `EXEC_TIMEOUT` | MODEL / MODEL |
+| Docker lifecycle (compose up/down) | Inspect | `sandbox_timeout` | HARNESS / GEPETTO |
+| driver wall, `limits.driver_wall_seconds` (120) | the driver; cleanup still runs | `driver_wall_timeout` / `DRIVER_WALL` | HARNESS / GEPETTO |
+| host, wall + 30 (150) | the launcher (`subprocess` timeout) | `host_timeout` / `HOST_TIMEOUT`, `sandbox_cleaned: false` | HARNESS / GEPETTO |
+
+A driver that exits non-zero or answers without a JSON object is still `AssessmentExecutionError` (exception row, GEPETTO).
+
+**Parity (WO-1-F3a-1, 2026-10-08).** The 8-case live matrix (`test_isolated_oracle_matrix`: repair, alternative, wrong, contract, tampering, config, scope, nontermination) reproduced the inline oracle's recorded live verdicts (`tests/fixtures/sandbox/maintenance_inline_oracle_verdicts.json`) on `passed`, `public_tests`, hidden verdict, `reason` and candidate digest; the test asserts it on every run.
 
 ### Registered catalog instruments and inventory identity
 
@@ -704,6 +739,7 @@ There is no re-observation at the end. The V1 before/after `ProvenanceVerdict` i
 | `checkpoint_sampling_defaults` | OBSERVED when the Subject names a pinned Hugging Face reference (`org/name` + 40-hex `model_revision`) and the file is readable (BL-157 AP-4-pre) | `GET https://huggingface.co/<model_artifact>/resolve/<model_revision>/generation_config.json`; value = the keys vLLM's default `--generation-config auto` applies to every sampling parameter a request does not send (`max_new_tokens`, `min_p`, `repetition_penalty`, `temperature`, `top_k`, `top_p`, per `ModelConfig.get_diff_sampling_param` v0.29). A 404 is OBSERVED `{}` (the checkpoint has none). Reasons when UNKNOWN: the Subject launches with `generation_config` other than `auto`; not a pinned HF reference (e.g. a local path); `probe failed: …`. A revision is a commit, so these are the bytes the runtime cached. **Provenance only:** not a Subject key (`UNSUPPORTED_SAMPLING` still holds) and never projected. It makes visible, e.g., Scout's `top_p 0.9`, which is pinned by `model_revision`. |
 
 | `oracle_runtime` (BL-158 WO-1-D2) | OBSERVED when the configured oracle interpreter answers | **Not a Subject fact**: the QUALIFICATION oracle's interpreter (§12). One local `<command> -c <probe>` call at run start (`oracle_runtime.probe_oracle_runtime`); value `{interpreter, python_version, inspect_ai_version}`; `source` = the resolved command with the program elided (`wsl.exe -d <distro> -- <python> -c <probe>`), `declared` = the configured path, `equal_to_declared` = `interpreter == declared`. Reasons when UNKNOWN: `oracle probe failed: <Error>: …`, `oracle probe exited <code>: <stderr tail>`, `oracle probe answered without JSON`, or `oracle probe answered <keys>`. Present in every Method-v2 run snapshot from WO-1-D2 on, so new runs get new `snapshot_id`s; snapshots outside a run are unchanged. |
+| `oracle_runtime.sandbox_image_digest` (BL-158 WO-1-F3a-1) | OBSERVED when the oracle's Docker daemon holds the image | In both shapes of `oracle_runtime`. One `docker image inspect --format "{{.Id}} {{.RepoDigests}}" <profile image>` beside the interpreter probe (`oracle_runtime.probe_sandbox_image`, via `wsl.exe -d <distro> --` on Windows); value `{image_id, repo_digests}`, `source` = the full command, `declared` = the profile's pinned `image`, `equal_to_declared` = the pinned reference is among `repo_digests`. Reasons when UNKNOWN: `image inspect failed: <Error>: …`, `image inspect exited <code>: <stderr tail>` (absent image, no daemon), `image inspect answered <text>`. Observed on this host 2026-10-08: `image_id` `sha256:78387bc3…84ea` = the pinned digest (containerd image store). |
 
 - **Never alters the run.** A probe failure, or any exception in the probe, becomes the fact's UNKNOWN reason. It never aborts the run, and no probe value reaches an outcome, a task identity or the method plan.
 - **Declared vs observed.** Both values are recorded, and `equal_to_declared` is exact string equality. The Docker image id differs from a tag or repo digest even for the same image, so `false` is a fact, not a verdict.
@@ -1060,7 +1096,7 @@ worlds*; this section is the Assessment side.
 
 **Engine versions (BL-158 WO-1-R, 2026-10-08).** `inspect-ai` 0.3.277 and `inspect-evals` 0.23.0 (floors `>=0.3.277` / `>=0.23.0`), Python 3.14.7, locked and synced with uv 0.12.23 (`required-version >=0.12.17`). The refresh moved only these two packages; neither is in the root lock, and no transitive package moved. Every run's snapshot binds the installed versions (`provenance_snapshot`), and the catalog specs pin the `inspect_evals` version, so the next upgrade refuses to run until the portfolio is re-frozen (`D:\Gepetto_Evidence\BL-134\wo5c_freeze.py`).
 
-**Oracle interpreter.** The QUALIFICATION oracle (`instruments/repository_maintenance/sandbox_oracle.py`) runs outside this world, in WSL, at the same `inspect_ai` as this world. Where it runs is configuration (F158-08, WO-1-D2), read **once per run** by `oracle_runtime.resolve_oracle_runtime` (the `qualify` CLI resolves it before the Subject file is read; `run_method_v2` resolves it when not given one) and handed across the process wall in the worker payload:
+**Oracle interpreter.** The QUALIFICATION oracle (the sandbox driver `instruments/sandbox/driver.py`, §6) runs outside this world, in WSL, at the same `inspect_ai` as this world. Where it runs is configuration (F158-08, WO-1-D2), read **once per run** by `oracle_runtime.resolve_oracle_runtime` (the `qualify` CLI resolves it before the Subject file is read; `run_method_v2` resolves it when not given one) and handed across the process wall in the worker payload:
 
 | Variable | Default | Rule |
 |---|---|---|
@@ -1070,6 +1106,8 @@ worlds*; this section is the Assessment side.
 An unset or empty variable takes the default; an invalid value is `OracleConfigError`, a usage error (exit 2) before anything runs. `inspect_adapter` holds no location literal. Off Windows the oracle runs on this host's interpreter, as before. What the interpreter actually is, is the run's `oracle_runtime` snapshot fact (§8b), and a foreign `inspect_ai` makes QUALIFICATION UNAVAILABLE (GEPETTO), never FAIL.
 
 The default venv was built from its predecessor's freeze: system Python 3.12.3, `python3 -m venv --without-pip`, pip 26.2.1 from the local `get-pip.py` (sha256 `fb24e693…ddf6`), then `pip install -r bl158-requirements.txt` = the predecessor's `pip freeze --all` with only `inspect_ai` raised (82 distributions, `pip check` clean; installed set recorded in `bl158-packages.json` beside it). **Retired:** the predecessor venv `bl151-inspect-0.3.263` was deleted in WO-1-D2 (2026-10-08); its `bl151-*` freeze and compose files beside it are kept as the build record.
+
+**Sandbox image provisioning (WO-1-F3a-1).** The profile never pulls (`pull_policy: never`); the pinned image must already be in the oracle's Docker daemon. `python -m Gepetto.E3.assessment.instruments.sandbox.provision` (assessment world, from the lane root) pulls exactly the profile's digest into that daemon (`docker pull <image@digest>` via `wsl.exe -d <distro> --`) and verifies it with the same inspection as the snapshot fact (§8b); exit 0 = present. `--dry-run` prints both commands and runs nothing. Instructions: `instruments/sandbox/README.md`. The image stays the stdlib-only `python` image (a richer image is an AP-5/DEEP decision). Verified on this host 2026-10-08: the pull of `python@sha256:78387bc3…84ea` succeeded and the daemon lists it.
 
 **How its tests run.** As evidence: through the provider `pytest_assessment` (member
 prefix `pytest-assessment:`), in a plan-bound batch via `tools\lane-exec.ps1`, never by

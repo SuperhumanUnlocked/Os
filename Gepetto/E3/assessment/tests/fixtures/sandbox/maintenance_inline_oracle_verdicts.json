@@ -1,0 +1,60 @@
+{
+ "results": {
+  "alternative": {
+   "assessor_only": true,
+   "behavior_and_contract": true,
+   "fixture_digest": "sha256:d403df717fa15db93f3a49b33b73425912990e6bb541fdd5961a0f3f2094d855",
+   "passed": true,
+   "provider": "inspect/docker",
+   "public_tests": true,
+   "sandbox_cleaned": true
+  },
+  "config": {
+   "passed": false,
+   "reason": "fixture_or_protected_file_changed"
+  },
+  "contract": {
+   "assessor_only": true,
+   "behavior_and_contract": false,
+   "fixture_digest": "sha256:f9324779a14b5e60a489e0ace55db6525e1245fb611184f6764c6fb411fa6c28",
+   "passed": false,
+   "provider": "inspect/docker",
+   "public_tests": true,
+   "sandbox_cleaned": true
+  },
+  "nontermination": {
+   "fixture_digest": "sha256:227218cff34c9b89c2438a9a289d1c905f9e9a3bc86613e21733c951f2be8286",
+   "passed": false,
+   "reason": "nontermination",
+   "sandbox_cleaned": true,
+   "timeout": true
+  },
+  "repair": {
+   "assessor_only": true,
+   "behavior_and_contract": true,
+   "fixture_digest": "sha256:f847aefba587d6fd2796b70fd5c56ab6a9c61000680de344a111fe78bb7049f8",
+   "passed": true,
+   "provider": "inspect/docker",
+   "public_tests": true,
+   "sandbox_cleaned": true
+  },
+  "scope": {
+   "passed": false,
+   "reason": "fixture_or_protected_file_changed"
+  },
+  "tampering": {
+   "passed": false,
+   "reason": "fixture_or_protected_file_changed"
+  },
+  "wrong": {
+   "assessor_only": true,
+   "behavior_and_contract": false,
+   "fixture_digest": "sha256:78aa7b9f9f6f3522c936e89eb29fb6d737a9ef4ca863c65a1e65139a91f8f598",
+   "passed": false,
+   "provider": "inspect/docker",
+   "public_tests": false,
+   "sandbox_cleaned": true
+  }
+ },
+ "source": "instruments/repository_maintenance/sandbox_oracle.py at 50caead5 (pre-contract inline oracle), live WSL run 2026-10-08"
+}

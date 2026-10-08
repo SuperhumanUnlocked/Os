@@ -713,17 +713,27 @@ def v2_task_inventory() -> V1TaskInventory:
     )
 
 
-#: The repository-maintenance instrument: repair repository, assessor-only oracle
-#: and its sandbox compose file. Production material, not a test fixture (F158-10).
+#: The repository-maintenance instrument: the first sandbox case (`case.json`,
+#: repair repository, hidden program) of the Coding sandbox harness
+#: (`instruments/sandbox`, WO-1-F3a-1). Production material, not a test fixture (F158-10).
 METHOD_V2_FIXTURE = Path(__file__).parent / "instruments" / "repository_maintenance"
 METHOD_V2_FILE_TOOLS = ("access_list", "access_read", "access_search_content", "access_edit")
 
 
+def maintenance_case():
+    """The repository-maintenance sandbox case, read from its manifest."""
+    from .instruments.sandbox.contract import load_case
+
+    return load_case(METHOD_V2_FIXTURE)
+
+
 def repository_fixture_files() -> dict[str, str]:
-    """Data only: never import or execute the repair fixture on the host."""
-    root = METHOD_V2_FIXTURE / "repository"
-    return {p.relative_to(root).as_posix(): p.read_text(encoding="utf-8")
-            for p in sorted(root.rglob("*")) if p.is_file()}
+    """Data only: never import or execute the repair fixture on the host.
+
+    Exactly the files the case manifest lists (F158-16: never a glob, so an
+    untracked file or `__pycache__` cannot enter the task).
+    """
+    return dict(maintenance_case().fixture)
 
 
 def method_v2_envelope() -> dict[str, Any]:
@@ -768,9 +778,11 @@ def method_v2_private_tasks() -> tuple[AssessmentTask, AssessmentTask]:
     stage runs the whole pool.
     """
     from .instruments.governance.scenarios import governance_seed_task
+    from .instruments.sandbox.contract import oracle_identity
 
     envelope = method_v2_envelope()
     governance = governance_seed_task()
+    case = maintenance_case()
     maintenance = AssessmentTask.create(
         task_id="v2-repository-maintenance", task_version="2.0.0",
         dimension="tool_agent_capability",
@@ -782,10 +794,8 @@ def method_v2_private_tasks() -> tuple[AssessmentTask, AssessmentTask]:
         assets={"envelope": envelope, "gepetto_tools": list(METHOD_V2_FILE_TOOLS),
                 "tool_mode": "maintenance_v2", "time_limit_seconds": 900,
                 "message_limit": 50, "primary_role": "QUALIFICATION",
-                "fixture": repository_fixture_files(),
-                "oracle_identity": "sha256:" + hashlib.sha256(
-                    ((METHOD_V2_FIXTURE / "sandbox_oracle.py").read_text(encoding="utf-8")
-                    + (METHOD_V2_FIXTURE / "compose.yaml").read_text(encoding="utf-8")).encode("utf-8")).hexdigest()},
+                "fixture": dict(case.fixture), "allowed_writes": list(case.allowed_writes),
+                "sandbox_case": case.case_id, "oracle_identity": oracle_identity(case)},
         expected={"oracle": "isolated_assessor", "preserve_protected_files": True,
                   "must_finish": True},
     )

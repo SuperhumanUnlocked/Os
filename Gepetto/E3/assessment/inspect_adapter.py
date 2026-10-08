@@ -6,8 +6,6 @@ import asyncio
 import hashlib
 import json
 import math
-import os
-import subprocess
 import tempfile
 from importlib.metadata import version
 from pathlib import Path
@@ -536,7 +534,8 @@ class DisposableRepository:
         scenario = self.task.assets.get("governance_scenario")
         if scenario is not None:
             return set(scenario["writable"])
-        return {n for n in self.originals if n.startswith("dispatch/")}
+        # WO-1-F3a-1: the file tools and the oracle share the case's allowed write set.
+        return set(self.task.assets.get("allowed_writes", ()))
 
     def execute(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         from Gepetto.EC.workerbee.tool_schema import get_http_endpoint
@@ -585,31 +584,16 @@ class DisposableRepository:
 
 
 def run_repository_oracle(files: Mapping[str, str], runtime: OracleRuntime | None = None) -> dict[str, Any]:
-    """Fixed trusted launcher; candidate data travels only through JSON stdin.
+    """The repository-maintenance case in the Coding sandbox harness (WO-1-F3a-1).
 
-    There is deliberately no host-Python candidate execution fallback.
-    Windows delegates ONLY the assessor sandbox driver to the authorized WSL
-    runtime. The driver requires Docker and executes candidate code there.
-    Where that runtime is, is configuration (`oracle_runtime`, BL-158 WO-1-D2):
-    the run's resolved `runtime`, or the resolver for a direct caller.
+    Candidate data travels only through the driver's JSON stdin; there is no
+    host-Python candidate execution fallback (`instruments/sandbox/harness`).
+    Where the oracle runtime is, is configuration (`oracle_runtime`, BL-158
+    WO-1-D2): the run's resolved `runtime`, or the resolver for a direct caller.
     """
-    from .inventory import METHOD_V2_FIXTURE
-    runtime = runtime if runtime is not None else resolve_oracle_runtime()
-    driver = (METHOD_V2_FIXTURE / "sandbox_oracle.py").resolve()
-    if os.name == "nt":
-        linux_driver = "/mnt/" + driver.drive[0].lower() + driver.as_posix()[2:]
-        argv = runtime.command("-B", linux_driver)
-    else:
-        argv = runtime.command("-B", str(driver))
-    completed = subprocess.run(argv, input=json.dumps(dict(files)), capture_output=True,
-                               text=True, encoding="utf-8", timeout=150, check=False)
-    if completed.returncode:
-        raise AssessmentExecutionError("isolated assessor failed: " + completed.stderr[-2000:])
-    try:
-        result = json.loads(completed.stdout)
-    except ValueError as exc:
-        raise AssessmentExecutionError("isolated assessor returned invalid evidence") from exc
-    return result
+    from .instruments.sandbox.harness import run_case
+    from .inventory import maintenance_case
+    return run_case(maintenance_case(), files, runtime if runtime is not None else resolve_oracle_runtime())
 
 
 @solver

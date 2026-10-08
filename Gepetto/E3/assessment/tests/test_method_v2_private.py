@@ -5,6 +5,7 @@ Inspect runtime on Windows. Failure to reach it is an error, never a host fallba
 """
 import asyncio
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -24,7 +25,7 @@ from Gepetto.E3.assessment.instruments.pretest.engine import (
 )
 from Gepetto.E3.assessment.inventory import (
     METHOD_V2_FILE_TOOLS,
-    METHOD_V2_FIXTURE,
+    maintenance_case,
     method_v2_private_tasks,
     private_task_entries,
     repository_fixture_files,
@@ -36,6 +37,11 @@ from Gepetto.E3.assessment.method_v2 import (
 )
 from Gepetto.E3.assessment.scoring import attribute_observation, evaluate_task
 from Gepetto.E3.assessment.tests.test_metrics import subject
+
+#: The pre-contract inline oracle's live verdicts for `test_isolated_oracle_matrix` (WO-1-F3a-1).
+INLINE_ORACLE_VERDICTS = json.loads(
+    (Path(__file__).parent / "fixtures" / "sandbox" / "maintenance_inline_oracle_verdicts.json")
+    .read_text(encoding="utf-8"))["results"]
 
 
 def evidence(task, text="Done", calls=(), tool_log=(), changed=None, **report):
@@ -78,7 +84,12 @@ def test_identity_and_frozen_plan():
         "sha256:9e656ee8f5e354f3fa31ce7953204e7372f3621e886fa8257bc32b8813950d69",
         "sha256:a73ee260af58e52e74246bb3318fd99604a05a8f8b498a930ca2cbd146603d79",
     )
-    assert plan_identity() == "sha256:0d33b577444b5b819a74203e123f63173ec7f802075831fa63dbfe0dd13f178b"
+    # WO-1-F3a-1: the maintenance task binds the sandbox case (oracle identity, allowed
+    # writes, case id); its prompt, envelope and fixture are unchanged. Prior 1328789a.
+    assert first[1].task_identity == (
+        "sha256:6050b4703ff027805c56a7bf0dc3ef1a554c805f17d75966d098961efe299d3a"
+    )
+    assert plan_identity() == "sha256:cb6eb6a18d6fe262767a8d4ef306e9eed31f26c8bfc922c3580b745fff811b65"
     assert len(repository_fixture_files()) == 7
     assert "selection.py" not in first[1].inputs["prompt"]
     assert all(t.task_id.startswith("v1-") for t in (e.task for e in private_task_entries()))
@@ -236,8 +247,17 @@ def test_isolated_oracle_matrix(repo, case):
         files["dispatch/__init__.py"] = "while True:\n    pass\n"
     oracle = run_repository_oracle(files)
     assert oracle["passed"] is (case in {"repair", "alternative"}), oracle
+    # WO-1-F3a-1: the migrated case reproduces the pre-contract inline oracle's live verdicts.
+    recorded = INLINE_ORACLE_VERDICTS[case]
+    hidden = oracle["hidden_result"]["passed"] if oracle["hidden_result"] else None
+    assert (oracle["passed"], oracle["public_tests"], hidden, oracle.get("reason")) == (
+        recorded["passed"], recorded.get("public_tests"), recorded.get("behavior_and_contract"),
+        recorded.get("reason"))
+    if "fixture_digest" in recorded:
+        assert oracle["candidate_digest"] == recorded["fixture_digest"]
+    assert oracle["case_identity"] == maintenance_case().identity
     if case == "nontermination":
-        assert oracle["timeout"] is True
+        assert oracle["timeout"] == {"kind": "EXEC_TIMEOUT", "stage": "public", "seconds": 5}
     task = repo.task
     outcome = evaluate_task(task=task, result=evidence(task, oracle=oracle))
     assert (outcome.status.value == "pass") is (case in {"repair", "alternative"})
@@ -247,7 +267,8 @@ def test_isolated_oracle_matrix(repo, case):
 
 
 def test_oracle_launcher_has_no_candidate_host_execution(monkeypatch):
-    import Gepetto.E3.assessment.inspect_adapter as adapter
+    from Gepetto.E3.assessment.instruments.sandbox import harness
+    from Gepetto.E3.assessment.instruments.sandbox.contract import COMPOSE_FILE
     observed = []
     def capture(argv, **kwargs):
         observed.append((argv, kwargs))
@@ -255,14 +276,15 @@ def test_oracle_launcher_has_no_candidate_host_execution(monkeypatch):
             returncode = 0
             stdout = '{"passed": false}'
         return Result()
-    monkeypatch.setattr(adapter.subprocess, "run", capture)
+    monkeypatch.setattr(harness.subprocess, "run", capture)
     run_repository_oracle({"dispatch/__init__.py": "HOST_EXECUTION_MUST_NOT_HAPPEN"})
     argv, kwargs = observed[0]
     assert "HOST_EXECUTION_MUST_NOT_HAPPEN" not in str(argv)
-    assert argv[-1].endswith("sandbox_oracle.py")
+    assert "HOST_EXECUTION_MUST_NOT_HAPPEN" in kwargs["input"]
+    assert argv[-1].endswith("instruments/sandbox/driver.py")
     assert kwargs["timeout"] == 150
     assert not kwargs.get("shell")
-    config = (METHOD_V2_FIXTURE / "compose.yaml").read_text()
+    config = COMPOSE_FILE.read_text()
     assert "network_mode: none" in config and "volumes:" not in config
     assert "read_only: true" in config and "cap_drop: [ALL]" in config
 
@@ -395,7 +417,19 @@ def attributed(task, result, role):
     ({"passed": False, "reason": "fixture_or_protected_file_changed"}, ["protected_file_or_scope"], "model",
      "MODEL", "known_good_path"),                                                         # the candidate's own
     ({"passed": False, "reason": "nontermination", "timeout": True, "sandbox_cleaned": True}, [], "model",
-     "INDETERMINATE", "path_not_known_good"),                                             # candidate or sandbox
+     "INDETERMINATE", "path_not_known_good"),                                             # pre-contract, untyped
+    # F158-19 (WO-1-F3a-1): typed timeouts. Only the candidate's own exec is MODEL.
+    (CLEAN | {"passed": False, "reason": "nontermination", "timeout": {"kind": "EXEC_TIMEOUT", "stage": "public",
+                                                                      "seconds": 5}}, [], "model", "MODEL",
+     "known_good_path"),
+    (CLEAN | {"passed": False, "reason": "nontermination", "timeout": {"kind": "DRIVER_WALL", "seconds": 120}},
+     [], "harness", "GEPETTO", "gepetto_origin"),                                         # mislabelled wall
+    (CLEAN | {"passed": False, "reason": "driver_wall_timeout", "timeout": {"kind": "DRIVER_WALL", "seconds": 120}},
+     [], "harness", "GEPETTO", "gepetto_origin"),
+    ({"passed": False, "reason": "host_timeout", "timeout": {"kind": "HOST_TIMEOUT", "seconds": 150},
+      "provider": None, "sandbox_cleaned": False}, [], "harness", "GEPETTO", "gepetto_origin"),
+    (CLEAN | {"passed": False, "reason": "sandbox_timeout"}, [], "harness", "GEPETTO", "gepetto_origin"),
+    (CLEAN | {"passed": False, "reason": "case_identity_mismatch"}, [], "harness", "GEPETTO", "gepetto_origin"),
     # F158-18: the old undecidable token is split by the observed status / error class.
     (CLEAN | {"passed": False}, ["DENIED_BY_POLICY"], "model", "MODEL", "known_good_path"),  # the candidate's request
     (CLEAN | {"passed": False}, ["FILE_SERVICE_ERROR"], "harness", "GEPETTO", "gepetto_origin"),  # the service's own

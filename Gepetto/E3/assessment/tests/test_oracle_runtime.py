@@ -29,6 +29,9 @@ from Gepetto.E3.assessment.provenance_snapshot import (
 )
 
 VALUE = {"interpreter": DEFAULT_ORACLE_PYTHON, "python_version": "3.12.3", "inspect_ai_version": "0.3.277"}
+IMAGE = "python@sha256:78387bc3881b8273120a12ebe6c1ab22b018ccc2c9adf565ae1ac9b536e184ea"
+IMAGE_ID = "sha256:78387bc3881b8273120a12ebe6c1ab22b018ccc2c9adf565ae1ac9b536e184ea"
+INSPECTED = f"{IMAGE_ID} [{IMAGE}]\n"
 
 
 # --- the resolver ---------------------------------------------------------------------
@@ -82,17 +85,44 @@ def fake_run(seen, *, stdout="", returncode=0, stderr="", raises=None):
     return run
 
 
+def per_command(seen, *, interpreter="", image=INSPECTED, image_returncode=0):
+    """The interpreter probe and the `docker image inspect` answer differently."""
+    def run(argv, **kwargs):
+        seen.append((argv, kwargs))
+        if "docker" in argv:
+            return SimpleNamespace(stdout=image, returncode=image_returncode, stderr="No such image")
+        return SimpleNamespace(stdout=interpreter, returncode=0, stderr="")
+    return run
+
+
 def test_one_probe_call_answers_the_observed_value(monkeypatch):
+    """One interpreter probe plus one `docker image inspect` (WO-1-F3a-1)."""
     monkeypatch.setattr(oracle_runtime.os, "name", "nt")
     seen = []
-    fact = probe_oracle_runtime(resolve_oracle_runtime({}), run=fake_run(seen, stdout=json.dumps(VALUE) + "\n"))
-    assert len(seen) == 1
+    fact = probe_oracle_runtime(resolve_oracle_runtime({}), run=per_command(seen, interpreter=json.dumps(VALUE) + "\n"))
+    assert len(seen) == 2
     argv, kwargs = seen[0]
     assert argv == ["wsl.exe", "-d", DEFAULT_ORACLE_DISTRO, "--", DEFAULT_ORACLE_PYTHON, "-c",
                     oracle_runtime.PROBE_PROGRAM]
     assert (kwargs["check"], kwargs["timeout"]) == (False, 30)
+    inspect = ["wsl.exe", "-d", DEFAULT_ORACLE_DISTRO, "--", "docker", "image", "inspect", "--format",
+               "{{.Id}} {{.RepoDigests}}", IMAGE]
+    assert seen[1][0] == inspect and (seen[1][1]["check"], seen[1][1]["timeout"]) == (False, 30)
     assert fact == {"value": VALUE, "declared": DEFAULT_ORACLE_PYTHON,
-                    "source": f"wsl.exe -d Ubuntu-24.04 -- {DEFAULT_ORACLE_PYTHON} -c <probe>"}
+                    "source": f"wsl.exe -d Ubuntu-24.04 -- {DEFAULT_ORACLE_PYTHON} -c <probe>",
+                    "sandbox_image_digest": {"value": {"image_id": IMAGE_ID, "repo_digests": [IMAGE]},
+                                             "source": " ".join(inspect), "declared": IMAGE}}
+
+
+@pytest.mark.parametrize("image,returncode,reason", [
+    ("", 1, "image inspect exited 1: No such image"),
+    ("garbage\n", 0, "image inspect answered 'garbage'"),
+])
+def test_an_absent_sandbox_image_is_a_reason(monkeypatch, image, returncode, reason):
+    monkeypatch.setattr(oracle_runtime.os, "name", "nt")
+    fact = probe_oracle_runtime(resolve_oracle_runtime({}), run=per_command(
+        [], interpreter=json.dumps(VALUE), image=image, image_returncode=returncode))
+    assert fact["value"] == VALUE and fact["sandbox_image_digest"] == {"reason": reason}
 
 
 @pytest.mark.parametrize("behaviour,reason", [
@@ -104,7 +134,8 @@ def test_one_probe_call_answers_the_observed_value(monkeypatch):
 ])
 def test_a_failed_probe_is_a_reason(behaviour, reason):
     fact = probe_oracle_runtime(resolve_oracle_runtime({}), run=fake_run([], **behaviour))
-    assert set(fact) == {"reason"} and fact["reason"].startswith(reason)
+    assert set(fact) == {"reason", "sandbox_image_digest"} and fact["reason"].startswith(reason)
+    assert set(fact["sandbox_image_digest"]) == {"reason"}
 
 
 def test_the_probe_program_is_deterministic_for_one_interpreter():
@@ -124,9 +155,24 @@ def test_the_snapshot_fact_is_observed_or_unknown():
     assert oracle_runtime_fact(moved)["equal_to_declared"] is False
     assert oracle_runtime_fact({"reason": "wsl.exe missing"}) == {"status": "UNKNOWN", "reason": "wsl.exe missing"}
     for bad in ({}, {"reason": " "}, {"value": VALUE}, supplied | {"extra": 1},
-                supplied | {"value": {"interpreter": "/x"}}):
+                supplied | {"value": {"interpreter": "/x"}},
+                supplied | {"sandbox_image_digest": {}},
+                supplied | {"sandbox_image_digest": {"value": {"image_id": IMAGE_ID}, "source": "s",
+                                                     "declared": IMAGE}}):
         with pytest.raises(ContractError, match="oracle_runtime"):
             oracle_runtime_fact(bad)
+    # WO-1-F3a-1: the sandbox image digest, in either shape of the fact.
+    image = {"value": {"image_id": IMAGE_ID, "repo_digests": [IMAGE]}, "source": "docker image inspect",
+             "declared": IMAGE}
+    assert oracle_runtime_fact(supplied | {"sandbox_image_digest": image})["sandbox_image_digest"] == {
+        "status": "OBSERVED", "value": {"image_id": IMAGE_ID, "repo_digests": [IMAGE]},
+        "source": "docker image inspect", "declared": IMAGE, "equal_to_declared": True}
+    other = image | {"value": {"image_id": IMAGE_ID, "repo_digests": ["python@sha256:" + "1" * 64]}}
+    assert oracle_runtime_fact(supplied | {"sandbox_image_digest": other})["sandbox_image_digest"][
+        "equal_to_declared"] is False
+    assert oracle_runtime_fact({"reason": "offline", "sandbox_image_digest": {"reason": "no daemon"}}) == {
+        "status": "UNKNOWN", "reason": "offline",
+        "sandbox_image_digest": {"status": "UNKNOWN", "reason": "no daemon"}}
 
 
 def test_the_fact_enters_only_a_snapshot_that_is_given_one():

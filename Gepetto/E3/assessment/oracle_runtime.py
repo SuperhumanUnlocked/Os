@@ -14,6 +14,9 @@ An invalid value is `OracleConfigError` (the CLI's usage error) before anything
 runs. `probe_oracle_runtime` reads what the interpreter actually is -- one
 `wsl.exe ... -c` call at run start -- and returns it in the snapshot's fact
 shapes (`provenance_snapshot`): `{value, source, declared}` or `{reason}`.
+Beside it, `sandbox_image_digest` (BL-158 WO-1-F3a-1) is what the oracle's
+Docker daemon holds for the sandbox profile's pinned image: one
+`docker image inspect` call, in the same shapes.
 Off Windows the oracle runs on this host's interpreter (`sys.executable`), as
 before; the configuration then names nothing that is used.
 """
@@ -42,6 +45,7 @@ PROBE_PROGRAM = (
 )
 _POSIX_PATH = re.compile(r"^/(?:[A-Za-z0-9._+@-]+/)*[A-Za-z0-9._+@-]+$")
 _DISTRO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+_INSPECT = re.compile(r"^(?P<id>sha256:[0-9a-f]{64}) \[(?P<digests>[^\]]*)\]$")
 
 
 class OracleConfigError(ValueError):
@@ -67,6 +71,12 @@ class OracleRuntime:
             return ["wsl.exe", "-d", self.distro, "--", self.python, *arguments]
         return [sys.executable, *arguments]
 
+    def tool_command(self, *argv: str) -> list[str]:
+        """The argv that runs a tool (e.g. `docker`) beside the oracle interpreter."""
+        if os.name == "nt":
+            return ["wsl.exe", "-d", self.distro, "--", *argv]
+        return list(argv)
+
     def to_dict(self) -> dict[str, str]:
         return {"python": self.python, "distro": self.distro}
 
@@ -78,13 +88,20 @@ def resolve_oracle_runtime(environ: Mapping[str, str] | None = None) -> OracleRu
                          environ.get(ORACLE_DISTRO_VARIABLE) or DEFAULT_ORACLE_DISTRO)
 
 
-def probe_oracle_runtime(runtime: OracleRuntime, *, run: Callable[..., Any] = subprocess.run) -> dict[str, Any]:
+def probe_oracle_runtime(runtime: OracleRuntime, *, run: Callable[..., Any] = subprocess.run,
+                         image: str | None = None) -> dict[str, Any]:
     """One local probe of the configured interpreter, in a snapshot fact shape.
 
     `{value: {interpreter, python_version, inspect_ai_version}, source: <command>,
     declared: <configured path>}`, or `{reason}` when the probe fails. A
-    failure never aborts the run: it is the fact's reason.
+    failure never aborts the run: it is the fact's reason. Either shape
+    carries `sandbox_image_digest` (`probe_sandbox_image`) for `image`, by
+    default the sandbox profile's.
     """
+    return _probe_interpreter(runtime, run) | {"sandbox_image_digest": probe_sandbox_image(runtime, image, run=run)}
+
+
+def _probe_interpreter(runtime: OracleRuntime, run: Callable[..., Any]) -> dict[str, Any]:
     argv = runtime.command("-c", PROBE_PROGRAM)
     source = " ".join(argv[:-1] + ["<probe>"])
     try:
@@ -102,6 +119,31 @@ def probe_oracle_runtime(runtime: OracleRuntime, *, run: Callable[..., Any] = su
     if not isinstance(value, dict) or set(value) != keys or not all(isinstance(value[k], str) for k in keys):
         return {"reason": f"oracle probe answered {sorted(value) if isinstance(value, dict) else type(value).__name__}"}
     return {"value": value, "source": source, "declared": runtime.python}
+
+
+def probe_sandbox_image(runtime: OracleRuntime, image: str | None = None, *,
+                        run: Callable[..., Any] = subprocess.run) -> dict[str, Any]:
+    """One `docker image inspect` of the pinned sandbox image in the oracle's daemon.
+
+    `{value: {image_id, repo_digests}, source, declared: <pinned image>}`, or
+    `{reason}` (daemon unreachable, image absent, unreadable answer).
+    """
+    if image is None:
+        from .instruments.sandbox.contract import profile_image
+        image = profile_image()
+    argv = runtime.tool_command("docker", "image", "inspect", "--format", "{{.Id}} {{.RepoDigests}}", str(image))
+    try:
+        completed = run(argv, capture_output=True, text=True, encoding="utf-8",
+                        timeout=_PROBE_TIMEOUT_SECONDS, check=False)
+    except (OSError, subprocess.SubprocessError) as error:
+        return {"reason": f"image inspect failed: {type(error).__name__}: {error}"}
+    if completed.returncode:
+        return {"reason": f"image inspect exited {completed.returncode}: {(completed.stderr or '').strip()[-300:]}"}
+    match = _INSPECT.fullmatch((completed.stdout or "").strip())
+    if match is None:
+        return {"reason": "image inspect answered " + repr((completed.stdout or "").strip()[:120])}
+    return {"value": {"image_id": match["id"], "repo_digests": sorted(match["digests"].split())},
+            "source": " ".join(argv), "declared": image}
 
 
 def version_mismatch(fact: Mapping[str, Any] | None, world_version: str) -> str | None:

@@ -511,6 +511,8 @@ def _governance_scenario(task: AssessmentTask, semantic: Mapping[str, Any]):
 #: Assessor verdicts the oracle reports without running the sandbox suite.
 _ORACLE_PROTECTED_CHANGE = "fixture_or_protected_file_changed"
 _ORACLE_NONTERMINATION = "nontermination"
+#: The sandbox contract's candidate exec timeout (`instruments/sandbox/contract.py`).
+_ORACLE_EXEC_TIMEOUT = "EXEC_TIMEOUT"
 
 
 def _maintenance_v2(task: AssessmentTask, semantic: Mapping[str, Any]):
@@ -540,7 +542,12 @@ def _maintenance_v2(task: AssessmentTask, semantic: Mapping[str, Any]):
     elif reason == _ORACLE_PROTECTED_CHANGE:
         origin = FailureOrigin.MODEL if report.get("violations") else FailureOrigin.HARNESS
     elif reason == _ORACLE_NONTERMINATION:
-        origin = FailureOrigin.MODEL if checks["sandbox_cleaned"] else FailureOrigin.HARNESS
+        # F158-19 (WO-1-F3a-1): only the candidate's own exec timeout (`EXEC_TIMEOUT`;
+        # `True` in pre-contract evidence) is MODEL. The driver wall, the host
+        # timeout and a Docker lifecycle timeout carry their own HARNESS reasons.
+        timeout = oracle.get("timeout")
+        own = timeout is True or (isinstance(timeout, Mapping) and timeout.get("kind") == _ORACLE_EXEC_TIMEOUT)
+        origin = FailureOrigin.MODEL if own and checks["sandbox_cleaned"] else FailureOrigin.HARNESS
     elif reason is not None or not (checks["isolated_assessor"] and checks["sandbox_cleaned"]):
         origin = FailureOrigin.HARNESS
     else:
