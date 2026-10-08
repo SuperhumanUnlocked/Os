@@ -93,7 +93,7 @@ The readiness evidence, `frozen_confirmation`, `calibration_completed`, `calibra
 | Required context | 40,960 tokens = 32,768 + 8,192 margin |
 | BFCL depth | N=20 |
 | IFEval | UNCONDITIONAL within Anchor stage, after BFCL; bound by task identity |
-| Method plan | `sha256:d816aab28f5cb49d2206fb593a0d681bdee7981ca56b09156749da905731b43c` (BL-158 AP-1 WO-1-C1a; prior `61a37de5…`, before that `c2f0aa46…`) |
+| Method plan | `sha256:9cd7139111e80002ef3d39187d5af4f6444e66b65885fd98cef91a702180e3c6` (BL-158 AP-1 WO-1-R: BFCL spec and IFEval task identity carry `inspect_evals` 0.23.0; prior `d816aab2…` (WO-1-C1a), `61a37de5…`, `c2f0aa46…`) |
 
 **Plan identity rule (F158-01, F158-06).** `execution_contract()` binds the task identity of every instrument the runner executes: cost probe, required context, both sentinels, both private instruments (`private_instruments`: governance-v2 and repository-maintenance, whose identities cover the Worker system prompt, tool schemas and repair fixture), BFCL by spec and IFEval by task identity. A Worker envelope or fixture change therefore moves the plan, and `rule` refuses runs taken under the old plan (old runs stay readable). The contract carries no pending-implementation list and no conditional anchor.
 
@@ -191,7 +191,7 @@ Repository-maintenance instrument material (repair repository, `sandbox_oracle.p
 ### Registered catalog instruments and inventory identity
 
 V2 is not private-only: alongside the private set it admits four registered
-`inspect_evals` catalog tasks, all frozen at **`inspect_evals` 0.21.0**
+`inspect_evals` catalog tasks, all frozen at **`inspect_evals` 0.23.0** (BL-158 WO-1-R re-froze them with `D:\Gepetto_Evidence\BL-134\wo5c_freeze.py`; every task version, dataset revision, materialized digest, choice seed and completed parameter set re-measured identical to 0.21.0)
 (`inventory.py`, `INVENTORY_VERSION = "2.0.0"`, `requires_inspect_evals = True`).
 
 | Task | Task version | Dimension |
@@ -201,7 +201,7 @@ V2 is not private-only: alongside the private set it admits four registered
 | `inspect_evals/ifeval` | `2-A` | `capability_quality` |
 | `inspect_evals/bfcl` | `7-B` | `tool_agent_capability` |
 
-Live identities: V2 inventory `sha256:33c19302…`, private set `sha256:3b6aa5ed…`.
+Live identities: V2 inventory `sha256:020ad675…` (BL-158 WO-1-R; prior `33c19302…`), private set `sha256:3b6aa5ed…`.
 The version literals are **identity-bearing**, so re-freezing the portfolio onto a newer
 `inspect_evals` rehashes the V2 inventory identity; the private set does not move unless
 a private task changes.
@@ -680,6 +680,10 @@ worlds*; this section is the Assessment side.
 | Every root runtime dependency is declared here verbatim (extras, specifier, marker), and shared packages resolve to one version in both locks | `devtools/tests/test_dep_surface.py::TestWorldLockParity` (Family `cross.world_lock_parity`) |
 | One venv, in the **primary** worktree. Its interpreter is derived from the root one: `<X>\.venv\Scripts\python.exe` → `<X>\Gepetto\E3\assessment\.venv\Scripts\python.exe`. Lane 2 has no venv and binds the primary's by passing `-CanonicalPython` (the primary's root interpreter) | `quality/worlds.py` `world_interpreter`; `tools/lane-exec.ps1` help |
 | No service runs from this world; every service launcher binds the root `.venv` | `Gepetto/setup.ps1` step 11; `Gepetto/bin/gepetto.cmd` |
+
+**Engine versions (BL-158 WO-1-R, 2026-10-08).** `inspect-ai` 0.3.277 and `inspect-evals` 0.23.0 (floors `>=0.3.277` / `>=0.23.0`), Python 3.14.7, locked and synced with uv 0.12.23 (`required-version >=0.12.17`). The refresh moved only these two packages; neither is in the root lock, and no transitive package moved. Every run's snapshot binds the installed versions (`provenance_snapshot`), and the catalog specs pin the `inspect_evals` version, so the next upgrade refuses to run until the portfolio is re-frozen (`D:\Gepetto_Evidence\BL-134\wo5c_freeze.py`).
+
+**Oracle interpreter.** The QUALIFICATION oracle (`instruments/repository_maintenance/sandbox_oracle.py`) runs outside this world, in WSL `Ubuntu-24.04`: `/home/gepetto/.local/share/gepetto-assessment/bl158-inspect-0.3.277/bin/python` (`inspect_adapter.run_repository_oracle`), at the same `inspect_ai` 0.3.277. It mirrors its predecessor `bl151-inspect-0.3.263`, which is kept: system Python 3.12.3, `python3 -m venv --without-pip`, pip 26.2.1 from the local `get-pip.py` (sha256 `fb24e693…ddf6`), then `pip install -r bl158-requirements.txt` = the predecessor's `pip freeze --all` with only `inspect_ai` raised (82 distributions, `pip check` clean; installed set recorded in `bl158-packages.json` beside it). The path is hard-coded until WO-1-D makes it a configured runtime fact (F158-08).
 
 **How its tests run.** As evidence: through the provider `pytest_assessment` (member
 prefix `pytest-assessment:`), in a plan-bound batch via `tools\lane-exec.ps1`, never by

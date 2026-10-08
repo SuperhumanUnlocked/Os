@@ -99,7 +99,7 @@ def test_full_order_identity_budgets_and_one_authoritative_summary(tmp_path):
     assert [c[1] for c in engine.calls] == pytest.approx([60, 480, 300, 150, 60, 900, 600, 599])
     assert engine.calls[6][2].inputs["catalog_spec"]["limit"] == 20
     assert engine.calls[2][2].assets["method_v2_context"]["target_tokens"] == 40960
-    assert result["method_plan_identity"] == "sha256:d816aab28f5cb49d2206fb593a0d681bdee7981ca56b09156749da905731b43c"
+    assert result["method_plan_identity"] == "sha256:9cd7139111e80002ef3d39187d5af4f6444e66b65885fd98cef91a702180e3c6"
     assert result["subject_budget_ms"] == 2490000
     assert result["termination"]["reason"] == "COMPLETE"
     assert result["role_qualification"] == "QUALIFIED"

@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = "==3.14.*"
 resolution-markers = [
     "sys_platform == 'win32'",
@@ -787,8 +787,8 @@ requires-dist = [
     { name = "httpx2", specifier = ">=2.12.0" },
     { name = "hypothesis" },
     { name = "ifbench", git = "https://github.com/allenai/IFBench?rev=1c40f0c10d9b5c5c2f10a175a28007ebb64f7f4d" },
-    { name = "inspect-ai", specifier = ">=0.3.258" },
-    { name = "inspect-evals", extras = ["bfcl", "ifeval", "ifevalcode", "math"], specifier = ">=0.18.0" },
+    { name = "inspect-ai", specifier = ">=0.3.277" },
+    { name = "inspect-evals", extras = ["bfcl", "ifeval", "ifevalcode", "math"], specifier = ">=0.23.0" },
     { name = "instruction-following-eval", git = "https://github.com/josejg/instruction_following_eval?rev=0c495b2" },
     { name = "openai", specifier = ">=2.45.0" },
     { name = "packaging", specifier = ">=24" },
@@ -1092,7 +1092,7 @@ wheels = [
 
 [[package]]
 name = "inspect-ai"
-version = "0.3.266"
+version = "0.3.277"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "agent-client-protocol" },
@@ -1135,19 +1135,20 @@ dependencies = [
     { name = "zipp" },
     { name = "zstandard" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/5a/5b/2bb88d9bae363c613f64d1f9592ea93920c4a75da52669a18198a4b8d3fc/inspect_ai-0.3.266.tar.gz", hash = "sha256:07b26e1d197f22bf5d512f96e1790dc6130208eac4eafce6c170edd632856f0f", size = 35718190, upload-time = "2026-09-19T13:11:08.176Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/9c/44/78435c7f526e2997ac78fad423411169d8531fb91f60c85e1a7fad44d5c5/inspect_ai-0.3.277.tar.gz", hash = "sha256:3e9b01201d4a483829bf4d092b3b8665bc4108258ac8bd043c4fa090f067349c", size = 36125842, upload-time = "2026-10-06T21:36:12.47Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/2f/c4/296659a1907e6b7179b44034a501d4919a757246a5f2feaa7433547208c6/inspect_ai-0.3.266-py3-none-any.whl", hash = "sha256:e30e1c2abf2844a9db221d5307b9b380e2da5fb1d29a9f2bff9094262c1044e6", size = 34697788, upload-time = "2026-09-19T13:11:02.102Z" },
+    { url = "https://files.pythonhosted.org/packages/1d/99/e11f713fb0c7b3b43c108b15664dddafec9edbf7c5c2b28aa1a949293c51/inspect_ai-0.3.277-py3-none-any.whl", hash = "sha256:4a8a3174db942db4756253acb07ceff8d931dc27dedef817839785157004eada", size = 34938728, upload-time = "2026-10-06T21:36:02.607Z" },
 ]
 
 [[package]]
 name = "inspect-evals"
-version = "0.21.0"
+version = "0.23.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "backoff" },
     { name = "datasets" },
     { name = "hf-xet" },
+    { name = "httpx" },
     { name = "huggingface-hub" },
     { name = "inspect-ai" },
     { name = "jinja2" },
@@ -1159,9 +1160,9 @@ dependencies = [
     { name = "tiktoken" },
     { name = "toml" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/8a/f0/8565569c46b42836541cec69e7cdd48bc39463132cd509b74d4f45174fa4/inspect_evals-0.21.0.tar.gz", hash = "sha256:f48a3b6c3be6e7f597b5e23d5a4540086f84f5e3d81cd4eea8e3291d42d459b1", size = 37744840, upload-time = "2026-09-17T20:58:52.014Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/b4/65/a93652e09217d5d649e8747b83faca53710cee1852727410f32791d4ddff/inspect_evals-0.23.0.tar.gz", hash = "sha256:383e4cd19d0f75df43f4e07f103020669a5df61ec4f9716dd0e3db1ab862df7c", size = 38699513, upload-time = "2026-10-02T06:20:59.565Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/52/28/4028834d124fd72c56fa1fd51a57a6ffb1530c6e37ea296c30f99af89bf6/inspect_evals-0.21.0-py3-none-any.whl", hash = "sha256:fec31d96818a72c8914d94ecfe77433078421ddab5d559ca475f15c93f9f2018", size = 21098516, upload-time = "2026-09-17T20:58:47.874Z" },
+    { url = "https://files.pythonhosted.org/packages/69/1c/44b6a325ff9917ca57af122287ced47368c6b181c9c455da4e8c51cc356f/inspect_evals-0.23.0-py3-none-any.whl", hash = "sha256:a548e5049c0a5e5938e2e1525d99a025b3f69fa8e260f345c0f730b4da4af0b1", size = 21165717, upload-time = "2026-10-02T06:20:56.207Z" },
 ]
 
 [package.optional-dependencies]

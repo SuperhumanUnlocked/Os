@@ -447,9 +447,14 @@ def test_the_inventory_identities_are_the_wo12_values():
     as what they are, evidence from the 0.19 instrument; PL accepted that
     non-comparability as BL-161 D8. Since BL-157 AP-2 no code reads the file at
     all: it is a byte-frozen V1 archive.
+
+    A third move, BL-158 WO-1-R: the portfolio re-froze onto `inspect_evals`
+    0.23.0. Only the four version literals moved -- task versions, dataset
+    revisions, digests, seeds and parameters re-measured identical -- so V2
+    rehashes from `sha256:33c19302…` to the value below; the private set does not.
     """
     assert v2_task_inventory().inventory_identity == (
-        "sha256:33c19302c9929bccfa39d243a4b2b3174e4c41082ef5c54d4c621ccbfc7bffe5"
+        "sha256:020ad67512b489c297bbac3fdfa342a4951409f6cd1b8dd84166c624ed2a11ec"
     )
     assert private_inventory().inventory_identity == (
         "sha256:3b6aa5ed9c1324cfdf471ca18319f2d0ee354239444ecfd7eea3d80d40e11f66"

@@ -1,4 +1,4 @@
-"""Inspect AI 0.3.258 execution behind Gepetto Assessment authority."""
+"""Inspect AI execution behind Gepetto Assessment authority (the world pins 0.3.277, BL-158 WO-1-R)."""
 
 from __future__ import annotations
 
@@ -552,7 +552,10 @@ def run_repository_oracle(files: Mapping[str, str]) -> dict[str, Any]:
     if os.name == "nt":
         linux_driver = "/mnt/" + driver.drive[0].lower() + driver.as_posix()[2:]
         argv = ["wsl.exe", "-d", "Ubuntu-24.04", "--",
-                "/home/gepetto/.local/share/gepetto-assessment/bl151-inspect-0.3.263/bin/python",
+                # BL-158 WO-1-R: same Inspect as the assessment world. The venv mirrors
+                # bl151-inspect-0.3.263 (system Python 3.12, `venv --without-pip`,
+                # get-pip, its pip freeze with inspect_ai raised); the old one is kept.
+                "/home/gepetto/.local/share/gepetto-assessment/bl158-inspect-0.3.277/bin/python",
                 "-B", linux_driver]
     else:
         argv = [sys.executable, "-B", str(driver)]

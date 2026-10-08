@@ -181,7 +181,7 @@ def test_subject_plan_binds_actual_time_budgets_and_preserves_reference_factor()
         assert measured["subject_factor"] == {"numerator": factor.numerator, "denominator": factor.denominator}
         assert measured["time_budgets_ms"] == other["time_budgets_ms"]
         assert measured["probe_cost_ms"] == fresh
-    assert method.plan_identity() == "sha256:d816aab28f5cb49d2206fb593a0d681bdee7981ca56b09156749da905731b43c"
+    assert method.plan_identity() == "sha256:9cd7139111e80002ef3d39187d5af4f6444e66b65885fd98cef91a702180e3c6"
 
 
 def test_cost_probe_is_a_separate_roundtrippable_fixed_instrument():

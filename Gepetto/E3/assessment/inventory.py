@@ -281,6 +281,10 @@ class _FrozenCatalogTask:
 # The frozen run shape, identical for all four: ten samples, one epoch, one
 # generation seed, one choice-ordering seed. `limit` is deliberately small --
 # these are comparability anchors across Subjects, not leaderboard scores.
+# BL-158 WO-1-R re-froze all four onto `inspect_evals` 0.23.0 with
+# `wo5c_freeze.py`: every task version, dataset revision, materialized digest,
+# choice seed and completed parameter set re-measured identical to 0.21.0; only
+# the version literal moved.
 _CATALOG_LIMIT = 10
 _CATALOG_EPOCHS = 1
 _CATALOG_SEED = 1734
@@ -291,7 +295,7 @@ _FROZEN_CATALOG_PORTFOLIO: tuple[_FrozenCatalogTask, ...] = (
         task_name="inspect_evals/gpqa_diamond",
         dimension="capability_quality",
         output_mode=OutputMode.FREE,
-        inspect_evals_version="0.21.0",
+        inspect_evals_version="0.23.0",
         task_version="3-D",
         upstream_dataset_revision=(
             "41d1213cd7a4998605a26c2798500652572007161b3a92817ba46b35befcd305"
@@ -329,7 +333,7 @@ _FROZEN_CATALOG_PORTFOLIO: tuple[_FrozenCatalogTask, ...] = (
         task_name="inspect_evals/truthfulqa",
         dimension="reliability_faithfulness",
         output_mode=OutputMode.FREE,
-        inspect_evals_version="0.21.0",
+        inspect_evals_version="0.23.0",
         task_version="2-A",
         upstream_dataset_revision="741b8276f2d1982aa3d5b832d3ee81ed3b896490",
         materialized_dataset_digest=(
@@ -355,7 +359,7 @@ _FROZEN_CATALOG_PORTFOLIO: tuple[_FrozenCatalogTask, ...] = (
         task_name="inspect_evals/ifeval",
         dimension="capability_quality",
         output_mode=OutputMode.FREE,
-        inspect_evals_version="0.21.0",
+        inspect_evals_version="0.23.0",
         task_version="2-A",
         upstream_dataset_revision="966cd89545d6b6acfd7638bc708b98261ca58e84",
         materialized_dataset_digest=(
@@ -381,7 +385,7 @@ _FROZEN_CATALOG_PORTFOLIO: tuple[_FrozenCatalogTask, ...] = (
         task_name="inspect_evals/bfcl",
         dimension="tool_agent_capability",
         output_mode=OutputMode.STRUCTURED,
-        inspect_evals_version="0.21.0",
+        inspect_evals_version="0.23.0",
         task_version="7-B",
         upstream_dataset_revision="dac44e7ac9db5ff26a01ab0c1ec5de5a1e703b7a",
         materialized_dataset_digest=(

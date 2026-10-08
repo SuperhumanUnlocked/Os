@@ -102,7 +102,7 @@ SOME_DIGEST = f"sha256:{'ab' * 32}"
 def spec(**overrides) -> CatalogTaskSpec:
     """A complete spec that needs neither the network nor the installed catalog."""
     values = {
-        "inspect_evals_version": "0.21.0",
+        "inspect_evals_version": "0.23.0",
         "task_name": GPQA,
         "task_version": "3-D",
         "upstream_dataset_revision": GPQA_PIN,

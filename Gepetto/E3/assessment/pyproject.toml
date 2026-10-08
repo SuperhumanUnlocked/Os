@@ -5,11 +5,13 @@ requires-python = ">=3.14,<3.15"
 dependencies = [
     # BL-147 AP-1b. The Assessment Center's own dependency world: these seven moved
     # verbatim from the root `assessment` group, which no longer exists.
-    "inspect-ai>=0.3.258",
+    # BL-158 WO-1-R: floors raised to the refreshed releases (2026-10-08), so the
+    # lock cannot silently fall back below the version the catalog is frozen on.
+    "inspect-ai>=0.3.277",
     # BL-161 AP-2. `ifevalcode` is an extra on a declaration that already exists,
     # not a new declaration: it was present in the pinned 0.19.0 too, carrying
     # unpinned `tree-sitter` + `tree-sitter-cpp`, so the RESERVE costs no floor move.
-    "inspect-evals[bfcl,ifeval,ifevalcode,math]>=0.18.0",
+    "inspect-evals[bfcl,ifeval,ifevalcode,math]>=0.23.0",
     "instruction-following-eval",
     "openai>=2.45.0",
     # DT2 provisioning superset (PL ruling 2026-09-22: RESERVE is installed now).
