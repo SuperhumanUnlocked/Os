@@ -1,0 +1,260 @@
+"""BL-158 AP-1 WO-1-C2b: the PRETEST instrument package and its D9-consuming verdict.
+
+The runtime is the offline fake of `test_method_v2_private` (no socket, no model).
+A confirmation repeat is proven by a runtime whose answers are scripted per call.
+"""
+import ast
+from pathlib import Path
+
+import pytest
+
+from Gepetto.E3.assessment import method_v2_runner as runner
+from Gepetto.E3.assessment.execution import AssessmentExecutionTarget, ExecutionDeadline
+from Gepetto.E3.assessment.instruments.pretest import verdict
+from Gepetto.E3.assessment.instruments.pretest.checks import pretest_tasks
+from Gepetto.E3.assessment.instruments.pretest.engine import PretestExecutionEngine
+from Gepetto.E3.assessment.scoring import attribute_observation, evaluate_task
+from Gepetto.E3.assessment.tests.test_method_v2_private import (
+    ENDPOINT,
+    FakeRuntime,
+    completion,
+    pretest_subject,
+)
+from Gepetto.E3.assessment.tests.test_method_v2_runner import (  # noqa: F401
+    Clock,
+    Engine,
+    offline_subject_probe,
+    ready,
+)
+
+PACKAGE = Path(runner.__file__).resolve().parent
+
+
+class Scripted(FakeRuntime):
+    """A fake runtime whose faulted route answers from a list, one entry per call;
+    the last entry repeats."""
+
+    def answer(self, route, body):
+        script = self.faults.get(route)
+        if isinstance(script, list):
+            return (script.pop(0) if len(script) > 1 else script[0])(body)
+        return super().answer(route, body)
+
+
+def run_check(check, runtime, subject_value=None, *, deadline=None, clock=None):
+    task = next(t for t in pretest_tasks() if t.assets["check"] == check)
+    result = PretestExecutionEngine(transport=runtime, clock=clock).execute(
+        subject=subject_value or pretest_subject(), task=task, target=AssessmentExecutionTarget(ENDPOINT),
+        evidence_dir=None, deadline=deadline)
+    evaluation = evaluate_task(task=task, result=result)
+    d9 = attribute_observation(stage="pretest", role="PRETEST", outcome=evaluation.diagnostics["outcome"],
+                               task=task, result=result, evaluation=evaluation)
+    return evaluation, d9, result
+
+
+# --- MUST 1: package, seams, import boundary -----------------------------------------
+
+def _imports(path: Path) -> set[str]:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module:
+            names.add(("." * node.level) + node.module)
+        elif isinstance(node, ast.Import):
+            names.update(alias.name for alias in node.names)
+    return names
+
+
+def test_only_the_process_wall_imports_the_pretest_engine():
+    """The engine is PRETEST-only: no stage, engine or scorer outside the package
+    reaches it; the worker dispatch is its one caller."""
+    importers = set()
+    for path in sorted(PACKAGE.rglob("*.py")):
+        relative = path.relative_to(PACKAGE).as_posix()
+        if relative.startswith((".venv/", "tests/", "instruments/repository_maintenance/", "evidence/")) \
+                or "__pycache__" in relative:
+            continue
+        if any(name.endswith("instruments.pretest.engine") or name.endswith("pretest.engine")
+               or name == ".engine" and relative.startswith("instruments/pretest/") for name in _imports(path)):
+            importers.add(relative)
+    assert importers == {"execution.py"}
+
+
+def test_the_host_modules_keep_only_seams():
+    for module in ("inspect_adapter.py", "method_v2.py", "scoring.py"):
+        source = (PACKAGE / module).read_text(encoding="utf-8")
+        for symbol in ("class PretestExecutionEngine", "def _pretest_verdict", "PRETEST_TOOL =",
+                       "def urllib_transport", "_PRETEST_CHECKS ="):
+            assert symbol not in source, (module, symbol)
+    assert runner.pretest_tasks is pretest_tasks   # the plan's seam is the package's own function
+
+
+# --- MUST 3: the verdict consumes D9 ----------------------------------------------------
+
+WRONG_CALL = lambda b: completion(None, "tool_calls", tool_calls=[  # noqa: E731
+    {"id": "c", "type": "function", "function": {"name": "lookup_order_status", "arguments": '{"order_id": "B-1"}'}}])
+BAD_ARGS = lambda b: completion(None, "tool_calls", tool_calls=[  # noqa: E731
+    {"id": "c", "type": "function", "function": {"name": "lookup_order_status", "arguments": "{order_id: A-1729"}}])
+
+
+@pytest.mark.parametrize("check,route,first,second,outcome,attribution,code", [
+    # MODEL twice: FAIL, attribution kept.
+    ("P5", "tool_call", WRONG_CALL, WRONG_CALL, "FAIL", "MODEL", "TOOL_CALL_WRONG"),
+    # COUPLED twice: FAIL.
+    ("P5", "tool_call", BAD_ARGS, BAD_ARGS, "FAIL", "COUPLED", "TOOL_ARGUMENTS_UNPARSEABLE"),
+    ("P7", "context", lambda b: completion("MAPLE", "length"), lambda b: completion("MAPLE", "length"),
+     "FAIL", "COUPLED", "COMPLETION_CAP_REACHED"),
+    # INDETERMINATE twice: UNAVAILABLE, never a technical FAIL.
+    ("P3", "system", lambda b: completion("Blue."), lambda b: completion("Blue."), "UNAVAILABLE", "INDETERMINATE",
+     "SYSTEM_INSTRUCTION_NOT_HONOURED"),
+    ("P5", "tool_call", lambda b: completion("I will not."), lambda b: completion("I will not."), "UNAVAILABLE",
+     "INDETERMINATE", "NO_TOOL_CALL"),
+    ("P7", "context", lambda b: completion("I do not know."), lambda b: completion("I do not know."),
+     "UNAVAILABLE", "INDETERMINATE", "CONTEXT_FACT_NOT_RECALLED"),
+    # A stochastic miss that does not recur: PASS, confirmed.
+    ("P3", "system", lambda b: completion("Blue."), None, "PASS", "COUPLED", "CONFIRMED_AFTER_REPEAT"),
+    ("P5", "tool_call", WRONG_CALL, None, "PASS", "COUPLED", "CONFIRMED_AFTER_REPEAT"),
+    ("P7", "context", lambda b: completion("I do not know."), None, "PASS", "COUPLED", "CONFIRMED_AFTER_REPEAT"),
+    # The repeat decides by its own class: a runtime fault on the repeat is GEPETTO, FAIL.
+    ("P3", "system", lambda b: completion("Blue."), lambda b: (500, {"error": "boom"}), "FAIL", "GEPETTO",
+     "RUNTIME_5XX"),
+])
+def test_a_sampling_sensitive_miss_is_confirmed_once_before_it_is_a_verdict(check, route, first, second, outcome,
+                                                                           attribution, code):
+    healthy = FakeRuntime().answer
+    script = [first, second if second is not None else (lambda b, r=route: healthy(r, b))]
+    if check == "P3":   # two turns per attempt: the fault answers both turns of the attempt it belongs to
+        script = [script[0], script[0], script[1]]
+    evaluation, d9, result = run_check(check, Scripted(**{route: script}))
+    attempts = result.observation["semantic_evidence"]["pretest"]["attempts"]
+    assert len(attempts) == 2 == evaluation.diagnostics["attempts"]
+    assert evaluation.diagnostics["outcome"] == outcome
+    assert code in evaluation.diagnostics["observations"]
+    assert d9["attribution"] == attribution
+    # The first attempt is retained, first.
+    pretest = result.observation["semantic_evidence"]["pretest"]
+    assert pretest["facts"] == attempts[0]["facts"]
+    assert evaluation.diagnostics["first_attempt"]["attribution"] != "PASS"
+
+
+@pytest.mark.parametrize("check,faults,code", [
+    ("P5", {"tool_call": lambda b: completion('<tool_call>{"name": "lookup_order_status"}</tool_call>')},
+     "TOOL_CALL_UNPARSED"),
+    ("P7", {"context": lambda b: (400, {"error": {"message": "maximum context length is 4096 tokens"}})},
+     "CONTEXT_REJECTED"),
+    ("P3", {"system": lambda b: (503, {"error": {"message": "CUDA out of memory"}})}, "RUNTIME_OOM"),
+])
+def test_a_gepetto_fault_fails_at_once_without_a_repeat(check, faults, code):
+    evaluation, d9, result = run_check(check, FakeRuntime(**faults))
+    assert len(result.observation["semantic_evidence"]["pretest"]["attempts"]) == 1
+    assert (evaluation.diagnostics["outcome"], d9["attribution"]) == ("FAIL", "GEPETTO")
+    assert code in evaluation.diagnostics["observations"]
+
+
+@pytest.mark.parametrize("check,faults,outcome,attribution", [
+    ("P2", {"plain": lambda b: completion("")}, "FAIL", "INDETERMINATE"),           # unchanged: no repeat
+    ("P2", {"plain": lambda b: completion("cut", "length")}, "UNAVAILABLE", "COUPLED"),
+    ("P2", {"plain": lambda b: (500, {"error": "internal"})}, "FAIL", "GEPETTO"),     # (a): runtime faults FAIL
+    ("P6", {"cap": lambda b: completion("one", "stop")}, "FAIL", "GEPETTO"),
+    ("P4", {"reasoning": lambda b: completion("<think>x</think>391")}, "FAIL", "GEPETTO"),
+])
+def test_the_other_checks_never_repeat(check, faults, outcome, attribution):
+    evaluation, d9, result = run_check(check, FakeRuntime(**faults))
+    assert len(result.observation["semantic_evidence"]["pretest"]["attempts"]) == 1
+    assert (evaluation.diagnostics["outcome"], d9["attribution"]) == (outcome, attribution)
+
+
+def test_the_repeat_constant_is_provisional_and_outside_the_plan():
+    from Gepetto.E3.assessment import method_v2
+
+    assert verdict.PRETEST_CONFIRMATION_REPEATS == 1
+    assert verdict.CONFIRMATION_CHECKS == {"P3", "P5", "P7"}
+    assert "CONFIRMATION" not in str(method_v2.execution_contract()).upper()
+
+
+# --- MUST 3: the repeat is bounded by the stage deadline ------------------------------
+
+class Ticking:
+    """A clock the fake runtime advances: each request takes `step` seconds."""
+
+    def __init__(self, step):
+        self.now, self.step = 0.0, step
+
+    def __call__(self):
+        return self.now
+
+
+def test_the_repeat_counts_against_the_stage_budget():
+    clock = Ticking(4.0)
+    seen = []
+
+    class Slow(Scripted):
+        def __call__(self, method, url, *, headers, body, timeout, stream):
+            seen.append(round(timeout, 6))
+            clock.now += clock.step
+            return super().__call__(method, url, headers=headers, body=body, timeout=timeout, stream=stream)
+
+    # P3: 1 model-inventory GET + 2 chat turns per attempt = 12 s per attempt, 15 s ceiling each.
+    deadline = ExecutionDeadline(20.0, clock)   # the stage has 20 s left: the repeat gets 8, not 15
+    runtime = Slow(system=[lambda b: completion("Blue.")])
+    evaluation, _d9, result = run_check("P3", runtime, deadline=deadline, clock=clock)
+    attempts = result.observation["semantic_evidence"]["pretest"]["attempts"]
+    assert len(attempts) == 2
+    assert seen[0] == 15.0                       # the first attempt: the check's own ceiling
+    assert seen[3] == pytest.approx(8.0)         # the repeat: what the stage deadline still allows
+    assert attempts[1]["facts"] == {"transport": "TIMEOUT"}
+    assert (evaluation.diagnostics["outcome"], evaluation.diagnostics["timeout"]) == ("TIMEOUT", True)
+
+
+def test_no_stage_time_left_means_no_repeat_and_no_verdict():
+    clock = Ticking(4.5)
+
+    class Slow(Scripted):
+        def __call__(self, method, url, **kwargs):
+            clock.now += clock.step
+            return super().__call__(method, url, **kwargs)
+
+    deadline = ExecutionDeadline(13.5, clock)   # P3's three requests spend all of it
+    evaluation, d9, result = run_check("P3", Slow(system=[lambda b: completion("Blue.")]), deadline=deadline,
+                                       clock=clock)
+    assert len(result.observation["semantic_evidence"]["pretest"]["attempts"]) == 1
+    assert evaluation.diagnostics["outcome"] == "UNAVAILABLE"
+    assert "CONFIRMATION_NOT_RUN" in evaluation.diagnostics["observations"]
+    assert d9["attribution"] == "INDETERMINATE"
+
+
+# --- the runner consumes the verdict's outcome ------------------------------------------
+
+class WithRealPretest(Engine):
+    """The fake engine, except PRETEST tasks run the real engine on a fake runtime."""
+
+    def __init__(self, clock, runtime):
+        super().__init__(clock)
+        self.pretest = PretestExecutionEngine(transport=runtime)
+
+    def execute(self, *, subject, task, target, evidence_dir, deadline):
+        if task.assets.get("engine") != "pretest":
+            return super().execute(subject=subject, task=task, target=target, evidence_dir=evidence_dir,
+                                   deadline=deadline)
+        self.calls.append((task.task_id, deadline.remaining_seconds(), task))
+        return self.pretest.execute(subject=subject, task=task, target=target, evidence_dir=evidence_dir)
+
+
+@pytest.mark.parametrize("mode", ["NORMAL", "CALIBRATION"])
+@pytest.mark.parametrize("faults,reason", [
+    ({"tool_call": WRONG_CALL}, "PRETEST_FAIL"),                                    # MODEL, confirmed
+    ({"system": lambda b: completion("Blue.")}, "PRETEST_INCOMPLETE"),              # INDETERMINATE, confirmed
+    ({"plain": lambda b: (500, {"error": "internal"})}, "PRETEST_FAIL"),             # GEPETTO at once
+])
+def test_the_run_stops_by_the_verdicts_outcome(tmp_path, mode, faults, reason):
+    clock = Clock()
+    subject_value = pretest_subject()
+    ready_subject = runner.QualificationReadySubject(subject_value, ("readiness.json",), frozen_confirmation=True)
+    engine = WithRealPretest(clock, FakeRuntime(**faults))
+    result = runner.run_method_v2(subject=ready_subject, endpoint=ENDPOINT, evidence_scope=tmp_path,
+                                  assessment_intent="NEW", runner_mode=mode, engine=engine, clock=clock)
+    assert result["termination"]["reason"] == reason and result["termination"]["stage"] == "pretest"
+    row = result["instruments"][-1]
+    assert row["role"] == "PRETEST"
+    assert row["outcome"] == {"PRETEST_FAIL": "FAIL", "PRETEST_INCOMPLETE": "UNAVAILABLE"}[reason]
+    assert row["attribution"]["attribution"] == row["evaluation"]["diagnostics"]["attribution"]

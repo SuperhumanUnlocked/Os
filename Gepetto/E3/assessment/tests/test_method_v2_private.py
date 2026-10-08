@@ -14,11 +14,13 @@ from Gepetto.E3.assessment.inspect_adapter import (
     AssessmentExecutionTarget,
     DisposableRepository,
     ExecutionDeadline,
-    PretestExecutionEngine,
-    PretestTransportError,
     _project_tools,
     _semantic_evidence,
     run_repository_oracle,
+)
+from Gepetto.E3.assessment.instruments.pretest.engine import (
+    PretestExecutionEngine,
+    PretestTransportError,
 )
 from Gepetto.E3.assessment.inventory import (
     METHOD_V2_FILE_TOOLS,

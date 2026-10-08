@@ -160,7 +160,7 @@ def _method_worker(connection, payload):
             engine = CatalogExecutionEngine([CatalogTaskSpec(**spec)])
         elif task.assets.get("engine") == "pretest":
             # BL-158 WO-1-C2: protocol-level checks, same wall and deadline.
-            from .inspect_adapter import PretestExecutionEngine
+            from .instruments.pretest.engine import PretestExecutionEngine
             engine = PretestExecutionEngine()
         else:
             engine = InspectExecutionEngine()

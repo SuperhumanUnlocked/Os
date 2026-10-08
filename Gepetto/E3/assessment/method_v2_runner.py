@@ -167,6 +167,9 @@ def _call(*, engine, subject, target, task, role, name, root, expires_at, clock)
             if evaluation.diagnostics.get("timeout"):
                 row["outcome"] = "TIMEOUT"
                 row["termination"] = "ENGINE_TIMEOUT"
+            elif role == "PRETEST":
+                # The PRETEST verdict decides its outcome from D9 (WO-1-C2b).
+                row["outcome"] = evaluation.diagnostics["outcome"]
             elif evaluation.failure_origin in (FailureOrigin.TRANSPORT_RUNTIME, FailureOrigin.HARNESS, FailureOrigin.COMPLETION_CAP):
                 row["outcome"] = "UNAVAILABLE"
             else:

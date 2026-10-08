@@ -119,7 +119,14 @@ Reference stage sum = 2,610 s = 43.5 min (`reference_core_ms`, derived from `_CO
 
 ### PRETEST pack (BL-158 WO-1-C2, concept D3/D8)
 
-Cheap, deterministic technical checks that the bound Subject is viable enough to spend the budget on. Never a qualification, never a launch-parameter search, never a score. One task per check, one observation row each, in this order; the stage PASSes only if every check PASSes, and the first non-PASS check stops the run in every runner mode (`PRETEST_FAIL` / `PRETEST_INCOMPLETE`). Prompts and the one tool schema are fixed, private and repo-owned (`method_v2.pretest_tasks()`, task ids `pretest-p<n>-<name>`, bound by the plan's `pretest` list). They run through `inspect_adapter.PretestExecutionEngine` behind the same process wall and deadline as every task (`execution._method_worker`): the engine speaks the OpenAI-compatible protocol directly, because Inspect normalises away exactly the protocol facts checked here, and it records facts only. The deterministic verdict is `scoring.evaluate_task`'s PRETEST branch. The run-start Subject facts (§8b) are not re-observed; P1 proves liveness and the served model through the preflight's own `_parse_model_inventory` / `_bind_live_model`. Requests carry the Subject's declared sampling (default `max_tokens` 1024).
+Cheap, deterministic technical checks that the bound Subject is viable enough to spend the budget on. Never a qualification, never a launch-parameter search, never a score. One task per check, one observation row each, in this order; the stage PASSes only if every check PASSes, and the first non-PASS check stops the run in every runner mode (`PRETEST_FAIL` / `PRETEST_INCOMPLETE`).
+
+**Package (WO-1-C2b).** The pack is its own instrument package, `Gepetto/E3/assessment/instruments/pretest/` (beside `instruments/repository_maintenance/`):
+- `checks.py`: the fixed, private, repo-owned P1-P9 definitions (`pretest_tasks()`, task ids `pretest-p<n>-<name>`), bound by the plan's `pretest` list;
+- `engine.py`: `PretestExecutionEngine`, the OpenAI-compatible protocol client (streaming/TTFT, error typing), run behind the same process wall and deadline as every task. Inspect normalises away exactly the protocol facts checked here, so the engine speaks the protocol directly and records facts only;
+- `verdict.py`: the deterministic per-attempt rules, the D9-consuming verdict (`evaluate_pretest`) and its attribution (`attribute_pretest`).
+
+The host modules keep seams only: `method_v2._CORE` (the stage) and its import of `pretest_tasks`; `execution._method_worker` (the engine's one caller outside the package, held by `tests/test_pretest.py`); `scoring.evaluate_task` / `attribute_observation` (dispatch to the verdict); and `method_v2_runner._call`, where a PRETEST row takes its outcome from the verdict (`diagnostics.outcome`). No identity names a module: moving the code from `inspect_adapter.py`, `method_v2.py` and `scoring.py` left the plan id, every PRETEST task identity, the inventory ids and the snapshot digests byte-identical. The run-start Subject facts (§8b) are not re-observed; P1 proves liveness and the served model through the preflight's own `_parse_model_inventory` / `_bind_live_model`. Requests carry the Subject's declared sampling (default `max_tokens` 1024).
 
 | Check | Ceiling | Mechanism | PASS rule | Typed observations (FAIL unless marked) |
 |---|---:|---|---|---|
@@ -133,9 +140,19 @@ Cheap, deterministic technical checks that the bound Subject is viable enough to
 | P8 performance | 10 s | one streamed completion (`stream_options.include_usage`) | `stop`/`length` and output observed | `TTFT_UNAVAILABLE`, `OUTPUT_TOKENS_UNAVAILABLE` (both on PASS), `NO_OUTPUT_OBSERVED` |
 | P9 failure sanity | 10 s | one malformed request | a 4xx with a JSON error object | `PROTOCOL_ACCEPTED_INVALID_REQUEST`, `PROTOCOL_ERROR_NOT_JSON` |
 
-- **Every check, runtime faults:** unreachable, timeout, HTTP 5xx, OOM markers and non-JSON bodies are `transport_runtime` with a typed observation (`UNREACHABLE`, `TIMEOUT`, `RUNTIME_5XX`, `RUNTIME_OOM`, `PROTOCOL_INVALID_JSON`): the row is UNAVAILABLE and D9 GEPETTO, never the model.
+- **Every check, runtime faults:** unreachable, HTTP 5xx, OOM markers (whole words) and non-JSON bodies are `transport_runtime` with a typed observation (`UNREACHABLE`, `RUNTIME_5XX`, `RUNTIME_OOM`, `PROTOCOL_INVALID_JSON`): D9 GEPETTO, never the model, and since WO-1-C2b a FAIL (rule below). A deadline is `TIMEOUT`, D9 INDETERMINATE, outcome TIMEOUT.
 - **`runtime_config` failure origin** (new, `records.FailureOrigin.RUNTIME_CONFIG`): the runtime answered but its configuration (served model, template, parsers, stop/length, request validation) did not behave as declared. A FAIL, attributed GEPETTO.
-- **D9 on PRETEST rows** (`scoring._attribute_pretest`): PASS → GEPETTO for P1/P9 (runtime only), COUPLED otherwise; runtime faults and `runtime_config` → GEPETTO; completion cap → COUPLED; `TOOL_CALL_WRONG` → MODEL (the call parsed); `TOOL_ARGUMENTS_UNPARSEABLE` → COUPLED; every other FAIL → INDETERMINATE.
+- **D9 on PRETEST rows** (`verdict._judge`, per attempt): PASS → GEPETTO for P1/P9 (runtime only), COUPLED otherwise; runtime faults and `runtime_config` → GEPETTO; completion cap → COUPLED; `TOOL_CALL_WRONG` → MODEL (the call parsed); `TOOL_ARGUMENTS_UNPARSEABLE` → COUPLED; every other miss → INDETERMINATE.
+- **Verdict rule: the outcome consumes D9** (WO-1-C2b, PL ruling D3/D9/D16), so a stochastic model miss never reads as technical non-viability:
+
+| Attempt result | P3 / P5 / P7 (sampling-sensitive) | P1 / P2 / P4 / P6 / P8 / P9 |
+|---|---|---|
+| PASS | PASS | PASS |
+| GEPETTO (runtime_config, protocol, 5xx/OOM, unreachable) | FAIL at once, no repeat; the stage stops (`PRETEST_FAIL`) | FAIL, stop |
+| MODEL / COUPLED / INDETERMINATE | one confirmation repeat inside the stage deadline, then: PASS → PASS + `CONFIRMED_AFTER_REPEAT`; GEPETTO, MODEL or COUPLED → FAIL (attribution kept); INDETERMINATE → UNAVAILABLE (`PRETEST_INCOMPLETE`); no stage time left → UNAVAILABLE + `CONFIRMATION_NOT_RUN` | unchanged, no repeat: a completion cap is UNAVAILABLE, any other miss FAIL |
+| deadline | TIMEOUT, never repeated (a budget fact, not a stochastic miss) | TIMEOUT |
+
+  The repeat runs in the engine (`verdict.needs_confirmation`), gets the check's own ceiling bounded by what the stage deadline still allows, and counts against the stage budget. Both attempts are recorded in order (`pretest.attempts`); the first is retained as `pretest.facts`, and `diagnostics.first_attempt` names its class. **`PRETEST_CONFIRMATION_REPEATS = 1` is provisional**: the final count is an AP-2/AP-5 calibration output. It is deliberately not in the plan contract, so calibrating it moves no identity.
 - **Performance (P8)** is harvested once with today's metrics keys (`wall_seconds`, token counts, `throughput_tokens_per_second` = output tokens / decode time after the first token); TTFT is a P8 fact (`ttft_seconds`), not yet a metrics key (WO-1-D).
 
 Normal path excludes GPQA, TruthfulQA, standalone operational anchor, blanket draws and dedicated GPQA TTCR. Those remain legacy/deep-dive material only when explicitly decision-relevant.

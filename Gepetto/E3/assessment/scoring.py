@@ -605,8 +605,11 @@ def evaluate_task(*, task: AssessmentTask, result: AssessmentResult) -> TaskEval
     if result.task_identity != task.task_identity:
         raise AssessmentEvaluationError("result is not bound to the supplied task")
     if task.assets.get("engine") == "pretest":
-        # Its own rules: a capped reply is a P6 expectation, not a completion-cap failure.
-        return _evaluate_pretest(task, result)
+        # The PRETEST package's own verdict: a capped P6 reply is an expectation,
+        # not a completion-cap failure, and the outcome consumes D9 (WO-1-C2b).
+        from .instruments.pretest.verdict import evaluate_pretest
+
+        return evaluate_pretest(task, result)
     scorer = _SCORERS.get(task.task_id) or _METHOD_V2_SCORERS.get(task.task_id)
     if scorer is None:
         raise AssessmentEvaluationError(f"no deterministic V1 scorer for {task.task_id}")
@@ -804,7 +807,9 @@ def attribute_observation(
         return verdict("INDETERMINATE", "no_evaluation")
     origin = evaluation.failure_origin
     if role == "PRETEST":
-        return _attribute_pretest(task, evaluation, verdict)
+        from .instruments.pretest.verdict import attribute_pretest
+
+        return attribute_pretest(task, evaluation, verdict)
     if evaluation.diagnostics.get("timeout"):
         return verdict("INDETERMINATE", "timeout", origin)
     if origin in (FailureOrigin.HARNESS, FailureOrigin.TRANSPORT_RUNTIME, FailureOrigin.RUNTIME_CONFIG):
@@ -817,218 +822,3 @@ def attribute_observation(
     if good:
         return verdict("MODEL", "known_good_path", origin, **evidence)
     return verdict("INDETERMINATE", "path_not_known_good", origin, **evidence)
-
-
-# ---------------------------------------------------------------------------
-# PRETEST (BL-158 AP-1, WO-1-C2)
-# ---------------------------------------------------------------------------
-#
-# Deterministic rules over the protocol facts `PretestExecutionEngine` records:
-# no judge, no sampling threshold, no score. A check is PASS or FAIL with typed
-# observations; a runtime that could not answer is a semantic failure
-# (transport_runtime), which the runner reports as UNAVAILABLE. Typed
-# observations that are not failures (`EMPTY_COMPLETION_UNDER_CAP`, F161-t;
-# `TTFT_UNAVAILABLE`; `VERSION_ENDPOINT_ABSENT`; `REASONING_NOT_EXERCISED`;
-# `OUTPUT_TOKENS_UNAVAILABLE`) ride along on a PASS and are never a scored 0.
-
-#: Checks that touch only the runtime (no generation): a PASS is the runtime's.
-_PRETEST_RUNTIME_ONLY = frozenset({"P1", "P9"})
-#: FAIL observations whose attribution is not the default INDETERMINATE.
-#: RUNTIME_CONFIG observations are GEPETTO through their origin.
-_PRETEST_ATTRIBUTION = {
-    "TOOL_CALL_WRONG": "MODEL",                # a parsed call: the parser worked, the model chose wrong
-    "TOOL_ARGUMENTS_UNPARSEABLE": "COUPLED",   # the model's syntax and the parser's acceptance together
-}
-
-
-def _reply_failure(reply: Mapping[str, Any], *, expect: str = "stop") -> tuple[str, FailureOrigin] | None:
-    """The shared verdict on one chat reply: rejected, capped or wrong finish."""
-    if not isinstance(reply, Mapping):
-        return "REPLY_MISSING", FailureOrigin.HARNESS
-    if reply.get("rejected"):
-        return "REQUEST_REJECTED", FailureOrigin.RUNTIME_CONFIG
-    finish = reply.get("finish_reason")
-    if finish == expect:
-        return None
-    if finish == "length":
-        return "COMPLETION_CAP_REACHED", FailureOrigin.COMPLETION_CAP
-    return "UNEXPECTED_FINISH_REASON", FailureOrigin.RUNTIME_CONFIG
-
-
-def _pretest_verdict(task: AssessmentTask, facts: Mapping[str, Any]) -> tuple[bool, list[str], FailureOrigin | None]:
-    """`(passed, typed observations, failure origin)` for one check's facts."""
-    check = task.assets["check"]
-    expected = task.expected or {}
-    notes: list[str] = []
-
-    def fail(code: str, origin: FailureOrigin) -> tuple[bool, list[str], FailureOrigin]:
-        return False, notes + [code], origin
-
-    if "binding_error" in facts and check != "P1":
-        return fail("SERVED_MODEL_MISMATCH", FailureOrigin.RUNTIME_CONFIG)
-    if check == "P1":
-        if facts.get("version_endpoint") == "ABSENT":
-            notes.append("VERSION_ENDPOINT_ABSENT")
-        elif facts.get("version_endpoint") != "ANSWERED":
-            return fail("VERSION_ENDPOINT_REJECTED", FailureOrigin.RUNTIME_CONFIG)
-        if not facts.get("bound_model"):
-            return fail("SERVED_MODEL_MISMATCH", FailureOrigin.RUNTIME_CONFIG)
-        return True, notes, None
-    if check == "P2":
-        reply = facts.get("reply")
-        failed = _reply_failure(reply)
-        if failed:
-            return fail(*failed)
-        if not str(reply.get("content") or "").strip():
-            return fail("EMPTY_CONTENT_AT_STOP", FailureOrigin.MODEL)
-        return True, notes, None
-    if check == "P3":
-        replies = facts.get("replies") or []
-        for reply in replies:
-            failed = _reply_failure(reply)
-            if failed:
-                return fail(*failed)
-        if len(replies) != expected.get("turns") or any(
-                expected["token"] not in str(reply.get("content") or "") for reply in replies):
-            return fail("SYSTEM_INSTRUCTION_NOT_HONOURED", FailureOrigin.MODEL)
-        return True, notes, None
-    if check == "P4":
-        reply = facts.get("reply")
-        failed = _reply_failure(reply)
-        if failed:
-            return fail(*failed)
-        content = str(reply.get("content") or "")
-        if any(marker in content for marker in expected.get("leak_markers", ())):
-            return fail("REASONING_LEAKED", FailureOrigin.RUNTIME_CONFIG)
-        if facts.get("declared"):
-            if not reply.get("reasoning_field"):
-                notes.append("REASONING_NOT_EXERCISED")
-        elif reply.get("reasoning_field"):
-            return fail("UNDECLARED_REASONING_FIELD", FailureOrigin.RUNTIME_CONFIG)
-        return True, notes, None
-    if check == "P5":
-        if not facts.get("declared"):
-            return fail("TOOL_PARSER_UNDECLARED", FailureOrigin.RUNTIME_CONFIG)
-        first = facts.get("first")
-        if not isinstance(first, Mapping) or first.get("rejected"):
-            return fail("REQUEST_REJECTED", FailureOrigin.RUNTIME_CONFIG)
-        calls = first.get("tool_calls") or []
-        if not calls:
-            content = str(first.get("content") or "")
-            if any(marker in content for marker in expected.get("syntax_markers", ())):
-                return fail("TOOL_CALL_UNPARSED", FailureOrigin.RUNTIME_CONFIG)
-            if first.get("finish_reason") == "length":
-                return fail("COMPLETION_CAP_REACHED", FailureOrigin.COMPLETION_CAP)
-            return fail("NO_TOOL_CALL", FailureOrigin.MODEL)
-        if first.get("finish_reason") != expected["first_finish_reason"]:
-            return fail("FINISH_REASON_NOT_TOOL_CALLS", FailureOrigin.RUNTIME_CONFIG)
-        call = calls[0]
-        try:
-            arguments = json.loads(call.get("arguments") or "") if isinstance(call.get("arguments"), str) \
-                else call.get("arguments")
-        except ValueError:
-            arguments = None
-        if not isinstance(arguments, Mapping):
-            return fail("TOOL_ARGUMENTS_UNPARSEABLE", FailureOrigin.MODEL)
-        if call.get("name") != expected["tool"] or dict(arguments) != dict(expected["arguments"]):
-            return fail("TOOL_CALL_WRONG", FailureOrigin.MODEL)
-        final = facts.get("final")
-        failed = _reply_failure(final, expect=expected["final_finish_reason"])
-        if failed:
-            return fail(*failed)
-        if expected["final_contains"] not in str(final.get("content") or "").lower():
-            return fail("TOOL_RESULT_NOT_USED", FailureOrigin.MODEL)
-        return True, notes, None
-    if check == "P6":
-        stop, cap = facts.get("stop"), facts.get("cap")
-        failed = _reply_failure(stop, expect=expected["stop"]["finish_reason"])
-        if failed:
-            return fail(*failed)
-        absent = expected["stop"]["absent"]
-        if absent in str(stop.get("content") or "") or absent in str(stop.get("reasoning") or ""):
-            return fail("STOP_NOT_HONOURED", FailureOrigin.RUNTIME_CONFIG)
-        if not isinstance(cap, Mapping) or cap.get("rejected"):
-            return fail("REQUEST_REJECTED", FailureOrigin.RUNTIME_CONFIG)
-        if cap.get("finish_reason") != expected["cap"]["finish_reason"]:
-            return fail("CAP_NOT_ENFORCED", FailureOrigin.RUNTIME_CONFIG)
-        if not str(cap.get("content") or "").strip():
-            notes.append("EMPTY_COMPLETION_UNDER_CAP")   # F161-t: an observation, never a scored 0
-        return True, notes, None
-    if check == "P7":
-        reply = facts.get("reply")
-        if isinstance(reply, Mapping) and reply.get("rejected"):
-            return fail("CONTEXT_REJECTED", FailureOrigin.RUNTIME_CONFIG)
-        failed = _reply_failure(reply)
-        if failed:
-            return fail(*failed)
-        if expected["contains"] not in str(reply.get("content") or ""):
-            return fail("CONTEXT_FACT_NOT_RECALLED", FailureOrigin.MODEL)
-        return True, notes, None
-    if check == "P8":
-        if facts.get("rejected"):
-            return fail("REQUEST_REJECTED", FailureOrigin.RUNTIME_CONFIG)
-        if facts.get("finish_reason") not in expected["finish_reason"]:
-            return fail("UNEXPECTED_FINISH_REASON", FailureOrigin.RUNTIME_CONFIG)
-        if facts.get("ttft_seconds") is None:
-            notes.append("TTFT_UNAVAILABLE")
-        if facts.get("output_tokens") is None:
-            notes.append("OUTPUT_TOKENS_UNAVAILABLE")
-        if not facts.get("output_tokens") and not str(facts.get("content") or "").strip():
-            return fail("NO_OUTPUT_OBSERVED", FailureOrigin.RUNTIME_CONFIG)
-        return True, notes, None
-    if check == "P9":
-        status = facts.get("status")
-        if not isinstance(status, int) or not 400 <= status < 500:
-            return fail("PROTOCOL_ACCEPTED_INVALID_REQUEST", FailureOrigin.RUNTIME_CONFIG)
-        if not facts.get("error_object"):
-            return fail("PROTOCOL_ERROR_NOT_JSON", FailureOrigin.RUNTIME_CONFIG)
-        return True, notes, None
-    raise AssessmentEvaluationError(f"unknown PRETEST check {check!r}")
-
-
-def _evaluate_pretest(task: AssessmentTask, result: AssessmentResult) -> TaskEvaluation:
-    semantic = _semantic(result)
-    pretest = semantic.get("pretest")
-    if not isinstance(pretest, Mapping) or pretest.get("check") != task.assets.get("check"):
-        raise AssessmentEvaluationError("PRETEST result lacks its check's facts")
-    facts = pretest.get("facts") or {}
-    check = task.assets["check"]
-    failure = semantic.get("failure")
-    if failure is not None:
-        if not isinstance(failure, Mapping) or failure.get("origin") not in {
-                FailureOrigin.TRANSPORT_RUNTIME.value, FailureOrigin.HARNESS.value}:
-            raise AssessmentEvaluationError("semantic failure taxonomy is malformed")
-        return TaskEvaluation.create(
-            subject_identity=result.subject_identity, task_identity=task.task_identity,
-            result_identity=result.result_identity, status=EvaluationStatus.FAIL,
-            failure_origin=FailureOrigin(failure["origin"]),
-            diagnostics={"check": check, "observations": [facts.get("transport") or "TRANSPORT_FAILURE"],
-                         "execution_failure": True, "message": failure.get("message"),
-                         "timeout": bool(failure.get("timeout"))})
-    passed, notes, origin = _pretest_verdict(task, facts)
-    return TaskEvaluation.create(
-        subject_identity=result.subject_identity, task_identity=task.task_identity,
-        result_identity=result.result_identity,
-        status=EvaluationStatus.PASS if passed else EvaluationStatus.FAIL,
-        failure_origin=None if passed else origin,
-        diagnostics={"check": check, "observations": notes})
-
-
-def _attribute_pretest(task: AssessmentTask, evaluation: TaskEvaluation, verdict) -> dict[str, Any]:
-    """D9 for a PRETEST row. Runtime-side facts are GEPETTO, never model inability."""
-    check = task.assets["check"]
-    notes = list(evaluation.diagnostics.get("observations") or ())
-    origin = evaluation.failure_origin
-    if evaluation.diagnostics.get("timeout"):
-        return verdict("INDETERMINATE", "timeout", origin, check=check, observations=notes)
-    if evaluation.status is EvaluationStatus.PASS:
-        # P1/P9 exercise only the runtime; every other check, runtime and model together.
-        owner = "GEPETTO" if check in _PRETEST_RUNTIME_ONLY else "COUPLED"
-        return verdict(owner, "pretest_pass", None, check=check, observations=notes)
-    if origin in (FailureOrigin.HARNESS, FailureOrigin.TRANSPORT_RUNTIME, FailureOrigin.RUNTIME_CONFIG):
-        return verdict("GEPETTO", "gepetto_origin", origin, check=check, observations=notes)
-    if origin is FailureOrigin.COMPLETION_CAP:
-        return verdict("COUPLED", "completion_cap", origin, check=check, observations=notes)
-    attribution = next((_PRETEST_ATTRIBUTION[code] for code in notes if code in _PRETEST_ATTRIBUTION),
-                       "INDETERMINATE")
-    return verdict(attribution, "pretest_observation", origin, check=check, observations=notes)
