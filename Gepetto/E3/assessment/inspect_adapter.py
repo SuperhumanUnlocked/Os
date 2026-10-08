@@ -8,7 +8,6 @@ import json
 import math
 import os
 import subprocess
-import sys
 import tempfile
 from importlib.metadata import version
 from pathlib import Path
@@ -39,6 +38,7 @@ from .execution import (
     AssessmentRecovery,
     ExecutionDeadline,
 )
+from .oracle_runtime import OracleRuntime, resolve_oracle_runtime
 from .records import FailureOrigin
 
 _ENGINE_NAME = "inspect_ai"
@@ -239,6 +239,11 @@ def _models_url(endpoint: str) -> str:
     if parts.query or parts.fragment:
         raise AssessmentExecutionError(
             "execution target endpoint must not contain query or fragment data"
+        )
+    if parts.username is not None or parts.password is not None:
+        # F158-09: credentials travel in the key header, never in a URL that is persisted.
+        raise AssessmentExecutionError(
+            "execution target endpoint must not contain userinfo (credentials in the URL)"
         )
     return endpoint.rstrip("/") + "/models"
 
@@ -446,9 +451,10 @@ def _project_tools(task: AssessmentTask, execution=None) -> list[ToolDef]:
     return [inert_tool(name) for name in names]
 
 
-def _task_solver(task: AssessmentTask, deadline: ExecutionDeadline | None = None) -> Any:
+def _task_solver(task: AssessmentTask, deadline: ExecutionDeadline | None = None,
+                 oracle: OracleRuntime | None = None) -> Any:
     if task.assets.get("tool_mode") in {"governance_v2", "maintenance_v2"}:
-        return _method_v2_solver(task, deadline)
+        return _method_v2_solver(task, deadline, oracle)
     tools = _project_tools(task)
     if not tools:
         return generate()
@@ -545,25 +551,23 @@ class DisposableRepository:
         return data
 
 
-def run_repository_oracle(files: Mapping[str, str]) -> dict[str, Any]:
+def run_repository_oracle(files: Mapping[str, str], runtime: OracleRuntime | None = None) -> dict[str, Any]:
     """Fixed trusted launcher; candidate data travels only through JSON stdin.
 
     There is deliberately no host-Python candidate execution fallback.
     Windows delegates ONLY the assessor sandbox driver to the authorized WSL
     runtime. The driver requires Docker and executes candidate code there.
+    Where that runtime is, is configuration (`oracle_runtime`, BL-158 WO-1-D2):
+    the run's resolved `runtime`, or the resolver for a direct caller.
     """
     from .inventory import METHOD_V2_FIXTURE
+    runtime = runtime if runtime is not None else resolve_oracle_runtime()
     driver = (METHOD_V2_FIXTURE / "sandbox_oracle.py").resolve()
     if os.name == "nt":
         linux_driver = "/mnt/" + driver.drive[0].lower() + driver.as_posix()[2:]
-        argv = ["wsl.exe", "-d", "Ubuntu-24.04", "--",
-                # BL-158 WO-1-R: same Inspect as the assessment world. The venv mirrors
-                # bl151-inspect-0.3.263 (system Python 3.12, `venv --without-pip`,
-                # get-pip, its pip freeze with inspect_ai raised); the old one is kept.
-                "/home/gepetto/.local/share/gepetto-assessment/bl158-inspect-0.3.277/bin/python",
-                "-B", linux_driver]
+        argv = runtime.command("-B", linux_driver)
     else:
-        argv = [sys.executable, "-B", str(driver)]
+        argv = runtime.command("-B", str(driver))
     completed = subprocess.run(argv, input=json.dumps(dict(files)), capture_output=True,
                                text=True, encoding="utf-8", timeout=150, check=False)
     if completed.returncode:
@@ -576,7 +580,8 @@ def run_repository_oracle(files: Mapping[str, str]) -> dict[str, Any]:
 
 
 @solver
-def _method_v2_solver(task: AssessmentTask, deadline: ExecutionDeadline | None = None):
+def _method_v2_solver(task: AssessmentTask, deadline: ExecutionDeadline | None = None,
+                      oracle: OracleRuntime | None = None):
     async def solve(state, generate):
         from inspect_ai.model import ChatMessageSystem, ChatMessageUser
         envelope = _plain(task.assets["envelope"])
@@ -598,7 +603,7 @@ def _method_v2_solver(task: AssessmentTask, deadline: ExecutionDeadline | None =
             report = {"finished": finished, "violations": repository.violations,
                       "task_identity": task.task_identity}
             if task.assets["tool_mode"] == "maintenance_v2":
-                report["oracle"] = await asyncio.to_thread(run_repository_oracle, repository.files())
+                report["oracle"] = await asyncio.to_thread(run_repository_oracle, repository.files(), oracle)
             state.metadata["method_v2_assessor"] = report
             state.completed = True
             return state
@@ -765,6 +770,7 @@ class InspectExecutionEngine:
         self,
         *,
         generation_timeout_seconds: int = V1_GENERATION_TIMEOUT_SECONDS,
+        oracle_runtime: OracleRuntime | None = None,
     ) -> None:
         if (
             isinstance(generation_timeout_seconds, bool)
@@ -775,6 +781,8 @@ class InspectExecutionEngine:
                 "engine.generation_timeout_seconds must be a positive integer"
             )
         self._generation_timeout_seconds = generation_timeout_seconds
+        #: The run's resolved oracle runtime (WO-1-D2); None resolves at use.
+        self._oracle_runtime = oracle_runtime
 
     @property
     def generation_timeout_seconds(self) -> int:
@@ -965,7 +973,7 @@ class InspectExecutionEngine:
                 ),
                 model=model,
                 config=config,
-                solver=_task_solver(task, deadline) if deadline else _task_solver(task),
+                solver=_task_solver(task, deadline, self._oracle_runtime),
                 name=task.task_id,
                 version=task.task_version,
                 **({"message_limit": task.assets["message_limit"]} if ap2 else {}),

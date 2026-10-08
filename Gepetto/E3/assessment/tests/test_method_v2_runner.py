@@ -11,14 +11,23 @@ from Gepetto.E3.assessment.contracts import AssessmentResult, ContractError
 from Gepetto.E3.assessment.execution import AssessmentExecutionError, ExecutionDeadline
 from Gepetto.E3.assessment.tests.test_metrics import subject
 
+#: What the faked oracle probe reports: the configured default, at the world's Inspect.
+ORACLE_FACT = {"value": {"interpreter": runner.resolve_oracle_runtime({}).python, "python_version": "3.12.3",
+                         "inspect_ai_version": runner._distribution_version("inspect-ai")},
+               "source": "wsl.exe -d Ubuntu-24.04 -- <python> -c <probe>",
+               "declared": runner.resolve_oracle_runtime({}).python}
+
 
 @pytest.fixture(autouse=True)
 def offline_subject_probe(monkeypatch):
-    """No Subject server exists in tests: the run-start probe fails, as a reason."""
+    """No Subject server and no WSL oracle exist in tests: the run-start Subject
+    probe fails, as a reason, and the oracle probe answers `ORACLE_FACT` without
+    calling `wsl.exe` (BL-158 WO-1-D2)."""
     def offline(url, **kwargs):
         raise OSError(f"offline test: {url}")
 
     monkeypatch.setattr(subject_probe, "_get_json", offline)
+    monkeypatch.setattr(runner, "probe_oracle_runtime", lambda runtime: dict(ORACLE_FACT))
 
 
 class Clock:
@@ -549,3 +558,61 @@ def test_the_worker_runs_a_pretest_check_through_the_pretest_engine(tmp_path):
     assert semantic["pretest"]["check"] == "P1"
     assert semantic["pretest"]["facts"] == {"transport": "UNREACHABLE"}
     assert semantic["failure"]["origin"] == "transport_runtime"
+
+
+# --- the oracle runtime fact and the version guard (BL-158 WO-1-D2) ------------------
+
+def scope_snapshot(tmp_path):
+    return json.loads((tmp_path / summary.SNAPSHOT_NAME).read_text(encoding="utf-8"))
+
+
+def test_the_run_start_snapshot_records_the_oracle_runtime(tmp_path):
+    result, _ = run(tmp_path)
+    fact = scope_snapshot(tmp_path)["oracle_runtime"]
+    assert fact == {"status": "OBSERVED", "value": ORACLE_FACT["value"], "source": ORACLE_FACT["source"],
+                    "declared": ORACLE_FACT["declared"], "equal_to_declared": True}
+    assert result["role_qualification"] == "QUALIFIED"
+
+
+def test_an_oracle_probe_that_fails_is_its_reason_and_no_mismatch(tmp_path, monkeypatch):
+    def broken(runtime):
+        raise OSError("wsl.exe not found")
+
+    monkeypatch.setattr(runner, "probe_oracle_runtime", broken)
+    result, engine = run(tmp_path)
+    assert scope_snapshot(tmp_path)["oracle_runtime"] == {
+        "status": "UNKNOWN", "reason": "oracle probe failed: OSError: wsl.exe not found"}
+    assert "v2-repository-maintenance" in [call[0] for call in engine.calls]
+    assert result["role_qualification"] == "QUALIFIED"
+
+
+@pytest.mark.parametrize("mode", ["NORMAL", "CALIBRATION"])
+def test_a_foreign_oracle_inspect_makes_qualification_unavailable_never_fail(tmp_path, monkeypatch, mode):
+    foreign = ORACLE_FACT | {"value": ORACLE_FACT["value"] | {"inspect_ai_version": "0.3.263"}}
+    monkeypatch.setattr(runner, "probe_oracle_runtime", lambda runtime: foreign)
+    result, engine = run_mode(tmp_path, mode)
+    assert "v2-repository-maintenance" not in [call[0] for call in engine.calls], "the oracle never ran"
+    row = next(r for r in result["instruments"] if r["role"] == "QUALIFICATION")
+    world = runner._distribution_version("inspect-ai")
+    assert (row["outcome"], row["error_type"], row["failure_origin"]) == (
+        "UNAVAILABLE", "OracleVersionMismatch", "harness")
+    assert (row["attribution"]["attribution"], row["attribution"]["basis"]) == (
+        "GEPETTO", {"rule": "gepetto_exception", "error_type": "OracleVersionMismatch"})
+    assert row["error_message"] == f"oracle inspect_ai 0.3.263 differs from the assessment world's {world}"
+    # Every other stage ran; the missing verdict leaves the role INCOMPLETE, never NOT_QUALIFIED.
+    assert result["role_qualification"] == "INCOMPLETE"
+    assert result["workload_suitability"] == "PASS"
+
+
+@pytest.mark.parametrize("endpoint,agent", [
+    ("http://user:secret@endpoint/v1", None),
+    ("http://token@endpoint/v1", None),
+    ("http://endpoint/v1", runner.DeviceAgentTarget("http://user:secret@spark:8080", "vllm-qwen")),
+])
+def test_a_url_with_userinfo_is_refused_before_anything_is_written(tmp_path, endpoint, agent):
+    """F158-09: credentials never reach a persisted URL."""
+    clock = Clock()
+    with pytest.raises(ContractError, match="must not contain userinfo"):
+        runner.run_method_v2(subject=ready(), endpoint=endpoint, evidence_scope=tmp_path / "scope",
+                             assessment_intent="NEW", engine=Engine(clock), clock=clock, device_agent=agent)
+    assert not (tmp_path / "scope").exists()

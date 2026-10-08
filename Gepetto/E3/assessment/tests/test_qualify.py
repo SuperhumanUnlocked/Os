@@ -183,3 +183,41 @@ def test_a_calibration_run_is_published_and_never_rulable(tmp_path, store, calls
                        ruled_on="2026-10-08T12:00:00+00:00", method_plan_identity=stored["method_plan_identity"])
     with sqlite3.connect(store) as conn:
         assert conn.execute("SELECT COUNT(*) FROM adoption_rulings").fetchone()[0] == 0
+
+
+# --- WO-1-D2: userinfo and the oracle configuration are usage, before anything runs ---
+
+@pytest.mark.parametrize("option,value", [
+    ("--endpoint", "http://user:secret@spark:8000/v1"),
+    ("--agent-url", "http://token@spark:8080"),
+])
+def test_a_url_with_userinfo_is_usage_and_persists_nothing(tmp_path, store, calls, capsys, option, value):
+    args = ["--db", str(store), "qualify", "--subject", str(subject_file(tmp_path)),
+            "--endpoint", "http://spark:8000/v1", "--scope", str(tmp_path / "scope"), "--intent", "NEW",
+            "--workload", "vllm-qwen", "--agent-url", "http://spark:8080"]
+    args[args.index(option) + 1] = value
+    assert cli.main(args) == cli.EXIT_USAGE
+    assert "must not contain userinfo" in capsys.readouterr().err
+    assert calls == [] and not (tmp_path / "scope").exists()
+    with sqlite3.connect(store) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM qualification_runs").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("variable,value", [
+    ("GEPETTO_ASSESSMENT_ORACLE_PYTHON", "relative/bin/python"),
+    ("GEPETTO_ASSESSMENT_ORACLE_PYTHON", "C:\\venv\\python.exe"),
+    ("GEPETTO_ASSESSMENT_ORACLE_DISTRO", "Ubuntu 24.04; rm"),
+])
+def test_an_invalid_oracle_configuration_is_usage_and_runs_nothing(tmp_path, store, calls, monkeypatch, capsys,
+                                                                   variable, value):
+    monkeypatch.setenv(variable, value)
+    assert qualify(tmp_path, store) == cli.EXIT_USAGE
+    assert variable in capsys.readouterr().err
+    assert calls == [] and not (tmp_path / "scope").exists()
+
+
+def test_qualify_resolves_the_oracle_once_and_passes_it_to_the_run(tmp_path, store, calls, monkeypatch):
+    monkeypatch.setenv("GEPETTO_ASSESSMENT_ORACLE_PYTHON", "/opt/oracle/bin/python")
+    monkeypatch.setenv("GEPETTO_ASSESSMENT_ORACLE_DISTRO", "Debian")
+    assert qualify(tmp_path, store) == cli.EXIT_OK
+    assert calls[0]["oracle"] == runner.OracleRuntime("/opt/oracle/bin/python", "Debian")

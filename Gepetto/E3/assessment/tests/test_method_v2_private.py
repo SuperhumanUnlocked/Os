@@ -263,7 +263,7 @@ def test_oracle_launcher_has_no_candidate_host_execution(monkeypatch):
 def test_solver_hard_turn_boundary_without_model(monkeypatch, endless, index, limit):
     import Gepetto.E3.assessment.inspect_adapter as adapter
     task = method_v2_private_tasks()[index]
-    monkeypatch.setattr(adapter, "run_repository_oracle", lambda files: {"passed": True})
+    monkeypatch.setattr(adapter, "run_repository_oracle", lambda files, runtime=None: {"passed": True})
     state = SimpleNamespace(messages=[], tools=[], metadata={}, completed=False)
     turns = []
     async def generate(state, **kwargs):
@@ -656,7 +656,7 @@ def test_typed_observations_ride_along_on_a_pass(check, faults, note):
     (fault(503, {"error": {"message": "CUDA out of memory. Tried to allocate 2 GiB"}}), "RUNTIME_OOM"),
     (fault(200, b"<html>not json</html>"), "PROTOCOL_INVALID_JSON"),
 ])
-def test_a_broken_runtime_is_unavailable_and_never_the_model(answer, code):
+def test_a_broken_runtime_fails_its_check_as_gepetto_never_the_model(answer, code):
     """P9's rule for every check: 5xx, OOM and protocol breakage are the runtime's."""
     outcome, evaluation, verdict, result = pretest("P2", FakeRuntime(plain=answer))
     # Since WO-1-C2b a runtime fault FAILs the check (GEPETTO); it is still never the model.

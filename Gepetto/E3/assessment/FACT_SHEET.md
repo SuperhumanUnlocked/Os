@@ -301,7 +301,7 @@ Exactly one authoritative file per completed Method-v2 run:
 Write is atomic. Human/stdout rendering is derived only.
 
 Beside it, written atomically at run start before the first engine call:
-`<evidence_scope>/instrument_snapshot.json`. This is the provenance snapshot payload (§8a), including the run-start Subject facts (§8b). Neither the summary shape nor the `run_method_v2` return value changes.
+`<evidence_scope>/instrument_snapshot.json`. This is the provenance snapshot payload (§8a), including the run-start Subject facts and the oracle runtime (§8b). Neither the summary shape nor the `run_method_v2` return value changes.
 
 Summary includes:
 
@@ -362,7 +362,7 @@ The summary carries no EC projection: placement is operator input at adoption, s
 | Entry | Contract |
 |---|---|
 | `python -m Gepetto.E3.assessment.assessment_db_cli {status,migrate,snapshot} [--db PATH]` | `status`: integrity, then foreign keys, then version; it never writes. Exit 0 only when OK. `migrate`: snapshots an existing DB first (`<db dir>/snapshots/*.pre_migration.snapshot.db`). `snapshot`: a verified `VACUUM INTO` copy. |
-| `python -m Gepetto.E3.assessment.assessment_db_cli qualify --subject FILE --endpoint URL --scope DIR --intent NEW\|UPDATE [--runner-mode NORMAL\|CALIBRATION] [--agent-url URL --workload NAME] [--api-key-env VAR] [--db PATH]` | **The operator entry** (BL-157 AP-2). It reads the Subject file and refuses an unusable store **before** running. It then runs `run_method_v2` (the device agent is passed for the run-start probe, §8b) and publishes the terminated scope. Prints `{outcome, run_identity, qualification_identity, assessment_intent, runner_mode, workload_suitability, role_qualification, termination}`. Exit codes: 0 recorded or already recorded (any qualification outcome); 1 refused (store or publish; the scope is kept for `publish`); 2 usage (arguments, Subject file, unset key variable, or `--intent UPDATE`, refused before the Subject file is read: `UPDATE_NOT_ENABLED_BEFORE_METHOD_FREEZE`); 3 the run did not terminate, so nothing is published. |
+| `python -m Gepetto.E3.assessment.assessment_db_cli qualify --subject FILE --endpoint URL --scope DIR --intent NEW\|UPDATE [--runner-mode NORMAL\|CALIBRATION] [--agent-url URL --workload NAME] [--api-key-env VAR] [--db PATH]` | **The operator entry** (BL-157 AP-2). It reads the Subject file and refuses an unusable store **before** running. It then runs `run_method_v2` (the device agent is passed for the run-start probe, §8b) and publishes the terminated scope. Prints `{outcome, run_identity, qualification_identity, assessment_intent, runner_mode, workload_suitability, role_qualification, termination}`. Exit codes: 0 recorded or already recorded (any qualification outcome); 1 refused (store or publish; the scope is kept for `publish`); 2 usage (arguments, an `--endpoint`/`--agent-url` with userinfo, an invalid `GEPETTO_ASSESSMENT_ORACLE_*` value (§12), Subject file, unset key variable, or `--intent UPDATE`, refused before the Subject file is read: `UPDATE_NOT_ENABLED_BEFORE_METHOD_FREEZE`); 3 the run did not terminate, so nothing is published. |
 | `python -m Gepetto.E3.assessment.assessment_db_cli rule --run RUN --by NAME --rationale TEXT [--db PATH]` | Records an `AdoptionRuling` for one recorded run (§8c). Prints `{outcome, run_identity, <ruling fields>}`. Exit 0 recorded; 1 refused (store not OK; run absent, not current or not qualifying); 2 usage (empty `--by`, multi-line `--rationale`). `--db` is accepted before or after the command, for every command. |
 | `python -m Gepetto.E3.assessment.assessment_db_cli ledger (--run RUN \| --subject SUBJECT) [--json] [--db PATH]` | **Read-only** cost/evidence ledger (`ledger.py`, BL-158 WO-1-D1): per observation instrument · task · role · outcome · disposition · D9 · wall · tokens in/out/reasoning · tokens/s + kind · TTFT · finish · deadline · observed wall · scorer wall, then a run footer (counts per outcome and D9, totals with the number of n/a rows). Derived from the store only (`read_run`, `run_identities_for_subject`); never writes; **non-authoritative** -- a projection, not an evidence artefact. Exit 0 found; 1 no recorded run (or none for the Subject). As with `status`, opening a WAL store may fold its `-wal` file; the logical content is unchanged. |
 | `python -m Gepetto.E3.assessment.assessment_db_cli publish --scope EVIDENCE_SCOPE [--db PATH]` | Publishes an already terminated scope, e.g. to retry after a `qualify` publish refusal. Prints `{outcome, run_identity, qualification_identity}`. Exit 0 for recorded or already recorded, 1 for any refusal (stderr names the `PublishFailure`). |
@@ -371,14 +371,16 @@ The summary carries no EC projection: placement is operator input at adoption, s
 | `assessment_db.record_adoption_ruling(db_path, AdoptionRuling, *, run_identity, qualification_identity)` | Binds the existing `records.AdoptionRuling`. A composite FK requires run, qualification identity and subject to match one recorded run. `ruling_identity` is the primary key. **Fail-closed (F158-17):** a recorded run whose terminal outcome is not `QUALIFYING_OUTCOME` is refused here, at the one write point of a ruling, whoever calls it; `rule_on_run`/CLI `rule` keep their pre-check. |
 | `assessment_db.rule_on_run(db_path, run_identity, *, ruled_by, rationale, ruled_on, method_plan_identity)` | Creates the ruling from the run's own Subject and binds it with `record_adoption_ruling`. Refuses before writing: absent run; run under another method plan; terminal outcome other than `QUALIFYING_OUTCOME`. |
 | `python -m Gepetto.E3.assessment.assessment_db_cli handoff --ruling ID --placement FILE --registry REGISTRY_DB --governance GOVERNANCE_DB [--db PATH] [--apply]` | Carries one ruling to EC (§8d). Prints `{action, applied, recorded, ruling_identity, run_identity, runtime_profile_id, profile_revision, differing_columns}`. Exit 0 planned / applied / UNCHANGED; 1 refused (stderr names the `HandoffFailure`); 2 usage (placement file unreadable or not one object). |
-| `assessment_db.read_ruling`, `record_handoff`, `read_handoffs` | A ruling with its run; one `ec_handoffs` row per handoff-caused Registry write (identical re-recording is `ALREADY_RECORDED`; the ruling must exist). |
+| `assessment_db.read_ruling`, `check_handoff`, `record_handoff`, `read_handoffs` | A ruling with its run; one `ec_handoffs` row per handoff-caused Registry write, keyed by ruling, profile, revision and action (the ruling must exist). `check_handoff` is the read-only pre-check with the same rule (§8a Schema 4). |
 | `assessment_db.read_run_subject(db_path, run_identity)` | The recorded `AssessmentSubject` (identity re-verified by `from_dict`), or `None`. Read-only. |
 | `assessment_db.read_run`, `status`, `migrate`, `snapshot` | as named |
-| `provenance_snapshot.capture_instrument_snapshot(*, observed_subject_facts=None)` | Local, deterministic, no network, no timestamps, no paths. Captures: the assessment world's pyproject/lock digests (CRLF-normalized), Inspect package versions, git HEAD plus clean/dirty, method plan, inventory and task identities, catalog dataset revisions and digests, and assessment-host facts. Subject `container_image_id`/`driver_version`/`kernel`/`runtime_version` are supplied by the caller in one of three shapes: `{value, source}` → OBSERVED; `{value, source, declared}` → OBSERVED plus `declared` and an exact `equal_to_declared`; `{reason}` → UNKNOWN with that reason. An omitted fact is UNKNOWN as "not observed for this run". For Method-v2 the caller is the run-start probe (§8b). |
+| `provenance_snapshot.capture_instrument_snapshot(*, observed_subject_facts=None)` | Local, deterministic, no network, no timestamps, no paths. Captures: the assessment world's pyproject/lock digests (CRLF-normalized), Inspect package versions, git HEAD plus clean/dirty, method plan, inventory and task identities, catalog dataset revisions and digests, and assessment-host facts. Subject `container_image_id`/`driver_version`/`kernel`/`runtime_version` are supplied by the caller in one of three shapes: `{value, source}` → OBSERVED; `{value, source, declared}` → OBSERVED plus `declared` and an exact `equal_to_declared`; `{reason}` → UNKNOWN with that reason. An omitted fact is UNKNOWN as "not observed for this run". For Method-v2 the caller is the run-start probe (§8b). `oracle_runtime=` adds the oracle runtime fact (§8b) in the shapes `{value, source, declared}` or `{reason}`; a snapshot not given one has no such key, so its `snapshot_id` is unchanged. |
 
 ### `qualify --subject` file
 
 One JSON object with closed keys. It holds no secrets: the endpoint API key comes only from the environment variable named by `--api-key-env`.
+
+**Endpoint rule (F158-09, WO-1-D2).** No URL carries credentials. An `--endpoint` or `--agent-url` with userinfo (`user@`, `user:pw@`, `:pw@`) is a usage error (exit 2) before the Subject file is read; nothing runs and nothing is persisted. `run_method_v2` refuses it with `ContractError` before the scope is created (`method_v2_runner.refuse_userinfo`), and `inspect_adapter._models_url` refuses it as the last line.
 
 ```json
 {
@@ -402,7 +404,7 @@ One JSON object with closed keys. It holds no secrets: the endpoint API key come
 
 Any other key is a usage error (exit 2).
 
-### Tables (schema 3)
+### Tables (schema 4)
 
 | Table | Content |
 |---|---|
@@ -411,7 +413,7 @@ Any other key is a usage error (exit 2).
 | `qualification_runs` | `run_identity` (PK); `qualification_identity`; subject and snapshot FKs; `method_plan_identity`; terminal outcome (`workload_suitability`, `role_qualification`, `termination_reason`/`_stage`); `recorded_at` (UTC); `origin_evidence_locator`; (migration 003) `assessment_intent`, `role_suitability_class`, `method_revision`, each NULL when not stated |
 | `observations` | `(run_identity, ordinal)` (PK). Per instrument: task, role, outcome, disposition, termination, `result_identity` (NULL when no result was produced), failure, metrics, evidence refs; (migration 003) `judge_json`, `attribution_json`, each NULL when not stated |
 | `adoption_rulings` | the `AdoptionRuling` fields plus `run_identity` and `qualification_identity`, under the composite FK |
-| `ec_handoffs` (migration 002) | `ruling_identity` (FK → `adoption_rulings`), `runtime_profile_id`, EC `profile_revision` (64 hex), `action` (`CREATE` or `UPDATE`), `handed_off_at` (UTC). PK `(ruling_identity, runtime_profile_id, profile_revision)`. No EC column holds an E³ identity, so this is the only trace. |
+| `ec_handoffs` (migration 002) | `ruling_identity` (FK → `adoption_rulings`), `runtime_profile_id`, EC `profile_revision` (64 hex), `action` (`CREATE` or `UPDATE`), `handed_off_at` (UTC). PK `(ruling_identity, runtime_profile_id, profile_revision, action)` since migration 004. No EC column holds an E³ identity, so this is the only trace. |
 
 ### Schema 3 and identity domain v2 (BL-158 AP-1)
 
@@ -428,6 +430,18 @@ Migration `003_calibration_fields.sql` only adds nullable columns, so a schema-2
 | `role_qualification` | `QUALIFIED`, `NOT_QUALIFIED` or `INCOMPLETE` (the QUALIFICATION stage gave no verdict). `QUALIFYING_OUTCOME` is unchanged, so INCOMPLETE never qualifies for a ruling. |
 
 The closed sets live in `assessment_db.py`, the only writer; SQL stores them as text. The runner does not state the new fields yet: published Method-v2 runs carry NULL.
+
+### Schema 4: the handoff key and the conflict rule (BL-158 WO-1-D2, F158-12)
+
+Migration `004_ec_handoffs_action_key.sql` rebuilds `ec_handoffs` with the action in the key: build `ec_handoffs_v4`, copy every row, drop, rename, recreate `ec_handoffs_by_profile`. Columns and constraints are unchanged and every legacy row is kept byte for byte; no other table references `ec_handoffs`. Why: an UPDATE that restores the revision a CREATE produced (the Worker badge, §8d) is a legitimate second handoff, but under the schema-2 key it had no row of its own.
+
+| Recorded row with the same `(ruling, profile, revision, action)` | `check_handoff` / `record_handoff` |
+|---|---|
+| none (including a row with the other action) | `RECORDED` (record writes a new row) |
+| identical, including `handed_off_at` | `ALREADY_RECORDED`, nothing written |
+| another `handed_off_at` | `HandoffConflict` (an `AssessmentStoreError`), nothing written |
+
+`ec_handoff.handoff --apply` asks `check_handoff` with the planned revision before any EC write, so a conflict refuses with EC untouched (CLI exit 1). `record_handoff` enforces the same rule as the last line, inside its `BEGIN IMMEDIATE`. A legacy row is the stored truth of its key; nothing is restamped.
 
 ### Publish path (BL-157 WO-1-B)
 
@@ -487,10 +501,13 @@ There is no re-observation at the end. The V1 before/after `ProvenanceVerdict` i
 | `kernel` | as `driver_version` | Field `host_facts.kernel`, the agent host's running kernel release (`uname -r`), same rules. `assessment_host.kernel` is this host, not the Subject. |
 | `checkpoint_sampling_defaults` | OBSERVED when the Subject names a pinned Hugging Face reference (`org/name` + 40-hex `model_revision`) and the file is readable (BL-157 AP-4-pre) | `GET https://huggingface.co/<model_artifact>/resolve/<model_revision>/generation_config.json`; value = the keys vLLM's default `--generation-config auto` applies to every sampling parameter a request does not send (`max_new_tokens`, `min_p`, `repetition_penalty`, `temperature`, `top_k`, `top_p`, per `ModelConfig.get_diff_sampling_param` v0.29). A 404 is OBSERVED `{}` (the checkpoint has none). Reasons when UNKNOWN: the Subject launches with `generation_config` other than `auto`; not a pinned HF reference (e.g. a local path); `probe failed: …`. A revision is a commit, so these are the bytes the runtime cached. **Provenance only:** not a Subject key (`UNSUPPORTED_SAMPLING` still holds) and never projected. It makes visible, e.g., Scout's `top_p 0.9`, which is pinned by `model_revision`. |
 
+| `oracle_runtime` (BL-158 WO-1-D2) | OBSERVED when the configured oracle interpreter answers | **Not a Subject fact**: the QUALIFICATION oracle's interpreter (§12). One local `<command> -c <probe>` call at run start (`oracle_runtime.probe_oracle_runtime`); value `{interpreter, python_version, inspect_ai_version}`; `source` = the resolved command with the program elided (`wsl.exe -d <distro> -- <python> -c <probe>`), `declared` = the configured path, `equal_to_declared` = `interpreter == declared`. Reasons when UNKNOWN: `oracle probe failed: <Error>: …`, `oracle probe exited <code>: <stderr tail>`, `oracle probe answered without JSON`, or `oracle probe answered <keys>`. Present in every Method-v2 run snapshot from WO-1-D2 on, so new runs get new `snapshot_id`s; snapshots outside a run are unchanged. |
+
 - **Never alters the run.** A probe failure, or any exception in the probe, becomes the fact's UNKNOWN reason. It never aborts the run, and no probe value reaches an outcome, a task identity or the method plan.
 - **Declared vs observed.** Both values are recorded, and `equal_to_declared` is exact string equality. The Docker image id differs from a tag or repo digest even for the same image, so `false` is a fact, not a verdict.
 - **Determinism.** No observation timestamp enters the snapshot. The source is the channel URL, so identical observations give an identical `snapshot_id`. A different observation moves `qualification_identity`, by design.
-- **Tests.** `tests/test_method_v2_runner.py` makes the server probe fail offline (autouse). `tests/test_subject_probe.py` uses a fake server and agent behind a socket guard, including a pre-1.0.12 agent payload without `host_facts`.
+- **Oracle version guard.** One exception to "never alters the run": when the OBSERVED `oracle_runtime.inspect_ai_version` differs from this world's `inspect-ai`, the QUALIFICATION task (`tool_mode = maintenance_v2`) is not run. Its row is `UNAVAILABLE`, termination `EXECUTION_ERROR`, `error_type` `OracleVersionMismatch`, `failure_origin` `harness`, D9 `GEPETTO` (`gepetto_exception`), so `role_qualification` is `INCOMPLETE` in NORMAL, never `NOT_QUALIFIED`. Every other stage runs. An UNKNOWN oracle fact is not a mismatch.
+- **Tests.** `tests/test_method_v2_runner.py` makes the server probe fail offline (autouse) and answers the oracle probe with a matching fact without starting `wsl.exe`. `tests/test_subject_probe.py` uses a fake server and agent behind a socket guard, including a pre-1.0.12 agent payload without `host_facts`.
 
 ---
 
@@ -639,9 +656,9 @@ A different digest (the tag was moved or re-pulled) means the placement's `image
 
 | Action | `--apply` does |
 |---|---|
-| `CREATE` | EC `intake` on `--registry` with `--governance-db <governance>` (EC's reconcile hook converges a device only for the state-root Registry), `export` of the row, then one `ec_handoffs` row: ruling, profile id, the stored row's `profile_revision`, `CREATE`. The store is checked usable before EC writes. |
+| `CREATE` | EC `intake` on `--registry` with `--governance-db <governance>` (EC's reconcile hook converges a device only for the state-root Registry), `export` of the row, then one `ec_handoffs` row: ruling, profile id, the stored row's `profile_revision`, `CREATE`. The store is checked usable, and `check_handoff` is asked (§8a Schema 4), before EC writes. |
 | `UNCHANGED` | nothing: no EC write, no `ec_handoffs` row (idempotent re-run of the same ruling + placement) |
-| `UPDATE` | EC `intake-update` on `--registry` with the merged file: the same checks as `intake` on the complete merged row, identity (`runtime_profile_id`, `model_id`, `runtime`, `device`) refused if changed, provenance untouched, only changed columns written. Then one `ec_handoffs` row with `UPDATE` and the resulting `profile_revision`. EC's `update-instance` (a raw admin patch) is never used. |
+| `UPDATE` | EC `intake-update` on `--registry` with the merged file: the same checks as `intake` on the complete merged row, identity (`runtime_profile_id`, `model_id`, `runtime`, `device`) refused if changed, provenance untouched, only changed columns written. Then one `ec_handoffs` row with `UPDATE` and the resulting `profile_revision`, also when that revision is the CREATE's (a restore). Same pre-check as CREATE. EC's `update-instance` (a raw admin patch) is never used. |
 
 ### Refusals (`HandoffFailure`); nothing is written to EC or recorded
 
@@ -743,7 +760,16 @@ worlds*; this section is the Assessment side.
 
 **Engine versions (BL-158 WO-1-R, 2026-10-08).** `inspect-ai` 0.3.277 and `inspect-evals` 0.23.0 (floors `>=0.3.277` / `>=0.23.0`), Python 3.14.7, locked and synced with uv 0.12.23 (`required-version >=0.12.17`). The refresh moved only these two packages; neither is in the root lock, and no transitive package moved. Every run's snapshot binds the installed versions (`provenance_snapshot`), and the catalog specs pin the `inspect_evals` version, so the next upgrade refuses to run until the portfolio is re-frozen (`D:\Gepetto_Evidence\BL-134\wo5c_freeze.py`).
 
-**Oracle interpreter.** The QUALIFICATION oracle (`instruments/repository_maintenance/sandbox_oracle.py`) runs outside this world, in WSL `Ubuntu-24.04`: `/home/gepetto/.local/share/gepetto-assessment/bl158-inspect-0.3.277/bin/python` (`inspect_adapter.run_repository_oracle`), at the same `inspect_ai` 0.3.277. It mirrors its predecessor `bl151-inspect-0.3.263`, which is kept: system Python 3.12.3, `python3 -m venv --without-pip`, pip 26.2.1 from the local `get-pip.py` (sha256 `fb24e693…ddf6`), then `pip install -r bl158-requirements.txt` = the predecessor's `pip freeze --all` with only `inspect_ai` raised (82 distributions, `pip check` clean; installed set recorded in `bl158-packages.json` beside it). The path is hard-coded until WO-1-D makes it a configured runtime fact (F158-08).
+**Oracle interpreter.** The QUALIFICATION oracle (`instruments/repository_maintenance/sandbox_oracle.py`) runs outside this world, in WSL, at the same `inspect_ai` as this world. Where it runs is configuration (F158-08, WO-1-D2), read **once per run** by `oracle_runtime.resolve_oracle_runtime` (the `qualify` CLI resolves it before the Subject file is read; `run_method_v2` resolves it when not given one) and handed across the process wall in the worker payload:
+
+| Variable | Default | Rule |
+|---|---|---|
+| `GEPETTO_ASSESSMENT_ORACLE_PYTHON` | `/home/gepetto/.local/share/gepetto-assessment/bl158-inspect-0.3.277/bin/python` | an absolute POSIX path inside the distro |
+| `GEPETTO_ASSESSMENT_ORACLE_DISTRO` | `Ubuntu-24.04` | a WSL distribution name |
+
+An unset or empty variable takes the default; an invalid value is `OracleConfigError`, a usage error (exit 2) before anything runs. `inspect_adapter` holds no location literal. Off Windows the oracle runs on this host's interpreter, as before. What the interpreter actually is, is the run's `oracle_runtime` snapshot fact (§8b), and a foreign `inspect_ai` makes QUALIFICATION UNAVAILABLE (GEPETTO), never FAIL.
+
+The default venv was built from its predecessor's freeze: system Python 3.12.3, `python3 -m venv --without-pip`, pip 26.2.1 from the local `get-pip.py` (sha256 `fb24e693…ddf6`), then `pip install -r bl158-requirements.txt` = the predecessor's `pip freeze --all` with only `inspect_ai` raised (82 distributions, `pip check` clean; installed set recorded in `bl158-packages.json` beside it). **Retired:** the predecessor venv `bl151-inspect-0.3.263` was deleted in WO-1-D2 (2026-10-08); its `bl151-*` freeze and compose files beside it are kept as the build record.
 
 **How its tests run.** As evidence: through the provider `pytest_assessment` (member
 prefix `pytest-assessment:`), in a plan-bound batch via `tools\lane-exec.ps1`, never by

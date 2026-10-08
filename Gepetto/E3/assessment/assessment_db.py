@@ -110,6 +110,11 @@ class AssessmentStoreError(RuntimeError):
     """The store refused: no path, not openable, or a conflicting write."""
 
 
+class HandoffConflict(AssessmentStoreError):
+    """F158-12: a handoff row with the same key (ruling, profile, revision,
+    action) already exists with another `handed_off_at`. Never silent, never a second row."""
+
+
 class StoreState(StrEnum):
     OK = "ok"
     DB_MISSING = "db_missing"
@@ -663,6 +668,53 @@ def read_ruling(db_path: str | Path, ruling_identity: str) -> dict[str, Any] | N
     return None if row is None else dict(row)
 
 
+_HANDOFF_KEY = "ruling_identity = ? AND runtime_profile_id = ? AND profile_revision = ? AND action = ?"
+
+
+def _handoff_row(ruling_identity, runtime_profile_id, profile_revision, action, handed_off_at) -> tuple:
+    row = (_digest(ruling_identity, field="ruling_identity"),
+           _text(runtime_profile_id, field="runtime_profile_id"),
+           profile_revision, _member(action, HANDOFF_ACTIONS, field="action"),
+           _iso_utc(handed_off_at, field="handed_off_at"))
+    if not isinstance(profile_revision, str) or re.fullmatch(r"[0-9a-f]{64}", profile_revision) is None:
+        raise ContractError("profile_revision must be EC's 64-hex profile revision")
+    return row
+
+
+def _handoff_verdict(stored, row: tuple) -> RecordOutcome:
+    """The F158-12 rule for one key: absent → RECORDED (to be written), identical →
+    ALREADY_RECORDED, another `handed_off_at` → `HandoffConflict`."""
+    if stored is None:
+        return RecordOutcome.RECORDED
+    if tuple(stored) == row:
+        return RecordOutcome.ALREADY_RECORDED
+    raise HandoffConflict(
+        f"{row[3]} handoff of ruling {row[0]} to {row[1]} at revision {row[2]} is recorded "
+        f"at {stored[4]}, not {row[4]}")
+
+
+def check_handoff(
+    db_path: str | Path,
+    *,
+    ruling_identity: str,
+    runtime_profile_id: str,
+    profile_revision: str,
+    action: str,
+    handed_off_at: str,
+) -> RecordOutcome:
+    """What `record_handoff` would do with this row, without writing. Read-only.
+
+    The handoff asks this before EC writes anything: a conflict refuses there,
+    never after a Registry write the store then cannot record.
+    """
+    row = _handoff_row(ruling_identity, runtime_profile_id, profile_revision, action, handed_off_at)
+    path = _require_ok(_require_path(db_path)).db_path
+    with closing(connect_read(path)) as conn:
+        stored = conn.execute(f"SELECT {_HANDOFF_COLUMNS} FROM ec_handoffs WHERE {_HANDOFF_KEY}",
+                              row[:4]).fetchone()
+    return _handoff_verdict(stored, row)
+
+
 def record_handoff(
     db_path: str | Path,
     *,
@@ -675,24 +727,20 @@ def record_handoff(
     """Record that a ruling caused one EC Registry write. Identical re-recording is a no-op.
 
     The ruling must be recorded (foreign key). Only a write is recorded: an
-    UNCHANGED handoff has nothing to trace.
+    UNCHANGED handoff has nothing to trace. The key is (ruling, profile,
+    revision, action), so a restore by UPDATE to a revision a CREATE produced is
+    its own row. The same key with another `handed_off_at` is
+    `HandoffConflict`: nothing is written (F158-12).
     """
-    row = (_digest(ruling_identity, field="ruling_identity"),
-           _text(runtime_profile_id, field="runtime_profile_id"),
-           profile_revision, _member(action, HANDOFF_ACTIONS, field="action"),
-           _iso_utc(handed_off_at, field="handed_off_at"))
-    if not isinstance(profile_revision, str) or re.fullmatch(r"[0-9a-f]{64}", profile_revision) is None:
-        raise ContractError("profile_revision must be EC's 64-hex profile revision")
+    row = _handoff_row(ruling_identity, runtime_profile_id, profile_revision, action, handed_off_at)
     with closing(_open_write(db_path)) as conn:
         try:
             conn.execute("BEGIN IMMEDIATE")
-            stored = conn.execute(
-                f"SELECT {_HANDOFF_COLUMNS} FROM ec_handoffs WHERE ruling_identity = ? "
-                "AND runtime_profile_id = ? AND profile_revision = ?", row[:3],
-            ).fetchone()
+            stored = conn.execute(f"SELECT {_HANDOFF_COLUMNS} FROM ec_handoffs WHERE {_HANDOFF_KEY}",
+                                  row[:4]).fetchone()
             if stored is not None:
                 conn.execute("ROLLBACK")
-                return RecordOutcome.ALREADY_RECORDED
+                return _handoff_verdict(stored, row)
             try:
                 conn.execute(f"INSERT INTO ec_handoffs ({_HANDOFF_COLUMNS}) VALUES (?, ?, ?, ?, ?)", row)
             except sqlite3.IntegrityError as error:
@@ -711,7 +759,7 @@ def read_handoffs(db_path: str | Path, ruling_identity: str) -> list[dict[str, A
     with closing(connect_read(path)) as conn:
         conn.row_factory = sqlite3.Row
         rows = conn.execute(f"SELECT {_HANDOFF_COLUMNS} FROM ec_handoffs WHERE ruling_identity = ? "
-                            "ORDER BY handed_off_at, profile_revision", (ruling_identity,)).fetchall()
+                            "ORDER BY handed_off_at, profile_revision, action", (ruling_identity,)).fetchall()
     return [dict(row) for row in rows]
 
 

@@ -49,7 +49,7 @@ Exit codes:
 |---|---|
 | 0 | ok. For `publish`/`qualify`: recorded or already recorded, whatever the qualification outcome (the outcome is in the JSON). For `rule`: the ruling is recorded. For `handoff`: planned, applied, or UNCHANGED. |
 | 1 | refused: store not OK; migration, snapshot or publish failed. For `ledger`: no recorded run (or no run of that Subject). For `qualify`, a publish refusal keeps the scope, which can be retried with `publish`. For `rule`: the run is absent, not current or not qualifying. For `handoff`: no ruling, projection or EC refusal (including an identity change), or a missing Registry (stderr names the `HandoffFailure`). |
-| 2 | usage: bad arguments, an unreadable or invalid Subject or placement file, a named API-key variable that is unset, an empty `--by`/multi-line `--rationale`, or a refused `--intent` (stderr names the `IntentRefusal`; nothing ran or was published). |
+| 2 | usage: bad arguments, an endpoint or agent URL with userinfo, an invalid `GEPETTO_ASSESSMENT_ORACLE_*` value, an unreadable or invalid Subject or placement file, a named API-key variable that is unset, an empty `--by`/multi-line `--rationale`, or a refused `--intent` (stderr names the `IntentRefusal`; nothing ran or was published). |
 | 3 | `qualify` only: the run did not terminate (no summary), so nothing was published. |
 """
 from __future__ import annotations
@@ -66,7 +66,8 @@ from .contracts import AssessmentSubject, ContractError
 from .ec_handoff import HandoffError, handoff
 from .method_v2 import RunnerMode, intent_refusal, plan_identity
 from .method_v2_publish import PublishError, publish_method_v2_run
-from .method_v2_runner import QualificationReadySubject, run_method_v2
+from .method_v2_runner import QualificationReadySubject, refuse_userinfo, run_method_v2
+from .oracle_runtime import OracleConfigError, resolve_oracle_runtime
 from .subject_probe import DeviceAgentTarget
 
 #: The canonical store of a primary checkout. It lives under a `data/` directory,
@@ -211,6 +212,18 @@ def _qualify(args) -> int:
     refusal = intent_refusal(args.intent)
     if refusal is not None:
         raise _UsageError(f"{refusal.value}: --intent {args.intent} is not enabled before the method freeze")
+    # F158-09: credentials never travel in a URL that would be persisted.
+    for value, field in ((args.endpoint, "--endpoint"), (args.agent_url, "--agent-url")):
+        if value is not None:
+            try:
+                refuse_userinfo(value, field=field)
+            except ContractError as error:
+                raise _UsageError(str(error)) from error
+    # F158-08: the oracle runtime is configuration, resolved once, refused before anything runs.
+    try:
+        oracle = resolve_oracle_runtime()
+    except OracleConfigError as error:
+        raise _UsageError(str(error)) from error
     ready = read_subject_input(args.subject)
     if (args.agent_url is None) != (args.workload is None):
         raise _UsageError("--agent-url and --workload name the device agent together")
@@ -229,7 +242,7 @@ def _qualify(args) -> int:
     try:
         summary = run_method_v2(subject=ready, endpoint=args.endpoint, evidence_scope=args.scope,
                                 assessment_intent=args.intent, runner_mode=RunnerMode(args.runner_mode),
-                                api_key=api_key, device_agent=agent)
+                                api_key=api_key, device_agent=agent, oracle=oracle)
     except Exception as error:
         print(f"run failed: {type(error).__name__}: {error}", file=sys.stderr)
         return EXIT_RUN_FAILED

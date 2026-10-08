@@ -163,7 +163,12 @@ def _method_worker(connection, payload):
             from .instruments.pretest.engine import PretestExecutionEngine
             engine = PretestExecutionEngine()
         else:
-            engine = InspectExecutionEngine()
+            # The run's resolved oracle runtime crosses the wall as plain values (WO-1-D2).
+            oracle = payload.get("oracle_runtime")
+            if oracle is not None:
+                from .oracle_runtime import OracleRuntime
+                oracle = OracleRuntime(**oracle)
+            engine = InspectExecutionEngine(oracle_runtime=oracle)
         deadline.remaining_seconds()
         target = engine.preflight_target(subject=subject, target=target)
         result = engine.execute(subject=subject, task=task, target=target,
@@ -210,6 +215,10 @@ class MethodExecutionEngine:
 
     safety_maximum_ms = 18000000
 
+    def __init__(self, *, oracle_runtime=None) -> None:
+        #: The run's resolved `oracle_runtime.OracleRuntime` (WO-1-D2), or None.
+        self.oracle_runtime = oracle_runtime
+
     def execute(self, *, subject, task, target, evidence_dir, deadline):
         from dataclasses import asdict
         context = multiprocessing.get_context("spawn")
@@ -217,6 +226,8 @@ class MethodExecutionEngine:
         payload = {"subject": subject.to_dict(), "task": task.to_dict(),
                    "target": asdict(target), "evidence_dir": str(evidence_dir),
                    "expires_at": deadline.expires_at}
+        if self.oracle_runtime is not None:
+            payload["oracle_runtime"] = self.oracle_runtime.to_dict()
         process = context.Process(target=_method_worker, args=(writer, payload))
         try:
             deadline.remaining_seconds()

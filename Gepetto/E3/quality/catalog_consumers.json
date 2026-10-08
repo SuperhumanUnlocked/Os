@@ -86,6 +86,7 @@
     "Gepetto/E3/assessment/tests/test_method_v2_runner.py",
     "Gepetto/E3/assessment/tests/test_metrics.py",
     "Gepetto/E3/assessment/tests/test_observation.py",
+    "Gepetto/E3/assessment/tests/test_oracle_runtime.py",
     "Gepetto/E3/assessment/tests/test_pretest.py",
     "Gepetto/E3/assessment/tests/test_qualify.py",
     "Gepetto/E3/assessment/tests/test_records.py",
@@ -194,6 +195,7 @@
     "Gepetto/E3/assessment/tests/test_method_v2_runner.py",
     "Gepetto/E3/assessment/tests/test_metrics.py",
     "Gepetto/E3/assessment/tests/test_observation.py",
+    "Gepetto/E3/assessment/tests/test_oracle_runtime.py",
     "Gepetto/E3/assessment/tests/test_pretest.py",
     "Gepetto/E3/assessment/tests/test_qualify.py",
     "Gepetto/E3/assessment/tests/test_records.py",
@@ -296,6 +298,7 @@
     "Gepetto/E3/assessment/tests/test_method_v2_private.py",
     "Gepetto/E3/assessment/tests/test_method_v2_runner.py",
     "Gepetto/E3/assessment/tests/test_observation.py",
+    "Gepetto/E3/assessment/tests/test_oracle_runtime.py",
     "Gepetto/E3/assessment/tests/test_records.py",
     "Gepetto/E3/assessment/tests/test_subject_probe.py",
     "Gepetto/E3/assessment/tests/test_world_isolation.py"
@@ -336,6 +339,7 @@
     "Gepetto/E3/assessment/tests/test_inventory.py",
     "Gepetto/E3/assessment/tests/test_method_v2_private.py",
     "Gepetto/E3/assessment/tests/test_method_v2_runner.py",
+    "Gepetto/E3/assessment/tests/test_oracle_runtime.py",
     "Gepetto/E3/assessment/tests/test_pretest.py",
     "Gepetto/E3/assessment/tests/test_world_isolation.py"
    ]
@@ -355,6 +359,7 @@
     "Gepetto/E3/assessment/tests/test_inventory.py",
     "Gepetto/E3/assessment/tests/test_method_v2_private.py",
     "Gepetto/E3/assessment/tests/test_metrics.py",
+    "Gepetto/E3/assessment/tests/test_oracle_runtime.py",
     "Gepetto/E3/assessment/tests/test_world_isolation.py"
    ]
   },
@@ -559,6 +564,19 @@
     "Gepetto/E3/assessment/tests/test_world_isolation.py"
    ]
   },
+  "Gepetto/E3/assessment/oracle_runtime.py": {
+   "production": [
+    "Gepetto/E3/assessment/assessment_db_cli.py",
+    "Gepetto/E3/assessment/execution.py",
+    "Gepetto/E3/assessment/inspect_adapter.py",
+    "Gepetto/E3/assessment/method_v2_runner.py"
+   ],
+   "providers": [],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_oracle_runtime.py",
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
   "Gepetto/E3/assessment/provenance_snapshot.py": {
    "production": [
     "Gepetto/E3/assessment/assessment_db.py",
@@ -570,6 +588,7 @@
     "Gepetto/E3/assessment/tests/test_assessment_db.py",
     "Gepetto/E3/assessment/tests/test_ec_handoff.py",
     "Gepetto/E3/assessment/tests/test_ec_projection.py",
+    "Gepetto/E3/assessment/tests/test_oracle_runtime.py",
     "Gepetto/E3/assessment/tests/test_subject_probe.py",
     "Gepetto/E3/assessment/tests/test_world_isolation.py"
    ]
@@ -728,6 +747,11 @@
    ]
   },
   "Gepetto/E3/assessment/tests/test_observation.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
+  "Gepetto/E3/assessment/tests/test_oracle_runtime.py": {
    "production": [],
    "providers": [],
    "tests": []
@@ -8468,6 +8492,7 @@
     "Gepetto/E3/assessment/tests/test_method_v2_runner.py",
     "Gepetto/E3/assessment/tests/test_metrics.py",
     "Gepetto/E3/assessment/tests/test_observation.py",
+    "Gepetto/E3/assessment/tests/test_oracle_runtime.py",
     "Gepetto/E3/assessment/tests/test_pretest.py",
     "Gepetto/E3/assessment/tests/test_qualify.py",
     "Gepetto/E3/assessment/tests/test_records.py",
@@ -9657,6 +9682,7 @@
      "Gepetto/E3/assessment/tests/test_method_v2_runner.py",
      "Gepetto/E3/assessment/tests/test_metrics.py",
      "Gepetto/E3/assessment/tests/test_observation.py",
+     "Gepetto/E3/assessment/tests/test_oracle_runtime.py",
      "Gepetto/E3/assessment/tests/test_pretest.py",
      "Gepetto/E3/assessment/tests/test_qualify.py",
      "Gepetto/E3/assessment/tests/test_records.py",
@@ -9708,6 +9734,7 @@
     "Gepetto/E3/assessment/method_v2_runner.py",
     "Gepetto/E3/assessment/method_v2_summary.py",
     "Gepetto/E3/assessment/observation.py",
+    "Gepetto/E3/assessment/oracle_runtime.py",
     "Gepetto/E3/assessment/provenance_snapshot.py",
     "Gepetto/E3/assessment/records.py",
     "Gepetto/E3/assessment/scoring.py",
@@ -9728,6 +9755,7 @@
     "Gepetto/E3/assessment/tests/test_method_v2_runner.py",
     "Gepetto/E3/assessment/tests/test_metrics.py",
     "Gepetto/E3/assessment/tests/test_observation.py",
+    "Gepetto/E3/assessment/tests/test_oracle_runtime.py",
     "Gepetto/E3/assessment/tests/test_pretest.py",
     "Gepetto/E3/assessment/tests/test_qualify.py",
     "Gepetto/E3/assessment/tests/test_records.py",

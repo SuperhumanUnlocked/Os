@@ -6,7 +6,9 @@ import time
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
+from importlib.metadata import version as _distribution_version
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from .contracts import AssessmentResult, AssessmentSubject, ContractError
 from .execution import (
@@ -36,6 +38,12 @@ from .method_v2_summary import (
     SUMMARY_NAME,
     atomic_json,
     read_summary,
+)
+from .oracle_runtime import (
+    OracleRuntime,
+    probe_oracle_runtime,
+    resolve_oracle_runtime,
+    version_mismatch,
 )
 from .provenance_snapshot import SUBJECT_FACTS, capture_instrument_snapshot
 from .records import EvaluationStatus, FailureOrigin
@@ -164,7 +172,26 @@ def _metrics(result, evaluation=None):
     return metrics
 
 
-def _call(*, engine, subject, target, task, role, name, root, expires_at, clock):
+class OracleVersionMismatch(AssessmentExecutionError):
+    """The oracle's Inspect is not the assessment world's (BL-158 WO-1-D2).
+
+    Raised for the QUALIFICATION task instead of running it: the oracle's
+    verdict is not comparable, so the row is UNAVAILABLE and D9 GEPETTO --
+    never a FAIL of the model.
+    """
+
+
+def refuse_userinfo(url: str, *, field: str) -> None:
+    """F158-09: a URL with credentials in it is refused before it can be persisted."""
+    try:
+        parts = urlsplit(url)
+    except ValueError as error:
+        raise ContractError(f"{field} is not a URL: {error}") from error
+    if parts.username is not None or parts.password is not None:
+        raise ContractError(f"{field} must not contain userinfo (credentials in the URL)")
+
+
+def _call(*, engine, subject, target, task, role, name, root, expires_at, clock, refusal=None):
     start = clock()
     safety = engine.safety_maximum_ms
     if type(safety) is not int or safety <= 0:
@@ -177,6 +204,8 @@ def _call(*, engine, subject, target, task, role, name, root, expires_at, clock)
     row["evidence_directory"] = str(directory.relative_to(root))
     result = evaluation = failure = scorer_seconds = None
     try:
+        if refusal is not None:
+            raise refusal
         directory.mkdir()
         deadline.remaining_seconds()
         result = engine.execute(subject=subject, task=task, target=target, evidence_dir=directory, deadline=deadline)
@@ -264,7 +293,8 @@ def _calibration_suitability(rows: list[dict]) -> str:
 def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence_scope: str | Path,
                   assessment_intent: str, runner_mode: RunnerMode = RunnerMode.NORMAL,
                   api_key: str | None = None, engine=None, clock=time.monotonic,
-                  device_agent: DeviceAgentTarget | None = None) -> dict:
+                  device_agent: DeviceAgentTarget | None = None,
+                  oracle: OracleRuntime | None = None) -> dict:
     """Execute exactly one fresh run and return its persisted machine handoff.
 
     `assessment_intent` is the operator's (`assessment_db.AssessmentIntent`);
@@ -272,6 +302,8 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
     `runner_mode` is NORMAL or CALIBRATION (`method_v2.RunnerMode`).
     `device_agent` names where the Subject's container can be observed; without
     it the run-start snapshot records the image id as UNKNOWN with that reason.
+    `oracle` is the run's QUALIFICATION oracle runtime; None resolves it once
+    from the environment (`oracle_runtime.resolve_oracle_runtime`).
     """
     if not isinstance(subject, QualificationReadySubject):
         raise ContractError("entry requires a qualification-ready Subject")
@@ -282,9 +314,14 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
         raise ContractError(f"unknown runner mode {runner_mode!r}")
     runner_mode = RunnerMode(runner_mode)
     calibrating = runner_mode is RunnerMode.CALIBRATION
+    refuse_userinfo(endpoint, field="endpoint")
+    if device_agent is not None:
+        refuse_userinfo(device_agent.agent_url, field="device agent URL")
+    # Read once per run; an invalid configuration refuses before anything executes.
+    oracle = oracle if oracle is not None else resolve_oracle_runtime()
     bound = subject.subject
     target = AssessmentExecutionTarget(endpoint, api_key)
-    engine = engine if engine is not None else MethodExecutionEngine()
+    engine = engine if engine is not None else MethodExecutionEngine(oracle_runtime=oracle)
     if type(engine.safety_maximum_ms) is not int or engine.safety_maximum_ms <= 0:
         raise ContractError("engine safety maximum must be positive milliseconds")
     instruments = _instruments()
@@ -311,8 +348,14 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
                   "frozen_confirmation": subject.frozen_confirmation,
                   "calibration_completed": subject.calibration_completed,
                   "calibration_evidence": list(subject.calibration_evidence)}
+    # One local probe of the oracle interpreter (WO-1-D2); a failure is its reason.
+    try:
+        oracle_fact = probe_oracle_runtime(oracle)
+    except Exception as error:
+        oracle_fact = {"reason": f"oracle probe failed: {type(error).__name__}: {error}"}
     atomic_json(root / SNAPSHOT_NAME, dict(capture_instrument_snapshot(
-        observed_subject_facts=facts, conditions=conditions).payload))
+        observed_subject_facts=facts, conditions=conditions, oracle_runtime=oracle_fact).payload))
+    oracle_mismatch = version_mismatch(oracle_fact, _distribution_version("inspect-ai"))
     start = clock()
     summary = {"schema_version": 1, "schema": "assessment-summary-v2", "method": "method-v2",
                "run_id": run_id, "subject_identity": bound.subject_identity,
@@ -349,8 +392,11 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
                 if clock() >= stage_end:
                     summary["termination"] = {"reason": "SUBJECT_EXHAUSTED" if clock() >= subject_end else "STAGE_EXHAUSTED", "stage": name}
                     break
+                # The oracle judges only the repair task; a foreign Inspect makes it unavailable.
+                refusal = (OracleVersionMismatch(oracle_mismatch)
+                           if oracle_mismatch and task.assets.get("tool_mode") == "maintenance_v2" else None)
                 row = _call(engine=engine, subject=bound, target=target, task=task, role=role, name=name,
-                            root=root, expires_at=stage_end, clock=clock)
+                            root=root, expires_at=stage_end, clock=clock, refusal=refusal)
                 summary["instruments"].append(row)
                 # A technical PRETEST failure stops every mode.
                 if role == "PRETEST" and row["outcome"] != "PASS":

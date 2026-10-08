@@ -24,6 +24,12 @@ F158-13): the runner mode and the caller-owned readiness and calibration
 evidence. They have no store column, and the snapshot is the run-start record
 that `qualification_identity` already binds. A snapshot taken without them
 (any non-run caller, and every run before BL-158) has no `run_conditions` key.
+
+A run also binds the QUALIFICATION oracle's interpreter (`oracle_runtime`,
+BL-158 WO-1-D2, F158-08): what one local probe at run start found -- the
+interpreter, its Python and its Inspect version -- in the Subject facts'
+shapes. Snapshots without a run (and runs before WO-1-D2) have no
+`oracle_runtime` key.
 """
 from __future__ import annotations
 
@@ -218,11 +224,29 @@ def run_conditions(supplied: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def oracle_runtime_fact(supplied: Mapping[str, Any]) -> dict[str, Any]:
+    """The `oracle_runtime` fact: `{value, source, declared}` observed, or `{reason}` UNKNOWN.
+
+    `value` is `{interpreter, python_version, inspect_ai_version}`;
+    `equal_to_declared` compares the probed interpreter with the configured path.
+    """
+    keys = set(supplied) if isinstance(supplied, Mapping) else None
+    if keys == {"reason"} and isinstance(supplied["reason"], str) and supplied["reason"].strip():
+        return unknown(supplied["reason"])
+    value = supplied.get("value") if keys == {"value", "source", "declared"} else None
+    if not isinstance(value, Mapping) or set(value) != {"interpreter", "python_version", "inspect_ai_version"}:
+        raise ContractError("oracle_runtime must be {value: {interpreter, python_version, inspect_ai_version}, "
+                            "source, declared} or {reason}")
+    fact = observed(dict(value), source=supplied["source"])
+    return fact | {"declared": supplied["declared"], "equal_to_declared": value["interpreter"] == supplied["declared"]}
+
+
 def capture_instrument_snapshot(
     *,
     observed_subject_facts: Mapping[str, Any] | None = None,
     repository_root: Path = _REPOSITORY_ROOT,
     conditions: Mapping[str, Any] | None = None,
+    oracle_runtime: Mapping[str, Any] | None = None,
 ) -> InstrumentSnapshot:
     """Read the local provenance facts. No network, no timestamps, no writes.
 
@@ -252,4 +276,6 @@ def capture_instrument_snapshot(
     }
     if conditions is not None:
         payload["run_conditions"] = run_conditions(conditions)
+    if oracle_runtime is not None:
+        payload["oracle_runtime"] = oracle_runtime_fact(oracle_runtime)
     return InstrumentSnapshot.from_payload(payload)

@@ -46,7 +46,7 @@ def snapshot():
 @pytest.fixture
 def store(tmp_path):
     path = tmp_path / "assessment.db"
-    assert db.migrate(path) == [1, 2, 3]
+    assert db.migrate(path) == [1, 2, 3, 4]
     return path
 
 
@@ -79,7 +79,7 @@ def counts(path):
 @pytest.mark.parametrize("entry", [db.status, db.migrate, db.snapshot, db.record_run,
                                    db.record_adoption_ruling, db.rule_on_run, db.read_run,
                                    db.read_run_subject, db.read_ruling, db.record_handoff,
-                                   db.read_handoffs])
+                                   db.check_handoff, db.read_handoffs])
 def test_every_store_entry_takes_the_path_as_a_required_argument(entry):
     parameter = inspect.signature(entry).parameters["db_path"]
     assert parameter.default is inspect.Parameter.empty
@@ -110,10 +110,10 @@ def test_only_the_cli_names_the_canonical_path():
 def test_migrate_creates_a_wal_store_and_is_idempotent(tmp_path):
     path = tmp_path / "assessment.db"
     assert db.status(path).state is db.StoreState.DB_MISSING
-    assert db.migrate(path) == [1, 2, 3]
+    assert db.migrate(path) == [1, 2, 3, 4]
     assert db.migrate(path) == []
     current = db.status(path)
-    assert current.ok and current.current_version == current.expected_version == 3
+    assert current.ok and current.current_version == current.expected_version == 4
     with sqlite3.connect(path) as conn:
         assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
     assert counts(path) == dict.fromkeys(counts(path), 0)
@@ -131,7 +131,7 @@ def test_opening_fails_closed_on_corruption_and_on_a_newer_schema(tmp_path, snap
     newer = tmp_path / "newer.db"
     db.migrate(newer)
     with sqlite3.connect(newer) as conn:
-        conn.execute("INSERT INTO _schema_version VALUES (4, '2026-10-04T00:00:00+00:00', 'future')")
+        conn.execute("INSERT INTO _schema_version VALUES (5, '2026-10-04T00:00:00+00:00', 'future')")
     assert db.status(newer).state is db.StoreState.CODE_TOO_OLD
     with pytest.raises(db.AssessmentStoreError, match="code_too_old"):
         db.record_run(newer, run(snapshot))
@@ -460,7 +460,7 @@ def test_migration_3_keeps_every_schema_2_row_and_identity(tmp_path, monkeypatch
     before = _dump(path)
     assert db.status(path).state is db.StoreState.NEEDS_MIGRATION
 
-    assert db.migrate(path) == [3]
+    assert db.migrate(path) == [3, 4]
     after = _dump(path)
     # Added columns only: every stored byte of every row survives, the new ones are NULL.
     extra = {"qualification_runs": 3, "observations": 2}
@@ -565,3 +565,79 @@ def test_the_cli_rules_on_a_current_qualifying_run(tmp_path, snapshot, capsys):
     assert cli.main(["--db", str(path), "rule", "--run", "method-v2-0001", "--by", " ",
                      "--rationale", "r"]) == cli.EXIT_USAGE
     assert counts(path)["adoption_rulings"] == 1
+
+
+# --- schema 4: the handoff key carries the action (BL-158 WO-1-D2, F158-12) ---------
+
+def _schema_3_store(tmp_path, monkeypatch, snapshot):
+    """A store migrated by exactly the shipped 001 + 002 + 003, with one ruling recorded by schema-3 code."""
+    legacy = tmp_path / "migrations-schema-3"
+    legacy.mkdir()
+    for name in ("001_assessment_store.sql", "002_ec_handoffs.sql", "003_calibration_fields.sql"):
+        (legacy / name).write_bytes((db.MIGRATIONS_DIR / name).read_bytes())
+    path = tmp_path / "legacy" / "assessment.db"
+    path.parent.mkdir()
+    with monkeypatch.context() as patch:
+        patch.setattr(db, "MIGRATIONS_DIR", legacy)
+        assert db.migrate(path) == [1, 2, 3]
+        ruled = _ruled_store(path, snapshot)
+    return path, ruled
+
+
+def _ruled_store(path, snapshot):
+    recorded = run(snapshot)
+    db.record_run(path, recorded)
+    ruled = ruling(recorded.subject.subject_identity)
+    db.record_adoption_ruling(path, ruled, run_identity=recorded.run_identity,
+                              qualification_identity=recorded.qualification_identity)
+    return ruled.ruling_identity
+
+
+def test_migration_4_keeps_every_legacy_handoff_row(tmp_path, monkeypatch, snapshot):
+    path, ruled = _schema_3_store(tmp_path, monkeypatch, snapshot)
+    legacy = (ruled, "vllm-a", "a" * 64, "CREATE", "2026-10-04T00:00:00+00:00")
+    with sqlite3.connect(path) as conn:
+        conn.execute("INSERT INTO ec_handoffs VALUES (?, ?, ?, ?, ?)", legacy)
+        with pytest.raises(sqlite3.IntegrityError):  # schema 3: the action is not in the key
+            conn.execute("INSERT INTO ec_handoffs VALUES (?, ?, ?, ?, ?)", legacy[:3] + ("UPDATE", legacy[4]))
+    before = _dump(path)
+    assert db.migrate(path) == [4]
+    assert _dump(path) == before, "the rebuild copies every row byte for byte"
+    with sqlite3.connect(path) as conn:
+        key = [row[1] for row in sorted(conn.execute("PRAGMA table_info(ec_handoffs)").fetchall(),
+                                        key=lambda row: row[5]) if row[5]]
+        indexes = {row[1] for row in conn.execute("PRAGMA index_list(ec_handoffs)").fetchall()}
+    assert key == ["ruling_identity", "runtime_profile_id", "profile_revision", "action"]
+    assert "ec_handoffs_by_profile" in indexes
+    # The legacy row is the stored truth of its key: identical is a retry, another time a conflict.
+    assert db.record_handoff(path, ruling_identity=ruled, runtime_profile_id="vllm-a", profile_revision="a" * 64,
+                             action="CREATE", handed_off_at=legacy[4]) is db.RecordOutcome.ALREADY_RECORDED
+
+
+@pytest.mark.parametrize(("action", "handed_off_at", "outcome"), [
+    ("CREATE", "2026-10-04T00:00:00+00:00", db.RecordOutcome.ALREADY_RECORDED),  # same key, same payload
+    ("CREATE", "2026-10-05T00:00:00+00:00", db.HandoffConflict),                # same key, another time
+    ("UPDATE", "2026-10-04T00:00:00+00:00", db.RecordOutcome.RECORDED),          # another action: a new row
+    ("UPDATE", "2026-10-05T00:00:00+00:00", db.RecordOutcome.RECORDED),
+])
+def test_the_handoff_conflict_matrix(tmp_path, snapshot, action, handed_off_at, outcome):
+    path = tmp_path / "assessment.db"
+    db.migrate(path)
+    ruled = _ruled_store(path, snapshot)
+    first = dict(ruling_identity=ruled, runtime_profile_id="vllm-a", profile_revision="a" * 64)
+    assert db.check_handoff(path, **first, action="CREATE",
+                            handed_off_at="2026-10-04T00:00:00+00:00") is db.RecordOutcome.RECORDED
+    assert db.record_handoff(path, **first, action="CREATE",
+                             handed_off_at="2026-10-04T00:00:00+00:00") is db.RecordOutcome.RECORDED
+    before = _dump(path)
+    if isinstance(outcome, type):
+        # The pre-check and the last line agree, and nothing is written.
+        for entry in (db.check_handoff, db.record_handoff):
+            with pytest.raises(outcome, match="recorded at 2026-10-04"):
+                entry(path, **first, action=action, handed_off_at=handed_off_at)
+        assert _dump(path) == before
+        return
+    assert db.check_handoff(path, **first, action=action, handed_off_at=handed_off_at) is outcome
+    assert _dump(path) == before, "the pre-check is read-only"
+    assert db.record_handoff(path, **first, action=action, handed_off_at=handed_off_at) is outcome
+    assert len(db.read_handoffs(path, ruled)) == (1 if outcome is db.RecordOutcome.ALREADY_RECORDED else 2)

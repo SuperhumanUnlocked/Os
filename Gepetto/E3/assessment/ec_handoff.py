@@ -41,7 +41,10 @@ the HF-cache mount), or EC refuses before any write.
 file, both against the target Registry and the named governance database. The
 Assessment store then records `ruling_identity`, `runtime_profile_id`, the
 resulting `profile_revision` and the action. UNCHANGED writes and records
-nothing.
+nothing. Before EC writes, the store is asked with the same rule
+(`assessment_db.check_handoff`): a recorded handoff with the same ruling,
+profile, planned revision and action but another `handed_off_at` refuses with
+`HandoffConflict`, and EC is never called (F158-12).
 
 The Registry and governance paths are always explicit. There is no default, so
 no caller reaches a productive database by omission.
@@ -340,6 +343,10 @@ def handoff(
     current = assessment_db.status(db_path)
     if not current.ok:
         raise assessment_db.AssessmentStoreError(f"assessment store {current.db_path} is not usable")
+    stamp = now or datetime.now(timezone.utc).isoformat()
+    assessment_db.check_handoff(
+        db_path, ruling_identity=ruling_identity, runtime_profile_id=plan.payload["runtime_profile_id"],
+        profile_revision=plan.profile_revision, action=plan.action.value, handed_off_at=stamp)
     registry, governance = Path(registry), Path(governance)
     with tempfile.TemporaryDirectory(prefix="gepetto-handoff-") as scratch:
         directory = Path(scratch)
@@ -355,6 +362,5 @@ def handoff(
     revision = ec_profile_revision(row)
     recorded = assessment_db.record_handoff(
         db_path, ruling_identity=ruling_identity, runtime_profile_id=row["runtime_profile_id"],
-        profile_revision=revision, action=plan.action.value,
-        handed_off_at=now or datetime.now(timezone.utc).isoformat())
+        profile_revision=revision, action=plan.action.value, handed_off_at=stamp)
     return HandoffResult(**(result | {"profile_revision": revision}), applied=True, recorded=recorded)

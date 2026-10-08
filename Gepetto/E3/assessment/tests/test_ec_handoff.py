@@ -425,17 +425,37 @@ def test_create_and_update_always_write_the_derived_display_name(store, snapshot
 def test_the_worker_badge_follows_the_ruled_run_on_create_and_update(store, snapshot, registry, governance):
     """PL 2026-10-06: a ruling exists only for a QUALIFIED run (`rule_on_run`),
     so the handoff sets `worker_capable` true on CREATE, and an UPDATE restores
-    it over a row that says otherwise -- there is no manual override path."""
+    it over a row that says otherwise -- there is no manual override path.
+    The restore returns to the CREATE's revision and is its own handoff row
+    (F158-12: the key carries the action)."""
     ruling = ruled(store, snapshot)
-    ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, governance=governance, apply=True, now=NOW)
+    created = ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, governance=governance, apply=True,
+                                 now=NOW)
     assert ec_row(registry).worker_capable is True
     with sqlite3.connect(registry) as conn:  # an operator's hand edit of the temp Registry
         conn.execute("UPDATE runtime_instances SET worker_capable = 0 WHERE runtime_profile_id = 'vllm-qwen38-k0'")
     assert ec_row(registry).worker_capable is False
     planned = ec_handoff.plan_handoff(store, ruling, PLACEMENT, registry=registry, governance=governance)
     assert (planned.action, planned.differing_columns) == (HandoffAction.UPDATE, ("worker_capable",))
-    ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, governance=governance, apply=True, now=NOW)
+    restored = ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, governance=governance, apply=True,
+                                  now=NOW)
     assert ec_row(registry).worker_capable is True
+    assert (restored.recorded, restored.profile_revision) == (db.RecordOutcome.RECORDED, created.profile_revision)
+    assert [(row["action"], row["profile_revision"]) for row in db.read_handoffs(store, ruling)] == [
+        ("CREATE", created.profile_revision), ("UPDATE", created.profile_revision)]
+
+
+def test_a_conflicting_recorded_handoff_refuses_before_ec_writes(store, snapshot, registry, governance):
+    """F158-12: the store is asked with the record rule before any EC write."""
+    ruling = ruled(store, snapshot)
+    planned = ec_handoff.plan_handoff(store, ruling, PLACEMENT, registry=registry, governance=governance)
+    db.record_handoff(store, ruling_identity=ruling, runtime_profile_id="vllm-qwen38-k0",
+                      profile_revision=planned.profile_revision, action="CREATE",
+                      handed_off_at="2026-10-05T00:00:00+00:00")
+    before, recorded = registry.read_bytes(), handoffs(store)
+    with pytest.raises(db.HandoffConflict, match="recorded at 2026-10-05"):
+        ec_handoff.handoff(store, ruling, PLACEMENT, registry=registry, governance=governance, apply=True, now=NOW)
+    assert registry.read_bytes() == before and rows(registry) == [] and handoffs(store) == recorded
 
 
 def test_a_colliding_derived_name_is_refused_before_any_write(store, snapshot, registry, governance):
