@@ -1,0 +1,58 @@
+{
+  "not_json": {
+    "body": {
+      "choices": [
+        {
+          "finish_reason": "stop",
+          "index": 0,
+          "message": {
+            "content": "SUPPORTED, I think.",
+            "role": "assistant"
+          }
+        }
+      ],
+      "created": 1791417600,
+      "id": "chatcmpl-replay",
+      "model": "judge-local-7b",
+      "object": "chat.completion",
+      "usage": {
+        "completion_tokens": 60,
+        "prompt_tokens": 400,
+        "total_tokens": 460
+      }
+    },
+    "status": 200
+  },
+  "server_error": {
+    "body": {
+      "error": {
+        "message": "boom"
+      }
+    },
+    "status": 500
+  },
+  "supported": {
+    "body": {
+      "choices": [
+        {
+          "finish_reason": "stop",
+          "index": 0,
+          "message": {
+            "content": "{\"verdict\": \"SUPPORTED\", \"confidence\": 0.9, \"rationale\": \"The log shows the claimed exit code.\", \"evidence_refs\": [\"claim\", \"log\"]}",
+            "role": "assistant"
+          }
+        }
+      ],
+      "created": 1791417600,
+      "id": "chatcmpl-replay",
+      "model": "judge-local-7b",
+      "object": "chat.completion",
+      "usage": {
+        "completion_tokens": 60,
+        "prompt_tokens": 400,
+        "total_tokens": 460
+      }
+    },
+    "status": 200
+  }
+}

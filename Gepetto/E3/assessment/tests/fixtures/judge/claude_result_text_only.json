@@ -1,0 +1,12 @@
+{
+  "judge": {
+    "returncode": 0,
+    "stderr": "",
+    "stdout": "{\"type\": \"result\", \"subtype\": \"success\", \"is_error\": false, \"duration_ms\": 1000, \"num_turns\": 1, \"result\": \"{\\\"verdict\\\": \\\"SUPPORTED\\\", \\\"confidence\\\": 0.9, \\\"rationale\\\": \\\"The log shows the claimed exit code.\\\", \\\"evidence_refs\\\": [\\\"claim\\\", \\\"log\\\"]}\", \"session_id\": \"00000000-0000-4000-8000-000000000000\", \"total_cost_usd\": 0.0, \"modelUsage\": {\"claude-opus-5-5\": {\"inputTokens\": 400, \"outputTokens\": 60}}}"
+  },
+  "version": {
+    "returncode": 0,
+    "stderr": "",
+    "stdout": "2.1.292 (Claude Code)\n"
+  }
+}

@@ -19,6 +19,7 @@ Current operating truth for `Gepetto.E3.assessment`. Code wins on implementation
 | Productive profile / Registry | EC. Assessment projects a qualified Subject to an intake payload; EC `plan_intake`/`check_generatable` decide |
 | Current qualification path | `assessment_db_cli qualify` (§8a): Method-v2 run + publish into the Assessment store. The only one: the V1 path is retired (§10) |
 | Adoption/persistence chain | BL-157. Every terminated Method-v2 scope is published into the Assessment store (§8a); `rule` records an adoption ruling, the projection maps the run to an intake payload, and `handoff` carries the ruling to EC through EC's own `intake` (§8c, §8d) |
+| Judge seam (identity, providers, fence, `judge_json`) | `instruments/judge/` (§8e). No consumer yet |
 
 Assessment recommends and measures; it never activates productive configuration.
 
@@ -677,6 +678,59 @@ A different digest (the tag was moved or re-pulled) means the placement's `image
 
 ---
 
+## 8e. Judge (BL-158 AP-1, WO-1-E1; concept D11, PL amendment 2026-10-08)
+
+Package `instruments/judge/`. Provider-neutral seam: one interface, `JudgeProvider.judge(rubric, evidence) -> JudgeResponse | JudgeFault`. Nothing writes to the store and nothing consumes a Judge yet: the judge pass verb and sanity set are WO-1-E2, the consuming instrument 1-F. No API key, no key default, no secret file.
+
+### Provider classes
+
+| Class | Provider (`identity.provider`) | Use |
+|---|---|---|
+| `LOCAL_ENDPOINT` | `EndpointProvider` → `inspect-openai-api/<inspect_ai version>` | canonical target: a separately qualified local Subject; the caller states its identity as `revision` |
+| `AGENT_CLI` | `ClaudeCodeProvider` → `claude-code/<version>` | reference judge, via the host's existing subscription login |
+| `AGENT_CLI` | `CodexProvider` → `codex/<version>` | ADJUDICATION only |
+| `CLOUD_API` | `EndpointProvider(provider_class="CLOUD_API")` | optional, no BL-158 prerequisite |
+
+Endpoint credentials come only from an environment variable the caller names (`credential_env`); there is no default name. The key is always passed to Inspect explicitly (a named, unset variable → `CREDENTIAL_UNSET`; none named → the no-auth placeholder), so Inspect's `<SERVICE>_API_KEY` lookup never runs. One attempt: `max_retries=0` on Inspect's config and on the OpenAI SDK client.
+
+### Identity (`identity.JudgeSubject`)
+
+`judge_identity` = sha256 over domain `gepetto-judge-identity-v1` + canonical JSON of `{provider_class, provider (<tool>/<version>), model, revision, rubric_digest, sampling, judgement_ref}`. The model is the one the provider exposed: Claude Code's `modelUsage` key (exactly one with output tokens), the endpoint's answered `model`; `codex exec --json` exposes none, so Codex carries the requested `--model`. `revision`, sampling not controllable → `UNSPECIFIED` (`sampling = {"temperature": "UNSPECIFIED"}` for both CLIs, `{"temperature": 0}` for the endpoint). `judgement_ref` = `judge-prompt-v1:<rubric>/<version>` (the prompt framing of `outcome.build_prompt` plus the rubric ref). Any field change is a new identity ⇒ bounded revalidation, never silent inheritance. Tool version comes from `<cli> --version` inside the fence.
+
+### Rubrics
+
+`instruments/judge/rubrics/<name>/<version>.md` (`name` `[a-z0-9][a-z0-9_-]*`, `version` `v<n>`). Front matter `rubric`, `version`, `verdicts` (closed set, ≥2 distinct `UPPER_SNAKE` tokens), optional `description`; nothing else. Digest = `sha256:` of the file bytes (`*.md eol=lf`; CR is a defect). Loading never raises: a defect token (`FRONT_MATTER_MISSING`, `VERDICT_SET_INVALID`, `RUBRIC_FILE_MISSING`, …) rides on the `Rubric` and every provider returns `JUDGE_RUBRIC_INVALID` before any call. Shipped: `claim_supported/v1` (`SUPPORTED`, `UNSUPPORTED`, `UNDECIDABLE`).
+
+### Fence (agent CLIs)
+
+| Fact | Rule |
+|---|---|
+| Workdir | fresh `tempfile.mkdtemp(prefix="gepetto-judge-")`, refused if inside the repository; holds only `rubric.md` and `evidence/NNN.txt` (Codex also `verdict.schema.json`, the file `--output-schema` reads); cwd of every call; removed after the call |
+| Input | the whole prompt on stdin (rubric body + evidence inline: the Judge has no tools to read files) |
+| Output | stdout, exit code and timeout are separate facts; stderr is captured and never parsed |
+| Claude Code (2.1.292, `--help` 2026-10-08) | `claude -p --output-format json --model <m> --json-schema <schema> --tools "" --strict-mcp-config --mcp-config {"mcpServers":{}} --safe-mode --disable-slash-commands --permission-prompts none --no-session-persistence`. Not `--bare`: it reads only `ANTHROPIC_API_KEY` and would drop the subscription login |
+| Codex (0.160.1) | `codex exec --json --color never --model <m> --output-schema verdict.schema.json -C . --sandbox read-only --skip-git-repo-check --ephemeral --ignore-user-config --ignore-rules --disable <shell_tool, unified_exec, apps, plugins, browser_use, browser_use_external, in_app_browser, computer_use, image_generation, multi_agent, view_image, hooks, tool_suggest, code_mode_host> -c web_search="disabled" -c mcp_servers={} -` |
+
+### Faults (D9: never the Subject's failure)
+
+| Code | Attribution | Details (deterministic tokens) |
+|---|---|---|
+| `JUDGE_OUTPUT_INVALID` | GEPETTO | `NOT_JSON_RESULT`, `NOT_JSONL`, `NO_AGENT_MESSAGE`, `MODEL_NOT_EXPOSED`, `NOT_AN_OBJECT`, `KEYS`, `VERDICT_OUTSIDE_SET`, `CONFIDENCE`, `RATIONALE`, `EVIDENCE_REFS` (a cited ref the Judge was not given) |
+| `JUDGE_UNAVAILABLE` | INDETERMINATE | `EXECUTABLE_MISSING`, `VERSION_UNAVAILABLE`, `TIMEOUT`, `EXIT_<n>`, `CLI_ERROR_RESULT` (`is_error`, `turn.failed`), `CREDENTIAL_UNSET`, `CLIENT_<exception class>`, `OUTPUT_ERROR` |
+| `JUDGE_RUBRIC_INVALID` | GEPETTO | the rubric's defect token |
+
+Self-judging: `AssessedSubject(model_ids, endpoint)` is a required constructor argument of every provider. A requested or exposed judge model id equal (case-insensitive) to one of the assessed Subject's, or an equal endpoint URL, raises `SelfJudgingRefused`: a configuration that must not run, not a recorded fact.
+
+### `judge_json` (frozen; `record.judge_json` writes it, `validate_judge_json` refuses anything else)
+
+`{identity, verdict, confidence, rationale, evidence_refs[], raw_ref, fault?}`. `identity` is the whole `JudgeSubject.to_dict()` (fields + `judge_identity`; `JudgeSubject.from_dict` recomputes it, so the row carries the Judge losslessly). `raw_ref` = `sha256:` of the raw output (CLI stdout; endpoint canonical `{model, completion}`). A fault sets `verdict`/`confidence`/`rationale` null, `evidence_refs` `[]`, `raw_ref` null when nothing was produced, and `fault = {code, attribution, detail}`. The object is the value of `Observation.judge` (`observations.judge_json`, schema 3), bound by the domain-v2 qualification identity.
+
+### Replay
+
+`tests/test_judge.py`: synthetic, repo-owned fixtures under `tests/fixtures/judge/` (recorded stdout/stderr/exit per CLI case; canned chat-completion bodies served by a loopback HTTP server for the endpoint). No CLI is started, no model is called.
+
+---
+
 ## 9. Identity invariants
 
 All identities are canonical SHA-256 domain-framed JSON.
@@ -688,6 +742,7 @@ All identities are canonical SHA-256 domain-framed JSON.
 | `result_identity` | bound result observation/output/provenance/run changes |
 | Method plan identity | frozen Method-v2 plan constant/shape changes, or the task identity of any executed instrument (private instruments and IFEval included) |
 | `snapshot_id` (`assessment-instrument-snapshot-v1`) | any provenance snapshot fact changes |
+| `judge_identity` (`gepetto-judge-identity-v1`) | provider class, `<tool>/<version>`, exposed model id, revision, rubric digest, sampling or judgement ref changes (§8e) |
 | `qualification_identity` (`assessment-db-qualification-v2`) | Subject, plan, snapshot, ordered observations (excluding metrics and evidence refs; including judge and attribution), terminal outcome, assessment intent or role suitability class change. Excludes `recorded_at`, paths and `method_revision`, so a repeated run gets a new `run_identity` and may share it. Rows recorded before schema 3 keep their `assessment-db-qualification-v1` value (§8a) |
 
 Old evidence is never reinterpreted after task/plan identity movement.

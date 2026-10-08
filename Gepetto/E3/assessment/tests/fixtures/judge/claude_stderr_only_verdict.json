@@ -1,0 +1,12 @@
+{
+  "judge": {
+    "returncode": 0,
+    "stderr": "{\"verdict\": \"SUPPORTED\", \"confidence\": 0.9, \"rationale\": \"The log shows the claimed exit code.\", \"evidence_refs\": [\"claim\", \"log\"]}",
+    "stdout": ""
+  },
+  "version": {
+    "returncode": 0,
+    "stderr": "",
+    "stdout": "2.1.292 (Claude Code)\n"
+  }
+}

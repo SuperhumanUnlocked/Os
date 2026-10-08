@@ -15,6 +15,12 @@
     "Gepetto/E3/assessment/evidence/BL-151/measure_wo1.py",
     "Gepetto/E3/assessment/execution.py",
     "Gepetto/E3/assessment/inspect_adapter.py",
+    "Gepetto/E3/assessment/instruments/judge/agent_cli.py",
+    "Gepetto/E3/assessment/instruments/judge/endpoint.py",
+    "Gepetto/E3/assessment/instruments/judge/fence.py",
+    "Gepetto/E3/assessment/instruments/judge/identity.py",
+    "Gepetto/E3/assessment/instruments/judge/outcome.py",
+    "Gepetto/E3/assessment/instruments/judge/record.py",
     "Gepetto/E3/assessment/instruments/pretest/checks.py",
     "Gepetto/E3/assessment/instruments/pretest/engine.py",
     "Gepetto/E3/assessment/instruments/pretest/verdict.py",
@@ -79,6 +85,7 @@
     "Gepetto/E3/assessment/tests/test_ec_projection.py",
     "Gepetto/E3/assessment/tests/test_inspect_adapter.py",
     "Gepetto/E3/assessment/tests/test_inventory.py",
+    "Gepetto/E3/assessment/tests/test_judge.py",
     "Gepetto/E3/assessment/tests/test_ledger.py",
     "Gepetto/E3/assessment/tests/test_method_v2.py",
     "Gepetto/E3/assessment/tests/test_method_v2_private.py",
@@ -159,6 +166,12 @@
     "Gepetto/E3/assessment/evidence/BL-151/measure_wo1.py",
     "Gepetto/E3/assessment/execution.py",
     "Gepetto/E3/assessment/inspect_adapter.py",
+    "Gepetto/E3/assessment/instruments/judge/agent_cli.py",
+    "Gepetto/E3/assessment/instruments/judge/endpoint.py",
+    "Gepetto/E3/assessment/instruments/judge/fence.py",
+    "Gepetto/E3/assessment/instruments/judge/identity.py",
+    "Gepetto/E3/assessment/instruments/judge/outcome.py",
+    "Gepetto/E3/assessment/instruments/judge/record.py",
     "Gepetto/E3/assessment/instruments/pretest/checks.py",
     "Gepetto/E3/assessment/instruments/pretest/engine.py",
     "Gepetto/E3/assessment/instruments/pretest/verdict.py",
@@ -188,6 +201,7 @@
     "Gepetto/E3/assessment/tests/test_ec_projection.py",
     "Gepetto/E3/assessment/tests/test_inspect_adapter.py",
     "Gepetto/E3/assessment/tests/test_inventory.py",
+    "Gepetto/E3/assessment/tests/test_judge.py",
     "Gepetto/E3/assessment/tests/test_ledger.py",
     "Gepetto/E3/assessment/tests/test_method_v2.py",
     "Gepetto/E3/assessment/tests/test_method_v2_private.py",
@@ -218,6 +232,7 @@
     "Gepetto/E3/assessment/tests/test_assessment_db.py",
     "Gepetto/E3/assessment/tests/test_ec_handoff.py",
     "Gepetto/E3/assessment/tests/test_ec_projection.py",
+    "Gepetto/E3/assessment/tests/test_judge.py",
     "Gepetto/E3/assessment/tests/test_ledger.py",
     "Gepetto/E3/assessment/tests/test_method_v2_publish.py",
     "Gepetto/E3/assessment/tests/test_qualify.py",
@@ -274,6 +289,9 @@
     "Gepetto/E3/assessment/evidence/BL-151/measure_wo1.py",
     "Gepetto/E3/assessment/execution.py",
     "Gepetto/E3/assessment/inspect_adapter.py",
+    "Gepetto/E3/assessment/instruments/judge/endpoint.py",
+    "Gepetto/E3/assessment/instruments/judge/identity.py",
+    "Gepetto/E3/assessment/instruments/judge/record.py",
     "Gepetto/E3/assessment/instruments/pretest/checks.py",
     "Gepetto/E3/assessment/instruments/pretest/engine.py",
     "Gepetto/E3/assessment/instruments/pretest/verdict.py",
@@ -293,6 +311,7 @@
     "Gepetto/E3/assessment/tests/test_assessment_db.py",
     "Gepetto/E3/assessment/tests/test_context_sweep.py",
     "Gepetto/E3/assessment/tests/test_ec_projection.py",
+    "Gepetto/E3/assessment/tests/test_judge.py",
     "Gepetto/E3/assessment/tests/test_ledger.py",
     "Gepetto/E3/assessment/tests/test_method_v2.py",
     "Gepetto/E3/assessment/tests/test_method_v2_private.py",
@@ -360,6 +379,93 @@
     "Gepetto/E3/assessment/tests/test_method_v2_private.py",
     "Gepetto/E3/assessment/tests/test_metrics.py",
     "Gepetto/E3/assessment/tests/test_oracle_runtime.py",
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/judge/__init__.py": {
+   "production": [
+    "Gepetto/E3/assessment/instruments/judge/agent_cli.py",
+    "Gepetto/E3/assessment/instruments/judge/endpoint.py",
+    "Gepetto/E3/assessment/instruments/judge/fence.py",
+    "Gepetto/E3/assessment/instruments/judge/outcome.py",
+    "Gepetto/E3/assessment/instruments/judge/record.py"
+   ],
+   "providers": [],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_judge.py",
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/judge/agent_cli.py": {
+   "production": [],
+   "providers": [],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_judge.py",
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/judge/endpoint.py": {
+   "production": [],
+   "providers": [],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_judge.py",
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/judge/fence.py": {
+   "production": [
+    "Gepetto/E3/assessment/instruments/judge/agent_cli.py"
+   ],
+   "providers": [],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_judge.py",
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/judge/identity.py": {
+   "production": [
+    "Gepetto/E3/assessment/instruments/judge/agent_cli.py",
+    "Gepetto/E3/assessment/instruments/judge/endpoint.py",
+    "Gepetto/E3/assessment/instruments/judge/outcome.py",
+    "Gepetto/E3/assessment/instruments/judge/record.py"
+   ],
+   "providers": [],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_judge.py",
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/judge/outcome.py": {
+   "production": [
+    "Gepetto/E3/assessment/instruments/judge/agent_cli.py",
+    "Gepetto/E3/assessment/instruments/judge/endpoint.py",
+    "Gepetto/E3/assessment/instruments/judge/fence.py",
+    "Gepetto/E3/assessment/instruments/judge/record.py"
+   ],
+   "providers": [],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_judge.py",
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/judge/record.py": {
+   "production": [],
+   "providers": [],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_judge.py",
+    "Gepetto/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "Gepetto/E3/assessment/instruments/judge/rubric.py": {
+   "production": [
+    "Gepetto/E3/assessment/instruments/judge/agent_cli.py",
+    "Gepetto/E3/assessment/instruments/judge/endpoint.py",
+    "Gepetto/E3/assessment/instruments/judge/fence.py",
+    "Gepetto/E3/assessment/instruments/judge/outcome.py"
+   ],
+   "providers": [],
+   "tests": [
+    "Gepetto/E3/assessment/tests/test_judge.py",
     "Gepetto/E3/assessment/tests/test_world_isolation.py"
    ]
   },
@@ -625,6 +731,7 @@
    "providers": [],
    "tests": [
     "Gepetto/E3/assessment/tests/test_inspect_adapter.py",
+    "Gepetto/E3/assessment/tests/test_judge.py",
     "Gepetto/E3/assessment/tests/test_ledger.py",
     "Gepetto/E3/assessment/tests/test_method_v2_private.py",
     "Gepetto/E3/assessment/tests/test_pretest.py",
@@ -696,6 +803,11 @@
    "tests": []
   },
   "Gepetto/E3/assessment/tests/test_inventory.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
+  "Gepetto/E3/assessment/tests/test_judge.py": {
    "production": [],
    "providers": [],
    "tests": []
@@ -8239,6 +8351,12 @@
     "Gepetto/E3/assessment/evidence/BL-151/measure_wo1.py",
     "Gepetto/E3/assessment/execution.py",
     "Gepetto/E3/assessment/inspect_adapter.py",
+    "Gepetto/E3/assessment/instruments/judge/agent_cli.py",
+    "Gepetto/E3/assessment/instruments/judge/endpoint.py",
+    "Gepetto/E3/assessment/instruments/judge/fence.py",
+    "Gepetto/E3/assessment/instruments/judge/identity.py",
+    "Gepetto/E3/assessment/instruments/judge/outcome.py",
+    "Gepetto/E3/assessment/instruments/judge/record.py",
     "Gepetto/E3/assessment/instruments/pretest/checks.py",
     "Gepetto/E3/assessment/instruments/pretest/engine.py",
     "Gepetto/E3/assessment/instruments/pretest/verdict.py",
@@ -8485,6 +8603,7 @@
     "Gepetto/E3/assessment/tests/test_ec_projection.py",
     "Gepetto/E3/assessment/tests/test_inspect_adapter.py",
     "Gepetto/E3/assessment/tests/test_inventory.py",
+    "Gepetto/E3/assessment/tests/test_judge.py",
     "Gepetto/E3/assessment/tests/test_ledger.py",
     "Gepetto/E3/assessment/tests/test_method_v2.py",
     "Gepetto/E3/assessment/tests/test_method_v2_private.py",
@@ -9639,6 +9758,7 @@
     "inspect-ai": [
      "Gepetto/E3/assessment/catalog_engine.py",
      "Gepetto/E3/assessment/inspect_adapter.py",
+     "Gepetto/E3/assessment/instruments/judge/endpoint.py",
      "Gepetto/E3/assessment/instruments/repository_maintenance/sandbox_oracle.py",
      "Gepetto/E3/assessment/tests/test_catalog_engine.py",
      "Gepetto/E3/assessment/tests/test_inspect_adapter.py",
@@ -9675,6 +9795,7 @@
      "Gepetto/E3/assessment/tests/test_inspect_adapter.py",
      "Gepetto/E3/assessment/tests/test_inspect_evals_discovery.py",
      "Gepetto/E3/assessment/tests/test_inventory.py",
+     "Gepetto/E3/assessment/tests/test_judge.py",
      "Gepetto/E3/assessment/tests/test_ledger.py",
      "Gepetto/E3/assessment/tests/test_method_v2.py",
      "Gepetto/E3/assessment/tests/test_method_v2_private.py",
@@ -9690,6 +9811,7 @@
      "Gepetto/E3/assessment/tests/test_subject_probe.py"
     ],
     "pyyaml": [
+     "Gepetto/E3/assessment/instruments/judge/rubric.py",
      "Gepetto/EC/device_agents/app/core/spec_loader.py",
      "Gepetto/EC/device_agents/deploy/build.py",
      "Gepetto/EC/device_agents/deploy/manifests.py",
@@ -9717,6 +9839,14 @@
     "Gepetto/E3/assessment/evidence/BL-151/measure_wo1.py",
     "Gepetto/E3/assessment/execution.py",
     "Gepetto/E3/assessment/inspect_adapter.py",
+    "Gepetto/E3/assessment/instruments/judge/__init__.py",
+    "Gepetto/E3/assessment/instruments/judge/agent_cli.py",
+    "Gepetto/E3/assessment/instruments/judge/endpoint.py",
+    "Gepetto/E3/assessment/instruments/judge/fence.py",
+    "Gepetto/E3/assessment/instruments/judge/identity.py",
+    "Gepetto/E3/assessment/instruments/judge/outcome.py",
+    "Gepetto/E3/assessment/instruments/judge/record.py",
+    "Gepetto/E3/assessment/instruments/judge/rubric.py",
     "Gepetto/E3/assessment/instruments/pretest/__init__.py",
     "Gepetto/E3/assessment/instruments/pretest/checks.py",
     "Gepetto/E3/assessment/instruments/pretest/engine.py",
@@ -9748,6 +9878,7 @@
     "Gepetto/E3/assessment/tests/test_inspect_adapter.py",
     "Gepetto/E3/assessment/tests/test_inspect_evals_discovery.py",
     "Gepetto/E3/assessment/tests/test_inventory.py",
+    "Gepetto/E3/assessment/tests/test_judge.py",
     "Gepetto/E3/assessment/tests/test_ledger.py",
     "Gepetto/E3/assessment/tests/test_method_v2.py",
     "Gepetto/E3/assessment/tests/test_method_v2_private.py",
