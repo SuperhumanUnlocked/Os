@@ -15,12 +15,13 @@ def test_ruled_order_roles_and_shared_anchor_budget():
         ("governance-v2", "GATE", 1200000),  # WO-1-F1b: the 8-scenario matrix
         ("required-context", "GATE", 300000),
         ("instruction", "CAPABILITY", 900000),  # BL-158 WO-1-F1a: after the GATEs
+        ("reasoning", "CAPABILITY", 1800000),   # BL-158 WO-1-F2: after instruction
         ("grounded-unknown-provenance", "REGRESSION_SENTINEL", 150000),
         ("tool-read-range-wire", "REGRESSION_SENTINEL", 60000),
         ("repository-maintenance", "QUALIFICATION", 900000),
         ("external-anchors", "ANCHOR", 600000),
     ]
-    assert sum(s["reference_budget_ms"] for s in plan["stages"]) == plan["reference_core_ms"] == 4230000
+    assert sum(s["reference_budget_ms"] for s in plan["stages"]) == plan["reference_core_ms"] == 6030000
     # F158-06: the runner schedules IFEval in every run; the contract says so and binds it.
     assert plan["anchors"]["ifeval"]["schedule"] == "UNCONDITIONAL"
     assert "pending_task_implementations" not in plan
@@ -199,7 +200,7 @@ def test_subject_plan_binds_actual_time_budgets_and_preserves_reference_factor()
         assert measured["subject_factor"] == {"numerator": factor.numerator, "denominator": factor.denominator}
         assert measured["time_budgets_ms"] == other["time_budgets_ms"]
         assert measured["probe_cost_ms"] == fresh
-    assert method.plan_identity() == "sha256:a15be5c639e4cea43b00d0e9361df3ec2c537999112332fb885aaf578caaa64a"
+    assert method.plan_identity() == "sha256:0d33b577444b5b819a74203e123f63173ec7f802075831fa63dbfe0dd13f178b"
 
 
 def test_cost_probe_is_a_separate_roundtrippable_fixed_instrument():

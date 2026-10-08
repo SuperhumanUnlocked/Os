@@ -198,7 +198,8 @@ def run_items(tmp_path, *, mode="NORMAL", behavior=None, replies=None):
 
 
 def capability_rows(result):
-    return [row for row in result["instruments"] if row["role"] == "CAPABILITY"]
+    # WO-1-F2: the reasoning stage is CAPABILITY too; these are the instruction rows.
+    return [row for row in result["instruments"] if row["role"] == "CAPABILITY" and row["instrument"] == "instruction"]
 
 
 def test_pass_fail_and_unavailable_rows_feed_the_vector(tmp_path):
@@ -260,7 +261,7 @@ def test_an_exhausted_capability_stage_ends_only_itself(tmp_path):
     assert entries["if2-and-composite"] == {**entries["if2-and-composite"], "outcome": "UNAVAILABLE",
                                             "reason": "NOT_RUN", "row_outcome": None}
     # The Subject budget still ends the run from inside the stage.
-    exhausted, engine = run_items(tmp_path / "subject", behavior={"if1-prohibited-formatting": (4300, "pass")})
+    exhausted, engine = run_items(tmp_path / "subject", behavior={"if1-prohibited-formatting": (6100, "pass")})
     assert exhausted["termination"] == {"reason": "SUBJECT_EXHAUSTED", "stage": "instruction"}
     assert "capability_stages_exhausted" not in exhausted
 

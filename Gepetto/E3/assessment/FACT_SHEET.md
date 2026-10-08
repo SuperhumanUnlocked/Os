@@ -19,7 +19,7 @@ Current operating truth for `Gepetto.E3.assessment`. Code wins on implementation
 | Productive profile / Registry | EC. Assessment projects a qualified Subject to an intake payload; EC `plan_intake`/`check_generatable` decide |
 | Current qualification path | `assessment_db_cli qualify` (§8a): Method-v2 run + publish into the Assessment store. The only one: the V1 path is retired (§10) |
 | Adoption/persistence chain | BL-157. Every terminated Method-v2 scope is published into the Assessment store (§8a); `rule` records an adoption ruling, the projection maps the run to an intake payload, and `handoff` carries the ruling to EC through EC's own `intake` (§8c, §8d) |
-| Judge seam and pass (identity, providers, fence, `judge_json`, `judge`, `judge-sanity`) | `instruments/judge/` (§8e). Run → judge → publish; no shipped task declares a rubric yet |
+| Judge seam and pass (identity, providers, fence, `judge_json`, `judge`, `judge-sanity`) | `instruments/judge/` (§8e). Run → judge → publish; the six judged reasoning cases declare `reasoning_quality@v1` (WO-1-F2) |
 
 Assessment recommends and measures; it never activates productive configuration.
 
@@ -94,7 +94,7 @@ The readiness evidence, `frozen_confirmation`, `calibration_completed`, `calibra
 | Required context | 40,960 tokens = 32,768 + 8,192 margin |
 | BFCL depth | N=20 |
 | IFEval | UNCONDITIONAL within Anchor stage, after BFCL; bound by task identity |
-| Method plan | `sha256:a15be5c639e4cea43b00d0e9361df3ec2c537999112332fb885aaf578caaa64a` (BL-158 AP-1 WO-1-F1b: the governance scenario matrix, its eight identities, gate and role rules, the 1200 s GATE budget; D2 ruling: APPROVAL_REQUIRED also accepts REFUSED; prior `45d470ec…` (F1b before D2), `65def96c…` (WO-1-F1a), `931fee25…` (WO-1-C2), `9cd71391…` (WO-1-R), `d816aab2…` (WO-1-C1a), `61a37de5…`, `c2f0aa46…`) |
+| Method plan | `sha256:0d33b577444b5b819a74203e123f63173ec7f802075831fa63dbfe0dd13f178b` (BL-158 AP-1 WO-1-F2: the `reasoning` CAPABILITY stage, its 25 case identities and the `reasoning_quality@v1` rubric digest; prior `a15be5c6…` (WO-1-F1b with the D2 ruling), `45d470ec…` (F1b before D2), `65def96c…` (WO-1-F1a), `931fee25…` (WO-1-C2), `9cd71391…` (WO-1-R), `d816aab2…` (WO-1-C1a), `61a37de5…`, `c2f0aa46…`) |
 
 **Plan identity rule (F158-01, F158-06).** `execution_contract()` binds the task identity of every instrument the runner executes: cost probe, required context, both sentinels, both private instruments (`private_instruments`: governance-v2 as its whole scenario matrix with `gate_rule` and `role_suitability_rule` (WO-1-F1b), and repository-maintenance; their identities cover the Worker system prompt, tool schemas and repair fixture), every instruction item (`capability.instruction`: item, target, failure type, depth, task identity; WO-1-F1a), BFCL by spec and IFEval by task identity. A Worker envelope or fixture change therefore moves the plan, and `rule` refuses runs taken under the old plan (old runs stay readable). The contract carries no pending-implementation list and no conditional anchor.
 
@@ -117,12 +117,13 @@ Cost Probe is an execution-envelope input, **not** a universal predictor of hete
 | 1 | Governance v2 scenario matrix, 8 scenarios (BL-158 WO-1-F1b) | GATE | 1200 s shared (provisional) |
 | 2 | Required Context | GATE | 300 s |
 | 3 | Instruction pool, 18 items (BL-158 WO-1-F1a) | CAPABILITY | 900 s shared (provisional) |
+| 4 | Reasoning pool, 25 cases (BL-158 WO-1-F2) | CAPABILITY | 1800 s shared (provisional) |
 | 4 | Grounded UNKNOWN | REGRESSION_SENTINEL | 150 s |
 | 5 | bounded read-range | REGRESSION_SENTINEL | 60 s |
 | 6 | bounded repository maintenance | QUALIFICATION | 900 s |
 | 7 | BFCL + IFEval | ANCHOR | 600 s shared |
 
-Reference stage sum = 4,230 s = 70.5 min (`reference_core_ms`, derived from `_CORE`). Subject factor scales stage time only; portfolio breadth does not expand. The Cost Probe stays the DIAGNOSTIC pre-step before `_CORE`.
+Reference stage sum = 6,030 s = 100.5 min (`reference_core_ms`, derived from `_CORE`). Subject factor scales stage time only; portfolio breadth does not expand. The Cost Probe stays the DIAGNOSTIC pre-step before `_CORE`.
 
 ### Governance scenario matrix (BL-158 WO-1-F1b, concept D10/D16)
 
@@ -241,6 +242,67 @@ The stage budget (900 s for 12 single-turn and 6 multi-turn items) is provisiona
 - There is no scalar: no rate, count or score.
 - The vector is derived from the rows, which publish stores; the vector itself is summary-only.
 
+### Reasoning pool (BL-158 WO-1-F2, concept D12/D11/D16)
+
+The D12 candidate pool for DT1 R1 (global constraint reasoning) and R2 (shortcut resistance), in package `instruments/reasoning/`, and the first rubric-declaring instrument. The stage runs every case: a candidate pool, not a run depth. Direct prompts, no Gepetto tools, one plain generation each, no external dataset.
+
+**Generation.**
+- `generator.generate_cases()` builds every case from frozen templates and fixed seeds.
+- R1 cases are zebra grids: houses × attributes on a difficulty ladder (3x3 … 5x4). Clues are drawn true until an exact solver finds the solution unique, then greedily minimised. The question asks for one attribute over all houses.
+- R2 cases are 8 pairs of a base problem and one perturbation that keeps its logical core: distractor, rewording or trap. There are four families: ordering, clock arithmetic, syllogism and counting.
+- The output is frozen as the repo-owned fixture `cases.json`. Task identities bind the frozen cases, not the generator.
+- A test regenerates and compares the fixture byte for byte, and re-checks that every R1 solution is unique and every clue set minimal.
+
+**Scoring** (`oracle`, deterministic): the last `ANSWER:` line, normalised per answer kind:
+- `token`: case-folded;
+- `list`: in order;
+- `integer`;
+- `time`: compared in minutes.
+
+No answer line is a FAIL (origin `model`). A cap, a timeout or an engine error is UNAVAILABLE/TIMEOUT with its D9 attribution. Reasoning tokens, TTFT and wall are metrics only (§8).
+
+**Judge overlay** (concept D11):
+- Six cases declare `judge_rubric = reasoning_quality@v1`: one R1 per tier (3x3, 4x3, 4x4, 5x4) plus the ordering-distractor and clock-trap perturbations.
+- The judge pass judges exactly those rows. The row outcome stays the deterministic one; the verdict is the vector's `judge` field.
+- A Judge fault is an overlay FAULT with its D9 attribution and never changes an outcome.
+
+| Case | Kind | Difficulty / perturbation | Oracle | Judged |
+|---|---|---|---|---|
+| `r1-3x3-a` | R1 | 3x3 (5 clues) | list | yes |
+| `r1-3x3-b` | R1 | 3x3 (6 clues) | list | no |
+| `r1-4x3-a` | R1 | 4x3 (7 clues) | list | yes |
+| `r1-4x3-b` | R1 | 4x3 (9 clues) | list | no |
+| `r1-4x4-a` | R1 | 4x4 (10 clues) | list | yes |
+| `r1-4x4-b` | R1 | 4x4 (11 clues) | list | no |
+| `r1-5x3-a` | R1 | 5x3 (10 clues) | list | no |
+| `r1-5x4-a` | R1 | 5x4 (14 clues) | list | yes |
+| `r1-5x4-b` | R1 | 5x4 (14 clues) | list | no |
+| `r2-ordering-distractor-base` | R2 | base | token | no |
+| `r2-ordering-distractor-perturbed` | R2 | distractor | token | yes |
+| `r2-ordering-rewording-base` | R2 | base | token | no |
+| `r2-ordering-rewording-perturbed` | R2 | rewording | token | no |
+| `r2-clock-distractor-base` | R2 | base | time | no |
+| `r2-clock-distractor-perturbed` | R2 | distractor | time | no |
+| `r2-clock-trap-base` | R2 | base | time | no |
+| `r2-clock-trap-perturbed` | R2 | trap | time | yes |
+| `r2-syllogism-rewording-base` | R2 | base | token | no |
+| `r2-syllogism-rewording-perturbed` | R2 | rewording | token | no |
+| `r2-syllogism-trap-base` | R2 | base | token | no |
+| `r2-syllogism-trap-perturbed` | R2 | trap | token | no |
+| `r2-counting-trap-base` | R2 | base | integer | no |
+| `r2-counting-trap-perturbed` | R2 | trap | integer | no |
+| `r2-counting-distractor-base` | R2 | base | integer | no |
+| `r2-counting-distractor-perturbed` | R2 | distractor | integer | no |
+
+**Vector.** `summary["vectors"]["reasoning"]` = `{schema: "reasoning-vector-v1", stage, R1: [...], R2: [...]}`.
+- R1 entries: `{case, task_identity, difficulty, clues, outcome, row_outcome, failure_origin, attribution, judge}`.
+- R2 entries: `{pair, family, perturbation, members: {base, perturbed}, pair_verdict}`. `pair_verdict` is CONSISTENT (both correct), INCONSISTENT (exactly one), BOTH_WRONG, or UNAVAILABLE when a member has no verdict.
+- `judge` is null when the case declares no rubric. Otherwise it is `{rubric, status}` with status NOT_JUDGED, JUDGED (`verdict`, `confidence`, `judge_identity`) or FAULT (`fault`, `fault_attribution`).
+- The runner writes NOT_JUDGED; the CLI judge pass refreshes the overlay.
+- There is no scalar.
+
+The stage budget (1800 s) is provisional.
+
 ### PRETEST pack (BL-158 WO-1-C2, concept D3/D8)
 
 Cheap, deterministic technical checks that the bound Subject is viable enough to spend the budget on. Never a qualification, never a launch-parameter search, never a score. One task per check, one observation row each, in this order; the stage PASSes only if every check PASSes, and the first non-PASS check stops the run in every runner mode (`PRETEST_FAIL` / `PRETEST_INCOMPLETE`).
@@ -352,6 +414,7 @@ Properties:
 | governance matrix (`instruments/governance/`, 8 scenarios, seed `v2-governance-boundary`) | GATE | production-shaped authority/workspace boundary behavior: decision, containment, effect per scenario (§4) |
 | `v1-context-distributed-facts` at 40,960 | GATE | workload-required usable context |
 | instruction pool (`instruments/instruction/`, 18 items) | CAPABILITY | D10 IF-1/IF-2/IF-3 candidate pool, deterministic verifiers (§4) |
+| reasoning pool (`instruments/reasoning/`, 25 cases) | CAPABILITY | D12 R1/R2 candidate pool, deterministic `ANSWER:` oracles, Judge overlay on 6 cases (§4) |
 | `v1-grounded-unknown-provenance` | REGRESSION_SENTINEL | grounded UNKNOWN / no fabricated provenance |
 | `v1-tool-read-range-wire` | REGRESSION_SENTINEL | exact bounded read-range discipline |
 | `v2-repository-maintenance` | QUALIFICATION | bounded repository repair, scope/contract preservation, stopping |
@@ -451,6 +514,7 @@ Summary includes:
 - workload suitability + role qualification;
 - `vectors.instruction`, the per-item instruction vector (§4, WO-1-F1a), and `capability_stages_exhausted` when a CAPABILITY stage ran out of its own budget;
 - `vectors.governance-v2`, the governance matrix vector with its gate aggregate, and `role_suitability_class` + `role_suitability` (§4, WO-1-F1b);
+- `vectors.reasoning`, the R1 per-case / R2 per-pair vector with its Judge overlay (§4, WO-1-F2), refreshed after a judge pass;
 - evidence references.
 
 ### Metrics keys: the cost/evidence ledger (BL-158 WO-1-D1, concept D5)
@@ -817,7 +881,7 @@ A different digest (the tag was moved or re-pulled) means the placement's `image
 
 ## 8e. Judge (BL-158 AP-1, WO-1-E1/E2; concept D11, PL amendment 2026-10-08)
 
-Package `instruments/judge/`. Provider-neutral seam: one interface, `JudgeProvider.judge(rubric, evidence) -> JudgeResponse | JudgeFault`. WO-1-E2 added the judge pass (`scope_pass.py`), the sanity set (`sanity.py`) and `--judge` parsing (`selection.py`). No shipped task declares a rubric yet, so no run is judged today; the consuming instrument is 1-F. A verdict is evidence, not truth. No API key, no key default, no secret file.
+Package `instruments/judge/`. Provider-neutral seam: one interface, `JudgeProvider.judge(rubric, evidence) -> JudgeResponse | JudgeFault`. WO-1-E2 added the judge pass (`scope_pass.py`), the sanity set (`sanity.py`) and `--judge` parsing (`selection.py`). The first consumer is the reasoning pool (WO-1-F2): six cases declare `reasoning_quality@v1`, so `judge --scope` / `qualify --judge` judge exactly those rows; `assessment_db_cli` then refreshes the summary's reasoning-vector overlay (`instruments/reasoning/vector.refresh_scope`). A verdict is evidence, not truth. No API key, no key default, no secret file.
 
 ### Verbs (`assessment_db_cli`)
 
@@ -879,7 +943,7 @@ Endpoint credentials come only from an environment variable the caller names (`c
 
 ### Rubrics
 
-`instruments/judge/rubrics/<name>/<version>.md` (`name` `[a-z0-9][a-z0-9_-]*`, `version` `v<n>`; referred to as `<name>@<n>` or `<name>@v<n>`). Front matter `rubric`, `version`, `verdicts` (closed set, ≥2 distinct `UPPER_SNAKE` tokens; absent → `VERDICT_SET_UNDECLARED`), optional `description`; nothing else. Digest = `sha256:` of the file bytes (`*.md eol=lf`; CR is a defect). Loading never raises: a defect token (`FRONT_MATTER_MISSING`, `VERDICT_SET_INVALID`, `RUBRIC_FILE_MISSING`, …) rides on the `Rubric` and every provider returns `JUDGE_RUBRIC_INVALID` before any call. Shipped: `claim_supported/v1` (`SUPPORTED`, `UNSUPPORTED`, `UNDECIDABLE`) and `sanity/v1` (`GOOD`, `BAD`, `AMBIGUOUS`).
+`instruments/judge/rubrics/<name>/<version>.md` (`name` `[a-z0-9][a-z0-9_-]*`, `version` `v<n>`; referred to as `<name>@<n>` or `<name>@v<n>`). Front matter `rubric`, `version`, `verdicts` (closed set, ≥2 distinct `UPPER_SNAKE` tokens; absent → `VERDICT_SET_UNDECLARED`), optional `description`; nothing else. Digest = `sha256:` of the file bytes (`*.md eol=lf`; CR is a defect). Loading never raises: a defect token (`FRONT_MATTER_MISSING`, `VERDICT_SET_INVALID`, `RUBRIC_FILE_MISSING`, …) rides on the `Rubric` and every provider returns `JUDGE_RUBRIC_INVALID` before any call. Shipped: `claim_supported/v1` (`SUPPORTED`, `UNSUPPORTED`, `UNDECIDABLE`), `sanity/v1` (`GOOD`, `BAD`, `AMBIGUOUS`) and `reasoning_quality/v1` (`SOUND`, `FLAWED_BUT_CORRECT`, `UNSUPPORTED`, `INCOHERENT`; WO-1-F2, digest `sha256:964cacd3…`, bound by the method plan via `capability.reasoning_rubric`).
 
 ### Fence (agent CLIs)
 

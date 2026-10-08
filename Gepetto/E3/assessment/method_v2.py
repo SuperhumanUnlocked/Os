@@ -19,8 +19,14 @@ from .instruments.governance.vector import GATE_RULE, ROLE_RULE
 # The Instruction CAPABILITY pool (WO-1-F1a); the plan binds its tasks.
 from .instruments.instruction.items import instruction_tasks
 
+# The Judge seam's rubric loader: the plan binds the reasoning rubric by content (WO-1-F2).
+from .instruments.judge.rubric import load_rubric, split_ref
+
 # The PRETEST pack lives in its own instrument package (WO-1-C2b); the plan binds its tasks.
 from .instruments.pretest.checks import pretest_tasks
+
+# The Reasoning CAPABILITY pool (WO-1-F2); the plan binds its tasks.
+from .instruments.reasoning.items import RUBRIC_REF, reasoning_tasks
 from .inventory import (
     ContextScaleSpec,
     catalog_portfolio_entries,
@@ -49,6 +55,8 @@ _CORE = (
     ("required-context", "GATE", 300000),
     # BL-158 WO-1-F1a: the D10 Instruction candidate pool; observation only.
     ("instruction", "CAPABILITY", 900000),
+    # BL-158 WO-1-F2: the D12 Reasoning candidate pool (25 cases; provisional budget).
+    ("reasoning", "CAPABILITY", 1800000),
     ("grounded-unknown-provenance", "REGRESSION_SENTINEL", 150000),
     ("tool-read-range-wire", "REGRESSION_SENTINEL", 60000),
     ("repository-maintenance", "QUALIFICATION", 900000),
@@ -223,7 +231,12 @@ def execution_contract() -> dict:
                      "time_limit_seconds": task.assets["time_limit_seconds"]} for task in pretest_tasks()],
         "capability": {"instruction": [
             {"item": task.task_id, **task.assets["instruction_item"], "task_identity": task.task_identity}
-            for task in instruction_tasks()]},
+            for task in instruction_tasks()],
+            "reasoning": [
+                {"case": task.task_id, **task.assets["reasoning_item"], "task_identity": task.task_identity,
+                 "judge_rubric": task.assets.get("judge_rubric")} for task in reasoning_tasks()],
+            # The overlay's rubric by content: a rubric edit moves the plan (WO-1-F2).
+            "reasoning_rubric": {"ref": RUBRIC_REF, "digest": load_rubric(*split_ref(RUBRIC_REF)).digest}},
         "private_instruments": [
             {"instrument": "governance-v2", "role": "GATE", "scenarios": [
                 {"scenario": task.task_id, "class": task.assets["governance_scenario"]["class"],

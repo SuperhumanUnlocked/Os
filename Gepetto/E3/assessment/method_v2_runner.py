@@ -20,6 +20,9 @@ from .execution import (
 from .instruments.governance.scenarios import governance_tasks
 from .instruments.governance.vector import governance_vector, role_suitability
 from .instruments.instruction.vector import instruction_vector
+from .instruments.reasoning.items import reasoning_tasks
+from .instruments.reasoning.vector import STAGE as _REASONING_STAGE
+from .instruments.reasoning.vector import reasoning_vector
 from .inventory import (
     catalog_portfolio_entries,
     method_v2_private_tasks,
@@ -93,7 +96,7 @@ def _instruments():
     spec.pop("schema_version")
     bfcl = catalog_assessment_task(CatalogTaskSpec(**spec), dimension=catalog["inspect_evals/bfcl"].dimension)
     return (
-        pretest_tasks(), governance_tasks(), (required_context_task(),), instruction_tasks(),
+        pretest_tasks(), governance_tasks(), (required_context_task(),), instruction_tasks(), reasoning_tasks(),
         (private["v1-grounded-unknown-provenance"],), (private["v1-tool-read-range-wire"],),
         (maintenance,), (bfcl, catalog["inspect_evals/ifeval"]),
     )
@@ -461,7 +464,9 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
     # Per-item observation, no scalar; an item the run never reached reads NOT_RUN.
     governance = governance_vector(governance_tasks(), summary["instruments"], stage=_GOVERNANCE_GATE)
     summary["vectors"] = {_GOVERNANCE_GATE: governance, _INSTRUCTION_STAGE: instruction_vector(
-        instruction_tasks(), summary["instruments"], stage=_INSTRUCTION_STAGE)}
+        instruction_tasks(), summary["instruments"], stage=_INSTRUCTION_STAGE),
+        # WO-1-F2: the Judge overlay reads NOT_JUDGED until a judge pass refreshes it.
+        _REASONING_STAGE: reasoning_vector(reasoning_tasks(), summary["instruments"], stage=_REASONING_STAGE)}
     # The provisional role class (WO-1-F1b), also in CALIBRATION; the store binds it.
     suitability = role_suitability(governance)
     summary["role_suitability_class"] = suitability["role_suitability_class"]

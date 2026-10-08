@@ -8,6 +8,7 @@ started, no model is called.
 """
 import itertools
 import json
+import sqlite3
 
 import pytest
 
@@ -127,7 +128,9 @@ def judge(root, spec=CLAUDE, case=None, *, tasks=None, published=lambda run_id: 
 def test_a_scope_without_a_declared_rubric_judges_zero_rows_and_writes_nothing(tmp_path):
     root, result = scope_of(tmp_path)
     before = files(root)
-    outcome = judge_scope(root, CLAUDE, tasks=cli._plan_tasks(), published=lambda run_id: False, run=Replay(None))
+    # WO-1-F2: the reasoning cases declare `reasoning_quality@v1`; without them no task declares a rubric.
+    undeclared = {k: t for k, t in cli._plan_tasks().items() if "judge_rubric" not in t.assets}
+    outcome = judge_scope(root, CLAUDE, tasks=undeclared, published=lambda run_id: False, run=Replay(None))
     assert outcome.to_dict() == {"run_id": result["run_id"], "rows": len(result["instruments"]), "rows_judged": 0,
                                  "faults": 0, "judged": [], "skipped": {"NO_RUBRIC": len(result["instruments"])}}
     assert files(root) == before
@@ -413,8 +416,10 @@ def test_the_fence_strips_session_markers_and_api_keys():
 def test_the_judge_verb_judges_zero_rows_today_and_refuses_after_publish(tmp_path, store, capsys):
     root, _ = scope_of(tmp_path)
     before = files(root)
+    # WO-1-F2: six reasoning rows declare `reasoning_quality@v1`; the verb narrowed to another
+    # rubric judges none of them and starts no Judge (`test_reasoning` judges them on replay).
     argv = ["--db", str(store), "judge", "--scope", str(root), "--judge", "agent-cli:claude-code",
-            "--judge-model", "claude-opus-5-5"]
+            "--judge-model", "claude-opus-5-5", "--rubric", "claim_supported@v1"]
     assert cli.main(argv) == cli.EXIT_OK
     assert json.loads(capsys.readouterr().out)["rows_judged"] == 0
     assert files(root) == before
@@ -436,11 +441,18 @@ def test_a_bad_judge_is_usage(tmp_path, store, capsys, judge_args):
     assert cli.main(["--db", str(store), "judge", "--scope", str(root), *judge_args]) == cli.EXIT_USAGE
 
 
-def test_qualify_judges_between_run_and_publish(tmp_path, store, ran, capsys):
+def test_qualify_judges_between_run_and_publish(tmp_path, store, ran, capsys, monkeypatch):
+    # WO-1-F2: the six reasoning rows declare `reasoning_quality@v1`; the Judge is the replay.
+    replay = Replay(claude_case(verdict="SOUND"))
+    original = cli.judge_scope
+    monkeypatch.setattr(cli, "judge_scope", lambda *args, **kwargs: original(*args, **kwargs, run=replay))
     assert qualify(tmp_path, store, "--judge", "agent-cli:claude-code", "--judge-model", "claude-opus-5-5") == 0
     out = capsys.readouterr().out
-    assert '"judge_pass"' in out and '"rows_judged": 0' in out
+    assert '"judge_pass"' in out and '"rows_judged": 6' in out
     assert runs(store) == 1
+    with sqlite3.connect(store) as conn:
+        judged = conn.execute("SELECT COUNT(*) FROM observations WHERE judge_json IS NOT NULL").fetchone()[0]
+    assert judged == 6 and len(replay.calls) == 2 * 6       # version + judgement per judged row
 
 
 def test_qualify_refuses_an_adjudication_only_or_self_judging_judge_before_running(tmp_path, store, ran):

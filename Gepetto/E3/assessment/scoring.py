@@ -568,6 +568,17 @@ def _instruction(task: AssessmentTask, semantic: Mapping[str, Any]) -> tuple[boo
     return passed, checks, FailureOrigin.MODEL
 
 
+def _reasoning(task: AssessmentTask, semantic: Mapping[str, Any]) -> tuple[bool, dict[str, Any], FailureOrigin]:
+    """A Reasoning CAPABILITY case (WO-1-F2): the deterministic `ANSWER:` oracle.
+
+    The Judge overlay never reaches this verdict; it is a separate field.
+    """
+    from .instruments.reasoning.oracle import score
+
+    passed, checks = score(_oracle(task), _text(semantic))
+    return passed, checks, FailureOrigin.MODEL
+
+
 _SCORERS: dict[str, Callable[[AssessmentTask, Mapping[str, Any]], tuple[bool, dict[str, Any], FailureOrigin]]] = {
     "v1-constraint-preservation-json": _constraint,
     "v1-grounded-unknown-provenance": _grounding,
@@ -591,6 +602,8 @@ def evaluate_task(*, task: AssessmentTask, result: AssessmentResult) -> TaskEval
     scorer = _SCORERS.get(task.task_id) or _METHOD_V2_SCORERS.get(task.task_id)
     if scorer is None and "instruction_item" in task.assets:
         scorer = _instruction
+    if scorer is None and "reasoning_item" in task.assets:
+        scorer = _reasoning
     if scorer is None and "governance_scenario" in task.assets:
         scorer = _governance_scenario
     if scorer is None:
