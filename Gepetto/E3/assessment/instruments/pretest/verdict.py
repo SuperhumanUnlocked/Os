@@ -157,7 +157,7 @@ def _pretest_verdict(task: AssessmentTask, facts: Mapping[str, Any]) -> tuple[bo
             return fail("REQUEST_REJECTED", FailureOrigin.RUNTIME_CONFIG)
         if facts.get("finish_reason") not in expected["finish_reason"]:
             return fail("UNEXPECTED_FINISH_REASON", FailureOrigin.RUNTIME_CONFIG)
-        if facts.get("ttft_seconds") is None:
+        if not facts.get("ttft_observed"):
             notes.append("TTFT_UNAVAILABLE")
         if facts.get("output_tokens") is None:
             notes.append("OUTPUT_TOKENS_UNAVAILABLE")

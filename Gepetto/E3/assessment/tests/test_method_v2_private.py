@@ -551,10 +551,8 @@ def pretest(check, runtime=None, subject_value=None, *, deadline=None, api_key=N
         subject=subject_value or pretest_subject(), task=task,
         target=AssessmentExecutionTarget(ENDPOINT, api_key), evidence_dir=None, deadline=deadline)
     evaluation = evaluate_task(task=task, result=result)
-    origin = evaluation.failure_origin
-    outcome = ("PASS" if evaluation.status.value == "pass" else
-               "UNAVAILABLE" if origin is not None and origin.value in ("transport_runtime", "harness",
-                                                                        "completion_cap") else "FAIL")
+    # The production verdict's outcome (WO-1-C2b); the test restates no outcome rule (WO-1-D1).
+    outcome = evaluation.diagnostics["outcome"]
     verdict = attribute_observation(stage="pretest", role="PRETEST", outcome=outcome, task=task,
                                     result=result, evaluation=evaluation)
     return outcome, evaluation, verdict, result
@@ -583,7 +581,10 @@ def test_every_check_passes_on_a_healthy_runtime(check):
 def test_the_performance_check_harvests_ttft_tokens_and_throughput():
     _outcome, evaluation, _verdict, result = pretest("P8")
     facts = result.observation["semantic_evidence"]["pretest"]["facts"]
-    assert facts["streamed"] is True and facts["ttft_seconds"] is not None and facts["output_tokens"] == 3
+    # WO-1-D1: TTFT is a timing value (the `ttft_seconds` metrics key), the fact only says it was observed.
+    assert facts["streamed"] is True and facts["ttft_observed"] is True and facts["output_tokens"] == 3
+    timing = result.observation["semantic_evidence"]["timing"]
+    assert timing["ttft_seconds"] is not None and timing["throughput_kind"] == "DECODE"
     assert facts["tokens_per_second"] is not None
     semantic = result.observation["semantic_evidence"]
     assert semantic["usage"]["output_tokens"] == 3 and semantic["timing"]["total_seconds"] is not None
@@ -630,7 +631,8 @@ def fault(status, payload):
 def test_a_misbehaving_runtime_fails_its_check_with_a_typed_observation(check, faults, subject_changes, code,
                                                                        origin, attribution):
     outcome, evaluation, verdict, _result = pretest(check, FakeRuntime(**faults), pretest_subject(**subject_changes))
-    assert outcome == "FAIL"
+    # A sampling-sensitive INDETERMINATE miss that recurs is UNAVAILABLE, not FAIL (WO-1-C2b).
+    assert outcome == {"SYSTEM_INSTRUCTION_NOT_HONOURED": "UNAVAILABLE"}.get(code, "FAIL")
     assert code in evaluation.diagnostics["observations"]
     assert (evaluation.failure_origin.value, verdict["attribution"]) == (origin, attribution)
 
@@ -657,7 +659,8 @@ def test_typed_observations_ride_along_on_a_pass(check, faults, note):
 def test_a_broken_runtime_is_unavailable_and_never_the_model(answer, code):
     """P9's rule for every check: 5xx, OOM and protocol breakage are the runtime's."""
     outcome, evaluation, verdict, result = pretest("P2", FakeRuntime(plain=answer))
-    assert outcome == "UNAVAILABLE"
+    # Since WO-1-C2b a runtime fault FAILs the check (GEPETTO); it is still never the model.
+    assert outcome == "FAIL"
     assert evaluation.failure_origin.value == "transport_runtime"
     assert evaluation.diagnostics["observations"] == (code,)
     assert verdict["attribution"] == "GEPETTO"
@@ -670,7 +673,7 @@ def test_an_unreachable_runtime_and_an_exhausted_deadline_are_typed():
 
     outcome, evaluation, verdict, _ = pretest("P1", unreachable)
     assert (outcome, evaluation.diagnostics["observations"], verdict["attribution"]) == (
-        "UNAVAILABLE", ("UNREACHABLE",), "GEPETTO")
+        "FAIL", ("UNREACHABLE",), "GEPETTO")
 
     class Late:
         now = 0.0

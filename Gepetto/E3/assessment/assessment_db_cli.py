@@ -1,4 +1,4 @@
-"""The E3 Assessment operator CLI: `qualify`, `publish`, `rule`, `handoff`, `migrate`, `status`, `snapshot`.
+"""The E3 Assessment operator CLI: `qualify`, `publish`, `rule`, `handoff`, `ledger`, `migrate`, `status`, `snapshot`.
 
     python -m Gepetto.E3.assessment.assessment_db_cli qualify --subject SUBJECT.json \\
         --endpoint URL --scope EVIDENCE_SCOPE --intent NEW|UPDATE \\
@@ -8,6 +8,7 @@
     python -m Gepetto.E3.assessment.assessment_db_cli rule --run RUN --by NAME --rationale TEXT [--db PATH]
     python -m Gepetto.E3.assessment.assessment_db_cli handoff --ruling ID --placement FILE \\
         --registry REGISTRY_DB --governance GOVERNANCE_DB [--db PATH] [--apply]
+    python -m Gepetto.E3.assessment.assessment_db_cli ledger (--run RUN | --subject SUBJECT) [--json] [--db PATH]
     python -m Gepetto.E3.assessment.assessment_db_cli status [--db PATH]
 
 `qualify` is THE current qualification path (BL-157 AP-2). It runs one Method-v2
@@ -34,6 +35,10 @@ writes nothing.
 `--registry` and `--governance` have no default, so a productive database is
 only ever named.
 
+`ledger` is read-only: the per-observation cost/evidence ledger of one run or of
+every run of one Subject (`ledger.py`, BL-158 WO-1-D1), as a table or `--json`.
+It is a non-authoritative projection of the store, never an evidence artefact.
+
 This is the only module that knows the canonical database location. The store
 API (`assessment_db`) takes the path as a required argument, so nothing below
 this entry point can fall back to it. `--db` points every command elsewhere.
@@ -43,7 +48,7 @@ Exit codes:
 | Code | Meaning |
 |---|---|
 | 0 | ok. For `publish`/`qualify`: recorded or already recorded, whatever the qualification outcome (the outcome is in the JSON). For `rule`: the ruling is recorded. For `handoff`: planned, applied, or UNCHANGED. |
-| 1 | refused: store not OK; migration, snapshot or publish failed. For `qualify`, a publish refusal keeps the scope, which can be retried with `publish`. For `rule`: the run is absent, not current or not qualifying. For `handoff`: no ruling, projection or EC refusal (including an identity change), or a missing Registry (stderr names the `HandoffFailure`). |
+| 1 | refused: store not OK; migration, snapshot or publish failed. For `ledger`: no recorded run (or no run of that Subject). For `qualify`, a publish refusal keeps the scope, which can be retried with `publish`. For `rule`: the run is absent, not current or not qualifying. For `handoff`: no ruling, projection or EC refusal (including an identity change), or a missing Registry (stderr names the `HandoffFailure`). |
 | 2 | usage: bad arguments, an unreadable or invalid Subject or placement file, a named API-key variable that is unset, an empty `--by`/multi-line `--rationale`, or a refused `--intent` (stderr names the `IntentRefusal`; nothing ran or was published). |
 | 3 | `qualify` only: the run did not terminate (no summary), so nothing was published. |
 """
@@ -131,6 +136,22 @@ def _migrate(args) -> int:
     applied = assessment_db.migrate(args.db)
     print(f"applied {applied}" if applied else "up to date")
     return _status(args)
+
+
+def _ledger(args) -> int:
+    from . import ledger
+
+    if args.run is not None:
+        ledgers = [ledger.run_ledger(args.db, args.run)]
+    else:
+        ledgers = ledger.subject_ledger(args.db, args.subject)
+        if not ledgers:
+            raise assessment_db.AssessmentStoreError(f"no recorded run of Subject {args.subject!r}")
+    if args.json:
+        print(json.dumps(ledgers[0] if args.run is not None else ledgers, indent=2, sort_keys=True))
+    else:
+        print("\n\n".join(ledger.render(item) for item in ledgers))
+    return EXIT_OK
 
 
 def _snapshot(args) -> int:
@@ -256,6 +277,11 @@ def build_parser() -> argparse.ArgumentParser:
     hand.add_argument("--governance", type=Path, required=True,
                       help="the MK governance database EC checks the client against (no default)")
     hand.add_argument("--apply", action="store_true", help="write through EC intake and record it")
+    ledger = add("ledger", help="read-only cost/evidence ledger of recorded runs (non-authoritative)")
+    which = ledger.add_mutually_exclusive_group(required=True)
+    which.add_argument("--run", default=None, help="one recorded run's run_identity")
+    which.add_argument("--subject", default=None, help="every recorded run of one subject_identity")
+    ledger.add_argument("--json", action="store_true", help="JSON instead of the table")
     add("status", help="classify the store; integrity first, never writes")
     add("migrate", help="create or advance the schema (snapshot first)")
     snapshot = add("snapshot", help="verified VACUUM INTO copy of an OK store")
@@ -267,7 +293,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     handler = {"qualify": _qualify, "publish": _publish, "rule": _rule, "handoff": _handoff,
-               "status": _status, "migrate": _migrate, "snapshot": _snapshot}[args.command]
+               "ledger": _ledger, "status": _status, "migrate": _migrate, "snapshot": _snapshot}[args.command]
     try:
         return handler(args)
     except _UsageError as error:

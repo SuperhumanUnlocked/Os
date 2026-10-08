@@ -91,10 +91,34 @@ def _milliseconds(start, clock):
     return max(0, math.ceil((clock() - start) * 1000))
 
 
+#: Every key of `observations.metrics_json` (WO-1-D1, the D5 cost ledger). All
+#: stay outside the qualification identity, by design. A value that cannot be
+#: observed is null, never zero; `*_reason` says why for TTFT and throughput.
+METRIC_KEYS = (
+    "wall_seconds", "ttcr_seconds", "input_tokens", "output_tokens", "total_tokens", "reasoning_tokens",
+    "throughput_tokens_per_second", "throughput_kind", "throughput_reason", "ttft_seconds", "ttft_reason",
+    "finish_reason", "observed_wall_ms", "deadline_ms", "scorer_wall_seconds",
+)
+
+
+def _count(value):
+    return value if type(value) is int and value >= 0 else None
+
+
 def _metrics(result, evaluation=None):
-    """Observed, unadjusted values only; unavailable never becomes zero."""
-    metrics = dict.fromkeys(("wall_seconds", "ttcr_seconds", "input_tokens", "output_tokens",
-                             "total_tokens", "throughput_tokens_per_second"))
+    """Observed, unadjusted values only; unavailable never becomes zero.
+
+    `throughput_kind` names what `throughput_tokens_per_second` measures:
+    DECODE (output tokens over the time after the first token; PRETEST P8 only)
+    or END_TO_END (output tokens over the whole working time -- for the
+    multi-turn private instruments that includes tool and file time, and for an
+    ANCHOR the whole multi-sample eval).
+    """
+    metrics = dict.fromkeys(METRIC_KEYS)
+    if result is None:
+        return metrics | {"ttft_reason": "NO_RESULT", "throughput_reason": "NO_RESULT"}
+    semantic = result.observation.get("semantic_evidence") or {}
+    timing, usage = semantic.get("timing") or {}, semantic.get("usage") or {}
     if evaluation is not None:
         measured = measure_result(result=result, evaluation=evaluation)
         metrics.update(wall_seconds=measured.total_latency_seconds, ttcr_seconds=measured.ttcr_seconds,
@@ -103,25 +127,40 @@ def _metrics(result, evaluation=None):
         if measured.working_time_seconds and measured.output_tokens is not None:
             metrics["throughput_tokens_per_second"] = measured.output_tokens / measured.working_time_seconds
     else:
-        semantic = result.observation.get("semantic_evidence", {})
-        timing, usage = semantic.get("timing", {}), semantic.get("usage", {})
         metrics["wall_seconds"] = timing.get("total_seconds")
         for name in ("input_tokens", "output_tokens", "total_tokens"):
             metrics[name] = usage.get(name)
         if timing.get("working_seconds") and usage.get("output_tokens") is not None:
             metrics["throughput_tokens_per_second"] = usage["output_tokens"] / timing["working_seconds"]
-        if "catalog_spec" in result.provenance:
-            stats = result.provenance.get("inspect", {}).get("stats", {})
-            model_usage = stats.get("model_usage", {})
-            for name in ("input_tokens", "output_tokens", "total_tokens"):
-                values = [u.get(name) for u in model_usage.values()]
-                if values and all(type(v) is int and v >= 0 for v in values):
-                    metrics[name] = sum(values)
-            try:
-                duration = (datetime.fromisoformat(result.completed_at) - datetime.fromisoformat(result.started_at)).total_seconds()
-                metrics["wall_seconds"] = duration if duration >= 0 else None
-            except ValueError:
-                pass
+    metrics["reasoning_tokens"] = _count(usage.get("reasoning_tokens"))
+    metrics["finish_reason"] = semantic.get("stop_reason")
+    ttft = timing.get("ttft_seconds")
+    if type(ttft) in (int, float) and ttft >= 0:
+        metrics["ttft_seconds"] = ttft
+    else:
+        # Inspect and the catalog engine do not stream: TTFT is not observable there.
+        metrics["ttft_reason"] = timing.get("ttft_reason") or "NOT_STREAMED"
+    if "catalog_spec" in result.provenance:
+        stats = result.provenance.get("inspect", {}).get("stats", {})
+        model_usage = stats.get("model_usage", {})
+        for name in ("input_tokens", "output_tokens", "total_tokens", "reasoning_tokens"):
+            values = [u.get(name) for u in model_usage.values()]
+            if values and all(_count(v) is not None for v in values):
+                metrics[name] = sum(values)
+        try:
+            duration = (datetime.fromisoformat(result.completed_at) - datetime.fromisoformat(result.started_at)).total_seconds()
+            metrics["wall_seconds"] = duration if duration >= 0 else None
+        except ValueError:
+            pass
+        # An ANCHOR's throughput: the eval's output tokens over its whole wall time.
+        if metrics["output_tokens"] is not None and metrics["wall_seconds"]:
+            metrics["throughput_tokens_per_second"] = metrics["output_tokens"] / metrics["wall_seconds"]
+        elif metrics["throughput_tokens_per_second"] is None:
+            metrics["throughput_reason"] = "NO_EVAL_STATS"
+    if metrics["throughput_tokens_per_second"] is not None:
+        metrics["throughput_kind"] = timing.get("throughput_kind") or "END_TO_END"
+    elif metrics["throughput_reason"] is None:
+        metrics["throughput_reason"] = "NOT_DERIVABLE"
     return metrics
 
 
@@ -136,7 +175,7 @@ def _call(*, engine, subject, target, task, role, name, root, expires_at, clock)
            "metrics": None, "evidence_refs": [], "termination": None}
     directory = root / task.task_identity.removeprefix("sha256:")
     row["evidence_directory"] = str(directory.relative_to(root))
-    result = evaluation = failure = None
+    result = evaluation = failure = scorer_seconds = None
     try:
         directory.mkdir()
         deadline.remaining_seconds()
@@ -163,7 +202,9 @@ def _call(*, engine, subject, target, task, role, name, root, expires_at, clock)
             else:
                 row["outcome"] = "COMPLETE"
         else:
+            scored = clock()
             evaluation = evaluate_task(task=task, result=result)
+            scorer_seconds = max(0.0, clock() - scored)
             if evaluation.diagnostics.get("timeout"):
                 row["outcome"] = "TIMEOUT"
                 row["termination"] = "ENGINE_TIMEOUT"
@@ -188,6 +229,10 @@ def _call(*, engine, subject, target, task, role, name, root, expires_at, clock)
             row["failure_origin"] = origin.value
         row["error_message"] = str(error)[:2000]
     row["observed_wall_ms"] = _milliseconds(start, clock)
+    # Every row carries its cost facts, even one that ended without a result (WO-1-D1).
+    row["metrics"] = (row["metrics"] or _metrics(None)) | {
+        "observed_wall_ms": row["observed_wall_ms"], "deadline_ms": row["deadline_ms"],
+        "scorer_wall_seconds": scorer_seconds}
     row["disposition"] = (
         "SIGNAL" if role == "REGRESSION_SENTINEL" and row["outcome"] in {"PASS", "FAIL"} else
         "UNAVAILABLE" if role in {"REGRESSION_SENTINEL", "ANCHOR"} and row["outcome"] not in {"PASS", "OBSERVATION"} else

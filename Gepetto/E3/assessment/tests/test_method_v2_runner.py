@@ -51,7 +51,7 @@ PRETEST_FACTS = {
     "P6": {"stop": reply("ALPHA\n"), "cap": reply("one, two, three", finish="length")},
     "P7": {"prompt_chars": 40000, "reply": reply("MAPLE-4471")},
     "P8": {"status": 200, "rejected": False, "streamed": True, "finish_reason": "stop", "content": "A lighthouse.",
-           "ttft_seconds": 0.1, "output_tokens": 50, "decode_seconds": 0.9, "tokens_per_second": 55.6,
+           "ttft_observed": True, "output_tokens": 50, "decode_seconds": 0.9, "tokens_per_second": 55.6,
            "wall_seconds": 1.0},
     "P9": {"status": 400, "error_is_json": True, "error_object": True},
 }
@@ -242,7 +242,12 @@ def test_scaled_budgets_and_raw_metrics(tmp_path):
     assert engine.calls[10][1] == pytest.approx(960)
     metrics = result["instruments"][10]["metrics"]
     assert metrics == {"wall_seconds": 1, "ttcr_seconds": 1, "input_tokens": 12,
-                       "output_tokens": 8, "total_tokens": 20, "throughput_tokens_per_second": 8}
+                       "output_tokens": 8, "total_tokens": 20, "throughput_tokens_per_second": 8,
+                       # WO-1-D1 cost facts: Inspect does not stream, the fake engine reports no
+                       # reasoning tokens, and the fake clock spends no time scoring.
+                       "reasoning_tokens": None, "throughput_kind": "END_TO_END", "throughput_reason": None,
+                       "ttft_seconds": None, "ttft_reason": "NOT_STREAMED", "finish_reason": "stop",
+                       "observed_wall_ms": 1000, "deadline_ms": 960000, "scorer_wall_seconds": 0.0}
 
 
 def test_engine_ceiling_and_late_evidence_is_never_scored(tmp_path):

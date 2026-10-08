@@ -727,6 +727,15 @@ def read_run_subject(db_path: str | Path, run_identity: str) -> AssessmentSubjec
     return None if row is None else AssessmentSubject.from_dict(json.loads(row[0]))
 
 
+def run_identities_for_subject(db_path: str | Path, subject_identity: str) -> list[str]:
+    """Every recorded run of one Subject, oldest first. Read-only (WO-1-D1 ledger)."""
+    path = _require_ok(_require_path(db_path)).db_path
+    with closing(connect_read(path)) as conn:
+        rows = conn.execute("SELECT run_identity FROM qualification_runs WHERE subject_identity = ? "
+                            "ORDER BY recorded_at, run_identity", (subject_identity,)).fetchall()
+    return [row[0] for row in rows]
+
+
 def read_run(db_path: str | Path, run_identity: str) -> dict[str, Any] | None:
     """The stored run as plain JSON values, or `None`. Read-only."""
     path = _require_ok(_require_path(db_path)).db_path

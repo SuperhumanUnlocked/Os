@@ -104,6 +104,8 @@ class _PretestSession:
         self.walls: list[float] = []
         self.usage: list[Mapping[str, Any]] = []
         self.model: str | None = None
+        #: P8's time to first streamed token, or None (WO-1-D1: a metrics key, not a fact).
+        self.ttft: float | None = None
 
     def _headers(self) -> dict[str, str]:
         headers = {"Accept": "application/json", "Content-Type": "application/json"}
@@ -333,8 +335,9 @@ def _pretest_p8(session: _PretestSession, inputs: Mapping[str, Any]) -> dict[str
     tokens = tokens if type(tokens) is int else None
     ttft = seen["ttft"]
     decode = wall - ttft if ttft is not None else wall
+    session.ttft = round(ttft, 6) if ttft is not None else None
     facts |= {"rejected": False, "finish_reason": seen["finish_reason"], "content": _clip("".join(seen["text"])),
-              "ttft_seconds": round(ttft, 6) if ttft is not None else None, "output_tokens": tokens,
+              "ttft_observed": ttft is not None, "output_tokens": tokens,
               "decode_seconds": round(decode, 6),
               "tokens_per_second": round(tokens / decode, 3) if tokens is not None and decode > 0 else None}
     return facts
@@ -399,7 +402,7 @@ class PretestExecutionEngine:
             # The model inventory does not bind the Subject: P1 names it, later checks record it.
             facts = {"binding_error": str(error)}
         return {"facts": facts, "failure": failure, "exchanges": session.exchanges,
-                "walls": session.walls, "usage": session.usage, "model": session.model}
+                "walls": session.walls, "usage": session.usage, "model": session.model, "ttft": session.ttft}
 
     def execute(self, *, subject: AssessmentSubject, task: AssessmentTask, target: AssessmentExecutionTarget,
                 evidence_dir: Path, deadline: ExecutionDeadline | None = None) -> AssessmentResult:
@@ -444,8 +447,19 @@ class PretestExecutionEngine:
         usage = {name: (sum(int(item.get(key) or 0) for item in usages) if usages else None)
                  for name, key in (("input_tokens", "prompt_tokens"), ("output_tokens", "completion_tokens"),
                                    ("total_tokens", "total_tokens"))}
+        # OpenAI-compatible runtimes report reasoning under completion_tokens_details.
+        reasoning = [item["completion_tokens_details"].get("reasoning_tokens") for item in usages
+                     if isinstance(item.get("completion_tokens_details"), Mapping)]
+        usage["reasoning_tokens"] = (sum(reasoning) if reasoning and all(type(r) is int for r in reasoning)
+                                     else None)
         total = round(sum(walls), 6) if walls else None
         working = facts.get("decode_seconds", total) if check == "P8" else total
+        ttft = final["ttft"]
+        timing = {"total_seconds": total, "working_seconds": working, "ttft_seconds": ttft,
+                  # What `working_seconds` (and so tokens/s) measures: only P8 isolates decode.
+                  "throughput_kind": "DECODE" if check == "P8" and ttft is not None else "END_TO_END"}
+        if ttft is None:
+            timing["ttft_reason"] = "NO_STREAMED_TOKEN" if check == "P8" else "NOT_MEASURED_BY_CHECK"
         semantic = {
             "schema_version": 1,
             "assistant_text": last.get("content") if isinstance(last, Mapping) else None,
@@ -453,7 +467,7 @@ class PretestExecutionEngine:
                            for c in (facts.get("first") or {}).get("tool_calls") or []],
             "tool_results": [],
             "stop_reason": last.get("finish_reason") if isinstance(last, Mapping) else None,
-            "timing": {"total_seconds": total, "working_seconds": working},
+            "timing": timing,
             "usage": usage,
             "failure": final["failure"],
             "pretest": {

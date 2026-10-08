@@ -315,6 +315,26 @@ Summary includes:
 - workload suitability + role qualification;
 - evidence references.
 
+### Metrics keys: the cost/evidence ledger (BL-158 WO-1-D1, concept D5)
+
+Every instrument row carries `metrics` (summary row, then `observations.metrics_json`), every row kind included -- a row that ended without a result too. All keys are always present (`method_v2_runner.METRIC_KEYS`); a value that cannot be observed is `null`, never zero, and `ttft_reason` / `throughput_reason` say why. Metrics are **outside the qualification identity** by design, so adding a key moves no identity.
+
+| Key | Unit | Source | Null when (reason) |
+|---|---|---|---|
+| `wall_seconds` | s | evaluated/probe: semantic `timing.total_seconds`; ANCHOR: eval stats `completed_at - started_at` | no result |
+| `ttcr_seconds` | s | `measure_result`: wall time of a correct (PASS) result | not PASS, or no timing |
+| `input_tokens` / `output_tokens` / `total_tokens` | tokens | semantic `usage`; ANCHOR: summed eval-stats `model_usage` | not reported |
+| `reasoning_tokens` | tokens | semantic `usage.reasoning_tokens` (Inspect); PRETEST: `usage.completion_tokens_details.reasoning_tokens`; ANCHOR: eval-stats `model_usage` | not reported by the runtime |
+| `throughput_tokens_per_second` | tokens/s | `output_tokens / working seconds`; ANCHOR: `output_tokens / wall_seconds` | `throughput_reason`: `NO_RESULT`, `NO_EVAL_STATS` (ANCHOR without stats), `NOT_DERIVABLE` |
+| `throughput_kind` | enum | what the throughput measures: `DECODE` (tokens after the first token, PRETEST P8 only) or `END_TO_END` (the whole working time: prefill and decode; for the multi-turn private instruments also tool/file time; for an ANCHOR the whole multi-sample eval at `max_connections` 8) | throughput is null |
+| `ttft_seconds` | s | PRETEST P8: first streamed content/reasoning delta (`semantic_evidence.timing.ttft_seconds`) | `ttft_reason`: `NOT_STREAMED` (Inspect and the catalog engine do not stream, so TTFT is not observable there), `NOT_MEASURED_BY_CHECK` (other PRETEST checks), `NO_STREAMED_TOKEN` (P8 without a streamed token), `NO_RESULT` |
+| `finish_reason` | text | the engine's final `stop_reason` (Inspect-normalised; PRETEST: the runtime's raw `finish_reason`) | ANCHOR, no result |
+| `observed_wall_ms` | ms | the runner's wall clock around the whole row (`_call`) | never |
+| `deadline_ms` | ms | the row's effective deadline at start (stage/Subject/engine minimum) | never |
+| `scorer_wall_seconds` | s | the runner's clock around `evaluate_task` | no scorer ran (ANCHOR, Cost Probe, no result) |
+
+The read-only `ledger` verb (§8a) projects these per row.
+
 The summary carries no EC projection: placement is operator input at adoption, so the projection is made from the recorded run (§8c). BL-157 AP-3A retired `deployable_config()` and the summary's `deployable_config` key; a scope written before that has no `subject` key and is refused by the publisher as `scope_inconsistent`.
 
 ---
@@ -344,6 +364,7 @@ The summary carries no EC projection: placement is operator input at adoption, s
 | `python -m Gepetto.E3.assessment.assessment_db_cli {status,migrate,snapshot} [--db PATH]` | `status`: integrity, then foreign keys, then version; it never writes. Exit 0 only when OK. `migrate`: snapshots an existing DB first (`<db dir>/snapshots/*.pre_migration.snapshot.db`). `snapshot`: a verified `VACUUM INTO` copy. |
 | `python -m Gepetto.E3.assessment.assessment_db_cli qualify --subject FILE --endpoint URL --scope DIR --intent NEW\|UPDATE [--runner-mode NORMAL\|CALIBRATION] [--agent-url URL --workload NAME] [--api-key-env VAR] [--db PATH]` | **The operator entry** (BL-157 AP-2). It reads the Subject file and refuses an unusable store **before** running. It then runs `run_method_v2` (the device agent is passed for the run-start probe, §8b) and publishes the terminated scope. Prints `{outcome, run_identity, qualification_identity, assessment_intent, runner_mode, workload_suitability, role_qualification, termination}`. Exit codes: 0 recorded or already recorded (any qualification outcome); 1 refused (store or publish; the scope is kept for `publish`); 2 usage (arguments, Subject file, unset key variable, or `--intent UPDATE`, refused before the Subject file is read: `UPDATE_NOT_ENABLED_BEFORE_METHOD_FREEZE`); 3 the run did not terminate, so nothing is published. |
 | `python -m Gepetto.E3.assessment.assessment_db_cli rule --run RUN --by NAME --rationale TEXT [--db PATH]` | Records an `AdoptionRuling` for one recorded run (§8c). Prints `{outcome, run_identity, <ruling fields>}`. Exit 0 recorded; 1 refused (store not OK; run absent, not current or not qualifying); 2 usage (empty `--by`, multi-line `--rationale`). `--db` is accepted before or after the command, for every command. |
+| `python -m Gepetto.E3.assessment.assessment_db_cli ledger (--run RUN \| --subject SUBJECT) [--json] [--db PATH]` | **Read-only** cost/evidence ledger (`ledger.py`, BL-158 WO-1-D1): per observation instrument · task · role · outcome · disposition · D9 · wall · tokens in/out/reasoning · tokens/s + kind · TTFT · finish · deadline · observed wall · scorer wall, then a run footer (counts per outcome and D9, totals with the number of n/a rows). Derived from the store only (`read_run`, `run_identities_for_subject`); never writes; **non-authoritative** -- a projection, not an evidence artefact. Exit 0 found; 1 no recorded run (or none for the Subject). As with `status`, opening a WAL store may fold its `-wal` file; the logical content is unchanged. |
 | `python -m Gepetto.E3.assessment.assessment_db_cli publish --scope EVIDENCE_SCOPE [--db PATH]` | Publishes an already terminated scope, e.g. to retry after a `qualify` publish refusal. Prints `{outcome, run_identity, qualification_identity}`. Exit 0 for recorded or already recorded, 1 for any refusal (stderr names the `PublishFailure`). |
 | `method_v2_publish.publish_method_v2_run(*, evidence_scope, db_path, recorded_at=None)` | See "Publish path" below. |
 | `assessment_db.record_run(db_path, QualificationRun)` | Writes subject, instrument snapshot, run and ordered observations in one `BEGIN IMMEDIATE` transaction. Content identical **except `recorded_at`** returns `ALREADY_RECORDED` and keeps the first `recorded_at` (the store's first-record time). Same `run_identity` with any other content (including a moved `origin_evidence_locator`) raises: a recorded run is immutable, and no UPDATE or DELETE path exists. A row recorded under identity domain v1 (schema ≤ 2) is matched by its stored v1 identity when the content carries no domain-v2 fact; its stored identity is kept, never restamped. |

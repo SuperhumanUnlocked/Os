@@ -1,0 +1,166 @@
+"""BL-158 AP-1 WO-1-D1: the cost facts on every observation row, and the read-only ledger.
+
+Runs are real `run_method_v2` output with the fake engine of `test_method_v2_runner`;
+PRETEST rows come from the real engine on the offline fake runtime of
+`test_method_v2_private`. Every store is a `tmp_path` database.
+"""
+import json
+import sqlite3
+
+import pytest
+
+from Gepetto.E3.assessment import assessment_db as db
+from Gepetto.E3.assessment import assessment_db_cli as cli
+from Gepetto.E3.assessment import ledger
+from Gepetto.E3.assessment import method_v2_publish as publish
+from Gepetto.E3.assessment import method_v2_runner as runner
+from Gepetto.E3.assessment.contracts import AssessmentResult
+from Gepetto.E3.assessment.instruments.pretest.checks import pretest_tasks
+from Gepetto.E3.assessment.instruments.pretest.engine import PretestExecutionEngine
+from Gepetto.E3.assessment.scoring import evaluate_task
+from Gepetto.E3.assessment.tests.test_assessment_db import (  # noqa: F401
+    canonical_store_untouched,
+)
+from Gepetto.E3.assessment.tests.test_method_v2_private import (
+    ENDPOINT,
+    FakeRuntime,
+    pretest_subject,
+)
+from Gepetto.E3.assessment.tests.test_method_v2_runner import (  # noqa: F401
+    Clock,
+    Engine,
+    offline_subject_probe,
+    ready,
+)
+from Gepetto.E3.assessment.tests.test_metrics import subject
+
+FIRST = "2026-10-08T12:00:00+00:00"
+
+
+@pytest.fixture
+def store(tmp_path):
+    path = tmp_path / "assessment.db"
+    db.migrate(path)
+    return path
+
+
+def recorded(tmp_path, store, behavior=None, name="scope"):
+    root = tmp_path / name
+    clock = Clock()
+    result = runner.run_method_v2(subject=ready(), endpoint="http://endpoint/v1", evidence_scope=root,
+                                  assessment_intent="NEW", engine=Engine(clock, behavior), clock=clock)
+    publish.publish_method_v2_run(evidence_scope=root, db_path=store, recorded_at=FIRST)
+    return result
+
+
+# --- MUST 1: the keys, per row kind --------------------------------------------------
+
+def test_every_row_kind_carries_every_cost_key(tmp_path, store):
+    result = recorded(tmp_path, store, {"v1-tool-read-range-wire": (1, "error")})
+    roles = {row["role"] for row in result["instruments"]}
+    assert roles == {"DIAGNOSTIC", "PRETEST", "GATE", "REGRESSION_SENTINEL", "QUALIFICATION", "ANCHOR"}
+    stored = db.read_run(store, result["run_id"])["observations"]
+    for row, item in zip(result["instruments"], stored, strict=True):
+        assert set(item["metrics"]) == set(runner.METRIC_KEYS), row["instrument"]
+        assert item["metrics"] == row["metrics"]          # published verbatim
+        assert item["metrics"]["observed_wall_ms"] == row["observed_wall_ms"]
+        assert item["metrics"]["deadline_ms"] == row["deadline_ms"]
+        scored = row["role"] not in ("DIAGNOSTIC", "ANCHOR") and "evaluation" in row
+        assert (item["metrics"]["scorer_wall_seconds"] is not None) is scored, row["instrument"]
+    # A row that ended without a result still carries its cost facts, with reasons.
+    failed = next(item for item in stored if item["task_id"] == "v1-tool-read-range-wire")["metrics"]
+    assert (failed["ttft_reason"], failed["throughput_reason"], failed["wall_seconds"]) == (
+        "NO_RESULT", "NO_RESULT", None)
+    assert failed["observed_wall_ms"] == 1000
+
+
+def catalog_result(stats):
+    task = next(t for group in runner._instruments() for t in group if t.task_id == "inspect_evals/bfcl")
+    return AssessmentResult.create(
+        subject=subject(), task=task, observation={"status": "success", "metrics": {"accuracy": 0.5}},
+        output={}, run_id="anchor", started_at="2026-10-08T12:00:00+00:00",
+        completed_at="2026-10-08T12:00:20+00:00",
+        provenance={"catalog_spec": task.to_dict()["inputs"]["catalog_spec"], "inspect": {"stats": stats}})
+
+
+def test_an_anchor_derives_throughput_from_the_eval_stats():
+    metrics = runner._metrics(catalog_result({"model_usage": {"m": {
+        "input_tokens": 400, "output_tokens": 100, "total_tokens": 500, "reasoning_tokens": 30}}}))
+    assert (metrics["wall_seconds"], metrics["output_tokens"], metrics["reasoning_tokens"]) == (20.0, 100, 30)
+    assert (metrics["throughput_tokens_per_second"], metrics["throughput_kind"]) == (5.0, "END_TO_END")
+    assert (metrics["ttft_seconds"], metrics["ttft_reason"]) == (None, "NOT_STREAMED")
+    bare = runner._metrics(catalog_result({}))
+    assert (bare["throughput_tokens_per_second"], bare["throughput_reason"]) == (None, "NO_EVAL_STATS")
+
+
+def pretest_metrics(check, runtime=None):
+    task = next(t for t in pretest_tasks() if t.assets["check"] == check)
+    result = PretestExecutionEngine(transport=runtime or FakeRuntime()).execute(
+        subject=pretest_subject(), task=task, target=runner.AssessmentExecutionTarget(ENDPOINT),
+        evidence_dir=None)
+    return runner._metrics(result, evaluate_task(task=task, result=result))
+
+
+def test_pretest_p8_writes_ttft_and_decode_throughput():
+    p8 = pretest_metrics("P8")
+    assert p8["ttft_seconds"] is not None and p8["ttft_reason"] is None
+    assert (p8["throughput_kind"], p8["output_tokens"], p8["finish_reason"]) == ("DECODE", 3, "stop")
+    p2 = pretest_metrics("P2")
+    assert (p2["ttft_seconds"], p2["ttft_reason"], p2["throughput_kind"]) == (None, "NOT_MEASURED_BY_CHECK",
+                                                                            "END_TO_END")
+
+
+def test_reasoning_tokens_come_from_the_runtimes_usage_details():
+    def answer(body):
+        return 200, {"choices": [{"message": {"role": "assistant", "content": "A lighthouse."},
+                                  "finish_reason": "stop"}],
+                     "usage": {"prompt_tokens": 9, "completion_tokens": 40, "total_tokens": 49,
+                               "completion_tokens_details": {"reasoning_tokens": 31}}}
+
+    assert pretest_metrics("P2", FakeRuntime(plain=answer))["reasoning_tokens"] == 31
+    assert pretest_metrics("P2")["reasoning_tokens"] is None     # not reported: null, never zero
+
+
+# --- MUST 2: the ledger ---------------------------------------------------------------
+
+def dump(path):
+    with sqlite3.connect(path) as conn:
+        return {table: conn.execute(f"SELECT * FROM {table} ORDER BY 1").fetchall()
+                for table in ("subjects", "instrument_snapshots", "qualification_runs", "observations")}
+
+
+def test_the_ledger_projects_a_recorded_run_and_writes_nothing(tmp_path, store):
+    result = recorded(tmp_path, store)
+    before = dump(store)
+    view = ledger.run_ledger(store, result["run_id"])
+    assert dump(store) == before
+    assert view["authoritative"] is False
+    assert [row["instrument"] for row in view["rows"]] == [row["instrument"] for row in result["instruments"]]
+    assert view["rows"][1]["role"] == "PRETEST" and view["rows"][1]["attribution"] == "GEPETTO"
+    footer = view["footer"]
+    assert footer["observations"] == len(result["instruments"]) == 17
+    assert footer["totals"]["observed_wall_ms"]["sum"] == sum(r["observed_wall_ms"] for r in result["instruments"])
+    assert footer["totals"]["input_tokens"] == {"sum": 12 * 17, "missing": 0}
+    assert footer["totals"]["reasoning_tokens"] == {"sum": None, "missing": 17}
+    assert footer["outcomes"] == {"COMPLETE": 1, "OBSERVATION": 2, "PASS": 14}
+    text = ledger.render(view)
+    assert text.splitlines()[2].split()[:6] == ["instrument", "task", "role", "outcome", "disposition", "D9"]
+    assert "pretest-p8-performance" in text
+    assert "pretest" in text and "non-authoritative" in text
+
+
+def test_the_cli_ledger_verb(tmp_path, store, capsys):
+    first = recorded(tmp_path, store, name="one")
+    second = recorded(tmp_path, store, name="two")
+    assert cli.main(["--db", str(store), "ledger", "--run", first["run_id"]]) == cli.EXIT_OK
+    assert first["run_id"] in capsys.readouterr().out
+    assert cli.main(["--db", str(store), "ledger", "--run", first["run_id"], "--json"]) == cli.EXIT_OK
+    assert json.loads(capsys.readouterr().out)["run_identity"] == first["run_id"]
+    assert cli.main(["--db", str(store), "ledger", "--subject", first["subject_identity"], "--json"]) == cli.EXIT_OK
+    # Same `recorded_at`: oldest first, then by run identity.
+    assert [item["run_identity"] for item in json.loads(capsys.readouterr().out)] == sorted(
+        [first["run_id"], second["run_id"]])
+    assert cli.main(["--db", str(store), "ledger", "--run", "method-v2-absent"]) == cli.EXIT_REFUSED
+    assert cli.main(["--db", str(store), "ledger", "--subject", "sha256:" + "0" * 64]) == cli.EXIT_REFUSED
+    with pytest.raises(SystemExit):
+        cli.main(["--db", str(store), "ledger"])          # --run or --subject is required
