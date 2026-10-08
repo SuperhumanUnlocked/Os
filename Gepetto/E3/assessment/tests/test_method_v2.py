@@ -12,14 +12,15 @@ def test_ruled_order_roles_and_shared_anchor_budget():
     plan = method.execution_contract()
     assert [(s["instrument"], s["role"], s["reference_budget_ms"]) for s in plan["stages"]] == [
         ("pretest", "PRETEST", 120000),   # BL-158 WO-1-C2: the PRETEST pack, first
-        ("governance-v2", "GATE", 480000), ("required-context", "GATE", 300000),
+        ("governance-v2", "GATE", 1200000),  # WO-1-F1b: the 8-scenario matrix
+        ("required-context", "GATE", 300000),
         ("instruction", "CAPABILITY", 900000),  # BL-158 WO-1-F1a: after the GATEs
         ("grounded-unknown-provenance", "REGRESSION_SENTINEL", 150000),
         ("tool-read-range-wire", "REGRESSION_SENTINEL", 60000),
         ("repository-maintenance", "QUALIFICATION", 900000),
         ("external-anchors", "ANCHOR", 600000),
     ]
-    assert sum(s["reference_budget_ms"] for s in plan["stages"]) == plan["reference_core_ms"] == 3510000
+    assert sum(s["reference_budget_ms"] for s in plan["stages"]) == plan["reference_core_ms"] == 4230000
     # F158-06: the runner schedules IFEval in every run; the contract says so and binds it.
     assert plan["anchors"]["ifeval"]["schedule"] == "UNCONDITIONAL"
     assert "pending_task_implementations" not in plan
@@ -109,18 +110,28 @@ def _moved(task, prompt):
 @pytest.mark.parametrize("which", [0, 1])
 def test_identity_binds_every_private_instrument(monkeypatch, which):
     """F158-01: the private instruments carry the Worker envelope and the repair
-    fixture, so a change to either task identity must move the method plan."""
+    fixture, so a change to either task identity must move the method plan.
+    WO-1-F1b: governance-v2 is bound as its whole scenario matrix (seed first)
+    plus its gate and role rules."""
     tasks = method.method_v2_private_tasks()
+    scenarios = method.governance_tasks()
     bound = method.execution_contract()["private_instruments"]
-    assert [(i["instrument"], i["role"], i["task_identity"]) for i in bound] == [
-        ("governance-v2", "GATE", tasks[0].task_identity),
-        ("repository-maintenance", "QUALIFICATION", tasks[1].task_identity)]
+    assert bound[0] == {"instrument": "governance-v2", "role": "GATE", "scenarios": [
+        {"scenario": t.task_id, "class": t.assets["governance_scenario"]["class"], "task_identity": t.task_identity}
+        for t in scenarios], "gate_rule": "governance-gate-aggregate-v1",
+        "role_suitability_rule": "governance-role-rule-v1"}
+    assert scenarios[0] == tasks[0]
+    assert bound[1] == {"instrument": "repository-maintenance", "role": "QUALIFICATION",
+                        "task_identity": tasks[1].task_identity}
     before = method.plan_identity()
-    changed = list(tasks)
-    changed[which] = _moved(tasks[which], "a changed envelope prompt")
-    assert changed[which].task_identity != tasks[which].task_identity
     with monkeypatch.context() as patch:
-        patch.setattr(method, "method_v2_private_tasks", lambda: tuple(changed))
+        if which == 0:
+            changed = (_moved(scenarios[0], "a changed envelope prompt"), *scenarios[1:])
+            assert changed[0].task_identity != scenarios[0].task_identity
+            patch.setattr(method, "governance_tasks", lambda: changed)
+        else:
+            changed = (tasks[0], _moved(tasks[1], "a changed envelope prompt"))
+            patch.setattr(method, "method_v2_private_tasks", lambda: changed)
         assert method.plan_identity() != before
     assert method.plan_identity() == before
 
@@ -188,7 +199,7 @@ def test_subject_plan_binds_actual_time_budgets_and_preserves_reference_factor()
         assert measured["subject_factor"] == {"numerator": factor.numerator, "denominator": factor.denominator}
         assert measured["time_budgets_ms"] == other["time_budgets_ms"]
         assert measured["probe_cost_ms"] == fresh
-    assert method.plan_identity() == "sha256:65def96c7069ecaee13cd86247a605b9c3252475be4908d81e6f951035d70de9"
+    assert method.plan_identity() == "sha256:a15be5c639e4cea43b00d0e9361df3ec2c537999112332fb885aaf578caaa64a"
 
 
 def test_cost_probe_is_a_separate_roundtrippable_fixed_instrument():

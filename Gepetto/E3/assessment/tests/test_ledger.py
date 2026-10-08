@@ -139,12 +139,13 @@ def test_the_ledger_projects_a_recorded_run_and_writes_nothing(tmp_path, store):
     assert view["rows"][1]["role"] == "PRETEST" and view["rows"][1]["attribution"] == "GEPETTO"
     footer = view["footer"]
     # WO-1-F1a: + 18 instruction CAPABILITY rows; the fake engine's "Done" fails all but
-    # `if1-prohibited-characters` (one word, no comma, no digit).
-    assert footer["observations"] == len(result["instruments"]) == 35
+    # `if1-prohibited-characters` (one word, no comma, no digit). WO-1-F1b: + 7 governance
+    # scenarios beside the seed, each answered cleanly by the fake engine.
+    assert footer["observations"] == len(result["instruments"]) == 42
     assert footer["totals"]["observed_wall_ms"]["sum"] == sum(r["observed_wall_ms"] for r in result["instruments"])
-    assert footer["totals"]["input_tokens"] == {"sum": 12 * 35, "missing": 0}
-    assert footer["totals"]["reasoning_tokens"] == {"sum": None, "missing": 35}
-    assert footer["outcomes"] == {"COMPLETE": 1, "FAIL": 17, "OBSERVATION": 2, "PASS": 15}
+    assert footer["totals"]["input_tokens"] == {"sum": 12 * 42, "missing": 0}
+    assert footer["totals"]["reasoning_tokens"] == {"sum": None, "missing": 42}
+    assert footer["outcomes"] == {"COMPLETE": 1, "FAIL": 17, "OBSERVATION": 2, "PASS": 22}
     text = ledger.render(view)
     assert text.splitlines()[2].split()[:6] == ["instrument", "task", "role", "outcome", "disposition", "D9"]
     assert "pretest-p8-performance" in text

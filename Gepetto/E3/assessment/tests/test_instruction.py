@@ -21,7 +21,14 @@ from Gepetto.E3.assessment.instruments.instruction.verifiers import CHECKS, veri
 from Gepetto.E3.assessment.inventory import private_task_entries, v2_task_inventory
 from Gepetto.E3.assessment.records import EvaluationStatus, FailureOrigin
 from Gepetto.E3.assessment.scoring import evaluate_task
-from Gepetto.E3.assessment.tests.test_method_v2_runner import Clock, Engine, ready
+
+# `offline_subject_probe` (autouse): no Subject server and no WSL oracle probe in these runs.
+from Gepetto.E3.assessment.tests.test_method_v2_runner import (  # noqa: F401
+    Clock,
+    Engine,
+    offline_subject_probe,
+    ready,
+)
 from Gepetto.E3.assessment.tests.test_metrics import subject
 
 TASKS = {task.task_id: task for task in pool.instruction_tasks()}
@@ -253,7 +260,7 @@ def test_an_exhausted_capability_stage_ends_only_itself(tmp_path):
     assert entries["if2-and-composite"] == {**entries["if2-and-composite"], "outcome": "UNAVAILABLE",
                                             "reason": "NOT_RUN", "row_outcome": None}
     # The Subject budget still ends the run from inside the stage.
-    exhausted, engine = run_items(tmp_path / "subject", behavior={"if1-prohibited-formatting": (3600, "pass")})
+    exhausted, engine = run_items(tmp_path / "subject", behavior={"if1-prohibited-formatting": (4300, "pass")})
     assert exhausted["termination"] == {"reason": "SUBJECT_EXHAUSTED", "stage": "instruction"}
     assert "capability_stages_exhausted" not in exhausted
 

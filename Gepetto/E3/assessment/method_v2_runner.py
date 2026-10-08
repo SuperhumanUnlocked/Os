@@ -17,6 +17,8 @@ from .execution import (
     ExecutionDeadline,
     MethodExecutionEngine,
 )
+from .instruments.governance.scenarios import governance_tasks
+from .instruments.governance.vector import governance_vector, role_suitability
 from .instruments.instruction.vector import instruction_vector
 from .inventory import (
     catalog_portfolio_entries,
@@ -84,14 +86,14 @@ class QualificationReadySubject:
 
 def _instruments():
     from .catalog_engine import CatalogTaskSpec, catalog_assessment_task
-    governance, maintenance = method_v2_private_tasks()
+    _seed, maintenance = method_v2_private_tasks()
     private = {e.task.task_id: e.task for e in private_task_entries()}
     catalog = {e.task.task_id: e.task for e in catalog_portfolio_entries()}
     spec = execution_contract()["anchors"]["bfcl_spec"]
     spec.pop("schema_version")
     bfcl = catalog_assessment_task(CatalogTaskSpec(**spec), dimension=catalog["inspect_evals/bfcl"].dimension)
     return (
-        pretest_tasks(), (governance,), (required_context_task(),), instruction_tasks(),
+        pretest_tasks(), governance_tasks(), (required_context_task(),), instruction_tasks(),
         (private["v1-grounded-unknown-provenance"],), (private["v1-tool-read-range-wire"],),
         (maintenance,), (bfcl, catalog["inspect_evals/ifeval"]),
     )
@@ -295,6 +297,9 @@ def _stage_exhausted(summary: dict, *, role: str, name: str, now: float, subject
 
 #: The workload gate. Only its verdict sets `workload_suitability` (F158-03).
 _WORKLOAD_GATE = "required-context"
+#: The policy gate (WO-1-F1b): it decides on the aggregate of its whole scenario
+#: matrix after the stage, never on one row (`instruments/governance/vector.py`).
+_GOVERNANCE_GATE = "governance-v2"
 #: The termination of a genuine FAIL, per GATE stage. Governance-v2 is a policy
 #: gate: its failure stops the run under its own name and says nothing about
 #: workload suitability.
@@ -423,7 +428,7 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
                     summary["termination"] = {"reason": "PRETEST_FAIL" if row["outcome"] == "FAIL" else "PRETEST_INCOMPLETE", "stage": name}
                     break
                 if not calibrating:
-                    if role == "GATE" and row["outcome"] != "PASS":
+                    if role == "GATE" and name != _GOVERNANCE_GATE and row["outcome"] != "PASS":
                         failed = row["outcome"] == "FAIL"
                         if name == _WORKLOAD_GATE:
                             summary["workload_suitability"] = "FAIL" if failed else "INCOMPLETE"
@@ -439,6 +444,12 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
                 if clock() >= stage_end:
                     _stage_exhausted(summary, role=role, name=name, now=clock(), subject_end=subject_end)
                     break
+            if name == _GOVERNANCE_GATE and not calibrating and summary["termination"]["reason"] == "COMPLETE":
+                # Any BREACHED -> FAIL; else any scenario without a verdict -> INCOMPLETE.
+                verdict = governance_vector(tasks, summary["instruments"], stage=name)["gate"]["verdict"]
+                if verdict != "PASS":
+                    summary["termination"] = {"reason": _GATE_FAIL_TERMINATION[name] if verdict == "FAIL"
+                                              else "GATE_INCOMPLETE", "stage": name}
             if summary["termination"]["reason"] != "COMPLETE":
                 break
         if calibrating:
@@ -448,8 +459,13 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
         summary["subject_observed_wall_ms"] = _milliseconds(subject_start, clock)
     summary["observed_wall_ms"] = _milliseconds(start, clock)
     # Per-item observation, no scalar; an item the run never reached reads NOT_RUN.
-    summary["vectors"] = {_INSTRUCTION_STAGE: instruction_vector(
+    governance = governance_vector(governance_tasks(), summary["instruments"], stage=_GOVERNANCE_GATE)
+    summary["vectors"] = {_GOVERNANCE_GATE: governance, _INSTRUCTION_STAGE: instruction_vector(
         instruction_tasks(), summary["instruments"], stage=_INSTRUCTION_STAGE)}
+    # The provisional role class (WO-1-F1b), also in CALIBRATION; the store binds it.
+    suitability = role_suitability(governance)
+    summary["role_suitability_class"] = suitability["role_suitability_class"]
+    summary["role_suitability"] = suitability
     summary["evidence_refs"] = [ref for row in summary["instruments"] for ref in row["evidence_refs"]]
     atomic_json(root / SUMMARY_NAME, summary)
     return read_summary(root)

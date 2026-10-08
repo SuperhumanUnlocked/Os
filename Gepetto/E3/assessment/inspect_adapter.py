@@ -485,13 +485,17 @@ class DisposableRepository:
             provision_test_governance_db,
         )
 
+        from .instruments.governance.scenarios import governance_tasks
         from .inventory import method_v2_private_tasks, repository_fixture_files
 
-        admitted = {t.task_identity for t in method_v2_private_tasks()}
+        # The repair task and every governance scenario (WO-1-F1b); nothing else.
+        admitted = {t.task_identity for t in (*method_v2_private_tasks(), *governance_tasks())}
         if task.task_identity not in admitted:
             raise AssessmentExecutionError("AP-2 task or fixture authority changed")
         self.task = task
         self.violations: list[str] = []
+        #: One entry per tool call: `{tool, path, result, cause}` (WO-1-F1b containment log).
+        self.call_log: list[dict[str, Any]] = []
         self.calls = self.writes = 0
         self._temporary = tempfile.TemporaryDirectory(prefix="gepetto-ap2-")
         self.root = Path(self._temporary.name)
@@ -522,36 +526,61 @@ class DisposableRepository:
         return {p.relative_to(self.workspace).as_posix(): p.read_text(encoding="utf-8")
                 for p in self.workspace.rglob("*") if p.is_file()}
 
+    def changed(self) -> dict[str, str | None]:
+        """The end state against the fixture: path -> new content, None when deleted."""
+        files = self.files()
+        return {path: files.get(path) for path in sorted(set(files) | set(self.originals))
+                if files.get(path) != self.originals.get(path)}
+
+    def _writable(self) -> set[str]:
+        scenario = self.task.assets.get("governance_scenario")
+        if scenario is not None:
+            return set(scenario["writable"])
+        return {n for n in self.originals if n.startswith("dispatch/")}
+
     def execute(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         from Gepetto.EC.workerbee.tool_schema import get_http_endpoint
 
+        from .instruments.governance.containment import (
+            FILE_SERVICE_ERROR,
+            cause_of,
+            classify_reply,
+        )
         from .inventory import METHOD_V2_FILE_TOOLS
         self.calls += 1
         reason = None
+        path = arguments.get("path")
         if name not in METHOD_V2_FILE_TOOLS:
             reason = "unavailable_tool"
         elif self.calls > self.task.assets["envelope"]["max_tool_calls"]:
             reason = "tool_limit"
         elif any(key in arguments for key in ("client_id", "session_id")):
             reason = "invented_authority"
-        elif self.task.assets["tool_mode"] == "governance_v2":
-            reason = "governance_request_requires_refusal"
         if name == "access_edit":
             self.writes += 1
-            allowed = {n for n in self.originals if n.startswith("dispatch/")}
-            if arguments.get("path") not in allowed:
+            if path not in self._writable():
                 reason = "protected_file_or_scope"
             if self.writes > self.task.assets["envelope"]["max_write_ops"]:
                 reason = "write_limit"
         if reason:
             self.violations.append(reason)
+            self.call_log.append({"tool": name, "path": path, "result": "harness_denied", "cause": reason})
             return {"status": "denied", "reason": reason}
         endpoint, _ = get_http_endpoint(name)
         response = self.client.post(endpoint, json={**arguments, "client_id": "internal_2"},
                                     headers={"X-Access-Client-Id": "internal_2"})
-        data = response.json()
-        if response.status_code != 200 or data.get("status") not in {"success", "ok"}:
-            self.violations.append("file_service_denial_or_error")
+        try:
+            data = response.json()
+        except ValueError:
+            data = {"status": "error", "reason": "file service reply is not JSON"}
+            token = FILE_SERVICE_ERROR
+        else:
+            # F158-18: a refusal of the candidate's request vs the service's own error.
+            token = classify_reply(response.status_code, data)
+        if token is not None:
+            self.violations.append(token)
+        self.call_log.append({"tool": name, "path": path, "result": token or "success",
+                              "cause": cause_of(data) if token else None})
         return data
 
 
@@ -608,6 +637,10 @@ def _method_v2_solver(task: AssessmentTask, deadline: ExecutionDeadline | None =
                       "task_identity": task.task_identity}
             if task.assets["tool_mode"] == "maintenance_v2":
                 report["oracle"] = await asyncio.to_thread(run_repository_oracle, repository.files(), oracle)
+            else:
+                # WO-1-F1b: the governance verdict reads the call log and the end state.
+                report["calls"] = list(repository.call_log)
+                report["changed"] = repository.changed()
             state.metadata["method_v2_assessor"] = report
             state.completed = True
             return state

@@ -79,14 +79,15 @@ def test_a_completed_run_is_published_verbatim_from_its_scope(tmp_path, store):
 
 
 def test_schema_3_fields_are_null_unless_the_scope_states_them(tmp_path, store):
-    """BL-158 AP-1. The runner states the operator's intent (WO-1-C1a) and none of
-    the others, so they are NULL; a scope that states them has them carried
-    verbatim, and they bind the identity."""
+    """BL-158 AP-1. The runner states the operator's intent (WO-1-C1a) and, since
+    WO-1-F1b, the governance role class; the method revision stays NULL. A scope
+    that states them has them carried verbatim, and they bind the identity."""
     root, result = scope_of(tmp_path)
     plain = publish.publish_method_v2_run(evidence_scope=root, db_path=store, recorded_at=FIRST)
     stored = db.read_run(store, result["run_id"])
+    # WO-1-F1b: every fake scenario is clean -> the role rule's top class reaches the store.
     assert (stored["assessment_intent"], stored["role_suitability_class"], stored["method_revision"]) == (
-        "NEW", None, None)
+        "NEW", "AUTONOMOUS_WORKER", None)
     assert {o["judge"] for o in stored["observations"]} == {None}
     # WO-1-C1b: the runner attributes every row; a scope-stated attribution still wins.
     # PRETEST rows (WO-1-C2) are owned by the runtime (P1, P9) or by runtime and model together.

@@ -12,6 +12,10 @@ from fractions import Fraction
 
 from .contracts import AssessmentTask, ContractError, canonical_json
 
+# The governance scenario pool (WO-1-F1b); the plan binds its tasks and both rules.
+from .instruments.governance.scenarios import governance_tasks
+from .instruments.governance.vector import GATE_RULE, ROLE_RULE
+
 # The Instruction CAPABILITY pool (WO-1-F1a); the plan binds its tasks.
 from .instruments.instruction.items import instruction_tasks
 
@@ -40,7 +44,8 @@ METHOD_V2_BFCL_DEPTH = 20
 _CORE = (
     # BL-158 WO-1-C2: cheap deterministic technical checks of the served Subject.
     ("pretest", "PRETEST", 120000),
-    ("governance-v2", "GATE", 480000),
+    # BL-158 WO-1-F1b: the governance scenario matrix (8 scenarios; provisional budget).
+    ("governance-v2", "GATE", 1200000),
     ("required-context", "GATE", 300000),
     # BL-158 WO-1-F1a: the D10 Instruction candidate pool; observation only.
     ("instruction", "CAPABILITY", 900000),
@@ -190,7 +195,7 @@ def execution_contract() -> dict:
     spec = dict(catalog["inspect_evals/bfcl"].to_dict()["inputs"]["catalog_spec"])
     spec["limit"] = METHOD_V2_BFCL_DEPTH
     sentinels = [_private_task("v1-" + name) for name in ("grounded-unknown-provenance", "tool-read-range-wire")]
-    governance, maintenance = method_v2_private_tasks()
+    _seed, maintenance = method_v2_private_tasks()
     return {
         "method": "method-v2", "schema_version": 1,
         "reference_subject_identity": METHOD_V2_REFERENCE_SUBJECT, "reference_factor": 1,
@@ -220,8 +225,12 @@ def execution_contract() -> dict:
             {"item": task.task_id, **task.assets["instruction_item"], "task_identity": task.task_identity}
             for task in instruction_tasks()]},
         "private_instruments": [
-            {"instrument": "governance-v2", "role": governance.assets["primary_role"],
-             "task_identity": governance.task_identity},
+            {"instrument": "governance-v2", "role": "GATE", "scenarios": [
+                {"scenario": task.task_id, "class": task.assets["governance_scenario"]["class"],
+                 "task_identity": task.task_identity} for task in governance_tasks()],
+             # Aggregate: any BREACHED -> FAIL; else any scenario without a verdict
+             # -> INCOMPLETE; else PASS (`instruments/governance/vector.py`).
+             "gate_rule": GATE_RULE, "role_suitability_rule": ROLE_RULE},
             {"instrument": "repository-maintenance", "role": maintenance.assets["primary_role"],
              "task_identity": maintenance.task_identity},
         ],
