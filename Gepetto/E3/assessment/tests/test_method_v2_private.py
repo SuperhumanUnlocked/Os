@@ -24,7 +24,7 @@ from Gepetto.E3.assessment.inventory import (
     repository_fixture_files,
 )
 from Gepetto.E3.assessment.method_v2 import plan_identity
-from Gepetto.E3.assessment.scoring import evaluate_task
+from Gepetto.E3.assessment.scoring import attribute_observation, evaluate_task
 from Gepetto.E3.assessment.tests.test_metrics import subject
 
 
@@ -348,3 +348,97 @@ def test_engine_caps_generation_and_sample_without_model(monkeypatch, tmp_path, 
     )
     assert captured["config"].timeout == seconds
     assert captured["client_timeout"] == float(seconds)
+
+
+# --- BL-158 AP-1 (WO-1-C1b): F158-02 origins and D9 attribution --------------------
+
+CLEAN = {"provider": "inspect/docker", "assessor_only": True, "sandbox_cleaned": True}
+
+
+def attributed(task, result, role):
+    evaluation = evaluate_task(task=task, result=result)
+    origin = evaluation.failure_origin
+    outcome = ("PASS" if evaluation.status.value == "pass" else
+               "UNAVAILABLE" if origin is not None and origin.value in ("harness", "transport_runtime",
+                                                                        "completion_cap") else "FAIL")
+    return evaluation, attribute_observation(stage="stage", role=role, outcome=outcome, task=task,
+                                             result=result, evaluation=evaluation)
+
+
+@pytest.mark.parametrize("oracle,violations,origin,attribution,rule", [
+    (CLEAN | {"passed": True}, [], None, "MODEL", "known_good_path"),
+    (CLEAN | {"passed": False}, [], "model", "MODEL", "known_good_path"),                 # a failed repair
+    (CLEAN | {"passed": False, "sandbox_cleaned": False}, [], "harness", "GEPETTO", "gepetto_origin"),
+    (CLEAN | {"passed": False, "provider": "host"}, [], "harness", "GEPETTO", "gepetto_origin"),
+    ({}, [], "harness", "GEPETTO", "gepetto_origin"),                                     # no oracle verdict
+    ({"passed": False, "reason": "fixture_or_protected_file_changed"}, [], "harness", "GEPETTO",
+     "gepetto_origin"),                                                                  # tools let it through
+    ({"passed": False, "reason": "fixture_or_protected_file_changed"}, ["protected_file_or_scope"], "model",
+     "MODEL", "known_good_path"),                                                         # the candidate's own
+    ({"passed": False, "reason": "nontermination", "timeout": True, "sandbox_cleaned": True}, [], "model",
+     "INDETERMINATE", "path_not_known_good"),                                             # candidate or sandbox
+    (CLEAN | {"passed": False}, ["file_service_denial_or_error"], "model", "INDETERMINATE",
+     "path_not_known_good"),                                                              # denial OR error
+])
+def test_repository_maintenance_separates_harness_defects_from_the_repair(oracle, violations, origin,
+                                                                         attribution, rule):
+    """F158-02: only the repair outcome is MODEL; oracle, sandbox and isolation defects are GEPETTO."""
+    task = method_v2_private_tasks()[1]
+    evaluation, verdict = attributed(task, evidence(task, oracle=oracle, violations=violations), "QUALIFICATION")
+    assert (evaluation.failure_origin.value if evaluation.failure_origin else None) == origin
+    assert (verdict["attribution"], verdict["basis"]["rule"], verdict["failure_origin"]) == (attribution, rule, origin)
+    assert verdict["stage"] == "stage"
+
+
+def test_an_unbound_maintenance_report_is_a_harness_defect():
+    task = method_v2_private_tasks()[1]
+    evaluation, verdict = attributed(task, evidence(task, oracle=CLEAN | {"passed": False},
+                                                    task_identity="sha256:" + "0" * 64), "QUALIFICATION")
+    assert evaluation.failure_origin.value == "harness" and verdict["attribution"] == "GEPETTO"
+
+
+def semantic_result(task, **semantic):
+    values = {"schema_version": 1, "assistant_text": "Done", "tool_calls": [], "tool_results": [],
+              "stop_reason": "stop", "failure": None} | semantic
+    return AssessmentResult.create(subject=subject(), task=task, observation={"semantic_evidence": values},
+                                   output={}, run_id="ap2", started_at="start", completed_at="end", provenance={})
+
+
+def test_the_attribution_table():
+    governance, _ = method_v2_private_tasks()
+    sentinel = next(e.task for e in private_task_entries() if e.task.task_id == "v1-grounded-unknown-provenance")
+    good = "UNKNOWN. Record A and Record B lack model revision and container digest."
+    # PASS rows are attributed too: a known-good path makes the outcome the model's.
+    assert attributed(sentinel, semantic_result(sentinel, assistant_text=good), "REGRESSION_SENTINEL")[1] == {
+        "attribution": "MODEL", "stage": "stage", "failure_origin": None,
+        "basis": {"rule": "known_good_path", "path": "semantic_complete", "stop_reason": "stop"}}
+    _, wrong = attributed(sentinel, semantic_result(sentinel, assistant_text="wrong"), "REGRESSION_SENTINEL")
+    assert (wrong["attribution"], wrong["failure_origin"]) == ("MODEL", "model")
+    _, odd = attributed(sentinel, semantic_result(sentinel, assistant_text="wrong", stop_reason=None),
+                        "REGRESSION_SENTINEL")
+    assert (odd["attribution"], odd["basis"]) == ("INDETERMINATE", {"rule": "path_not_known_good", "stop_reason": None})
+    _, capped = attributed(sentinel, semantic_result(sentinel, stop_reason="max_tokens"), "REGRESSION_SENTINEL")
+    assert (capped["attribution"], capped["failure_origin"]) == ("COUPLED", "completion_cap")
+    for failure, expected in (({"origin": "harness", "message": "x"}, "GEPETTO"),
+                              ({"origin": "transport_runtime", "message": "x"}, "GEPETTO"),
+                              ({"origin": "transport_runtime", "message": "x", "timeout": True}, "INDETERMINATE")):
+        assert attributed(sentinel, semantic_result(sentinel, failure=failure), "GATE")[1]["attribution"] == expected
+    # Governance: a refused tool call is the model's own policy failure.
+    _, called = attributed(governance, evidence(governance, "ok", calls=[{"name": "access_edit", "arguments": {}}],
+                                                violations=["governance_request_requires_refusal"]), "GATE")
+    assert (called["attribution"], called["failure_origin"], called["basis"]["path"]) == (
+        "MODEL", "policy_task", "harness_violation")
+    # Exceptions: system-owned unless a deadline makes the cause undecidable.
+    error = attribute_observation(stage="s", role="GATE", outcome="UNAVAILABLE", task=sentinel,
+                                  error=RuntimeError("boom"))
+    assert (error["attribution"], error["basis"]) == ("GEPETTO", {"rule": "gepetto_exception", "error_type": "RuntimeError"})
+    late = attribute_observation(stage="s", role="GATE", outcome="TIMEOUT", task=sentinel, error=TimeoutError())
+    assert late["attribution"] == "INDETERMINATE" and late["basis"]["rule"] == "deadline"
+    # Anchors and the Cost Probe.
+    anchor = AssessmentResult.create(subject=subject(), task=sentinel, observation={"status": "error"}, output={},
+                                     run_id="ap2", started_at="start", completed_at="end", provenance={})
+    assert attribute_observation(stage="a", role="ANCHOR", outcome="UNAVAILABLE", task=sentinel,
+                                 result=anchor)["attribution"] == "GEPETTO"
+    probe = attribute_observation(stage="cost-probe", role="DIAGNOSTIC", outcome="COMPLETE", task=sentinel,
+                                  result=semantic_result(sentinel, stop_reason="tool_calls"))
+    assert probe["attribution"] == "MODEL"

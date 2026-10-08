@@ -17,7 +17,12 @@ from .records import FailureOrigin
 
 
 class AssessmentExecutionError(RuntimeError):
-    """An engine could not produce a canonical assessment result."""
+    """An engine could not produce a canonical assessment result.
+
+    `error_type` is the class that actually failed. It is this class unless the
+    error was re-raised from the spawned Method-v2 worker, where it names the
+    worker-side exception (F158-04).
+    """
 
     def __init__(
         self,
@@ -25,10 +30,12 @@ class AssessmentExecutionError(RuntimeError):
         *,
         failure_origin: FailureOrigin = FailureOrigin.HARNESS,
         timeout: bool = False,
+        error_type: str | None = None,
     ) -> None:
         super().__init__(message)
         self.failure_origin = failure_origin
         self.timeout = timeout
+        self.error_type = error_type or type(self).__name__
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,8 +167,13 @@ def _method_worker(connection, payload):
         deadline.remaining_seconds()
         connection.send({"result": result.to_dict()})
     except Exception as error:
-        connection.send({"error": type(error).__name__,
-                         "timeout": isinstance(error, TimeoutError) or getattr(error, "timeout", False)})
+        # Lossless across the wall (F158-04): the original class, message and
+        # origin. An exception that names no origin is the engine's own: HARNESS.
+        origin = getattr(error, "failure_origin", None)
+        connection.send({"error": getattr(error, "error_type", None) or type(error).__name__,
+                         "message": str(error),
+                         "failure_origin": origin.value if isinstance(origin, FailureOrigin) else None,
+                         "timeout": bool(isinstance(error, TimeoutError) or getattr(error, "timeout", False))})
     finally:
         connection.close()
 
@@ -214,7 +226,11 @@ class MethodExecutionEngine:
                 raise AssessmentExecutionError("execution worker exited without evidence") from error
             deadline.remaining_seconds()
             if "error" in message:
-                raise AssessmentExecutionError(message["error"], timeout=message["timeout"])
+                origin = message.get("failure_origin")
+                raise AssessmentExecutionError(
+                    message.get("message") or message["error"],
+                    failure_origin=FailureOrigin(origin) if origin else FailureOrigin.HARNESS,
+                    timeout=message["timeout"], error_type=message["error"])
             return AssessmentResult.from_dict(message["result"])
         finally:
             if process.pid is not None:

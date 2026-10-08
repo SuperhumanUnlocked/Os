@@ -89,6 +89,8 @@ TERMINATION_REASONS = frozenset({
     # BL-158 AP-1: a PRETEST that did not pass stops every runner mode; a
     # CALIBRATION run that reached its end says so instead of COMPLETE.
     "PRETEST_FAIL", "PRETEST_INCOMPLETE", "CALIBRATION_COMPLETE",
+    # WO-1-C1b (F158-03): the policy gate fails under its own name.
+    "GOVERNANCE_GATE_FAIL",
 })
 ROLES = frozenset({"DIAGNOSTIC", "PRETEST", "GATE", "REGRESSION_SENTINEL", "QUALIFICATION", "ANCHOR"})
 OUTCOMES = frozenset({"PASS", "FAIL", "TIMEOUT", "UNAVAILABLE", "OBSERVATION", "COMPLETE"})
@@ -560,7 +562,10 @@ def record_adoption_ruling(
 
     SQLite refuses a run, qualification identity or subject that does not match
     one recorded run (composite foreign key). Identical re-recording is a no-op.
-    A `ruling_identity` already bound elsewhere is refused.
+    A `ruling_identity` already bound elsewhere is refused. A recorded run whose
+    terminal outcome is not `QUALIFYING_OUTCOME` is refused here, at the one
+    write point of a ruling (F158-17): no caller can bind a ruling to a
+    CALIBRATION, INCOMPLETE or otherwise non-qualifying run.
     """
     if not isinstance(ruling, AdoptionRuling):
         raise ContractError("record_adoption_ruling requires an AdoptionRuling")
@@ -581,6 +586,16 @@ def record_adoption_ruling(
                 raise AssessmentStoreError(
                     f"ruling {ruling.ruling_identity} is already bound to another run"
                 )
+            terminal = conn.execute(
+                "SELECT workload_suitability, role_qualification, termination_reason "
+                "FROM qualification_runs WHERE run_identity = ?", (run_identity,),
+            ).fetchone()
+            if terminal is not None:
+                outcome = dict(zip(("workload_suitability", "role_qualification", "termination_reason"),
+                                   terminal, strict=True))
+                if outcome != QUALIFYING_OUTCOME:
+                    conn.execute("ROLLBACK")
+                    raise AssessmentStoreError(f"run {run_identity} does not qualify for adoption: {outcome}")
             try:
                 conn.execute(
                     "INSERT INTO adoption_rulings (ruling_identity, subject_identity, ruled_on, "

@@ -125,6 +125,9 @@ def _observation(root: Path, row: Any, subject_identity: str) -> Observation:
     evaluation = row.get("evaluation")
     if isinstance(evaluation, dict) and evaluation.get("failure_origin") is not None:
         failure["failure_origin"] = evaluation["failure_origin"]
+    elif row.get("failure_origin") is not None:
+        # A row that ended in an exception carries the origin it was raised with (F158-04).
+        failure["failure_origin"] = row["failure_origin"]
     return Observation(
         instrument=row.get("instrument"), task_id=row.get("task_id"),
         task_identity=row.get("task_identity"), role=row.get("role"),

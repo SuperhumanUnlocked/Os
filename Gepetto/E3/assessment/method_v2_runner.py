@@ -38,7 +38,7 @@ from .method_v2_summary import (
 )
 from .provenance_snapshot import SUBJECT_FACTS, capture_instrument_snapshot
 from .records import EvaluationStatus, FailureOrigin
-from .scoring import evaluate_task, measure_result
+from .scoring import attribute_observation, evaluate_task, measure_result
 from .subject_probe import DeviceAgentTarget, probe_subject_facts
 
 
@@ -135,6 +135,7 @@ def _call(*, engine, subject, target, task, role, name, root, expires_at, clock)
            "metrics": None, "evidence_refs": [], "termination": None}
     directory = root / task.task_identity.removeprefix("sha256:")
     row["evidence_directory"] = str(directory.relative_to(root))
+    result = evaluation = failure = None
     try:
         directory.mkdir()
         deadline.remaining_seconds()
@@ -172,26 +173,43 @@ def _call(*, engine, subject, target, task, role, name, root, expires_at, clock)
             row["evaluation"] = evaluation.to_dict()
         row["metrics"] = _metrics(result, evaluation)
     except Exception as error:
+        failure = error
         timed_out = isinstance(error, TimeoutError) or getattr(error, "timeout", False)
         row["outcome"] = "TIMEOUT" if timed_out else "UNAVAILABLE"
         row["termination"] = "DEADLINE_EXHAUSTED" if timed_out else "EXECUTION_ERROR"
-        row["error_type"] = type(error).__name__
+        # F158-04: the original class and origin, also from across the process wall.
+        row["error_type"] = getattr(error, "error_type", None) or type(error).__name__
+        origin = getattr(error, "failure_origin", None)
+        if isinstance(origin, FailureOrigin):
+            row["failure_origin"] = origin.value
+        row["error_message"] = str(error)[:2000]
     row["observed_wall_ms"] = _milliseconds(start, clock)
     row["disposition"] = (
         "SIGNAL" if role == "REGRESSION_SENTINEL" and row["outcome"] in {"PASS", "FAIL"} else
         "UNAVAILABLE" if role in {"REGRESSION_SENTINEL", "ANCHOR"} and row["outcome"] not in {"PASS", "OBSERVATION"} else
-        "NOT_QUALIFIED" if role == "QUALIFICATION" and row["outcome"] != "PASS" else row["outcome"]
+        # Only a verdict disqualifies; no verdict (timeout, unavailable) is not one.
+        "NOT_QUALIFIED" if role == "QUALIFICATION" and row["outcome"] == "FAIL" else row["outcome"]
     )
+    row["attribution"] = attribute_observation(stage=name, role=role, outcome=row["outcome"], task=task,
+                                               result=result, evaluation=evaluation, error=failure)
     return row
 
 
-def _calibration_suitability(rows: list[dict], gate_count: int) -> str:
-    """CALIBRATION's workload verdict, as observed: any GATE FAIL is FAIL; every
-    GATE run and PASS is PASS; anything else (not reached, unavailable) INCOMPLETE."""
-    outcomes = [row["outcome"] for row in rows if row["role"] == "GATE"]
+#: The workload gate. Only its verdict sets `workload_suitability` (F158-03).
+_WORKLOAD_GATE = "required-context"
+#: The termination of a genuine FAIL, per GATE stage. Governance-v2 is a policy
+#: gate: its failure stops the run under its own name and says nothing about
+#: workload suitability.
+_GATE_FAIL_TERMINATION = {"governance-v2": "GOVERNANCE_GATE_FAIL", _WORKLOAD_GATE: "WORKLOAD_SUITABILITY_FAIL"}
+
+
+def _calibration_suitability(rows: list[dict]) -> str:
+    """CALIBRATION's workload verdict, as observed on the workload gate alone:
+    FAIL or PASS as it ran; INCOMPLETE when it gave no verdict or never ran."""
+    outcomes = {row["outcome"] for row in rows if row["instrument"] == _WORKLOAD_GATE}
     if "FAIL" in outcomes:
         return "FAIL"
-    return "PASS" if len(outcomes) == gate_count and set(outcomes) <= {"PASS"} else "INCOMPLETE"
+    return "PASS" if outcomes == {"PASS"} else "INCOMPLETE"
 
 
 def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence_scope: str | Path,
@@ -291,22 +309,25 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
                     break
                 if not calibrating:
                     if role == "GATE" and row["outcome"] != "PASS":
-                        summary["workload_suitability"] = "FAIL" if row["outcome"] == "FAIL" else "INCOMPLETE"
-                        summary["termination"] = {"reason": "WORKLOAD_SUITABILITY_FAIL" if row["outcome"] == "FAIL" else "GATE_INCOMPLETE", "stage": name}
+                        failed = row["outcome"] == "FAIL"
+                        if name == _WORKLOAD_GATE:
+                            summary["workload_suitability"] = "FAIL" if failed else "INCOMPLETE"
+                        summary["termination"] = {"reason": _GATE_FAIL_TERMINATION[name] if failed else "GATE_INCOMPLETE",
+                                                  "stage": name}
                         break
-                    if name == "required-context":
+                    if name == _WORKLOAD_GATE:
                         summary["workload_suitability"] = "PASS"
                     if role == "QUALIFICATION":
-                        summary["role_qualification"] = "QUALIFIED" if row["outcome"] == "PASS" else "NOT_QUALIFIED"
+                        # A verdict qualifies or disqualifies; no verdict is INCOMPLETE.
+                        summary["role_qualification"] = {"PASS": "QUALIFIED", "FAIL": "NOT_QUALIFIED"}.get(
+                            row["outcome"], "INCOMPLETE")
                 if clock() >= stage_end:
                     summary["termination"] = {"reason": "SUBJECT_EXHAUSTED" if clock() >= subject_end else "STAGE_EXHAUSTED", "stage": name}
                     break
             if summary["termination"]["reason"] != "COMPLETE":
                 break
         if calibrating:
-            gates = sum(len(tasks) for stage, tasks in zip(contract["stages"], instruments, strict=True)
-                        if stage["role"] == "GATE")
-            summary["workload_suitability"] = _calibration_suitability(summary["instruments"], gates)
+            summary["workload_suitability"] = _calibration_suitability(summary["instruments"])
             if summary["termination"]["reason"] == "COMPLETE":
                 summary["termination"] = {"reason": "CALIBRATION_COMPLETE", "stage": None}
         summary["subject_observed_wall_ms"] = _milliseconds(subject_start, clock)

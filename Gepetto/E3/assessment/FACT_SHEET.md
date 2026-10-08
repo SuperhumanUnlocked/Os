@@ -78,7 +78,7 @@ The readiness evidence, `frozen_confirmation`, `calibration_completed`, `calibra
 | `qualify --intent NEW\|UPDATE` | Required; recorded as `qualification_runs.assessment_intent` (identity domain v2). Only two intents exist; a runner mode is never an intent. |
 | UPDATE | Accepted by the parser, then refused **before anything runs**: `IntentRefusal.UPDATE_NOT_ENABLED_BEFORE_METHOD_FREEZE`, exit 2, no scope, no publish. The runner refuses it too (`method_v2.intent_refusal`). No baseline resolution exists yet (AP-5). |
 | `--runner-mode NORMAL` (default) | Today's qualification run, unchanged: a non-PASS GATE stops it, the QUALIFICATION stage decides `role_qualification`. |
-| `--runner-mode CALIBRATION` | Every stage after PRETEST runs to the end; GATE and QUALIFICATION outcomes are recorded with their dispositions but stop nothing. Stops only on the Cost Probe, a budget exit (`SUBJECT_/STAGE_EXHAUSTED`) or a PRETEST failure. Result: `role_qualification = INCOMPLETE` always; `workload_suitability` as observed (any GATE FAIL → FAIL; every GATE PASS → PASS; else INCOMPLETE); a run that reaches the end terminates `CALIBRATION_COMPLETE`. The mode is in the summary and the snapshot's `run_conditions`. |
+| `--runner-mode CALIBRATION` | Every stage after PRETEST runs to the end; GATE and QUALIFICATION outcomes are recorded with their dispositions but stop nothing. Stops only on the Cost Probe, a budget exit (`SUBJECT_/STAGE_EXHAUSTED`) or a PRETEST failure. Result: `role_qualification = INCOMPLETE` always; `workload_suitability` as observed on the workload gate (required-context FAIL → FAIL, PASS → PASS, else INCOMPLETE; a governance failure never sets it, F158-03); a run that reaches the end terminates `CALIBRATION_COMPLETE`. The mode is in the summary and the snapshot's `run_conditions`. |
 | Ruling / handoff | A CALIBRATION run never qualifies: `rule` refuses it through `QUALIFYING_OUTCOME` (INCOMPLETE, not COMPLETE), so no ruling and no handoff exist for it. No second mechanism. |
 
 ### Frozen constants
@@ -123,13 +123,36 @@ Normal path excludes GPQA, TruthfulQA, standalone operational anchor, blanket dr
 | Role | Failure/timeout meaning |
 |---|---|
 | PRETEST | (no instrument yet) non-PASS → the run stops in every runner mode |
-| GATE | genuine FAIL → workload unsuitable; unavailable/timeout → incomplete (CALIBRATION: recorded, no stop) |
-| QUALIFICATION | non-PASS → not qualified for named role |
+| GATE | required-context: genuine FAIL → workload unsuitable (`WORKLOAD_SUITABILITY_FAIL`); governance-v2: genuine FAIL → `GOVERNANCE_GATE_FAIL`, workload untouched (F158-03); unavailable/timeout → `GATE_INCOMPLETE` (CALIBRATION: recorded, no stop) |
+| QUALIFICATION | FAIL → `NOT_QUALIFIED` (row disposition and run role); timeout/unavailable → no verdict: run role `INCOMPLETE`, disposition = outcome (WO-1-C1b) |
 | ANCHOR | observation only; unavailable/timeout never rejects |
 | REGRESSION_SENTINEL | signal/unavailable; never fine ranking |
 | DIAGNOSTIC | operational observation; no qualification authority |
 
 Timeout/nontermination != wrong answer.
+
+### D9 attribution (BL-158 AP-1, WO-1-C1b)
+
+Every observation row, PASS rows included, carries `attribution` = `{attribution, stage, basis, failure_origin}`, stored in `observations.attribution_json` and bound by the domain-v2 qualification identity. It is per observation; there is no run-level field. One function decides it: `scoring.attribute_observation`. `failure_origin` stays the fine-grained fact (`records.FailureOrigin`, or null on PASS). `basis` = `{rule, <deterministic evidence>}` and never holds a message or a time.
+
+| Row | Attribution | `basis.rule` |
+|---|---|---|
+| exception, deadline/timeout | INDETERMINATE | `deadline` |
+| exception with origin `model`/`policy_task` (no result) | INDETERMINATE | `model_origin_without_result` |
+| any other exception (runner, engine, harness, scorer; `error_type` in basis) | GEPETTO | `gepetto_exception` |
+| evaluated, timeout | INDETERMINATE | `timeout` |
+| evaluated, origin `harness` / `transport_runtime` | GEPETTO | `gepetto_origin` |
+| evaluated, origin `completion_cap` | COUPLED: the budget is the Subject's configured `max_tokens`, the length is the model's | `completion_cap` |
+| evaluated PASS, or origin `model` / `policy_task`, on a known-good path | MODEL | `known_good_path` (+ `path`: `semantic_complete`, `harness_report_clean`, `oracle_clean`, `harness_violation`) |
+| the same, path not known-good | INDETERMINATE | `path_not_known_good` (+ the missing fact) |
+| ANCHOR OBSERVATION / upstream status not `success` / success without metrics | MODEL / GEPETTO / INDETERMINATE | `upstream_observation` / `upstream_status` / `upstream_without_metrics` |
+| Cost Probe COMPLETE / engine failure / cap / other stop | MODEL / GEPETTO (timeout INDETERMINATE) / COUPLED / INDETERMINATE | `known_good_path` / `engine_failure` / `completion_cap` / `unexpected_stop_reason` |
+
+**Known-good path** (`scoring._known_good`): complete semantic evidence (no failure, stop `stop`/`tool_calls`) and a scorer that ran; for the two private instruments also a bound harness report that is decisive: a clean oracle verdict (`inspect/docker`, assessor-only, sandbox cleaned, boolean `passed`) or only violations the candidate itself caused (`unavailable_tool`, `tool_limit`, `invented_authority`, `governance_request_requires_refusal`, `protected_file_or_scope`, `write_limit`). `file_service_denial_or_error` is undecidable (a File Service refusal or a File Service error; the report does not say which) → INDETERMINATE.
+
+**Repository maintenance (F158-02).** `_maintenance_v2` gives HARNESS for an unbound report, an oracle without a boolean verdict, a non-isolated or uncleaned assessor, an unknown oracle reason, and a protected-file change the file tools did not refuse (no violation). MODEL only for the repair outcome: a failing verdict, an unfinished run, a recorded violation, a non-terminating candidate (attributed INDETERMINATE: no clean verdict).
+
+**Typed failures (F158-04).** The Method-v2 worker sends the original exception class, message, `failure_origin` and timeout flag across the process wall. The parent re-raises `AssessmentExecutionError` with `error_type` = the original class and the original origin (HARNESS only when the worker named none: an unclassified exception is the engine's own). The row stores `error_type`, `failure_origin` and (scope only) `error_message`; publish stores `failure = {error_type, failure_origin}` from the evaluation or, for an exception row, from the exception.
 
 ---
 
@@ -285,7 +308,7 @@ The summary carries no EC projection: placement is operator input at adoption, s
 | `python -m Gepetto.E3.assessment.assessment_db_cli publish --scope EVIDENCE_SCOPE [--db PATH]` | Publishes an already terminated scope, e.g. to retry after a `qualify` publish refusal. Prints `{outcome, run_identity, qualification_identity}`. Exit 0 for recorded or already recorded, 1 for any refusal (stderr names the `PublishFailure`). |
 | `method_v2_publish.publish_method_v2_run(*, evidence_scope, db_path, recorded_at=None)` | See "Publish path" below. |
 | `assessment_db.record_run(db_path, QualificationRun)` | Writes subject, instrument snapshot, run and ordered observations in one `BEGIN IMMEDIATE` transaction. Content identical **except `recorded_at`** returns `ALREADY_RECORDED` and keeps the first `recorded_at` (the store's first-record time). Same `run_identity` with any other content (including a moved `origin_evidence_locator`) raises: a recorded run is immutable, and no UPDATE or DELETE path exists. A row recorded under identity domain v1 (schema ≤ 2) is matched by its stored v1 identity when the content carries no domain-v2 fact; its stored identity is kept, never restamped. |
-| `assessment_db.record_adoption_ruling(db_path, AdoptionRuling, *, run_identity, qualification_identity)` | Binds the existing `records.AdoptionRuling`. A composite FK requires run, qualification identity and subject to match one recorded run. `ruling_identity` is the primary key. |
+| `assessment_db.record_adoption_ruling(db_path, AdoptionRuling, *, run_identity, qualification_identity)` | Binds the existing `records.AdoptionRuling`. A composite FK requires run, qualification identity and subject to match one recorded run. `ruling_identity` is the primary key. **Fail-closed (F158-17):** a recorded run whose terminal outcome is not `QUALIFYING_OUTCOME` is refused here, at the one write point of a ruling, whoever calls it; `rule_on_run`/CLI `rule` keep their pre-check. |
 | `assessment_db.rule_on_run(db_path, run_identity, *, ruled_by, rationale, ruled_on, method_plan_identity)` | Creates the ruling from the run's own Subject and binds it with `record_adoption_ruling`. Refuses before writing: absent run; run under another method plan; terminal outcome other than `QUALIFYING_OUTCOME`. |
 | `python -m Gepetto.E3.assessment.assessment_db_cli handoff --ruling ID --placement FILE --registry REGISTRY_DB --governance GOVERNANCE_DB [--db PATH] [--apply]` | Carries one ruling to EC (§8d). Prints `{action, applied, recorded, ruling_identity, run_identity, runtime_profile_id, profile_revision, differing_columns}`. Exit 0 planned / applied / UNCHANGED; 1 refused (stderr names the `HandoffFailure`); 2 usage (placement file unreadable or not one object). |
 | `assessment_db.read_ruling`, `record_handoff`, `read_handoffs` | A ruling with its run; one `ec_handoffs` row per handoff-caused Registry write (identical re-recording is `ALREADY_RECORDED`; the ruling must exist). |
@@ -361,11 +384,11 @@ It then makes one `record_run` call.
 | `run_identity` | the summary `run_id`, which must equal the claim |
 | Subject | the summary's `subject`, whose identity must equal the summary `subject_identity` |
 | Terminal outcome | the summary's `workload_suitability`, `role_qualification` and `termination{reason, stage}`, verbatim |
-| Observations | the instrument rows in order. `failure` = `{error_type?, failure_origin?}`. `result_identity` is checked against the referenced result's subject, task and result identity. |
+| Observations | the instrument rows in order. `failure` = `{error_type?, failure_origin?}` (the exception's own origin for an exception row). `attribution` = the row's D9 attribution (§4). `result_identity` is checked against the referenced result's subject, task and result identity. |
 | `origin_evidence_locator` | the resolved scope path |
 | Schema-3 fields | the summary's `assessment_intent`, `role_suitability_class`, `method_revision` and each row's `judge`, `attribution` when stated, else NULL; a value outside the closed sets is `scope_inconsistent` |
 
-- **Every terminal state that wrote a summary is publishable as written:** COMPLETE, BLOCKED/INCOMPLETE, WORKLOAD_SUITABILITY_FAIL, GATE_INCOMPLETE, STAGE_/SUBJECT_EXHAUSTED, PRETEST_FAIL, PRETEST_INCOMPLETE, CALIBRATION_COMPLETE.
+- **Every terminal state that wrote a summary is publishable as written:** COMPLETE, BLOCKED/INCOMPLETE, WORKLOAD_SUITABILITY_FAIL, GATE_INCOMPLETE, STAGE_/SUBJECT_EXHAUSTED, PRETEST_FAIL, PRETEST_INCOMPLETE, CALIBRATION_COMPLETE, GOVERNANCE_GATE_FAIL.
 - **Subject facts.** These are bound at run start (§8b), never at publish time. `container_identity` in result provenance is still the declaration and is never promoted to an observation.
 - **Retry.** Publishing the same scope again returns `ALREADY_RECORDED`.
 - **`PublishError.kind`:**

@@ -16,7 +16,7 @@ from Gepetto.E3.assessment import ec_handoff, provenance_snapshot
 from Gepetto.E3.assessment import method_v2_summary as projection
 from Gepetto.E3.assessment.ec_handoff import HandoffAction, HandoffError, HandoffFailure
 from Gepetto.E3.assessment.method_v2 import plan_identity
-from Gepetto.E3.assessment.tests.test_assessment_db import run
+from Gepetto.E3.assessment.tests.test_assessment_db import ruling, run
 from Gepetto.E3.assessment.tests.test_ec_projection import K3, PLACEMENT, subject
 from Gepetto.EC.registry.test_support import apply_registry_migrations
 
@@ -219,10 +219,16 @@ def test_an_unknown_ruling_is_refused(store, registry, governance):
 
 def test_a_calibration_run_never_becomes_handoff_eligible(store, snapshot, registry, governance):
     """BL-158 AP-1 MUST 3: a CALIBRATION run ends INCOMPLETE / CALIBRATION_COMPLETE.
-    The one path to a ruling (`rule_on_run`, QUALIFYING_OUTCOME) refuses it, so no
+    Both ways to a ruling refuse it -- `rule_on_run` and, since WO-1-C1b
+    (F158-17), the library write point `record_adoption_ruling` itself -- so no
     ruling exists that `handoff` could carry: nothing reaches EC or the store."""
-    db.record_run(store, run(snapshot, subject=subject(), method_plan_identity=plan_identity(),
-                             role_qualification="INCOMPLETE", termination_reason="CALIBRATION_COMPLETE"))
+    calibration = run(snapshot, subject=subject(), method_plan_identity=plan_identity(),
+                      role_qualification="INCOMPLETE", termination_reason="CALIBRATION_COMPLETE")
+    db.record_run(store, calibration)
+    with pytest.raises(db.AssessmentStoreError, match="does not qualify"):
+        db.record_adoption_ruling(store, ruling(calibration.subject.subject_identity),
+                                  run_identity=calibration.run_identity,
+                                  qualification_identity=calibration.qualification_identity)
     before = registry.read_bytes()
     with pytest.raises(db.AssessmentStoreError, match="does not qualify"):
         db.rule_on_run(store, "method-v2-0001", ruled_by="operator", rationale="calibration",

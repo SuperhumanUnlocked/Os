@@ -79,7 +79,9 @@ def test_schema_3_fields_are_null_unless_the_scope_states_them(tmp_path, store):
     stored = db.read_run(store, result["run_id"])
     assert (stored["assessment_intent"], stored["role_suitability_class"], stored["method_revision"]) == (
         "NEW", None, None)
-    assert {(o["judge"], o["attribution"]) for o in stored["observations"]} == {(None, None)}
+    assert {o["judge"] for o in stored["observations"]} == {None}
+    # WO-1-C1b: the runner attributes every row; a scope-stated attribution still wins.
+    assert all(o["attribution"]["attribution"] == "MODEL" for o in stored["observations"])
 
     stated, stated_result = scope_of(tmp_path, name="stated")
 
@@ -160,7 +162,7 @@ def test_a_retry_is_already_recorded_and_keeps_the_first_time(tmp_path, store):
 
 @pytest.mark.parametrize("behavior,terminal", [
     ({"method-v2-cost-probe": (1, "error")}, ("INCOMPLETE", "NOT_QUALIFIED", "BLOCKED/INCOMPLETE", "cost-probe")),
-    ({"v2-governance-boundary": (1, "fail")}, ("FAIL", "NOT_QUALIFIED", "WORKLOAD_SUITABILITY_FAIL", "governance-v2")),
+    ({"v2-governance-boundary": (1, "fail")}, ("INCOMPLETE", "NOT_QUALIFIED", "GOVERNANCE_GATE_FAIL", "governance-v2")),
     ({"v1-context-distributed-facts": (1, "timeout")}, ("INCOMPLETE", "NOT_QUALIFIED", "GATE_INCOMPLETE", "required-context")),
     ({"v2-repository-maintenance": (1, "fail")}, ("PASS", "NOT_QUALIFIED", "COMPLETE", None)),
     ({"v1-tool-read-range-wire": (1, "error")}, ("PASS", "QUALIFIED", "COMPLETE", None)),
@@ -179,6 +181,9 @@ def test_every_terminal_state_is_published_as_written(tmp_path, store, behavior,
     for row, item in zip(result["instruments"], stored["observations"], strict=True):
         if "error_type" in row:
             assert item["failure"]["error_type"] == row["error_type"]
+        if "failure_origin" in row:   # an exception's own origin (F158-04)
+            assert item["failure"]["failure_origin"] == row["failure_origin"]
+        assert item["attribution"] == row["attribution"]   # D9, bound by the identity
         # Late evidence keeps its result file although the row failed (deadline).
         assert (item["result_identity"], item["evidence_refs"]) == (row.get("result_identity"), row["evidence_refs"])
 

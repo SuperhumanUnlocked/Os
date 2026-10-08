@@ -363,6 +363,25 @@ def test_a_non_qualifying_run_is_refused_a_ruling(store, snapshot, outcome):
     assert counts(store)["adoption_rulings"] == 0
 
 
+@pytest.mark.parametrize("outcome", [
+    dict(role_qualification="INCOMPLETE", termination_reason="CALIBRATION_COMPLETE"),
+    dict(role_qualification="INCOMPLETE"),
+    dict(role_qualification="NOT_QUALIFIED"),
+    dict(workload_suitability="INCOMPLETE", termination_reason="GOVERNANCE_GATE_FAIL",
+         termination_stage="governance-v2"),
+])
+def test_the_library_write_point_refuses_a_ruling_on_a_non_qualifying_run(store, snapshot, outcome):
+    """F158-17: `record_adoption_ruling` itself enforces QUALIFYING_OUTCOME, so no
+    caller -- not only `rule` -- can bind a ruling to a CALIBRATION run."""
+    recorded = run(snapshot, **outcome)
+    db.record_run(store, recorded)
+    with pytest.raises(db.AssessmentStoreError, match="does not qualify"):
+        db.record_adoption_ruling(store, ruling(recorded.subject.subject_identity),
+                                  run_identity=recorded.run_identity,
+                                  qualification_identity=recorded.qualification_identity)
+    assert counts(store)["adoption_rulings"] == 0
+
+
 def test_the_recorded_subject_of_a_run_is_read_back_verified(store, snapshot):
     recorded = run(snapshot)
     db.record_run(store, recorded)

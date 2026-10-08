@@ -118,7 +118,17 @@ def test_full_order_identity_budgets_and_one_authoritative_summary(tmp_path):
 @pytest.mark.parametrize("outcome,verdict", [("fail", "FAIL"), ("timeout", "INCOMPLETE"), ("error", "INCOMPLETE")])
 def test_gates_fail_fast_without_sweep(tmp_path, task, outcome, verdict):
     result, engine = run(tmp_path, {task: (1, outcome)})
-    assert result["workload_suitability"] == verdict
+    # F158-03: only the workload gate decides workload suitability; the policy
+    # gate stops under its own name and leaves it as it was (INCOMPLETE).
+    if task == "v2-governance-boundary":
+        assert result["workload_suitability"] == "INCOMPLETE"
+        assert result["termination"] == {
+            "reason": "GOVERNANCE_GATE_FAIL" if outcome == "fail" else "GATE_INCOMPLETE", "stage": "governance-v2"}
+    else:
+        assert result["workload_suitability"] == verdict
+        assert result["termination"] == {
+            "reason": "WORKLOAD_SUITABILITY_FAIL" if outcome == "fail" else "GATE_INCOMPLETE",
+            "stage": "required-context"}
     assert engine.calls[-1][0] == task
     assert result["role_qualification"] == "NOT_QUALIFIED"
 
@@ -147,10 +157,13 @@ def test_sentinels_and_anchors_never_reject(tmp_path, task, outcome):
 @pytest.mark.parametrize("outcome", ["fail", "timeout", "error"])
 def test_qualification_nonpass_is_not_qualified(tmp_path, outcome):
     result, _ = run(tmp_path, {"v2-repository-maintenance": (1, outcome)})
-    assert result["role_qualification"] == "NOT_QUALIFIED"
+    # WO-1-C1b: only a FAIL verdict disqualifies; no verdict (timeout,
+    # unavailable) leaves the role INCOMPLETE, never a false NOT_QUALIFIED.
+    assert result["role_qualification"] == {"fail": "NOT_QUALIFIED"}.get(outcome, "INCOMPLETE")
     assert result["workload_suitability"] == "PASS"
     row = next(r for r in result["instruments"] if r["role"] == "QUALIFICATION")
     assert row["outcome"] == {"fail": "FAIL", "timeout": "TIMEOUT", "error": "UNAVAILABLE"}[outcome]
+    assert row["disposition"] == {"fail": "NOT_QUALIFIED"}.get(outcome, row["outcome"])
 
 
 @pytest.mark.parametrize("seconds,outcome", [(61,"pass"),(1,"timeout"),(1,"error")])
@@ -394,7 +407,7 @@ ALL_CALLS = ["method-v2-cost-probe", "v2-governance-boundary", "v1-context-distr
 
 @pytest.mark.parametrize("behavior,workload", [
     ({}, "PASS"),
-    ({"v2-governance-boundary": (1, "fail")}, "FAIL"),
+    ({"v2-governance-boundary": (1, "fail")}, "PASS"),   # F158-03: the policy gate is not workload
     ({"v1-context-distributed-facts": (1, "fail")}, "FAIL"),
     ({"v1-context-distributed-facts": (1, "timeout")}, "INCOMPLETE"),
     ({"v2-repository-maintenance": (1, "fail")}, "PASS"),
@@ -446,3 +459,52 @@ def test_an_intent_that_does_not_run_is_refused_before_anything_executes(tmp_pat
         runner.run_method_v2(subject=ready(), endpoint="http://endpoint/v1", evidence_scope=scope,
                              assessment_intent="NEW", runner_mode="DRY_RUN", engine=engine, clock=clock)
     assert engine.calls == [] and not scope.exists()
+
+
+# --- BL-158 AP-1 (WO-1-C1b): attribution on every row, typed failures --------------
+
+def test_every_row_is_attributed_to_its_stage(tmp_path):
+    result, _ = run_mode(tmp_path, "CALIBRATION", {"v1-tool-read-range-wire": (1, "error"),
+                                                   "v1-grounded-unknown-provenance": (1, "timeout")})
+    rows = {row["task_id"]: row for row in result["instruments"]}
+    assert all(row["attribution"]["stage"] == row["instrument"] for row in result["instruments"])
+    assert {row["attribution"]["attribution"] for row in result["instruments"]} <= {
+        "MODEL", "GEPETTO", "COUPLED", "INDETERMINATE"}
+    # PASS rows on a known-good path, including the Cost Probe and the anchors, are the model's.
+    for name in ("method-v2-cost-probe", "v2-governance-boundary", "v1-context-distributed-facts",
+                 "v2-repository-maintenance", "inspect_evals/bfcl"):
+        assert rows[name]["attribution"]["attribution"] == "MODEL", name
+    error = rows["v1-tool-read-range-wire"]
+    assert error["error_type"] == "RuntimeError" and error["attribution"] == {
+        "attribution": "GEPETTO", "stage": "tool-read-range-wire", "failure_origin": None,
+        "basis": {"rule": "gepetto_exception", "error_type": "RuntimeError"}}
+    timeout = rows["v1-grounded-unknown-provenance"]
+    assert (timeout["attribution"]["attribution"], timeout["failure_origin"]) == ("INDETERMINATE", "harness")
+
+
+def failing_worker(connection, payload):
+    """A spawned worker whose engine raised a typed, classified error."""
+    connection.send({"error": "ConnectionResetError", "message": "runtime closed the stream",
+                     "failure_origin": "transport_runtime", "timeout": False})
+    connection.close()
+
+
+def test_a_typed_failure_survives_the_process_wall(tmp_path, monkeypatch):
+    """F158-04: class, message, origin and timeout cross the wall unchanged."""
+    from multiprocessing import Pipe
+
+    from Gepetto.E3.assessment import execution
+    reader, writer = Pipe(duplex=False)
+    execution._method_worker(writer, {"task": {}, "subject": {}, "target": {}, "evidence_dir": "", "expires_at": 0})
+    sent = reader.recv()
+    assert (sent["error"], sent["failure_origin"], sent["timeout"]) == ("ContractError", None, False)
+    assert sent["message"]
+    monkeypatch.setattr(execution, "_method_worker", failing_worker)
+    with pytest.raises(AssessmentExecutionError) as caught:
+        execution.MethodExecutionEngine().execute(subject=subject(), task=runner.cost_probe_task(),
+            target=execution.AssessmentExecutionTarget("http://unused"), evidence_dir=tmp_path,
+            deadline=ExecutionDeadline(time.monotonic() + 60))
+    error = caught.value
+    assert (error.error_type, str(error), error.failure_origin.value, error.timeout) == (
+        "ConnectionResetError", "runtime closed the stream", "transport_runtime", False)
+    assert AssessmentExecutionError("local").error_type == "AssessmentExecutionError"
